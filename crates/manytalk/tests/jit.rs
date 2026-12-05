@@ -6,7 +6,8 @@
 //! answer under `--workers 1 --jit on`, the exit stress, the smallest code budget (the region
 //! flushed many times, A.4) and four workers as under the reference executor; and an epoch
 //! advanced on one worker takes effect at another's compiled send. Where the system gives no
-//! executable memory the session runs interpreted (C.1), and the answers are the same.
+//! executable memory the session runs interpreted (C.1), and the answers are the same. A session
+//! under either Level 0 form with the JIT on runs no compiled code (D.4 (b), slice WS-J4).
 
 mod common;
 
@@ -238,6 +239,65 @@ fn compiled_sends_and_returns_answer_as_the_reference_executor() {
         ANSWERS,
         "four workers"
     );
+}
+
+/// The count `name` (`compiled`, `entries`, …) of a `MANYTALK_JIT_STATS` line; `None` when the
+/// line has none.
+fn stat(line: &str, name: &str) -> Option<u64> {
+    line.split_whitespace()
+        .find_map(|w| w.strip_prefix(name)?.strip_prefix('='))
+        .and_then(|n| n.parse().ok())
+}
+
+/// ADR-036 D.4 (b), the administrator's decision D164 (question 3; slice WS-J4): `--level0` and
+/// `--level0=broad` beside `--jit on` run without compiled code, with no notice — `run_for` gives
+/// a Level 0 session's quanta to Level 0's modes before it looks at the JIT —: the answers are the
+/// reference executor's, and `MANYTALK_JIT_STATS`' line counts nothing compiled, entered or
+/// stepped by the JIT, on one worker and on four, for a doit that sends Level 0's candidates,
+/// `perform:`, and creates processes (a future, `parallelCollect:`'s children). `--jit on` alone
+/// compiles the same doit where the JIT compiles (macOS on arm64, Windows on x86-64).
+#[test]
+fn a_level0_session_with_the_jit_on_runs_no_compiled_code() {
+    let doit = "| a b | a := 30 factorial. b := 1071 gcd: 462. { a + b. [ (1 to: 3000) inject: 0 \
+                into: [ :x :y | x + y ] ] future value. 3 perform: #factorial. ((1 to: 4) \
+                parallelCollect: [ :i | (1 to: 300) inject: i into: [ :x :y | x + y ] ]) asArray }";
+    let want = run(&[], &[], doit);
+    assert_eq!(
+        want, "#(265252859812191058636308480000021 4501500 6 #(45151 45152 45153 45154))",
+        "the reference executor"
+    );
+    let stats = std::env::temp_dir().join(format!("manytalk-jit-level0-{}", std::process::id()));
+    let stats_path = stats.to_str().unwrap();
+    let with_stats = |args: &[&str]| -> (String, String) {
+        let _ = std::fs::remove_file(&stats);
+        let answer = run(args, &[("MANYTALK_JIT_STATS", stats_path)], doit);
+        let line = std::fs::read_to_string(&stats).unwrap_or_default();
+        let _ = std::fs::remove_file(&stats);
+        (answer, line)
+    };
+    for args in [
+        &["--workers", "1", "--level0", "--jit", "on"][..],
+        &["--workers", "1", "--level0=broad", "--jit", "on"],
+        &["--workers", "4", "--level0", "--jit", "on"],
+        &["--workers", "4", "--level0=broad", "--jit", "on"],
+    ] {
+        let (answer, line) = with_stats(args);
+        assert_eq!(answer, want, "{args:?}");
+        for name in ["compiled", "entries", "interpreted", "helper_sends"] {
+            assert_eq!(stat(&line, name), Some(0), "{args:?}, {name}: {line}");
+        }
+    }
+    if cfg!(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    )) {
+        let (answer, line) = with_stats(&["--workers", "1", "--jit", "on"]);
+        assert_eq!(answer, want, "--jit on alone");
+        assert!(
+            stat(&line, "compiled") > Some(10) && stat(&line, "entries") > Some(10),
+            "--jit on alone compiles the doit: {line}"
+        );
+    }
 }
 
 /// B.6's third case: a future loops on a compiled send until the method it resolves to answers

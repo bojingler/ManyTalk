@@ -69,8 +69,11 @@ table's lock, an `isb` — `cpuid` on x86-64 — before a worker's first jump in
 generation: ADR-015's H11); the table holds its methods weakly (the world's weak array), and once
 the code budget (`MANYTALK_JIT_CODE_BUDGET`) or the table is full the region is flushed whole in a
 world stop. The process's two stacks are `mt_core::Stack`s with `#[repr(C)]` headers and the frame
-record `#[repr(C)]` with a code field (ADR-003's amendments), for every build. The reference
-executor never compiles (B.8): it is the JIT's oracle, and since slice J1c `scripts/check.sh` pairs
+record `#[repr(C)]` with a code field (ADR-003's amendments), for every build. Level 0 stays
+interpreted (D.4 (b), slice WS-J4): `run_for` gives a `--level0` session's quanta to Level 0's modes
+before it tests the JIT, `run_jit` being the only way into compiled code, and the tests that say so
+read the JIT's own counts at zero. The reference executor never compiles (B.8): it is the JIT's
+oracle, and since slice J1c `scripts/check.sh` pairs
 every outcome of the image suite, the stage-6 soak's selection, the Level 0 workloads and E.5's rows
 under `--parallel --jit on` with its own through `tools/level0_diff.py`, beside the exit stress with
 the flush and moving collections and the verifying binary with the JIT on (B.11).

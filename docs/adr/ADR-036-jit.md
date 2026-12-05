@@ -750,6 +750,13 @@ continuation at J4's size. (b) stays recommended because both flags are off by d
 wait for a larger corpus (D79, D81), and ADR-029 E.4 expects fewer sends to clear the 15 µs floor
 once bodies run faster. Question 3.
 
+*(b), as built by WS-J4* (2026-12-05; the implementation notes of slice WS-J4): `run_for` gives
+every quantum of a `--level0` session to Level 0's modes before it tests the JIT, and `run_jit` is
+the only way into compiled code, so a session under either form runs no compiled code with `--jit
+on` beside it, which the command line accepts without a notice. The tests that say so read the
+JIT's own counts: `mt-interp`'s `jit::a_level0_session_runs_no_compiled_code` and `manytalk`'s
+`jit::a_level0_session_with_the_jit_on_runs_no_compiled_code`. (a) stays open for later.
+
 ### E. The spike (item 6; slice WS-J0C)
 
 **E.1 What it compiles.** arm64, the `Plain` mode, A.5's instructions as far as the eight `interp`
@@ -2445,3 +2452,61 @@ every row at both layouts and both worker counts — `loop` 0.048, `SmallInteger
 The counts are arm64's to the count (methods, bytecode, entries, helper sends, exits; json's helper
 sends 5 apart), x86-64's code 1.2 times arm64's bytes; the loops' larger gain than on the release
 machine and the compile times (7.6 to 11.8 µs a method) were not looked into (D75).
+
+## Implementation notes (slice WS-J4: Level 0 left interpreted, recorded, 2026-12-05)
+
+F's J4 row, D.4 (b) as the administrator decided it (D164, question 3), built on the branch
+`ws-j4-k64` from main 0a3e638f. No code path changed: the slice checks that a `--level0` session
+runs no compiled code, records it with two tests that read the JIT's own counts, and says what the
+command line does with both flags. D.4 (a) is not built and stays open.
+
+**Every way into compiled code, checked** (on 0a3e638f):
+
+- *`run_for`'s dispatch* (`mt-interp`'s `lib.rs`): a shell first (`run_speculative`), then a
+  process with `Process.txn` (`InAttempt`), then `World::level0` (`run_level0`: `Level0` or
+  `Level0Chain`), and only then `World::jit` (`run_jit`). The Level 0 form is the session's, stored
+  once before anything runs (`Session::over_with`) and never again: no primitive writes it.
+- *`run_jit`* is crate-private and called from `run_for` alone. Inside it, `Jit::run` — the one
+  function that executes compiled code — is called by `run_compiled` alone; `Jit::compile` by
+  `jit_compile`, reached through `jit_entry`, which `run_compiled` and the runtime's `top_entry`
+  call, the latter a callback of `Jit::run`, already inside compiled code; `send_for_jit` by the
+  runtime's `send`, likewise. A worker's `Jit` is made by `make_jit`, called by `run_jit` alone.
+- *The one-step API* (`Interpreter::step`, `run`: the boot loop, the kernel-image tests) has no JIT
+  arm.
+- *A closure's activation, a primitive's sends, `perform:`, callbacks*: the block primitives,
+  `perform:withArguments:` (a flat re-dispatch through `Interpreter::send`), the marker methods,
+  a structured child's callback entry (`activate_member_entry`, `SafeCallable >> privateCallback:`)
+  and the exceptions' handler runs push interpreter frames and return to the step loop of the mode
+  the quantum's dispatch chose; none calls into `mt-jit`. Inside compiled code a block's activation
+  is a compiled send, which exists only under `run_jit`.
+- *A process created inside a Level 0 session* — a future, a task, a structured child, an actor's
+  turn, Level 0's own shells — is admitted to the executor, whose one call into the interpreter is
+  `run_for` (`executor.rs`), dispatched by the session's flag as every other process is; a shell
+  runs in `Speculative` before the JIT is tested.
+- *Every other entry point of `mt-jit`*: only `mt-interp` depends on the crate. `Region::new` is
+  `World::enable_jit`'s, which a `--level0` session with `--jit on` still calls, so the region is
+  made — its trampolines published, nothing compiled into it — and C.1's notice is given where the
+  system refuses it, as without `--level0`; `manytalk` reaches `mt-jit` only through `mt-interp`'s
+  re-exported constants and the counts' report (`jit::stats_from_env`, `report_from_env`).
+
+**The tests.** `mt-interp`'s `jit::a_level0_session_runs_no_compiled_code` runs the J1a doits —
+which compile under the JIT alone — with Level 0's candidates (`30 factorial`, `gcd:`, a loop of
+factorials), `perform:`, a future and `parallelCollect:` beside them, under one worker of the
+parallel executor with the JIT on and each Level 0 form: every answer is the JIT-off answer, Level
+0 issues attempts, and the JIT's counts (`mt_interp::jit::take_totals`) stay at zero — compiled,
+entries, `run_jit`'s interpreter steps, helper sends and exits of every cause —, the code table is
+empty (`Region::entries`) and the region's bytes are its trampolines' (`Region::used`). The same
+doits under the JIT alone compile and enter code (more than 50 methods, 100 entries), so the counts
+read are live. `manytalk`'s `jit::a_level0_session_with_the_jit_on_runs_no_compiled_code` runs a
+doit of the same kinds through the binary under `--level0` and `--level0=broad` with `--jit on`, on
+one worker and on four: the reference executor's answer, and `MANYTALK_JIT_STATS`' line names
+`compiled=0`, `entries=0`, `interpreted=0` and `helper_sends=0`; `--jit on` alone compiles the doit
+where the JIT compiles. A seeded change outside the commit — `run_for` testing the JIT before
+Level 0 — fails both: the first with 212 methods compiled and 15 626 entries in the restricted form,
+the second at `compiled` under `--workers 1 --level0`.
+
+**The command line.** `--level0` (either form) with `--jit on` under the parallel executor is
+accepted and runs, with no notice and no usage error, interpreted: `docs/cli.md`'s `--jit` row and
+its section "The JIT" say so. Under the reference executor `--jit on` stays B.8's usage error,
+with `--level0` or without. No reading was taken: no flag-off path changed (`git diff 0a3e638f --
+crates` holds the two tests and three comments alone).

@@ -21,7 +21,8 @@
 //! (`World::jit_methods`), grown here by doubling, read by compiled code at its inline caches'
 //! hits; **the flush** (A.4) runs here, at a turn's start, in a world stop, when the region asks
 //! for it. The reference executor never compiles (B.8): a worker of it runs interpreted whatever
-//! the session's setting says.
+//! the session's setting says. Neither does a session under either Level 0 form (D.4 (b), slice
+//! WS-J4): `run_for` tests `World::level0` first, and `run_jit` is the only way into compiled code.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

@@ -4598,3 +4598,15 @@ A first set beside a load over seeds 1..100 000 per test, which kept the load on
 `Conformance-LevelZero` with `Example20Level0SuffixRecovery` over seeds 1..300: under
 `--level0` 49 passed and 35 skipped under each executor, under `--level0=broad` 84 passed under
 each, no failure.
+
+## Amendment (ADR-036 D.4 (b): a Level 0 session runs no compiled code; slice WS-J4, 2026-12-05)
+
+ADR-036 D.4 (b) as built, the administrator's decision D164 (question 3): every Level 0 mode stays
+interpreted. With `--jit on` beside `--level0` or `--level0=broad` (under the parallel executor;
+with the reference executor `--jit on` is a usage error) the session runs, with no notice and no
+compiled code: `run_for` gives each quantum of a Level 0 session's process to `run_level0` — or a
+shell's, an attempt's mode — before it tests the JIT, and `run_jit` is the only way into compiled
+code. The tests `mt-interp`'s `jit::a_level0_session_runs_no_compiled_code` and `manytalk`'s
+`jit::a_level0_session_with_the_jit_on_runs_no_compiled_code` read the JIT's own counts at zero, the
+first while Level 0 issues attempts (ADR-036's notes of slice WS-J4). ADR-036 D.4 (a), the
+`Level0` continuation compiled, stays open for later.

@@ -7468,3 +7468,15 @@ lock-free table in the session's `World`, merged in when a worker classifies a m
 broader Level 0's recovery lessons while drops, refusals and zero-overlap runs stay the method's
 (C9.1's F8 left open); and `RuntimeDiagnostics resetLevelZeroPredictor`, which `Level0Case >>
 forgetPredictions` sends instead of moving the epoch and `manytalk test` calls before each seed.
+
+## Amendment (ADR-036 D.4 (b): a Level 0 session runs no compiled code; slice WS-J4, 2026-12-05)
+
+ADR-036 D.4 (b) as built, the administrator's decision D164 (question 3): every Level 0 mode stays
+interpreted. With `--jit on` beside `--level0` or `--level0=broad` (under the parallel executor;
+with the reference executor `--jit on` is a usage error) the session runs, with no notice and no
+compiled code: `run_for` gives each quantum of a Level 0 session's process to `run_level0` — or a
+shell's, an attempt's mode — before it tests the JIT, and `run_jit` is the only way into compiled
+code. The tests `mt-interp`'s `jit::a_level0_session_runs_no_compiled_code` and `manytalk`'s
+`jit::a_level0_session_with_the_jit_on_runs_no_compiled_code` read the JIT's own counts at zero, the
+first while Level 0 issues attempts (ADR-036's notes of slice WS-J4). ADR-036 D.4 (a), the
+`Level0` continuation compiled, stays open for later.
