@@ -143,6 +143,15 @@ const fn bit(o: u8) -> u8 {
     1 << o
 }
 
+/// A supplier home's index in the per-home arrays.
+fn sup(h: Home) -> Option<usize> {
+    match h {
+        Home::B => Some(1),
+        Home::C => Some(2),
+        Home::A | Home::Nowhere => None,
+    }
+}
+
 const PE: u32 = 1;
 const PF: u32 = 1 << 1;
 const PX: u32 = 1 << 2;
@@ -531,7 +540,6 @@ enum Ans {
     None,
     Pub { r: u8, ep: u8 },
     NotPub { r: u8, ep: u8 },
-    Mapped { home: Home, ep: u8 },
     NoRange { ep: u8 },
 }
 
@@ -539,7 +547,7 @@ impl Ans {
     fn epoch(self) -> Option<u8> {
         match self {
             Ans::None => None,
-            Ans::Pub { ep, .. } | Ans::NotPub { ep, .. } | Ans::Mapped { ep, .. } => Some(ep),
+            Ans::Pub { ep, .. } | Ans::NotPub { ep, .. } => Some(ep),
             Ans::NoRange { ep } => Some(ep),
         }
     }
@@ -580,6 +588,8 @@ struct Att {
     holds: bool,
     st: [St; NOBJ],
     ans: [Ans; NOBJ],
+    /// OIDs of the free range that a lookup of this attempt, or the cache of ranges, named of B.
+    mapped: u8,
     counted: u8,
     /// The objects published anywhere when the delivery that began the attempt was sent: what
     /// its caller may have seen (real time, §0.1).
@@ -599,6 +609,7 @@ impl Att {
             holds: false,
             st: [St::None; NOBJ],
             ans: [Ans::None; NOBJ],
+            mapped: 0,
             counted: 0,
             seen,
             evals: 0,
@@ -842,8 +853,8 @@ impl Staging {
                 if s.ast.range {
                     return Home::A;
                 }
-                if let Ans::Mapped { home, .. } = a.ans[usize::from(o)] {
-                    return home;
+                if a.mapped & bit(o) != 0 {
+                    return Home::B;
                 }
                 if let Some(RCache::Home(h)) = s.ld.rcache {
                     return h;
@@ -1064,7 +1075,11 @@ impl Staging {
         }
         let ans = s.ld.queue[i].ans[oi];
         let floor = s.world.floor;
-        match self.resolve(s, &s.ld.queue[i], o) {
+        let home = self.resolve(s, &s.ld.queue[i], o);
+        if self.ob(o).home == Home::Nowhere && home == Home::B {
+            s.ld.queue[i].mapped |= bit(o);
+        }
+        match home {
             Home::A => {
                 s.ld.queue[i].st[oi] = St::Local;
                 if !test && self.published(s, o) {
@@ -1143,10 +1158,13 @@ impl Staging {
     /// Rule 8, 'When': a probe of a home when a staging begins to fetch from it, unless one is
     /// outstanding or was answered less than one deadline ago.
     fn maybe_probe(&self, s: &mut State, h: Home) {
-        if !self.cfg.probes || !matches!(h, Home::B | Home::C) {
+        let Some(hi) = sup(h) else {
+            return;
+        };
+        if !self.cfg.probes {
             return;
         }
-        let p = &mut s.ld.probes[h as usize];
+        let p = &mut s.ld.probes[hi];
         if !p.out && !(p.last == Some(true) && p.fresh) {
             p.out = true;
         }
@@ -1180,7 +1198,7 @@ impl Staging {
     fn reply(&self, s: &mut State, i: usize, o: u8, lagger: bool) -> Staged {
         let oi = usize::from(o);
         let h = self.resolve(s, &s.ld.queue[i], o);
-        let hi = h as usize;
+        let hi = sup(h).expect("a fetch names a supplier home");
         let applied = if lagger {
             s.world.lag[hi]
         } else {
@@ -1266,8 +1284,7 @@ impl Staging {
 
     /// Whether a fetch is answered within the deadline: a timely home, an object it is not slow
     /// on, and a replica that can answer it.
-    fn timely_fetch(&self, s: &State, h: Home, o: u8, min: u8) -> bool {
-        let hi = h as usize;
+    fn timely_fetch(&self, s: &State, hi: usize, o: u8, min: u8) -> bool {
         s.world.speed[hi] == Speed::Timely
             && !self.ob(o).slow
             && (self.cfg.entries[hi] != Entries::Never
@@ -1292,13 +1309,17 @@ impl Staging {
         for o in 0..self.nobj() {
             match a.st[usize::from(o)] {
                 St::Fetch { min, .. } => {
-                    if self.timely_fetch(s, self.resolve(s, a, o), o, min) {
+                    if let Some(hi) = sup(self.resolve(s, a, o))
+                        && self.timely_fetch(s, hi, o, min)
+                    {
                         return true;
                     }
                 }
                 St::Unpub => {
                     let h = self.resolve(s, a, o);
-                    if self.awaits_home(s, a, h) && self.cfg.entries[h as usize] == Entries::Timely
+                    if let Some(hi) = sup(h)
+                        && self.awaits_home(s, a, h)
+                        && self.cfg.entries[hi] == Entries::Timely
                     {
                         return true;
                     }
@@ -1350,8 +1371,9 @@ impl Staging {
         if !early.is_empty() {
             if self.fault(Fault::ShedOnDeadline) {
                 for o in early {
-                    let h = self.resolve(s, &s.ld.queue[i], o);
-                    s.ld.dl_ev[h as usize] = true;
+                    if let Some(hi) = sup(self.resolve(s, &s.ld.queue[i], o)) {
+                        s.ld.dl_ev[hi] = true;
+                    }
                 }
             }
             return Some(if self.fault(Fault::SlowIsTooBig) {
@@ -1544,10 +1566,7 @@ impl Staging {
                 }
             } else if s.world.range_b {
                 s.ld.rcache = Some(RCache::Home(Home::B));
-                s.ld.queue[i].ans[oi] = Ans::Mapped {
-                    home: Home::B,
-                    ep: floor,
-                };
+                s.ld.queue[i].mapped |= bit(o);
                 if fetching {
                     self.send_fetch(s, i, o, 0, true);
                 } else {
@@ -1579,14 +1598,14 @@ impl Staging {
             return false;
         }
         for &(o, kind) in &self.kc(a.key).decls {
-            let h = self.resolve(s, a, o);
-            if !matches!(h, Home::B | Home::C) || a.ans[usize::from(o)].fact() {
+            let Some(hi) = sup(self.resolve(s, a, o)) else {
+                continue;
+            };
+            if a.ans[usize::from(o)].fact()
+                || (kind == Kind::Read && self.cfg.cache && s.ld.cache & bit(o) != 0)
+            {
                 continue;
             }
-            if kind == Kind::Read && self.cfg.cache && s.ld.cache & bit(o) != 0 {
-                continue;
-            }
-            let hi = h as usize;
             let p = s.ld.probes[hi];
             let stale_ok = !rule && self.fault(Fault::NoShedBound);
             let failed = p.last == Some(false) && (p.fresh || stale_ok);
@@ -1764,7 +1783,7 @@ impl Staging {
                             return Out::Rejected(Why::NotYetPublished(Home::A), o);
                         }
                         (St::Answered, Ans::NotPub { .. }) => {
-                            return Out::Rejected(Why::NotYetPublished(self.resolve(s, a, o)), o);
+                            return Out::Rejected(Why::NotYetPublished(self.home(s, o)), o);
                         }
                         (St::Mutable, _) if kind == Kind::Read => {
                             return Out::Rejected(Why::CrossHome, o);
@@ -2091,7 +2110,7 @@ impl Staging {
                     }
                     Stage::Parked => {
                         if a.st[o] == St::None {
-                            a.st[o] = if matches!(was, Ans::NoRange { .. } | Ans::Mapped { .. }) {
+                            a.st[o] = if matches!(was, Ans::NoRange { .. }) {
                                 St::Lookup
                             } else {
                                 St::Unpub
@@ -2349,7 +2368,9 @@ impl Model for Staging {
                 let St::Fetch { min, .. } = a.st[usize::from(o)] else {
                     continue;
                 };
-                let hi = self.resolve(s, a, o) as usize;
+                let Some(hi) = sup(self.resolve(s, a, o)) else {
+                    continue;
+                };
                 if s.world.speed[hi] == Speed::Silent {
                     continue;
                 }
@@ -2553,7 +2574,7 @@ impl Model for Staging {
                 }
             }
             Action::Publish(o) => {
-                let hi = self.home(&s, o) as usize;
+                let hi = sup(self.home(&s, o)).expect("published at a supplier home");
                 s.world.rev[hi] += 1;
                 s.world.published |= bit(o);
                 s.world.pub_rev[usize::from(o)] = s.world.rev[hi];
@@ -2888,7 +2909,8 @@ fn too_big(bound: u8) -> Config {
 /// whatever the order of replies and the cache holds; at exactly the bound it commits. A silent
 /// supplier ends every attempt `UnstagedDependency`, never `LimitExceeded`. Declared for testing,
 /// the same object costs one fact charge and commits, and a turn that only stores a reference to
-/// it declares nothing and commits (§7.2 L2205).
+/// it declares nothing and commits (§7.2 L2205). A mutable object of another home costs one fact
+/// charge whatever its size, and a read of it is recorded `Rejected(CrossHome)` (rule 5).
 #[test]
 fn a_closure_that_does_not_fit() {
     holds("one object too big, a cache", too_big(4));
@@ -2902,6 +2924,12 @@ fn a_closure_that_does_not_fit() {
     cfg.cache = false;
     cfg.evicts = false;
     holds("tested and not read; stored and not declared", cfg);
+    let mut cfg = too_big(4);
+    cfg.objs = vec![obj(B, 9, &[1]).mutable(), obj(B, 1, &[])];
+    cfg.keys.truncate(1);
+    cfg.cache = false;
+    cfg.evicts = false;
+    holds("a mutable object larger than the bound", cfg);
 }
 
 /// A's field names `X` or `Y`, both of B; the key reads the field's object and declares `X`, and
@@ -3235,7 +3263,7 @@ fn every_staging_fault_is_found() {
             },
             K_,
         ),
-        (Fault::AnswerServesLater, awaiting(Entries::Timely), P_),
+        (Fault::AnswerServesLater, awaiting(Entries::Slow), P_),
         (Fault::RefuseNotPublished, awaiting(Entries::Timely), R_),
         (Fault::NoShedBound, silent_one(), H_),
         (
