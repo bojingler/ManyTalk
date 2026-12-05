@@ -134,6 +134,15 @@ batch reruns run in the model; the implementation keeps `maxBatch = 1`.
 - **Several groups across processes**, and fetches from another node's replica (T52: TM5 runs
   one case across processes).
 - **L2297's first part and L2275's cache of ranges** (above).
+- **TESSERA v1.6** (2026-12-05), in slices: 5k, L2296's added assertion and
+  L2300's repeat without a collection; 5l, an observation that follows an observation where
+  nothing else waits, the NoOp dropped; 5m, routing by range reservation records, a lookup's range
+  dropped when the floor refuses its answer, early shedding only for ranges the leader holds; 5n,
+  fit on what staging counted, fact charges included; 5o, a status that names its answer alone
+  (`RetiredRequest`'s disposition from the retirement evidence), the entry type
+  `PublicationObservation`, and the failing-home cases under one group; 5p, what a rebuilt voter
+  keeps of its vote; 5q, the dependency set of the own home's objects read, with a read set (hood
+  item H10). The models and the oracle follow apart (T27).
 
 ## TM6: Phase 0c
 
@@ -193,14 +202,6 @@ describe.
 
 ## Open questions on the specification's text
 
-These findings against TESSERA's text are collected for the administrator and not acted on. They
-are named in ADR-T01's notes of TM2:
-- §2.1 L910–911: a rebuilt voter's vote;
-- Appendix A's coalescing row bounds waiting attempts per key, where §6.2 bounds each group;
-- §6.2 sheds past the group bound with `QueueFull`, which L1094 lets conform only while the queue
-  is full.
-
-Answered: §2.4 L1041's "reads", raised in TM4. The administrator answered on 2026-12-04 (ADR-T01's
-notes of TM4): a retry lookup is a logged read, but §1.4 rule 5 makes it `OutcomeUnknown`, as the
-home answers. The revised text, which also names a strict read's response and a refused write's
-reason, is the administrator's; the port takes its names when it comes.
+None open. The findings against TESSERA's text that the branch collected for the administrator
+(ADR-T01's notes of TM2, TM4 and TM5) are answered by v1.6 (2026-12-05), committed unedited;
+what they ask of the port is under 'Left open by TM5'.

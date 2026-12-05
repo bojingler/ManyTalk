@@ -8,7 +8,7 @@ and the spikes of `tessera/src/Tessera-Spikes` only. Its number is the branch's 
 decisions are T1, T2, …: it gets its ADR number, and they their D-numbers, when the branch merges
 into `main`, which is its outcome (T5).
 Date: 2026-11-24
-Spec: TESSERA v1.5
+Spec: TESSERA v1.6 (v1.5's fourteenth draft until 2026-12-05)
 ([`spec/TESSERA_foundation_specification.md`](../../spec/TESSERA_foundation_specification.md))
 §0 to §2, §6.1 to §6.5, §7.1, §8, Appendix A; its reproducibility part, edition 16
 ([`spec/TESSERA-A1-edition-16.md`](../../spec/TESSERA-A1-edition-16.md)), R1 to R8; the Foundation
@@ -3377,6 +3377,26 @@ survey of the tree.
     would include an answer that showed X published. §6.2 counts only facts that nothing was
     published; the model and the port follow §6.2. The rule could say "an answer that found nothing
     published".
+
+**TESSERA v1.6 (2026-12-05).** The administrator's revisions of v1.5, its fifteenth to twenty-fourth
+drafts, answer every finding of this record still open, and v1.6, which replaces them in the
+repository, states the same rules once, with a history by topic in place of the notes of drafts: the
+fifteenth draft TM5's 1 (a failing home under one group, made at its replicas), the sixteenth the
+responses of a full general budget (TM4's L1041), the twenty-second TM2's three (what a rebuilt
+voter keeps of its term and vote; the bound on a group of waiting deliveries and `QueueFull` past
+it), the twenty-third TM4's (leases scaled in gate runs; a status names its answer, and
+`RetiredRequest` takes its disposition from the retirement evidence; the certification of one
+session in 0a; the outbox and exhaustion tests' steps; the window of a session's disposition), and
+the twenty-fourth TM5's 3 to 7, 11 to 13 and 15 to 19 (the dependency set: the own home's published
+objects that the turn read, tested or stored into; the home of a `CrossHomeTransaction` from the
+range record; the revision of the state the evaluation read; the entry type
+`PublicationObservation`; fit on what staging counted, facts included; a cached size at the bound; a
+refused lookup's range dropped and looked up again; the query cases' premises and words). The
+twentieth adds premises to early shedding: an attempt is shed only on account of an object whose
+range the leader holds. v1.6 is committed unedited; edition 16's files and `P0-default-22` are
+unchanged. What it asks of the port comes in slices 5k to 5q (ROADMAP, 'Left open by TM5'), the
+dependency set with a hood item for a read set (H10); until then profile difference 4 stands. The
+line numbers of this record and of the port cite v1.5's fourteenth draft until they are renumbered.
 
 **What the port decides itself:**
 

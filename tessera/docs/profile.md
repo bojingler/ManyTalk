@@ -145,7 +145,9 @@ record is ADR-T01 (its section G, and the notes of each milestone).
    reflection on the home's own activations can find the turn's key and lift its limit
    (ADR-019 B.12's known limit).
 4. **Dependencies.** An entry records the objects it wrote with their expected versions and what
-   its binding names; the runtime keeps no read set.
+   its binding names; the runtime keeps no read set. TESSERA v1.6 makes the
+   dependency set the own home's published objects that a turn read, tested or stored into
+   (§1.3), which needs one; slice 5q builds it (hood item H10).
 5. **Determinism** is bounded, not enforced: every effect is refused inside the turn, while
    diagnostics and shared mutable state stay readable.
 6. **Loopback only** until the security layer: a group's three voters are three processes on one
