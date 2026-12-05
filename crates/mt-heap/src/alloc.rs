@@ -1743,7 +1743,11 @@ mod tests {
         // label's MEMBER_CHUNK_WORDS (32; ADR-021 E.4 d, slice WS-A11.2); a Level 0 attempt's
         // label's LEVEL0_CHUNK_WORDS (256; ADR-022 C.4, slice M8.0); an attempt's starts at
         // ATTEMPT_CHUNK_WORDS (1 024). The newest object lies in the chunk its allocation opened
-        // when it opened one, collector stress or not, so the sizes are read from those chunks.
+        // when it opened one, collector stress or not, so the sizes are read from those chunks,
+        // each with the space's chunk size at its opening: that cap rises with the threshold at
+        // every collection, so under `MANYTALK_GC_STRESS` a chunk opened before one may hold less
+        // than the cap read at the end (slice WS-K65, a test defect: the test compared every
+        // chunk with that last cap).
         let mut h = heap(1);
         let mut roots = RootSet::new();
         let sizes = |h: &mut Heap, roots: &mut RootSet, label, first: usize| {
@@ -1753,7 +1757,9 @@ mod tests {
                 LEVEL0_CHUNK_WORDS => h.begin_level0_attempt(W0, label),
                 _ => h.begin_attempt(W0, label),
             }
-            let mut seen: Vec<(usize, usize)> = Vec::new();
+            // (start, end, the cap at its opening): no collection falls between an allocation
+            // that opens a chunk and the read after it (a stress collection comes before it).
+            let mut seen: Vec<(usize, usize, usize)> = Vec::new();
             for _ in 0..600 {
                 let k = alloc(h, roots, 6);
                 let i = h.shared.index(roots[k]);
@@ -1763,30 +1769,32 @@ mod tests {
                     .find(|c| c.contains(i))
                     .expect("the newest object's chunk");
                 assert_eq!(c.attempt, Some(label));
-                if !seen.contains(&(c.start, c.end)) {
-                    seen.push((c.start, c.end));
+                if !seen.iter().any(|&(s, e, _)| (s, e) == (c.start, c.end)) {
+                    seen.push((c.start, c.end, h.chunk_words()));
                 }
             }
             h.end_attempt(W0, label).unwrap();
             h.discard_attempt(label).unwrap();
-            seen.into_iter().map(|(s, e)| e - s).collect::<Vec<_>>()
+            seen.into_iter()
+                .map(|(s, e, cap)| (e - s, cap))
+                .collect::<Vec<_>>()
         };
+        let words = |chunks: &[(usize, usize)]| chunks.iter().map(|&(w, _)| w).collect::<Vec<_>>();
         let nested = sizes(&mut h, &mut roots, AttemptId(31), NESTED_CHUNK_WORDS);
-        assert_eq!(nested[0], NESTED_CHUNK_WORDS);
-        assert_eq!(nested[..4], [128, 256, 512, 1024]);
+        assert_eq!(nested[0].0, NESTED_CHUNK_WORDS);
+        assert_eq!(words(&nested)[..4], [128, 256, 512, 1024]);
         let member = sizes(&mut h, &mut roots, AttemptId(33), MEMBER_CHUNK_WORDS);
-        assert_eq!(member[0], MEMBER_CHUNK_WORDS);
-        assert_eq!(member[..4], [32, 64, 128, 256]);
+        assert_eq!(member[0].0, MEMBER_CHUNK_WORDS);
+        assert_eq!(words(&member)[..4], [32, 64, 128, 256]);
         let level0 = sizes(&mut h, &mut roots, AttemptId(34), LEVEL0_CHUNK_WORDS);
-        assert_eq!(level0[0], LEVEL0_CHUNK_WORDS);
-        assert_eq!(level0[..3], [256, 512, 1024]);
+        assert_eq!(level0[0].0, LEVEL0_CHUNK_WORDS);
+        assert_eq!(words(&level0)[..3], [256, 512, 1024]);
         let outer = sizes(&mut h, &mut roots, AttemptId(32), ATTEMPT_CHUNK_WORDS);
-        assert_eq!(outer[0], ATTEMPT_CHUNK_WORDS);
-        let cap = h.chunk_words();
-        for sizes in [&nested, &member, &outer] {
+        assert_eq!(outer[0].0, ATTEMPT_CHUNK_WORDS);
+        for sizes in [&nested, &member, &level0, &outer] {
             assert!(
-                sizes.windows(2).all(|w| w[1] == (w[0] * 2).min(cap)),
-                "doubling up to the chunk size: {sizes:?}"
+                sizes.windows(2).all(|w| w[1].0 == (w[0].0 * 2).min(w[1].1)),
+                "doubling up to the chunk size at each opening: {sizes:?}"
             );
         }
     }
