@@ -78,9 +78,15 @@
 //! connected component of the graph restricted to the states in which a delivery is unanswered,
 //! some fair action enabled throughout is never taken inside, so no weakly fair behaviour leaves a
 //! delivery unanswered for ever (exact under weak fairness). Witnesses (`stateright`'s `sometimes`)
-//! show that each configuration reaches the cases of §7.2 that it is for: a failure and a later
-//! `true` (L2331), the constant and a later `LimitExceeded(stagedBytes)` (L2337), one evaluation
-//! answering every delivery (L2330, L2342), a next attempt staged afresh.
+//! show that each configuration reaches the cases of §7.2 that it is for: Q2 joined to Q1, Q1
+//! failing `NotYetPublished` and Q2 answered `true` by the next attempt (L2331); Q2 joined to Q1,
+//! Q1 answered the constant and Q2 `LimitExceeded(stagedBytes)` (L2337); Q2 joined after the
+//! request and the publication and answered the constant by Q1's evaluation (L2342's repeat); one
+//! evaluation answering every delivery with `true` and one observation, or with the failure and
+//! one `NoOp` (L2331's repeats, L2330); a caller that saw X committed, failed by a deposed leader
+//! and told `Unavailable` (L2318); `Unavailable(UnstagedDependency)` answering a group alike
+//! (L2330); a next attempt staged afresh. `every_configuration_holds` checks every combination of
+//! the model's switches.
 //!
 //! # Fairness and dependencies, published (§7.8, L2784–L2788, L2813)
 //!
@@ -99,15 +105,19 @@
 //! the dependency of row 1, stated per configuration and never assumed where a case makes a
 //! supplier silent (L2813). A retry is a further delivery, which can come at any time.
 //!
-//! **Dependencies, as assumptions.** The identity authority plays no part: X's home is known. The
-//! directory names one group for each home, and a caller's delivery reaches A's leader, or, after
-//! it has been cut off, the deposed leader to which its channel is still open (§7.2 L2318). A
-//! voter's storage keeps what it acknowledged: A's log is a single committed log, and an entry of
-//! a deposed leader never commits. Every message and statement is attributed to its true sender
-//! and role (machine trust, §6.5): the answer of an observation comes from B's leader on a secure
-//! channel, and a supplier's statement that nothing is published decides nothing. A replica
-//! answers from its applied state, and a lagging follower's state can be behind B's leader. The
-//! timer's rate bound and the journal play no part.
+//! **Dependencies, as assumptions** (L2786, by name). The identity authority plays no part: X's
+//! home is known, and no ID is allocated. The directory names one group for each home, and a
+//! caller's delivery reaches A's leader, or, after it has been cut off, the deposed leader to which
+//! its channel is still open (§7.2 L2318). A voter's storage keeps what it acknowledged: A's log is
+//! a single committed log, and an entry of a deposed leader never commits. The old lineage is
+//! fenced: there is one lineage and one timeline, so rule 4 has nothing to refuse. The timer's
+//! rate bound plays no part (a deadline is an event), nor does the journal. Every message and
+//! statement is attributed to its true sender and role (machine trust, §6.5; L2788): the answer of
+//! an observation comes from B's leader on a secure channel, and a supplier's statement that
+//! nothing is published decides nothing. A replica answers from its applied state, and a lagging
+//! follower's state can be behind B's leader. `the_dependency_variant_shows_what_falls` runs the
+//! variant in which machine trust fails (an answer taken for B's leader's that a lagging follower
+//! gave) and shows (S) falling with it.
 //!
 //! # Not modelled
 //!
@@ -130,9 +140,13 @@
 //!
 //! Each [`Fault`] is a switch; `every_query_fault_is_found` finds a counterexample with each,
 //! naming the properties it breaks: L2874, L2875 (with §7.2 L2342's leader), L2873's query half,
-//! §7.2 L2322's leader that answers a failure without a `NoOp`, L2857 and L2843/L2858 as they
+//! §7.2 L2322's leader that answers a failure without a `NoOp`, L2857, L2843 and L2858 as they
 //! concern a query key, and two seeded defects of the clauses of L2811 (a failure logged as an
-//! observation; a fact about an object declared for testing alone counted for admission).
+//! observation; a fact about an object declared for testing alone counted for admission);
+//! `the_progress_fault_is_found` finds L2886's, as it concerns a query key, by the progress check
+//! alone. `the_noop_orders_what_a_home_reads_of_itself` shows that the leader of §7.2 L2322 breaks
+//! only (N) where X is of another home: the failure rests on B's observation, made after the
+//! delivery arrived, and the `NoOp` orders what the evaluation read of A itself.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -236,6 +250,15 @@ enum Fault {
     /// L2811 and §7.2 L2342, conversely: a fact about X declared for testing alone counted as one
     /// that admission rests on, so that one evaluation no longer answers both deliveries.
     TestFactRelied,
+    /// L2886, as it concerns a query key: the members that an evaluation could not serve left to
+    /// wait for a further delivery (a retry that is never answered unless its caller sends
+    /// another).
+    NoNextAttempt,
+    // The variant in which a dependency's assumption fails (§7.8, L2786: "one variant in which the
+    // assumption fails, to show which guarantee falls with it"); no fault of the home.
+    /// Machine trust fails (L2788, §6.5): the answer of an observation that A takes for B's
+    /// leader's comes from a follower whose applied state lags X's publication. (S) falls with it.
+    AnswerFromFollower,
 }
 
 #[derive(Clone, Debug)]
@@ -378,6 +401,8 @@ enum Phase {
     Staging,
     /// Evaluated: its entry proposed and unresolved (or, under `FailWithoutNoOp`, answered).
     Proposed,
+    /// Its members wait for a further delivery (only under `NoNextAttempt`).
+    Idle,
 }
 
 /// A member of the group of the query key's attempt in progress, as the leader keeps it (§6.2,
@@ -491,6 +516,9 @@ enum Action {
     Request,
     /// B's leader makes the observation, an entry of B.
     Observe,
+    /// The answer comes, as B's leader's, from a follower that lags (only under
+    /// `AnswerFromFollower`).
+    ObserveStale,
     /// The observation's answer arrives at A.
     Answer,
     /// The attempt's staging deadline passes with C's reply outstanding.
@@ -721,6 +749,9 @@ impl Queries {
                 next.y = a.y;
                 next.carried = true;
             }
+            if self.fault(Fault::NoNextAttempt) {
+                next.phase = Phase::Idle;
+            }
             s.world.afresh += 1;
             s.ld.atts.push(next);
         }
@@ -796,7 +827,7 @@ impl Model for Queries {
                             out.push(Action::Evaluate(a.id));
                         }
                     }
-                    Phase::Proposed => {}
+                    Phase::Proposed | Phase::Idle => {}
                 }
             }
             if s.ld.req.is_none() && s.ld.atts.iter().any(|a| a.x == XSt::Await) {
@@ -807,7 +838,12 @@ impl Model for Queries {
             }
         }
         match &s.ld.req {
-            Some(Req { obs: None, .. }) => out.push(Action::Observe),
+            Some(Req { obs: None, .. }) => {
+                out.push(Action::Observe);
+                if self.fault(Fault::AnswerFromFollower) && s.world.x_pub {
+                    out.push(Action::ObserveStale);
+                }
+            }
             Some(Req { obs: Some(_), .. }) => out.push(Action::Answer),
             None => {}
         }
@@ -861,6 +897,9 @@ impl Model for Queries {
                         late: a.phase == Phase::Proposed,
                         ..m
                     });
+                    if a.phase == Phase::Idle {
+                        a.phase = Phase::Queued;
+                    }
                 } else {
                     let a = self.attempt(&mut s, vec![m]);
                     s.ld.atts.push(a);
@@ -929,6 +968,13 @@ impl Model for Queries {
                 }
                 if let Some(req) = s.ld.req.as_mut() {
                     req.obs = Some((n, s.world.x_pub));
+                }
+            }
+            Action::ObserveStale => {
+                s.world.obs += 1;
+                let n = s.world.obs;
+                if let Some(req) = s.ld.req.as_mut() {
+                    req.obs = Some((n, false));
                 }
             }
             Action::Answer => {
@@ -1118,7 +1164,8 @@ impl Queries {
             | Action::ReplyX { lagger: true, .. }
             | Action::Publish
             | Action::Learn
-            | Action::Depose => false,
+            | Action::Depose
+            | Action::ObserveStale => false,
         }
     }
 
@@ -1687,5 +1734,58 @@ fn the_noop_orders_what_a_home_reads_of_itself() {
     eprintln!(
         "FailWithoutNoOp, X of B: only {N_} breaks ({} states)",
         found.states
+    );
+}
+
+/// L2886, as it concerns a query key: a leader that leaves the members an evaluation could not
+/// serve to wait for a further delivery breaks no safety property, and the progress check finds
+/// the delivery that no attempt answers.
+#[test]
+fn the_progress_fault_is_found() {
+    let mut cfg = joined_after_publication(Kind::Test);
+    cfg.fault = Some(Fault::NoNextAttempt);
+    let started = std::time::Instant::now();
+    let found = safety(cfg.clone());
+    assert!(
+        found.broken.is_empty(),
+        "NoNextAttempt breaks no safety property: {:?}",
+        found.broken
+    );
+    let p = progress(&Queries { cfg });
+    assert!(
+        !p.stuck.is_empty(),
+        "NoNextAttempt: the progress check must find a delivery left unanswered ({} states)",
+        p.states
+    );
+    eprintln!(
+        "NoNextAttempt: {} fair component(s) among {} states leave a delivery unanswered ({:.1?})",
+        p.stuck.len(),
+        p.states,
+        started.elapsed()
+    );
+}
+
+/// L2786–L2788: the variant in which a dependency's assumption fails, and the guarantee that falls
+/// with it. Where an answer that A takes for B's leader's comes from a follower that lags X's
+/// publication (machine trust, §6.5), a caller that saw X published is told that it is not (S).
+/// The model's other dependencies (the identity authority, the journal, the fenced lineage) carry
+/// nothing of its properties, and a voter's storage is the 0a model's.
+#[test]
+fn the_dependency_variant_shows_what_falls() {
+    let mut cfg = joined_after_publication(Kind::Test);
+    cfg.lagging = true;
+    cfg.fault = Some(Fault::AnswerFromFollower);
+    let checker = Queries { cfg }
+        .checker()
+        .finish_when(HasDiscoveries::AnyOf([S_].into_iter().collect()))
+        .spawn_bfs()
+        .join();
+    assert!(
+        checker.discovery(S_).is_some(),
+        "an answer from a lagging follower must break {S_}"
+    );
+    eprintln!(
+        "AnswerFromFollower: {S_} falls ({} states)",
+        checker.unique_state_count()
     );
 }
