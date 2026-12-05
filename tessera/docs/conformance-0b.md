@@ -1,0 +1,167 @@
+# Conformance report: Phase 0b (its staging half)
+
+TESSERA §7 asks a conformance report to identify what it claims and on what it rests. This is the
+port's report for Phase 0b, the second of Phase 0's three steps (§7.1): other homes, and the trust
+layer. It claims the first half, the homes and their staging; the trust layer is milestone TM7's
+and is named below as not built. Its runs are those of milestone TM5 (2026-12-04 and 05). The
+report for Phase 0a is [conformance-0a.md](conformance-0a.md); a step's report claims what its
+step and the steps before it assign (§7.1, "What a step claims"), so this one claims 0a's as well,
+under the same differences.
+
+**This report is a claim about one implementation**, the port of TESSERA to ManyTalk on the branch
+`TESSERA`. It makes no claim of performance (§7.9), and nothing here shows that two
+implementations interoperate: no second implementation has been checked against this one.
+
+## The claim
+
+Phase 0b's staging half, under the profile MT-P0-1, version 2 ([profile.md](profile.md)), with the
+differences the profile states, among them three that bound the claim:
+
+- **The trust layer's part of 0b is not built** (T38; difference 25). There is no enrollment,
+  renewal, key rotation, revocation, exclusion or re-attestation, and no floor statement after the
+  first. A supplier's statement and an observation answer are TS-0 records under the supplier
+  machine's credential, which signs nothing; a rise of the floor is the stub suite refusing a
+  signer from a point on. §6.5's rules for 0b, the signed statements of staging among them, and
+  §7.10's two-peer run are not claimed; they come with milestone TM7.
+- **`CodeControl` and resident code are not built**, as in 0a (difference 19).
+- **Across processes every home of a deployment is in one group** (T52; difference 26). Two
+  groups, a supplier's group down while the staging home's is up, and fetches from another node's
+  replica run in the simulated world (T50).
+
+Within that scope it claims what §7.1 assigns to Phase 0b's first half: more than one home in a
+group; declared cross-home dependencies and their staging, with observations of publication and
+early shedding (§1.2, §2.3), lookups at the identity authority (§1.2 rule 5), the optional cache
+(§1.2 rule 8) and queries with declared dependencies (§2.3); and row 1 of §2.5 for work that
+declares dependencies (§7.1, "What a step claims"). Its gate is the staging model of §7.8 (below).
+Phase 0 conformance is not claimed: it is claimed only at the end of 0c.
+
+## The profile
+
+| | |
+|---|---|
+| Profile | MT-P0-1, version 2 ([profile.md](profile.md)) |
+| Trust suite | TS-0 (difference above) |
+| Reproducibility part | edition 16, as [conformance-0a.md](conformance-0a.md) names it under its three hashes, without `TIS-1`, and the port's edition MT-1 ([edition.md](edition.md)) `e3b8454779731020975eda9d832d05f6e1da3bc86af69d5d92ad056431048d1c6e58bf2310b461ce03015e8dcdaadf9b`, unchanged since version 1 |
+| Staging values | Appendix A's: 1 MiB staged bytes a binding, 256 bytes a fact, four staging places, a deadline of 10 s, a fetch window of 16, the cache off unless a configuration sets it; `k` 478 (difference 24). The gate staging scale, 256 KiB with four places, where §7.2 names it; every other scale a case uses is reported in the profile's 'Gate runs' |
+
+## The fault budget and the dependencies
+
+As for 0a ([conformance-0a.md](conformance-0a.md)): one voter domain of each group of three, the
+identity authority a single instance with no budget of its own, storage, timers and the fencing
+machinery of mechanism 3. What 0b adds:
+
+- **Supplier homes.** A staging home is supplied by the replicas of the declared objects' homes
+  (§1.2 rule 4). A supplier that is slow or silent costs the attempts that declare its objects
+  their staging, `NotAdmitted(UnstagedDependency)` at the deadline, and never another key's place
+  or progress (§1.2 rules 6 and 8; §2.5 row 1). Evidence: `TesseraStagingTimeTest`,
+  `TesseraProbeTest` and `TesseraSeveralGroupsTest`, whose second group can be down.
+- **The identity authority** answers lookups of OIDs in no reserved range (§1.2 rule 5). An outage
+  delays the attempts that await a lookup and nothing else (`TesseraLookupTest`); across
+  processes a lookup rides the node's connection to the authority's process and is asked again on
+  each new one (difference 27).
+- **The directory**: static, from home to group; one group across processes, two in one simulated
+  configuration.
+- **Machine trust**: under TS-0 a supplier's answer is taken by its structure and its machine's
+  identity. The staging and query models each show, as a variant, what falls when machine trust
+  fails (§7.8 L2788).
+
+## Clock-rate and staging assumptions
+
+0a's (the timer's rate bound 1.01, ε = 0.01, the leases), and the staging deadline on the leader's
+monotonic timer, 10 s from the start of each pass of an attempt's staging, scaled in the cases the
+profile lists. A place is held no longer than the deadline while its attempt is still fetching
+(§7.8 L2801, L2802), as the staging model checks in every reachable state and
+`TesseraStagingTimeTest` asserts of each run.
+
+## Models and checkers
+
+Each is written apart from the implementation (T27), in Rust, and runs with `cargo test -p
+mt-conformance` ([checker.md](checker.md)).
+
+- **The staging model of §7.8, the gate of 0b** (`tessera_staging_model.rs`, on `stateright`):
+  one staging home, two supplier homes and the identity authority, with places, the queue, the
+  deadline, rises of the floor, probes, the cache, a change of leader, publications and
+  reservations as events. It checks in every reachable state what [checker.md](checker.md) lists
+  (L2795–L2809), and progress for every key under weak fairness. §7.1's third first run is among
+  its cases: every staging place taken (L2802), invalidated evidence (L2798) and a read chosen by
+  local state (L2796). Each staging fault of L2848–L2857 and L2869–L2873, and further faults of
+  L2883–L2923, is a switch whose run yields a counterexample. Its 19 tests pass in 15 s.
+- **The query model** (`tessera_query_model.rs`): queries with declared dependencies (L2810) and
+  the joined query after a publication (L2811), every combination of its switches, its faults
+  seeded. Its 10 tests pass in 15 s.
+- **The oracle of §7.2 in the history format's version 3** ([history-format.md](history-format.md)):
+  each home checked over its own entries and invocations, the homes bound by one log; declared
+  dependencies read, encoded and compared; observations of publication in their home's log; a
+  rejection `NotYetPublished` or `ObjectGone` naming another home decided from that home's log. Its
+  own 121 tests pass: histories accepted, and histories seeded with defects.
+- **0a's model and the run's fence oracle**, as in 0a.
+
+## What was tested
+
+The commit that carries this text, on the branch `TESSERA`, under one full `scripts/check.sh` on
+its exact tree before it was pushed (the branch's rule, T21, T33):
+
+- every test of the project from its files under both of ManyTalk's executors: 559 tests, 522
+  passed and 37 skipped under the reference executor, 558 passed and 1 skipped under the parallel
+  one with 15 workers and with 2 (the reference executor's 36 extra skips are the node and
+  authority loops' cases, which run in real time; the one skip under both is a power loss, which
+  cannot be injected into real files);
+- on simulated groups, 119 tests in TM5's twenty classes: several homes in one group, two groups
+  on three machines, declared dependencies and their staging, the deadline, probes and early
+  shedding, observations of publication and their rounds under load, awaiting publication and
+  lookups, the fetch window, the cache, a rise of the floor, a misstating supplier, a change of
+  leader during staging, and queries with declared dependencies, joined and from a deposed leader.
+  Their histories are not all decided by the oracle (below, 'What the oracle does not decide
+  yet');
+- across processes, `staging_across_homes` (TM5's slice 5i3) beside 0a's cases: three node
+  processes, each a replica of two homes of one group, and the identity authority's process. At
+  the second home three requests declare for reading an item the first home published, staged
+  from the leader's own replica of it; an OID of the first home under which nothing is published,
+  observed there; and an OID of a home never issued, looked up at the authority's process. Each
+  commits. A fourth request's reply is lost and its leader killed; the retry commits once. The
+  oracle accepted its history in version 3 in each of its runs;
+- in one image, the node loops of two homes stage a read, an observation and, under leases, a
+  lookup (`TesseraSeveralHomesNodeLoopTest`, `TesseraLeasedSeveralHomesNodeLoopTest`).
+
+## What the oracle does not decide yet
+
+`export_histories.py --every` writes the history of every simulated group case: 151 of
+2026-12-05, of which the oracle accepts every one of Phase 0a's 77 cases and 10 of TM5's 74. It
+decides none of the other 64, and none of its findings in them points at the implementation:
+
+- **59 use operations no operation specification defines.** The staging cases run the shop's
+  publications of shelves and chains and the reads of them (`publishCatalogue:of:`, `labelOf:`,
+  `publishChainOf:`, `sumAlong:`, `keep:` and some fifteen others), which `shop-1` does not hold.
+  The oracle refuses such a history as one it cannot decide (`unsupported`), and a query's failure
+  it cannot compute is then also unexplained. Six of them are also of two groups (below).
+- **5 more are of two groups only.** The simulated world writes its first group's history
+  ([history-format.md](history-format.md)), with the invocations the case made at the second
+  group's home but not that group's log; four are refused for the second group's keys, and one,
+  written in version 2 since the first group has one home, holds a refusal
+  (`UnstagedDependency`) that version 2 cannot hold.
+
+What decides these cases instead is each case's own assertions, under both executors, and the
+staging model's checks of the same properties. An operation specification for the staging cases,
+which fixes the order in which a published graph's objects take their OIDs, and a format for a
+world of several groups are the next work on the checker, written apart as before (T27).
+
+## Disabled
+
+Everything Appendix A disables (migration, deletion, `ProtectedInputsOnly`, retained history,
+forks, production dispatch, restore activation, Appendix B); of Phase 0b, the trust layer
+(enrollment, renewal, key rotation, floor rises by statement, revocation, exclusion,
+re-attestation, the signed statements of staging) and the evidence bound and dependency sets
+beyond one statement a bundle; and everything of Phase 0c: certified coverage, retired ranges,
+horizons, pins, the bound on retirement records and the outbox lifecycle against the journal and
+the recipient.
+
+## Unresolved limitations
+
+The differences [profile.md](profile.md) lists, among them those above; across processes, one
+group and one case. What the oracle cannot see is named in [checker.md](checker.md), 'Not yet
+checked': the requests for observations of publication and their answers are in no entry, so
+their timing (L971, L972) is checked by the models and the simulated cases, not in histories; a
+strict query's `NotYetPublished` naming another home is not decided; and 64 of TM5's simulated
+histories are not decided yet (above). The findings against the
+specification's text that the branch has sent to the administrator are listed in the design
+record (ADR-T01).

@@ -9,7 +9,7 @@ and commands, the branch's hood items H1 to H13 —, which goes into ManyTalk's 
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
 
-## TM5 — Phase 0b's staging, several homes (in progress)
+## TM5 — Phase 0b's staging, several homes (2026-12-05)
 
 The staging half of Phase 0b, with several homes in a group and several groups in the simulated
 world (decisions T49 to T52; ADR-T01's notes of TM5).
@@ -708,6 +708,20 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   catalogue and an observation of an unpublished OID across homes, and
   `TesseraLeasedSeveralHomesNodeLoopTest` runs them again under leases with a lookup at the
   authority's process.
+
+### TM5's close-out (slice 5z)
+
+- **Phase 0b's staging half is claimed** in a conformance report,
+  [docs/conformance-0b.md](docs/conformance-0b.md), under the port's profile **MT-P0-1 version 2**
+  ([docs/profile.md](docs/profile.md)). Version 2 enables Phase 0b's staging values at Appendix
+  A's values, changes no value of version 1, and adds differences 25 to 27: the trust layer's half
+  of 0b not built (TM7), every home of a deployment in one group across processes (T52), and a
+  lookup across processes on the node's connection to the authority.
+- The oracle written apart accepts every history of Phase 0a's 77 simulated cases and 10 of
+  TM5's 74; the other 64 use the staging cases' operations, which no operation specification of
+  the format defines yet, or are worlds of two groups, which the format's version 3 cannot hold.
+  No finding in them points at the implementation; the report says so, and the ROADMAP names the
+  checker's next work.
 
 ### Staging across processes (slice 5i3)
 

@@ -4251,6 +4251,16 @@ is published'): the item is fetched, the unpublished OID observed at the first h
 home never issued looked up. The caller takes the homes' configurations from the facts the
 authority's process answers, since the history's header names every home's first reservations.
 
+**TM5's close-out (2026-12-05; T49 to T52).** TM5 claims Phase 0b's staging half under MT-P0-1
+version 2, in `tessera/docs/conformance-0b.md`; the trust layer's half is TM7's. Its gate, §7.8's
+staging model, passes with §7.1's third first run among its cases. Exporting every simulated group
+case's history showed that the oracle decides 10 of TM5's 74 cases: the staging cases run the shop's
+publications of shelves and chains and the reads of them, which no operation specification defines,
+and the worlds of two groups write their first group's history with the second group's invocations.
+The report states this rather than drop the cases from the export; an operation specification that
+fixes the order in which a published graph's objects take their OIDs, and a format of several
+groups, are the checker's next work.
+
 **§7.8's staging model (2026-12-05; T27).** `crates/mt-conformance/tests/tessera_staging_model.rs`
 is the executable model of §7.8's staging progress (L2792–L2813) on `stateright`, written by an
 agent from the specification alone beside the 0a model. One staging home admits a few keys

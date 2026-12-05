@@ -27,7 +27,10 @@ history. TM4, Phase 0a, is complete (2026-12-04; ADR-T01's notes of milestone TM
 under the port's profile MT-P0-1 ([docs/profile.md](docs/profile.md)) in the conformance report
 [docs/conformance-0a.md](docs/conformance-0a.md), with retirement and the ledger of elapsed time,
 session lifetime, compaction, the profile's bounds and fencing mechanism 3. TM5, Phase 0b's
-staging, is under way: several homes share one group (with the history format's version 3 and the
+staging half, is complete (2026-12-05; ADR-T01's notes of milestone TM5): it is claimed under the
+profile's version 2 in the conformance report
+[docs/conformance-0b.md](docs/conformance-0b.md), the trust layer's half waiting for TM7.
+Several homes share one group (with the history format's version 3 and the
 checker for it), a request declares what it reads at other homes, and a replica supplies what a
 stager fetches as a closure bundle under a statement of type 14, which a home's leader verifies
 and stages before the turn, within its staging places, bound and deadline, and the turn reads
@@ -63,7 +66,9 @@ as a request is, failing as a turn would be recorded, or answered `Unavailable` 
 declares cannot be staged or does not fit; one evaluation serves the deliveries of a query key
 that arrived before every fact it relied on, which could have changed, was requested, and the
 others are served by the key's next attempt, staged afresh; a supplier whose answer states
-another recovery lineage or timeline is refused, even signed.
+another recovery lineage or timeline is refused, even signed; and across processes three node
+processes run a replica of each of two homes of one group and stage across them, a lookup going
+to the identity authority's process, through a lost reply and its leader's crash.
 The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):

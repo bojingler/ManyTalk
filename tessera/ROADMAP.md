@@ -13,7 +13,7 @@ specification is
 Phases 1 to 3 (an authority home, moves, distributed GC, retained history, forks) and its
 Appendix B are beyond this plan's horizon.
 
-## Where it stands (2026-12-04)
+## Where it stands (2026-12-05)
 
 - TM0 to TM4 are complete. TM4 claims Phase 0a under the port's profile MT-P0-1
   ([docs/profile.md](docs/profile.md)), with the two differences it states (T38): the ledger of
@@ -23,7 +23,7 @@ Appendix B are beyond this plan's horizon.
   says what was tested; the checker written apart accepts the history of every simulated group
   case and of both gate runs across processes. The pages and the plugin teach modelling, requests,
   testing and running nodes, and the plugin's examples are checked in the project's image.
-- TM5 is under way (from 2026-12-04): Phase 0b's staging, with several homes in a group and
+- TM5 is complete (2026-12-04 to 05): Phase 0b's staging, with several homes in a group and
   several groups in the simulated world (T49 to T52). Built: several homes in one group with the
   history format's version 3 and its checker (slice 5a), declarations in requests and the supplier
   of closure bundles (slices 5b1, 5b2), staging at the leader with its staged-byte bound, places
@@ -63,8 +63,11 @@ Appendix B are beyond this plan's horizon.
   §7.8's query model, written apart as well, checks the query cases (L2810, L2811). A node
   process runs a replica of each home of its group (5i1) and stages across them, with lookups at
   the authority's process (5i2); a staged read, an observation and a lookup commit across
-  processes through a leader's crash, the checker accepting the history (5i3). Next: TM5's
-  close-out (the profile's version 2, the conformance statement for 0b).
+  processes through a leader's crash, the checker accepting the history (5i3). TM5 claims Phase
+  0b's staging half under the profile's version 2
+  ([docs/conformance-0b.md](docs/conformance-0b.md)), the trust layer's half waiting for TM7;
+  the checker written apart does not decide most of TM5's simulated histories yet (below,
+  'Left open by TM5').
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
@@ -76,7 +79,7 @@ Appendix B are beyond this plan's horizon.
 | TM2 | Three replicas, simulated in one image | §8's decisive test, the election cases, §2.2's crash case | done 2026-12-01 |
 | TM3 | Three processes on one machine | §8's decisive test across processes | done 2026-12-02 |
 | TM4 | Phase 0a complete | §7.2 and §7.3 for 0a | done 2026-12-04 |
-| TM5 | Phase 0b's staging: several homes | §7.8's staging model; §7.2's staging cases | in progress |
+| TM5 | Phase 0b's staging: several homes | §7.8's staging model; §7.2's staging cases | done 2026-12-05 |
 | TM6 | Phase 0c | the outbox lifecycle against the test journal and recipient | |
 | TM7 | The security layer (§6.5) | the `TS` vectors, the two-peer run of §7.10 | |
 | TM8 | The merge with `main` | one full check on the exact tree; the hood as separate commits | the administrator's call |
@@ -120,6 +123,17 @@ this order:
 §7.2's staging cases come with these, among them those moved here by name: `UndeclaredRead` from
 a deposed leader, and a leader replaced between an attempt's staging and its evaluation. The
 batch reruns run in the model; the implementation keeps `maxBatch = 1`.
+
+## Left open by TM5
+
+- **The checker for TM5's simulated histories** ([docs/conformance-0b.md](docs/conformance-0b.md),
+  'What the oracle does not decide yet'): an operation specification for the staging cases'
+  shop, which fixes the order in which a published graph's objects take their OIDs, so that the
+  oracle computes `labelOf:`, `sumAlong:`, `keptLabelsAnd:` and the others again; and a history
+  format for a world of several groups, a log for each. Both written apart (T27).
+- **Several groups across processes**, and fetches from another node's replica (T52: TM5 runs
+  one case across processes).
+- **L2297's first part and L2275's cache of ranges** (above).
 
 ## TM6: Phase 0c
 

@@ -1,18 +1,30 @@
-# The port's execution profile, MT-P0-1 (version 1)
+# The port's execution profile, MT-P0-1 (version 2)
 
 TESSERA asks an implementation to publish a versioned execution profile before it runs Phase 0
 (§1.3). This is the port's: `P0-default-22`'s sizing (Appendix A) with every difference the port
 makes, and a reproducibility part of edition 16 with the port's own edition beside it. The values
 in force are `TesseraProfile`'s, one method each, named after Appendix A's row. A value changes
-only by a new version of this profile, never in place (§0.5).
+only by a new version of this profile, never in place (§0.5). Version 1 was Phase 0a's; version 2
+is Phase 0b's, and says below what it changes.
 
 | | |
 |---|---|
-| Profile | MT-P0-1, version 1, of 2026-12-03 (the branch TESSERA, milestone TM4) |
+| Profile | MT-P0-1, version 2, of 2026-12-05 (the branch TESSERA, milestone TM5); version 1 of 2026-12-03 (milestone TM4) was Phase 0a's |
 | Sizing part | Appendix A's `P0-default-22`, with the differences below |
 | Reproducibility part | edition 16 (Appendix A.1) without `TIS-1`, and the port's edition MT-1 ([edition.md](edition.md)) |
-| Trust suite | TS-0, the open stub suite: it checks structure and identities and signs nothing (difference 18) |
-| Fault budget | one voter domain of the one group of three voters; the identity authority's, for an outage longer than the leases a quorum holds (§6.4.3) |
+| Trust suite | TS-0, the open stub suite: it checks structure and identities and signs nothing (differences 18 and 25) |
+| Fault budget | one voter domain of each group of three voters (one group; two in one gate configuration, below); the identity authority's, for an outage longer than the leases a quorum holds (§6.4.3) |
+
+## What version 2 changes
+
+Version 2 enables what Phase 0b's staging needs (§7.1) and changes no value that version 1
+published. In the sizing part, the row that held Phase 0b's values as not enabled gives way to
+Appendix A's: the staged-byte bound and the fact charge, the staging places, the optional staging
+cache (off unless a home's configuration sets it), the fetch window and the staging deadline, and
+`k`, the OIDs one request for observations of publication or one lookup names, which is the
+port's (difference 24). The evidence bound and dependency sets stay not enabled: a supplier signs
+one statement a bundle. Differences 24 to 27 are new, and the gate runs report the scales of
+TM5's cases and one configuration of two groups (below).
 
 ## The reproducibility part
 
@@ -178,6 +190,19 @@ record is ADR-T01 (its section G, and the notes of each milestone).
     at the binding bound declares at 22 bytes each, and §2.3's "The OIDs that an attempt declares
     always fit" would fail. A request crosses actors as an object and is never encoded, so `k` is
     the port's accounting (TM5's slice 5e5b).
+25. **The trust layer's part of 0b is not built** (T38): no enrollment, renewal, key rotation,
+    revocation, exclusion or re-attestation, and no floor statement after the first. A supplier's
+    statement and an observation answer are TS-0 records under the supplier machine's credential,
+    which signs nothing; a rise of the floor is the stub suite refusing a signer from a point on
+    (TM5's slice 5g). Across processes a node builds its machine credential from the deployment's
+    facts, as the identity authority would issue it, in place of enrolling (TM5's slice 5i2).
+26. **Across processes every home of a deployment is in one group** (T52): a node runs a replica
+    of each, and a stager is supplied by its node's own replica of the other home, which is a
+    replica of the same group. Fetches between groups, and between the replicas of a group on
+    different nodes, run in the simulated world only (T50).
+27. **A lookup across processes** rides the node's connection to the identity authority's
+    process, which holds its lease (TM5's slice 5i2): the authority's answer reaches the stager
+    once that connection is up, and is asked again on each new one.
 
 ## Gate runs
 
@@ -218,3 +243,5 @@ goes beyond `P0-default-22`'s one group (T50): `TesseraSeveralGroupsTest`'s simu
 two groups of three voters on the same three machines, so that a supplier's group can be down while
 the staging home's is not; its second group's voters hold no leases, since the identity authority's
 genesis names one group.
+Across processes, `staging_across_homes` (TM5's slice 5i3) runs two homes of one group at the
+profile's staging values, under leases of 20 s.
