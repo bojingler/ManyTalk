@@ -1,14 +1,16 @@
-//! Supervision over real processes (ADR-035 J.6; the administrator's decision D122: J4 (a), J5
-//! (b); slice WS-RJ2): `manytalk mcp` runs its image in a child process of the same binary and
-//! restarts it — a child killed in the middle of a call (the call answered with the restart and
-//! the unit the journal recovered to, the old workspace's handle closed, the next call served, the
-//! lock still the parent's), a hung child (`SIGSTOP`: no line comes; the kill and the restart),
-//! the restart limit (three within ten minutes; the fourth crash answered and the command ended),
-//! and the crash edge WS-CC2 found (a start by hand after a crash no longer ends the session
-//! before a reply carried the recovery's offer). `serve --project --mcp` restarted keeps its port
-//! and both tokens. `--open` opens the browser once — a stub opener (`MANYTALK_OPEN_STUB`), never
-//! a browser —, neither a restarted child nor a rewound image opening it again (slice WS-CC3).
-//! Standard library only (ADR-007): JSON is matched as text.
+//! Supervision over real processes (ADR-035 J.6; the administrator's decision D122: J4 (a), J5 (b);
+//! slice WS-RJ2): `manytalk mcp` runs its image in a child process of the same binary and restarts
+//! it — a child killed in the middle of a call (the call answered with the restart and the unit the
+//! journal recovered to, the old workspace's handle closed, the next call served, the lock still
+//! the parent's), a hung child (`SIGSTOP`: no line comes; the kill and the restart), a child that
+//! never begins its stop after the end of the input (slice WS-K63: killed within the limit `stop`,
+//! the lock released; calls queued behind the end all answered and landed; a signal after the end
+//! bounding only the time without progress), the restart limit (three within ten minutes; the
+//! fourth crash answered and the command ended), and the crash edge WS-CC2 found (a start by hand
+//! after a crash no longer ends the session before a reply carried the recovery's offer). `serve
+//! --project --mcp` restarted keeps its port and both tokens. `--open` opens the browser once — a
+//! stub opener (`MANYTALK_OPEN_STUB`), never a browser —, neither a restarted child nor a rewound
+//! image opening it again (slice WS-CC3). Standard library only (ADR-007): JSON is matched as text.
 
 mod common;
 
@@ -660,6 +662,320 @@ fn a_hung_child_is_killed_and_restarted() {
     let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
     assert!(status.success(), "{status:?}\n{errors}");
     assert!(errors.contains("manytalk mcp: the image hung"), "{errors}");
+}
+
+/// Slice WS-K63: after the end of its input the parent waits for an idle child's stop within a
+/// bound. A child that serves on idle — its health lines coming, every call answered — and never
+/// begins its stop (a debug build's `MANYTALK_SUPERVISED_IGNORES_STOP=1`: it takes no stop from
+/// its parent's line) is killed once `stop` (2 s here) passed since the end, said on standard
+/// error, and the command exits 1 with its lock released, so that the next start writes the
+/// project; before, the parent waited for it without end. That next start, under the same short
+/// `stop` and without the knob, still stops cleanly at the end of its input. A release build reads
+/// no knob: there the test is skipped.
+#[test]
+fn a_child_that_never_begins_its_stop_is_killed_within_the_bound() {
+    if !cfg!(debug_assertions) {
+        println!("skipped: MANYTALK_SUPERVISED_IGNORES_STOP is a debug build's");
+        return;
+    }
+    let Some(project) = shapes("no-stop") else {
+        return;
+    };
+    let lock = project.join("build/mcp.lock");
+    let mut command = manytalk();
+    command
+        .env("MANYTALK_SUPERVISOR_LIMITS", "stop=2")
+        .env("MANYTALK_SUPERVISED_IGNORES_STOP", "1");
+    let mut mcp = Mcp::spawn_with(command, &project_args(&project));
+    mcp.initialize();
+    let info = mcp.ask(1, &call(1, "image_info", "{}"));
+    assert!(
+        info.contains("\"isError\":false") && info.contains("\"readOnly\":null"),
+        "{info}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap().trim(),
+        mcp.pid().to_string()
+    );
+    let child = mcp.child_pid(1);
+    let ended = Instant::now();
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    let took = ended.elapsed();
+    println!("killed {} ms after the end of the input", took.as_millis());
+    assert_eq!(status.code(), Some(1), "{errors}");
+    assert!(
+        errors.contains("idle after the end of the input, it did not begin its stop within 2 s"),
+        "{errors}"
+    );
+    assert!(
+        took >= Duration::from_secs(2),
+        "not before the bound: {took:?}"
+    );
+    assert!(took < Duration::from_secs(20), "within the bound: {took:?}");
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap(),
+        "",
+        "the lock is released"
+    );
+    #[cfg(unix)]
+    {
+        let alive = Command::new("/bin/kill")
+            .args(["-0", &child.to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!alive.success(), "the child {child} is gone");
+    }
+    #[cfg(not(unix))]
+    let _ = child;
+    let mut command = manytalk();
+    command.env("MANYTALK_SUPERVISOR_LIMITS", "stop=2");
+    let mut next = Mcp::spawn_with(command, &project_args(&project));
+    next.initialize();
+    let info = next.ask(1, &call(1, "image_info", "{}"));
+    assert!(
+        info.contains("\"readOnly\":null"),
+        "the next start writes: {info}"
+    );
+    next.close();
+    let (status, _, errors) = next.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(!errors.contains("did not begin its stop"), "{errors}");
+}
+
+/// `count` `save_method` calls of `Shape`'s `k63queued<n> ^ <n>`, ids from 100, one per line; the
+/// second half carries a fraction in its `_meta` (slice WS-K63's re-review: the parent's reader
+/// refused one, and the call went untracked).
+fn queued_saves(workspace: &str, count: u32) -> String {
+    let mut batch = String::new();
+    for n in 0..count {
+        let meta = if n < count / 2 {
+            ""
+        } else {
+            r#","_meta":{"k63":1.5}"#
+        };
+        batch.push_str(&format!(
+            r#"{{"jsonrpc":"2.0","id":{},"method":"tools/call","params":{{"name":"save_method","arguments":{{"workspace":"{workspace}","class":"Shape","side":"instance","source":"k63queued{n} ^ {n}","category":"k63","base":"absent"}}{meta}}}}}"#,
+            100 + n
+        ));
+        batch.push('\n');
+    }
+    batch
+}
+
+/// Slice WS-K63's review and re-review: calls queued behind the end of the input are all answered
+/// and all land, however long they take beside the bound. Twelve `save_method` calls go in one
+/// write — the last six with a fraction in their `_meta` —, then a request whose id is `true` and
+/// a line that is no JSON, and the input ends at once, `stop` at 1 s: the child works through them
+/// for longer than that, owing answers all the while, so the bound never counts; every save is
+/// answered without error, the last two lines are answered under `id` null, the command exits 0 (a
+/// clean stop, the journal's `stop` line written), and the next start recovers nothing and finds
+/// every method in the sources. Before the review's fix the bound counted from the end while the
+/// child served and killed it in the middle of the queue; before the re-review's, it took the
+/// saves with a fraction for no calls at all and killed the child working on them. Either way the
+/// next start recovered as after a crash, taking back saves already answered as done.
+#[test]
+fn calls_queued_behind_the_end_of_the_input_all_land() {
+    let Some(project) = shapes("queued-saves") else {
+        return;
+    };
+    let count = 12;
+    let mut command = manytalk();
+    command.env("MANYTALK_SUPERVISOR_LIMITS", "stop=1");
+    let mut mcp = Mcp::spawn_with(command, &project_args(&project));
+    mcp.initialize();
+    let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+    let workspace = json_string(&opened, "workspace").expect("a handle");
+    let mut batch = queued_saves(&workspace, count);
+    batch.push_str("{\"jsonrpc\":\"2.0\",\"id\":true,\"method\":\"ping\"}\n{not json\n");
+    let stdin = mcp.stdin.as_mut().expect("standard input is open");
+    stdin.write_all(batch.as_bytes()).unwrap();
+    stdin.flush().unwrap();
+    let ended = Instant::now();
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(PATIENCE);
+    println!(
+        "{count} queued saves: exit {:?} {} ms after the end of the input",
+        status.code(),
+        ended.elapsed().as_millis()
+    );
+    for n in 0..count {
+        let id = 100 + n;
+        let answer = lines
+            .iter()
+            .find(|line| is_response_to(line, id))
+            .unwrap_or_else(|| panic!("save {id} was not answered; standard error:\n{errors}"));
+        assert!(answer.contains("\"isError\":false"), "{answer}");
+    }
+    let null_answers = lines
+        .iter()
+        .filter(|line| line.contains("\"id\":null"))
+        .count();
+    assert_eq!(
+        null_answers, 2,
+        "the odd id and the line that is no JSON:\n{lines:#?}"
+    );
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(!errors.contains("hung"), "{errors}");
+    let mut next = Mcp::start(&project_args(&project));
+    next.initialize();
+    let info = next.ask(1, &call(1, "image_info", "{}"));
+    assert!(info.contains("\"readOnly\":null"), "{info}");
+    next.close();
+    let (status, _, errors) = next.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(
+        !errors.contains("recovered to unit"),
+        "a clean stop: {errors}"
+    );
+    let source = std::fs::read_to_string(project.join("src/Shapes/Shape.class.st")).unwrap();
+    for n in 0..count {
+        assert!(
+            source.contains(&format!("k63queued{n}")),
+            "k63queued{n} is in the sources:\n{source}"
+        );
+    }
+}
+
+/// Slice WS-K63's third review: a signal after the end of the input bounds only the time without
+/// progress, so that a child working through its queue finishes — MCP's shutdown over stdio closes
+/// the server's input and sends `SIGTERM` only later. Thirty saves are queued (the last fifteen
+/// with a fraction in their `_meta`) and the input closed; once the first is answered, `SIGTERM`
+/// to the command: it says so, every save is answered without error, the command exits 0, and the
+/// next start recovers nothing and finds every method in the sources. The limit `progress` is its
+/// default (15 s in a debug build): each save answers within it, while the thirty take about twice
+/// as long, so a count that no answer restarted would stop the child in the middle of the queue.
+/// Before, the signal stopped the child at once and the saves it had not taken were lost.
+#[cfg(unix)]
+#[test]
+fn a_signal_after_the_end_of_the_input_lets_a_working_child_finish() {
+    let Some(project) = shapes("signal-after-end") else {
+        return;
+    };
+    let count = 30;
+    let lock = project.join("build/mcp.lock");
+    let mut mcp = Mcp::start(&project_args(&project));
+    mcp.initialize();
+    let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+    let workspace = json_string(&opened, "workspace").expect("a handle");
+    let stdin = mcp.stdin.as_mut().expect("standard input is open");
+    stdin
+        .write_all(queued_saves(&workspace, count).as_bytes())
+        .unwrap();
+    stdin.flush().unwrap();
+    mcp.close();
+    let first = mcp.response(100);
+    assert!(first.contains("\"isError\":false"), "{first}");
+    let signalled = Instant::now();
+    signal(mcp.pid(), "TERM");
+    let (status, lines, errors) = mcp.exit_within(PATIENCE);
+    println!(
+        "SIGTERM after the first save: exit {:?} {} ms later",
+        status.code(),
+        signalled.elapsed().as_millis()
+    );
+    assert!(
+        errors.contains("a signal after the end of the input"),
+        "{errors}"
+    );
+    assert!(!errors.contains("no progress"), "{errors}");
+    for id in 100..100 + count {
+        let answer = lines
+            .iter()
+            .find(|line| is_response_to(line, id))
+            .unwrap_or_else(|| panic!("save {id} was not answered; standard error:\n{errors}"));
+        assert!(answer.contains("\"isError\":false"), "{answer}");
+    }
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap(),
+        "",
+        "the lock is released"
+    );
+    let mut next = Mcp::start(&project_args(&project));
+    next.initialize();
+    let info = next.ask(1, &call(1, "image_info", "{}"));
+    assert!(info.contains("\"readOnly\":null"), "{info}");
+    next.close();
+    let (status, _, errors) = next.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(
+        !errors.contains("recovered to unit"),
+        "a clean stop: {errors}"
+    );
+    let source = std::fs::read_to_string(project.join("src/Shapes/Shape.class.st")).unwrap();
+    for n in 0..count {
+        assert!(
+            source.contains(&format!("k63queued{n}")),
+            "k63queued{n} is in the sources"
+        );
+    }
+}
+
+/// Slice WS-K63's third review: a child that makes no progress after a signal past the end of the
+/// input is stopped within the signal's limit. The child never begins its stop and takes no stop
+/// line (the debug build's `MANYTALK_SUPERVISED_IGNORES_STOP=1`), `stop` is a minute so that the
+/// idle bound stays out of it, `progress` 2 s, and `SIGTERM` comes two seconds after the end: no
+/// answer, host work or collection follows, so the parent tells the child the signal's stop once
+/// `progress` passed and kills it at the signal's limit after that; the command exits 1 within
+/// seconds, its lock released. The bound is wide, 40 s, for a loaded machine (the fourth review saw
+/// 11.1 s once under load); before the slice the command never exited. A release build reads no
+/// knob: there the test is skipped.
+#[cfg(unix)]
+#[test]
+fn a_signal_after_the_end_of_the_input_ends_a_stuck_child_within_its_limit() {
+    if !cfg!(debug_assertions) {
+        println!("skipped: MANYTALK_SUPERVISED_IGNORES_STOP is a debug build's");
+        return;
+    }
+    let Some(project) = shapes("signal-stuck") else {
+        return;
+    };
+    let lock = project.join("build/mcp.lock");
+    let mut command = manytalk();
+    command
+        .env("MANYTALK_SUPERVISOR_LIMITS", "stop=60,progress=2")
+        .env("MANYTALK_SUPERVISED_IGNORES_STOP", "1");
+    let mut mcp = Mcp::spawn_with(command, &project_args(&project));
+    mcp.initialize();
+    let info = mcp.ask(1, &call(1, "image_info", "{}"));
+    assert!(info.contains("\"isError\":false"), "{info}");
+    let child = mcp.child_pid(1);
+    mcp.close();
+    // The parent takes the end of the input within a turn of its loop (100 ms); the signal must
+    // come after it, and nothing the test can read says when.
+    std::thread::sleep(Duration::from_secs(2));
+    let signalled = Instant::now();
+    signal(mcp.pid(), "TERM");
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    let took = signalled.elapsed();
+    println!(
+        "SIGTERM to a stuck child: exit {:?} {} ms later",
+        status.code(),
+        took.as_millis()
+    );
+    assert!(
+        errors.contains("a signal after the end of the input"),
+        "{errors}"
+    );
+    assert!(
+        errors.contains("no progress for") && errors.contains("after the signal"),
+        "{errors}"
+    );
+    assert_eq!(status.code(), Some(1), "{errors}");
+    assert!(took < Duration::from_secs(40), "within the limit: {took:?}");
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap(),
+        "",
+        "the lock is released"
+    );
+    let alive = Command::new("/bin/kill")
+        .args(["-0", &child.to_string()])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!alive.success(), "the child {child} is gone");
 }
 
 /// J.6: three restarts within ten minutes stop the restarting. The fourth crash's call in flight is

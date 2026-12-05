@@ -69,7 +69,11 @@
 //! `SIGINT` and `SIGKILL` 400 ms after that —, after the end of the input [`STOP_AFTER_INPUT`]
 //! (Windows ends the process tree 300 ms after closing the input; a stop it overtakes loses
 //! nothing a clean stop would keep, F.5). A stop the image does not finish in time exits 1, the
-//! lock released all the same. A broken standard output (the client went away) is a stop too.
+//! lock released all the same; so does, since slice WS-K63, an image left idle after the end of
+//! the input — every line answered, no host work or collection under way — that has not begun its
+//! stop within the supervisor's limit `stop` (5 s), killed as a hung one ([`supervisor`], "The
+//! stop"); a signal after the end of the input stops it once it makes no progress for the
+//! supervisor's limit `progress` (5 s). A broken standard output (the client gone) is a stop too.
 //!
 //! # `--web-port` and `--token-file`
 //!

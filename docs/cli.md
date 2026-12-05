@@ -235,7 +235,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
 | `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
 | `--gc-frozen-code on\|off` | `on` or `off` | `on` (since slice WS-FC4; D136) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)) | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
-| `--jit on\|off` | `on` or `off` | `off` (until slice J5; D164 (2)) | `MANYTALK_JIT` | all four and `mcp`, `on` under the parallel executor alone | use, an experiment | Whether the session runs the `Plain` mode's bytecodes as compiled arm64 code between sends ([the JIT](#the-jit)) | [ADR-036](adr/ADR-036-jit.md); D164, D167 |
+| `--jit on\|off` | `on` or `off` | `off` (until slice J5; D164 (2)) | `MANYTALK_JIT` | all four and `mcp`, `on` under the parallel executor alone | use, an experiment | Whether the session runs the `Plain` mode's bytecodes as compiled code between sends, arm64 on macOS and x86-64 on Windows ([the JIT](#the-jit)); beside `--level0` (either form) accepted, and nothing compiled | [ADR-036](adr/ADR-036-jit.md); D164, D167 |
 | `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once; the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling, and the frozen code region's words, about 16 MiB, above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
 
 ### Executors, seeds and the clock
@@ -607,7 +607,11 @@ slices WS-J1a and WS-J1b) says whether the session runs compiled code. Without i
   the parallel executor** (`--parallel` or `--workers N`): with the reference executor, the default
   or `--reference`, it is a usage error ("`--jit on` needs the parallel executor …"), since the
   reference executor stays the interpreter and the oracle (B.8); there `MANYTALK_JIT=on` is
-  ignored.
+  ignored. **Level 0 stays interpreted** (D.4 (b), D164; slice WS-J4): beside `--level0` or
+  `--level0=broad` the session runs with no compiled code and no notice of its own — every
+  process of a Level 0 session runs in Level 0's modes or an attempt's, which the JIT does not
+  compile —, and `MANYTALK_JIT_STATS` counts `compiled=0`; where the system gives no code region
+  (Linux, for one; below) the notice that the JIT is off still appears.
 
 What it changes for a program: nothing it may observe — the answers, the exceptions and the step
 counts are the interpreter's (B.3) — but its speed. The JIT compiles on macOS on arm64 and, since
@@ -811,10 +815,24 @@ these locks hold between processes.
 ### `test`
 
 `manytalk test [--image <image>] [options] [runtime options]` loads the image as `run` does,
-enumerates every `TestCase` subclass and runs each `test*` method as `(Class selector: #sel)
-runCase` in a fresh logical process, under the reference executor (ADR-011 A.1) or, with
-`--parallel` or `--workers N`, the parallel one (A.2: `run.mode` `parallel`, a seed is a
-repetition, 10 s per test unless `--timeout`), once per seed.
+selects the tests and runs each as `(Class selector: #sel) runCase` in a fresh logical process,
+under the reference executor (ADR-011 A.1) or, with `--parallel` or `--workers N`, the parallel
+one (A.2: `run.mode` `parallel`, a seed is a repetition, 10 s per test unless `--timeout`), once
+per seed. **The selection is the MCP tool `run_tests`'** (ADR-035 E.3; slice WS-K64): every subclass
+of `TestCase` that answers `false` to `isAbstract`, and of each the selectors its `testSelectors`
+answers, each once, so that a class-side override is honoured. A class whose class side overrides
+`isAbstract`, `testSelectors`, `selectors` or `withAllSuperclasses` (itself or a superclass below
+`TestCase`) is sent `isAbstract` and `testSelectors`, in a process of its own before the first test,
+when a test of a selector its instances understand, or one of its error entries below by name, would
+pass the project's filter and `--filter`; for every other class the defaults' answers are read from
+the class table — `isAbstract` is true of `TestCase` alone, and `testSelectors` answers the unary
+`test*` selectors of the class and its superclasses, `TestCase` left out. A class whose `isAbstract`
+or `testSelectors` fails, or answers no Boolean or a selector that is no Symbol, is one entry,
+`Package.Class>>isAbstract` or `Package.Class>>testSelectors`, an `error` with the report, which
+runs no seed and which the filters keep. A recorded limit: a test whose selector its class's
+instances do not understand (one an instance-side `doesNotUnderstand:` answers) runs under a
+`--filter` its class's name passes, but a `--filter` only its selector passes drops it, silently
+when another test matches.
 
 | Option | What it does |
 |---|---|
@@ -1117,21 +1135,35 @@ Code](claude-code.md#52-more-workers-the-executor); slice WS-CC4).
 | `--list-tools` | Prints the tool table of a fresh image — the `tools/list` definitions, one JSON object a line, in the table's order — and exits 0, serving nothing (ADR-035 H.5); with `--project` it builds the project's image under the project's lock, as a start does; not with `--web-port`, `--open`, `--browser on` or `--trace-file` |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
-**Stopping** ([ADR-035 C.3](adr/ADR-035-claude-code-mcp.md); the administrator's decision D127):
-the end of standard input, `SIGINT`, `SIGTERM` and, since slice WS-K38, `SIGHUP` (the terminal
-closed; one ignored at the start, under `nohup`, stays ignored: D139) are a clean stop — every
-workspace's evaluation
-cancelled and every workspace closed, the Transcript drained to standard error, the messages
-handed to the output written, the lock released, exit 0. After a signal the image has 350 ms for
-its stop (Claude Code sends `SIGTERM` 100 ms after `SIGINT` and `SIGKILL` 400 ms after that), after
-the end of the input 5 s; a stop the image does not finish in time exits 1, the lock released all
-the same. A standard output whose reader went away is a stop too. On Windows Claude Code closes
-standard input and ends the process tree 300 ms later; a console's Ctrl-C and Ctrl-Break and its
-window closed are the clean stop there (`SetConsoleCtrlHandler`, D139; slice WS-MC4), exit 0, a
-closed window's within the 4 s the handler holds the system's close for. Lines on
-standard input longer than 1 MiB are dropped and answered as a parse error; blank lines are
-skipped. A signal during the start is acted on between its steps — the build and the image's load
-run to their end first —, and the command then stops before serving, exit 0.
+**Stopping** ([ADR-035 C.3](adr/ADR-035-claude-code-mcp.md); the administrator's decision D127): the
+end of standard input, `SIGINT`, `SIGTERM` and, since slice WS-K38, `SIGHUP` (the terminal closed;
+one ignored at the start, under `nohup`, stays ignored: D139) are a clean stop — every workspace's
+evaluation cancelled and every workspace closed, the Transcript drained to standard error, the
+messages handed to the output written, the lock released, exit 0. After a signal the image has 350
+ms for its stop (Claude Code sends `SIGTERM` 100 ms after `SIGINT` and `SIGKILL` 400 ms after that),
+after the end of the input 5 s; a stop the image does not finish in time exits 1, the lock released
+all the same. After the end of the input the image first answers the lines queued before it and then
+begins its stop: the supervisor waits while the image owes an answer to one of them (or works on the
+host's side, or collects) and its health lines say it is alive, with no limit of its own. One left
+idle — every line answered, no host work or collection under way — that has not begun its stop
+within the supervisor's `stop` (5 s, below; slice WS-K63) is killed as a hung one — `manytalk mcp:
+the image hung during its stop (idle after the end of the input, it did not begin its stop within 5
+s)` — and the command exits 1, the lock released, so that an idle image never keeps the project
+after its client closed the input. A signal meanwhile bounds only the time without progress (the
+supervisor's `progress`, 5 s, below), as MCP's shutdown over stdio closes the input first and
+signals later: the queued lines finish as long as each is answered within it, an answer, host work
+or a collection starting it again; once it passes without any, the image gets the signal's stop —
+the lines not yet taken dropped, an image that does not finish within the signal's 350 ms killed,
+exit 1. So a single call that runs longer without an answer, a long synchronous save or compile, is
+stopped: no temporary file is left and the sources stay intact, and the next start offers its write
+again. An image still starting is waited for until it serves. A standard output whose reader went
+away is a stop too. On Windows Claude Code closes standard input and ends the process tree 300 ms
+later; a console's Ctrl-C and Ctrl-Break and its window closed are the clean stop there
+(`SetConsoleCtrlHandler`, D139; slice WS-MC4), exit 0, a closed window's within the 4 s the handler
+holds the system's close for. Lines on standard input longer than 1 MiB are dropped and answered as
+a parse error; blank lines are skipped. A signal during the start is acted on between its steps —
+the build and the image's load run to their end first —, and the command then stops before serving,
+exit 0.
 
 **Supervision** ([ADR-035 J.6](adr/ADR-035-claude-code-mcp.md); the administrator's decision D122,
 J4 (a); slice WS-RJ2). The process the client starts is a supervisor: it keeps the channel, the
@@ -1170,6 +1202,8 @@ variable sets):
 | `margin` | 30 s | over `evaluate`'s and `run_tests`' own limits |
 | `probe` | 30 s | a browsing call's: the endpoint's answer to the ping |
 | `accept` | 30 s | `serve`: a connection waiting while the image accepts none |
+| `stop` | 5 s | `mcp`, after the end of the input or a gone output: an idle image — serving, every line of the client's answered, no host work or collection under way — that has not begun its stop within it is killed as a hung one, exit 1 (slice WS-K63); C.3's 5 s after the end of the input, which then count for the stop itself from its beginning. Only idle time counts: an image still answering the lines queued before the end, starting, or building and loading again is never ended by it |
+| `progress` | 5 s | `mcp`, after a signal that came after the end of the input: how long a serving image may go without progress — an answer, host work, a collection — before it gets the signal's stop (slice WS-K63); each progress starts it again, so queued calls finish as long as each answers within it. The stop's limit after the end of the input, as `stop`'s; a save into a class of 1 500 methods takes about 4 s in a release build and sends nothing meanwhile |
 | `restarts`, `window` | 3, 600 s | J.6: three restarts within ten minutes stop the restarting |
 | `hold` | 660 s | for the tests alone (slice WS-K47): an approval's question lives ten minutes, so one open a minute longer is withdrawn; never tripled. A shorter `hold` changes how approvals behave: a question is withdrawn and its call answered `approvalTimedOut` before the user's ten minutes are up |
 
@@ -1346,6 +1380,7 @@ any other value names a file the lines are appended to, unset nothing.
 | Variable | Build | What it does |
 |---|---|---|
 | `MANYTALK_OPEN_STUB=FILE` | every debug build (`debug_assertions`: `cargo build`, `cargo test`), no feature | `serve --open` and `mcp --open` (`--browser on` among them) launch no browser; the URL they would open is appended to the file, one line, created readable by its user alone, a link or anything but a regular file there refused; empty is unset. For the tests, which never open a browser; the shipped (release) binary has no such knob (slice WS-CC3, its review's m2) |
+| `MANYTALK_SUPERVISED_IGNORES_STOP=1` | every debug build, no feature | A supervised child of `mcp` takes no stop from its parent's `stop` line and no death from the end of its pipe after it: it serves on, its health lines going, so that `tests/supervisor.rs` sees the supervisor kill it, idle, after `stop` and release the lock (slice WS-K63); a child nobody kills ends by itself two minutes after its pipe ended; any other value is unset |
 | `MANYTALK_BARRIER_STATS` | `barrier-stats` | Report: one line `barrier-stats: <command line> key=value …` (`serve` reports when it stops cleanly) |
 | `MANYTALK_LEVEL0_STATS` | `level0-stats` | Report: restricted Level 0's per-method table, tab-separated, with a `# totals:` line |
 | `MANYTALK_LEVEL0_TRACE=FILE` | `level0-trace` | Appends the shared cells' accesses in projection order under the reference executor, for `tools/level0_diff.py trace` |

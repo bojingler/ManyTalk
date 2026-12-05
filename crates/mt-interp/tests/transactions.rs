@@ -1504,6 +1504,63 @@ fn a_merge_keeps_the_undo_entries_of_older_objects_alone() {
 }
 
 #[test]
+fn contexts_reified_inside_a_layer_for_its_enclosing_label_survive_a_collection_between() {
+    // `Interpreter::alloc_in_enclosing_label` (ADR-020 B.2, ADR-019 C.3; slices WS-T3.1, WS-J3a):
+    // a walk of the senders inside a layer reifies `atomicNested:`'s and `privateAtomicNested:`'s
+    // activations, pushed under the attempt's label, into the attempt's chunks — the layer
+    // detached for each allocation and attached again after it. Under collector stress every
+    // allocation collects, so a collection falls between each detach and its re-attach: the kept
+    // frames are emptied, and the layer, attached again, opens a fresh chunk for its next
+    // allocation. With the layer merged, its allocations after each re-attach and the reified
+    // contexts are whole after the commit; with the layer discarded, the activation that outlives
+    // it reads its temporary again (`NestedTransactionTest`'s fixture); no collection clears a
+    // reference into a discarded chunk.
+    for stress in [false, true] {
+        let mut s = Session::open(5);
+        s.heap.set_gc_stress(stress);
+        let before = s.heap.collections();
+        let depth = s.int(
+            "| r | r := Transaction atomic: [ | kept var depth var sum outer | \
+               kept := OrderedCollection new. depth := 0. \
+               Transaction atomicNested: [ | var context | context := thisContext. \
+                 [ context isNil ] whileFalse: [ depth := depth + 1. \
+                   kept add: (Array with: depth with: context). context := context sender ] ]. \
+               RuntimeDiagnostics collectGarbage. \
+               sum := 0. kept do: [ :a | sum := sum + (a at: 1) ]. \
+               outer := kept detect: [ :a | (a at: 2) receiver == Transaction ] ifNone: [ nil ]. \
+               (sum = (depth * (depth + 1) // 2) and: [ outer notNil ]) \
+                 ifTrue: [ depth ] ifFalse: [ 0 ] ]. \
+             r",
+        );
+        assert!(
+            depth > 3,
+            "stress {stress}: the walk passed the attempt's frames: {depth}"
+        );
+        assert_eq!(
+            s.int(
+                "| r | r := Transaction atomic: [ NestedTransactionTest new \
+                   keepFrameAcrossALayerRunning: [ | var context var depth var junk | context := thisContext. \
+                     depth := 0. [ context isNil ] whileFalse: [ depth := depth + 1. \
+                       junk := Array with: depth with: context. context := context sender ]. \
+                     depth ] ]. \
+                 ((r at: 1) == #discarded and: [ (r at: 2) == #frame ]) ifTrue: [ 1 ] ifFalse: [ 0 ]"
+            ),
+            1,
+            "stress {stress}"
+        );
+        if stress {
+            assert!(
+                s.heap.collections() > before + 100,
+                "a collection at every allocation"
+            );
+        }
+        s.heap.set_gc_stress(false);
+        assert_eq!(s.collect(), 0, "stress {stress}");
+        assert_eq!(s.heap.open_attempt(), None);
+    }
+}
+
+#[test]
 fn a_layers_discard_allocates_nothing_and_leaves_nothing_for_the_collector_to_clear() {
     // ADR-020 B.2 (§27.6.8, as ADR-019 B.7's rollback): a layer stores fresh objects into two
     // thousand slots of an Array the enclosing attempt allocated and of an older one, writes

@@ -50462,6 +50462,101 @@ listed largest first):
   `Array` (2 M a row), 7.0 M in `Plain`, 11.3 M in json and 5.5 M in the compiler — the lever J1b's
   and J1c's notes name.
 
+## J3a: the ownership test (WS-J3a)
+
+ADR-036 F's J3, its first part (D.3): `Attempt::owns` made cheap in the interpreter, no compiled
+code. The mechanism and the measurement that chose it are ADR-036's notes of slice WS-J3a: a worker
+keeps the allocation frames of the labels it detached last, a label attached again there before a
+collection continuing in the chunk it left (ADR-019 B.8 as amended), and the record's test tries
+the range of its last hit before it halves the ranges (ADR-019 C.2 as amended).
+
+### Before the hold: counts, not times
+
+Untimed (2026-12-05, the release machine beside other work): instructions retired an iteration,
+`/usr/bin/time -l`'s count, the difference of two iteration counts over their difference, medians
+of three (the compiler outside an attempt: five, the builds alternating run by run);
+`manytalk run --image IMAGE --eval DOIT` under the reference executor, as WS-J0A ran its rows. The
+builds are release builds of `git archive`s, each with its own image: main `0a3e638f` (binary
+`f18adcdc…`) and `ws-j3a` `18e1e1b6` (binary `9e4e66ef…`; both images `ace79b38…`).
+
+| row | main 0a3e638f | `ws-j3a` | slice / main |
+|---|---:|---:|---:|
+| `Plain` (tx_costs' PLAIN, 100 000 → 200 000 iterations) | 56 324 | 56 333 | 1.000 |
+| `Plain` inside one `Transaction atomic:` (WS-J0A's row) | 77 873 | 57 724 | 0.741 |
+| the compiler (WS-J0A's A1, 2 → 6 passes) | 1 505.0 M | 1 503.0 M | 0.999 |
+| the compiler inside one attempt | 1 983.6 M | 1 525.8 M | 0.769 |
+| WS-L2.2's D1, a write missing the attempt's objects (1 M → 2 M writes) | 10 599 | 8 161 | 0.770 |
+| D1, a write hitting them | 13 987 | 12 583 | 0.900 |
+
+- **The attempt's own cost** over its outside twin: `Plain` +38.3 % (21 549 instructions an
+  iteration) before, +2.5 % (1 391) after; the compiler +31.8 % before, +1.5 % after.
+- **Where it went** (step 1's counting build of main, per 100 000 iterations of the attempt row):
+  5.6 calls of the test an iteration, each scanning 453 of about 1 030 ranges before its hit, and
+  0.18 refreshes an iteration rebuilding about 1 030 ranges each — because 4 546 chunks of the
+  first size were opened for 4 551 allocations, one at nearly every attach. The counting build
+  with the frames kept: 8 chunks, at most 8 ranges.
+- **Outside an attempt** the counts are equal (`Plain`, the compiler): no function on `Plain`'s
+  path or the allocator's fast path changed, and the flag-off guard rows were not read.
+- **After the review's fixes** (`8526e0f3`, binary `015251b8…`, the build the hold read): `Plain`
+  inside the attempt 57 833 an iteration, `Plain` 56 367 — the fixes' dropping of finished labels'
+  frames at a detach and a commit costs no count worth naming.
+
+### The hold (2026-12-05 06:16 to 06:38, under D150's form)
+
+**Fixed before any timed number** (the slice's records, 2026-12-05 02:15; the integrator's word
+after the review of the first hand-back): one booked hold of at most 60 minutes under D164 (8)'s
+rule — D55's first (60 s below 5 % total CPU), D150's form after 30 minutes of waiting, its
+readings marked as under load —; the arms main `0a3e638f` (binary `f18adcdc…`) against `ws-j3a`
+`8526e0f3` (the review's fixes and K65; binary `015251b8…`), both release builds of `git archive`s,
+each with its own image (`ace79b38…` both, the same corpus); `manytalk run --image IMAGE --eval
+DOIT` under the reference executor, the doit's own clock; a warm-up of each arm, then seven runs,
+the arms alternating run by run; a run read at 5 % or more before or after it run once more, both
+kept, the repeat used; then `tx_costs`' rollback and detection sections on both builds, round by
+round, a warm-up and five runs.
+
+**The hold.** The slot opened at 05:40; no 60 s ran below 5 % (readings of 5.0 to 17 %, another
+slice's tests among them), so after 30 minutes the hold took the measuring lock inside its slot
+(06:16) and waited under it for 60 s below 10 %, D150's form (06:28; the floor's median 5.7 %). The
+rows ran from 06:28:34 to 06:35:30 and `tx_costs` to 06:37:40, the lock released then. The load
+through the runs: total CPU every 10 s a median of 7.0 % (6 to 14 %), the measured process's own
+core (6.25 %) included; recurring beside it the terminal, a system monitor, a network filter
+(median 8.3 % of one core) and `powermetrics`. 51 of the 91 runs' readings were 5 % or more and
+were run again; every reading is under load, as D150's form says.
+
+| row (ms, the doit's own clock) | main 0a3e638f | `ws-j3a` | slice / main | spread |
+|---|---:|---:|---:|---:|
+| `Plain` inside one attempt (WS-J0A's row, 1 000 000 iterations) | 3 079 | 2 164 | **0.703** | 2.5 % |
+| `Plain` (tx_costs' PLAIN, 1 000 000 iterations) | 2 128 | 2 130 | 1.001 | 2.4 % |
+| the compiler inside one attempt (20 passes) | 1 597 | 1 183 | **0.741** | 2.4 % |
+| the compiler (WS-J0A's A1, 20 passes) | 1 163 | 1 153 | 0.991 | 2.8 % |
+
+The spread is the larger of the two arms' range over its median. An attempt's own cost over the
+same loop outside: `Plain` 1.447 before, 1.016 after; the compiler 1.373 before, 1.026 after — the
+attempt's surcharge falls from 45 % to 1.6 % and from 37 % to 2.6 %, as the counts said (38 % to
+2.5 %, 32 % to 1.5 %). Outside an attempt both rows read as main.
+
+`tx_costs`' inside-attempt rows (the attempt's medians, ms; each row's outside twin read 0.98 to
+1.01 slice over main):
+
+| measurement (attempts × operations) | main | `ws-j3a` | slice / main |
+|---|---:|---:|---:|
+| an empty transaction (400 000 × 1) | 337 | 341 | 1.012 |
+| owned write, first in the attempt (3 000 × 1 000) | 683 | 687 | 1.006 |
+| owned write, repeated (3 000 × 1 000) | 647 | 655 | 1.012 |
+| owned read (3 000 × 1 000) | 580 | 586 | 1.010 |
+| `SharedStorage` read (2 000 × 1 000) | 293 | 295 | 1.007 |
+| `SharedStorage` write (2 000 × 1 000) | 512 | 522 | 1.020 |
+| `var` class variable read (2 000 × 1 000) | 405 | 413 | 1.020 |
+| `var` class variable write (2 000 × 1 000) | 419 | 413 | 0.986 |
+| class-side `var` slot read (2 000 × 1 000) | 419 | 413 | 0.986 |
+| class-side `var` slot write (2 000 × 1 000) | 526 | 519 | 0.987 |
+
+These attempts are short — an empty one, or 1 000 operations, a commit each — and hold at most one
+chunk, so the test was never long there: the rows read within 2 % either way, as stated before the
+numbers (1 ± σ). The empty transaction's 10 ns more an attempt (782.5 against 772.5 ns), within
+that spread, is the size of the slice's added work per attempt — four kept entries looked at on
+attach and the label's entry dropped at the commit —, not looked into further (D75).
+
 ## Commands
 
 ```

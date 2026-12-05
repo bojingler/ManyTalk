@@ -157,12 +157,15 @@ type LabelIndex = HashMap<AttemptId, Vec<usize>, BuildHasherDefault<MixHasher>>;
 /// while the world is stopped. The lists change nothing any lookup answers: a label's ranges are
 /// the ranges the whole-table scan found, in the same (address) order.
 ///
-/// **Order.** No reader needs a list's order — the ownership test scans a record's ranges
-/// (`mt_process::attempt::ChunkRanges`), a discard and a relabel visit each position once, and a
-/// collection rebuilds the lists from the table — but sorted lists keep a label's ranges in
-/// address order, as the scan answered them, at no cost beyond the relabel's merge
-/// ([`ChunkTable::relabel`], slice WS-F4.3): a push appends the highest position, and a relabel
-/// merges the child's run into the parent's list.
+/// **Order** (load-bearing since slice WS-J3a; ADR-020 A.5 as amended). The ownership test halves
+/// a record's ranges (`mt_process::attempt::ChunkRanges::contains`), which
+/// [`Heap::attempt_chunk_ranges`](crate::Heap::attempt_chunk_ranges) answers in the label's list's
+/// order, so every list must stay sorted: a list out of order would make the test miss an object
+/// the attempt allocated. A push appends the highest position, a relabel merges the child's run
+/// into the parent's list ([`ChunkTable::relabel`], slice WS-F4.3), and a collection rebuilds the
+/// lists from the table in address order ([`ChunkTable::replace`]); debug builds check the order
+/// where a relabel merges, where the heap answers a label's ranges and where a record reads them.
+/// A discard and a relabel visit each position once, needing no order of their own.
 ///
 /// **Allocation**: [`ChunkTable::push`] may allocate (the slow path of an allocation, never inside a
 /// `NoAllocZone`); [`ChunkTable::discard`] and a relabel into committed state allocate nothing,
@@ -261,6 +264,12 @@ impl ChunkTable {
     /// Installs `chunks` — a collection's or a restored image's — and rebuilds every label's list
     /// from them (the world is stopped).
     pub(crate) fn replace(&mut self, chunks: Vec<Chunk>) {
+        // The lists are built in position order, which must be address order: the ownership
+        // test halves a label's ranges (slice WS-J3a).
+        debug_assert!(
+            chunks.windows(2).all(|w| w[0].end <= w[1].start),
+            "a collection's chunk table is sorted by start, disjoint (ADR-020 A.5)"
+        );
         self.labels.clear();
         for (position, chunk) in chunks.iter().enumerate() {
             if let Some(attempt) = chunk.attempt

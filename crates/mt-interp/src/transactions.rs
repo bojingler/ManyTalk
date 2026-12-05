@@ -45,11 +45,12 @@
 //!   reference into a discarded chunk (`Interpreter::check_discards`,
 //!   `GcStats::discarded_refs_cleared`).
 //! - **The chunks follow the process** (B.8): the executor attaches the attempt when it takes the
-//!   process and detaches it whenever the run ends; a process that ends fatally inside an
-//!   attempt is rolled back by its settlement (`Interpreter::end_attempt_at_settlement`). What
-//!   must outlive the attempt is allocated outside its chunks (C.6): interned Symbols, the
-//!   contexts of frames older than it, the non-resumable table, the reserved failure and the
-//!   export.
+//!   process and detaches it whenever the run ends — the worker keeping the label's open chunk,
+//!   which the label's next attach there continues in (slice WS-J3a) —; a process that ends
+//!   fatally inside an attempt is rolled back by its settlement
+//!   (`Interpreter::end_attempt_at_settlement`). What must outlive the attempt is allocated
+//!   outside its chunks (C.6): interned Symbols, the contexts of frames older than it, the
+//!   non-resumable table, the reserved failure and the export.
 //!
 //! # What slice WS-T1.2 builds: TL2 inside attempts, and the internal retry
 //!
@@ -3928,12 +3929,13 @@ impl Interpreter {
     /// Allocates `request` in the chunks of `label`, a label of `process`'s attempt below its
     /// innermost one — the attempt's own, or an enclosing `atomicNested:` layer's (ADR-020 B.2;
     /// WS-T3.1): the open layers above `label` are detached from the worker for the allocation, so
-    /// the worker allocates for `label`, and attached again in order after it, each opening a
-    /// fresh nested chunk when it next allocates. `Interpreter::materialise` places there the
-    /// context of a frame pushed under `label` and reified inside a deeper layer — a walk of the
-    /// senders —, which then lives and dies with its frame's label rather than with the layer's
-    /// discard. A label the record does not have, or a record not attached to this worker,
-    /// allocates where the worker allocates now. A GC point, as any allocation.
+    /// the worker allocates for `label`, and attached again in order after it, each continuing in
+    /// the chunk it left (`Heap::end_attempt`, slice WS-J3a), or opening a fresh nested chunk when
+    /// it next allocates should the allocation have led a collection. `Interpreter::materialise`
+    /// places there the context of a frame pushed under `label` and reified inside a deeper layer
+    /// — a walk of the senders —, which then lives and dies with its frame's label rather than
+    /// with the layer's discard. A label the record does not have, or a record not attached to
+    /// this worker, allocates where the worker allocates now. A GC point, as any allocation.
     pub(crate) fn alloc_in_enclosing_label(
         &mut self,
         heap: &mut Heap,

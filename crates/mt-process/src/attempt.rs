@@ -507,11 +507,30 @@ impl EntryCheckpoint {
 /// [`Attempt::owns`] reads them again (`Heap::attempt_chunk_ranges`) when a range check misses
 /// under another stamp — after a collection, a new chunk or a migration. No oop, so nothing to
 /// trace.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// **The check** (slice WS-J3a; ADR-036 D.3): the heap answers a label's ranges in address order
+/// and disjoint (its chunk list is sorted, ADR-020 A.5; checked in debug builds, never sorted or
+/// merged here), so [`contains`](Self::contains) tries the range of the last hit — two compares,
+/// what J3b's compiled `InAttempt` mode inlines —, and otherwise halves the ranges: an exact
+/// answer in O(log n) at worst, O(1) while the hits stay in one range. The heap keeps an
+/// attempt's chunks few (its TLAB survives a detach, `Heap::end_attempt`), so n is small.
+/// Equality ignores the hint.
+#[derive(Clone, Debug, Default)]
 pub struct ChunkRanges {
     ranges: Vec<(u64, u64)>,
     stamp: Option<AttemptStamp>,
+    /// The index of the range of the last hit: only a place to look first, never trusted — a
+    /// hint out of bounds or on another range after a refresh costs one failed check.
+    hint: u32,
 }
+
+impl PartialEq for ChunkRanges {
+    fn eq(&self, other: &ChunkRanges) -> bool {
+        self.ranges == other.ranges && self.stamp == other.stamp
+    }
+}
+
+impl Eq for ChunkRanges {}
 
 impl ChunkRanges {
     /// No range.
@@ -519,6 +538,7 @@ impl ChunkRanges {
         ChunkRanges {
             ranges: Vec::new(),
             stamp: None,
+            hint: 0,
         }
     }
 
@@ -532,6 +552,10 @@ impl ChunkRanges {
     pub fn refresh(&mut self, heap: &Heap, attempt: AttemptId) {
         self.ranges.clear();
         heap.attempt_chunk_ranges(attempt, &mut self.ranges);
+        debug_assert!(
+            self.ranges.windows(2).all(|w| w[0].1 <= w[1].0),
+            "the heap answers a label's ranges in address order, disjoint (ADR-020 A.5)"
+        );
         self.stamp = Some(heap.attempt_stamp());
     }
 
@@ -545,19 +569,42 @@ impl ChunkRanges {
         self.ranges.is_empty()
     }
 
-    /// Whether `oop` lies in one of the ranges: an object the attempt allocated.
-    pub fn contains(&self, oop: Oop) -> bool {
-        oop.is_reference()
-            && self
-                .ranges
-                .iter()
-                .any(|&(start, end)| (start..end).contains(&oop.raw()))
+    /// Whether `oop` lies in one of the ranges: an object the attempt allocated. The range of the
+    /// last hit first, then a binary search over the ranges, which remembers a hit's range.
+    #[inline]
+    pub fn contains(&mut self, oop: Oop) -> bool {
+        if !oop.is_reference() {
+            return false;
+        }
+        let addr = oop.raw();
+        if let Some(&(start, end)) = self.ranges.get(self.hint as usize)
+            && start <= addr
+            && addr < end
+        {
+            return true;
+        }
+        self.search(addr)
+    }
+
+    /// [`contains`](Self::contains) past the hint: the last range starting at or below `addr`,
+    /// found by halving, holds it or no range does. Out of line, so that the hint's check stays
+    /// small where `owns` inlines it.
+    #[inline(never)]
+    fn search(&mut self, addr: u64) -> bool {
+        let k = self.ranges.partition_point(|&(start, _)| start <= addr);
+        if k > 0 && addr < self.ranges[k - 1].1 {
+            self.hint = u32::try_from(k - 1).unwrap_or(0);
+            true
+        } else {
+            false
+        }
     }
 
     /// Forgets every range (a commit, a rollback).
     pub fn clear(&mut self) {
         self.ranges.clear();
         self.stamp = None;
+        self.hint = 0;
     }
 
     /// Makes the ranges stale, so the next test reads them again whatever the stamp says: a
@@ -1223,7 +1270,15 @@ impl Attempt {
     /// collection they may even cover an older object, the semispaces taking turns, so neither a
     /// hit nor a miss is trusted then. The answer is exact; an object allocated
     /// `AllocRequest::outside_attempt` — an interned Symbol, an older frame's `Context` — is
-    /// older storage. Without a layer it is M5's predicate, at M5's cost.
+    /// older storage. Without a layer it is M5's predicate.
+    ///
+    /// **Its cost** (slice WS-J3a; ADR-036 D.3): a non-reference test, the stamp's compare and
+    /// the range of the last hit ([`ChunkRanges::contains`]) on the common path; a binary search
+    /// over the ranges on a miss of the hint; a refresh — one walk of the label's chunk list
+    /// under the chunk table's lock — at the first test after a stamp change, about once a
+    /// quantum, since the attach and the detach advance the worker's stamp. The heap keeps the
+    /// ranges few, a label's TLAB surviving its detach (`Heap::end_attempt`). J3b's compiled
+    /// `InAttempt` mode inlines the common path and calls this function out of line otherwise.
     pub fn owns(&mut self, heap: &Heap, oop: Oop) -> bool {
         if !oop.is_reference() {
             return false;
@@ -1594,7 +1649,7 @@ mod tests {
         wait.trace(&mut |o| seen.push(*o));
         assert_eq!(seen, [int(5)]);
         RetryWait::None.trace(&mut |_| panic!("no oop"));
-        let ranges = ChunkRanges::new();
+        let mut ranges = ChunkRanges::new();
         assert!(!ranges.contains(int(1)) && ranges.is_empty());
         assert_eq!(QuotaCharges::new().charged(LeaseIdx::new(0, 0)), 0);
     }
@@ -1837,6 +1892,246 @@ mod tests {
         );
         heap.end_attempt(WorkerId(0), id).unwrap();
         heap.discard_attempt(id).unwrap();
+    }
+
+    #[test]
+    fn the_check_answers_the_scan_at_every_edge() {
+        // Slice WS-J3a (ADR-036 D.3): the hint and the binary search answer exactly what the
+        // linear scan they replaced answered — at every range's first and last word, its end and
+        // the gaps, below the first range and above the last —, in three probe orders, so that the
+        // hint stands on every range, on none and out of bounds; touching ranges (two chunks back
+        // to back) included. An immediate whose word lies in a range is nobody's; no range holds
+        // nothing; one range over the whole address space holds every reference; equality ignores
+        // the hint.
+        let scan = |ranges: &[(u64, u64)], addr: u64| {
+            ranges
+                .iter()
+                .any(|&(start, end)| (start..end).contains(&addr))
+        };
+        let mut ranges = Vec::new();
+        let mut at = 0x1_0000u64;
+        for k in 0..1_000u64 {
+            let len = 8 * (1 + (k * 37) % 64);
+            ranges.push((at, at + len));
+            at += len + if k % 3 == 0 { 0 } else { 8 * (1 + k % 8) };
+        }
+        let mut probes = vec![8, ranges[0].0 - 8, at, at + 8, !7_u64];
+        for &(start, end) in &ranges {
+            probes.extend([start - 8, start, end - 8, end]);
+        }
+        let mut set = ChunkRanges {
+            ranges: ranges.clone(),
+            stamp: None,
+            hint: 0,
+        };
+        for order in 0..3 {
+            let mut probes = probes.clone();
+            match order {
+                1 => probes.reverse(),
+                2 => probes.sort_by_key(|p| p.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+                _ => {}
+            }
+            for &p in &probes {
+                let oop = Oop::from_address(p);
+                assert_eq!(set.contains(oop), scan(&ranges, p), "{p:#x}, order {order}");
+                assert!((set.hint as usize) < ranges.len(), "the hint in bounds");
+            }
+        }
+        set.hint = 5_000;
+        assert!(
+            set.contains(Oop::from_address(ranges[999].0)),
+            "a hint out of bounds"
+        );
+        assert_eq!(set.hint, 999, "a hit's range remembered");
+        assert!(
+            !set.contains(Oop::from_raw(ranges[999].0 | 1)),
+            "an immediate"
+        );
+        assert!(!set.contains(Oop::NULL));
+        let mut none = ChunkRanges::new();
+        assert!(!none.contains(Oop::from_address(0x1_0000)), "no range");
+        let mut all = ChunkRanges {
+            ranges: vec![(8, u64::MAX)],
+            stamp: None,
+            hint: 0,
+        };
+        assert!(
+            [8, 0x1_0000, !7_u64]
+                .into_iter()
+                .all(|p| all.contains(Oop::from_address(p)))
+        );
+        let other = ChunkRanges {
+            hint: 17,
+            ..set.clone()
+        };
+        assert_eq!(other, set, "equality ignores the hint");
+    }
+
+    #[test]
+    fn the_test_answers_the_chunk_table_through_runs_layers_relabels_and_collections() {
+        // Slice WS-J3a (ADR-036 D.3; ADR-019 B.8, C.2, C.6, J.7; ADR-020 B.2, C.6): over a real
+        // heap, after every step of a transaction's life — runs that detach and attach its labels
+        // again (the heap continuing each label's chunk, so the hint keeps standing on a range
+        // that grows), another process's committed allocations between the runs, objects
+        // allocated `outside_attempt`, layers opened, merged (a relabel into the enclosing label)
+        // and discarded, collections between two tests, a member's establishment on another
+        // worker relabelling into the record's label (`invalidate`), and the commit's relabel
+        // into committed state — `owns` and `owns_innermost` answer for every object what the
+        // chunk table answers (`Heap::attempt_of`): a label of the record, the innermost label.
+        // The record's ranges stay few.
+        use mt_core::{ClassIndex, WorkerId};
+        use mt_heap::{AllocRequest, HeapConfig, RootSet};
+        let (w0, w1) = (WorkerId(0), WorkerId(1));
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 14,
+            max_words: 1 << 22,
+            workers: 2,
+            ..HeapConfig::default()
+        });
+        let mut roots = RootSet::new();
+        let class = ClassIndex::new(1).unwrap();
+        let alloc = |heap: &mut Heap, roots: &mut RootSet, len: usize, outside: bool| {
+            let mut request = AllocRequest::pointers(class, len);
+            if outside {
+                request = request.outside_attempt();
+            }
+            let worker = heap.worker();
+            let oop = heap.alloc(worker, roots, request).unwrap();
+            roots.push(oop);
+            roots.len() - 1
+        };
+        // The executor's attach and detach (`Interpreter::attach_attempt`, `detach_attempt`).
+        let attach = |heap: &mut Heap, attempt: &Attempt| {
+            let worker = heap.worker();
+            heap.begin_attempt(worker, attempt.id);
+            for layer in &attempt.layers {
+                heap.begin_nested_attempt(worker, layer.label);
+            }
+        };
+        let detach = |heap: &mut Heap, attempt: &Attempt| {
+            let worker = heap.worker();
+            for layer in attempt.layers.iter().rev() {
+                heap.end_attempt(worker, layer.label).unwrap();
+            }
+            heap.end_attempt(worker, attempt.id).unwrap();
+        };
+        let agree = |heap: &Heap, roots: &RootSet, attempt: &mut Attempt, what: &str| {
+            let labels: Vec<AttemptId> = std::iter::once(attempt.id)
+                .chain(attempt.layers.iter().map(|l| l.label))
+                .collect();
+            let innermost = attempt.innermost_label();
+            for k in 0..roots.len() {
+                let oop = roots[k];
+                if !oop.is_reference() {
+                    continue;
+                }
+                let label = heap.attempt_of(oop);
+                assert_eq!(
+                    attempt.owns(heap, oop),
+                    label.is_some_and(|l| labels.contains(&l)),
+                    "{what}: owns of object {k} (label {label:?})"
+                );
+                assert_eq!(
+                    attempt.owns_innermost(heap, oop),
+                    label == Some(innermost),
+                    "{what}: owns_innermost of object {k}"
+                );
+            }
+            assert!(!attempt.owns(heap, int(7)), "{what}: an immediate");
+        };
+        for _ in 0..8 {
+            alloc(&mut heap, &mut roots, 3, false);
+        }
+        let id = AttemptId(100);
+        let mut attempt = Attempt::new(id, boundary(), id.0, 0, 0, EntryCheckpoint::default());
+        heap.begin_attempt(w0, id);
+        let mut next_label = 101u64;
+        for run in 0..48u64 {
+            // The run: allocations of the innermost label, some outside the attempt.
+            for k in 0..(1 + run % 5) {
+                let len = 2 + ((run * 7 + k) % 40) as usize;
+                alloc(&mut heap, &mut roots, len, k == 2);
+            }
+            agree(&heap, &roots, &mut attempt, &format!("run {run}"));
+            match run % 8 {
+                // A layer opened: its label above the record's.
+                1 | 4 if attempt.layers.len() < 2 => {
+                    let label = AttemptId(next_label);
+                    next_label += 1;
+                    heap.begin_nested_attempt(w0, label);
+                    attempt.push_layer(layer(label, attempt.entry_marks()));
+                }
+                // The innermost layer merged: relabelled into the enclosing label.
+                3 if !attempt.layers.is_empty() => {
+                    let merged = attempt.pop_layer().expect("a layer");
+                    heap.end_attempt(w0, merged.label).unwrap();
+                    let into = attempt.innermost_label();
+                    heap.commit_attempt(merged.label, Some(into)).unwrap();
+                }
+                // The innermost layer discarded.
+                6 if !attempt.layers.is_empty() => {
+                    let discarded = attempt.pop_layer().expect("a layer");
+                    heap.end_attempt(w0, discarded.label).unwrap();
+                    heap.discard_attempt(discarded.label).unwrap();
+                }
+                // A collection between two tests.
+                5 => heap.collect(&mut [&mut roots]),
+                _ => {}
+            }
+            agree(
+                &heap,
+                &roots,
+                &mut attempt,
+                &format!("after run {run}'s step"),
+            );
+            // The run ends; another process allocates committed objects; the next run begins.
+            detach(&mut heap, &attempt);
+            alloc(&mut heap, &mut roots, 5, false);
+            attach(&mut heap, &attempt);
+        }
+        assert!(
+            attempt.chunks.len() <= 12,
+            "few ranges after 48 runs: {}",
+            attempt.chunks.len()
+        );
+        // A member's establishment on worker 1 relabels its label into the record's, advancing
+        // worker 1's stamp only: the record reads its ranges again once invalidated (ADR-020
+        // C.6, A.5 as amended by WS-A11.2).
+        while let Some(open) = attempt.pop_layer() {
+            heap.end_attempt(w0, open.label).unwrap();
+            heap.commit_attempt(open.label, Some(attempt.innermost_label()))
+                .unwrap();
+        }
+        let member = AttemptId(next_label);
+        let mut h1 = heap.shared().clone().attach(w1);
+        let mut roots1 = RootSet::new();
+        let k = heap.idle(&mut [&mut roots], || {
+            h1.begin_member_attempt(w1, member);
+            let k = alloc(&mut h1, &mut roots1, 3, false);
+            h1.end_attempt(w1, member).unwrap();
+            h1.commit_attempt(member, Some(id)).unwrap();
+            k
+        });
+        drop(h1);
+        attempt.chunks.invalidate();
+        assert!(
+            attempt.owns(&heap, roots1[k]),
+            "the member's object, after the invalidation"
+        );
+        agree(
+            &heap,
+            &roots,
+            &mut attempt,
+            "after the member's establishment",
+        );
+        // The commit: relabelled into committed state, the record's ranges cleared.
+        heap.end_attempt(w0, id).unwrap();
+        heap.commit_attempt(id, None).unwrap();
+        attempt.chunks.clear();
+        attempt.chunks.invalidate();
+        for k in 0..roots.len() {
+            assert!(!attempt.owns(&heap, roots[k]), "committed: nobody's");
+        }
     }
 
     /// A layer of `label` with `marks`, as `atomicNestedRun`'s entry builds it.

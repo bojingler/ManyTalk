@@ -69,8 +69,11 @@ table's lock, an `isb` — `cpuid` on x86-64 — before a worker's first jump in
 generation: ADR-015's H11); the table holds its methods weakly (the world's weak array), and once
 the code budget (`MANYTALK_JIT_CODE_BUDGET`) or the table is full the region is flushed whole in a
 world stop. The process's two stacks are `mt_core::Stack`s with `#[repr(C)]` headers and the frame
-record `#[repr(C)]` with a code field (ADR-003's amendments), for every build. The reference
-executor never compiles (B.8): it is the JIT's oracle, and since slice J1c `scripts/check.sh` pairs
+record `#[repr(C)]` with a code field (ADR-003's amendments), for every build. Level 0 stays
+interpreted (D.4 (b), slice WS-J4): `run_for` gives a `--level0` session's quanta to Level 0's modes
+before it tests the JIT, `run_jit` being the only way into compiled code, and the tests that say so
+read the JIT's own counts at zero. The reference executor never compiles (B.8): it is the JIT's
+oracle, and since slice J1c `scripts/check.sh` pairs
 every outcome of the image suite, the stage-6 soak's selection, the Level 0 workloads and E.5's rows
 under `--parallel --jit on` with its own through `tools/level0_diff.py`, beside the exit stress with
 the flush and moving collections and the verifying binary with the JIT on (B.11).
@@ -1814,6 +1817,18 @@ failed step releases what it locked and answers the conflict, and the segment is
 neither allocates nor reaches a safepoint, as a commit does (ADR-019 D.6), and the code epoch is
 compared by its caller in the same step.
 
+**The ownership test made cheap (ADR-036 D.3; ADR-019 B.8 and C.2 as amended; slice WS-J3a).**
+`Attempt::owns`, which every owned write inside an attempt asks — did the attempt allocate this
+object? —, took 19.7 of the 20.7 points of an attempt's own cost on `Plain` (WS-J0A). Its ranges
+were many because the reference executor detaches an attempt at every quantum's end and the next
+attach opened a fresh chunk. Since slice WS-J3a a worker keeps the allocation frames of the four
+live labels it detached last (a label committed or discarded gives its frame up), and a label
+attached again there before a collection continues in the chunk it left (`Heap::end_attempt`, the
+chunk checked under the chunk table's lock), so an attempt holds few chunks; and the record's check
+tries the range of its last hit before it halves the ranges, which the heap answers in address order
+(`ChunkRanges::contains`). J3b's compiled `InAttempt` mode is to inline the common path — the
+stamp's compare and the hint's range — and call the test out of line otherwise.
+
 ## 6. Syntax, sources, image, the in-image compiler (ADR-004, ADR-005, ADR-012, ADR-013, ADR-014, ADR-021 B, F)
 
 Standard Smalltalk-80/ANSI syntax first (decision D6): every extension is a shortcut defined by
@@ -2268,7 +2283,9 @@ and runtime layout versions beside it (G.2); runtime layout version 8, the metac
 record as `{ name. form }` pairs, every entry `{ name. #var }` (F.1; `mt-core`'s constant and shape,
 `mt-boot`'s lowering, `mt-interp`'s class-side store and `bindingsSeal` paths reading the pair); the
 sixteen placeholder primitives of B.2, C.3, D.3, E.1 and E.4 (h) registered as always-failing rows
-for WS-B6 and WS-A11 (`corpus/PRIMITIVES.md` marks them); the one built primitive, `compilerCompile`
+for WS-B6 and WS-A11 (`corpus/PRIMITIVES.md` marks them; since slice WS-K61 a row says that it is a
+placeholder, `PrimitiveEntry::placeholder`, never its function's address, which a linker may fold
+with another's); the one built primitive, `compilerCompile`
 — `Compiler compile: aString in: aBehavior classified: aSymbol`, the method twin of
 `compilerEvaluate` over `mt_boot::compile_method_into_image`, which compiles a method in a class's
 scope through the boot's own lowering and installs nothing, equal slot by slot to what `build`
@@ -2679,7 +2696,11 @@ with a `Handshake` — the parent's secret read first, the child's greeting sent
 parent checks before it forwards a byte —; a passed deadline makes the parent ping the endpoint,
 and only one that does not answer is hung; the image
 serves the adopted handle (`McpHttp serveOn:listenerHandle:…`). A child whose parent vanished ends
-at once.
+at once. After the end of the client's input the child answers what was queued and then begins its
+stop; since slice WS-K63 one left idle — every line answered, no host work or collection — without
+beginning it is killed as a hung one after the watchdog's `stop` (5 s), so that no idle image
+outlives its client holding the project's lock, and a signal meanwhile stops one that makes no
+progress for 5 s.
 
 *Tests in the running image (ADR-035 E.3, E.4; slice WS-MC2, 2026-11-20).* `ToolSession`'s
 `test.run`, the MCP tool `run_tests`, runs SUnit tests in a turn of the session's evaluator, so

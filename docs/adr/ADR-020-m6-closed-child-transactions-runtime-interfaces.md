@@ -4098,7 +4098,9 @@ chunk table's mutex.
 - *What relies on the lists' order:* nothing at run time. A record's ownership test scans its
   ranges (`ChunkRanges::contains`, C.6's test included), a discard and a relabel visit each
   position once, and a collection rebuilds every list from the table (`ChunkTable::replace`).
-  Only `attempt_chunk_ranges`' documented address order and M6.0's unit test read it.
+  Only `attempt_chunk_ranges`' documented address order and M6.0's unit test read it. *Since
+  slice WS-J3a the ownership test relies on it* (the amendment below): it halves a record's
+  ranges, so a list out of order would make it miss an object of the attempt.
 - *The change:* `ChunkTable::relabel` merges the member's sorted list into the parent's
   (`space::merge_sorted_run`). A run above the parent's last position is appended; any other is
   merged from the back of the grown list. The relabel thus costs the member's positions and the
@@ -4840,3 +4842,38 @@ only the entries whose object the new innermost label does not hold (`UndoLog::r
 The segment is then what the enclosing label's own stores would have logged, and by induction no
 segment holds an entry for its own label's objects. The entries for older objects stay, for the
 enclosing label's discard; nothing else moves (ADR-021's notes of slice WS-K54).
+
+## Amendment (slice WS-J3a: a label's open chunk kept across its detach, 2026-12-05)
+
+ADR-019 B.8 as slice WS-J3a amends it reaches every label A.5 names: a layer's, a member's, a report
+label's and a Level 0 attempt's label, detached at a run's end, continues in the chunk it left when
+the same worker attaches it again before a collection. A worker keeps the frames of the four live
+labels it detached last — an attempt and up to three open layers, or four attempts taking turns —
+and a label committed or discarded gives its frame up: at the commit or the discard on the worker
+that kept it, or at that worker's next detach when it finished on another. Short attempts committed
+or discarded between two runs of a long one thus take no frame from it; a fifth live label detached
+on the worker between them does, pushing out the oldest, whose label then opens a fresh chunk at its
+next attach as every attach did before the slice. A label opens a fresh first chunk —
+`NESTED_CHUNK_WORDS`, `MEMBER_CHUNK_WORDS`, `LEVEL0_CHUNK_WORDS` — on another worker, after a
+collection or once its frame fell out; the doubling goes on across the runs. A.5's other parts stand:
+the chunk lists, the relabel stamp, the first sizes and the one-worker assertion, on which the kept
+frame's soundness rests — a label open on one worker at a time, the frame kept only by the worker
+that detached it, the chunk read again under the table's lock before it is resumed, so that a
+relabel or a discard in between, which takes the label's chunks away, is never resumed into. A
+relabel into a label leaves the label's own chunk where it was. WS-F4.3's note above, "an attach
+opens a new chunk", holds since slice WS-J3a only where the label's frame was not kept; a candidate
+resumed on the worker that ran it last continues its chunk, and its positions arrive in order more
+often, which the merge (`merge_sorted_run`) handles as before. The ownership test's hint (ADR-019
+C.2 as amended) reads the record's ranges and each layer's alike, so B.2's two predicates and C.6's
+fold keep their answers; `Labels` asks them as before.
+
+**The lists' order is load-bearing since slice WS-J3a.** The test halves a record's ranges, which
+`Heap::attempt_chunk_ranges` answers in the label's list's order: every list must stay sorted by
+position, which is address order (the table sorted by start), or the test misses an object of the
+attempt. A push appends the highest position, a relabel merges the child's run into the parent's
+list (`merge_sorted_run`, WS-F4.3), and a collection or an image's load rebuilds the lists in
+position order from a table sorted by start (`ChunkTable::replace`). Debug builds check the order
+where a relabel merges, where `replace` takes a table, where the heap answers a label's ranges and
+where a record reads them (`ChunkRanges::refresh`); a later change to the relabel, the rebuild or
+the table that breaks it fails `cargo test`. WS-F4.3's note above, that nothing at run time relies
+on the order, held until this slice.

@@ -519,7 +519,9 @@ cancellation point (F-34.3-009, F-34.3-195).
   publishes its chunk's top). The cost — the chunk table's and the open-attempts map's locks once
   per quantum — falls on processes in attempts only; a resumption may leave a partly used chunk of
   `ATTEMPT_CHUNK_WORDS` (1024 words) behind until the next collection. Carrying the open chunk in
-  the record across resumptions is an optimisation the measurement may ask for (D.9).
+  the record across resumptions is an optimisation the measurement may ask for (D.9). *Since slice
+  WS-J3a* (its amendment below) the worker that detaches a label keeps its open chunk, and the
+  label's next attach there, before a collection, continues in it.
 
 **B.9 Contention management and opacity (§16.3).**
 
@@ -810,7 +812,9 @@ for the attempt: region creation, conversion and transfer are refused inside it 
   attempt's, a borrower's included (D.3, J.6).
 - The attempt's own allocations are recognised by address: the record keeps its chunks' address
   ranges (`Attempt.chunks`, refreshed after a collection, which moves them), so the `InAttempt`
-  paths test "allocated by this attempt" with a range check. Such an object is written in place
+  paths test "allocated by this attempt" with a range check (since slice WS-J3a the range of the
+  last hit, then a binary search over the ranges, which the heap answers in address order; its
+  amendment below). Such an object is written in place
   and read plainly, and needs no undo entry, since a discard takes it away.
 - An undo entry is `(target, unit, old)`: the object, the physical unit — a pointer slot, or the
   64-bit word of a byte or word object that a byte or word write changes — and its old contents,
@@ -2596,7 +2600,8 @@ Questions with defaults that need no decision unless a stream raises them:
 12. Images keep region 0 as their only shared region (J.8) until a boot-time use of §4.9.2 needs
     more.
 13. A resumed attempt opens a fresh chunk (B.8), and the undo filter has 64 entries (C.2): both
-    stay simple until D.9 measures them.
+    stay simple until D.9 measures them. *The first answered by slice WS-J3a* (its amendment
+    below): a resumed attempt continues in its chunk on the worker that detached it.
 
 Corpus choices, marked where they appear and open to the administrator's taste without changing the
 design: `Transaction` as the receiver and its `isActive` and `afterCommit:` (B.1), `SharedRegion >>
@@ -4550,3 +4555,38 @@ labels, so a layer's logged store into the attempt's own object stays out). It i
 `Process.txn` is set and the record's kind is a transaction's, so broader Level 0's chain
 (ADR-028 B.2) is never read as a transaction. No barrier, mode or hot path changes; the logs keep
 what they kept for rollback.
+
+## Amendment (slice WS-J3a: the open chunk kept across a detach, the test's hint, 2026-12-05)
+
+B.8 left "carrying the open chunk in the record across resumptions" to the measurement (D.9; open
+question 13). ADR-036's WS-J0A put 19.7 of the 20.7 points of an attempt's own cost on `Plain` in
+`Attempt::owns`, and slice WS-J3a's counts found why (ADR-036's notes of slice WS-J3a): under the
+reference executor a run is one quantum, every run's end detached the attempt and the next run
+attached it again without its open chunk, so nearly every allocation of the attempt opened a fresh
+chunk of `ATTEMPT_CHUNK_WORDS` — 4 546 chunks for 4 551 allocations of 155 000 words in 100 000
+iterations of the row, 97 % of the label's chunk words unused — and the record scanned about 1 030
+ranges at every test and rebuilt as many at every refresh. Since slice WS-J3a:
+
+- **B.8**: `Heap::end_attempt` keeps the detached label's allocation frame — its chunk, top, end and
+  next chunk size — in the worker's state, the four detached last, a fixed array, so that the
+  detach stays allocation-free inside a rollback's `NoAllocZone` (B.7); the label's next attach on
+  that worker, before a collection, continues in that chunk, its next chunk's size doubling on,
+  once the chunk table, read under its lock, shows the chunk still the label's, not discarded, with
+  the top and end the detach left. A committed or discarded label gives its kept frame up — at the
+  commit or the discard on the worker that kept it, else at that worker's next detach, which drops
+  every kept frame whose chunk the table no longer shows as its label's —, so the four frames are
+  live labels' and short attempts finished between two runs of a long one take none of them. On
+  another worker, after a collection, or once four other live labels were detached there since, the
+  attach opens a fresh chunk as before, the rest of the chunk it left unused. No allocator can have used
+  the chunk's rest meanwhile: a chunk is one frame's TLAB, a label is open on one worker at a time
+  (ADR-020 A.5), and only the worker that detached the label keeps its frame. The frame is kept by
+  the worker rather than by the record: the record would carry a heap frame for its label and each
+  layer's through every attach and detach site, where kept in the worker the heap's interface and
+  the record are unchanged and a label's first attach looks at four entries and takes no lock. The
+  attach and the detach advance the worker's stamp as before.
+- **C.2**: the range check tries the range of the record's last hit, then searches the ranges by
+  halving: the heap answers a label's ranges in address order and disjoint (ADR-020 A.5's sorted
+  lists), which debug builds check at every refresh; nothing is sorted or merged, and the record's
+  equality ignores the hint. The answer is the linear scan's, exactly.
+- **Open question 13's first half** is answered: a resumed attempt continues in its chunk on the
+  worker that detached it.

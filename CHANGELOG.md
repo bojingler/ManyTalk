@@ -168,6 +168,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `crates/mt-conformance/benches/RESULTS.md` gains the section "J2: the JIT on the administrator's
   Windows machine (WS-J2b, WS-J2c)", J2b's flag-off guard rows beside these readings. The arm64
   bytes and the flag-off path are unchanged.
+- **Level 0 stays interpreted under the JIT, recorded with its tests** (ADR-036 D.4 (b), the
+  administrator's decision D164 (3); slice WS-J4). `--level0` or `--level0=broad` beside `--jit on`
+  runs with no compiled code and no notice of its own (where the system gives no code region, as on
+  Linux, the notice that the JIT is off still appears): `run_for` gives every quantum of a Level 0
+  session to Level 0's modes before it tests the JIT, and `run_jit` is the only way into compiled
+  code — a block's activation, a primitive's sends, `perform:`, callbacks and the processes a
+  program creates all go through that dispatch (ADR-036's notes of the slice list each). Two tests
+  read the JIT's own counts at zero under both forms, in the interpreter and through the binary
+  (`MANYTALK_JIT_STATS`' `compiled=0`), while the same doits compile under `--jit on` alone; a
+  seeded change that tests the JIT first fails both. `docs/cli.md` says what the two flags do
+  together; ADR-022 and ADR-028 record the decision. No code path changed.
 
 ### Changed
 
@@ -231,6 +242,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   polls, safepoints, the bytecode, the image format and the frame record are unchanged; the readings
   are in `crates/mt-conformance/benches/RESULTS.md`, "T0: the interpreter's fetch and decode
   (WS-T0)" (ADR-005's amendment of slice WS-T0).
+- **The ownership test inside an attempt made cheap** (ADR-036 D.3 and F's J3, its first part; slice
+  WS-J3a; [ADR-019](docs/adr/ADR-019-m5-transactions-runtime-interfaces.md) B.8 and C.2 and
+  [ADR-020](docs/adr/ADR-020-m6-closed-child-transactions-runtime-interfaces.md) A.5 amended).
+  `Attempt::owns`, asked at every write inside an attempt, took 19.7 of the 20.7 points of `Plain`'s
+  attempt cost (WS-J0A): it scanned the attempt's chunk ranges one by one, and they were many,
+  because the reference executor detaches an attempt at every quantum's end and the next attach
+  opened a fresh chunk, so that nearly every allocation of a long attempt opened one and 97 % of the
+  attempt's chunk words stayed unused. A worker now keeps the allocation frames of the four live
+  labels it detached last — a label committed or discarded gives its frame up —, and a label
+  attached again there before a collection continues in the chunk it left; and the test tries the
+  range of its last hit before it halves the ranges, which the heap answers in address order. The
+  answers are the same; on the release machine, in one hold under its background load (D150's form),
+  `Plain` inside an attempt takes 0.70 of its time and the compiler inside one 0.74, an attempt's
+  own cost over the same loop outside falling from 45 % to 1.6 % on `Plain` and from 37 % to 2.6 %
+  on the compiler; `Plain` and the compiler outside an attempt read as before, and `tx_costs`' short
+  attempts within 2 %. The JIT, `--jit` and `mt-jit` are unchanged; J3b compiles the attempt mode on
+  this test (`crates/mt-conformance/benches/RESULTS.md`, "J3a: the ownership test (WS-J3a)").
 
 ### Fixed
 
@@ -251,6 +279,53 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   6 ms when nothing else runs); what it asserts is unchanged. A ledger that does not hold still
   within 200,000 yields fails the test with a message saying so (slice WS-K58b; the first cap,
   2,000,000, lay beyond the step budget, which would have stopped the test first).
+- **`manytalk test` honours a test class's `isAbstract` and `testSelectors`, as the MCP tool
+  `run_tests` does** (TESSERA's finding of 2026-12-04; slice WS-K64; ADR-035 E.3). The runner read
+  the classes itself: every class below `TestCase` but `TestCase`, and its unary `test*` selectors
+  and its superclasses', so a class that narrowed itself to its own tests ran its inherited ones
+  too, and an abstract class's tests ran in it. It now selects as `TestRunner class >>
+  testClassesIn:` and `casesOf:selector:` do for `run_tests`: a class whose class side overrides
+  `isAbstract`, `testSelectors`, `selectors` or `withAllSuperclasses` is sent `isAbstract` and
+  `testSelectors`, in a process of its own before the first test — only when a test of it could pass
+  the project's filter and `--filter` —, and every other class's answers are the defaults', read
+  from the class table as they compute them. Over the kernel the two selections are the same 2,139
+  tests, so the kernel's tests, their names, their order, the seeds and the results file are
+  unchanged; the selection itself takes milliseconds where it took seconds in a debug build. A class
+  whose `isAbstract` or `testSelectors` fails, or answers what the selection cannot use, is one
+  `error` entry named after that selector, which runs no seed and which the filters keep. A selector
+  a class's `testSelectors` answers twice is one test under both runners (`casesOf:selector:` drops
+  the repeat too). The extension category a project's run reads is now that of the method a test's
+  selector finds from its class, not from the root.
+- **On Windows, a release build no longer takes `afterCommit` for a primitive it lacks** (slice
+  WS-K61). The primitive table told a placeholder row by its function's address: Microsoft's
+  linker folds identical functions in a release build, and `afterCommit`'s function, which fails
+  into its method body outside a transaction by design, shared the placeholder's address. Dispatch
+  was right, but `manytalk inspect` listed `afterCommit` as not implemented, and the release
+  statement test failed on Windows for it. A row now says that it is a placeholder, and nothing
+  reads a row's implementation from an address any more
+  ([ADR-021](docs/adr/ADR-021-m7-first-outcome.md)'s notes of the slice).
+- **`manytalk mcp`'s `SIGHUP` test says why it cannot run where `SIGHUP` is ignored** (slice
+  WS-K62). Under `nohup` the test process ignores `SIGHUP`, the `manytalk mcp` it starts inherits
+  that and keeps it ignored (the administrator's decision D139), and the test waited out its limit
+  without saying why. It now asks first, as the signal tests of `serve` and `mt-platform` do, and
+  fails before it starts a server, naming the ignored `SIGHUP`
+  ([ADR-035](docs/adr/ADR-035-claude-code-mcp.md)'s notes of the slice).
+- **A `manytalk mcp` whose input ended no longer waits without end for an idle image that never
+  stops** (slice WS-K63). After the end of standard input the supervisor waited for its image's stop
+  as long as the image sent its health lines and had not begun the stop. An image left idle — every
+  line answered, no host work or collection under way — that has not begun its stop 5 s later is now
+  killed as a hung one — the supervisor's new limit `stop` (`MANYTALK_SUPERVISOR_LIMITS`), tripled
+  in a debug build — and the command exits 1, its lock released. An image still answering the calls
+  queued before the end (a piped script's), starting, or building and loading again is waited for as
+  before, and one that has begun its stop keeps the stop's own 5 s from then. A signal after the end
+  of the input, which the supervisor used to ignore, now bounds only the time without progress: the
+  calls queued before the end finish as long as each answers within 5 s (the new limit `progress`,
+  tripled in a debug build); a single call that runs longer without an answer — a long synchronous
+  save or compile — is stopped, its write offered again at the next start. The supervisor reads
+  every JSON number in a message, so a call with a fraction anywhere no longer goes untracked
+  ([docs/cli.md](docs/cli.md#mcp), [ADR-035](docs/adr/ADR-035-claude-code-mcp.md)'s notes of the
+  slice). Whether this was the server that outlived a `/mcp` Reconnect on 2026-12-04 is open: the
+  notes say why it may not have been.
 
 0.7.0's known limit "the MCP commands still have problems, to be fixed in the next release" (the
 administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by slice WS-MC5:

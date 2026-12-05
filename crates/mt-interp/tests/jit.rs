@@ -3,7 +3,8 @@
 //! loops, sends (each an exit in J1a), blocks, non-local returns, exceptions, `ensure:`,
 //! `thisContext`, collections under allocation —; compiled code counts the interpreter's steps
 //! (B.3); a compiled loop without sends is cancelled while unmasked and not while masked (B.3);
-//! the reference executor runs no compiled code (B.8). The image is built once per test binary.
+//! the reference executor runs no compiled code (B.8), nor does a session under either Level 0
+//! form (D.4 (b), slice WS-J4). The image is built once per test binary.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -15,8 +16,8 @@ use mt_boot::{
 use mt_core::Oop;
 use mt_heap::{Heap, HeapConfig};
 use mt_interp::{
-    CompletionFailure, Executor, Interpreter, JIT_OFF, JIT_ON, JIT_STRESS, PrimitiveRegistry, Run,
-    Step, ValueSemantics,
+    CompletionFailure, Executor, Interpreter, JIT_OFF, JIT_ON, JIT_STRESS, Level0Form,
+    PrimitiveRegistry, Run, Step, ValueSemantics,
 };
 use mt_process::{Process, Termination};
 use mt_sched::{Mode, Scheduler};
@@ -436,6 +437,83 @@ fn the_reference_executor_runs_no_compiled_code() {
     );
     let t = mt_interp::jit::take_totals();
     assert_eq!((t.compiled, t.entries), (0, 0), "{t:?}");
+    mt_interp::jit::collect_stats(false);
+}
+
+/// ADR-036 D.4 (b), the administrator's decision D164 (question 3; slice WS-J4): a session under
+/// either Level 0 form runs no compiled code with its JIT on. `run_for` sends every quantum of a
+/// `--level0` session's process to `run_level0` — or to a shell's or an attempt's mode — before it
+/// tests the JIT, and `run_jit` is the only way into compiled code: a block's activation,
+/// `perform:`, a structured child's callback entry and a process the program creates (a future,
+/// `parallelCollect:`'s children) push frames the next quantum dispatches the same way. The
+/// doits, which compile under the JIT alone, answer as with the JIT off, Level 0 issues its
+/// attempts, and the JIT's own counts stay at zero — nothing compiled, no entry, no step of
+/// `run_jit`, no exit, the code table empty and the region's bytes its trampolines' —, so that a
+/// change that lets compiled code into a Level 0 session fails here. The same doits under the
+/// JIT alone compile and enter code: the counts read are live.
+#[test]
+fn a_level0_session_runs_no_compiled_code() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let mut doits: Vec<&str> = DOITS.to_vec();
+    doits.extend([
+        // Restricted Level 0's candidates (ADR-022 C.1): sends of methods with a loop.
+        "| a b | a := 30 factorial. b := 1071 gcd: 462. a + b",
+        "| var sum | sum := 0. 1 to: 20 do: [ :i | sum := sum + (i + 20) factorial ]. sum",
+        // `perform:`, a flat re-dispatch.
+        "(3 perform: #factorial) + (#(1 2 3) perform: #inject:into: with: 0 with: [ :a :b | a + \
+         b ])",
+        // A process the doit creates, and a structured child's callback entry.
+        "[ (1 to: 3000) inject: 0 into: [ :a :b | a + b ] ] future value",
+        "((1 to: 8) parallelCollect: [ :i | (1 to: 500) inject: i into: [ :a :b | a + b ] ]) \
+         asArray",
+    ]);
+    let run = |setting: u8, form: Level0Form| {
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        session.interp.world.set_level0_form(form);
+        let answers: Vec<String> = doits.iter().map(|d| session.eval(d)).collect();
+        (session, answers)
+    };
+    let (_, off) = run(JIT_OFF, Level0Form::Off);
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    for form in [Level0Form::Restricted, Level0Form::Broad] {
+        let trampolines = mt_jit::Region::new(mt_jit::REGION_BYTES, false)
+            .expect("a code region")
+            .used();
+        let (session, answers) = run(JIT_ON, form);
+        let t = mt_interp::jit::take_totals();
+        for ((doit, a), b) in doits.iter().zip(&off).zip(&answers) {
+            assert_eq!(a, b, "{form:?}, the JIT on: {doit}");
+        }
+        assert_eq!(
+            (
+                t.compiled,
+                t.entries,
+                t.interpreted,
+                t.helper_sends,
+                t.total_exits()
+            ),
+            (0, 0, 0, 0, 0),
+            "{form:?}: compiled code ran in a Level 0 session: {t:?}"
+        );
+        let region = session.interp.world.jit_region().expect("the region");
+        assert_eq!(region.entries(), 0, "{form:?}: the code table");
+        assert_eq!(region.used(), trampolines, "{form:?}: the region's bytes");
+        let attempts = session.interp.world.level0_counters().snapshot()[1];
+        assert!(attempts > 0, "{form:?}: Level 0 issued no attempt");
+    }
+    // The control: the same doits under the JIT alone compile and enter code.
+    let (session, answers) = run(JIT_ON, Level0Form::Off);
+    let t = mt_interp::jit::take_totals();
+    assert_eq!(answers, off, "the JIT alone");
+    let region = session.interp.world.jit_region().expect("the region");
+    assert!(
+        t.compiled > 50 && t.entries > 100 && region.entries() > 50,
+        "the JIT alone compiled and entered code: {t:?}"
+    );
     mt_interp::jit::collect_stats(false);
 }
 

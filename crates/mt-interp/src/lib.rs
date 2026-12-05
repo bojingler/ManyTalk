@@ -1833,6 +1833,8 @@ impl Interpreter {
             } else if self.world.jit() {
                 // ADR-036 B.1, D.1 (slice WS-J1a): with the session's JIT on, the `Plain` quantum
                 // runs in `run_jit`, compiled code where it can; one test of the session's flag.
+                // After Level 0's test, so that a Level 0 session runs no compiled code (D.4 (b),
+                // slice WS-J4; `tests/jit.rs`' `a_level0_session_runs_no_compiled_code`).
                 self.run_jit(heap, process, &mut left)
             } else {
                 self.run_mode::<mt_authority::Plain>(heap, process, &mut left)

@@ -70,11 +70,28 @@ series (D45).
   `send` 0.07, `Plain` 0.30, and the json and compiler programs 0.40 and 0.52; 15 workers read as
   one, every outcome the reference executor's. The arm64 code and the flag-off path are
   unchanged.
+- **J3's first part, the ownership test made cheap** (WS-J3a): a worker keeps an attempt's chunk
+  across the attempt's detach, so a long attempt no longer opens a chunk at nearly every
+  allocation, and the test inside an attempt tries its last hit before it halves the sorted ranges.
+  On the release machine `Plain` inside an attempt takes 0.70 of its time and the compiler inside
+  one 0.74; an attempt's own cost over the same loop outside falls from 45 % to 1.6 % on `Plain`
+  and from 37 % to 2.6 % on the compiler. Outside attempts the readings are unchanged; the JIT is
+  unchanged.
+- **Level 0 stays interpreted under the JIT** (WS-J4, D164 (3)): `--level0` beside `--jit on` runs
+  no compiled code, recorded with two tests that read the JIT's own counts at zero.
 - **Fixes:**
   - the MCP walkthrough's problems found at 0.7.0 (WS-MC5);
   - a macOS network read (WS-K55);
   - order-dependent ledger tests (WS-K58);
-  - a JIT test that depended on where the heap lay (WS-K60).
+  - a JIT test that depended on where the heap lay (WS-K60);
+  - `manytalk test` honours a test class's `isAbstract` and `testSelectors`, as the MCP tool
+    `run_tests` does (WS-K64);
+  - a primitive told not implemented by its table row, not by its function's address, which
+    Windows' linker may fold with another's (WS-K61);
+  - `manytalk mcp`'s `SIGHUP` test says why it cannot run where `SIGHUP` is ignored (WS-K62);
+  - `manytalk mcp`'s supervisor bounds an idle image's stop after the end of its input, and after a
+    termination signal there lets queued calls finish while each answers within 5 s (WS-K63);
+  - a heap test's check of chunk sizes under GC stress (WS-K65).
 - **Documents:** the third-party notice beside `LICENSE` (WS-K52); `docs/web-tools.md` in two parts
   with a screenshot of each tab (WS-K57); the Claude Code guide says that the plugin's server runs
   the reference executor, one worker, and how an entry of one's own gets more workers or the JIT
@@ -88,17 +105,16 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | J3: the ownership test made cheap, then the transaction's attempt compiled | ADR-036 F, D.3 | open (J1c is done) | — |
-| 2 | J4: Level 0 left interpreted, recorded with its test (D.4 (b)) | ADR-036 F, D.4 | beside J3 | D164 (3) |
-| 3 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
-| 4 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
-| 5 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
-| 6 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
-| 7 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
-| 8 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
-| 9 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
+| 1 | J3b: the transaction's attempt compiled, on J3a's cheap ownership test | ADR-036 F, D.3 | open (J3a and J4 are done) | — |
+| 2 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
+| 3 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
+| 4 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
+| 5 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
+| 6 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
+| 7 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
+| 8 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
 
-### The JIT (items 1 to 3)
+### The JIT (items 1 and 2)
 
 - **Its constraints:** the engine plan's section 3.
   - The reference executor stays the interpreter and the oracle (`--reference` with `--jit on`
@@ -106,7 +122,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   - The JIT is off by default until J5's go/no-go (D164 (2)).
   - `Plain` comes first, transactions (J3) before the default is switched on, and Level 0 stays
     interpreted (D164 (3)).
-- **Its sizes:** J3 L, J4 S, J5 M (J2, M to L, is done).
+- **Its sizes:** J3b most of J3's L, J5 M (J2, J3a and J4 are done).
 - **Its platforms:**
   - arm64 macOS first, x86-64 Windows second (J2);
   - Windows on arm64 keeps compiling;
@@ -120,7 +136,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   - the barrier's removal;
   - T2 and T3, after J5's readings.
 
-### Round L, the everyday library (item 4; D168)
+### Round L, the everyday library (item 3; D168)
 
 - **What the corpus lacks today:** no audit against ANSI's protocols; ANSI's `Bag`,
   `SortedCollection`, `ScaledDecimal`, `DateAndTime`, `Duration` and file streams; `allInstances`,
@@ -138,7 +154,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 - **Its rules:** the corpus's (ADR-009 P8 to P11, D9). Everything the round adds sees only what the
   caller may see. Each slice reports the image's growth and the check's added time.
 
-### After the JIT and round L (items 5 to 9)
+### After the JIT and round L (items 4 to 8)
 
 - **Waiting workers beside the copy:** a collection paused longer with workers waiting beside the
   copy threads. On the administrator's Linux machine, 127 − k waiting workers beside k copy threads
@@ -198,17 +214,13 @@ Each is recorded in the documents for the stream that next works there:
   - where heaps compact, the side tables' about 46 MiB at its first compaction.
 
   Mappings for these tables would widen the gap (ADR-032's notes of WS-K30 and WS-K37).
-- **Three fixes found on 2026-12-04:**
-  - **WS-K61:** the Windows release build folds identical functions, so the primitive table's
-    `is_implemented` and `implemented_count`, which compare a primitive's function with
-    `not_implemented`, take `prim_after_commit` for one not implemented; the release statement
-    test fails there for it.
-  - **WS-K62:** `manytalk mcp`'s `SIGHUP` test times out, saying nothing, when the check runs with
-    `SIGHUP` ignored (under `nohup`, which D139 keeps); it should say so.
-  - **WS-K63:** after the end of its input, `manytalk mcp`'s supervisor waits without a bound for
-    an image that keeps sending health lines but never reports its stop; an old server then
-    outlives a `/mcp` Reconnect and keeps the project's lock ([the guide's section
-    5.2](claude-code.md#52-more-workers-the-executor)).
+- **WS-K61 on Windows:** the fix of the primitive table's placeholder awaits its confirmation on
+  the administrator's Windows machine, the release statement test, at the machine's next visit.
+- **WS-K66:** an `mt-heap` test, `auto_tests`'
+  `a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers`, hung
+  once under the machine's load (2026-12-05, WS-J3a's checks under GC stress): its thread joined
+  its workers inside `Heap::idle` while one of them, leading a collection, waited for the others
+  to park. The rerun passed. A race of the test, it seems; a bounded look (D75).
 - **The `Float` row:** a `Float`'s boxed result is completed as a value whose hash goes through
   big integers, half the `Float` row's time (WS-J0A). It is a fix of its own, outside the JIT.
 

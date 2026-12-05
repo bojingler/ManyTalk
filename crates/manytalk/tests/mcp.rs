@@ -6,11 +6,14 @@
 //! left taken over —, the leftover temporaries of a gone writer removed, a project's code change
 //! written to its sources root; the clean stop on the end of standard input and, on macOS and
 //! Linux, on `SIGINT`, `SIGTERM` and (slice WS-K38) `SIGHUP` while an evaluation runs: exit 0, the
-//! lock released, the Transcript drained; a directory without `project.st` served as the kernel
-//! image with no lock; `--list-tools`; and `--web-port` with `--token-file`: the URL with its
-//! token in the file alone, a browser tab's `server.cancelEvaluation` of a workspace's evaluation
-//! reaching the endpoint (m5 of WS-MC1a's review), the file removed at the stop. Standard library
-//! only (ADR-007): JSON is matched as text, the WebSocket client is hand-rolled as in `serve.rs`.
+//! lock released, the Transcript drained (the `SIGHUP` leg fails first, saying why, where this
+//! process ignores `SIGHUP`, under `nohup`: slice WS-K62); a directory without `project.st` served
+//! as the kernel image with no lock; `--list-tools`; and `--web-port` with `--token-file`: the URL
+//! with its token in the file alone, a browser tab's `server.cancelEvaluation` of a workspace's
+//! evaluation reaching the endpoint (m5 of WS-MC1a's review), the file removed at the stop; and
+//! (slice WS-K64) `run_tests` and `manytalk test` selecting the same tests of a project, class-side
+//! overrides of `isAbstract` and `testSelectors` honoured by both. Standard library only
+//! (ADR-007): JSON is matched as text, the WebSocket client is hand-rolled as in `serve.rs`.
 
 mod common;
 
@@ -1045,11 +1048,49 @@ fn sigterm_stops_cleanly_while_an_evaluation_runs() {
     a_signal_stops_cleanly("-TERM", "sigterm");
 }
 
-/// Slice WS-K38: `SIGHUP`, what a closed terminal sends, is the same clean stop.
+/// Slice WS-K38: `SIGHUP`, what a closed terminal sends, is the same clean stop. It needs `SIGHUP`
+/// at its default in this process (slice WS-K62): an ignored one — under `nohup` — is inherited
+/// across `exec` and kept ignored by `manytalk mcp` (D139), which then never stops on it, so the
+/// test says so before it starts the server instead of timing out.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn sighup_stops_cleanly_while_an_evaluation_runs() {
+    assert!(
+        !ignored_here("-HUP"),
+        "SIGHUP is ignored in this process (nohup?): the manytalk mcp it starts inherits that and \
+         keeps it ignored (D139), so this test cannot stop it with SIGHUP; run the tests with \
+         SIGHUP at its default, not under nohup"
+    );
     a_signal_stops_cleanly("-HUP", "sighup");
+}
+
+/// Whether this process ignores `signal` (slice WS-K62), asked as `serve.rs`'s
+/// `status_of_an_uncaught` asks it, without a foreign call: a `/bin/sleep` it starts, which
+/// inherits an ignored signal across `exec`, outlives the signal by ten seconds; the default ends
+/// it at once, and the answer comes then (ten seconds, not two: a loaded machine may be slow to
+/// end the sleeper, which must not read as an ignored signal — the slice's review).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn ignored_here(signal: &str) -> bool {
+    let mut sleeper = Command::new("/bin/sleep")
+        .arg("60")
+        .spawn()
+        .expect("/bin/sleep runs");
+    let sent = Command::new("/bin/kill")
+        .arg(signal)
+        .arg(sleeper.id().to_string())
+        .status()
+        .expect("/bin/kill runs");
+    assert!(sent.success(), "{signal}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if sleeper.try_wait().unwrap().is_some() {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+    true
 }
 
 /// The administrator's decision D139: `nohup` keeps `SIGHUP` ignored for `manytalk mcp` too (the
@@ -2216,4 +2257,297 @@ fn two_readers_race_when_the_writer_stops_and_one_takes_writing_over() {
     next.close();
     let (status, _, errors) = next.exit_within(Duration::from_secs(30));
     assert!(status.success(), "{errors}");
+}
+
+/// The test names `manytalk test --project` ran (its lines `Package.Class>>selector ... …` whose
+/// name starts with `prefix`), sorted.
+fn tests_run(out: &str, prefix: &str) -> Vec<String> {
+    let mut names: Vec<String> = out
+        .lines()
+        .filter_map(|line| line.split_once(" ... ").map(|(name, _)| name.to_string()))
+        .filter(|name| name.starts_with(prefix))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Slice WS-K64 (TESSERA's finding of 2026-12-04): `manytalk test` and the MCP tool `run_tests`
+/// select the same tests, each honouring a class-side override of `isAbstract`, `testSelectors`
+/// or `selectors` (ADR-035 E.3). Over a project of nine test classes — an abstract one with a
+/// test method; a concrete subclass with one of its own; a subclass of that which narrows itself
+/// to its own test, and its subclass, which inherits the narrowing; a class whose `testSelectors`
+/// answers an `OrderedCollection` holding one selector twice; a class whose `selectors` leaves out
+/// its `testSlow*` methods; a class whose `isAbstract` shows on the Transcript that it was asked;
+/// and a class and its subclass that override nothing, whose defaults `manytalk test` reads from
+/// the class table, the inherited test among them —, both run the same ten tests, each once.
+/// A class whose `testSelectors` signals, and one whose `isAbstract` answers `nil`, are then
+/// `manytalk test`'s erroneous entries, named after the selector, while the other tests run; a
+/// `--filter` that no test of theirs could pass asks neither, nor the Transcript's class, and a
+/// `--filter` naming a test of the signalling class, or its error entry by the printed name, keeps
+/// that entry.
+#[test]
+fn both_runners_select_the_same_tests_honouring_the_class_side_overrides() {
+    let kernel = repo_root().join("corpus");
+    if !kernel.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let project = scratch("selection").join("picks");
+    let class = |name: &str, superclass: &str, methods: &str| {
+        format!(
+            "\"A test class of the selection's probe.\"\nClass {{\n\t#name : #{name},\n\t\
+             #superclass : #{superclass},\n\t#category : 'Picks-Tests'\n}}\n{methods}"
+        )
+    };
+    let method = |side: &str, category: &str, source: &str| {
+        format!("\n{{ #category : #{category} }}\n{side} [\n\t{source}\n]\n")
+    };
+    let pass = |side: &str| method(side, "tests", "self assert: true");
+    let files = [
+        (
+            "project.st".to_string(),
+            "Project { #name : 'Picks', #sources : 'src' }\n".to_string(),
+        ),
+        (
+            "src/Picks-Tests/package.st".to_string(),
+            "\"The selection's probe.\"\nPackage { #name : #'Picks-Tests', #requires : [ #SUnit \
+             ] }\n"
+                .to_string(),
+        ),
+        (
+            "src/Picks-Tests/PicksBaseTest.class.st".to_string(),
+            class(
+                "PicksBaseTest",
+                "TestCase",
+                &(method(
+                    "PicksBaseTest class >> isAbstract",
+                    "testing",
+                    "^ self == PicksBaseTest",
+                ) + &pass("PicksBaseTest >> testShared")),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksConcreteTest.class.st".to_string(),
+            class(
+                "PicksConcreteTest",
+                "PicksBaseTest",
+                &pass("PicksConcreteTest >> testOwn"),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksNarrowTest.class.st".to_string(),
+            class(
+                "PicksNarrowTest",
+                "PicksConcreteTest",
+                &(method(
+                    "PicksNarrowTest class >> testSelectors",
+                    "accessing",
+                    "^ #(#testNarrow)",
+                ) + &pass("PicksNarrowTest >> testNarrow")),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksNarrowSubTest.class.st".to_string(),
+            class(
+                "PicksNarrowSubTest",
+                "PicksNarrowTest",
+                &pass("PicksNarrowSubTest >> testSubOwn"),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksSelectorsTest.class.st".to_string(),
+            class(
+                "PicksSelectorsTest",
+                "TestCase",
+                &(method(
+                    "PicksSelectorsTest class >> selectors",
+                    "accessing",
+                    "^ super selectors reject: [ :each | each beginsWith: #testSlow ]",
+                ) + &pass("PicksSelectorsTest >> testFast")
+                    + &pass("PicksSelectorsTest >> testSlowOne")),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksNoisyTest.class.st".to_string(),
+            class(
+                "PicksNoisyTest",
+                "TestCase",
+                &(method(
+                    "PicksNoisyTest class >> isAbstract",
+                    "testing",
+                    "Transcript show: 'PicksNoisyTest was asked'; cr. ^ false",
+                ) + &pass("PicksNoisyTest >> testNoisy")),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksPlainTest.class.st".to_string(),
+            class(
+                "PicksPlainTest",
+                "TestCase",
+                &pass("PicksPlainTest >> testPlain"),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksPlainSubTest.class.st".to_string(),
+            class(
+                "PicksPlainSubTest",
+                "PicksPlainTest",
+                &pass("PicksPlainSubTest >> testSub"),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksListedTest.class.st".to_string(),
+            class(
+                "PicksListedTest",
+                "TestCase",
+                &(method(
+                    "PicksListedTest class >> testSelectors",
+                    "accessing",
+                    "^ OrderedCollection new add: #testListed; add: #testListed; yourself",
+                ) + &pass("PicksListedTest >> testListed")
+                    + &pass("PicksListedTest >> testUnlisted")),
+            ),
+        ),
+    ];
+    for (path, text) in &files {
+        let path = project.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let want = [
+        "Picks-Tests.PicksConcreteTest>>testOwn",
+        "Picks-Tests.PicksConcreteTest>>testShared",
+        "Picks-Tests.PicksListedTest>>testListed",
+        "Picks-Tests.PicksNarrowSubTest>>testNarrow",
+        "Picks-Tests.PicksNarrowTest>>testNarrow",
+        "Picks-Tests.PicksNoisyTest>>testNoisy",
+        "Picks-Tests.PicksPlainSubTest>>testPlain",
+        "Picks-Tests.PicksPlainSubTest>>testSub",
+        "Picks-Tests.PicksPlainTest>>testPlain",
+        "Picks-Tests.PicksSelectorsTest>>testFast",
+    ];
+    let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
+    let test = |args: &[&str]| {
+        let output = manytalk()
+            .args(["test", "--project", p, "--kernel", k])
+            .args(args)
+            .output()
+            .expect("the manytalk binary runs");
+        let out = String::from_utf8_lossy(&output.stdout).into_owned();
+        let err = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), out, err)
+    };
+    let asked = "PicksNoisyTest was asked";
+    let (status, out, err) = test(&[]);
+    assert_eq!(status, Some(0), "{out}{err}");
+    assert_eq!(
+        tests_run(&out, "Picks-Tests."),
+        want,
+        "manytalk test: {out}"
+    );
+    assert!(format!("{out}{err}").contains(asked), "{out}{err}");
+    // The MCP tool, its default selection: the application's packages.
+    let mut mcp = Mcp::start(&["--project", p, "--kernel", k]);
+    let workspace = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", "{}")));
+    let reply = mcp.ask(
+        2,
+        &modern_call(2, "run_tests", &format!(r#"{{"workspace":"{workspace}"}}"#)),
+    );
+    let mut listed: Vec<String> = reply
+        .match_indices("\"name\":\"Picks-Tests.")
+        .filter_map(|(at, _)| {
+            let start = at + "\"name\":\"".len();
+            reply[start..]
+                .find('"')
+                .map(|end| reply[start..start + end].to_string())
+        })
+        .collect();
+    listed.sort();
+    listed.dedup();
+    assert_eq!(listed, want, "run_tests: {reply}");
+    // Ten, not eleven: `casesOf:selector:` takes `PicksListedTest>>testListed` once.
+    assert_eq!(json_number(&reply, "selected"), Some(10), "{reply}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+    // A selection that fails is reported as an error entry named after its selector, never taken
+    // for the default; the other tests run.
+    for (path, text) in [
+        (
+            "src/Picks-Tests/PicksBrokenTest.class.st",
+            class(
+                "PicksBrokenTest",
+                "TestCase",
+                &(method(
+                    "PicksBrokenTest class >> testSelectors",
+                    "accessing",
+                    "^ self error: 'no selection here'",
+                ) + &pass("PicksBrokenTest >> testHidden")),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksOddTest.class.st",
+            class(
+                "PicksOddTest",
+                "TestCase",
+                &(method("PicksOddTest class >> isAbstract", "testing", "^ nil")
+                    + &pass("PicksOddTest >> testOdd")),
+            ),
+        ),
+    ] {
+        std::fs::write(project.join(path), text).unwrap();
+    }
+    let (status, out, err) = test(&[]);
+    assert_eq!(status, Some(1), "{out}{err}");
+    assert!(
+        out.contains(
+            "Picks-Tests.PicksBrokenTest>>testSelectors ... ERROR: `PicksBrokenTest \
+             testSelectors` failed: "
+        ) && out.contains("no selection here"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "Picks-Tests.PicksOddTest>>isAbstract ... ERROR: `PicksOddTest isAbstract` answered \
+             nil, not a Boolean"
+        ),
+        "{out}"
+    );
+    assert!(
+        !out.contains("testHidden") && !out.contains("testOdd ..."),
+        "{out}"
+    );
+    assert!(
+        out.contains("12 tests: 10 passed, 0 failed, 2 errors"),
+        "{out}"
+    );
+    // The filters before the asking: a class none of whose tests the run could keep is not asked,
+    // and an asked class's error entry is kept.
+    let (status, out, err) = test(&["--filter", "PicksPlainTest"]);
+    assert_eq!(status, Some(0), "{out}{err}");
+    assert_eq!(
+        tests_run(&out, "Picks-Tests."),
+        ["Picks-Tests.PicksPlainTest>>testPlain"],
+        "{out}"
+    );
+    assert!(!format!("{out}{err}").contains(asked), "{out}{err}");
+    // A filter naming one of the class's tests, and one naming the error entry as it printed.
+    for filter in [
+        "PicksBrokenTest>>testHidden",
+        "Picks-Tests.PicksBrokenTest>>testSelectors",
+    ] {
+        let (status, out, err) = test(&["--filter", filter]);
+        assert_eq!(status, Some(1), "{out}{err}");
+        assert_eq!(
+            tests_run(&out, "Picks-Tests."),
+            ["Picks-Tests.PicksBrokenTest>>testSelectors"],
+            "{out}"
+        );
+        assert!(
+            out.contains("1 tests: 0 passed, 0 failed, 1 errors"),
+            "{out}"
+        );
+        assert!(!format!("{out}{err}").contains(asked), "{out}{err}");
+    }
+    let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }

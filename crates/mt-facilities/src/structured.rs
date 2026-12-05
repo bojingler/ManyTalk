@@ -223,7 +223,10 @@ mod tests {
 
     #[test]
     fn the_observations_are_the_facilities_own() {
-        // E.7: the two observations are registered from here, every other row from below.
+        // E.7: the two observations are registered from here, every other row from below. Slice
+        // WS-K61's audit: a linker that folds identical functions cannot mislead these addresses —
+        // the first compares a function with itself, the second this module's observation with
+        // the one-line failing entry below, whose machine code differs.
         assert!(std::ptr::fn_addr_eq(
             SCOPED_RESULT_VALUE,
             scoped_result_value as PrimFn

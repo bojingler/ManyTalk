@@ -177,9 +177,10 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
   --jit <on|off>            run the Plain mode's bytecodes as compiled code between sends
                             (ADR-036; the same commands and `mcp`): off by default; on needs
                             the parallel executor (--parallel or --workers), the reference
-                            executor running no compiled code; compiled for arm64 on macOS,
-                            elsewhere the session runs interpreted with one notice; default
-                            MANYTALK_JIT, else off
+                            executor running no compiled code; compiled for arm64 on macOS
+                            and x86-64 on Windows, elsewhere interpreted with one notice;
+                            beside --level0 (either form) accepted, nothing compiled (ADR-036
+                            D.4 (b)); default MANYTALK_JIT, else off
 "
 );
 

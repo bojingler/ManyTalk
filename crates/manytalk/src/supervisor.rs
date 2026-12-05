@@ -42,6 +42,28 @@
 //! whatever a call waits for. A cancelled request leaves the tracker. The limits are
 //! [`LIMITS_ENV`]'s.
 //!
+//! # The stop
+//!
+//! The parent's signal (`SIGHUP`, `SIGINT`, `SIGTERM`) or the client's end — its input's end, its
+//! output gone — is a `stop` control line to the child, its input closed after it. A signal's
+//! stop has `crate::mcp::STOP_AFTER_SIGNAL` once the child serves. The end of the input lets the
+//! child take what was queued before it and then begin its stop (its phase `stopping`), whose own
+//! `crate::mcp::STOP_AFTER_INPUT` counts from there. A child working through what was queued —
+//! a request of the client's still unanswered, host work under way — is waited for as long as its
+//! health lines say it is alive, however long the queue; so is one still starting, or building and
+//! loading again for a rewind, the build and the load run to their end (C.3). Since slice WS-K63
+//! an idle child — serving, every line answered, no host work and no collection under way — that
+//! has not begun its stop within [`Limits::stop`] is killed as a hung one, and the command exits
+//! 1, its lock released, so that no idle image outlives its client holding the project. One that
+//! falls silent is hung whenever. A signal during that stop bounds only the time without progress
+//! (slice WS-K63's third review): the parent keeps the child's input open after the end's `stop`
+//! line, and once a serving child has gone [`Limits::progress`] (5 s) without an answer, host work
+//! or a collection, it sends a signal's `stop` line, and the child has the signal's limit from
+//! then. Queued calls finish as long as each answers within that limit, as MCP's shutdown over
+//! stdio expects of a server whose input was closed; a single call that runs longer without one is
+//! killed when the signal's limit has passed too: no file is left half-written, and the next start
+//! recovers as after a crash, offering its write again.
+//!
 //! # A crash or a hang
 //!
 //! A child that exits without its clean `stopped` line, or a hung one, is killed
@@ -118,9 +140,9 @@ const SERVER_REQUEST_HOLD: Duration = Duration::from_secs(600 + 60);
 
 /// The watchdog's limits (J.6, J.11: judgements, each default with its reason), set by
 /// [`LIMITS_ENV`] as `name=seconds` pairs separated by commas — `silence`, `slice`, `round`,
-/// `call`, `margin`, `probe`, `accept`, `window`, `hold` (for the tests), and `restarts` a count —,
-/// the defaults otherwise; a debug build, which the tests run under load and Claude Code does not,
-/// triples every default time but `hold`'s, never a time the variable sets.
+/// `call`, `margin`, `probe`, `accept`, `stop`, `progress`, `window`, `hold` (for the tests), and
+/// `restarts` a count —, the defaults otherwise; a debug build, which the tests run under load and
+/// Claude Code does not, triples every default time but `hold`'s, never a time the variable sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Limits {
     /// No line at all from the child for this long: hung (5 s: the reporter writes five lines a
@@ -144,6 +166,24 @@ pub(crate) struct Limits {
     /// How long a connection waits for the image to accept it, while no other connection is
     /// accepted either, before the server is hung (30 s).
     pub accept: Duration,
+    /// After the end of the client's input (or its gone output), how long an idle child — serving,
+    /// every line of the client's it was sent answered, no host work or collection under way — may
+    /// go without beginning its stop (its phase `stopping`) before it is killed as a hung one and
+    /// the command exits 1 (5 s, C.3's limit after the end of the input: slice WS-K63). Only idle
+    /// time counts, from its latest start: a child still answering, starting, or building and
+    /// loading again (a rewind) is never ended by it, and one that began its stop has the stop's
+    /// own limit from then.
+    pub stop: Duration,
+    /// After a termination signal that came after the end of the input, how long a serving child
+    /// may go without progress — an answer, host work, a collection — before it is told the
+    /// signal's stop (slice WS-K63's third review; its default since the fourth): 5 s, the stop's
+    /// limit after the end of the input (`crate::mcp::STOP_AFTER_INPUT`), as `stop` has it. Each
+    /// progress restarts it, so queued calls finish as long as each answers within it; a single
+    /// call that runs longer without an answer, host work or a collection — a save into a large
+    /// class takes seconds in an optimised build and sends no frame meanwhile — is killed when the
+    /// signal's limit has passed too: no file is left half-written, and the next start recovers as
+    /// after a crash, offering its write again.
+    pub progress: Duration,
     /// How many restarts within `window` stop the restarting (3, J.6).
     pub restarts: usize,
     /// The window `restarts` counts in (600 s, J.6's ten minutes).
@@ -167,6 +207,8 @@ impl Default for Limits {
             margin: seconds(30),
             probe: seconds(30),
             accept: seconds(30),
+            stop: seconds(crate::mcp::STOP_AFTER_INPUT.as_secs()),
+            progress: seconds(crate::mcp::STOP_AFTER_INPUT.as_secs()),
             restarts: 3,
             window: Duration::from_secs(600),
             hold: SERVER_REQUEST_HOLD,
@@ -209,6 +251,8 @@ impl Limits {
                 "margin" => limits.margin = time,
                 "probe" => limits.probe = time,
                 "accept" => limits.accept = time,
+                "stop" => limits.stop = time,
+                "progress" => limits.progress = time,
                 "window" => limits.window = time,
                 "hold" => limits.hold = time,
                 "restarts" if number.fract() == 0.0 => limits.restarts = number as usize,
@@ -456,6 +500,30 @@ pub(crate) fn child_start(feeder: Option<Feeder>) -> Result<ChildLink, String> {
     })
 }
 
+/// A debug build's test knob (slice WS-K63's test; never read by a shipped binary): set to `1`, a
+/// supervised child takes no stop from its parent's `stop` line and no death from the end of its
+/// pipe after it — it serves on, its health lines going, an image whose stop never comes —, so
+/// that a test sees its parent stop it within [`Limits::stop`] and release the lock. Such a child
+/// ends by itself [`IGNORED_STOP_LIFE`] after its pipe ended, should nobody kill it.
+#[cfg(debug_assertions)]
+pub(crate) const IGNORES_STOP_ENV: &str = "MANYTALK_SUPERVISED_IGNORES_STOP";
+
+/// How long a child under [`IGNORES_STOP_ENV`] serves on after its pipe ended (two minutes: past
+/// the test's patience of a minute for its parent's exit).
+const IGNORED_STOP_LIFE: Duration = Duration::from_secs(120);
+
+/// Whether this child ignores its parent's stop line ([`IGNORES_STOP_ENV`]).
+#[cfg(debug_assertions)]
+fn ignores_stop() -> bool {
+    std::env::var_os(IGNORES_STOP_ENV).is_some_and(|value| value == "1")
+}
+
+/// Whether this child ignores its parent's stop line: never, in a build without debug assertions.
+#[cfg(not(debug_assertions))]
+fn ignores_stop() -> bool {
+    false
+}
+
 /// The child's demultiplexer: every line of its standard input read, its frame handed on; the end
 /// of the input (the parent closed the pipe, or died) ends the channel's input and stops.
 fn demultiplex<R: Read>(
@@ -487,6 +555,9 @@ fn demultiplex<R: Read>(
                         // The parent's word: a signal's stop ends the input at once, the end
                         // of the client's input after what was queued.
                         told = true;
+                        if ignores_stop() {
+                            continue;
+                        }
                         if how.as_str() == Some("signal") {
                             CHILD_STOP.store(true, Ordering::Release);
                         }
@@ -516,6 +587,14 @@ fn demultiplex<R: Read>(
         // journal keeps no stop line, so the next start recovers the session, J.4); a child left
         // stopping would write on while the next start takes the project.
         errln!("manytalk: the supervising process is gone; the image ends at once");
+        std::process::exit(1);
+    }
+    if ignores_stop() {
+        // The test knob: told to stop, the child serves on, its input never ending — for
+        // `IGNORED_STOP_LIFE` at most, so that a parent that never kills it (a failed test, the
+        // parent killed) leaves nothing running.
+        std::thread::sleep(IGNORED_STOP_LIFE);
+        errln!("manytalk: the ignored stop's time is up; the image ends");
         std::process::exit(1);
     }
     stop.store(true, Ordering::Release);
@@ -1007,7 +1086,7 @@ pub(crate) struct Request {
 impl Request {
     /// A request's line read: `None` for a notification, a response or what does not read.
     fn of(line: &[u8], generation: u64, limits: &Limits, cap: Duration) -> Option<Request> {
-        let value = json::parse(line).ok()?;
+        let value = json::parse_message(line).ok()?;
         let id = value.get("id")?.clone();
         let method = value.get("method")?.as_str()?.to_string();
         let params = value.get("params");
@@ -1116,6 +1195,14 @@ pub(crate) struct Tracker {
     cap: Duration,
     /// The parent's ping in flight: its key, when it was sent, and why.
     probe: Option<(String, Instant, String)>,
+    /// How many lines of the client's the endpoint answers under an id the tracker does not key
+    /// (slice WS-K63's re-review): one that is no JSON text, too long, a batch, one whose `id` is
+    /// no string and no integer that fits an `i64` (`null`, `true`, `{}`, `[]`, `1.5`, a bigger
+    /// integer), one whose `method` is no string, one whose `jsonrpc` is not `"2.0"` and that is
+    /// no keyed request ([`answered_unkeyed`]). Each is owed until an answer comes that no tracked
+    /// request takes: the endpoint answers every such line once, under `id` null or an id the
+    /// tracker does not keep (`McpEndpoint>>receive:exchange:session:`).
+    unkeyed: usize,
     /// The pings sent so far.
     probes: u64,
 }
@@ -1144,8 +1231,10 @@ impl Tracker {
 
     /// The request `key` ended — answered, cancelled, its connection gone —: it leaves, and the
     /// next call of its workspace starts counting now (C.4).
-    fn finish(&mut self, key: &str, now: Instant) {
-        if let Some(at) = self.requests.iter().position(|r| r.key == key) {
+    /// Answers whether a request in flight had the key.
+    fn finish(&mut self, key: &str, now: Instant) -> bool {
+        let found = self.requests.iter().position(|r| r.key == key);
+        if let Some(at) = found {
             let finished = self.requests.remove(at);
             if finished.workspace.is_some()
                 && let Some(next) = self
@@ -1157,6 +1246,7 @@ impl Tracker {
             }
         }
         self.held.retain(|r| r.key != key);
+        found.is_some()
     }
 
     /// The answer of request `key` began: alive; it keeps its workspace until it ends.
@@ -1169,9 +1259,15 @@ impl Tracker {
     /// A line of the client's for child `generation`, and whether it goes on to the child: an
     /// answer to a question the parent withdrew does not (slice WS-K47).
     fn client_line(&mut self, line: &[u8], generation: u64, now: Instant) -> ClientLine {
-        let Ok(value) = json::parse(line) else {
+        let Ok(value) = json::parse_message(line) else {
+            // No JSON text: the endpoint answers it with JSON-RPC's parse error, `id` null.
+            self.unkeyed += 1;
             return ClientLine::Child;
         };
+        if answered_unkeyed(&value) {
+            self.unkeyed += 1;
+            return ClientLine::Child;
+        }
         match (value.get("method").and_then(Value::as_str), value.get("id")) {
             (Some("initialize"), Some(_)) => self.initialize = Some(line.to_vec()),
             (Some("notifications/initialized"), None) => self.initialized = Some(line.to_vec()),
@@ -1179,7 +1275,7 @@ impl Tracker {
                 // The client gave the request up: nothing more is sent for it, by the image (E.4)
                 // or by the parent at a crash, and its deadline is gone (the review's M2).
                 if let Some(id) = value.get("params").and_then(|p| p.get("requestId")) {
-                    self.finish(&json::render(id), now);
+                    let _ = self.finish(&json::render(id), now);
                 }
                 return ClientLine::Child;
             }
@@ -1206,7 +1302,7 @@ impl Tracker {
     /// A message of the child's for the client: whether it goes on to the client (a response to the
     /// parent's own `initialize` or ping does not).
     fn child_message(&mut self, line: &[u8], now: Instant) -> bool {
-        let Ok(value) = json::parse(line) else {
+        let Ok(value) = json::parse_message(line) else {
             return true;
         };
         match (value.get("method").and_then(Value::as_str), value.get("id")) {
@@ -1219,7 +1315,11 @@ impl Tracker {
                 if self.swallow.remove(&key) {
                     return false;
                 }
-                self.finish(&key, now);
+                if !self.finish(&key, now) {
+                    // An answer no tracked request takes: one unkeyed line answered (slice
+                    // WS-K63's re-review).
+                    self.unkeyed = self.unkeyed.saturating_sub(1);
+                }
             }
             (Some("notifications/progress"), None) => {
                 let token = value
@@ -1363,8 +1463,10 @@ impl Tracker {
         let open = std::mem::take(&mut self.server_requests)
             .into_keys()
             .collect();
-        // A new child's requests are its own, whatever their ids.
+        // A new child's requests are its own, whatever their ids; the dead child's unkeyed lines
+        // are answered by nobody.
         self.withdrawn.clear();
+        self.unkeyed = 0;
         self.swallow.clear();
         self.held_since = None;
         self.probe = None;
@@ -1377,7 +1479,7 @@ impl Tracker {
     fn replay(&mut self, generation: u64) -> Vec<Vec<u8>> {
         let mut lines = Vec::new();
         if let Some(initialize) = &self.initialize
-            && let Ok(Value::Object(mut members)) = json::parse(initialize)
+            && let Ok(Value::Object(mut members)) = json::parse_message(initialize)
         {
             let id = Value::str(format!("manytalk-supervisor-initialize-{generation}"));
             for (key, value) in &mut members {
@@ -1394,9 +1496,53 @@ impl Tracker {
         lines
     }
 
+    /// A line of the client's too long to hand on: the endpoint answers it with JSON-RPC's parse
+    /// error, `id` null (`McpEndpoint>>refuseOversizeLine:`), so it is owed as an unkeyed one.
+    fn client_too_long(&mut self) {
+        self.unkeyed += 1;
+    }
+
+    /// Whether the child owes the client an answer: a request it was sent that neither a response
+    /// nor the client's cancellation ended yet, or a line it answers under an id the tracker does
+    /// not key (slice WS-K63: the bound on the stop's beginning counts only while it owes none).
+    fn owes_answers(&self) -> bool {
+        !self.requests.is_empty() || self.unkeyed > 0
+    }
+
     /// The held requests, taken.
     fn take_held(&mut self) -> Vec<Request> {
         std::mem::take(&mut self.held)
+    }
+}
+
+/// Whether a message of the child's is an answer — a response, with an `id` and no `method` —:
+/// progress after a signal past the end of the input (slice WS-K63's third review).
+fn is_answer(message: &[u8]) -> bool {
+    json::parse_message(message)
+        .is_ok_and(|value| value.get("id").is_some() && value.get("method").is_none())
+}
+
+/// Whether the endpoint answers the client's `message` under an id the tracker does not key (slice
+/// WS-K63's re-review), as `McpEndpoint>>receive:exchange:session:` answers: a batch or a scalar
+/// with `id` null; a `jsonrpc` other than `"2.0"` under the message's id, whatever it is; a
+/// `method` that is no string under its id or null; a request under its id when that is a string
+/// or an integer — keyed when the integer fits an `i64` — and else under `id` null. A notification
+/// and a response of the client's are answered by nothing.
+fn answered_unkeyed(message: &Value) -> bool {
+    if !matches!(message, Value::Object(_)) {
+        return true;
+    }
+    let keyed = |id: &Value| matches!(id, Value::Str(_) | Value::Int(_));
+    let id = message.get("id");
+    let method = message.get("method");
+    let keyed_request = method.and_then(Value::as_str).is_some() && id.is_some_and(keyed);
+    if message.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return !keyed_request;
+    }
+    match (method, id) {
+        (None, _) | (Some(Value::Str(_)), None) => false,
+        (Some(Value::Str(_)), Some(id)) => !keyed(id),
+        (Some(_), _) => true,
     }
 }
 
@@ -1407,7 +1553,7 @@ impl Tracker {
 /// open past [`Limits::hold`] (slice WS-K47), whose late answers the parent keeps from the child
 /// ([`Tracker::client_line`]) and which it answers to the image itself ([`withdrawn_answer_line`]).
 pub(crate) fn withdrawal_line(id: &str, what: &str) -> Vec<u8> {
-    let id = json::parse(id.as_bytes()).unwrap_or(Value::Null);
+    let id = json::parse_message(id.as_bytes()).unwrap_or(Value::Null);
     let message = Value::object([
         ("jsonrpc", Value::str("2.0")),
         ("method", Value::str("notifications/cancelled")),
@@ -1434,7 +1580,7 @@ pub(crate) fn withdrawal_line(id: &str, what: &str) -> Vec<u8> {
 /// expired approval's call is, rather than waiting for the client's own limit
 /// (`McpEndpoint >> timeOut:for:`).
 pub(crate) fn withdrawn_answer_line(id: &str, text: &str) -> Vec<u8> {
-    let id = json::parse(id.as_bytes()).unwrap_or(Value::Null);
+    let id = json::parse_message(id.as_bytes()).unwrap_or(Value::Null);
     let message = Value::object([
         ("jsonrpc", Value::str("2.0")),
         ("id", id),
@@ -1719,7 +1865,8 @@ impl Drop for Parent {
 }
 
 /// How long the parent waits for its child's stop after the client went away: the child's own
-/// limit and a margin.
+/// limit and a margin, from the moment its stop began (the beginning itself bounded, for an idle
+/// child, by [`Limits::stop`] after the end of the input; slice WS-K63).
 fn stop_wait(signal: bool) -> Duration {
     if signal {
         crate::mcp::STOP_AFTER_SIGNAL + Duration::from_millis(150)
@@ -1842,18 +1989,44 @@ impl Parent {
     ) -> Ending {
         // `Some((deadline, signal))` once the client went away and the child was told to stop.
         let mut stopping: Option<(Instant, bool)> = None;
+        // Slice WS-K63: after the end of the input, since when the child has been idle without
+        // beginning its stop — the moment from which `Limits::stop` bounds that time.
+        let mut idle_since: Option<Instant> = None;
+        // Slice WS-K63's third review: whether a termination signal came after the end of the
+        // input, and the deadline its limit sets for the child's next progress.
+        let mut signalled_after_end = false;
+        let mut no_progress_until: Option<Instant> = None;
         loop {
             let event = inbox.recv_timeout(Duration::from_millis(100));
             let now = Instant::now();
-            if stopping.is_none() && termination.load(Ordering::Acquire) {
-                running.control(&Value::object([("stop", Value::str("signal"))]));
-                running.close_input();
-                stopping = Some((now + stop_wait(true), true));
+            // An answer of the child's came in this turn: progress (slice WS-K63's third review).
+            let mut answered = false;
+            if termination.load(Ordering::Acquire) {
+                match &stopping {
+                    None => {
+                        running.control(&Value::object([("stop", Value::str("signal"))]));
+                        running.close_input();
+                        stopping = Some((now + stop_wait(true), true));
+                    }
+                    Some((_, false)) if !signalled_after_end => {
+                        // Slice WS-K63's third review: after the end of the input a signal bounds
+                        // only the time without progress (below), so that a child working through
+                        // its queue finishes and stops cleanly, as MCP's shutdown over stdio
+                        // expects of a server whose input was closed.
+                        signalled_after_end = true;
+                        errln!(
+                            "manytalk mcp: a signal after the end of the input; the image finishes its work, and is told to stop at once after {} ms without progress",
+                            self.limits.progress.as_millis()
+                        );
+                    }
+                    Some(_) => {}
+                }
             }
             // The client's reader of standard output went away: a stop, as the end of the input.
+            // The child's input stays open after the stop line, so that a signal can still reach it
+            // (slice WS-K63's re-review).
             if stopping.is_none() && client.output.is_broken() {
                 running.control(&Value::object([("stop", Value::str("input"))]));
-                running.close_input();
                 stopping = Some((now + stop_wait(false), false));
             }
             match event {
@@ -1869,13 +2042,14 @@ impl Parent {
                 }
                 Ok(Event::Client(Read1::TooLong(length))) => {
                     if stopping.is_none() {
+                        self.tracker.client_too_long();
                         running.send(TOO_LONG, length.to_string().as_bytes());
                     }
                 }
                 Ok(Event::ClientEnd) => {
                     if stopping.is_none() {
+                        // The child's input stays open after the stop line (above).
                         running.control(&Value::object([("stop", Value::str("input"))]));
-                        running.close_input();
                         stopping = Some((now + stop_wait(false), false));
                     }
                 }
@@ -1887,6 +2061,7 @@ impl Parent {
                             // line came yet: from now on its death is a crash, restarted (the
                             // re-check's n).
                             self.ever_ready = true;
+                            answered |= signalled_after_end && is_answer(&message);
                             if self.tracker.child_message(&message, now) {
                                 let _ = client.output.write_line(&message);
                             }
@@ -1939,6 +2114,36 @@ impl Parent {
                 Err(RecvTimeoutError::Disconnected) => return Ending::Code(ExitCode::from(1)),
             }
             if let Some((deadline, signal)) = &mut stopping {
+                // Slice WS-K63's third review: a signal after the end of the input. While the
+                // child serves, each answer, host work or collection is progress and restarts
+                // `Limits::progress`; once that passes without any, the child is told the signal's
+                // stop and has the signal's limit, as a signal's stop before the end has. A child
+                // still starting, building and loading again, or in its own stop is waited for
+                // under its own limits.
+                if signalled_after_end && !*signal {
+                    if running.ready && self.watch.serving() {
+                        if answered
+                            || self.watch.host_work
+                            || self.watch.round
+                            || no_progress_until.is_none()
+                        {
+                            no_progress_until = Some(now + self.limits.progress);
+                        }
+                        if no_progress_until.is_some_and(|until| now >= until) {
+                            errln!(
+                                "manytalk mcp: no progress for {} ms after the signal; the image stops at once",
+                                self.limits.progress.as_millis()
+                            );
+                            running.control(&Value::object([("stop", Value::str("signal"))]));
+                            running.close_input();
+                            *signal = true;
+                            *deadline = now + stop_wait(true);
+                            idle_since = None;
+                        }
+                    } else {
+                        no_progress_until = None;
+                    }
+                }
                 // C.3: a stop during the start acts between its steps — the build and the load
                 // run to their end first —, so the signal's limit counts once the child serves.
                 // The end of the input lets the child answer what was queued before it: its own
@@ -1949,10 +2154,42 @@ impl Parent {
                 if hung.is_none() && (!running.ready || (!*signal && !started_stop)) {
                     *deadline = (*deadline).max(now + stop_wait(*signal));
                 }
+                // Slice WS-K63: an idle child's wait for the end of the input's stop to begin is
+                // bounded. Idle: serving, every line of the client's it was sent answered
+                // (`Tracker::owes_answers`), no host work and no collection under way — nothing
+                // left for it to do but begin its stop. One idle for `Limits::stop` without
+                // beginning it is killed as a hung one, so that it never outlives its client with
+                // the project's lock. The count starts afresh whenever the child is not idle: a
+                // child working through the lines queued before the end (a script's calls, piped),
+                // in a long call or in host work is never ended by the bound (the review of WS-K63:
+                // a kill writes no `stop` line, so the next start would recover as after a crash
+                // and take back answered writes); one still starting, or building and loading again
+                // (a rewind, whose call stays unanswered until the next image answers it), is not
+                // counted; one that began its stop keeps its own limit from then.
+                let idle = running.ready
+                    && !*signal
+                    && self.watch.serving()
+                    && !self.watch.host_work
+                    && !self.watch.round
+                    && !self.tracker.owes_answers();
+                if !idle {
+                    idle_since = None;
+                }
+                let begun_late = idle
+                    && now.saturating_duration_since(*idle_since.get_or_insert(now))
+                        >= self.limits.stop;
                 let (deadline, signal) = (*deadline, *signal);
                 if let Some(why) = hung {
                     running.kill();
                     errln!("manytalk mcp: the image hung during its stop ({why})");
+                    return Ending::Code(ExitCode::from(1));
+                }
+                if begun_late {
+                    running.kill();
+                    errln!(
+                        "manytalk mcp: the image hung during its stop (idle after the end of the input, it did not begin its stop within {} s)",
+                        self.limits.stop.as_secs_f64()
+                    );
                     return Ending::Code(ExitCode::from(1));
                 }
                 if now >= deadline {
@@ -2868,7 +3105,7 @@ impl Response {
             if *byte == b'\n' {
                 let line = std::mem::take(&mut self.line);
                 if let Some(data) = line.strip_prefix(b"data: ")
-                    && let Ok(message) = json::parse(trimmed(data.to_vec()).as_slice())
+                    && let Ok(message) = json::parse_message(trimmed(data.to_vec()).as_slice())
                     && message.get("id").is_some()
                     && message.get("method").is_none()
                 {
@@ -3563,6 +3800,104 @@ mod tests {
         ));
     }
 
+    /// Slice WS-K63's re-review and third review: the bound on an idle child's stop reads every
+    /// line the child owes an answer for. A request with a fraction anywhere is tracked by its id
+    /// (the journal's strict reader refused it, and it went untracked); a line the endpoint answers
+    /// under `id` null — no JSON text, a batch, an id that is `true`, `{}`, `[]`, `null` or a
+    /// fraction, a `method` that is no string, one too long — or under an id the tracker does not
+    /// keep (an integer beyond an `i64`) is owed until an answer no tracked request takes, never
+    /// for good; notifications — one with a byte that is not UTF-8 in a string too — and the
+    /// client's responses are owed nothing.
+    #[test]
+    fn every_line_the_endpoint_answers_is_owed_until_its_answer() {
+        let t0 = Instant::now();
+        let mut tracker = Tracker::new(limits(), Duration::from_secs(1500));
+        assert!(!tracker.owes_answers());
+        tracker.client_line(&line(r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"save_method","arguments":{},"_meta":{"k63":1.5}}}"#), 1, t0);
+        assert!(tracker.owes_answers(), "a fraction in _meta");
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":5,"result":{"took":0.25}}"#),
+            t0
+        ));
+        assert!(
+            !tracker.owes_answers(),
+            "answered, a fraction in the result"
+        );
+        let unkeyed = [
+            &b"{not json"[..],
+            br#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#,
+            br#"{"jsonrpc":"2.0","id":true,"method":"ping"}"#,
+            br#"{"jsonrpc":"2.0","id":{},"method":"ping"}"#,
+            br#"{"jsonrpc":"2.0","id":[],"method":"ping"}"#,
+            br#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#,
+            br#"{"jsonrpc":"2.0","id":1.5,"method":"ping"}"#,
+            br#"{"jsonrpc":"2.0","id":7,"method":3}"#,
+            br#"{"jsonrpc":"1.0","id":8}"#,
+        ];
+        for text in unkeyed {
+            tracker.client_line(&line(std::str::from_utf8(text).unwrap()), 1, t0);
+        }
+        tracker.client_too_long();
+        tracker.client_line(
+            &line(r#"{"jsonrpc":"2.0","id":99999999999999999999,"method":"ping"}"#),
+            1,
+            t0,
+        );
+        // Owed nothing: a notification — one with a byte that is not UTF-8 in a string too, which
+        // the image reads as U+FFFD (slice WS-K63's third review) —, a response of the client's.
+        tracker.client_line(
+            b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/x\",\"params\":{\"s\":\"\xff\"}}",
+            1,
+            t0,
+        );
+        tracker.client_line(
+            &line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
+            1,
+            t0,
+        );
+        tracker.client_line(
+            &line(r#"{"jsonrpc":"2.0","id":"manytalk-approval-1","result":{}}"#),
+            1,
+            t0,
+        );
+        let owed = unkeyed.len() + 2;
+        let null_error =
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}"#;
+        for answered in 1..owed {
+            assert!(tracker.owes_answers(), "{answered} of {owed} answered");
+            let answer = if answered == 7 || answered == 8 {
+                // `method` 3 and `jsonrpc` 1.0: answered under their own ids.
+                format!(
+                    r#"{{"jsonrpc":"2.0","id":{},"error":{{"code":-32600,"message":"Invalid Request"}}}}"#,
+                    answered
+                )
+            } else {
+                null_error.to_string()
+            };
+            assert!(tracker.child_message(&line(&answer), t0));
+        }
+        assert!(
+            tracker.owes_answers(),
+            "the bigger integer's answer still owed"
+        );
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","id":99999999999999999999,"result":{}}"#),
+            t0
+        ));
+        assert!(!tracker.owes_answers(), "every line answered");
+        // A notification of the child's takes nothing; a stray answer never goes below none.
+        assert!(tracker.child_message(
+            &line(r#"{"jsonrpc":"2.0","method":"notifications/message","params":{}}"#),
+            t0
+        ));
+        assert!(tracker.child_message(&line(null_error), t0));
+        tracker.client_line(&line("{not json"), 1, t0);
+        assert!(tracker.owes_answers(), "a stray answer before is no credit");
+        // A dead child's unkeyed lines are answered by nobody.
+        let _ = tracker.child_gone(1);
+        assert!(!tracker.owes_answers());
+    }
+
     #[test]
     fn the_limits_read_from_their_variable() {
         let limits = Limits::parse("silence=1.5, call=7,restarts=5").unwrap();
@@ -3570,6 +3905,21 @@ mod tests {
         assert_eq!(limits.call, Duration::from_secs(7));
         assert_eq!(limits.restarts, 5);
         assert_eq!(limits.window, Limits::default().window);
+        // Slice WS-K63: the bound on the stop's beginning, C.3's five seconds after the end of the
+        // input (tripled in a debug build, as every default time but `hold`'s).
+        let scale = if cfg!(debug_assertions) { 3 } else { 1 };
+        assert_eq!(Limits::default().stop, crate::mcp::STOP_AFTER_INPUT * scale);
+        assert_eq!(
+            Limits::parse("stop=2").unwrap().stop,
+            Duration::from_secs(2)
+        );
+        // Slice WS-K63's fourth review: the time without progress after a late signal, the stop's
+        // limit after the end of the input, as `stop`'s default.
+        assert_eq!(Limits::default().progress, Limits::default().stop);
+        assert_eq!(
+            Limits::parse("progress=10").unwrap().progress,
+            Duration::from_secs(10)
+        );
         assert!(Limits::parse("nothing=1").is_err());
         assert!(Limits::parse("call=-1").is_err());
         assert!(Limits::parse("restarts=1.5").is_err());
