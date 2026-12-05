@@ -688,6 +688,27 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   names none goes to the first home, so TM3's and TM4's callers are unchanged.
   `TesseraSeveralHomesNodeLoopTest` runs three loops of two homes in one image.
 
+### Staging across the homes of a node (slice 5i2)
+
+- **A node stages declared dependencies across the homes of its group** (T52). A node's replicas
+  take their turns as a simulated group's do (`TesseraHome worldServe:`, `worldFetched:token:`,
+  `worldObserved:token:`, `worldLookedUp:token:`, `worldWake:`), the node's port answering the
+  world's baton with a request for the replica's next turn (`TesseraNodeLogPort yieldServing:`).
+  A stager's fetch and its request for an observation of publication go through the loop to the
+  node's own replica of the other home (`TesseraNodeLoop fetch:`, `observe:`), which is a replica
+  of the group; its port signs the answer with the node's machine credential, built from the
+  deployment's facts (`TesseraNodeMain machineCredentialFrom:node:`), and sends it to the
+  stager. A lookup goes to the identity authority's process in a new frame of the authority's
+  wire (`TesseraAuthorityWire lookUpRequest:`, answered by `TesseraAuthorityLoop` under the
+  authority's credential), kept by the loop and sent again on each new connection until it is
+  answered. The node's server hands a request, a status lookup and a query without references
+  to the home's queue with a reply cell (`TesseraNodeServer strict:operation:at:`), so that an
+  answer that comes after a staging, in a later turn, reaches the caller; a home on a local log is
+  served at once as before. `TesseraSeveralHomesNodeLoopTest` stages a read of a published
+  catalogue and an observation of an unpublished OID across homes, and
+  `TesseraLeasedSeveralHomesNodeLoopTest` runs them again under leases with a lookup at the
+  authority's process.
+
 ### §7.8's staging model
 
 - **The executable model of §7.8's staging progress** (L2792–L2813; decision T27;

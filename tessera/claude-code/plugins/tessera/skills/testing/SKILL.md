@@ -271,7 +271,9 @@ repeats. TESSERA's decisive test (§8) is `TesseraGroupTest >> testTheDecisiveTe
 loopback connections, real time, file stores on disks in memory. `TesseraLeasedNodeLoopTest`
 runs the same under leases, the identity authority's loop (`TesseraAuthorityLoop`) in a task of
 its own, which takes `#crash` and `#restart` on its inbox. `TesseraSeveralHomesNodeLoopTest`
-runs three loops with a replica of each of two homes on each. Two rules:
+runs three loops with a replica of each of two homes on each and stages across them (a request
+that needs a staging goes through `queued:index:`, not `request: #submit:`, whose direct path
+answers in one turn); `TesseraLeasedSeveralHomesNodeLoopTest` adds leases and a lookup. Two rules:
 
 - **Bound every wait**, and stop the loops in `tearDown`: a test left waiting holds a process.
   A home whose loop is gone answers itself, so a stopped loop never leaves a caller hanging.

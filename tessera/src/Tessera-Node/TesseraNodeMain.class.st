@@ -152,7 +152,7 @@ TesseraNodeMain class >> configurationFromFacts: someFacts index: anIndex root: 
 
 { #category : #running }
 TesseraNodeMain class >> runNode: anId peerPorts: somePorts clientPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName homes: someHomes scaled: someIntervalsOrNil [
-	"Run node anId as runNode:…classes:scaled: does, with a replica of each of the deployment's homes in someHomes, { rootName. classNames } each in the order of the deployment's homes (TM5's slice 5i1; T52): each home's configuration built from the deployment's facts (configurationFromFacts:index:root:classes:), its replica reaching the one loop through an address that names its home, the loop holding them all (TesseraNodeLoop address:peers:group:store:homes:timing:), and one server answering callers for each home, a delivery going to the home it names (serveHomes:authorityPort:port:). A deployment of one home runs as before, its address and its loop naming no home. The server's task captures only values: the replicas' references with each home's facts, read-only."
+	"Run node anId as runNode:…classes:scaled: does, with a replica of each of the deployment's homes in someHomes, { rootName. classNames } each in the order of the deployment's homes (TM5's slice 5i1; T52): each home's configuration built from the deployment's facts (configurationFromFacts:index:root:classes:), its replica reaching the one loop through an address that names its home, the loop holding them all (TesseraNodeLoop address:peers:group:store:homes:timing:), and one server answering callers for each home, a delivery going to the home it names (serveHomes:authorityPort:port:). A deployment of one home runs as before, its address and its loop naming no home. The server's task captures only values: the replicas' references with each home's facts, read-only. The loop holds the node's machine credential as a replica of the group (machineCredentialFrom:node:), under which the node's replicas answer each other's stagings (TM5's slice 5i2)."
 	| deployment facts named base configurations replicas served loop clientPort runner |
 	SystemClock continuousMicros.
 	deployment := aName utf8Encoded.
@@ -179,6 +179,7 @@ TesseraNodeMain class >> runNode: anId peerPorts: somePorts clientPorts: someCli
 		homes: replicas
 		timing: TesseraNodeLoop defaultTiming.
 	loop lease: (self holderFor: anId facts: facts) authorityPort: anAuthorityPort.
+	loop supplierCredential: (self machineCredentialFrom: facts node: anId) group: (facts at: 8).
 	loop listenOn: (somePorts at: anId).
 	loop peerPorts: somePorts.
 	clientPort := someClientPorts at: anId.
@@ -196,4 +197,27 @@ TesseraNodeMain class >> serveHomes: someServed authorityPort: anAuthorityPort p
 	someServed do: [ :each |
 		[ (each first request: #openIfLeading) observation value isNil ] whileTrue: [ SystemClock sleepMillis: 200 ] ].
 	server serveUntilStopped
+]
+
+{ #category : #running }
+TesseraNodeMain class >> machineCredentialFrom: someFacts node: anId [
+	"The signed machine credential of node anId as a replica of the deployment's group (machineCredentialFromIssuer:machine:group:; TM5's slice 5i2): issued under the authority's credential the facts carry, for the machine the facts name anId-th, in the role of a replica of the facts' group."
+	^ self machineCredentialFromIssuer: (someFacts at: 6) machine: ((someFacts at: 10) at: anId) group: (someFacts at: 8)
+]
+
+{ #category : #running }
+TesseraNodeMain class >> machineCredentialFromIssuer: someCredentialBytes machine: aMachineId group: aGroupNumber [
+	"The signed machine credential of machine aMachineId (bytes) as a replica of group aGroupNumber (edition 16 R9.3, MCRED; TM5's slice 5i2), under which a node's replicas sign what they supply and answer to a stager (TesseraNodeLoop supplierCredential:group:): issued as the identity authority whose signed credential someCredentialBytes is would issue it, in Phase 0 by TS-0's open suite, which signs nothing — of the authority's suite, deployment, lineage and epoch, in the role [1, group] (TesseraTrustRecords replicaOfGroup:) —, as a simulated world issues its machines' (TesseraWorld supplierCredentialOf:home:)."
+	| issuer |
+	issuer := TesseraCredential fromSigned: someCredentialBytes.
+	^ TesseraOpenSuite open
+		signRecord: (TesseraTrustRecords
+			machineCredentialSuite: issuer suiteNumber
+			deployment: issuer deployment
+			lineage: issuer lineage
+			epoch: issuer epoch
+			machine: aMachineId
+			roles: { TesseraTrustRecords replicaOfGroup: aGroupNumber }
+			publicKey: ('TS-0 ' , aMachineId utf8Decoded) utf8Encoded)
+		privateKey: #[]
 ]

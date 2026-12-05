@@ -263,3 +263,24 @@ TesseraAuthorityLoopTest >> testAFurtherRangeIsAnsweredByItsNumber [
 	self assert: (TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000)) first equals: #refused.
 	socket close
 ]
+
+{ #category : #tests }
+TesseraAuthorityLoopTest >> testALookupIsAnsweredUnderTheAuthoritysCredential [
+	"TM5's slice 5i2 (§1.2 rule 5, 'The lookup'): a lookup a node relays for a staging leader is answered from the authority's committed state, each OID with the home whose reserved range holds it — the deployment's home for an OID of its first range, nil for one past every range of it and for one of a home that does not exist —, repeating the home and token it names, under the authority's own credential in the role of identity authority (role kind 2), which a leader accepts (TesseraHome isLookupAnswer:)."
+	| facts home inRange pastRange noHome socket answer |
+	facts := self client facts.
+	home := facts at: 3.
+	inRange := TesseraOids oidOfHome: home serial: (facts at: 4) first.
+	pastRange := TesseraOids oidOfHome: home serial: (facts at: 4) last * 4.
+	noHome := TesseraOids oidOfHome: home + 100 serial: 1.
+	socket := NetSocket connectToPort: self port timeoutMillis: 2000.
+	TesseraFrames write: (TesseraAuthorityWire lookUpRequest: { home. 7. { inRange. pastRange. noHome } }) on: socket.
+	answer := TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000).
+	socket close.
+	self assert: answer first equals: #lookedUp.
+	self assert: (answer at: 2) equals: home.
+	self assert: (answer at: 3) equals: 7.
+	self assert: (answer at: 4) = { { inRange. home }. { pastRange. nil }. { noHome. nil } } description: 'each OID with the home whose range holds it, or nil'.
+	self assert: (answer at: 5) = (facts at: 6) description: 'under the authority''s own credential'.
+	self assert: ((TesseraCredential fromSigned: (answer at: 5)) hasRoleKind: 2 scope: nil) description: 'in the role of identity authority'
+]

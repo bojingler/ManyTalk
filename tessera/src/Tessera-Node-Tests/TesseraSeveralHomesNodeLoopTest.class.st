@@ -1,4 +1,6 @@
-"Three node loops (TesseraNodeLoop) in one process of one image, each running a replica of each of two homes of one group (TM5's slice 5i1; T52), as three node processes of a deployment of two homes do (TesseraNodeMain): each loop over a file store on a memory disk, on a loopback port the system chooses, its replicas reaching it through addresses that name their homes (TesseraNodeAddress forHome:). homes holds, by node, { home ID. replica } for each home. Each home opens once, on whichever node leads, and commits on every node; proposals of the two homes made at once both commit, each home having its own waiting proposal (one unresolved entry per home, §1.2). Like TesseraNodeLoopTest's real-time tests, these are skipped on a virtual clock (manytalk test's reference executor) and run in the image and under the parallel executor."
+"Three node loops (TesseraNodeLoop) in one process of one image, each running a replica of each of two homes of one group (TM5's slice 5i1; T52), as three node processes of a deployment of two homes do (TesseraNodeMain): each loop over a file store on a memory disk, on a loopback port the system chooses, its replicas reaching it through addresses that name their homes (TesseraNodeAddress forHome:). homes holds, by node, { home ID. replica } for each home; each home's root is a shop (TesseraShopFixture, with its items and shelves). Each home opens once, on whichever node leads, and commits on every node; proposals of the two homes made at once both commit, each home having its own waiting proposal (one unresolved entry per home, §1.2).
+
+Staging across the homes (TM5's slice 5i2): each loop holds its node's machine credential (TesseraNodeMain machineCredentialFromIssuer:machine:group:), under which its replicas answer stagings. A request whose binding declares an object of the other home goes into the home's queue with a reply cell, as a node's server hands it (queued:index:; TesseraHome worldServe:), and its answer comes after the staging, in a later turn: a declared read of a published catalogue of home 1 is staged from the node's own replica of home 1 and the request at home 2 commits; a declared read of an OID of home 1 that no turn published is observed at that replica, and the request is rejected NotYetPublished. TesseraLeasedSeveralHomesNodeLoopTest runs these tests again under leases, with a lookup at the authority's process. Like TesseraNodeLoopTest's real-time tests, these are skipped on a virtual clock (manytalk test's reference executor) and run in the image and under the parallel executor."
 Class {
 	#name : #TesseraSeveralHomesNodeLoopTest,
 	#superclass : #TestCase,
@@ -8,25 +10,14 @@ Class {
 
 { #category : #running }
 TesseraSeveralHomesNodeLoopTest class >> loopsAt: someAddresses homes: someHomes group: aGroup [
-	"One loop per address, each over a file store on a memory disk, running the replicas someHomes holds for its node ({ home ID. replica } each), listening on a port the system chooses and told its peers' ports; not yet started."
-	| loops ports |
-	loops := ((1 to: someAddresses size) collect: [ :i |
-		TesseraNodeLoop
-			address: (someAddresses at: i)
-			peers: ((1 to: someAddresses size) reject: [ :each | each = i ])
-			group: aGroup
-			store: (TesseraFileStore node: i disk: TesseraMemoryDisk empty quota: 64 * 1024 * 1024)
-			homes: (someHomes at: i)
-			timing: TesseraNodeLoop defaultTiming ]) asArray.
-	ports := (loops collect: [ :each | each listenOn: 0 ]) asArray.
-	loops do: [ :each | each peerPorts: ports ].
-	^ loops
+	"One loop per address (loopsAt:homes:group:credentials:), holding no machine credential."
+	^ self loopsAt: someAddresses homes: someHomes group: aGroup credentials: nil
 ]
 
 { #category : #running }
 TesseraSeveralHomesNodeLoopTest class >> runLoopsAt: someAddresses homes: someHomes group: aGroup [
-	"Run one loop per address in this process (loopsAt:homes:group:) until each is stopped; answer how many passes ran."
-	^ TesseraNodeLoop run: (self loopsAt: someAddresses homes: someHomes group: aGroup)
+	"Run one loop per address in this process, holding no machine credential (runLoopsAt:homes:group:credentials:)."
+	^ self runLoopsAt: someAddresses homes: someHomes group: aGroup credentials: nil
 ]
 
 { #category : #helpers }
@@ -61,15 +52,15 @@ TesseraSeveralHomesNodeLoopTest >> leader [
 
 { #category : #running }
 TesseraSeveralHomesNodeLoopTest >> newConfiguration [
-	"A further home of the deployment, of root TesseraStock, its ticks scaled to 0.64 s as TesseraNodeLoopTest's are."
+	"A further home of the deployment, of root TesseraShopFixture, which publishes and reads objects of another home (TM5's slice 5i2), its ticks scaled to 0.64 s as TesseraNodeLoopTest's are."
 	| homeId |
 	homeId := (authority request: #createHome) observation value.
 	^ (TesseraHomeConfiguration
 		home: homeId
 		timeline: 1
 		group: self group
-		root: #TesseraStock
-		classes: #(#TesseraStock)
+		root: #TesseraShopFixture
+		classes: #(#TesseraShopFixture #TesseraItemFixture #TesseraShelfFixture)
 		serials: (authority request: #reserveOidsFor:incarnation: with: homeId with: 1) observation value
 		effects: (authority request: #reserveEffectIdsFor:incarnation: with: homeId with: 1) observation value
 		manifest: (TesseraSha384 digestOf: 'tessera-node' utf8Encoded)
@@ -97,11 +88,11 @@ TesseraSeveralHomesNodeLoopTest >> patience [
 
 { #category : #helpers }
 TesseraSeveralHomesNodeLoopTest >> replenish: aCount index: anIndex token: aToken [
-	"A request of alice's to the anIndex-th home's root at the node that leads, sent and not yet answered."
+	"A request of alice's to the anIndex-th home's root at the node that leads, stocking aCount widgets, sent and not yet answered."
 	| leader root |
 	leader := self leader.
 	root := ((self replicaOf: anIndex at: leader) request: #openIfLeading) observation value.
-	^ (self replicaOf: anIndex at: leader) request: #submit: with: (Tessera attemptOn: (RemoteStandIn for: TesseraStock oid: root oid timeline: 1) requestId: ((TesseraSession issuedBy: authority to: 'alice' utf8Encoded) requestId: aToken) send: #replenish: withArguments: { aCount } attempt: 1)
+	^ (self replicaOf: anIndex at: leader) request: #submit: with: (Tessera attemptOn: (RemoteStandIn for: TesseraShopFixture oid: root oid timeline: 1) requestId: ((self sessionOf: 'alice') requestId: aToken) send: #stock:count: withArguments: { 'widget'. aCount } attempt: 1)
 ]
 
 { #category : #helpers }
@@ -112,20 +103,22 @@ TesseraSeveralHomesNodeLoopTest >> replicaOf: anIndex at: aNode [
 
 { #category : #running }
 TesseraSeveralHomesNodeLoopTest >> setUp [
-	"Two homes of one group, each with its own configuration from one authority, a replica of each on each of three loops."
-	| theConfigurations theAddresses theHomes theGroup runner |
+	"Two homes of one group, each with its own configuration from one authority, a replica of each on each of three loops, each loop holding its node's machine credential (machine node-<i>, a replica of group 1; TesseraNodeMain machineCredentialFromIssuer:machine:group:), under which its replicas answer each other's stagings (TM5's slice 5i2)."
+	| theConfigurations theAddresses theHomes theGroup theCredentials issuer runner |
 	self sleepsInRealTime ifFalse: [ ^ self skip: 'a virtual clock (manytalk test''s reference executor): real-time loops run in the image and under --parallel' ].
 	authority := (Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | spec name: 'tessera authority'; arguments: 'tessera-node' utf8Encoded ])) reference.
 	theConfigurations := ((1 to: 2) collect: [ :each | self newConfiguration ]) asArray asReadOnlyCopy.
 	theAddresses := ((1 to: 3) collect: [ :i | TesseraNodeAddress node: i inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife ]) asArray asReadOnlyCopy.
 	theHomes := (theAddresses collect: [ :address |
 		(theConfigurations collect: [ :each | { each home. TesseraHome spawnWith: each log: (address forHome: each home) } asReadOnlyCopy ]) asArray asReadOnlyCopy ]) asArray asReadOnlyCopy.
+	issuer := (authority request: #credentialBytes) observation value.
+	theCredentials := ((1 to: 3) collect: [ :i | { TesseraNodeMain machineCredentialFromIssuer: issuer machine: ('node-' , i printString) utf8Encoded group: 1. 1 } asReadOnlyCopy ]) asArray asReadOnlyCopy.
 	theGroup := self group.
 	runner := self class.
 	configurations := theConfigurations.
 	addresses := theAddresses.
 	homes := theHomes.
-	task := Task execute: [ runner runLoopsAt: theAddresses homes: theHomes group: theGroup ]
+	task := Task execute: [ runner runLoopsAt: theAddresses homes: theHomes group: theGroup credentials: theCredentials ]
 ]
 
 { #category : #running }
@@ -182,4 +175,95 @@ TesseraSeveralHomesNodeLoopTest >> waitUntil: aBlock millis: milliseconds [
 		SystemClock monotonicMillis > deadline ifTrue: [ ^ false ].
 		SystemClock sleepMillis: 20 ].
 	^ true
+]
+
+{ #category : #running }
+TesseraSeveralHomesNodeLoopTest class >> loopsAt: someAddresses homes: someHomes group: aGroup credentials: someCredentialsOrNil [
+	"One loop per address, each over a file store on a memory disk, running the replicas someHomes holds for its node ({ home ID. replica } each), listening on a port the system chooses and told its peers' ports, and holding its node's machine credential of someCredentialsOrNil, { signed credential. group number } each, under which its replicas answer stagers (TesseraNodeLoop supplierCredential:group:; TM5's slice 5i2); not yet started."
+	| loops ports |
+	loops := ((1 to: someAddresses size) collect: [ :i |
+		TesseraNodeLoop
+			address: (someAddresses at: i)
+			peers: ((1 to: someAddresses size) reject: [ :each | each = i ])
+			group: aGroup
+			store: (TesseraFileStore node: i disk: TesseraMemoryDisk empty quota: 64 * 1024 * 1024)
+			homes: (someHomes at: i)
+			timing: TesseraNodeLoop defaultTiming ]) asArray.
+	someCredentialsOrNil isNil ifFalse: [
+		1 to: loops size do: [ :i | (loops at: i) supplierCredential: (someCredentialsOrNil at: i) first group: (someCredentialsOrNil at: i) last ] ].
+	ports := (loops collect: [ :each | each listenOn: 0 ]) asArray.
+	loops do: [ :each | each peerPorts: ports ].
+	^ loops
+]
+
+{ #category : #running }
+TesseraSeveralHomesNodeLoopTest class >> runLoopsAt: someAddresses homes: someHomes group: aGroup credentials: someCredentialsOrNil [
+	"Run one loop per address in this process (loopsAt:homes:group:credentials:) until each is stopped; answer how many passes ran."
+	^ TesseraNodeLoop run: (self loopsAt: someAddresses homes: someHomes group: aGroup credentials: someCredentialsOrNil)
+]
+
+{ #category : #helpers }
+TesseraSeveralHomesNodeLoopTest >> queued: anAttempt index: anIndex [
+	"anAttempt delivered to the leader's replica of the anIndex-th home as a node's server hands a caller's request to it (TesseraNodeServer strict:operation:at:; TM5's slice 5i2): into its queue, and answered on a reply cell by whichever turn answers it, after a staging too; nil when no answer comes within the patience."
+	| cell |
+	cell := SharedQueue new: 1.
+	(self replicaOf: anIndex at: self leader) send: #worldServe: withArguments: { { { anAttempt. #submit:. cell reference } asReadOnlyCopy } asReadOnlyCopy }.
+	(self waitUntil: [ cell isEmpty not ] millis: self patience) ifFalse: [ ^ nil ].
+	^ cell next
+]
+
+{ #category : #helpers }
+TesseraSeveralHomesNodeLoopTest >> attemptAt: anIndex send: aSelector with: someArguments reading: someReads token: aToken [
+	"Alice's first attempt of aSelector at the anIndex-th home's root, its binding declaring someReads (stand-ins) for reading (§1.2 rule 2)."
+	| root |
+	root := ((self replicaOf: anIndex at: self leader) request: #openIfLeading) observation value.
+	^ Tessera
+		attemptOn: (RemoteStandIn for: TesseraShopFixture oid: root oid timeline: 1)
+		reading: someReads
+		testing: #()
+		requestId: ((self sessionOf: 'alice') requestId: aToken)
+		send: aSelector
+		withArguments: someArguments
+		attempt: 1
+]
+
+{ #category : #tests }
+TesseraSeveralHomesNodeLoopTest >> testAReadOfAnotherHomeIsStagedFromTheNodesOwnReplica [
+	"A request at home 2 that declares for reading a catalogue home 1 published is staged on the leader's node (TM5's slice 5i2; §1.2 rules 3 to 5): its fetch goes through the loop to the node's own replica of home 1, whose answer the node signs with its machine credential as a replica of the group (TesseraNodeLogPort reply:delivery:), the stager verifies it (TesseraHome verifiedBundle:staging:fetch:), and the request commits with the label it read, answered on its reply cell in a later turn than the one it arrived in."
+	| published shelf label |
+	self openAll.
+	published := self queued: (self attemptAt: 1 send: #publishCatalogue:of: with: #(2 8) reading: #() token: 'catalogue') index: 1.
+	self assert: (published notNil and: [ published isCommitted ]) description: 'published: ' , published printString.
+	shelf := RemoteStandIn for: TesseraShelfFixture oid: published result oid timeline: 1.
+	label := self queued: (self attemptAt: 2 send: #labelOf: with: { shelf } reading: { shelf } token: 'label') index: 2.
+	self assert: (label notNil and: [ label isCommitted ]) description: 'staged: ' , label printString.
+	self assert: 'catalogue' equals: label result
+]
+
+{ #category : #tests }
+TesseraSeveralHomesNodeLoopTest >> testAnUnpublishedReadIsObservedAtTheNodesOwnReplica [
+	"A request at home 2 that declares for reading an OID of home 1 under which nothing is published — the last serial of home 1's latest allocation block, which no turn took — awaits an observation of publication (TM5's slice 5i2; §1.2 rule 5; §2.3): the request goes through the loop to the node's own replica of home 1, which leads, logs the observation (OBP, record 77) and answers with the node's machine credential, and the attempt is rejected NotYetPublished naming the OID, home 1 and the revision of that observation (R7)."
+	| home before blocks oid standIn response after observed |
+	self openAll.
+	home := (configurations at: 1) home.
+	before := self ask: #entriesFrom with: #(1) at: self leader.
+	blocks := ((before select: [ :each | each home = home ]) collect: [ :each | TesseraTce decode: each payload ]) select: [ :each | each first = 68 ].
+	self assert: blocks notEmpty description: 'home 1 holds an allocation block'.
+	oid := TesseraOids oidOfHome: home serial: (blocks last at: 5).
+	standIn := RemoteStandIn for: TesseraShelfFixture oid: oid timeline: 1.
+	response := self queued: (self attemptAt: 2 send: #labelOf: with: { standIn } reading: { standIn } token: 'unpublished') index: 2.
+	self assert: (response notNil and: [ response isRejected ]) description: 'not rejected: ' , response printString.
+	after := self ask: #entriesFrom with: #(1) at: self leader.
+	observed := ((after select: [ :each | each home = home and: [ each type = #strictObservation and: [ (TesseraTce decode: each payload) first = 77 ] ] ])
+		collect: [ :each | (TesseraTce decode: each payload) at: 3 ]) asArray.
+	self assert: observed notEmpty description: 'home 1 logged an observation of publication'.
+	self
+		assert: (observed anySatisfy: [ :each | response outcome = (TesseraTce encode: (TesseraRecords notYetPublished: (TesseraQualifiedReference timeline: 1 oid: oid) home: home position: each)) ])
+		description: 'another rejection: ' , response outcomeRecord printString
+]
+
+{ #category : #helpers }
+TesseraSeveralHomesNodeLoopTest >> sessionOf: aCallerName [
+	"A new session of aCallerName, issued by the deployment's authority."
+	^ TesseraSession issuedBy: authority to: aCallerName utf8Encoded
 ]

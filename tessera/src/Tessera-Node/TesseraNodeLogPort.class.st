@@ -1,4 +1,6 @@
-"I am a home replica's port to its node's voter when the node is a process of its own (the TESSERA session's TM3 design, slice 3c), an object of the home's actor. A question is put on the node loop's inbox (TesseraNodeLoop) with a reply cell, a SharedQueue the home's turn then waits on, as on a simulated group: propose:home:payload:whileWaiting: (answered { index. term } once committed, or #lost, which I signal as TesseraLeadershipLost; a wake of the ledger's schedule that falls due meanwhile comes on the same cell, { #wake. token }, and goes to the block, the turn waiting on, since a tick may be proposed while an entry of the home is unresolved, TM5's slice 5e5a), leaderTermFor: (the voter's term when it leads, else #notLeader), leaderHint (the node id of the leader the voter last heard of, or nil), committedIndex, entriesFrom: (the committed entries, verified, or #compacted when the voter's log dropped some of them with a compacted prefix), blocksOf:after: (the payloads of a home's allocation blocks in the voter's log after an index, committed or not, or #compacted: a new leader takes its block above them, TesseraHome ensureReady), and for full checkpoints (TM4's slice 4b) storeCheckpoint:home:cut:, holders and storedCheckpointOf: (the copy of a home the voter's store holds; a copy per home since TM5's slice 5a1). proposeTickFor:, a tick of the ledger of elapsed time that the voter appends as leader (§1.5), and proposeInclusion:, an inclusion record the voter appends as leader, are answered at once with the position the voter appended them at, or nil, nobody waiting for their commit, so that the home's next entry names the revision it will be applied at (TesseraHome nextRevision; TM5's slice 5e5a). Three go without a cell, and nobody waits for them: wakeAfter:token:, a wake the loop sends the home when it is due (TesseraHome wake:); compactThrough:, the voter's store dropping its log's prefix through an inclusion record's cut (TM4's slice 4b2); and wantRange:, a request for a further range of the home's reservations that the loop sends the identity authority's process, its answer sent to the home as rangeGranted: (TM4's slice 4f5). life is a shared cell the loop sets to 2 when it stops: a question to a loop that is gone is answered at once — TesseraCrash for a proposal or a checkpoint to store, the node being down; #notLeader, nil, 0 and no entries or blocks for the others; nothing for what goes without a cell — and a wait for an answer that will never come ends, never spinning on its cell (await:otherwise:). A node injects no faults: crashPoint: answers #continue (a harness kills the process instead). home is the ID of the home whose replica I serve, where the node runs several homes of its group (TM5's slice 5i1; nil for a node of one home, whose loop then takes every question as its one home's): a wake names it, so that the loop wakes that replica and puts a wake on that home's waiting proposal alone."
+"I am a home replica's port to its node's voter when the node is a process of its own (the TESSERA session's TM3 design, slice 3c), an object of the home's actor. A question is put on the node loop's inbox (TesseraNodeLoop) with a reply cell, a SharedQueue the home's turn then waits on, as on a simulated group: propose:home:payload:whileWaiting: (answered { index. term } once committed, or #lost, which I signal as TesseraLeadershipLost; a wake of the ledger's schedule that falls due meanwhile comes on the same cell, { #wake. token }, and goes to the block, the turn waiting on, since a tick may be proposed while an entry of the home is unresolved, TM5's slice 5e5a), leaderTermFor: (the voter's term when it leads, else #notLeader), leaderHint (the node id of the leader the voter last heard of, or nil), committedIndex, entriesFrom: (the committed entries, verified, or #compacted when the voter's log dropped some of them with a compacted prefix), blocksOf:after: (the payloads of a home's allocation blocks in the voter's log after an index, committed or not, or #compacted: a new leader takes its block above them, TesseraHome ensureReady), and for full checkpoints (TM4's slice 4b) storeCheckpoint:home:cut:, holders and storedCheckpointOf: (the copy of a home the voter's store holds; a copy per home since TM5's slice 5a1). proposeTickFor:, a tick of the ledger of elapsed time that the voter appends as leader (§1.5), and proposeInclusion:, an inclusion record the voter appends as leader, are answered at once with the position the voter appended them at, or nil, nobody waiting for their commit, so that the home's next entry names the revision it will be applied at (TesseraHome nextRevision; TM5's slice 5e5a). Three go without a cell, and nobody waits for them: wakeAfter:token:, a wake the loop sends the home when it is due (TesseraHome wake:); compactThrough:, the voter's store dropping its log's prefix through an inclusion record's cut (TM4's slice 4b2); and wantRange:, a request for a further range of the home's reservations that the loop sends the identity authority's process, its answer sent to the home as rangeGranted: (TM4's slice 4f5). life is a shared cell the loop sets to 2 when it stops: a question to a loop that is gone is answered at once — TesseraCrash for a proposal or a checkpoint to store, the node being down; #notLeader, nil, 0 and no entries or blocks for the others; nothing for what goes without a cell — and a wait for an answer that will never come ends, never spinning on its cell (await:otherwise:). A node injects no faults: crashPoint: answers #continue (a harness kills the process instead). home is the ID of the home whose replica I serve, where the node runs several homes of its group (TM5's slice 5i1; nil for a node of one home, whose loop then takes every question as its one home's): a wake names it, so that the loop wakes that replica and puts a wake on that home's waiting proposal alone.
+
+Turns and staging on a node (TM5's slice 5i2, T52): the home's replica takes its turns as on a simulated group (TesseraHome worldServe:, worldFetched:token:, worldObserved:token:, worldLookedUp:token:, worldWake:), and I answer the world's baton: yield and crashed do nothing, yieldServing: true asks the loop for the replica's next turn (#serve) while ready groups wait in its queue. reply:delivery: sends the answer to a delivery where the delivery says: on a server's reply cell (TesseraNodeServer strict:operation:at:), or to a stager's replica on this node, a supplier's bundle signed by the node's machine credential ({ #stager. replica. token. credential. group }, as worldFetched:token:) and an observation answer carrying it ({ #observer. replica. token. credential }, as worldObserved:token:). A stager's fetch, its request for observations of publication and its lookup go on the loop's inbox without a cell (fetch:home:token:supplier:, observe:home:token:, lookUp:token:), and groupOf: asks the loop for the group of a home the node runs a replica of. On a node of one home, whose home is not named, the three answer #unsupported and groupOf: nil, as before: a staging there ends as an unstaged dependency."
 Class {
 	#name : #TesseraNodeLogPort,
 	#superclass : #IdentityObject,
@@ -131,14 +133,15 @@ TesseraNodeLogPort >> storedCheckpointOf: aHome [
 
 { #category : #staging }
 TesseraNodeLogPort >> fetch: aFetch home: aHome token: aToken [
-	"#unsupported: a node's process carries no fetch to another home's replica before TM5's slice that takes staging across processes (T52), so a staging that needs one ends as an unstaged dependency (TesseraHome fetchNextFor:; §1.2 rule 3)."
-	^ #unsupported
+	"A probe's fetch (TesseraHome probeFor:; §1.2 rule 8), as fetch:home:token:supplier: sends the first turn of a stager's."
+	^ self fetch: aFetch home: aHome token: aToken supplier: 0
 ]
 
 { #category : #staging }
 TesseraNodeLogPort >> groupOf: aHome [
-	"nil until staging crosses processes (T52)."
-	^ nil
+	"The number of the group the deployment places aHome in, which a supplier's role names ([1, group]), asked of the loop: the deployment's group for a home the node runs a replica of, nil for any other (TesseraNodeLoop groupOf:; TM5's slice 5i2), and nil on a node of one home."
+	home isNil ifTrue: [ ^ nil ].
+	^ self ask: #groupOf with: { aHome } otherwise: nil
 ]
 
 { #category : #staging }
@@ -149,20 +152,26 @@ TesseraNodeLogPort >> reading [
 
 { #category : #staging }
 TesseraNodeLogPort >> observe: aRequest home: aHome token: aToken [
-	"#unsupported: a node's process carries no request for observations of publication to another home's leader before TM5's slice that takes staging across processes (T52), so a staging that awaits one ends as an unstaged dependency (TesseraHome requestObservationsOf:; §2.3)."
-	^ #unsupported
+	"A staging leader's request for observations of publication (a TesseraObservationRequest; §2.3; TM5's slice 5i2), put on the loop's inbox, which hands it to the node's own replica of aHome as a delivery (TesseraNodeLoop observe:): where that replica leads — its voter is this one, which leads every home of the group — it logs the observation and answers; its answer, with the node's machine credential, comes back to this replica as worldObserved:token: (reply:delivery:), and a replica that does not lead answers a redirect, which the request takes as no answer. #unsupported on a node of one home, and once the loop is gone."
+	(home isNil or: [ self isGone ]) ifTrue: [ ^ #unsupported ].
+	inbox nextPut: { #observe. { aRequest. aHome. aToken. home } asReadOnlyCopy. nil } asReadOnlyCopy.
+	^ nil
 ]
 
 { #category : #staging }
 TesseraNodeLogPort >> fetch: aFetch home: aHome token: aToken supplier: aTurn [
-	"#unsupported, as fetch:home:token: answers: a node's process carries no fetch to another home's replica before staging across processes (T52), and so none to another supplier of one (TM5's slice 5e2b)."
-	^ #unsupported
+	"A stager's fetch { rootOid. limit. leastRevision } of a replica of aHome (§1.2 rule 5; TM5's slice 5i2, T52), put on the loop's inbox, which hands it to the node's own replica of aHome (TesseraNodeLoop fetch:); the answer, signed by the node's machine credential, comes back to this replica as worldFetched:token: (reply:delivery:). Every turn goes to that replica: in Phase 0's run across processes the homes of a deployment share one group, so the node's own replica is a replica of the group, and the one a node reaches; a turn after a lagging answer asks it again. #unsupported on a node of one home, whose replica's home is not named and which has no other home to stage from (TM3, TM4), and once the loop is gone."
+	(home isNil or: [ self isGone ]) ifTrue: [ ^ #unsupported ].
+	inbox nextPut: { #fetch. { aFetch asReadOnlyCopy. aHome. aToken. home } asReadOnlyCopy. nil } asReadOnlyCopy.
+	^ nil
 ]
 
 { #category : #staging }
 TesseraNodeLogPort >> lookUp: someOids token: aToken [
-	"#unsupported: a node's process carries no lookup to the identity authority before TM5's slice that takes staging across processes (T52), so a staging that awaits one ends as an unstaged dependency (TesseraHome requestLookups; §1.2 rule 5, 'An OID that no home holds')."
-	^ #unsupported
+	"A staging leader's lookup at the identity authority (§1.2 rule 5, 'The lookup'; TM5's slice 5i2), put on the loop's inbox, which sends it on its connection to the authority's process, again on each new connection until it is answered (TesseraNodeLoop lookUp:); the authority's answer comes back to this replica as worldLookedUp:token:. #unsupported on a node of one home, and once the loop is gone."
+	(home isNil or: [ self isGone ]) ifTrue: [ ^ #unsupported ].
+	inbox nextPut: { #lookUp. { someOids asArray asReadOnlyCopy. aToken. home } asReadOnlyCopy. nil } asReadOnlyCopy.
+	^ nil
 ]
 
 { #category : #private }
@@ -200,4 +209,53 @@ TesseraNodeLogPort class >> node: anId home: aHome inbox: anInboxReference life:
 { #category : #initialization }
 TesseraNodeLogPort >> setHome: aHome [
 	home := aHome
+]
+
+{ #category : #private }
+TesseraNodeLogPort >> send: aSelector to: aReplica with: someArguments [
+	"Send aReplica, another home's actor on this node, aSelector without waiting; a full mailbox or a replica gone loses it, as a network loses a message, and the stager's deadline bounds the wait."
+	^ [ aReplica send: aSelector withArguments: someArguments asReadOnlyCopy ]
+		on: Error
+		do: [ :e | e return: nil ]
+]
+
+{ #category : #serving }
+TesseraNodeLogPort >> yieldServing: aBoolean [
+	"The home's turn that served its queue is over (TesseraHome worldServe:, as on a simulated group; TM5's slice 5i2): where groups still wait ready, the loop is asked to give the replica another turn (worldServe: with no delivery), so that its queue is served one entry a turn, between the loop's other messages to it."
+	(aBoolean and: [ self isGone not ]) ifTrue: [ inbox nextPut: { #serve. { home } asReadOnlyCopy. nil } asReadOnlyCopy ]
+]
+
+{ #category : #serving }
+TesseraNodeLogPort >> yield [
+	"The end of a turn a simulated world would take the baton back from (TesseraHome worldApplyThrough:, worldLed, worldWake:): nothing on a node, whose replicas take their turns as their messages come."
+	^ nil
+]
+
+{ #category : #serving }
+TesseraNodeLogPort >> crashed [
+	"A turn ended by a crash point (TesseraCrash): nothing more on a node, whose loop is gone or going; a server's task waiting on a reply cell gives up at its bound (TesseraNodeServer)."
+	^ nil
+]
+
+{ #category : #serving }
+TesseraNodeLogPort >> reply: aResponse delivery: aDelivery [
+	"The response to a delivery the home answers in a later turn than the one it arrived in (TesseraHome answer:with:; TM5's slice 5i2), sent where the delivery says: to a stager's replica as a supplier's answer to its fetch, { #stager. replica. token. credential. group }, a bundle with objects signed on the way by the node's machine credential as a replica of the group (the statement of staged objects and facts, edition 16 R9.3 type 14), as a node signs what its replicas supply (worldFetched:token:); to a stager's replica as the answer to its request for observations of publication, { #observer. replica. token. credential }, an observation answer carrying the credential (worldObserved:token:); and otherwise on the reply cell the delivery names, a reference to a SharedQueue a server's task waits on (TesseraNodeServer)."
+	(aDelivery isArray and: [ aDelivery notEmpty and: [ aDelivery first = #stager ] ]) ifTrue: [
+		^ self
+			send: #worldFetched:token:
+			to: (aDelivery at: 2)
+			with: { ((aResponse isKindOf: TesseraBundle) and: [ aResponse hasObjects ])
+					ifTrue: [ aResponse signedBy: (TesseraCredential fromSigned: (aDelivery at: 4)) group: (aDelivery at: 5) suite: TesseraOpenSuite open ]
+					ifFalse: [ aResponse ].
+				aDelivery at: 3 } ].
+	(aDelivery isArray and: [ aDelivery notEmpty and: [ aDelivery first = #observer ] ]) ifTrue: [
+		^ self
+			send: #worldObserved:token:
+			to: (aDelivery at: 2)
+			with: { (aResponse isKindOf: TesseraObservationAnswer)
+					ifTrue: [ aResponse withCredential: (aDelivery at: 4) ]
+					ifFalse: [ aResponse ].
+				aDelivery at: 3 } ].
+	(aDelivery isNil or: [ aDelivery isSymbol ]) ifTrue: [ ^ self ].
+	(SharedQueue on: aDelivery) nextPut: aResponse
 ]

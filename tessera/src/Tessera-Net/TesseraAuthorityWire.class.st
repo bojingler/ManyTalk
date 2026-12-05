@@ -7,7 +7,7 @@ Class {
 
 { #category : #answers }
 TesseraAuthorityWire class >> answerFrom: someBytes [
-	"What an answer says, read-only at every level: { #facts. facts } (the eleven or twelve fields factsBytes: takes), { #session. statement }, { #grant. request. statement }, { #range. kind. number. { low. high } }, with the home it is for as a fifth element where the answer names it (rangeBytes:number:range:home:; TM5's slice 5i1), or { #refused. request or nil. text (a String) }."
+	"What an answer says, read-only at every level: { #facts. facts } (the eleven or twelve fields factsBytes: takes), { #session. statement }, { #grant. request. statement }, { #range. kind. number. { low. high } }, with the home it is for as a fifth element where the answer names it (rangeBytes:number:range:home:; TM5's slice 5i1), { #lookedUp. home. token. { { oid. home or nil } }. credential } (lookedUpBytes:token:answers:credential:; TM5's slice 5i2), or { #refused. request or nil. text (a String) }."
 	| structure |
 	structure := self structureOf: someBytes.
 	(structure first = 1 and: [ structure size = 12 or: [ structure size = 13 ] ]) ifTrue: [ ^ self readOnly: { #facts. self factsFrom: structure allButFirst } ].
@@ -15,6 +15,8 @@ TesseraAuthorityWire class >> answerFrom: someBytes [
 	(structure first = 6 and: [ structure size = 3 and: [ (structure at: 2) class == ByteArray and: [ (structure at: 3) class == ByteArray ] ] ]) ifTrue: [ ^ self readOnly: { #grant. structure at: 2. structure at: 3 } ].
 	(structure first = 8 and: [ (structure size = 5 or: [ structure size = 6 and: [ (structure at: 6) isInteger ] ]) and: [ (#(1 2) includes: (structure at: 2)) and: [ (structure at: 3) isInteger and: [ self isRange: { structure at: 4. structure at: 5 } ] ] ] ]) ifTrue: [
 		^ self readOnly: { #range. #(#oids #effectIds) at: (structure at: 2). structure at: 3. { structure at: 4. structure at: 5 } } , (structure size = 6 ifTrue: [ { structure at: 6 } ] ifFalse: [ #() ]) ].
+	(structure first = 9 and: [ structure size = 5 and: [ (structure at: 2) isInteger and: [ (structure at: 3) isInteger and: [ (self isLookupPairs: (structure at: 4)) and: [ (structure at: 5) class == ByteArray ] ] ] ] ]) ifTrue: [
+		^ self readOnly: { #lookedUp. structure at: 2. structure at: 3. structure at: 4. structure at: 5 } ].
 	(structure first = 7 and: [ structure size = 3 and: [ ((structure at: 2) isNil or: [ (structure at: 2) class == ByteArray ]) and: [ (structure at: 3) class == ByteArray ] ] ]) ifTrue: [ ^ self readOnly: { #refused. structure at: 2. (structure at: 3) utf8Decoded } ].
 	^ self refuse: 'no answer of the authority''s wire'
 ]
@@ -98,7 +100,7 @@ TesseraAuthorityWire class >> refusedBytes: aRequestOrNil text: aString [
 
 { #category : #requests }
 TesseraAuthorityWire class >> requestFrom: someBytes [
-	"{ selector. its arguments } of a request, read-only: #deployment with none, #session: with the caller's bytes, #lease: with { holder. group. request }, #range: with { home. incarnation. kind. number } (kind #oids or #effectIds)."
+	"{ selector. its arguments } of a request, read-only: #deployment with none, #session: with the caller's bytes, #lease: with { holder. group. request }, #range: with { home. incarnation. kind. number } (kind #oids or #effectIds), #lookUp: with { home. token. oids } (lookUpRequest:; TM5's slice 5i2)."
 	| structure |
 	structure := self structureOf: someBytes.
 	(structure first = 1 and: [ structure size = 1 ]) ifTrue: [ ^ #(#deployment #()) ].
@@ -107,6 +109,8 @@ TesseraAuthorityWire class >> requestFrom: someBytes [
 		^ self readOnly: { #lease:. { structure allButFirst } } ].
 	(structure first = 8 and: [ structure size = 5 and: [ (structure allButFirst allSatisfy: [ :each | each isInteger ]) and: [ #(1 2) includes: (structure at: 4) ] ] ]) ifTrue: [
 		^ self readOnly: { #range:. { { structure at: 2. structure at: 3. #(#oids #effectIds) at: (structure at: 4). structure at: 5 } } } ].
+	(structure first = 9 and: [ structure size = 4 and: [ (structure at: 2) isInteger and: [ (structure at: 3) isInteger and: [ self isOidList: (structure at: 4) ] ] ] ]) ifTrue: [
+		^ self readOnly: { #lookUp:. { { structure at: 2. structure at: 3. structure at: 4 } } } ].
 	^ self refuse: 'no request of the authority''s wire'
 ]
 
@@ -146,4 +150,36 @@ TesseraAuthorityWire class >> rangeBytes: aKind number: aNumber range: aRange [
 TesseraAuthorityWire class >> rangeBytes: aKind number: aNumber range: aRange home: aHome [
 	"A further range the authority answered for aHome: [8, kind, number, low, high, home], so that a node of several homes hands it to that home's replica (TM5's slice 5i1)."
 	^ TesseraTce encode: { 8. #(#oids #effectIds) indexOf: aKind. aNumber. aRange first. aRange last. aHome }
+]
+
+{ #category : #requests }
+TesseraAuthorityWire class >> lookUpRequest: aRequest [
+	"A staging leader's lookup that a node relays to the identity authority (§1.2 rule 5, 'The lookup'; TM5's slice 5i2), aRequest { home. token. oids }: the home whose leader asked and its token, which the answer repeats so that the node hands it to that home, and the OIDs to look up, a non-empty Array of OIDs (isOid:)."
+	(aRequest size = 3 and: [ aRequest first isInteger and: [ (aRequest at: 2) isInteger and: [ self isOidList: (aRequest at: 3) ] ] ]) ifFalse: [ ^ self refuse: 'a lookup that is not { home. token. oids }' ].
+	^ TesseraTce encode: { 9. aRequest first. aRequest at: 2. (aRequest at: 3) asArray }
+]
+
+{ #category : #answers }
+TesseraAuthorityWire class >> lookedUpBytes: aHome token: aToken answers: somePairs credential: someCredentialBytes [
+	"The answer to a lookup (lookUpRequest:; TM5's slice 5i2): the home and token it repeats, for each OID asked { oid. home whose reserved range holds it, or nil } in the request's order (TesseraAuthority homeOfOid:), and the signed credential of the authority's machine, under which a leader accepts it in the role of identity authority (TesseraHome isLookupAnswer:)."
+	^ TesseraTce encode: { 9. aHome. aToken. (somePairs collect: [ :each | { each first. each last } ]) asArray. someCredentialBytes }
+]
+
+{ #category : #structures }
+TesseraAuthorityWire class >> isOidList: aStructure [
+	"Whether aStructure is a lookup's OIDs: a non-empty Array of OIDs (isOid:)."
+	^ aStructure isArray and: [ aStructure notEmpty and: [ aStructure allSatisfy: [ :each | self isOid: each ] ] ]
+]
+
+{ #category : #structures }
+TesseraAuthorityWire class >> isLookupPairs: aStructure [
+	"Whether aStructure is a lookup's answers: a non-empty Array of { oid. home or nil }, the OID as isOid: takes it, the home an Integer or nil."
+	^ aStructure isArray and: [ aStructure notEmpty and: [ aStructure allSatisfy: [ :each |
+		each isArray and: [ each size = 2 and: [ (self isOid: each first) and: [ each last isNil or: [ each last isInteger ] ] ] ] ] ] ]
+]
+
+{ #category : #structures }
+TesseraAuthorityWire class >> isOid: anObject [
+	"Whether anObject is an OID as the port writes one: 16 bytes, the home's 64 bits and the serial's (TesseraOids oidOfHome:serial:; §1.1.1)."
+	^ anObject class == ByteArray and: [ anObject size = 16 ]
 ]

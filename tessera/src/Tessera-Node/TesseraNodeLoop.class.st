@@ -2,11 +2,13 @@
 
 Under fencing mechanism 3 (§6.4.3; TM4's slice 4f4) my owner gives me, before I start, my voter's lease holder and the identity authority's port (lease:authorityPort:): the holder becomes my voter's fence and reads the clock that counts through sleep afresh whenever it is asked (TesseraLeaseHolder timer:, hood item H13; L2694). Each pass, after my peers' frames and before the voter's deadlines, I read what the authority sent on my connection to it (readAuthority): a grant the holder takes (take:) makes the voter validate what it holds durably (revalidate), so that a voter whose lease had lapsed reports again at once; a further range of the home's reservations goes to the home (rangeGranted:; TM4's slice 4f5), the answer to a request the home put on my inbox (#wantRange) that I sent on the same connection (askRange:), or lost with it; a refusal is noted. After the voter's actions I take the holder's validations, which no oracle reads in a process (counted for status), and, once its due time has come, send the request the holder has due (serviceLease) — a new one, or a repeat under the same ID on Appendix A's backoff — on my connection to the authority, which I make after a backoff when I hold none; a request is asked of the holder only while I hold a connection, and one lost with its connection is repeated on the holder's backoff. Without a holder I am TM3's plain loop. status's ninth element is { live. milliseconds remaining. validations } under a holder, nil without one.
 
-Several homes of my group (TM5's slice 5i1): homes holds { home ID. replica } for each home whose replica runs on my node, in the order the homes opened (address:peers:group:store:homes:timing:); a node of one home holds { nil. replica }, which takes every question as its one home's (address:peers:group:store:home:timing:). Each home has at most one waiting proposal (pending, by the home its proposal names; §1.2, one unresolved entry per home), so that a proposal of one home leaves another's waiting: a commit answers each whose entry it reached, leaving leadership answers them all #lost. applyThrough: and led go to every replica; a wake to the replica whose port asked for it (TesseraNodeLogPort home), or onto that home's waiting proposal alone; a further range to the home the authority's answer names (replicaOf:). The store is told the homes (TesseraFileStore homes:), so that a compaction keeps what each of them still needs."
+Several homes of my group (TM5's slice 5i1): homes holds { home ID. replica } for each home whose replica runs on my node, in the order the homes opened (address:peers:group:store:homes:timing:); a node of one home holds { nil. replica }, which takes every question as its one home's (address:peers:group:store:home:timing:). Each home has at most one waiting proposal (pending, by the home its proposal names; §1.2, one unresolved entry per home), so that a proposal of one home leaves another's waiting: a commit answers each whose entry it reached, leaving leadership answers them all #lost. applyThrough: and led go to every replica; a wake to the replica whose port asked for it (TesseraNodeLogPort home), or onto that home's waiting proposal alone; a further range to the home the authority's answer names (replicaOf:). The store is told the homes (TesseraFileStore homes:), so that a compaction keeps what each of them still needs.
+
+Staging across the homes of my node (TM5's slice 5i2, T52): my replicas take their turns as a simulated group's do (TesseraHome worldServe:, worldFetched:token:, worldObserved:token:, worldLookedUp:token:, worldWake:), a home whose queue still holds ready groups asking for its next turn through its port (#serve; TesseraNodeLogPort yieldServing:), and I never wait on a replica. A stager's fetch (#fetch) goes to my replica of the fetched object's home as a delivery ({ fetch. #fetch:. { #stager. replica. token. credential. group } }), whose answer the supplier's port signs with supplier — the signed machine credential of my node as a replica of my group, and the group's number, which my owner gives me from the deployment's facts (supplierCredential:group:; TesseraNodeMain machineCredentialFrom:node:) — and sends to the stager; a request for observations of publication (#observe) goes to my replica of the observed home as a delivery, its answer carrying the same credential. A lookup (#lookUp) waits in lookups, { home. token. oids } each, until the authority answers it on my connection to it, and goes again on each new connection; its answer goes to the home it names as a TesseraLookupAnswer. #groupOf answers my group's number for a home I run a replica of, nil for any other. Without supplier, fetches and observations are dropped, and a stager's deadline ends the staging."
 Class {
 	#name : #TesseraNodeLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'listener', 'ports', 'outgoing', 'retryAt', 'readers', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authorityPort', 'authority', 'authorityReader', 'authorityRetryAt', 'leaseDueAt', 'validations' ],
+	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'listener', 'ports', 'outgoing', 'retryAt', 'readers', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authorityPort', 'authority', 'authorityReader', 'authorityRetryAt', 'leaseDueAt', 'validations', 'supplier', 'lookups' ],
 	#category : 'Tessera-Node'
 }
 
@@ -67,7 +69,7 @@ TesseraNodeLoop >> acceptPeers [
 
 { #category : #inbox }
 TesseraNodeLoop >> answer: aQuestion into: someActions [
-	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it, a tick and an inclusion record with the position the voter appended them at, or nil (TM5's slice 5e5a: the home counts its entries appended ahead of the slot); a wake, a compaction and a request for a further range have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:). A stored checkpoint is asked for by home (TM5's slice 5a1); a wake names its home where the node runs several (TM5's slice 5i1)."
+	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it, a tick and an inclusion record with the position the voter appended them at, or nil (TM5's slice 5e5a: the home counts its entries appended ahead of the slot); a wake, a compaction and a request for a further range have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:). A stored checkpoint is asked for by home (TM5's slice 5a1); a wake names its home where the node runs several (TM5's slice 5i1). A home's request for its next turn (#serve), a stager's fetch, request for observations and lookup (#fetch, #observe, #lookUp) have no cell either, and #groupOf is answered at once (TM5's slice 5i2)."
 	| selector arguments cell |
 	selector := aQuestion first.
 	arguments := aQuestion at: 2.
@@ -78,6 +80,11 @@ TesseraNodeLoop >> answer: aQuestion into: someActions [
 	selector = #inclusion ifTrue: [ ^ self reply: (self proposeInclusion: arguments first into: someActions) to: cell ].
 	selector = #wake ifTrue: [ ^ self wakeAfter: arguments first token: (arguments at: 2) home: (arguments size > 2 ifTrue: [ arguments at: 3 ] ifFalse: [ nil ]) ].
 	selector = #wantRange ifTrue: [ ^ self askRange: arguments first ].
+	selector = #serve ifTrue: [ ^ self tellHome: arguments first selector: #worldServe: arguments: { #() } ].
+	selector = #fetch ifTrue: [ ^ self fetch: arguments ].
+	selector = #observe ifTrue: [ ^ self observe: arguments ].
+	selector = #lookUp ifTrue: [ ^ self lookUp: arguments ].
+	selector = #groupOf ifTrue: [ ^ self reply: (self groupOf: arguments first) to: cell ].
 	selector = #compactThrough ifTrue: [
 		^ [ raft store compactThrough: arguments first by: 1 ]
 			on: TesseraStoreRefused, TesseraLogFault
@@ -376,11 +383,11 @@ TesseraNodeLoop >> stop [
 
 { #category : #'elapsed time' }
 TesseraNodeLoop >> fireWakes [
-	"Wake each replica for every wake of it that is due (TesseraHome wake:); one its mailbox refuses goes again in a later pass. A wake of the ledger's schedule that falls due while its home's proposal waits goes to the waiting turn instead (wakeWaitingProposal:home:; TM5's slice 5e5a)."
+	"Wake each replica for every wake of it that is due (TesseraHome worldWake:, which serves the answers a staging's or a probe's deadline leaves in the queue, asking through its port for its next turn; TM5's slice 5i2); one its mailbox refuses goes again in a later pass. A wake of the ledger's schedule that falls due while its home's proposal waits goes to the waiting turn instead (wakeWaitingProposal:home:; TM5's slice 5e5a)."
 	| due |
 	due := wakes select: [ :each | each first <= self now ].
 	due do: [ :each |
-		((self wakeWaitingProposal: (each at: 2) home: (each at: 3)) or: [ self tellHome: (each at: 3) selector: #wake: arguments: { each at: 2 } ]) ifTrue: [ wakes remove: each ] ]
+		((self wakeWaitingProposal: (each at: 2) home: (each at: 3)) or: [ self tellHome: (each at: 3) selector: #worldWake: arguments: { each at: 2 } ]) ifTrue: [ wakes remove: each ] ]
 ]
 
 { #category : #'elapsed time' }
@@ -434,7 +441,7 @@ TesseraNodeLoop >> lease: aHolder authorityPort: aPort [
 
 { #category : #lease }
 TesseraNodeLoop >> readAuthority [
-	"What the authority sent on my connection to it, at most 16 answers a pass, never waiting: a grant the holder takes makes the voter validate what it holds durably (revalidate) and my next request is asked for at once; a grant it does not take (an old one, or one that fails verification) is ignored; a further range of a home's reservations goes to the replica of the home the answer names (rangeGranted:; TM4's slice 4f5; TM5's slice 5i1); a refusal is noted. A connection that ends or carries what cannot be read is closed, to be made again after the backoff."
+	"What the authority sent on my connection to it, at most 16 answers a pass, never waiting: a grant the holder takes makes the voter validate what it holds durably (revalidate) and my next request is asked for at once; a grant it does not take (an old one, or one that fails verification) is ignored; a further range of a home's reservations goes to the replica of the home the answer names (rangeGranted:; TM4's slice 4f5; TM5's slice 5i1); a lookup's answer goes to the home it names (lookedUp:; TM5's slice 5i2); a refusal is noted. A grant the holder takes shows the authority answering again, so the lookups it refused while it could not are sent again (sendLookups). A connection that ends or carries what cannot be read is closed, to be made again after the backoff."
 	authorityReader isNil ifTrue: [ ^ self ].
 	[ 16 timesRepeat: [ | payload answer |
 		payload := authorityReader nextPayload.
@@ -444,12 +451,14 @@ TesseraNodeLoop >> readAuthority [
 			(holder take: (answer at: 3)) ifTrue: [
 				self guarded: [ raft revalidate ] otherwise: false.
 				leaseDueAt := 0.
-				self note: { #leased. holder remaining // 1000 } ] ].
+				self note: { #leased. holder remaining // 1000 }.
+				self sendLookups ] ].
 		answer first = #range ifTrue: [
 			self
 				tellHome: (answer size > 4 ifTrue: [ answer at: 5 ] ifFalse: [ nil ])
 				selector: #rangeGranted:
 				arguments: { { answer at: 2. answer at: 3. answer at: 4 } asReadOnlyCopy } ].
+		answer first = #lookedUp ifTrue: [ self lookedUp: answer ].
 		answer first = #refused ifTrue: [ self note: { #authorityRefused. answer at: 3 } ] ] ]
 		on: NetError, TesseraFrameError
 		do: [ :e | e return: self disconnectAuthority ]
@@ -473,7 +482,7 @@ TesseraNodeLoop >> serviceLease [
 
 { #category : #lease }
 TesseraNodeLoop >> connectAuthority [
-	"One attempt to connect to the authority, at most connectMillis, once the backoff since the last has passed; my next request is asked for at once on the new connection. A port nobody listens on, or one not granted (T32), is noted."
+	"One attempt to connect to the authority, at most connectMillis, once the backoff since the last has passed; my next request is asked for at once on the new connection, and every lookup not yet answered is sent on it (sendLookups; TM5's slice 5i2). A port nobody listens on, or one not granted (T32), is noted."
 	| socket |
 	self now < authorityRetryAt ifTrue: [ ^ self ].
 	authorityRetryAt := self now + self class backoffMillis.
@@ -483,7 +492,8 @@ TesseraNodeLoop >> connectAuthority [
 	(socket isKindOf: NetSocket) ifFalse: [ ^ self ].
 	authority := socket.
 	authorityReader := TesseraFrameReader on: socket.
-	leaseDueAt := 0
+	leaseDueAt := 0.
+	self sendLookups
 ]
 
 { #category : #lease }
@@ -616,4 +626,88 @@ TesseraNodeLoop >> wakeWaitingProposal: aToken home: aHomeOrNil [
 	cell isEmpty ifFalse: [ ^ false ].
 	cell nextPut: { #wake. aToken } asReadOnlyCopy.
 	^ true
+]
+
+{ #category : #staging }
+TesseraNodeLoop >> fetch: someArguments [
+	"A stager's fetch { fetch. home. token. stager's home } (TesseraNodeLogPort fetch:home:token:supplier:; §1.2 rule 5; TM5's slice 5i2): delivered to my replica of the fetched object's home, which answers it at once from its applied prefix (TesseraHome answerFetch:), and whose port signs the answer with my node's machine credential and sends it to the stager's replica (TesseraNodeLogPort reply:delivery:). Dropped, and noted, where I run no replica of either home or hold no credential to sign with: the stager's deadline ends its staging."
+	| supplierReplica stager |
+	supplierReplica := self replicaOf: (someArguments at: 2).
+	stager := self replicaOf: (someArguments at: 4).
+	(supplier isNil or: [ supplierReplica isNil or: [ stager isNil ] ]) ifTrue: [ ^ self note: { #unstaged. #fetch. someArguments at: 2 } ].
+	self
+		tell: supplierReplica
+		selector: #worldServe:
+		arguments: { { { someArguments first. #fetch:. { #stager. stager. someArguments at: 3. supplier first. supplier last } asReadOnlyCopy } asReadOnlyCopy } asReadOnlyCopy }
+]
+
+{ #category : #staging }
+TesseraNodeLoop >> observe: someArguments [
+	"A staging leader's request for observations of publication { request. home. token. stager's home } (TesseraNodeLogPort observe:home:token:; §2.3; TM5's slice 5i2): delivered to my replica of the observed home as a strict delivery (#observePublication:), which it serves in its queue where it leads (TesseraHome holdPublicationRequest:), its answer carrying my node's machine credential to the stager's replica (TesseraNodeLogPort reply:delivery:). Dropped, and noted, where I run no replica of either home or hold no credential."
+	| supplierReplica stager |
+	supplierReplica := self replicaOf: (someArguments at: 2).
+	stager := self replicaOf: (someArguments at: 4).
+	(supplier isNil or: [ supplierReplica isNil or: [ stager isNil ] ]) ifTrue: [ ^ self note: { #unstaged. #observe. someArguments at: 2 } ].
+	self
+		tell: supplierReplica
+		selector: #worldServe:
+		arguments: { { { someArguments first. #observePublication:. { #observer. stager. someArguments at: 3. supplier first } asReadOnlyCopy } asReadOnlyCopy } asReadOnlyCopy }
+]
+
+{ #category : #staging }
+TesseraNodeLoop >> lookUp: someArguments [
+	"A staging leader's lookup { oids. token. stager's home } (TesseraNodeLogPort lookUp:token:; §1.2 rule 5, 'The lookup'; TM5's slice 5i2): kept until the authority answers it, and sent on my connection to the authority now where I hold one, else on the next (sendLookup:)."
+	| lookup |
+	lookup := { someArguments at: 3. someArguments at: 2. someArguments first } asReadOnlyCopy.
+	self lookups add: lookup.
+	self sendLookup: lookup
+]
+
+{ #category : #staging }
+TesseraNodeLoop >> sendLookup: aLookup [
+	"Send aLookup { home. token. oids } to the authority on my connection to it, if I hold one (TesseraAuthorityWire lookUpRequest:); a connection that fails is closed, the lookup kept for the next."
+	authority isNil ifTrue: [ ^ self ].
+	[ TesseraFrames write: (TesseraAuthorityWire lookUpRequest: aLookup) on: authority ]
+		on: NetError
+		do: [ :e | e return: self disconnectAuthority ]
+]
+
+{ #category : #staging }
+TesseraNodeLoop >> lookedUp: anAnswer [
+	"The authority's answer to a lookup, { #lookedUp. home. token. pairs. credential } (TesseraAuthorityWire answerFrom:; TM5's slice 5i2): the lookup it answers leaves lookups, and the answer goes to the replica of the home it names as a TesseraLookupAnswer, which that home verifies (TesseraHome isLookupAnswer:). An answer that matches no lookup I keep — one asked again on a new connection and answered twice — goes to the home all the same, which discards what it no longer awaits."
+	| kept |
+	kept := self lookups detect: [ :each | each first = (anAnswer at: 2) and: [ (each at: 2) = (anAnswer at: 3) ] ] ifNone: [ nil ].
+	kept ifNotNil: [ :each | self lookups remove: each ].
+	self
+		tellHome: (anAnswer at: 2)
+		selector: #worldLookedUp:token:
+		arguments: { TesseraLookupAnswer answers: (anAnswer at: 4) credential: (anAnswer at: 5). anAnswer at: 3 }
+]
+
+{ #category : #staging }
+TesseraNodeLoop >> lookups [
+	"The lookups sent to the authority and not yet answered, { home. token. oids } each (lookUp:)."
+	lookups ifNil: [ lookups := OrderedCollection new ].
+	^ lookups
+]
+
+{ #category : #staging }
+TesseraNodeLoop >> groupOf: aHome [
+	"The number of my group for a home I run a replica of — every home of a node's deployment is in its one group in Phase 0's run (T52) —, nil for any other home, and nil while I hold no credential to supply under (supplierCredential:group:; TM5's slice 5i2)."
+	supplier isNil ifTrue: [ ^ nil ].
+	^ (homes anySatisfy: [ :each | each first notNil and: [ each first = aHome ] ])
+		ifTrue: [ supplier last ]
+		ifFalse: [ nil ]
+]
+
+{ #category : #staging }
+TesseraNodeLoop >> supplierCredential: someCredentialBytes group: aGroupNumber [
+	"Before I start (TM5's slice 5i2): the signed machine credential of my node as a replica of group aGroupNumber, under which my replicas' answers to fetches and requests for observations are signed (TesseraNodeMain machineCredentialFrom:node:), and the group's number."
+	supplier := { someCredentialBytes. aGroupNumber } asReadOnlyCopy
+]
+
+{ #category : #staging }
+TesseraNodeLoop >> sendLookups [
+	"Send every lookup not yet answered on my connection to the authority (sendLookup:): on a new connection, and once the authority grants again after refusing (TM5's slice 5i2)."
+	self lookups asArray do: [ :each | self sendLookup: each ]
 ]

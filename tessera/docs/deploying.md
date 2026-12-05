@@ -90,6 +90,15 @@ and the same for nodes 2 and 3, with their own id, directories and grants. A nod
   home on its one voter, opens each on whichever node leads, and serves callers of all of them on
   its client port: a caller names the home in each delivery (`TesseraNodeClient home:`), and a
   delivery that names none goes to the first home, as a caller of a one-home deployment sends it.
+- **Staging across the homes of a node** (TM5's slice 5i2): a request or query that declares an
+  object of another home of the deployment is staged on the node that leads. The node's own
+  replica of that home supplies it, and the node signs the answer with a machine credential that
+  it builds from the deployment's facts at its start. The replica also answers a request for an
+  observation of publication. A lookup of an OID that no home holds goes to the authority on
+  the node's connection to it, and goes again on each new connection until it is answered. A
+  node answers a request, a status lookup and a query without references once its home has
+  answered them, after a staging too; it waits at most 50 s, then refuses the delivery. A
+  deployment of one home stages nothing across homes, as before.
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; so does `SIGKILL`, which is a crash.
 - **One process per data directory**, enforced: two nodes over one directory would corrupt each
   other's log and could vote twice in a term (§2.1), so `run` locks its directory, and a second

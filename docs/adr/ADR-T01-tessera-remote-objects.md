@@ -4217,6 +4217,28 @@ serves the first home for a delivery that names none, so TM3's and TM4's callers
 unchanged. On a node of one home nothing is named: the address, port and loop behave as before, and
 the file store is told its homes only where the node has several.
 
+**Slice 5i2, staging across the homes of a node (2026-12-05; T52).** A node never waits on a
+replica, and a staging ends in a later turn than the one its request arrived in, so a node's
+replicas now take their turns as a simulated group's do: the world's entry points (worldServe:,
+worldFetched:token:, worldObserved:token:, worldLookedUp:token:, worldWake:) serve one entry a turn
+and hand the baton back through the port, which on a node asks the loop for the replica's next turn
+while ready groups wait (yieldServing:). One code path thus serves a simulated group and a node. A
+stager's fetch goes, at every supplier turn, to the node's own replica of the fetched home: in Phase
+0's run every home of a deployment is in one group, so the node's own replica is a replica of that
+group and the only one a node reaches without a peer wire for fetches; a turn after a lagging answer
+asks it again. The supplier's port signs the bundle with the node's machine credential, built from
+the deployment's facts as the identity authority would issue it (TS-0, role [1, group]), as the
+world signs its machines' answers; an observation answer carries the same credential. A delivery
+names where its answer goes: a server's reply cell, or { #stager. replica. token. credential. group
+} and { #observer. replica. token. credential }, so the supplier's port sends the answer to the
+stager's actor directly. A lookup rides the node's connection to the authority as a new frame (tag
+9) naming the stager's home and token, which the answer repeats, so the loop routes it without state
+beyond the lookups not yet answered, which it sends again on a new connection and after a grant, the
+authority then answering again. The node's server hands strict deliveries to the home's queue with a
+reply cell and waits on it, bounded below the caller's own wait; a home on a local log keeps the
+direct path, since nothing drives its turns. A node of one home names no home and answers staging
+#unsupported, as before.
+
 **§7.8's staging model (2026-12-05; T27).** `crates/mt-conformance/tests/tessera_staging_model.rs`
 is the executable model of §7.8's staging progress (L2792–L2813) on `stateright`, written by an
 agent from the specification alone beside the 0a model. One staging home admits a few keys

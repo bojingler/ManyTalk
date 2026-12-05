@@ -343,7 +343,10 @@ task of its own granting the voters' leases; its inbox takes `#crash` and `#rest
 can take the authority away and bring it back. `TesseraAuthorityLoopTest` reaches that loop over
 real connections. `TesseraSeveralHomesNodeLoopTest` runs three loops with a replica of each of two
 homes on each (`TesseraNodeLoop address:peers:group:store:homes:timing:`, each replica's address
-naming its home with `TesseraNodeAddress forHome:`). Two rules:
+naming its home with `TesseraNodeAddress forHome:`), and stages across them: its `queued:index:`
+hands a request to the home's queue as a node's server does, and waits on the reply cell for an
+answer that comes after a staging. `TesseraLeasedSeveralHomesNodeLoopTest` runs its tests again
+under leases, adding a lookup at the authority's process. Two rules:
 
 - **Bound every wait**, and stop the loops in `tearDown`. A home whose loop is gone answers
   itself, but a test left waiting holds a process.
