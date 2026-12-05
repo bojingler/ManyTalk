@@ -9653,46 +9653,64 @@ of the class and its superclasses below `TestCase` — and never sent `isAbstrac
 while `run_tests` selects through `TestRunner class >> testClassesIn:` (which skips `isAbstract`)
 and `casesOf:selector:` (which sends `testSelectors`); a subclass narrowed to its own tests ran 24
 tests for its 13 under `manytalk test`. Built on the branch `ws-j4-k64` from main 0a3e638f, after
-WS-J4.
+WS-J4; revised after the independent review (2026-12-05 03:41).
 
 - *The selection* (`crates/manytalk/src/test.rs`, `test_methods`): the candidates stay the class
   objects whose chain holds `TestCase`, `TestCase` left out (`TestCase allSubclasses`). For each,
-  the class side's method lookup decides: a class that finds an `isAbstract` or a `testSelectors`
-  other than `TestCase`'s own — an override anywhere between them — is sent `isAbstract` and, on
-  `false`, `testSelectors` (then `asArray` when the answer is another collection, as
-  `casesOf:selector:` enumerates any), in one process of its own under the session's executor,
-  quietly, before the first test; every other class's answers are the defaults', read from the class
-  table as `TestCase class >> isAbstract` and `testSelectors` compute them (not abstract; the unary
-  `test*` selectors of every class of the chain but `TestCase`, the classes above it included, as
-  `withAllSuperclasses` has them). A selection that fails — an unhandled exception, a time-out, an
-  answer that is no Boolean, a selector that is no Symbol — is one entry named
-  `Package.Class>>isAbstract` or `Package.Class>>testSelectors`, an `error` with the report, which
-  runs no seed (`seeds_run` 0 in a soak's results file); it is never taken for the default.
+  the metaclass's method lookup decides: a class whose metaclass finds an `isAbstract`,
+  `testSelectors`, `selectors` or `withAllSuperclasses` other than the one `TestCase class` finds —
+  an override in the class or in a superclass below `TestCase`, of the selection or of what its
+  defaults send (the review's finding: a class-side `selectors` that left out its `testSlow*`
+  methods split the two runners) — is sent `isAbstract` and, on `false`, `testSelectors` (then
+  `asArray` when the answer is another collection, as `casesOf:selector:` enumerates any), in one
+  process of its own under the session's executor, quietly, before the first test; every other
+  class's answers are the defaults', read from the class table as `TestCase class >> isAbstract` and
+  `testSelectors` compute them (not abstract; the unary `test*` selectors of every class of the
+  chain but `TestCase`, the classes above it included, as `withAllSuperclasses` has them). A
+  selection that fails — an unhandled exception, a time-out, an answer that is no Boolean, a
+  selector that is no Symbol — is one entry named `Package.Class>>isAbstract` or
+  `Package.Class>>testSelectors`, an `error` with the report, which runs no seed (`seeds_run` 0 in a
+  soak's results file); it is never taken for the default. A selector answered twice is one test
+  under both runners: `manytalk test` drops the repeat, and since the review `casesOf:selector:`
+  does too.
+- *The filters before the asking* (the review's second finding: two looping overrides made
+  `--filter` of an unrelated class take 129 s in a debug build, and a filter naming a test of a
+  class whose selection failed printed only "no test matches"): a class is asked only when a test of
+  a selector its instances understand, with the category of the method that selector finds, would
+  pass the project's filter and `--filter` (`Keep::might_keep`); an asked class's error entry is
+  kept through both.
 - *Why the defaults are read rather than run*: sending both selectors to every one of the kernel's
-  204 classes took 8.7 s in a debug build and 0.25 s in a release build per `manytalk test`; with
-  the defaults read, the whole selection — the lookups that decide included — takes 0.28 s in a
-  release build and 9.8 s in a debug build, where the old reading took 31.7 s. Checked in scratch,
-  not committed: over the kernel image every class's answers from the image equal the defaults read
-  (204 classes, none differs), the runner's selection equals the old reading's (the same 2 139 names
-  and categories), and it equals `run_tests`' — `TestRunner testClassesIn: nil` with each class's
-  `testSelectors` — name for name.
+  204 classes took 8.7 s in a debug build and 0.25 s in a release build per `manytalk test`. With
+  the defaults read, the lookups made by Symbol identity and each class's methods read once, the
+  whole selection over the kernel takes 72 ms in a debug build, where the old reading took 31.7 s; a
+  debug `manytalk test --project` of a few classes went from about 30 s to 5 s. Checked in scratch,
+  not committed: over the kernel image no class overrides one of the four methods, every class's
+  answers from the image equal the defaults read (204 classes, none differs), and the runner's
+  selection equals the old reading's (the same 2 139 names and categories) and `run_tests`' —
+  `TestRunner testClassesIn: nil` with each class's `testSelectors` — name for name.
 - *The names, the order, the seeds and the results file* are as they were:
   `Package.Class>>selector`, sorted by name (E.3: the two runners sort alike), every seed, the same
   schema. One reading moved: the category of the method a test's selector finds — the extension
-  package `--project` reads — is now looked up from the class towards the root, as dispatch finds
-  it; the old loop started at the root, against its own comment, which cost most of the old
-  reading's time in a debug build.
+  package `--project` reads — is now that of the method dispatch finds, the class first; the old
+  loop started at the root, against its own comment.
 - *The test* (`tests/mcp.rs`'
-  `both_runners_select_the_same_tests_honouring_the_class_side_overrides`): a project of six test
-  classes — an abstract one with a test method, a concrete subclass, its subclass narrowed by
-  `testSelectors` to its own test, one whose `testSelectors` answers an `OrderedCollection`, and a
-  class and its subclass that override neither — runs the same seven tests under `manytalk test
-  --project` and under `run_tests` in a workspace of `manytalk mcp --project`; main's runner ran
-  eleven, and the test fails on it. Two more classes, one whose `testSelectors` signals and one
-  whose `isAbstract` answers `nil`, then give `manytalk test` two `error` entries named after the
-  selector while the seven tests pass.
+  `both_runners_select_the_same_tests_honouring_the_class_side_overrides`): a project of nine test
+  classes — an abstract one with a test method; a concrete subclass; its subclass narrowed by
+  `testSelectors` to its own test, and a subclass of that, which inherits the narrowing; one whose
+  `testSelectors` answers an `OrderedCollection` holding one selector twice; one whose class-side
+  `selectors` leaves out its `testSlow*` methods; one whose `isAbstract` shows on the Transcript
+  that it was asked; and a class and its subclass that override nothing — runs the same ten tests,
+  each once (`run_tests`' `selected` is 10), under `manytalk test --project` and under `run_tests`
+  in a workspace of `manytalk mcp --project`; main's runner fails it. Two more classes, one whose
+  `testSelectors` signals and one whose `isAbstract` answers `nil`, then give `manytalk test` two
+  `error` entries named after the selector while the ten tests pass; `--filter PicksPlainTest` runs
+  its one test and asks no overriding class (the Transcript stays silent), and `--filter
+  PicksBrokenTest>>testHidden` keeps the signalling class's error entry.
 - *Left as it was*: `testClassesIn:` also skips a class not bound to its name (a retired version in
   a live image); `manytalk test` runs a freshly built image, whose 204 test classes are all bound,
-  and does not test it. An application's test added to a kernel test class under its extension
-  category (the review's n5 on slice WS-AP1) still runs under `manytalk test --project` alone:
-  `run_tests`' default selection takes the application's packages' classes.
+  and does not test it. A `--filter` that only a selector a class's instances do not understand
+  could pass (one its `testSelectors` names without a method) does not ask that class, so such a
+  test, which could only fail, runs under `run_tests` alone. An application's test added to a kernel
+  test class under its extension category (the review's n5 on slice WS-AP1) still runs under
+  `manytalk test --project` alone: `run_tests`' default selection takes the application's packages'
+  classes.

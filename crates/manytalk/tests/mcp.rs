@@ -2233,15 +2233,18 @@ fn tests_run(out: &str, prefix: &str) -> Vec<String> {
 }
 
 /// Slice WS-K64 (TESSERA's finding of 2026-12-04): `manytalk test` and the MCP tool `run_tests`
-/// select the same tests, each honouring a class-side `isAbstract` and `testSelectors` override
-/// (ADR-035 E.3). Over a project of six test classes — an abstract one with a test method, a
-/// concrete subclass with one of its own, a subclass of that which narrows itself to its own test,
-/// a class whose `testSelectors` answers an `OrderedCollection`, and a class and its subclass that
-/// override neither, whose defaults `manytalk test` reads from the class table, the inherited test
-/// among them —, both run the same seven tests; until the slice `manytalk test` ran eleven, the
-/// abstract class's and every inherited one.
+/// select the same tests, each honouring a class-side override of `isAbstract`, `testSelectors`
+/// or `selectors` (ADR-035 E.3). Over a project of nine test classes — an abstract one with a
+/// test method; a concrete subclass with one of its own; a subclass of that which narrows itself
+/// to its own test, and its subclass, which inherits the narrowing; a class whose `testSelectors`
+/// answers an `OrderedCollection` holding one selector twice; a class whose `selectors` leaves out
+/// its `testSlow*` methods; a class whose `isAbstract` shows on the Transcript that it was asked;
+/// and a class and its subclass that override nothing, whose defaults `manytalk test` reads from
+/// the class table, the inherited test among them —, both run the same ten tests, each once.
 /// A class whose `testSelectors` signals, and one whose `isAbstract` answers `nil`, are then
-/// `manytalk test`'s erroneous entries, named after the selector, while the other tests run.
+/// `manytalk test`'s erroneous entries, named after the selector, while the other tests run; a
+/// `--filter` that no test of theirs could pass asks neither, nor the Transcript's class, and a
+/// `--filter` naming a test of the signalling class keeps its error entry.
 #[test]
 fn both_runners_select_the_same_tests_honouring_the_class_side_overrides() {
     let kernel = repo_root().join("corpus");
@@ -2304,6 +2307,39 @@ fn both_runners_select_the_same_tests_honouring_the_class_side_overrides() {
             ),
         ),
         (
+            "src/Picks-Tests/PicksNarrowSubTest.class.st".to_string(),
+            class(
+                "PicksNarrowSubTest",
+                "PicksNarrowTest",
+                &pass("PicksNarrowSubTest >> testSubOwn"),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksSelectorsTest.class.st".to_string(),
+            class(
+                "PicksSelectorsTest",
+                "TestCase",
+                &(method(
+                    "PicksSelectorsTest class >> selectors",
+                    "accessing",
+                    "^ super selectors reject: [ :each | each beginsWith: #testSlow ]",
+                ) + &pass("PicksSelectorsTest >> testFast")
+                    + &pass("PicksSelectorsTest >> testSlowOne")),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksNoisyTest.class.st".to_string(),
+            class(
+                "PicksNoisyTest",
+                "TestCase",
+                &(method(
+                    "PicksNoisyTest class >> isAbstract",
+                    "testing",
+                    "Transcript show: 'PicksNoisyTest was asked'; cr. ^ false",
+                ) + &pass("PicksNoisyTest >> testNoisy")),
+            ),
+        ),
+        (
             "src/Picks-Tests/PicksPlainTest.class.st".to_string(),
             class(
                 "PicksPlainTest",
@@ -2327,7 +2363,7 @@ fn both_runners_select_the_same_tests_honouring_the_class_side_overrides() {
                 &(method(
                     "PicksListedTest class >> testSelectors",
                     "accessing",
-                    "^ OrderedCollection new add: #testListed; yourself",
+                    "^ OrderedCollection new add: #testListed; add: #testListed; yourself",
                 ) + &pass("PicksListedTest >> testListed")
                     + &pass("PicksListedTest >> testUnlisted")),
             ),
@@ -2342,10 +2378,13 @@ fn both_runners_select_the_same_tests_honouring_the_class_side_overrides() {
         "Picks-Tests.PicksConcreteTest>>testOwn",
         "Picks-Tests.PicksConcreteTest>>testShared",
         "Picks-Tests.PicksListedTest>>testListed",
+        "Picks-Tests.PicksNarrowSubTest>>testNarrow",
         "Picks-Tests.PicksNarrowTest>>testNarrow",
+        "Picks-Tests.PicksNoisyTest>>testNoisy",
         "Picks-Tests.PicksPlainSubTest>>testPlain",
         "Picks-Tests.PicksPlainSubTest>>testSub",
         "Picks-Tests.PicksPlainTest>>testPlain",
+        "Picks-Tests.PicksSelectorsTest>>testFast",
     ];
     let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
     let test = |args: &[&str]| {
@@ -2358,6 +2397,7 @@ fn both_runners_select_the_same_tests_honouring_the_class_side_overrides() {
         let err = String::from_utf8_lossy(&output.stderr).into_owned();
         (output.status.code(), out, err)
     };
+    let asked = "PicksNoisyTest was asked";
     let (status, out, err) = test(&[]);
     assert_eq!(status, Some(0), "{out}{err}");
     assert_eq!(
@@ -2365,6 +2405,7 @@ fn both_runners_select_the_same_tests_honouring_the_class_side_overrides() {
         want,
         "manytalk test: {out}"
     );
+    assert!(format!("{out}{err}").contains(asked), "{out}{err}");
     // The MCP tool, its default selection: the application's packages.
     let mut mcp = Mcp::start(&["--project", p, "--kernel", k]);
     let workspace = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", "{}")));
@@ -2384,7 +2425,8 @@ fn both_runners_select_the_same_tests_honouring_the_class_side_overrides() {
     listed.sort();
     listed.dedup();
     assert_eq!(listed, want, "run_tests: {reply}");
-    assert_eq!(json_number(&reply, "selected"), Some(7), "{reply}");
+    // Ten, not eleven: `casesOf:selector:` takes `PicksListedTest>>testListed` once.
+    assert_eq!(json_number(&reply, "selected"), Some(10), "{reply}");
     mcp.close();
     let (status, _, errors) = mcp.exit_within(Duration::from_secs(30));
     assert!(status.success(), "{errors}");
@@ -2436,8 +2478,30 @@ fn both_runners_select_the_same_tests_honouring_the_class_side_overrides() {
         "{out}"
     );
     assert!(
-        out.contains("9 tests: 7 passed, 0 failed, 2 errors"),
+        out.contains("12 tests: 10 passed, 0 failed, 2 errors"),
         "{out}"
     );
+    // The filters before the asking: a class none of whose tests the run could keep is not asked,
+    // and an asked class's error entry is kept.
+    let (status, out, err) = test(&["--filter", "PicksPlainTest"]);
+    assert_eq!(status, Some(0), "{out}{err}");
+    assert_eq!(
+        tests_run(&out, "Picks-Tests."),
+        ["Picks-Tests.PicksPlainTest>>testPlain"],
+        "{out}"
+    );
+    assert!(!format!("{out}{err}").contains(asked), "{out}{err}");
+    let (status, out, err) = test(&["--filter", "PicksBrokenTest>>testHidden"]);
+    assert_eq!(status, Some(1), "{out}{err}");
+    assert_eq!(
+        tests_run(&out, "Picks-Tests."),
+        ["Picks-Tests.PicksBrokenTest>>testSelectors"],
+        "{out}"
+    );
+    assert!(
+        out.contains("1 tests: 0 passed, 0 failed, 1 errors"),
+        "{out}"
+    );
+    assert!(!format!("{out}{err}").contains(asked), "{out}{err}");
     let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }

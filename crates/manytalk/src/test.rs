@@ -6,21 +6,25 @@
 //! `TestCase` (not `TestCase` itself) and which answer `false` to `isAbstract`; their tests are
 //! the selectors their `testSelectors` answers — the MCP tool `run_tests`' selection (`TestRunner
 //! class >> testClassesIn:` and `casesOf:selector:`; ADR-035 E.3), so that both runners select
-//! the same tests. Since slice WS-K64 a class whose class side overrides either selector is sent
-//! both, in a process of its own under the session's executor, before the first test; every
-//! other class's answers are the defaults' (`TestCase class >> isAbstract` and `testSelectors`),
-//! read from the class table as they compute them: not abstract, and the unary `test*` selectors
-//! of every class in the chain but `TestCase`. A class whose `isAbstract` or `testSelectors`
-//! fails — an unhandled exception, a time-out, an answer that is no Boolean, a selector that is
-//! no Symbol — is one entry, named `Package.Class>>isAbstract` or `Package.Class>>testSelectors`,
-//! an error with the report, which runs no seed; it is never read as the default. A test runs as
-//! `(Class selector: #sel) runCase` in a process of its own against the post-boot image (no
-//! initialisation here, ADR-009); other processes the test creates (futures, tasks) run
-//! interleaved under the scheduler with the quantum and the choices the seed decides. Under
-//! the reference executor sleeps end on the virtual clock (`mt_sched::Clock::Virtual`, ADR-011
-//! notes "WS-K3"): as soon as nothing else can run and no service operation is pending, so a
-//! test's interleaving, sleeps included, is a function of its seed; `--parallel` sleeps in real
-//! time.
+//! the same tests, each selector once. Since slice WS-K64 a class whose metaclass finds a class
+//! method `isAbstract`, `testSelectors`, `selectors` or `withAllSuperclasses` other than the one
+//! `TestCase class` finds — an override of the selection or of what its defaults send, in the
+//! class or a superclass below `TestCase` — is sent `isAbstract` and `testSelectors`, in a
+//! process of its own under the session's executor, before the first test; every other class's
+//! answers are the defaults' (`TestCase class >> isAbstract` and `testSelectors`), read from the
+//! class table as they compute them: not abstract, and the unary `test*` selectors of every class
+//! in the chain but `TestCase`. A class is asked only when a test of a selector its instances
+//! understand would pass the project's filter and `--filter`, so that an unrelated class's
+//! override never runs. A class whose `isAbstract` or `testSelectors` fails — an unhandled
+//! exception, a time-out, an answer that is no Boolean, a selector that is no Symbol — is one
+//! entry, named `Package.Class>>isAbstract` or `Package.Class>>testSelectors`, an error with the
+//! report, which runs no seed and which the filters keep; it is never read as the default. A test
+//! runs as `(Class selector: #sel) runCase` in a process of its own against the post-boot image (no
+//! initialisation here, ADR-009); other processes the test creates (futures, tasks) run interleaved
+//! under the scheduler with the quantum and the choices the seed decides. Under the reference
+//! executor sleeps end on the virtual clock (`mt_sched::Clock::Virtual`, ADR-011 notes "WS-K3"): as
+//! soon as nothing else can run and no service operation is pending, so a test's interleaving,
+//! sleeps included, is a function of its seed; `--parallel` sleeps in real time.
 //! Outcomes: `Done` → passed; an unhandled `TestSkipped` (`TestCase >> skip:`) → skipped with
 //! the exception's `messageText` as the reason (never counted as passing by
 //! `tools/conformance_results.py`; the fault-injection rows skip in a build without the cargo
@@ -92,7 +96,7 @@
 //!   the owner's to decide (D40, question 8). The runner neither waits for it nor cancels it
 //!   (actor messages are the actors' business, §8.1).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -114,8 +118,9 @@ pub struct TestArgs {
     /// `--image PATH`.
     pub image: Option<PathBuf>,
     /// `--filter SUBSTRING`, repeatable: run only the tests whose `Package.Class>>selector`
-    /// contains one of them (all tests when there is none). The parallel soak of
-    /// `docs/conformance.md` selects its packages this way.
+    /// contains one of them (all tests when there is none), and the error entry of a class asked
+    /// for its selection (slice WS-K64). The parallel soak of `docs/conformance.md` selects its
+    /// packages this way.
     pub filters: Vec<String>,
     /// `--coverage`: write the results file.
     pub coverage: bool,
@@ -247,26 +252,77 @@ struct TestClass {
     index: ClassIndex,
     name: String,
     package: String,
-    /// Its tests' selectors when its class side finds `TestCase`'s own `isAbstract` and
-    /// `testSelectors`: the defaults' answers, read from the class table
-    /// ([`default_selectors`]). `None` when it overrides either: then the image is asked.
+    /// Its tests' selectors when its class side finds `TestCase class`'s own methods of
+    /// [`DECIDING`]: the defaults' answers, read from the class table ([`default_selectors`]).
+    /// `None` when it overrides one: then the image is asked.
     defaults: Option<Vec<String>>,
 }
 
-/// Every test method of the image, sorted by name — `TestCase >> qualifiedName`'s order, which
-/// `TestRunner class >> casesOf:selector:` sorts by too (ADR-035 E.3). Since slice WS-K64 the
-/// selection is the MCP tool `run_tests`' (`TestRunner class >> testClassesIn:` and
-/// `casesOf:selector:`): a class below `TestCase` whose class side overrides `isAbstract` or
-/// `testSelectors` is asked both ([`class_selection`]), and every other class's tests are the
+/// Which tests a run keeps: under a project the application's (ADR-035 B, slice WS-AP1), and
+/// those that `--filter` names, when it is given.
+struct Keep<'a> {
+    application: Option<&'a [String]>,
+    filters: &'a [String],
+}
+
+impl Keep<'_> {
+    /// Whether the run keeps the test named `name` (`Package.Class>>selector`) whose method, the
+    /// one its selector finds, has `category`.
+    fn test(&self, name: &str, category: Option<&str>) -> bool {
+        self.application.is_none_or(|application| {
+            crate::project::is_test_of(name, application)
+                || crate::project::is_extension_of(category, application)
+        }) && (self.filters.is_empty() || self.filters.iter().any(|f| name.contains(f.as_str())))
+    }
+
+    /// Whether the run might keep a test of `class` (slice WS-K64): a test of one of the
+    /// selectors its instances understand, with the category of the method that selector
+    /// finds, would be kept. Only such a class is asked its selection.
+    fn might_keep(&self, view: &ImageView, class: &TestClass, chain: &[Oop]) -> bool {
+        if self.application.is_none() && self.filters.is_empty() {
+            return true;
+        }
+        understood(view, chain).iter().any(|(selector, method)| {
+            let name = format!("{}.{}>>{selector}", class.package, class.name);
+            self.test(&name, category_of(view, *method).as_deref())
+        })
+    }
+}
+
+/// The selectors the instances of the class whose superclass chain, root first, is `chain`
+/// understand, each with the method dispatch finds for it, the class first.
+fn understood(view: &ImageView, chain: &[Oop]) -> BTreeMap<String, Oop> {
+    let mut methods = BTreeMap::new();
+    for (selector, method) in chain.iter().rev().flat_map(|c| view.methods(*c)) {
+        if let Some(selector) = view.text(selector) {
+            methods.entry(selector).or_insert(method);
+        }
+    }
+    methods
+}
+
+/// The category of a compiled method, which `--project`'s extension test reads.
+fn category_of(view: &ImageView, method: Oop) -> Option<String> {
+    view.slot(method, mt_bytecode::layout::method::CATEGORY)
+        .and_then(|category| view.text(category))
+}
+
+/// The test methods of the image that the run keeps, sorted by name — `TestCase >>
+/// qualifiedName`'s order, which `TestRunner class >> casesOf:selector:` sorts by too (ADR-035
+/// E.3). Since slice WS-K64 the selection is the MCP tool `run_tests`' (`TestRunner class >>
+/// testClassesIn:` and `casesOf:selector:`): a class below `TestCase` whose class side overrides
+/// one of [`DECIDING`] is asked `isAbstract` and `testSelectors` ([`class_selection`]) when the
+/// run might keep one of its tests ([`Keep::might_keep`]), and every other class's tests are the
 /// selectors `TestCase class >> testSelectors` would answer, read from the class table
 /// ([`default_selectors`]) — the same answers without running the default for each of the
 /// kernel's two hundred classes, which in a debug build took seconds. A class whose selection
-/// fails is one erroneous entry ([`TestMethod::unselectable`]).
-fn test_methods(session: &mut Session) -> Vec<TestMethod> {
+/// fails is one erroneous entry ([`TestMethod::unselectable`]), which the filters keep.
+fn test_methods(session: &mut Session, keep: &Keep) -> Vec<TestMethod> {
     let mut methods = Vec::new();
     for mut class in test_classes(session) {
         let asked = match class.defaults.take() {
             Some(selectors) => Ok(Some(selectors)),
+            None if !might_keep(session, &class, keep) => continue,
             None => class_selection(session, &class),
         };
         let selectors = match asked {
@@ -294,36 +350,49 @@ fn test_methods(session: &mut Session) -> Vec<TestMethod> {
         else {
             continue;
         };
+        let understood = understood(&view, &chain);
         for selector in selectors {
-            // The method the selector finds, the class first.
-            let category = chain
-                .iter()
-                .rev()
-                .find_map(|c| view.method_at(*c, &selector))
-                .and_then(|method| view.slot(method, mt_bytecode::layout::method::CATEGORY))
-                .and_then(|category| view.text(category));
-            methods.push(TestMethod {
-                class: class.index,
-                name: format!("{}.{}>>{selector}", class.package, class.name),
-                selector,
-                category,
-                unselectable: None,
-            });
+            // The category of the method the selector finds, the class first.
+            let category = understood
+                .get(&selector)
+                .and_then(|method| category_of(&view, *method));
+            let name = format!("{}.{}>>{selector}", class.package, class.name);
+            if keep.test(&name, category.as_deref()) {
+                methods.push(TestMethod {
+                    class: class.index,
+                    name,
+                    selector,
+                    category,
+                    unselectable: None,
+                });
+            }
         }
     }
     methods.sort_by(|a, b| a.name.cmp(&b.name));
     methods
 }
 
+/// [`Keep::might_keep`] for the class at `class.index`, read from the image.
+fn might_keep(session: &Session, class: &TestClass, keep: &Keep) -> bool {
+    let Ok(view) = ImageView::new(&session.heap) else {
+        return true;
+    };
+    let Some(record) = session.heap.classes().get(class.index) else {
+        return true;
+    };
+    keep.might_keep(&view, class, &view.superclass_chain(record.class_object))
+}
+
 /// The candidates of the selection: the class objects of the `CLASS_TABLE` (not metaclasses)
 /// whose superclass chain holds `TestCase`, `TestCase` itself left out — `TestCase
 /// allSubclasses`, which `TestRunner class >> testClassesIn:` filters —, each with the defaults'
-/// answers unless its class side overrides `isAbstract` or `testSelectors`.
+/// answers unless its class side overrides one of [`DECIDING`].
 fn test_classes(session: &Session) -> Vec<TestClass> {
     let Ok(view) = ImageView::new(&session.heap) else {
         return Vec::new();
     };
     let nil = view.nil();
+    let deciding = DECIDING.map(|selector| view.find_symbol(selector));
     let mut classes = Vec::new();
     for class in view.class_table() {
         if view.slot(class, class_object::THIS_CLASS) != Some(nil) {
@@ -345,7 +414,7 @@ fn test_classes(session: &Session) -> Vec<TestClass> {
             .slot(class, class_object::PACKAGE)
             .and_then(|p| view.text(p))
             .unwrap_or_default();
-        let defaults = (!overrides_selection(&view, class, test_case))
+        let defaults = (!overrides_selection(&view, class, test_case, &deciding))
             .then(|| default_selectors(&view, &chain, test_case));
         if let Some(index) = class_index_of(&view, class) {
             classes.push(TestClass {
@@ -362,17 +431,45 @@ fn test_classes(session: &Session) -> Vec<TestClass> {
 /// The class-side selectors whose answers make the selection (`TestRunner`'s, ADR-035 E.3).
 const SELECTION: [&str; 2] = ["isAbstract", "testSelectors"];
 
-/// Whether the class side of `class` finds an `isAbstract` or a `testSelectors` other than
-/// `test_case`'s own (`TestCase class >> isAbstract`, `testSelectors`): an override anywhere
-/// between them, which the image is asked to answer (slice WS-K64).
-fn overrides_selection(view: &ImageView, class: Oop, test_case: Oop) -> bool {
+/// The class methods whose override makes the runner ask a class its selection (slice WS-K64):
+/// the selection's own, and the two `TestCase class >> testSelectors` sends to the class and to
+/// each of its superclasses (`withAllSuperclasses`, `selectors`), which [`default_selectors`]
+/// reads in their place.
+const DECIDING: [&str; 4] = [
+    "isAbstract",
+    "testSelectors",
+    "selectors",
+    "withAllSuperclasses",
+];
+
+/// Whether the metaclass of `class` finds a method of [`DECIDING`] (its Symbols `deciding`, `None`
+/// for one the image never interned) other than the one the metaclass of `test_case` (`TestCase
+/// class`) finds: an override in the class or in a superclass below `TestCase`, whose answers the
+/// image is asked for (slice WS-K64). The metaclass of each superclass below `TestCase` lies on
+/// that lookup path, so an override of `selectors` there, which the default sends to that
+/// superclass, is found too.
+fn overrides_selection(
+    view: &ImageView,
+    class: Oop,
+    test_case: Oop,
+    deciding: &[Option<Oop>],
+) -> bool {
     let (Some(side), Some(test_case_side)) = (view.class_of(class), view.class_of(test_case))
     else {
         return true;
     };
-    SELECTION
+    // The method dispatch finds for `symbol` from `behavior`, by Symbol identity.
+    let found = |behavior: Oop, symbol: Oop| {
+        view.superclass_chain(behavior).iter().rev().find_map(|c| {
+            view.methods(*c)
+                .into_iter()
+                .find_map(|(selector, method)| (selector == symbol).then_some(method))
+        })
+    };
+    deciding
         .iter()
-        .any(|selector| view.lookup(side, selector) != view.method_at(test_case_side, selector))
+        .flatten()
+        .any(|symbol| found(side, *symbol) != found(test_case_side, *symbol))
 }
 
 /// What `TestCase class >> isAbstract` and `testSelectors` answer for a class below `TestCase`
@@ -392,8 +489,8 @@ fn default_selectors(view: &ImageView, chain: &[Oop], test_case: Oop) -> Vec<Str
     selectors.into_iter().collect()
 }
 
-/// What the image selects of `class`, whose class side overrides `isAbstract` or `testSelectors`
-/// (slice WS-K64; ADR-035 E.3): `None` when it answers `true` to `isAbstract`, else the Symbols
+/// What the image selects of `class`, whose class side overrides one of [`DECIDING`] (slice
+/// WS-K64; ADR-035 E.3): `None` when it answers `true` to `isAbstract`, else the Symbols
 /// its `testSelectors` answers (sent `asArray` first when the answer is another collection, as
 /// `casesOf:selector:` enumerates any), without repeats. Both are sent in one process of its own
 /// under the session's executor, as a test runs, quietly; `Err` names the selector that failed
@@ -1224,19 +1321,14 @@ pub fn run(args: &TestArgs) -> ExitCode {
         .map_or(0, |d| d.as_secs());
     let clock = Instant::now();
     // ADR-035 B (slice WS-AP1): under a project the application's tests, those of the packages
-    // under its sources root; the kernel's are the release's.
-    let tests: Vec<TestMethod> = test_methods(&mut session)
-        .into_iter()
-        .filter(|t| {
-            project.as_ref().is_none_or(|p| {
-                crate::project::is_test_of(&t.name, &p.application)
-                    || crate::project::is_extension_of(t.category.as_deref(), &p.application)
-            })
-        })
-        .filter(|t| {
-            args.filters.is_empty() || args.filters.iter().any(|f| t.name.contains(f.as_str()))
-        })
-        .collect();
+    // under its sources root; the kernel's are the release's. Since slice WS-K64 the selection
+    // applies both filters, so that it asks no class whose tests the run would not keep, and
+    // keeps an asked class's error entry.
+    let keep = Keep {
+        application: project.as_ref().map(|p| p.application.as_slice()),
+        filters: &args.filters,
+    };
+    let tests: Vec<TestMethod> = test_methods(&mut session, &keep);
     if tests.is_empty() {
         errln!("manytalk test: no test matches");
         return ExitCode::from(1);

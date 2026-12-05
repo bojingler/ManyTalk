@@ -36,8 +36,9 @@ What a tool needs (ADR-035 E.3; slice WS-MC2, for ToolSession's test.run):
   named (every package for nil), each bound to its name, and casesOf:selector: their tests,
   narrowed to one selector, sorted by TestCase >> qualifiedName, Package.Class>>selector, as
   manytalk test sorts them; runCases: runs such a list. Since slice WS-K64 manytalk test selects
-  alike: it sends isAbstract and testSelectors to each class that overrides either and reads the
-  defaults' answers for the others, so an override of either is honoured by both runners.
+  alike: it sends isAbstract and testSelectors to each class whose class side overrides them,
+  selectors or withAllSuperclasses, and reads the defaults' answers for the others, so that both
+  runners honour an override; each runs a selector testSelectors answers twice once.
 - The limit (limitMillis:clock:): each isolated test ends after limitMillis on aClock's
   sleepMillis: — SystemClock, which SUnit cannot name (Web-Server requires SUnit), so the caller
   hands it in —: a watchdog Task, holding only the test task's CancellationCapability, sleeps the
@@ -117,13 +118,18 @@ TestRunner class >> testClassesIn: somePackageNamesOrNil [
 { #category : #selecting }
 TestRunner class >> casesOf: someTestClasses selector: aSelectorOrNil [
 	"A fresh case of every test of someTestClasses — only those whose selector is aSelectorOrNil
-	when one is given —, sorted by qualifiedName as manytalk test sorts them (ADR-035 E.3)."
+	when one is given —, sorted by qualifiedName as manytalk test sorts them (ADR-035 E.3). A
+	selector that a class's testSelectors answers twice is one case, as manytalk test runs it
+	once (slice WS-K64)."
 	| selector cases |
 	selector := aSelectorOrNil isNil ifTrue: [ nil ] ifFalse: [ aSelectorOrNil asSymbol ].
 	cases := OrderedCollection new.
-	someTestClasses do: [ :class |
+	someTestClasses do: [ :class | | seen |
+		seen := Set new.
 		class testSelectors do: [ :each |
-			(selector isNil or: [ each == selector ]) ifTrue: [ cases add: (class selector: each) ] ] ].
+			((selector isNil or: [ each == selector ]) and: [ (seen includes: each) not ]) ifTrue: [
+				seen add: each.
+				cases add: (class selector: each) ] ] ].
 	^ cases asArray sorted: [ :a :b | a qualifiedName <= b qualifiedName ]
 ]
 

@@ -268,13 +268,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   and its superclasses', so a class that narrowed itself to its own tests ran its inherited ones
   too, and an abstract class's tests ran in it. It now selects as `TestRunner class >>
   testClassesIn:` and `casesOf:selector:` do for `run_tests`: a class whose class side overrides
-  `isAbstract` or `testSelectors` is sent both, in a process of its own before the first test, and
-  every other class's answers are the defaults', read from the class table as they compute them.
-  Over the kernel the two selections are the same 2,139 tests, so the kernel's tests, their names,
-  their order, the seeds and the results file are unchanged. A class whose `isAbstract` or
-  `testSelectors` fails, or answers what the selection cannot use, is one `error` entry named after
-  that selector, which runs no seed. The extension category a project's run reads is now that of
-  the method a test's selector finds from its class, not from the root.
+  `isAbstract`, `testSelectors`, `selectors` or `withAllSuperclasses` is sent `isAbstract` and
+  `testSelectors`, in a process of its own before the first test — only when a test of it could pass
+  the project's filter and `--filter` —, and every other class's answers are the defaults', read
+  from the class table as they compute them. Over the kernel the two selections are the same 2,139
+  tests, so the kernel's tests, their names, their order, the seeds and the results file are
+  unchanged; the selection itself takes milliseconds where it took seconds in a debug build. A class
+  whose `isAbstract` or `testSelectors` fails, or answers what the selection cannot use, is one
+  `error` entry named after that selector, which runs no seed and which the filters keep. A selector
+  a class's `testSelectors` answers twice is one test under both runners (`casesOf:selector:` drops
+  the repeat too). The extension category a project's run reads is now that of the method a test's
+  selector finds from its class, not from the root.
 
 0.7.0's known limit "the MCP commands still have problems, to be fixed in the next release" (the
 administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by slice WS-MC5:
