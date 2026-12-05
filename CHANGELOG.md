@@ -242,6 +242,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   polls, safepoints, the bytecode, the image format and the frame record are unchanged; the readings
   are in `crates/mt-conformance/benches/RESULTS.md`, "T0: the interpreter's fetch and decode
   (WS-T0)" (ADR-005's amendment of slice WS-T0).
+- **The ownership test inside an attempt made cheap** (ADR-036 D.3 and F's J3, its first part;
+  slice WS-J3a; [ADR-019](docs/adr/ADR-019-m5-transactions-runtime-interfaces.md) B.8 and C.2 and
+  [ADR-020](docs/adr/ADR-020-m6-closed-child-transactions-runtime-interfaces.md) A.5 amended).
+  `Attempt::owns`, asked at every write inside an attempt, took 19.7 of the 20.7 points of
+  `Plain`'s attempt cost (WS-J0A): it scanned the attempt's chunk ranges one by one, and they were
+  many, because the reference executor detaches an attempt at every quantum's end and the next
+  attach opened a fresh chunk, so that nearly every allocation of a long attempt opened one and
+  97 % of the attempt's chunk words stayed unused. A worker now keeps the allocation frames of the
+  four labels it detached last, and a label attached again there before a collection continues in
+  the chunk it left; and the test tries the range of its last hit before it halves the ranges,
+  which the heap answers in address order. The answers are the same; counted (instructions retired,
+  not a time), `Plain` inside an attempt takes 0.74 of what it took and the compiler inside one
+  0.77, an attempt's own cost over the same loop outside falling from 38 % to 2.5 % on `Plain`,
+  and `Plain` and the compiler outside an attempt are unchanged. The JIT, `--jit` and `mt-jit` are
+  unchanged; J3b compiles the attempt mode on this test (`crates/mt-conformance/benches/RESULTS.md`,
+  "J3a: the ownership test (WS-J3a)").
 
 ### Fixed
 

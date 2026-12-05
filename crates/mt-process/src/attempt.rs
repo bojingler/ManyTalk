@@ -1655,7 +1655,7 @@ mod tests {
             ranges.push((at, at + len));
             at += len + if k % 3 == 0 { 0 } else { 8 * (1 + k % 8) };
         }
-        let mut probes = vec![8, ranges[0].0 - 8, at, at + 8, u64::MAX & !7];
+        let mut probes = vec![8, ranges[0].0 - 8, at, at + 8, !7_u64];
         for &(start, end) in &ranges {
             probes.extend([start - 8, start, end - 8, end]);
         }
@@ -1696,7 +1696,7 @@ mod tests {
             hint: 0,
         };
         assert!(
-            [8, 0x1_0000, u64::MAX & !7]
+            [8, 0x1_0000, !7_u64]
                 .into_iter()
                 .all(|p| all.contains(Oop::from_address(p)))
         );

@@ -50462,6 +50462,49 @@ listed largest first):
   `Array` (2 M a row), 7.0 M in `Plain`, 11.3 M in json and 5.5 M in the compiler — the lever J1b's
   and J1c's notes name.
 
+## J3a: the ownership test (WS-J3a)
+
+ADR-036 F's J3, its first part (D.3): `Attempt::owns` made cheap in the interpreter, no compiled
+code. The mechanism and the measurement that chose it are ADR-036's notes of slice WS-J3a: a worker
+keeps the allocation frames of the labels it detached last, a label attached again there before a
+collection continuing in the chunk it left (ADR-019 B.8 as amended), and the record's test tries
+the range of its last hit before it halves the ranges (ADR-019 C.2 as amended).
+
+### Before the hold: counts, not times
+
+Untimed (2026-12-05, the release machine beside other work): instructions retired an iteration,
+`/usr/bin/time -l`'s count, the difference of two iteration counts over their difference, medians
+of three (the compiler outside an attempt: five, the builds alternating run by run);
+`manytalk run --image IMAGE --eval DOIT` under the reference executor, as WS-J0A ran its rows. The
+builds are release builds of `git archive`s, each with its own image: main `0a3e638f` (binary
+`f18adcdc…`) and `ws-j3a` `18e1e1b6` (binary `9e4e66ef…`; both images `ace79b38…`).
+
+| row | main 0a3e638f | `ws-j3a` | slice / main |
+|---|---:|---:|---:|
+| `Plain` (tx_costs' PLAIN, 100 000 → 200 000 iterations) | 56 324 | 56 333 | 1.000 |
+| `Plain` inside one `Transaction atomic:` (WS-J0A's row) | 77 873 | 57 724 | 0.741 |
+| the compiler (WS-J0A's A1, 2 → 6 passes) | 1 505.0 M | 1 503.0 M | 0.999 |
+| the compiler inside one attempt | 1 983.6 M | 1 525.8 M | 0.769 |
+| WS-L2.2's D1, a write missing the attempt's objects (1 M → 2 M writes) | 10 599 | 8 161 | 0.770 |
+| D1, a write hitting them | 13 987 | 12 583 | 0.900 |
+
+- **The attempt's own cost** over its outside twin: `Plain` +38.3 % (21 549 instructions an
+  iteration) before, +2.5 % (1 391) after; the compiler +31.8 % before, +1.5 % after.
+- **Where it went** (step 1's counting build of main, per 100 000 iterations of the attempt row):
+  5.6 calls of the test an iteration, each scanning 453 of about 1 030 ranges before its hit, and
+  0.18 refreshes an iteration rebuilding about 1 030 ranges each — because 4 546 chunks of the
+  first size were opened for 4 551 allocations, one at nearly every attach. The counting build
+  with the frames kept: 8 chunks, at most 8 ranges.
+- **Outside an attempt** the counts are equal (`Plain`, the compiler): no function on `Plain`'s
+  path or the allocator's fast path changed, and the flag-off guard rows were not read.
+
+### The hold
+
+Not read yet: the timed rows — the attempt row and its outside twin, the compiler's pair as data,
+and `tx_costs`' rollback and detection rows, main against `ws-j3a`, the builds alternating — wait
+for the integrator's word after the review of the slice's first hand-back, in one hold under D164
+(8)'s rule (the rule and the rows in the slice's records before any timed number).
+
 ## Commands
 
 ```

@@ -727,13 +727,14 @@ and the effect gate on primitives (ADR-019 H.1) out of line, through the mode's 
 (Context, its load caveat with it): inside an attempt a step costs 28 to 29 % more, 19.7 points of
 it `Attempt::owns`, so the zero-floor bound there is 4.1× — the test's cost decides J3's gain, not
 the interpreter's. J3 therefore makes the ownership test cheap first, a change that serves the
-interpreter too, and then compiles the mode with the test inline. How much of real programs' time
-runs inside attempts is not read (the ten tests and the two programs run outside them). A step
-limit inside an attempt (the TESSERA branch's `Transaction stepLimit:during:`, its H3) clamps the
-budget `run_for` gives the mode; J3 takes the attempt's budget as clamped, a budget of zero or less
-at entry included, and ends as B.3's quantum does, at the first poll past it, never past a poll:
-such a limit is exact under the interpreter and at most one straight-line run late in compiled code
-(the integrator's answer to TESSERA, 2026-12-02).
+interpreter too, and then compiles the mode with the test inline (*the first part built by slice
+WS-J3a*, its notes below: an attempt's own cost on `Plain` counted down from +38 % to +2.5 %). How
+much of real programs' time runs inside attempts is not read (the ten tests and the two programs run
+outside them). A step limit inside an attempt (the TESSERA branch's `Transaction stepLimit:during:`,
+its H3) clamps the budget `run_for` gives the mode; J3 takes the attempt's budget as clamped, a
+budget of zero or less at entry included, and ends as B.3's quantum does, at the first poll past it,
+never past a poll: such a limit is exact under the interpreter and at most one straight-line run
+late in compiled code (the integrator's answer to TESSERA, 2026-12-02).
 
 **D.4 Level 0 (J4).** Two ways:
 
@@ -959,7 +960,9 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
 - **ADR-034** (J1): A.5's note — the JIT's tables as an implementor of `Roots`, no reference in
   code.
 - **ADR-024** (J2): Windows' executable memory (C.3) and the views (B.7).
-- **ADR-019** (J3): B.10 and C.3 in compiled code.
+- **ADR-019** (J3): B.10 and C.3 in compiled code; B.8 (a label's open chunk kept across its detach
+  on its worker) and C.2 (the ownership test's hint and halving), slice WS-J3a.
+- **ADR-020** (J3): A.5, its labels continuing their chunks across a detach (slice WS-J3a).
 - **ADR-022, ADR-028** (J4): D.4's decision.
 - **The engine plan and the roadmap** (this slice): J0's row and item 4, J0 under way.
 
@@ -2513,3 +2516,152 @@ JIT is off still appears where the system gives no code region, Linux for one �
 usage error, with `--level0` or without. No reading was taken: no flag-off path changed (the
 slice's changes under `crates` are the two tests, three comments and `manytalk help`'s `--jit`
 text, which since the review names x86-64 on Windows and `--level0` too).
+
+## Implementation notes (slice WS-J3a: the ownership test made cheap, 2026-12-05)
+
+F's J3, its first part (D.3: "J3 therefore makes the ownership test cheap first, a change that
+serves the interpreter too"): `Attempt::owns` made cheap in the interpreter, no compiled code; the
+JIT, `--jit` and `mt-jit` unchanged. Built on the branch `ws-j3a` from main 0a3e638f.
+
+**The measurement first** (2026-12-05 01:50–02:00, untimed counts, the slice's records): WS-J0A's
+attempt-`Plain` row (`Plain`'s loop inside one `Transaction atomic:`, its objects allocated
+inside, `manytalk run --eval` under the reference executor as WS-J0A ran it), counted by a scratch
+build of main with counters in the test, the refresh and the heap's attempt paths. Per 100 000
+iterations:
+
+| event | count | an iteration |
+|---|---:|---:|
+| `owns` calls (all hits, no layer) | 559 077 | 5.59 |
+| ranges held at a call, mean (max) | 1 030 (2 189) | |
+| ranges scanned before the hit, mean | 453 | 2 531 |
+| refreshes (a stamp changed by the worker's `changes`) | 17 883 | 0.18 |
+| ranges rebuilt by the refreshes | 18.4 M | 184 |
+| attaches = detaches | 13 845 | one a 1 024 steps |
+| attempt chunks opened, every one of the first size (1 024 words) | 4 546 | |
+| attempt allocations, words | 4 551, 154 733 | 0.046, 1.5 |
+
+Instructions retired (`/usr/bin/time -l`'s count, not a time; the difference of 200 000 and
+100 000 iterations, medians of three): `Plain` 56 319 an iteration, attempt-`Plain` 78 121.
+**Where the time went**: neither the stamp's compare nor the call — the linear scan, 2 531 range
+compares an iteration over about 1 030 ranges, and the refreshes, 184 ranges rebuilt an iteration
+under the chunk table's lock. Both scale with the number of ranges, and that number was an
+artifact: the reference executor runs a process one quantum a run, `end_run` detaches the attempt
+(ADR-019 B.8) and the next run attached it again with no TLAB, so nearly every allocation of the
+attempt opened a fresh first chunk while 97 % of the label's chunk words stayed unused, the ranges
+growing by one an allocation until a collection, which the waste brought on sooner. (Under
+`--workers 1`, 64 quanta a run: 217 chunks and ranges.)
+
+**The design** (chosen by the measurement; ADR-019 B.8 and C.2 and ADR-020 A.5 amended, their
+amendments of slice WS-J3a):
+
+- *The heap keeps a label's TLAB across its detach* (`mt-heap`'s `alloc.rs`). `Heap::end_attempt`
+  keeps the popped allocation frame — chunk, top, end, the next chunk's size — in the worker's
+  state, the four detached last (`WorkerState::detached`, a fixed array: the detach stays
+  allocation-free inside a rollback's `NoAllocZone`); `open_label` takes the label's frame back
+  when the label is attached again on that worker before a collection, its chunk checked under the
+  chunk table's lock (still the label's, undiscarded, top and end as left), and otherwise opens a
+  fresh frame as before. B.8's own option, "carrying the open chunk in the record", was not taken:
+  the record would carry a heap frame through `mt-process`, and every site that attaches or
+  detaches a label — the executor's runs, the layers, a family's members, Level 0's attempts —
+  would pass it on, an interface change through the interpreter; kept in the worker, the heap's
+  interface and the record are unchanged, a label's first attach takes no lock, and a resumed one
+  takes the chunk table's lock once, where it used to take it to open a chunk. A migration still
+  opens a fresh chunk (the parallel executor runs a process up to 64 quanta a run).
+- *The record's test: the range of the last hit, then halving* (`mt-process`'s `ChunkRanges`). The
+  heap answers a label's ranges in address order and disjoint (A.5's sorted lists; checked in
+  debug builds at every refresh, never sorted or merged), so `contains` tries the range of its last
+  hit and otherwise searches by halving (`partition_point`, out of line), a hit remembering its
+  range; equality ignores the hint. The answer is the scan's, exactly; its cost O(1) while the hits
+  stay in one range and O(log n) at worst, where the scan's was O(n).
+- *Not chosen*: an address-indexed map from a word's chunk to its label in the heap, the brief's
+  example — O(1) without ranges or refreshes, but every collector path (the copy, the parallel
+  copy, the slides and their shadows, the image's load) would have to keep it, a larger change to
+  the chunk table than the cause needs, and it would leave the 97 % waste and the collections it
+  brings in place.
+
+**After** (the slice's build against main's, both release builds of `git archive`s, untimed):
+instructions retired an iteration (`/usr/bin/time -l`'s count, the difference of two iteration
+counts, medians of three; the compiler's outside row five, the builds alternating run by run),
+under the reference executor as in step 1:
+
+| row | main 0a3e638f | `ws-j3a` | slice / main |
+|---|---:|---:|---:|
+| `Plain` (100 000 → 200 000) | 56 324 | 56 333 | 1.000 |
+| attempt-`Plain` | 77 873 | 57 724 | 0.741 |
+| the compiler (WS-J0A's A1, 2 → 6 passes) | 1 505.0 M | 1 503.0 M | 0.999 |
+| attempt-compiler | 1 983.6 M | 1 525.8 M | 0.769 |
+| WS-L2.2's D1, a write missing (1 M → 2 M writes) | 10 599 | 8 161 | 0.770 |
+| D1, a write hitting | 13 987 | 12 583 | 0.900 |
+
+The attempt's own cost over its outside twin falls from 21 549 instructions an iteration (+38.3 %)
+to 1 391 (+2.5 %) on `Plain`, and from +31.8 % to +1.5 % on the compiler. A counting build of the
+heap's half (step 1's counters): the attempt-`Plain` row's label holds 8 chunks, 1 Ki words
+doubling to 64 Ki, and at most 8 ranges, where it held 4 546 chunks and up to 2 189 ranges per
+100 000 iterations. These are counts, not times; the timed rows wait for the hold.
+
+**The guarantees of `owns`' and `owns_innermost`'s rustdoc, each with its test** (`mt-process`'s
+`attempt.rs` unless named):
+
+- exact answers: `the_check_answers_the_scan_at_every_edge` (the hint and the search against the
+  linear scan over 1 000 ranges — every first and last word, every end, the gaps, below and above —
+  in three probe orders, the hint on every range and out of bounds, touching ranges, an immediate,
+  no range, one range over the whole space) and
+  `the_test_answers_the_chunk_table_through_runs_layers_relabels_and_collections` (over a real
+  heap, after every step, both predicates against the chunk table's `Heap::attempt_of` for every
+  object);
+- layers: the latter (both predicates with up to two open layers) and the existing
+  `the_two_predicates_tell_the_labels_of_the_record_and_its_layers_apart`;
+- relabels into a label and discards: the latter (layers merged into the enclosing label, layers
+  discarded), `alloc.rs`'s `a_relabel_advances_the_workers_stamp` (unchanged) and
+  `a_kept_frame_is_resumed_only_where_it_may_be` (a relabelled or discarded label's kept frame
+  never resumed);
+- a family member's establishment on another worker: the latter's last part (a member label
+  opened, filled and relabelled into the record's on worker 1; `invalidate`, then the test finds
+  its object);
+- collections and the semispaces taking turns: the latter (a collection every eighth run) and the
+  existing `an_attempts_own_objects_are_told_by_the_ranges_of_its_chunks` (two collections back
+  into the starting semispace);
+- `AllocRequest::outside_attempt`: the latter (an object outside the attempt in most runs, while
+  the label continues its chunk);
+- the heap's resumption (`alloc.rs`): `a_label_attached_again_continues_in_the_chunk_it_left` (60
+  runs, one first chunk; chunks doubling across runs),
+  `a_kept_frame_is_resumed_only_where_it_may_be` (after a collection, a relabel, a discard, the
+  oldest of five; a nest of three labels all continuing) and
+  `a_label_resumes_its_frame_only_on_the_worker_that_kept_it`; WS-F4.3's interleaving test asserts
+  its interleaving now that a label continues its chunk.
+
+**What J3b inlines.** The test stays one Rust function, `Attempt::owns` (and `owns_innermost`).
+Its common path is a non-reference test, the stamp's compare (the record's `Option<AttemptStamp>`
+against the worker id, the heap's collection count and the worker's change count) and the hint's
+range, two compares: about fifteen instructions, which J3b's compiled `InAttempt` mode can emit
+inline at a store once the record's and the heap's fields have fixed offsets (`#[repr(C)]` or
+`offset_of!`, as B.10 fixed the frame record's); it calls the function out of line on a stamp
+change (the refresh), a hint's miss (the search) and for the layers' labels.
+
+**Flag off.** No function on `Plain`'s path outside attempts or on the allocator's fast path
+changes (`reserve`'s fast path, `alloc_with`, `step::<Plain>`, the barrier); `WorkerState` gains
+its array, read only by `open_label`, `end_attempt` and `forget_chunks`. `Plain`'s instructions
+retired are the same on both builds (56 324 and 56 333 an iteration), and so are the compiler's
+outside an attempt (1 505.0 M and 1 503.0 M): the flag-off guard rows were skipped, as the brief
+allows when neither `Plain` outside attempts nor the allocator's fast path changed.
+
+**The checks** (2026-12-05 02:40–03:05, the release machine beside other work, every step after
+the measuring lock): fmt; `cargo test -p mt-heap -p mt-process` (311 passed, 1 ignored) and
+`-p mt-interp -p mt-core` (289 passed); the transaction suites `tx_rows`, `tx_families`,
+`tx_grants`, `tx_stress`, `shared_cells` (the last four with `tm_support`), `level0_rows`,
+`level0_model`, `level0_chain_model` and `family_model` (95 passed, 3 ignored, as on main);
+`alloc.rs`' tests under `MANYTALK_GC_STRESS` at 2, 3, 5, 7, 11, 50 and 200 (the new ones; the
+existing `a_nested_label_opens_with_a_small_first_chunk_doubling` fails under the stress on main as
+on the branch, an assertion of chunk sizes no collection may interrupt, left as it is); the image
+suite on the release binary under both executors (2 009 passed, 130 skipped, as on main),
+Conformance-LevelZero under `--level0` and `--level0=broad` with Example 20 under both, and the
+verifying binary (barrier-verify, heap-verify, frozen-verify) over the image suite under
+`MANYTALK_GC_STRESS=10000` with the region formed, under the reference executor and at 15 workers
+with `--gc-compact always` (no store bypassed the site, every heap verified); clippy at the default
+features for macOS and `x86_64-pc-windows-msvc`, and with `level0-bound`, `alloc.rs`' feature;
+rustdoc with warnings as errors; `tools/docs_check.py`. No `unsafe`, no dependency.
+
+**The readings**: none yet. The rule and the rows were written into the slice's records before any
+number (one hold of at most 60 minutes at night after the integrator's word: the attempt row and its
+outside twin, the compiler's pair as data, `tx_costs`' rollback and detection rows, main against
+`ws-j3a` alternating; D164 (8)'s quiet rule).
