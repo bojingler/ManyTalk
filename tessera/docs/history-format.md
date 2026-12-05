@@ -483,9 +483,11 @@ operation of `shop-1` is one of `shop-2`, with the same results.
   naming an object not declared for reading; `NotYetPublished` or `ObjectGone` (reasons 10, 11)
   where nothing is published under the OID. A query fails with the same reasons, as §2.3 orders
   a failure; an object of the shop's own home is read as it is.
-- **`relabel: x`** (request): stores `"relabelled"` into `x`'s label. For `x` of another home,
-  deeply immutable where it was staged, the turn is rejected `ImmutabilityViolation` (reason 4)
-  naming `x`; for `x` declared mutable, `CrossHomeTransaction` (reason 3).
+- **`relabel: x`** (request): reads `x`'s contents and stores `"relabelled"` into its label, both
+  sends to `x` (§1.1.4). For `x` of another home: declared for reading and staged deeply
+  immutable, the turn is rejected `ImmutabilityViolation` (reason 4) naming `x`; declared for
+  reading and staged mutable, `CrossHomeTransaction` (reason 3); declared for testing alone or not
+  at all, `UndeclaredRead` (reason 9).
 - **`isImmutable: x`** (request): `x`'s flag (§1.1.3, 'The flag test reads no state'): `true`
   where it was staged deeply immutable, `false` where staged mutable; for `x` of another home that
   the request declares for neither reading nor testing, `UndeclaredRead` (reason 9); for nothing
@@ -505,8 +507,9 @@ operation of `shop-1` is one of `shop-2`, with the same results.
 - **What a shop keeps.** `keep: x` (request) stores the reference `x` in `kept` without sending
   to it (so its request declares nothing it needs), and answers `true`; `keepFirstOf: x` stores
   the first entry of `x`'s contents, reading `x` as the reads above do, and answers `true`;
-  `keepNewShelf` stores a new shelf of the home's own, labelled `"kept"` with no contents and
-  never published, and answers `true`.
+  `keepNewShelf` stores a new mutable shelf of the home's own, labelled `"kept"` with no contents,
+  and answers `true`; it is never deeply immutable, and what its completion publishes for it is
+  left open, as for `stock:count:`.
 - **Reads of what is kept.** `labelOfKept` (request or query) answers the kept shelf's label;
   `keptLabelsAnd: label` (query) `[sumOfLabelsIn: kept, the count of label]`; `sumOfKept`
   (query) `sumOfLabelsIn:` of the kept shelf's contents (`kept` a holder of
