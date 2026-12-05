@@ -1,22 +1,23 @@
-# The checker of TESSERA's gate histories (Phase 0a)
+# The checker of TESSERA's gate histories (Phase 0a, and Phase 0b's staging)
 
 A checker written apart from the implementation (TESSERA §7.1: "a checker written independently of
 the implementation"; the branch's decision T27): the oracle of §7.2 and the executable model of
 §7.8, in Rust, from the specification (`spec/TESSERA_foundation_specification.md`, edition 16's
 `spec/TESSERA-A1-edition-16.md`, and for the status answers 8 and 9 the port's edition MT-1,
 [edition.md](edition.md) §2, decision T40) and the history format
-([history-format.md](history-format.md), versions 1 to 3) alone. Its authors read no line of the
+([history-format.md](history-format.md), versions 1 to 4) alone. Its authors read no line of the
 Smalltalk. It lives in `crates/mt-conformance`:
 
 | File | What |
 |---|---|
 | `tests/tessera_support/json.rs` | a JSON reader of its own (ADR-007: no JSON crate) |
-| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 3, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
+| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 4, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
 | `tests/tessera_support/tce.rs` | edition 16's `TCE-1` (R1), R2's values and R6's `KEY`, `BIND` and `QUERY` with their declared dependencies, for receipts (R7), read observations (R8) and retirements |
 | `tests/tessera_support/sha384.rs` | edition 16's `H` (R0), SHA-384, for the digests of keys, bindings and queries |
-| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, and in version 3 for each home of the group and the log that binds them |
+| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, in version 3 for each home of the group and the log that binds them, and in version 4 for each group's log |
+| `tests/tessera_support/oracle/shop2.rs` | `shop-2`: the shelves each home's log publishes, in every group, and what a turn or a query that reaches them gives (§1.1.3, §1.1.4, §1.2) |
 | `tests/tessera_oracle.rs` | the oracle on the fixtures, and on a directory of gate histories |
-| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
+| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
 | `tests/tessera_model.rs` | the executable model of §7.8 for 0a, on `stateright` |
 | `tests/tessera_staging_model.rs` | the executable model of §7.8's staging progress (L2792–L2813) and its staging faults, on `stateright` (TM5) |
 | `tests/tessera_query_model.rs` | the executable model of §7.8's queries with declared dependencies and the joined query after a publication (L2810, L2811) and their faults, on `stateright` (TM5) |
@@ -29,7 +30,11 @@ compaction, its ledger of elapsed time and checkpoints, and its further reservat
 own history, with bindings and queries that carry declared dependencies (below, 'Several homes'),
 from slice 5e1 observations of publication (§2.3), and from slice 5e2 the rejections
 `NotYetPublished` and `ObjectGone` at one home that name another home and rest on its observation
-of publication (§1.2 rule 5).
+of publication (§1.2 rule 5); and from slice 5j, with version 4, several groups (the format's
+'Several groups'), each group's log checked as version 3's is, and the operation specification
+`shop-2` (from version 2, a home alone in its group running it), whose turns and queries read,
+test and store into objects of other homes, declared or not (§1.1.3, §1.1.4, §1.2 rules 2, 5 and
+7; below, '`shop-2` and several groups').
 A history whose `operations` names another specification, or a home of one, is refused as
 unsupported: the oracle cannot compute its results again (§7.2, L2131).
 
@@ -256,21 +261,94 @@ header lists; the log is one sequence of indices, with one term at each index an
 decreasing, and an entry (a batch) carries transitions of one home (§1.2 'Home batches'); no OID is
 published, and no effect ID recorded, by two homes (§1.1.1: no ID is allocated twice across homes,
 the identity authority's ranges are disjoint; §1.1.2: an object belongs to the one home whose
-commit published it); and the stale reads of the whole history name one recovery lineage. A send
-to an object that another home published (a receiver of another home) is §1.1.4's, Phase 0b's, and
-refused as unsupported, unless it is recorded `NotYetPublished` or `ObjectGone` naming that home,
-which the other home's log decides (above, 'Rejections naming another home').
+commit published it); and the stale reads of the whole history name one recovery lineage. In
+`stock-1` and `shop-1` a send to an object that another home published (a receiver of another home)
+is §1.1.4's and refused as unsupported, unless it is recorded `NotYetPublished` or `ObjectGone`
+naming that home, which the other home's log decides (above, 'Rejections naming another home');
+`shop-2`'s sends to other homes' objects are decided (below).
 
 **Declared dependencies.** A binding's and a query's `declared` (edition 16's R6, §1.2 rule 2) is
-read, carried and compared, and nothing else of it is checked: `BIND` and `QUERY` encode it, so a
+read, carried and compared; what it allows is checked in `shop-2` alone (below): `BIND` and `QUERY`
+encode it, so a
 receipt's binding digest and a read observation's subject include it, and two bindings that differ
 in `declared` alone are different bindings (edition 16's `BIND-09`), so that a retry under the same
-key with another `declared` is answered `RequestIdConflict`. What a declared dependency allows a
-turn to read (`UndeclaredRead`, reason 9) and its staging are slice 5b's; of the observations of
+key with another `declared` is answered `RequestIdConflict`. Its staging is slice 5b's; of the
+observations of
 publication the oracle checks what the log shows (above, from slice 5e1), and from slice 5e2 that
 a rejection resting on one names an OID the binding declares. Version 3's refusals of
 a delivery, `notAdmitted` with `UnstagedDependency` or `LimitExceeded(stagedBytes)` (§1.2 rules 3
 and 6), stand outside the order as every refusal does: the key they refuse does not run on them.
+
+## `shop-2` and several groups (version 4)
+
+**Several groups** (slice 5j; the format's 'Several groups', §1.1.2). Groups share nothing but the
+identity authority and the objects one publishes for another to read. The header lists each group
+once, in the order of the IDs, with its voters and its homes, and a home in one group alone; each
+entry names its group (the reader refuses a version 4 history otherwise, and a group or an entry's
+group before version 4). Each group's log is checked as version 3's is: one sequence of indices,
+one term at each index and terms not decreasing, an index holding one home's entry, each home's
+revisions its own; the entries of two groups are interleaved in the file and their order says
+nothing. Every entry names a group of the header, and a home of that group (check `log-order`).
+Each home is checked by itself, with its group's voters, as in version 3. A decision that names a
+home of another group is taken from that home's entries, at the revision named, whatever group
+holds them: a rejection or a query's failure `NotYetPublished` or `ObjectGone` (as 'Rejections
+naming another home' above, but the observation's index is compared with the turn's only within a
+group), and a declared object's flag and value. A version 4 history of one group means what the
+same history means in version 3 (the fixtures check two of version 3's written so).
+
+**`shop-2`** (the format's statement; §1.1.3, §1.1.4's table, §1.2 rules 2, 5 and 7, R5.6). The
+state is `shop-1`'s and `kept`; every operation of `shop-1` gives what it gives there. A publication
+(`publishCatalogue:of:`, `publishChainOf:`, `publishBlob:`, `publishShelfHolding:`,
+`publishMarkedShelf`) commits with no instruction, publishes at least its graph's root, and answers
+a live reference to the root, under an OID among those it publishes, fresh and inside the home's
+reservations; `publishMarkedShelf` keeps the root, `keepNewShelf` keeps a new mutable shelf of the
+home's own, `keep:` and `keepFirstOf:` what they name or reach. What every object of a graph holds
+follows from the publishing request's selector and arguments, which its completion records, so the
+oracle computes it from the publishing home's log, in whichever group. A turn or a query reaches
+objects as each operation says (`labelOf:`, `sumOfLabelsIn:`, `firstOf:`, `sumAlong:`, `relabel:`,
+`isImmutable:`, `countAt:of:`, `testIfMarked:` and the reads of what is kept); each reach is decided
+in this order:
+
+- an object of the home's own is read from the home's state at the serialization point: published
+  there or `NotYetPublished`/`ObjectGone` by the home's own rule (above), a store into one deeply
+  immutable `ImmutabilityViolation` (4);
+- an object of another home that the request does not declare for reading or testing, directly by
+  a live reference or for reading through the closure of a declared deeply immutable object
+  (rule 2), is `UndeclaredRead` (9), whatever it is;
+- one that the recorded rejection or failure names as `NotYetPublished` or `ObjectGone`, with its
+  home and a revision there, is decided from that home's log as above;
+- otherwise the object's home publishes it in the history, and where the two homes share a group,
+  at an index before the turn's (§1.2 rule 4: staging fetched it from an applied prefix), or the
+  turn must have been recorded with reason 10 or 11 (check `outcome`); a home the history does not
+  hold is refused as unsupported;
+- what staging found is the flag the publishing transition gives (a home's root and what its
+  creation, `stock:count:` and `keepNewShelf` publish mutable, a publication's objects deeply
+  immutable): a mutable object is `CrossHomeTransaction` (3, as a query `CrossHomeQuery`, recorded
+  as 3) when sent to and `false` when tested; a deeply immutable one `true` when tested, its value
+  when read under a declaration for reading, `UndeclaredRead` (9) when read under one for testing
+  alone, and `ImmutabilityViolation` (4) when stored into (§1.1.3); a holder takes its referent's
+  flag (4 where staged mutable).
+
+The reads of what is kept (`labelOfKept`, `keptLabelsAnd:`, `sumOfKept`, `isKeptImmutable`,
+`countOfKept:`, `relabelKept`) are requests, and queries where the history sends them as ones;
+`relabelKept` as a request does to the kept shelf what `relabel:` does, which reads the shelf and
+stores its label (§1.1.4: both sends): a mutable shelf of the home's own takes the label, the result
+left open, and `labelOfKept` answers it afterwards. In version 2 (one home alone in its group, its
+bindings declaring nothing) the home's own objects are read as they are. A query that would store,
+publish or keep stops with `mutationRequiresRequest` (R5.6), after the reads before the store, but
+`relabelKept` as the format says it, whatever is kept; the query `isDeeplyImmutable` answers a
+published object's flag; a stale read stages nothing, so an object of another home is
+`UndeclaredRead` to it (§2.3 'Only its home'). Results, details and reasons are compared with the
+log's and the callers' responses; a read of a `shop-2` request publishes nothing (check `outcome`).
+
+**Objects of a graph by OID.** The format leaves open how many objects a graph publishes beside its
+root and which OID each takes. The oracle knows the root from the publication's result, and another
+object only from a later result or detail that names it (`firstOf:`, a rejection naming it), which
+binds the object to that OID: an OID the publishing transition published, naming no other object
+of any graph, and an object has one OID (§1.1.1; check `outcome` where a result breaks it). The
+homes are checked again while results at one home bind objects that another reads (at most eight
+rounds; the last round's findings stand). An outcome that rests on an OID of a graph that no result
+has named, whose object, value and closures are open, is taken as recorded, with a note.
 
 The fixtures cover L2135, L2136, L2137, L2138–L2146, L2148 and L2149, §7.2's requirements
 L2153–L2157, and these broken variants of L2450–L2477: a read evaluated too early, validation before
@@ -324,6 +402,29 @@ invoked; `NotYetPublished` for an OID published at or before the observation and
 there, `ObjectGone` for one not spent; an OID the binding does not declare; an OID whose upper
 half names another home than the one named; an OID found spent and published afterwards; and a
 home the header does not list, refused as unsupported.
+
+For version 4 and `shop-2` (slice 5j) they cover two histories of version 3 written as one group's;
+two groups with their own index sequences and terms, interleaved, and `ObjectGone` at one resting
+on an observation of the other at a higher index of the other log; a catalogue of another group
+read for its label sum, its label, its first entry and that entry's label through the closure and
+declared alone, flags tested, the same as queries, and the home's own blob; a chain summed through
+its closure, a blob, a holder of another home's catalogue declared for testing alone and kept, its
+catalogue summed as a query; what a shop keeps, `testIfMarked:` chosen by `kept`, a kept new mutable
+shelf a query cannot relabel, and another home's kept root failing with reason 3; the reads of
+what is kept as requests (reasons 3, 4 and 9 among them); `shop-2` in version 2, its own catalogue,
+holder and kept shelf read, tested and relabelled as requests and as queries; each refusal
+recorded rightly (reasons 3, 4, 9 and 10, `mutationRequiresRequest`); and an object of a graph read
+before a result names it; and these seeded defects: a label sum the values contradict, a declared
+mutable root recorded 9 and an undeclared one recorded 3, a store into a staged deeply immutable
+object committed, a query that stores answered with a read, one object under two OIDs, a read of a
+catalogue of the same group before its publication, a flag recorded `false`, a publication's
+result outside what it publishes, `NotYetPublished` for an object of another group published
+before the observation, a query's reason 3 recorded as 9, `countOfKept:` of an undeclared kept
+root recorded 3, `relabelKept` of a kept deeply immutable object committed, and a kept shelf's
+old label read after `relabelKept`; within one group, an observation
+after the rejection; an entry of a group the header lacks, an entry of a home in another group's
+log, an index of a group given twice; and the reader's refusal of a home in two groups and of what
+versions 3 and 4 do not know of each other.
 
 For `shop-1`, the invocation `close` and stale reads (slice tessera-history-v2b) they cover a shop's
 stock, shipments (one refused for want of stock, one of an absent label), a new object, a price
@@ -515,6 +616,32 @@ and dependency assumptions.
   - Version 3: a declared dependency's entries are encoded in the order the history gives, the
     request's; R6 requires that order to be the ascending order of the references' bytes, with no
     reference twice, which the checker does not check.
+  - Version 4: an entry's `seq` follows its commit in every group, so a rejection's observation at
+    a home of another group is still seen committed after the key's first delivery that could run
+    it; only the index comparison is a group's.
+  - `shop-2`: how many objects a publication publishes beside its root is open (at least the root);
+    which OID an object of a graph takes is fixed only by a result or a detail that names it, and
+    an outcome resting on an unnamed one is taken as recorded (above). `keepNewShelf`'s shelf is
+    mutable and of the home's own; what its completion publishes is left open, as for
+    `stock:count:`, and not checked.
+  - `shop-2`: a staged object's flag is its publishing transition's (the format's 'Mutable and
+    deeply immutable'). `relabel:` (and `relabelKept`) of an object of another home declared for
+    testing alone is `UndeclaredRead` where it is deeply immutable, as the format says, but
+    `CrossHomeTransaction` where it is mutable, as §1.1.4's table has it ("What staging found of a
+    declared object therefore comes before the kind of its declaration"), where the format says
+    `UndeclaredRead` for "declared for testing alone or not at all"; `relabelKept` as a query
+    stops with `mutationRequiresRequest` as the format says, without reading `kept` first.
+  - `shop-2`: what `countAt:of:` and `countOfKept:` give for an object other than another home's
+    root, a read of what is kept where `kept` is nil or a value, `firstOf:` of a list whose first
+    entry is no shelf, a store into a mutable object of the home's own other than a shelf, and
+    `publishShelfHolding:` of another home's object as a query (whether it stops before the
+    referent's flag) the format does not say; such an evaluation is refused as unsupported.
+  - `shop-2`: its reads and flag tests (`labelOf:`, `sumOfLabelsIn:`, `firstOf:`, `sumAlong:`,
+    `isImmutable:`, `countAt:of:`, `testIfMarked:` and the reads of what is kept but
+    `relabelKept`) allocate and publish nothing;
+    whether a store into `kept` or a label allocates, the format leaves open.
+  - A query's failure naming another home is decided as a turn's rejection, without the check that
+    its observation follows the query's delivery (a query has no key whose deliveries it joins).
 
 ## Not yet checked
 
@@ -541,10 +668,11 @@ and dependency assumptions.
   may credit.
 - `FencedIncomplete` (L2147) needs restoration, a separate gate (§7.1), and abandoned allocation
   incarnations, which spend a range, do not appear in the format.
-- Of declared dependencies, all but their reading, encoding and comparison: what one allows a turn
-  to read (`UndeclaredRead`, reason 9), its staging, sends and queries to another home's objects
-  (refused as unsupported), and the order and uniqueness of `declared` (R6) are Phase 0b's (slice
-  5b and later); certified coverage, retired ranges and the outbox lifecycle 0c's.
+- Of declared dependencies, outside `shop-2`: what one allows a turn to read and sends and queries
+  to another home's objects (refused as unsupported); in every specification their staging (a
+  refusal `UnstagedDependency` or `LimitExceeded(stagedBytes)` stands outside the order), the
+  order and uniqueness of `declared` (R6), and a version reference's read (Phase 2); certified
+  coverage, retired ranges and the outbox lifecycle are 0c's.
 - Of observations of publication, all but their place in their home's log: their answers travel to
   the homes that asked and are in no entry and no reply (§2.3 L973: "the leader holds them until the
   entry is applied, as it holds a reply"), so they cannot be compared with the prefix through the
@@ -555,9 +683,9 @@ and dependency assumptions.
   A rejection that rests on one at another home is decided from the observation's entry (above,
   from slice 5e2), and only as far as the format shows (above, 'Readings the format leaves open').
 - Of the rejections `NotYetPublished` and `ObjectGone` (§1.2 rule 5): a strict query's failure
-  with either naming another home (§2.3 'Queries that read across homes') is not decided: it is
-  refused as unsupported where that home publishes the OID in the history, and rejected
-  (`unexplained`) otherwise. A rejection naming the turn's own home for an OID whose upper half
+  with either naming another home (§2.3 'Queries that read across homes') is decided as a turn's is
+  (from slice 5j), but that its observation follows the query's delivery is not checked. A
+  rejection naming the turn's own home for an OID whose upper half
   names another home, the lookup at the identity authority of 'An OID that no home holds', keeps
   the own home's rule and its blocks by serial. That an attempt which declared an OID published at
   the other home is not rejected (L2267, L2269: the fetch names the answer's revision) is a
@@ -569,6 +697,14 @@ and dependency assumptions.
   first delivery that could run it (from slice 5e2); that the ticks of one leader read one timer
   across homes; that two homes' reservations are disjoint (the format gives them by serial, and
   its example repeats them); and that the group's indices leave no gap.
+- Of version 4: that an invocation's `node` is a replica of its home's group, and that replica IDs
+  are the world's; that a read of an object of another group was staged after its publication
+  committed (real time between groups, which an entry's `seq` alone does not order: within a group
+  the index does); the profile's values per group (the header gives one).
+- Of `shop-2`: the value of an object of a graph before a result names its OID (taken as
+  recorded); how many objects a publication publishes beside its root, and what `keepNewShelf`
+  and `stock:count:` publish; a completion's `changed`; what the format leaves to the implementing
+  session (above, 'Readings the format leaves open').
 - Log-free reads are not in the format. A stale answer's revision shows that its entry had
   committed before the reply was received; the oracle does not use that to order strict responses,
   since a stale read stands outside every order. Which replica answered a stale read, and whether it

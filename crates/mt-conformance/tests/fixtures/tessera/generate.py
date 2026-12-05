@@ -1426,6 +1426,71 @@ def shop_request(h: Hist, caller: str, conn: int, token: str, selector: str, arg
     return k, b, seq
 
 
+def shop_2_preamble(h: Hist):
+    """A home alone in its group that runs shop-2 (the format: from version 2), its installation
+    publishing the root and its map of items, then the leader's block."""
+    shop_preamble(h)
+    h.header["operations"] = "shop-2"
+
+
+def shop_2_query(h: Hist, attempt: str, selector: str, args: list, result=None) -> int:
+    """A strict query of the shop, read at its observation, or (`result` None) stopping with
+    mutationRequiresRequest at a NoOp; returns the reply's seq."""
+    q = {"receiver": ROOT, "selector": selector, "args": args}
+    h.invoke("dave", 5, attempt, "query", query=q)
+    if result is None:
+        h.entry("noOp", {})
+        return h.reply(5, attempt, {"kind": "mutationRequiresRequest"})
+    _, r = h.read(result, q)
+    return h.reply(5, attempt, {"kind": "read", "result": result, "revision": r})
+
+
+@fixture
+def a_v2_shop_2(h: Hist):
+    """shop-2 in version 2 (the format: a home alone in its group may run it): a catalogue
+    published and read at the home itself, without declarations (its label sum, its first entry);
+    a holder of it; widgets stocked; the reads of what is kept as requests and as queries (the
+    catalogue's label sum and the count of widgets, the holder's sum, flags); a kept new shelf
+    relabelled by relabelKept as a request (its result left open), and as a query
+    mutationRequiresRequest."""
+    shop_2_preamble(h)
+    cat = [h.new_oid() for _ in range(5)]
+    shop_request(h, "carol", 1, "cat-1", "publishCatalogue:of:", [2, 1],
+                 ("committed", ref(cat[0]), []), published=cat)
+    holder = h.new_oid()
+    shop_request(h, "carol", 1, "hold-1", "publishShelfHolding:", [ref(cat[0])],
+                 ("committed", ref(holder), []), published=[holder])
+    shop_request(h, "carol", 1, "w-1", "stock:count:", ["widget", 3], ("committed", 3, []),
+                 published=[h.new_oid()])
+    shop_request(h, "carol", 1, "sum-1", "sumOfLabelsIn:", [ref(cat[0])], ("committed", 3, []))
+    shop_request(h, "carol", 1, "first-1", "firstOf:", [ref(cat[0])],
+                 ("committed", ref(cat[1]), []))
+    shop_request(h, "carol", 1, "keep-1", "keep:", [ref(cat[0])], ("committed", True, []))
+    shop_request(h, "carol", 1, "kla-1", "keptLabelsAnd:", ["widget"], ("committed", [3, 3], []))
+    shop_2_query(h, "q-1", "keptLabelsAnd:", ["widget"], [3, 3])
+    shop_request(h, "carol", 1, "keep-2", "keep:", [ref(holder)], ("committed", True, []))
+    shop_request(h, "carol", 1, "sok-1", "sumOfKept", [], ("committed", 3, []))
+    shop_request(h, "carol", 1, "kim-1", "isKeptImmutable", [], ("committed", True, []))
+    shop_request(h, "carol", 1, "new-1", "keepNewShelf", [], ("committed", True, []))
+    shop_request(h, "carol", 1, "lok-1", "labelOfKept", [], ("committed", "kept", []))
+    shop_request(h, "carol", 1, "rel-1", "relabelKept", [], ("committed", "relabelled", []))
+    shop_request(h, "carol", 1, "lok-2", "labelOfKept", [], ("committed", "relabelled", []))
+    shop_request(h, "carol", 1, "kim-2", "isKeptImmutable", [], ("committed", False, []))
+    shop_2_query(h, "q-2", "relabelKept", [])
+    shop_2_query(h, "q-3", "labelOfKept", [], "relabelled")
+
+
+@fixture
+def r_v2_shop_2_label_after_relabel(h: Hist):
+    """shop-2 in version 2: the kept new shelf relabelled by relabelKept, then labelOfKept
+    recorded with its old label."""
+    shop_2_preamble(h)
+    shop_request(h, "carol", 1, "new-1", "keepNewShelf", [], ("committed", True, []))
+    shop_request(h, "carol", 1, "rel-1", "relabelKept", [], ("committed", True, []))
+    _, _, seq = shop_request(h, "carol", 1, "lok-1", "labelOfKept", [], ("committed", "kept", []))
+    h.mark("reject", seq)
+
+
 @fixture
 def a_shop_1(h: Hist):
     """shop-1: stock of a new label (publishing an object of the map's representation, which shop-1
@@ -1699,8 +1764,9 @@ class Home:
     """One home of a group: its specification and starting state, and its own revision, effect IDs,
     OIDs and completed keys."""
 
-    def __init__(self, home: int, operations: str, initial):
+    def __init__(self, home: int, operations: str, initial, group=None):
         self.home = home
+        self.group = group
         self.operations = operations
         self.initial = (
             initial
@@ -1730,20 +1796,38 @@ class Home:
 class Group:
     """A version 3 history being written: the group's log (one index sequence and term) and its
     homes, each with its own revision (the format: an entry of a home advances that home's
-    revision by one, and leaves the others')."""
+    revision by one, and leaves the others'). With homes of groups (slice 5j), a version 4
+    history: each group's log has its own index sequence and term, and each entry names its
+    group."""
 
     def __init__(self):
         self.homes: dict[int, Home] = {}
         self.events: list[dict] = []
         self.index = 0
         self.term = 1
+        self.gindex: dict[int, int] = {}
+        self.gterm: dict[int, int] = {}
         self.marks = {}
         self.reading = 1_000_000
         self.shared_revision = None
+        # A change to the written header (a defect of a malformed history).
+        self.edit = None
 
-    def home(self, n: int, operations: str = "stock-1", initial=None) -> Home:
-        self.homes[n] = Home(n, operations, initial)
+    def home(self, n: int, operations: str = "stock-1", initial=None, group=None) -> Home:
+        self.homes[n] = Home(n, operations, initial, group)
         return self.homes[n]
+
+    def group_of(self, home: int):
+        h = self.homes.get(home)
+        return None if h is None else h.group
+
+    def term_of(self, home: int) -> int:
+        grp = self.group_of(home)
+        return self.term if grp is None else self.gterm.setdefault(grp, 1)
+
+    def index_of(self, home: int) -> int:
+        grp = self.group_of(home)
+        return self.index if grp is None else self.gindex.get(grp, 0)
 
     def ev(self, d: dict) -> int:
         seq = len(self.events) + 1
@@ -1779,10 +1863,12 @@ class Group:
             {"kind": "reply", "connection": conn, "attempt": attempt, "response": response}
         )
 
-    def entry(self, home: int, type_: str, record: dict, revision=None) -> tuple[int, int]:
-        """An entry of `home` at the next index: its revision the home's next, or across homes
-        where `shared_revision` counts them (a defect), or `revision` for a home the header does
-        not list."""
+    def entry(
+        self, home: int, type_: str, record: dict, revision=None, group=None
+    ) -> tuple[int, int]:
+        """An entry of `home` at the next index of its group's log (or of `group`'s, a defect):
+        its revision the home's next, or across homes where `shared_revision` counts them (a
+        defect), or `revision` for a home the header does not list."""
         if revision is None:
             if self.shared_revision is not None:
                 self.shared_revision += 1
@@ -1790,12 +1876,19 @@ class Group:
             else:
                 self.homes[home].revision += 1
                 revision = self.homes[home].revision
-        self.index += 1
+        grp = self.group_of(home) if group is None else group
+        if grp is None:
+            self.index += 1
+            index, term, named = self.index, self.term, {}
+        else:
+            self.gindex[grp] = self.gindex.get(grp, 0) + 1
+            index, term, named = self.gindex[grp], self.gterm.setdefault(grp, 1), {"group": grp}
         seq = self.ev(
             {
                 "kind": "entry",
-                "index": self.index,
-                "term": self.term,
+                "index": index,
+                "term": term,
+                **named,
                 "home": home,
                 "type": type_,
                 "revision": revision,
@@ -1805,7 +1898,7 @@ class Group:
         return seq, revision
 
     def block(self, home: int) -> tuple[int, int]:
-        n = self.term
+        n = self.term_of(home)
         effects = [(n - 1) * 256 + 1, n * 256]
         self.homes[home].next_effect[n] = effects[0]
         return self.entry(
@@ -1832,8 +1925,8 @@ class Group:
 
     def effect_id(self, home: int) -> str:
         h = self.homes[home]
-        e = h.next_effect[self.term]
-        h.next_effect[self.term] += 1
+        e = h.next_effect[self.term_of(home)]
+        h.next_effect[self.term_of(home)] += 1
         return oid_at(home, e)
 
     def complete(
@@ -1907,12 +2000,12 @@ class Group:
         """A tick of the home (§1.5): the committed position the last entry's index, then the
         timer's reading, `advance` microseconds after the last."""
         self.reading += advance
-        return self.entry(home, "tick", {"committed": self.index, "reading": self.reading})
+        return self.entry(home, "tick", {"committed": self.index_of(home), "reading": self.reading})
 
     def include(self, home: int) -> tuple[int, int]:
         """A checkpoint's cut entry of the home, then its verified inclusion on three voters."""
         self.entry(home, "checkpointControl", {"control": "cut"})
-        cut_index = self.index
+        cut_index = self.index_of(home)
         self.reading += 100_000
         return self.entry(
             home,
@@ -1932,7 +2025,7 @@ class Group:
         retirement naming the key's digest at the home."""
         self.include(home)
         self.reading += RETIRE_SPAN
-        self.entry(home, "tick", {"committed": self.index, "reading": self.reading})
+        self.entry(home, "tick", {"committed": self.index_of(home), "reading": self.reading})
         digest = h384(tce(key3_tce(home, k))).hex()
         outcome = self.homes[home].done[kid(k)][1]
         disposition = "wasCommitted" if outcome[0] == "committed" else "wasRejected"
@@ -1949,7 +2042,11 @@ class Group:
         """A change of leader: a fault for the reader, the next term, and each home's block of it
         (§1.1.1: a new leader commits a block of its own before it allocates)."""
         self.ev({"kind": "fault", "what": "crash", "node": 1, "detail": "injected"})
-        self.term += 1
+        groups = {self.group_of(h) for h in homes} - {None}
+        for grp in groups:
+            self.gterm[grp] = self.gterm.get(grp, 1) + 1
+        if not groups:
+            self.term += 1
         for home in homes:
             self.block(home)
 
@@ -1971,15 +2068,35 @@ class Group:
         )
 
     def write(self, name: str):
-        header = {
-            "format": "tessera-history",
-            "version": 3,
-            "timeline": TIMELINE,
-            "voters": 3,
-            "maxBatch": 1,
-            "profile": V3_PROFILE,
-            "homes": [h.spec() for h in self.homes.values()],
-        }
+        groups = sorted({h.group for h in self.homes.values() if h.group is not None})
+        if groups:
+            header = {
+                "format": "tessera-history",
+                "version": 4,
+                "timeline": TIMELINE,
+                "maxBatch": 1,
+                "profile": V3_PROFILE,
+                "groups": [
+                    {
+                        "group": grp,
+                        "voters": 3,
+                        "homes": [h.spec() for h in self.homes.values() if h.group == grp],
+                    }
+                    for grp in groups
+                ],
+            }
+        else:
+            header = {
+                "format": "tessera-history",
+                "version": 3,
+                "timeline": TIMELINE,
+                "voters": 3,
+                "maxBatch": 1,
+                "profile": V3_PROFILE,
+                "homes": [h.spec() for h in self.homes.values()],
+            }
+        if self.edit is not None:
+            self.edit(header)
         with open(os.path.join(HERE, name), "w", encoding="utf-8") as f:
             f.write(json.dumps(header, separators=(", ", ": ")) + "\n")
             for e in self.events:
@@ -2675,6 +2792,492 @@ def m_v3_installation(g: Group):
     g.block(3)
     seq, _ = g.entry(3, "installation", {"root": h3.root, "published": [h3.root]})
     g.mark("line", seq + 1)
+
+
+# ----- slice 5j: version 4, several groups, and the operation specification shop-2 -----------
+
+
+def one_group(g: Group):
+    """Makes every home `g` opens a home of group 1: a version 4 history of one group."""
+    g.home = lambda n, operations="stock-1", initial=None, group=None: Group.home(
+        g, n, operations, initial, 1
+    )
+
+
+@fixture3
+def a_v4_one_group(g: Group):
+    """The format's 'Several groups': a_v3_two_homes written as version 4, one group holding both
+    homes, means what it means in version 3."""
+    one_group(g)
+    a_v3_two_homes(g)
+
+
+@fixture3
+def a_v4_one_group_unpublished_elsewhere(g: Group):
+    """a_v3_not_yet_published_elsewhere written as version 4, one group holding both homes."""
+    one_group(g)
+    a_v3_not_yet_published_elsewhere(g)
+
+
+@fixture3
+def r_v4_one_group_observation_after_rejection(g: Group):
+    """r_v3_observation_after_rejection written as version 4, one group holding both homes: within
+    a group the observation's index still follows the rejection's (§2.3 'What it records')."""
+    one_group(g)
+    r_v3_observation_after_rejection(g)
+
+
+@fixture3
+def a_v4_two_groups(g: Group):
+    """The format's 'Several groups', §1.1.2: home 2 of group 1 and home 3 of group 2, each group
+    with its own index sequence and term (group 2 changes leader, group 1 does not), their entries
+    interleaved in the file; a sale at each; and a sale at home 2 to X of home 3's block of its
+    first term, declared, recorded ObjectGone on an observation of publication of home 3 in its
+    second term (§1.1.1 'Spent OIDs'), at an index of group 2's log above the completion's index
+    in group 1's, which says nothing (§1.2 rule 5)."""
+    g.home(2, group=1)
+    g.home(3, initial={"count": 2}, group=2)
+    g.open(3)
+    g.noop(3)
+    g.noop(3)
+    g.new_term(3)
+    g.open(2)
+    k1, b1 = key("alice", 5, "order-a"), binding3("sellOneFor:", ["order-a"], g.homes[3].root)
+    g_request(g, 3, "alice", 1, "a-1", k1, b1, ("committed", 1, [ship("order-a")]))
+    k2, b2 = key("bob", 6, "restock-b"), binding3("replenish:", [3], g.homes[2].root)
+    g_request(g, 2, "bob", 2, "b-1", k2, b2, ("committed", 3, []))
+    awaits(g, 2, 3, "c-1", *send_to(oid_at(3, 100), "carol", 7, "order-x"), 11, 3)
+
+
+@fixture3
+def r_v4_entry_of_unlisted_group(g: Group):
+    """The format's 'Several groups': an entry naming group 7, which the header does not list."""
+    g.home(2, group=1)
+    g.home(3, group=2)
+    g.open(2)
+    g.open(3)
+    g.mark("reject", g.entry(2, "noOp", {}, group=7)[0])
+
+
+@fixture3
+def r_v4_home_in_another_groups_log(g: Group):
+    """§1.1.2, the format's 'Several groups': an entry of home 3, of group 2, in group 1's log."""
+    g.home(2, group=1)
+    g.home(3, group=2)
+    g.open(2)
+    g.open(3)
+    g.mark("reject", g.entry(3, "noOp", {}, group=1)[0])
+
+
+@fixture3
+def r_v4_index_twice_in_a_group(g: Group):
+    """§1.2 'Home batches': in group 1, an entry of home 2 at the index of home 4's last entry;
+    home 3's entries, of group 2, between them say nothing."""
+    g.home(2, group=1)
+    g.home(4, group=1)
+    g.home(3, group=2)
+    g.open(2)
+    g.open(4)
+    g.open(3)
+    seq, _ = g.noop(2)
+    g.events[seq - 1]["index"] = g.gindex[1] - 1
+    g.mark("reject", seq)
+
+
+@fixture3
+def m_v4_home_in_two_groups(g: Group):
+    """The reader, §1.1.2: home 2 listed in groups 1 and 2; a home is served by one group."""
+    g.home(2, group=1)
+    g.home(3, group=2)
+    g.open(2)
+    g.open(3)
+
+    def twice(header):
+        header["groups"][1]["homes"].append(header["groups"][0]["homes"][0])
+
+    g.edit = twice
+    g.mark("line", 1)
+
+
+# shop-2: homes publish graphs of shelves, deeply immutable, which other homes read.
+
+S2_SESSION = 9
+
+
+def alloc(g: Group, home: int, n: int) -> list:
+    """`n` fresh OIDs of `home`, from its block of the current term."""
+    h = g.homes[home]
+    h.next_oid = max(h.next_oid, (g.term_of(home) - 1) * 16384 + 1)
+    out = [oid_at(home, h.next_oid + i) for i in range(n)]
+    h.next_oid += n
+    return out
+
+
+def ok(v) -> tuple:
+    return ("committed", v, [])
+
+
+def rej(reason: int, x: str) -> tuple:
+    """A rejection naming `x` (R7: reasons 3, 4 and 9 name a qualified reference)."""
+    return ("rejected", reason, ref(x))
+
+
+def s2(g: Group, home: int, token: str, selector: str, args: list, outcome, declared=None, **kw):
+    """A shop-2 request to `home`'s root, under its own token, answered with its receipt; returns
+    the completion's seq."""
+    k = key("carol", S2_SESSION, token)
+    b = binding3(selector, args, g.homes[home].root, declared)
+    return g_request(g, home, "carol", 1, token, k, b, outcome, **kw)
+
+
+def graph(g: Group, home: int, token: str, selector: str, args: list, n: int) -> list:
+    """A publication of `n` objects at `home`, its result a reference to the first, the root."""
+    oids = alloc(g, home, n)
+    s2(g, home, token, selector, args, ok(ref(oids[0])), published=oids)
+    return oids
+
+
+def catalogue(g: Group, home: int, token: str, c: int, s: int) -> tuple:
+    """publishCatalogue: c of: s at `home`: the catalogue, its entries and their inner shelves,
+    under OIDs of the history's choosing (the format leaves them open)."""
+    oids = graph(g, home, token, "publishCatalogue:of:", [c, s], 2 * c + 1)
+    return oids[0], oids[1 : c + 1], oids[c + 1 :]
+
+
+def s2_query(g: Group, home: int, selector: str, args: list, declared=None) -> dict:
+    return {
+        "receiver": g.homes[home].root,
+        "selector": selector,
+        "args": args,
+        "declared": declared or [],
+    }
+
+
+def q_read(g: Group, home: int, attempt: str, q: dict, result) -> int:
+    """A strict query read at its observation; returns the reply's seq."""
+    g.invoke(home, "dave", 5, attempt, "query", query=q)
+    _, r = g.read(home, result, q)
+    return g.reply(5, attempt, {"kind": "read", "result": result, "revision": r})
+
+
+def q_fail(g: Group, home: int, attempt: str, q: dict, response: dict) -> int:
+    """A strict query that fails, ordered by a NoOp (§2.3); returns the reply's seq."""
+    g.invoke(home, "dave", 5, attempt, "query", query=q)
+    g.noop(home)
+    return g.reply(5, attempt, response)
+
+
+def failed(reason: int, x: str) -> dict:
+    return {"kind": "queryFailed", "reason": reason, "detail": ref(x)}
+
+
+MRR = {"kind": "mutationRequiresRequest"}
+
+
+def two_shops(g: Group, items=None):
+    """Home 2 of group 1, its items `items`, and home 3 of group 2, each a shop-2."""
+    g.home(2, "shop-2", initial={"items": items or {}}, group=1)
+    g.home(3, "shop-2", group=2)
+    g.open(2)
+    g.open(3)
+
+
+@fixture3
+def a_v4_shop_2_reads_across_groups(g: Group):
+    """shop-2, the format's 'Several groups', §1.2 rule 2, §1.1.3: home 3 (group 2) publishes a
+    catalogue of 3 entries; home 2 (group 1) reads it, declared for reading: its label sum 6, its
+    label, its first entry (which binds that entry's OID), the entry's label through the
+    catalogue's closure and declared alone; its flag and home 3's root's, declared for testing;
+    the same as strict queries; and its own blob, published and read without a declaration, whose
+    flag the query isDeeplyImmutable answers."""
+    two_shops(g)
+    cat, entries, _ = catalogue(g, 3, "cat-1", 3, 4)
+    d = declares(cat)
+    s2(g, 2, "sum-1", "sumOfLabelsIn:", [ref(cat)], ok(6), d)
+    s2(g, 2, "label-1", "labelOf:", [ref(cat)], ok("catalogue"), d)
+    s2(g, 2, "first-1", "firstOf:", [ref(cat)], ok(ref(entries[0])), d)
+    s2(g, 2, "label-2", "labelOf:", [ref(entries[0])], ok(1), d)
+    s2(g, 2, "label-3", "labelOf:", [ref(entries[0])], ok(1), declares(entries[0]))
+    s2(g, 2, "imm-1", "isImmutable:", [ref(cat)], ok(True), declares(cat, "test"))
+    root3 = g.homes[3].root
+    s2(g, 2, "imm-2", "isImmutable:", [ref(root3)], ok(False), declares(root3, "test"))
+    q_read(g, 2, "q-1", s2_query(g, 2, "sumOfLabelsIn:", [ref(cat)], d), 6)
+    q_read(g, 2, "q-2", s2_query(g, 2, "firstOf:", [ref(cat)], d), ref(entries[0]))
+    blob = graph(g, 2, "blob-1", "publishBlob:", [5], 1)[0]
+    s2(g, 2, "label-4", "labelOf:", [ref(blob)], ok("blob"))
+    q_read(g, 2, "q-3", {"receiver": blob, "selector": "isDeeplyImmutable", "args": [],
+                         "declared": []}, True)
+
+
+@fixture3
+def a_v4_shop_2_chain_blob_holder(g: Group):
+    """shop-2: home 3 publishes a chain of 3, a blob and a catalogue of 2; home 2 sums along the
+    chain (6) through the closure of its first shelf, reads the blob's label, publishes a holder of
+    the catalogue, declared for testing alone (§1.1.3: its flag decides), keeps it, and sums the
+    kept holder's catalogue (3) and reads its label as queries; then keeps the catalogue, whose
+    label sum and the count of tea keptLabelsAnd: answers."""
+    two_shops(g, {"tea": 4})
+    chain = graph(g, 3, "chain-1", "publishChainOf:", [3], 3)
+    blob = graph(g, 3, "blob-1", "publishBlob:", [4], 1)[0]
+    cat, _, _ = catalogue(g, 3, "cat-1", 2, 1)
+    holder = alloc(g, 2, 1)[0]
+    s2(g, 2, "hold-1", "publishShelfHolding:", [ref(cat)], ok(ref(holder)), declares(cat, "test"),
+       published=[holder])
+    s2(g, 2, "along-1", "sumAlong:", [ref(chain[0])], ok(6), declares(chain[0]))
+    s2(g, 2, "label-1", "labelOf:", [ref(blob)], ok("blob"), declares(blob))
+    s2(g, 2, "keep-1", "keep:", [ref(holder)], ok(True))
+    q_read(g, 2, "q-1", s2_query(g, 2, "sumOfKept", [], declares(cat)), 3)
+    q_read(g, 2, "q-2", s2_query(g, 2, "labelOfKept", []), "holder")
+    s2(g, 2, "keep-2", "keep:", [ref(cat)], ok(True))
+    q_read(g, 2, "q-3", s2_query(g, 2, "keptLabelsAnd:", ["tea"], declares(cat)), [3, 4])
+
+
+@fixture3
+def a_v4_shop_2_kept(g: Group):
+    """shop-2's kept (§1.2 rule 7, 'Local state can still choose'): testIfMarked: answers
+    notMarked without sending to the catalogue, then, once publishMarkedShelf keeps a shelf, the
+    catalogue's flag; the kept marked shelf's label and flag; keepFirstOf: keeps the catalogue's
+    first entry, whose label a query reads; keepNewShelf keeps a mutable shelf of the home's own,
+    which a query reads, tests and cannot relabel (mutationRequiresRequest); keep: keeps home 3's
+    root, a mutable object, so countOfKept: fails with reason 3 declared for testing alone, and
+    labelOfKept, as a request declared for reading, is rejected with reason 3."""
+    g.home(2, "shop-2", initial={"items": {"tea": 4}}, group=1)
+    g.home(3, "shop-2", group=2)
+    g.open(2)
+    g.open(3)
+    cat, _, _ = catalogue(g, 3, "cat-1", 2, 1)
+    root3 = g.homes[3].root
+    s2(g, 2, "mark-0", "testIfMarked:", [ref(cat)], ok({"sym": "notMarked"}))
+    graph(g, 2, "mark-1", "publishMarkedShelf", [], 1)
+    s2(g, 2, "mark-2", "testIfMarked:", [ref(cat)], ok(True), declares(cat, "test"))
+    q_read(g, 2, "q-1", s2_query(g, 2, "labelOfKept", []), "marked")
+    q_read(g, 2, "q-2", s2_query(g, 2, "isKeptImmutable", []), True)
+    s2(g, 2, "keep-1", "keepFirstOf:", [ref(cat)], ok(True), declares(cat))
+    q_read(g, 2, "q-3", s2_query(g, 2, "labelOfKept", [], declares(cat)), 1)
+    s2(g, 2, "keep-2", "keepNewShelf", [], ok(True))
+    q_read(g, 2, "q-4", s2_query(g, 2, "labelOfKept", []), "kept")
+    q_read(g, 2, "q-5", s2_query(g, 2, "isKeptImmutable", []), False)
+    q_fail(g, 2, "q-6", s2_query(g, 2, "relabelKept", []), MRR)
+    s2(g, 2, "keep-3", "keep:", [ref(root3)], ok(True))
+    q = s2_query(g, 2, "countOfKept:", ["tea"], declares(root3, "test"))
+    q_fail(g, 2, "q-7", q, failed(3, root3))
+    q_fail(g, 2, "q-8", s2_query(g, 2, "relabelKept", [], declares(root3)), MRR)
+    s2(g, 2, "label-k", "labelOfKept", [], rej(3, root3), declares(root3))
+    q_read(g, 2, "q-9", s2_query(g, 2, "countOf:", ["tea"]), 4)
+
+
+@fixture3
+def a_v4_shop_2_refusals(g: Group):
+    """§1.1.4's table, §1.1.3, §1.2 rules 5 and 7, R5.6: home 2 sends to home 3's root, declared
+    (CrossHomeTransaction, 3) and undeclared (UndeclaredRead, 9); stores into home 3's catalogue,
+    staged deeply immutable (ImmutabilityViolation, 4); reads it declared for testing alone (9);
+    reads the root declared for testing alone (3); publishes holders of the root, staged mutable
+    (4), and of the undeclared catalogue (9); tests an undeclared flag (9); as queries, stores
+    (mutationRequiresRequest), reads undeclared (9) and reads a declared mutable object (3); and
+    reads X of home 3, declared and never given out, NotYetPublished on home 3's observation."""
+    two_shops(g)
+    cat, _, _ = catalogue(g, 3, "cat-1", 2, 1)
+    root3 = g.homes[3].root
+    s2(g, 2, "r-1", "countAt:of:", [ref(root3), "tea"], rej(3, root3), declares(root3))
+    s2(g, 2, "r-2", "countAt:of:", [ref(root3), "tea"], rej(9, root3))
+    s2(g, 2, "r-3", "relabel:", [ref(cat)], rej(4, cat), declares(cat))
+    s2(g, 2, "r-4", "labelOf:", [ref(cat)], rej(9, cat), declares(cat, "test"))
+    s2(g, 2, "r-5", "labelOf:", [ref(root3)], rej(3, root3), declares(root3, "test"))
+    s2(g, 2, "r-6", "publishShelfHolding:", [ref(root3)], rej(4, root3), declares(root3, "test"))
+    s2(g, 2, "r-7", "publishShelfHolding:", [ref(cat)], rej(9, cat))
+    s2(g, 2, "r-8", "isImmutable:", [ref(cat)], rej(9, cat))
+    q_fail(g, 2, "q-1", s2_query(g, 2, "relabel:", [ref(cat)], declares(cat)), MRR)
+    q_fail(g, 2, "q-2", s2_query(g, 2, "keep:", [ref(cat)]), MRR)
+    q_fail(g, 2, "q-3", s2_query(g, 2, "sumOfLabelsIn:", [ref(cat)]), failed(9, cat))
+    q_fail(g, 2, "q-4", s2_query(g, 2, "labelOf:", [ref(root3)], declares(root3)),
+           failed(3, root3))
+    x = oid_at(3, 900)
+    k = key("erin", 8, "nyp-1")
+    b = binding3("labelOf:", [ref(x)], g.homes[2].root, declares(x))
+    g.invoke(2, "erin", 2, "nyp-1", "request", k, b)
+    _, p = g.publication(3)
+    g.complete(2, k, b, ("rejected", 10, [ref(x), 3, p]))
+    g.reply(2, "nyp-1", g.resp(2, k))
+
+
+@fixture3
+def a_v4_shop_2_unnamed_objects(g: Group):
+    """shop-2 'Shelves': home 2 reads the label of the second entry of home 3's catalogue, under
+    the catalogue's declaration, as a request and as a query, before any result names that
+    entry's OID: which object of the graph the OID is, the format leaves open, and the oracle takes
+    the recorded answers (with a note)."""
+    two_shops(g)
+    cat, entries, _ = catalogue(g, 3, "cat-1", 2, 1)
+    d = declares(cat)
+    s2(g, 2, "label-1", "labelOf:", [ref(entries[1])], ok(2), d)
+    q_read(g, 2, "q-1", s2_query(g, 2, "labelOf:", [ref(entries[1])], d), 2)
+
+
+@fixture3
+def a_v4_shop_2_kept_reads_as_requests(g: Group):
+    """shop-2's reads of what is kept as requests (the format, 'Reads of what is kept'): home 3's
+    catalogue kept at home 2, its label sum and the count of tea, its flag declared for testing;
+    relabelKept as relabel: does to it, ImmutabilityViolation (4) declared for reading and
+    UndeclaredRead (9) for testing alone; home 3's holder of its catalogue kept and summed through
+    its closure; home 3's root kept, countOfKept: rejected with reason 3 declared for testing
+    alone or for reading and 9 undeclared, relabelKept with 3 declared for reading or for testing
+    alone (§1.1.4: what staging found of a declared object comes before the kind of its
+    declaration)."""
+    two_shops(g, {"tea": 4})
+    cat, _, _ = catalogue(g, 3, "cat-1", 2, 1)
+    holder = alloc(g, 3, 1)[0]
+    s2(g, 3, "hold-1", "publishShelfHolding:", [ref(cat)], ok(ref(holder)), published=[holder])
+    root3 = g.homes[3].root
+    s2(g, 2, "keep-1", "keep:", [ref(cat)], ok(True))
+    s2(g, 2, "kla-1", "keptLabelsAnd:", ["tea"], ok([3, 4]), declares(cat))
+    s2(g, 2, "kim-1", "isKeptImmutable", [], ok(True), declares(cat, "test"))
+    s2(g, 2, "rel-1", "relabelKept", [], rej(4, cat), declares(cat))
+    s2(g, 2, "rel-2", "relabelKept", [], rej(9, cat), declares(cat, "test"))
+    s2(g, 2, "keep-2", "keep:", [ref(holder)], ok(True))
+    s2(g, 2, "sok-1", "sumOfKept", [], ok(3), declares(holder))
+    s2(g, 2, "keep-3", "keep:", [ref(root3)], ok(True))
+    s2(g, 2, "cok-1", "countOfKept:", ["tea"], rej(3, root3), declares(root3, "test"))
+    s2(g, 2, "cok-2", "countOfKept:", ["tea"], rej(3, root3), declares(root3))
+    s2(g, 2, "cok-3", "countOfKept:", ["tea"], rej(9, root3))
+    s2(g, 2, "rel-3", "relabelKept", [], rej(3, root3), declares(root3))
+    s2(g, 2, "rel-4", "relabelKept", [], rej(3, root3), declares(root3, "test"))
+
+
+@fixture3
+def r_v4_shop_2_count_of_kept_undeclared_recorded_3(g: Group):
+    """shop-2's countOfKept: as a request: home 3's root kept and not declared, recorded
+    CrossHomeTransaction; a turn is rejected with reason 9 where it was not declared."""
+    two_shops(g)
+    root3 = g.homes[3].root
+    s2(g, 2, "keep-1", "keep:", [ref(root3)], ok(True))
+    g.mark("reject", s2(g, 2, "cok-1", "countOfKept:", ["tea"], rej(3, root3)))
+
+
+@fixture3
+def r_v4_shop_2_relabel_kept_committed(g: Group):
+    """shop-2's relabelKept as a request, as relabel: does: home 3's catalogue kept, declared for
+    reading and staged deeply immutable, committed; it is ImmutabilityViolation (4)."""
+    two_shops(g)
+    cat, _, _ = catalogue(g, 3, "cat-1", 2, 1)
+    s2(g, 2, "keep-1", "keep:", [ref(cat)], ok(True))
+    g.mark("reject", s2(g, 2, "rel-1", "relabelKept", [], ok(True), declares(cat)))
+
+
+@fixture3
+def r_v4_shop_2_sum_contradicted(g: Group):
+    """shop-2: sumOfLabelsIn: of home 3's catalogue of 3 recorded 7; its labels sum to 6."""
+    two_shops(g)
+    cat, _, _ = catalogue(g, 3, "cat-1", 3, 4)
+    g.mark("reject", s2(g, 2, "sum-1", "sumOfLabelsIn:", [ref(cat)], ok(7), declares(cat)))
+
+
+@fixture3
+def r_v4_shop_2_mutable_recorded_undeclared(g: Group):
+    """§1.1.4: countAt:of: home 3's root, declared, recorded UndeclaredRead; a declared mutable
+    object is CrossHomeTransaction (3)."""
+    two_shops(g)
+    root3 = g.homes[3].root
+    seq = s2(g, 2, "r-1", "countAt:of:", [ref(root3), "tea"], rej(9, root3), declares(root3))
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v4_shop_2_undeclared_recorded_cross_home(g: Group):
+    """§1.1.4, §1.2 rule 7: countAt:of: home 3's root, undeclared, recorded CrossHomeTransaction;
+    an undeclared object is UndeclaredRead (9), whatever it is."""
+    two_shops(g)
+    root3 = g.homes[3].root
+    g.mark("reject", s2(g, 2, "r-1", "countAt:of:", [ref(root3), "tea"], rej(3, root3)))
+
+
+@fixture3
+def r_v4_shop_2_store_into_immutable_committed(g: Group):
+    """§1.1.3: relabel: home 3's catalogue, staged deeply immutable, committed; it is
+    ImmutabilityViolation (4)."""
+    two_shops(g)
+    cat, _, _ = catalogue(g, 3, "cat-1", 2, 1)
+    g.mark("reject", s2(g, 2, "r-1", "relabel:", [ref(cat)], ok(True), declares(cat)))
+
+
+@fixture3
+def r_v4_shop_2_query_that_stores_read(g: Group):
+    """R5.6, §2.3: the query keep: answered with a read; a query that stores stops with
+    mutationRequiresRequest."""
+    two_shops(g)
+    cat, _, _ = catalogue(g, 3, "cat-1", 2, 1)
+    g.mark("reject", q_read(g, 2, "q-1", s2_query(g, 2, "keep:", [ref(cat)]), True))
+
+
+@fixture3
+def r_v4_shop_2_first_entry_two_oids(g: Group):
+    """§1.1.1, shop-2 'Shelves': firstOf: the catalogue answers one OID, then another; an object
+    has one OID."""
+    two_shops(g)
+    cat, entries, _ = catalogue(g, 3, "cat-1", 2, 1)
+    d = declares(cat)
+    s2(g, 2, "first-1", "firstOf:", [ref(cat)], ok(ref(entries[0])), d)
+    g.mark("reject", s2(g, 2, "first-2", "firstOf:", [ref(cat)], ok(ref(entries[1])), d))
+
+
+@fixture3
+def r_v4_shop_2_read_before_publication(g: Group):
+    """§1.2 rules 4 and 5: home 2 reads home 4's catalogue, of the same group, at an index before
+    the catalogue's publication; staging could only have found nothing published."""
+    g.home(2, "shop-2", group=1)
+    g.home(4, "shop-2", group=1)
+    g.open(2)
+    g.open(4)
+    cat = alloc(g, 4, 5)
+    g.homes[4].next_oid -= 5
+    seq = s2(g, 2, "sum-1", "sumOfLabelsIn:", [ref(cat[0])], ok(3), declares(cat[0]))
+    g.mark("reject", seq)
+    catalogue(g, 4, "cat-1", 2, 1)
+
+
+@fixture3
+def r_v4_shop_2_flag_recorded_false(g: Group):
+    """§1.1.3 'The flag test reads no state': isImmutable: home 3's catalogue, declared for
+    testing, recorded false; it was staged deeply immutable."""
+    two_shops(g)
+    cat, _, _ = catalogue(g, 3, "cat-1", 2, 1)
+    seq = s2(g, 2, "imm-1", "isImmutable:", [ref(cat)], ok(False), declares(cat, "test"))
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v4_shop_2_catalogue_result_unpublished(g: Group):
+    """shop-2 'Shelves', §1.1.1: publishCatalogue:of: answers a reference to an OID its completion
+    does not publish."""
+    two_shops(g)
+    oids = alloc(g, 3, 4)
+    seq = s2(g, 3, "cat-1", "publishCatalogue:of:", [1, 1], ok(ref(oids[3])), published=oids[:3])
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v4_shop_2_unpublished_but_published(g: Group):
+    """§1.1.1, L2149, the format's 'Several groups': labelOf: home 3's catalogue at home 2, of
+    another group, recorded NotYetPublished on an observation of home 3 after the catalogue's
+    publication."""
+    two_shops(g)
+    cat, _, _ = catalogue(g, 3, "cat-1", 2, 1)
+    k = key("erin", 8, "nyp-1")
+    b = binding3("labelOf:", [ref(cat)], g.homes[2].root, declares(cat))
+    g.invoke(2, "erin", 2, "nyp-1", "request", k, b)
+    _, p = g.publication(3)
+    g.mark("reject", g.complete(2, k, b, ("rejected", 10, [ref(cat), 3, p]))[0])
+    g.reply(2, "nyp-1", g.resp(2, k))
+
+
+@fixture3
+def r_v4_shop_2_count_of_kept_undeclared_read(g: Group):
+    """§1.1.4, shop-2's countOfKept:: home 3's root kept, declared for testing alone; the query
+    failed UndeclaredRead, where a declared mutable object fails with reason 3."""
+    two_shops(g)
+    root3 = g.homes[3].root
+    s2(g, 2, "keep-1", "keep:", [ref(root3)], ok(True))
+    q = s2_query(g, 2, "countOfKept:", ["tea"], declares(root3, "test"))
+    g.mark("reject", q_fail(g, 2, "q-1", q, failed(9, root3)))
 
 
 def m_v2_invocation_home(h: Hist):

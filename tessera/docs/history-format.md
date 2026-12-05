@@ -9,7 +9,7 @@ and this format, never from the Smalltalk.
 ## Versions
 
 The header's `version` names the version a history is written in. The checker reads versions 1
-to 3, and refuses in a history what its version does not know. A history keeps the meaning of its
+to 4, and refuses in a history what its version does not know. A history keeps the meaning of its
 version: nothing below changes a record, a response or a field of an earlier version.
 
 **What version 2 changes from version 1** (milestone TM4: retirement, session closure and
@@ -61,9 +61,29 @@ compaction, the ledger of elapsed time, checkpoints, further reservations; TESSE
   dependencies, observations of publication), each addition named here with its slice, and none
   changes what a history of an earlier slice means.
 
+**What version 4 changes from version 3** (TM5's follow-up slice 5j: several groups in the
+simulated world, T50):
+
+- **The header**: `"version": 4`, and `groups`, every group the run opened, in the order of
+  their IDs: `{"group", "voters", "homes"}` each, its ID, its number of voters and its homes as
+  version 3's `homes` gives them. The header has no `homes` and no `voters`; `timeline`,
+  `maxBatch` and `profile` hold for every group.
+- **Every entry names its group**: `group`, one of the header's, and `index` and `term` are that
+  group's; its `home` is one of that group's homes. The entries are every group's committed log,
+  each group's in the order of its indexes; the order of two groups' entries in the file says
+  nothing (below, 'Several groups').
+- **An invocation's `node`** names a replica of the group of its `home`. Replica IDs are the
+  world's, so that two groups' replicas never share one.
+- Everything else is version 3's.
+
+Which version a simulated run is written in follows from its shape: a run of one home in one
+group in version 2, of several homes in one group in version 3, and of several groups in
+version 4.
+
 **In every version** the header's `operations` names one of the operation specifications below,
-`stock-1` or `shop-1`, and `initial` is that specification's starting state; and a stale read
-(`readStale`, §2.3) is answered `stale`, `noCachedValue` or one of a query's refusals, as below.
+`stock-1`, `shop-1` or (from version 2) `shop-2`, and `initial` is that specification's starting
+state; and a stale read (`readStale`, §2.3) is answered `stale`, `noCachedValue` or one of a
+query's refusals, as below.
 
 ## The file
 
@@ -353,6 +373,18 @@ is read from its upper half. Effect IDs are written the same way. A reader that 
 to its home reads its upper half, and the header's `oids` and `effectIds` are serials of that
 home.
 
+## Several groups (version 4)
+
+Groups share nothing but the identity authority and the objects one publishes for another to
+read (§1.1.2, §1.2): each has its own log, terms, leader, replicas and homes, and a history's
+checks of a log, its terms and its leader are each group's. What binds them is what binds two
+homes of one group beyond their log: a declared dependency on another home's object, staged
+from that home's replicas, and an answer about publication. A rejection or a query's failure
+`NotYetPublished` or `ObjectGone` that names a home of another group (`[reference, homeId,
+position]`, edition 16 R7) is decided from that home's entries, at its revision `position`,
+whatever group holds them; and a read of another home's object, staged deeply immutable, has the
+value its publishing completion gave it, in whichever group.
+
 ## The operation specification `stock-1`
 
 This is TESSERA §1.2's example, as `Tessera-Examples` runs it.
@@ -399,6 +431,98 @@ ranges), in the implementing session's statement.
   rejected.
 - Work that allocates nothing is never refused with `AllocationExhausted` (§1.1.1, §2.5):
   `bytesOfSize:` allocates nothing; `ship:of:` takes an effect ID, the publications OIDs.
+
+## The operation specification `shop-2`
+
+The shop of TM5's staging cases (slices 5b to 5h), in the implementing session's statement:
+`shop-1`'s state and operations, and shelves, which a shop publishes deeply immutable (§1.1.3)
+and which a turn or a query at another home reads when its request declares them (§1.2). Every
+operation of `shop-1` is one of `shop-2`, with the same results.
+
+- **State:** `shop-1`'s `items` and outbox, and `kept`: nil at the opening, or what the last of
+  `keep:`, `keepFirstOf:` and `keepNewShelf` stored there. The starting state is written as
+  `shop-1`'s, `{"items": {}}`; `kept` starts nil.
+- **Shelves.** A shelf has a `label`, an Integer or a String, and `contents`: nil, a byte string,
+  a list, or a shelf (or another object, for `publishShelfHolding:`). A publication below freezes
+  a graph of shelves and publishes it deeply immutable under fresh OIDs from the leader's block,
+  and its result is a live reference to the graph's root: an OID published by no earlier
+  transition and among those its completion's `published` names. How many objects the graph
+  publishes beside its root, and which OID each takes, are left open. A reader knows the root
+  from the result; it knows another object of the graph only from a later result that names it
+  (`firstOf:`), whose value is then the one the publishing request gave it.
+- **Mutable and deeply immutable.** A home's root, and whatever its creation or `stock:count:`
+  publishes, is mutable; what a publication of `shop-1` or `shop-2` publishes is deeply immutable
+  (§1.1.3), and its value never changes. A declared object of another home is staged as one or
+  the other by that home's log (§1.2 rule 4), and nothing else of it matters to these operations.
+- **`publishCatalogue: c of: s`** (request): publishes the catalogue, a shelf labelled
+  `"catalogue"` whose contents are a list of `c` entries, entry `i` (from 1) a shelf labelled `i`
+  whose contents are the list `[s zero bytes, a shelf labelled i with no contents]`. The state
+  does not change; the result is a live reference to the catalogue.
+- **`publishChainOf: n`** (request, `n` ≥ 1): publishes `n` shelves labelled 1 to `n`, each
+  holding the next as its contents and the last none. The result is a live reference to the
+  first.
+- **`publishBlob: s`** (request): publishes a shelf labelled `"blob"` whose contents are `s` zero
+  bytes. The result is a live reference to it.
+- **`publishShelfHolding: x`** (request): publishes a shelf labelled `"holder"` whose contents
+  are `x`, a reference argument. Where `x` is an object of another home, the publication takes its
+  flag from what the request declared (§1.1.3, 'The frozen graph must be closed over immutable
+  objects'): it commits where `x` was staged deeply immutable, and is rejected
+  `ImmutabilityViolation` (reason 4) where it was staged mutable, `UndeclaredRead` (reason 9)
+  where the request declares nothing that covers it, and `NotYetPublished` or `ObjectGone`
+  (reasons 10, 11) where nothing is published under its OID. The result is a live reference to
+  the holder.
+- **Reads of a shelf.** `labelOf: x` answers `x`'s label; `sumOfLabelsIn: x` the sum of the
+  labels of the entries in `x`'s contents, a list of shelves labelled by Integers; `firstOf: x` a
+  live reference to the first entry of `x`'s contents; `sumAlong: x` the sum of the labels along
+  the chain from `x`, each shelf's contents the next or none. Each is a request, and a query
+  where the history sends it as one; none changes the state. Each sends to `x` and to what it
+  reads through `x` (§1.1.4): where they are of another home, the request must declare them for
+  reading (a declaration of `x` covers its closure, §1.2 rule 2), and a turn's outcome is that of
+  §1.1.4's table and §1.2's rules 5 and 7: the value where they were staged deeply immutable;
+  `CrossHomeTransaction` (reason 3) naming the mutable object reached; `UndeclaredRead` (reason 9)
+  naming an object not declared for reading; `NotYetPublished` or `ObjectGone` (reasons 10, 11)
+  where nothing is published under the OID. A query fails with the same reasons, as §2.3 orders
+  a failure; an object of the shop's own home is read as it is.
+- **`relabel: x`** (request): reads `x`'s contents and stores `"relabelled"` into its label, both
+  sends to `x` (§1.1.4). For `x` of another home: staged mutable, declared for reading or for
+  testing alone, the turn is rejected `CrossHomeTransaction` (reason 3) naming `x`; staged deeply
+  immutable and declared for reading, `ImmutabilityViolation` (reason 4); deeply immutable and
+  declared for testing alone, or not declared, `UndeclaredRead` (reason 9).
+- **`isImmutable: x`** (request): `x`'s flag (§1.1.3, 'The flag test reads no state'): `true`
+  where it was staged deeply immutable, `false` where staged mutable; for `x` of another home that
+  the request declares for neither reading nor testing, `UndeclaredRead` (reason 9); for nothing
+  published under the OID, `NotYetPublished` or `ObjectGone`.
+- **`countAt: shop of: label`** (request): `shop`'s count of `label`, `shop` another home's root,
+  a mutable object: `UndeclaredRead` (reason 9) where undeclared, `CrossHomeTransaction`
+  (reason 3) where declared.
+- **`publishMarkedShelf`** (request): publishes a shelf labelled `"marked"` with no contents,
+  stores it in `kept`, and answers a live reference to it. **`testIfMarked: x`** (request): where
+  `kept` is nil, `{"sym": "notMarked"}`, without sending to `x`; otherwise `x`'s flag, as
+  `isImmutable:` answers it. Which of the two a turn takes is chosen by the shop's own state, so
+  whether its request had to declare `x` depends on where its key was serialized (§1.2 rule 7).
+- **The query `isDeeplyImmutable`** sent to a published object of the home, not to its root: the
+  object's flag, `true` for what a shelf publication published. Where nothing is published under
+  the receiver's OID, the query fails `NotYetPublished` or `ObjectGone` (reasons 10, 11) naming it
+  at the home's revision it read.
+- **What a shop keeps.** `keep: x` (request) stores the reference `x` in `kept` without sending
+  to it (so its request declares nothing it needs), and answers `true`; `keepFirstOf: x` stores
+  the first entry of `x`'s contents, reading `x` as the reads above do, and answers `true`;
+  `keepNewShelf` stores a new mutable shelf of the home's own, labelled `"kept"` with no contents,
+  and answers `true`; it is never deeply immutable, and what its completion publishes for it is
+  left open, as for `stock:count:`.
+- **Reads of what is kept.** Each is a request, and a query where the history sends it as one;
+  each reads what is kept, which the shop's own state chooses (§1.2 rule 7, 'Local state can still
+  choose'), with the outcomes of the reads above. `labelOfKept` answers the kept shelf's label;
+  `keptLabelsAnd: label` `[sumOfLabelsIn: kept, the count of label]`; `sumOfKept`
+  `sumOfLabelsIn:` of the kept shelf's contents (`kept` a holder of `publishShelfHolding:`, whose
+  contents are a catalogue); `isKeptImmutable` the kept object's flag; `countOfKept: label` the
+  kept object's count of `label`, where `kept` is another home's root, a mutable object: a turn
+  is rejected with reason 3 naming it where it was declared, for reading or for testing alone, and
+  with reason 9 where it was not, and a query fails with reason 3 wherever it was declared
+  (§1.1.4: a query that reaches a declared mutable object of another home fails, `CrossHomeQuery`,
+  written as `CrossHomeTransaction`'s record). `relabelKept` stores `"relabelled"` into the kept
+  shelf's label: as a request, as `relabel:` does to it; as a query, it stops with
+  `mutationRequiresRequest` (R5.6), whether `kept` is of another home or the shop's own.
 
 ## Keys
 
