@@ -50589,7 +50589,76 @@ void at 14:02:06, the lock released. It had read, under the reference executor, 
 (five rounds) and `SmallInteger` (three): slice over base 0.968 and 0.978, 0.977 and 1.002, 0.973
 and 0.994 at L0 and L1, 106 of 118 runs marked — not readings under the rule, kept for the record.
 
-*The readings*: not yet taken; the hold is the integrator's to book again.
+**The hold** (2026-12-05 15:54 to 16:40, under D150's form; the same arms, rule and driver, run by
+the integrator after a session restart ended the slot's first wait before any lock). No 60 s ran
+below 5 % — another `manytalk` process, not the hold's, read about 6 % (the integrator's record) —
+so after 30 minutes the hold waited under D150's form and took the measuring lock at 16:26:40 (the
+floor's median 4.49 %): `tx_costs` first (300 s), then the rows under the reference executor,
+until the slot's end (16:40) deferred the rest at 16:39:41, the lock held 805 s. The load through
+the runs: total CPU every 10 s a median of 7.0 % (5 to 19 %), the measured process's own core
+(6.25 %) included. 91 timed runs, 45 read at 5 % or more and run again (42 of the repeats still
+marked); every command answered status 0. Every reading is under load, as D150's form says.
+
+**What it did not read.** Of the reference executor's ten rows `loop`, `send`, `SmallInteger` and
+`Float` ran five rounds and `object` two or three; `Array`, `garbage`, `Plain` and the two programs
+were deferred at the slot's end, as was the part on one worker, which was to run only if it fit.
+
+| row (ms, the doit's own clock) | layout | base `ca011c3f` | σ | `ea6b739f` off | off / base |
+|---|---|---:|---:|---:|---:|
+| `loop` | L0 | 277 | 2.4 % | 271 | 0.978 |
+| `loop` | L1 | 273 | 1.0 % | 274 | 1.004 |
+| `send` | L0 | 505 | 1.3 % | 500 | 0.990 |
+| `send` | L1 | 505 | 1.2 % | 495 | 0.980 |
+| `SmallInteger` | L0 | 330 | 1.6 % | 326 | 0.988 |
+| `SmallInteger` | L1 | 327 | 2.0 % | 326 | 0.997 |
+| `Float` | L0 | 543 | 1.4 % | 548 | 1.009 |
+| `Float` | L1 | 543 | 0.6 % | 546 | 1.006 |
+| `object` (two or three rounds) | L0 | 264 | 0.2 % | 267 | 1.011 |
+| `object` (two or three rounds) | L1 | 262 | 0.6 % | 260 | 0.992 |
+
+`tx_costs`' attempts' sections under `MANYTALK_JIT=off` (the twins' medians of five, ms; the
+failures' µs per failure), the four builds round by round:
+
+| measurement | layout | outside: base, slice | ratio | inside: base, slice | ratio |
+|---|---|---:|---:|---:|---:|
+| an empty transaction (400 000 × 1) | L0 | 27, 27 | 1.000 | 336, 345 | 1.027 |
+| an empty transaction | L1 | 27, 27 | 1.000 | 331, 335 | 1.012 |
+| owned write, first in the attempt (3 000 × 1 000) | L0 | 596, 586 | 0.983 | 684, 680 | 0.994 |
+| owned write, first | L1 | 589, 586 | 0.995 | 686, 696 | 1.015 |
+| owned write, repeated (3 000 × 1 000) | L0 | 587, 594 | 1.012 | 661, 655 | 0.991 |
+| owned write, repeated | L1 | 599, 590 | 0.985 | 663, 668 | 1.008 |
+| owned read (3 000 × 1 000) | L0 | 547, 547 | 1.000 | 587, 577 | 0.983 |
+| owned read | L1 | 541, 550 | 1.017 | 579, 587 | 1.014 |
+| `SharedStorage` read (2 000 × 1 000) | L0 | 260, 271 | 1.042 | 293, 298 | 1.017 |
+| `SharedStorage` read | L1 | 262, 260 | 0.992 | 295, 309 | 1.047 |
+| `SharedStorage` write (2 000 × 1 000) | L0 | 456, 462 | 1.013 | 515, 516 | 1.002 |
+| `SharedStorage` write | L1 | 461, 458 | 0.993 | 517, 523 | 1.012 |
+| `var` class variable read (2 000 × 1 000) | L0 | 369, 381 | 1.033 | 403, 405 | 1.005 |
+| `var` class variable read | L1 | 370, 375 | 1.014 | 403, 407 | 1.010 |
+| `var` class variable write (2 000 × 1 000) | L0 | 399, 405 | 1.015 | 422, 414 | 0.981 |
+| `var` class variable write | L1 | 409, 401 | 0.980 | 427, 418 | 0.979 |
+| class-side `var` slot read (2 000 × 1 000) | L0 | 381, 397 | 1.042 | 414, 421 | 1.017 |
+| class-side `var` slot read | L1 | 387, 386 | 0.997 | 414, 418 | 1.010 |
+| class-side `var` slot write (2 000 × 1 000) | L0 | 513, 503 | 0.981 | 521, 531 | 1.019 |
+| class-side `var` slot write | L1 | 505, 507 | 1.004 | 523, 526 | 1.006 |
+| `Error signal:` (20 000 failures, µs) | L0 | 1.30, 1.30 | 1.000 | 15.60, 15.65 | 1.003 |
+| `Error signal:` | L1 | 1.30, 1.35 | 1.038 | 15.50, 15.80 | 1.019 |
+| a payload of 0 elements (µs) | L0 | 2.30, 2.30 | 1.000 | 18.2, 18.4 | 1.011 |
+| a payload of 0 elements | L1 | 2.25, 2.30 | 1.022 | 18.0, 18.0 | 1.000 |
+| a payload of 64 elements (µs) | L0 | 2.20, 2.15 | 0.977 | 18.90, 19.05 | 1.008 |
+| a payload of 64 elements | L1 | 2.20, 2.15 | 0.977 | 19.0, 18.6 | 0.979 |
+| a payload of 1 024 elements (µs) | L0 | 2.25, 2.20 | 0.978 | 28.7, 28.7 | 1.000 |
+| a payload of 1 024 elements | L1 | 2.20, 2.20 | 1.000 | 28.6, 28.6 | 1.000 |
+
+**The rule: no row flagged.** The reference executor's rows read 0.978 to 1.011 of the base's. The
+attempts' rows read 0.979 to 1.047 inside and 0.977 to 1.042 outside; the five above 1.03 are so
+at one layout alone — `SharedStorage` read inside at L1 (1.047; L0 1.017) and outside at L0
+(1.042; L1 0.992), the class-side `var` slot read outside at L0 (1.042; L1 0.997), the `var` class
+variable read outside at L0 (1.033; L1 1.014), and `Error signal:` outside at L1 (1.038; 1.30 µs
+against 1.35, the report's resolution) —, three of the five in the twins outside an attempt. The
+empty transaction, which passes `run_in_attempt` once an attempt, reads 1.027 and 1.012: 22 and
+10 ns an attempt more, the size of the spread J3a read there (1.012). `Plain`, `Array`, `garbage`
+and the two programs are unread by this hold.
 
 ## Commands
 

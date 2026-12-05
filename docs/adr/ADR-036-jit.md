@@ -2969,5 +2969,13 @@ lands wherever the scheduler puts it. The in-process test that bumps the epoch b
 The send's compare is tested in `mt-jit` (`an_inline_cache_hit_compares_the_attempts_code_epoch`);
 its retry path through `helper_send` is checked by reading alone.
 
-**The flag-off guard rows**: the rule is RESULTS.md's section "J3b1: the flag-off guard rows
-(WS-J3b1)", fixed before any number; the hold is the integrator's, after the code review.
+**The flag-off guard rows** (RESULTS.md's section "J3b1: the flag-off guard rows (WS-J3b1)", its
+rule fixed before any number): a first hold was void (13:54 to 14:02, a system daemon at about
+three cores, two settle guards above 10 %). The second, run by the integrator with the slice's
+driver, ran under D150's form under load (lock 16:26:40 to 16:39:41, the load's median 7.0 %): it
+read `tx_costs`' rollback, detection and failures sections and, of the reference executor's ten
+rows, `loop`, `send`, `SmallInteger`, `Float` and part of `object`; `Array`, `garbage`, `Plain`,
+the two programs and the part on one worker were deferred at the slot's end. **No row is above
+1.03 at both layouts**: the rows 0.978 to 1.011, the attempts' twins 0.979 to 1.047 inside and
+0.977 to 1.042 outside, each above 1.03 at one layout alone; the empty transaction 1.027 and
+1.012.
