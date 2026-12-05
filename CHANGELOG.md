@@ -261,6 +261,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   6 ms when nothing else runs); what it asserts is unchanged. A ledger that does not hold still
   within 200,000 yields fails the test with a message saying so (slice WS-K58b; the first cap,
   2,000,000, lay beyond the step budget, which would have stopped the test first).
+- **`manytalk test` honours a test class's `isAbstract` and `testSelectors`, as the MCP tool
+  `run_tests` does** (TESSERA's finding of 2026-12-04; slice WS-K64; ADR-035 E.3). The runner read
+  the classes itself: every class below `TestCase` but `TestCase`, and its unary `test*` selectors
+  and its superclasses', so a class that narrowed itself to its own tests ran its inherited ones
+  too, and an abstract class's tests ran in it. It now selects as `TestRunner class >>
+  testClassesIn:` and `casesOf:selector:` do for `run_tests`: a class whose class side overrides
+  `isAbstract` or `testSelectors` is sent both, in a process of its own before the first test, and
+  every other class's answers are the defaults', read from the class table as they compute them.
+  Over the kernel the two selections are the same 2,139 tests, so the kernel's tests, their names,
+  their order, the seeds and the results file are unchanged. A class whose `isAbstract` or
+  `testSelectors` fails, or answers what the selection cannot use, is one `error` entry named after
+  that selector, which runs no seed. The extension category a project's run reads is now that of
+  the method a test's selector finds from its class, not from the root.
 
 0.7.0's known limit "the MCP commands still have problems, to be fixed in the next release" (the
 administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by slice WS-MC5:

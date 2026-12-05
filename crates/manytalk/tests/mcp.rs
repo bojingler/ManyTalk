@@ -9,8 +9,10 @@
 //! lock released, the Transcript drained; a directory without `project.st` served as the kernel
 //! image with no lock; `--list-tools`; and `--web-port` with `--token-file`: the URL with its
 //! token in the file alone, a browser tab's `server.cancelEvaluation` of a workspace's evaluation
-//! reaching the endpoint (m5 of WS-MC1a's review), the file removed at the stop. Standard library
-//! only (ADR-007): JSON is matched as text, the WebSocket client is hand-rolled as in `serve.rs`.
+//! reaching the endpoint (m5 of WS-MC1a's review), the file removed at the stop; and (slice
+//! WS-K64) `run_tests` and `manytalk test` selecting the same tests of a project, class-side
+//! overrides of `isAbstract` and `testSelectors` honoured by both. Standard library only
+//! (ADR-007): JSON is matched as text, the WebSocket client is hand-rolled as in `serve.rs`.
 
 mod common;
 
@@ -2216,4 +2218,226 @@ fn two_readers_race_when_the_writer_stops_and_one_takes_writing_over() {
     next.close();
     let (status, _, errors) = next.exit_within(Duration::from_secs(30));
     assert!(status.success(), "{errors}");
+}
+
+/// The test names `manytalk test --project` ran (its lines `Package.Class>>selector ... …` whose
+/// name starts with `prefix`), sorted.
+fn tests_run(out: &str, prefix: &str) -> Vec<String> {
+    let mut names: Vec<String> = out
+        .lines()
+        .filter_map(|line| line.split_once(" ... ").map(|(name, _)| name.to_string()))
+        .filter(|name| name.starts_with(prefix))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Slice WS-K64 (TESSERA's finding of 2026-12-04): `manytalk test` and the MCP tool `run_tests`
+/// select the same tests, each honouring a class-side `isAbstract` and `testSelectors` override
+/// (ADR-035 E.3). Over a project of six test classes — an abstract one with a test method, a
+/// concrete subclass with one of its own, a subclass of that which narrows itself to its own test,
+/// a class whose `testSelectors` answers an `OrderedCollection`, and a class and its subclass that
+/// override neither, whose defaults `manytalk test` reads from the class table, the inherited test
+/// among them —, both run the same seven tests; until the slice `manytalk test` ran eleven, the
+/// abstract class's and every inherited one.
+/// A class whose `testSelectors` signals, and one whose `isAbstract` answers `nil`, are then
+/// `manytalk test`'s erroneous entries, named after the selector, while the other tests run.
+#[test]
+fn both_runners_select_the_same_tests_honouring_the_class_side_overrides() {
+    let kernel = repo_root().join("corpus");
+    if !kernel.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let project = scratch("selection").join("picks");
+    let class = |name: &str, superclass: &str, methods: &str| {
+        format!(
+            "\"A test class of the selection's probe.\"\nClass {{\n\t#name : #{name},\n\t\
+             #superclass : #{superclass},\n\t#category : 'Picks-Tests'\n}}\n{methods}"
+        )
+    };
+    let method = |side: &str, category: &str, source: &str| {
+        format!("\n{{ #category : #{category} }}\n{side} [\n\t{source}\n]\n")
+    };
+    let pass = |side: &str| method(side, "tests", "self assert: true");
+    let files = [
+        (
+            "project.st".to_string(),
+            "Project { #name : 'Picks', #sources : 'src' }\n".to_string(),
+        ),
+        (
+            "src/Picks-Tests/package.st".to_string(),
+            "\"The selection's probe.\"\nPackage { #name : #'Picks-Tests', #requires : [ #SUnit \
+             ] }\n"
+                .to_string(),
+        ),
+        (
+            "src/Picks-Tests/PicksBaseTest.class.st".to_string(),
+            class(
+                "PicksBaseTest",
+                "TestCase",
+                &(method(
+                    "PicksBaseTest class >> isAbstract",
+                    "testing",
+                    "^ self == PicksBaseTest",
+                ) + &pass("PicksBaseTest >> testShared")),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksConcreteTest.class.st".to_string(),
+            class(
+                "PicksConcreteTest",
+                "PicksBaseTest",
+                &pass("PicksConcreteTest >> testOwn"),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksNarrowTest.class.st".to_string(),
+            class(
+                "PicksNarrowTest",
+                "PicksConcreteTest",
+                &(method(
+                    "PicksNarrowTest class >> testSelectors",
+                    "accessing",
+                    "^ #(#testNarrow)",
+                ) + &pass("PicksNarrowTest >> testNarrow")),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksPlainTest.class.st".to_string(),
+            class(
+                "PicksPlainTest",
+                "TestCase",
+                &pass("PicksPlainTest >> testPlain"),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksPlainSubTest.class.st".to_string(),
+            class(
+                "PicksPlainSubTest",
+                "PicksPlainTest",
+                &pass("PicksPlainSubTest >> testSub"),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksListedTest.class.st".to_string(),
+            class(
+                "PicksListedTest",
+                "TestCase",
+                &(method(
+                    "PicksListedTest class >> testSelectors",
+                    "accessing",
+                    "^ OrderedCollection new add: #testListed; yourself",
+                ) + &pass("PicksListedTest >> testListed")
+                    + &pass("PicksListedTest >> testUnlisted")),
+            ),
+        ),
+    ];
+    for (path, text) in &files {
+        let path = project.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let want = [
+        "Picks-Tests.PicksConcreteTest>>testOwn",
+        "Picks-Tests.PicksConcreteTest>>testShared",
+        "Picks-Tests.PicksListedTest>>testListed",
+        "Picks-Tests.PicksNarrowTest>>testNarrow",
+        "Picks-Tests.PicksPlainSubTest>>testPlain",
+        "Picks-Tests.PicksPlainSubTest>>testSub",
+        "Picks-Tests.PicksPlainTest>>testPlain",
+    ];
+    let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
+    let test = |args: &[&str]| {
+        let output = manytalk()
+            .args(["test", "--project", p, "--kernel", k])
+            .args(args)
+            .output()
+            .expect("the manytalk binary runs");
+        let out = String::from_utf8_lossy(&output.stdout).into_owned();
+        let err = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), out, err)
+    };
+    let (status, out, err) = test(&[]);
+    assert_eq!(status, Some(0), "{out}{err}");
+    assert_eq!(
+        tests_run(&out, "Picks-Tests."),
+        want,
+        "manytalk test: {out}"
+    );
+    // The MCP tool, its default selection: the application's packages.
+    let mut mcp = Mcp::start(&["--project", p, "--kernel", k]);
+    let workspace = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", "{}")));
+    let reply = mcp.ask(
+        2,
+        &modern_call(2, "run_tests", &format!(r#"{{"workspace":"{workspace}"}}"#)),
+    );
+    let mut listed: Vec<String> = reply
+        .match_indices("\"name\":\"Picks-Tests.")
+        .filter_map(|(at, _)| {
+            let start = at + "\"name\":\"".len();
+            reply[start..]
+                .find('"')
+                .map(|end| reply[start..start + end].to_string())
+        })
+        .collect();
+    listed.sort();
+    listed.dedup();
+    assert_eq!(listed, want, "run_tests: {reply}");
+    assert_eq!(json_number(&reply, "selected"), Some(7), "{reply}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+    // A selection that fails is reported as an error entry named after its selector, never taken
+    // for the default; the other tests run.
+    for (path, text) in [
+        (
+            "src/Picks-Tests/PicksBrokenTest.class.st",
+            class(
+                "PicksBrokenTest",
+                "TestCase",
+                &(method(
+                    "PicksBrokenTest class >> testSelectors",
+                    "accessing",
+                    "^ self error: 'no selection here'",
+                ) + &pass("PicksBrokenTest >> testHidden")),
+            ),
+        ),
+        (
+            "src/Picks-Tests/PicksOddTest.class.st",
+            class(
+                "PicksOddTest",
+                "TestCase",
+                &(method("PicksOddTest class >> isAbstract", "testing", "^ nil")
+                    + &pass("PicksOddTest >> testOdd")),
+            ),
+        ),
+    ] {
+        std::fs::write(project.join(path), text).unwrap();
+    }
+    let (status, out, err) = test(&[]);
+    assert_eq!(status, Some(1), "{out}{err}");
+    assert!(
+        out.contains(
+            "Picks-Tests.PicksBrokenTest>>testSelectors ... ERROR: `PicksBrokenTest \
+             testSelectors` failed: "
+        ) && out.contains("no selection here"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "Picks-Tests.PicksOddTest>>isAbstract ... ERROR: `PicksOddTest isAbstract` answered \
+             nil, not a Boolean"
+        ),
+        "{out}"
+    );
+    assert!(
+        !out.contains("testHidden") && !out.contains("testOdd ..."),
+        "{out}"
+    );
+    assert!(
+        out.contains("9 tests: 7 passed, 0 failed, 2 errors"),
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }

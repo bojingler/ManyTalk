@@ -734,10 +734,18 @@ global services are uninitialised.
 ### `test`
 
 `manytalk test [--image <image>] [options] [runtime options]` loads the image as `run` does,
-enumerates every `TestCase` subclass and runs each `test*` method as `(Class selector: #sel)
-runCase` in a fresh logical process, under the reference executor (ADR-011 A.1) or, with
-`--parallel` or `--workers N`, the parallel one (A.2: `run.mode` `parallel`, a seed is a
-repetition, 10 s per test unless `--timeout`), once per seed.
+selects the tests and runs each as `(Class selector: #sel) runCase` in a fresh logical process,
+under the reference executor (ADR-011 A.1) or, with `--parallel` or `--workers N`, the parallel
+one (A.2: `run.mode` `parallel`, a seed is a repetition, 10 s per test unless `--timeout`), once
+per seed. **The selection is the MCP tool `run_tests`'** (ADR-035 E.3; slice WS-K64): every
+subclass of `TestCase` that answers `false` to `isAbstract`, and of each the selectors its
+`testSelectors` answers, so that a class-side override of either is honoured. A class that
+overrides either is sent both, in a process of its own before the first test; for every other
+class the defaults' answers are read from the class table — `isAbstract` is true of `TestCase`
+alone, and `testSelectors` answers the unary `test*` selectors of the class and its superclasses,
+`TestCase` left out. A class whose `isAbstract` or `testSelectors` fails, or answers no Boolean or
+a selector that is no Symbol, is one entry, `Package.Class>>isAbstract` or
+`Package.Class>>testSelectors`, an `error` with the report, which runs no seed.
 
 | Option | What it does |
 |---|---|

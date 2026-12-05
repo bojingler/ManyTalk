@@ -35,7 +35,9 @@ What a tool needs (ADR-035 E.3; slice WS-MC2, for ToolSession's test.run):
 - The selection: TestRunner class >> testClassesIn: the concrete test classes of the packages
   named (every package for nil), each bound to its name, and casesOf:selector: their tests,
   narrowed to one selector, sorted by TestCase >> qualifiedName, Package.Class>>selector, as
-  manytalk test sorts them; runCases: runs such a list.
+  manytalk test sorts them; runCases: runs such a list. Since slice WS-K64 manytalk test selects
+  alike: it sends isAbstract and testSelectors to each class that overrides either and reads the
+  defaults' answers for the others, so an override of either is honoured by both runners.
 - The limit (limitMillis:clock:): each isolated test ends after limitMillis on aClock's
   sleepMillis: — SystemClock, which SUnit cannot name (Web-Server requires SUnit), so the caller
   hands it in —: a watchdog Task, holding only the test task's CancellationCapability, sleeps the
