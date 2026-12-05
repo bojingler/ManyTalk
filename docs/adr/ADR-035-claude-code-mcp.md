@@ -9720,3 +9720,44 @@ WS-J4; revised after the independent review (2026-12-05 03:41).
   `--filter` its class's name passes, but a `--filter` only its selector passes drops it, silently
   when another test matches. Asking every overriding class whatever the filter would bring back what
   the review found: an unrelated class's slow or looping override delaying every filtered run.
+
+## Implementation notes of slice WS-K62 (the `SIGHUP` test under an ignored `SIGHUP`, 2026-12-05)
+
+Slice WS-K62 (C.3; the administrator's decision D139) on branch `ws-k61` from main 0a3e638f, with
+WS-K61 and WS-K63, on the shared Mac, nothing timed. `tests/mcp.rs`'
+`sighup_stops_cleanly_while_an_evaluation_runs` (slice WS-K38) sends `SIGHUP` to a `manytalk mcp`
+it started and waits ten seconds for its clean stop. Run under `nohup`, the test process ignores
+`SIGHUP`; an ignored disposition is inherited across `exec`, and `manytalk mcp` keeps an ignored
+`SIGHUP` ignored (D139), so the command never stopped and the test failed on its time limit,
+naming nothing.
+
+**The choice: the test asks first and fails, saying why.** Before it builds anything it asks whether
+this process ignores `SIGHUP` — a `/bin/sleep` it starts, which inherits the disposition, outlives a
+`SIGHUP` by ten seconds, the question `mt-platform`'s signal test and `serve`'s `SIGHUP` test
+already ask (ten, as `serve.rs` waits, not two: a loaded machine may be slow to end the sleeper,
+which must not read as an ignored signal — the slice's review) — and, if so, fails with `SIGHUP is
+ignored in this process (nohup?): the manytalk mcp it starts inherits that and keeps it ignored
+(D139), so this test cannot stop it with SIGHUP; run the tests with SIGHUP at its default, not under
+nohup`. Resetting the disposition in the child instead would keep the test running under `nohup`,
+but needs `Command::pre_exec` and `signal`, both `unsafe`, which ADR-007 keeps out of the `manytalk`
+crate, and a shell cannot do it for the test: a non-interactive shell can neither trap nor reset a
+signal ignored on its entry (POSIX). Failing rather than skipping: a skip would let a check under
+`nohup` pass without ever testing WS-K38's catch of `SIGHUP`.
+
+**Every test that sends `SIGHUP` or relies on its default** (looked over): `mt-platform`'s
+`a_termination_signal_sets_the_flag_and_ends_nothing` and `serve.rs`'
+`sighup_removes_the_token_files_and_ends_serve_as_before` ask the same question and test the
+ignored path instead (D134, D139: the server keeps an ignored signal ignored), passing under an
+ignored `SIGHUP`; `mcp.rs`' `an_ignored_sighup_stays_ignored_and_sigterm_still_stops_cleanly` sets
+the ignored disposition itself (`trap '' HUP`) and needs none inherited; the supervisor's tests send
+`SIGKILL` and `SIGSTOP` alone, and its child ignores `SIGHUP` by design (D127's handler, its flag
+unread). `SIGINT` and `SIGTERM` need no question: `manytalk mcp` catches both whatever their
+disposition (D127).
+
+**Test**: the `mcp` test binary run with `SIGHUP` ignored (`perl -e '$SIG{HUP}="IGNORE"; exec
+@ARGV'`, not `nohup`) on the filter `sighup`: `sighup_stops_cleanly_while_an_evaluation_runs` failed
+after its probe's 10 s with the message above, and
+`an_ignored_sighup_stays_ignored_and_sigterm_still_stops_cleanly` passed. Run plain, both passed
+(the `SIGHUP` stop in 214 ms). Under the same ignored `SIGHUP`, `tests/serve.rs`'s
+`sighup_removes_the_token_files_and_ends_serve_as_before` and `mt-platform`'s
+`a_termination_signal_sets_the_flag_and_ends_nothing` saw it and passed, as before.

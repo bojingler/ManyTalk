@@ -304,6 +304,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   statement test failed on Windows for it. A row now says that it is a placeholder, and nothing
   reads a row's implementation from an address any more
   ([ADR-021](docs/adr/ADR-021-m7-first-outcome.md)'s notes of the slice).
+- **`manytalk mcp`'s `SIGHUP` test says why it cannot run where `SIGHUP` is ignored** (slice
+  WS-K62). Under `nohup` the test process ignores `SIGHUP`, the `manytalk mcp` it starts inherits
+  that and keeps it ignored (the administrator's decision D139), and the test waited out its limit
+  without saying why. It now asks first, as the signal tests of `serve` and `mt-platform` do, and
+  fails before it starts a server, naming the ignored `SIGHUP`
+  ([ADR-035](docs/adr/ADR-035-claude-code-mcp.md)'s notes of the slice).
 
 0.7.0's known limit "the MCP commands still have problems, to be fixed in the next release" (the
 administrator's decision D160; their Claude Code walkthrough of 2026-11-29), by slice WS-MC5:

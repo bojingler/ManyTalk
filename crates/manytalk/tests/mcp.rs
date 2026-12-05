@@ -6,11 +6,12 @@
 //! left taken over —, the leftover temporaries of a gone writer removed, a project's code change
 //! written to its sources root; the clean stop on the end of standard input and, on macOS and
 //! Linux, on `SIGINT`, `SIGTERM` and (slice WS-K38) `SIGHUP` while an evaluation runs: exit 0, the
-//! lock released, the Transcript drained; a directory without `project.st` served as the kernel
-//! image with no lock; `--list-tools`; and `--web-port` with `--token-file`: the URL with its
-//! token in the file alone, a browser tab's `server.cancelEvaluation` of a workspace's evaluation
-//! reaching the endpoint (m5 of WS-MC1a's review), the file removed at the stop; and (slice
-//! WS-K64) `run_tests` and `manytalk test` selecting the same tests of a project, class-side
+//! lock released, the Transcript drained (the `SIGHUP` leg fails first, saying why, where this
+//! process ignores `SIGHUP`, under `nohup`: slice WS-K62); a directory without `project.st` served
+//! as the kernel image with no lock; `--list-tools`; and `--web-port` with `--token-file`: the URL
+//! with its token in the file alone, a browser tab's `server.cancelEvaluation` of a workspace's
+//! evaluation reaching the endpoint (m5 of WS-MC1a's review), the file removed at the stop; and
+//! (slice WS-K64) `run_tests` and `manytalk test` selecting the same tests of a project, class-side
 //! overrides of `isAbstract` and `testSelectors` honoured by both. Standard library only
 //! (ADR-007): JSON is matched as text, the WebSocket client is hand-rolled as in `serve.rs`.
 
@@ -1047,11 +1048,49 @@ fn sigterm_stops_cleanly_while_an_evaluation_runs() {
     a_signal_stops_cleanly("-TERM", "sigterm");
 }
 
-/// Slice WS-K38: `SIGHUP`, what a closed terminal sends, is the same clean stop.
+/// Slice WS-K38: `SIGHUP`, what a closed terminal sends, is the same clean stop. It needs `SIGHUP`
+/// at its default in this process (slice WS-K62): an ignored one — under `nohup` — is inherited
+/// across `exec` and kept ignored by `manytalk mcp` (D139), which then never stops on it, so the
+/// test says so before it starts the server instead of timing out.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn sighup_stops_cleanly_while_an_evaluation_runs() {
+    assert!(
+        !ignored_here("-HUP"),
+        "SIGHUP is ignored in this process (nohup?): the manytalk mcp it starts inherits that and \
+         keeps it ignored (D139), so this test cannot stop it with SIGHUP; run the tests with \
+         SIGHUP at its default, not under nohup"
+    );
     a_signal_stops_cleanly("-HUP", "sighup");
+}
+
+/// Whether this process ignores `signal` (slice WS-K62), asked as `serve.rs`'s
+/// `status_of_an_uncaught` asks it, without a foreign call: a `/bin/sleep` it starts, which
+/// inherits an ignored signal across `exec`, outlives the signal by ten seconds; the default ends
+/// it at once, and the answer comes then (ten seconds, not two: a loaded machine may be slow to
+/// end the sleeper, which must not read as an ignored signal — the slice's review).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn ignored_here(signal: &str) -> bool {
+    let mut sleeper = Command::new("/bin/sleep")
+        .arg("60")
+        .spawn()
+        .expect("/bin/sleep runs");
+    let sent = Command::new("/bin/kill")
+        .arg(signal)
+        .arg(sleeper.id().to_string())
+        .status()
+        .expect("/bin/kill runs");
+    assert!(sent.success(), "{signal}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if sleeper.try_wait().unwrap().is_some() {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+    true
 }
 
 /// The administrator's decision D139: `nohup` keeps `SIGHUP` ignored for `manytalk mcp` too (the
