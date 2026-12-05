@@ -3273,6 +3273,16 @@ survey of the tree.
    a replica that lags the member's publication stands in for it (slice 5e6: L2296, and L2300 but
    its repeat); L2297's first part has no such stand-in, since a supplier at the answer's revision
    holds the member, and is not run.
+   *Answered* by the administrator on 2026-12-05, in the eighteenth draft of v1.5: the parts that
+   need a collected member go to the deletion gate (§7.5), and what the port runs in 0b becomes
+   what the text asks of 0b. L2296 is written with the lagging replica as its stand-in, the
+   member being reached through another home's closure, so that rule 5's floor does not bind its
+   first fetch; one assertion is added: once an answer shows the member published, its fetch names
+   the answer's revision. L2297's repeat under a rise of the floor becomes the 0b case, "A second
+   wait in the same pass", with its counterexample. L2300's repeat loses the collection and is a
+   0b repeat: at most one wait at the identity authority and one at `B`. Rule 6's other direction
+   (L482) is §7.5's "Fit after the collection". The port runs L2296's assertion and L2300's
+   repeat next (slice 5k).
 9. **An idle home and two observations in a row.** L971 makes the next state-dependent entry an
    observation "unless the preceding one was", and L972 bounds observations to one for every two
    such entries. A home whose last entry was an observation, that holds a request and has nothing
