@@ -400,6 +400,79 @@ ranges), in the implementing session's statement.
 - Work that allocates nothing is never refused with `AllocationExhausted` (§1.1.1, §2.5):
   `bytesOfSize:` allocates nothing; `ship:of:` takes an effect ID, the publications OIDs.
 
+## The operation specification `shop-2`
+
+The shop of TM5's staging cases (slices 5b to 5h), in the implementing session's statement:
+`shop-1`'s state and operations, and shelves, which a shop publishes deeply immutable (§1.1.3)
+and which a turn or a query at another home reads when its request declares them (§1.2). Every
+operation of `shop-1` is one of `shop-2`, with the same results.
+
+- **State:** `shop-1`'s `items` and outbox, and `kept`: nil at the opening, or what the last of
+  `keep:`, `keepFirstOf:` and `keepNewShelf` stored there. The starting state is written as
+  `shop-1`'s, `{"items": {}}`; `kept` starts nil.
+- **Shelves.** A shelf has a `label`, an Integer or a String, and `contents`: nil, a byte string,
+  a list, or a shelf (or another object, for `publishShelfHolding:`). A publication below freezes
+  a graph of shelves and publishes it deeply immutable under fresh OIDs from the leader's block,
+  and its result is a live reference to the graph's root: an OID published by no earlier
+  transition and among those its completion's `published` names. How many objects the graph
+  publishes beside its root, and which OID each takes, are left open. A reader knows the root
+  from the result; it knows another object of the graph only from a later result that names it
+  (`firstOf:`), whose value is then the one the publishing request gave it.
+- **`publishCatalogue: c of: s`** (request): publishes the catalogue, a shelf labelled
+  `"catalogue"` whose contents are a list of `c` entries, entry `i` (from 1) a shelf labelled `i`
+  whose contents are the list `[s zero bytes, a shelf labelled i with no contents]`. The state
+  does not change; the result is a live reference to the catalogue.
+- **`publishChainOf: n`** (request, `n` ≥ 1): publishes `n` shelves labelled 1 to `n`, each
+  holding the next as its contents and the last none. The result is a live reference to the
+  first.
+- **`publishBlob: s`** (request): publishes a shelf labelled `"blob"` whose contents are `s` zero
+  bytes. The result is a live reference to it.
+- **`publishShelfHolding: x`** (request): publishes a shelf labelled `"holder"` whose contents
+  are `x`, a reference argument. Where `x` is an object of another home, the publication takes its
+  flag from what the request declared (§1.1.3, 'The frozen graph must be closed over immutable
+  objects'): it commits where `x` was staged deeply immutable, and is rejected
+  `ImmutabilityViolation` (reason 4) where it was staged mutable, `UndeclaredRead` (reason 9)
+  where the request declares nothing that covers it, and `NotYetPublished` or `ObjectGone`
+  (reasons 10, 11) where nothing is published under its OID. The result is a live reference to
+  the holder.
+- **Reads of a shelf.** `labelOf: x` answers `x`'s label; `sumOfLabelsIn: x` the sum of the
+  labels of the entries in `x`'s contents, a list of shelves labelled by Integers; `firstOf: x` a
+  live reference to the first entry of `x`'s contents; `sumAlong: x` the sum of the labels along
+  the chain from `x`, each shelf's contents the next or none. Each is a request, and a query
+  where the history sends it as one; none changes the state. Each sends to `x` and to what it
+  reads through `x` (§1.1.4): where they are of another home, the request must declare them for
+  reading (a declaration of `x` covers its closure, §1.2 rule 2), and a turn's outcome is that of
+  §1.1.4's table and §1.2's rules 5 and 7: the value where they were staged deeply immutable;
+  `CrossHomeTransaction` (reason 3) naming the mutable object reached; `UndeclaredRead` (reason 9)
+  naming an object not declared for reading; `NotYetPublished` or `ObjectGone` (reasons 10, 11)
+  where nothing is published under the OID. A query fails with the same reasons, as §2.3 orders
+  a failure; an object of the shop's own home is read as it is.
+- **`relabel: x`** (request): stores `"relabelled"` into `x`'s label. For `x` of another home,
+  deeply immutable where it was staged, the turn is rejected `ImmutabilityViolation` (reason 4)
+  naming `x`; for `x` declared mutable, `CrossHomeTransaction` (reason 3).
+- **`isImmutable: x`** (request): `x`'s flag (§1.1.3, 'The flag test reads no state'): `true`
+  where it was staged deeply immutable, `false` where staged mutable; for `x` of another home that
+  the request declares for neither reading nor testing, `UndeclaredRead` (reason 9); for nothing
+  published under the OID, `NotYetPublished` or `ObjectGone`.
+- **`countAt: shop of: label`** (request): `shop`'s count of `label`, `shop` another home's root,
+  a mutable object: `UndeclaredRead` (reason 9) where undeclared, `CrossHomeTransaction`
+  (reason 3) where declared.
+- **What a shop keeps.** `keep: x` (request) stores the reference `x` in `kept` without sending
+  to it (so its request declares nothing it needs), and answers `true`; `keepFirstOf: x` stores
+  the first entry of `x`'s contents, reading `x` as the reads above do, and answers `true`;
+  `keepNewShelf` stores a new shelf of the home's own, labelled `"kept"` with no contents and
+  never published, and answers `true`.
+- **Reads of what is kept.** `labelOfKept` (request or query) answers the kept shelf's label;
+  `keptLabelsAnd: label` (query) `[sumOfLabelsIn: kept, the count of label]`; `sumOfKept`
+  (query) the sum of the labels of the entries of the kept holder's contents (`kept` a holder,
+  `publishShelfHolding:`, of another home: two of its objects read); `isKeptImmutable` (query)
+  the kept object's flag; `countOfKept: label` (query) the kept object's count of `label`,
+  `kept` another home's root, mutable: `CrossHomeQuery` as a query fails for a declared mutable
+  object (§2.3); `relabelKept` (query) stores into the kept shelf, so a query stops with
+  `mutationRequiresRequest` (R5.6) — whether `kept` is of another home or the shop's own. Each
+  reads what is kept, which the shop's own state chooses (§1.2 rule 7, 'Local state can still
+  choose'), with the outcomes of the reads above.
+
 ## Keys
 
 A key runs at most once (§1.4). A retry of a key presenting its binding gets the key's recorded
