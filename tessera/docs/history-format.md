@@ -81,7 +81,7 @@ group in version 2, of several homes in one group in version 3, and of several g
 version 4.
 
 **In every version** the header's `operations` names one of the operation specifications below,
-`stock-1`, `shop-1` or (from version 3) `shop-2`, and `initial` is that specification's starting
+`stock-1`, `shop-1` or (from version 2) `shop-2`, and `initial` is that specification's starting
 state; and a stale read (`readStale`, §2.3) is answered `stale`, `noCachedValue` or one of a
 query's refusals, as below.
 
@@ -510,18 +510,19 @@ operation of `shop-1` is one of `shop-2`, with the same results.
   `keepNewShelf` stores a new mutable shelf of the home's own, labelled `"kept"` with no contents,
   and answers `true`; it is never deeply immutable, and what its completion publishes for it is
   left open, as for `stock:count:`.
-- **Reads of what is kept.** `labelOfKept` (request or query) answers the kept shelf's label;
-  `keptLabelsAnd: label` (query) `[sumOfLabelsIn: kept, the count of label]`; `sumOfKept`
-  (query) `sumOfLabelsIn:` of the kept shelf's contents (`kept` a holder of
-  `publishShelfHolding:`, whose contents are a catalogue); `isKeptImmutable` (query)
-  the kept object's flag; `countOfKept: label` (query) the kept object's count of `label`,
-  `kept` another home's root, mutable: the query fails with reason 3 naming it, whether it was
-  declared for reading or for testing alone (§1.1.4: a query that reaches a declared mutable
-  object of another home fails, `CrossHomeQuery`, written as `CrossHomeTransaction`'s record);
-  `relabelKept` (query) stores into the kept shelf, so a query stops with
-  `mutationRequiresRequest` (R5.6) — whether `kept` is of another home or the shop's own. Each
-  reads what is kept, which the shop's own state chooses (§1.2 rule 7, 'Local state can still
-  choose'), with the outcomes of the reads above.
+- **Reads of what is kept.** Each is a request, and a query where the history sends it as one;
+  each reads what is kept, which the shop's own state chooses (§1.2 rule 7, 'Local state can still
+  choose'), with the outcomes of the reads above. `labelOfKept` answers the kept shelf's label;
+  `keptLabelsAnd: label` `[sumOfLabelsIn: kept, the count of label]`; `sumOfKept`
+  `sumOfLabelsIn:` of the kept shelf's contents (`kept` a holder of `publishShelfHolding:`, whose
+  contents are a catalogue); `isKeptImmutable` the kept object's flag; `countOfKept: label` the
+  kept object's count of `label`, where `kept` is another home's root, a mutable object: a turn
+  is rejected with reason 3 naming it where it was declared, for reading or for testing alone, and
+  with reason 9 where it was not, and a query fails with reason 3 wherever it was declared
+  (§1.1.4: a query that reaches a declared mutable object of another home fails, `CrossHomeQuery`,
+  written as `CrossHomeTransaction`'s record). `relabelKept` stores `"relabelled"` into the kept
+  shelf's label: as a request, as `relabel:` does to it; as a query, it stops with
+  `mutationRequiresRequest` (R5.6), whether `kept` is of another home or the shop's own.
 
 ## Keys
 
