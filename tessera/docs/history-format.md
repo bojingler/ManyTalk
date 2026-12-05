@@ -450,6 +450,10 @@ operation of `shop-1` is one of `shop-2`, with the same results.
   publishes beside its root, and which OID each takes, are left open. A reader knows the root
   from the result; it knows another object of the graph only from a later result that names it
   (`firstOf:`), whose value is then the one the publishing request gave it.
+- **Mutable and deeply immutable.** A home's root, and whatever its creation or `stock:count:`
+  publishes, is mutable; what a publication of `shop-1` or `shop-2` publishes is deeply immutable
+  (§1.1.3), and its value never changes. A declared object of another home is staged as one or
+  the other by that home's log (§1.2 rule 4), and nothing else of it matters to these operations.
 - **`publishCatalogue: c of: s`** (request): publishes the catalogue, a shelf labelled
   `"catalogue"` whose contents are a list of `c` entries, entry `i` (from 1) a shelf labelled `i`
   whose contents are the list `[s zero bytes, a shelf labelled i with no contents]`. The state
