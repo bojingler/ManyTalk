@@ -2697,7 +2697,31 @@ nothing blocking, the ownership answers exact):
   collection and the test compared every chunk with the cap read at its end; it now records the cap
   at each chunk's opening.
 
-**The readings**: none yet. The rule and the rows were written into the slice's records before any
-number (one hold of at most 60 minutes at night after the integrator's word: the attempt row and its
-outside twin, the compiler's pair as data, `tx_costs`' rollback and detection rows, main against
-`ws-j3a` alternating; D164 (8)'s quiet rule).
+*The checks after the fixes* (2026-12-05 03:43–04:20, on 8526e0f3, every step after the measuring
+lock): fmt; `cargo test -p mt-heap -p mt-process` (314 passed, 1 ignored) and `-p mt-interp -p
+mt-core` (290 passed); the transaction suites as before with `level0_model` (95 passed, 3 ignored);
+`alloc.rs`' tests under `MANYTALK_GC_STRESS` at 1, 2, 3, 5, 7, 11, 17, 50 and 200, `mt-heap`'s
+whole library at 3 and 50, and `mt-interp`'s `tests/transactions.rs` (34 passed); on the release
+binary Conformance-Transactions, Conformance-ClosedChildren, Conformance-TransactionLocal and
+`NestedTransactionTest` under `MANYTALK_GC_STRESS=50` under both executors, Conformance-LevelZero so
+under `--level0` and `--level0=broad`, the image suite under both executors (2 009 passed, 130
+skipped) and the verifying binary under `MANYTALK_GC_STRESS=10000` as before; clippy for macOS,
+`x86_64-pc-windows-msvc` and `level0-bound`, rustdoc, `tools/docs_check.py`. One run of `mt-heap`'s
+whole library under the stress at 50 stopped after ten minutes in an existing test that allocates
+outside any attempt and reads no stress setting (`auto_tests`'
+`a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers`: the test's
+thread joining its workers inside `Heap::idle` while one of them, leading a collection, waited for
+the others to park — a worker joined first seems to hold its attachment, a race of the test under
+the machine's load); stopped by its pid, the rerun passed (227 in 29 s). Left to the integrator.
+
+**The readings** (RESULTS.md's section "J3a: the ownership test (WS-J3a)", "The hold"; the rule in
+the slice's records before any timed number, the integrator's word after the review): one hold,
+the slot from 05:40; no 60 s below 5 % came (another slice's tests ran), so after 30 minutes the
+hold took the measuring lock inside its slot (06:16) and ran under D150's form from 06:28:34 to
+06:37:40, every reading under load (51 of 91 runs read at 5 % or more and run again). Main
+0a3e638f against `ws-j3a` 8526e0f3, both from `git archive`s: WS-J0A's attempt-`Plain` row 3 079 →
+2 164 ms, **0.703**; `Plain` 2 128 → 2 130 ms, 1.001; the compiler inside an attempt 1 597 →
+1 183 ms, 0.741, outside 1 163 → 1 153 ms, 0.991 (spreads 2.4 to 2.8 %). An attempt's own cost over
+the same loop outside falls from 1.447 to 1.016 on `Plain` and from 1.373 to 1.026 on the
+compiler. `tx_costs`' rollback and detection rows, short attempts of at most one chunk, read 0.986
+to 1.020 inside, as stated before the numbers.

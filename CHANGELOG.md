@@ -253,11 +253,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   labels it detached last — a label committed or discarded gives its frame up —, and a label
   attached again there before a collection continues in the chunk it left; and the test tries the
   range of its last hit before it halves the ranges, which the heap answers in address order. The
-  answers are the same; counted (instructions retired, not a time), `Plain` inside an attempt takes
-  0.74 of what it took and the compiler inside one 0.77, an attempt's own cost over the same loop
-  outside falling from 38 % to 2.5 % on `Plain`, and `Plain` and the compiler outside an attempt are
-  unchanged. The JIT, `--jit` and `mt-jit` are unchanged; J3b compiles the attempt mode on this test
-  (`crates/mt-conformance/benches/RESULTS.md`, "J3a: the ownership test (WS-J3a)").
+  answers are the same; on the release machine, in one hold under its background load (D150's form),
+  `Plain` inside an attempt takes 0.70 of its time and the compiler inside one 0.74, an attempt's
+  own cost over the same loop outside falling from 45 % to 1.6 % on `Plain` and from 37 % to 2.6 %
+  on the compiler; `Plain` and the compiler outside an attempt read as before, and `tx_costs`' short
+  attempts within 2 %. The JIT, `--jit` and `mt-jit` are unchanged; J3b compiles the attempt mode on
+  this test (`crates/mt-conformance/benches/RESULTS.md`, "J3a: the ownership test (WS-J3a)").
 
 ### Fixed
 
