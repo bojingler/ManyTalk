@@ -33,7 +33,7 @@
 //! Everything else is version 3's.
 //!
 //! The header's `operations` names the operation specification, `stock-1`, `shop-1` or (from
-//! version 3) `shop-2`, and its `initial` the starting state, read by the specification:
+//! version 2) `shop-2`, and its `initial` the starting state, read by the specification:
 //! `{"count": n}` for `stock-1`, `{"items": {label: count, ...}}` for `shop-1` and `shop-2` (whose
 //! `kept` starts nil). The `initial` of a specification the reader does not know is not read; the
 //! oracle refuses such a history (or such a home) as one it cannot decide.
@@ -1441,10 +1441,10 @@ fn header(j: &Json) -> R<Header> {
         3 => (String::new(), 0, Initial::Unknown, homes(j)?, Vec::new()),
         _ => {
             let operations = string(j, "operations")?;
-            if operations == "shop-2" {
+            if operations == "shop-2" && version < 2 {
                 return Err(format!(
                     "the operation specification \"shop-2\", which version {version} of the \
-                     format does not know (version 3 on)"
+                     format does not know (version 2 on)"
                 ));
             }
             let initial = initial(&operations, field(j, "initial")?)?;

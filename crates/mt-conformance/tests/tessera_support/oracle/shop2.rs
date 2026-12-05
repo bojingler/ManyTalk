@@ -34,10 +34,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 use super::super::history::{
-    Binding, Declared, DeclaredKind, Entry, Key, Oid, Outcome, Query, Record, Value,
+    Binding, Body, Declared, DeclaredKind, Entry, History, Key, Oid, Outcome, Query, Record, Value,
 };
 use super::{
     Check, HomeFacts, Oracle, QueryOutcome, RequestOutcome, State, covered, describe, home_of,
+    ids_of,
 };
 
 /// An object of a publication's graph: its home, the revision of the transition that published
@@ -94,6 +95,9 @@ pub(super) enum Kept {
     Obj(Target),
     Value(Value),
     Unknown,
+    /// The kept shelf of the home's own (`keepNewShelf`'s, mutable), its label relabelled by
+    /// `relabelKept`.
+    Relabelled(Target),
 }
 
 /// A shelf's value: its label, an Integer or a String, and its contents.
@@ -188,6 +192,10 @@ pub(super) const ALLOCATE_NOTHING: &[&str] = &[
     "countAt:of:",
     "testIfMarked:",
     "labelOfKept",
+    "keptLabelsAnd:",
+    "sumOfKept",
+    "isKeptImmutable",
+    "countOfKept:",
 ];
 
 /// A transition that published objects, as a reader at any home needs it.
@@ -233,6 +241,22 @@ impl World {
     }
 
     /// One entry of a listed home, with the OIDs it publishes.
+    /// The world of one home alone in its group (version 2), from its log.
+    pub(super) fn of_one_home(h: &History) -> World {
+        let home = h.header.home;
+        let mut w = World {
+            homes: [(home, HomeFacts::default())].into(),
+            specs: [(home, (h.header.operations.clone(), None))].into(),
+            ..World::default()
+        };
+        for ev in &h.events {
+            if let Body::Entry(e) = &ev.body {
+                w.add(ev.seq, e, &ids_of(e).0);
+            }
+        }
+        w
+    }
+
     pub(super) fn add(&mut self, seq: u64, e: &Entry, published: &[Oid]) {
         let (operations, group) = self.specs.get(&e.home).cloned().unwrap_or_default();
         if let Some(f) = self.homes.get_mut(&e.home) {
@@ -242,7 +266,7 @@ impl World {
             self.publisher.entry(*oid).or_insert((e.home, e.revision));
         }
         let flag = match &e.record {
-            Record::HomeCreate { .. } => Some(false),
+            Record::HomeCreate { .. } | Record::Installation { .. } => Some(false),
             Record::MutationCompletion {
                 binding,
                 outcome: Outcome::Committed { result, .. },
@@ -383,6 +407,9 @@ enum Done {
         keep_root: bool,
     },
     NewKept,
+    /// A store whose result the format leaves open (`relabel:` of a mutable shelf of the home's
+    /// own), and what `kept` holds after.
+    Stored(Kept),
     /// One of `shop-1`'s operations.
     ShopOne,
 }
@@ -676,16 +703,11 @@ impl<'h> Oracle<'h> {
                 });
             }
             let flag = at.flag.ok_or_else(|| Self::no_flag(x))?;
-            if mode == Mode::Store {
+            if mode == Mode::Store && (t.query || flag) {
                 return Err(if t.query {
                     Stop::MutationRequiresRequest
-                } else if flag {
-                    self.naming(4, x)
                 } else {
-                    Stop::Unsupported(format!(
-                        "a store into {x}, a mutable object of the home's own, whose result \
-                         shop-2 does not fix"
-                    ))
+                    self.naming(4, x)
                 });
             }
             return Ok(Reached {
@@ -815,7 +837,7 @@ impl<'h> Oracle<'h> {
 
     fn kept_target(kept: &Kept) -> Result<Target, Stop> {
         match kept {
-            Kept::Obj(t) => Ok(t.clone()),
+            Kept::Obj(t) | Kept::Relabelled(t) => Ok(t.clone()),
             Kept::Unknown => Err(Stop::Open(
                 "what is kept, an object of a graph that keepFirstOf: reached and no result has \
                  named (the format's shop-2, 'Shelves')"
@@ -825,6 +847,26 @@ impl<'h> Oracle<'h> {
                 "a read of what is kept, where kept holds {other:?}"
             ))),
         }
+    }
+
+    /// `relabel: x` (and `relabelKept`, as it does to the kept shelf): reads `x`'s contents and
+    /// stores `"relabelled"` into its label, both sends to `x` (§1.1.4; the format): the read
+    /// decides an object of another home (3, 9, 10, 11), the store a deeply immutable one (4, or a
+    /// query's `mutationRequiresRequest`). A mutable shelf of the home's own takes the label; the
+    /// result is left open.
+    fn relabel(&self, x: &Target, kept: &Kept, t: &Turn) -> Result<Done, Stop> {
+        self.shelf(x, t)?;
+        self.access(x, Mode::Store, t)?;
+        if t.query {
+            return Err(Stop::MutationRequiresRequest);
+        }
+        let after = match kept {
+            Kept::Obj(k) | Kept::Relabelled(k) if self.norm(k) == self.norm(x) => {
+                Kept::Relabelled(x.clone())
+            }
+            other => other.clone(),
+        };
+        Ok(Done::Stored(after))
     }
 
     /// `shop-2`'s operations beside `shop-1`'s (the format, 'The operation specification
@@ -909,13 +951,7 @@ impl<'h> Oracle<'h> {
                     "sumAlong: along a chain without end".into(),
                 ))
             }
-            ("relabel:", [x]) => {
-                let x = self.target(x)?;
-                self.access(&x, Mode::Store, t)?;
-                Err(Stop::Unsupported(format!(
-                    "relabel: {x}, whose result shop-2 does not fix"
-                )))
-            }
+            ("relabel:", [x]) => self.relabel(&self.target(x)?, kept, t),
             ("isImmutable:", [x]) => Ok(Done::Value(bool_of(
                 self.access(&self.target(x)?, Mode::Test, t)?.flag,
             ))),
@@ -944,8 +980,14 @@ impl<'h> Oracle<'h> {
                 stores(Done::Kept(Value::True, Kept::Obj(first)))
             }
             ("keepNewShelf", []) => stores(Done::NewKept),
-            ("labelOfKept", []) => Ok(Done::Value(self.shelf(&Self::kept_target(kept)?, t)?.label)),
-            ("keptLabelsAnd:", [Value::Str(label)]) if t.query => {
+            ("labelOfKept", []) => match kept {
+                Kept::Relabelled(x) => {
+                    self.access(x, Mode::Read, t)?;
+                    Ok(Done::Value(Value::Str("relabelled".into())))
+                }
+                _ => Ok(Done::Value(self.shelf(&Self::kept_target(kept)?, t)?.label)),
+            },
+            ("keptLabelsAnd:", [Value::Str(label)]) => {
                 let sum = self.sum_of_labels(&Self::kept_target(kept)?, t)?;
                 let n = items.get(label).ok_or(Stop::AnyFailure)?;
                 Ok(Done::Value(Value::Array(vec![
@@ -953,7 +995,7 @@ impl<'h> Oracle<'h> {
                     Value::Int(*n),
                 ])))
             }
-            ("sumOfKept", []) if t.query => {
+            ("sumOfKept", []) => {
                 let holder = Self::kept_target(kept)?;
                 match self.shelf(&holder, t)?.contents {
                     Contents::Obj(c) => Ok(Done::Value(Value::Int(self.sum_of_labels(&c, t)?))),
@@ -962,22 +1004,28 @@ impl<'h> Oracle<'h> {
                     ))),
                 }
             }
-            ("isKeptImmutable", []) if t.query => Ok(Done::Value(bool_of(
+            ("isKeptImmutable", []) => Ok(Done::Value(bool_of(
                 self.access(&Self::kept_target(kept)?, Mode::Test, t)?.flag,
             ))),
-            ("countOfKept:", [Value::Str(_)]) if t.query => {
+            // The format: "a turn is rejected with reason 3 naming it where it was declared, for
+            // reading or for testing alone, and with reason 9 where it was not, and a query fails
+            // with reason 3 wherever it was declared".
+            ("countOfKept:", [Value::Str(_)]) => {
                 let shop = Self::kept_target(kept)?;
                 self.access(&shop, Mode::Read, t)?;
                 Err(Stop::Unsupported(format!(
                     "countOfKept: of {shop}, which shop-2 defines for another home's root alone"
                 )))
             }
-            // The format: "relabelKept (query) stores into the kept shelf, so a query stops
-            // with mutationRequiresRequest (R5.6) — whether kept is of another home or the
-            // shop's own".
-            ("relabelKept", []) if t.query => {
-                Self::kept_target(kept)?;
-                Err(Stop::MutationRequiresRequest)
+            // The format: relabelKept stores into the kept shelf's label, "as a request, as
+            // relabel: does to it; as a query, it stops with mutationRequiresRequest (R5.6),
+            // whether kept is of another home or the shop's own".
+            ("relabelKept", []) => {
+                let x = Self::kept_target(kept)?;
+                if t.query {
+                    return Err(Stop::MutationRequiresRequest);
+                }
+                self.relabel(&x, kept, t)
             }
             _ => Ok(Done::ShopOne),
         }
@@ -1021,6 +1069,10 @@ impl<'h> Oracle<'h> {
             ),
             Ok(Done::Graph { keep_root }) => RequestOutcome::Graph { keep_root },
             Ok(Done::NewKept) => RequestOutcome::NewKept,
+            Ok(Done::Stored(k)) => RequestOutcome::CommittedAnyResult(State::Shop2 {
+                items: items.clone(),
+                kept: k,
+            }),
             Ok(Done::ShopOne) => {
                 match Self::shop_request(b, items) {
                     RequestOutcome::Outcome(o, State::Shop(i)) => RequestOutcome::Outcome(
@@ -1069,7 +1121,7 @@ impl<'h> Oracle<'h> {
                 (None, Target::Node(n)) => QueryOutcome::ReadsNode(n),
                 (None, Target::Oid(_)) => unreachable!("an OID names itself"),
             },
-            Ok(Done::Kept(..) | Done::Graph { .. } | Done::NewKept) => {
+            Ok(Done::Kept(..) | Done::Graph { .. } | Done::NewKept | Done::Stored(_)) => {
                 QueryOutcome::MutationRequiresRequest
             }
             Ok(Done::ShopOne) => match Self::shop_query(q, items) {

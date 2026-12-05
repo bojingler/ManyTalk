@@ -32,8 +32,9 @@ from slice 5e1 observations of publication (§2.3), and from slice 5e2 the rejec
 `NotYetPublished` and `ObjectGone` at one home that name another home and rest on its observation
 of publication (§1.2 rule 5); and from slice 5j, with version 4, several groups (the format's
 'Several groups'), each group's log checked as version 3's is, and the operation specification
-`shop-2`, whose turns and queries read, test and store into objects of other homes, declared or
-not (§1.1.3, §1.1.4, §1.2 rules 2, 5 and 7; below, '`shop-2` and several groups').
+`shop-2` (from version 2, a home alone in its group running it), whose turns and queries read,
+test and store into objects of other homes, declared or not (§1.1.3, §1.1.4, §1.2 rules 2, 5 and
+7; below, '`shop-2` and several groups').
 A history whose `operations` names another specification, or a home of one, is refused as
 unsupported: the oracle cannot compute its results again (§7.2, L2131).
 
@@ -328,11 +329,17 @@ in this order:
   alone, and `ImmutabilityViolation` (4) when stored into (§1.1.3); a holder takes its referent's
   flag (4 where staged mutable).
 
-A query that would store, publish or keep stops with `mutationRequiresRequest` (R5.6), after the
-reads before the store; the query `isDeeplyImmutable` answers a published object's flag; a stale
-read stages nothing, so an object of another home is `UndeclaredRead` to it (§2.3 'Only its home').
-Results, details and reasons are compared with the log's and the callers' responses; a read of a
-`shop-2` request publishes nothing (check `outcome`).
+The reads of what is kept (`labelOfKept`, `keptLabelsAnd:`, `sumOfKept`, `isKeptImmutable`,
+`countOfKept:`, `relabelKept`) are requests, and queries where the history sends them as ones;
+`relabelKept` as a request does to the kept shelf what `relabel:` does, which reads the shelf and
+stores its label (§1.1.4: both sends): a mutable shelf of the home's own takes the label, the result
+left open, and `labelOfKept` answers it afterwards. In version 2 (one home alone in its group, its
+bindings declaring nothing) the home's own objects are read as they are. A query that would store,
+publish or keep stops with `mutationRequiresRequest` (R5.6), after the reads before the store, but
+`relabelKept` as the format says it, whatever is kept; the query `isDeeplyImmutable` answers a
+published object's flag; a stale read stages nothing, so an object of another home is
+`UndeclaredRead` to it (§2.3 'Only its home'). Results, details and reasons are compared with the
+log's and the callers' responses; a read of a `shop-2` request publishes nothing (check `outcome`).
 
 **Objects of a graph by OID.** The format leaves open how many objects a graph publishes beside its
 root and which OID each takes. The oracle knows the root from the publication's result, and another
@@ -403,14 +410,18 @@ read for its label sum, its label, its first entry and that entry's label throug
 declared alone, flags tested, the same as queries, and the home's own blob; a chain summed through
 its closure, a blob, a holder of another home's catalogue declared for testing alone and kept, its
 catalogue summed as a query; what a shop keeps, `testIfMarked:` chosen by `kept`, a kept new mutable
-shelf a query cannot relabel, and another home's kept root failing with reason 3; each refusal
+shelf a query cannot relabel, and another home's kept root failing with reason 3; the reads of
+what is kept as requests (reasons 3, 4 and 9 among them); `shop-2` in version 2, its own catalogue,
+holder and kept shelf read, tested and relabelled as requests and as queries; each refusal
 recorded rightly (reasons 3, 4, 9 and 10, `mutationRequiresRequest`); and an object of a graph read
 before a result names it; and these seeded defects: a label sum the values contradict, a declared
 mutable root recorded 9 and an undeclared one recorded 3, a store into a staged deeply immutable
 object committed, a query that stores answered with a read, one object under two OIDs, a read of a
 catalogue of the same group before its publication, a flag recorded `false`, a publication's
 result outside what it publishes, `NotYetPublished` for an object of another group published
-before the observation, and a query's reason 3 recorded as 9; within one group, an observation
+before the observation, a query's reason 3 recorded as 9, `countOfKept:` of an undeclared kept
+root recorded 3, `relabelKept` of a kept deeply immutable object committed, and a kept shelf's
+old label read after `relabelKept`; within one group, an observation
 after the rejection; an entry of a group the header lacks, an entry of a home in another group's
 log, an index of a group given twice; and the reader's refusal of a home in two groups and of what
 versions 3 and 4 do not know of each other.
@@ -611,21 +622,23 @@ and dependency assumptions.
   - `shop-2`: how many objects a publication publishes beside its root is open (at least the root);
     which OID an object of a graph takes is fixed only by a result or a detail that names it, and
     an outcome resting on an unnamed one is taken as recorded (above). `keepNewShelf`'s shelf is
-    mutable and of the home's own; the format says it is never published, where §1.1.1 has a turn
-    publish what it first installs, so what its completion publishes is not checked.
+    mutable and of the home's own; what its completion publishes is left open, as for
+    `stock:count:`, and not checked.
   - `shop-2`: a staged object's flag is its publishing transition's (the format's 'Mutable and
-    deeply immutable'); `relabel:` of a deeply immutable object of another home declared for
-    testing alone is `UndeclaredRead`, §1.1.4's row for a deeply immutable object declared for
-    testing alone, where the format names `ImmutabilityViolation` for one "deeply immutable where
-    it was staged" without saying how it was declared; `relabelKept` as a query stops with
-    `mutationRequiresRequest` as the format says, without reading `kept` first.
+    deeply immutable'). `relabel:` (and `relabelKept`) of an object of another home declared for
+    testing alone is `UndeclaredRead` where it is deeply immutable, as the format says, but
+    `CrossHomeTransaction` where it is mutable, as §1.1.4's table has it ("What staging found of a
+    declared object therefore comes before the kind of its declaration"), where the format says
+    `UndeclaredRead` for "declared for testing alone or not at all"; `relabelKept` as a query
+    stops with `mutationRequiresRequest` as the format says, without reading `kept` first.
   - `shop-2`: what `countAt:of:` and `countOfKept:` give for an object other than another home's
     root, a read of what is kept where `kept` is nil or a value, `firstOf:` of a list whose first
-    entry is no shelf, a store into a mutable object of the home's own, and `publishShelfHolding:`
-    of another home's object as a query (whether it stops before the referent's flag) the format
-    does not say; such an evaluation is refused as unsupported.
+    entry is no shelf, a store into a mutable object of the home's own other than a shelf, and
+    `publishShelfHolding:` of another home's object as a query (whether it stops before the
+    referent's flag) the format does not say; such an evaluation is refused as unsupported.
   - `shop-2`: its reads and flag tests (`labelOf:`, `sumOfLabelsIn:`, `firstOf:`, `sumAlong:`,
-    `isImmutable:`, `countAt:of:`, `testIfMarked:`, `labelOfKept`) allocate and publish nothing;
+    `isImmutable:`, `countAt:of:`, `testIfMarked:` and the reads of what is kept but
+    `relabelKept`) allocate and publish nothing;
     whether a store into `kept` or a label allocates, the format leaves open.
   - A query's failure naming another home is decided as a turn's rejection, without the check that
     its observation follows the query's delivery (a query has no key whose deliveries it joins).

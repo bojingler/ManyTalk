@@ -149,6 +149,10 @@ accept! {
     v4_shop_2_refusals: "a-v4-shop-2-refusals.jsonl",
     // What the format leaves open: which object of a graph an OID no result has named is.
     v4_shop_2_unnamed_objects: "a-v4-shop-2-unnamed-objects.jsonl",
+    // The reads of what is kept as requests, beside queries; shop-2 in version 2, a home alone in
+    // its group, its own objects read without declarations and its kept shelf relabelled.
+    v4_shop_2_kept_reads_as_requests: "a-v4-shop-2-kept-reads-as-requests.jsonl",
+    v2_shop_2: "a-v2-shop-2.jsonl",
 }
 
 reject! {
@@ -299,6 +303,14 @@ reject! {
         "r-v4-shop-2-unpublished-but-published.jsonl" => Spent at 10,
     v4_shop_2_count_of_kept_undeclared_read:
         "r-v4-shop-2-count-of-kept-undeclared-read.jsonl" => Unexplained at 10,
+    // The reads of what is kept as requests: countOfKept: undeclared recorded 3 (it is 9);
+    // relabelKept of a kept deeply immutable object committed (it is 4); in version 2, a kept
+    // shelf's old label read after relabelKept.
+    v4_shop_2_count_of_kept_undeclared_recorded_3:
+        "r-v4-shop-2-count-of-kept-undeclared-recorded-3.jsonl" => Outcome at 9,
+    v4_shop_2_relabel_kept_committed:
+        "r-v4-shop-2-relabel-kept-committed.jsonl" => Outcome at 12,
+    v2_shop_2_label_after_relabel: "r-v2-shop-2-label-after-relabel.jsonl" => Outcome at 10,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -683,7 +695,7 @@ fn what_version_3_and_the_others_do_not_know_names_its_line() {
 /// The reader (slice 5j): version 4's header lists its groups (the format's 'Several groups'),
 /// each once, in the order of their IDs, a home in one group alone (§1.1.2), without version 3's
 /// `homes` and `voters`; each of its entries names a group, which no entry of version 3 does, and
-/// a header before version 4 has no `groups`. `shop-2` is a specification from version 3 on.
+/// a header before version 4 has no `groups`. `shop-2` is a specification from version 2 on.
 #[test]
 fn what_version_4_and_the_others_do_not_know_names_its_line() {
     use tessera_support::history::History;
@@ -695,11 +707,22 @@ fn what_version_4_and_the_others_do_not_know_names_its_line() {
             lines.next().expect("an entry"),
         )
     };
+    let (v1, _) = first_two("a-race-and-retry.jsonl");
     let (v2, _) = first_two("a-v2-retirement-across-terms.jsonl");
     let (v3, v3_entry) = first_two("a-v3-two-homes.jsonl");
     let (v4, v4_entry) = first_two("a-v4-two-groups.jsonl");
     let ungrouped = v4_entry.replacen("\"group\": 2, ", "", 1);
     assert_ne!(ungrouped, v4_entry);
+    // The format: `shop-2` "from version 2", a home alone in its group.
+    let shop_2 = |header: &str| {
+        let text = header.replacen("\"stock-1\"", "\"shop-2\"", 1).replacen(
+            "{\"count\": 0}",
+            "{\"items\": {}}",
+            1,
+        );
+        assert_ne!(text, header);
+        text
+    };
     let grouped = v3_entry.replacen("\"term\": 1, ", "\"term\": 1, \"group\": 1, ", 1);
     assert_ne!(grouped, v3_entry);
     let cases = [
@@ -718,20 +741,14 @@ fn what_version_4_and_the_others_do_not_know_names_its_line() {
             ),
             1,
         ),
-        (
-            v2.replacen("\"stock-1\"", "\"shop-2\"", 1).replacen(
-                "{\"count\": 0}",
-                "{\"items\": {}}",
-                1,
-            ),
-            1,
-        ),
+        (shop_2(&v1), 1),
     ];
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
         assert_eq!(err.line, line, "{err}");
     }
     History::parse(&format!("{v4}\n{v4_entry}\n")).unwrap_or_else(|e| panic!("{e}"));
+    History::parse(&shop_2(&v2)).unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// Every fixture is accepted or rejected as its name says (`a-*`, `r-*`), or refused by the reader
@@ -761,7 +778,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 134, "the fixtures generate.py writes");
+    assert_eq!(n, 139, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

@@ -1426,6 +1426,71 @@ def shop_request(h: Hist, caller: str, conn: int, token: str, selector: str, arg
     return k, b, seq
 
 
+def shop_2_preamble(h: Hist):
+    """A home alone in its group that runs shop-2 (the format: from version 2), its installation
+    publishing the root and its map of items, then the leader's block."""
+    shop_preamble(h)
+    h.header["operations"] = "shop-2"
+
+
+def shop_2_query(h: Hist, attempt: str, selector: str, args: list, result=None) -> int:
+    """A strict query of the shop, read at its observation, or (`result` None) stopping with
+    mutationRequiresRequest at a NoOp; returns the reply's seq."""
+    q = {"receiver": ROOT, "selector": selector, "args": args}
+    h.invoke("dave", 5, attempt, "query", query=q)
+    if result is None:
+        h.entry("noOp", {})
+        return h.reply(5, attempt, {"kind": "mutationRequiresRequest"})
+    _, r = h.read(result, q)
+    return h.reply(5, attempt, {"kind": "read", "result": result, "revision": r})
+
+
+@fixture
+def a_v2_shop_2(h: Hist):
+    """shop-2 in version 2 (the format: a home alone in its group may run it): a catalogue
+    published and read at the home itself, without declarations (its label sum, its first entry);
+    a holder of it; widgets stocked; the reads of what is kept as requests and as queries (the
+    catalogue's label sum and the count of widgets, the holder's sum, flags); a kept new shelf
+    relabelled by relabelKept as a request (its result left open), and as a query
+    mutationRequiresRequest."""
+    shop_2_preamble(h)
+    cat = [h.new_oid() for _ in range(5)]
+    shop_request(h, "carol", 1, "cat-1", "publishCatalogue:of:", [2, 1],
+                 ("committed", ref(cat[0]), []), published=cat)
+    holder = h.new_oid()
+    shop_request(h, "carol", 1, "hold-1", "publishShelfHolding:", [ref(cat[0])],
+                 ("committed", ref(holder), []), published=[holder])
+    shop_request(h, "carol", 1, "w-1", "stock:count:", ["widget", 3], ("committed", 3, []),
+                 published=[h.new_oid()])
+    shop_request(h, "carol", 1, "sum-1", "sumOfLabelsIn:", [ref(cat[0])], ("committed", 3, []))
+    shop_request(h, "carol", 1, "first-1", "firstOf:", [ref(cat[0])],
+                 ("committed", ref(cat[1]), []))
+    shop_request(h, "carol", 1, "keep-1", "keep:", [ref(cat[0])], ("committed", True, []))
+    shop_request(h, "carol", 1, "kla-1", "keptLabelsAnd:", ["widget"], ("committed", [3, 3], []))
+    shop_2_query(h, "q-1", "keptLabelsAnd:", ["widget"], [3, 3])
+    shop_request(h, "carol", 1, "keep-2", "keep:", [ref(holder)], ("committed", True, []))
+    shop_request(h, "carol", 1, "sok-1", "sumOfKept", [], ("committed", 3, []))
+    shop_request(h, "carol", 1, "kim-1", "isKeptImmutable", [], ("committed", True, []))
+    shop_request(h, "carol", 1, "new-1", "keepNewShelf", [], ("committed", True, []))
+    shop_request(h, "carol", 1, "lok-1", "labelOfKept", [], ("committed", "kept", []))
+    shop_request(h, "carol", 1, "rel-1", "relabelKept", [], ("committed", "relabelled", []))
+    shop_request(h, "carol", 1, "lok-2", "labelOfKept", [], ("committed", "relabelled", []))
+    shop_request(h, "carol", 1, "kim-2", "isKeptImmutable", [], ("committed", False, []))
+    shop_2_query(h, "q-2", "relabelKept", [])
+    shop_2_query(h, "q-3", "labelOfKept", [], "relabelled")
+
+
+@fixture
+def r_v2_shop_2_label_after_relabel(h: Hist):
+    """shop-2 in version 2: the kept new shelf relabelled by relabelKept, then labelOfKept
+    recorded with its old label."""
+    shop_2_preamble(h)
+    shop_request(h, "carol", 1, "new-1", "keepNewShelf", [], ("committed", True, []))
+    shop_request(h, "carol", 1, "rel-1", "relabelKept", [], ("committed", True, []))
+    _, _, seq = shop_request(h, "carol", 1, "lok-1", "labelOfKept", [], ("committed", "kept", []))
+    h.mark("reject", seq)
+
+
 @fixture
 def a_shop_1(h: Hist):
     """shop-1: stock of a new label (publishing an object of the map's representation, which shop-1
@@ -3046,6 +3111,56 @@ def a_v4_shop_2_unnamed_objects(g: Group):
     d = declares(cat)
     s2(g, 2, "label-1", "labelOf:", [ref(entries[1])], ok(2), d)
     q_read(g, 2, "q-1", s2_query(g, 2, "labelOf:", [ref(entries[1])], d), 2)
+
+
+@fixture3
+def a_v4_shop_2_kept_reads_as_requests(g: Group):
+    """shop-2's reads of what is kept as requests (the format, 'Reads of what is kept'): home 3's
+    catalogue kept at home 2, its label sum and the count of tea, its flag declared for testing;
+    relabelKept as relabel: does to it, ImmutabilityViolation (4) declared for reading and
+    UndeclaredRead (9) for testing alone; home 3's holder of its catalogue kept and summed through
+    its closure; home 3's root kept, countOfKept: rejected with reason 3 declared for testing
+    alone or for reading and 9 undeclared, relabelKept with 3 declared for reading or for testing
+    alone (§1.1.4: what staging found of a declared object comes before the kind of its
+    declaration)."""
+    two_shops(g, {"tea": 4})
+    cat, _, _ = catalogue(g, 3, "cat-1", 2, 1)
+    holder = alloc(g, 3, 1)[0]
+    s2(g, 3, "hold-1", "publishShelfHolding:", [ref(cat)], ok(ref(holder)), published=[holder])
+    root3 = g.homes[3].root
+    s2(g, 2, "keep-1", "keep:", [ref(cat)], ok(True))
+    s2(g, 2, "kla-1", "keptLabelsAnd:", ["tea"], ok([3, 4]), declares(cat))
+    s2(g, 2, "kim-1", "isKeptImmutable", [], ok(True), declares(cat, "test"))
+    s2(g, 2, "rel-1", "relabelKept", [], rej(4, cat), declares(cat))
+    s2(g, 2, "rel-2", "relabelKept", [], rej(9, cat), declares(cat, "test"))
+    s2(g, 2, "keep-2", "keep:", [ref(holder)], ok(True))
+    s2(g, 2, "sok-1", "sumOfKept", [], ok(3), declares(holder))
+    s2(g, 2, "keep-3", "keep:", [ref(root3)], ok(True))
+    s2(g, 2, "cok-1", "countOfKept:", ["tea"], rej(3, root3), declares(root3, "test"))
+    s2(g, 2, "cok-2", "countOfKept:", ["tea"], rej(3, root3), declares(root3))
+    s2(g, 2, "cok-3", "countOfKept:", ["tea"], rej(9, root3))
+    s2(g, 2, "rel-3", "relabelKept", [], rej(3, root3), declares(root3))
+    s2(g, 2, "rel-4", "relabelKept", [], rej(3, root3), declares(root3, "test"))
+
+
+@fixture3
+def r_v4_shop_2_count_of_kept_undeclared_recorded_3(g: Group):
+    """shop-2's countOfKept: as a request: home 3's root kept and not declared, recorded
+    CrossHomeTransaction; a turn is rejected with reason 9 where it was not declared."""
+    two_shops(g)
+    root3 = g.homes[3].root
+    s2(g, 2, "keep-1", "keep:", [ref(root3)], ok(True))
+    g.mark("reject", s2(g, 2, "cok-1", "countOfKept:", ["tea"], rej(3, root3)))
+
+
+@fixture3
+def r_v4_shop_2_relabel_kept_committed(g: Group):
+    """shop-2's relabelKept as a request, as relabel: does: home 3's catalogue kept, declared for
+    reading and staged deeply immutable, committed; it is ImmutabilityViolation (4)."""
+    two_shops(g)
+    cat, _, _ = catalogue(g, 3, "cat-1", 2, 1)
+    s2(g, 2, "keep-1", "keep:", [ref(cat)], ok(True))
+    g.mark("reject", s2(g, 2, "rel-1", "relabelKept", [], ok(True), declares(cat)))
 
 
 @fixture3

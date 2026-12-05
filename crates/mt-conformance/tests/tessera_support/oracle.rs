@@ -275,7 +275,11 @@ pub fn check(h: &History) -> Verdict {
     if h.header.version >= 3 {
         return check_group(h);
     }
+    // Version 2: a home alone in its group may run `shop-2` (the format), whose reads need what
+    // its log publishes.
+    let world = (h.header.operations == "shop-2").then(|| World::of_one_home(h));
     let mut o = Oracle::new(h);
+    o.facts = world.as_ref();
     if o.specification() && o.profile() {
         o.run();
     }
@@ -464,21 +468,7 @@ fn check_group(h: &History) -> Verdict {
                     continue;
                 };
                 events.push(ev.clone());
-                let (oids, effects): (Vec<Oid>, Vec<Oid>) = match &e.record {
-                    Record::HomeCreate { root, published } => (
-                        std::iter::once(*root)
-                            .chain(published.iter().copied())
-                            .collect(),
-                        Vec::new(),
-                    ),
-                    Record::MutationCompletion {
-                        published, effects, ..
-                    } => (
-                        published.clone(),
-                        effects.iter().map(|x| x.effect_id).collect(),
-                    ),
-                    _ => (Vec::new(), Vec::new()),
-                };
+                let (oids, effects) = ids_of(e);
                 world.add(seq, e, &oids);
                 for (ids, first_by, what) in [
                     (oids, &mut publisher, "OID"),
@@ -597,6 +587,26 @@ fn check_group(h: &History) -> Verdict {
         }
     }
     v
+}
+
+/// The OIDs an entry publishes (a home's creation or installation its root with them) and the
+/// effect IDs it records.
+fn ids_of(e: &Entry) -> (Vec<Oid>, Vec<Oid>) {
+    match &e.record {
+        Record::HomeCreate { root, published } | Record::Installation { root, published } => (
+            std::iter::once(*root)
+                .chain(published.iter().copied())
+                .collect(),
+            Vec::new(),
+        ),
+        Record::MutationCompletion {
+            published, effects, ..
+        } => (
+            published.clone(),
+            effects.iter().map(|x| x.effect_id).collect(),
+        ),
+        _ => (Vec::new(), Vec::new()),
+    }
 }
 
 /// The most rounds of [`check_group`] that bind objects of graphs to OIDs.
@@ -849,6 +859,8 @@ enum RequestOutcome {
     },
     /// `shop-2`'s `keepNewShelf`.
     NewKept,
+    /// `shop-2`: committed with no instruction, the result left open, and the state after.
+    CommittedAnyResult(State),
     /// `shop-2`: staging could only have found an object not published; why.
     MustBeUnpublished(String),
     /// `shop-2`: the outcome rests on what the format leaves open; why.
@@ -2183,6 +2195,17 @@ impl<'h> Oracle<'h> {
                 self.graph_completion(s, r, key, binding, recorded, published, keep_root, state)
             }
             RequestOutcome::NewKept => self.new_kept(s, r, key, recorded, state),
+            RequestOutcome::CommittedAnyResult(after) => {
+                if !matches!(recorded, Outcome::Committed { effects, .. } if effects.is_empty()) {
+                    let msg = format!(
+                        "the log records {} for key {key} at revision {r}; {spec} commits with \
+                         no instruction, its result left open",
+                        describe(recorded)
+                    );
+                    self.reject(Check::Outcome, s, msg);
+                }
+                (recorded.clone(), after)
+            }
             RequestOutcome::Open(why) => self.open_completion(s, binding, recorded, state, why),
             RequestOutcome::MustBeUnpublished(why) => {
                 let msg = format!(
