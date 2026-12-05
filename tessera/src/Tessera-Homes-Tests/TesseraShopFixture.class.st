@@ -421,3 +421,9 @@ TesseraShopFixture >> testIfMarked: anObject [
 	large isNil ifTrue: [ ^ #notMarked ].
 	^ anObject isDeeplyImmutable
 ]
+
+{ #category : #staging }
+TesseraShopFixture >> publishBlob: aSize [
+	"TM5's slice 5e5c: a deeply immutable shelf labelled 'blob' whose contents are aSize bytes, published with the turn and answered as a live reference — one object of about aSize bytes encoded, so that a stager's fetch whose limit is a share of what the bound has left may not hold it (TesseraFetchWindowTest)."
+	^ (TesseraShelfFixture label: 'blob' contents: (ByteArray new: aSize)) publishDeeplyImmutable
+]

@@ -58,7 +58,8 @@ IDs it took stay burned (§1.1.1).
 | Attempt queue | 1,024 positions a home | `NotAdmitted(QueueFull)` | `attemptQueuePositions` |
 | Coalescing | 64 members a waiting group (difference 14) | `NotAdmitted(QueueFull)` | `waitingAttemptsPerKey` |
 | Staged bytes, fact charge | 1 MiB a binding (the gate staging scale 256 KiB); 256 bytes an object, which a closure bundle's member counts beside its size (TM5's slice 5b2) | `NotAdmitted(LimitExceeded(stagedBytes))` on a supplier's verified size of an object a read covers, not yet staged, that with the fact charge passes what the bound has left (slice 5b3); never for being slow | `stagedBytes`, `gateStagedBytes`, `factCharge` |
-| Staging places | 4 a home, each with room for one staged-byte bound (slice 5b3a); one fetch at a time an attempt | none: an attempt waits at its position for a place | `stagingPlaces` |
+| Staging places | 4 a home, each with room for one staged-byte bound (slice 5b3a) | none: an attempt waits at its position for a place | `stagingPlaces` |
+| Fetch window | 16 replies of one attempt's staging unanswered or unverified at once, not scaled by a gate run (TM5's slice 5e5c); a fetch for reading names a share of what the bound has left less the limits of the fetches on their way, so that their limits together stay within it | none: a further fetch waits for a reply; a root too large for its share, not for the bound, is fetched again with the room it needs | `fetchWindow` |
 | Staging deadline | 10 seconds from the start of each pass of an attempt's staging, on the leader's timer (slice 5b3b); a fetch without a reply is not made again before it | `NotAdmitted(UnstagedDependency)` for a staging still fetching, its replies discarded unread and its place released; a staging that completed keeps its place until its evaluation ends | `stagingDeadlineMicros` |
 | OIDs a request | 478 (`k`; difference 24): what one request for observations of publication, or one lookup, names, within the binding bound less 64 bytes at 17 bytes an OID (TM5's slice 5e5b) | none: whole attempts as many as fit, the rest in the next request; an attempt that alone awaits more is named in part | `observationOids` |
 | Evidence, dependency set | not enabled yet: a supplier signs one statement a bundle | — | — |
@@ -196,7 +197,10 @@ L2289, and 24 keys from each of two homes in L2290 in place of a thousand;
 `TesseraObservationRoundsTest`, §7.2 L2291–L2294: the staging home's attempt queue of 24 positions
 in place of 1,024 and `k` of 6 in place of 478 (`withObservationOids:`), so that the large binding
 declares six OIDs in place of the 370 the binding bound holds, its deadline 250 ms, the object's
-home's followers acknowledging 300 ms late, and 24 new attempts taking freed positions in L2294).
+home's followers acknowledging 300 ms late, and 24 new attempts taking freed positions in L2294;
+`TesseraFetchWindowTest`, §1.2 rule 6 and §7.2 L2295: a deadline of 1 s, a staged-byte bound of
+16 KiB where a blob of 6 or 9 KiB must not fit a share, and in L2295 `k` of 40 with a large binding
+of 40 OIDs, more than the fetch window of 16, which is not scaled).
 One configuration
 goes beyond `P0-default-22`'s one group (T50): `TesseraSeveralGroupsTest`'s simulated world hosts
 two groups of three voters on the same three machines, so that a supplier's group can be down while

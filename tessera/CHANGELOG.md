@@ -90,17 +90,17 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   queue, signed on the way back with the voter's credential as a replica of the group, and the
   history notes none of it. `TesseraProfile` gains the staged-byte bound and the fact charge.
 - **A home's leader stages what a request declares** (slice 5b3a; §1.2 rules 3 to 8): an attempt
-  that declares objects of other homes waits at its queue position for one of four staging
-  places, given in the order of positions, and the slot goes to the earliest attempt that is
-  ready. Its leader fetches each declared object from a replica of the object's home, one fetch
-  at a time under the staged-byte bound, verifies the signed statement with the credential that
-  now travels with the answer (rule 4), stages the members, a mutable object's fact and a tested
-  object's size, follows the omissions, and checks again at the slot that the declared closure is
-  staged. A verified size that the bound cannot hold refuses the attempt
+  that declares objects of other homes waits at its queue position for one of four staging places,
+  given in the order of positions, and the slot goes to the earliest attempt that is ready. Its
+  leader fetches each declared object from a replica of the object's home, one fetch at a time under
+  the staged-byte bound (up to 16 at once since slice 5e5c), verifies the signed statement with the
+  credential that now travels with the answer (rule 4), stages the members, a mutable object's fact
+  and a tested object's size, follows the omissions, and checks again at the slot that the declared
+  closure is staged. A verified size that the bound cannot hold refuses the attempt
   `NotAdmitted(LimitExceeded(stagedBytes))`; an answer that does not verify or finds nothing
   published, `NotAdmitted(UnstagedDependency)`. On TM1's one-replica log, which reaches no other
-  home, a declaration of another home stays `NotAdmitted(UnstagedDependency)`, and until slice
-  5b4 so does a turn that reads a staged object, which is never recorded as `UndeclaredRead`.
+  home, a declaration of another home stays `NotAdmitted(UnstagedDependency)`, and until slice 5b4
+  so does a turn that reads a staged object, which is never recorded as `UndeclaredRead`.
 - **The staging deadline, and the staging values in a home's configuration** (slice 5b3b; §1.2
   rules 6 and 8): a staging still fetching ends at its deadline, 10 seconds from the start of its
   pass, with `NotAdmitted(UnstagedDependency)`, never `LimitExceeded(stagedBytes)` for being
@@ -435,6 +435,41 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   (`scaleSecond:`), and gives stand-ins of OIDs of the first home under which nothing is published
   (`unpublishedOfB:`) and the check of a key rejected on one (`assertNotYetPublished:oid:`), both
   from `TesseraObservationLoadTest`.
+
+### The fetch window (slice 5e5c)
+
+- **Up to 16 fetches of a staging at once** (§1.2 rule 6, 'Evidence awaiting verification', 'The
+  bound'; `TesseraFetchWindowTest`): a staging keeps up to the profile's fetch window of 16 fetches
+  on their way (`TesseraProfile fetchWindow`, which a gate run does not scale), each reply verified
+  as it is received. A fetch for reading names a share of what the bound has left less the limits of
+  the fetches on their way, divided among the fetches the staging may make now, so that their limits
+  together never pass the bound; a fetch made alone names all that is left, as every fetch did
+  before. A catalogue of 182 objects from a supplier that signs one member to a reply, each object a
+  fetch of its own, is staged in 158 ms with at most 16 fetches on their way and their limits at
+  most the gate's 256 KiB, though its replies one after another take 1,994 ms against a deadline of
+  1 s.
+- **A root too large for its share** (§1.2 rule 5, 'An object that does not fit a fetch'): its
+  verified size with the fact charge establishes `LimitExceeded(stagedBytes)` only where it passes
+  what the bound has left; where it passes only the fetch's limit, the root is fetched again first,
+  with a limit no smaller, once the replies on their way have freed as much (`TesseraStaging
+  need:bytes:kind:`, `limitFor:window:`, `exceedsBound:`); where it fitted the limit, the answer
+  ends the attempt as an unstaged dependency, as before. Members that come to more than the fetch's
+  limit fail the answer. At a bound of 16 KiB a blob of 6 KiB declared beside two small objects is
+  fetched twice and the request commits; of two blobs of 9 KiB one is staged and the attempt is
+  refused `NotAdmitted(LimitExceeded(stagedBytes))`.
+- **Neither awaits B while a fetch of B is out** (§1.2 rule 5, 'When an attempt comes to wait'; §7.2
+  L2295): a key declares X1 and X2 of B, under which nothing is published, with X2's fetch held
+  back, and a large binding declares 40 such OIDs, more than the window holds, at a stager whose `k`
+  is 40. The large binding is named whole, in a request of its own, once its last fetch is answered;
+  the key is named whole once X2 is answered, 301 ms after X1; both are decided
+  `Rejected(NotYetPublished)`.
+- **A simulated world holds back the fetches of an object** (`TesseraWorld`, `heldFetches`):
+  from `{ #holdFetchesOf. oid }` until `{ #releaseFetchesOf. oid }`, a stager's fetch of that root
+  is noted as sent and waits before it travels, and the release sends them in the order they were
+  made.
+- `TesseraHome stage:fetch:limit:in:` replaces `stage:fetch:in:` and `TesseraStaging
+  sent:token:limit:` replaces `sent:token:`; `TesseraShopFixture publishBlob:` publishes one large
+  object; `unpublishedOfB:` and `assertNotYetPublished:oid:` move up to `TesseraGroupCase`.
 
 ### Under the hood
 

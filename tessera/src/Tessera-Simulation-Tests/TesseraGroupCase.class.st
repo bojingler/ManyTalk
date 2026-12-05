@@ -1,4 +1,4 @@
-"The ground the tests of a home on a simulated group of three stand on (TesseraWorld; the TESSERA session's TM2 design), abstract: setUp creates an identity authority, a home's configuration (its root class rootClass, its classes classNames), a world of groupCount groups of three voters on three machines (seed; one group, unless a subclass hosts more, TM5's slice 5c), runs it until its groups have leaders, opens the home in the first group and keeps the root's reference, a stand-in of it (target) and two callers' sessions (alice, bob). The helpers deliver a request through the world and run it for a while (request:operation:at:, submit:at:, queryAt:selector:with:), read the voters (leader, the first group's; leaderOfGroup:; now), make further homes (newHomeConfiguration, newHomeConfigurationInGroup:, openHome:), and ask the replicas (homeOf:, digests, outboxAt:) while no run is under way; historyLines is the run as the checker's history. My subclasses hold the tests."
+"The ground the tests of a home on a simulated group of three stand on (TesseraWorld; the TESSERA session's TM2 design), abstract: setUp creates an identity authority, a home's configuration (its root class rootClass, its classes classNames), a world of groupCount groups of three voters on three machines (seed; one group, unless a subclass hosts more, TM5's slice 5c), runs it until its groups have leaders, opens the home in the first group and keeps the root's reference, a stand-in of it (target) and two callers' sessions (alice, bob). The helpers deliver a request through the world and run it for a while (request:operation:at:, submit:at:, queryAt:selector:with:), read the voters (leader, the first group's; leaderOfGroup:; now), make further homes (newHomeConfiguration, newHomeConfigurationInGroup:, openHome:), and ask the replicas (homeOf:, digests, outboxAt:) while no run is under way; historyLines is the run as the checker's history. They also give stand-ins of OIDs of the case's home, B, under which nothing is published (unpublishedOfB:, the top of its leader's latest allocation block), and check a key's Rejected(NotYetPublished) naming one of them (assertNotYetPublished:oid:), for the cases of a staging home that awaits B. My subclasses hold the tests."
 Class {
 	#name : #TesseraGroupCase,
 	#superclass : #TestCase,
@@ -360,4 +360,22 @@ TesseraGroupCase >> assert: aResponse isRecordedAs: aRejection [
 	"aResponse is the recorded rejection aRejection, a REJ as TesseraRecords makes it, compared by its canonical bytes (R7)."
 	self assert: (aResponse notNil and: [ aResponse isRejected ]) description: 'not rejected: ' , aResponse printString.
 	self assert: aResponse outcome = (TesseraTce encode: aRejection) description: 'another rejection: ' , aResponse outcomeRecord printString , ' for ' , aRejection printString
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> unpublishedOfB: aCount [
+	"aCount stand-ins of OIDs of B, the case's home — the first home opened, which supplies —, under which nothing is published: the top serials of its leader's latest allocation block, which no turn of the run takes (§1.1.1; TesseraObservationLoadTest, TesseraObservationRoundsTest, TesseraFetchWindowTest)."
+	| blocks last |
+	blocks := (((self ask: #committedLog) select: [ :each | each home = configuration home ]) collect: [ :each | TesseraTce decode: each payload ]) select: [ :each | each first = 68 ].
+	last := blocks last at: 5.
+	^ (0 to: aCount - 1) collect: [ :each | RemoteStandIn for: (Smalltalk at: #TesseraShelfFixture) oid: (TesseraOids oidOfHome: configuration home serial: last - each) timeline: 1 ]
+]
+
+{ #category : #helpers }
+TesseraGroupCase >> assertNotYetPublished: aResponse oid: anOid [
+	"aResponse records Rejected(NotYetPublished) naming anOid, B — the case's home — and the revision of one of B's observations (§1.2 rule 5; R7): a first attempt's outcome, never NotAdmitted(UnstagedDependency)."
+	| revisions |
+	self assert: (aResponse notNil and: [ aResponse isRejected ]) description: 'not rejected: ' , aResponse printString.
+	revisions := self publicationRevisionsOf: configuration home.
+	self assert: (revisions anySatisfy: [ :each | aResponse outcome = (TesseraTce encode: (self unpublished: #NotYetPublished oid: anOid home: configuration home position: each)) ]) description: 'another rejection: ' , aResponse outcomeRecord printString
 ]

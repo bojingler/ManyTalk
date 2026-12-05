@@ -348,3 +348,9 @@ TesseraProfile class >> observationOids [
 	"k, the OIDs one request for observations of publication names at most (§2.3, 'What a request names': no larger than the binding bound): the binding bound less 64 bytes for the requester, its timeline and the framing, at 17 bytes an OID — TCE-1's 16-byte string —, since a request names OIDs of one home in one timeline, each bare: 478. §2.3's 'about 250' counts qualified references of about 32 bytes; at 32 bytes k would be 254, fewer than the 370 OIDs that a binding at the binding bound can declare at 22 bytes a declaration, and §2.3's 'The OIDs that an attempt declares always fit' would not hold (TM5's slice 5e5b; TesseraRequestsTest testTheOidsOfTheLargestBindingFitInOneRequestForObservations). A gate run may scale it and must report the value used (TesseraHomeConfiguration withObservationOids:)."
 	^ self bindingBound - 64 // 17
 ]
+
+{ #category : #staging }
+TesseraProfile class >> fetchWindow [
+	"Appendix A, Evidence awaiting verification: at most 16 replies of one attempt's staging unanswered or unverified at one time (§1.2 rule 6, 'Evidence awaiting verification': the fetch window). A gate run does not scale it (Appendix A, Staging scale for gate runs). A staging makes up to this many fetches at once, their limits together within what the bound has left (TesseraStaging limitFor:window:; TM5's slice 5e5c)."
+	^ 16
+]

@@ -1,4 +1,4 @@
-"The ground the tests of several groups in one simulated world stand on (TM5's slice 5c; T50, a gate configuration beyond P0-default-22's one group), abstract, with no tests of its own, so that each case runs once (TesseraSeveralGroupsTest, TesseraLookupTest, TesseraObservationLoadTest, TesseraObservationRoundsTest): two groups of three voters on the same three machines (groupCount), the shop fixture of Tessera-Homes-Tests at the root of a home in each. setUp opens the case's home in the first group, then a second (second, its root secondRoot, a stand-in of it secondTarget) in the second group, whose staging deadline is one second (secondDeadlineMicros, which a case under load scales) and whose configuration a case may scale further (scaleSecond:, as TesseraObservationRoundsTest scales its queue and k), so that a staging that nothing answers ends within a run of the cases. The helpers publish the first home's catalogue (publishCatalogue), fetch from a replica of a home (fetch:at:home:, replicaOf:on:), submit or deliver at the second group's homes (atSecond:with:reading:token:attempt:, submitToSecond:, deliver:toSecondGroupHome:, deliver:operation:toSecondGroupHome:), ask the second group's leader's replica of a home for a report or a record (askSecondGroupHome:selector:), have the first group lose its quorum keeping one supplier (loseFirstGroupsQuorumKeepingTheSupplierOf:), give stand-ins of OIDs of the first home under which nothing is published (unpublishedOfB:, the top of its leader's latest allocation block), and check a key's Rejected(NotYetPublished) naming one of them (assertNotYetPublished:oid:)."
+"The ground the tests of several groups in one simulated world stand on (TM5's slice 5c; T50, a gate configuration beyond P0-default-22's one group), abstract, with no tests of its own, so that each case runs once (TesseraSeveralGroupsTest, TesseraLookupTest, TesseraObservationLoadTest, TesseraObservationRoundsTest): two groups of three voters on the same three machines (groupCount), the shop fixture of Tessera-Homes-Tests at the root of a home in each. setUp opens the case's home in the first group, then a second (second, its root secondRoot, a stand-in of it secondTarget) in the second group, whose staging deadline is one second (secondDeadlineMicros, which a case under load scales) and whose configuration a case may scale further (scaleSecond:, as TesseraObservationRoundsTest scales its queue and k), so that a staging that nothing answers ends within a run of the cases. The helpers publish the first home's catalogue (publishCatalogue), fetch from a replica of a home (fetch:at:home:, replicaOf:on:), submit or deliver at the second group's homes (atSecond:with:reading:token:attempt:, submitToSecond:, deliver:toSecondGroupHome:, deliver:operation:toSecondGroupHome:), ask the second group's leader's replica of a home for a report or a record (askSecondGroupHome:selector:), and have the first group lose its quorum keeping one supplier (loseFirstGroupsQuorumKeepingTheSupplierOf:); TesseraGroupCase gives stand-ins of OIDs of the first home under which nothing is published (unpublishedOfB:) and checks a key's Rejected(NotYetPublished) naming one of them (assertNotYetPublished:oid:)."
 Class {
 	#name : #TesseraSeveralGroupsCase,
 	#superclass : #TesseraGroupCase,
@@ -112,22 +112,4 @@ TesseraSeveralGroupsCase >> secondDeadlineMicros [
 TesseraSeveralGroupsCase >> scaleSecond: aConfiguration [
 	"The second home's configuration as a case scales it further, which it reports (TesseraObservationRoundsTest: its queue's positions and k); unchanged here."
 	^ aConfiguration
-]
-
-{ #category : #helpers }
-TesseraSeveralGroupsCase >> unpublishedOfB: aCount [
-	"aCount stand-ins of OIDs of B, the first home, under which nothing is published: the top serials of its leader's latest allocation block, which no turn of the run takes (§1.1.1; TesseraObservationLoadTest, TesseraObservationRoundsTest)."
-	| blocks last |
-	blocks := (((self ask: #committedLog) select: [ :each | each home = configuration home ]) collect: [ :each | TesseraTce decode: each payload ]) select: [ :each | each first = 68 ].
-	last := blocks last at: 5.
-	^ (0 to: aCount - 1) collect: [ :each | RemoteStandIn for: (Smalltalk at: #TesseraShelfFixture) oid: (TesseraOids oidOfHome: configuration home serial: last - each) timeline: 1 ]
-]
-
-{ #category : #helpers }
-TesseraSeveralGroupsCase >> assertNotYetPublished: aResponse oid: anOid [
-	"aResponse records Rejected(NotYetPublished) naming anOid, B — the first home — and the revision of one of B's observations (§1.2 rule 5; R7): a first attempt's outcome, never NotAdmitted(UnstagedDependency)."
-	| revisions |
-	self assert: (aResponse notNil and: [ aResponse isRejected ]) description: 'not rejected: ' , aResponse printString.
-	revisions := self publicationRevisionsOf: configuration home.
-	self assert: (revisions anySatisfy: [ :each | aResponse outcome = (TesseraTce encode: (self unpublished: #NotYetPublished oid: anOid home: configuration home position: each)) ]) description: 'another rejection: ' , aResponse outcomeRecord printString
 ]

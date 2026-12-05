@@ -227,6 +227,17 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   attempts take freed positions, deliver one for each reply that came, never into a full queue,
   which would shed its latest attempt awaiting publication. `TesseraObservationRoundsTest` is the
   example;
+- test the fetch window (§1.2 rule 6, 'Evidence awaiting verification', 'The bound'; §7.2 L2295):
+  a staging keeps up to the profile's 16 fetches on their way (`TesseraProfile fetchWindow`, never
+  scaled), each fetch for reading naming a share of what the bound has left less the limits of
+  those on their way. `ask: #fetchLog` gives each fetch's limit and each reply's arrival, from which
+  the most fetches on their way at once and the most bytes their limits came to follow; tell the
+  leader's probes from them by their limit of zero. `#signEach` makes every object a fetch of its
+  own, and `TesseraShopFixture publishBlob:` a root too large for a share. The world's fault
+  `{ #holdFetchesOf. oid }` holds back every stager's fetch of that root until
+  `{ #releaseFetchesOf. oid }`, so that one fetch of an attempt is answered at once and another
+  later; the world's `observationLog` gives when each request for observations was made, in the
+  order of `requesterRecords`. `TesseraFetchWindowTest` is the example;
 - test a lookup at the identity authority (§1.2 rule 5, 'An OID that no home holds'): an OID
   that no home holds is one of a home the authority issued (`authority request: #createHome`)
   and reserved no range to, which the directory does not place (`TesseraLookupTest unheldHome`,

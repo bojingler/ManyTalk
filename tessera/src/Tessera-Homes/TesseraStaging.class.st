@@ -1,5 +1,7 @@
 "I am the staging of one attempt's declared dependencies at its home's leader (TESSERA §1.2 rules 3 to 8; TM5's slice 5b3), leader memory, not home state: never logged, checkpointed or moved, and losing me loses no information (rule 8). work holds what is left to fetch, each { oid. kind }, #read for an object of another home that a read declaration covers — a declared root, or a member a bundle omitted —, #test for one declared for testing alone; wanted keeps the strongest kind asked of each OID, so that nothing is fetched twice. outstanding maps the token of each fetch on its way to { oid. kind }. What arrived and verified is staged: members, the canonical OBJ bytes of each staged object by its OID; facts, a mutable object's #mutable or an immutable root's { #immutable. size } (rule 5, 'Staged facts'); records, the verification record of the statement that covered each (rule 5, 'Verification records'); used, the bytes the bound counts — each member its encoded size plus the profile's fact charge, each fact one charge (rule 6) —, of bound in all. placed is nil until I hold a staging place (rule 8), and from the start of my staging the number of my pass, which the wake of my staging deadline names (rule 6; TesseraHome stagingDeadline:), until my attempt leaves the queue to be evaluated or ends, or I give my place up to await publication (below). outcome is nil while I stage, #staged once nothing is left to fetch, no fetch is outstanding and no OID is awaited, or the response that ended my attempt: NotAdmitted(UnstagedDependency) — also at my deadline, which abandons every fetch still outstanding, unless I may await publication past it (below) — or NotAdmitted(LimitExceeded(stagedBytes)) (rules 3 and 6). The home makes the fetches and verifies the answers (TesseraHome fetchNextFor:, fetched:token:); a reply whose token I do not await, a reply to an abandoned fetch among them, is discarded unread (awaits:).
 
+The fetch window (rule 6, 'Evidence awaiting verification': 'An attempt's staging has at most the fetch window of replies unanswered or unverified at one time'; 'The bound': 'The limits of an attempt's fetches together never exceed it'; TM5's slice 5e5c): up to the profile's fetch window of my fetches are on their way at once (hasRoomIn:), a reply being verified as it is received. limits keeps the byte limit each of them named, by its token (sent:token:limit:, limitOf:), so that what the bound has left less those limits (unreserved) is what further fetches for reading may name: a share of it, divided among the fetches I may make now — the room left in the window, or my work for reading where it is less —, all of it where one fetch is all I may make (limitFor:window:). A root that a verified statement shows too large for its fetch's limit, but not for what the bound has left, is fetched again first, with a limit no smaller than its size and the fact charge (needs, need:bytes:kind:); it waits for the replies on their way to free as much (putBack:), and ends my attempt with NotAdmitted(LimitExceeded(stagedBytes)) once what the bound has left is smaller (exceedsBound:). With a window of one, a fetch for reading names all that the bound has left.
+
 The parts of a hold (rule 8, 'What a hold lasts'; TM5's slice 5d1): queuedAt, takenAt and endedAt are the leader's monotonic timer, in microseconds, when my attempt came to wait for a place (queuedAt:), when I took one (takePlace:at:) and when my fetching ended (endWith:at:), each nil where the home's log port has no timer (TesseraLocalLogPort reading). holdReleasedAt: answers the record of my hold once my place is given up, { pass. queued. taken. ended. released. outcome. members }: fetching runs from taken to ended, waiting ready and the evaluation from ended to released, and the wait for a place from queued to taken; outcome is #staged or the reason of the response that ended me, members the number of objects staged.
 
 Awaiting publication (rule 5, 'An object under whose OID nothing is published'; §2.3, 'Observations of publication'; TM5's slice 5e2): began is the token of my first pass, the queue's (takePlace:), so that an answer serves me only where its request was sent after my staging began (beganBefore:). unpublished maps each OID that a supplier's reply found unpublished, and for which no answer has come, to its home. Once nothing is left that I know to fetch from that home — no work of it and no fetch of it outstanding —, I await every such OID of it at once (awaitedFrom:, awaitedHomes), and my staging is not complete while I await any (isAwaiting). An answer that shows an OID unpublished or spent is staged as the fact { #answered. code. home. revision } at one fact charge (answered:code:home:revision:record:, answerOf:), which covers the OID for reading and for testing and on which the decision at the serialization point rests; one that shows it published puts it back into work (published:home:revision:record:). revisions keeps, for each home, the highest revision at which an answer showed an object of it published, which every later fetch from that home names as its least revision (leastRevisionFor:), so that no supplier lagging the answer is asked.
@@ -14,7 +16,7 @@ Records of answers and a rise of the floor (rule 5, 'Records of answers', 'Verif
 Class {
 	#name : #TesseraStaging,
 	#superclass : #IdentityObject,
-	#instVars : [ 'work', 'wanted', 'outstanding', 'members', 'facts', 'records', 'bound', 'used', 'placed', 'outcome', 'queuedAt', 'takenAt', 'endedAt', 'began', 'unpublished', 'revisions', 'declines', 'declared', 'parked', 'answeredMark', 'lookups', 'lookedUp', 'answerRecords' ],
+	#instVars : [ 'work', 'wanted', 'outstanding', 'members', 'facts', 'records', 'bound', 'used', 'placed', 'outcome', 'queuedAt', 'takenAt', 'endedAt', 'began', 'unpublished', 'revisions', 'declines', 'declared', 'parked', 'answeredMark', 'lookups', 'lookedUp', 'answerRecords', 'limits', 'needs' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -43,6 +45,7 @@ TesseraStaging >> endWith: anOutcome [
 	outcome ifNotNil: [ ^ self ].
 	outcome := anOutcome.
 	outstanding := Dictionary new.
+	limits := Dictionary new.
 	work := OrderedCollection new
 ]
 
@@ -101,7 +104,8 @@ TesseraStaging >> outcome [
 
 { #category : #fetching }
 TesseraStaging >> received: aToken [
-	"The { oid. kind } of the fetch named aToken, which no longer waits."
+	"The { oid. kind } of the fetch named aToken, which no longer waits; the limit it named is free again (limitOf:)."
+	limits removeKey: aToken ifAbsent: [ nil ].
 	^ outstanding removeKey: aToken
 ]
 
@@ -117,16 +121,13 @@ TesseraStaging >> remaining [
 	^ (bound - used) max: 0
 ]
 
-{ #category : #fetching }
-TesseraStaging >> sent: aWork token: aToken [
-	outstanding at: aToken put: aWork
-]
-
 { #category : #initialization }
 TesseraStaging >> setWork: someWork bound: aByteCount [
 	work := OrderedCollection new.
 	wanted := Dictionary new.
 	outstanding := Dictionary new.
+	limits := Dictionary new.
+	needs := Dictionary new.
 	members := Dictionary new.
 	facts := Dictionary new.
 	records := Dictionary new.
@@ -385,6 +386,7 @@ TesseraStaging >> closedAt: aReading [
 		ifFalse: [ { placed. queuedAt. takenAt. endedAt ifNil: [ aReading ]. aReading. #ClosedSession. members size } asReadOnlyCopy ].
 	outcome := #closed.
 	outstanding := Dictionary new.
+	limits := Dictionary new.
 	work := OrderedCollection new.
 	unpublished := Dictionary new.
 	lookups := Dictionary new.
@@ -456,7 +458,7 @@ TesseraStaging >> lookedUp: anOid home: aHome ownHome: anOwnHome record: aRecord
 
 { #category : #awaiting }
 TesseraStaging >> parkAt: aReading as: aReason [
-	"Give up my place at aReading of the leader's monotonic timer and what I staged, keeping my position, began, my answers — the facts { #answered. … }, revisions, their records and the OIDs still awaited — and declared (§1.2 rule 5, 'Not a fetch, and not bounded by the deadline'; TM5's slices 5e3a and 5e4b). The fetches still out are abandoned, their replies discarded unread. Answers the record of the hold given up (holdReleasedAt:), its outcome aReason."
+	"Give up my place at aReading of the leader's monotonic timer and what I staged, keeping my position, began, my answers — the facts { #answered. … }, revisions, their records and the OIDs still awaited — and declared (§1.2 rule 5, 'Not a fetch, and not bounded by the deadline'; TM5's slices 5e3a and 5e4b). The fetches still out are abandoned, their replies discarded unread, and what statements showed roots to need is forgotten with the bytes staged. Answers the record of the hold given up (holdReleasedAt:), its outcome aReason."
 	| record kept |
 	endedAt := aReading.
 	record := { placed. queuedAt. takenAt. endedAt. aReading. aReason. members size } asReadOnlyCopy.
@@ -466,6 +468,8 @@ TesseraStaging >> parkAt: aReading as: aReason [
 	members := Dictionary new.
 	records := Dictionary new.
 	outstanding := Dictionary new.
+	limits := Dictionary new.
+	needs := Dictionary new.
 	work := OrderedCollection new.
 	wanted := Dictionary new.
 	declines := Dictionary new.
@@ -552,4 +556,61 @@ TesseraStaging >> answerRecordOf: anOid [
 TesseraStaging >> began [
 	"The token of my first pass, the queue's (takePlace:), or nil before my staging began: a request whose token is higher was sent after it began (beganBefore:), and its record names me with it (TesseraHome oidsAwaitedBy:; TM5's slice 5e5b)."
 	^ began
+]
+
+{ #category : #fetching }
+TesseraStaging >> sent: aWork token: aToken limit: aLimit [
+	"A fetch of aWork { oid. kind } is on its way, named aToken, with the byte limit aLimit, which stays reserved until its reply is received (unreserved; rule 6, 'The bound'; TM5's slice 5e5c)."
+	outstanding at: aToken put: aWork.
+	limits at: aToken put: aLimit
+]
+
+{ #category : #fetching }
+TesseraStaging >> limitOf: aToken [
+	"The byte limit the fetch named aToken named, 0 where none is on its way under it (TM5's slice 5e5c)."
+	^ limits at: aToken ifAbsent: [ 0 ]
+]
+
+{ #category : #fetching }
+TesseraStaging >> unreserved [
+	"What the bound has left less the limits of my fetches on their way: what further fetches may name, so that the limits of my fetches together never exceed the bound (rule 6, 'The bound'; TM5's slice 5e5c)."
+	^ (self remaining - (limits inject: 0 into: [ :sum :each | sum + each ])) max: 0
+]
+
+{ #category : #fetching }
+TesseraStaging >> hasRoomIn: aWindow [
+	"Whether a further fetch keeps my replies unanswered or unverified within aWindow, the profile's fetch window (rule 6, 'Evidence awaiting verification'; TM5's slice 5e5c). A reply is verified as it is received, so the fetches on their way are what counts."
+	^ outstanding size < aWindow
+]
+
+{ #category : #fetching }
+TesseraStaging >> limitFor: anOid window: aWindow [
+	"The byte limit of my next fetch for reading, of anOid, or nil where it must wait for the replies on their way (rule 6, 'The bound': 'The limits of an attempt's fetches together never exceed it'; TM5's slice 5e5c): what is unreserved, divided among the fetches I may make now — the room left in aWindow, or this fetch and the rest of my work for reading where that is less —, and no less than what a statement showed anOid's root to need (needs). Where the share comes to nothing, all that is unreserved when no fetch is on its way, so that a root that does not fit what the bound has left is answered by its size, and nil otherwise."
+	| free need ways share |
+	free := self unreserved.
+	need := needs at: anOid ifAbsent: [ 0 ].
+	need > free ifTrue: [ ^ nil ].
+	ways := (aWindow - outstanding size) min: (work select: [ :each | each last = #read ]) size + 1.
+	share := free // (ways max: 1).
+	share = 0 ifTrue: [ ^ outstanding isEmpty ifTrue: [ free ] ifFalse: [ nil ] ].
+	^ share max: need
+]
+
+{ #category : #fetching }
+TesseraStaging >> need: anOid bytes: aByteCount kind: aKind [
+	"A verified statement showed anOid's root too large for the limit of the fetch it answered, not for what the bound has left: the root needs a limit of aByteCount, its size and the fact charge, and is fetched again first (limitFor:window:; rule 5, 'An object that does not fit a fetch'; TM5's slice 5e5c)."
+	needs at: anOid put: aByteCount.
+	work addFirst: { anOid. aKind } asReadOnlyCopy
+]
+
+{ #category : #fetching }
+TesseraStaging >> exceedsBound: anOid [
+	"Whether a verified statement showed anOid's root, not yet staged, to need more than what the bound has left (need:bytes:kind:): the statement that establishes NotAdmitted(LimitExceeded(stagedBytes)) (rule 6, 'The bound'; TM5's slice 5e5c)."
+	^ (needs at: anOid ifAbsent: [ 0 ]) > self remaining and: [ (self isStagedOid: anOid) not ]
+]
+
+{ #category : #fetching }
+TesseraStaging >> putBack: aWork [
+	"aWork { oid. kind } waits, first of what is left to fetch, for the replies on their way to free the limit it needs (limitFor:window:; TM5's slice 5e5c)."
+	work addFirst: aWork
 ]

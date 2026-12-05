@@ -3467,7 +3467,9 @@ at its position for one of the profile's four staging places (`TesseraProfile st
 given in the order of positions (`TesseraAttemptQueue placesFor:`), and the queue serves the
 ready group with the earliest position (`next`; §2.5 claim 2), a group that stages nothing being
 ready at once. The stager makes one fetch at a time: a read with what the staged-byte bound has
-left as its limit, so that the limits never sum past the bound, a test with a limit of zero. A
+left as its limit, so that the limits never sum past the bound, a test with a limit of zero
+(*amended 2026-12-05 by slice 5e5c:* up to the fetch window of 16 at once, a read naming a share of
+what the bound has left less the limits of the fetches on their way). A
 fetch goes through the log port (`fetch:home:token:`): in the world to the replica of the fetched
 object's home on the stager's own voter, as a delivery, its answer coming back as an event
 (`#fetched`, `worldFetched:token:`); TM1's one-replica log and a node's process answer
@@ -3609,7 +3611,8 @@ evaluations between (L2253 without probes: 1,980 ms against a bound of 2,000 ms)
 supplier never answers take places in turn, each for no longer than the deadline, under retries too,
 while keys of a healthy home commit behind them (L2248–L2251). Each case writes what it measured to
 the Transcript beside the deadline (L2238, L2253, L2263). One fetch of an attempt is outstanding at
-a time, within the profile's fetch window of 16, and a reply carries one statement, within its
+a time, within the profile's fetch window of 16 (*amended 2026-12-05 by slice 5e5c:* up to 16 at
+once), and a reply carries one statement, within its
 evidence bound of 4 KiB. A place goes to the next attempt when the turn that held it is over, after
 its entry resolved, where rule 8 lets it go when the evaluation ends; a hold's record shows the
 difference as the time from its staging's end to its release. Not yet: probes and early shedding
@@ -3930,4 +3933,32 @@ delivered while earlier keys were undecided, one for each reply and none into a 
 `giveWay` would shed the latest attempt awaiting publication), the earlier attempts' rounds were
 those of the run without them, and no request that named a newcomer left out an earlier attempt.
 The runs take 1,992, 2,841 and 4,107 events. The scales are in `tessera/docs/profile.md`. Not yet:
-the fetch window (5e5c).
+the fetch window (5e5c), *done 2026-12-05:* see the next note.
+
+**Slice 5e5c, the fetch window (2026-12-05).** §1.2 rule 6, 'Evidence awaiting verification' and
+'The bound'; rule 5, 'An object that does not fit a fetch' and 'When an attempt comes to wait'; §7.2
+L2295. A staging made one fetch at a time; it now keeps up to the profile's fetch window of 16 on
+their way (`TesseraProfile fetchWindow`; Appendix A: "At most 16 replies of one attempt's staging
+unanswered or unverified at one time", a value a gate run does not scale). A reply is verified in
+the turn that receives it, so the fetches on their way are what the window counts; a probe is the
+leader's, not a staging's, and does not count. The difficulty is the bound: "The limits of an
+attempt's fetches together never exceed it". With one fetch, a read named all that the bound had
+left. Now the staging keeps the limit of each fetch on its way (`limits`), and a read names a share
+of what the bound has left less those limits, divided among the fetches it may make now — the room
+left in the window, or its work for reading where that is less —, so that a fetch made alone still
+names everything (`limitFor:window:`). A share has a cost: a root larger than its share, and not
+than the bound, is answered with its size, which rule 6 lets establish `LimitExceeded(stagedBytes)`
+only against what the bound has left. Such a root is fetched again first, with a limit no smaller
+than its size and the fact charge (`needs`), once the replies on their way have freed that much;
+once what the bound has left is smaller, the statement establishes the refusal (`exceedsBound:`).
+The stager also checks now that a bundle's members, each at its size and the fact charge, come to no
+more than the fetch's limit, which was safe to leave out only while the limit was all that the bound
+had left. What the window buys is time against the deadline: a closure of 182 objects from a
+supplier that signs one member to a reply, each learned from the one before, took replies of 1,994
+ms in all and was staged in 158 ms under a deadline of 1 s. L2295 needs one fetch of an attempt
+answered later than another, so the simulated world holds back the fetches of one root (`{
+#holdFetchesOf. oid }` until `{ #releaseFetchesOf. oid }`). With X2's fetch held, the key that
+declares X1 and X2 is named only once X2 is answered, 301 ms after X1, and the large binding of 40
+OIDs, fetched 16 at a time, only once its fortieth fetch is answered; each is named whole, in one
+request, at a stager whose k is 40, the large binding's. Not yet: L2301, more than a request holds
+at the gate staging scale.

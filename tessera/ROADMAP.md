@@ -40,7 +40,9 @@ Appendix B are beyond this plan's horizon.
   under a full queue, with the ledger's ticks while an entry waits and retirements counted among
   the entries (5e5a), and more than one request to a home, each naming whole attempts in the
   order of positions, as many as fit, with `k` at 478 and a configuration value and each
-  attempt's round reported (5e5b). Next: the fetch window (5e5c).
+  attempt's round reported (5e5b), and the fetch window, up to 16 fetches of a staging at once
+  within the bound, a root too large for its share fetched again (5e5c, L2295). Next: more than a
+  request holds at the gate staging scale (L2301).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
