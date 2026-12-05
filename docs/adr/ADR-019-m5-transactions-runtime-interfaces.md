@@ -497,7 +497,9 @@ cancellation point (F-34.3-009, F-34.3-195).
   publishes its chunk's top). The cost — the chunk table's and the open-attempts map's locks once
   per quantum — falls on processes in attempts only; a resumption may leave a partly used chunk of
   `ATTEMPT_CHUNK_WORDS` (1024 words) behind until the next collection. Carrying the open chunk in
-  the record across resumptions is an optimisation the measurement may ask for (D.9).
+  the record across resumptions is an optimisation the measurement may ask for (D.9). *Since slice
+  WS-J3a* (its amendment below) the worker that detaches a label keeps its open chunk, and the
+  label's next attach there, before a collection, continues in it.
 
 **B.9 Contention management and opacity (§16.3).**
 
@@ -595,7 +597,9 @@ for the attempt: region creation, conversion and transfer are refused inside it 
   attempt's, a borrower's included (D.3, J.6).
 - The attempt's own allocations are recognised by address: the record keeps its chunks' address
   ranges (`Attempt.chunks`, refreshed after a collection, which moves them), so the `InAttempt`
-  paths test "allocated by this attempt" with a range check. Such an object is written in place
+  paths test "allocated by this attempt" with a range check (since slice WS-J3a the range of the
+  last hit, then a binary search over the ranges, which the heap answers in address order; its
+  amendment below). Such an object is written in place
   and read plainly, and needs no undo entry, since a discard takes it away.
 - An undo entry is `(target, unit, old)`: the object, the physical unit — a pointer slot, or the
   64-bit word of a byte or word object that a byte or word write changes — and its old contents,
@@ -2341,7 +2345,8 @@ Questions with defaults that need no decision unless a stream raises them:
 12. Images keep region 0 as their only shared region (J.8) until a boot-time use of §4.9.2 needs
     more.
 13. A resumed attempt opens a fresh chunk (B.8), and the undo filter has 64 entries (C.2): both
-    stay simple until D.9 measures them.
+    stay simple until D.9 measures them. *The first answered by slice WS-J3a* (its amendment
+    below): a resumed attempt continues in its chunk on the worker that detached it.
 
 Corpus choices, marked where they appear and open to the administrator's taste without changing the
 design: `Transaction` as the receiver and its `isActive` and `afterCommit:` (B.1), `SharedRegion >>

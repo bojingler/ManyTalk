@@ -11,6 +11,13 @@
 //! worker at a time, which the map of open labels and its [`AttemptError::StillOpen`] guards
 //! assume.
 //!
+//! **A label's TLAB across its detach** (ADR-019 B.8 as amended by slice WS-J3a): a worker keeps
+//! the allocation frames of the last [`DETACHED_TLABS`] labels it detached, and a label attached
+//! again on that worker before a collection continues in the chunk it left, its next chunk's size
+//! doubling on, instead of opening a fresh first chunk at every quantum: so an attempt holds few
+//! chunks, and its record few ranges (`mt_process::attempt::ChunkRanges`), however often its
+//! process is taken and left.
+//!
 //! The fast path of [`Heap::alloc_with`] is a compare against the TLAB end, two header stores and
 //! the fill: no atomic beyond the plain stores into the reserved words. The slow path takes a
 //! fresh chunk off the active space's bump pointer (one `fetch_add`-style CAS per chunk) and
@@ -230,6 +237,19 @@ impl Frame {
     }
 }
 
+/// How many detached labels' allocation frames a worker keeps (ADR-019 B.8 as amended by slice
+/// WS-J3a; [`WorkerState::detached`]): an attempt's label and up to three open `atomicNested:`
+/// layers' labels, which a run's end detaches together and the process's next run attaches again.
+pub(crate) const DETACHED_TLABS: usize = 4;
+
+/// A label's allocation frame as its detach left it (slice WS-J3a), and the collection count its
+/// chunk was opened under.
+#[derive(Clone, Copy, Debug)]
+struct Detached {
+    frame: Frame,
+    collections: u64,
+}
+
 /// Per-worker state: identity-hash stream, ID block and attempt stack (bottom = committed).
 pub(crate) struct WorkerState {
     hash_state: u64,
@@ -239,6 +259,11 @@ pub(crate) struct WorkerState {
     /// How many times this worker changed what an attempt's chunks are: a chunk opened for an
     /// attempt's frame, an attempt attached or detached ([`Heap::attempt_stamp`], ADR-019 C.2).
     attempt_changes: u64,
+    /// The allocation frames of the labels this worker detached last, most recent first (ADR-019
+    /// B.8 as amended by slice WS-J3a): [`Heap::end_attempt`] keeps a frame that holds a chunk,
+    /// and the label's next attach on this worker resumes it ([`Heap::resume_tlab`]). A fixed
+    /// array, so the detach stays allocation-free; emptied with the TLABs after a collection.
+    detached: [Option<Detached>; DETACHED_TLABS],
 }
 
 /// When the chunks of the attempts a worker allocates for last changed (ADR-019 C.2, B.8): the
@@ -269,6 +294,7 @@ impl WorkerState {
             block_end: 0,
             frames: vec![Frame::fresh(None, usize::MAX)],
             attempt_changes: 0,
+            detached: [None; DETACHED_TLABS],
         }
     }
 
@@ -295,13 +321,33 @@ impl WorkerState {
         Ok(self.block_next - 1)
     }
 
-    /// Every TLAB is gone (after a collection): the next allocation opens a fresh chunk.
+    /// Every TLAB is gone (after a collection): the next allocation opens a fresh chunk, and no
+    /// detached label's frame is resumed.
     pub(crate) fn forget_chunks(&mut self) {
         for f in &mut self.frames {
             f.chunk = None;
             f.top = 0;
             f.end = 0;
         }
+        self.detached = [None; DETACHED_TLABS];
+    }
+
+    /// Keeps `frame`, just detached, as the most recent of [`WorkerState::detached`]; the oldest
+    /// kept falls out. Allocation-free.
+    fn keep_detached(&mut self, frame: Frame, collections: u64) {
+        self.detached.rotate_right(1);
+        self.detached[0] = Some(Detached { frame, collections });
+    }
+
+    /// Takes the frame kept for `label`, if any.
+    fn take_detached(&mut self, label: AttemptId) -> Option<Detached> {
+        let k = self
+            .detached
+            .iter()
+            .position(|d| d.is_some_and(|d| d.frame.attempt == Some(label)))?;
+        let kept = self.detached[k].take();
+        self.detached[k..].rotate_left(1);
+        kept
     }
 
     pub(crate) fn current(&self) -> &Frame {
@@ -665,8 +711,10 @@ impl Heap {
     /// interpreter attaches it when its process enters it and whenever the executor takes the
     /// process, and detaches it whenever the run ends — a yield, a park, a settlement — and
     /// before it commits or discards (ADR-019 B.8). So another process on the worker never
-    /// allocates into the attempt's chunks, and a resumed attempt opens a fresh chunk with its
-    /// label on whichever worker runs it. Its first chunk has [`ATTEMPT_CHUNK_WORDS`] words, a
+    /// allocates into the attempt's chunks. A label attached again on the worker that detached it
+    /// last, before a collection, continues in the chunk it left, its next chunk's size doubling
+    /// on ([`Heap::end_attempt`], slice WS-J3a); on another worker, or after a collection, it
+    /// opens a fresh chunk with its label. Its first chunk has [`ATTEMPT_CHUNK_WORDS`] words, a
     /// closed child's label's [`NESTED_CHUNK_WORDS`] ([`Heap::begin_nested_attempt`]).
     ///
     /// A label is open on one worker at a time (ADR-020 A.5): debug builds assert that it is
@@ -711,13 +759,15 @@ impl Heap {
         self.open_label(worker, id, LEVEL0_CHUNK_WORDS);
     }
 
-    /// Pushes `label`'s allocation frame, whose first chunk takes `first_chunk_words`, and
+    /// Pushes `label`'s allocation frame — the one its last detach on this worker left
+    /// ([`Heap::resume_tlab`]), or a fresh one whose first chunk takes `first_chunk_words` — and
     /// records the label open on this worker (debug builds: open nowhere else, ADR-020 A.5).
     fn open_label(&mut self, worker: WorkerId, label: AttemptId, first_chunk_words: usize) {
         debug_assert_eq!(worker, self.worker);
-        self.state
-            .frames
-            .push(Frame::fresh(Some(label), first_chunk_words));
+        let frame = self
+            .resume_tlab(label)
+            .unwrap_or_else(|| Frame::fresh(Some(label), first_chunk_words));
+        self.state.frames.push(frame);
         self.state.attempt_changes += 1;
         let previous = mt_core::sync::lock(&self.shared.open_attempts).insert(label, self.worker);
         debug_assert!(
@@ -729,9 +779,37 @@ impl Heap {
         );
     }
 
+    /// The allocation frame `label` left on this worker at its last detach, if the label may
+    /// continue in it (ADR-019 B.8 as amended by slice WS-J3a): no collection since — a
+    /// collection rebuilds the chunk table, and [`WorkerState::forget_chunks`] empties the kept
+    /// frames —, and its chunk, read under the table's lock, still the label's, not discarded,
+    /// with the top and end the detach left. No other allocator can have used the chunk's rest
+    /// meanwhile: a chunk is the TLAB of one frame, a label is open on one worker at a time
+    /// (ADR-020 A.5), and a detached frame is kept by the one worker that detached it. A relabel
+    /// or a discard of the label in between fails the check (a label is never opened again after
+    /// either, but a test may reuse an id); so does an id reused after a collection's rebuild.
+    /// The lock is taken only when a frame was kept for the label: a label's first attach takes
+    /// none.
+    fn resume_tlab(&mut self, label: AttemptId) -> Option<Frame> {
+        let kept = self.state.take_detached(label)?;
+        let ci = kept.frame.chunk?;
+        if kept.collections != self.shared.collections() {
+            return None;
+        }
+        let table = mt_core::sync::lock(&self.shared.chunks);
+        let c = table.chunks.get(ci)?;
+        (c.attempt == Some(label)
+            && !c.discarded
+            && c.top == kept.frame.top
+            && c.end == kept.frame.end)
+            .then_some(kept.frame)
+    }
+
     /// Closes the worker's current attempt, which must be `attempt`; its chunks keep their label
-    /// until [`Heap::commit_attempt`] or [`Heap::discard_attempt`] decides their fate.
-    /// Allocation-free (a rollback detaches inside a `NoAllocZone`, ADR-019 B.7).
+    /// until [`Heap::commit_attempt`] or [`Heap::discard_attempt`] decides their fate. Its frame,
+    /// when it holds a chunk, is kept for the label's next attach on this worker (ADR-019 B.8 as
+    /// amended by slice WS-J3a; [`Heap::begin_attempt`]). Allocation-free (a
+    /// rollback detaches inside a `NoAllocZone`, ADR-019 B.7).
     pub fn end_attempt(
         &mut self,
         worker: WorkerId,
@@ -747,6 +825,8 @@ impl Heap {
                 if let Some(c) = table.chunks.get_mut(ci) {
                     c.top = frame.top;
                 }
+                drop(table);
+                self.state.keep_detached(frame, self.collections_seen);
             }
             mt_core::sync::lock(&self.shared.open_attempts).remove(&attempt);
             Ok(())
@@ -1080,11 +1160,11 @@ mod tests {
         // Slice WS-F4.3 (ADR-020 A.5, D.4): a family's candidates open chunks while their
         // predecessors still run, so a member's chunks can lie below, between and above the
         // chunks its parent's label received from earlier establishments. Here a parent and two
-        // children take turns on one worker, each turn opening a fresh chunk (a label attached
-        // anew opens one), so their positions interleave; each child is relabelled into the
-        // parent, the second one first. The parent's list stays sorted and agrees with the table,
-        // its ranges are the scan's in address order, and every object of either child lies in
-        // them.
+        // children take turns on one worker, each opening its next chunk in its turns once the
+        // last is full (a label attached again continues in the chunk it left, slice WS-J3a), so
+        // their positions interleave; each child is relabelled into the parent, the second one
+        // first. The parent's list stays sorted and agrees with the table, its ranges are the
+        // scan's in address order, and every object of either child lies in them.
         let (parent, c1, c2) = (AttemptId(31), AttemptId(32), AttemptId(33));
         let labels = [parent, c1, c2];
         let mut h = heap(1);
@@ -1103,6 +1183,15 @@ mod tests {
             alloc(&mut h, &mut roots, 1);
         }
         check(&h, &labels, "after the turns");
+        {
+            let table = h.shared.chunks.lock().unwrap();
+            let (p, c1s, c2s) = (table.label(parent), table.label(c1), table.label(c2));
+            let between = |c: &[usize]| c.iter().any(|&x| x > p[0] && x < p[p.len() - 1]);
+            assert!(
+                between(c1s) && between(c2s),
+                "the turns interleave the positions: {p:?} {c1s:?} {c2s:?}"
+            );
+        }
         let before = (scanned(&h, parent).len(), scanned(&h, c2).len());
         assert_eq!(h.commit_attempt(c2, Some(parent)), Ok(before.1));
         check(&h, &labels, "after the second child's relabel");
@@ -1125,6 +1214,240 @@ mod tests {
         assert_eq!(h.commit_attempt(parent, None).map(|n| n > 0), Ok(true));
         check(&h, &labels, "after the commit");
         assert_eq!(h.open_attempt(), None);
+    }
+
+    /// The chunk holding the object `roots[k]`, as the table says.
+    fn chunk_of_object(heap: &Heap, roots: &RootSet, k: usize) -> Chunk {
+        let i = heap.shared.index(roots[k]);
+        heap.chunks()
+            .into_iter()
+            .find(|c| c.contains(i))
+            .expect("every object lies in a chunk")
+    }
+
+    /// The chunks labelled `label`, not discarded.
+    fn label_chunks(heap: &Heap, label: AttemptId) -> usize {
+        heap.chunks()
+            .iter()
+            .filter(|c| c.attempt == Some(label) && !c.discarded)
+            .count()
+    }
+
+    #[test]
+    fn a_label_attached_again_continues_in_the_chunk_it_left() {
+        // ADR-019 B.8 as amended by slice WS-J3a: a run's end detaches the attempt and the next
+        // run attaches it again, but on the same worker and before a collection the label
+        // continues in the chunk its detach left — another process's committed allocations in
+        // between change nothing —, so 60 runs of one small object each fill one first chunk
+        // (they opened 60 before), and runs that fill chunks open them at the doubling sizes a
+        // single run would. Under collector stress a run that follows a collection opens a fresh
+        // chunk, as before; the assertions are made across runs without one.
+        let label = AttemptId(51);
+        let mut h = heap(1);
+        let mut roots = RootSet::new();
+        h.begin_attempt(W0, label);
+        let mut last = alloc(&mut h, &mut roots, 4);
+        h.end_attempt(W0, label).unwrap();
+        for _ in 0..60 {
+            alloc(&mut h, &mut roots, 3);
+            let collections = h.collections();
+            let left = chunk_of_object(&h, &roots, last);
+            h.begin_attempt(W0, label);
+            let k = alloc(&mut h, &mut roots, 4);
+            h.end_attempt(W0, label).unwrap();
+            if h.collections() == collections {
+                let c = chunk_of_object(&h, &roots, k);
+                assert_eq!(
+                    (c.start, c.end, c.attempt),
+                    (left.start, left.end, Some(label)),
+                    "the run continued in the chunk the last one left"
+                );
+                assert_eq!(
+                    h.shared.index(roots[k]),
+                    left.top,
+                    "right after the last run's object"
+                );
+            }
+            last = k;
+        }
+        if h.collections() == 0 {
+            assert_eq!(label_chunks(&h, label), 1, "60 runs, one first chunk");
+        }
+        // Runs of 300 words each: the chunks they open double as one long run's would.
+        let mut seen: Vec<(usize, usize)> = Vec::new();
+        let collections = h.collections();
+        for _ in 0..40 {
+            h.begin_attempt(W0, label);
+            for _ in 0..30 {
+                let k = alloc(&mut h, &mut roots, 8);
+                let c = chunk_of_object(&h, &roots, k);
+                if !seen.contains(&(c.start, c.end)) {
+                    seen.push((c.start, c.end));
+                }
+            }
+            h.end_attempt(W0, label).unwrap();
+            alloc(&mut h, &mut roots, 2);
+        }
+        if h.collections() == collections {
+            let sizes: Vec<usize> = seen.iter().map(|&(s, e)| e - s).collect();
+            let cap = h.chunk_words();
+            assert!(
+                sizes.windows(2).all(|w| w[1] == (w[0] * 2).min(cap)),
+                "doubling across the runs: {sizes:?}"
+            );
+            assert!(sizes.len() <= 6, "12 000 words in a few chunks: {sizes:?}");
+        }
+        check(&h, &[label], "after the runs");
+        h.discard_attempt(label).unwrap();
+        check(&h, &[label], "after the discard");
+    }
+
+    #[test]
+    fn a_kept_frame_is_resumed_only_where_it_may_be() {
+        // ADR-019 B.8 as amended by slice WS-J3a: the frame a detach kept is resumed only on the
+        // worker that kept it, before a collection, while its chunk is still the label's and
+        // undiscarded; the kept frames are a fixed few, the oldest falling out; an attempt's
+        // label and its layers' labels, detached innermost first and attached outermost first,
+        // all continue.
+        let mut h = heap(1);
+        let mut roots = RootSet::new();
+        let run = |h: &mut Heap, roots: &mut RootSet, labels: &[AttemptId]| {
+            for &label in labels {
+                h.begin_nested_attempt(W0, label);
+            }
+            let k = alloc(h, roots, 2);
+            for &label in labels.iter().rev() {
+                h.end_attempt(W0, label).unwrap();
+            }
+            k
+        };
+        // A collection between two runs: the second opens a fresh chunk.
+        let a = AttemptId(61);
+        let first = run(&mut h, &mut roots, &[a]);
+        h.collect(&mut [&mut roots]);
+        let survived = chunk_of_object(&h, &roots, first);
+        let next = run(&mut h, &mut roots, &[a]);
+        assert_ne!(
+            chunk_of_object(&h, &roots, next).start,
+            survived.start,
+            "after a collection a fresh chunk"
+        );
+        assert_eq!(h.attempt_of(roots[next]), Some(a));
+        // A relabel or a discard in between: a run under the same id (only a test reuses one)
+        // opens a fresh chunk of its own, never the one now committed or discarded.
+        let b = AttemptId(62);
+        let committed = run(&mut h, &mut roots, &[b]);
+        h.commit_attempt(b, None).unwrap();
+        let again = run(&mut h, &mut roots, &[b]);
+        assert_eq!(h.attempt_of(roots[committed]), None);
+        assert_eq!(h.attempt_of(roots[again]), Some(b), "a chunk of its own");
+        h.discard_attempt(b).unwrap();
+        let reused = run(&mut h, &mut roots, &[b]);
+        assert_eq!(h.attempt_of(roots[reused]), Some(b));
+        assert!(
+            !h.chunks()
+                .iter()
+                .any(|c| c.discarded && c.contains(h.shared.index(roots[reused]))),
+            "never in a discarded chunk"
+        );
+        h.discard_attempt(b).unwrap();
+        // The kept frames: five labels in turn, the first falls out; layers continue.
+        let labels: Vec<AttemptId> = (71..=75).map(AttemptId).collect();
+        let collections = h.collections();
+        let firsts: Vec<usize> = labels
+            .iter()
+            .map(|&l| run(&mut h, &mut roots, &[l]))
+            .collect();
+        let latest = run(&mut h, &mut roots, &[labels[4]]);
+        let oldest = run(&mut h, &mut roots, &[labels[0]]);
+        if h.collections() == collections {
+            assert_eq!(
+                chunk_of_object(&h, &roots, latest).start,
+                chunk_of_object(&h, &roots, firsts[4]).start,
+                "the most recently detached label continues"
+            );
+            assert_ne!(
+                chunk_of_object(&h, &roots, oldest).start,
+                chunk_of_object(&h, &roots, firsts[0]).start,
+                "the oldest kept frame fell out: a fresh chunk"
+            );
+        }
+        let nest = [AttemptId(81), AttemptId(82), AttemptId(83)];
+        let collections = h.collections();
+        let before: Vec<usize> = nest
+            .iter()
+            .map(|&l| {
+                h.begin_nested_attempt(W0, l);
+                alloc(&mut h, &mut roots, 2)
+            })
+            .collect();
+        for &l in nest.iter().rev() {
+            h.end_attempt(W0, l).unwrap();
+        }
+        let after: Vec<usize> = nest
+            .iter()
+            .map(|&l| {
+                h.begin_nested_attempt(W0, l);
+                alloc(&mut h, &mut roots, 2)
+            })
+            .collect();
+        for &l in nest.iter().rev() {
+            h.end_attempt(W0, l).unwrap();
+        }
+        if h.collections() == collections {
+            for (&b, &a) in before.iter().zip(&after) {
+                assert_eq!(
+                    chunk_of_object(&h, &roots, a).start,
+                    chunk_of_object(&h, &roots, b).start,
+                    "every label of the nest continues"
+                );
+            }
+        }
+        let mut all = vec![a];
+        all.extend(&labels);
+        all.extend(nest);
+        check(&h, &all, "after the runs");
+        for label in all {
+            h.discard_attempt(label).unwrap();
+        }
+        check(&h, &[], "after the discards");
+    }
+
+    #[test]
+    fn a_label_resumes_its_frame_only_on_the_worker_that_kept_it() {
+        // ADR-019 B.8 as amended by slice WS-J3a, ADR-020 A.5: worker 0 keeps the frame its
+        // detach left; the label's run on worker 1 opens a fresh chunk there; back on worker 0 it
+        // continues in worker 0's chunk, whose rest nobody used meanwhile.
+        let label = AttemptId(91);
+        let mut h0 = heap(2);
+        let mut roots = RootSet::new();
+        h0.begin_attempt(W0, label);
+        let first = alloc(&mut h0, &mut roots, 2);
+        h0.end_attempt(W0, label).unwrap();
+        let mut h1 = h0.shared().clone().attach(W1);
+        let mut roots1 = RootSet::new();
+        let collections = h0.collections();
+        let elsewhere = h0.idle(&mut [&mut roots], || {
+            h1.begin_attempt(W1, label);
+            let k = alloc(&mut h1, &mut roots1, 2);
+            h1.end_attempt(W1, label).unwrap();
+            k
+        });
+        drop(h1);
+        h0.begin_attempt(W0, label);
+        let back = alloc(&mut h0, &mut roots, 2);
+        h0.end_attempt(W0, label).unwrap();
+        if h0.collections() == collections {
+            let w0 = chunk_of_object(&h0, &roots, first);
+            assert_eq!(chunk_of_object(&h0, &roots, back).start, w0.start);
+            assert_ne!(
+                chunk_of_object(&h0, &roots1, elsewhere).start,
+                w0.start,
+                "worker 1 opened its own"
+            );
+        }
+        check(&h0, &[label], "after the runs");
+        h0.discard_attempt(label).unwrap();
     }
 
     #[test]
