@@ -1571,6 +1571,7 @@ mod tests {
             helpers: Helpers {
                 create_block: 0,
                 send: 0,
+                store: 0,
             },
             exit: 0,
             helper: 0,

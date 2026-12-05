@@ -634,7 +634,8 @@ flush's test. `MANYTALK_JIT_STRESS=exit`, a test setting, makes every entry poin
 exit stress). `MANYTALK_JIT_STATS` names a file (or `1` or `stderr`) to which the command appends,
 as it returns, one line of the JIT's counts — methods compiled and refused, entries, the sends
 made through the interpreter, inline caches filled, flushes, since slice WS-J3b1 the methods
-compiled for attempts and the entries into their code (`attempt_compiled`, `attempt_entries`),
+compiled for attempts, the entries into their code and their stores made through the runtime
+(`attempt_compiled`, `attempt_entries`, `helper_stores`),
 exits by cause and, since slice WS-J1c, the collections `MANYTALK_GC_STRESS` forced
 (`jit-stats: <the command line>: compiled=… attempt_entries=… exit_step_return=… gc_stress=…`)
 —, a reading beside the measurements (ADR-036 E.5) and what

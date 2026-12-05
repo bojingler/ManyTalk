@@ -330,6 +330,20 @@ struct Stub {
     charge: i32,
 }
 
+/// The out-of-line half of an `InAttempt` store whose object lies outside the window (slice
+/// WS-J3b1): the store helper's call, the object in `x0`; `charge` what ran since the last
+/// charge, the store included, which the call's side charges before it and gives back after a
+/// store, so that both sides join at `done` with the same charge pending.
+struct SlowStore {
+    label: Label,
+    done: Label,
+    pc: u32,
+    next: u32,
+    slot: u32,
+    pop: bool,
+    charge: u32,
+}
+
 /// What each instruction does to the operand stack: operands it takes, operands it leaves.
 fn stack_effect(ins: &Instruction) -> (u32, u32) {
     use Instruction as I;
@@ -443,6 +457,8 @@ struct Cx {
     /// The code's reserve: its deepest point plus one, which helper calls write into the context.
     reserve: u32,
     stubs: Vec<Stub>,
+    /// `InAttempt` stores' out-of-line halves (slice WS-J3b1).
+    slow_stores: Vec<SlowStore>,
     method_exit: Label,
     fatal: Label,
     /// The label of each `pc` that needs one (a jump's target or an entry point).
@@ -600,16 +616,38 @@ impl Cx {
     /// executes the instruction again and refills (refill-then-re-execute). Reads the slot into
     /// `x8`, or stores `x10` through the store site's helper.
     fn barrier(&mut self, n: u32, write: bool, miss: Label) {
+        self.barrier_in(n, write, miss, None, false);
+    }
+
+    /// [`barrier`](Self::barrier) for `InAttempt` code (slice WS-J3b1): a write's object tested
+    /// against the window before the store, outside it to `window`'s label (the store helper's
+    /// call, [`SlowStore`]); with `sealed`, a read of a completed value — a sealed binding's
+    /// (`pushGlobal`; `Tag::IMMUTABLE` is `Tag::VALUE`) — compares the attempt's code epoch
+    /// first, a change to `miss` (ADR-019 B.10, as `step::<InAttempt>` compares it).
+    fn barrier_in(
+        &mut self,
+        n: u32,
+        write: bool,
+        miss: Label,
+        window: Option<Label>,
+        sealed: bool,
+    ) {
         self.checked_object(n, miss);
         self.tag();
-        let a = &mut self.a;
-        let ok = a.label();
-        a.cmp_imm(R(5), Tag::VALUE.0);
+        let ok = self.a.label();
+        self.a.cmp_imm(R(5), Tag::VALUE.0);
         if write {
-            a.b_cond(Cond::Eq, miss);
+            self.a.b_cond(Cond::Eq, miss);
+        } else if sealed {
+            let other = self.a.label();
+            self.a.b_cond(Cond::Ne, other);
+            self.attempt_epoch_check(miss, R(6), R(7));
+            self.a.b(ok);
+            self.a.bind(other);
         } else {
-            a.b_cond(Cond::Eq, ok);
+            self.a.b_cond(Cond::Eq, ok);
         }
+        let a = &mut self.a;
         a.cmp_imm(R(5), Tag::RUNTIME.0);
         a.b_cond(Cond::Eq, miss);
         a.cmp_imm(R(5), IMAGE_SHARED_TAG);
@@ -626,10 +664,55 @@ impl Cx {
         a.bind(ok);
         let at = BODY + 8 * n;
         if write {
+            if let Some(slow) = window {
+                self.window(slow);
+            }
             self.emit_ref_store(R(10), R(1), at, miss);
         } else {
             self.ldr_any(R(8), R(1), at);
         }
+    }
+
+    /// `InAttempt` code's compare of the session's code epoch with its attempt's (ADR-019 B.10;
+    /// slice WS-J3b1), to `changed` where they differ; clobbers `t1` and `t2`.
+    fn attempt_epoch_check(&mut self, changed: Label, t1: R, t2: R) {
+        let a = &mut self.a;
+        a.ldr(t1, CTX, ctx!(code_epoch));
+        a.ldar(t1, t1);
+        a.ldr(t2, CTX, ctx!(attempt_epoch));
+        a.cmp(t1, t2);
+        a.b_cond(Cond::Ne, changed);
+    }
+
+    /// The window's test (slice WS-J3b1; ADR-019 C.2, C.3): the object in `x0` inside
+    /// `[own_lo, own_hi)` — the innermost label allocated it, a store needs no undo entry — or to
+    /// `slow`, the store helper's call; clobbers `x6` and `x7`.
+    fn window(&mut self, slow: Label) {
+        let a = &mut self.a;
+        a.ldr(R(6), CTX, ctx!(own_lo));
+        a.ldr(R(7), CTX, ctx!(own_hi));
+        a.cmp(R(0), R(6));
+        a.b_cond(Cond::Lo, slow);
+        a.cmp(R(0), R(7));
+        a.b_cond(Cond::Hs, slow);
+    }
+
+    /// An `InAttempt` store's out-of-line half (slice WS-J3b1), emitted after the code: its label,
+    /// which the window's test branches to, and the label after the store, where both halves
+    /// join. `slot` is the object's slot, `pop` whether the instruction pops.
+    fn slow_store(&mut self, pc: u32, next: u32, slot: u32, pop: bool) -> (Label, Label) {
+        let label = self.a.label();
+        let done = self.a.label();
+        self.slow_stores.push(SlowStore {
+            label,
+            done,
+            pc,
+            next,
+            slot,
+            pop,
+            charge: self.pending + 1,
+        });
+        (label, done)
     }
 
     /// `emit_ref_store` (B.5; ADR-030A T's name, ADR-033 B.9): a compiled store of the reference in
@@ -779,16 +862,8 @@ impl Cx {
     /// the callee's frame record pushed and a jump to its code; else the send helper.
     fn send(&mut self, next: u32, ordinal: u32, site: u32, kind: SendKind, arity: u32, depth: u32) {
         self.send_frame(next, ordinal);
-        let done = self.a.label();
-        if self.mode == CodeMode::InAttempt {
-            // Slice WS-J3b1, its first part: `InAttempt` code sends through the helper alone, the
-            // interpreter's `send_for_jit::<InAttempt>` comparing the attempt's code epoch first
-            // (ADR-019 B.10), no inline cache read or filled.
-            self.send_helper(kind, arity, NO_SITE, depth - arity, done);
-            self.a.bind(done);
-            return;
-        }
         let slow = self.a.label();
+        let done = self.a.label();
         let sup = matches!(kind, SendKind::Super(_));
         // The cache's slot.
         let a = &mut self.a;
@@ -848,6 +923,14 @@ impl Cx {
         a.ldar(R(6), R(6));
         a.cmp(R(5), R(6));
         a.b_cond(Cond::Ne, slow);
+        if self.mode == CodeMode::InAttempt {
+            // ADR-019 B.10 (slice WS-J3b1): the session's epoch against the attempt's, as
+            // `send_at::<InAttempt>` compares first; a change goes to the helper, whose send
+            // retries the attempt.
+            a.ldr(R(5), CTX, ctx!(attempt_epoch));
+            a.cmp(R(5), R(6));
+            a.b_cond(Cond::Ne, slow);
+        }
         // The method and its bytecodes, two words of the code table's weak array, not cleared.
         a.ldr_w(R(7), R(3), ic!(index));
         a.ldr(R(8), CTX, ctx!(methods_len));
@@ -1220,26 +1303,6 @@ fn exit_cause(ins: &Instruction, temps: usize, literals: usize) -> Option<u32> {
     }
 }
 
-/// The instructions `InAttempt` code leaves to the interpreter (slice WS-J3b1, its first part),
-/// with their exit's cause: where `step::<InAttempt>` does more than `step::<Plain>` — the code
-/// epoch compared at a backward jump and at a sealed binding's read (ADR-019 B.10), an owned
-/// store through the attempt's ownership test and undo log (C.2, C.3) —, executed by the
-/// interpreter's `step::<InAttempt>`. Every one is followed by an entry point (`can_miss`, a
-/// backward jump's target), so compiled code takes the next instruction over at once.
-fn attempt_exit(ins: &Instruction) -> Option<u32> {
-    use Instruction as I;
-    matches!(
-        ins,
-        I::JumpBackward(_)
-            | I::PushGlobal(_)
-            | I::StoreReceiverVariable(_)
-            | I::PopStoreReceiverVariable(_)
-            | I::StoreOuterTemporary { .. }
-            | I::PopStoreOuterTemporary { .. }
-    )
-    .then_some(EXIT_STEP_INSTR)
-}
-
 /// Whether the instruction polls (B.3): `send`, `superSend`, `sendSpecial`, `jumpBackward`.
 fn is_poll(ins: &Instruction) -> bool {
     use Instruction as I;
@@ -1434,6 +1497,7 @@ pub(crate) fn compile(
         pending: 0,
         reserve: max_depth + 1,
         stubs: Vec::new(),
+        slow_stores: Vec::new(),
         method_exit: Label(0),
         fatal: Label(0),
         labels: vec![None; code_len + 1],
@@ -1471,11 +1535,7 @@ pub(crate) fn compile(
             cx.a.bind(r);
             cx.resume[pc as usize] = Some(r);
         }
-        if let Some(cause) = an.exit_cause(&ins).or_else(|| {
-            (mode == CodeMode::InAttempt)
-                .then(|| attempt_exit(&ins))
-                .flatten()
-        }) {
+        if let Some(cause) = an.exit_cause(&ins) {
             let s = cx.step_stub(pc, cause);
             cx.a.b(s);
             cx.pending = 0;
@@ -1532,11 +1592,19 @@ pub(crate) fn compile(
             }
             I::StoreReceiverVariable(n) | I::PopStoreReceiverVariable(n) => {
                 let miss = cx.step_stub(pc, EXIT_STEP_MISS);
+                let pop = matches!(ins, I::PopStoreReceiverVariable(_));
+                // `InAttempt` (slice WS-J3b1): the window's test before the store, a miss to the
+                // store helper, which undo-logs as `log_owned` does.
+                let slow = (mode == CodeMode::InAttempt)
+                    .then(|| cx.slow_store(pc, next, u32::from(n), pop));
                 cx.a.ldur(R(10), ST, -8);
                 cx.a.ldr(R(0), FP, frame!(receiver));
-                cx.barrier(u32::from(n), true, miss);
-                if matches!(ins, I::PopStoreReceiverVariable(_)) {
+                cx.barrier_in(u32::from(n), true, miss, slow.map(|(l, _)| l), false);
+                if pop {
                     cx.a.sub_imm(ST, ST, 8);
+                }
+                if let Some((_, done)) = slow {
+                    cx.a.bind(done);
                 }
                 cx.pending += 1;
             }
@@ -1551,7 +1619,9 @@ pub(crate) fn compile(
                 // (region 0's tag) exits to the versioned protocol.
                 let miss = cx.step_stub(pc, EXIT_STEP_MISS);
                 cx.literal(u32::from(n), miss);
-                cx.barrier(global_binding::VALUE as u32, false, miss);
+                // `InAttempt` (slice WS-J3b1): a sealed binding's read compares the code epoch.
+                let sealed = mode == CodeMode::InAttempt;
+                cx.barrier_in(global_binding::VALUE as u32, false, miss, None, sealed);
                 cx.push(R(8));
                 cx.pending += 1;
             }
@@ -1570,14 +1640,25 @@ pub(crate) fn compile(
                 // the store site's helper.
                 let miss = cx.step_stub(pc, EXIT_STEP_MISS);
                 let slot = context::NAMED_SLOTS as u32 + u32::from(index);
+                let pop = matches!(ins, I::PopStoreOuterTemporary { .. });
+                // `InAttempt` (slice WS-J3b1): a context older than the attempt's innermost label
+                // is undo-logged (C.3) — outside the window, the store helper.
+                let slow =
+                    (mode == CodeMode::InAttempt).then(|| cx.slow_store(pc, next, slot, pop));
                 cx.outer(level, slot, miss);
                 cx.tag();
                 cx.a.cmp_imm(R(5), Tag::VALUE.0);
                 cx.a.b_cond(Cond::Eq, miss);
                 cx.a.ldur(R(10), ST, -8);
+                if let Some((l, _)) = slow {
+                    cx.window(l);
+                }
                 cx.emit_ref_store(R(10), R(1), BODY + 8 * slot, miss);
-                if matches!(ins, I::PopStoreOuterTemporary { .. }) {
+                if pop {
                     cx.a.sub_imm(ST, ST, 8);
+                }
+                if let Some((_, done)) = slow {
+                    cx.a.bind(done);
                 }
                 cx.pending += 1;
             }
@@ -1643,6 +1724,13 @@ pub(crate) fn compile(
             }
             I::JumpBackward(dd) => {
                 cx.poll(pc);
+                if mode == CodeMode::InAttempt {
+                    // ADR-019 B.10 (slice WS-J3b1): after the poll, as `step::<InAttempt>`
+                    // compares; a change exits at the jump, its charge given back (the review's
+                    // finding 4: the poll charged it), and the interpreter's step retries.
+                    let changed = cx.stub(pc, EXIT_STEP_MISS, -1);
+                    cx.attempt_epoch_check(changed, R(9), R(10));
+                }
                 let t = cx.label_at(next - u32::from(dd));
                 cx.a.b(t);
             }
@@ -1713,6 +1801,28 @@ pub(crate) fn compile(
         cx.a.mov_imm(R(0), u64::from(s.cause));
         let exit = cx.method_exit;
         cx.a.b(exit);
+    }
+    // `InAttempt` stores outside the window (slice WS-J3b1): `createBlock`'s discipline (ADR-036's
+    // notes of the slice) — the store charged and the frame's `pc` the instruction's before
+    // the call; the helper pops and advances the `pc` on a store, gives the charge back on a
+    // refusal ([`EXIT_STEP_MISS`]: the interpreter executes the instruction). After a store the
+    // charge is given back in the register too, so that this half joins the inline one at `done`
+    // with the same charge pending (the helper counted it into the steps already).
+    let slow_stores = std::mem::take(&mut cx.slow_stores);
+    for s in slow_stores {
+        cx.a.bind(s.label);
+        charge(&mut cx.a, s.charge);
+        cx.a.mov_imm(R(1), u64::from(s.pc));
+        cx.a.str_w(R(1), FP, frame!(pc));
+        cx.a.mov(R(1), R(0));
+        cx.a.mov_imm(R(2), u64::from(s.slot));
+        cx.a.mov_imm(R(3), u64::from(s.next) | (u64::from(s.pop) << 32));
+        let helper = cx.helpers.store;
+        cx.call(helper);
+        let exit = cx.method_exit;
+        cx.a.cbnz(R(0), exit);
+        give_back(&mut cx.a, s.charge);
+        cx.a.b(s.done);
     }
     let (method_exit, fatal) = (cx.method_exit, cx.fatal);
     cx.a.bind(fatal);
@@ -1864,6 +1974,7 @@ mod tests {
             helpers: Helpers {
                 create_block: 0,
                 send: 0,
+                store: 0,
             },
             exit: 0,
             helper: 0,
@@ -1872,6 +1983,7 @@ mod tests {
             pending: 0,
             reserve: 1,
             stubs: Vec::new(),
+            slow_stores: Vec::new(),
             method_exit: Label(0),
             fatal: Label(0),
             labels: Vec::new(),

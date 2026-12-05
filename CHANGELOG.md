@@ -190,18 +190,28 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   Windows on x86-64 runs attempts interpreted until slice J3b2 —, else the attempt's own
   interpreter; a quantum whose process enters or leaves an attempt without a mode switch ends and
   is dispatched again, and a worker without its JIT runs the mode's own interpreter, never
-  `Plain`'s. `InAttempt` code sends through the interpreter's send in the attempt's mode — the
-  code epoch compared first (ADR-019 B.10), the effect gate on primitives (H.1) —, and leaves the
-  stores into instance variables and outer temporaries, the global reads and the backward jumps to
-  the interpreter, which takes over at the next instruction. Debug builds assert at every entry
+  `Plain`'s. `InAttempt` code compares the code epoch (ADR-019 B.10) with the attempt's inline —
+  at an inline cache's hit, after a backward jump's poll, at a sealed binding's read —, a change
+  going to the interpreter, which retries the attempt; its sends miss their caches into the
+  interpreter's send in the attempt's mode (the effect gate on primitives, H.1). A store into an
+  instance variable or an outer temporary is made inline when the attempt's innermost label
+  allocated the object — a window, the label's range of its last hit, copied into the worker's
+  context at the entry and after every call into the runtime — and otherwise through a helper that
+  makes the interpreter's owned store, its undo entry included, leaving the frame as the
+  interpreter would should the code be flushed meanwhile. An attempt's chunk ranges join where
+  chunks lie back to back (ADR-019's C.2 amended), so that the window holds a label's adjoining
+  chunks: of 3 000 stores into an attempt's own collection, 3 go through the helper (2 745 with a
+  range per chunk). Debug builds assert at every entry
   into compiled code, and wherever a helper goes on in it, that the process is inside an attempt
-  exactly when the code is `InAttempt` code. `MANYTALK_JIT_STATS` counts `attempt_compiled` and
-  `attempt_entries`. Tests: the JIT's doits inside attempts (rollbacks, `atomicNested:` layers, a
-  non-local return out of one) answer, count their steps and survive collections as the
-  interpreter; the reference executor and a worker without its JIT run attempts interpreted;
-  `atomic:` sent from compiled code goes back to `run_for`; a code change retries an attempt
-  running compiled code; a Level 0 session still runs no compiled code; and the mode bit's unit
-  tests and a seeded `Plain` entry inside an attempt, which the assertion stops.
+  exactly when the code is `InAttempt` code. `MANYTALK_JIT_STATS` counts `attempt_compiled`,
+  `attempt_entries` and `helper_stores`. Tests: the JIT's doits inside attempts (rollbacks,
+  `atomicNested:` layers, a non-local return out of one) answer, count their steps and survive
+  collections as the interpreter; the reference executor and a worker without its JIT run
+  attempts interpreted; `atomic:` sent from compiled code goes back to `run_for`; a code change
+  retries an attempt running compiled code; a Level 0 session still runs no compiled code; the
+  mode bit's unit tests and a seeded `Plain` entry inside an attempt, which the assertion stops;
+  the window, the helper's refusal and a flush inside it, and each inline epoch compare, every one
+  with a seeded failure it catches.
 
 ### Changed
 

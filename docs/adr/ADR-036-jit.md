@@ -748,9 +748,16 @@ calls `run_in_attempt`, `run_mode`'s shape — `(heap, process, &mut left) -> St
 budget given back, 0 after an overshoot, never a wrapped value —, so that the TESSERA branch's
 clamp calls it where it called `run_mode::<InAttempt>`; it runs `run_jit::<InAttempt>` with the
 session's JIT on, outside Level 0 and where the templates compile the mode (arm64; x86-64 from
-WS-J3b2), else the attempt's own interpreter. The code epoch is compared by the interpreter's send
-in the attempt's mode, which `InAttempt` code calls for every send, and by the interpreter's step
-at the backward jumps, global reads and owned stores, which `InAttempt` code leaves to it.
+WS-J3b2), else the attempt's own interpreter. `InAttempt` code compares the session's code epoch
+with the attempt's inline — at an inline cache's hit, after a backward jump's poll, at a sealed
+binding's read —, the attempt's copied into the worker's context at the entry and after every
+helper call (`AttemptView`), a change going to the interpreter, whose send or step retries the
+attempt. An owned store — an instance variable's, an outer temporary's — tests its object against
+a window, the innermost label's range of its last hit (touching chunks joined, ADR-019's amendment
+of WS-J3b1), read under the worker's current stamp: inside it the store is made inline, no undo
+entry needed; outside, the store helper makes it through the interpreter's `rt_set_owned_slot` in
+the attempt's mode (the ownership test, the undo entry, the mode's refusals), under `createBlock`'s
+discipline.
 
 **D.4 Level 0 (J4).** Two ways:
 
@@ -978,7 +985,8 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
 - **ADR-024** (J2): Windows' executable memory (C.3) and the views (B.7).
 - **ADR-003** (J3): the code field's bit 31, the compiled code's mode (slice WS-J3b1).
 - **ADR-019** (J3): B.10 and C.3 in compiled code; B.8 (a label's open chunk kept across its detach
-  on its worker) and C.2 (the ownership test's hint and halving), slice WS-J3a.
+  on its worker) and C.2 (the ownership test's hint and halving), slice WS-J3a; C.2's touching
+  ranges joined, so that the hint's range is compiled code's window (slice WS-J3b1).
 - **ADR-020** (J3): A.5, its labels continuing their chunks across a detach (slice WS-J3a).
 - **ADR-022, ADR-028** (J4): D.4's decision.
 - **The engine plan and the roadmap** (this slice): J0's row and item 4, J0 under way.
@@ -2808,6 +2816,56 @@ same access check; temporaries; the special selectors (arithmetic, comparisons, 
 shared regions and global stores already miss or exit in `Plain`'s templates (the design's §2.4).
 x86-64's `compile` refuses the mode (`CompileError::Unsupported`).
 
+**The templates, the second commit's inline paths** (arm64; the design's §2, the integrator's Q1 and
+Q2, the review's findings 2 and 4). The exits of the first commit are gone (`attempt_exit`); the
+mode's differences are inline, their slow halves out of line:
+
+- *What compiled code reads of the attempt* (`AttemptView`, `Runtime::attempt_view`): the code
+  epoch the attempt began under and the window, copied into the context (`attempt_epoch`,
+  `own_lo`, `own_hi`) at `Jit::run` and in `back_into_code` after every helper — the only places
+  where the record, its label's ranges or the stamp can change while compiled code runs (a chunk
+  opens, a collection runs, a layer opens or closes only in Rust, inside a call; the design's
+  §2.3, 4). `Rt<InAttempt>` answers the record's `code_epoch` and, while the innermost label's
+  ranges are current under the worker's stamp, their range of the last hit
+  (`Attempt::innermost_chunks`, `ChunkRanges::hint_range`); the trait's default knows nothing (an
+  epoch no session reaches, no window), so every compare fails and every store goes out of line.
+  J3a's fixed offsets into the record were not needed (Q1): no stamp moves inside compiled code.
+- *The code epoch* (ADR-019 B.10): an inline cache's hit compares the attempt's epoch with the
+  session's beside the cache's own (three instructions; a change takes the helper, whose
+  `send_for_jit::<InAttempt>` retries the attempt); a backward jump compares after its poll, in the
+  interpreter's order, and exits at the jump with the poll's charge given back
+  (`stub(pc, EXIT_STEP_MISS, -1)`, finding 4), `step::<InAttempt>` retrying; `pushGlobal`'s
+  barrier compares on its `VALUE` branch, a sealed binding's (`IMMUTABLE` is `VALUE`), a change to
+  the step stub. Sends use their inline caches again, filled by the helper with the callee's
+  `InAttempt` entry.
+- *The owned stores* (ADR-019 C.2, C.3): `storeReceiverVariable` after the barrier's admission and
+  `storeOuterTemporary` after `outer`'s checks test the object (`x0`, the oop) against
+  `[own_lo, own_hi)` — two loads, two compares — and store inline inside it: the innermost label
+  allocated the object, `log_owned` would log nothing. Outside, the store's out-of-line half
+  (`SlowStore`) calls `helper_store` under `createBlock`'s discipline (Q2, finding 2): the charge
+  flushed with the store's own and the frame's `pc` the store's before the call; the helper asks
+  `Runtime::owned_store` — `Rt<InAttempt>`'s is the interpreter's `rt_set_owned_slot` through
+  `M::access` (the slot's check, a completed value refused, the shared-tag refusal, the
+  ownership test and the undo entry with its filter) — and on a store pops when the instruction
+  pops and sets the `pc` to the next instruction's, answering 0, so that compiled code goes on
+  (the register's charge given back, the two halves joining with the same pending charge) or,
+  after a flush meanwhile, leaves with the frame as the interpreter would; on a refusal nothing is
+  stored, the store's charge is given back and `EXIT_STEP_MISS` leaves the instruction to the
+  interpreter. A store made is never left to the interpreter to make again — its undo entry would
+  log the new contents as the old —: the helper asserts the frames and operands as they were. The
+  helper allocates nothing managed, so it is no collection point. Under `STORE_SITE_OBSERVED`
+  builds the inline store still misses (B.5) and the helper's store is the interpreter's
+  `set_slot`, observed. `Stats::helper_stores` counts the helper's stores
+  (`MANYTALK_JIT_STATS`).
+- *The window's finding*: the range of the last hit alone ping-ponged — an `OrderedCollection`'s
+  `addLast:` stores into the collection, its `at:put:` into the array in the label's next chunk,
+  so the hint moved at every store and 2 745 of 3 000 stores into the attempt's own collection
+  went through the helper. A label's chunks mostly lie back to back (each a doubling of the
+  last, ADR-020 A.5), so `ChunkRanges::refresh` now joins touching ranges (ADR-019's amendment):
+  the same addresses, fewer ranges, the hint's range holding them; 3 of 3 000 then, and 1 for the
+  outer temporaries' case. Chunks apart still ping-pong; a second window is the next step should a
+  reading show it.
+
 **The assertions** (debug builds, the integrator's Q4, the review's finding 3: only where execution
 goes on in compiled code, against the code's own mode): `Jit::run`'s entry (`process.txn` set
 exactly for `InAttempt` code), `back_into_code` where a helper's answer is 0 or a code address, and
@@ -2839,6 +2897,31 @@ against the interpreter's 575 042); the debug hook `jit_seed_plain_in_attempt` (
 (c2): the look of `run_jit::<InAttempt>` made in `Plain`'s table), whose `Plain` entry inside the
 attempt the entry's assertion stops (`plain_code_entered_inside_an_attempt_is_caught`).
 
+The second commit's tests (`mt-jit`, arm64): `a_store_outside_the_window_goes_to_the_runtime`
+(inline inside the window, through `owned_store` with no window or one ending at the object or
+starting past it, the frame, operands and charge the same), the integrator's flush inside the
+helper in `a_refused_or_flushed_store_leaves_the_frame_as_the_interpreter_would` (refused: nothing
+stored, the operand kept, the `pc` the store's, only the instruction before charged; stored with a
+flush meanwhile: `flushed`, the value popped, the `pc` the next instruction's, the store charged),
+`a_backward_jump_exits_when_the_code_epoch_changed`,
+`an_inline_cache_hit_compares_the_attempts_code_epoch` (a method sending itself: one send through
+the runtime with the epochs equal, every one with them different) and
+`a_sealed_binding_read_compares_the_attempts_code_epoch`; `mt-interp`'s
+`an_attempts_stores_into_its_own_objects_go_inline_and_into_older_ones_through_the_helper` (an
+`OrderedCollection` and an outer temporary, each made inside the attempt and before it: 3 and 1
+helper stores of 3 000 against 3 027 and 3 001, the answers the interpreter's); `mt-process`'s
+range test gains the join (one range for 2 000 objects, the window holding each). The epoch retry
+(`a_code_change_retries_an_attempt_running_compiled_code`) now runs through the backward jump's
+inline compare, still within 5 %. **Seeded failures**, each run and failing, then reverted: the
+window always missing (S1: the inline case's runtime stores 1, not 0; the interpreter's own
+collection 3 030 helper stores); no window test, every store inline (S2: the window and flush
+tests, and the differential doit whose rollback undoes an older `OrderedCollection`'s `addLast:`
+answers 3 for the interpreter's 1 — no undo entry); the helper not advancing the `pc` (S3: the flush
+case leaves the frame at the store, `pc` 1 for 3); a refusal without the charge given back (S4: 2
+steps charged for 1); no compare at the backward jump (S5: the loop runs on, `EXIT_BUDGET`; the
+epoch retry's 1 041 180 steps against 575 042); none at the cache's hit (S6: one send through the
+runtime with the epochs different); none at the sealed read (S7: the value pushed).
+
 **The checks** (2026-12-05 10:50–11:15, every heavy step after the measuring lock's test, targeted
 as D137 asks): `cargo test -p mt-jit` (28 passed), `-p mt-interp --test jit` (13), `-p manytalk
 --test jit` (4); clippy for macOS with the default features and `interp-stats` and for
@@ -2848,6 +2931,17 @@ results` (2 139 outcomes, every one the oracle's; `attempt_compiled=2 222`,
 `attempt_entries=333 320`), and the gates' stress lane — the exit stress, a 1M code budget,
 `MANYTALK_GC_STRESS=10000`, `--gc-frozen-code off` — paired the same way (2 139, every one the
 oracle's; 28 085 flushes, `attempt_entries=5 175 619`).
+
+The second commit's checks (2026-12-05 11:35–11:52, the same way): `cargo test -p mt-jit` (33),
+`-p mt-process` (47), `-p mt-interp --test jit` (14), `-p manytalk --test jit` (4), and for the
+joined ranges `mt-interp`'s library and its `transactions`, `transaction_export`, `level0` and
+`structured` suites and `mt-tx`; clippy and rustdoc as before; the image suite under
+`--parallel --jit on` (2 139 outcomes, every one the oracle's; `attempt_compiled=2 258`,
+`attempt_entries=59 997` — a fifth of the first commit's, its exits gone —, `helper_stores=2 550`),
+the stress lane (2 139, every one the oracle's; 27 960 flushes, `attempt_entries=4 852 317`), and
+the verifying binary's lane — `barrier-verify`, `heap-verify` and `frozen-verify` in one build,
+`--gc-compact always`, `--gc-frozen-code on` — paired the same way (2 139, every one the oracle's;
+no store bypassed the site, none into the frozen region).
 
 **The flag-off guard rows**: the rule is RESULTS.md's section "J3b1: the flag-off guard rows
 (WS-J3b1)", fixed before any number; the hold is the integrator's, after the code review.

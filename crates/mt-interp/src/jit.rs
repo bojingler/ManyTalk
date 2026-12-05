@@ -46,8 +46,8 @@ use mt_core::Oop;
 use mt_core::layout::{class_object, special_objects};
 use mt_heap::Heap;
 use mt_jit::{
-    CodeMode, EntryPoint, IcFill, Jit, Lookup, MethodInfo, Mirror, Runtime, SendKind, SendOutcome,
-    Stats, View,
+    AttemptView, CodeMode, EntryPoint, IcFill, Jit, Lookup, MethodInfo, Mirror, Runtime, SendKind,
+    SendOutcome, Stats, View,
 };
 use mt_process::{FrameKind, Process, ProcessState};
 
@@ -613,6 +613,44 @@ impl<M: Mode> Runtime for Rt<'_, M> {
 
     fn top_entry(&mut self, jit: &mut Jit, process: &mut Process) -> Option<EntryPoint> {
         self.interp.jit_entry::<M>(jit, self.heap, process, false)
+    }
+
+    /// The attempt's code epoch and the window (slice WS-J3b1): the range of the innermost open
+    /// label's last hit while its ranges are current under the worker's stamp — what
+    /// `log_owned`'s test would find there without a refresh —, else none.
+    fn attempt_view(&mut self, process: &Process) -> AttemptView {
+        let Some(attempt) = process.attempt.as_deref().filter(|_| M::IN_ATTEMPT) else {
+            return AttemptView::UNKNOWN;
+        };
+        let chunks = attempt.innermost_chunks();
+        let owned = if chunks.is_current(self.heap) {
+            chunks.hint_range().unwrap_or((0, 0))
+        } else {
+            (0, 0)
+        };
+        AttemptView {
+            code_epoch: attempt.code_epoch,
+            owned,
+        }
+    }
+
+    /// `InAttempt` code's store outside its window (slice WS-J3b1): the interpreter's
+    /// `rt_set_owned_slot` through the attempt's mode — the slot's check, a completed value
+    /// refused, the mode's refusal of a shared location, the undo entry unless the innermost
+    /// label allocated the object (`log_owned`) —, as `storeOuterTemporary` stores, and as
+    /// `storeReceiverVariable` stores after the barrier admitted the write. Any fault stores
+    /// nothing: the interpreter executes the instruction and raises it.
+    fn owned_store(&mut self, process: &mut Process, object: Oop, slot: usize, value: Oop) -> bool {
+        M::IN_ATTEMPT
+            && crate::runtime::rt_set_owned_slot(
+                &mut M::access(&mut process.attempt),
+                &self.interp.authority,
+                self.heap,
+                object,
+                slot,
+                value,
+            )
+            .is_ok()
     }
 }
 

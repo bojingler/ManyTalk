@@ -66,9 +66,12 @@ Since slice J3b1 code inside a transaction's attempt is compiled too, on arm64 (
 compile-time parameter of the templates (`Plain`, `InAttempt`) as `M` is of `step::<M>`, a method
 compiled once per mode it runs in, each a code-table entry of its own, and bit 31 of a frame's code
 field marks `InAttempt` code, so that no stamp a send writes or a return trusts joins code of two
-modes; `run_for`'s attempts' arm (`run_in_attempt`) runs `run_jit::<InAttempt>`, whose sends go
-through the interpreter's send in the attempt's mode and whose owned stores, global reads and
-backward jumps are the interpreter's for now; on x86-64 an attempt runs interpreted until J3b2.
+modes; `run_for`'s attempts' arm (`run_in_attempt`) runs `run_jit::<InAttempt>`, which compares
+the attempt's code epoch inline at a cache's hit, a backward jump and a sealed binding's read, and
+makes an owned store inline into an object the attempt's innermost label allocated — a window, the
+label's range of its last hit, which the worker's context copies at the entry and after every
+call into the runtime — and otherwise through a helper that makes the interpreter's store, undo
+entry included; on x86-64 an attempt runs interpreted until J3b2.
 The code lives in one region of `mt-platform`'s (`CodeRegion`: on macOS a `MAP_JIT` mapping, W^X per
 thread; on Windows one section mapped twice, writable for the compiler and executable for the
 workers, slice WS-J2a) with one code table shared by the workers (compiled once, published under the

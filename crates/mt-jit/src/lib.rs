@@ -770,6 +770,51 @@ pub trait Runtime {
         let _ = (jit, process);
         None
     }
+
+    /// What `InAttempt` code reads of `process`'s attempt (slice WS-J3b1), taken at the entry and
+    /// after every helper: [`AttemptView`]. The default knows nothing
+    /// ([`AttemptView::UNKNOWN`]): every inline compare fails and every store goes out of line.
+    fn attempt_view(&mut self, process: &Process) -> AttemptView {
+        let _ = process;
+        AttemptView::UNKNOWN
+    }
+
+    /// The owned store of `InAttempt` code that missed its window (slice WS-J3b1; ADR-019 C.2,
+    /// C.3): `value` into slot `slot` of `object`, whose write the barrier admitted — or an outer
+    /// context, which the runtime writes on the program's behalf —, through the attempt's mode,
+    /// its old contents undo-logged unless the innermost label allocated the object, as the
+    /// interpreter's `rt_set_owned_slot` stores. `true` when stored; `false`, nothing stored, for
+    /// any fault, and the interpreter executes the instruction again. Allocates nothing managed:
+    /// no collection runs. The default stores nothing.
+    fn owned_store(&mut self, process: &mut Process, object: Oop, slot: usize, value: Oop) -> bool {
+        let _ = (process, object, slot, value);
+        false
+    }
+}
+
+/// What `InAttempt` code reads of its process's attempt (ADR-036 D.3; slice WS-J3b1), copied into
+/// the worker's context at the entry and after every helper call — the only places where the
+/// attempt's record or its label's ranges change while compiled code runs: a stamp moves, a
+/// collection runs, a layer opens only in Rust, inside a call (ADR-036's notes of the slice).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttemptView {
+    /// The code-modification epoch the attempt began under (ADR-019 B.10), which compiled code
+    /// compares with the session's at an inline cache's hit, a backward jump and a sealed
+    /// binding's read: a change goes to the interpreter, whose step retries the attempt.
+    pub code_epoch: u64,
+    /// The window: `[start, end)`, addresses the innermost open label allocated, read under the
+    /// worker's current stamp — the range of the label's last hit —, `(0, 0)` for none. A store
+    /// into an object inside it needs no undo entry (the label's discard takes the object away)
+    /// and is made inline; any other goes to [`Runtime::owned_store`].
+    pub owned: (u64, u64),
+}
+
+impl AttemptView {
+    /// Nothing known: an epoch no session reaches, so that every compare fails, and no window.
+    pub const UNKNOWN: AttemptView = AttemptView {
+        code_epoch: u64::MAX,
+        owned: (0, 0),
+    };
 }
 
 /// A place compiled code may be entered at (B.1): an entry point of one compiled method or block
@@ -823,6 +868,9 @@ pub struct Stats {
     /// Sends compiled code made through the send helper (inline caches' misses, sends without a
     /// cache, `sendSpecial`'s cases without a fast path).
     pub helper_sends: u64,
+    /// Stores of `InAttempt` code outside its window, made through the runtime
+    /// (`helper_store`; slice WS-J3b1).
+    pub helper_stores: u64,
     /// Callees the send helper entered directly in compiled code.
     pub entered: u64,
     /// Inline caches filled.
@@ -850,6 +898,7 @@ impl Stats {
             *a += b;
         }
         self.helper_sends += other.helper_sends;
+        self.helper_stores += other.helper_stores;
         self.entered += other.entered;
         self.ic_fills += other.ic_fills;
         self.mirrored += other.mirrored;
@@ -866,7 +915,7 @@ impl Stats {
         let mut s = format!(
             "compiled={} refused={} bytecode_bytes={} code_bytes={} compile_ns={} entries={} \
              not_entered={} interpreted={} helper_sends={} entered={} ic_fills={} mirrored={} \
-             flushes={} attempt_compiled={} attempt_entries={}",
+             flushes={} attempt_compiled={} attempt_entries={} helper_stores={}",
             self.compiled,
             self.refused,
             self.bytecode_bytes,
@@ -882,6 +931,7 @@ impl Stats {
             self.flushes,
             self.attempt_compiled,
             self.attempt_entries,
+            self.helper_stores,
         );
         for (name, n) in EXIT_NAMES.iter().zip(self.exits.iter()).skip(1) {
             s.push_str(&format!(" exit_{name}={n}"));
@@ -1407,6 +1457,7 @@ impl Jit {
         ctx.lend(process);
         ctx.lend_jit(self);
         ctx.take(&view);
+        ctx.take_attempt(process, rt);
         if !self.enter_code(at.table) {
             self.stats.not_entered += 1;
             return None;
@@ -1539,6 +1590,12 @@ pub(crate) struct Ctx {
     /// The room above the value stack's length reserved again after every call of the runtime:
     /// the running code's deepest point, written by compiled code before every helper call.
     pub(crate) reserve: usize,
+    /// `InAttempt` code's copy of its attempt's code epoch ([`AttemptView::code_epoch`]; slice
+    /// WS-J3b1), taken at the entry and after every helper.
+    pub(crate) attempt_epoch: u64,
+    /// `InAttempt` code's window ([`AttemptView::owned`]), its start and end.
+    pub(crate) own_lo: u64,
+    pub(crate) own_hi: u64,
     /// The budget at the last synchronisation of `Process.steps`.
     synced_budget: i64,
     /// The record `frame_top` names when a helper left no frame: compiled code's reload reads it
@@ -1591,6 +1648,9 @@ impl Ctx {
             handlers_empty: 0,
             isb: 0,
             reserve: 0,
+            attempt_epoch: AttemptView::UNKNOWN.code_epoch,
+            own_lo: 0,
+            own_hi: 0,
             synced_budget: budget,
             empty: Frame::new(FrameKind::Method, Oop::NULL, 0, 0, Oop::NULL),
             process: std::ptr::null_mut(),
@@ -1636,6 +1696,16 @@ impl Ctx {
         self.code_epoch = std::ptr::from_ref(view.code_epoch) as usize;
     }
 
+    /// What `InAttempt` code reads of its attempt, taken from the runtime (slice WS-J3b1): at the
+    /// entry and after every helper call, for `InAttempt` code alone.
+    fn take_attempt(&mut self, process: &Process, rt: &mut dyn Runtime) {
+        if self.mode() == CodeMode::InAttempt {
+            let view = rt.attempt_view(process);
+            self.attempt_epoch = view.code_epoch;
+            (self.own_lo, self.own_hi) = view.owned;
+        }
+    }
+
     /// The flush count of the code running ([`flush`](Self::flush) without the mode's bit).
     fn table(&self) -> u32 {
         self.flush as u32 & !MODE_BIT
@@ -1663,12 +1733,14 @@ impl Ctx {
 pub(crate) struct Helpers {
     pub(crate) create_block: usize,
     pub(crate) send: usize,
+    pub(crate) store: usize,
 }
 
 fn helper_addresses() -> Helpers {
     Helpers {
         create_block: helper_create_block as *const () as usize,
         send: helper_send as *const () as usize,
+        store: helper_store as *const () as usize,
     }
 }
 
@@ -1728,6 +1800,9 @@ fn back_into_code(
         // A runtime that gives no view now: compiled code exits at once, reading no heap word.
         None => u64::from(EXIT_RESULT),
     };
+    // The attempt's epoch and window again (slice WS-J3b1): the call may have moved the worker's
+    // stamp, collected, opened or closed a layer.
+    ctx.take_attempt(process, rt);
     // Out of compiled code at once — the run's end kept (the review of 038eee19: a send that
     // ended the run during a flush answered `flushed`) — when the region was flushed during the
     // call, or the JIT the runtime was lent is no longer one of the context's flush count (a safe
@@ -1806,6 +1881,58 @@ unsafe extern "C" fn helper_create_block(ctx: *mut Ctx, literal: u64, depth: u64
     // is its length), and compiled code checks no capacity of its own here. One compare where the
     // room is there.
     process.stack.reserve(ctx.reserve);
+    back_into_code(ctx, process, rt, jit, 0)
+}
+
+/// The owned store's helper (slice WS-J3b1; ADR-019 C.2, C.3): `InAttempt` code's store whose
+/// object lies outside its window, the top of the value stack into slot `slot` of `object`
+/// through [`Runtime::owned_store`] — the receiver's instance variable after the barrier's
+/// admission, or an outer context's temporary. `next` is the instruction's following `pc`, bit
+/// 32 set for a store that pops. Compiled code charged the instruction and wrote the frame's `pc`
+/// as the instruction's before the call (`createBlock`'s discipline, ADR-036's notes of the
+/// slice), so that an exit at the helper's return — a flush meanwhile — leaves the frame as the
+/// interpreter would: on a store the helper pops and advances the `pc` to `next`, and `0` goes
+/// on; on a refusal nothing is stored, the instruction's charge is given back and
+/// [`EXIT_STEP_MISS`] leaves the instruction to the interpreter. No collection runs here.
+///
+/// # Safety
+///
+/// As [`helper_create_block`]'s.
+unsafe extern "C" fn helper_store(ctx: *mut Ctx, object: u64, slot: u64, next: u64) -> Answer {
+    // SAFETY: the function's contract is `parts`'.
+    let (ctx, process, rt, jit) = unsafe { parts(ctx) };
+    jit.leave_code();
+    ctx.sync(process);
+    jit.stats.helper_stores += 1;
+    let frames = process.frames.len();
+    let before = process.frames.last().map(|f| (f.base, f.num_temps, f.kind));
+    let depth = process.stack.len();
+    let stored = match process.stack.last().copied() {
+        Some(value) => rt.owned_store(process, Oop::from_raw(object), slot as usize, value),
+        None => false,
+    };
+    if !stored {
+        // Nothing stored: the instruction's charge back (its earlier instructions' stays), the
+        // frame's `pc` the instruction's, the interpreter's step executing it from its start.
+        ctx.budget += 1;
+        ctx.sync(process);
+        return back_into_code(ctx, process, rt, jit, u64::from(EXIT_STEP_MISS));
+    }
+    // A store made is never left to the interpreter to make again (its undo entry would log the
+    // new contents as the old): the contract is the frames and the operands as they were.
+    assert!(
+        process.frames.len() == frames
+            && process.frames.last().map(|f| (f.base, f.num_temps, f.kind)) == before
+            && process.stack.len() == depth,
+        "the runtime's owned_store left the frames or the operands otherwise than the JIT's \
+         contract says (slice WS-J3b1)"
+    );
+    if next >> 32 != 0 {
+        process.stack.pop();
+    }
+    if let Some(frame) = process.frames.last_mut() {
+        frame.pc = next as u32;
+    }
     back_into_code(ctx, process, rt, jit, 0)
 }
 

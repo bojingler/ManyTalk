@@ -852,6 +852,61 @@ fn a_code_change_retries_an_attempt_running_compiled_code() {
     }
 }
 
+/// `InAttempt` code's stores (slice WS-J3b1; ADR-019 C.2, C.3; ADR-036 D.3): into an object
+/// the attempt allocated — an `OrderedCollection` made inside it, the attempt block's own context
+/// — inline, the window's hit, almost never through the store helper; into one older than the
+/// attempt — the same made before it, the doit's context — through the helper, once per store,
+/// each undo-logged by the runtime. The answers are the interpreter's.
+#[test]
+fn an_attempts_stores_into_its_own_objects_go_inline_and_into_older_ones_through_the_helper() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() || !mt_jit::COMPILES_IN_ATTEMPT {
+        return;
+    }
+    // (own, older, the stores each makes into its object)
+    let pairs = [
+        (
+            "Transaction atomic: [ | oc | oc := OrderedCollection new. 1 to: 3000 do: [ :i | oc \
+             addLast: i ]. oc size ]",
+            "| oc | oc := OrderedCollection new. Transaction atomic: [ 1 to: 3000 do: [ :i | oc \
+             addLast: i ] ]. oc size",
+            3000,
+        ),
+        (
+            "Transaction atomic: [ | var x | x := 0. (1 to: 3000) do: [ :i | x := x + i ]. x ]",
+            "| var x | x := 0. Transaction atomic: [ (1 to: 3000) do: [ :i | x := x + i ] ]. x",
+            3000,
+        ),
+    ];
+    mt_interp::jit::collect_stats(true);
+    for (own, older, stores) in pairs {
+        let mut off = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+        let mut on = open(Mode::Parallel { workers: 1 }, JIT_ON);
+        let _ = mt_interp::jit::take_totals();
+        let own_answer = on.eval(own);
+        let own_stats = mt_interp::jit::take_totals();
+        let older_answer = on.eval(older);
+        let older_stats = mt_interp::jit::take_totals();
+        assert_eq!(own_answer, off.eval(own), "{own}");
+        assert_eq!(older_answer, off.eval(older), "{older}");
+        assert!(
+            own_stats.attempt_entries > 0 && older_stats.attempt_entries > 0,
+            "InAttempt code ran: {own_stats:?} {older_stats:?}"
+        );
+        assert!(
+            own_stats.helper_stores * 20 < stores,
+            "{own}: {} stores through the helper",
+            own_stats.helper_stores
+        );
+        assert!(
+            older_stats.helper_stores >= stores,
+            "{older}: {} stores through the helper",
+            older_stats.helper_stores
+        );
+    }
+    mt_interp::jit::collect_stats(false);
+}
+
 /// The seeded failure (c2) of slice WS-J3b1 (debug builds): with the look of
 /// `run_jit::<InAttempt>` made in `Plain`'s table, `Plain` code would run inside an attempt —
 /// the entry's assertion of the code's mode (`Jit::run`) stops it.

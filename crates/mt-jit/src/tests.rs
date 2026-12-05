@@ -35,6 +35,7 @@ fn helpers() -> Helpers {
     Helpers {
         create_block: 0,
         send: 0,
+        store: 0,
     }
 }
 
@@ -771,6 +772,7 @@ fn the_x64_golden_listing_holds() {
     let helpers = Helpers {
         create_block: 0x7F12_3456_7000,
         send: 0x7F12_3456_8000,
+        store: 0x7F12_3456_9000,
     };
     let text = compile_x64::listing(&infos, 0x7F00_1000_0040, 0x7F00_1000_0100, helpers);
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/golden/x64.lst");
@@ -1710,6 +1712,496 @@ mod running {
                 "a caller stamped Plain"
             );
         }
+    }
+
+    /// What [`Owner`]'s `owned_store` does (slice WS-J3b1).
+    #[cfg(not(target_arch = "x86_64"))]
+    #[derive(Clone, Copy, PartialEq)]
+    enum OnStore {
+        Store,
+        Refuse,
+        /// Stores, a flush of the region meanwhile (the review's finding 2).
+        StoreAndFlush,
+    }
+
+    /// A runtime of `InAttempt` code (slice WS-J3b1): its attempt's view — the code epoch and a
+    /// window — as the test sets them, its `owned_store` as `on_store` says, counted.
+    #[cfg(not(target_arch = "x86_64"))]
+    struct Owner {
+        heap: Heap,
+        epoch: AtomicU64,
+        view: crate::AttemptView,
+        on_store: OnStore,
+        region: std::sync::Arc<Region>,
+        stores: u32,
+    }
+
+    #[cfg(not(target_arch = "x86_64"))]
+    impl Runtime for Owner {
+        fn view(&mut self) -> Option<View<'_>> {
+            let int = |v| Oop::small_integer(v).unwrap();
+            Some(View {
+                heap: self.heap.jit_view()?,
+                nil: int(0),
+                true_object: int(1),
+                false_object: int(2),
+                methods: &[],
+                code_epoch: &self.epoch,
+            })
+        }
+
+        fn create_block(&mut self, _: &mut Process, _: u32) -> bool {
+            false
+        }
+
+        fn attempt_view(&mut self, _: &Process) -> crate::AttemptView {
+            self.view
+        }
+
+        fn owned_store(&mut self, _: &mut Process, object: Oop, slot: usize, value: Oop) -> bool {
+            self.stores += 1;
+            if self.on_store == OnStore::Refuse {
+                return false;
+            }
+            if self.on_store == OnStore::StoreAndFlush {
+                self.region.flush();
+            }
+            self.heap.set_slot(object, slot, value);
+            true
+        }
+    }
+
+    /// The exit of a store of `InAttempt` code (slice WS-J3b1; ADR-019 C.2, C.3): `pushNil`,
+    /// `popStoreReceiverVariable 0`, `pushThisContext` (an exit) on a receiver of two slots whose
+    /// tag the process may write, with the window `[lo, hi)` given as offsets around the
+    /// receiver's address (`None`: no window) and `on_store` the runtime's answer.
+    #[cfg(not(target_arch = "x86_64"))]
+    struct StoreRun {
+        cause: u32,
+        consumed: i64,
+        pc: u32,
+        depth: usize,
+        slot: Oop,
+        stores: u32,
+        helper_stores: u64,
+        /// The `pc`s of the store and of `pushThisContext`.
+        store_pc: u32,
+        next_pc: u32,
+    }
+
+    #[cfg(not(target_arch = "x86_64"))]
+    fn store_in_attempt(window: Option<(i64, i64)>, on_store: OnStore) -> StoreRun {
+        use mt_core::{Branch, Format, Tag};
+        let mut heap = Heap::new(HeapConfig::default());
+        let class = heap
+            .classes_mut()
+            .define(mt_heap::ClassRecord {
+                name_symbol: Oop::NULL,
+                class_object: Oop::NULL,
+                format: Format::Pointers,
+                branch: Branch::Identity,
+                instance_size: 2,
+                superclass: None,
+                descriptor: None,
+            })
+            .unwrap();
+        let mut roots = mt_heap::RootSet::new();
+        let w = heap.worker();
+        let receiver = heap
+            .alloc(w, &mut roots, mt_heap::AllocRequest::pointers(class, 2))
+            .unwrap();
+        roots.push(receiver);
+        let sentinel = Oop::small_integer(0x5EED).unwrap();
+        heap.set_slot(receiver, 0, sentinel);
+        // An ordinary tag the process may write (not `RUNTIME`, `VALUE` or the image's shared one).
+        let tag = Tag(0x40);
+        heap.set_tag(receiver, tag);
+        let region = Region::new(1 << 20, false).expect("a code region");
+        let mut jit = Jit::new(std::sync::Arc::clone(&region));
+        let mut code = Vec::new();
+        Instruction::PushNil.encode(&mut code);
+        let store_pc = code.len() as u32;
+        Instruction::PopStoreReceiverVariable(0).encode(&mut code);
+        let next_pc = code.len() as u32;
+        Instruction::PushThisContext.encode(&mut code);
+        let idx = add_in(&mut jit, 5, CodeMode::InAttempt);
+        compile_into(&mut jit, idx, &code);
+        let at = jit.entry(idx, 0, false).unwrap();
+        let mut process = Process::new(
+            1,
+            receiver,
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        );
+        process.authority.cache_wr[tag.0 as usize % mt_authority::CACHE_WAYS] = tag.0;
+        process.txn = Some(mt_core::AttemptId(1));
+        process.stack.push(receiver);
+        process
+            .frames
+            .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
+        let address = receiver.raw() as i64;
+        let owned = window.map_or((0, 0), |(lo, hi)| {
+            ((address + lo) as u64, (address + hi) as u64)
+        });
+        let mut rt = Owner {
+            heap,
+            epoch: AtomicU64::new(0),
+            view: crate::AttemptView {
+                code_epoch: 0,
+                owned,
+            },
+            on_store,
+            region,
+            stores: 0,
+        };
+        let (cause, consumed) = jit.run(&mut process, &mut rt, at, 1_000_000).unwrap();
+        StoreRun {
+            cause,
+            consumed,
+            pc: process.frames[0].pc,
+            depth: process.stack.len(),
+            slot: rt.heap.slot(receiver, 0),
+            stores: rt.stores,
+            helper_stores: jit.stats().helper_stores,
+            store_pc,
+            next_pc,
+        }
+    }
+
+    /// The window of `InAttempt` code (ADR-036 D.3 as built; slice WS-J3b1): a store into an object
+    /// inside it is made inline, without the runtime; one outside it — no window, or a window
+    /// that ends at the object or starts past it — goes to the runtime's `owned_store` (the
+    /// undo log's question), which stores, the code going on after the instruction with the same
+    /// charge as inline.
+    #[test]
+    #[cfg(not(target_arch = "x86_64"))]
+    fn a_store_outside_the_window_goes_to_the_runtime() {
+        let stored = Oop::small_integer(0).unwrap();
+        let inline = store_in_attempt(Some((0, 8)), OnStore::Store);
+        assert_eq!(
+            (inline.cause, inline.stores, inline.helper_stores),
+            (EXIT_STEP_CONTEXT, 0, 0),
+            "inside the window: inline"
+        );
+        assert_eq!(inline.slot, stored);
+        for window in [None, Some((-64, 0)), Some((8, 64))] {
+            let run = store_in_attempt(window, OnStore::Store);
+            assert_eq!(
+                (run.cause, run.stores, run.helper_stores),
+                (EXIT_STEP_CONTEXT, 1, 1),
+                "{window:?}: the runtime's store"
+            );
+            assert_eq!(run.slot, stored, "{window:?}");
+            assert_eq!(
+                (run.pc, run.depth, run.consumed),
+                (inline.pc, inline.depth, inline.consumed),
+                "{window:?}: as inline"
+            );
+        }
+        assert_eq!(inline.pc, inline.next_pc);
+        assert_eq!((inline.depth, inline.consumed), (1, 2));
+    }
+
+    /// The store helper's refusal and a flush inside it (slice WS-J3b1; the review's finding 2,
+    /// `createBlock`'s discipline): refused, nothing is stored, the operand stays, the frame's
+    /// `pc` is the store's and only the instructions before it are charged — the interpreter
+    /// executes it from its start; stored with a flush meanwhile, compiled code is left at once
+    /// (`flushed`), the frame after the store as the interpreter would leave it: the value
+    /// popped, the `pc` the next instruction's, the store charged.
+    #[test]
+    #[cfg(not(target_arch = "x86_64"))]
+    fn a_refused_or_flushed_store_leaves_the_frame_as_the_interpreter_would() {
+        let refused = store_in_attempt(None, OnStore::Refuse);
+        assert_eq!((refused.cause, refused.stores), (crate::EXIT_STEP_MISS, 1));
+        assert_eq!(
+            refused.slot,
+            Oop::small_integer(0x5EED).unwrap(),
+            "unchanged"
+        );
+        assert_eq!(
+            (refused.pc, refused.depth, refused.consumed),
+            (refused.store_pc, 2, 1),
+            "at the store, its operand kept, its charge given back"
+        );
+        let flushed = store_in_attempt(None, OnStore::StoreAndFlush);
+        assert_eq!((flushed.cause, flushed.stores), (crate::EXIT_FLUSHED, 1));
+        assert_eq!(flushed.slot, Oop::small_integer(0).unwrap(), "stored once");
+        assert_eq!(
+            (flushed.pc, flushed.depth, flushed.consumed),
+            (flushed.next_pc, 1, 2),
+            "after the store, popped, charged"
+        );
+    }
+
+    /// The code epoch at a backward jump of `InAttempt` code (ADR-019 B.10; slice WS-J3b1, the
+    /// review's finding 4): `pushNil`, `pop`, `jumpBackward` to the start, run with the attempt's
+    /// epoch equal to the session's or not — equal, the loop runs until the budget ends it; not,
+    /// the jump exits after its poll to the interpreter, which retries the attempt, at the jump's
+    /// `pc`, the jump's charge given back.
+    #[test]
+    #[cfg(not(target_arch = "x86_64"))]
+    fn a_backward_jump_exits_when_the_code_epoch_changed() {
+        let run = |attempt_epoch: u64| {
+            let region = Region::new(1 << 20, false).expect("a code region");
+            let mut jit = Jit::new(std::sync::Arc::clone(&region));
+            let mut code = Vec::new();
+            Instruction::PushNil.encode(&mut code);
+            Instruction::Pop.encode(&mut code);
+            let jump_pc = code.len() as u32;
+            super::jump_back(&mut code, 0);
+            let idx = add_in(&mut jit, 6, CodeMode::InAttempt);
+            compile_into(&mut jit, idx, &code);
+            let at = jit.entry(idx, 0, false).unwrap();
+            let receiver = Oop::small_integer(1).unwrap();
+            let mut process = Process::new(
+                1,
+                receiver,
+                AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+            );
+            process.txn = Some(mt_core::AttemptId(1));
+            process.stack.push(receiver);
+            process
+                .frames
+                .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
+            let mut rt = Owner {
+                heap: Heap::new(HeapConfig::default()),
+                epoch: AtomicU64::new(7),
+                view: crate::AttemptView {
+                    code_epoch: attempt_epoch,
+                    owned: (0, 0),
+                },
+                on_store: OnStore::Refuse,
+                region,
+                stores: 0,
+            };
+            let (cause, consumed) = jit.run(&mut process, &mut rt, at, 300).unwrap();
+            (cause, consumed, process.frames[0].pc, jump_pc)
+        };
+        let (cause, consumed, _, _) = run(7);
+        assert_eq!(cause, crate::EXIT_BUDGET, "the same epoch: the loop runs");
+        assert!(consumed >= 300, "{consumed}");
+        let (cause, consumed, pc, jump_pc) = run(8);
+        assert_eq!(
+            (cause, consumed, pc),
+            (crate::EXIT_STEP_MISS, 2, jump_pc),
+            "a changed epoch: at the jump, the two instructions before it charged"
+        );
+    }
+
+    /// The code epoch at a sealed binding's read in `InAttempt` code (ADR-019 B.10; slice
+    /// WS-J3b1): `pushGlobal` of a binding tagged `VALUE` (`IMMUTABLE`), then `pushThisContext`
+    /// (an exit) — with the attempt's epoch the session's, the value is pushed inline; with
+    /// another, the instruction goes to the interpreter, which retries the attempt, nothing
+    /// pushed or charged.
+    #[test]
+    #[cfg(not(target_arch = "x86_64"))]
+    fn a_sealed_binding_read_compares_the_attempts_code_epoch() {
+        use mt_bytecode::layout::method;
+        use mt_core::layout::global_binding;
+        use mt_core::{Branch, Format, Tag};
+        let run = |attempt_epoch: u64| {
+            let mut heap = Heap::new(HeapConfig::default());
+            let class = heap
+                .classes_mut()
+                .define(mt_heap::ClassRecord {
+                    name_symbol: Oop::NULL,
+                    class_object: Oop::NULL,
+                    format: Format::Pointers,
+                    branch: Branch::Identity,
+                    instance_size: 0,
+                    superclass: None,
+                    descriptor: None,
+                })
+                .unwrap();
+            let mut roots = mt_heap::RootSet::new();
+            let w = heap.worker();
+            let binding = heap
+                .alloc(w, &mut roots, mt_heap::AllocRequest::pointers(class, 2))
+                .unwrap();
+            roots.push(binding);
+            heap.set_slot(
+                binding,
+                global_binding::VALUE,
+                Oop::small_integer(42).unwrap(),
+            );
+            heap.set_tag(binding, Tag::VALUE);
+            let literals = method::LITERALS_START + 1;
+            let code_object = heap
+                .alloc(
+                    w,
+                    &mut roots,
+                    mt_heap::AllocRequest::pointers(class, literals),
+                )
+                .unwrap();
+            roots.push(code_object);
+            heap.set_slot(code_object, method::LITERALS_START, binding);
+            let region = Region::new(1 << 20, false).expect("a code region");
+            let mut jit = Jit::new(std::sync::Arc::clone(&region));
+            let mut code = Vec::new();
+            Instruction::PushGlobal(0).encode(&mut code);
+            Instruction::PushThisContext.encode(&mut code);
+            let idx = add_in(&mut jit, 9, CodeMode::InAttempt);
+            compile_into(&mut jit, idx, &code);
+            let at = jit.entry(idx, 0, false).unwrap();
+            let receiver = Oop::small_integer(1).unwrap();
+            let mut process = Process::new(
+                1,
+                receiver,
+                AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+            );
+            process.txn = Some(mt_core::AttemptId(1));
+            process.stack.push(receiver);
+            process
+                .frames
+                .push(Frame::new(FrameKind::Method, code_object, 1, 0, receiver));
+            let mut rt = Owner {
+                heap,
+                epoch: AtomicU64::new(5),
+                view: crate::AttemptView {
+                    code_epoch: attempt_epoch,
+                    owned: (0, 0),
+                },
+                on_store: OnStore::Refuse,
+                region,
+                stores: 0,
+            };
+            let (cause, consumed) = jit.run(&mut process, &mut rt, at, 1_000).unwrap();
+            let top = *process.stack.last().unwrap();
+            (cause, consumed, process.frames[0].pc, top)
+        };
+        let forty_two = Oop::small_integer(42).unwrap();
+        let (cause, consumed, _, top) = run(5);
+        assert_eq!(
+            (cause, consumed, top),
+            (EXIT_STEP_CONTEXT, 1, forty_two),
+            "the same epoch: read inline"
+        );
+        let (cause, consumed, pc, top) = run(6);
+        assert_eq!(
+            (cause, consumed, pc),
+            (crate::EXIT_STEP_MISS, 0, 0),
+            "another epoch: to the interpreter"
+        );
+        assert_ne!(top, forty_two, "nothing pushed");
+    }
+
+    /// A runtime whose send activates the method of entry `callee` again — a recursion — and
+    /// fills the site's inline cache, counted; its attempt's code epoch as the test sets it.
+    #[cfg(not(target_arch = "x86_64"))]
+    struct Recurser {
+        heap: Heap,
+        epoch: AtomicU64,
+        attempt_epoch: u64,
+        callee: u32,
+        sends: u32,
+        /// The code table's methods and bytecodes, two words per entry: none nil.
+        methods: Vec<AtomicU64>,
+    }
+
+    #[cfg(not(target_arch = "x86_64"))]
+    impl Runtime for Recurser {
+        fn view(&mut self) -> Option<View<'_>> {
+            let int = |v| Oop::small_integer(v).unwrap();
+            Some(View {
+                heap: self.heap.jit_view()?,
+                nil: int(0),
+                true_object: int(1),
+                false_object: int(2),
+                methods: &self.methods,
+                code_epoch: &self.epoch,
+            })
+        }
+
+        fn create_block(&mut self, _: &mut Process, _: u32) -> bool {
+            false
+        }
+
+        fn send(
+            &mut self,
+            process: &mut Process,
+            _: crate::SendKind,
+            _: u32,
+        ) -> crate::SendOutcome {
+            self.sends += 1;
+            let base = process.stack.len();
+            let receiver = process.stack[base - 1];
+            process
+                .frames
+                .push(Frame::new(FrameKind::Method, Oop::NULL, base, 0, receiver));
+            crate::SendOutcome::Went(Some(crate::IcFill {
+                key: crate::immediate_key(receiver).unwrap(),
+                epoch: self.epoch.load(std::sync::atomic::Ordering::Relaxed),
+            }))
+        }
+
+        fn top_entry(&mut self, jit: &mut Jit, _: &mut Process) -> Option<crate::EntryPoint> {
+            jit.entry(self.callee, 0, false)
+        }
+
+        fn attempt_view(&mut self, _: &Process) -> crate::AttemptView {
+            crate::AttemptView {
+                code_epoch: self.attempt_epoch,
+                owned: (0, 0),
+            }
+        }
+    }
+
+    /// The code epoch at an inline cache's hit in `InAttempt` code (ADR-019 B.10; ADR-036 D.3 as
+    /// built, slice WS-J3b1): a method sending itself (`pushSelf`, `send`, `returnMethod`), its
+    /// cache filled at the first send — with the attempt's epoch the session's, every later send
+    /// hits it, the runtime sent once; with another, none does: every send goes to the runtime,
+    /// whose send (`send_for_jit::<InAttempt>`) retries the attempt.
+    #[test]
+    #[cfg(not(target_arch = "x86_64"))]
+    fn an_inline_cache_hit_compares_the_attempts_code_epoch() {
+        let run = |attempt_epoch: u64| {
+            let region = Region::new(1 << 20, false).expect("a code region");
+            let mut jit = Jit::new(region);
+            let mut code = Vec::new();
+            Instruction::PushSelf.encode(&mut code);
+            Instruction::Send {
+                selector: 0,
+                arity: 0,
+            }
+            .encode(&mut code);
+            Instruction::ReturnMethod.encode(&mut code);
+            let idx = add_in(&mut jit, 8, CodeMode::InAttempt);
+            compile_into(&mut jit, idx, &code);
+            let at = jit.entry(idx, 0, false).unwrap();
+            let receiver = Oop::small_integer(1).unwrap();
+            let mut process = Process::new(
+                1,
+                receiver,
+                AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+            );
+            process.txn = Some(mt_core::AttemptId(1));
+            process.stack.push(receiver);
+            process
+                .frames
+                .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
+            // Room for every frame and operand, so that only the cache decides.
+            process.frames.reserve(1000);
+            process.stack.reserve(1000);
+            let mut rt = Recurser {
+                heap: Heap::new(HeapConfig::default()),
+                epoch: AtomicU64::new(3),
+                attempt_epoch,
+                callee: idx,
+                sends: 0,
+                methods: (0..2 * (idx + 1))
+                    .map(|_| AtomicU64::new(Oop::small_integer(5).unwrap().raw()))
+                    .collect(),
+            };
+            let _ = jit.run(&mut process, &mut rt, at, 400).unwrap();
+            (rt.sends, process.frames.len())
+        };
+        let (sends, frames) = run(3);
+        assert_eq!(sends, 1, "the same epoch: the cache hit ({frames} frames)");
+        assert!(frames > 20, "{frames}");
+        let (sends, frames) = run(4);
+        assert!(
+            sends > 20 && sends as usize + 1 == frames,
+            "another epoch: every send to the runtime ({sends} sends, {frames} frames)"
+        );
     }
 
     /// The region's unwind data on Windows on x86-64 (ADR-036's notes of slice WS-J2b, the

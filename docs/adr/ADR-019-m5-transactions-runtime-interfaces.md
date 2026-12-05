@@ -4318,3 +4318,19 @@ ranges at every test and rebuilt as many at every refresh. Since slice WS-J3a:
   equality ignores the hint. The answer is the linear scan's, exactly.
 - **Open question 13's first half** is answered: a resumed attempt continues in its chunk on the
   worker that detached it.
+
+## Amendment (slice WS-J3b1: touching ranges joined, 2026-12-05)
+
+ADR-036's slice WS-J3b1 compiles the `InAttempt` mode with C.2's test inline: compiled code tests an
+owned store's object against one window, the innermost label's range of its last hit, and asks the
+interpreter's test out of line on a miss (ADR-036's notes of slice WS-J3b1). With a range per chunk
+the hint moved at every store that alternated between two of the label's chunks — an
+`OrderedCollection`'s `addLast:` storing into the collection and into its array in the next chunk —,
+and nearly every store went out of line. Since slice WS-J3b1:
+
+- **C.2**: `ChunkRanges::refresh` joins ranges that touch — chunks back to back, as a label's
+  doubling chunks mostly lie — into one range after the heap answers them (in address order and
+  disjoint, as before, which debug builds check first). The addresses are the same, so the test's
+  answer stays the linear scan's, exactly; there are fewer ranges to search, and the range of the
+  last hit holds a label's adjoining chunks together. The record's equality compares the joined
+  ranges, as two records read under one stamp join them alike.

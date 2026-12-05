@@ -50560,10 +50560,12 @@ attach and the label's entry dropped at the commit —, not looked into further 
 ## J3b1: the flag-off guard rows (WS-J3b1)
 
 ADR-036 F's J3, its second part (D.3): the `InAttempt` mode compiled on arm64, behind `--jit on`,
-off by default. With the JIT off the build changes in three places: `run_for`'s attempts' arm calls
+off by default. With the JIT off the build changes in four places: `run_for`'s attempts' arm calls
 `run_in_attempt`, an out-of-line function that tests the session's JIT flag before it runs
-`run_mode::<InAttempt>`; the code table's index is one per mode; and a flush count is masked to
-31 bits. These rows read what that costs the interpreter.
+`run_mode::<InAttempt>`; the code table's index is one per mode; a flush count is masked to
+31 bits; and, since the slice's second commit, an attempt's chunk ranges join where chunks touch at
+every refresh (ADR-019's C.2 amended), one pass over them, fewer to search after it. These rows
+read what that costs the interpreter; the last reaches the attempts' rows alone.
 
 **Fixed before the first timed number** (the slice's records, 2026-12-05 11:10; the integrator's
 word of 10:43, after the design's review): J1's rule — the rows `platform_costs`' eight `interp`
