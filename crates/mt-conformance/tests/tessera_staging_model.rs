@@ -34,9 +34,9 @@
 //!   state at the serialization point reaches them (L2795; §1.2 rule 3, step 3);
 //! - **(F)** no fetch of an object that the binding neither declares nor reaches by a declared
 //!   closure (L2795; §1.2 rule 3: "staging takes what the binding declares and nothing else");
-//! - **(X)** `LimitExceeded(stagedBytes)` only for a binding whose declared dependencies do not fit,
-//!   and at evaluation a count toward the bound that is the binding's, whatever the order of the
-//!   replies and the content of the cache (L2797; §1.2 rule 6);
+//! - **(X)** `LimitExceeded(stagedBytes)` only for a binding whose declared dependencies do not
+//!   fit, and at evaluation a count toward the bound that is the binding's, whatever the order of
+//!   the replies and the content of the cache (L2797; §1.2 rule 6);
 //! - **(R)** recorded or refused (L2807; §1.4): no reason that the binding, the home's state and
 //!   facts that never change determine is ever a refusal;
 //! - **(O)** every evaluated outcome is the binding's on A's state at its position, the home's own
@@ -66,9 +66,13 @@
 //!   attempt of it ends `UnstagedDependency` (L2801: "the key must commit in one attempt").
 //!
 //! And **progress** (§2.5 row 1, L2794, L2812), over the reachable graph that the same model
-//! enumerates, as the 0a model checks it: in every strongly connected component in which some key
-//! stays undecided though it is owed a decision, some fair action enabled throughout is never
-//! taken inside, so no weakly fair behaviour stays there. A key is owed a decision while its
+//! enumerates: for each key, in every strongly connected component of the graph restricted to the
+//! states in which the key is owed a decision, some fair action enabled throughout is never taken
+//! inside, so no weakly fair behaviour keeps the key owed for ever (exact under weak fairness: an
+//! action enabled throughout a component and never taken inside it is so in every part of it too).
+//! The same check, with "owed a place" for "owed a decision", shows that rises of the floor
+//! without end among other keys keep no waiting attempt from a staging place (L2798). A key is
+//! owed a decision while its
 //! session is closed at A (it is then owed the status that stands), or while every dependency of
 //! row 1 holds for it: each supplier home of what its binding covers answers fetches within the
 //! deadline (L2813: never assumed of a home that a case makes late or silent), each home that must
@@ -78,21 +82,23 @@
 //!
 //! # Fairness and dependencies, published (§7.8, L2784–L2788, L2813)
 //!
-//! **Fairness.** After the last fault, these are weakly fair: a caller's retry of an undecided key
-//! with nothing outstanding; every step of A's leader (a place given or an attempt shed, the
-//! evaluation, the entry's resolution, a new leader's first entry); the reply to a fetch from each
-//! replica that can answer it; the staging deadline of a pass that holds a place (the leader's
-//! timer stays within its rate bound); a requested observation's evaluation at its home and its
-//! answer, where that home can make entries; a lookup's answer, where the authority can be
-//! reached; a probe's answer or failure and its ageing past one deadline. Not assumed, and bounded
-//! by each configuration: a second delivery while one is out, A's other transitions, a session's
-//! closure, a change of A's leader, a rise of the floor, a publication at B or C, a reservation,
-//! an eviction, a recovery, another machine's report. A reply that a late home sends races its
-//! attempt's deadline, both fair, so the model assumes no reply within the deadline (L2813); a
-//! reply of a timely home comes before it, which is the dependency of row 1 and is stated per home
-//! (`Speed`), never as a premise that a key is admitted (L2784). The staging deadline and the retry
-//! delays are the profile's (§1.3); the model has no clock: a deadline is an event that a pass
-//! cannot outlast, and a retry an event that can come at any time.
+//! **Fairness.** These are weakly fair: a caller's retry of an undecided key with nothing
+//! outstanding; every step of A's leader (a place given or an attempt shed, the evaluation, the
+//! entry's resolution, a new leader's first entry); the reply to a fetch from each replica that can
+//! answer it; the staging deadline of a pass that holds a place (the leader's timer stays within
+//! its rate bound); a requested observation's evaluation at its home and its answer, where that
+//! home can make entries; a lookup's answer, where the authority can be reached; a probe's answer
+//! or failure and its ageing past one deadline. Not assumed, and bounded in number by each
+//! configuration, so that leadership and resources are stable after the last of them (the point
+//! that L2784 asks to publish): a second delivery while one is out, A's other transitions, a
+//! session's closure, a change of A's leader, a rise of the floor, a publication at B or C, a
+//! reservation, an eviction, a recovery, another machine's report. One case lets rises of the floor
+//! recur without end, neither fair nor bounded, and asserts no decision there. A reply that a late
+//! home sends races its attempt's deadline, both fair, so the model assumes no reply within the
+//! deadline (L2813); a reply of a timely home comes before it, which is the dependency of row 1 and
+//! is stated per home (`Speed`), never as a premise that a key is admitted (L2784). The staging
+//! deadline and the retry delays are the profile's (§1.3); the model has no clock: a deadline is an
+//! event that a pass cannot outlast, and a retry an event that can come at any time.
 //!
 //! **Dependencies, as assumptions.** The identity authority never issues an ID twice and never
 //! withdraws, moves or gives out again a reservation (the free range is reserved at most once, to
@@ -115,7 +121,11 @@
 //! protections; forks, timelines, lineages and version references (rule 4 has one lineage and one
 //! timeline to check); the fetch window, the evidence bound and signed statements; the bound `k`
 //! of OIDs in a request for observations and the rounds of §2.3, the "within two entries" of an
-//! observation, and observations under load (L2804); the session record and `SessionUnverified`;
+//! observation and the load of L2804 (of which the model checks that no place is held past a
+//! deadline for an observation (T), that a request names only attempts whose staging had begun
+//! (`AnswerServesLater`), that an attempt awaits a home only once no fetch of it is outstanding,
+//! and the revision that a fetch after a published answer names (W)); the session record and
+//! `SessionUnverified`;
 //! status lookups by callers (a delivery's group of lookups appears only for a recorded key or a
 //! closed session); `OutcomeUnknown` under a session fence; lost replies. The wait for a place is
 //! checked in its order (L), which rule 8's bound in staging deadlines is derived from, and not in
@@ -126,7 +136,9 @@
 //! Each [`Fault`] is a switch; `every_staging_fault_is_found` finds a counterexample with each,
 //! naming the property it breaks, and `the_progress_faults_are_found` the faults that break
 //! progress alone or first (L2848–L2857, L2869–L2873, L2843, and further faults of L2883–L2923
-//! that one staging home shows).
+//! that one staging home shows); `the_dependency_variants_show_what_falls` runs the variants of
+//! L2784 in which a dependency's assumption fails (a reservation given out again, a timer that
+//! stops) and shows the guarantee that falls with each.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -327,6 +339,15 @@ enum Fault {
     /// §1.2 rule 5, 'Nothing else serves' (§7.2 L2269): a supplier's statement that nothing is
     /// published, from its applied state, taken as the fact.
     SupplierDecides,
+    /// L2806: a request that runs though its session closed first: an attempt that holds a place
+    /// kept in progress past the close, and evaluated as if the session were open.
+    RunAfterClose,
+    /// L2794, claim 3: step 3 that counts as grown a closure reached through an object of A that is
+    /// not published, so a key is refused at the slot beyond claim 3's bound.
+    GrowsUnpublished,
+    /// L2801: a deadline that passes while a reply that comes within it is outstanding, so a key
+    /// whose replies all come in time needs a second attempt.
+    DeadlineBeforeReplies,
     // The variants in which a dependency's assumption fails (§7.8, L2784: "one variant in which
     // the assumption fails, to show which guarantee falls with it"); no fault of the home.
     /// The identity authority gives out again the range of an abandoned incarnation, which had
@@ -1296,6 +1317,7 @@ impl Staging {
                 let ri = usize::from(r);
                 let rst = s.ld.queue[i].st[ri];
                 let bundled = self.cfg.bundles[hi]
+                    && self.ob(r).immutable
                     && self.resolve(s, &s.ld.queue[i], r) == h
                     && self.published_at(s, r, applied)
                     && inb & bit(r) == 0
@@ -1366,7 +1388,9 @@ impl Staging {
             return false;
         }
         match a.stage {
-            Stage::Fetching => !self.timely_outstanding(s, a),
+            Stage::Fetching => {
+                !self.timely_outstanding(s, a) || self.fault(Fault::DeadlineBeforeReplies)
+            }
             Stage::Ready => self.fault(Fault::DeadlineEndsReady),
             _ => false,
         }
@@ -1746,7 +1770,7 @@ impl Staging {
             let ob = self.ob(o);
             match self.home(s, o) {
                 Home::A => {
-                    if self.published(s, o) {
+                    if self.published(s, o) || self.fault(Fault::GrowsUnpublished) {
                         stack.extend(ob.refs.iter().copied());
                     }
                 }
@@ -1899,7 +1923,8 @@ impl Staging {
         let a = s.ld.queue[i].clone();
         let key = a.key;
         let k = usize::from(key);
-        if a.kind == GroupKind::Lookups || self.recorded_or_closed(s, key) {
+        let closed = self.closed(s, key) && !self.fault(Fault::RunAfterClose);
+        if a.kind == GroupKind::Lookups || s.ast.completed[k].is_some() || closed {
             s.ld.queue.remove(i);
             s.ld.pending = Some(Pending {
                 rec: Rec::Status { key },
@@ -2018,7 +2043,9 @@ impl Staging {
             let a = &s.ld.queue[i];
             let under = a.kind == GroupKind::Attempt && self.kc(a.key).session == session;
             let awaits = a.st.iter().any(|x| matches!(x, St::Unpub | St::Lookup));
-            if !under || (self.fault(Fault::KeepAfterClose) && awaits) {
+            let kept = (self.fault(Fault::KeepAfterClose) && awaits)
+                || (self.fault(Fault::RunAfterClose) && a.holds);
+            if !under || kept {
                 i += 1;
                 continue;
             }
@@ -2643,7 +2670,7 @@ impl Model for Staging {
     }
 }
 
-// ----- the progress check over the enumerated graph (as the 0a model's) ---------------------------
+// ----- the progress check over the enumerated graph ----------------------------------------------
 
 struct Progress {
     states: usize,
@@ -2822,7 +2849,7 @@ fn tarjan(edges: &[Vec<(Action, u32)>]) -> Vec<Vec<u32>> {
     out
 }
 
-// ----- the runs ------------------------------------------------------------------------------------
+// ----- the runs ----------------------------------------------------------------------------------
 
 struct Found {
     states: usize,
@@ -2877,13 +2904,13 @@ fn holds(name: &str, cfg: Config) {
         p.stuck.join("\n")
     );
     eprintln!(
-        "{name}: {} states, every property holds, no fair component leaves a key undecided ({:.1?})",
+        "{name}: {} states, every property holds, no fair component keeps a key owed ({:.1?})",
         p.states,
         started.elapsed()
     );
 }
 
-// ----- the configurations --------------------------------------------------------------------------
+// ----- the configurations ------------------------------------------------------------------------
 
 const B: Home = Home::B;
 const C: Home = Home::C;
@@ -3336,7 +3363,7 @@ fn three_claims_a_full_queue() {
     holds("a full queue", full_queue());
 }
 
-// ----- the faults ----------------------------------------------------------------------------------
+// ----- the faults --------------------------------------------------------------------------------
 
 /// Each staging fault breaks the property it should, with a replayable counterexample.
 #[test]
@@ -3460,6 +3487,32 @@ fn every_staging_fault_is_found() {
             H_,
         ),
         (Fault::SupplierDecides, awaiting(Entries::Timely), P_),
+        (
+            Fault::RunAfterClose,
+            {
+                let mut c = closure_across_homes();
+                c.closes = 1;
+                c
+            },
+            Z_,
+        ),
+        (
+            Fault::GrowsUnpublished,
+            {
+                let objs = vec![obj(Home::A, 1, &[1]).unpublished(), obj(B, 1, &[])];
+                Config::new(objs, vec![key(0, Op::Use, &[read(0)])])
+            },
+            C_,
+        ),
+        (
+            Fault::DeadlineBeforeReplies,
+            {
+                let mut c = chain(Speed::Timely);
+                c.one_attempt = bit(0) | bit(1);
+                c
+            },
+            N_,
+        ),
     ];
     for (fault, mut cfg, property) in cases {
         cfg.fault = Some(fault);
