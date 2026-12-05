@@ -353,15 +353,12 @@ fn the_jit_answers_as_the_interpreter() {
         t.compiled > 50 && t.entries > 100 && t.helper_sends > 100 && t.ic_fills > 20,
         "the JIT compiled, ran, sent through its helper and filled inline caches: {t:?}"
     );
-    // Slice WS-J3b1: the attempts ran compiled `InAttempt` code where the templates compile it.
-    if mt_jit::COMPILES_IN_ATTEMPT {
-        assert!(
-            t.attempt_compiled > 20 && t.attempt_entries > 100,
-            "the attempts compiled and entered InAttempt code: {t:?}"
-        );
-    } else {
-        assert_eq!((t.attempt_compiled, t.attempt_entries), (0, 0), "{t:?}");
-    }
+    // Slices WS-J3b1 and WS-J3b2: the attempts ran compiled `InAttempt` code, on both
+    // architectures.
+    assert!(
+        t.attempt_compiled > 20 && t.attempt_entries > 100,
+        "the attempts compiled and entered InAttempt code: {t:?}"
+    );
     for ((doit, a), b) in DOITS.iter().zip(&off).zip(&on) {
         assert_eq!(a, b, "JIT on: {doit}");
     }
@@ -627,7 +624,7 @@ fn a_level0_session_runs_no_compiled_code() {
     // Slice WS-J3b1: the attempts among the doits too, so that the zero counts under Level 0
     // cover the attempts' arm of `run_for` (`run_in_attempt` tests Level 0 itself).
     assert!(
-        !mt_jit::COMPILES_IN_ATTEMPT || t.attempt_entries > 100,
+        t.attempt_entries > 100,
         "the JIT alone entered InAttempt code: {t:?}"
     );
     mt_interp::jit::collect_stats(false);
@@ -826,9 +823,7 @@ fn a_mode_switch_from_compiled_code_goes_back_to_run_for() {
         t.exits[mt_jit::EXIT_RESULT as usize] >= 50,
         "every atomic: ended its run: {t:?}"
     );
-    if mt_jit::COMPILES_IN_ATTEMPT {
-        assert!(t.attempt_entries >= 50, "InAttempt code ran: {t:?}");
-    }
+    assert!(t.attempt_entries >= 50, "InAttempt code ran: {t:?}");
     mt_interp::jit::collect_stats(false);
 }
 
@@ -886,7 +881,7 @@ fn a_code_change_retries_an_attempt_running_compiled_code() {
 #[test]
 fn an_attempts_stores_into_its_own_objects_go_inline_and_into_older_ones_through_the_helper() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    if !region_available() || !mt_jit::COMPILES_IN_ATTEMPT {
+    if !region_available() {
         return;
     }
     // (own, older, the stores each makes into its object)
@@ -940,7 +935,7 @@ fn an_attempts_stores_into_its_own_objects_go_inline_and_into_older_ones_through
 #[test]
 fn plain_code_entered_inside_an_attempt_is_caught() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    if !region_available() || !mt_jit::COMPILES_IN_ATTEMPT {
+    if !region_available() {
         return;
     }
     let mut session = open(Mode::Parallel { workers: 1 }, JIT_ON);

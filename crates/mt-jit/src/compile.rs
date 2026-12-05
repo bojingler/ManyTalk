@@ -189,9 +189,6 @@ pub enum CompileError {
     /// The region or its table is full, or still flushing (A.4): the method stays uncompiled and
     /// a flush is asked for.
     RegionFull,
-    /// The architecture's templates do not compile the mode (x86-64's `InAttempt` until slice
-    /// WS-J3b2): the entry runs interpreted.
-    Unsupported,
 }
 
 /// A compiled method's code, its offsets relative to its first byte.

@@ -509,11 +509,11 @@ mod generated {
     }
 }
 
-/// Both template sets give every generated method the same answer (slice WS-J2a): refused alike,
-/// or compiled with the same entry points at the same `pc`s and depths, the same continuations
-/// (bound alike) and the same deepest point; the x86-64 code's entries and continuations inside
-/// its bytes, each stress exit one branch long — so `lib.rs`'s contract holds for x86-64's code
-/// as for arm64's, whatever template a method meets.
+/// Both template sets give every generated method the same answer (slice WS-J2a), in each mode
+/// (slice WS-J3b2): refused alike, or compiled with the same entry points at the same `pc`s and
+/// depths, the same continuations (bound alike) and the same deepest point; the x86-64 code's
+/// entries and continuations inside its bytes, each stress exit one branch long — so `lib.rs`'s
+/// contract holds for x86-64's code as for arm64's, whatever template a method meets.
 #[test]
 fn both_architectures_give_every_method_the_same_entry_points() {
     use generated::{Gen, Rng};
@@ -538,62 +538,54 @@ fn both_architectures_give_every_method_the_same_entry_points() {
             literals: usize::from(literals),
         };
         let (exit, helper) = (0x7F00_1000_0040, 0x7F00_1000_0100);
-        let arm = compile::compile(
-            &info,
-            stress,
-            exit,
-            helper,
-            helpers(),
-            sites,
-            CodeMode::Plain,
-        );
-        let x64 = compile_x64::compile(
-            &info,
-            stress,
-            exit,
-            helper,
-            helpers(),
-            sites,
-            CodeMode::Plain,
-        );
-        let (arm, x64) = match (arm, x64) {
-            (Ok(arm), Ok(x64)) => (arm, x64),
-            (arm, x64) => {
-                assert_eq!(arm.err(), x64.err(), "{code:?}");
-                refused += 1;
-                continue;
-            }
-        };
-        compiled += 1;
-        let at =
-            |o: &Output| -> Vec<(u32, u32)> { o.entries.iter().map(|e| (e.pc, e.depth)).collect() };
-        assert_eq!(at(&arm), at(&x64), "{code:?}");
-        let conts = |o: &Output| -> Vec<(u32, u32, bool)> {
-            o.conts
-                .iter()
-                .map(|c| (c.pc, c.depth, c.entry == u32::MAX))
-                .collect()
-        };
-        assert_eq!(conts(&arm), conts(&x64), "{code:?}");
-        assert_eq!(arm.max_depth, x64.max_depth);
-        let len = x64.bytes.len() as u32;
-        for e in &x64.entries {
-            assert!(e.entry < len && e.resume < len);
-            let stress_exit = if stress { 5 } else { 0 };
-            assert_eq!(e.resume, e.entry + stress_exit, "{code:?}");
-        }
-        for c in x64.conts.iter().filter(|c| c.entry != u32::MAX) {
-            assert!(
-                x64.entries
-                    .iter()
-                    .any(|e| e.entry == c.entry && e.pc == c.pc)
-            );
+        for mode in [CodeMode::Plain, CodeMode::InAttempt] {
+            let arm = compile::compile(&info, stress, exit, helper, helpers(), sites, mode);
+            let x64 = compile_x64::compile(&info, stress, exit, helper, helpers(), sites, mode);
+            let (arm, x64) = match (arm, x64) {
+                (Ok(arm), Ok(x64)) => (arm, x64),
+                (arm, x64) => {
+                    assert_eq!(arm.err(), x64.err(), "{mode:?} {code:?}");
+                    refused += 1;
+                    continue;
+                }
+            };
+            compiled += 1;
+            same_answer(&arm, &x64, stress, &code, mode);
         }
     }
     assert!(
-        compiled > 2500 && refused > 0,
+        compiled > 5000 && refused > 0,
         "{compiled} compiled, {refused} refused"
     );
+}
+
+/// [`both_architectures_give_every_method_the_same_entry_points`]'s comparison of one method's
+/// two compilations in `mode`.
+fn same_answer(arm: &Output, x64: &Output, stress: bool, code: &[u8], mode: CodeMode) {
+    let at =
+        |o: &Output| -> Vec<(u32, u32)> { o.entries.iter().map(|e| (e.pc, e.depth)).collect() };
+    assert_eq!(at(arm), at(x64), "{mode:?} {code:?}");
+    let conts = |o: &Output| -> Vec<(u32, u32, bool)> {
+        o.conts
+            .iter()
+            .map(|c| (c.pc, c.depth, c.entry == u32::MAX))
+            .collect()
+    };
+    assert_eq!(conts(arm), conts(x64), "{mode:?} {code:?}");
+    assert_eq!(arm.max_depth, x64.max_depth);
+    let len = x64.bytes.len() as u32;
+    for e in &x64.entries {
+        assert!(e.entry < len && e.resume < len);
+        let stress_exit = if stress { 5 } else { 0 };
+        assert_eq!(e.resume, e.entry + stress_exit, "{mode:?} {code:?}");
+    }
+    for c in x64.conts.iter().filter(|c| c.entry != u32::MAX) {
+        assert!(
+            x64.entries
+                .iter()
+                .any(|e| e.entry == c.entry && e.pc == c.pc)
+        );
+    }
 }
 
 /// A `jumpBackward` to `start` appended to `code`: its distance counts its own bytes, whose
@@ -612,13 +604,15 @@ fn jump_back(code: &mut Vec<u8>, start: usize) {
     }
 }
 
-/// A method of the golden listing: its name, bytecodes, temporaries, arguments, literals and
-/// whether with the exit stress.
-type Golden = (&'static str, Vec<u8>, u16, u16, usize, bool);
+/// A method of the golden listing: its name, bytecodes, temporaries, arguments, literals, whether
+/// with the exit stress, and its mode.
+type Golden = (&'static str, Vec<u8>, u16, u16, usize, bool, CodeMode);
 
 /// The methods of the golden listing: every template (each special selector, every send and
 /// store kind, the jumps, a loop, unreached code, an exit, a block's creation, a return) without
-/// the exit stress, and a loop with sends and a block's return under it.
+/// the exit stress, and a loop with sends and a block's return under it — each in `Plain` and,
+/// since slice WS-J3b2, in `InAttempt` (the code epoch's compares, the window's tests and the
+/// store helper's calls).
 fn golden_methods() -> Vec<Golden> {
     use Instruction as I;
     let enc = |instrs: &[I], out: &mut Vec<u8>| instrs.iter().for_each(|i| i.encode(out));
@@ -741,8 +735,42 @@ fn golden_methods() -> Vec<Golden> {
     looping[over - patched.len()..over].copy_from_slice(&patched);
     enc(&[I::PushSelf, I::ReturnBlock], &mut looping);
     vec![
-        ("every template", every, 3, 1, 4, false),
-        ("a loop under the exit stress", looping, 2, 2, 1, true),
+        (
+            "every template",
+            every.clone(),
+            3,
+            1,
+            4,
+            false,
+            CodeMode::Plain,
+        ),
+        (
+            "a loop under the exit stress",
+            looping.clone(),
+            2,
+            2,
+            1,
+            true,
+            CodeMode::Plain,
+        ),
+        (
+            "every template, InAttempt",
+            every,
+            3,
+            1,
+            4,
+            false,
+            CodeMode::InAttempt,
+        ),
+        (
+            "a loop under the exit stress, InAttempt",
+            looping,
+            2,
+            2,
+            1,
+            true,
+            CodeMode::InAttempt,
+        ),
     ]
 }
 
@@ -757,16 +785,16 @@ fn the_x64_golden_listing_holds() {
         return;
     }
     let methods = golden_methods();
-    let infos: Vec<(&str, MethodInfo<'_>, bool)> = methods
+    let infos: Vec<(&str, MethodInfo<'_>, bool, CodeMode)> = methods
         .iter()
-        .map(|(name, code, temps, args, literals, stress)| {
+        .map(|(name, code, temps, args, literals, stress, mode)| {
             let info = MethodInfo {
                 bytecodes: code,
                 num_temps: *temps,
                 num_args: *args,
                 literals: *literals,
             };
-            (*name, info, *stress)
+            (*name, info, *stress, *mode)
         })
         .collect();
     let helpers = Helpers {
@@ -797,6 +825,53 @@ fn the_x64_golden_listing_holds() {
             k + 1
         );
     }
+}
+
+/// x86-64's `InAttempt` templates (ADR-036 D.3 as built; slice WS-J3b2), read in their listing on
+/// every system: "every template" compiled in `InAttempt` compares the attempt's code epoch where
+/// arm64's does — at each of its three inline caches' hits (two sends, a super send), after its
+/// backward jump's poll and at its sealed binding's read —, tests the object of each of its four
+/// owned stores against both ends of the window and calls the store helper for each from its
+/// out-of-line half; compiled in `Plain` it does none of it.
+#[test]
+fn the_x64_attempt_templates_compare_the_epoch_and_test_the_window() {
+    use std::mem::offset_of;
+
+    use crate::Ctx;
+    let every = golden_methods()
+        .into_iter()
+        .find(|g| g.0 == "every template")
+        .expect("the golden method");
+    let info = MethodInfo {
+        bytecodes: &every.1,
+        num_temps: every.2,
+        num_args: every.3,
+        literals: every.4,
+    };
+    let helpers = Helpers {
+        create_block: 0x7F12_3456_7000,
+        send: 0x7F12_3456_8000,
+        store: 0x7F12_3456_9000,
+    };
+    let count = |mode: CodeMode| {
+        let text = compile_x64::listing(
+            &[("m", info, false, mode)],
+            0x7F00_1000_0040,
+            0x7F00_1000_0100,
+            helpers,
+        );
+        let body = text.split("## m\n").nth(1).expect("the method's section");
+        let with = |needle: &str| body.lines().filter(|l| l.ends_with(needle)).count();
+        let operand = |offset: usize| format!("qword ptr [rbx + {offset}]");
+        (
+            with(&operand(offset_of!(Ctx, attempt_epoch))),
+            with(&format!("rax, {}", operand(offset_of!(Ctx, own_lo)))),
+            with(&format!("rax, {}", operand(offset_of!(Ctx, own_hi)))),
+            with("movabs r10, 0x7f1234569000"),
+        )
+    };
+    assert_eq!(count(CodeMode::Plain), (0, 0, 0, 0), "Plain");
+    assert_eq!(count(CodeMode::InAttempt), (5, 4, 4, 4), "InAttempt");
 }
 
 /// The flush counts leave the mode's bit free (slice WS-J3b1; ADR-036 B.10 as amended): a raw
@@ -925,40 +1000,20 @@ mod running {
         Instruction::PushNil.encode(&mut code);
         Instruction::ReturnMethod.encode(&mut code);
         compile_into(&mut jit, plain, &code);
-        let attempt_compiles = compile_attempt(&mut jit, attempt, &code);
+        // Both architectures compile the mode (slices WS-J3b1, WS-J3b2).
+        compile_into(&mut jit, attempt, &code);
         assert_eq!(jit.entry(plain, 0, false).unwrap().mode(), CodeMode::Plain);
         let stats = jit.take_stats();
-        assert_eq!(stats.compiled, if attempt_compiles { 2 } else { 1 });
-        if attempt_compiles {
-            assert_eq!(
-                jit.entry(attempt, 0, false).unwrap().mode(),
-                CodeMode::InAttempt
-            );
-            assert_eq!(stats.attempt_compiled, 1);
-        } else {
-            assert!(jit.entry(attempt, 0, false).is_none(), "refused");
-        }
+        assert_eq!(stats.compiled, 2);
+        assert_eq!(
+            jit.entry(attempt, 0, false).unwrap().mode(),
+            CodeMode::InAttempt
+        );
+        assert_eq!(stats.attempt_compiled, 1);
         // Another worker of the region mirrors each entry in its mode.
         let mut other = Jit::new(std::sync::Arc::clone(jit.region()));
         assert_eq!(find_in(&mut other, 42, CodeMode::Plain), plain);
         assert_eq!(find_in(&mut other, 42, CodeMode::InAttempt), attempt);
-    }
-
-    /// `code` compiled into `idx`, an entry of the `InAttempt` mode: whether the templates compile
-    /// the mode ([`crate::COMPILES_IN_ATTEMPT`]; x86-64's refuse it until slice WS-J3b2).
-    fn compile_attempt(jit: &mut Jit, idx: u32, code: &[u8]) -> bool {
-        let info = MethodInfo {
-            bytecodes: code,
-            num_temps: 0,
-            num_args: 0,
-            literals: 1,
-        };
-        let compiled = jit.compile(idx, &info);
-        assert_eq!(compiled.is_ok(), crate::COMPILES_IN_ATTEMPT, "{compiled:?}");
-        if let Err(e) = compiled {
-            assert_eq!(e, crate::CompileError::Unsupported);
-        }
-        compiled.is_ok()
     }
 
     /// The review's finding 6 of slice WS-J3b1, the turn's half: a frame's code field stamped for
@@ -1700,22 +1755,19 @@ mod running {
             exited,
             "a caller stamped InAttempt"
         );
-        if crate::COMPILES_IN_ATTEMPT {
-            assert_eq!(
-                return_into(InAttempt, InAttempt),
-                linked,
-                "linked: InAttempt"
-            );
-            assert_eq!(
-                return_into(InAttempt, Plain),
-                exited,
-                "a caller stamped Plain"
-            );
-        }
+        assert_eq!(
+            return_into(InAttempt, InAttempt),
+            linked,
+            "linked: InAttempt"
+        );
+        assert_eq!(
+            return_into(InAttempt, Plain),
+            exited,
+            "a caller stamped Plain"
+        );
     }
 
     /// What [`Owner`]'s `owned_store` does (slice WS-J3b1).
-    #[cfg(not(target_arch = "x86_64"))]
     #[derive(Clone, Copy, PartialEq)]
     enum OnStore {
         Store,
@@ -1726,7 +1778,6 @@ mod running {
 
     /// A runtime of `InAttempt` code (slice WS-J3b1): its attempt's view — the code epoch and a
     /// window — as the test sets them, its `owned_store` as `on_store` says, counted.
-    #[cfg(not(target_arch = "x86_64"))]
     struct Owner {
         heap: Heap,
         epoch: AtomicU64,
@@ -1736,7 +1787,6 @@ mod running {
         stores: u32,
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
     impl Runtime for Owner {
         fn view(&mut self) -> Option<View<'_>> {
             let int = |v| Oop::small_integer(v).unwrap();
@@ -1775,7 +1825,6 @@ mod running {
     /// `popStoreReceiverVariable 0`, `pushThisContext` (an exit) on a receiver of two slots whose
     /// tag the process may write, with the window `[lo, hi)` given as offsets around the
     /// receiver's address (`None`: no window) and `on_store` the runtime's answer.
-    #[cfg(not(target_arch = "x86_64"))]
     struct StoreRun {
         cause: u32,
         consumed: i64,
@@ -1789,7 +1838,6 @@ mod running {
         next_pc: u32,
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
     fn store_in_attempt(window: Option<(i64, i64)>, on_store: OnStore) -> StoreRun {
         use mt_core::{Branch, Format, Tag};
         let mut heap = Heap::new(HeapConfig::default());
@@ -1873,7 +1921,6 @@ mod running {
     /// undo log's question), which stores, the code going on after the instruction with the same
     /// charge as inline.
     #[test]
-    #[cfg(not(target_arch = "x86_64"))]
     fn a_store_outside_the_window_goes_to_the_runtime() {
         let stored = Oop::small_integer(0).unwrap();
         let inline = store_in_attempt(Some((0, 8)), OnStore::Store);
@@ -1908,7 +1955,6 @@ mod running {
     /// (`flushed`), the frame after the store as the interpreter would leave it: the value
     /// popped, the `pc` the next instruction's, the store charged.
     #[test]
-    #[cfg(not(target_arch = "x86_64"))]
     fn a_refused_or_flushed_store_leaves_the_frame_as_the_interpreter_would() {
         let refused = store_in_attempt(None, OnStore::Refuse);
         assert_eq!((refused.cause, refused.stores), (crate::EXIT_STEP_MISS, 1));
@@ -1938,7 +1984,6 @@ mod running {
     /// the jump exits after its poll to the interpreter, which retries the attempt, at the jump's
     /// `pc`, the jump's charge given back.
     #[test]
-    #[cfg(not(target_arch = "x86_64"))]
     fn a_backward_jump_exits_when_the_code_epoch_changed() {
         let run = |attempt_epoch: u64| {
             let region = Region::new(1 << 20, false).expect("a code region");
@@ -1993,7 +2038,6 @@ mod running {
     /// another, the instruction goes to the interpreter, which retries the attempt, nothing
     /// pushed or charged.
     #[test]
-    #[cfg(not(target_arch = "x86_64"))]
     fn a_sealed_binding_read_compares_the_attempts_code_epoch() {
         use mt_bytecode::layout::method;
         use mt_core::layout::global_binding;
@@ -2086,7 +2130,6 @@ mod running {
 
     /// A runtime whose send activates the method of entry `callee` again — a recursion — and
     /// fills the site's inline cache, counted; its attempt's code epoch as the test sets it.
-    #[cfg(not(target_arch = "x86_64"))]
     struct Recurser {
         heap: Heap,
         epoch: AtomicU64,
@@ -2097,7 +2140,6 @@ mod running {
         methods: Vec<AtomicU64>,
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
     impl Runtime for Recurser {
         fn view(&mut self) -> Option<View<'_>> {
             let int = |v| Oop::small_integer(v).unwrap();
@@ -2151,7 +2193,6 @@ mod running {
     /// hits it, the runtime sent once; with another, none does: every send goes to the runtime,
     /// whose send (`send_for_jit::<InAttempt>`) retries the attempt.
     #[test]
-    #[cfg(not(target_arch = "x86_64"))]
     fn an_inline_cache_hit_compares_the_attempts_code_epoch() {
         let run = |attempt_epoch: u64| {
             let region = Region::new(1 << 20, false).expect("a code region");
@@ -2530,9 +2571,10 @@ mod running {
         /// The follow-up review's note 3 (slice WS-J2c): a synthetic `RtlVirtualUnwind` from every
         /// instruction of the region — the entry's prologue and body, the exit's write-back and
         /// epilogue, the helper trampoline inside its 80 bytes and its tail (the abort path's
-        /// jump to the exit's restoring half among it), and both golden methods compiled as the
-        /// first code of a region, a jump back to the first one's first byte among them (note 1)
-        /// — reaches the frame that entered the region. Each unwind starts from a stack built as
+        /// jump to the exit's restoring half among it), and each golden method compiled as the
+        /// first code of a region, a jump back to the first one's first byte among them (note 1),
+        /// in both modes since slice WS-J3b2 (`InAttempt` code's out-of-line stores and their
+        /// helper calls among them) — reaches the frame that entered the region. Each unwind starts from a stack built as
         /// the entry builds its frame below a return address into this test: the eight
         /// callee-saved registers where its pushes put them, its 40 bytes, inside the helper
         /// trampoline 80 more, `rsp` at the instruction's depth; a register not yet pushed or
@@ -2552,7 +2594,8 @@ mod running {
             let mut failures = Vec::new();
             let mut tried = 0usize;
             let mut back_to_first_byte = 0usize;
-            for (name, code, temps, args, literals, stress) in crate::tests::golden_methods() {
+            for (name, code, temps, args, literals, stress, mode) in crate::tests::golden_methods()
+            {
                 let region = Region::new(1 << 20, stress).expect("a code region");
                 let base = region.trampoline;
                 let (bytes, prefix) = crate::compile_x64::prefix_instructions();
@@ -2569,9 +2612,10 @@ mod running {
                     region.helper,
                     crate::helper_addresses(),
                     0,
+                    mode,
                 );
                 let mut jit = Jit::new(std::sync::Arc::clone(&region));
-                let idx = add(&mut jit, 0x5ca1_ab1e);
+                let idx = add_in(&mut jit, 0x5ca1_ab1e, mode);
                 jit.compile(idx, &info).unwrap();
                 let code_at = base + crate::PREFIX;
                 // SAFETY: the published part of a live region, readable through its executable
