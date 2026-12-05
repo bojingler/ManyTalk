@@ -1,4 +1,4 @@
-"Deliveries of a query key that join its attempt in progress, and which of them one evaluation serves (TESSERA §6.2, 'One attempt of a key in staging and admission', 'What an evaluation of a query serves', 'What remains of a group'; §7.2 L2331–L2342; TM5's slice 5h2), on the ground of TesseraStagingCase: the case's home B supplies, and each test opens a stager A whose root keeps objects of B (keep:at:) that its strict queries declare (queryOf:with:reading:testing:at:, deliverQuery:to:). A delivery of the query key that arrives while the key's attempt stages joins it and starts no staging of its own. The evaluation serves a member only where every fact it relied on that could have changed — a fact that nothing is yet published under an OID, which it used, or which decided whether the binding fits because the OID is declared for reading — was requested after the member arrived; the others stay, the key's next attempt, staged afresh. X is the OID B gives out next (nextOidOf:), so that B can publish under it while A still stages a second dependency, one whose fetches the world holds (#holdFetchesOf)."
+"Deliveries of a query key that join its attempt in progress, and which of them one evaluation serves (TESSERA §6.2, 'One attempt of a key in staging and admission', 'What an evaluation of a query serves', 'What remains of a group'; §7.2 L2316–L2327; TM5's slice 5h2), on the ground of TesseraStagingCase: the case's home B supplies, and each test opens a stager A whose root keeps objects of B (keep:at:) that its strict queries declare (queryOf:with:reading:testing:at:, deliverQuery:to:). A delivery of the query key that arrives while the key's attempt stages joins it and starts no staging of its own. The evaluation serves a member only where every fact it relied on that could have changed — a fact that nothing is yet published under an OID, which it used, or which decided whether the binding fits because the OID is declared for reading — was requested after the member arrived; the others stay, the key's next attempt, staged afresh. X is the OID B gives out next (nextOidOf:), so that B can publish under it while A still stages a second dependency, one whose fetches the world holds (#holdFetchesOf)."
 Class {
 	#name : #TesseraJoinedQueryTest,
 	#superclass : #TesseraStagingCase,
@@ -30,7 +30,7 @@ TesseraJoinedQueryTest >> deliverQuery: someBytes to: aStager [
 
 { #category : #helpers }
 TesseraJoinedQueryTest >> keep: anObject at: aStager [
-	"Keep anObject — a stand-in of B's, or an Array of them — in the field of aStager's root that the queries read (TesseraShopFixture keep:), and stock two widgets there; the requests declare nothing, since they send nothing to it (§7.2 L2225)."
+	"Keep anObject — a stand-in of B's, or an Array of them — in the field of aStager's root that the queries read (TesseraShopFixture keep:), and stock two widgets there; the requests declare nothing, since they send nothing to it (§7.2 L2209)."
 	self submit: #keep: with: { anObject } at: aStager token: 'keep'.
 	self submit: #stock:count: with: { 'widget'. 2 } at: aStager token: 'stock'
 ]
@@ -99,7 +99,7 @@ TesseraJoinedQueryTest >> runUntilSent: aStager [
 
 { #category : #tests }
 TesseraJoinedQueryTest >> testTwoDeliveriesWhileTheKeyStagesShareOneStagingAndOneObservation [
-	"§7.2 L2331, 'Two deliveries while the key stages' (§6.2, 'One attempt of a key in staging and admission'): one strict query, delivered twice at the same moment, declares and reads two objects of B, a holder and the catalogue it holds (keepHolderAt:), nothing staged before. The second delivery joins the first's attempt and starts no staging: the stager's places record one hold. The attempt ends in a result, the log gains one observation, and both deliveries are answered from it."
+	"§7.2 L2316, 'Two deliveries while the key stages' (§6.2, 'One attempt of a key in staging and admission'): one strict query, delivered twice at the same moment, declares and reads two objects of B, a holder and the catalogue it holds (keepHolderAt:), nothing staged before. The second delivery joins the first's attempt and starts no staging: the stager's places record one hold. The attempt ends in a result, the log gains one observation, and both deliveries are answered from it."
 	| stager declared query reads one two first second |
 	stager := self stager: self places: 4.
 	declared := self keepHolderAt: stager.
@@ -119,7 +119,7 @@ TesseraJoinedQueryTest >> testTwoDeliveriesWhileTheKeyStagesShareOneStagingAndOn
 
 { #category : #tests }
 TesseraJoinedQueryTest >> testTwoDeliveriesWithTheSupplierSilentAreAnsweredAlike [
-	"§7.2 L2331, 'Two deliveries while the key stages': 'If it ends with Unavailable, both are answered alike.' With B's leader's replica silenced, the attempt of the two deliveries ends unevaluated, Unavailable(UnstagedDependency), and both are answered so; the log gains no observation."
+	"§7.2 L2316, 'Two deliveries while the key stages': 'If it ends with Unavailable, both are answered alike.' With B's leader's replica silenced, the attempt of the two deliveries ends unevaluated, Unavailable(UnstagedDependency), and both are answered so; the log gains no observation."
 	| stager declared query reads one two |
 	stager := self stager: self places: 4.
 	declared := self keepHolderAt: stager.
@@ -138,7 +138,7 @@ TesseraJoinedQueryTest >> testTwoDeliveriesWithTheSupplierSilentAreAnsweredAlike
 
 { #category : #tests }
 TesseraJoinedQueryTest >> testTwoDeliveriesOfOneRequestAreStagedOnceAndCommitOnce [
-	"§7.2 L2331, 'Two deliveries while the key stages': 'Repeat with two fresh deliveries of one mutating request: the key is staged once and runs once, and both are answered Committed with one receipt.'"
+	"§7.2 L2316, 'Two deliveries while the key stages': 'Repeat with two fresh deliveries of one mutating request: the key is staged once and runs once, and both are answered Committed with one receipt.'"
 	| stager declared one two first second |
 	stager := self stager: self places: 4.
 	declared := self keepHolderAt: stager.
@@ -156,7 +156,7 @@ TesseraJoinedQueryTest >> testTwoDeliveriesOfOneRequestAreStagedOnceAndCommitOnc
 
 { #category : #tests }
 TesseraJoinedQueryTest >> testAJoinedQueryAfterAPublicationIsAnsweredByTheNextAttempt [
-	"§7.2 L2332–L2335, 'A joined query after a publication' (§6.2, 'What an evaluation of a query serves', 'What remains of a group'): Q1 asks whether X, kept at the stager's root, is deeply immutable, declaring for testing alone X and a catalogue of a third home whose fetches are held (heldSupplier). B's observation finds nothing published under X, and the stager receives the answer while Q1 still stages the catalogue; then B publishes a deeply immutable catalogue under X, and Q2, the identical query, joins Q1. Released, Q1 fails NotYetPublished naming X, B and the observation's revision, after a NoOp; Q2 is not answered from Q1's evaluation, which used a fact requested before Q2 arrived, but by the key's next attempt, staged afresh: true. The log gains one observation, Q2's."
+	"§7.2 L2317–L2320, 'A joined query after a publication' (§6.2, 'What an evaluation of a query serves', 'What remains of a group'): Q1 asks whether X, kept at the stager's root, is deeply immutable, declaring for testing alone X and a catalogue of a third home whose fetches are held (heldSupplier). B's observation finds nothing published under X, and the stager receives the answer while Q1 still stages the catalogue; then B publishes a deeply immutable catalogue under X, and Q2, the identical query, joins Q1. Released, Q1 fails NotYetPublished naming X, B and the observation's revision, after a NoOp; Q2 is not answered from Q1's evaluation, which used a fact requested before Q2 arrived, but by the key's next attempt, staged afresh: true. The log gains one observation, Q2's."
 	| stager held x query reads noOps one two |
 	stager := self waitingStager.
 	held := self heldSupplier.
@@ -181,7 +181,7 @@ TesseraJoinedQueryTest >> testAJoinedQueryAfterAPublicationIsAnsweredByTheNextAt
 
 { #category : #tests }
 TesseraJoinedQueryTest >> testAJoinedQueryReceivedBeforeTheRequestIsServedByTheOneEvaluation [
-	"§7.2 L2336: 'Repeat with Q2 delivered before A sends the request for X's observation, which then finds X published: one evaluation must answer both deliveries with true, and the log must gain one strict observation.' The world holds B's observations back while B publishes under X."
+	"§7.2 L2321: 'Repeat with Q2 delivered before A sends the request for X's observation, which then finds X published: one evaluation must answer both deliveries with true, and the log must gain one strict observation.' The world holds B's observations back while B publishes under X."
 	| stager held x query reads one two first second |
 	stager := self waitingStager.
 	held := self publish: #publishCatalogue:of: with: #(1 8) token: 'y'.
@@ -206,7 +206,7 @@ TesseraJoinedQueryTest >> testAJoinedQueryReceivedBeforeTheRequestIsServedByTheO
 
 { #category : #tests }
 TesseraJoinedQueryTest >> testJoinedQueriesWhileNothingIsPublishedShareTheFailure [
-	"§7.2 L2336: 'Repeat with X not yet published when both deliveries have arrived and the request is sent: one evaluation must answer both with the failure, and the log must gain one NoOp and no observation.'"
+	"§7.2 L2321: 'Repeat with X not yet published when both deliveries have arrived and the request is sent: one evaluation must answer both with the failure, and the log must gain one NoOp and no observation.'"
 	| stager held x query reads noOps one two |
 	stager := self waitingStager.
 	held := self publish: #publishCatalogue:of: with: #(1 8) token: 'y'.
@@ -226,7 +226,7 @@ TesseraJoinedQueryTest >> testJoinedQueriesWhileNothingIsPublishedShareTheFailur
 
 { #category : #tests }
 TesseraJoinedQueryTest >> testARetryJoinedAfterAPublicationIsAnsweredFromTheOneCompletion [
-	"§7.2 L2336: 'Repeat with a mutating request that tests X in place of Q1, and its retry in place of Q2: the retry must be answered from the key's one completion, which may be Rejected(NotYetPublished).' (§6.2: 'A mutating member is answered from the completion, whatever the facts on which the completion rests.')"
+	"§7.2 L2321: 'Repeat with a mutating request that tests X in place of Q1, and its retry in place of Q2: the retry must be answered from the key's one completion, which may be Rejected(NotYetPublished).' (§6.2: 'A mutating member is answered from the completion, whatever the facts on which the completion rests.')"
 	| stager held x tests one two first second |
 	stager := self waitingStager.
 	held := self heldSupplier.
@@ -250,7 +250,7 @@ TesseraJoinedQueryTest >> testARetryJoinedAfterAPublicationIsAnsweredFromTheOneC
 
 { #category : #tests }
 TesseraJoinedQueryTest >> testAJoinedQueryThatNoLongerFitsIsAnsweredByTheNextAttempt [
-	"§7.2 L2338–L2341, 'A joined query that no longer fits' (§6.2: 'Or its admission rests on it'): at a stager whose staged-byte bound is 512 bytes, Q1 declares X for reading and a held catalogue of a third home for testing alone (heldSupplier), and returns a count of its own root. The fact that nothing is published under X is staged at one fact charge; then B publishes under X a small deeply immutable shelf holding a catalogue larger than the bound, and Q2 joins Q1. Q1 returns the count, though its evaluation never consulted X; Q2 is answered by the key's next attempt, staged afresh, Unavailable(LimitExceeded(stagedBytes)). The log gains one observation, Q1's."
+	"§7.2 L2323–L2326, 'A joined query that no longer fits' (§6.2: 'Or its admission rests on it'): at a stager whose staged-byte bound is 512 bytes, Q1 declares X for reading and a held catalogue of a third home for testing alone (heldSupplier), and returns a count of its own root. The fact that nothing is published under X is staged at one fact charge; then B publishes under X a small deeply immutable shelf holding a catalogue larger than the bound, and Q2 joins Q1. Q1 returns the count, though its evaluation never consulted X; Q2 is answered by the key's next attempt, staged afresh, Unavailable(LimitExceeded(stagedBytes)). The log gains one observation, Q1's."
 	| narrow large held x query reads one two refused |
 	narrow := self openStager: [ :each | each withStagedBytes: 512 places: 4 deadline: 20000 * 1000 ].
 	held := self heldSupplier.
@@ -275,7 +275,7 @@ TesseraJoinedQueryTest >> testAJoinedQueryThatNoLongerFitsIsAnsweredByTheNextAtt
 
 { #category : #tests }
 TesseraJoinedQueryTest >> testAJoinedQueryThatDeclaresTheObjectForTestingAloneIsServedByTheOneEvaluation [
-	"§7.2 L2341: 'Repeat with X declared for testing alone and never tested: its fact counts one fact charge either way, and one evaluation must answer both deliveries with the constant.'"
+	"§7.2 L2326: 'Repeat with X declared for testing alone and never tested: its fact counts one fact charge either way, and one evaluation must answer both deliveries with the constant.'"
 	| narrow large held x query reads one two first second |
 	narrow := self openStager: [ :each | each withStagedBytes: 512 places: 4 deadline: 20000 * 1000 ].
 	held := self heldSupplier.

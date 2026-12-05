@@ -1,4 +1,4 @@
-//! The oracle of TESSERA §7.2 (L2129–L2150) for one home, the operation specifications `stock-1`,
+//! The oracle of TESSERA §7.2 (L2112–L2133) for one home, the operation specifications `stock-1`,
 //! `shop-1` and `shop-2` of `tessera/docs/history-format.md`, and the durable-status order of §1.4;
 //! for version 3 of the format, several homes in one group (§1.1.2), the same for each home and the
 //! checks of the group's log that binds them ([`check`]); and for version 4, several groups, the
@@ -7,8 +7,8 @@
 //! **What it takes as given.** The operation specification, the invocations with their keys,
 //! bindings and arguments, and the committed log as the evidence that §7.2 lets it use: the order
 //! of the home's transitions (each entry advances the home revision by one), what was published
-//! and allocated, and so what is spent at a revision (§1.1.1, L2149). It never takes a logged
-//! answer as an expected result (L2131): every outcome, read, status and receipt is computed again
+//! and allocated, and so what is spent at a revision (§1.1.1, L2132). It never takes a logged
+//! answer as an expected result (L2114): every outcome, read, status and receipt is computed again
 //! from the operation specification over the log's order and compared with what the log records
 //! and with what each caller received. Where the specification leaves a part open (the detail of
 //! a `shop-1` rejection it does not fix, the OID a new object is published under), the recorded
@@ -24,7 +24,7 @@
 //! it (§0.1). Positions are chosen greedily in order of invocation, the earliest that real time
 //! allows, which finds a placement whenever one exists, the constraints being of the form "after".
 //! `NotAdmitted` and `OutcomeUnknown` stand outside the order and are checked against rules 5 and
-//! 6 of §1.4 (L2133): a refused delivery never runs, and a refusal never carries a reason that
+//! 6 of §1.4 (L2116): a refused delivery never runs, and a refusal never carries a reason that
 //! §1.4 requires recorded.
 //!
 //! **What version 2 of the format lets it check besides** (§1.5, §1.1.1, Appendix A): that each
@@ -51,13 +51,13 @@
 //! An observation of publication (TM5's slice 5e1; §2.3 'Observations of publication') advances
 //! its home's revision, changes no state and answers no caller, its answers being in no entry;
 //! among the entries that take the home's slot of serialized admission, no two follow each other
-//! (§2.3 L971 'Within two entries', L972 'Coalesced'). From TM5's slice 5e2 a completion recorded
+//! (§2.3 L948 'Within two entries', L949 'Coalesced'). From TM5's slice 5e2 a completion recorded
 //! `NotYetPublished` or `ObjectGone` naming another home and a position there is decided from that
 //! home's log (§1.2 rule 5; §2.3 'What it records'): the OID is the receiver, of that home by its
 //! upper 64 bits and declared by the binding; the position is an observation of publication of
 //! that home, committed before the completion and after a delivery that could run the key; nothing
 //! is published under the OID there through it; the reason is 11 exactly where the prefix through
-//! it shows the OID spent (§1.1.1, L2149); and an OID found spent is never published there later.
+//! it shows the OID spent (§1.1.1, L2132); and an OID found spent is never published there later.
 //!
 //! **What version 4 and `shop-2` add** (slice 5j; the format's 'Several groups' and `shop-2`): each
 //! group's log is checked as version 3's is, every entry naming a group of the header and a home of
@@ -129,7 +129,7 @@ pub enum Check {
     Unrecorded,
     /// A refusal with a reason that §1.4 requires recorded.
     NotAdmitted,
-    /// `NotYetPublished` or `ObjectGone` that the committed prefix contradicts (§1.1.1, L2149).
+    /// `NotYetPublished` or `ObjectGone` that the committed prefix contradicts (§1.1.1, L2132).
     Spent,
     /// A logged observation whose answer is not the one at its position.
     Observation,
@@ -159,8 +159,8 @@ pub enum Check {
     /// or that comes again; an entry of a home before its creation (§1.1.2, §2.1).
     Placement,
     /// Version 3: an observation of publication that follows another of its home's with none of
-    /// the home's entries that take its slot of serialized admission between them (§2.3 L971
-    /// 'Within two entries', L972 'Coalesced').
+    /// the home's entries that take its slot of serialized admission between them (§2.3 L948
+    /// 'Within two entries', L949 'Coalesced').
     Publication,
     /// Version 3 (TM5's slice 5e2): `NotYetPublished` or `ObjectGone` naming another home that
     /// rests on no observation of publication there as §1.2 rule 5 requires: the position named is
@@ -232,7 +232,7 @@ impl fmt::Display for Finding {
 }
 
 /// The oracle's verdict: the history is accepted when nothing is rejected. Notes report what is
-/// legal and worth saying, such as a sender that reused an attempt ID (L2148).
+/// legal and worth saying, such as a sender that reused an attempt ID (L2131).
 #[derive(Clone, Debug, Default)]
 pub struct Verdict {
     pub rejections: Vec<Finding>,
@@ -936,10 +936,10 @@ fn record_type(r: &Record) -> &'static str {
 }
 
 /// Whether an entry takes its home's slot of serialized admission (§1.2), and so is one of the
-/// home's state-dependent entries that §2.3 counts for observations of publication (L971: "The
+/// home's state-dependent entries that §2.3 counts for observations of publication (L948: "The
 /// entries counted are the home's state-dependent entries, those that take its slot of serialized
 /// admission"): a completion, a strict observation of every kind, a `NoOp` and a session's close,
-/// as the format's version 3 lists them. A compaction, a tick (L971: "Ticks are not counted"), an
+/// as the format's version 3 lists them. A compaction, a tick (L948: "Ticks are not counted"), an
 /// allocation block, a checkpoint's control, a retirement, a reservation and a home's creation do
 /// not take it.
 fn takes_the_slot(r: &Record) -> bool {
@@ -1213,7 +1213,7 @@ impl<'h> Oracle<'h> {
         if matches!(hd.initial, Initial::Unknown) {
             let msg = format!(
                 "the operation specification {:?} is not one the checker knows (stock-1, shop-1, \
-                 shop-2): it cannot compute the results again (§7.2, L2131)",
+                 shop-2): it cannot compute the results again (§7.2, L2114)",
                 hd.operations
             );
             self.reject(Check::Unsupported, None, msg);
@@ -1318,7 +1318,7 @@ impl<'h> Oracle<'h> {
         for (seq, msg) in wrong {
             self.reject(Check::Delivery, Some(seq), msg);
         }
-        // A sender that reused an attempt ID for two deliveries of one key (L2148, L2194): the
+        // A sender that reused an attempt ID for two deliveries of one key (L2131, L2177): the
         // sender's fault, not the home's.
         let mut by_attempt: HashMap<(&Key, &str), Vec<&Delivery>> = HashMap::new();
         for d in &self.deliveries {
@@ -1375,7 +1375,7 @@ impl<'h> Oracle<'h> {
     /// Spent at a position (§1.1.1), from the committed prefix through it alone: published at or
     /// below it, or in an allocation block committed at or below it in a term earlier than the
     /// term of the entry at the position. Abandoned incarnations do not appear in the format;
-    /// nothing of a leader's allocation is used (L2078, L2149). `None` where the position is
+    /// nothing of a leader's allocation is used (L2061, L2132). `None` where the position is
     /// outside the log.
     fn spent_at(&self, oid: &Oid, position: u64) -> Option<bool> {
         let term = self.entry_at(position)?.term;
@@ -1440,7 +1440,7 @@ impl<'h> Oracle<'h> {
         // than its allocation blocks.
         let mut created: Option<u64> = None;
         // The home's last entry that took its slot of serialized admission: its revision, and
-        // whether it was an observation of publication (§2.3 L971).
+        // whether it was an observation of publication (§2.3 L948).
         let mut slot_before: Option<(u64, bool)> = None;
         let log = self.log.clone();
         for (raw, e) in log {
@@ -1580,9 +1580,9 @@ impl<'h> Oracle<'h> {
                 Record::StrictObservation(Observation::Read { query, result }) => {
                     self.read_obs.insert(r, (query.clone(), result.clone()));
                 }
-                // Version 3: an observation of publication records its revision alone (§2.1 L926)
+                // Version 3: an observation of publication records its revision alone (§2.1 L903)
                 // and changes no state. Its answers, read from the state at its revision and the
-                // committed prefix through it (§2.3 L973, §1.1.1 'Spent OIDs'), go to the homes
+                // committed prefix through it (§2.3 L950, §1.1.1 'Spent OIDs'), go to the homes
                 // that asked and are in no entry and no reply of this home, so no response of the
                 // home is placed at it.
                 Record::StrictObservation(Observation::Publication) => {}
@@ -1670,11 +1670,11 @@ impl<'h> Oracle<'h> {
     }
 
     /// Version 3, for an entry of the home that takes its slot of serialized admission: an
-    /// observation of publication never follows another (§2.3 L971 'Within two entries': the
+    /// observation of publication never follows another (§2.3 L948 'Within two entries': the
     /// leader chooses one as its next state-dependent entry "unless its preceding state-dependent
     /// entry was one"). The home's other entries, ticks among them, and the entries of other homes
-    /// of the group are not counted (L971). So among the home's `n` state-dependent entries there
-    /// are at most `⌈n/2⌉` observations of publication, one for every two and one more (L972
+    /// of the group are not counted (L948). So among the home's `n` state-dependent entries there
+    /// are at most `⌈n/2⌉` observations of publication, one for every two and one more (L949
     /// 'Coalesced'), which the check of adjacent ones implies.
     fn within_two_entries(
         &mut self,
@@ -1689,8 +1689,8 @@ impl<'h> Oracle<'h> {
                  of publication at revision {before}, with none of the home's entries that take \
                  its slot of serialized admission between them (a completion, a strict \
                  observation, a NoOp or a session's close): the leader makes one only where its \
-                 preceding state-dependent entry was not one (§2.3 L971 'Within two entries'), at \
-                 most one for every two (L972 'Coalesced')",
+                 preceding state-dependent entry was not one (§2.3 L948 'Within two entries'), at \
+                 most one for every two (L949 'Coalesced')",
                 self.h.header.home, e.revision
             );
             self.reject(Check::Publication, Some(seq), msg);
@@ -2324,7 +2324,7 @@ impl<'h> Oracle<'h> {
     }
 
     /// `NotYetPublished` or `ObjectGone` recorded for a receiver the prefix shows published, if it
-    /// is: reported as a fact the committed prefix contradicts (§1.1.1, L2149).
+    /// is: reported as a fact the committed prefix contradicts (§1.1.1, L2132).
     fn unpublished_where_published(
         &mut self,
         s: Option<u64>,
@@ -2344,7 +2344,7 @@ impl<'h> Oracle<'h> {
             "ObjectGone"
         };
         let msg = format!(
-            "{name} for the receiver {}, which the prefix shows published at revision {} (§1.1.1, L2149)",
+            "{name} for the receiver {}, which the prefix shows published at revision {} (§1.1.1, L2132)",
             binding.receiver,
             self.published
                 .get(&binding.receiver)
@@ -2781,7 +2781,7 @@ impl<'h> Oracle<'h> {
     /// detail names the OID qualified by the timeline, the home, and the position of the fact,
     /// which for the home's own OID is its state at the serialization point (§1.2, rule 5), the
     /// revision before the entry or the entry's own; the prefix through that position decides
-    /// spent (§1.1.1, L2149).
+    /// spent (§1.1.1, L2132).
     fn unpublished_error(
         &self,
         oid: Oid,
@@ -2952,8 +2952,8 @@ impl<'h> Oracle<'h> {
     /// that could have run the key was invoked (at `start`: its request is sent after the
     /// attempt's staging began); nothing is published under `x` in `B`'s state through `p`; and
     /// the reason is 11 exactly where the prefix of `B` through `p` shows `x` spent (§1.1.1,
-    /// L2149). An OID spent there is never published at `B` afterwards (§1.1.1 'Spent OIDs',
-    /// L2266).
+    /// L2132). An OID spent there is never published at `B` afterwards (§1.1.1 'Spent OIDs',
+    /// L2250).
     #[allow(clippy::too_many_arguments)]
     fn foreign_claim(
         &self,
@@ -3078,7 +3078,7 @@ impl<'h> Oracle<'h> {
                 let msg = format!(
                     "{what}: {name} for OID {x}, which home {home} published at revision {q}, at \
                      or before the observation's revision {p}, where the rejection says nothing \
-                     is published (§1.1.1, L2149)"
+                     is published (§1.1.1, L2132)"
                 );
                 out.push((Check::Spent, None, msg));
                 return out;
@@ -3096,7 +3096,7 @@ impl<'h> Oracle<'h> {
             let msg = format!(
                 "{what}: {name} for OID {x}, under which nothing is published at home {home} \
                  through revision {p}; the prefix through it {why} term {}, the term of the \
-                 observation (§1.1.1 'Spent OIDs', L2149)",
+                 observation (§1.1.1 'Spent OIDs', L2132)",
                 at.term
             );
             out.push((Check::Spent, None, msg));
@@ -3105,7 +3105,7 @@ impl<'h> Oracle<'h> {
             let msg = format!(
                 "OID {x}, which {what} found spent at home {home} at revision {p}, published there \
                  at revision {q}: if nothing is published under an OID at a position where it is \
-                 spent, nothing ever will be (§1.1.1 'Spent OIDs'; §7.2 L2266)"
+                 spent, nothing ever will be (§1.1.1 'Spent OIDs'; §7.2 L2250)"
             );
             out.push((Check::NeverPublished, Some(pseq), msg));
         }
@@ -4162,7 +4162,7 @@ impl<'h> Oracle<'h> {
             let msg = if requests_with_binding > 0 {
                 format!(
                     "every delivery of key {key} presenting its binding was refused, and the key is recorded at revision \
-                     {crev} (§1.4, rule 6; §7.2, L2148)"
+                     {crev} (§1.4, rule 6; §7.2, L2131)"
                 )
             } else if lookups > 0 {
                 format!(

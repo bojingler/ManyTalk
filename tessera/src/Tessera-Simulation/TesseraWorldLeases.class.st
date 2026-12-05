@@ -1,14 +1,14 @@
-"I carry a simulated group's leases of fencing mechanism 3 (§6.4.3; TM4's slice 4f3, T41): a plain object a TesseraWorld owns once it is told to use an identity authority (useAuthority:seed:timing:), which talks to the authority actor as a home talks to its log, by a request answered within the world's turn — the authority never calls the world. Each voter incarnation gets a TesseraLeaseHolder at its boot, which becomes its voter's fence before the voter starts, so that the fence holds from its first durable write (L1649); its timer is the voter's (the world's readingOf:), brought up to date before the world calls the voter (advance:). After every call the world makes of a voter I service its holder (service:): the validations it was told of go to the oracle, and once the holder's next due time has come (dues; at boot, and after each full service its nextDueReading, with a wake set then, #leaseDue) a request it has due goes to the authority — so that the many events between cost only the drain. The authority's traffic is the world's events — { #leaseRequest. node. incarnation. request } arriving after a network delay, { #leasePropose. epoch } after the batch ticks, { #leaseGrants. epoch. token } once the transition's record is written, { #leaseGrant. node. statement } arriving back, { #leaseDue. node. incarnation. tick } — on the authority's own clock (the world's #authority timer) and with delays drawn from a seeded generator of my own, so that a group's schedule draws nothing more from the world's. timing is { delayMin. delayMax. writeTicks. batchTicks }: a waiting request is proposed after the batch ticks, with every request that arrived meanwhile in one transition (L3307: at most three), and its grants are given out writeTicks after the proposal; an answer the authority refuses is noted in my log and lost.
+"I carry a simulated group's leases of fencing mechanism 3 (§6.4.3; TM4's slice 4f3, T41): a plain object a TesseraWorld owns once it is told to use an identity authority (useAuthority:seed:timing:), which talks to the authority actor as a home talks to its log, by a request answered within the world's turn — the authority never calls the world. Each voter incarnation gets a TesseraLeaseHolder at its boot, which becomes its voter's fence before the voter starts, so that the fence holds from its first durable write (L1632); its timer is the voter's (the world's readingOf:), brought up to date before the world calls the voter (advance:). After every call the world makes of a voter I service its holder (service:): the validations it was told of go to the oracle, and once the holder's next due time has come (dues; at boot, and after each full service its nextDueReading, with a wake set then, #leaseDue) a request it has due goes to the authority — so that the many events between cost only the drain. The authority's traffic is the world's events — { #leaseRequest. node. incarnation. request } arriving after a network delay, { #leasePropose. epoch } after the batch ticks, { #leaseGrants. epoch. token } once the transition's record is written, { #leaseGrant. node. statement } arriving back, { #leaseDue. node. incarnation. tick } — on the authority's own clock (the world's #authority timer) and with delays drawn from a seeded generator of my own, so that a group's schedule draws nothing more from the world's. timing is { delayMin. delayMax. writeTicks. batchTicks }: a waiting request is proposed after the batch ticks, with every request that arrived meanwhile in one transition (L3302: at most three), and its grants are given out writeTicks after the proposal; an answer the authority refuses is noted in my log and lost.
 
 A home's requests for further ranges travel the same way (TM4's slice 4f5; TesseraHome askForFurtherRanges): want:replica:incarnation: sends { #rangeRequest. replica. incarnation. { home. kind. number } } to the authority after a network delay, which answers the range of that number (TesseraAuthority range:of:for:incarnation:), and { #rangeGrant. replica. incarnation. { kind. number. range } } arrives back at the replica that asked (TesseraHome worldRangeGranted:) after another, the replica named by its key { node. home } (TesseraWorld replicaOf:home:; TM5's slice 5a2); a refusal — the authority down, a number past the next — is noted with the replica's node and lost, and the home asks again before its next turn.
 
-So do a staging leader's lookups at the identity authority (§1.2 rule 5, 'An OID that no home holds'; TM5's slice 5e4a; TesseraHome requestLookups): lookUp:token:replica:incarnation: sends { #lookupRequest. replica. incarnation. { oids. token } } to the authority after a network delay, drawn from a generator of their own (lookupRandom), so that a case that makes lookups draws nothing more from the leases'; the authority answers each OID from its committed state as it arrives (TesseraAuthority homeOfOid:), and { #lookedUp. replica. incarnation. answer. token } arrives back after another, the answer a TesseraLookupAnswer under the authority's credential (TesseraHome worldLookedUp:token:). A lookup that reaches the authority while it is down, or while lookups are withheld (withholdLookups:, §7.2 L2287's case: the authority cannot be reached), is held (heldLookups) and answered once they are no longer withheld, or at the next lookup that reaches it up: the attempt waits at its position meanwhile. answerLookupsAs: has the machine of a voter answer in the authority's place, under its own machine credential (TesseraWorld supplierCredentialOf:home:; L2280: an answer from a machine not in the role of identity authority is refused). lookupLog notes { time. #lookupAnswered or #lookupHeld. node. number of OIDs } for each.
+So do a staging leader's lookups at the identity authority (§1.2 rule 5, 'An OID that no home holds'; TM5's slice 5e4a; TesseraHome requestLookups): lookUp:token:replica:incarnation: sends { #lookupRequest. replica. incarnation. { oids. token } } to the authority after a network delay, drawn from a generator of their own (lookupRandom), so that a case that makes lookups draws nothing more from the leases'; the authority answers each OID from its committed state as it arrives (TesseraAuthority homeOfOid:), and { #lookedUp. replica. incarnation. answer. token } arrives back after another, the answer a TesseraLookupAnswer under the authority's credential (TesseraHome worldLookedUp:token:). A lookup that reaches the authority while it is down, or while lookups are withheld (withholdLookups:, §7.2 L2271's case: the authority cannot be reached), is held (heldLookups) and answered once they are no longer withheld, or at the next lookup that reaches it up: the attempt waits at its position meanwhile. answerLookupsAs: has the machine of a voter answer in the authority's place, under its own machine credential (TesseraWorld supplierCredentialOf:home:; L2264: an answer from a machine not in the role of identity authority is refused). lookupLog notes { time. #lookupAnswered or #lookupHeld. node. number of OIDs } for each.
 
-Renewals and a rise of the floor at the homes (§6.5.3; §1.2 rule 5, 'When the floor refuses one'; §7.2 L2279, L2308; TM5's slice 5e4b), the stub of TM7's trust acts: renewals maps a machine — a voter's machine number, or #authority — to the epoch of the credential it holds from now on, above the issuer's first (renew:, epochOfMachine:); a voter's machine then signs what its replicas supply and answer under a credential of that epoch (TesseraWorld supplierCredentialOf:home:), and the authority answers lookups under one (authorityLookupCredential), while its other statements — leases, sessions — stay under its first credential. raiseFloorRevoking: has the issuer sign a floor of the next sequence that revokes the identities given, besides those revoked before (homeFloor holds the latest), which the world hands every replica of every home on a machine that is up (TesseraWorld raiseFloor:; TesseraHome worldRaiseFloor:). The lease holders keep the floor they booted with, and a replica that boots later starts from its configuration's.
+Renewals and a rise of the floor at the homes (§6.5.3; §1.2 rule 5, 'When the floor refuses one'; §7.2 L2263, L2293; TM5's slice 5e4b), the stub of TM7's trust acts: renewals maps a machine — a voter's machine number, or #authority — to the epoch of the credential it holds from now on, above the issuer's first (renew:, epochOfMachine:); a voter's machine then signs what its replicas supply and answer under a credential of that epoch (TesseraWorld supplierCredentialOf:home:), and the authority answers lookups under one (authorityLookupCredential), while its other statements — leases, sessions — stay under its first credential. raiseFloorRevoking: has the issuer sign a floor of the next sequence that revokes the identities given, besides those revoked before (homeFloor holds the latest), which the world hands every replica of every home on a machine that is up (TesseraWorld raiseFloor:; TesseraHome worldRaiseFloor:). The lease holders keep the floor they booted with, and a replica that boots later starts from its configuration's.
 
-The authority's faults (the world's inject:): authority: #stop ends the authority's process — its actor crashes in place (TesseraAuthority crash), what waited and what was outstanding is lost, and the events of its traffic then in flight that belong to the authority itself (a proposal, a transition's record) carry the epoch before and are dropped; the requests that reach it while it is down are refused and lost, and the holders ask again on their backoff. authority: #start restarts it on its journal (§7.2 L2384–L2386, §7.6 L2693, L2695, L2697). withhold:grants: withholds the grants given out to one voter, so that it runs out of lease while the others renew (§7.6 L2700's first half, the one group of Phase 0). withholdRanges: has the authority answer no request for a range while it goes on granting leases (§7.2 L2411's case; withholdsRanges). A voter's variants (variants), kept across its boots: refuseSigner: has its holders refuse the authority's key (a TS-0 suite that refuses it), which ends the lease it holds and every later one (L2394's rule; T38); and two broken variants for the oracle to catch (broken:at:), #keepLease — its next incarnation takes over the lease its last one held (kept), measured on a timer started again, against L1697 (L2385) — and #fromLastSending — its holders measure a lease from its request's last sending (L2701).
+The authority's faults (the world's inject:): authority: #stop ends the authority's process — its actor crashes in place (TesseraAuthority crash), what waited and what was outstanding is lost, and the events of its traffic then in flight that belong to the authority itself (a proposal, a transition's record) carry the epoch before and are dropped; the requests that reach it while it is down are refused and lost, and the holders ask again on their backoff. authority: #start restarts it on its journal (§7.2 L2369–L2371, §7.6 L2686, L2688, L2690). withhold:grants: withholds the grants given out to one voter, so that it runs out of lease while the others renew (§7.6 L2693's first half, the one group of Phase 0). withholdRanges: has the authority answer no request for a range while it goes on granting leases (§7.2 L2396's case; withholdsRanges). A voter's variants (variants), kept across its boots: refuseSigner: has its holders refuse the authority's key (a TS-0 suite that refuses it), which ends the lease it holds and every later one (L2379's rule; T38); and two broken variants for the oracle to catch (broken:at:), #keepLease — its next incarnation takes over the lease its last one held (kept), measured on a timer started again, against L1680 (L2370) — and #fromLastSending — its holders measure a lease from its request's last sending (L2694).
 
-The oracle (the run's clock, which no voter sees; L2694, L2701, L2544): every validation is checked as it is drained, in the event that made it, against its request's grant — one the authority committed (else #unrecorded), sent by the voter's present incarnation (else #fromEarlierIncarnation: a lease kept across a restart, L2385), and before that grant's guard ends on the authority's clock, the grant's reading plus Δ_guard (else #afterGuard); the grant last found for each voter is kept (checked), since its validations come under one lease at a time. Every grant a transition gives out must answer a request that arrived before its proposal (else #addedAfterProposal; L2697: what arrives meanwhile waits for the next; arrivals are numbered in order, sequence, proposedAt). Every report a voter sends after a call (audit:from:) names no more than its last validation made eligible (records): an append's acknowledgment or hint no index beyond it, or beyond the log's base (else #reportBeyondEligible), and a vote is granted only as the validated vote (else #voteNotValidated; L1685). And beside the leader's commit index the run records when a majority's validated records first agree on an index (#eligibleMajority in the world's log, majority; §7.3 L2519: the run records both). Inspectors: leases ({ node. live. remaining. request } of every holder), traffic ({ requests. transitions. grants }), violations (takeViolations clears them, for a case that provokes some), validationCount, log, lookupLog."
+The oracle (the run's clock, which no voter sees; L2687, L2694, L2533): every validation is checked as it is drained, in the event that made it, against its request's grant — one the authority committed (else #unrecorded), sent by the voter's present incarnation (else #fromEarlierIncarnation: a lease kept across a restart, L2370), and before that grant's guard ends on the authority's clock, the grant's reading plus Δ_guard (else #afterGuard); the grant last found for each voter is kept (checked), since its validations come under one lease at a time. Every grant a transition gives out must answer a request that arrived before its proposal (else #addedAfterProposal; L2690: what arrives meanwhile waits for the next; arrivals are numbered in order, sequence, proposedAt). Every report a voter sends after a call (audit:from:) names no more than its last validation made eligible (records): an append's acknowledgment or hint no index beyond it, or beyond the log's base (else #reportBeyondEligible), and a vote is granted only as the validated vote (else #voteNotValidated; L1668). And beside the leader's commit index the run records when a majority's validated records first agree on an index (#eligibleMajority in the world's log, majority; §7.3 L2508: the run records both). Inspectors: leases ({ node. live. remaining. request } of every holder), traffic ({ requests. transitions. grants }), violations (takeViolations clears them, for a case that provokes some), validationCount, log, lookupLog."
 Class {
 	#name : #TesseraWorldLeases,
 	#superclass : #IdentityObject,
@@ -36,7 +36,7 @@ TesseraWorldLeases >> ask: aSelector with: someArguments [
 
 { #category : #holders }
 TesseraWorldLeases >> boot: aNode node: aRaftNode incarnation: anIncarnation [
-	"A voter's process starts: a new holder of its own, its timer the voter's, its boot nonce the incarnation (4f's Q1), made the voter's fence before the voter starts (L1649: the fence holds from the first entry). The voter's variants apply to it (variantsOf:): a refusing suite; the broken measure from the last sending; and the broken take-over of the lease its last incarnation held (kept). The oracle forgets the incarnation before: its grant (checked) and its last validated record (records)."
+	"A voter's process starts: a new holder of its own, its timer the voter's, its boot nonce the incarnation (4f's Q1), made the voter's fence before the voter starts (L1632: the fence holds from the first entry). The voter's variants apply to it (variantsOf:): a refusing suite; the broken measure from the last sending; and the broken take-over of the lease its last incarnation held (kept). The oracle forgets the incarnation before: its grant (checked) and its last validated record (records)."
 	| holder mine |
 	holder := TesseraLeaseHolder
 		machine: ((facts at: 3) at: aNode)
@@ -60,7 +60,7 @@ TesseraWorldLeases >> boot: aNode node: aRaftNode incarnation: anIncarnation [
 
 { #category : #oracle }
 TesseraWorldLeases >> check: aValidation node: aNode [
-	"aValidation { reading. request. record }, drained in the event that made it: under a grant the authority committed (#unrecorded), whose request the voter's present incarnation sent (#fromEarlierIncarnation; L2385), before that grant's guard ends on the authority's clock (#afterGuard; L2694, L2701). The grant last found for the voter is kept (checked), its request compared by identity, since a holder's validations come under one lease at a time; the record becomes the voter's last validated one (records), and a new index may give a majority (noteMajority)."
+	"aValidation { reading. request. record }, drained in the event that made it: under a grant the authority committed (#unrecorded), whose request the voter's present incarnation sent (#fromEarlierIncarnation; L2370), before that grant's guard ends on the authority's clock (#afterGuard; L2687, L2694). The grant last found for the voter is kept (checked), its request compared by identity, since a holder's validations come under one lease at a time; the record becomes the voter's last validated one (records), and a new index may give a majority (noteMajority)."
 	| request record previous last var sender var reading |
 	validations := validations + 1.
 	request := aValidation at: 2.
@@ -82,7 +82,7 @@ TesseraWorldLeases >> check: aValidation node: aNode [
 
 { #category : #events }
 TesseraWorldLeases >> commit: aToken in: anEpoch [
-	"The authority records the transition and gives out its grants, one statement per holder, each reaching its voter after a network delay; what waited meanwhile is proposed next. The oracle learns each grant's reading, and finds a grant whose request arrived after the transition's proposal (#addedAfterProposal; L2697, L2701)."
+	"The authority records the transition and gives out its grants, one statement per holder, each reaching its voter after a network delay; what waited meanwhile is proposed next. The oracle learns each grant's reading, and finds a grant whose request arrived after the transition's proposal (#addedAfterProposal; L2690, L2694)."
 	| grants reading |
 	anEpoch = epoch ifFalse: [ ^ self ].
 	proposal := nil.
@@ -107,7 +107,7 @@ TesseraWorldLeases >> count: anIndex [
 
 { #category : #holders }
 TesseraWorldLeases >> crash: aNode [
-	"A voter's process ends: its holder with it (L1697's 'need not': no lease survives a restart) — but under the broken variant #keepLease the lease it held is kept for its next incarnation (kept)."
+	"A voter's process ends: its holder with it (L1680's 'need not': no lease survives a restart) — but under the broken variant #keepLease the lease it held is kept for its next incarnation (kept)."
 	| holder |
 	holder := holders removeKey: aNode ifAbsent: [ nil ].
 	dues removeKey: aNode ifAbsent: [ nil ].
@@ -290,7 +290,7 @@ TesseraWorldLeases >> violations [
 
 { #category : #oracle }
 TesseraWorldLeases >> noteMajority [
-	"Note in the world's log when a majority's validated records first agree on an index (§7.3 L2519, the run records it beside the leader's commit index): the majority-th highest index among the voters' last validated records, once a majority of the voters' stores hold one term there; { time. #eligibleMajority. index }."
+	"Note in the world's log when a majority's validated records first agree on an index (§7.3 L2508, the run records it beside the leader's commit index): the majority-th highest index among the voters' last validated records, once a majority of the voters' stores hold one term there; { time. #eligibleMajority. index }."
 	| need indices candidate counts |
 	need := (facts at: 3) size // 2 + 1.
 	indices := (records values collect: [ :each | each first ]) asArray sorted: [ :a :b | a >= b ].
@@ -309,7 +309,7 @@ TesseraWorldLeases >> noteMajority [
 
 { #category : #oracle }
 TesseraWorldLeases >> audit: someActions from: aNode [
-	"The reports a voter sends after a call, against its last validated record (§6.4.3 L1685; L2544's audit): an append's answer names no index beyond that record, or beyond its log's base (#reportBeyondEligible), and a vote is granted only as the validated vote (#voteNotValidated)."
+	"The reports a voter sends after a call, against its last validated record (§6.4.3 L1668; L2533's audit): an append's answer names no index beyond that record, or beyond its log's base (#reportBeyondEligible), and a vote is granted only as the validated vote (#voteNotValidated)."
 	| var record var base |
 	(holders includesKey: aNode) ifFalse: [ ^ self ].
 	someActions do: [ :each |
@@ -342,7 +342,7 @@ TesseraWorldLeases >> timing: someTiming [
 
 { #category : #faults }
 TesseraWorldLeases >> authority: aSymbol [
-	"#stop: the authority's process ends — its actor crashes in place, what waited and what was outstanding is lost, and its own events then in flight (a proposal, a transition's record) are dropped, since they carry the epoch before; #start: it restarts on its journal (§7.2 L2384–L2386, §7.6 L2693, L2695, L2697), and the lookups that reached it while it was down are answered (releaseHeldLookups; TM5's slice 5e4a)."
+	"#stop: the authority's process ends — its actor crashes in place, what waited and what was outstanding is lost, and its own events then in flight (a proposal, a transition's record) are dropped, since they carry the epoch before; #start: it restarts on its journal (§7.2 L2369–L2371, §7.6 L2686, L2688, L2690), and the lookups that reached it while it was down are answered (releaseHeldLookups; TM5's slice 5e4a)."
 	aSymbol = #stop ifTrue: [
 		self ask: #crash with: #().
 		epoch := epoch + 1.
@@ -356,7 +356,7 @@ TesseraWorldLeases >> authority: aSymbol [
 
 { #category : #faults }
 TesseraWorldLeases >> withhold: aNode grants: aBoolean [
-	"Withhold the grants given out to aNode from now on (true), or no longer (false): it runs out of lease while the others renew (§7.6 L2700's first half)."
+	"Withhold the grants given out to aNode from now on (true), or no longer (false): it runs out of lease while the others renew (§7.6 L2693's first half)."
 	aBoolean
 		ifTrue: [ withheld add: aNode ]
 		ifFalse: [ withheld remove: aNode ifAbsent: [ nil ] ]
@@ -370,13 +370,13 @@ TesseraWorldLeases >> variantsOf: aNode [
 
 { #category : #faults }
 TesseraWorldLeases >> refusingSuite [
-	"A TS-0 suite that refuses the authority's key: a lease the authority signed no longer verifies under it (L2394's rule; T38)."
+	"A TS-0 suite that refuses the authority's key: a lease the authority signed no longer verifies under it (L2379's rule; T38)."
 	^ TesseraOpenSuite withRefusedKeys: { (TesseraCredential fromSigned: credential) publicKey }
 ]
 
 { #category : #faults }
 TesseraWorldLeases >> refuseSigner: aNode [
-	"From now on and at every boot, aNode's holders refuse the authority's key: the lease it holds ends at once (its holder re-verifies it) and no grant verifies (L2394's rule through TS-0; T38). Its due time is cleared, so that its holder asks at the next service."
+	"From now on and at every boot, aNode's holders refuse the authority's key: the lease it holds ends at once (its holder re-verifies it) and no grant verifies (L2379's rule through TS-0; T38). Its due time is cleared, so that its holder asks at the next service."
 	variants at: aNode put: ((self variantsOf: aNode) copyWith: #refuseSigner).
 	(holders at: aNode ifAbsent: [ nil ]) ifNotNil: [ :holder | holder suite: self refusingSuite ].
 	dues removeKey: aNode ifAbsent: [ nil ]
@@ -384,7 +384,7 @@ TesseraWorldLeases >> refuseSigner: aNode [
 
 { #category : #faults }
 TesseraWorldLeases >> broken: aVariant at: aNode [
-	"A broken variant for aNode's holders, for the oracle to catch (tests only): #keepLease — its next incarnation takes over the lease its present one holds (L2385, against L1697) — or #fromLastSending — its holders measure a lease from its request's last sending (L2701); the present holder measures so at once."
+	"A broken variant for aNode's holders, for the oracle to catch (tests only): #keepLease — its next incarnation takes over the lease its present one holds (L2370, against L1680) — or #fromLastSending — its holders measure a lease from its request's last sending (L2694); the present holder measures so at once."
 	variants at: aNode put: ((self variantsOf: aNode) copyWith: aVariant).
 	aVariant = #fromLastSending ifTrue: [ (holders at: aNode ifAbsent: [ nil ]) ifNotNil: [ :holder | holder measureFromLastSending: true ] ]
 ]
@@ -406,7 +406,7 @@ TesseraWorldLeases >> rangeRequestArrives: anEvent [
 
 { #category : #faults }
 TesseraWorldLeases >> withholdRanges: aBoolean [
-	"While aBoolean is true the authority answers no request for a range, while it goes on granting leases (§7.2, 'An abort with no record, then a crash', L2411: the case withholds the authority's reservations, and nothing else)."
+	"While aBoolean is true the authority answers no request for a range, while it goes on granting leases (§7.2, 'An abort with no record, then a crash', L2396: the case withholds the authority's reservations, and nothing else)."
 	withholdsRanges := aBoolean
 ]
 
@@ -467,14 +467,14 @@ TesseraWorldLeases >> releaseHeldLookups [
 
 { #category : #faults }
 TesseraWorldLeases >> withholdLookups: aBoolean [
-	"While aBoolean is true the authority answers no lookup, which it holds (§7.2 L2287's case: the authority cannot be reached); set false, the lookups held are answered (TM5's slice 5e4a)."
+	"While aBoolean is true the authority answers no lookup, which it holds (§7.2 L2271's case: the authority cannot be reached); set false, the lookups held are answered (TM5's slice 5e4a)."
 	withholdsLookups := aBoolean.
 	self releaseHeldLookups
 ]
 
 { #category : #faults }
 TesseraWorldLeases >> answerLookupsAs: aNode [
-	"From now on the machine that runs voter aNode answers lookups in the authority's place, under its own machine credential, nil the authority again (§7.2 L2280: an answer from a machine not in the role of identity authority is refused, and no fact staged from it; TM5's slice 5e4a)."
+	"From now on the machine that runs voter aNode answers lookups in the authority's place, under its own machine credential, nil the authority again (§7.2 L2264: an answer from a machine not in the role of identity authority is refused, and no fact staged from it; TM5's slice 5e4a)."
 	lookupAnswerer := aNode
 ]
 

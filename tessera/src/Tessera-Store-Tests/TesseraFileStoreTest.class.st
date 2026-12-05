@@ -435,7 +435,7 @@ TesseraFileStoreTest >> testACompactedLogKeepsItsBaseAcrossAReopen [
 
 { #category : #tests }
 TesseraFileStoreTest >> testABaseThatNoVerifiedCopyCoversStops [
-	"L1020: once the log begins after a base, the copy is all that holds the prefix; a copy damaged on the disk stops the store when it is read and when it is opened."
+	"L997: once the log begins after a base, the copy is all that holds the prefix; a copy damaged on the disk stops the store when it is read and when it is opened."
 	| store size path |
 	store := self fill: self store count: 4.
 	store putCheckpoint: #[1 2 3] home: 1 cut: 3 by: #w.
@@ -579,7 +579,7 @@ TesseraFileStoreTest >> testEachHomeOfTheGroupHasACopyOfItsOwn [
 
 { #category : #tests }
 TesseraFileStoreTest >> testAHomesInclusionCompactsAsFarAsEveryCopyCovers [
-	"TM5's slice 5a2 (L1020), as for TesseraMemoryStore: a home's inclusion record compacts the log where my copy of that home covers its cut, and only through the least cut of every home's copy; nothing while one home has none. A reopen finds the base."
+	"TM5's slice 5a2 (L997), as for TesseraMemoryStore: a home's inclusion record compacts the log where my copy of that home covers its cut, and only through the least cut of every home's copy; nothing while one home has none. A reopen finds the base."
 	| store again |
 	store := self fill: (self storeWith: 200) count: 7.
 	store homes: #(1 2).

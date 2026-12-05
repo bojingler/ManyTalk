@@ -174,7 +174,7 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   `publicationReport` — `{ received. observations. replaced. fillers }` — and
   `publicationRecords` — `{ revision. requests answered. most slot entries since a receipt. most
   ticks since a receipt. fewest positions held at a receipt }`, the ticks apart from the entries,
-  as §7.2 L2289 reports them —; the committed log's OBP entries (record 77) give each
+  as §7.2 L2273 reports them —; the committed log's OBP entries (record 77) give each
   observation's index and revision. To have requests coalesce, deliver them while an evaluation
   holds the slot. `TesseraPublicationTest` is the example; under load, `TesseraObservationLoadTest`
   keeps the home's queue full of its callers' ready attempts, delivered more often than it commits
@@ -210,7 +210,7 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   (`deliver:operation:toSecondGroupHome:`). The 5e3 cases of `TesseraSeveralGroupsTest` are the
   examples;
 - test what requests for observations name, and their rounds (§2.3, 'What a request names',
-  'Rounds are bounded'; §7.2 L2291–L2294): the stager's leader answers `requesterRecords` —
+  'Rounds are bounded'; §7.2 L2276–L2279): the stager's leader answers `requesterRecords` —
   `{ token. home. OIDs named. named. left. sent. answered. awaiting }` for each of its last 256
   requests and lookups, `named` the attempts it named in the order of their positions, each
   `{ key digest. OIDs awaited. of them named. token of its first pass }`, `left` those that
@@ -225,7 +225,7 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   attempts take freed positions, deliver one for each reply that came, never into a full queue,
   which would shed its latest attempt awaiting publication. `TesseraObservationRoundsTest` is the
   example;
-- test the fetch window (§1.2 rule 6, 'Evidence awaiting verification', 'The bound'; §7.2 L2295):
+- test the fetch window (§1.2 rule 6, 'Evidence awaiting verification', 'The bound'; §7.2 L2280):
   a staging keeps up to the profile's 16 fetches on their way (`TesseraProfile fetchWindow`, never
   scaled), each fetch for reading naming a share of what the bound has left less the limits of
   those on their way. `ask: #fetchLog` gives each fetch's limit and each reply's arrival, from which
@@ -236,7 +236,7 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   `{ #releaseFetchesOf. oid }`, so that one fetch of an attempt is answered at once and another
   later; the world's `observationLog` gives when each request for observations was made, in the
   order of `requesterRecords`. `TesseraFetchWindowTest` is the example;
-- test more than a request holds (§7.2 L2301; §2.3, 'What a request names', 'Rounds are bounded'):
+- test more than a request holds (§7.2 L2286; §2.3, 'What a request names', 'Rounds are bounded'):
   a third home in the staging home's group (`newHomeConfigurationInGroup:`, `openHome:`) publishes
   an object holding references to 60 of B's (`TesseraShopFixture publishLeaves:`,
   `publishHolderOf:`), and B's voter on the stager's machine is cut off before B publishes them, so
@@ -249,7 +249,7 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   `requesterRecords`, an entry whose named
   count is less than what it awaits, and its rounds run from the first request that names or
   leaves it to the last that names it. `TesseraMoreThanARequestTest` is the example;
-- test further waits and a chain behind a lagging replica (§7.2 L2296, L2298, L2300, L2303; §1.2
+- test further waits and a chain behind a lagging replica (§7.2 L2281, L2283, L2285, L2288; §1.2
   rule 5, 'When an attempt comes to wait', 'After an answer shows an OID published'): stand on
   `TesseraLaggingReplicaCase`. Its `cutOffTheStagersSupplier` cuts B's voter on the stager's
   machine off from the others, the first group's leader moved off it first, so that it lags
@@ -263,8 +263,8 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   (the world's `waitsForProposal:`, as `parkedMemoryAtA` does): its actor is in that turn, a
   question waits behind it, and the world, which only the test runs, never answers the proposal.
   `TesseraFurtherWaitTest` and `TesseraChainBehindALaggingReplicaTest` are the examples;
-- test the cache (§1.2 rule 8, 'An optional cache', 'Early shedding'; §7.2 L2212, L2213, L2237,
-  L2258, L2312): a home keeps no cache unless its configuration gives it room
+- test the cache (§1.2 rule 8, 'An optional cache', 'Early shedding'; §7.2 L2195, L2196, L2221,
+  L2242, L2297): a home keeps no cache unless its configuration gives it room
   (`withCacheBytes:`; `TesseraCacheTest cachingStager:` gives the profile's 12 MiB at the gate
   staging scale, 3 MiB). Its leader answers `cacheReport`, `{ entries. bytes. hits. kept. evicted.
   dropped }`, `hits` the items staged from it, and evicts every entry on `evictCache`; ask it only
@@ -297,7 +297,7 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   `lookupReport` (`{ sent. answered. closed }`) counts lookups apart from `requesterReport`. The
   cases of `TesseraLookupTest` are the examples;
 - test a strict query with declared dependencies (§2.3, 'Queries that read across homes';
-  §1.1.4; §7.2 L2313–L2317): build its QUERY with `declared`
+  §1.1.4; §7.2 L2298–L2302): build its QUERY with `declared`
   (`TesseraRecords queryReceiver:operation:arguments:declared:` over `Tessera
   declaredReading:testing:`) and deliver its bytes as `#query:` to the leader's replica of the home
   (`invoke:operation:node:home:at:replyTo:`). Its attempt stages at its query key's position as a
@@ -306,7 +306,7 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   home (`TesseraShopFixture keep:`). Count each home's observations of strict reads and its
   `NoOp`s in `ask: #committedLog` (`readsAt:`, `noOpsAt:`). `TesseraDeclaredQueryTest` is the
   example;
-- test which joined deliveries of a query key one evaluation serves (§6.2; §7.2 L2330–L2342):
+- test which joined deliveries of a query key one evaluation serves (§6.2; §7.2 L2315–L2327):
   deliver the same query bytes twice, and to have a delivery join after a fact was staged, hold
   the fetches of a second dependency at a third home (`#holdFetchesOf`, `#releaseFetchesOf`; a
   staging awaits a home's observation only once it knows of nothing more to fetch from that
@@ -315,7 +315,7 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   unanswered. `responseOn:` takes the response off its queue, so keep it in a temporary.
   `TesseraJoinedQueryTest` is the example (`heldSupplier` and `waitingStager` are
   `TesseraStagingCase`'s);
-- test a supplier that misstates (§7.2 L2324) on `TesseraMisstatingWorld`, a world of the tests
+- test a supplier that misstates (§7.2 L2309) on `TesseraMisstatingWorld`, a world of the tests
   that a case's `setUp` spawns in place of `TesseraWorld`: `{ #misstate. node. home. aspect }`
   has that replica's answers with objects state another `#lineage` or `#timeline`, signed as its
   machine signs them, and `aspect` nil ends it. `TesseraMisstatedSupplierTest` is the example;

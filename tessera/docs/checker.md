@@ -19,8 +19,8 @@ Smalltalk. It lives in `crates/mt-conformance`:
 | `tests/tessera_oracle.rs` | the oracle on the fixtures, and on a directory of gate histories |
 | `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
 | `tests/tessera_model.rs` | the executable model of §7.8 for 0a, on `stateright` |
-| `tests/tessera_staging_model.rs` | the executable model of §7.8's staging progress (L2792–L2813) and its staging faults, on `stateright` (TM5) |
-| `tests/tessera_query_model.rs` | the executable model of §7.8's queries with declared dependencies and the joined query after a publication (L2810, L2811) and their faults, on `stateright` (TM5) |
+| `tests/tessera_staging_model.rs` | the executable model of §7.8's staging progress (L2785–L2806) and its staging faults, on `stateright` (TM5) |
+| `tests/tessera_query_model.rs` | the executable model of §7.8's queries with declared dependencies and the joined query after a publication (L2803, L2804) and their faults, on `stateright` (TM5) |
 
 Scope: Phase 0a — one home in one group of three voters (or one), the operation specifications
 `stock-1` and `shop-1`, `maxBatch` a parameter (default 1); stale reads (§2.3); and from TM4, with
@@ -36,7 +36,7 @@ of publication (§1.2 rule 5); and from slice 5j, with version 4, several groups
 test and store into objects of other homes, declared or not (§1.1.3, §1.1.4, §1.2 rules 2, 5 and
 7; below, '`shop-2` and several groups').
 A history whose `operations` names another specification, or a home of one, is refused as
-unsupported: the oracle cannot compute its results again (§7.2, L2131).
+unsupported: the oracle cannot compute its results again (§7.2, L2114).
 
 ## Running it on a directory of histories
 
@@ -61,7 +61,7 @@ reads the same format, and the gate fails unless it accepts.
 
 Its input is the operation specification, the invocations with their keys, bindings and arguments,
 and the committed log as the evidence §7.2 lets it use. It never takes a logged answer as an
-expected result (L2131): every outcome, read, status and receipt is computed again from the
+expected result (L2114): every outcome, read, status and receipt is computed again from the
 operation specification (`stock-1` or `shop-1`) over the log's order, and compared with what the
 log records and with what each caller received. Where `shop-1` leaves a part open (the detail of a
 shipment of an absent label, the answer of `countOf:` for one, the OID of a new object), the
@@ -74,7 +74,7 @@ recorded part is taken, and what the specification fixes of it is checked.
   and every entry the harness saw committed, before its delivery was invoked. A key's completion
   must come after a delivery that could run it was invoked: a request presenting the binding that
   ran, not refused.
-- **Exact outcomes** (L2131): each completion is the operation specification's at its position; a
+- **Exact outcomes** (L2114): each completion is the operation specification's at its position; a
   rejection publishes, changes and enqueues nothing (§1.4); each committed request has the
   instructions its specification gives (a `stock-1` sale one `shipOrder`, a `shop-1` shipment one
   `ship`, every other request none), in order, and the outbox nothing else; no key is applied twice
@@ -174,15 +174,15 @@ recorded part is taken, and what the specification fixes of it is checked.
   passes the highest revision at which it has been answered never reads an older state"); without
   a minimum a stale read may read an older state than its caller has seen, on its connection or
   another.
-- **Non-authoritative responses** stand outside the order (L2133) and are checked against rules 5
+- **Non-authoritative responses** stand outside the order (L2116) and are checked against rules 5
   and 6 of §1.4: a delivery answered `notAdmitted`, `bindingNotRetained`, `malformed`,
   `unauthorized` or `redirect` (§2.3: a follower redirects, and the delivery proposed nothing)
   never runs its key, so a key every one of whose deliveries was refused must not be
-  found recorded (L2148); a refusal never names a reason that §1.4 requires recorded; work that
+  found recorded (L2131); a refusal never names a reason that §1.4 requires recorded; work that
   allocates nothing (`stock-1`'s `replenish:` and `sellOneThenChangeMindFor:`, `shop-1`'s
-  `bytesOfSize:`) is never refused with `AllocationExhausted` (L2468). A sender that reused an
-  attempt ID is reported as the sender's fault, in a note, and not against the home (L2148).
-- **Spent, from the revision** (§1.1.1, L2149): an OID is spent at a position when the committed
+  `bytesOfSize:`) is never refused with `AllocationExhausted` (L2453). A sender that reused an
+  attempt ID is reported as the sender's fault, in a note, and not against the home (L2131).
+- **Spent, from the revision** (§1.1.1, L2132): an OID is spent at a position when the committed
   prefix through it published it, or holds it in an allocation block of a term earlier than the
   term of the entry at the position. `NotYetPublished` for an OID spent or published there, and
   `ObjectGone` for one not spent, are rejected. Nothing of a leader's allocation is used: two runs
@@ -195,19 +195,19 @@ recorded part is taken, and what the specification fixes of it is checked.
   `maxBatch` (§1.2), the keys of one retirement no more than 256 (Appendix A: up to 256 records per
   control entry).
 - **Observations of publication** (version 3, TM5's slice 5e1; §2.3 'Observations of publication',
-  L961–L973): a `strictObservation` `publication` records its revision alone (§2.1 L926). It
+  L938–L950): a `strictObservation` `publication` records its revision alone (§2.1 L903). It
   advances its home's revision as every entry does, changes no state, and answers no caller of its
   home: no lookup, retry, query or failure is placed at it. Among a home's entries that take its
   slot of serialized admission (a `mutationCompletion`, a `strictObservation` of any kind, a `noOp`
   and a `sessionControl` `close`, the format's list), no observation of publication follows another
-  (check `publication`; L971 'Within two entries': the leader makes one "unless its preceding
-  state-dependent entry was one"). A tick (L971: "Ticks are not counted"), a compaction, an
+  (check `publication`; L948 'Within two entries': the leader makes one "unless its preceding
+  state-dependent entry was one"). A tick (L948: "Ticks are not counted"), a compaction, an
   allocation block, a checkpoint's control, a retirement, a reservation, a home's creation and the
   entries of the group's other homes are not counted. That a home makes at most one for every two
-  of its state-dependent entries, and one more (L972 'Coalesced'), follows from it. Like every
+  of its state-dependent entries, and one more (L949 'Coalesced'), follows from it. Like every
   entry it comes after its home's creation (check `placement`).
 - **Rejections naming another home** (version 3, TM5's slice 5e2; §1.2 rule 5 'By an observation of
-  publication at its home', §2.3, §7.2 L2149 and L2265–L2268): a completion at home `A` recorded
+  publication at its home', §2.3, §7.2 L2132 and L2249–L2252): a completion at home `A` recorded
   `NotYetPublished` (10) or `ObjectGone` (11) whose detail, R7's `[qualified reference, homeId,
   position]`, names a home `B` other than `A` and a position `p` is decided from `B`'s log, since "a
   checker that holds the log finds the same answers from the revision" (§2.3 'What it records'). The
@@ -350,8 +350,8 @@ homes are checked again while results at one home bind objects that another read
 rounds; the last round's findings stand). An outcome that rests on an OID of a graph that no result
 has named, whose object, value and closures are open, is taken as recorded, with a note.
 
-The fixtures cover L2135, L2136, L2137, L2138–L2146, L2148 and L2149, §7.2's requirements
-L2153–L2157, and these broken variants of L2450–L2477: a read evaluated too early, validation before
+The fixtures cover L2118, L2119, L2120, L2121–L2129, L2131 and L2132, §7.2's requirements
+L2136–L2140, and these broken variants of L2435–L2462: a read evaluated too early, validation before
 the inherited prefix, a transient refusal recorded, a read answered from no logged observation (0a's
 form of stale evidence), `ClosedSession` while the session is open, a status lookup that executes,
 a regressing status, the completion read again after the observation, a high-water mark of
@@ -393,9 +393,9 @@ and 2.
 
 For rejections naming another home (TM5's slice 5e2) they cover a send at one home to an OID of
 the other home's block not given out, `NotYetPublished` on the other home's observation of
-publication, a retry, and a delayed delivery after the OID's publication answered alike (L2265,
-L2268); `NotYetPublished` before the other home's change of leader and `ObjectGone` after, one of
-them declared for testing alone (L2266); and both kinds on one observation beside a rejection that
+publication, a retry, and a delayed delivery after the OID's publication answered alike (L2249,
+L2252); `NotYetPublished` before the other home's change of leader and `ObjectGone` after, one of
+them declared for testing alone (L2250); and both kinds on one observation beside a rejection that
 names the home itself; and these seeded defects: a rejection resting on the other home's `noOp`,
 on an observation after it in the log, and on one seen committed before the key's delivery was
 invoked; `NotYetPublished` for an OID published at or before the observation and for one spent
@@ -452,12 +452,12 @@ reachable state, authority (no committed entry lost), no duplicate application, 
 outbox, exact responses, the status order, real time, reads and allocation; and progress (§2.5, row
 1) over the reachable graph under the published fairness assumption. Each seeded defect yields a
 counterexample naming the property it breaks, and a seeded progress defect (members received after
-an entry's evaluation left waiting, L2886) is found by the progress check alone.
+an entry's evaluation left waiting, L2880) is found by the progress check alone.
 
 ## What the staging model checks
 
 [tessera_staging_model.rs](../../crates/mt-conformance/tests/tessera_staging_model.rs) models
-§7.8's staging progress (L2792–L2813) from the specification alone, and states it in its own
+§7.8's staging progress (L2785–L2806) from the specification alone, and states it in its own
 words. One staging home A admits the attempts of a few keys through a bounded attempt queue, its
 staging places and the slot; two supplier homes B and C answer fetches from a leader replica and,
 where a case says so, a lagging follower, with closure bundles (or one member to a reply) and size
@@ -467,37 +467,37 @@ probes and their failure and ageing, a cache's eviction, a session's closure, a 
 leader (what is staged lost, the entry kept or excluded), a publication, a reservation and a
 caller's retries are events of their own; A's log is a single committed log. It checks, in every
 reachable state: no evaluation before the declared closure is staged as A's state reaches it, and
-no fetch of anything undeclared (L2795); `LimitExceeded(stagedBytes)` only for a binding that does
+no fetch of anything undeclared (L2788); `LimitExceeded(stagedBytes)` only for a binding that does
 not fit, and a count toward the bound that is the binding's under every order of replies and cache
-content (L2797); the line of §1.4 (L2807); outcomes against a reference written apart from the
+content (L2790); the line of §1.4 (L2800); outcomes against a reference written apart from the
 leader's evaluation (the home's own state first); that a rejection `NotYetPublished` rests on a fact
-true at its position and no older than its attempt; no evidence used past a rise (L2798); no place
-held fetching past the deadline (L2801, L2802); places in queue order and the slot to the earliest
-ready attempt (L2799, L2800); one attempt of a key at a time (L2809); one evaluation for an attempt
+true at its position and no older than its attempt; no evidence used past a rise (L2791); no place
+held fetching past the deadline (L2794, L2795); places in queue order and the slot to the earliest
+ready attempt (L2792, L2793); one attempt of a key at a time (L2802); one evaluation for an attempt
 and one completion for a key; grown closures within claim 3's bound; early shedding exactly on rule
 8's conditions; the revision a fetch names after a published answer; no run for a key whose
-session closed first (L2806); and one attempt for a key whose replies all come within the deadline
-(L2801). Progress (§2.5 row 1) is checked for each key over the graph restricted to the states in
+session closed first (L2799); and one attempt for a key whose replies all come within the deadline
+(L2794). Progress (§2.5 row 1) is checked for each key over the graph restricted to the states in
 which it is owed a decision, which is exact under weak fairness, and the same check shows that
-rises of the floor without end among other keys keep no waiting attempt from a place (L2798).
-Each staging fault of L2848–L2857 and L2869–L2873, L2843 (an answer that serves an attempt begun
-after its request), and further faults of L2883–L2923 is a switch whose run yields a counterexample
+rises of the floor without end among other keys keep no waiting attempt from a place (L2791).
+Each staging fault of L2841–L2851 and L2863–L2867, L2836 (an answer that serves an attempt begun
+after its request), and further faults of L2877–L2918 is a switch whose run yields a counterexample
 naming the property it breaks, or a fair component that the progress check finds; two variants in
 which a dependency fails (a reservation given out again, a timer that stops) show what falls with
-each (L2784). Queries with declared dependencies (L2810, L2811), home batches, and the quantities of
-observations under load (L2804: `k`, the rounds of §2.3, "within two entries") are not modelled;
+each (L2777). Queries with declared dependencies (L2803, L2804), home batches, and the quantities of
+observations under load (L2797: `k`, the rounds of §2.3, "within two entries") are not modelled;
 the file's header lists all it leaves out, and its fairness and dependency assumptions.
 
 ## What the query model checks
 
 [tessera_query_model.rs](../../crates/mt-conformance/tests/tessera_query_model.rs) models §7.8's
-queries with declared dependencies (L2810) and the joined query after a publication (L2811) from
+queries with declared dependencies (L2803) and the joined query after a publication (L2804) from
 the specification alone, and states it in its own words; it runs with `cargo test -p
 mt-conformance --test tessera_query_model`. One staging home A serves one query key, and two or
 three deliveries of the query arrive at any point, each joining the attempt in progress or
 becoming it (§6.2). The query declares an object X, of another home B or of A itself, for reading
 or for testing alone, and a second dependency at a supplier held back; it tests X's flag (§7.2
-L2331) or returns a local constant (§7.2 L2337). The start of staging, the replies to the fetches
+L2316) or returns a local constant (§7.2 L2322). The start of staging, the replies to the fetches
 (from B's leader or a follower that lags it: X's closure, its size and flag, a size that the
 staged-byte bound cannot hold, or a statement that nothing is published), A's request for an
 observation of publication, B's observation and its answer, a fetch that names the answer's
@@ -505,27 +505,27 @@ revision, the staging deadline where the held-back supplier may be silent, the e
 `StrictObservation` of a result or the `NoOp` of a failure and its commit, the next attempt of the
 query key staged afresh for the members an evaluation cannot serve, B's publication of X (small, or
 a root of a closure larger than the bound), the caller's learning of it, and for X of A a deposed
-leader and its stepping down (§7.2 L2318) are events of their own; A's log is a single committed
+leader and its stepping down (§7.2 L2303) are events of their own; A's log is a single committed
 log. It checks, in every reachable state: every answer ordered inside its invocation, judged
-against X's publication and B's observations (L2810); a caller that saw X published never told
-that it is not (L2874, §7.2 L2322); with healthy suppliers, every delivery invoked after the
+against X's publication and B's observations (L2803); a caller that saw X published never told
+that it is not (L2868, §7.2 L2307); with healthy suppliers, every delivery invoked after the
 publication answered as a fresh attempt answers it, `true` or the constant or
-`Unavailable(LimitExceeded(stagedBytes))` (L2811); no delivery served on a fact that nothing is
+`Unavailable(LimitExceeded(stagedBytes))` (L2804); no delivery served on a fact that nothing is
 published whose request was sent before it arrived, whether the evaluation used the fact or the
-admission rested on it (L2811, §6.2); none answered by an evaluation made before it arrived; an
+admission rested on it (L2804, §6.2); none answered by an evaluation made before it arrived; an
 evaluation answering every member that it may serve, so that a fact about X declared for testing
-alone keeps no delivery from it (§7.2 L2342); a failure that logs no observation and is answered
+alone keeps no delivery from it (§7.2 L2327); a failure that logs no observation and is answered
 only once its `NoOp` has committed (§2.3); every delivery answered by the first attempt of its
 query key whose staging began after it arrived, at the latest; every attempt staged afresh; one
-attempt of the query key at a time (L2809); and progress, every delivery answered, under weak
+attempt of the query key at a time (L2802); and progress, every delivery answered, under weak
 fairness, by the same search for fair components as the staging model's. Witnesses show each
 configuration reaching the case of §7.2 that it is for, and one test checks every combination of
-the model's switches (208 configurations). The faults of L2874, L2875 (which is §7.2 L2342's
-leader that counts only the facts that the evaluator consulted), L2873's query half, §7.2 L2322,
-L2843, L2857 and L2858 as they concern a query key, and two seeded defects of L2811's clauses are
-switches whose runs yield counterexamples naming the properties they break; L2886's, as it
+the model's switches (208 configurations). The faults of L2868, L2869 (which is §7.2 L2327's
+leader that counts only the facts that the evaluator consulted), L2867's query half, §7.2 L2307,
+L2836, L2851 and L2852 as they concern a query key, and two seeded defects of L2804's clauses are
+switches whose runs yield counterexamples naming the properties they break; L2880's, as it
 concerns a query key, is found by the progress check alone; and the variant in which machine
-trust fails (L2788: an answer taken for B's leader's that a lagging follower gave) shows a caller
+trust fails (L2781: an answer taken for B's leader's that a lagging follower gave) shows a caller
 that saw X published told that it is not. Staging places, the queue and other keys, Raft and
 sessions, the rounds of §2.3, a closure member by member, an attempt that awaits publication past
 its deadline, the floor, the cache, deletion, lookups at the identity authority, home batches and
@@ -584,7 +584,7 @@ and dependency assumptions.
     home's first entry, is no applied state (`noCachedValue`).
   - A status lookup is a logged read, but it belongs to an identified mutating request, and so
     does a retry that a lookup's observation answers: §1.4 governs both, and one the home cannot
-    complete is answered `OutcomeUnknown` (rule 5; L781 makes `Unavailable` no substitute there).
+    complete is answered `OutcomeUnknown` (rule 5; L757 makes `Unavailable` no substitute there).
     §2.4's "use `Unavailable(resourceExhausted)` or equivalent for reads" is a strict read's. The
     administrator confirmed this reading on 2026-12-04: "reads" there meant every logged read,
     and the text is to be clarified.
@@ -666,7 +666,7 @@ and dependency assumptions.
   once in each tick interval, and one for each event a delay runs from, are progress obligations;
   the header does not carry the tick interval, and the checker checks only what a tick in the log
   may credit.
-- `FencedIncomplete` (L2147) needs restoration, a separate gate (§7.1), and abandoned allocation
+- `FencedIncomplete` (L2130) needs restoration, a separate gate (§7.1), and abandoned allocation
   incarnations, which spend a range, do not appear in the format.
 - Of declared dependencies, outside `shop-2`: what one allows a turn to read and sends and queries
   to another home's objects (refused as unsupported); in every specification their staging (a
@@ -674,12 +674,12 @@ and dependency assumptions.
   order and uniqueness of `declared` (R6), and a version reference's read (Phase 2); certified
   coverage, retired ranges and the outbox lifecycle are 0c's.
 - Of observations of publication, all but their place in their home's log: their answers travel to
-  the homes that asked and are in no entry and no reply (§2.3 L973: "the leader holds them until the
+  the homes that asked and are in no entry and no reply (§2.3 L950: "the leader holds them until the
   entry is applied, as it holds a reply"), so they cannot be compared with the prefix through the
   entry that would decide them (§1.1.1 'Spent OIDs'). The requests are not in the format either,
   so none of these is checked: that an observation answers every request received before its
-  evaluation and none after (L972), within two entries of the request's arrival (L971); one
-  request at a time from a staging home, no queue position, and the rounds' bound (L963–L969).
+  evaluation and none after (L949), within two entries of the request's arrival (L948); one
+  request at a time from a staging home, no queue position, and the rounds' bound (L940–L946).
   A rejection that rests on one at another home is decided from the observation's entry (above,
   from slice 5e2), and only as far as the format shows (above, 'Readings the format leaves open').
 - Of the rejections `NotYetPublished` and `ObjectGone` (§1.2 rule 5): a strict query's failure
@@ -688,7 +688,7 @@ and dependency assumptions.
   rejection naming the turn's own home for an OID whose upper half
   names another home, the lookup at the identity authority of 'An OID that no home holds', keeps
   the own home's rule and its blocks by serial. That an attempt which declared an OID published at
-  the other home is not rejected (L2267, L2269: the fetch names the answer's revision) is a
+  the other home is not rejected (L2251, L2253: the fetch names the answer's revision) is a
   completion of a send to another home's object, §1.1.4's, refused as unsupported.
 - Across the homes of version 3: real time between homes (an entry answers only deliveries received
   before its evaluation, §6.2, and the group's log orders the evaluations of all its homes, so a

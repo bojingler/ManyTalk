@@ -29,7 +29,7 @@ TesseraLeasedRaftNodeTest >> sentBy: anId [
 
 { #category : #tests }
 TesseraLeasedRaftNodeTest >> testAVoteIsGrantedOnlyAsTheEligibleVote [
-	"L1685: a vote is reported granted only once it is eligible; an unleased voter answers no vote request."
+	"L1668: a vote is reported granted only once it is eligible; an unleased voter answers no vote request."
 	| replies |
 	self lapse: 3.
 	self timeout: 1.
@@ -43,7 +43,7 @@ TesseraLeasedRaftNodeTest >> testAVoteIsGrantedOnlyAsTheEligibleVote [
 
 { #category : #tests }
 TesseraLeasedRaftNodeTest >> testAfterARestartOnlyWhatTheRecordCoversIsEligibleUntilValidated [
-	"L1686: after a restart a voter treats nothing beyond its record as eligible; T42: bytes durable before become eligible when a later live lease validates them, and an acknowledgment then names them."
+	"L1669: after a restart a voter treats nothing beyond its record as eligible; T42: bytes durable before become eligible when a later live lease validates them, and an acknowledgment then names them."
 	| second extra restarted acks |
 	self elect: 1.
 	self propose: #[1] at: 1.
@@ -66,7 +66,7 @@ TesseraLeasedRaftNodeTest >> testAfterARestartOnlyWhatTheRecordCoversIsEligibleU
 
 { #category : #tests }
 TesseraLeasedRaftNodeTest >> testAnUnleasedLeaderProposesNothingAndStepsDown [
-	"4f's Q3: a leader without a live lease proposes nothing and steps down in memory, so that a leased voter can be elected (L1703)."
+	"4f's Q3: a leader without a live lease proposes nothing and steps down in memory, so that a leased voter can be elected (L1686)."
 	| first |
 	self elect: 1.
 	first := nodes at: 1.
@@ -104,7 +104,7 @@ TesseraLeasedRaftNodeTest >> testAnUnleasedVoterWritesNothingAndReportsNothing [
 
 { #category : #tests }
 TesseraLeasedRaftNodeTest >> testTheRecordOfEligibilityFollowsTheValidation [
-	"L1687: the record is written after the validation it records; without a live lease nothing is written, the record included."
+	"L1670: the record is written after the validation it records; without a live lease nothing is written, the record included."
 	| second record |
 	self elect: 1.
 	self propose: #[1] at: 1.
@@ -139,7 +139,7 @@ TesseraLeasedRaftNodeTest >> testEveryValidationIsToldToTheFence [
 
 { #category : #tests }
 TesseraLeasedRaftNodeTest >> testATruncationLowersTheEligibleIndex [
-	"L1686: a truncation lowers what is eligible, so that the entry written in place of a truncated one is not reported before it is validated, also when the validation after the write fails (a deferred one, 4f's Q10)."
+	"L1669: a truncation lowers what is eligible, so that the entry written in place of a truncated one is not reported before it is validated, also when the validation after the write fails (a deferred one, 4f's Q10)."
 	| second extra replacement acks |
 	self elect: 1.
 	self propose: #[1] at: 1.
@@ -160,7 +160,7 @@ TesseraLeasedRaftNodeTest >> testATruncationLowersTheEligibleIndex [
 
 { #category : #tests }
 TesseraLeasedRaftNodeTest >> testADeferredValidationReportsNothingBeyondTheEligible [
-	"4f's Q10; L2681–L2683: while a voter's validation is deferred it still writes, but reports nothing beyond what was eligible before: the append is not acknowledged, so the leader does not commit by it, a heartbeat finds nothing more to report, and a vote is not granted; once it validates again, the next acknowledgment names the entry."
+	"4f's Q10; L2674–L2676: while a voter's validation is deferred it still writes, but reports nothing beyond what was eligible before: the append is not acknowledged, so the leader does not commit by it, a heartbeat finds nothing more to report, and a vote is not granted; once it validates again, the next acknowledgment names the entry."
 	| second third var acks votes |
 	self elect: 1.
 	second := nodes at: 2.

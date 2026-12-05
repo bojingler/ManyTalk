@@ -190,13 +190,13 @@ TesseraResponse >> standInOf: aStructure [
 
 { #category : #'instance creation' }
 TesseraResponse class >> outcomeUnknown [
-	"Non-authoritative (§1.4): the replica cannot say whether the attempt's entry commits — its leadership ended after it proposed (§2.5, L1068–1073: the entry commits with a later leader's own-term entry, or is excluded) or no leader is established. Never Unavailable for a mutating request (L781)."
+	"Non-authoritative (§1.4): the replica cannot say whether the attempt's entry commits — its leadership ended after it proposed (§2.5, L1051–1056: the entry commits with a later leader's own-term entry, or is excluded) or no leader is established. Never Unavailable for a mutating request (L757)."
 	^ self kind: #outcomeUnknown outcome: nil receipt: nil revision: nil text: nil
 ]
 
 { #category : #'instance creation' }
 TesseraResponse class >> redirect: aLeaderOrNil [
-	"Non-authoritative (§2.3, L993): this replica does not lead its group; text names the leader it last heard of, nil when it knows none. The delivery proposed nothing and its caller tries the leader."
+	"Non-authoritative (§2.3, L970): this replica does not lead its group; text names the leader it last heard of, nil when it knows none. The delivery proposed nothing and its caller tries the leader."
 	^ self kind: #redirect outcome: nil receipt: nil revision: nil text: aLeaderOrNil
 ]
 

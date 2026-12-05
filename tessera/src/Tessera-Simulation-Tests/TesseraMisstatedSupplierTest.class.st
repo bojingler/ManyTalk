@@ -1,4 +1,4 @@
-"A supplier that states what is not its own (TESSERA §7.2 L2324; §1.2 rule 4: the statement names the stager's recovery lineage and timeline, and the position of the answer; TM5's slice 5h3), on the ground of TesseraStagingCase in a world whose suppliers can misstate (TesseraMisstatingWorld, setUp): every replica of the case's home states another recovery lineage, or another timeline, in its answers with objects, which its machine signs as it signs every answer, so the stager receives the catalogue with a valid checksum and flag under a statement that verifies. Staging refuses it: the attempt ends NotAdmitted(UnstagedDependency) and nothing is staged from it; once the replicas state their own again, a new key commits. L2324's third case, a publication position beyond the checkout cut, does not arise in Phase 0, which has no checkouts: the port checks that the statement's position is the answer's revision and that every item was published at or before it (TesseraHome areMembersOf:staging:root:position:)."
+"A supplier that states what is not its own (TESSERA §7.2 L2309; §1.2 rule 4: the statement names the stager's recovery lineage and timeline, and the position of the answer; TM5's slice 5h3), on the ground of TesseraStagingCase in a world whose suppliers can misstate (TesseraMisstatingWorld, setUp): every replica of the case's home states another recovery lineage, or another timeline, in its answers with objects, which its machine signs as it signs every answer, so the stager receives the catalogue with a valid checksum and flag under a statement that verifies. Staging refuses it: the attempt ends NotAdmitted(UnstagedDependency) and nothing is staged from it; once the replicas state their own again, a new key commits. L2309's third case, a publication position beyond the checkout cut, does not arise in Phase 0, which has no checkouts: the port checks that the statement's position is the answer's revision and that every item was published at or before it (TesseraHome areMembersOf:staging:root:position:)."
 Class {
 	#name : #TesseraMisstatedSupplierTest,
 	#superclass : #TesseraStagingCase,
@@ -40,12 +40,12 @@ TesseraMisstatedSupplierTest >> setUp [
 
 { #category : #tests }
 TesseraMisstatedSupplierTest >> testASupplierThatStatesAnotherLineageIsRefused [
-	"§7.2 L2324: 'A supplier that states a different recovery lineage … offers an object with a valid checksum and flag. Staging must refuse it.'"
+	"§7.2 L2309: 'A supplier that states a different recovery lineage … offers an object with a valid checksum and flag. Staging must refuse it.'"
 	self assertAMisstatedAnswerIsRefused: #lineage
 ]
 
 { #category : #tests }
 TesseraMisstatedSupplierTest >> testASupplierThatStatesAnotherTimelineIsRefused [
-	"§7.2 L2324: 'A supplier that states … a non-ancestor timeline … offers an object with a valid checksum and flag. Staging must refuse it.' Phase 0 has one timeline and no ancestors, so any other is not one."
+	"§7.2 L2309: 'A supplier that states … a non-ancestor timeline … offers an object with a valid checksum and flag. Staging must refuse it.' Phase 0 has one timeline and no ancestors, so any other is not one."
 	self assertAMisstatedAnswerIsRefused: #timeline
 ]

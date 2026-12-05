@@ -19,7 +19,7 @@ states (decision T38):
 - **The trust layer's part of 0a is not built.** The suite is TS-0, which checks structure and
   identities and signs nothing; there are no secure channels, and the issuer's credential and
   floor are TS-0 records the identity authority makes at initialization. §6.5's rules for 0a
-  (L2048–2054) are not claimed; they come with milestone TM7.
+  (L2031–2037) are not claimed; they come with milestone TM7.
 - **`CodeControl` and resident code are not built.** A home's manifest identity is the digest of
   its deployment's name, every node of a group running one corpus; code manifests are not claimed.
 
@@ -47,7 +47,7 @@ records (§7.1, "What a step claims").
 The fault budget is that of the home group's voters: one voter domain of three (Appendix A). It
 does not cover the trusted dependencies (§6.3); each is stated here with its own budget.
 
-- **The identity authority** (§6.4.1): a single instance, as Phase 0 allows (L3309): an actor on a
+- **The identity authority** (§6.4.1): a single instance, as Phase 0 allows (L3304): an actor on a
   simulated group, a process of its own across processes (T41), every act recorded in its journal
   before it is answered and its state what the journal's replay rebuilds. Its fault budget is
   none: it is one instance. An outage stops nothing while the leases a quorum holds last (with
@@ -80,7 +80,7 @@ backup (restore activation is disabled, Appendix A).
 The inclusion lag bound is 1 hour (Appendix A), scaled in the gate runs that measure it: there
 `T_retire` is 60 s, ticks come every 6.4 s and the bound is 12.8 s. A leader cuts a checkpoint
 half the bound after a completion, and again every half bound while completions wait (§1.5,
-L820–821). Largest lag measured:
+L796–797). Largest lag measured:
 
 - **On the simulated group** (`TesseraRetirementTest`, its seven cases), from a completion's
   commit to the commit of the inclusion record that covers it, a bound from above: 6.8 s in the

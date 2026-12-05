@@ -1,4 +1,4 @@
-"TesseraRaftNode against Raft as TESSERA §2.1 relies on it, three voters stepped by hand: messages wait in order until delivered (to a node that is not down), timeouts come when a test says. One leader per term; an entry commits once a majority holds it and reaches the followers; a leader without a majority commits nothing; a stale log cannot win an election; a follower's conflicting suffix is replaced by the leader's; an earlier term's entry is not committed by counting alone (§7.8, L2956); a store that fails its checksum silences its node; a restarted voter does not vote twice in a term; a follower that lags behind its peers' compacted logs gets the leader's checkpoint, and a voter restarted over a compacted store starts at its base (TM4's slice 4b2)."
+"TesseraRaftNode against Raft as TESSERA §2.1 relies on it, three voters stepped by hand: messages wait in order until delivered (to a node that is not down), timeouts come when a test says. One leader per term; an entry commits once a majority holds it and reaches the followers; a leader without a majority commits nothing; a stale log cannot win an election; a follower's conflicting suffix is replaced by the leader's; an earlier term's entry is not committed by counting alone (§7.8, L2951); a store that fails its checksum silences its node; a restarted voter does not vote twice in a term; a follower that lags behind its peers' compacted logs gets the leader's checkpoint, and a voter restarted over a compacted store starts at its base (TM4's slice 4b2)."
 Class {
 	#name : #TesseraRaftNodeTest,
 	#superclass : #TestCase,
@@ -155,7 +155,7 @@ TesseraRaftNodeTest >> testAStoreThatFailsItsChecksumSilencesItsNode [
 
 { #category : #tests }
 TesseraRaftNodeTest >> testAnEarlierTermsEntryIsNotCommittedByCountingAlone [
-	"§7.8's fault (L2956): node 1 holds an entry of term 1 alone; node 2 wins term 2 with node 3 and stops; node 1, which never heard of term 2, loses its campaign for it and wins term 3, and copies the term-1 entry to node 3 — a majority holds it, and it is still not committed until an entry of term 3 is."
+	"§7.8's fault (L2951): node 1 holds an entry of term 1 alone; node 2 wins term 2 with node 3 and stops; node 1, which never heard of term 2, loses its campaign for it and wins term 3, and copies the term-1 entry to node 3 — a majority holds it, and it is still not committed until an entry of term 3 is."
 	self elect: 1.
 	down addAll: #(2 3).
 	self propose: #[11] at: 1.

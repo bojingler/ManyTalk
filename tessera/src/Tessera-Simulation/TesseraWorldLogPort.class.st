@@ -106,7 +106,7 @@ TesseraWorldLogPort >> proposeInclusion: someFields [
 
 { #category : #checkpoints }
 TesseraWorldLogPort >> compactThrough: aCut [
-	"Have the voter's store drop its log's prefix through aCut, my home's inclusion record's cut, where its verified copy of my home covers it, and only as far as its copy of every home of the group covers (§2.4, §5.1, L1020; TesseraWorld compactThrough:replica:incarnation:); nobody waits."
+	"Have the voter's store drop its log's prefix through aCut, my home's inclusion record's cut, where its verified copy of my home covers it, and only as far as its copy of every home of the group covers (§2.4, §5.1, L997; TesseraWorld compactThrough:replica:incarnation:); nobody waits."
 	world send: #compactThrough:replica:incarnation: withArguments: { aCut. replica. incarnation } asReadOnlyCopy
 ]
 

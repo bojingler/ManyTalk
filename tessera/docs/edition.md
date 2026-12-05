@@ -42,7 +42,7 @@ type 7 but `false`, `true` and `null`.
 
 A status observation (R8's `OBS`) answers 0 to 7 in edition 16. This edition adds answer 8,
 `RetiredRequest` with the disposition `WasCommitted`, and answer 9, `RetiredRequest` with
-`WasRejected` (§1.4 rule 2, L709), as R8 added answers 6 and 7 for `SessionRetired`'s
+`WasRejected` (§1.4 rule 2, L685), as R8 added answers 6 and 7 for `SessionRetired`'s
 dispositions. Edition 16's answer 4 carries no disposition, a finding against it.
 
 | Vector | Record | Bytes |

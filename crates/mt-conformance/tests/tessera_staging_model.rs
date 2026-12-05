@@ -1,5 +1,5 @@
-//! The executable model of TESSERA §7.8's staging progress (L2792–L2813) and of the deliberate
-//! faults of §7.8 that concern staging (L2823 on), on `stateright` (slice tessera-staging-model;
+//! The executable model of TESSERA §7.8's staging progress (L2785–L2806) and of the deliberate
+//! faults of §7.8 that concern staging (L2816 on), on `stateright` (slice tessera-staging-model;
 //! TM5, the branch's decision T27), beside the 0a model `tessera_model.rs`. Written from the
 //! specification alone, never from the implementation.
 //!
@@ -12,7 +12,7 @@
 //! an encoded size and references, and is of A, B or C, or of a range that the identity authority
 //! has reserved to no home; it is published from the start or during the run. A binding declares
 //! objects for reading or for testing (§1.2 rule 2). Staging is a set of events apart from
-//! evaluation (L2792): a delivery (a caller's retry, or a second delivery while one is out); a
+//! evaluation (L2785): a delivery (a caller's retry, or a second delivery while one is out); a
 //! place given in the order of the queue, or the attempt shed early (rule 8); the start of
 //! staging; each fetch's reply from one replica, verified at once — a closure bundle of the root
 //! and its members of the same home in breadth-first order up to the byte limit, or one member to
@@ -31,57 +31,57 @@
 //! In every reachable state (`stateright`'s breadth-first search), each a property of its own:
 //!
 //! - **(E)** no evaluation of an attempt whose declared dependencies are not all staged, as A's
-//!   state at the serialization point reaches them (L2795; §1.2 rule 3, step 3);
+//!   state at the serialization point reaches them (L2788; §1.2 rule 3, step 3);
 //! - **(F)** no fetch of an object that the binding neither declares nor reaches by a declared
-//!   closure (L2795; §1.2 rule 3: "staging takes what the binding declares and nothing else");
+//!   closure (L2788; §1.2 rule 3: "staging takes what the binding declares and nothing else");
 //! - **(X)** `LimitExceeded(stagedBytes)` only for a binding whose declared dependencies do not
 //!   fit, and only on a report that the bound cannot hold what they cover, and at evaluation a
 //!   count toward the bound that is the binding's, whatever the order of the replies and the
-//!   content of the cache (L2797; §1.2 rule 6);
-//! - **(R)** recorded or refused (L2807; §1.4): no reason that the binding, the home's state and
+//!   content of the cache (L2790; §1.2 rule 6);
+//! - **(R)** recorded or refused (L2800; §1.4): no reason that the binding, the home's state and
 //!   facts that never change determine is ever a refusal;
 //! - **(O)** every evaluated outcome is the binding's on A's state at its position, the home's own
-//!   state first, and on the facts its attempt staged (§1.4; §1.2 rules 5 and 7; L2796, L2805);
+//!   state first, and on the facts its attempt staged (§1.4; §1.2 rules 5 and 7; L2789, L2798);
 //! - **(P)** a rejection `NotYetPublished` rests on a fact that is true at its stated position and
 //!   no older than its attempt: nothing was published under the OID, at any home, when the
 //!   delivery that began the attempt was sent, and the turn's own home holds no object under it
-//!   (§1.2 rule 5; L2805, L2843);
-//! - **(V)** no evaluation uses evidence under a credential that the floor refuses (L2798);
-//! - **(T)** no attempt holds a place, fetching, past its staging deadline (L2801, L2802);
+//!   (§1.2 rule 5; L2798, L2836);
+//! - **(V)** no evaluation uses evidence under a credential that the floor refuses (L2791);
+//! - **(T)** no attempt holds a place, fetching, past its staging deadline (L2794, L2795);
 //! - **(L)** places are given in queue order, never more than the profile's, and an attempt that
-//!   waits for a place holds nothing staged (L2799, L2803);
+//!   waits for a place holds nothing staged (L2792, L2796);
 //! - **(S)** the slot goes to the ready attempt with the earliest position, and is never left idle
-//!   while an attempt is ready (L2800);
-//! - **(K)** one attempt of a key in progress at a time (L2809);
+//!   while an attempt is ready (L2793);
+//! - **(K)** one attempt of a key in progress at a time (L2802);
 //! - **(1)** an attempt is evaluated at most once and never staged after it, and a key completes
-//!   at most once (L2794, L2809; §2.5 claim 3);
+//!   at most once (L2787, L2802; §2.5 claim 3);
 //! - **(C)** step 3 refuses a key for a grown closure at most once for each object of A in its
-//!   declared closure that a committed transition published (L2794; §2.5 claim 3);
+//!   declared closure that a committed transition published (L2787; §2.5 claim 3);
 //! - **(H)** an attempt is shed early exactly when rule 8's conditions hold: the leader's own
 //!   probe, in its current term, failed no longer than one staging deadline ago, and the cache
-//!   cannot stage what it declares there (L2802);
+//!   cannot stage what it declares there (L2795);
 //! - **(W)** a fetch made after an answer that showed an OID published names the answer's
 //!   revision, so no lagging replica sends the attempt back to wait (§1.2 rule 5);
-//! - **(Z)** a key whose session closed first never runs (L2806);
+//! - **(Z)** a key whose session closed first never runs (L2799);
 //! - **(N)** where a configuration names a key whose suppliers all answer within the deadline, no
-//!   attempt of it ends `UnstagedDependency` (L2801: "the key must commit in one attempt").
+//!   attempt of it ends `UnstagedDependency` (L2794: "the key must commit in one attempt").
 //!
-//! And **progress** (§2.5 row 1, L2794, L2812), over the reachable graph that the same model
+//! And **progress** (§2.5 row 1, L2787, L2805), over the reachable graph that the same model
 //! enumerates: for each key, in every strongly connected component of the graph restricted to the
 //! states in which the key is owed a decision, some fair action enabled throughout is never taken
 //! inside, so no weakly fair behaviour keeps the key owed for ever (exact under weak fairness: an
 //! action enabled throughout a component and never taken inside it is so in every part of it too).
 //! The same check, with "owed a place" for "owed a decision", shows that rises of the floor
-//! without end among other keys keep no waiting attempt from a staging place (L2798). A key is
+//! without end among other keys keep no waiting attempt from a staging place (L2791). A key is
 //! owed a decision while its
 //! session is closed at A (it is then owed the status that stands), or while every dependency of
 //! row 1 holds for it: each supplier home of what its binding covers answers fetches within the
-//! deadline (L2813: never assumed of a home that a case makes late or silent), each home that must
+//! deadline (L2806: never assumed of a home that a case makes late or silent), each home that must
 //! observe a publication can make entries, and the identity authority answers where an OID lies in
 //! no reserved range. A key whose binding does not fit is owed a refusal with
 //! `LimitExceeded(stagedBytes)`, which decides it for row 1 while deletion is disabled.
 //!
-//! # Fairness and dependencies, published (§7.8, L2784–L2788, L2813)
+//! # Fairness and dependencies, published (§7.8, L2777–L2781, L2806)
 //!
 //! **Fairness.** These are weakly fair: a caller's retry of an undecided key with nothing
 //! outstanding; every step of A's leader (a place given or an attempt shed, the evaluation, the
@@ -91,13 +91,13 @@
 //! home can make entries; a lookup's answer, where the authority can be reached; a probe's answer
 //! or failure and its ageing past one deadline. Not assumed, and bounded in number by each
 //! configuration, so that leadership and resources are stable after the last of them (the point
-//! that L2784 asks to publish): a second delivery while one is out, A's other transitions, a
+//! that L2777 asks to publish): a second delivery while one is out, A's other transitions, a
 //! session's closure, a change of A's leader, a rise of the floor, a publication at B or C, a
 //! reservation, an eviction, a recovery, another machine's report. One case lets rises of the floor
 //! recur without end, neither fair nor bounded, and asserts no decision there. A reply that a late
 //! home sends races its attempt's deadline, both fair, so the model assumes no reply within the
-//! deadline (L2813); a reply of a timely home comes before it, which is the dependency of row 1 and
-//! is stated per home (`Speed`), never as a premise that a key is admitted (L2784). The staging
+//! deadline (L2806); a reply of a timely home comes before it, which is the dependency of row 1 and
+//! is stated per home (`Speed`), never as a premise that a key is admitted (L2777). The staging
 //! deadline and the retry delays are the profile's (§1.3); the model has no clock: a deadline is an
 //! event that a pass cannot outlast, and a retry an event that can come at any time.
 //!
@@ -114,15 +114,15 @@
 //!
 //! # Not modelled
 //!
-//! Queries with declared dependencies and the joined query after a publication (L2810, L2811), and
-//! home batches (`maxBatch > 1`; L2794's batches and §7.2 L2244), are out of this model's scope.
+//! Queries with declared dependencies and the joined query after a publication (L2803, L2804), and
+//! home batches (`maxBatch > 1`; L2787's batches and §7.2 L2228), are out of this model's scope.
 //! Also left out: Raft itself, readiness's inherited proposals and the gap between commit and
 //! application (the 0a model has them); retirement, sessions' compaction and `SessionRetired`
 //! (the 0a model's); allocation, spent OIDs and `ObjectGone`; deletion, `ProtectedInputsOnly` and
 //! protections; forks, timelines, lineages and version references (rule 4 has one lineage and one
 //! timeline to check); the fetch window, the evidence bound and signed statements; the bound `k`
 //! of OIDs in a request for observations and the rounds of §2.3, the "within two entries" of an
-//! observation and the load of L2804 (of which the model checks that no place is held past a
+//! observation and the load of L2797 (of which the model checks that no place is held past a
 //! deadline for an observation (T), that a request names only attempts whose staging had begun
 //! (`AnswerServesLater`), that an attempt awaits a home only once no fetch of it is outstanding,
 //! and the revision that a fetch after a published answer names (W)); the session record and
@@ -136,9 +136,9 @@
 //!
 //! Each [`Fault`] is a switch; `every_staging_fault_is_found` finds a counterexample with each,
 //! naming the property it breaks, and `the_progress_faults_are_found` the faults that break
-//! progress alone or first (L2848–L2857, L2869–L2873, L2843, and further faults of L2883–L2923
+//! progress alone or first (L2841–L2851, L2863–L2867, L2836, and further faults of L2877–L2918
 //! that one staging home shows); `the_dependency_variants_show_what_falls` runs the variants of
-//! L2784 in which a dependency's assumption fails (a reservation given out again, a timer that
+//! L2777 in which a dependency's assumption fails (a reservation given out again, a timer that
 //! stops) and shows the guarantee that falls with each.
 
 use std::collections::hash_map::DefaultHasher;
@@ -216,9 +216,9 @@ enum Home {
 enum Speed {
     /// Every reply within the staging deadline.
     Timely,
-    /// Replies that may come after the deadline; probes answered at once (L2259, L2802).
+    /// Replies that may come after the deadline; probes answered at once (L2243, L2795).
     Late,
-    /// Nothing answered, probes included (L2802: "a supplier that never answers").
+    /// Nothing answered, probes included (L2795: "a supplier that never answers").
     Silent,
 }
 
@@ -227,7 +227,7 @@ enum Speed {
 enum Entries {
     /// An observation answered within the staging deadline.
     Timely,
-    /// Answered, possibly after the deadline (L2302).
+    /// Answered, possibly after the deadline (L2287).
     Slow,
     /// The home cannot make an entry (its row 1 is missing, §2.5).
     Never,
@@ -264,101 +264,101 @@ enum BgOp {
     RangeToA,
 }
 
-/// A deliberate fault of §7.8 (L2823 on), each a switch.
+/// A deliberate fault of §7.8 (L2816 on), each a switch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Fault {
-    /// L2848: staging asserted to complete for every fitting closure whatever time its replies
+    /// L2841: staging asserted to complete for every fitting closure whatever time its replies
     /// take: the model takes a late home for a dependency that holds (an assertion's fault).
     OwedWhenLate,
-    /// L2849, L2888: staging kept past its deadline so that a fitting closure can finish (and a
+    /// L2842, L2882: staging kept past its deadline so that a fitting closure can finish (and a
     /// place kept by an attempt whose supplier never answers).
     KeepPastDeadline,
-    /// L2850: `LimitExceeded(stagedBytes)` for a fitting binding whose replies were slow.
+    /// L2843: `LimitExceeded(stagedBytes)` for a fitting binding whose replies were slow.
     SlowIsTooBig,
-    /// L2851: fit decided by the order of the fetches: a member reached twice counts twice.
+    /// L2844: fit decided by the order of the fetches: a member reached twice counts twice.
     CountTwice,
-    /// L2852: a turn evaluated once its declared roots are staged, before their closures are.
+    /// L2845: a turn evaluated once its declared roots are staged, before their closures are.
     EvaluateEarly,
-    /// L2852: staged again after an evaluation (the re-entry of v1.2).
+    /// L2845: staged again after an evaluation (the re-entry of v1.2).
     ReEnter,
-    /// L2853: an object fetched because the turn reaches it (the field's), not as declared.
+    /// L2847: an object fetched because the turn reaches it (the field's), not as declared.
     FetchReached,
-    /// L2854: an undeclared read answered with a refusal that is not recorded.
+    /// L2848: an undeclared read answered with a refusal that is not recorded.
     RefuseUndeclared,
-    /// L2855: a read declaration required for a reference that a turn only stores.
+    /// L2849: a read declaration required for a reference that a turn only stores.
     StoreNeedsRead,
-    /// L2855: a test declaration that stages the object's closure.
+    /// L2849: a test declaration that stages the object's closure.
     TestStagesClosure,
-    /// L2856: a count toward the bound that differs with the cache: a cached member counts nothing.
+    /// L2850: a count toward the bound that differs with the cache: a cached member counts nothing.
     CacheFree,
-    /// L2857: what an attempt was answered kept for the key's next attempt.
+    /// L2851: what an attempt was answered kept for the key's next attempt.
     KeepAcrossAttempts,
-    /// L2869: a staging place given out of the order of the attempt queue.
+    /// L2863: a staging place given out of the order of the attempt queue.
     PlaceOutOfOrder,
-    /// L2870: the slot given strictly in queue order.
+    /// L2864: the slot given strictly in queue order.
     SlotInQueueOrder,
-    /// L2871: the slot given to a ready attempt ahead of a ready one with an earlier position.
+    /// L2865: the slot given to a ready attempt ahead of a ready one with an earlier position.
     SlotToLater,
-    /// L2872: an attempt refused, and not made to wait, when every staging place is taken.
+    /// L2866: an attempt refused, and not made to wait, when every staging place is taken.
     RefuseWhenFull,
-    /// L2873: two attempts of one key staged and evaluated at once.
+    /// L2867: two attempts of one key staged and evaluated at once.
     NoCoalesce,
-    /// L2843, L2914: an answer of publication that serves an attempt which began staging after
+    /// L2836, L2909: an answer of publication that serves an attempt which began staging after
     /// its request was sent (an attempt answered from an observation evaluated before it was
     /// received).
     AnswerServesLater,
-    /// L2883: a rejection that §1.4 requires reported as a refusal (`NotYetPublished`).
+    /// L2877: a rejection that §1.4 requires reported as a refusal (`NotYetPublished`).
     RefuseNotPublished,
-    /// L2891: a place given up at the staging deadline by an attempt whose staging completed.
+    /// L2885: a place given up at the staging deadline by an attempt whose staging completed.
     DeadlineEndsReady,
-    /// L2892: early shedding with no bound on the age of its evidence.
+    /// L2886: early shedding with no bound on the age of its evidence.
     NoShedBound,
-    /// L2893: early shedding on evidence that another machine reports.
+    /// L2887: early shedding on evidence that another machine reports.
     ShedOnOthers,
-    /// L2893: early shedding on a failed probe that the leader carried from an earlier term.
+    /// L2887: early shedding on a failed probe that the leader carried from an earlier term.
     ProbesAcrossTerms,
-    /// L2894: a leader that does not shed when the conditions of rule 8 hold.
+    /// L2888: a leader that does not shed when the conditions of rule 8 hold.
     NoShed,
-    /// L2899: a fetch after an answer that showed an OID published, answered by any supplier.
+    /// L2893: a fetch after an answer that showed an OID published, answered by any supplier.
     RefetchAny,
-    /// L2911: an attempt that holds its staging place past its deadline while it awaits
+    /// L2905: an attempt that holds its staging place past its deadline while it awaits
     /// publication.
     HoldWhileAwaiting,
-    /// L2912: an attempt kept in progress after its session closes, while it awaits publication.
+    /// L2907: an attempt kept in progress after its session closes, while it awaits publication.
     KeepAfterClose,
-    /// L2913: an attempt that keeps its queue position while it awaits publication, against a
+    /// L2908: an attempt that keeps its queue position while it awaits publication, against a
     /// delivery that finds the queue full.
     ParkedKeepsPosition,
-    /// L2916: a decision for an OID that no home holds on a cache of ranges made before the
+    /// L2911: a decision for an OID that no home holds on a cache of ranges made before the
     /// attempt began.
     RangeCacheDecides,
-    /// L2917: a decision for an OID that no home holds on the lookup's answer after the turn's own
+    /// L2912: a decision for an OID that no home holds on the lookup's answer after the turn's own
     /// home has come to hold its range.
     LookupOverOwnState,
-    /// L2920: an answer kept after the floor refuses its credential.
+    /// L2915: an answer kept after the floor refuses its credential.
     KeepRefusedAnswer,
-    /// L2923: early shedding on a staging that ended at its deadline.
+    /// L2918: early shedding on a staging that ended at its deadline.
     ShedOnDeadline,
-    /// §1.2 rule 5, 'Nothing else serves' (§7.2 L2269): a supplier's statement that nothing is
+    /// §1.2 rule 5, 'Nothing else serves' (§7.2 L2253): a supplier's statement that nothing is
     /// published, from its applied state, taken as the fact.
     SupplierDecides,
-    /// L2806: a request that runs though its session closed first: an attempt that holds a place
+    /// L2799: a request that runs though its session closed first: an attempt that holds a place
     /// kept in progress past the close, and evaluated as if the session were open.
     RunAfterClose,
-    /// L2794, claim 3: step 3 that counts as grown a closure reached through an object of A that is
+    /// L2787, claim 3: step 3 that counts as grown a closure reached through an object of A that is
     /// not published, so a key is refused at the slot beyond claim 3's bound.
     GrowsUnpublished,
-    /// L2801: a deadline that passes while a reply that comes within it is outstanding, so a key
+    /// L2794: a deadline that passes while a reply that comes within it is outstanding, so a key
     /// whose replies all come in time needs a second attempt.
     DeadlineBeforeReplies,
-    // The variants in which a dependency's assumption fails (§7.8, L2784: "one variant in which
+    // The variants in which a dependency's assumption fails (§7.8, L2777: "one variant in which
     // the assumption fails, to show which guarantee falls with it"); no fault of the home.
     /// The identity authority gives out again the range of an abandoned incarnation, which had
     /// published an object under the OID that callers saw: the decision of an OID that no home
-    /// holds falls with it (L2784, §1.2 rule 5).
+    /// holds falls with it (L2777, §1.2 rule 5).
     ReservationGivenAgain,
     /// The leader's timer stops: no staging deadline passes, and a silent supplier's attempt
-    /// keeps its place; row 1 falls for every key behind it (L2784, rule 6).
+    /// keeps its place; row 1 falls for every key behind it (L2777, rule 6).
     TimerStops,
 }
 
@@ -370,7 +370,7 @@ struct Obj {
     refs: Vec<u8>,
     published: bool,
     /// Its home's replies for it may come after the deadline, though the home answers probes and
-    /// other fetches in time (L2259: "slow on one large closure").
+    /// other fetches in time (L2243: "slow on one large closure").
     slow: bool,
 }
 
@@ -440,7 +440,7 @@ struct Config {
     entries: [Entries; 3],
     /// Whether the identity authority answers lookups, and how soon.
     authority: Entries,
-    /// Whether a home sends closure bundles (else one member to a reply, L2233).
+    /// Whether a home sends closure bundles (else one member to a reply, L2217).
     bundles: [bool; 3],
     /// Whether a home has a follower that answers fetches and lags its leader.
     lagging: [bool; 3],
@@ -523,7 +523,7 @@ enum Refusal {
     Unstaged,
     StagedBytes,
     QueueFull,
-    /// Only under a fault: a reason that must be recorded, refused (L2854, L2883).
+    /// Only under a fault: a reason that must be recorded, refused (L2848, L2877).
     Undeclared,
     NotYetPublished,
 }
@@ -1090,9 +1090,9 @@ impl Staging {
         true
     }
 
-    /// Whether `key` has an attempt that waits for a staging place: owed a place (L2798, "rises
+    /// Whether `key` has an attempt that waits for a staging place: owed a place (L2791, "rises
     /// that recur without end among other keys must not keep a waiting attempt from a staging
-    /// place"; L2799).
+    /// place"; L2792).
     fn waits(&self, s: &State, key: usize) -> bool {
         s.ld.queue.iter().any(|a| {
             a.kind == GroupKind::Attempt && usize::from(a.key) == key && a.stage == Stage::WaitPlace
@@ -2221,7 +2221,7 @@ impl Staging {
         match why {
             Refusal::Undeclared | Refusal::NotYetPublished => s.broke |= PR,
             Refusal::StagedBytes => {
-                // Only for a binding that does not fit, and on the report alone (L2797).
+                // Only for a binding that does not fit, and on the report alone (L2790).
                 if self.fits(s, a.key) || !a.reported {
                     s.broke |= PX;
                 }
@@ -2945,7 +2945,7 @@ fn closure_across_homes() -> Config {
     cfg
 }
 
-/// L2794, L2795, §7.2 L2198: a retried key whose declared closure fits commits, staged once and
+/// L2787, L2788, §7.2 L2181: a retried key whose declared closure fits commits, staged once and
 /// evaluated once, with no fetch of anything undeclared; with a change of A's leader at any point
 /// (the entry kept or excluded, what was staged lost) and a rise of the floor; and all at once
 /// with a second delivery, two places, a cache with eviction and a third key that declares the
@@ -2987,7 +2987,7 @@ fn chain(speed_b: Speed) -> Config {
     cfg
 }
 
-/// L2801 'Bytes and time': with B's replies late, staging may hold part of the chain at its
+/// L2794 'Bytes and time': with B's replies late, staging may hold part of the chain at its
 /// deadline; the attempt ends `UnstagedDependency`, unevaluated, and gives up its place, and the
 /// model asserts nothing of the chain's key (row 1's dependency is missing) while H commits. With
 /// every reply inside the deadline the chain's key commits in one attempt (N).
@@ -3013,12 +3013,12 @@ fn too_big(bound: u8) -> Config {
     cfg
 }
 
-/// L2797 'A closure that does not fit', §7.2 L2210: the root's key is refused with
+/// L2790 'A closure that does not fit', §7.2 L2193: the root's key is refused with
 /// `LimitExceeded(stagedBytes)` on a supplier's report at every attempt and never evaluated,
 /// whatever the order of replies and the cache holds; at exactly the bound it commits. A silent
 /// supplier ends every attempt `UnstagedDependency`, never `LimitExceeded`. Declared for testing,
 /// the same object costs one fact charge and commits, and a turn that only stores a reference to
-/// it declares nothing and commits (§7.2 L2205). A mutable object of another home costs one fact
+/// it declares nothing and commits (§7.2 L2188). A mutable object of another home costs one fact
 /// charge whatever its size, and a read of it is recorded `Rejected(CrossHome)` (rule 5).
 #[test]
 fn a_closure_that_does_not_fit() {
@@ -3042,7 +3042,7 @@ fn a_closure_that_does_not_fit() {
 }
 
 /// A's field names `X` or `Y`, both of B; the key reads the field's object and declares `X`, and
-/// other turns set the field in either order (L2796).
+/// other turns set the field in either order (L2789).
 fn read_by_field() -> Config {
     let objs = vec![obj(B, 1, &[]), obj(B, 1, &[])];
     let keys = vec![key(0, Op::ReadField, &[read(0)])];
@@ -3051,7 +3051,7 @@ fn read_by_field() -> Config {
     cfg
 }
 
-/// L2796 'A read chosen by local state', §7.2 L2199–L2204: the request is recorded at its one
+/// L2789 'A read chosen by local state', §7.2 L2182–L2187: the request is recorded at its one
 /// evaluation as committed or `Rejected(UndeclaredRead)`, never refused, never refused without
 /// end, and nothing is fetched for the undeclared object.
 #[test]
@@ -3079,7 +3079,7 @@ fn rotation() -> Config {
     cfg
 }
 
-/// L2798 'Invalidated evidence', §7.2 L2279, L2308: a rise between staging and evaluation ends
+/// L2791 'Invalidated evidence', §7.2 L2263, L2293: a rise between staging and evaluation ends
 /// the attempt `UnstagedDependency` unevaluated, nothing recorded, and the retry stages again and
 /// commits; a rise after an observation's answer, in a place or parked, drops the answer, which is
 /// asked for again, and the attempt keeps its position and does not end (V).
@@ -3106,7 +3106,7 @@ fn churn() -> Config {
     cfg
 }
 
-/// L2798: "Rises that recur without end among other keys must not keep a waiting attempt from a
+/// L2791: "Rises that recur without end among other keys must not keep a waiting attempt from a
 /// staging place." With rises that never stop, which row 1 does not assume, no key is owed a
 /// decision; every waiting attempt is still given a place (a fair component in which an attempt
 /// waits throughout is a counterexample), and every safety property holds.
@@ -3132,7 +3132,7 @@ fn rises_without_end_keep_no_attempt_from_a_place() {
         p.states,
         started.elapsed()
     );
-    // L2869: with places given out of queue order, the same rises keep an attempt from a place.
+    // L2863: with places given out of queue order, the same rises keep an attempt from a place.
     let mut cfg = churn();
     cfg.fault = Some(Fault::PlaceOutOfOrder);
     let p = progress_of(&Staging { cfg }, Staging::waits);
@@ -3153,7 +3153,7 @@ fn three_in_line() -> Config {
     Config::new(objs, keys)
 }
 
-/// L2799 'Places in order', L2800 'The slot to the earliest ready', §7.2 L2245: more attempts than
+/// L2792 'Places in order', L2793 'The slot to the earliest ready', §7.2 L2229: more attempts than
 /// places, each given a place in queue order and none refused for want of one; the slot to the
 /// ready attempt with the earliest position, and an attempt that declares nothing never waits on a
 /// staging (L, S); claim 2.
@@ -3180,7 +3180,7 @@ fn silent(probes: bool) -> Config {
     cfg
 }
 
-/// L2802 'A silent supplier', §7.2 L2248–L2258: every place taken by an attempt whose supplier
+/// L2795 'A silent supplier', §7.2 L2232–L2242: every place taken by an attempt whose supplier
 /// never answers; each holds it for no longer than the deadline (T), H is given a place in queue
 /// order and commits; with probes, silent attempts are shed once the leader's own probe has
 /// failed, and only then (H); another machine's report sheds nothing; a silent home that recovers
@@ -3194,7 +3194,7 @@ fn a_silent_supplier() {
     cfg.rumors = true;
     cfg.recovers = 1 << (C as usize);
     holds("silent supplier, a report and a recovery", cfg);
-    // The load premise of claim 1 (L2812): the load takes no more positions than the queue has.
+    // The load premise of claim 1 (L2805): the load takes no more positions than the queue has.
     let mut cfg = silent(true);
     cfg.places = 2;
     cfg.queue = 4;
@@ -3206,7 +3206,7 @@ fn a_silent_supplier() {
     holds("the earliest back from awaiting", comes_back());
 }
 
-/// L2802: the attempt with the earliest position awaits publication at B, whose entries may come
+/// L2795: the attempt with the earliest position awaits publication at B, whose entries may come
 /// after the deadline, and comes back while younger attempts of a late home fetch in the place:
 /// it is given the next place, ahead of them (L), and commits.
 fn comes_back() -> Config {
@@ -3223,7 +3223,7 @@ fn comes_back() -> Config {
     cfg
 }
 
-/// L2259, L2802 'Slow, not silent': B is slow on one large closure and answers probes and small
+/// L2243, L2795 'Slow, not silent': B is slow on one large closure and answers probes and small
 /// fetches at once; nothing is shed for B, and a key that declares a small object of B commits.
 #[test]
 fn slow_not_silent() {
@@ -3245,7 +3245,7 @@ fn held_ready() -> Config {
     cfg
 }
 
-/// L2803 'Places held ready', §7.2 L2246: an attempt whose staging completed keeps its place while
+/// L2796 'Places held ready', §7.2 L2230: an attempt whose staging completed keeps its place while
 /// it waits ready behind the entry that holds the slot, whatever time that takes, and is never
 /// refused or staged again; the next is given the place when the first holder's evaluation ends,
 /// before its entry resolves, and holds nothing while it waits (L).
@@ -3276,7 +3276,7 @@ fn nowhere(to_a: bool) -> Config {
     cfg
 }
 
-/// L2805 'An OID that no home holds', §7.2 L2271–L2281: every key that declares it is decided once
+/// L2798 'An OID that no home holds', §7.2 L2255–L2265: every key that declares it is decided once
 /// the authority answers, none on a cache of ranges made before its attempt began, none recorded
 /// `Rejected(NotYetPublished)` at a revision at which its own home holds an object under the OID,
 /// and none that a caller saw published (P, O).
@@ -3312,7 +3312,7 @@ fn closes_first() -> Config {
     cfg
 }
 
-/// L2806 'A session that closes first', §7.2 L2285: the request never runs (Z), and once A has
+/// L2799 'A session that closes first', §7.2 L2269: the request never runs (Z), and once A has
 /// applied the closure the waiting attempt and every retry joined to it are answered
 /// `ClosedSession` by an observation at A, though B never makes an entry; the close comes while the
 /// key holds a place, while it waits for one or while it awaits publication. Again with an OID
@@ -3326,7 +3326,7 @@ fn a_session_that_closes_first() {
     holds("closes first, the authority away", cfg);
 }
 
-/// L2809 'One attempt of a key at a time': a second delivery while the first is out joins the
+/// L2802 'One attempt of a key at a time': a second delivery while the first is out joins the
 /// attempt in progress; one staging, one evaluation; a delivery after the evaluation is answered
 /// by a further observation (K, 1).
 #[test]
@@ -3351,7 +3351,7 @@ fn awaiting(entries: Entries) -> Config {
     cfg
 }
 
-/// §1.2 rule 5, §2.3, §7.2 L2264–L2269 and L2302: a key whose declared OID is not published is
+/// §1.2 rule 5, §2.3, §7.2 L2248–L2253 and L2287: a key whose declared OID is not published is
 /// recorded `Rejected(NotYetPublished)` only on an observation requested after its attempt began,
 /// never on a lagging supplier's statement, and is not rejected for an object that its caller saw
 /// published (P); a fetch after an answer that showed the OID published names its revision (W);
@@ -3372,7 +3372,7 @@ fn awaiting_publication() {
     holds("awaiting, a change of leader and a close", cfg);
 }
 
-/// L2794 and claim 3, §7.2 L2243: a key declares an object `L` of A, not yet published, whose
+/// L2787 and claim 3, §7.2 L2227: a key declares an object `L` of A, not yet published, whose
 /// closure reaches `R` of B; A publishes `L` between the staging and the slot. Step 3 refuses the
 /// attempt once, and the retry stages `R` and commits (C); with a change of leader at any point.
 #[test]
@@ -3386,7 +3386,7 @@ fn a_closure_that_grows_before_the_slot() {
     holds("grown closure, a change of leader", cfg);
 }
 
-/// Claim 1, §6.2 'A full queue', §7.2 L2282: one queue position; a key that awaits publication
+/// Claim 1, §6.2 'A full queue', §7.2 L2266: one queue position; a key that awaits publication
 /// from a home that cannot make an entry gives its position to a key that its home can serve.
 fn full_queue() -> Config {
     let objs = vec![obj(B, 1, &[]).unpublished()];
@@ -3416,7 +3416,7 @@ fn every_staging_fault_is_found() {
     let cases: Vec<(Fault, Config, &str)> = vec![
         (Fault::KeepPastDeadline, chain(Speed::Late), T_),
         (Fault::SlowIsTooBig, chain(Speed::Late), X_),
-        // The same refusal for a binding that does not fit is still not on a report (L2797).
+        // The same refusal for a binding that does not fit is still not on a report (L2790).
         (
             Fault::SlowIsTooBig,
             {
@@ -3598,7 +3598,7 @@ fn every_staging_fault_is_found() {
 }
 
 /// The faults that break progress: each yields a fair component that leaves an owed key
-/// undecided (L2848 also breaks no safety property: it is a fault of the assertion).
+/// undecided (L2841 also breaks no safety property: it is a fault of the assertion).
 #[test]
 fn the_progress_faults_are_found() {
     let cases: Vec<(Fault, Config)> = vec![
@@ -3636,7 +3636,7 @@ fn the_progress_faults_are_found() {
     }
 }
 
-/// L2784: a variant for each dependency that the staging model leans on, in which its assumption
+/// L2777: a variant for each dependency that the staging model leans on, in which its assumption
 /// fails, and the guarantee that falls with it: the decision of an OID that no home holds (P) when
 /// a reservation is given out again, and row 1 for the keys behind a silent supplier when the
 /// timer stops.

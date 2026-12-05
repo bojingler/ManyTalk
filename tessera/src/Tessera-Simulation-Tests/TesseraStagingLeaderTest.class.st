@@ -1,4 +1,4 @@
-"An attempt that stages, beside its leader's other work and across a change of leader (TESSERA §7.2 L2323, L2345; §6.2, 'One attempt of a key in staging and admission'; TM5's slice 5h3), on the ground of TesseraStagingCase: a stager whose deadline outlasts the test (waitingStager) stages an attempt that reads a catalogue of a further home whose fetches the world holds (heldSupplier), so that the attempt stays in its staging while the test acts. A status lookup of its key is not held behind it: it is answered Unrecorded by an observation of its own while the attempt still stages. A leader replaced while the attempt stages leaves its retry, under the same key, to be staged again by the next leader, where it commits."
+"An attempt that stages, beside its leader's other work and across a change of leader (TESSERA §7.2 L2308, L2330; §6.2, 'One attempt of a key in staging and admission'; TM5's slice 5h3), on the ground of TesseraStagingCase: a stager whose deadline outlasts the test (waitingStager) stages an attempt that reads a catalogue of a further home whose fetches the world holds (heldSupplier), so that the attempt stays in its staging while the test acts. A status lookup of its key is not held behind it: it is answered Unrecorded by an observation of its own while the attempt still stages. A leader replaced while the attempt stages leaves its retry, under the same key, to be staged again by the next leader, where it commits."
 Class {
 	#name : #TesseraStagingLeaderTest,
 	#superclass : #TesseraStagingCase,
@@ -28,7 +28,7 @@ TesseraStagingLeaderTest >> readingOf: anOid token: aToken attempt: anInteger at
 
 { #category : #tests }
 TesseraStagingLeaderTest >> testALeaderReplacedWhileAnAttemptStagesLeavesItToTheNext [
-	"§7.2 L2323: 'Replace the leader between an attempt's staging and its evaluation. The new leader stages again, and the key still commits.' The leader crashes while the attempt stages a held catalogue; the fetches released, the attempt's retry under the same key, delivered to the new leader, is staged again there (its placeHolds) and commits."
+	"§7.2 L2308: 'Replace the leader between an attempt's staging and its evaluation. The new leader stages again, and the key still commits.' The leader crashes while the attempt stages a held catalogue; the fetches released, the attempt's retry under the same key, delivered to the new leader, is staged again there (its placeHolds) and commits."
 	| stager held old retried committed |
 	stager := self waitingStager.
 	held := self heldSupplier.
@@ -48,7 +48,7 @@ TesseraStagingLeaderTest >> testALeaderReplacedWhileAnAttemptStagesLeavesItToThe
 
 { #category : #tests }
 TesseraStagingLeaderTest >> testALookupBesideAStagingAttemptIsAnsweredByItsOwnObservation [
-	"§7.2 L2345 (§6.2: 'A status lookup needs no staging and is not held behind an attempt in progress. It takes a queue position of its own, is ready at once, and is given the slot ahead of an attempt of its key that is still staging'; §2.5, claim 2): while an attempt stages a held catalogue, a status lookup of its key is answered Unrecorded by an observation of its own, and the attempt is still unanswered; released, it commits."
+	"§7.2 L2330 (§6.2: 'A status lookup needs no staging and is not held behind an attempt in progress. It takes a queue position of its own, is ready at once, and is given the slot ahead of an attempt of its key that is still staging'; §2.5, claim 2): while an attempt stages a held catalogue, a status lookup of its key is answered Unrecorded by an observation of its own, and the attempt is still unanswered; released, it commits."
 	| stager held attempt staging observations lookup looked early committed |
 	stager := self waitingStager.
 	held := self heldSupplier.

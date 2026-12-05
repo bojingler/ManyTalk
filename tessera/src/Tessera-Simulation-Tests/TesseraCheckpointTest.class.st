@@ -1,4 +1,4 @@
-"Full checkpoints on a simulated group of three (TESSERA §5.1, §1.5 'Which manifests qualify', Appendix A 'Checkpoints'; TM4's slices 4b and 4b2): the leader commits a CPT, every replica captures the same state and its voter's store keeps it, the voters report their verified copies in their answers to appends, and once two voters hold one the leader commits the inclusion record INC; with checkpoint storage withheld on two of the three (§7.3's 'Checkpoints withheld', L2536–2542) nothing qualifies and no prefix is dropped, and once it is back the prefix is; a restarted replica starts from its voter's copy and applies only what follows. After an INC the voters that hold the copy drop their logs' prefixes (§2.4); a follower down meanwhile catches up by the leader's checkpoint; each voter in turn removed while the others capture and compact leaves every replica with the same state (L2483); a damaged copy after compaction stops its voter until it is rebuilt (L1020). The tick interval is scaled to 6.4 seconds, so that the leader asks after the copies every 0.4 s."
+"Full checkpoints on a simulated group of three (TESSERA §5.1, §1.5 'Which manifests qualify', Appendix A 'Checkpoints'; TM4's slices 4b and 4b2): the leader commits a CPT, every replica captures the same state and its voter's store keeps it, the voters report their verified copies in their answers to appends, and once two voters hold one the leader commits the inclusion record INC; with checkpoint storage withheld on two of the three (§7.3's 'Checkpoints withheld', L2525–2531) nothing qualifies and no prefix is dropped, and once it is back the prefix is; a restarted replica starts from its voter's copy and applies only what follows. After an INC the voters that hold the copy drop their logs' prefixes (§2.4); a follower down meanwhile catches up by the leader's checkpoint; each voter in turn removed while the others capture and compact leaves every replica with the same state (L2468); a damaged copy after compaction stops its voter until it is rebuilt (L997). The tick interval is scaled to 6.4 seconds, so that the leader asks after the copies every 0.4 s."
 Class {
 	#name : #TesseraCheckpointTest,
 	#superclass : #TesseraGroupCase,
@@ -53,7 +53,7 @@ TesseraCheckpointTest >> testCopiesOnTwoVotersQualify [
 
 { #category : #tests }
 TesseraCheckpointTest >> testWithheldStorageQualifiesNothing [
-	"§7.3 'Checkpoints withheld' (L2536–2542): with checkpoint storage taken from two of the three voters, the leader's copy alone does not qualify, and no voter drops a prefix; once the storage is back, the next checkpoint qualifies and the capacity of the prefix is reclaimed."
+	"§7.3 'Checkpoints withheld' (L2525–2531): with checkpoint storage taken from two of the three voters, the leader's copy alone does not qualify, and no voter drops a prefix; once the storage is back, the next checkpoint qualifies and the capacity of the prefix is reclaimed."
 	| leader others |
 	self replenish: 3 token: 'deploy'.
 	leader := self leader.
@@ -104,7 +104,7 @@ TesseraCheckpointTest >> testAFollowerDownWhileTheOthersCompactCatchesUpBySnapsh
 
 { #category : #tests }
 TesseraCheckpointTest >> testEachVoterRemovedInTurnDuringCompaction [
-	"§7.3 L2483: each voter in turn is down while the two others capture, qualify and compact a checkpoint, then comes back; the group answers throughout, and every replica ends with the same state."
+	"§7.3 L2468: each voter in turn is down while the two others capture, qualify and compact a checkpoint, then comes back; the group answers throughout, and every replica ends with the same state."
 	self replenish: 3 token: 'deploy'.
 	1 to: 3 do: [ :voter |
 		self fault: { #crash. voter } asReadOnlyCopy.
@@ -120,7 +120,7 @@ TesseraCheckpointTest >> testEachVoterRemovedInTurnDuringCompaction [
 
 { #category : #tests }
 TesseraCheckpointTest >> testADamagedCopyAfterCompactionStopsItsVoterUntilRebuilt [
-	"L1020: a voter whose log was compacted has nothing but its copy for the prefix; a copy that fails its checksum stops the voter, which serves again once rebuilt from its peers — by the leader's checkpoint."
+	"L997: a voter whose log was compacted has nothing but its copy for the prefix; a copy that fails its checksum stops the voter, which serves again once rebuilt from its peers — by the leader's checkpoint."
 	| follower |
 	self replenish: 3 token: 'deploy'.
 	self checkpointAt: self leader.

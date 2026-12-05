@@ -31,7 +31,7 @@ TesseraGroupRecoveryTest >> saleCrashingAt: aPoint [
 
 { #category : #tests }
 TesseraGroupRecoveryTest >> testACorruptedEntryStopsItsVoterUntilItIsRebuiltFromItsPeers [
-	"§7.3, L2483, and §2.1: corrupt one acknowledged entry on one voter; it stops voting and serving when it reads it, never skipping or guessing; the group commits with its majority; the voter rebuilt from its peers catches up, and no result changes."
+	"§7.3, L2468, and §2.1: corrupt one acknowledged entry on one voter; it stops voting and serving when it reads it, never skipping or guessing; the group commits with its majority; the voter rebuilt from its peers catches up, and no result changes."
 	| first follower sale |
 	first := self leader.
 	follower := (#(1 2 3) reject: [ :each | each = first ]) first.
@@ -52,7 +52,7 @@ TesseraGroupRecoveryTest >> testACorruptedEntryStopsItsVoterUntilItIsRebuiltFrom
 
 { #category : #tests }
 TesseraGroupRecoveryTest >> testACrashAtEachPointOfAnEntryLeavesAllOfItOrNone [
-	"§7.3, L2481: interrupt an entry's life at each point on its leader; after the restart every replica holds the whole committed sale — one decrement, its receipt, one instruction — and none half of it (§2.2)."
+	"§7.3, L2466: interrupt an entry's life at each point on its leader; after the restart every replica holds the whole committed sale — one decrement, its receipt, one instruction — and none half of it (§2.2)."
 	| failures |
 	failures := OrderedCollection new.
 	#(#afterInstall #beforeApply #beforeReply) doWithIndex: [ :each :i |
@@ -63,7 +63,7 @@ TesseraGroupRecoveryTest >> testACrashAtEachPointOfAnEntryLeavesAllOfItOrNone [
 
 { #category : #tests }
 TesseraGroupRecoveryTest >> testAnUnexpectedVersionQuarantinesTheReplica [
-	"§2.1, L930: a follower whose applied version of the stock differs from the one a committed transition expects does not install it, nor convert it into another result: a consistency fault quarantines it; the group commits on with its majority, and the follower rebuilt from its peers holds the others' state."
+	"§2.1, L907: a follower whose applied version of the stock differs from the one a committed transition expects does not install it, nor convert it into another result: a consistency fault quarantines it; the group commits on with its majority, and the follower rebuilt from its peers holds the others' state."
 	| first follower sale |
 	first := self leader.
 	follower := (#(1 2 3) reject: [ :each | each = first ]) first.

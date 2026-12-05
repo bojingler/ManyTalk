@@ -56,7 +56,7 @@ TesseraSeveralGroupsCase >> groupCount [
 
 { #category : #helpers }
 TesseraSeveralGroupsCase >> loseFirstGroupsQuorumKeepingTheSupplierOf: aNode [
-	"The first group loses its quorum (§7.2 L2282, L2285: 'B lose its quorum while one follower of B still answers fetches'): two of its three voters crash, and the one left is the voter on the machine of aNode, a voter of the second group, so that a staging at aNode's replicas fetches from it first (TesseraWorld fetch:home:token:supplier:replica:incarnation:). Answers the voter left."
+	"The first group loses its quorum (§7.2 L2266, L2269: 'B lose its quorum while one follower of B still answers fetches'): two of its three voters crash, and the one left is the voter on the machine of aNode, a voter of the second group, so that a staging at aNode's replicas fetches from it first (TesseraWorld fetch:home:token:supplier:replica:incarnation:). Answers the voter left."
 	| kept |
 	kept := (world request: #machineOf: with: aNode) observation value.
 	(#(1 2 3) reject: [ :each | each = kept ]) do: [ :each | self fault: { #crash. each } asReadOnlyCopy ].

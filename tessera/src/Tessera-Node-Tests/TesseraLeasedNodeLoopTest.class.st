@@ -1,4 +1,4 @@
-"TesseraNodeLoopTest's three node loops under fencing mechanism 3 (§6.4.3; TM4's slice 4f4), every test of it run again so: setUp runs the identity authority's loop in a Task of its own (TesseraAuthorityLoop over a journal on a memory disk, leases of leaseMillis), builds the home's configuration from the facts it answers (TesseraNodeMain configurationFromFacts:root:classes:), and runs the node loops in another Task, each with its voter's lease holder (TesseraNodeMain holderFor:facts:) and the authority's port (TesseraNodeLoop lease:authorityPort:); sessions come from the authority's process (sessionFor:). Its own tests: every voter holds a lease; an outage of the authority shorter than the margin stops no commit; and when the leases end while the authority is down, commits stop and resume once it is back (§7.2 L2382, L2386). Real time throughout: skipped on manytalk test's virtual clock."
+"TesseraNodeLoopTest's three node loops under fencing mechanism 3 (§6.4.3; TM4's slice 4f4), every test of it run again so: setUp runs the identity authority's loop in a Task of its own (TesseraAuthorityLoop over a journal on a memory disk, leases of leaseMillis), builds the home's configuration from the facts it answers (TesseraNodeMain configurationFromFacts:root:classes:), and runs the node loops in another Task, each with its voter's lease holder (TesseraNodeMain holderFor:facts:) and the authority's port (TesseraNodeLoop lease:authorityPort:); sessions come from the authority's process (sessionFor:). Its own tests: every voter holds a lease; an outage of the authority shorter than the margin stops no commit; and when the leases end while the authority is down, commits stop and resume once it is back (§7.2 L2367, L2371). Real time throughout: skipped on manytalk test's virtual clock."
 Class {
 	#name : #TesseraLeasedNodeLoopTest,
 	#superclass : #TesseraNodeLoopTest,
@@ -112,7 +112,7 @@ TesseraLeasedNodeLoopTest >> tearDown [
 
 { #category : #tests }
 TesseraLeasedNodeLoopTest >> testAShortOutageOfTheAuthorityStopsNothing [
-	"§7.2 L2382: the authority down for less than the margin; the leases held go on, every commit is made meanwhile, and they are renewed once it is back."
+	"§7.2 L2367: the authority down for less than the margin; the leases held go on, every commit is made meanwhile, and they are renewed once it is back."
 	| leader alice |
 	leader := self openOnLeader.
 	alice := self sessionFor: 'alice'.
@@ -128,7 +128,7 @@ TesseraLeasedNodeLoopTest >> testAShortOutageOfTheAuthorityStopsNothing [
 
 { #category : #tests }
 TesseraLeasedNodeLoopTest >> testCommitsStopWhileNoVoterHoldsALeaseAndResume [
-	"§7.2 L2386, §6.4.3: the authority down for longer than a lease; once every lease has ended no voter writes or reports, so nothing commits; once the authority is back the voters lease again, one leads, and commits resume."
+	"§7.2 L2371, §6.4.3: the authority down for longer than a lease; once every lease has ended no voter writes or reports, so nothing commits; once the authority is back the voters lease again, one leads, and commits resume."
 	| leader alice response var resumed |
 	leader := self openOnLeader.
 	alice := self sessionFor: 'alice'.

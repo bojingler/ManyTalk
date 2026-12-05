@@ -148,7 +148,7 @@ TesseraAuthorityTest >> grantedOf: anAuthority at: aReading [
 
 { #category : #tests }
 TesseraAuthorityTest >> testATransitionGrantsAtMostThreeOnePerScope [
-	"§6.4.3 L1704, L1706; Appendix A: at most 3 grants in one transition; §7.6 L2698: a second request for a scope waits for the next transition."
+	"§6.4.3 L1687, L1689; Appendix A: at most 3 grants in one transition; §7.6 L2691: a second request for a scope waits for the next transition."
 	| authority |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 5.
 	#(#(1 1) #(2 2) #(1 3) #(3 4) #(4 5)) do: [ :each | self assert: (authority requestLease: (self request: each first id: each last) at: 0) equals: #waiting ].
@@ -160,7 +160,7 @@ TesseraAuthorityTest >> testATransitionGrantsAtMostThreeOnePerScope [
 
 { #category : #tests }
 TesseraAuthorityTest >> testARequestDuringAnOutstandingTransitionWaitsForTheNext [
-	"§6.4.3 L1706, L1720; §7.6 L2697: the grants of a transition are fixed when it is proposed; a request arriving meanwhile, and a repeat of a waiting one, wait in one queue in arrival order."
+	"§6.4.3 L1689, L1703; §7.6 L2690: the grants of a transition are fixed when it is proposed; a request arriving meanwhile, and a repeat of a waiting one, wait in one queue in arrival order."
 	| authority token granted |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
 	authority requestLease: (self request: 1 id: 1) at: 0.
@@ -177,7 +177,7 @@ TesseraAuthorityTest >> testARequestDuringAnOutstandingTransitionWaitsForTheNext
 
 { #category : #tests }
 TesseraAuthorityTest >> testACrashBetweenProposalAndCommitGivesNothingOut [
-	"§7.6 L2697: a transition's grants are given whole or not at all; a crash between its proposal and its commit records nothing and gives nothing, and the voter asks again."
+	"§7.6 L2690: a transition's grants are given whole or not at all; a crash between its proposal and its commit records nothing and gives nothing, and the voter asks again."
 	| store authority token again |
 	store := self memoryStore.
 	authority := self authorityOn: store incarnation: 1 machines: 3.
@@ -195,7 +195,7 @@ TesseraAuthorityTest >> testACrashBetweenProposalAndCommitGivesNothingOut [
 
 { #category : #tests }
 TesseraAuthorityTest >> testARepeatIsAnsweredWithTheRecordedGrantUntilTheGuardEnds [
-	"§6.4.3 L1707: a request already granted is answered with the recorded grant, whose duration the holder measures from its first sending; the TESSERA session's decision on 4f's Q1: a repeat after Δ_guard on the authority's clock is refused, since request IDs are unique for a holder's life."
+	"§6.4.3 L1690: a request already granted is answered with the recorded grant, whose duration the holder measures from its first sending; the TESSERA session's decision on 4f's Q1: a repeat after Δ_guard on the authority's clock is refused, since request IDs are unique for a holder's life."
 	| authority statement |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
 	authority requestLease: (self request: 1 id: 1) at: 0.
@@ -209,7 +209,7 @@ TesseraAuthorityTest >> testARepeatIsAnsweredWithTheRecordedGrantUntilTheGuardEn
 
 { #category : #tests }
 TesseraAuthorityTest >> testALeaseIsAStatementOfTypeThirteenForOneHolder [
-	"Edition 16 R9.3, type 13 (TS-STMT-04's shape): subject [null, null, group], fence [7, servingEpoch], body [holder, request, duration in milliseconds], signed by the authority as role 2; one statement per holder, never a batch (L2010)."
+	"Edition 16 R9.3, type 13 (TS-STMT-04's shape): subject [null, null, group], fence [7, servingEpoch], body [holder, request, duration in milliseconds], signed by the authority as role 2; one statement per holder, never a batch (L1993)."
 	| authority granted statement |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
 	authority requestLease: (self request: 1 id: 7) at: 0.
@@ -230,7 +230,7 @@ TesseraAuthorityTest >> testALeaseIsAStatementOfTypeThirteenForOneHolder [
 
 { #category : #tests }
 TesseraAuthorityTest >> testLeaseRequestsAreRefusedOutsideTheGroup [
-	"§6.4.3 L1704: a lease names one group of the lineage and its holder a voter of it (the port believes the claimed machine ID until TM7, 4f's Q8); R9.3: the request ID is 16 bytes; Appendix A, Restore fencing: the lineage records mechanisms 2 and 3 (L2544)."
+	"§6.4.3 L1687: a lease names one group of the lineage and its holder a voter of it (the port believes the claimed machine ID until TM7, 4f's Q8); R9.3: the request ID is 16 bytes; Appendix A, Restore fencing: the lineage records mechanisms 2 and 3 (L2533)."
 	| authority |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
 	self should: [ authority requestLease: (self request: 4 id: 1) at: 0 ] raise: TesseraAuthorityRefused.
@@ -243,7 +243,7 @@ TesseraAuthorityTest >> testLeaseRequestsAreRefusedOutsideTheGroup [
 
 { #category : #tests }
 TesseraAuthorityTest >> testAReplayRestoresEveryAct [
-	"§7.2 L2380; L1570, L3309: every act is recorded before it is answered, so an authority restarted on its journal knows its homes, incarnations, ranges, sessions and their closures, a scaled T_session, its grants and its clock, and goes on from them; its genesis's voters and lease hold, whatever the restart passes."
+	"§7.2 L2365; L1553, L3304: every act is recorded before it is answered, so an authority restarted on its journal knows its homes, incarnations, ranges, sessions and their closures, a scaled T_session, its grants and its clock, and goes on from them; its genesis's voters and lease hold, whatever the restart passes."
 	| store authority home oids alice bob again |
 	store := self memoryStore.
 	authority := self authorityOn: store incarnation: 1 machines: 3.
@@ -296,7 +296,7 @@ TesseraAuthorityTest >> testTheClockIsRecordedOnceAMinuteAndSurvivesARestart [
 
 { #category : #tests }
 TesseraAuthorityTest >> testAJournalOfAnotherDeploymentIsRefused [
-	"Item 7, L1587: the genesis fixes the deployment; an authority started for another on that journal refuses to start."
+	"Item 7, L1570: the genesis fixes the deployment; an authority started for another on that journal refuses to start."
 	| store authority |
 	store := self memoryStore.
 	authority := self authorityOn: store incarnation: 1 machines: 3.
@@ -308,7 +308,7 @@ TesseraAuthorityTest >> testAJournalOfAnotherDeploymentIsRefused [
 
 { #category : #tests }
 TesseraAuthorityTest >> testAFileJournalCutsATornLastRecord [
-	"L1572, §7.3: the journal in files (TesseraFileStore under the prefix authority) syncs each record before the act is answered; a crash during an append leaves a torn last record, which opening cuts, and the authority goes on from the records before it."
+	"L1555, §7.3: the journal in files (TesseraFileStore under the prefix authority) syncs each record before the act is answered; a crash during an append leaves a torn last record, which opening cuts, and the authority goes on from the records before it."
 	| disk authority path again |
 	disk := TesseraMemoryDisk empty.
 	authority := TesseraAuthority new
@@ -351,7 +351,7 @@ TesseraAuthorityTest >> testTheLeaseValuesOfAppendixA [
 
 { #category : #tests }
 TesseraAuthorityTest >> testAStoppedAuthorityRefusesEveryActAndARestartReplays [
-	"TM4's slice 4f3; §7.2 L2380, L2386, §7.6 L2697: an authority stopped in place refuses every act (TesseraAuthorityUnavailable) and records nothing; restarted, it replays its journal under the writer's next incarnation and knows what it recorded, has forgotten what waited and what was outstanding, refuses a commit of a transition proposed before the crash, and never gives a token twice."
+	"TM4's slice 4f3; §7.2 L2365, L2371, §7.6 L2690: an authority stopped in place refuses every act (TesseraAuthorityUnavailable) and records nothing; restarted, it replays its journal under the writer's next incarnation and knows what it recorded, has forgotten what waited and what was outstanding, refuses a commit of a transition proposed before the crash, and never gives a token twice."
 	| store authority home oids oid alice statement token size |
 	store := self memoryStore.
 	authority := self authorityOn: store incarnation: 1 machines: 3.
@@ -377,7 +377,7 @@ TesseraAuthorityTest >> testAStoppedAuthorityRefusesEveryActAndARestartReplays [
 	self assert: (authority incarnationOf: home) equals: 1.
 	self assert: (authority homeOfOid: oid) equals: home.
 	self assert: (authority stateOfSession: alice) equals: #open.
-	self assert: (authority requestLease: (self request: 1 id: 1) at: 3000) = statement description: 'the grant is answered with its recorded statement (L1707)'.
+	self assert: (authority requestLease: (self request: 1 id: 1) at: 3000) = statement description: 'the grant is answered with its recorded statement (L1690)'.
 	self assert: authority waitingCount equals: 0.
 	self should: [ authority commitGrants: token at: 3000 ] raise: TesseraAuthorityRefused.
 	self assert: (authority requestLease: (self request: 2 id: 2) at: 3000) equals: #waiting.

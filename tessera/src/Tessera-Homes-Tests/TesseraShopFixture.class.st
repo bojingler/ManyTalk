@@ -396,7 +396,7 @@ TesseraShopFixture >> publishShelfHolding: anObject [
 
 { #category : #staging }
 TesseraShopFixture >> publishChainOf: aCount [
-	"TM5's slice 5d1: a deeply immutable chain of aCount shelves, published with the turn and answered as a live reference to the first — each labelled with its place from 1 and holding the next as its contents, the last none —, so that each child's OID is learned only from its parent (§7.2 L2233, a cold chain A → B → C)."
+	"TM5's slice 5d1: a deeply immutable chain of aCount shelves, published with the turn and answered as a live reference to the first — each labelled with its place from 1 and holding the next as its contents, the last none —, so that each child's OID is learned only from its parent (§7.2 L2217, a cold chain A → B → C)."
 	^ ((aCount to: 1 by: -1) inject: nil into: [ :inner :each | TesseraShelfFixture label: each contents: inner ]) publishDeeplyImmutable
 ]
 
@@ -410,14 +410,14 @@ TesseraShopFixture >> sumAlong: aShelf [
 
 { #category : #staging }
 TesseraShopFixture >> publishMarkedShelf [
-	"TM5's slice 5e4b (§7.2 L2276, 'The home's own state first'): one turn publishes a deeply immutable shelf and sets the flag this home's mutable root holds — the shelf kept in large — in the same commit; answers the shelf, a live reference."
+	"TM5's slice 5e4b (§7.2 L2260, 'The home's own state first'): one turn publishes a deeply immutable shelf and sets the flag this home's mutable root holds — the shelf kept in large — in the same commit; answers the shelf, a live reference."
 	large := (TesseraShelfFixture label: 'marked' contents: nil) publishDeeplyImmutable.
 	^ large
 ]
 
 { #category : #staging }
 TesseraShopFixture >> testIfMarked: anObject [
-	"TM5's slice 5e4b (§7.2 L2276): tests anObject's flag only if the flag this home's root holds is set (publishMarkedShelf), #notMarked where it is not, anObject then untested."
+	"TM5's slice 5e4b (§7.2 L2260): tests anObject's flag only if the flag this home's root holds is set (publishMarkedShelf), #notMarked where it is not, anObject then untested."
 	large isNil ifTrue: [ ^ #notMarked ].
 	^ anObject isDeeplyImmutable
 ]
@@ -430,7 +430,7 @@ TesseraShopFixture >> publishBlob: aSize [
 
 { #category : #staging }
 TesseraShopFixture >> publishLeaves: aCount [
-	"TM5's slice 5e5c: aCount small deeply immutable objects and a root that references them (§7.2 L2301), published with the turn and answered as a live reference to the root — a shelf whose contents are a new Array of aCount leaves, each a shelf labelled with its place from 1 and holding nothing: 2 + aCount objects."
+	"TM5's slice 5e5c: aCount small deeply immutable objects and a root that references them (§7.2 L2286), published with the turn and answered as a live reference to the root — a shelf whose contents are a new Array of aCount leaves, each a shelf labelled with its place from 1 and holding nothing: 2 + aCount objects."
 	| leaves |
 	leaves := Array new: aCount.
 	1 to: aCount do: [ :i | leaves at: i put: (TesseraShelfFixture label: i contents: nil) ].
@@ -439,26 +439,26 @@ TesseraShopFixture >> publishLeaves: aCount [
 
 { #category : #staging }
 TesseraShopFixture >> publishHolderOf: aShelf [
-	"TM5's slice 5e5c: a deeply immutable object of this home that holds references to every entry of aShelf, an object of another home this turn declares for reading (§7.2 L2301) — a shelf labelled 'holder' whose contents are a new Array of them —, published with the turn and answered as a live reference; each entry is held as its object's stored reference and takes its flag from what was staged (TESSERA §1.1.3, §1.1.4)."
+	"TM5's slice 5e5c: a deeply immutable object of this home that holds references to every entry of aShelf, an object of another home this turn declares for reading (§7.2 L2286) — a shelf labelled 'holder' whose contents are a new Array of them —, published with the turn and answered as a live reference; each entry is held as its object's stored reference and takes its flag from what was staged (TESSERA §1.1.3, §1.1.4)."
 	^ (TesseraShelfFixture label: 'holder' contents: (Array withAll: aShelf contents)) publishDeeplyImmutable
 ]
 
 { #category : #staging }
 TesseraShopFixture >> publishLink: aLabel holding: anObject [
-	"TM5's slice 5e6: a deeply immutable shelf labelled aLabel whose contents are anObject — nil, or an object of another home this turn declares for reading —, published with the turn and answered as a live reference: a link of a chain that alternates between two homes (§7.2 L2300, 'A chain behind a lagging replica'), walked by sumAlong:."
+	"TM5's slice 5e6: a deeply immutable shelf labelled aLabel whose contents are anObject — nil, or an object of another home this turn declares for reading —, published with the turn and answered as a live reference: a link of a chain that alternates between two homes (§7.2 L2285, 'A chain behind a lagging replica'), walked by sumAlong:."
 	^ (TesseraShelfFixture label: aLabel contents: anObject) publishDeeplyImmutable
 ]
 
 { #category : #staging }
 TesseraShopFixture >> keep: anObject [
-	"Keep anObject, an object of another home, in a field of this home, where it is a stored reference; the turn sends nothing to it, so its request declares nothing (TESSERA §7.2 L2225; TesseraDeclaredQueryTest, TM5's slice 5h1)."
+	"Keep anObject, an object of another home, in a field of this home, where it is a stored reference; the turn sends nothing to it, so its request declares nothing (TESSERA §7.2 L2209; TesseraDeclaredQueryTest, TM5's slice 5h1)."
 	large := anObject.
 	^ true
 ]
 
 { #category : #staging }
 TesseraShopFixture >> keptLabelsAnd: aLabel [
-	"{ the sum of the labels of the kept shelf's entries (keep:). the count of aLabel } — a query whose path a field of this home chooses, which reads a shelf of another home and what it reaches, beside this home's own state (TESSERA §7.2 L2313–L2317; TesseraDeclaredQueryTest, TM5's slice 5h1)."
+	"{ the sum of the labels of the kept shelf's entries (keep:). the count of aLabel } — a query whose path a field of this home chooses, which reads a shelf of another home and what it reaches, beside this home's own state (TESSERA §7.2 L2298–L2302; TesseraDeclaredQueryTest, TM5's slice 5h1)."
 	^ { self sumOfLabelsIn: large. self countOf: aLabel }
 ]
 
@@ -483,13 +483,13 @@ TesseraShopFixture >> relabelKept [
 
 { #category : #staging }
 TesseraShopFixture >> sumOfKept [
-	"TM5's slice 5h2: the sum of the labels of the entries of the shelf that large holds, large a holder of another home (keep:, publishShelfHolding:): a query that reads two objects of that home, declared for reading (§7.2 L2331, 'Two deliveries while the key stages')."
+	"TM5's slice 5h2: the sum of the labels of the entries of the shelf that large holds, large a holder of another home (keep:, publishShelfHolding:): a query that reads two objects of that home, declared for reading (§7.2 L2316, 'Two deliveries while the key stages')."
 	^ self sumOfLabelsIn: large contents
 ]
 
 { #category : #staging }
 TesseraShopFixture >> keepNewShelf [
-	"TM5's slice 5h3: a new mutable shelf of this home, kept in large, into which relabelKept then stores: local state that decides whether a query would mutate (§7.2 L2320)."
+	"TM5's slice 5h3: a new mutable shelf of this home, kept in large, into which relabelKept then stores: local state that decides whether a query would mutate (§7.2 L2305)."
 	large := TesseraShelfFixture label: 'kept' contents: nil.
 	^ true
 ]

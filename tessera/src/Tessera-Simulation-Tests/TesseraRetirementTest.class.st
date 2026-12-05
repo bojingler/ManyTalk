@@ -1,4 +1,4 @@
-"Retirement on a simulated group of three (TESSERA §1.5 'Retirement', §1.4 rule 2; TM4's slice 4c): a completion is retired once a qualifying checkpoint includes it and T_retire has been credited since that inclusion's anchor, and a retired key then answers RetiredRequest with its disposition — WasCommitted or WasRejected — to every delivery, whatever its binding, and never runs again; nothing retires early, nor while no checkpoint can qualify; lookups around the retirement see the completion with its exact receipt and then RetiredRequest, never the other way round (L2143–2144, L2176); a change of leader during the delay retires later, not earlier; retired keys survive a restart from a copy. A gate run's scaled values, reported here: T_retire 60 seconds (Appendix A's least), a tick interval of 6.4 seconds and an inclusion lag bound of 12.8 seconds, so that a leader cuts a checkpoint 6.4 s after a completion."
+"Retirement on a simulated group of three (TESSERA §1.5 'Retirement', §1.4 rule 2; TM4's slice 4c): a completion is retired once a qualifying checkpoint includes it and T_retire has been credited since that inclusion's anchor, and a retired key then answers RetiredRequest with its disposition — WasCommitted or WasRejected — to every delivery, whatever its binding, and never runs again; nothing retires early, nor while no checkpoint can qualify; lookups around the retirement see the completion with its exact receipt and then RetiredRequest, never the other way round (L2126–2127, L2159); a change of leader during the delay retires later, not earlier; retired keys survive a restart from a copy. A gate run's scaled values, reported here: T_retire 60 seconds (Appendix A's least), a tick interval of 6.4 seconds and an inclusion lag bound of 12.8 seconds, so that a leader cuts a checkpoint 6.4 s after a completion."
 Class {
 	#name : #TesseraRetirementTest,
 	#superclass : #TesseraGroupCase,
@@ -87,7 +87,7 @@ TesseraRetirementTest >> testNothingRetiresWhileNoCheckpointQualifies [
 
 { #category : #tests }
 TesseraRetirementTest >> testLookupsAroundTheRetirementNeverGoBack [
-	"L2143–2144, L2176: lookups one after another across the retirement answer the completion with its exact receipt, then RetiredRequest, and a lookup invoked after a RetiredRequest was received never answers Committed again."
+	"L2126–2127, L2159: lookups one after another across the retirement answer the completion with its exact receipt, then RetiredRequest, and a lookup invoked after a RetiredRequest was received never answers Committed again."
 	| first kinds firstRetired |
 	first := self replenish: 3 token: 'deploy'.
 	self runFor: 60000.

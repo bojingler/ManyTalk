@@ -103,7 +103,7 @@ entry also carries `time`, the simulated time it happened at, for the reader; th
 - `operations` names the operation specification, `stock-1` or `shop-1` (below), and `initial` its
   starting state in that specification's form: `{"count": n}` for `stock-1`, `{"items": {label:
   count, ...}}` for `shop-1` (each count a non-negative Integer; `{}` for a shop with no items). A
-  checker computes every result again from the specification (§7.2, L2131), so it refuses a history
+  checker computes every result again from the specification (§7.2, L2114), so it refuses a history
   whose `operations` it does not know as one it cannot decide, without reading its `initial`.
 - `voters` is the group's size (1 in a one-replica run); `maxBatch` the batch bound (§7.1).
 - `profile` gives the allocation values in force; a gate run may shrink them (Appendix A).
@@ -283,9 +283,9 @@ among others, `withhold`, `authority`, `suspend` and `damageCheckpoint`), with `
 
 **`entry`**: an entry of the group's committed log, in log order, written once it is known to be
 committed. The log is evidence where §7.2 says the oracle decides from the committed prefix (an
-OID spent at a revision, §1.1.1, L2149; the revision a status names), for checking the stock and
+OID spent at a revision, §1.1.1, L2132; the revision a status names), for checking the stock and
 the outbox, and in version 2 for the conditions of a retirement and a compaction (§1.5). It is
-never a source of expected answers (§7.2, L2131). In version 2 the entries are the home's whole
+never a source of expected answers (§7.2, L2114). In version 2 the entries are the home's whole
 committed log from its first entry: a harness whose nodes compact their log during the run
 fetches the entries during the run as well as at its end, merging them by index, so that the
 compaction loses none.

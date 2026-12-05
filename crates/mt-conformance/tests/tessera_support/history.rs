@@ -22,7 +22,7 @@
 //! dependencies (R6, §1.2 rule 2); the entry type `placementControl` with the record
 //! `homeCreate`, a home's creation (§2.1), where versions 1 and 2 write `installation`; and (TM5's
 //! slice 5e1) the `strictObservation` record `{"observation": "publication"}`, an observation of
-//! publication, which records its revision alone (§2.1 L926, §2.3 'Observations of publication').
+//! publication, which records its revision alone (§2.1 L903, §2.3 'Observations of publication').
 //! Version 3 has no `installation`, and versions 1 and 2 have none of version 3's fields or
 //! records. Every other record, response and field means in version 3 what it means in version 2.
 //!
@@ -386,9 +386,9 @@ pub enum Observation {
         result: Value,
     },
     /// Version 3 (TM5's slice 5e1): an observation of publication, the log record OBP (§2.3
-    /// 'Observations of publication', L961-L973), which records its revision alone (§2.1 L926:
+    /// 'Observations of publication', L938-L950), which records its revision alone (§2.1 L903:
     /// "An observation of publication records its revision alone"), the entry's `revision`. Its
-    /// answers travel to the homes that asked and are not in the log (§2.3 L973).
+    /// answers travel to the homes that asked and are not in the log (§2.3 L950).
     Publication,
 }
 
@@ -1198,7 +1198,7 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
                         }
                     },
                 },
-                // §2.3 L973: "The entry records its revision", and nothing else of it is logged.
+                // §2.3 L950: "The entry records its revision", and nothing else of it is logged.
                 "publication" if version >= 3 => Observation::Publication,
                 "publication" => {
                     return Err(format!(

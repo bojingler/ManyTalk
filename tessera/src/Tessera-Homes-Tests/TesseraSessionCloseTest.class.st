@@ -1,4 +1,4 @@
-"Closing a session at one home (TESSERA §1.5 'Closing a session', 'Evidence for closing a session at a home'; §1.4 rule 4; TM4's slice 4d), on TesseraExampleDeployment: the cases of 'Closing a session that a home has not recorded' (L2395–2404) that one home runs. A close on the caller's word alone is refused, of a session issued to another caller or of an ID not yet issued, and records nothing, so that the owner's first request is still admitted; a statement of issuance naming another caller, or a session record naming another caller, makes the close unauthorized; the owner's close on its statement commits SessionClose without a session record, and a key that never ran then answers ClosedSession to a lookup and to an attempt — the façade signals TesseraSessionClosed —, while a completed key keeps its exact result; the identity authority's certification closes a session whoever presents it, and only the session it names. Y and X of the cases are the callers yves and xena."
+"Closing a session at one home (TESSERA §1.5 'Closing a session', 'Evidence for closing a session at a home'; §1.4 rule 4; TM4's slice 4d), on TesseraExampleDeployment: the cases of 'Closing a session that a home has not recorded' (L2380–2389) that one home runs. A close on the caller's word alone is refused, of a session issued to another caller or of an ID not yet issued, and records nothing, so that the owner's first request is still admitted; a statement of issuance naming another caller, or a session record naming another caller, makes the close unauthorized; the owner's close on its statement commits SessionClose without a session record, and a key that never ran then answers ClosedSession to a lookup and to an attempt — the façade signals TesseraSessionClosed —, while a completed key keeps its exact result; the identity authority's certification closes a session whoever presents it, and only the session it names. Y and X of the cases are the callers yves and xena."
 Class {
 	#name : #TesseraSessionCloseTest,
 	#superclass : #TestCase,
@@ -42,7 +42,7 @@ TesseraSessionCloseTest >> tearDown [
 
 { #category : #tests }
 TesseraSessionCloseTest >> testACertificationClosesWhoeverPresentsIt [
-	"L2401: the identity authority's certification that S2 is closed at the authority closes S2 at the home whoever presents it, here X; a key of S2 that never ran answers ClosedSession, a completed one its exact result (§1.5: completions remain queryable until they retire)."
+	"L2386: the identity authority's certification that S2 is closed at the authority closes S2 at the home whoever presents it, here X; a key of S2 that never ran answers ClosedSession, a completed one its exact result (§1.5: completions remain queryable until they retire)."
 	| done certification closed retry gap |
 	done := self deliver: #submit: session: yves token: 'order-1'.
 	self assert: done isCommitted.
@@ -70,7 +70,7 @@ TesseraSessionCloseTest >> testACertificationServesOnlyTheSessionItNames [
 
 { #category : #tests }
 TesseraSessionCloseTest >> testACloseOfAnIdNotYetIssuedIsRefused [
-	"L2397: X asks the home to close a session ID above every ID yet issued: refused in the same way; when the authority later issues that ID, the first request under it is admitted."
+	"L2382: X asks the home to close a session ID above every ID yet issued: refused in the same way; when the authority later issues that ID, the first request under it is admitted."
 	| unissued refused later first |
 	unissued := xena session + 2.
 	refused := self close: (TesseraSessionClose session: unissued requester: xena caller statement: nil).
@@ -94,7 +94,7 @@ TesseraSessionCloseTest >> testAMalformedCloseIsAnsweredAtOnce [
 
 { #category : #tests }
 TesseraSessionCloseTest >> testARecordedSessionIsClosedOnlyByItsCaller [
-	"L2399: after Y has committed a request under S3, X asks the home to close S3: unauthorized, on the session record; Y's own close needs no statement."
+	"L2384: after Y has committed a request under S3, X asks the home to close S3: unauthorized, on the session record; Y's own close needs no statement."
 	| refused closed |
 	self assert: (self deliver: #submit: session: yves token: 'order-1') isCommitted.
 	refused := self close: (TesseraSessionClose session: yves session requester: xena caller statement: xena closeRequest statement).
@@ -105,7 +105,7 @@ TesseraSessionCloseTest >> testARecordedSessionIsClosedOnlyByItsCaller [
 
 { #category : #tests }
 TesseraSessionCloseTest >> testAStatementNamingAnotherCallerIsUnauthorized [
-	"L2398: X presents Y's statement of issuance with its request to close S: unauthorized, since the statement names another caller; nothing is recorded."
+	"L2383: X presents Y's statement of issuance with its request to close S: unauthorized, since the statement names another caller; nothing is recorded."
 	| before refused |
 	before := self revision.
 	refused := self close: (TesseraSessionClose session: yves session requester: xena caller statement: yves closeRequest statement).
@@ -115,7 +115,7 @@ TesseraSessionCloseTest >> testAStatementNamingAnotherCallerIsUnauthorized [
 
 { #category : #tests }
 TesseraSessionCloseTest >> testAnotherCallersCloseOfAnUnrecordedSessionRecordsNothing [
-	"L2396: X asks the home to close Y's session S, which the home has not recorded: refused with SessionUnverified, nothing recorded, and Y's first request under S is then admitted."
+	"L2381: X asks the home to close Y's session S, which the home has not recorded: refused with SessionUnverified, nothing recorded, and Y's first request under S is then admitted."
 	| before refused first |
 	before := self revision.
 	refused := self close: (TesseraSessionClose session: yves session requester: xena caller statement: nil).
@@ -128,7 +128,7 @@ TesseraSessionCloseTest >> testAnotherCallersCloseOfAnUnrecordedSessionRecordsNo
 
 { #category : #tests }
 TesseraSessionCloseTest >> testTheCallersCloseOnItsStatement [
-	"L2400: Y asks the home to close S and presents the statement: SessionClose is committed, a lookup of a key under S answers ClosedSession, and the home holds no session record for S. A second close changes nothing and answers the first closure. An attempt under S never runs: ClosedSession, and through the façade TesseraSessionClosed (§1.5 'Session lifetime')."
+	"L2385: Y asks the home to close S and presents the statement: SessionClose is committed, a lookup of a key under S answers ClosedSession, and the home holds no session record for S. A second close changes nothing and answers the first closure. An attempt under S never runs: ClosedSession, and through the façade TesseraSessionClosed (§1.5 'Session lifetime')."
 	| closed again lookup attempt var signalled |
 	closed := self close: yves closeRequest.
 	self assert: closed kind equals: #closed.

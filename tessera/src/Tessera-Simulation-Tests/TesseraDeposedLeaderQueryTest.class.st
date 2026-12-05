@@ -1,4 +1,4 @@
-"A failure from a deposed leader (TESSERA §7.2 L2318–L2322; §2.3, 'A failure is ordered as a result is'; TM5's slice 5h3), beside TesseraGroupTest testAFailureFromADeposedLeaderIsUnavailable, which runs the case with a failure the application signals, a store and a read: the case's leader L1 is cut off from the other voters with its callers' channels open (partitionFrom:), and a new leader commits a turn that changes what L1's state would decide. L1 then evaluates a strict query against its own state and finds a failure that the new state no longer gives — NotYetPublished for an object the new leader published (a query to that object, which L1 does not hold), UndeclaredRead through a field the new leader emptied, MutationRequiresRequest through a field the new leader changed — but its NoOp cannot commit, so it answers none of them: each is answered Unavailable, once L1 has proposed its NoOp and lost its leadership (assertNoFailure:), where a leader that answered a failure without its NoOp would answer the failure. The group logs no NoOp and no observation for them, and once the partition heals every answered failure could be ordered after every commit that completed before its query began, since none was answered."
+"A failure from a deposed leader (TESSERA §7.2 L2303–L2307; §2.3, 'A failure is ordered as a result is'; TM5's slice 5h3), beside TesseraGroupTest testAFailureFromADeposedLeaderIsUnavailable, which runs the case with a failure the application signals, a store and a read: the case's leader L1 is cut off from the other voters with its callers' channels open (partitionFrom:), and a new leader commits a turn that changes what L1's state would decide. L1 then evaluates a strict query against its own state and finds a failure that the new state no longer gives — NotYetPublished for an object the new leader published (a query to that object, which L1 does not hold), UndeclaredRead through a field the new leader emptied, MutationRequiresRequest through a field the new leader changed — but its NoOp cannot commit, so it answers none of them: each is answered Unavailable, once L1 has proposed its NoOp and lost its leadership (assertNoFailure:), where a leader that answered a failure without its NoOp would answer the failure. The group logs no NoOp and no observation for them, and once the partition heals every answered failure could be ordered after every commit that completed before its query began, since none was answered."
 Class {
 	#name : #TesseraDeposedLeaderQueryTest,
 	#superclass : #TesseraGroupCase,
@@ -64,7 +64,7 @@ TesseraDeposedLeaderQueryTest >> submit: aSelector with: someArguments token: aT
 
 { #category : #tests }
 TesseraDeposedLeaderQueryTest >> testAMutationFromADeposedLeaderIsUnavailable [
-	"§7.2 L2320: the root's field holds a mutable shelf of this home, into which a query stores; the new leader's turn empties the field, which decides whether the query would mutate. L1, in whose state the field still holds the shelf, finds MutationRequiresRequest; it must not answer that, and answers Unavailable or nothing."
+	"§7.2 L2305: the root's field holds a mutable shelf of this home, into which a query stores; the new leader's turn empties the field, which decides whether the query would mutate. L1, in whose state the field still holds the shelf, finds MutationRequiresRequest; it must not answer that, and answers Unavailable or nothing."
 	| first noOps second answer |
 	self submit: #keepNewShelf with: #() token: 'shelf' at: self leader.
 	self runFor: 1000.
@@ -79,7 +79,7 @@ TesseraDeposedLeaderQueryTest >> testAMutationFromADeposedLeaderIsUnavailable [
 
 { #category : #tests }
 TesseraDeposedLeaderQueryTest >> testANotYetPublishedFailureFromADeposedLeaderIsUnavailable [
-	"§7.2 L2319: the new leader commits a turn that publishes a deeply immutable catalogue X, and the caller, told Committed, sends L1 a strict query that tests X's flag. L1 holds nothing under X, so its evaluation fails NotYetPublished; it must not answer that, since its NoOp cannot commit, and answers Unavailable or nothing. Healed, the group's leader answers the same query true."
+	"§7.2 L2304: the new leader commits a turn that publishes a deeply immutable catalogue X, and the caller, told Committed, sends L1 a strict query that tests X's flag. L1 holds nothing under X, so its evaluation fails NotYetPublished; it must not answer that, since its NoOp cannot commit, and answers Unavailable or nothing. Healed, the group's leader answers the same query true."
 	| first noOps observations second x answer healed |
 	first := self leader.
 	noOps := self countOf: #noOp.
@@ -97,7 +97,7 @@ TesseraDeposedLeaderQueryTest >> testANotYetPublishedFailureFromADeposedLeaderIs
 
 { #category : #tests }
 TesseraDeposedLeaderQueryTest >> testAnUndeclaredReadFromADeposedLeaderIsUnavailable [
-	"§7.2 L2320: the root's field holds a catalogue of a second home, which a query reads without declaring it; the new leader's turn empties the field, so that the query no longer reaches it. L1, in whose state the field still holds it, finds UndeclaredRead; it must not answer that, and answers Unavailable or nothing."
+	"§7.2 L2305: the root's field holds a catalogue of a second home, which a query reads without declaring it; the new leader's turn empties the field, so that the query no longer reaches it. L1, in whose state the field still holds it, finds UndeclaredRead; it must not answer that, and answers Unavailable or nothing."
 	| otherConfiguration other otherRoot catalogue first noOps second answer |
 	otherConfiguration := self newHomeConfiguration.
 	other := self openHome: otherConfiguration.

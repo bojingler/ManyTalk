@@ -169,7 +169,7 @@ TesseraSimulationTest >> testAStoreKeepsACopyPerHome [
 
 { #category : #tests }
 TesseraSimulationTest >> testAHomesInclusionCompactsAsFarAsEveryCopyCovers [
-	"TM5's slice 5a2 (L1020): a home's inclusion record compacts the log where the store's copy of that home covers its cut, and only through the least cut of every home's copy; nothing while one home has none. So a later home's record compacts what the earlier one's copy covers."
+	"TM5's slice 5a2 (L997): a home's inclusion record compacts the log where the store's copy of that home covers its cut, and only through the least cut of every home's copy; nothing while one home has none. So a later home's record compacts what the earlier one's copy covers."
 	| store |
 	store := TesseraMemoryStore node: 1 quota: 10000.
 	store attach: 1.

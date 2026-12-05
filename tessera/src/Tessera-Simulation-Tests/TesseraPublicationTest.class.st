@@ -1,4 +1,4 @@
-"Observations of publication at the object's home on a simulated group of three (TESSERA §2.3, 'Observations of publication'; §1.2 rule 5; TM5's slice 5e1), on the ground of TesseraStagingCase: a request of another home's leader (TesseraObservationRequest, requesters 7, 8 and 9 standing in for other homes' leaders until slice 5e2 sends them) is delivered to a replica of the first home, and its answer (TesseraObservationAnswer) and the home's log are examined. The leader holds the latest request of each requester without a position and answers every request held with one logged observation (OBP), read from the state at its revision; the next state-dependent entry is an observation unless the preceding one was, and a NoOp takes the slot where nothing else is ready (finding F-5e-1). The cases are §7.2 L2265 and L2266 at the object's home, L2267, and §2.3's 'No queue', 'Within two entries' and 'Coalesced'; the requester's side, the wait and the decision come with slices 5e2 and 5e3."
+"Observations of publication at the object's home on a simulated group of three (TESSERA §2.3, 'Observations of publication'; §1.2 rule 5; TM5's slice 5e1), on the ground of TesseraStagingCase: a request of another home's leader (TesseraObservationRequest, requesters 7, 8 and 9 standing in for other homes' leaders until slice 5e2 sends them) is delivered to a replica of the first home, and its answer (TesseraObservationAnswer) and the home's log are examined. The leader holds the latest request of each requester without a position and answers every request held with one logged observation (OBP), read from the state at its revision; the next state-dependent entry is an observation unless the preceding one was, and a NoOp takes the slot where nothing else is ready (finding F-5e-1). The cases are §7.2 L2249 and L2250 at the object's home, L2251, and §2.3's 'No queue', 'Within two entries' and 'Coalesced'; the requester's side, the wait and the decision come with slices 5e2 and 5e3."
 Class {
 	#name : #TesseraPublicationTest,
 	#superclass : #TesseraStagingCase,
@@ -54,7 +54,7 @@ TesseraPublicationTest >> testAReplicaThatDoesNotLeadRedirectsARequest [
 
 { #category : #tests }
 TesseraPublicationTest >> testAnObservationAnswersFromTheStateAtItsRevision [
-	"§2.3 'Observations of publication', 'What it records'; §7.2 L2265 at the object's home: the leader answers a request with one logged observation, OBP [77, home, revision], whose revision the answer names; an OID under which an object is published is answered published, one of the leader's block that no turn took unpublished; the answer carries the home, its timeline and the answering machine's credential."
+	"§2.3 'Observations of publication', 'What it records'; §7.2 L2249 at the object's home: the leader answers a request with one logged observation, OBP [77, home, revision], whose revision the answer names; an OID under which an object is published is answered published, one of the leader's block that no turn took unpublished; the answer carries the home, its timeline and the answering machine's credential."
 	| published unused replies answer entries report |
 	published := self publish: #publishCatalogue:of: with: #(0 0) token: 'catalogue'.
 	unused := self unusedOid.
@@ -78,7 +78,7 @@ TesseraPublicationTest >> testAnObservationAnswersFromTheStateAtItsRevision [
 
 { #category : #tests }
 TesseraPublicationTest >> testAnObservationComesWithinTwoEntriesOfItsReceipt [
-	"§2.3 'Within two entries', 'Coalesced'; §7.2 L2289 and L2290 at a small scale: with six attempts ready and requests of three homes arriving among them, each request is answered, at most two state-dependent entries come between a request's receipt and its observation, no two observations follow each other, and there is at most one observation for every two entries, and one more."
+	"§2.3 'Within two entries', 'Coalesced'; §7.2 L2273 and L2274 at a small scale: with six attempts ready and requests of three homes arriving among them, each request is answered, at most two state-dependent entries come between a request's receipt and its observation, no two observations follow each other, and there is at most one observation for every two entries, and one more."
 	| pendings requests kinds report |
 	pendings := (1 to: 6) collect: [ :each | self busyAttempt: 'ready-' , each printString ].
 	requests := (7 to: 9) collect: [ :each | self observe: { self unusedOid } for: each at: self leader after: (each - 6) * 3 ].
@@ -96,7 +96,7 @@ TesseraPublicationTest >> testAnObservationComesWithinTwoEntriesOfItsReceipt [
 
 { #category : #tests }
 TesseraPublicationTest >> testAnObservationFollowsTheEvaluationThatHoldsTheSlot [
-	"§7.2 L2267; §2.3 'Within two entries': a request that arrives while an evaluation that publishes an object holds the slot is answered by an observation that follows that evaluation's entry, and shows the object published."
+	"§7.2 L2251; §2.3 'Within two entries': a request that arrives while an evaluation that publishes an object holds the slot is answered by an observation that follows that evaluation's entry, and shows the object published."
 	| first next pending replies response answer trn |
 	first := self publish: #publishCatalogue:of: with: #(0 0) token: 'first'.
 	next := (1 to: 8) collect: [ :each | TesseraOids oidOfHome: configuration home serial: (TesseraOids serialOf: first) + each ].
@@ -114,7 +114,7 @@ TesseraPublicationTest >> testAnObservationFollowsTheEvaluationThatHoldsTheSlot 
 
 { #category : #tests }
 TesseraPublicationTest >> testAnOidOfAnEarlierTermIsAnsweredSpent [
-	"§1.1.1 'Spent OIDs'; §7.2 L2266 at the object's home: an OID of the leader's block that no turn took is answered unpublished; once another leader is ready, in a later term, the same OID is answered spent, at a later revision."
+	"§1.1.1 'Spent OIDs'; §7.2 L2250 at the object's home: an OID of the leader's block that no turn took is answered unpublished; once another leader is ready, in a later term, the same OID is answered spent, at a later revision."
 	| unused firstReplies before oldLeader laterReplies after |
 	unused := self unusedOid.
 	firstReplies := self observe: { unused } for: 7 at: self leader after: 0.

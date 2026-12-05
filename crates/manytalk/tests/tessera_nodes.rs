@@ -27,7 +27,7 @@
 //!   the retry sells once, a second buyer takes the last item, a third finds the stock sold out.
 //!
 //! The third case is the identity authority's outages across processes (TM4's slice 4f4, §7.2
-//! L2382–L2386): the same group under 20 s leases, a caller committing a new request every 100 ms
+//! L2367–L2371): the same group under 20 s leases, a caller committing a new request every 100 ms
 //! and asking for a session every 2 s, while the harness kills the authority for 5 s, for 30 s,
 //! and with every node, the nodes started again from the deployment's facts they keep.
 //!
@@ -811,7 +811,7 @@ fn longest_gap(from: Instant, moments: &[Instant], to: Instant) -> Duration {
         .unwrap_or_default()
 }
 
-/// TM4's slice 4f4: the identity authority's outages across processes (§7.2 L2382–L2386), the
+/// TM4's slice 4f4: the identity authority's outages across processes (§7.2 L2367–L2371), the
 /// nodes under its leases of 20 s with a margin of 10 s (T39), a caller in a fifth process
 /// committing a new request every 100 ms and asking for a session every 2 s
 /// (`TesseraNodeCaller commitsWithPorts:…`). A: the authority killed and back within 9 s, less
@@ -898,7 +898,7 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
         processes.0[3] = Some(child);
     };
 
-    // A: an outage shorter than the margin stops nothing (L2382).
+    // A: an outage shorter than the margin stops nothing (L2367).
     let started = run.lines.first().map(|(at, _, _)| *at).unwrap();
     let killed = Instant::now();
     kill_slot(&mut processes, 3);
@@ -957,7 +957,7 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
         "phase B: the last session before the outage {last_before}, the first after {first_later}"
     );
 
-    // C: an outage longer than a lease stops commits until grants resume (L2386).
+    // C: an outage longer than a lease stops commits until grants resume (L2371).
     let killed = Instant::now();
     kill_slot(&mut processes, 3);
     run.drain(Duration::from_secs(30));
@@ -1002,7 +1002,7 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
         resumed.saturating_duration_since(back)
     );
 
-    // D: every node restarted while the authority is away, from the facts it keeps (L2385).
+    // D: every node restarted while the authority is away, from the facts it keeps (L2370).
     kill_slot(&mut processes, 3);
     for id in 1..=3 {
         kill_node(&mut processes, id);

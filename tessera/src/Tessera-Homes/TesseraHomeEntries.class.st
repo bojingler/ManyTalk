@@ -53,7 +53,7 @@ TesseraHomeEntries class >> checkpointHome: aHome [
 
 { #category : #records }
 TesseraHomeEntries class >> inclusionHome: aHome cut: anIndex sum: aChecksum holders: someNodes committed: aPosition reading: aReading [
-	"INC [73, homeId, cut, C, holders, committedPosition, reading]: the leader's record that the checkpoint of cut anIndex, whose content has checksum C, qualifies — a verified copy on the voters someNodes, at least two (§1.5 'Which manifests qualify', Appendix A) — and the anchor of every delay that runs from a verified inclusion (§1.5): it carries a tick, its voter's committed position and then its timer's reading, taken as it is appended (L798, L800). Log type checkpointControl. The port's own record."
+	"INC [73, homeId, cut, C, holders, committedPosition, reading]: the leader's record that the checkpoint of cut anIndex, whose content has checksum C, qualifies — a verified copy on the voters someNodes, at least two (§1.5 'Which manifests qualify', Appendix A) — and the anchor of every delay that runs from a verified inclusion (§1.5): it carries a tick, its voter's committed position and then its timer's reading, taken as it is appended (L774, L776). Log type checkpointControl. The port's own record."
 	^ { 73. aHome. anIndex. aChecksum. someNodes asArray. aPosition. aReading }
 ]
 

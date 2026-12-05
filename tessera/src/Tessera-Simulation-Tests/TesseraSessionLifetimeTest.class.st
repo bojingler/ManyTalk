@@ -54,7 +54,7 @@ TesseraSessionLifetimeTest >> testAClosureHoldsAcrossALeaderChangeAndARestartFro
 
 { #category : #tests }
 TesseraSessionLifetimeTest >> testAnExpiredSessionClosesOnTheAuthoritysCertificationAndNotBefore [
-	"L2399–2403 without the floor (the trust layer's, TM7): yves's session, which the home has never seen and cannot verify without its statement, stays open there for as long as the authority certifies nothing — the home closes nothing on a timer of its own, here for twice T_session of the world's time —; the authority closes it when T_session has ended on its clock, not before (alice's and bob's sessions, issued earlier, end with it); on that certification, relayed to the leader, the home closes it, and a key of it that never ran answers ClosedSession on every replica's state."
+	"L2384–2388 without the floor (the trust layer's, TM7): yves's session, which the home has never seen and cannot verify without its statement, stays open there for as long as the authority certifies nothing — the home closes nothing on a timer of its own, here for twice T_session of the world's time —; the authority closes it when T_session has ended on its clock, not before (alice's and bob's sessions, issued earlier, end with it); on that certification, relayed to the leader, the home closes it, and a key of it that never ran answers ClosedSession on every replica's state."
 	| issued yves refused open early certifications mine closed gap |
 	(authority request: #sessionLifetime: with: 60000000) observation value.
 	issued := self authorityClock.

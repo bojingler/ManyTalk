@@ -1,4 +1,4 @@
-"Attempts that await an observation of publication, and the decision NotYetPublished or ObjectGone (TESSERA §1.2 rule 5, 'An object under whose OID nothing is published'; §2.3, 'Observations of publication'; §7.2 L2222–L2225, L2265, L2270; TM5's slice 5e2), on the ground of TesseraStagingCase: the case's home is the object's home, and setUp opens a stager in the same group with four places (stager). A supplier's reply that nothing is published under a declared OID decides nothing: once nothing is left that the attempt knows to fetch from that home, it awaits the home, and the stager's leader sends a request for observations of publication to the home's leader (requesterReport, requesterRecords; the world's observationLog). The answer is staged as a fact; a turn that sends to the object, or tests its flag, is recorded Rejected(NotYetPublished) — Rejected(ObjectGone) where the OID is spent —, naming the OID, its home and the observation's revision (unpublished:oid:home:position:, assert:isRecordedAs:), and a turn that does not send to it commits. An object of the turn's own home is decided from the home's own state. An answer serves only the stagings that began before its request was sent."
+"Attempts that await an observation of publication, and the decision NotYetPublished or ObjectGone (TESSERA §1.2 rule 5, 'An object under whose OID nothing is published'; §2.3, 'Observations of publication'; §7.2 L2206–L2209, L2249, L2254; TM5's slice 5e2), on the ground of TesseraStagingCase: the case's home is the object's home, and setUp opens a stager in the same group with four places (stager). A supplier's reply that nothing is published under a declared OID decides nothing: once nothing is left that the attempt knows to fetch from that home, it awaits the home, and the stager's leader sends a request for observations of publication to the home's leader (requesterReport, requesterRecords; the world's observationLog). The answer is staged as a fact; a turn that sends to the object, or tests its flag, is recorded Rejected(NotYetPublished) — Rejected(ObjectGone) where the OID is spent —, naming the OID, its home and the observation's revision (unpublished:oid:home:position:, assert:isRecordedAs:), and a turn that does not send to it commits. An object of the turn's own home is decided from the home's own state. An answer serves only the stagings that began before its request was sent."
 Class {
 	#name : #TesseraAwaitingTest,
 	#superclass : #TesseraStagingCase,
@@ -29,7 +29,7 @@ TesseraAwaitingTest >> submit: aSelector with: someArguments reading: someReads 
 
 { #category : #tests }
 TesseraAwaitingTest >> testADeclaredOidTheTurnDoesNotSendToCommits [
-	"§1.2 rule 5; §7.2 L2270: a request that declares an OID under which nothing is published, and does not send to it, awaits the answer, which is staged as a fact at one fact charge, and commits."
+	"§1.2 rule 5; §7.2 L2254: a request that declares an OID under which nothing is published, and does not send to it, awaits the answer, which is staged as a fact at one fact charge, and commits."
 	| unused response |
 	unused := self unusedOidOf: configuration home.
 	response := self submit: #stock:count: with: { 'widget'. 2 } reading: { self standInOf: unused } testing: #() token: 'd1' attempt: 1.
@@ -40,7 +40,7 @@ TesseraAwaitingTest >> testADeclaredOidTheTurnDoesNotSendToCommits [
 
 { #category : #tests }
 TesseraAwaitingTest >> testAFlagTestOfAnUnpublishedObjectIsNeverAnsweredFalse [
-	"§7.2 L2224; §1.1.3; §1.2 rule 5: isDeeplyImmutable of an object of another home under whose OID nothing is published, declared for testing, and publishDeeplyImmutable of it, are each recorded Rejected(NotYetPublished), naming the OID, its home and the revision of the observation the attempt's request made; so is isDeeplyImmutable of an OID of the turn's own home under which nothing is published, decided from that home's state and naming it. No turn is answered false."
+	"§7.2 L2208; §1.1.3; §1.2 rule 5: isDeeplyImmutable of an object of another home under whose OID nothing is published, declared for testing, and publishDeeplyImmutable of it, are each recorded Rejected(NotYetPublished), naming the OID, its home and the revision of the observation the attempt's request made; so is isDeeplyImmutable of an OID of the turn's own home under which nothing is published, decided from that home's state and naming it. No turn is answered false."
 	| unused standIn tested published own ownTested |
 	unused := self unusedOidOf: configuration home.
 	standIn := self standInOf: unused.
@@ -57,7 +57,7 @@ TesseraAwaitingTest >> testAFlagTestOfAnUnpublishedObjectIsNeverAnsweredFalse [
 
 { #category : #tests }
 TesseraAwaitingTest >> testAfterAChangeOfLeaderTheOidsAreGone [
-	"§7.2 L2225; §1.1.1 'Spent OIDs': once another leader is ready, in a later term, the OIDs of the earlier term's blocks that no turn took are spent: a send to the first home's is recorded Rejected(ObjectGone) at the revision of the observation, one to the turn's own home's Rejected(ObjectGone) from that home's state."
+	"§7.2 L2209; §1.1.1 'Spent OIDs': once another leader is ready, in a later term, the OIDs of the earlier term's blocks that no turn took are spent: a send to the first home's is recorded Rejected(ObjectGone) at the revision of the observation, one to the turn's own home's Rejected(ObjectGone) from that home's state."
 	| unused own oldLeader gone ownGone |
 	unused := self unusedOidOf: configuration home.
 	own := self unusedOidOf: stager first home.
@@ -98,7 +98,7 @@ TesseraAwaitingTest >> testAnAnswerServesOnlyTheStagingsThatBeganBeforeItsReques
 
 { #category : #tests }
 TesseraAwaitingTest >> testAnOidNeverGivenOutIsNotYetPublishedAtAnObservation [
-	"§7.2 L2265; §1.2 rule 5: a request at the stager that declares an OID of the first home's block that no turn took, and sends to it, finds it unpublished at a supplier, awaits the first home, and is recorded Rejected(NotYetPublished), naming the OID, the first home and the revision of the one observation the stager's request had made there; a retry under the same key returns the same rejection."
+	"§7.2 L2249; §1.2 rule 5: a request at the stager that declares an OID of the first home's block that no turn took, and sends to it, finds it unpublished at a supplier, awaits the first home, and is recorded Rejected(NotYetPublished), naming the OID, the first home and the revision of the one observation the stager's request had made there; a retry under the same key returns the same rejection."
 	| unused standIn response revisions retry |
 	unused := self unusedOidOf: configuration home.
 	standIn := self standInOf: unused.
@@ -113,7 +113,7 @@ TesseraAwaitingTest >> testAnOidNeverGivenOutIsNotYetPublishedAtAnObservation [
 
 { #category : #tests }
 TesseraAwaitingTest >> testAnOidGivenOutLaterLeavesTheFirstKeyRejected [
-	"§7.2 L2268; §1.4 (a recorded key is decided); §1.2 rule 5 (TM5's slice 5e2b): the next OID the first home will give out — two catalogues apart, as publishing one takes as many OIDs as the last (TesseraOids serialOf:) — is declared and sent to, and recorded Rejected(NotYetPublished); then the first home gives it out and commits a catalogue under it. A new key that sends to it commits, following §1.1.4; a delivery of the first key with a fresh attempt, after the commit, is answered with the recorded rejection and does not run."
+	"§7.2 L2252; §1.4 (a recorded key is decided); §1.2 rule 5 (TM5's slice 5e2b): the next OID the first home will give out — two catalogues apart, as publishing one takes as many OIDs as the last (TesseraOids serialOf:) — is declared and sent to, and recorded Rejected(NotYetPublished); then the first home gives it out and commits a catalogue under it. A new key that sends to it commits, following §1.1.4; a delivery of the first key with a fresh attempt, after the commit, is answered with the recorded rejection and does not run."
 	| first second next rejection rejected later retry |
 	first := TesseraOids serialOf: (self publish: #publishCatalogue:of: with: #(1 8) token: 'p1').
 	second := TesseraOids serialOf: (self publish: #publishCatalogue:of: with: #(1 8) token: 'p2').
@@ -131,7 +131,7 @@ TesseraAwaitingTest >> testAnOidGivenOutLaterLeavesTheFirstKeyRejected [
 
 { #category : #tests }
 TesseraAwaitingTest >> testAnObservationDuringTheEvaluationThatGivesTheOidOut [
-	"§7.2 L2267; §2.3 'Within two entries'; §1.1.1 'Spent OIDs' (TM5's slice 5e2b): the first home's evaluation that gives out the next OID and the stager's attempt that declares it are delivered together, so that the request for an observation may reach the first home while that evaluation holds its slot (TesseraPublicationTest testAnObservationFollowsTheEvaluationThatHoldsTheSlot pins that order at the object's home). Whatever the order, the key is never recorded Rejected(ObjectGone) — the OID is of the leader's own term —, and never Rejected(NotYetPublished) at an observation made after the entry that published the object: it commits reading the catalogue, or is rejected at an observation before that entry."
+	"§7.2 L2251; §2.3 'Within two entries'; §1.1.1 'Spent OIDs' (TM5's slice 5e2b): the first home's evaluation that gives out the next OID and the stager's attempt that declares it are delivered together, so that the request for an observation may reach the first home while that evaluation holds its slot (TesseraPublicationTest testAnObservationFollowsTheEvaluationThatHoldsTheSlot pins that order at the object's home). Whatever the order, the key is never recorded Rejected(ObjectGone) — the OID is of the leader's own term —, and never Rejected(NotYetPublished) at an observation made after the entry that published the object: it commits reading the catalogue, or is rejected at an observation before that entry."
 	| first second next published declared publishing response |
 	first := TesseraOids serialOf: (self publish: #publishCatalogue:of: with: #(1 8) token: 'p1').
 	second := TesseraOids serialOf: (self publish: #publishCatalogue:of: with: #(1 8) token: 'p2').
@@ -163,7 +163,7 @@ TesseraAwaitingTest >> lastSerialOf: aHome [
 
 { #category : #tests }
 TesseraAwaitingTest >> testTwoRunsToOnePrefixAnswerAlike [
-	"§7.2 L2266, 'Two runs, one prefix'; §1.1.1 'Spent OIDs' (TM5's slice 5e2b): two runs of one seed to one committed prefix of the first home, in one of which an evaluation takes X and ends NotAdmitted (runBurning:). Before the first home's leader changes, both sends to X are recorded alike, Rejected(NotYetPublished) naming X and the first home at an observation that finds X unpublished and unspent; after the change, X and an OID of the old term's block never given out are each Rejected(ObjectGone) in both runs, and X is never published in either."
+	"§7.2 L2250, 'Two runs, one prefix'; §1.1.1 'Spent OIDs' (TM5's slice 5e2b): two runs of one seed to one committed prefix of the first home, in one of which an evaluation takes X and ends NotAdmitted (runBurning:). Before the first home's leader changes, both sends to X are recorded alike, Rejected(NotYetPublished) naming X and the first home at an observation that finds X unpublished and unspent; after the change, X and an OID of the old term's block never given out are each Rejected(ObjectGone) in both runs, and X is never published in either."
 	| burned clean |
 	burned := self runBurning: true.
 	self tearDown.
@@ -184,7 +184,7 @@ TesseraAwaitingTest >> testTwoRunsToOnePrefixAnswerAlike [
 
 { #category : #helpers }
 TesseraAwaitingTest >> runBurning: aBoolean [
-	"One run of §7.2 L2266 in this case's world: after a catalogue at the first home, X is the next OID of its leader's block and the other the block's last; where aBoolean, an evaluation at the first home takes X and ends NotAdmitted, recording nothing (TesseraShopFixture publishPriceList:of: past the transition bound). The stager then declares X and sends to it; the first home's leader crashes, and under new keys the stager sends to X and to the other, and the first home publishes a catalogue. Answers { X. the first response. the response for X after the change. the one for the other. the new catalogue's OID }."
+	"One run of §7.2 L2250 in this case's world: after a catalogue at the first home, X is the next OID of its leader's block and the other the block's last; where aBoolean, an evaluation at the first home takes X and ends NotAdmitted, recording nothing (TesseraShopFixture publishPriceList:of: past the transition bound). The stager then declares X and sends to it; the first home's leader crashes, and under new keys the stager sends to X and to the other, and the first home publishes a catalogue. Answers { X. the first response. the response for X after the change. the one for the other. the new catalogue's OID }."
 	| oid unused var refused notYet gone neverGone later |
 	self publish: #publishCatalogue:of: with: #(1 8) token: 'p1'.
 	oid := TesseraOids oidOfHome: configuration home serial: (self lastSerialOf: configuration home) + 1.
@@ -203,7 +203,7 @@ TesseraAwaitingTest >> runBurning: aBoolean [
 
 { #category : #tests }
 TesseraAwaitingTest >> testABindingOfOneUnpublishedOidFitsAtOneFactCharge [
-	"§7.2 L2270; §1.2 rules 5 and 6 (TM5's slice 5e2b): a stager whose staged-byte bound is one fact charge (TesseraProfile factCharge) declares only an OID of the first home that it has not given out, and sends to it. The answer of the observation is staged as a fact at one fact charge, so the binding fits: the key is recorded Rejected(NotYetPublished) naming the OID, the first home and the observation's position, never NotAdmitted for the bound."
+	"§7.2 L2254; §1.2 rules 5 and 6 (TM5's slice 5e2b): a stager whose staged-byte bound is one fact charge (TesseraProfile factCharge) declares only an OID of the first home that it has not given out, and sends to it. The answer of the observation is staged as a fact at one fact charge, so the binding fits: the key is recorded Rejected(NotYetPublished) naming the OID, the first home and the observation's position, never NotAdmitted for the bound."
 	| narrow unused replies response revisions |
 	narrow := self openStager: [ :each | each withStagedBytes: TesseraProfile factCharge places: 4 deadline: self deadlineMicros ].
 	unused := self unusedOidOf: configuration home.

@@ -1,4 +1,4 @@
-"The identity authority's loop (TesseraAuthorityLoop; TM4's slice 4f4) over real loopback connections in one image: setUp runs it in a Task over a journal on a memory disk (TesseraAuthorityMain authorityOn:…), leases of 4 s, listening on a port the system chooses, which it puts on a cell; the tests reach it with TesseraAuthorityClient and raw sockets, and ask its inbox for its status, a crash and a restart. Every node is told the same facts, every session is a new one, a grant verifies as the voter's lease and a repeat of a granted request is answered with the same statement (L1707), a machine that is no voter is refused, requests that arrive together are granted in one transition, a request the wire does not read or a frame half sent troubles nobody else, and a crash keeps what was recorded. Real time throughout: skipped on manytalk test's virtual clock, as TesseraNodeLoopTest's loops are."
+"The identity authority's loop (TesseraAuthorityLoop; TM4's slice 4f4) over real loopback connections in one image: setUp runs it in a Task over a journal on a memory disk (TesseraAuthorityMain authorityOn:…), leases of 4 s, listening on a port the system chooses, which it puts on a cell; the tests reach it with TesseraAuthorityClient and raw sockets, and ask its inbox for its status, a crash and a restart. Every node is told the same facts, every session is a new one, a grant verifies as the voter's lease and a repeat of a granted request is answered with the same statement (L1690), a machine that is no voter is refused, requests that arrive together are granted in one transition, a request the wire does not read or a frame half sent troubles nobody else, and a crash keeps what was recorded. Real time throughout: skipped on manytalk test's virtual clock, as TesseraNodeLoopTest's loops are."
 Class {
 	#name : #TesseraAuthorityLoopTest,
 	#superclass : #TestCase,
@@ -92,7 +92,7 @@ TesseraAuthorityLoopTest >> tearDown [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testACrashKeepsWhatWasRecorded [
-	"The authority's process ends and starts again over the same journal (L3309): nobody is answered while it is down; afterwards the sessions it issued are replayed, so that the next is a new one, and a grant it recorded is answered again to its request's repeat (L1707)."
+	"The authority's process ends and starts again over the same journal (L3304): nobody is answered while it is down; afterwards the sessions it issued are replayed, so that the next is a new one, and a grant it recorded is answered again to its request's repeat (L1690)."
 	| facts first request granted client |
 	facts := self client facts.
 	first := (TesseraStatement fromSigned: (self client sessionFor: 'alice')) body first.
@@ -103,7 +103,7 @@ TesseraAuthorityLoopTest >> testACrashKeepsWhatWasRecorded [
 	self assert: (self ask: #restart) equals: self port.
 	client := self client.
 	self assert: (TesseraStatement fromSigned: (client sessionFor: 'alice')) body first > first description: 'the sessions issued before the crash are replayed (ASES)'.
-	self assert: (client lease: request within: 3000) = granted description: 'a grant recorded before the crash is answered again (L1707)'.
+	self assert: (client lease: request within: 3000) = granted description: 'a grant recorded before the crash is answered again (L1690)'.
 	self assert: client facts = facts
 ]
 
@@ -142,7 +142,7 @@ TesseraAuthorityLoopTest >> testAMachineThatIsNoVoterIsRefused [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testARepeatOfAGrantedRequestIsAnsweredWithItsStatement [
-	"L1707: a request already granted is answered with the recorded grant's statement."
+	"L1690: a request already granted is answered with the recorded grant's statement."
 	| facts request first |
 	facts := self client facts.
 	request := (self holder: 1 facts: facts) requestDue.
@@ -187,7 +187,7 @@ TesseraAuthorityLoopTest >> testEverySessionIsANewOne [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testRequestsThatArriveTogetherAreGrantedInOneTransition [
-	"Three voters' requests in one write: one transition grants all three (L3307: at most 3 a transition), each answered on the connection."
+	"Three voters' requests in one write: one transition grants all three (L3302: at most 3 a transition), each answered on the connection."
 	| facts socket answers status |
 	facts := self client facts.
 	socket := NetSocket connectToPort: self port timeoutMillis: 2000.
@@ -212,7 +212,7 @@ TesseraAuthorityLoopTest >> waitUntil: aBlock millis: milliseconds [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testASessionIsRelayedToTheAuthority [
-	"A node's server relays a caller's session to the authority's process (TesseraNodeServer home:authorityPort:facts:port:), and refuses it as unavailable while the authority is down (§7.2 L2386)."
+	"A node's server relays a caller's session to the authority's process (TesseraNodeServer home:authorityPort:facts:port:), and refuses it as unavailable while the authority is down (§7.2 L2371)."
 	| authorityPort cell cellRef served client statement refusal |
 	authorityPort := self port.
 	cell := SharedQueue new: 2.
@@ -233,7 +233,7 @@ TesseraAuthorityLoopTest >> testASessionIsRelayedToTheAuthority [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testTheDeploymentsFactsAreCachedForANodesRestart [
-	"A node asks the authority's process for the deployment's facts once and caches them in its data directory (TesseraNodeMain deploymentFactsAt:deployment:disk:), so that it starts again while the authority is down (§7.2 L2385); facts of another deployment, from the authority or the cache, and a damaged cache are refused."
+	"A node asks the authority's process for the deployment's facts once and caches them in its data directory (TesseraNodeMain deploymentFactsAt:deployment:disk:), so that it starts again while the authority is down (§7.2 L2370); facts of another deployment, from the authority or the cache, and a damaged cache are refused."
 	| disk facts |
 	disk := TesseraMemoryDisk empty.
 	facts := TesseraNodeMain deploymentFactsAt: self port deployment: 'tessera-loop' utf8Encoded disk: disk.

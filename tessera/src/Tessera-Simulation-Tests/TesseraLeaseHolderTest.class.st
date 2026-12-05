@@ -1,4 +1,4 @@
-"TesseraLeaseHolder against TESSERA §6.4.3's timing rules and Appendix A's leases (TM4's slice 4f2), with a plain TesseraAuthority granting: the first sending counts and a repeat keeps the request's ID; a lease is live strictly before its duration has passed on the holder's timer; renewal at the margin M; a grant for another holder, an unknown request or another type is ignored; a suite that refuses the authority's key ends the lease (T38); request IDs are 16 bytes and unique by counter and boot nonce; the broken variant that measures from the last sending (L2701) keeps a lease past its end."
+"TesseraLeaseHolder against TESSERA §6.4.3's timing rules and Appendix A's leases (TM4's slice 4f2), with a plain TesseraAuthority granting: the first sending counts and a repeat keeps the request's ID; a lease is live strictly before its duration has passed on the holder's timer; renewal at the margin M; a grant for another holder, an unknown request or another type is ignored; a suite that refuses the authority's key ends the lease (T38); request IDs are 16 bytes and unique by counter and boot nonce; the broken variant that measures from the last sending (L2694) keeps a lease past its end."
 Class {
 	#name : #TesseraLeaseHolderTest,
 	#superclass : #TestCase,
@@ -49,7 +49,7 @@ TesseraLeaseHolderTest >> testAHolderAsksAgainAtTheMarginAndKeepsTheLaterLease [
 
 { #category : #tests }
 TesseraLeaseHolderTest >> testASuiteThatRefusesTheAuthorityEndsTheLease [
-	"T38, through TS-0: once the suite refuses the authority's key, the lease no longer verifies and is dropped (L2394's rule), and no grant is taken."
+	"T38, through TS-0: once the suite refuses the authority's key, the lease no longer verifies and is dropped (L2379's rule), and no grant is taken."
 	| holder refusing |
 	holder := self holder: 1.
 	holder take: (self grant: holder requestDue at: 0).
@@ -63,7 +63,7 @@ TesseraLeaseHolderTest >> testASuiteThatRefusesTheAuthorityEndsTheLease [
 
 { #category : #tests }
 TesseraLeaseHolderTest >> testMeasuringFromTheLastSendingKeepsALeasePastItsEnd [
-	"§7.6 L2701's first broken variant: measured from the last sending, a lease outlasts its true end, which the run's oracle catches (4f3)."
+	"§7.6 L2694's first broken variant: measured from the last sending, a lease outlasts its true end, which the run's oracle catches (4f3)."
 	| right wrong |
 	right := self holder: 1.
 	wrong := self holder: 2.
@@ -92,7 +92,7 @@ TesseraLeaseHolderTest >> testRequestIdsAreSixteenBytesAndUniqueForTheHoldersLif
 
 { #category : #tests }
 TesseraLeaseHolderTest >> testTheFirstSendingCountsAndALeaseEndsStrictlyAtItsDuration [
-	"§6.4.3 L1694: the holder measures from the first sending, a repeat keeping its ID (L1707) on Appendix A's backoff (L3284); L1710: live while less than the duration has passed on its timer."
+	"§6.4.3 L1677: the holder measures from the first sending, a repeat keeping its ID (L1690) on Appendix A's backoff (L3279); L1693: live while less than the duration has passed on its timer."
 	| holder first again |
 	holder := self holder: 1.
 	holder now: 1000.

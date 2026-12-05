@@ -1,4 +1,4 @@
-"A simulated world in which a supplier can misstate what it answers (TESSERA §7.2 L2324; §1.2 rule 4; TM5's slice 5h3): the fault { #misstate. node. home. aspect } has the replica of home on node state another recovery lineage (#lineage) or another timeline (#timeline) in its answers with objects, which its machine then signs as it signs every answer (TesseraWorld reply:delivery:replica:incarnation:), so that the stager receives an object with a valid checksum and flag under a statement that verifies but names what is not its own; aspect nil ends it. misstating keeps the replicas that misstate, by their key, with the aspect. Every other fault and event is the world's."
+"A simulated world in which a supplier can misstate what it answers (TESSERA §7.2 L2309; §1.2 rule 4; TM5's slice 5h3): the fault { #misstate. node. home. aspect } has the replica of home on node state another recovery lineage (#lineage) or another timeline (#timeline) in its answers with objects, which its machine then signs as it signs every answer (TesseraWorld reply:delivery:replica:incarnation:), so that the stager receives an object with a valid checksum and flag under a statement that verifies but names what is not its own; aspect nil ends it. misstating keeps the replicas that misstate, by their key, with the aspect. Every other fault and event is the world's."
 Class {
 	#name : #TesseraMisstatingWorld,
 	#superclass : #TesseraWorld,
@@ -8,7 +8,7 @@ Class {
 
 { #category : #faults }
 TesseraMisstatingWorld >> inject: aFault [
-	"{ #misstate. node. home. aspect }: from now on the replica of home on node misstates aspect (#lineage, #timeline) in its answers with objects, or no longer where aspect is nil (TESSERA §7.2 L2324). Every other fault as the world injects it."
+	"{ #misstate. node. home. aspect }: from now on the replica of home on node misstates aspect (#lineage, #timeline) in its answers with objects, or no longer where aspect is nil (TESSERA §7.2 L2309). Every other fault as the world injects it."
 	| replica |
 	aFault first = #misstate ifFalse: [ ^ super inject: aFault ].
 	misstating ifNil: [ misstating := Dictionary new ].

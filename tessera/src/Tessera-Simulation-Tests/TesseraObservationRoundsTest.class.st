@@ -1,4 +1,4 @@
-"More than one request holds (TESSERA §2.3, 'What a request names', 'The first request, and the next at once', 'Rounds are bounded', 'Who waits'; §1.2 rule 8, 'The wait for a place'; §7.2 L2291-L2294; TM5's slice 5e5b), on the ground of TesseraSeveralGroupsCase: B is the first home, A the second. A's attempt queue is scaled to 24 positions, k — the OIDs one request names — to 6 (scaleSecond:; TesseraHomeConfiguration withObservationOids:), its staging deadline to 250 ms, with four staging places: 23 attempts each declare one OID of B under which nothing is published, and the last one declares k of them, as many as one request names at that k, in place of the binding bound's (attemptsOn:), so that the queue holds its positions. Every key must be decided, Rejected(NotYetPublished), and places must be given in the order of positions (checkPlacesInOrder:positions:). A's leader keeps a record of each request (TesseraHome requesterRecords: the attempts it named, by their keys' digests, those it left, when it was sent and answered, and what was still awaited after the answer) and of each place given up (placeHolds, naming the attempt), from which every request is checked to name whole attempts in the order of positions, as many as fit, none whose staging began after it was sent (checkRequests:positions:). With B answering at once, no request names more attempts than places, no attempt awaits publication, there are at least as many requests as attempts per place, and each key's wait for a place, less the time some place was held by an attempt that was ready or being evaluated, is within ⌈n/places⌉ deadlines of the n passes it waited behind (checkWaits:positions:). With B's entries slower than the deadline (its followers' acknowledgments 300 ms late) and its observations held back until more attempts await it than one request names (the world's { #holdObservations. home }; holdBSlowUntilMoreAwaitThanOneRequestNames:), attempts give up their places at their deadlines and await publication, at most places of them in any deadline (checkParks:); each request follows the answer to the one before at once wherever an attempt still awaited (checkAtOnce:), one is full, the large binding is named whole in one request (checkFullAndLarge:attempts:), and each attempt is named in the round its position allows, one more than the requests that left it, which is no more than one more than the waits ahead of it they named (checkRounds:positions:). In a third run, slow and held as the second, 24 new attempts take the positions freed as keys are decided, one for each reply, so that none is sent while the queue is full (refill:with:; a full queue would shed its latest attempt awaiting publication): every key, earlier and new, must still be Rejected(NotYetPublished), no request that names a newcomer may leave out an earlier attempt, and each earlier attempt's round is bounded by the waits of earlier attempts alone, so that none is named later than it would have been without the newcomers (L2294). The scales — 24 positions, k of 6, a deadline of 250 ms — are a gate run's and are reported in docs/profile.md."
+"More than one request holds (TESSERA §2.3, 'What a request names', 'The first request, and the next at once', 'Rounds are bounded', 'Who waits'; §1.2 rule 8, 'The wait for a place'; §7.2 L2276-L2279; TM5's slice 5e5b), on the ground of TesseraSeveralGroupsCase: B is the first home, A the second. A's attempt queue is scaled to 24 positions, k — the OIDs one request names — to 6 (scaleSecond:; TesseraHomeConfiguration withObservationOids:), its staging deadline to 250 ms, with four staging places: 23 attempts each declare one OID of B under which nothing is published, and the last one declares k of them, as many as one request names at that k, in place of the binding bound's (attemptsOn:), so that the queue holds its positions. Every key must be decided, Rejected(NotYetPublished), and places must be given in the order of positions (checkPlacesInOrder:positions:). A's leader keeps a record of each request (TesseraHome requesterRecords: the attempts it named, by their keys' digests, those it left, when it was sent and answered, and what was still awaited after the answer) and of each place given up (placeHolds, naming the attempt), from which every request is checked to name whole attempts in the order of positions, as many as fit, none whose staging began after it was sent (checkRequests:positions:). With B answering at once, no request names more attempts than places, no attempt awaits publication, there are at least as many requests as attempts per place, and each key's wait for a place, less the time some place was held by an attempt that was ready or being evaluated, is within ⌈n/places⌉ deadlines of the n passes it waited behind (checkWaits:positions:). With B's entries slower than the deadline (its followers' acknowledgments 300 ms late) and its observations held back until more attempts await it than one request names (the world's { #holdObservations. home }; holdBSlowUntilMoreAwaitThanOneRequestNames:), attempts give up their places at their deadlines and await publication, at most places of them in any deadline (checkParks:); each request follows the answer to the one before at once wherever an attempt still awaited (checkAtOnce:), one is full, the large binding is named whole in one request (checkFullAndLarge:attempts:), and each attempt is named in the round its position allows, one more than the requests that left it, which is no more than one more than the waits ahead of it they named (checkRounds:positions:). In a third run, slow and held as the second, 24 new attempts take the positions freed as keys are decided, one for each reply, so that none is sent while the queue is full (refill:with:; a full queue would shed its latest attempt awaiting publication): every key, earlier and new, must still be Rejected(NotYetPublished), no request that names a newcomer may leave out an earlier attempt, and each earlier attempt's round is bounded by the waits of earlier attempts alone, so that none is named later than it would have been without the newcomers (L2279). The scales — 24 positions, k of 6, a deadline of 250 ms — are a gate run's and are reported in docs/profile.md."
 Class {
 	#name : #TesseraObservationRoundsTest,
 	#superclass : #TesseraSeveralGroupsCase,
@@ -13,7 +13,7 @@ TesseraObservationRoundsTest >> attemptReading: someStandIns token: aToken [
 
 { #category : #helpers }
 TesseraObservationRoundsTest >> attemptsOn: someUnused [
-	"The case's keys at A in the order of their positions (§7.2 L2291): positions - 1 attempts, each declaring one of someUnused, OIDs of B under which nothing is published, and one more whose binding declares k of them, as many as one request names at the scaled k."
+	"The case's keys at A in the order of their positions (§7.2 L2276): positions - 1 attempts, each declaring one of someUnused, OIDs of B under which nothing is published, and one more whose binding declares k of them, as many as one request names at the scaled k."
 	| singles large |
 	singles := (1 to: self positions - 1) collect: [ :each | self attemptReading: { someUnused at: each } token: 'key-' , each printString ].
 	large := self attemptReading: (someUnused copyFrom: self positions to: self positions + self observationOids - 1) token: 'key-large'.
@@ -28,7 +28,7 @@ TesseraObservationRoundsTest >> byPosition: aDictionary [
 
 { #category : #checks }
 TesseraObservationRoundsTest >> checkAtOnce: someRequests [
-	"Each request followed the answer to the one before at once wherever an attempt still awaited B after that answer (§2.3, 'The first request, and the next at once'; §7.2 L2293): sent at the leader's timer's reading at which the answer came. Answers how many requests so followed."
+	"Each request followed the answer to the one before at once wherever an attempt still awaited B after that answer (§2.3, 'The first request, and the next at once'; §7.2 L2278): sent at the leader's timer's reading at which the answer came. Answers how many requests so followed."
 	| var followed |
 	followed := 0.
 	1 to: someRequests size - 1 do: [ :each | | answered next |
@@ -42,13 +42,13 @@ TesseraObservationRoundsTest >> checkAtOnce: someRequests [
 
 { #category : #helpers }
 TesseraObservationRoundsTest >> checkDecided: someReplies unused: someUnused [
-	"Every key decided, Rejected(NotYetPublished) naming the OID of B it sends to, its first declared (§7.2 L2291)."
+	"Every key decided, Rejected(NotYetPublished) naming the OID of B it sends to, its first declared (§7.2 L2276)."
 	1 to: someReplies size do: [ :each | self assertNotYetPublished: (self responseOn: (someReplies at: each)) oid: (someUnused at: each) oid ]
 ]
 
 { #category : #checks }
 TesseraObservationRoundsTest >> checkParks: someHolds [
-	"Attempts gave up their places at their deadlines to await publication, at most places of them in any span of one deadline (§2.3, 'Who waits'; §7.2 L2293). Answers the parks."
+	"Attempts gave up their places at their deadlines to await publication, at most places of them in any span of one deadline (§2.3, 'Who waits'; §7.2 L2278). Answers the parks."
 	| parks deadline |
 	deadline := self secondDeadlineMicros.
 	parks := someHolds select: [ :each | (each at: 6) = #awaitingPublication ].
@@ -69,7 +69,7 @@ TesseraObservationRoundsTest >> checkPlacesInOrder: someHolds positions: positio
 
 { #category : #checks }
 TesseraObservationRoundsTest >> checkRequests: someRequests positions: positionOf [
-	"What §2.3 requires of every request A sent to B (§7.2 L2291, L2293): no more than k OIDs; whole attempts, in the order of their positions; none whose staging began after it was sent; nothing ahead of what it named left out; and as many as fit: the first attempt it left would not have fit."
+	"What §2.3 requires of every request A sent to B (§7.2 L2276, L2278): no more than k OIDs; whole attempts, in the order of their positions; none whose staging began after it was sent; nothing ahead of what it named left out; and as many as fit: the first attempt it left would not have fit."
 	self assert: someRequests notEmpty.
 	someRequests do: [ :request | | named left places |
 		named := request at: 4.
@@ -211,13 +211,13 @@ TesseraObservationRoundsTest >> slotTimeOf: someHolds from: aStart to: anEnd [
 
 { #category : #running }
 TesseraObservationRoundsTest >> slowAckTicks [
-	"How late B's followers acknowledge in the slow run: 300 ms, longer than A's deadline, so that B's entries are slower than it (§7.2 L2293; the world's #slowAcks)."
+	"How late B's followers acknowledge in the slow run: 300 ms, longer than A's deadline, so that B's entries are slower than it (§7.2 L2278; the world's #slowAcks)."
 	^ 300
 ]
 
 { #category : #tests }
 TesseraObservationRoundsTest >> testWithBAnsweringAtOnceNoRequestNamesMoreAttemptsThanPlaces [
-	"§7.2 L2291-L2292 at a reported scale: A's queue holds its 24 positions, 23 attempts each awaiting one unpublished OID of B and one awaiting k; B answers at once. Every key is decided, places are given in the order of positions, every request names whole attempts in that order, as many as fit, none whose staging had not begun; no request names more attempts than A has places, no attempt awaits publication, the requests are at least the attempts divided by the places, and each key's wait for a place is within rule 8's bound. The run reports the requests and the waits."
+	"§7.2 L2276-L2277 at a reported scale: A's queue holds its 24 positions, 23 attempts each awaiting one unpublished OID of B and one awaiting k; B answers at once. Every key is decided, places are given in the order of positions, every request names whole attempts in that order, as many as fit, none whose staging had not begun; no request names more attempts than A has places, no attempt awaits publication, the requests are at least the attempts divided by the places, and each key's wait for a place is within rule 8's bound. The run reports the requests and the waits."
 	| unused attempts positionOf replies holds requests waits |
 	unused := self unpublishedOfB: self positions + self observationOids - 1.
 	attempts := self attemptsOn: unused.
@@ -239,7 +239,7 @@ TesseraObservationRoundsTest >> testWithBAnsweringAtOnceNoRequestNamesMoreAttemp
 
 { #category : #tests }
 TesseraObservationRoundsTest >> testWithBSlowAndHeldEachRequestFollowsTheLastFullAndInOrder [
-	"§7.2 L2291 and L2293 at a reported scale: as with B at once, but B's entries slower than A's deadline — its followers acknowledge 300 ms late — and its observations held back until more attempts await it than one request names. Every key is decided, places are given in the order of positions, every request names whole attempts in that order, as many as fit, none whose staging had not begun; attempts give up their places at their deadlines and await publication, no more than places of them in any deadline; each request follows the answer to the one before at once wherever an attempt still awaits, one is full, the large binding is named whole in one request, and each attempt is named no later than its position allows. The run reports, for each request, the attempts it named, and each attempt's round."
+	"§7.2 L2276 and L2278 at a reported scale: as with B at once, but B's entries slower than A's deadline — its followers acknowledge 300 ms late — and its observations held back until more attempts await it than one request names. Every key is decided, places are given in the order of positions, every request names whole attempts in that order, as many as fit, none whose staging had not begun; attempts give up their places at their deadlines and await publication, no more than places of them in any deadline; each request follows the answer to the one before at once wherever an attempt still awaits, one is full, the large binding is named whole in one request, and each attempt is named no later than its position allows. The run reports, for each request, the attempts it named, and each attempt's round."
 	| unused attempts positionOf replies holds requests parks followed rounds |
 	unused := self unpublishedOfB: self positions + self observationOids - 1.
 	attempts := self attemptsOn: unused.
@@ -260,13 +260,13 @@ TesseraObservationRoundsTest >> testWithBSlowAndHeldEachRequestFollowsTheLastFul
 
 { #category : #running }
 TesseraObservationRoundsTest >> refills [
-	"How many new attempts take freed positions in the refilled run (§7.2 L2294): as many as the queue's positions, so that newcomers wait beside earlier attempts throughout."
+	"How many new attempts take freed positions in the refilled run (§7.2 L2279): as many as the queue's positions, so that newcomers wait beside earlier attempts throughout."
 	^ 24
 ]
 
 { #category : #helpers }
 TesseraObservationRoundsTest >> holdBSlowUntilMoreAwaitThanOneRequestNames: someAttempts [
-	"B's entries slower than A's deadline — its followers acknowledge slowAckTicks late — and its observations held back (the world's #holdObservations) while someAttempts are queued at A, until more of them await publication than one request names; then released. Answers the queues their responses come back on (§7.2 L2293)."
+	"B's entries slower than A's deadline — its followers acknowledge slowAckTicks late — and its observations held back (the world's #holdObservations) while someAttempts are queued at A, until more of them await publication than one request names; then released. Answers the queues their responses come back on (§7.2 L2278)."
 	| leader replies |
 	leader := self leader.
 	(#(1 2 3) reject: [ :each | each = leader ]) do: [ :each | self fault: { #slowAcks. each. self slowAckTicks } asReadOnlyCopy ].
@@ -279,7 +279,7 @@ TesseraObservationRoundsTest >> holdBSlowUntilMoreAwaitThanOneRequestNames: some
 
 { #category : #helpers }
 TesseraObservationRoundsTest >> refill: someReplies with: someNewcomers [
-	"§7.2 L2294: as keys are decided, deliver someNewcomers to A one by one into the positions freed, never more than are free, so that none is sent while the queue is full (§6.2; a full queue would shed its latest attempt awaiting publication, TesseraHome giveWay) — a position is free once a reply has come, since A removes a group from its queue before it evaluates it (TesseraHome serveNext) —, running the world 20 ticks at a time until every key is answered, within 20 seconds. Answers how many newcomers were delivered before the last of the earlier keys was decided."
+	"§7.2 L2279: as keys are decided, deliver someNewcomers to A one by one into the positions freed, never more than are free, so that none is sent while the queue is full (§6.2; a full queue would shed its latest attempt awaiting publication, TesseraHome giveWay) — a position is free once a reply has come, since A removes a group from its queue before it evaluates it (TesseraHome serveNext) —, running the world 20 ticks at a time until every key is answered, within 20 seconds. Answers how many newcomers were delivered before the last of the earlier keys was decided."
 	| earlier var delivered var waited var before |
 	earlier := someReplies size.
 	delivered := 0.
@@ -300,7 +300,7 @@ TesseraObservationRoundsTest >> refill: someReplies with: someNewcomers [
 
 { #category : #checks }
 TesseraObservationRoundsTest >> checkFullAndLarge: someRequests attempts: someAttempts [
-	"§7.2 L2293: some request followed an answer at once (checkAtOnce:), one was sent full, with k OIDs, and the large binding — the case's last queued attempt, of k OIDs — was named whole in one request (checkRequests:positions:, checkRounds:positions:)."
+	"§7.2 L2278: some request followed an answer at once (checkAtOnce:), one was sent full, with k OIDs, and the large binding — the case's last queued attempt, of k OIDs — was named whole in one request (checkRequests:positions:, checkRounds:positions:)."
 	| large |
 	self assert: (someRequests anySatisfy: [ :each | (each at: 7) notNil and: [ (each at: 8) > 0 ] ]) description: 'no request followed an answer'.
 	self assert: (someRequests anySatisfy: [ :each | (each at: 3) = self observationOids ]) description: 'no request was full: ' , (someRequests collect: [ :each | each at: 3 ]) printString.
@@ -310,7 +310,7 @@ TesseraObservationRoundsTest >> checkFullAndLarge: someRequests attempts: someAt
 
 { #category : #tests }
 TesseraObservationRoundsTest >> testWithBSlowHeldAndRefilledNoEarlierAttemptIsNamedLater [
-	"§7.2 L2291, L2293 and L2294 at a reported scale: the slow and held run, and as keys are decided, refills new attempts — each declaring one more unpublished OID of B — take the freed positions throughout, none sent while the queue is full (refill:with:). Every key, earlier and new, is decided, Rejected(NotYetPublished), so none was shed for a full queue; places are given in the order of positions and every request is checked as before; and no earlier attempt is named later than it would have been without the newcomers: no request that names a newcomer leaves out an earlier attempt that awaited, and each earlier attempt's round is within one more than the waits ahead of it, of earlier attempts alone (checkRounds:positions:; §2.3, 'An attempt behind it is named after it'). The run reports how many newcomers came while earlier keys were undecided, and the earlier attempts' rounds."
+	"§7.2 L2276, L2278 and L2279 at a reported scale: the slow and held run, and as keys are decided, refills new attempts — each declaring one more unpublished OID of B — take the freed positions throughout, none sent while the queue is full (refill:with:). Every key, earlier and new, is decided, Rejected(NotYetPublished), so none was shed for a full queue; places are given in the order of positions and every request is checked as before; and no earlier attempt is named later than it would have been without the newcomers: no request that names a newcomer leaves out an earlier attempt that awaited, and each earlier attempt's round is within one more than the waits ahead of it, of earlier attempts alone (checkRounds:positions:; §2.3, 'An attempt behind it is named after it'). The run reports how many newcomers came while earlier keys were undecided, and the earlier attempts' rounds."
 	| unused originals newcomers attempts positionOf replies firsts during holds requests rounds |
 	unused := self unpublishedOfB: self positions + self observationOids - 1 + self refills.
 	originals := self attemptsOn: unused.

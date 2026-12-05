@@ -2,8 +2,8 @@
 //! tessera-checker; the branch's decision T27).
 //!
 //! Each fixture under `tests/fixtures/tessera/` is a small history in the format of
-//! `tessera/docs/history-format.md`, written for one case of §7.2's oracle paragraph (L2133–L2149)
-//! or one of the broken variants of L2450–L2477 that one home in Phase 0a can show, (`*-v2-*`,
+//! `tessera/docs/history-format.md`, written for one case of §7.2's oracle paragraph (L2116–L2132)
+//! or one of the broken variants of L2435–L2462 that one home in Phase 0a can show, (`*-v2-*`,
 //! slice tessera-history-v2) for each check that the format's version 2 adds from §1.5 and §1.1.1,
 //! and (slice tessera-history-v2b) for the operation specification `shop-1` (`*-shop-1*`), the
 //! invocation `close` (§1.4, §1.5) and stale reads (`*-stale-*`, §2.3), and (`*-v3-*`, slice
@@ -73,26 +73,26 @@ macro_rules! reject {
 }
 
 accept! {
-    // §7.2 L2129, L2153-L2155: the race, a joined retry, a read, a rejection, a replenishment.
+    // §7.2 L2112, L2136-L2138: the race, a joined retry, a read, a rejection, a replenishment.
     race_and_retry: "a-race-and-retry.jsonl",
-    // §0.2's legal uncertainty schedule (L2155).
+    // §0.2's legal uncertainty schedule (L2138).
     uncertainty_of_0_2: "a-uncertainty-0-2.jsonl",
-    // L2135.
+    // L2118.
     unknown_full_then_committed: "a-l2135-unknown-full-committed.jsonl",
-    // L2136.
+    // L2119.
     unknown_after_closed_retired_and_session_retired: "a-l2136-unknown-after-statuses.jsonl",
-    // L2137, both outcomes of the later attempt, and HadAdmissions of another key.
+    // L2120, both outcomes of the later attempt, and HadAdmissions of another key.
     excluded_entry_then_committed: "a-l2137-excluded-then-committed.jsonl",
     excluded_entry_then_rejected: "a-l2137-excluded-then-rejected.jsonl",
     had_admissions_of_another_key: "a-l2137-had-admissions-of-another-key.jsonl",
-    // L2141, both histories.
+    // L2124, both histories.
     closed_then_session_retired: "a-l2141-closed-then-session-retired.jsonl",
     session_retired_first: "a-l2141-only-session-retired.jsonl",
-    // L2143.
+    // L2126.
     overlapping_lookups: "a-l2143-overlapping-lookups.jsonl",
-    // L2145.
+    // L2128.
     unrecorded_then_committed: "a-l2145-unrecorded-then-committed.jsonl",
-    // L2148: a refused delivery and an admitted one with another attempt ID.
+    // L2131: a refused delivery and an admitted one with another attempt ID.
     refused_and_committed: "a-l2148-refused-and-committed.jsonl",
     // §1.2's home batches at maxBatch = 2.
     batch_of_two: "a-batch-of-two.jsonl",
@@ -123,9 +123,9 @@ accept! {
     v3_retirement_and_close_at_one_home: "a-v3-retire-close-one-home.jsonl",
     // Version 3, §2.3 'Observations of publication' (TM5's slice 5e1): observations of
     // publication between a home's completion, NoOp and strict read, none answering a caller; a
-    // tick and the other home's entries not counted (L971), each home's slot its own.
+    // tick and the other home's entries not counted (L948), each home's slot its own.
     v3_publication_observations: "a-v3-publication-observations.jsonl",
-    // Version 3, §1.2 rule 5 (TM5's slice 5e2), L2265-L2268 across homes: NotYetPublished at one
+    // Version 3, §1.2 rule 5 (TM5's slice 5e2), L2249-L2252 across homes: NotYetPublished at one
     // home naming the other home and its observation of publication, a retry and a delayed
     // delivery answered alike after the OID is published; NotYetPublished before the other home's
     // change of leader and ObjectGone after (§1.1.1 'Spent OIDs'), one declared for testing alone;
@@ -156,40 +156,40 @@ accept! {
 }
 
 reject! {
-    // L2138.
+    // L2121.
     closed_session_after_committed: "r-l2138-closed-after-committed.jsonl" => StatusOrder at 9,
     committed_after_closed_session: "r-l2138-committed-after-closed.jsonl" => Admission at 8,
-    // L2139.
+    // L2122.
     committed_after_retired_request: "r-l2139-committed-after-retired.jsonl" => StatusOrder at 12,
     changed_receipt: "r-l2139-changed-receipt.jsonl" => Receipt at 8,
     changed_reason: "r-l2139-changed-reason.jsonl" => Response at 11,
     disposition_not_the_completions: "r-l2139-wrong-disposition.jsonl" => Disposition at 12,
-    // L2140.
+    // L2123.
     closed_session_after_session_retired: "r-l2140-closed-after-session-retired.jsonl" => StatusOrder at 13,
     no_admissions_answered_where_one_was: "r-l2140-no-admissions-answered.jsonl" => Disposition at 17,
     no_admissions_recorded_where_one_was: "r-l2140-no-admissions-recorded.jsonl" => Disposition at 14,
     disposition_after_none: "r-l2140-disposition-after-none.jsonl" => Disposition at 13,
-    // L2142.
+    // L2125.
     refused_attempt_executes: "r-l2142-refused-attempt-executes.jsonl" => Admission at 8,
-    // L2144.
+    // L2127.
     committed_after_retired_request_received: "r-l2144-committed-after-retired-received.jsonl" => StatusOrder at 16,
-    // L2146.
+    // L2129.
     unrecorded_after_committed_received: "r-l2146-unrecorded-after-committed.jsonl" => StatusOrder at 8,
     lookup_executes_its_request: "r-l2146-lookup-executes.jsonl" => Admission at 4,
     mutating_attempt_answered_unrecorded: "r-l2146-mutating-unrecorded.jsonl" => Unrecorded at 5,
-    // L2148.
+    // L2131.
     every_delivery_refused_and_recorded: "r-l2148-every-delivery-refused.jsonl" => Admission at 10,
-    // L2149.
+    // L2132.
     object_gone_not_spent: "r-l2149-gone-not-spent.jsonl" => Spent at 4,
     not_yet_published_but_spent: "r-l2149-not-yet-published-spent.jsonl" => Spent at 5,
     not_yet_published_but_published: "r-l2149-not-yet-published-published.jsonl" => Spent at 7,
-    // §7.2's requirements L2153-L2157.
+    // §7.2's requirements L2136-L2140.
     both_buyers_win: "r-both-buyers-win.jsonl" => Outcome at 9,
     read_sees_the_original_stock: "r-read-sees-original-stock.jsonl" => RealTime at 12,
     retry_reserves_twice: "r-duplicate-application.jsonl" => DuplicateApplication at 10,
     sale_without_its_instruction: "r-outbox-missing-instruction.jsonl" => Outbox at 7,
     rejection_that_enqueues: "r-rejection-enqueues.jsonl" => Outcome at 4,
-    // The broken variants of L2450-L2477 that one home in Phase 0a can show.
+    // The broken variants of L2435-L2462 that one home in Phase 0a can show.
     variant_read_evaluated_too_early: "r-v-read-too-early.jsonl" => Read at 11,
     variant_validated_before_the_inherited_prefix: "r-v-inherited-prefix.jsonl" => Outcome at 12,
     variant_transient_refusal_recorded: "r-v-transient-recorded.jsonl" => Outcome at 7,
@@ -253,15 +253,15 @@ reject! {
     v3_completion_before_home_create: "r-v3-completion-before-create.jsonl" => Placement at 5,
     v3_other_declared_answered_committed: "r-v3-conflict-answered-committed.jsonl" => Binding at 13,
     v3_closed_session_at_the_other_home: "r-v3-closed-at-other-home.jsonl" => StatusOrder at 13,
-    // Version 3, §2.3 L971 'Within two entries': two observations of publication of one home in a
+    // Version 3, §2.3 L948 'Within two entries': two observations of publication of one home in a
     // row among the entries of its slot, a tick and the other home's completion between them.
     v3_adjacent_publication_observations: "r-v3-adjacent-publication-observations.jsonl" => Publication at 14,
     // Version 3, §1.2 rule 5 (TM5's slice 5e2): a rejection naming the other home that rests on
     // no observation of publication there, on one after it in the log, or on one committed
     // before its delivery was invoked; for an OID published at or before the observation, spent
-    // and named NotYetPublished, not spent and named ObjectGone (§1.1.1, L2149); for an OID the
+    // and named NotYetPublished, not spent and named ObjectGone (§1.1.1, L2132); for an OID the
     // binding does not declare (rule 7: UndeclaredRead) or whose upper half names another home;
-    // an OID found spent and published afterwards (L2266); a home the header does not list.
+    // an OID found spent and published afterwards (L2250); a home the header does not list.
     v3_rests_on_no_observation: "r-v3-rests-on-no-observation.jsonl" => Observed at 7,
     v3_observation_after_the_rejection: "r-v3-observation-after-rejection.jsonl" => Observed at 6,
     v3_observation_before_the_request: "r-v3-observation-before-request.jsonl" => Observed at 7,
@@ -350,7 +350,7 @@ fn v2_header_t_retire_too_short() {
 }
 
 /// The header names an operation specification the checker does not know: the history is read,
-/// and refused as one it cannot decide, at no event (§7.2, L2131: the results are computed again).
+/// and refused as one it cannot decide, at no event (§7.2, L2114: the results are computed again).
 #[test]
 fn an_unknown_operation_specification_is_unsupported() {
     use tessera_support::history::History;
@@ -372,7 +372,7 @@ fn an_unknown_operation_specification_is_unsupported() {
     );
 }
 
-/// L2148, L2194: one envelope with one attempt ID on two connections — the key runs once, and the
+/// L2131, L2177: one envelope with one attempt ID on two connections — the key runs once, and the
 /// oracle reports the sender's reuse and nothing against the home.
 #[test]
 fn reused_attempt_id_is_the_senders_fault() {
@@ -386,7 +386,7 @@ fn reused_attempt_id_is_the_senders_fault() {
     );
 }
 
-/// L2149, L2266: from two runs with one committed prefix — an evaluation took and burned X in one
+/// L2132, L2250: from two runs with one committed prefix — an evaluation took and burned X in one
 /// of them and not in the other — the same answers about X, NotYetPublished before the change of
 /// leader and ObjectGone after.
 #[test]
@@ -620,7 +620,7 @@ fn what_version_3_and_the_others_do_not_know_names_its_line() {
              \"response\": {{\"kind\": \"notAdmitted\", \"reason\": \"{reason}\"}}}}"
         )
     };
-    // §2.1 L926: "An observation of publication records its revision alone".
+    // §2.1 L903: "An observation of publication records its revision alone".
     let publication = "{\"seq\": 1, \"kind\": \"entry\", \"index\": 1, \"term\": 1, \"home\": 2, \
                        \"type\": \"strictObservation\", \"revision\": 1, \"record\": \
                        {\"observation\": \"publication\"}}";

@@ -1,5 +1,5 @@
-//! The executable model of TESSERA §7.8's queries with declared dependencies (L2810) and of the
-//! joined query after a publication (L2811), with the deliberate faults of §7.8 that concern them,
+//! The executable model of TESSERA §7.8's queries with declared dependencies (L2803) and of the
+//! joined query after a publication (L2804), with the deliberate faults of §7.8 that concern them,
 //! on `stateright` (slice tessera-query-model; TM5, the branch's decision T27), beside the staging
 //! model `tessera_staging_model.rs`, whose header leaves these cases to this one. Written from the
 //! specification alone, never from the implementation.
@@ -10,11 +10,11 @@
 //! the home, the caller and the digest of the query), and two or three deliveries of that query
 //! from one caller, each arriving at any point; a retry is a new invocation (§2.3). The query
 //! declares an object X and a second dependency Y at a supplier C that answers when it is
-//! released, at any point (§7.2 L2331: "a second dependency at a supplier held back"). It either
-//! tests X's flag (§7.2 L2331: "asks whether X ... is deeply immutable") or returns a local
-//! constant and never consults X (§7.2 L2337). X is declared for reading in some configurations
+//! released, at any point (§7.2 L2316: "a second dependency at a supplier held back"). It either
+//! tests X's flag (§7.2 L2316: "asks whether X ... is deeply immutable") or returns a local
+//! constant and never consults X (§7.2 L2322). X is declared for reading in some configurations
 //! and for testing alone in others (§1.2 rule 2). X is of another home B, or of A itself (§7.2
-//! L2318).
+//! L2303).
 //!
 //! The events, each of its own: a delivery's arrival, which joins the query key's attempt in
 //! progress or becomes it (§6.2, 'One attempt of a key in staging and admission'); the start of an
@@ -33,9 +33,9 @@
 //! makes the earliest of the rest the next attempt of the query key, staged afresh (§6.2, 'What an
 //! evaluation of a query serves', 'What remains of a group'); B's publication of X, a small deeply
 //! immutable object or, in some configurations, a small root that references a closure larger than
-//! the staged-byte bound (§7.2 L2337); the caller's learning that the publication committed; and,
+//! the staged-byte bound (§7.2 L2322); the caller's learning that the publication committed; and,
 //! for X of A, the replacement of A's leader cut off from its voters, the publication of X by the
-//! new leader, and the deposed leader's stepping down (§7.2 L2318). A's log is a single committed
+//! new leader, and the deposed leader's stepping down (§7.2 L2303). A's log is a single committed
 //! log of the query's entries.
 //!
 //! # What is checked
@@ -43,52 +43,52 @@
 //! In every reachable state (`stateright`'s breadth-first search), each a property of its own:
 //!
 //! - **(Q)** every answer of a delivery is the query's result at a point inside its invocation
-//!   (L2810; §2.3): `true` only of X published and fitting, the constant only while the binding
+//!   (L2803; §2.3): `true` only of X published and fitting, the constant only while the binding
 //!   fits at some point of the invocation, `NotYetPublished` only of X not published when the
 //!   delivery was invoked, naming an observation of B made after it was invoked, and
 //!   `Unavailable(LimitExceeded(stagedBytes))` only of X published with a closure too large;
 //! - **(S)** a caller that saw X's publication commit is never told that X is not yet published
-//!   (L2874's and §7.2 L2322's counterexamples);
+//!   (L2868's and §7.2 L2307's counterexamples);
 //! - **(T)** with healthy suppliers, every delivery invoked after the publication completed is
 //!   answered as a fresh attempt would answer it: `true`, the constant, or, where X's closure no
-//!   longer fits, `Unavailable(LimitExceeded(stagedBytes))` (L2811, its second and fifth clauses);
+//!   longer fits, `Unavailable(LimitExceeded(stagedBytes))` (L2804, its second and fifth clauses);
 //! - **(F)** no delivery is answered, with a result or a failure, from an attempt that relied on a
 //!   fact that nothing was published whose request was sent before the delivery arrived — its
 //!   evaluation used the fact (the flag test), or its admission rested on it (X declared for
-//!   reading) (L2811, its fourth clause; §6.2; §1.2 rule 5, 'Nothing else serves');
-//! - **(E)** no delivery is answered by an evaluation made before it arrived (§2.3, §6.2; L2843);
+//!   reading) (L2804, its fourth clause; §6.2; §1.2 rule 5, 'Nothing else serves');
+//! - **(E)** no delivery is answered by an evaluation made before it arrived (§2.3, §6.2; L2836);
 //! - **(G)** an evaluation answers every member that it may serve: one received before it, on
 //!   whose arrival no fact that the attempt relied on was requested — so a fact about X declared
 //!   for testing alone, which counts one fact charge either way, keeps no delivery from it (§6.2,
-//!   'How a joined attempt is answered'; §7.2 L2342: "one evaluation must answer both");
+//!   'How a joined attempt is answered'; §7.2 L2327: "one evaluation must answer both");
 //! - **(N)** a failure logs no observation, and is answered only once the `NoOp` proposed in its
-//!   observation's place has committed; a result only once its observation has (L2811, its third
+//!   observation's place has committed; a result only once its observation has (L2804, its third
 //!   clause; §1.1.4; §2.3);
 //! - **(L)** every delivery is answered by the first attempt of its query key whose staging began
-//!   after it arrived, at the latest (L2811, its last clause; §6.2, 'What remains of a group');
+//!   after it arrived, at the latest (L2804, its last clause; §6.2, 'What remains of a group');
 //! - **(R)** every attempt is staged afresh: what it holds was fetched by it, or answered on a
-//!   request sent after its staging began (L2810; §1.2 rule 3: "nothing is carried from one
+//!   request sent after its staging began (L2803; §1.2 rule 3: "nothing is carried from one
 //!   attempt of a key to the next"; rule 5);
-//! - **(K)** one attempt of the query key in progress at a time (§6.2; L2809);
-//! - **(1)** an attempt is evaluated at most once, and a delivery answered once (L2809).
+//! - **(K)** one attempt of the query key in progress at a time (§6.2; L2802);
+//! - **(1)** an attempt is evaluated at most once, and a delivery answered once (L2802).
 //!
-//! The clauses of L2811 that a failure "serves a joined delivery only on the rule that a result
+//! The clauses of L2804 that a failure "serves a joined delivery only on the rule that a result
 //! does" are (F), (E) and (G), which read a failure's `NoOp` as they read a result's observation.
 //! And **progress**, over the reachable graph that the same model enumerates: in every strongly
 //! connected component of the graph restricted to the states in which a delivery is unanswered,
 //! some fair action enabled throughout is never taken inside, so no weakly fair behaviour leaves a
 //! delivery unanswered for ever (exact under weak fairness). Witnesses (`stateright`'s `sometimes`)
 //! show that each configuration reaches the cases of §7.2 that it is for: Q2 joined to Q1, Q1
-//! failing `NotYetPublished` and Q2 answered `true` by the next attempt (L2331); Q2 joined to Q1,
-//! Q1 answered the constant and Q2 `LimitExceeded(stagedBytes)` (L2337); Q2 joined after the
-//! request and the publication and answered the constant by Q1's evaluation (L2342's repeat); one
+//! failing `NotYetPublished` and Q2 answered `true` by the next attempt (L2316); Q2 joined to Q1,
+//! Q1 answered the constant and Q2 `LimitExceeded(stagedBytes)` (L2322); Q2 joined after the
+//! request and the publication and answered the constant by Q1's evaluation (L2327's repeat); one
 //! evaluation answering every delivery with `true` and one observation, or with the failure and
-//! one `NoOp` (L2331's repeats, L2330); a caller that saw X committed, failed by a deposed leader
-//! and told `Unavailable` (L2318); `Unavailable(UnstagedDependency)` answering a group alike
-//! (L2330); a next attempt staged afresh. `every_configuration_holds` checks every combination of
+//! one `NoOp` (L2316's repeats, L2315); a caller that saw X committed, failed by a deposed leader
+//! and told `Unavailable` (L2303); `Unavailable(UnstagedDependency)` answering a group alike
+//! (L2315); a next attempt staged afresh. `every_configuration_holds` checks every combination of
 //! the model's switches.
 //!
-//! # Fairness and dependencies, published (§7.8, L2784–L2788, L2813)
+//! # Fairness and dependencies, published (§7.8, L2777–L2781, L2806)
 //!
 //! **Fairness.** These are weakly fair: every step of A's leader (the start of staging, the
 //! request for an observation, the evaluation, the commit of its entry, a deposed leader's
@@ -96,23 +96,23 @@
 //! configuration makes C silent, where the staging deadline is fair in its place; B's observation
 //! and its answer (B can make entries: its row 1 of §2.5 holds). Not assumed, and bounded in
 //! number by each configuration, so that leadership and resources are stable after the last of
-//! them (the point that L2784 asks to publish): a delivery's arrival, a lagging follower's reply,
+//! them (the point that L2777 asks to publish): a delivery's arrival, a lagging follower's reply,
 //! a silent C's reply, B's publication, the caller's learning of it, and the replacement of A's
-//! leader. No premise says that a delivery is answered or a key admitted (L2784): the model
+//! leader. No premise says that a delivery is answered or a key admitted (L2777): the model
 //! asserts it. The staging deadline and the retry delays are the profile's (§1.3); the model has
 //! no clock. A deadline is an event that comes, where C may be silent, while C's reply is
-//! outstanding; elsewhere every reply comes inside it ("with healthy suppliers", L2811), which is
+//! outstanding; elsewhere every reply comes inside it ("with healthy suppliers", L2804), which is
 //! the dependency of row 1, stated per configuration and never assumed where a case makes a
-//! supplier silent (L2813). A retry is a further delivery, which can come at any time.
+//! supplier silent (L2806). A retry is a further delivery, which can come at any time.
 //!
-//! **Dependencies, as assumptions** (L2786, by name). The identity authority plays no part: X's
+//! **Dependencies, as assumptions** (L2779, by name). The identity authority plays no part: X's
 //! home is known, and no ID is allocated. The directory names one group for each home, and a
 //! caller's delivery reaches A's leader, or, after it has been cut off, the deposed leader to which
-//! its channel is still open (§7.2 L2318). A voter's storage keeps what it acknowledged: A's log is
+//! its channel is still open (§7.2 L2303). A voter's storage keeps what it acknowledged: A's log is
 //! a single committed log, and an entry of a deposed leader never commits. The old lineage is
 //! fenced: there is one lineage and one timeline, so rule 4 has nothing to refuse. The timer's
 //! rate bound plays no part (a deadline is an event), nor does the journal. Every message and
-//! statement is attributed to its true sender and role (machine trust, §6.5; L2788): the answer of
+//! statement is attributed to its true sender and role (machine trust, §6.5; L2781): the answer of
 //! an observation comes from B's leader on a secure channel, and a supplier's statement that
 //! nothing is published decides nothing. A replica answers from its applied state, and a lagging
 //! follower's state can be behind B's leader. `the_dependency_variant_shows_what_falls` runs the
@@ -131,7 +131,7 @@
 //! published and the refusal for size is final; lookups at the identity authority (an OID of no
 //! home); home batches (`maxBatch > 1`), under which a batch's entry confirms a failing query in
 //! place of its `NoOp`; a query that stops with `MutationRequiresRequest`, `UndeclaredRead` or
-//! `CrossHomeQuery`, and the other two queries of §7.2 L2320 (their failures are ordered by the
+//! `CrossHomeQuery`, and the other two queries of §7.2 L2305 (their failures are ordered by the
 //! same `NoOp` as `NotYetPublished`); `ObjectGone` and spent OIDs; the log-free path of §2.1.
 //! For X of A the query is the flag test with nothing of X's closure in other homes, and a
 //! delivery after the deposed leader steps down is answered as a follower answers it.
@@ -139,12 +139,12 @@
 //! # Deliberate faults
 //!
 //! Each [`Fault`] is a switch; `every_query_fault_is_found` finds a counterexample with each,
-//! naming the properties it breaks: L2874, L2875 (with §7.2 L2342's leader), L2873's query half,
-//! §7.2 L2322's leader that answers a failure without a `NoOp`, L2857, L2843 and L2858 as they
-//! concern a query key, and two seeded defects of the clauses of L2811 (a failure logged as an
+//! naming the properties it breaks: L2868, L2869 (with §7.2 L2327's leader), L2867's query half,
+//! §7.2 L2307's leader that answers a failure without a `NoOp`, L2851, L2836 and L2852 as they
+//! concern a query key, and two seeded defects of the clauses of L2804 (a failure logged as an
 //! observation; a fact about an object declared for testing alone counted for admission);
-//! `the_progress_fault_is_found` finds L2886's, as it concerns a query key, by the progress check
-//! alone. `the_noop_orders_what_a_home_reads_of_itself` shows that the leader of §7.2 L2322 breaks
+//! `the_progress_fault_is_found` finds L2880's, as it concerns a query key, by the progress check
+//! alone. `the_noop_orders_what_a_home_reads_of_itself` shows that the leader of §7.2 L2307 breaks
 //! only (N) where X is of another home: the failure rests on B's observation, made after the
 //! delivery arrived, and the `NoOp` orders what the evaluation read of A itself.
 
@@ -181,25 +181,25 @@ const R_: &str = "(R) every attempt staged afresh";
 const K_: &str = "(K) one attempt of a query key at a time";
 const ONE_: &str = "(1) one evaluation for an attempt, one answer for a delivery";
 
-const W_L2331: &str = "witness: Q2 joins Q1, Q1 fails NotYetPublished, the next attempt true";
-const W_L2337: &str = "witness: Q2 joins Q1, Q1 returns the constant, the next LimitExceeded";
-const W_L2342: &str =
+const W_L2316: &str = "witness: Q2 joins Q1, Q1 fails NotYetPublished, the next attempt true";
+const W_L2322: &str = "witness: Q2 joins Q1, Q1 returns the constant, the next LimitExceeded";
+const W_L2327: &str =
     "witness: Q2 joins after the request and the publication, served the constant";
 const W_BOTH_TRUE: &str = "witness: one evaluation answers every delivery true, one observation";
 const W_BOTH_FAIL: &str = "witness: one evaluation fails every delivery, one NoOp";
 const W_ONE_EVAL: &str = "witness: one evaluation answers every delivery";
 const W_AFRESH: &str = "witness: a next attempt of the query key, staged afresh";
 const W_UNSTAGED: &str = "witness: a delivery answered Unavailable(UnstagedDependency)";
-const W_L2318: &str =
+const W_L2303: &str =
     "witness: a caller that saw X committed, failed by a deposed leader, told Unavailable";
 
 /// Where X lies (§1.1.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum XHome {
-    /// Another home, B, whose leader observes X's publication (§7.2 L2331).
+    /// Another home, B, whose leader observes X's publication (§7.2 L2316).
     B,
     /// The query's own home, A: read from A's applied state at the serialization point, nothing
-    /// staged (§1.2 rule 5, 'An object of the turn's own home'; §7.2 L2318).
+    /// staged (§1.2 rule 5, 'An object of the turn's own home'; §7.2 L2303).
     A,
 }
 
@@ -213,50 +213,50 @@ enum Kind {
 /// What the query does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Query {
-    /// Asks whether X is deeply immutable: tests X's flag, and so uses X's fact (§7.2 L2331;
+    /// Asks whether X is deeply immutable: tests X's flag, and so uses X's fact (§7.2 L2316;
     /// §1.2 rule 5, 'Staged facts').
     TestsX,
-    /// Returns a local constant and never consults X (§7.2 L2337).
+    /// Returns a local constant and never consults X (§7.2 L2322).
     Constant,
 }
 
-/// A deliberate fault of §7.8 (L2823 on) or of a clause of L2811, each a switch.
+/// A deliberate fault of §7.8 (L2816 on) or of a clause of L2804, each a switch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Fault {
-    /// L2874: a joined delivery answered from an evaluation that used a fact that nothing was yet
+    /// L2868: a joined delivery answered from an evaluation that used a fact that nothing was yet
     /// published, requested before the delivery arrived — the leader ignores the facts that the
     /// evaluation used, and keeps only the rule for admission.
     ServeOnUsedFact,
-    /// L2875, and §7.2 L2342's "leader that counts only the facts that the evaluator consulted":
+    /// L2869, and §7.2 L2327's "leader that counts only the facts that the evaluator consulted":
     /// a joined delivery answered from an attempt whose binding fit only because such a fact gave
     /// X's declared closure no members. One leader shows both: the leader ignores admission.
     OnlyConsultedFacts,
-    /// L2873, its query half: two attempts of one query key staged and evaluated at once (a
+    /// L2867, its query half: two attempts of one query key staged and evaluated at once (a
     /// delivery while an attempt is in progress becomes an attempt of its own).
     TwoAttempts,
-    /// §7.2 L2322: a leader that answers a failure without a `NoOp` (at its evaluation).
+    /// §7.2 L2307: a leader that answers a failure without a `NoOp` (at its evaluation).
     FailWithoutNoOp,
-    /// L2857, as it concerns a query key: the next attempt keeps what the attempt before it
+    /// L2851, as it concerns a query key: the next attempt keeps what the attempt before it
     /// staged, and the leader takes it for its own.
     KeepAcrossAttempts,
-    /// L2843, as it concerns a query key: a member received after the evaluation answered by its
+    /// L2836, as it concerns a query key: a member received after the evaluation answered by its
     /// entry.
     AnswerLateMember,
-    /// L2858: a query's retry ordered at an earlier attempt's position: a delivery that arrives
+    /// L2852: a query's retry ordered at an earlier attempt's position: a delivery that arrives
     /// with no attempt in progress answered from the query key's last evaluation.
     RetryAtEarlierPosition,
-    /// L2811, its third clause (§1.1.4, §2.3): a failure logged as a `StrictObservation`.
+    /// L2804, its third clause (§1.1.4, §2.3): a failure logged as a `StrictObservation`.
     LogFailure,
-    /// L2811 and §7.2 L2342, conversely: a fact about X declared for testing alone counted as one
+    /// L2804 and §7.2 L2327, conversely: a fact about X declared for testing alone counted as one
     /// that admission rests on, so that one evaluation no longer answers both deliveries.
     TestFactRelied,
-    /// L2886, as it concerns a query key: the members that an evaluation could not serve left to
+    /// L2880, as it concerns a query key: the members that an evaluation could not serve left to
     /// wait for a further delivery (a retry that is never answered unless its caller sends
     /// another).
     NoNextAttempt,
-    // The variant in which a dependency's assumption fails (§7.8, L2786: "one variant in which the
+    // The variant in which a dependency's assumption fails (§7.8, L2779: "one variant in which the
     // assumption fails, to show which guarantee falls with it"); no fault of the home.
-    /// Machine trust fails (L2788, §6.5): the answer of an observation that A takes for B's
+    /// Machine trust fails (L2781, §6.5): the answer of an observation that A takes for B's
     /// leader's comes from a follower whose applied state lags X's publication. (S) falls with it.
     AnswerFromFollower,
 }
@@ -266,7 +266,7 @@ struct Config {
     x_home: XHome,
     kind: Kind,
     query: Query,
-    /// Once published, X roots a closure larger than the staged-byte bound (§7.2 L2337: "a small
+    /// Once published, X roots a closure larger than the staged-byte bound (§7.2 L2322: "a small
     /// deeply immutable root that references an existing deeply immutable closure larger than the
     /// staged-byte bound").
     big: bool,
@@ -276,17 +276,17 @@ struct Config {
     publishes: bool,
     /// The deliveries of the query (a retry is a further delivery, §2.3).
     deliveries: u8,
-    /// B has a follower that answers fetches and can lag B's publication (§7.2 L2302).
+    /// B has a follower that answers fetches and can lag B's publication (§7.2 L2287).
     lagging: bool,
     /// C may never answer, and the staging deadline may pass while its reply is outstanding.
     silent_c: bool,
-    /// A's leader may be cut off from its voters and replaced (§7.2 L2318).
+    /// A's leader may be cut off from its voters and replaced (§7.2 L2303).
     depose: bool,
     fault: Option<Fault>,
 }
 
 impl Config {
-    /// §7.2 L2331's case, and its relatives: X of B, small, published during the run, two
+    /// §7.2 L2316's case, and its relatives: X of B, small, published during the run, two
     /// deliveries, healthy suppliers.
     fn new(query: Query, kind: Kind) -> Config {
         Config {
@@ -427,7 +427,7 @@ struct Att {
     y: YSt,
     /// The requests sent before its staging began.
     reqs_at_begin: u8,
-    /// The checker's: the deliveries sent when its staging began (L2811, its last clause).
+    /// The checker's: the deliveries sent when its staging began (L2804, its last clause).
     began_after: u16,
     /// The number of its evaluation among A's, from 1; 0 before it is evaluated.
     eval_seq: u8,
@@ -531,7 +531,7 @@ enum Action {
     Publish,
     /// The caller learns that the publication committed.
     Learn,
-    /// A's leader is cut off from its voters, and a new leader takes over (§7.2 L2318).
+    /// A's leader is cut off from its voters, and a new leader takes over (§7.2 L2303).
     Depose,
     /// The deposed leader learns so: what it holds is answered `Unavailable`.
     StepDown,
@@ -552,12 +552,12 @@ impl Queries {
         self.cfg.kind == Kind::Read && self.cfg.big
     }
 
-    /// Every supplier answers and the leader stays (L2811: "with healthy suppliers").
+    /// Every supplier answers and the leader stays (L2804: "with healthy suppliers").
     fn healthy(&self) -> bool {
         !self.cfg.silent_c && !self.cfg.depose
     }
 
-    /// What a fresh attempt answers once X is published (L2811).
+    /// What a fresh attempt answers once X is published (L2804).
     fn fresh(&self) -> Response {
         if self.too_big() {
             Response::TooBig
@@ -1083,13 +1083,13 @@ impl Model for Queries {
             Property::always(R_, |_, s: &State| s.broke & PR == 0),
             Property::always(K_, |_, s: &State| s.ld.atts.len() <= 1),
             Property::always(ONE_, |_, s: &State| s.broke & P1 == 0),
-            Property::sometimes(W_L2331, |_, s: &State| {
+            Property::sometimes(W_L2316, |_, s: &State| {
                 joined_case(s, |r| r.failure(), Response::True)
             }),
-            Property::sometimes(W_L2337, |_, s: &State| {
+            Property::sometimes(W_L2322, |_, s: &State| {
                 joined_case(s, |r| r == Response::Constant, Response::TooBig)
             }),
-            Property::sometimes(W_L2342, |_, s: &State| {
+            Property::sometimes(W_L2327, |_, s: &State| {
                 s.ds.iter().any(|q2| {
                     q2.joined
                         && q2.pub_before
@@ -1120,7 +1120,7 @@ impl Model for Queries {
             Property::sometimes(W_UNSTAGED, |_, s: &State| {
                 s.ds.iter().any(|d| d.answer == Some(Response::Unstaged))
             }),
-            Property::sometimes(W_L2318, |_, s: &State| {
+            Property::sometimes(W_L2303, |_, s: &State| {
                 s.ds.iter().any(|d| {
                     d.learned
                         && d.answer == Some(Response::Unavailable)
@@ -1131,7 +1131,7 @@ impl Model for Queries {
     }
 }
 
-/// The joined case of §7.2 (L2331, L2337): a delivery Q2 joined Q1's attempt before its
+/// The joined case of §7.2 (L2316, L2322): a delivery Q2 joined Q1's attempt before its
 /// evaluation, that evaluation answered Q1 with what `first` accepts, and Q2 was answered `then`
 /// by a later attempt.
 fn joined_case(s: &State, first: impl Fn(Response) -> bool, then: Response) -> bool {
@@ -1429,13 +1429,13 @@ fn holds(name: &str, cfg: Config, witnesses: &[&str]) {
 
 // ----- the configurations ------------------------------------------------------------------------
 
-/// §7.2 L2331: a strict query that asks whether X at B is deeply immutable, X declared for
+/// §7.2 L2316: a strict query that asks whether X at B is deeply immutable, X declared for
 /// testing (or for reading), a second dependency held back, X published during the run.
 fn joined_after_publication(kind: Kind) -> Config {
     Config::new(Query::TestsX, kind)
 }
 
-/// §7.2 L2337: a strict query that declares X for reading, returns a local constant, and a second
+/// §7.2 L2322: a strict query that declares X for reading, returns a local constant, and a second
 /// dependency held back; X published as a small root of a closure larger than the bound.
 fn no_longer_fits() -> Config {
     let mut c = Config::new(Query::Constant, Kind::Read);
@@ -1443,14 +1443,14 @@ fn no_longer_fits() -> Config {
     c
 }
 
-/// §7.2 L2342's repeat: the same with X declared for testing alone and never tested.
+/// §7.2 L2327's repeat: the same with X declared for testing alone and never tested.
 fn testing_alone() -> Config {
     let mut c = Config::new(Query::Constant, Kind::Test);
     c.big = true;
     c
 }
 
-/// §7.2 L2318: X of A; A's leader cut off and replaced, the new leader publishing X; the caller's
+/// §7.2 L2303: X of A; A's leader cut off and replaced, the new leader publishing X; the caller's
 /// channel to the deposed leader still open.
 fn deposed() -> Config {
     let mut c = Config::new(Query::TestsX, Kind::Test);
@@ -1459,8 +1459,8 @@ fn deposed() -> Config {
     c
 }
 
-/// L2810: a strict query with declared dependencies returns its result, ordered inside its
-/// invocation, with X published from the start or never; and §7.2 L2330: where the attempt ends
+/// L2803: a strict query with declared dependencies returns its result, ordered inside its
+/// invocation, with X published from the start or never; and §7.2 L2315: where the attempt ends
 /// with `Unavailable`, every delivery joined to it is answered alike.
 #[test]
 fn a_declared_query_returns_its_result() {
@@ -1483,7 +1483,7 @@ fn a_declared_query_returns_its_result() {
     );
 }
 
-/// L2811 and §7.2 L2331: the three events of the case — B's observation finds X unpublished, B
+/// L2804 and §7.2 L2316: the three events of the case — B's observation finds X unpublished, B
 /// publishes X and the caller learns it, the identical query joins the first — in every order
 /// with the request, its answer, the publication, the learning, the second delivery and the first
 /// evaluation, and the case's two repeats (one evaluation answers both with `true`, or both with
@@ -1491,7 +1491,7 @@ fn a_declared_query_returns_its_result() {
 /// publication, three deliveries, and a silent C.
 #[test]
 fn a_joined_query_after_a_publication() {
-    let all = [W_L2331, W_BOTH_TRUE, W_BOTH_FAIL, W_AFRESH];
+    let all = [W_L2316, W_BOTH_TRUE, W_BOTH_FAIL, W_AFRESH];
     holds(
         "joined after a publication, X declared for testing",
         joined_after_publication(Kind::Test),
@@ -1514,11 +1514,11 @@ fn a_joined_query_after_a_publication() {
     holds(
         "joined after a publication, C silent",
         cfg,
-        &[W_L2331, W_UNSTAGED],
+        &[W_L2316, W_UNSTAGED],
     );
 }
 
-/// L2811 and §7.2 L2337: a joined query that no longer fits, the second delivery answered
+/// L2804 and §7.2 L2322: a joined query that no longer fits, the second delivery answered
 /// `Unavailable(LimitExceeded(stagedBytes))`; and the flag test of an X declared for reading
 /// whose closure no longer fits.
 #[test]
@@ -1526,18 +1526,18 @@ fn a_joined_query_that_no_longer_fits() {
     holds(
         "no longer fits",
         no_longer_fits(),
-        &[W_L2337, W_ONE_EVAL, W_AFRESH],
+        &[W_L2322, W_ONE_EVAL, W_AFRESH],
     );
     let mut cfg = no_longer_fits();
     cfg.deliveries = 3;
     cfg.lagging = true;
-    holds("no longer fits, three deliveries", cfg, &[W_L2337]);
+    holds("no longer fits, three deliveries", cfg, &[W_L2322]);
     let mut cfg = joined_after_publication(Kind::Read);
     cfg.big = true;
     holds("a flag test that no longer fits", cfg, &[W_AFRESH]);
 }
 
-/// §7.2 L2342's repeat and §6.2: a fact about X declared for testing alone counts one fact charge
+/// §7.2 L2327's repeat and §6.2: a fact about X declared for testing alone counts one fact charge
 /// whether or not X is published, so admission does not rest on it, and one evaluation answers
 /// every delivery received before it (G), the one that joined after the request and the
 /// publication among them.
@@ -1546,7 +1546,7 @@ fn a_fact_declared_for_testing_alone_does_not_count_for_admission() {
     holds(
         "declared for testing alone",
         testing_alone(),
-        &[W_L2342, W_ONE_EVAL],
+        &[W_L2327, W_ONE_EVAL],
     );
     let mut cfg = testing_alone();
     cfg.deliveries = 3;
@@ -1554,11 +1554,11 @@ fn a_fact_declared_for_testing_alone_does_not_count_for_admission() {
     holds(
         "declared for testing alone, three deliveries",
         cfg,
-        &[W_L2342, W_ONE_EVAL],
+        &[W_L2327, W_ONE_EVAL],
     );
 }
 
-/// §7.2 L2318–L2322: a failure from a deposed leader. X of A, published by the new leader, and a
+/// §7.2 L2303–L2307: a failure from a deposed leader. X of A, published by the new leader, and a
 /// caller that saw it commit and then sends the deposed leader the query: no failure is answered
 /// without its `NoOp`, which cannot commit, so the deposed leader answers `Unavailable`. And the
 /// same home with its leader in place.
@@ -1571,14 +1571,14 @@ fn a_failure_from_a_deposed_leader() {
         cfg,
         &[W_BOTH_TRUE, W_BOTH_FAIL, W_AFRESH],
     );
-    holds("X of A, a deposed leader", deposed(), &[W_L2318]);
+    holds("X of A, a deposed leader", deposed(), &[W_L2303]);
     let mut cfg = deposed();
     cfg.deliveries = 3;
     cfg.kind = Kind::Read;
     holds(
         "X of A declared for reading, a deposed leader, three deliveries",
         cfg,
-        &[W_L2318],
+        &[W_L2303],
     );
 }
 
@@ -1737,7 +1737,7 @@ fn the_noop_orders_what_a_home_reads_of_itself() {
     );
 }
 
-/// L2886, as it concerns a query key: a leader that leaves the members an evaluation could not
+/// L2880, as it concerns a query key: a leader that leaves the members an evaluation could not
 /// serve to wait for a further delivery breaks no safety property, and the progress check finds
 /// the delivery that no attempt answers.
 #[test]
@@ -1765,7 +1765,7 @@ fn the_progress_fault_is_found() {
     );
 }
 
-/// L2786–L2788: the variant in which a dependency's assumption fails, and the guarantee that falls
+/// L2779–L2781: the variant in which a dependency's assumption fails, and the guarantee that falls
 /// with it. Where an answer that A takes for B's leader's comes from a follower that lags X's
 /// publication (machine trust, §6.5), a caller that saw X published is told that it is not (S).
 /// The model's other dependencies (the identity authority, the journal, the fenced lineage) carry

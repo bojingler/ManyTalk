@@ -1,4 +1,4 @@
-"Observations of publication at a home under load (TESSERA §2.3, 'No queue', 'Within two entries', 'Coalesced'; §7.2 L2289 and L2290; TM5's slice 5e5a), on the ground of TesseraSeveralGroupsCase. The case's home is B: its attempt queue is scaled to nine positions (positions) and kept full by its own callers' ready attempts (loadFor:, a restock delivered every four ticks, more often than B commits), so that a position that frees is taken again within four ticks and the rest are refused QueueFull; its tick interval is scaled to 128 ms (newHomeConfiguration), and a qualified checkpoint starts a retirement delay before the load (beginTicking), so that something waits and B's ledger ticks during the run. The second home is A, its staging deadline scaled to 100 ms (secondDeadlineMicros), so that ten deadlines are a second of the world's time; a further home of the second group is C (L2290). A key at A or C declares an OID of B under which nothing is published (unpublishedOfB:, the top of B's allocation block) and sends to it (keyAt:root:reading:token:). B's leader keeps with each request it receives the slot entries, the ticks and the positions held then (TesseraHome publicationRecords), from which a case checks that each observation came within two of B's state-dependent entries, checks that B's queue was at its limit, but for the one position a commit may have freed in the last four ticks, at each receipt, and, with B's commits slowed, that ticks were appended between a receipt and its observation while B's entries waited (testUnderSlowCommitsTheTicksAreReportedApart: the case that found B appending no tick at all while its queue stayed full, before a wake of the schedule reached a turn that waits for its entry). The scales — nine positions, a deadline of 100 ms, 128 ms ticks, 24 keys from each of A and C in place of a thousand — are a gate run's and are reported in docs/profile.md."
+"Observations of publication at a home under load (TESSERA §2.3, 'No queue', 'Within two entries', 'Coalesced'; §7.2 L2273 and L2274; TM5's slice 5e5a), on the ground of TesseraSeveralGroupsCase. The case's home is B: its attempt queue is scaled to nine positions (positions) and kept full by its own callers' ready attempts (loadFor:, a restock delivered every four ticks, more often than B commits), so that a position that frees is taken again within four ticks and the rest are refused QueueFull; its tick interval is scaled to 128 ms (newHomeConfiguration), and a qualified checkpoint starts a retirement delay before the load (beginTicking), so that something waits and B's ledger ticks during the run. The second home is A, its staging deadline scaled to 100 ms (secondDeadlineMicros), so that ten deadlines are a second of the world's time; a further home of the second group is C (L2274). A key at A or C declares an OID of B under which nothing is published (unpublishedOfB:, the top of B's allocation block) and sends to it (keyAt:root:reading:token:). B's leader keeps with each request it receives the slot entries, the ticks and the positions held then (TesseraHome publicationRecords), from which a case checks that each observation came within two of B's state-dependent entries, checks that B's queue was at its limit, but for the one position a commit may have freed in the last four ticks, at each receipt, and, with B's commits slowed, that ticks were appended between a receipt and its observation while B's entries waited (testUnderSlowCommitsTheTicksAreReportedApart: the case that found B appending no tick at all while its queue stayed full, before a wake of the schedule reached a turn that waits for its entry). The scales — nine positions, a deadline of 100 ms, 128 ms ticks, 24 keys from each of A and C in place of a thousand — are a gate run's and are reported in docs/profile.md."
 Class {
 	#name : #TesseraObservationLoadTest,
 	#superclass : #TesseraSeveralGroupsCase,
@@ -25,7 +25,7 @@ TesseraObservationLoadTest >> checkLoad: someQueues [
 
 { #category : #helpers }
 TesseraObservationLoadTest >> checkRecords: someRecords load: aPair [
-	"What §7.2 L2289 requires of B's records of observations, someRecords, and what the run reports: every observation within two of B's state-dependent entries of each request it answered, ticks apart, and B's queue at its limit of positions, but for one, at every receipt. Answers the most ticks between a receipt and its observation."
+	"What §7.2 L2273 requires of B's records of observations, someRecords, and what the run reports: every observation within two of B's state-dependent entries of each request it answered, ticks apart, and B's queue at its limit of positions, but for one, at every receipt. Answers the most ticks between a receipt and its observation."
 	| most mostTicks fewest |
 	self assert: someRecords notEmpty.
 	someRecords do: [ :each |
@@ -46,7 +46,7 @@ TesseraObservationLoadTest >> keyAt: aHome root: aTarget reading: aStandIn token
 
 { #category : #helpers }
 TesseraObservationLoadTest >> loadFor: someTicks [
-	"Keep B's queue full of ready attempts of its own callers for someTicks from now (§7.2 L2289): an attempt of Alice's that restocks one item (stock:count:, no declared dependency) delivered to B's leader every four ticks, more often than B commits; answers the queues their responses come back on."
+	"Keep B's queue full of ready attempts of its own callers for someTicks from now (§7.2 L2273): an attempt of Alice's that restocks one item (stock:count:, no declared dependency) delivered to B's leader every four ticks, more often than B commits; answers the queues their responses come back on."
 	| leader |
 	leader := self leader.
 	^ (0 to: someTicks by: 4) collect: [ :each |
@@ -73,7 +73,7 @@ TesseraObservationLoadTest >> secondDeadlineMicros [
 
 { #category : #helpers }
 TesseraObservationLoadTest >> sendUnderLoad: aCount [
-	"B kept under load (loadFor:) for eleven of A's deadlines, a key of A's on an unpublished OID of B sent at each of the first aCount deadlines, then the world run until every key is answered: checks what §7.2 L2289 requires and answers the most ticks between a receipt and its observation (checkRecords:load:)."
+	"B kept under load (loadFor:) for eleven of A's deadlines, a key of A's on an unpublished OID of B sent at each of the first aCount deadlines, then the world run until every key is answered: checks what §7.2 L2273 requires and answers the most ticks between a receipt and its observation (checkRecords:load:)."
 	| deadline unused load keys report |
 	deadline := self secondDeadlineMicros // 1000.
 	unused := self unpublishedOfB: aCount.
@@ -101,13 +101,13 @@ TesseraObservationLoadTest >> slotKindsOfB [
 
 { #category : #tests }
 TesseraObservationLoadTest >> testAHomeUnderLoadObservesWithinTwoEntriesOfEachRequest [
-	"§7.2 L2289; §2.3 'No queue', 'Within two entries': B's queue is kept at its limit of positions by its own callers' ready attempts for longer than ten of A's staging deadlines, and a key at A that declares an unpublished OID of B is sent at each deadline. Each is recorded as Rejected(NotYetPublished) at its first attempt, none ends NotAdmitted(UnstagedDependency); every request of A's is answered, none refused; each observation comes within two of B's state-dependent entries of every request it answers, ticks not counted, and B's queue held its positions, but for one, at every receipt. The run reports the entries, the ticks apart and the positions."
+	"§7.2 L2273; §2.3 'No queue', 'Within two entries': B's queue is kept at its limit of positions by its own callers' ready attempts for longer than ten of A's staging deadlines, and a key at A that declares an unpublished OID of B is sent at each deadline. Each is recorded as Rejected(NotYetPublished) at its first attempt, none ends NotAdmitted(UnstagedDependency); every request of A's is answered, none refused; each observation comes within two of B's state-dependent entries of every request it answers, ticks not counted, and B's queue held its positions, but for one, at every receipt. The run reports the entries, the ticks apart and the positions."
 	self sendUnderLoad: 10
 ]
 
 { #category : #tests }
 TesseraObservationLoadTest >> testKeysFromTwoHomesAreAllDecided [
-	"§7.2 L2290 at a reported scale, 24 keys from each of A and C in place of a thousand: under B's load, keys from two homes that declare unpublished OIDs of B, four from each at every deadline, are every one decided, Rejected(NotYetPublished); B makes no more observations than one for every two of its state-dependent entries, and one more."
+	"§7.2 L2274 at a reported scale, 24 keys from each of A and C in place of a thousand: under B's load, keys from two homes that declare unpublished OIDs of B, four from each at every deadline, are every one decided, Rejected(NotYetPublished); B makes no more observations than one for every two of its state-dependent entries, and one more."
 	| deadline third thirdRoot thirdTarget unused load keys kinds |
 	third := (self newHomeConfigurationInGroup: ((self ask: #groupNames) at: 2)) withStagedBytes: TesseraProfile gateStagedBytes places: 4 deadline: self secondDeadlineMicros.
 	thirdRoot := self openHome: third.
@@ -134,7 +134,7 @@ TesseraObservationLoadTest >> testKeysFromTwoHomesAreAllDecided [
 
 { #category : #tests }
 TesseraObservationLoadTest >> testUnderSlowCommitsTheTicksAreReportedApart [
-	"§7.2 L2289's repeat with B's commits slowed as §7.3 slows them — B's followers acknowledge 60 ticks late (the world's #slowAcks) —, so that B, which waits on elapsed time (beginTicking), appends ticks while an entry is unresolved: each observation still comes within two of B's state-dependent entries of every request it answers, and the ticks that came between a receipt and its observation, which are not counted, are reported apart."
+	"§7.2 L2273's repeat with B's commits slowed as §7.3 slows them — B's followers acknowledge 60 ticks late (the world's #slowAcks) —, so that B, which waits on elapsed time (beginTicking), appends ticks while an entry is unresolved: each observation still comes within two of B's state-dependent entries of every request it answers, and the ticks that came between a receipt and its observation, which are not counted, are reported apart."
 	| leader mostTicks |
 	self beginTicking.
 	leader := self leader.

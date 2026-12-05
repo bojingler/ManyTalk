@@ -78,7 +78,7 @@ TesseraLeasedSeveralHomesNodeLoopTest >> tearDown [
 
 { #category : #tests }
 TesseraLeasedSeveralHomesNodeLoopTest >> testAnOidNoHomeHoldsIsLookedUpAtTheAuthoritysProcess [
-	"A request at home 2 that declares for reading an OID of a home the authority never issued awaits a lookup at the identity authority (§1.2 rule 5, 'An OID that no home holds'; §7.2 L2272; TM5's slice 5i2): the stager's port puts it on its loop's inbox, the loop sends it on its connection to the authority's process (TesseraNodeLoop lookUp:), whose answer — no reserved range holds the OID — comes back to the stager under the authority's credential (lookedUp:), and the attempt is rejected NotYetPublished naming the OID, the turn's own home and the attempt's revision, as on a simulated group (TesseraLookupTest)."
+	"A request at home 2 that declares for reading an OID of a home the authority never issued awaits a lookup at the identity authority (§1.2 rule 5, 'An OID that no home holds'; §7.2 L2256; TM5's slice 5i2): the stager's port puts it on its loop's inbox, the loop sends it on its connection to the authority's process (TesseraNodeLoop lookUp:), whose answer — no reserved range holds the OID — comes back to the stager under the authority's credential (lookedUp:), and the attempt is rejected NotYetPublished naming the OID, the turn's own home and the attempt's revision, as on a simulated group (TesseraLookupTest)."
 	| unheld standIn response |
 	self openAll.
 	unheld := TesseraOids oidOfHome: (configurations at: 2) home + 50 serial: 1.

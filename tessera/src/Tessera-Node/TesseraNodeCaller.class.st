@@ -234,7 +234,7 @@ TesseraNodeCaller >> waitUntilBack: aNode within: someMillis [
 
 { #category : #'the authority''s outages' }
 TesseraNodeCaller class >> commitsWithPorts: someClientPorts deployment: aName root: aRootName classes: someNames [
-	"TM4's slice 4f4, the caller's side of the identity authority's outages across processes (§7.2 L2382–L2386): once a node tells the root and alice's session is issued, a new request every 100 ms — replenish the stock by one under a token of its own, its answer awaited for 2 s at most — each written as 'commit <ms>' or 'unanswered <ms>', <ms> my clock; every 2 s a new session for bob, written 'session <ms> <id>' or 'no session <ms>'. Runs until its process ends."
+	"TM4's slice 4f4, the caller's side of the identity authority's outages across processes (§7.2 L2367–L2371): once a node tells the root and alice's session is issued, a new request every 100 ms — replenish the stock by one under a token of its own, its answer awaited for 2 s at most — each written as 'commit <ms>' or 'unanswered <ms>', <ms> my clock; every 2 s a new session for bob, written 'session <ms> <id>' or 'no session <ms>'. Runs until its process ends."
 	| caller var count var sessionAt |
 	caller := self ports: someClientPorts.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].

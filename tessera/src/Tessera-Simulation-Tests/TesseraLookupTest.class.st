@@ -1,8 +1,8 @@
-"Lookups at the identity authority (TESSERA §1.2 rule 5, 'An OID that no home holds'; §7.2 L2271–L2287; TM5's slice 5e4a), and a rise of the floor during a wait or before an evaluation (§1.2 rule 5, 'Verification records', 'Records of answers'; §7.2 L2276, L2279, L2281, L2308; TM5's slice 5e4b), on the ground of TesseraSeveralGroupsCase — two groups on three machines, the case's home in the first, a second home (A) in the second.
+"Lookups at the identity authority (TESSERA §1.2 rule 5, 'An OID that no home holds'; §7.2 L2255–L2271; TM5's slice 5e4a), and a rise of the floor during a wait or before an evaluation (§1.2 rule 5, 'Verification records', 'Records of answers'; §7.2 L2260, L2263, L2265, L2293; TM5's slice 5e4b), on the ground of TesseraSeveralGroupsCase — two groups on three machines, the case's home in the first, a second home (A) in the second.
 
-An OID that no home holds is one whose key names a home the identity authority has issued (createHome) and reserved no range to, and which the deployment's directory does not place (unheldOid): the leader of A, finding no home its port places for the key, looks the OID up at the case's authority as soon as its attempt's staging begins (TesseraHome noteLookupsFor:), the world carrying the lookup with the authority's traffic (TesseraWorldLeases lookUp:token:replica:incarnation:); an answer of no range is staged as a fact, and a send to the object or a test of its flag is Rejected(NotYetPublished) naming the OID, A and the revision at which the turn is recorded. The world's faults { #withholdLookups. aBoolean } (the authority cannot be reached) and { #lookupAnsweredBy. node } (a machine not in the role of identity authority answers) make the cases of L2272's second bullet, L2280, and the repeats of L2283 and L2286; the range reserved afterwards, and the home opened under it (homeConfigurationOf:inGroup:), makes L2272's third and fourth bullets and L2277's answered late.
+An OID that no home holds is one whose key names a home the identity authority has issued (createHome) and reserved no range to, and which the deployment's directory does not place (unheldOid): the leader of A, finding no home its port places for the key, looks the OID up at the case's authority as soon as its attempt's staging begins (TesseraHome noteLookupsFor:), the world carrying the lookup with the authority's traffic (TesseraWorldLeases lookUp:token:replica:incarnation:); an answer of no range is staged as a fact, and a send to the object or a test of its flag is Rejected(NotYetPublished) naming the OID, A and the revision at which the turn is recorded. The world's faults { #withholdLookups. aBoolean } (the authority cannot be reached) and { #lookupAnsweredBy. node } (a machine not in the role of identity authority answers) make the cases of L2256's second bullet, L2264, and the repeats of L2267 and L2270; the range reserved afterwards, and the home opened under it (homeConfigurationOf:inGroup:), makes L2256's third and fourth bullets and L2261's answered late.
 
-A rise of the floor: { #renew. node } gives a machine a credential of the next epoch (#authority: the authority's, for its lookup answers), and { #raiseFloor. identities } hands every replica the issuer's next floor, revoking those credential identities, read from A's leader's records of its answers (answerRecordsAtA, L2281) or from the world (supplierCredentialOf:home:). A refused answer is dropped and asked for again, in a place or parked (L2279; holdsAtA, #answerDropped), and an attempt that staged a member under a refused credential ends UnstagedDependency before its evaluation, its retry staging again (L2308). Where the authority's first credential is revoked its statements of issuance are refused too, so Alice's session is recorded at A first (recordSessionAtA). L2276, which ADR-T01 B.4 turns into the own home's case, runs twice: an OID whose key names A is A's, never looked up, and decided by A's state at the slot, before and after the turn that publishes it (ownStateFirstPublishingFirst:)."
+A rise of the floor: { #renew. node } gives a machine a credential of the next epoch (#authority: the authority's, for its lookup answers), and { #raiseFloor. identities } hands every replica the issuer's next floor, revoking those credential identities, read from A's leader's records of its answers (answerRecordsAtA, L2265) or from the world (supplierCredentialOf:home:). A refused answer is dropped and asked for again, in a place or parked (L2263; holdsAtA, #answerDropped), and an attempt that staged a member under a refused credential ends UnstagedDependency before its evaluation, its retry staging again (L2293). Where the authority's first credential is revoked its statements of issuance are refused too, so Alice's session is recorded at A first (recordSessionAtA). L2260, which ADR-T01 B.4 turns into the own home's case, runs twice: an OID whose key names A is A's, never looked up, and decided by A's state at the slot, before and after the turn that publishes it (ownStateFirstPublishingFirst:)."
 Class {
 	#name : #TesseraLookupTest,
 	#superclass : #TesseraSeveralGroupsCase,
@@ -61,7 +61,7 @@ TesseraLookupTest >> unheldHome [
 
 { #category : #tests }
 TesseraLookupTest >> testAnOidThatNoHomeHoldsIsNotYetPublishedAtTheTurnsHome [
-	"§7.2 L2272, first bullet; §1.2 rule 5, 'An OID that no home holds', 'The decision' (TM5's slice 5e4a): at A, a key declares an OID whose key names a home the authority issued and reserved no range to, and sends to it. A's leader looks it up at once, the authority finds it in no reserved range, and the key is recorded Rejected(NotYetPublished) naming the OID, A and the revision at which the turn is recorded; its retry answers the same rejection. A key that tests the object's flag is rejected so too, and one that declares it and does not send to it commits. No attempt ends with UnstagedDependency, and each attempt is looked up once."
+	"§7.2 L2256, first bullet; §1.2 rule 5, 'An OID that no home holds', 'The decision' (TM5's slice 5e4a): at A, a key declares an OID whose key names a home the authority issued and reserved no range to, and sends to it. A's leader looks it up at once, the authority finds it in no reserved range, and the key is recorded Rejected(NotYetPublished) naming the OID, A and the revision at which the turn is recorded; its retry answers the same rejection. A key that tests the object's flag is rejected so too, and one that declares it and does not send to it commits. No attempt ends with UnstagedDependency, and each attempt is looked up once."
 	| unheld sent retry tested quiet |
 	unheld := self oidOf: self unheldHome serial: 1.
 	sent := self submitToSecond: (self atSecond: #labelOf: with: { unheld } reading: { unheld } testing: #() token: 'n1' attempt: 1).
@@ -77,7 +77,7 @@ TesseraLookupTest >> testAnOidThatNoHomeHoldsIsNotYetPublishedAtTheTurnsHome [
 
 { #category : #tests }
 TesseraLookupTest >> testAnAttemptAwaitingItsLookupWaitsWhileTheAuthorityCannotBeReached [
-	"§7.2 L2272, second bullet; §1.2 rule 5, 'The lookup', 'While the authority cannot be reached' (TM5's slice 5e4a): the authority answers no lookup (the world's #withholdLookups) while a key at A awaits one. Past its deadline the attempt holds no place — its hold given up #awaitingPublication — and waits at its position, unanswered; once the authority answers, it takes a place again and is decided, Rejected(NotYetPublished), on the one lookup."
+	"§7.2 L2256, second bullet; §1.2 rule 5, 'The lookup', 'While the authority cannot be reached' (TM5's slice 5e4a): the authority answers no lookup (the world's #withholdLookups) while a key at A awaits one. Past its deadline the attempt holds no place — its hold given up #awaitingPublication — and waits at its position, unanswered; once the authority answers, it takes a place again and is decided, Rejected(NotYetPublished), on the one lookup."
 	| unheld queued response |
 	unheld := self oidOf: self unheldHome serial: 1.
 	self fault: { #withholdLookups. true } asReadOnlyCopy.
@@ -96,7 +96,7 @@ TesseraLookupTest >> testAnAttemptAwaitingItsLookupWaitsWhileTheAuthorityCannotB
 
 { #category : #tests }
 TesseraLookupTest >> testARangeReservedLaterLeavesTheFirstKeyDecided [
-	"§7.2 L2272, third and fourth bullets; §1.2 rule 5, 'The fact' (TM5's slice 5e4a): a key at A tests the flag of an OID that no home holds and is recorded Rejected(NotYetPublished). Then the authority reserves the range to that home, B, which opens in the first group, its root published under the OID. The first key's retry still answers the rejection. A new key at A, sent once the caller has seen the publication, finds B placed by the directory — the leader's cache, which places B from its opening (ADR-T01 B.4) —, stages the object from B and follows §1.1.4: the flag test of a mutable object answers false, and nothing is recorded Rejected(NotYetPublished). The new key makes no lookup."
+	"§7.2 L2256, third and fourth bullets; §1.2 rule 5, 'The fact' (TM5's slice 5e4a): a key at A tests the flag of an OID that no home holds and is recorded Rejected(NotYetPublished). Then the authority reserves the range to that home, B, which opens in the first group, its root published under the OID. The first key's retry still answers the rejection. A new key at A, sent once the caller has seen the publication, finds B placed by the directory — the leader's cache, which places B from its opening (ADR-T01 B.4) —, stages the object from B and follows §1.1.4: the flag test of a mutable object answers false, and nothing is recorded Rejected(NotYetPublished). The new key makes no lookup."
 	| home unheld first opened retry fresh |
 	home := self unheldHome.
 	unheld := self oidOf: home serial: 1.
@@ -114,7 +114,7 @@ TesseraLookupTest >> testARangeReservedLaterLeavesTheFirstKeyDecided [
 
 { #category : #tests }
 TesseraLookupTest >> testALookupAnsweredLateIsKeptAndStagedAgain [
-	"§7.2 L2277, 'Answered late'; §1.2 rule 5, 'Not a fetch, and not bounded by the deadline': an answer 'of an observation, or of a lookup, that arrived in that pass' (TM5's slice 5e4a): home B is issued and its range reserved, but not yet open, so that A's directory does not place it, and a key at A that declares an object of B for reading — the catalogue B publishes once it opens, a deeply immutable object whose bytes a supplier sends, at serial 3 of B's range — awaits its lookup while the authority answers none. B opens and publishes the catalogue meanwhile. The lookup is answered just before the attempt's deadline, naming B, and the fetch from B that follows is slower than what is left of it (the supplier on the stager's machine, #slowSupplier, slow for that answer alone). The attempt is not refused UnstagedDependency: it gives up its place keeping the answer (#answerKept), is staged again under a new deadline and commits, with no second lookup."
+	"§7.2 L2261, 'Answered late'; §1.2 rule 5, 'Not a fetch, and not bounded by the deadline': an answer 'of an observation, or of a lookup, that arrived in that pass' (TM5's slice 5e4a): home B is issued and its range reserved, but not yet open, so that A's directory does not place it, and a key at A that declares an object of B for reading — the catalogue B publishes once it opens, a deeply immutable object whose bytes a supplier sends, at serial 3 of B's range — awaits its lookup while the authority answers none. B opens and publishes the catalogue meanwhile. The lookup is answered just before the attempt's deadline, naming B, and the fetch from B that follows is slower than what is left of it (the supplier on the stager's machine, #slowSupplier, slow for that answer alone). The attempt is not refused UnstagedDependency: it gives up its place keeping the answer (#answerKept), is staged again under a new deadline and commits, with no second lookup."
 	| home configurationOfB late rootOfB supplier t0 queued replies published response |
 	home := self unheldHome.
 	configurationOfB := self homeConfigurationOf: home inGroup: ((self ask: #groupNames) at: 1).
@@ -147,7 +147,7 @@ TesseraLookupTest >> testALookupAnsweredLateIsKeptAndStagedAgain [
 
 { #category : #tests }
 TesseraLookupTest >> testALookupIsSentWhenTheStagingBeginsNotBehindAFetch [
-	"§7.2 L2278, 'Looked up at once'; §1.2 rule 5, 'The lookup': 'It waits for no fetch first' (TM5's slice 5e4a): a key at A declares the first home's catalogue, whose supplier on the stager's machine is held back (#slowSupplier, 600 ticks), and an OID that no home holds. The lookup is sent when the staging begins and answered while the fetch from the held-back supplier is still out; the key commits once the supplier answers. A leader that looked up only once every fetch of the pass was answered would have made no lookup by then."
+	"§7.2 L2262, 'Looked up at once'; §1.2 rule 5, 'The lookup': 'It waits for no fetch first' (TM5's slice 5e4a): a key at A declares the first home's catalogue, whose supplier on the stager's machine is held back (#slowSupplier, 600 ticks), and an OID that no home holds. The lookup is sent when the staging begins and answered while the fetch from the held-back supplier is still out; the key commits once the supplier answers. A leader that looked up only once every fetch of the pass was answered would have made no lookup by then."
 	| catalogue unheld queued response |
 	catalogue := self publishCatalogue.
 	unheld := self oidOf: self unheldHome serial: 1.
@@ -164,7 +164,7 @@ TesseraLookupTest >> testALookupIsSentWhenTheStagingBeginsNotBehindAFetch [
 
 { #category : #tests }
 TesseraLookupTest >> testOnlyTheAuthorityAnswersALookup [
-	"§7.2 L2280; §1.2 rule 5, 'Records of answers': 'An answer from any other machine is refused, and no fact is staged from it' (TM5's slice 5e4a): the machine of the first group's voter 1, a replica of each group but not in the role of identity authority, answers A's lookups in the authority's place (#lookupAnsweredBy) under its own machine credential. Each answer is refused and the lookup asked again; the key is not decided, though answers come, and gives up its place at its deadline. Once the authority answers again, the key is decided on its answer, Rejected(NotYetPublished)."
+	"§7.2 L2264; §1.2 rule 5, 'Records of answers': 'An answer from any other machine is refused, and no fact is staged from it' (TM5's slice 5e4a): the machine of the first group's voter 1, a replica of each group but not in the role of identity authority, answers A's lookups in the authority's place (#lookupAnsweredBy) under its own machine credential. Each answer is refused and the lookup asked again; the key is not decided, though answers come, and gives up its place at its deadline. Once the authority answers again, the key is decided on its answer, Rejected(NotYetPublished)."
 	| unheld queued response |
 	unheld := self oidOf: self unheldHome serial: 1.
 	self fault: { #lookupAnsweredBy. 1 } asReadOnlyCopy.
@@ -181,7 +181,7 @@ TesseraLookupTest >> testOnlyTheAuthorityAnswersALookup [
 
 { #category : #tests }
 TesseraLookupTest >> testAQueueFullOfAttemptsAwaitingLookupsGivesWay [
-	"§7.2 L2284, the repeat of L2282–L2283 with lookups; §6.2, 'A full queue' (TM5's slice 5e4a): the authority answers no lookup. At a home of the second group whose attempt queue has five positions, five keys each declare a distinct OID that no home holds, and each gives up its place at its deadline to await its lookup. A request that declares nothing, a strict read, a status lookup and a request that declares the first home's catalogue are each given a position and decided, none refused QueueFull; for each, the awaiting attempt with the latest position ends NotAdmitted(QueueFull), and the earlier ones keep their positions."
+	"§7.2 L2268, the repeat of L2266–L2267 with lookups; §6.2, 'A full queue' (TM5's slice 5e4a): the authority answers no lookup. At a home of the second group whose attempt queue has five positions, five keys each declare a distinct OID that no home holds, and each gives up its place at its deadline to await its lookup. A request that declares nothing, a strict read, a status lookup and a request that declares the first home's catalogue are each given a position and decided, none refused QueueFull; for each, the awaiting attempt with the latest position ends NotAdmitted(QueueFull), and the earlier ones keep their positions."
 	| catalogue unheld full root target waiting plain read lookup declaring ended held |
 	catalogue := self publishCatalogue.
 	unheld := self unheldHome.
@@ -216,7 +216,7 @@ TesseraLookupTest >> testAQueueFullOfAttemptsAwaitingLookupsGivesWay [
 
 { #category : #tests }
 TesseraLookupTest >> testASessionThatClosesDuringALookupEndsTheAttempt [
-	"§7.2 L2287, the repeat of L2285–L2286 with an OID that no home holds; §6.2, 'When a session closes'; §1.2 rule 5, 'While the authority cannot be reached': 'until its session closes at the turn's home' (TM5's slice 5e4a): the authority answers no lookup, and a key K of Bob's session at A declares an OID that no home holds, so that K awaits its lookup, gives up its place at its deadline and waits at its position; a retry joins it. The session is closed at A on the authority's certification: K and the retry are answered ClosedSession, a retry after the closure too, while the authority still answers no lookup."
+	"§7.2 L2271, the repeat of L2269–L2270 with an OID that no home holds; §6.2, 'When a session closes'; §1.2 rule 5, 'While the authority cannot be reached': 'until its session closes at the turn's home' (TM5's slice 5e4a): the authority answers no lookup, and a key K of Bob's session at A declares an OID that no home holds, so that K awaits its lookup, gives up its place at its deadline and waits at its position; a retry joins it. The session is closed at A on the authority's certification: K and the retry are answered ClosedSession, a retry after the closure too, while the authority still answers no lookup."
 	| unheld key first joined certification closed late |
 	unheld := self oidOf: self unheldHome serial: 1.
 	key := [ :attempt | Tessera attemptOn: secondTarget reading: { unheld } testing: #() requestId: (bob requestId: 'k1') send: #labelOf: withArguments: { unheld } attempt: attempt ].
@@ -249,7 +249,7 @@ TesseraLookupTest >> recordSessionAtA [
 
 { #category : #helpers }
 TesseraLookupTest >> answerRecordsAtA [
-	"The records of the answers A's leader received, { token. home or #authority. credential identity. epoch. position } each (TesseraHome answerRecords; §7.2 L2281; TM5's slice 5e4b)."
+	"The records of the answers A's leader received, { token. home or #authority. credential identity. epoch. position } each (TesseraHome answerRecords; §7.2 L2265; TM5's slice 5e4b)."
 	^ self askSecondGroupHome: second home selector: #answerRecords
 ]
 
@@ -267,7 +267,7 @@ TesseraLookupTest >> unusedOfFirstHome [
 
 { #category : #helpers }
 TesseraLookupTest >> publishMarkedAtA [
-	"One turn at A publishes a deeply immutable shelf and sets the flag A's root holds in the same commit (TesseraShopFixture publishMarkedShelf; §7.2 L2276): its response, committed."
+	"One turn at A publishes a deeply immutable shelf and sets the flag A's root holds in the same commit (TesseraShopFixture publishMarkedShelf; §7.2 L2260): its response, committed."
 	| response |
 	response := self submitToSecond: (self atSecond: #publishMarkedShelf with: #() reading: #() testing: #() token: 'm0' attempt: 1).
 	self assert: (response notNil and: [ response isCommitted ]) description: 'the marked shelf was not published: ' , response printString.
@@ -276,7 +276,7 @@ TesseraLookupTest >> publishMarkedAtA [
 
 { #category : #tests }
 TesseraLookupTest >> testAnAnswerTheFloorRefusesInAPlaceIsDroppedAndAskedForAgain [
-	"§7.2 L2279, 'The floor, during a wait', and L2281, the report of the records of answers; §1.2 rule 5, 'When the floor refuses one' (TM5's slice 5e4b): at A, key f1 declares the first home's catalogue, whose supplier on the stager's machine is held back, and an OID that no home holds, whose lookup the authority answers; key f2 declares an OID of the first home under which nothing is published, whose observation the first home's leader answers, and another OID that no home holds, whose lookup is withheld. Each holds its place with its answer kept, and the leader's records give the credential and epoch of each answer, and the observation's revision. The authority's machine and the first home's leader's machine renew their credentials, and the floor rises to revoke the two credentials the answers came under. Each answer is dropped and each attempt gives up its place at once (#answerDropped), and neither ends nor is evaluated; the observation is asked for again and answered under the renewed credential, and once the lookups are answered, under the authority's renewed credential, each key is decided on the new answers, Rejected(NotYetPublished). Alice's session is recorded at A first (recordSessionAtA)."
+	"§7.2 L2263, 'The floor, during a wait', and L2265, the report of the records of answers; §1.2 rule 5, 'When the floor refuses one' (TM5's slice 5e4b): at A, key f1 declares the first home's catalogue, whose supplier on the stager's machine is held back, and an OID that no home holds, whose lookup the authority answers; key f2 declares an OID of the first home under which nothing is published, whose observation the first home's leader answers, and another OID that no home holds, whose lookup is withheld. Each holds its place with its answer kept, and the leader's records give the credential and epoch of each answer, and the observation's revision. The authority's machine and the first home's leader's machine renew their credentials, and the floor rises to revoke the two credentials the answers came under. Each answer is dropped and each attempt gives up its place at once (#answerDropped), and neither ends nor is evaluated; the observation is asked for again and answered under the renewed credential, and once the lookups are answered, under the authority's renewed credential, each key is decided on the new answers, Rejected(NotYetPublished). Alice's session is recorded at A first (recordSessionAtA)."
 	| catalogue unheld otherUnheld unused one two records afterRise responseOne responseTwo |
 	self recordSessionAtA.
 	catalogue := self publishCatalogue.
@@ -317,7 +317,7 @@ TesseraLookupTest >> testAnAnswerTheFloorRefusesInAPlaceIsDroppedAndAskedForAgai
 
 { #category : #tests }
 TesseraLookupTest >> testAnAnswerTheFloorRefusesWhileParkedIsDroppedAndAskedForAgain [
-	"§7.2 L2279, 'Repeat while each attempt is parked, holding no place'; §1.2 rule 5, 'When the floor refuses one' (TM5's slice 5e4b): the first home's followers acknowledge 2,500 ticks late, so that its observation outlasts the staging deadline. At A, a key declares an OID that no home holds and an OID of the first home under which nothing is published: the authority answers its lookup at once, and at its deadline it gives up its place to await the observation (#awaitingPublication), keeping the lookup's answer. The floor rises past the authority's first credential while lookups are withheld: the answer is dropped and the lookup asked for again, held. Once the observation is answered, the floor rises past the first home's leader's machine's credential: that answer is dropped too and asked for again, and answered under the renewed credential, the key parked throughout and undecided. Once the lookup is answered, under the authority's renewed credential, the key is staged again and decided on the new answers."
+	"§7.2 L2263, 'Repeat while each attempt is parked, holding no place'; §1.2 rule 5, 'When the floor refuses one' (TM5's slice 5e4b): the first home's followers acknowledge 2,500 ticks late, so that its observation outlasts the staging deadline. At A, a key declares an OID that no home holds and an OID of the first home under which nothing is published: the authority answers its lookup at once, and at its deadline it gives up its place to await the observation (#awaitingPublication), keeping the lookup's answer. The floor rises past the authority's first credential while lookups are withheld: the answer is dropped and the lookup asked for again, held. Once the observation is answered, the floor rises past the first home's leader's machine's credential: that answer is dropped too and asked for again, and answered under the renewed credential, the key parked throughout and undecided. Once the lookup is answered, under the authority's renewed credential, the key is staged again and decided on the new answers."
 	| unheld unused leader followers waiting var records response |
 	self recordSessionAtA.
 	unheld := self oidOf: self unheldHome serial: 1.
@@ -359,7 +359,7 @@ TesseraLookupTest >> testAnAnswerTheFloorRefusesWhileParkedIsDroppedAndAskedForA
 
 { #category : #tests }
 TesseraLookupTest >> testAStagedMemberTheFloorRefusesEndsTheAttemptAndItsRetryStagesAgain [
-	"§7.2 L2308, 'Rotation between staging and evaluation', as a rise of the floor; §1.2 rule 5, 'Verification records': 'A staged entry whose record names a credential that the leader's floor now refuses is dropped … An attempt that had staged it and has not yet been evaluated ends as rule 3 states' (TM5's slice 5e4b): key r0 at A commits on the first home's catalogue. Key r1 declares the catalogue and an OID that no home holds, whose lookup is withheld, so that it waits with the catalogue staged. The supplier's machine renews its credential and the floor rises past the one the catalogue was staged under: r1 ends NotAdmitted(UnstagedDependency), unevaluated, and records nothing; its retry stages the catalogue again under the renewed credential and commits once the lookup is answered, and a retry of r0 answers r0's receipt again."
+	"§7.2 L2293, 'Rotation between staging and evaluation', as a rise of the floor; §1.2 rule 5, 'Verification records': 'A staged entry whose record names a credential that the leader's floor now refuses is dropped … An attempt that had staged it and has not yet been evaluated ends as rule 3 states' (TM5's slice 5e4b): key r0 at A commits on the first home's catalogue. Key r1 declares the catalogue and an OID that no home holds, whose lookup is withheld, so that it waits with the catalogue staged. The supplier's machine renews its credential and the floor rises past the one the catalogue was staged under: r1 ends NotAdmitted(UnstagedDependency), unevaluated, and records nothing; its retry stages the catalogue again under the renewed credential and commits once the lookup is answered, and a retry of r0 answers r0's receipt again."
 	| catalogue earlier unheld supplier identity queued ended retry response again |
 	self recordSessionAtA.
 	catalogue := self publishCatalogue.
@@ -392,7 +392,7 @@ TesseraLookupTest >> testAStagedMemberTheFloorRefusesEndsTheAttemptAndItsRetrySt
 
 { #category : #helpers }
 TesseraLookupTest >> ownStateFirstPublishingFirst: aBoolean [
-	"§7.2 L2276, 'The home's own state first', one run (TM5's slice 5e4b): key K at A declares for testing X, the OID A gives out next — of A's key, so of A's range: ADR-T01 B.4, finding 10 —, and the first home's catalogue for reading, whose supplier is held back, so that K waits in its staging; K tests X only if the flag A's root holds is set (TesseraShopFixture testIfMarked:). One turn at A publishes a deeply immutable shelf under X and sets the flag in the same commit (publishMarkedAtA), while K waits where aBoolean, after K is decided otherwise. Answers K's response, once the published shelf is checked to be X and no lookup, observation or fetch of X is shown to have been made (the authority's lookupLog, A's leader's reports, the world's fetchLog)."
+	"§7.2 L2260, 'The home's own state first', one run (TM5's slice 5e4b): key K at A declares for testing X, the OID A gives out next — of A's key, so of A's range: ADR-T01 B.4, finding 10 —, and the first home's catalogue for reading, whose supplier is held back, so that K waits in its staging; K tests X only if the flag A's root holds is set (TesseraShopFixture testIfMarked:). One turn at A publishes a deeply immutable shelf under X and sets the flag in the same commit (publishMarkedAtA), while K waits where aBoolean, after K is decided otherwise. Answers K's response, once the published shelf is checked to be X and no lookup, observation or fetch of X is shown to have been made (the authority's lookupLog, A's leader's reports, the world's fetchLog)."
 	| catalogue learned marked queued var published response |
 	catalogue := self publishCatalogue.
 	learned := self submitToSecond: (self atSecond: #publishShelfHolding: with: #(7) reading: #() testing: #() token: 'l0' attempt: 1).
@@ -418,7 +418,7 @@ TesseraLookupTest >> ownStateFirstPublishingFirst: aBoolean [
 
 { #category : #tests }
 TesseraLookupTest >> testTheOwnStateDecidesAKeySerializedBeforeThePublication [
-	"§7.2 L2276, 'The home's own state first', the run in which K is serialized before the turn that publishes X (ownStateFirstPublishingFirst:; TM5's slice 5e4b): K commits without testing X — the flag A's root holds is not yet set —, and is not recorded as Rejected(NotYetPublished)."
+	"§7.2 L2260, 'The home's own state first', the run in which K is serialized before the turn that publishes X (ownStateFirstPublishingFirst:; TM5's slice 5e4b): K commits without testing X — the flag A's root holds is not yet set —, and is not recorded as Rejected(NotYetPublished)."
 	| response |
 	response := self ownStateFirstPublishingFirst: false.
 	self assert: (response notNil and: [ response isCommitted ]) description: 'K did not commit: ' , response printString.
@@ -427,7 +427,7 @@ TesseraLookupTest >> testTheOwnStateDecidesAKeySerializedBeforeThePublication [
 
 { #category : #tests }
 TesseraLookupTest >> testTheOwnStateDecidesAKeySerializedAfterThePublication [
-	"§7.2 L2276, 'The home's own state first', the run in which K is serialized after the turn that publishes X (ownStateFirstPublishingFirst:; TM5's slice 5e4b): K tests X on A's own object, deeply immutable, from A's state at the slot, waiting for no other machine, and commits; it is not recorded as Rejected(NotYetPublished)."
+	"§7.2 L2260, 'The home's own state first', the run in which K is serialized after the turn that publishes X (ownStateFirstPublishingFirst:; TM5's slice 5e4b): K tests X on A's own object, deeply immutable, from A's state at the slot, waiting for no other machine, and commits; it is not recorded as Rejected(NotYetPublished)."
 	| response |
 	response := self ownStateFirstPublishingFirst: true.
 	self assert: (response notNil and: [ response isCommitted ]) description: 'K did not commit: ' , response printString.

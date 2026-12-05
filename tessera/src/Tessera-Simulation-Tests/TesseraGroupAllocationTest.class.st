@@ -37,7 +37,7 @@ TesseraGroupAllocationTest >> leaderAmong: someNodes [
 
 { #category : #tests }
 TesseraGroupAllocationTest >> testALeaderReplacedBeforeItCommitsAllocatesNothingTheNextOneDoes [
-	"§7.2, 'A leader replaced before it proposes' (L2405): the leader is cut off and evaluates a request that publishes — it takes an OID from its block and proposes, alive, never committing —; the voters that remain elect another, which commits a block of its own above every committed block before it allocates, and publishes from that block alone. The old leader commits nothing: once the partition heals its caller is answered OutcomeUnknown, or not at all, and the key is unrecorded."
+	"§7.2, 'A leader replaced before it proposes' (L2390): the leader is cut off and evaluates a request that publishes — it takes an OID from its block and proposes, alive, never committing —; the voters that remain elect another, which commits a block of its own above every committed block before it allocates, and publishes from that block alone. The old leader commits nothing: once the partition heals its caller is answered OutcomeUnknown, or not at all, and the key is unrecorded."
 	| first others oldQueue second committed blocks newBlock serials old |
 	first := self leader.
 	others := (#(1 2 3) reject: [ :each | each = first ]) asArray.
@@ -63,7 +63,7 @@ TesseraGroupAllocationTest >> testALeaderReplacedBeforeItCommitsAllocatesNothing
 
 { #category : #tests }
 TesseraGroupAllocationTest >> testAnAbortWithNoRecordThenACrashLeavesTheBurnedIdsBurned [
-	"§7.2, 'An abort with no record, then a crash' (L2411): an evaluation takes OIDs and is refused, recording nothing; its leader crashes; the next leader commits a block of its own, above every committed block, and allocates from it alone, so it gives none of the burned IDs."
+	"§7.2, 'An abort with no record, then a crash' (L2396): an evaluation takes OIDs and is refused, recording nothing; its leader crashes; the next leader commits a block of its own, above every committed block, and allocates from it alone, so it gives none of the burned IDs."
 	| first refused blocks newBlock committed serials |
 	first := self leader.
 	refused := self submit: (self attempt: #publishPriceList:of: with: #(3 400000) token: 't1' session: alice attempt: 1) at: first.

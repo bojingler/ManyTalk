@@ -1,4 +1,4 @@
-"A home's further ranges on a simulated group of three under leases (TM4's slice 4f5; §1.1.1; Appendix A, Identity reservations; §7.2 L2411–L2421), the home's root the shop fixture of Tessera-Homes-Tests. As a gate run may, the case shrinks the authority's ranges to 24 OIDs and 12 effect IDs (prepare:) and the home's blocks to 2 OIDs and 1 effect ID (configure:), so that the home asks for a further range once fewer than 8 OIDs or 4 effect IDs remain — four blocks of each — and reports them here. A home whose reservation runs low obtains its next range before it is spent and allocates on past the first; with the authority away, work that allocates is refused AllocationExhausted once the reservation is spent, on every attempt and with no record, while work that allocates nothing commits and reads are answered, and the first key commits once the authority is back — for OIDs and for effect IDs; and with the authority withholding its ranges while it grants leases, the home's leaders change one after another, each allocating from a block of its own, until the reservation cannot supply one, and allocation resumes once ranges are answered again."
+"A home's further ranges on a simulated group of three under leases (TM4's slice 4f5; §1.1.1; Appendix A, Identity reservations; §7.2 L2396–L2406), the home's root the shop fixture of Tessera-Homes-Tests. As a gate run may, the case shrinks the authority's ranges to 24 OIDs and 12 effect IDs (prepare:) and the home's blocks to 2 OIDs and 1 effect ID (configure:), so that the home asks for a further range once fewer than 8 OIDs or 4 effect IDs remain — four blocks of each — and reports them here. A home whose reservation runs low obtains its next range before it is spent and allocates on past the first; with the authority away, work that allocates is refused AllocationExhausted once the reservation is spent, on every attempt and with no record, while work that allocates nothing commits and reads are answered, and the first key commits once the authority is back — for OIDs and for effect IDs; and with the authority withholding its ranges while it grants leases, the home's leaders change one after another, each allocating from a block of its own, until the reservation cannot supply one, and allocation resumes once ranges are answered again."
 Class {
 	#name : #TesseraFurtherRangeTest,
 	#superclass : #TesseraGroupCase,
@@ -73,7 +73,7 @@ TesseraFurtherRangeTest >> testAHomeObtainsItsNextRangeBeforeItsReservationIsSpe
 
 { #category : #tests }
 TesseraFurtherRangeTest >> testAllocationWaitsForTheAuthorityAndNothingElse [
-	"§7.2, 'Allocation as a dependency' (L2417–L2420): with the authority away, the home spends its reserved OIDs; then a request that allocates one object is refused AllocationExhausted on every attempt and leaves no record, while a request that allocates none commits and a strict read is answered; once the authority is back, the home obtains a further range and the first key commits."
+	"§7.2, 'Allocation as a dependency' (L2402–L2405): with the authority away, the home spends its reserved OIDs; then a request that allocates one object is refused AllocationExhausted on every attempt and leaves no record, while a request that allocates none commits and a strict read is answered; once the authority is back, the home obtains a further range and the first key commits."
 	| refused |
 	self assert: (self do: #stock:count: with: #('p' 10) token: 'stock' attempt: 1) isCommitted.
 	self fault: #(#authority #stop).
@@ -91,7 +91,7 @@ TesseraFurtherRangeTest >> testAllocationWaitsForTheAuthorityAndNothingElse [
 
 { #category : #tests }
 TesseraFurtherRangeTest >> testEffectsWaitForTheAuthorityAndNothingElse [
-	"§7.2, 'Allocation as a dependency' (L2421), with effect IDs: with the authority away the home spends its reserved effect IDs; then a request that produces an effect is refused AllocationExhausted, while one that produces none commits; once the authority is back the first key commits."
+	"§7.2, 'Allocation as a dependency' (L2406), with effect IDs: with the authority away the home spends its reserved effect IDs; then a request that produces an effect is refused AllocationExhausted, while one that produces none commits; once the authority is back the first key commits."
 	| refused |
 	self assert: (self do: #stock:count: with: #('p' 100) token: 'stock' attempt: 1) isCommitted.
 	self fault: #(#authority #stop).
@@ -106,7 +106,7 @@ TesseraFurtherRangeTest >> testEffectsWaitForTheAuthorityAndNothingElse [
 
 { #category : #tests }
 TesseraFurtherRangeTest >> testWithheldRangesLetAllocationGoOnAcrossLeaderChangesUntilSpent [
-	"§7.2, 'An abort with no record, then a crash' (L2411–L2416): the authority answers no request for a range while it goes on granting leases; after each publication the leader's machine stops and another voter leads, committing a block of its own; work that allocates goes on from the home's reservation until it cannot supply a block, is then refused AllocationExhausted while work that allocates nothing goes on, and resumes once the authority answers again. The run reports how many changes of leader the reservation survived."
+	"§7.2, 'An abort with no record, then a crash' (L2396–L2401): the authority answers no request for a range while it goes on granting leases; after each publication the leader's machine stops and another voter leads, committing a block of its own; work that allocates goes on from the home's reservation until it cannot supply a block, is then refused AllocationExhausted while work that allocates nothing goes on, and resumes once the authority answers again. The run reports how many changes of leader the reservation survived."
 	| var changes refused |
 	self assert: (self do: #stock:count: with: #('p' 10) token: 'stock' attempt: 1) isCommitted.
 	self fault: #(#withholdRanges true).
