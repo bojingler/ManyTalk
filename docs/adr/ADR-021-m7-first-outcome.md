@@ -9190,3 +9190,13 @@ kernel table's placeholders are the two markers; the row is 48 bytes. With the o
 put back in a scratch edit the test failed on macOS too (two implemented rows counted, not three).
 The administrator's Windows machine was off: the release run there waits for the integrator's next
 visit.
+
+**Confirmed on the administrator's Windows machine** (slice WS-W6, 2026-12-05, 10:01 to 10:02 by
+`date`, untimed, the machine shared): on main ca011c3f, a release build for
+`x86_64-pc-windows-msvc` (rustc 1.99.1, the repository's x86-64 flags), `cargo test --release -p
+manytalk --test statement -- every_primitive_the_image_uses_is_implemented --exact` passed, exit
+0x0, where WS-J2b's and WS-J2c's release runs had named `afterCommit`. The fold is still there, so
+the test passes by the row's flag and not because the linker stopped folding: the same release
+test binary relinked with a map (`cargo rustc --release -p manytalk --test statement -- -C
+link-arg=/MAP`) lists `mt_interp::primitives::not_implemented` and
+`mt_interp::transactions::prim_after_commit` at one address, `prim_after_commit_in_attempt` apart.

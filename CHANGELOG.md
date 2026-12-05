@@ -303,7 +303,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   was right, but `manytalk inspect` listed `afterCommit` as not implemented, and the release
   statement test failed on Windows for it. A row now says that it is a placeholder, and nothing
   reads a row's implementation from an address any more
-  ([ADR-021](docs/adr/ADR-021-m7-first-outcome.md)'s notes of the slice).
+  ([ADR-021](docs/adr/ADR-021-m7-first-outcome.md)'s notes of the slice); a release build on the
+  administrator's Windows machine confirmed it (slice WS-W6).
 - **`manytalk mcp`'s `SIGHUP` test says why it cannot run where `SIGHUP` is ignored** (slice
   WS-K62). Under `nohup` the test process ignores `SIGHUP`, the `manytalk mcp` it starts inherits
   that and keeps it ignored (the administrator's decision D139), and the test waited out its limit
