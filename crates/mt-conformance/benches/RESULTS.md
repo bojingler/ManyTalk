@@ -50557,6 +50557,28 @@ numbers (1 ± σ). The empty transaction's 10 ns more an attempt (782.5 against 
 that spread, is the size of the slice's added work per attempt — four kept entries looked at on
 attach and the label's entry dropped at the commit —, not looked into further (D75).
 
+## J3b1: the flag-off guard rows (WS-J3b1)
+
+ADR-036 F's J3, its second part (D.3): the `InAttempt` mode compiled on arm64, behind `--jit on`,
+off by default. With the JIT off the build changes in three places: `run_for`'s attempts' arm calls
+`run_in_attempt`, an out-of-line function that tests the session's JIT flag before it runs
+`run_mode::<InAttempt>`; the code table's index is one per mode; and a flush count is masked to
+31 bits. These rows read what that costs the interpreter.
+
+**Fixed before the first timed number** (the slice's records, 2026-12-05 11:10; the integrator's
+word of 10:43, after the design's review): J1's rule — the rows `platform_costs`' eight `interp`
+rows, `Plain` among them (`tx_costs`' loop verbatim), and WS-J0A's two programs (the compiler over
+`OrderedCollection`'s methods, json's rendering and parsing), each doit's own clock — and, added
+by the review, **`tx_costs`' sections under `--jit off`**, the attempts' rows the flag-off path
+reaches through `run_in_attempt`; the arms — main's release build of the slice's base,
+`ca011c3f`, against the slice's with the JIT off, at L0 and L1, medians of five, the arms
+alternating run by run; the rule — **a row above 1.03 at both layouts is flagged** to the
+integrator, who takes it to the administrator. The hold is the integrator's to book, after the
+slice's code review, under D164 (8)'s rule on the release machine; WS-J0A's attempt rows with the
+JIT on and off are J3b3's readings, not these.
+
+*The readings*: not yet taken.
+
 ## Commands
 
 ```

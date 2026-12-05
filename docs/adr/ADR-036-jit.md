@@ -528,7 +528,10 @@ ADR-003's and ADR-007's amendments).
   code gone) and the native continuation of a send with the `pc` it belongs to. A continuation is a
   function of the code and the `pc`, so the compiled return jumps to it only while both still match,
   and the interpreter never clears it. Not taken: the continuation looked up in the entry table at
-  every return.
+  every return. *Amended by slice WS-J3b1*: bit 31 of the flush count's half of the field, which no
+  flush count carries, marks code of the `InAttempt` mode (D.3), and the running code's flush word
+  carries it too, so that a compiled send stamps its callee in its own mode and a compiled return
+  goes on only into a caller of its mode (ADR-003's amendment of the slice).
 - *`push_frame`'s stamps and `return_value`'s pruning*: a compiled activation increments the
   process's generation counter, held beside the frame stack's header, stamps it and copies the
   process's attempt epoch into the frame, as `push_frame` does; a compiled return exits whenever the
@@ -709,7 +712,8 @@ the costs. J2 repeats the passing form in `manytalk.exe` itself, with the ACG te
 **D.1 `Plain` (J1, J2).** The JIT compiles the `Plain` mode alone, and `run_for` enters compiled
 code only where it would run `run_mode::<Plain>`: no shell, no `Process.txn`, no `World::level0`. A
 process inside an attempt, a speculative shell and every process of a `--level0` session run
-interpreted.
+interpreted. *Since slice WS-J3b1* a process inside an attempt runs `InAttempt` code on arm64 (D.3
+as built).
 
 **D.2 Switching modes.** A mode changes only where `run_for` dispatches again (`Step::ModeSwitch`, a
 quantum's start). Compiled code reaches such a point by an exit — entering `Transaction atomic:` is
@@ -735,6 +739,18 @@ its H3) clamps the budget `run_for` gives the mode; J3 takes the attempt's budge
 budget of zero or less at entry included, and ends as B.3's quantum does, at the first poll past it,
 never past a poll: such a limit is exact under the interpreter and at most one straight-line run
 late in compiled code (the integrator's answer to TESSERA, 2026-12-02).
+
+*As built by WS-J3b1* (2026-12-05; its notes): the mode a compile-time parameter of the templates
+(`mt-jit`'s `CodeMode`) and of `run_jit::<M>`; a method's entry in the code table one per mode,
+each mode with its own index; bit 31 of a frame's code field and of the running code's flush word
+the mode's (B.10 as amended), so that no stamp joins code of two modes. `run_for`'s attempts' arm
+calls `run_in_attempt`, `run_mode`'s shape — `(heap, process, &mut left) -> Step`, the unspent
+budget given back, 0 after an overshoot, never a wrapped value —, so that the TESSERA branch's
+clamp calls it where it called `run_mode::<InAttempt>`; it runs `run_jit::<InAttempt>` with the
+session's JIT on, outside Level 0 and where the templates compile the mode (arm64; x86-64 from
+WS-J3b2), else the attempt's own interpreter. The code epoch is compared by the interpreter's send
+in the attempt's mode, which `InAttempt` code calls for every send, and by the interpreter's step
+at the backward jumps, global reads and owned stores, which `InAttempt` code leaves to it.
 
 **D.4 Level 0 (J4).** Two ways:
 
@@ -960,6 +976,7 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
 - **ADR-034** (J1): A.5's note — the JIT's tables as an implementor of `Roots`, no reference in
   code.
 - **ADR-024** (J2): Windows' executable memory (C.3) and the views (B.7).
+- **ADR-003** (J3): the code field's bit 31, the compiled code's mode (slice WS-J3b1).
 - **ADR-019** (J3): B.10 and C.3 in compiled code; B.8 (a label's open chunk kept across its detach
   on its worker) and C.2 (the ownership test's hint and halving), slice WS-J3a.
 - **ADR-020** (J3): A.5, its labels continuing their chunks across a detach (slice WS-J3a).
@@ -2732,3 +2749,105 @@ hold took the measuring lock inside its slot (06:16) and ran under D150's form f
 the same loop outside falls from 1.447 to 1.016 on `Plain` and from 1.373 to 1.026 on the
 compiler. `tx_costs`' rollback and detection rows, short attempts of at most one chunk, read 0.986
 to 1.020 inside, as stated before the numbers.
+
+## Implementation notes (slice WS-J3b1: the `InAttempt` mode compiled on arm64, 2026-12-05)
+
+F's J3, its second part (D.3), the first of three (J3b1 arm64 and its tests, J3b2 x86-64, J3b3 the
+gates and the readings). Built on the branch `ws-j3b` from main ca011c3f after a design note and its
+independent review (the slice's records); the integrator's word of 10:43 settled the design's
+questions. In two commits: the mode's separation with conservative exits, then the inline paths.
+
+**The mode's identity** (`mt-jit`). `CodeMode` (`Plain`, `InAttempt`) is a parameter of the
+templates (`compile`'s last argument) as `M` is of `step::<M>`. A code-table entry is a method in
+one mode — `Entry.mode`, the table's and each worker's index one per mode
+(`Jit::find_or_add(hash, mode, …)`) —, so a method compiled for both is two entries, recorded
+twice in the world's weak array, each mirrored and flushed as before; `Compiled.mode` and
+`EntryPoint::mode` carry it on. The stamp: bit 31 (`MODE_BIT`) of a frame's `jit_flush` and of the
+context's flush word marks `InAttempt` code (B.10 and ADR-003 amended). Flush counts leave it free:
+`next_flush_count` masks the process-wide counter to 31 bits and skips 0 (`flush_count_of`), the
+counter wrapping through the bit — the review's note 8: a loop skipping half the range would spin
+2^31 times there — so a count recurs after 2^31 tables and flushes. `Jit::run` writes
+`flush | mode.bit()` into the context, so the compiled send's stamp of its callee (`ctx.flush << 32
+| index`) and the compiled return's 32-bit compare of its caller's field carry the mode unchanged;
+the helpers compare the flush count without the bit (`Ctx::table`). `Jit::stamp` and
+`Jit::current` are the turn's half, which `run_jit`'s look uses: a frame stamped in the other mode
+is looked up again.
+
+**The run** (`mt-interp`). `run_jit::<M>`, `run_compiled::<M>`, `jit_entry::<M>`, `Rt<M>` and
+`send_for_jit::<M>` are generic over the mode, `Mode::JIT` naming the compiled one (`None` for
+Level 0's modes). `run_for`'s attempts' arm calls `run_in_attempt` — out of line as
+`run_speculative` is (the review's note 9), `run_mode`'s shape `(heap, process, &mut u32) -> Step`
+with the unspent budget given back, so that the TESSERA branch's clamp (`run_metered`) calls it
+where it called `run_mode::<InAttempt>` (the integrator's Q5/Q6) —, which runs
+`run_jit::<InAttempt>` with the session's JIT on, outside Level 0 (D.4 (b): `Process.txn` is tested
+before `World::level0`) and where `mt_jit::COMPILES_IN_ATTEMPT` (arm64; x86-64's attempts take
+`run_mode::<InAttempt>`, never `run_jit`, until J3b2: Q7, the review's finding 5), else
+`run_mode::<InAttempt>`. Without a JIT `run_jit::<M>` runs `run_mode::<M>` (the review's finding 1:
+it ran `Plain`'s). A run is one mode: each turn of `run_compiled::<M>` first compares the mode with
+`Process.txn` (and, inside, the attempt's record) and answers `Step::ModeSwitch` where they differ —
+a family member's hand-in and re-execution change `txn` answering `Continue` (`families.rs`, the
+review's note 7) —, and the runtime's send answers a `Continue` whose process changed mode as
+`ModeSwitch` too, though main answers `switched` at every such send. `send_for_jit::<InAttempt>`
+compares the attempt's code epoch first and retries (B.10), then runs `send_at::<InAttempt>`'s
+prelude, lookup and activation, the effect gate and `fun_in_attempt` of a primitive (H.1) with it.
+A primitive that answers `ModeSwitch` from compiled code — `atomic:` sent from `Plain` code — ends
+the run through the helper (`EXIT_RESULT`, the step kept), and `run_compiled` hands it to
+`run_for`, which dispatches again: main's path, now tested. The budget is B.3's: compiled code
+charges what it runs, `left` falls to `(left − consumed).max(0)` — 0 after an overshoot, never a
+wrapped value — and the run ends at the first poll past it.
+
+**The templates, the first commit's conservative form** (arm64). Where `step::<InAttempt>` does
+more than `step::<Plain>`, `InAttempt` code exits to it before the instruction (`EXIT_STEP_INSTR`,
+`attempt_exit`): `jumpBackward` (the code epoch), `pushGlobal` (the epoch at a sealed binding),
+`storeReceiverVariable` and `storeOuterTemporary` with their pops (the ownership test and the undo
+log, C.2, C.3). Each is followed by an entry point (`can_miss`, a backward jump's target), so
+compiled code takes the next instruction over. Sends go through the helper alone, no inline cache
+read or filled (`NO_SITE`). Everything else is `Plain`'s template: the reads, which go through the
+same access check; temporaries; the special selectors (arithmetic, comparisons, identity: no store);
+`createBlock`; the returns, with the mode in their stamps. Class-side slots, `var` bindings,
+shared regions and global stores already miss or exit in `Plain`'s templates (the design's §2.4).
+x86-64's `compile` refuses the mode (`CompileError::Unsupported`).
+
+**The assertions** (debug builds, the integrator's Q4, the review's finding 3: only where execution
+goes on in compiled code, against the code's own mode): `Jit::run`'s entry (`process.txn` set
+exactly for `InAttempt` code), `back_into_code` where a helper's answer is 0 or a code address, and
+`helper_send`'s callee (its mode the running code's). An exit asserts nothing — a send of `atomic:`
+ends a `Plain` run with `txn` set. A panic inside an `extern "C"` shim aborts, so the seeded failure
+fires at `Jit::run`, which unwinds.
+
+**The tests.** `mt-jit` (the review's finding 6, replacing the seeded failure (c1)):
+`a_flush_count_never_carries_the_mode_bit`, `a_method_has_an_entry_of_its_own_in_each_mode`,
+`a_frame_stamped_in_one_mode_is_looked_up_again_in_the_other`, and
+`a_compiled_return_into_a_caller_of_the_other_mode_exits` (a linked return into a caller stamped in
+its own mode, an exit into one of the other, both ways). `mt-interp`'s `tests/jit.rs`: the doits
+gain eighteen inside attempts — loops, sends, recursion, the kernel's sort and printing,
+exceptions, `ensure:`, `atomic:` from a compiled loop, rollbacks of older objects and outer
+temporaries, `atomicNested:` layers, a non-local return out of an attempt, errors inside one — run
+with the JIT off, on and under the exit stress, under a small code budget and under both Level 0
+forms (the counts at zero; the control enters `InAttempt` code); the step counts and the collection
+stress gain attempts; the reference executor runs attempts interpreted;
+`a_worker_without_its_jit_runs_an_attempt_in_its_own_mode` (finding 1);
+`a_mode_switch_from_compiled_code_goes_back_to_run_for` (fifty `atomic:` from a compiled loop in
+one quantum, every one an `EXIT_RESULT`, `InAttempt` code entered between); and
+`a_code_change_retries_an_attempt_running_compiled_code` (the epoch bumped between quanta during a
+loop without sends: the steps within 5 % of the interpreter's, where a missed compare would about
+double them). `manytalk`'s Level 0 test runs an attempt beside its doit, its control reading
+`attempt_entries`. The test binary's registry gains `mt-tx`'s primitives. **Seeded failures**, each
+run and failing, then reverted: `run_jit`'s fallback back to `Plain`'s interpreter (the withheld
+worker's rollback answered 3, not 1); `jumpBackward` not exiting in `InAttempt` code (1 041 180 steps
+against the interpreter's 575 042); the debug hook `jit_seed_plain_in_attempt` (the seeded failure
+(c2): the look of `run_jit::<InAttempt>` made in `Plain`'s table), whose `Plain` entry inside the
+attempt the entry's assertion stops (`plain_code_entered_inside_an_attempt_is_caught`).
+
+**The checks** (2026-12-05 10:50–11:15, every heavy step after the measuring lock's test, targeted
+as D137 asks): `cargo test -p mt-jit` (28 passed), `-p mt-interp --test jit` (13), `-p manytalk
+--test jit` (4); clippy for macOS with the default features and `interp-stats` and for
+`x86_64-pc-windows-msvc`; rustdoc for both targets; and on the release binary, the image suite
+under the reference executor and under `--parallel --jit on` paired by `tools/level0_diff.py
+results` (2 139 outcomes, every one the oracle's; `attempt_compiled=2 222`,
+`attempt_entries=333 320`), and the gates' stress lane — the exit stress, a 1M code budget,
+`MANYTALK_GC_STRESS=10000`, `--gc-frozen-code off` — paired the same way (2 139, every one the
+oracle's; 28 085 flushes, `attempt_entries=5 175 619`).
+
+**The flag-off guard rows**: the rule is RESULTS.md's section "J3b1: the flag-off guard rows
+(WS-J3b1)", fixed before any number; the hold is the integrator's, after the code review.

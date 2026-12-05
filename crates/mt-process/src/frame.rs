@@ -573,7 +573,9 @@ pub struct Frame {
     /// The region's flush count under which [`jit_index`](Self::jit_index) was written, 0 for
     /// none (ADR-036 A.4, B.10): a flush advances the count to a number no earlier table or flush
     /// used, so that every frame's index goes stale. The table is shared by the workers since
-    /// slice WS-J1b, so a frame another worker ran last finds its code where it left it.
+    /// slice WS-J1b, so a frame another worker ran last finds its code where it left it. Bit 31,
+    /// which no flush count carries, marks code of the `InAttempt` mode (ADR-036 D.3, ADR-003's
+    /// amendment of slice WS-J3b1): a frame stamped in one mode names no code of the other.
     pub jit_flush: u32,
     /// The continuation of the frame's last compiled send: its site's ordinal in the frame's code
     /// plus one, 0 for none (ADR-036 B.10; slice WS-J1b). Not an address: a compiled return looks

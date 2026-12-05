@@ -511,6 +511,10 @@ pub trait Mode: Copy + 'static {
     /// `false` by default and on all four (`Plain`, [`InAttempt`], [`Level0`], [`Speculative`]);
     /// [`Level0Chain`], slice WS-L2.1's, sets it.
     const CHAIN: bool = false;
+    /// The mode compiled code runs in for it (ADR-036 D.1, D.3; slice WS-J3b1): `Plain`'s and
+    /// [`InAttempt`]'s are compiled, `run_jit::<M>` running each in its own code; Level 0's
+    /// modes run interpreted (D.4 (b)). `None` by default.
+    const JIT: Option<mt_jit::CodeMode> = None;
     /// The barrier's mode for one access.
     type Access<'a>: AccessMode;
     /// The access over the process's record (`Process.attempt`), borrowed for one access.
@@ -519,6 +523,7 @@ pub trait Mode: Copy + 'static {
 
 impl Mode for Plain {
     const IN_ATTEMPT: bool = false;
+    const JIT: Option<mt_jit::CodeMode> = Some(mt_jit::CodeMode::Plain);
     type Access<'a> = Plain;
 
     #[inline(always)]
@@ -534,6 +539,7 @@ pub struct InAttempt;
 
 impl Mode for InAttempt {
     const IN_ATTEMPT: bool = true;
+    const JIT: Option<mt_jit::CodeMode> = Some(mt_jit::CodeMode::InAttempt);
     type Access<'a> = AttemptAccess<'a>;
 
     #[inline]

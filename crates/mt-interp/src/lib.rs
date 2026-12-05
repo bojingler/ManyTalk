@@ -1208,6 +1208,11 @@ pub struct Interpreter {
     /// (a worker of the reference executor, ADR-036 B.8): no JIT is made (again) — not for a run
     /// nested in a helper call either, while the JIT is taken out.
     pub(crate) jit_made: bool,
+    /// A seeded failure of the tests (slice WS-J3b1; debug builds alone): the turn of
+    /// `run_jit::<InAttempt>` looks the top frame's code up in the `Plain` mode, which the entry's
+    /// assertion of the code's mode must catch ([`Interpreter::jit_seed_plain_in_attempt`]).
+    #[cfg(debug_assertions)]
+    pub(crate) jit_seed_plain_in_attempt: bool,
     /// The operation cache, entry selectors and spare native processes of the per-invocation
     /// path (ADR-018 G.4; WS-A7, `invocations`): emptied at every collection, like `cache`.
     pub(crate) operations: invocations::OperationCache,
@@ -1382,6 +1387,8 @@ impl Interpreter {
             code_places: fetch::CodePlaces::new(),
             jit: None,
             jit_made: false,
+            #[cfg(debug_assertions)]
+            jit_seed_plain_in_attempt: false,
             operations: invocations::OperationCache::default(),
             char_positions: primitives::CharPositions::default(),
             yield_requested: false,
@@ -1813,7 +1820,7 @@ impl Interpreter {
             let step = if process.kind.is_shell() {
                 self.run_speculative(heap, process, &mut left)
             } else if process.txn.is_some() {
-                self.run_mode::<transactions::InAttempt>(heap, process, &mut left)
+                self.run_in_attempt(heap, process, &mut left)
             } else if self.world.level0() {
                 self.run_level0(heap, process, &mut left)
             } else if self.world.jit() {
@@ -1821,7 +1828,7 @@ impl Interpreter {
                 // runs in `run_jit`, compiled code where it can; one test of the session's flag.
                 // After Level 0's test, so that a Level 0 session runs no compiled code (D.4 (b),
                 // slice WS-J4; `tests/jit.rs`' `a_level0_session_runs_no_compiled_code`).
-                self.run_jit(heap, process, &mut left)
+                self.run_jit::<mt_authority::Plain>(heap, process, &mut left)
             } else {
                 self.run_mode::<mt_authority::Plain>(heap, process, &mut left)
             };
@@ -1830,6 +1837,34 @@ impl Interpreter {
                 other => return other,
             }
         }
+    }
+
+    /// The steps of a process inside a transaction's attempt ([`transactions::InAttempt`]; ADR-019
+    /// C.1), at most `left` of them, giving back in `left` what they left unspent — `run_mode`'s
+    /// shape, so that a caller that clamps the attempt's budget (the TESSERA branch's
+    /// `Transaction stepLimit:during:`, ADR-036 D.3) calls it where it called `run_mode` —:
+    /// with the session's JIT on, outside Level 0 (D.4 (b)) and where the templates compile the
+    /// mode ([`mt_jit::COMPILES_IN_ATTEMPT`]), through `run_jit::<InAttempt>`, compiled
+    /// `InAttempt` code where it can (ADR-036 D.3; slice WS-J3b1), else interpreted. Compiled code
+    /// overshoots `left` by at most one straight-line run, to the first poll past it, and leaves
+    /// 0 then (B.3). Out of line, as `run_speculative` is, so that `run_for`'s loop keeps its
+    /// layout (the review's note 9). A step whose `Process.txn` a test set without a record runs
+    /// interpreted.
+    #[inline(never)]
+    pub(crate) fn run_in_attempt(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        left: &mut u32,
+    ) -> Step {
+        if mt_jit::COMPILES_IN_ATTEMPT
+            && self.world.jit()
+            && !self.world.level0()
+            && process.attempt.is_some()
+        {
+            return self.run_jit::<transactions::InAttempt>(heap, process, left);
+        }
+        self.run_mode::<transactions::InAttempt>(heap, process, left)
     }
 
     /// The steps of a speculative attempt's shell (ADR-022 C.4; [`transactions::Speculative`]),

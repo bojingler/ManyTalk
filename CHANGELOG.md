@@ -179,6 +179,29 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   (`MANYTALK_JIT_STATS`' `compiled=0`), while the same doits compile under `--jit on` alone; a
   seeded change that tests the JIT first fails both. `docs/cli.md` says what the two flags do
   together; ADR-022 and ADR-028 record the decision. No code path changed.
+- **The JIT compiles code inside a transaction's attempt, on arm64, behind `--jit on`** (ADR-036
+  D.3 and F's J3, its second part; slice WS-J3b1). A method is compiled once per mode it runs in —
+  `Plain` outside attempts, `InAttempt` inside —, each compilation a code-table entry of its own,
+  and the mode is part of every stamp compiled code trusts: bit 31 of a frame's code field, which
+  a flush count leaves free, marks `InAttempt` code, so that a turn looks up again a frame stamped
+  in the other mode and a compiled return into a caller of the other mode exits (B.10 amended).
+  `run_for` sends an attempt's quanta to `run_in_attempt`, which runs `run_jit::<InAttempt>` with
+  the session's JIT on, outside Level 0 and where the templates compile the mode — macOS on arm64;
+  Windows on x86-64 runs attempts interpreted until slice J3b2 —, else the attempt's own
+  interpreter; a quantum whose process enters or leaves an attempt without a mode switch ends and
+  is dispatched again, and a worker without its JIT runs the mode's own interpreter, never
+  `Plain`'s. `InAttempt` code sends through the interpreter's send in the attempt's mode — the
+  code epoch compared first (ADR-019 B.10), the effect gate on primitives (H.1) —, and leaves the
+  stores into instance variables and outer temporaries, the global reads and the backward jumps to
+  the interpreter, which takes over at the next instruction. Debug builds assert at every entry
+  into compiled code, and wherever a helper goes on in it, that the process is inside an attempt
+  exactly when the code is `InAttempt` code. `MANYTALK_JIT_STATS` counts `attempt_compiled` and
+  `attempt_entries`. Tests: the JIT's doits inside attempts (rollbacks, `atomicNested:` layers, a
+  non-local return out of one) answer, count their steps and survive collections as the
+  interpreter; the reference executor and a worker without its JIT run attempts interpreted;
+  `atomic:` sent from compiled code goes back to `run_for`; a code change retries an attempt
+  running compiled code; a Level 0 session still runs no compiled code; and the mode bit's unit
+  tests and a seeded `Plain` entry inside an attempt, which the assertion stops.
 
 ### Changed
 

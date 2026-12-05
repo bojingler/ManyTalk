@@ -44,10 +44,10 @@ use mt_process::{Frame, FrameKind, FrameStack, Marker};
 
 use crate::a64::{Asm, Cond, Label, R, SP, bitmask_imm};
 use crate::{
-    ContTable, Ctx, EXIT_BUDGET, EXIT_CAUSES, EXIT_FATAL, EXIT_STEP_BOOL, EXIT_STEP_CONTEXT,
-    EXIT_STEP_INSTR, EXIT_STEP_MISS, EXIT_STEP_NONLOCAL, EXIT_STEP_POLL, EXIT_STEP_RETURN,
-    EXIT_STEP_SEND, EXIT_STEP_STORE, EXIT_STRESS, Helpers, IMMEDIATE_KEY, IcEntry, NO_SITE,
-    SUPER_KEY, SendKind,
+    CodeMode, ContTable, Ctx, EXIT_BUDGET, EXIT_CAUSES, EXIT_FATAL, EXIT_STEP_BOOL,
+    EXIT_STEP_CONTEXT, EXIT_STEP_INSTR, EXIT_STEP_MISS, EXIT_STEP_NONLOCAL, EXIT_STEP_POLL,
+    EXIT_STEP_RETURN, EXIT_STEP_SEND, EXIT_STEP_STORE, EXIT_STRESS, Helpers, IMMEDIATE_KEY,
+    IcEntry, NO_SITE, SUPER_KEY, SendKind,
 };
 
 const CTX: R = R(19);
@@ -189,6 +189,9 @@ pub enum CompileError {
     /// The region or its table is full, or still flushing (A.4): the method stays uncompiled and
     /// a flush is asked for.
     RegionFull,
+    /// The architecture's templates do not compile the mode (x86-64's `InAttempt` until slice
+    /// WS-J3b2): the entry runs interpreted.
+    Unsupported,
 }
 
 /// A compiled method's code, its offsets relative to its first byte.
@@ -434,6 +437,8 @@ struct Cx {
     exit: usize,
     helper: usize,
     stress: bool,
+    /// The mode the code is compiled for (slice WS-J3b1).
+    mode: CodeMode,
     pending: u32,
     /// The code's reserve: its deepest point plus one, which helper calls write into the context.
     reserve: u32,
@@ -774,8 +779,16 @@ impl Cx {
     /// the callee's frame record pushed and a jump to its code; else the send helper.
     fn send(&mut self, next: u32, ordinal: u32, site: u32, kind: SendKind, arity: u32, depth: u32) {
         self.send_frame(next, ordinal);
-        let slow = self.a.label();
         let done = self.a.label();
+        if self.mode == CodeMode::InAttempt {
+            // Slice WS-J3b1, its first part: `InAttempt` code sends through the helper alone, the
+            // interpreter's `send_for_jit::<InAttempt>` comparing the attempt's code epoch first
+            // (ADR-019 B.10), no inline cache read or filled.
+            self.send_helper(kind, arity, NO_SITE, depth - arity, done);
+            self.a.bind(done);
+            return;
+        }
+        let slow = self.a.label();
         let sup = matches!(kind, SendKind::Super(_));
         // The cache's slot.
         let a = &mut self.a;
@@ -1207,6 +1220,26 @@ fn exit_cause(ins: &Instruction, temps: usize, literals: usize) -> Option<u32> {
     }
 }
 
+/// The instructions `InAttempt` code leaves to the interpreter (slice WS-J3b1, its first part),
+/// with their exit's cause: where `step::<InAttempt>` does more than `step::<Plain>` — the code
+/// epoch compared at a backward jump and at a sealed binding's read (ADR-019 B.10), an owned
+/// store through the attempt's ownership test and undo log (C.2, C.3) —, executed by the
+/// interpreter's `step::<InAttempt>`. Every one is followed by an entry point (`can_miss`, a
+/// backward jump's target), so compiled code takes the next instruction over at once.
+fn attempt_exit(ins: &Instruction) -> Option<u32> {
+    use Instruction as I;
+    matches!(
+        ins,
+        I::JumpBackward(_)
+            | I::PushGlobal(_)
+            | I::StoreReceiverVariable(_)
+            | I::PopStoreReceiverVariable(_)
+            | I::StoreOuterTemporary { .. }
+            | I::PopStoreOuterTemporary { .. }
+    )
+    .then_some(EXIT_STEP_INSTR)
+}
+
 /// Whether the instruction polls (B.3): `send`, `superSend`, `sendSpecial`, `jumpBackward`.
 fn is_poll(ins: &Instruction) -> bool {
     use Instruction as I;
@@ -1372,9 +1405,9 @@ pub(crate) fn tables(
     (entries, conts)
 }
 
-/// Compiles `info`'s bytecodes; `stress` compiles B.1's exit stress (every entry point exits once
-/// before it runs), `exit` is the trampoline's exit, `helper` the helper trampoline, `sites` the
-/// first send site's number in the inline caches.
+/// Compiles `info`'s bytecodes for `mode`; `stress` compiles B.1's exit stress (every entry point
+/// exits once before it runs), `exit` is the trampoline's exit, `helper` the helper trampoline,
+/// `sites` the first send site's number in the inline caches.
 #[cfg_attr(target_arch = "x86_64", allow(dead_code))]
 pub(crate) fn compile(
     info: &MethodInfo<'_>,
@@ -1383,6 +1416,7 @@ pub(crate) fn compile(
     helper: usize,
     helpers: Helpers,
     sites: u32,
+    mode: CodeMode,
 ) -> Result<Output, CompileError> {
     use Instruction as I;
     debug_assert!(bitmask_imm(OFFSET_MASK).is_some());
@@ -1396,6 +1430,7 @@ pub(crate) fn compile(
         exit,
         helper,
         stress,
+        mode,
         pending: 0,
         reserve: max_depth + 1,
         stubs: Vec::new(),
@@ -1436,7 +1471,11 @@ pub(crate) fn compile(
             cx.a.bind(r);
             cx.resume[pc as usize] = Some(r);
         }
-        if let Some(cause) = an.exit_cause(&ins) {
+        if let Some(cause) = an.exit_cause(&ins).or_else(|| {
+            (mode == CodeMode::InAttempt)
+                .then(|| attempt_exit(&ins))
+                .flatten()
+        }) {
             let s = cx.step_stub(pc, cause);
             cx.a.b(s);
             cx.pending = 0;
@@ -1829,6 +1868,7 @@ mod tests {
             exit: 0,
             helper: 0,
             stress: false,
+            mode: CodeMode::Plain,
             pending: 0,
             reserve: 1,
             stubs: Vec::new(),

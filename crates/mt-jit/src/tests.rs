@@ -11,11 +11,11 @@ use mt_process::{Frame, FrameKind, Marker, NativeKind};
 
 use super::compile::{self, MethodInfo, Output};
 use super::compile_x64;
-use super::{CompileError, Helpers};
+use super::{CodeMode, CompileError, Helpers};
 
 /// A template set's compiler (`compile.rs`'s and `compile_x64.rs`'s `compile`).
 type CompileFn =
-    fn(&MethodInfo<'_>, bool, usize, usize, Helpers, u32) -> Result<Output, CompileError>;
+    fn(&MethodInfo<'_>, bool, usize, usize, Helpers, u32, CodeMode) -> Result<Output, CompileError>;
 
 /// Both template sets, with the bytes of a branch to a label (an entry point's stress exit).
 const ARCHITECTURES: [(&str, CompileFn, u32); 2] = [
@@ -202,7 +202,7 @@ fn the_entry_points_are_b1s_with_their_depths() {
         literals: 1,
     };
     for (arch, compile, branch) in ARCHITECTURES {
-        let out = compile(&info, false, 0x1000, 0x2000, helpers(), 0).unwrap();
+        let out = compile(&info, false, 0x1000, 0x2000, helpers(), 0, CodeMode::Plain).unwrap();
         let pcs: Vec<(u32, u32)> = out.entries.iter().map(|e| (e.pc, e.depth)).collect();
         let decoded: Vec<u32> = {
             let mut pcs = Vec::new();
@@ -236,7 +236,7 @@ fn the_entry_points_are_b1s_with_their_depths() {
             assert_eq!(c.entry, e.entry);
         }
         // Under the stress each entry's resumption lies past its stress exit.
-        let stressed = compile(&info, true, 0x1000, 0x2000, helpers(), 0).unwrap();
+        let stressed = compile(&info, true, 0x1000, 0x2000, helpers(), 0, CodeMode::Plain).unwrap();
         assert!(
             stressed
                 .entries
@@ -262,7 +262,7 @@ fn unverified_and_unresolved_code_is_refused() {
         // A pop of nothing.
         let code = bytecodes(&[I::Pop, I::ReturnMethod]);
         assert_eq!(
-            compile(&info(&code), false, 0, 0, helpers(), 0).err(),
+            compile(&info(&code), false, 0, 0, helpers(), 0, CodeMode::Plain).err(),
             Some(CompileError::Unverified)
         );
         // Depths that disagree where two paths meet: true jumps over a push.
@@ -274,17 +274,17 @@ fn unverified_and_unresolved_code_is_refused() {
             I::ReturnMethod,
         ]);
         assert_eq!(
-            compile(&info(&code), false, 0, 0, helpers(), 0).err(),
+            compile(&info(&code), false, 0, 0, helpers(), 0, CodeMode::Plain).err(),
             Some(CompileError::Unverified)
         );
         // A jump past the end.
         let code = bytecodes(&[I::Jump(200), I::PushNil, I::ReturnMethod]);
         assert_eq!(
-            compile(&info(&code), false, 0, 0, helpers(), 0).err(),
+            compile(&info(&code), false, 0, 0, helpers(), 0, CodeMode::Plain).err(),
             Some(CompileError::Unresolved)
         );
         assert_eq!(
-            compile(&info(&[]), false, 0, 0, helpers(), 0).err(),
+            compile(&info(&[]), false, 0, 0, helpers(), 0, CodeMode::Plain).err(),
             Some(CompileError::Undecodable)
         );
     }
@@ -537,8 +537,24 @@ fn both_architectures_give_every_method_the_same_entry_points() {
             literals: usize::from(literals),
         };
         let (exit, helper) = (0x7F00_1000_0040, 0x7F00_1000_0100);
-        let arm = compile::compile(&info, stress, exit, helper, helpers(), sites);
-        let x64 = compile_x64::compile(&info, stress, exit, helper, helpers(), sites);
+        let arm = compile::compile(
+            &info,
+            stress,
+            exit,
+            helper,
+            helpers(),
+            sites,
+            CodeMode::Plain,
+        );
+        let x64 = compile_x64::compile(
+            &info,
+            stress,
+            exit,
+            helper,
+            helpers(),
+            sites,
+            CodeMode::Plain,
+        );
         let (arm, x64) = match (arm, x64) {
             (Ok(arm), Ok(x64)) => (arm, x64),
             (arm, x64) => {
@@ -781,6 +797,26 @@ fn the_x64_golden_listing_holds() {
     }
 }
 
+/// The flush counts leave the mode's bit free (slice WS-J3b1; ADR-036 B.10 as amended): a raw
+/// value of the process-wide counter gives its bits below [`crate::MODE_BIT`], none for 0, so the
+/// counter wraps through the bit — the review's note 8: no loop skips half the range — and no
+/// count ever reads as an `InAttempt` stamp of another.
+#[test]
+fn a_flush_count_never_carries_the_mode_bit() {
+    use crate::{MODE_BIT, flush_count_of};
+    assert_eq!(flush_count_of(0), None);
+    assert_eq!(flush_count_of(5), Some(5));
+    assert_eq!(
+        flush_count_of(MODE_BIT),
+        None,
+        "the wrap through the bit skips 0"
+    );
+    assert_eq!(flush_count_of(MODE_BIT | 7), Some(7));
+    assert_eq!(flush_count_of(u32::MAX), Some(MODE_BIT - 1));
+    assert_eq!(CodeMode::Plain.bit(), 0);
+    assert_eq!(CodeMode::InAttempt.bit(), MODE_BIT);
+}
+
 /// The tests that run compiled code: where the JIT compiles, macOS on arm64 and Windows on
 /// x86-64 (slice WS-J2a).
 #[cfg(any(
@@ -797,7 +833,9 @@ mod running {
 
     use std::sync::atomic::AtomicU64;
 
-    use crate::{EXIT_RESULT, EXIT_STEP_CONTEXT, Jit, Lookup, MethodInfo, Region, Runtime, View};
+    use crate::{
+        CodeMode, EXIT_RESULT, EXIT_STEP_CONTEXT, Jit, Lookup, MethodInfo, Region, Runtime, View,
+    };
 
     /// A safe runtime as a careless one might be (the review of slice WS-J1a): its `create_block`
     /// keeps the frame and the operand count the shim checks, but may replace the value stack's
@@ -838,10 +876,111 @@ mod running {
 
     /// A table entry of `hash` (no runtime half compares it).
     fn add(jit: &mut Jit, hash: u32) -> u32 {
-        match jit.find_or_add(hash, |_| false, |_| true) {
+        add_in(jit, hash, CodeMode::Plain)
+    }
+
+    /// A new table entry of `hash` in `mode`.
+    fn add_in(jit: &mut Jit, hash: u32, mode: CodeMode) -> u32 {
+        match jit.find_or_add(hash, mode, |_| false, |_| true) {
             Lookup::Found(idx) => idx,
             other => panic!("{other:?}"),
         }
+    }
+
+    /// The entry of `hash` in `mode`, found where the mode's index holds one of the hash (any
+    /// entry of it accepted), else added.
+    fn find_in(jit: &mut Jit, hash: u32, mode: CodeMode) -> u32 {
+        match jit.find_or_add(hash, mode, |_| true, |_| true) {
+            Lookup::Found(idx) => idx,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// `bytecodes` compiled into entry `idx`.
+    fn compile_into(jit: &mut Jit, idx: u32, bytecodes: &[u8]) {
+        let info = MethodInfo {
+            bytecodes,
+            num_temps: 0,
+            num_args: 0,
+            literals: 1,
+        };
+        jit.compile(idx, &info).unwrap();
+    }
+
+    /// A method compiled once per mode it runs in (ADR-036 D.3; slice WS-J3b1): its entry of one
+    /// mode is never the other's — a lookup that accepts any entry of the hash finds the mode's
+    /// own —, each compiled for its mode, its entry points of that mode.
+    #[test]
+    fn a_method_has_an_entry_of_its_own_in_each_mode() {
+        let region = Region::new(1 << 20, false).expect("a code region");
+        let mut jit = Jit::new(region);
+        let plain = find_in(&mut jit, 42, CodeMode::Plain);
+        let attempt = find_in(&mut jit, 42, CodeMode::InAttempt);
+        assert_ne!(plain, attempt, "one entry per mode");
+        assert_eq!(find_in(&mut jit, 42, CodeMode::Plain), plain);
+        assert_eq!(find_in(&mut jit, 42, CodeMode::InAttempt), attempt);
+        let mut code = Vec::new();
+        Instruction::PushNil.encode(&mut code);
+        Instruction::ReturnMethod.encode(&mut code);
+        compile_into(&mut jit, plain, &code);
+        let attempt_compiles = compile_attempt(&mut jit, attempt, &code);
+        assert_eq!(jit.entry(plain, 0, false).unwrap().mode(), CodeMode::Plain);
+        let stats = jit.take_stats();
+        assert_eq!(stats.compiled, if attempt_compiles { 2 } else { 1 });
+        if attempt_compiles {
+            assert_eq!(
+                jit.entry(attempt, 0, false).unwrap().mode(),
+                CodeMode::InAttempt
+            );
+            assert_eq!(stats.attempt_compiled, 1);
+        } else {
+            assert!(jit.entry(attempt, 0, false).is_none(), "refused");
+        }
+        // Another worker of the region mirrors each entry in its mode.
+        let mut other = Jit::new(std::sync::Arc::clone(jit.region()));
+        assert_eq!(find_in(&mut other, 42, CodeMode::Plain), plain);
+        assert_eq!(find_in(&mut other, 42, CodeMode::InAttempt), attempt);
+    }
+
+    /// `code` compiled into `idx`, an entry of the `InAttempt` mode: whether the templates compile
+    /// the mode ([`crate::COMPILES_IN_ATTEMPT`]; x86-64's refuse it until slice WS-J3b2).
+    fn compile_attempt(jit: &mut Jit, idx: u32, code: &[u8]) -> bool {
+        let info = MethodInfo {
+            bytecodes: code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 1,
+        };
+        let compiled = jit.compile(idx, &info);
+        assert_eq!(compiled.is_ok(), crate::COMPILES_IN_ATTEMPT, "{compiled:?}");
+        if let Err(e) = compiled {
+            assert_eq!(e, crate::CompileError::Unsupported);
+        }
+        compiled.is_ok()
+    }
+
+    /// The review's finding 6 of slice WS-J3b1, the turn's half: a frame's code field stamped for
+    /// one mode names no code of the other — an `InAttempt` turn looks a `Plain`-stamped frame up
+    /// again, and the reverse —, nor any code after a flush.
+    #[test]
+    fn a_frame_stamped_in_one_mode_is_looked_up_again_in_the_other() {
+        let region = Region::new(1 << 20, false).expect("a code region");
+        let mut jit = Jit::new(region);
+        jit.sync();
+        assert_ne!(jit.stamp(CodeMode::Plain), jit.stamp(CodeMode::InAttempt));
+        let mut frame = Frame::new(FrameKind::Method, Oop::NULL, 1, 0, Oop::NULL);
+        assert_eq!(jit.current(&frame, CodeMode::Plain), None, "never stamped");
+        assert_eq!(jit.current(&frame, CodeMode::InAttempt), None);
+        frame.jit_index = 3;
+        frame.jit_flush = jit.stamp(CodeMode::Plain);
+        assert_eq!(jit.current(&frame, CodeMode::Plain), Some(3));
+        assert_eq!(jit.current(&frame, CodeMode::InAttempt), None);
+        frame.jit_flush = jit.stamp(CodeMode::InAttempt);
+        assert_eq!(jit.current(&frame, CodeMode::InAttempt), Some(3));
+        assert_eq!(jit.current(&frame, CodeMode::Plain), None);
+        jit.flush();
+        assert_eq!(jit.current(&frame, CodeMode::InAttempt), None, "flushed");
+        assert_eq!(jit.stamp(CodeMode::Plain) & crate::MODE_BIT, 0);
     }
 
     /// `createBlock` then `pushes` pushes and `pushThisContext` (an exit), run on a frame of no
@@ -1108,7 +1247,7 @@ mod running {
         assert_ne!(region.flush_count(), before, "the count advanced");
         assert_eq!(region.entries(), 0, "the table emptied");
         assert_eq!(
-            a.find_or_add(2, |_| false, |_| true),
+            a.find_or_add(2, crate::CodeMode::Plain, |_| false, |_| true),
             Lookup::Full,
             "no entry, no compilation, while a worker may run the old code"
         );
@@ -1451,6 +1590,126 @@ mod running {
             crate::thread_token(),
             "the helper claimed the JIT for this thread again"
         );
+    }
+
+    /// A runtime whose send activates a method of no temporaries and whose `top_entry` answers
+    /// entry `callee`'s code at `pc` 0, as `jit_entry` answers a callee's.
+    struct Linker {
+        heap: Heap,
+        epoch: AtomicU64,
+        callee: u32,
+    }
+
+    impl Runtime for Linker {
+        fn view(&mut self) -> Option<View<'_>> {
+            let int = |v| Oop::small_integer(v).unwrap();
+            Some(View {
+                heap: self.heap.jit_view()?,
+                nil: int(0),
+                true_object: int(1),
+                false_object: int(2),
+                methods: &[],
+                code_epoch: &self.epoch,
+            })
+        }
+
+        fn create_block(&mut self, _: &mut Process, _: u32) -> bool {
+            false
+        }
+
+        fn send(
+            &mut self,
+            process: &mut Process,
+            _: crate::SendKind,
+            _: u32,
+        ) -> crate::SendOutcome {
+            let base = process.stack.len();
+            let receiver = process.stack[base - 1];
+            process
+                .frames
+                .push(Frame::new(FrameKind::Method, Oop::NULL, base, 0, receiver));
+            crate::SendOutcome::Went(None)
+        }
+
+        fn top_entry(&mut self, jit: &mut Jit, _: &mut Process) -> Option<crate::EntryPoint> {
+            jit.entry(self.callee, 0, false)
+        }
+    }
+
+    /// A caller C (`pushSelf`, `send`, `pushThisContext`) and a callee P (`pushNil`,
+    /// `returnMethod`) compiled in `mode`, C's frame stamped for `stamped`, run from C's entry for
+    /// a process inside an attempt exactly when `mode` is `InAttempt`: the exit's cause and the
+    /// frames left.
+    fn return_into(mode: CodeMode, stamped: CodeMode) -> (u32, usize) {
+        let region = Region::new(1 << 20, false).expect("a code region");
+        let mut jit = Jit::new(region);
+        let mut c = Vec::new();
+        Instruction::PushSelf.encode(&mut c);
+        Instruction::Send {
+            selector: 0,
+            arity: 0,
+        }
+        .encode(&mut c);
+        Instruction::PushThisContext.encode(&mut c);
+        let mut p = Vec::new();
+        Instruction::PushNil.encode(&mut p);
+        Instruction::ReturnMethod.encode(&mut p);
+        let c_idx = add_in(&mut jit, 1, mode);
+        let p_idx = add_in(&mut jit, 2, mode);
+        compile_into(&mut jit, c_idx, &c);
+        compile_into(&mut jit, p_idx, &p);
+        let at = jit.entry(c_idx, 0, false).unwrap();
+        assert_eq!(at.mode(), mode);
+        let receiver = Oop::small_integer(1).unwrap();
+        let mut process = Process::new(
+            1,
+            receiver,
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        );
+        if mode == CodeMode::InAttempt {
+            process.txn = Some(mt_core::AttemptId(1));
+        }
+        process.stack.push(receiver);
+        let mut caller = Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver);
+        caller.jit_index = c_idx;
+        caller.jit_flush = jit.stamp(stamped);
+        process.frames.push(caller);
+        let mut rt = Linker {
+            heap: Heap::new(HeapConfig::default()),
+            epoch: AtomicU64::new(0),
+            callee: p_idx,
+        };
+        let (cause, _) = jit.run(&mut process, &mut rt, at, 1_000_000).unwrap();
+        (cause, process.frames.len())
+    }
+
+    /// The review's finding 6 of slice WS-J3b1, the linked return's half: compiled code returns
+    /// into its caller's code only where the caller's frame carries the running code's stamp, its
+    /// mode's bit included — a return of `InAttempt` code into a `Plain`-stamped caller exits to
+    /// the interpreter's return, and the reverse —, so no linked return joins code of two modes.
+    #[test]
+    fn a_compiled_return_into_a_caller_of_the_other_mode_exits() {
+        use CodeMode::{InAttempt, Plain};
+        let linked = (EXIT_STEP_CONTEXT, 1);
+        let exited = (crate::EXIT_STEP_RETURN, 2);
+        assert_eq!(return_into(Plain, Plain), linked, "linked: Plain");
+        assert_eq!(
+            return_into(Plain, InAttempt),
+            exited,
+            "a caller stamped InAttempt"
+        );
+        if crate::COMPILES_IN_ATTEMPT {
+            assert_eq!(
+                return_into(InAttempt, InAttempt),
+                linked,
+                "linked: InAttempt"
+            );
+            assert_eq!(
+                return_into(InAttempt, Plain),
+                exited,
+                "a caller stamped Plain"
+            );
+        }
     }
 
     /// The region's unwind data on Windows on x86-64 (ADR-036's notes of slice WS-J2b, the

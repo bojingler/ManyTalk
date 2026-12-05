@@ -601,14 +601,20 @@ slices WS-J1a and WS-J1b) says whether the session runs compiled code. Without i
   or through the interpreter's own send (a primitive, a marker method such as `ensure:`,
   `doesNotUnderstand:`), the code of a method or block it activates entered at once; a return
   pops its frame and goes on in its caller's code. `thisContext`, a non-local return and the global
-  stores stay the interpreter's (A.5). **`on` needs
+  stores stay the interpreter's (A.5). Since slice J3b1 code inside a transaction's attempt
+  (`Transaction atomic:`) runs compiled too on macOS on arm64, in a mode of its own (D.3): a
+  method is compiled once for outside attempts and once for inside, and no code of one runs in the
+  other; its sends go through the interpreter's own send in the attempt's mode, and its stores into
+  instance variables and outer temporaries, its global reads and its backward jumps are the
+  interpreter's for now. On Windows on x86-64 an attempt runs interpreted until slice J3b2.
+  **`on` needs
   the parallel executor** (`--parallel` or `--workers N`): with the reference executor, the default
   or `--reference`, it is a usage error ("`--jit on` needs the parallel executor …"), since the
   reference executor stays the interpreter and the oracle (B.8); there `MANYTALK_JIT=on` is
   ignored. **Level 0 stays interpreted** (D.4 (b), D164; slice WS-J4): beside `--level0` or
   `--level0=broad` the session runs with no compiled code and no notice of its own — every
-  process of a Level 0 session runs in Level 0's modes or an attempt's, which the JIT does not
-  compile —, and `MANYTALK_JIT_STATS` counts `compiled=0`; where the system gives no code region
+  process of a Level 0 session runs in Level 0's modes, which the JIT does not compile, or in an
+  attempt, which runs interpreted under Level 0 —, and `MANYTALK_JIT_STATS` counts `compiled=0`; where the system gives no code region
   (Linux, for one; below) the notice that the JIT is off still appears.
 
 What it changes for a program: nothing it may observe — the answers, the exceptions and the step
@@ -627,9 +633,11 @@ flush's test. `MANYTALK_JIT_STRESS=exit`, a test setting, makes every entry poin
 — every poll and every continuation after a send among them — exit once before it runs (B.1's
 exit stress). `MANYTALK_JIT_STATS` names a file (or `1` or `stderr`) to which the command appends,
 as it returns, one line of the JIT's counts — methods compiled and refused, entries, the sends
-made through the interpreter, inline caches filled, flushes, exits by cause and, since slice
-WS-J1c, the collections `MANYTALK_GC_STRESS` forced (`jit-stats: <the command line>: compiled=…
-exit_step_return=… gc_stress=…`) —, a reading beside the measurements (ADR-036 E.5) and what
+made through the interpreter, inline caches filled, flushes, since slice WS-J3b1 the methods
+compiled for attempts and the entries into their code (`attempt_compiled`, `attempt_entries`),
+exits by cause and, since slice WS-J1c, the collections `MANYTALK_GC_STRESS` forced
+(`jit-stats: <the command line>: compiled=… attempt_entries=… exit_step_return=… gc_stress=…`)
+—, a reading beside the measurements (ADR-036 E.5) and what
 `scripts/check.sh`'s JIT gates read to know a run's settings took effect, nothing a program
 observes.
 

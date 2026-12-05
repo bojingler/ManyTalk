@@ -784,11 +784,14 @@ impl Interpreter {
         Ok(SendTarget { class, cacheable })
     }
 
-    /// The JIT's send (ADR-036 A.5, B.6; slice WS-J1b): `send_at::<Plain>`'s, through the same
-    /// prelude, lookup and activation, answering beside its step whether an inline cache may
+    /// The JIT's send (ADR-036 A.5, B.6; slice WS-J1b): `send_at::<M>`'s for compiled code of
+    /// mode `M` — `Plain`, and since slice WS-J3b1 `InAttempt` (D.3), whose send compares the
+    /// attempt's code epoch first and retries the attempt where code changed (ADR-019 B.10), and
+    /// whose primitives pass the effect gate and run their `fun_in_attempt` (H.1) —, through the
+    /// same prelude, lookup and activation, answering beside its step whether an inline cache may
     /// record the resolution — a compiled method without a primitive or a marker
     /// (`Resolved::Body`), its receiver one the prelude did nothing to.
-    pub(crate) fn send_for_jit(
+    pub(crate) fn send_for_jit<M: Mode>(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -796,9 +799,14 @@ impl Interpreter {
         arity: usize,
         lookup_class: Option<Oop>,
     ) -> (Step, bool) {
+        debug_assert!(M::JIT.is_some(), "a compiled mode's send");
         // The measuring build `interp-stats` (slice WS-J0A): every send.
         #[cfg(feature = "interp-stats")]
         crate::interp_stats::count(crate::interp_stats::Counter::Sends);
+        // `send_at`'s first test (B.10): the retry answers `Step::ModeSwitch`, which ends the run.
+        if M::IN_ATTEMPT && self.code_changed(process) {
+            return (self.retry_attempt(heap, process, RetryWait::None), false);
+        }
         let base = process.stack.len() - arity;
         let target = match self.send_prelude(heap, process, arity, lookup_class) {
             Ok(target) => target,
@@ -810,12 +818,12 @@ impl Interpreter {
         };
         let Some((method, resolved)) = found else {
             return (
-                self.does_not_understand::<Plain>(heap, process, selector, arity),
+                self.does_not_understand::<M>(heap, process, selector, arity),
                 false,
             );
         };
         let cacheable = target.cacheable && resolved == Resolved::Body;
-        let step = self.send_found::<Plain>(
+        let step = self.send_found::<M>(
             heap,
             process,
             selector,

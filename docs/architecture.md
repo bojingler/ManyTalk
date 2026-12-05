@@ -48,7 +48,7 @@ carries the kernel written in ManyTalk, built from `corpus/` (§8): among it the
 (`Kernel-Compiler`, §6), `PackageManager`, the one writer of code modification (§6, §9), and the
 web tools with their server (§9).
 
-The JIT (ADR-036; slices WS-J1a, WS-J1b, WS-J1c and WS-J2a; `--jit on`, off by default). `mt-jit`
+The JIT (ADR-036; slices WS-J1a, WS-J1b, WS-J1c, WS-J2a and WS-J3b1; `--jit on`, off by default). `mt-jit`
 compiles a method's or block's bytecodes into arm64 code on macOS and x86-64 code on Windows by
 templates that run on the interpreter's own frame records and value stack, so that every exit leaves
 an interpreter frame at a `pc` and the interpreter takes over there (B.1); `mt-interp`'s `run_jit`,
@@ -62,6 +62,13 @@ and pushes the callee's frame record and jumps into its code; on a miss it calls
 own send (`send_prelude`, the one function the interpreter's send and the caches' fill go through),
 entering the code of a frame the send pushed; a return pops its frame and jumps to its caller's
 continuation, which the worker finds in its own table by the send site the caller's record names.
+Since slice J3b1 code inside a transaction's attempt is compiled too, on arm64 (D.3): the mode is a
+compile-time parameter of the templates (`Plain`, `InAttempt`) as `M` is of `step::<M>`, a method
+compiled once per mode it runs in, each a code-table entry of its own, and bit 31 of a frame's code
+field marks `InAttempt` code, so that no stamp a send writes or a return trusts joins code of two
+modes; `run_for`'s attempts' arm (`run_in_attempt`) runs `run_jit::<InAttempt>`, whose sends go
+through the interpreter's send in the attempt's mode and whose owned stores, global reads and
+backward jumps are the interpreter's for now; on x86-64 an attempt runs interpreted until J3b2.
 The code lives in one region of `mt-platform`'s (`CodeRegion`: on macOS a `MAP_JIT` mapping, W^X per
 thread; on Windows one section mapped twice, writable for the compiler and executable for the
 workers, slice WS-J2a) with one code table shared by the workers (compiled once, published under the

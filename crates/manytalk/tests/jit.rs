@@ -254,16 +254,19 @@ fn stat(line: &str, name: &str) -> Option<u64> {
 /// session's quanta to Level 0's modes before it looks at the JIT —: the answers are the
 /// reference executor's, and `MANYTALK_JIT_STATS`' line counts nothing compiled, entered or
 /// stepped by the JIT, on one worker and on four, for a doit that sends Level 0's candidates,
-/// `perform:`, and creates processes (a future, `parallelCollect:`'s children). `--jit on` alone
-/// compiles the same doit where the JIT compiles (macOS on arm64, Windows on x86-64).
+/// `perform:`, creates processes (a future, `parallelCollect:`'s children) and runs a loop inside
+/// an attempt (`run_for`'s attempts' arm, which tests Level 0 itself: slice WS-J3b1). `--jit on`
+/// alone compiles the same doit where the JIT compiles (macOS on arm64, Windows on x86-64), the
+/// attempt's `InAttempt` code where the templates compile the mode (arm64).
 #[test]
 fn a_level0_session_with_the_jit_on_runs_no_compiled_code() {
     let doit = "| a b | a := 30 factorial. b := 1071 gcd: 462. { a + b. [ (1 to: 3000) inject: 0 \
                 into: [ :x :y | x + y ] ] future value. 3 perform: #factorial. ((1 to: 4) \
-                parallelCollect: [ :i | (1 to: 300) inject: i into: [ :x :y | x + y ] ]) asArray }";
+                parallelCollect: [ :i | (1 to: 300) inject: i into: [ :x :y | x + y ] ]) asArray. \
+                Transaction atomic: [ | var s | s := 0. 1 to: 3000 do: [ :i | s := s + i ]. s ] }";
     let want = run(&[], &[], doit);
     assert_eq!(
-        want, "#(265252859812191058636308480000021 4501500 6 #(45151 45152 45153 45154))",
+        want, "#(265252859812191058636308480000021 4501500 6 #(45151 45152 45153 45154) 4501500)",
         "the reference executor"
     );
     let stats = std::env::temp_dir().join(format!("manytalk-jit-level0-{}", std::process::id()));
@@ -297,6 +300,15 @@ fn a_level0_session_with_the_jit_on_runs_no_compiled_code() {
             stat(&line, "compiled") > Some(10) && stat(&line, "entries") > Some(10),
             "--jit on alone compiles the doit: {line}"
         );
+        // Slice WS-J3b1: arm64's templates compile the attempt; x86-64's from WS-J3b2.
+        if cfg!(target_arch = "aarch64") {
+            assert!(
+                stat(&line, "attempt_entries") > Some(0),
+                "--jit on alone enters the attempt's InAttempt code: {line}"
+            );
+        } else {
+            assert_eq!(stat(&line, "attempt_entries"), Some(0), "{line}");
+        }
     }
 }
 

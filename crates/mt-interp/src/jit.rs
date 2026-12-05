@@ -22,8 +22,22 @@
 //! hits; **the flush** (A.4) runs here, at a turn's start, in a world stop, when the region asks
 //! for it. The reference executor never compiles (B.8): a worker of it runs interpreted whatever
 //! the session's setting says. Neither does a session under either Level 0 form (D.4 (b), slice
-//! WS-J4): `run_for` tests `World::level0` first, and `run_jit` is the only way into compiled code.
+//! WS-J4): `run_for` tests `World::level0` first — and its attempts' arm (`run_in_attempt`) tests
+//! it too, since `Process.txn` is tested before it —, and `run_jit` is the only way into compiled
+//! code.
+//!
+//! **The modes** (ADR-036 D.2, D.3; slice WS-J3b1). `run_jit::<M>` runs one mode, `Plain` or
+//! `InAttempt` ([`crate::transactions::Mode::JIT`]): its turns enter that mode's code alone — the
+//! code table's entry of the method in the mode, the frame's code field carrying the mode's bit
+//! ([`mt_jit::MODE_BIT`]) —, its interpreter steps are `step::<M>`, its helper's sends
+//! `send_for_jit::<M>`. Each turn first asks whether the process is still in the run's mode
+//! (`Process.txn`, and the attempt's record); where not — a step that began or ended an attempt
+//! without a mode switch, as a family member's hand-in does —, the run ends with
+//! `Step::ModeSwitch` and `run_for` dispatches again. Without a JIT (the reference executor, a
+//! run nested while the worker's JIT is taken out) the mode's own interpreter runs: `InAttempt`
+//! code is never run as `Plain`'s.
 
+use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -32,12 +46,13 @@ use mt_core::Oop;
 use mt_core::layout::{class_object, special_objects};
 use mt_heap::Heap;
 use mt_jit::{
-    EntryPoint, IcFill, Jit, Lookup, MethodInfo, Mirror, Runtime, SendKind, SendOutcome, Stats,
-    View,
+    CodeMode, EntryPoint, IcFill, Jit, Lookup, MethodInfo, Mirror, Runtime, SendKind, SendOutcome,
+    Stats, View,
 };
 use mt_process::{FrameKind, Process, ProcessState};
 
 use crate::runtime::{rt_bytes, rt_int, rt_slot, special};
+use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
 
 /// Whether every quantum merges its worker's counts into [`TOTALS`] ([`collect_stats`]).
@@ -111,20 +126,22 @@ const NO_ENTRY: u32 = u32::MAX;
 const FIRST_ENTRIES: usize = 256;
 
 impl Interpreter {
-    /// A `Plain` quantum through compiled code where it can (B.1): at each turn the top frame's
-    /// code and its entry point at the frame's `pc`, entered; else one interpreter step.
-    pub(crate) fn run_jit(
+    /// A quantum of mode `M` (`Plain` or `InAttempt`) through compiled code where it can (B.1):
+    /// at each turn the top frame's code in `M` and its entry point at the frame's `pc`, entered;
+    /// else one interpreter step of `M`. Without a JIT, `M`'s interpreter (the review's finding 1
+    /// of slice WS-J3b1: never `Plain`'s for an attempt).
+    pub(crate) fn run_jit<M: Mode>(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         left: &mut u32,
     ) -> Step {
         let Some(mut jit) = self.jit.take().or_else(|| self.make_jit()) else {
-            return self.run_mode::<mt_authority::Plain>(heap, process, left);
+            return self.run_mode::<M>(heap, process, left);
         };
         // B.6: a quantum's start synchronises with the code published since.
         jit.quantum();
-        let step = self.run_compiled(&mut jit, heap, process, left);
+        let step = self.run_compiled::<M>(&mut jit, heap, process, left);
         if COLLECT.load(Ordering::Relaxed) {
             let stats = jit.take_stats();
             TOTALS
@@ -152,7 +169,7 @@ impl Interpreter {
         Some(Box::new(Jit::new(region)))
     }
 
-    fn run_compiled(
+    fn run_compiled<M: Mode>(
         &mut self,
         jit: &mut Jit,
         heap: &mut Heap,
@@ -164,22 +181,32 @@ impl Interpreter {
             if *left == 0 {
                 return Step::Yield;
             }
+            // ADR-036 D.2 (slice WS-J3b1): the run is one mode. A step that began or ended an
+            // attempt answering `Continue` — a family member's hand-in clears `Process.txn` so
+            // (ADR-020 B.3) — ends it, and `run_for` dispatches again; so does an attempt's mode
+            // without its record (a test's `Process.txn` set by hand), which runs interpreted.
+            if M::IN_ATTEMPT != process.txn.is_some()
+                || (M::IN_ATTEMPT && process.attempt.is_none())
+            {
+                return Step::ModeSwitch;
+            }
             // A.4: the region asks for its flush, made here, outside compiled code.
             if jit.region().flush_wanted() {
                 self.jit_flush(jit, heap, process);
                 resume = false;
             }
             let at = if process.state == ProcessState::Runnable {
-                self.jit_entry(jit, heap, process, resume)
+                self.jit_entry::<M>(jit, heap, process, resume)
             } else {
                 None
             };
             resume = false;
             if let Some(at) = at {
-                let mut rt = Rt {
+                let mut rt = Rt::<M> {
                     interp: &mut *self,
                     heap: &mut *heap,
                     result: None,
+                    mode: PhantomData,
                 };
                 if let Some((cause, consumed)) = jit.run(process, &mut rt, at, i64::from(*left)) {
                     let result = rt.result.take();
@@ -218,7 +245,7 @@ impl Interpreter {
             }
             jit.stats_mut().interpreted += 1;
             *left -= 1;
-            match crate::exec::step::<mt_authority::Plain>(self, heap, process) {
+            match crate::exec::step::<M>(self, heap, process) {
                 Step::Continue => {}
                 other => return other,
             }
@@ -246,34 +273,44 @@ impl Interpreter {
         jit.sync();
     }
 
-    /// The entry point of the top frame's code at its `pc` (B.1's turn): the frame's code field
-    /// while it carries the region's flush count, else the code table by the method's identity
-    /// hash, the answer written into the frame (its continuation cleared: it belongs to the code
-    /// the field named before); the method compiled at its first activation, or its record
-    /// mirrored where another worker compiled it. `None` for a native frame, a method that cannot
-    /// be compiled, a `pc` that is no entry point.
-    pub(crate) fn jit_entry(
+    /// The entry point of the top frame's code in mode `M` at its `pc` (B.1's turn): the frame's
+    /// code field while it carries the region's flush count with `M`'s bit
+    /// ([`mt_jit::CodeMode::bit`]; slice WS-J3b1), else the code table by the method's identity
+    /// hash in `M`, the answer written into the frame (its continuation cleared: it belongs to
+    /// the code the field named before); the method compiled at its first activation in `M`, or
+    /// its record mirrored where another worker compiled it. A frame stamped in the other mode
+    /// reads as stale and is looked up again. `None` for a native frame, a method that cannot be
+    /// compiled, a `pc` that is no entry point.
+    pub(crate) fn jit_entry<M: Mode>(
         &mut self,
         jit: &mut Jit,
         heap: &mut Heap,
         process: &mut Process,
         resume: bool,
     ) -> Option<EntryPoint> {
+        let mode = M::JIT?;
+        // The seeded failure (debug builds): `InAttempt`'s look made in `Plain`'s table.
+        #[cfg(debug_assertions)]
+        let mode = if M::IN_ATTEMPT && self.jit_seed_plain_in_attempt {
+            CodeMode::Plain
+        } else {
+            mode
+        };
         jit.sync();
         let fi = process.frames.len().checked_sub(1)?;
         let f = process.frames[fi];
         if !matches!(f.kind, FrameKind::Method | FrameKind::Block) {
             return None;
         }
-        let idx = if f.jit_flush == jit.flush_count() {
-            f.jit_index
+        let idx = if let Some(idx) = jit.current(&f, mode) {
+            idx
         } else {
             let idx = self
-                .jit_entry_for(jit, heap, process, fi)
+                .jit_entry_for(jit, heap, process, fi, mode)
                 .unwrap_or(NO_ENTRY);
             let frame = &mut process.frames[fi];
             frame.jit_index = idx;
-            frame.jit_flush = jit.flush_count();
+            frame.jit_flush = jit.stamp(mode);
             frame.jit_cont = 0;
             frame.jit_cont_pc = u32::MAX;
             idx
@@ -292,16 +329,18 @@ impl Interpreter {
         jit.entry(idx, process.frames[fi].pc, resume)
     }
 
-    /// The code-table entry of frame `fi`'s method or block, added when absent with the method and
-    /// its bytecodes recorded in the world's weak array at the entry's index (B.2), the array
-    /// grown first where it has no room (an allocation: a GC point, after which the frame's
-    /// method is read again); `None` while the table is full or flushing.
+    /// The code-table entry of frame `fi`'s method or block in `mode`, added when absent with the
+    /// method and its bytecodes recorded in the world's weak array at the entry's index (B.2) —
+    /// the method's entry of each mode records it at its own index —, the array grown first where
+    /// it has no room (an allocation: a GC point, after which the frame's method is read again);
+    /// `None` while the table is full or flushing.
     fn jit_entry_for(
         &mut self,
         jit: &mut Jit,
         heap: &mut Heap,
         process: &mut Process,
         fi: usize,
+        mode: CodeMode,
     ) -> Option<u32> {
         loop {
             let code = process.frames[fi].code;
@@ -317,6 +356,7 @@ impl Interpreter {
                 let shared: &Heap = heap;
                 jit.find_or_add(
                     hash,
+                    mode,
                     |i| {
                         let k = 2 * i as usize;
                         k + 1 < len && shared.slot(array, k) == code
@@ -435,15 +475,16 @@ fn receiver_key(heap: &Heap, receiver: Oop) -> Option<u32> {
     }
 }
 
-/// The runtime's half for one entry into compiled code: the interpreter and the heap, and the
-/// step a helper ended the run with.
-struct Rt<'a> {
+/// The runtime's half for one entry into compiled code of mode `M`: the interpreter and the heap,
+/// and the step a helper ended the run with.
+struct Rt<'a, M> {
     interp: &'a mut Interpreter,
     heap: &'a mut Heap,
     result: Option<Step>,
+    mode: PhantomData<M>,
 }
 
-impl Rt<'_> {
+impl<M: Mode> Rt<'_, M> {
     /// The selector and the lookup class of the top frame's send `kind` (`exec`'s reading of the
     /// instructions).
     fn selector(&self, process: &Process, kind: SendKind) -> Result<(Oop, Option<Oop>), VmError> {
@@ -476,7 +517,7 @@ impl Rt<'_> {
     }
 }
 
-impl Runtime for Rt<'_> {
+impl<M: Mode> Runtime for Rt<'_, M> {
     fn view(&mut self) -> Option<View<'_>> {
         let methods = Oop::from_raw(self.interp.world.jit_methods.load(Ordering::Acquire));
         let methods = if methods.is_null() {
@@ -544,11 +585,21 @@ impl Runtime for Rt<'_> {
         let epoch = self.interp.code_epoch();
         let (step, cacheable) =
             self.interp
-                .send_for_jit(self.heap, process, selector, arity, lookup_class);
+                .send_for_jit::<M>(self.heap, process, selector, arity, lookup_class);
         match step {
             Step::Continue => {
                 if std::mem::take(&mut self.interp.yield_requested) {
                     self.result = Some(Step::Yield);
+                    return SendOutcome::Ended;
+                }
+                // ADR-036 D.2 (slice WS-J3b1): compiled code goes on in its own mode alone. A
+                // send that began or ended an attempt and answered `Continue` — main's answer
+                // `ModeSwitch` at every such send (`switched`), so this guards what may come —
+                // ends the run as `switched` would have.
+                if M::IN_ATTEMPT != process.txn.is_some()
+                    || (M::IN_ATTEMPT && process.attempt.is_none())
+                {
+                    self.result = Some(Step::ModeSwitch);
                     return SendOutcome::Ended;
                 }
                 SendOutcome::Went(key.filter(|_| cacheable).map(|key| IcFill { key, epoch }))
@@ -561,7 +612,7 @@ impl Runtime for Rt<'_> {
     }
 
     fn top_entry(&mut self, jit: &mut Jit, process: &mut Process) -> Option<EntryPoint> {
-        self.interp.jit_entry(jit, self.heap, process, false)
+        self.interp.jit_entry::<M>(jit, self.heap, process, false)
     }
 }
 
@@ -573,5 +624,23 @@ impl Interpreter {
     pub fn jit_forget(&mut self) {
         self.jit = None;
         self.jit_made = false;
+    }
+
+    /// Withholds this worker's JIT, as while it is taken out for a run nested in a helper call
+    /// (`make_jit` answers none until [`jit_forget`](Self::jit_forget)): `run_jit::<M>` runs `M`'s
+    /// interpreter (the review's finding 1 of slice WS-J3b1; a test's).
+    #[doc(hidden)]
+    pub fn jit_withhold(&mut self) {
+        self.jit = None;
+        self.jit_made = true;
+    }
+
+    /// The seeded failure of slice WS-J3b1's tests (debug builds alone): from now on the turns of
+    /// `run_jit::<InAttempt>` look the top frame's code up in the `Plain` mode, so that `Plain`
+    /// code would run inside an attempt — which the entry's assertion of the code's mode stops.
+    #[doc(hidden)]
+    #[cfg(debug_assertions)]
+    pub fn jit_seed_plain_in_attempt(&mut self) {
+        self.jit_seed_plain_in_attempt = true;
     }
 }

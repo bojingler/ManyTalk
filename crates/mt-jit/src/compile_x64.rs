@@ -40,9 +40,9 @@ use crate::compile::{
 use crate::x64::regs::*;
 use crate::x64::{Alu, Asm, Cond, Label, Mem, Reg, Shift, Size};
 use crate::{
-    ContTable, Ctx, EXIT_BUDGET, EXIT_CAUSES, EXIT_FATAL, EXIT_STEP_BOOL, EXIT_STEP_INSTR,
-    EXIT_STEP_MISS, EXIT_STEP_POLL, EXIT_STEP_RETURN, EXIT_STRESS, Helpers, IMMEDIATE_KEY, IcEntry,
-    NO_SITE, SUPER_KEY, SendKind,
+    CodeMode, ContTable, Ctx, EXIT_BUDGET, EXIT_CAUSES, EXIT_FATAL, EXIT_STEP_BOOL,
+    EXIT_STEP_INSTR, EXIT_STEP_MISS, EXIT_STEP_POLL, EXIT_STEP_RETURN, EXIT_STRESS, Helpers,
+    IMMEDIATE_KEY, IcEntry, NO_SITE, SUPER_KEY, SendKind,
 };
 
 const CTX: Reg = RBX;
@@ -1106,6 +1106,8 @@ impl Cx {
 }
 
 /// Compiles `info`'s bytecodes to x86-64 code (`compile.rs`'s `compile`, its arguments alike).
+/// The `Plain` mode alone until slice WS-J3b2: `InAttempt` is refused (`Unsupported`), and
+/// `mt-interp` sends no attempt here meanwhile ([`crate::COMPILES_IN_ATTEMPT`]).
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(crate) fn compile(
     info: &MethodInfo<'_>,
@@ -1114,7 +1116,11 @@ pub(crate) fn compile(
     helper: usize,
     helpers: Helpers,
     sites: u32,
+    mode: CodeMode,
 ) -> Result<Output, CompileError> {
+    if mode != CodeMode::Plain {
+        return Err(CompileError::Unsupported);
+    }
     compile_with(Asm::new(), info, stress, exit, helper, helpers, sites).map(|(out, _)| out)
 }
 
