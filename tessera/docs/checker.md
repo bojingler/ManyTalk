@@ -19,6 +19,7 @@ Smalltalk. It lives in `crates/mt-conformance`:
 | `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
 | `tests/tessera_model.rs` | the executable model of §7.8 for 0a, on `stateright` |
 | `tests/tessera_staging_model.rs` | the executable model of §7.8's staging progress (L2792–L2813) and its staging faults, on `stateright` (TM5) |
+| `tests/tessera_query_model.rs` | the executable model of §7.8's queries with declared dependencies and the joined query after a publication (L2810, L2811) and their faults, on `stateright` (TM5) |
 
 Scope: Phase 0a — one home in one group of three voters (or one), the operation specifications
 `stock-1` and `shop-1`, `maxBatch` a parameter (default 1); stale reads (§2.3); and from TM4, with
@@ -385,6 +386,50 @@ which a dependency fails (a reservation given out again, a timer that stops) sho
 each (L2784). Queries with declared dependencies (L2810, L2811), home batches, and the quantities of
 observations under load (L2804: `k`, the rounds of §2.3, "within two entries") are not modelled;
 the file's header lists all it leaves out, and its fairness and dependency assumptions.
+
+## What the query model checks
+
+[tessera_query_model.rs](../../crates/mt-conformance/tests/tessera_query_model.rs) models §7.8's
+queries with declared dependencies (L2810) and the joined query after a publication (L2811) from
+the specification alone, and states it in its own words; it runs with `cargo test -p
+mt-conformance --test tessera_query_model`. One staging home A serves one query key, and two or
+three deliveries of the query arrive at any point, each joining the attempt in progress or
+becoming it (§6.2). The query declares an object X, of another home B or of A itself, for reading
+or for testing alone, and a second dependency at a supplier held back; it tests X's flag (§7.2
+L2331) or returns a local constant (§7.2 L2337). The start of staging, the replies to the fetches
+(from B's leader or a follower that lags it: X's closure, its size and flag, a size that the
+staged-byte bound cannot hold, or a statement that nothing is published), A's request for an
+observation of publication, B's observation and its answer, a fetch that names the answer's
+revision, the staging deadline where the held-back supplier may be silent, the evaluation, the
+`StrictObservation` of a result or the `NoOp` of a failure and its commit, the next attempt of the
+query key staged afresh for the members an evaluation cannot serve, B's publication of X (small, or
+a root of a closure larger than the bound), the caller's learning of it, and for X of A a deposed
+leader and its stepping down (§7.2 L2318) are events of their own; A's log is a single committed
+log. It checks, in every reachable state: every answer ordered inside its invocation, judged
+against X's publication and B's observations (L2810); a caller that saw X published never told
+that it is not (L2874, §7.2 L2322); with healthy suppliers, every delivery invoked after the
+publication answered as a fresh attempt answers it, `true` or the constant or
+`Unavailable(LimitExceeded(stagedBytes))` (L2811); no delivery served on a fact that nothing is
+published whose request was sent before it arrived, whether the evaluation used the fact or the
+admission rested on it (L2811, §6.2); none answered by an evaluation made before it arrived; an
+evaluation answering every member that it may serve, so that a fact about X declared for testing
+alone keeps no delivery from it (§7.2 L2342); a failure that logs no observation and is answered
+only once its `NoOp` has committed (§2.3); every delivery answered by the first attempt of its
+query key whose staging began after it arrived, at the latest; every attempt staged afresh; one
+attempt of the query key at a time (L2809); and progress, every delivery answered, under weak
+fairness, by the same search for fair components as the staging model's. Witnesses show each
+configuration reaching the case of §7.2 that it is for, and one test checks every combination of
+the model's switches (208 configurations). The faults of L2874, L2875 (which is §7.2 L2342's
+leader that counts only the facts that the evaluator consulted), L2873's query half, §7.2 L2322,
+L2843, L2857 and L2858 as they concern a query key, and two seeded defects of L2811's clauses are
+switches whose runs yield counterexamples naming the properties they break; L2886's, as it
+concerns a query key, is found by the progress check alone; and the variant in which machine
+trust fails (L2788: an answer taken for B's leader's that a lagging follower gave) shows a caller
+that saw X published told that it is not. Staging places, the queue and other keys, Raft and
+sessions, the rounds of §2.3, a closure member by member, an attempt that awaits publication past
+its deadline, the floor, the cache, deletion, lookups at the identity authority, home batches and
+the log-free path are not modelled; the file's header lists all it leaves out, and its fairness
+and dependency assumptions.
 
 ## Assumptions
 
