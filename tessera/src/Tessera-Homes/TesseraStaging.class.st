@@ -4,19 +4,19 @@ The fetch window (rule 6, 'Evidence awaiting verification': 'An attempt's stagin
 
 The parts of a hold (rule 8, 'What a hold lasts'; TM5's slice 5d1): queuedAt, takenAt and endedAt are the leader's monotonic timer, in microseconds, when my attempt came to wait for a place (queuedAt:), when I took one (takePlace:at:) and when my fetching ended (endWith:at:), each nil where the home's log port has no timer (TesseraLocalLogPort reading). holdReleasedAt: answers the record of my hold once my place is given up, { pass. queued. taken. ended. released. outcome. members }: fetching runs from taken to ended, waiting ready and the evaluation from ended to released, and the wait for a place from queued to taken; outcome is #staged or the reason of the response that ended me, members the number of objects staged.
 
-Awaiting publication (rule 5, 'An object under whose OID nothing is published'; §2.3, 'Observations of publication'; TM5's slice 5e2): began is the token of my first pass, the queue's (takePlace:), so that an answer serves me only where its request was sent after my staging began (beganBefore:). unpublished maps each OID that a supplier's reply found unpublished, and for which no answer has come, to its home. Once nothing is left that I know to fetch from that home — no work of it and no fetch of it outstanding —, I await every such OID of it at once (awaitedFrom:, awaitedHomes), and my staging is not complete while I await any (isAwaiting). An answer that shows an OID unpublished or spent is staged as the fact { #answered. code. home. revision } at one fact charge (answered:code:home:revision:record:, answerOf:), which covers the OID for reading and for testing and on which the decision at the serialization point rests; one that shows it published puts it back into work (published:home:revision:record:). revisions keeps, for each home, the highest revision at which an answer showed an object of it published, which every later fetch from that home names as its least revision (leastRevisionFor:), so that no supplier lagging the answer is asked.
+Awaiting publication (rule 5, 'An object under whose OID nothing is published'; §2.3, 'Observations of publication'; TM5's slice 5e2): began is the token of my first pass, the queue's (takePlace:), so that an answer serves me only where its request was sent after my staging began (beganBefore:). unpublished maps each OID that a supplier's reply found unpublished, and for which no answer has come, to its home. Once nothing is left that I know to fetch from that home — no work of it and no fetch of it outstanding —, I await every such OID of it at once (awaitedFrom:, awaitedHomes), and my staging is not complete while I await any (isAwaiting). A wait once begun goes on: waiting keeps the OIDs I came to await so, which I still await while I fetch again from that home what an answer showed published, so that the next request names them at once (§2.3, 'The first request, and the next at once': 'an OID of a named attempt that the request did not name'; §7.2 L2301; TM5's slice 5e5c); an OID found unpublished later, by a further fetch, or awaited again when the floor drops its answer, begins a further wait once nothing is left to fetch from its home. begun names the homes whose waits I kept and of which no OID was found unpublished since, and unpublishedHomes caches the homes of unpublished, so that the question the home asks after every reply costs as many steps as I have homes, not OIDs (beginWaitsFrom:, awaitsFrom:; §7.2 L2301 at 600 OIDs). An answer that shows an OID unpublished or spent is staged as the fact { #answered. code. home. revision } at one fact charge (answered:code:home:revision:record:, answerOf:), which covers the OID for reading and for testing and on which the decision at the serialization point rests; one that shows it published puts it back into work (published:home:revision:record:). revisions keeps, for each home, the highest revision at which an answer showed an object of it published, which every later fetch from that home names as its least revision (leastRevisionFor:), so that no supplier lagging the answer is asked.
 
 Another supplier (rule 5, 'After an answer shows an OID published': a supplier answers a fetch that names a least revision only from an applied state at or above it, declines it otherwise, 'and the stager then fetches it from another supplier of the home'; TM5's slice 5e2b): declines counts, for each OID, the suppliers that declined it so; a decline puts the fetch back at the front of work (declined:kind:), and the next fetch of the OID asks the home's port for the supplier after the last that declined (supplierTurnOf:), never sending the attempt back to await the home.
 
 Past the deadline (rule 5, 'Not a fetch, and not bounded by the deadline'; rule 8, 'The wait for a place'; TM5's slice 5e3a): at my deadline I am not refused where every fetch is answered and only observations are outstanding, or where every fetch still unanswered was made after an answer that arrived in this pass (mayAwaitPastDeadline; answeredMark is a token of the queue taken when the last answer that served this pass arrived, answeredIn:). Then I give up my place and what I staged, and keep my position, began, my answers — the facts { #answered. … }, revisions, the records of my answers and the OIDs still awaited — and declared, the work my binding declares (parkAt:, parked): a parked staging holds no place and needs none while it awaits an answer (isParked, isAwaiting), and needs one again at its position once every answer has come, at once where none is outstanding. The pass it takes then starts again from declared, its answers staged as facts at one fact charge each and covering their OIDs, every fetch from a home naming the revision an answer showed (takePlace:). The record of a hold given up so has the outcome #awaitingPublication, or #answerKept where every answer had come. Where the queue is full, the parked staging with the latest position that still awaits ends NotAdmitted(QueueFull), and its attempt with it (TesseraHome giveWay; §6.2, 'A full queue'; TM5's slice 5e3b); one that waits for a place again does not. When my attempt's session closes before it proposes, I end at once, outcome #closed, giving up my place and what I staged and awaiting nothing more (closedAt:; §6.2, 'When a session closes'; TM5's slice 5e3c).
 
-Lookups at the identity authority (rule 5, 'An OID that no home holds'; TM5's slice 5e4a): an OID whose key names no home the leader's port places, and not the staging home, has no supplier until a lookup names its home. The home moves each such item of work to lookups, oid to its kind, as soon as I know of it — when my staging begins, and when a bundle names such a member —, never behind a fetch (takeLookupsWhere:), and I await it at once (awaitedLookups, isAwaiting). lookedUp keeps each answer, the home or #none, so that no OID is looked up twice in an attempt (lookedUp:home:ownHome:record:): a home puts the OID back into work, to be fetched from it; none stages the fact { #answered. #noRange. the staging home. nil } at one fact charge, on which a send or a flag test is Rejected(NotYetPublished) naming the turn's own home and revision, unless the home's state then holds the OID's range (TesseraHome stagedRead:in:). A parked staging keeps both.
+Lookups at the identity authority (rule 5, 'An OID that no home holds'; TM5's slice 5e4a): an OID whose key names no home the leader's port places, and not the staging home, has no supplier until a lookup names its home. The home moves each such item of work to lookups, oid to its kind, as soon as I know of it — when my staging begins, and when a bundle names such a member —, never behind a fetch (takeLookupsWhere:), looking only at the items of work added since it last looked (unchecked, which want:kind: adds to), and I await it at once (awaitedLookups, isAwaiting). lookedUp keeps each answer, the home or #none, so that no OID is looked up twice in an attempt (lookedUp:home:ownHome:record:): a home puts the OID back into work, to be fetched from it; none stages the fact { #answered. #noRange. the staging home. nil } at one fact charge, on which a send or a flag test is Rejected(NotYetPublished) naming the turn's own home and revision, unless the home's state then holds the OID's range (TesseraHome stagedRead:in:). A parked staging keeps both.
 
 Records of answers and a rise of the floor (rule 5, 'Records of answers', 'Verification records', 'When the floor refuses one'; TM5's slice 5e4b): answerRecords maps each OID an answer served to { #observation or #lookup. what it showed. home. revision. record }, the record a TesseraVerificationRecord of what answered: the credential identity and epoch of the machine — the home's leader, or the identity authority — and, for an observation, the lineage, timeline and revision it gave; a lookup gives none in Phase 0. When the leader's floor rises, a staging that has not been evaluated and holds a staged member or fact whose record names a credential the floor now refuses ends NotAdmitted(UnstagedDependency), #staged or not (refusesSupplierUnder:, unstageAt:; rule 3); otherwise every answer whose record it refuses is dropped and its OID awaited again — an observation's from its home, a lookup's at the authority —, a revision an answer showed published no longer named unless another answer of the home shows it, and a staging that held a place gives it up and what it staged at once, its hold recorded #answerDropped, keeping its position and its other answers: it holds no place for the wait, does not end, and awaits the new answer as it awaited the first (dropAnswersRefusedBy:at:)."
 Class {
 	#name : #TesseraStaging,
 	#superclass : #IdentityObject,
-	#instVars : [ 'work', 'wanted', 'outstanding', 'members', 'facts', 'records', 'bound', 'used', 'placed', 'outcome', 'queuedAt', 'takenAt', 'endedAt', 'began', 'unpublished', 'revisions', 'declines', 'declared', 'parked', 'answeredMark', 'lookups', 'lookedUp', 'answerRecords', 'limits', 'needs' ],
+	#instVars : [ 'work', 'wanted', 'outstanding', 'members', 'facts', 'records', 'bound', 'used', 'placed', 'outcome', 'queuedAt', 'takenAt', 'endedAt', 'began', 'unpublished', 'revisions', 'declines', 'declared', 'parked', 'answeredMark', 'lookups', 'lookedUp', 'answerRecords', 'limits', 'needs', 'waiting', 'begun', 'unpublishedHomes', 'unchecked' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -46,7 +46,8 @@ TesseraStaging >> endWith: anOutcome [
 	outcome := anOutcome.
 	outstanding := Dictionary new.
 	limits := Dictionary new.
-	work := OrderedCollection new
+	work := OrderedCollection new.
+	unchecked := OrderedCollection new
 ]
 
 { #category : #accessing }
@@ -124,6 +125,7 @@ TesseraStaging >> remaining [
 { #category : #initialization }
 TesseraStaging >> setWork: someWork bound: aByteCount [
 	work := OrderedCollection new.
+	unchecked := OrderedCollection new.
 	wanted := Dictionary new.
 	outstanding := Dictionary new.
 	limits := Dictionary new.
@@ -137,6 +139,9 @@ TesseraStaging >> setWork: someWork bound: aByteCount [
 	outcome := nil.
 	began := nil.
 	unpublished := Dictionary new.
+	unpublishedHomes := nil.
+	waiting := Set new.
+	begun := Set new.
 	revisions := Dictionary new.
 	declines := Dictionary new.
 	declared := someWork asArray asReadOnlyCopy.
@@ -176,12 +181,14 @@ TesseraStaging >> used [
 
 { #category : #fetching }
 TesseraStaging >> want: anOid kind: aKind [
-	"Add anOid to what is left to fetch, unless it is asked for already with this kind or for reading, which covers testing."
-	| known |
+	"Add anOid to what is left to fetch, unless it is asked for already with this kind or for reading, which covers testing; the home looks at it for a lookup before it fetches (unchecked, takeLookupsWhere:)."
+	| known item |
 	known := wanted at: anOid ifAbsent: [ nil ].
 	(known = #read or: [ known = aKind ]) ifTrue: [ ^ self ].
 	wanted at: anOid put: aKind.
-	work add: { anOid. aKind }
+	item := { anOid. aKind }.
+	work add: item.
+	unchecked add: item
 ]
 
 { #category : #places }
@@ -275,12 +282,13 @@ TesseraStaging >> beganBefore: aToken [
 
 { #category : #awaiting }
 TesseraStaging >> noteUnpublished: anOid home: aHome [
-	"A supplier's reply found nothing published under anOid, of aHome: I await an answer for it once nothing is left that I know to fetch from aHome (§1.2 rule 5, 'When an attempt comes to wait'). An answer I hold for it is no longer good: the object it showed published has gone."
+	"A supplier's reply found nothing published under anOid, of aHome: I await an answer for it once nothing is left that I know to fetch from aHome (§1.2 rule 5, 'When an attempt comes to wait'), a further wait where I awaited aHome already (begun). An answer I hold for it is no longer good: the object it showed published has gone."
 	(facts includesKey: anOid) ifTrue: [
 		facts removeKey: anOid.
 		records removeKey: anOid ifAbsent: [ nil ].
 		used := used - TesseraProfile factCharge ].
-	unpublished at: anOid put: aHome
+	unpublished at: anOid put: aHome.
+	self noteUnpublishedHome: aHome
 ]
 
 { #category : #awaiting }
@@ -292,22 +300,22 @@ TesseraStaging >> knowsMoreToFetchFrom: aHome [
 
 { #category : #awaiting }
 TesseraStaging >> awaitedFrom: aHome [
-	"The OIDs of aHome I await answers for, in ascending order: every one a reply found unpublished and no answer has answered for, once nothing is left that I know to fetch from aHome; none while I stage no more (§1.2 rule 5, 'When an attempt comes to wait')."
+	"The OIDs of aHome I await answers for, in ascending order: every one a reply found unpublished and no answer has answered for, once nothing is left that I know to fetch from aHome; none while I stage no more (§1.2 rule 5, 'When an attempt comes to wait'). A wait once begun goes on: the OIDs I came to await so are kept (waiting, beginWaitsFrom:) and still awaited while I fetch again from aHome what an answer showed published, so that the next request names them at once (§2.3, 'The first request, and the next at once': 'an OID of a named attempt that the request did not name'; §7.2 L2301; TM5's slice 5e5c). The home asks after every reply and every answer (TesseraHome requestObservations, awaitsFrom:), so a wait is kept from the moment it begins."
 	| found |
 	outcome ifNotNil: [ ^ #() ].
-	(self knowsMoreToFetchFrom: aHome) ifTrue: [ ^ #() ].
+	self beginWaitsFrom: aHome.
 	found := OrderedCollection new.
-	unpublished keysAndValuesDo: [ :oid :home | home = aHome ifTrue: [ found add: oid ] ].
+	unpublished keysAndValuesDo: [ :oid :home | (home = aHome and: [ waiting includes: oid ]) ifTrue: [ found add: oid ] ].
 	^ (found asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ]) asReadOnlyCopy
 ]
 
 { #category : #awaiting }
 TesseraStaging >> awaitedHomes [
-	"The homes I await answers from now (awaitedFrom:)."
-	| homes |
-	homes := OrderedCollection new.
-	unpublished do: [ :home | ((homes includes: home) not and: [ (self awaitedFrom: home) notEmpty ]) ifTrue: [ homes add: home ] ].
-	^ homes asArray
+	"The homes I await answers from now (awaitsFrom:), each asked once, among the homes of unpublished, which I keep (unpublishedHomes): with many OIDs of one home unpublished, finding the homes anew after every reply cost the home's turn as much as the OIDs (TM5's slice 5e5c, §7.2 L2301)."
+	unpublishedHomes ifNil: [
+		unpublishedHomes := OrderedCollection new.
+		unpublished do: [ :home | (unpublishedHomes includes: home) ifFalse: [ unpublishedHomes add: home ] ] ].
+	^ (unpublishedHomes select: [ :home | self awaitsFrom: home ]) asArray
 ]
 
 { #category : #awaiting }
@@ -325,6 +333,8 @@ TesseraStaging >> isAwaitingOid: anOid [
 TesseraStaging >> answered: anOid code: aCode home: aHome revision: aRevision [
 	"An answer of an observation of publication at aHome, at aRevision, shows nothing published under anOid, aCode #unpublished or #spent: staged as a fact at one fact charge, on which the decision rests (§1.2 rule 5; §7.2 L2270)."
 	unpublished removeKey: anOid ifAbsent: [ nil ].
+	unpublishedHomes := nil.
+	waiting remove: anOid ifAbsent: [ nil ].
 	(members includesKey: anOid) ifTrue: [ ^ self ].
 	(facts includesKey: anOid) ifFalse: [ used := used + TesseraProfile factCharge ].
 	facts at: anOid put: { #answered. aCode. aHome. aRevision } asReadOnlyCopy.
@@ -388,7 +398,11 @@ TesseraStaging >> closedAt: aReading [
 	outstanding := Dictionary new.
 	limits := Dictionary new.
 	work := OrderedCollection new.
+	unchecked := OrderedCollection new.
 	unpublished := Dictionary new.
+	unpublishedHomes := nil.
+	waiting := Set new.
+	begun := Set new.
 	lookups := Dictionary new.
 	members := Dictionary new.
 	placed := nil.
@@ -398,13 +412,15 @@ TesseraStaging >> closedAt: aReading [
 
 { #category : #lookups }
 TesseraStaging >> takeLookupsWhere: aBlock [
-	"Move each item of work whose OID's home satisfies aBlock — a key that names no home the leader's port places, and not the staging home's —, and that no lookup has answered in this attempt, to lookups, to be awaited at once (§1.2 rule 5, 'The lookup': 'It waits for no fetch first, because nothing can be fetched for such an OID until a lookup names its home'; TM5's slice 5e4a). Answers whether any was moved."
+	"Move each item of work added since the home last looked (unchecked) whose OID's home satisfies aBlock — a key that names no home the leader's port places, and not the staging home's —, and that no lookup has answered in this attempt, to lookups, to be awaited at once (§1.2 rule 5, 'The lookup': 'It waits for no fetch first, because nothing can be fetched for such an OID until a lookup names its home'; TM5's slice 5e4a). An item comes into work for the first time when my staging begins or a bundle names it (want:kind:); one put back is of a home already known, so the home looks only at new items, once each, as it does after every reply (TM5's slice 5e5c). Answers whether any was moved."
 	| moving homes |
 	outcome ifNotNil: [ ^ false ].
+	unchecked isEmpty ifTrue: [ ^ false ].
 	homes := Dictionary new.
-	moving := work select: [ :each |
-		(lookedUp includesKey: each first) not and: [
-			homes at: (TesseraOids homeOf: each first) ifAbsent: [ homes at: (TesseraOids homeOf: each first) put: (aBlock value: (TesseraOids homeOf: each first)) ] ] ].
+	moving := unchecked select: [ :each | | home |
+		home := TesseraOids homeOf: each first.
+		(lookedUp includesKey: each first) not and: [ homes at: home ifAbsent: [ homes at: home put: (aBlock value: home) ] ] ].
+	unchecked := OrderedCollection new.
 	moving isEmpty ifTrue: [ ^ false ].
 	work := work reject: [ :each | moving includes: each ].
 	moving do: [ :each | lookups at: each first put: (((lookups at: each first ifAbsent: [ nil ]) = #read) ifTrue: [ #read ] ifFalse: [ each last ]) ].
@@ -438,8 +454,10 @@ TesseraStaging >> answered: anOid code: aCode home: aHome revision: aRevision re
 
 { #category : #awaiting }
 TesseraStaging >> published: anOid home: aHome revision: aRevision record: aRecord [
-	"An answer of an observation of publication at aHome, under the credential aRecord names, shows anOid published at aRevision: I fetch it again, and every fetch from aHome from now on names the highest such revision as its least (§1.2 rule 5, 'After an answer shows an OID published'), while the answer's record stands (answerRecords; 'Records of answers'; TM5's slice 5e4b)."
+	"An answer of an observation of publication at aHome, under the credential aRecord names, shows anOid published at aRevision: I fetch it again, and every fetch from aHome from now on names the highest such revision as its least (§1.2 rule 5, 'After an answer shows an OID published'), while the answer's record stands (answerRecords; 'Records of answers'; TM5's slice 5e4b). Its wait is over (waiting); should a later fetch find it unpublished, a further wait begins."
 	unpublished removeKey: anOid ifAbsent: [ nil ].
+	unpublishedHomes := nil.
+	waiting remove: anOid ifAbsent: [ nil ].
 	answerRecords at: anOid put: { #observation. #published. aHome. aRevision. aRecord } asReadOnlyCopy.
 	revisions at: aHome put: ((revisions at: aHome ifAbsent: [ 0 ]) max: aRevision).
 	work add: { anOid. wanted at: anOid ifAbsent: [ #read ] } asReadOnlyCopy
@@ -471,6 +489,7 @@ TesseraStaging >> parkAt: aReading as: aReason [
 	limits := Dictionary new.
 	needs := Dictionary new.
 	work := OrderedCollection new.
+	unchecked := OrderedCollection new.
 	wanted := Dictionary new.
 	declines := Dictionary new.
 	used := 0.
@@ -514,7 +533,7 @@ TesseraStaging >> dropAnswersRefusedBy: aFloor at: aReading [
 
 { #category : #floor }
 TesseraStaging >> dropAnswer: anOid [
-	"Drop the answer kept for anOid and await anOid again as I awaited it first (dropAnswersRefusedBy:at:; TM5's slice 5e4b): the fact it staged, { #answered. … }, is unstaged; a lookup's answer is forgotten (lookedUp) and the OID looked up again, with the kind my binding declares it for, #read for a member a bundle named; an observation's has the OID await its home again, and an answer that showed it published no longer raises the least revision of that home's fetches (reviseLeastRevisionOf:)."
+	"Drop the answer kept for anOid and await anOid again as I awaited it first (dropAnswersRefusedBy:at:; TM5's slice 5e4b): the fact it staged, { #answered. … }, is unstaged; a lookup's answer is forgotten (lookedUp) and the OID looked up again, with the kind my binding declares it for, #read for a member a bundle named; an observation's has the OID await its home again, a further wait (noteUnpublishedHome:), and an answer that showed it published no longer raises the least revision of that home's fetches (reviseLeastRevisionOf:)."
 	| entry fact |
 	entry := answerRecords removeKey: anOid ifAbsent: [ ^ self ].
 	fact := facts at: anOid ifAbsent: [ nil ].
@@ -525,7 +544,8 @@ TesseraStaging >> dropAnswer: anOid [
 		lookedUp removeKey: anOid ifAbsent: [ nil ].
 		^ lookups at: anOid put: (self declaredKindOf: anOid) ].
 	(entry at: 2) = #published ifTrue: [ self reviseLeastRevisionOf: (entry at: 3) ].
-	unpublished at: anOid put: (entry at: 3)
+	unpublished at: anOid put: (entry at: 3).
+	self noteUnpublishedHome: (entry at: 3)
 ]
 
 { #category : #floor }
@@ -585,12 +605,13 @@ TesseraStaging >> hasRoomIn: aWindow [
 
 { #category : #fetching }
 TesseraStaging >> limitFor: anOid window: aWindow [
-	"The byte limit of my next fetch for reading, of anOid, or nil where it must wait for the replies on their way (rule 6, 'The bound': 'The limits of an attempt's fetches together never exceed it'; TM5's slice 5e5c): what is unreserved, divided among the fetches I may make now — the room left in aWindow, or this fetch and the rest of my work for reading where that is less —, and no less than what a statement showed anOid's root to need (needs). Where the share comes to nothing, all that is unreserved when no fetch is on its way, so that a root that does not fit what the bound has left is answered by its size, and nil otherwise."
-	| free need ways share |
+	"The byte limit of my next fetch for reading, of anOid, or nil where it must wait for the replies on their way (rule 6, 'The bound': 'The limits of an attempt's fetches together never exceed it'; TM5's slice 5e5c): what is unreserved, divided among the fetches I may make now — the room left in aWindow, or this fetch and the rest of my work for reading where that is less (readsInWorkUpTo:) —, and no less than what a statement showed anOid's root to need (needs). Where the share comes to nothing, all that is unreserved when no fetch is on its way, so that a root that does not fit what the bound has left is answered by its size, and nil otherwise."
+	| free need room ways share |
 	free := self unreserved.
 	need := needs at: anOid ifAbsent: [ 0 ].
 	need > free ifTrue: [ ^ nil ].
-	ways := (aWindow - outstanding size) min: (work select: [ :each | each last = #read ]) size + 1.
+	room := aWindow - outstanding size.
+	ways := room min: (self readsInWorkUpTo: room) + 1.
 	share := free // (ways max: 1).
 	share = 0 ifTrue: [ ^ outstanding isEmpty ifTrue: [ free ] ifFalse: [ nil ] ].
 	^ share max: need
@@ -613,4 +634,43 @@ TesseraStaging >> exceedsBound: anOid [
 TesseraStaging >> putBack: aWork [
 	"aWork { oid. kind } waits, first of what is left to fetch, for the replies on their way to free the limit it needs (limitFor:window:; TM5's slice 5e5c)."
 	work addFirst: aWork
+]
+
+{ #category : #awaiting }
+TesseraStaging >> beginWaitsFrom: aHome [
+	"Keep the waits for aHome that begin now: once nothing is left that I know to fetch from aHome, every OID of it a reply found unpublished is awaited, and stays awaited until an answer comes, whatever I fetch from aHome meanwhile (waiting; §1.2 rule 5, 'When an attempt comes to wait'; §2.3, 'The first request, and the next at once'; TM5's slice 5e5c). Done once for aHome until an OID of it is found unpublished again (begun, noteUnpublishedHome:)."
+	(begun includes: aHome) ifTrue: [ ^ self ].
+	(self knowsMoreToFetchFrom: aHome) ifTrue: [ ^ self ].
+	unpublished keysAndValuesDo: [ :oid :home | home = aHome ifTrue: [ waiting add: oid ] ].
+	begun add: aHome
+]
+
+{ #category : #awaiting }
+TesseraStaging >> awaitsFrom: aHome [
+	"Whether I await an answer for an OID of aHome now, as awaitedFrom: would answer one, the waits that begin now kept (beginWaitsFrom:): found without collecting or ordering the OIDs, since the home asks after every reply (TesseraHome requestObservations, awaitedHomes)."
+	outcome ifNotNil: [ ^ false ].
+	self beginWaitsFrom: aHome.
+	waiting isEmpty ifTrue: [ ^ false ].
+	unpublished keysAndValuesDo: [ :oid :home | (home = aHome and: [ waiting includes: oid ]) ifTrue: [ ^ true ] ].
+	^ false
+]
+
+{ #category : #fetching }
+TesseraStaging >> readsInWorkUpTo: aCount [
+	"How many items of my work are for reading, counted no further than aCount: all limitFor:window: needs, which divides by no more than the room in the window, and asks after every reply (TM5's slice 5e5c)."
+	| var reads |
+	reads := 0.
+	aCount <= 0 ifTrue: [ ^ 0 ].
+	work do: [ :each |
+		each last = #read ifTrue: [
+			reads := reads + 1.
+			reads >= aCount ifTrue: [ ^ reads ] ] ].
+	^ reads
+]
+
+{ #category : #awaiting }
+TesseraStaging >> noteUnpublishedHome: aHome [
+	"An OID of aHome is unpublished again or anew, and not yet awaited: aHome is among the homes of unpublished (unpublishedHomes), and its waits begin again once nothing is left to fetch from it (begun; TM5's slice 5e5c)."
+	begun remove: aHome ifAbsent: [ nil ].
+	unpublishedHomes ifNotNil: [ :homes | (homes includes: aHome) ifFalse: [ homes add: aHome ] ]
 ]

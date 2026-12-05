@@ -238,6 +238,18 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   `{ #releaseFetchesOf. oid }`, so that one fetch of an attempt is answered at once and another
   later; the world's `observationLog` gives when each request for observations was made, in the
   order of `requesterRecords`. `TesseraFetchWindowTest` is the example;
+- test more than a request holds (§7.2 L2301; §2.3, 'What a request names', 'Rounds are bounded'):
+  a third home in the staging home's group (`newHomeConfigurationInGroup:`, `openHome:`) publishes
+  an object holding references to 60 of B's (`TesseraShopFixture publishLeaves:`,
+  `publishHolderOf:`), and B's voter on the stager's machine is cut off before B publishes them, so
+  that every first fetch finds nothing published and the key awaits more OIDs than one request
+  names. Scale `k` down (`withObservationOids:` in `scaleSecond:`; 40 in place of 478), not the
+  objects up: at the profile's `k` some 1,800 fetches of 600 objects make one pass, past the
+  reference executor's step budget. Keep the profile's staging deadline, not the cases' 1 s, so
+  that a pass outlasts the holds of B's observations and up to four requests. Fix the order of the waits with `#holdFetchesOf` and
+  `#holdObservations`; an attempt named in part has, in `requesterRecords`, an entry whose named
+  count is less than what it awaits, and its rounds run from the first request that names or
+  leaves it to the last that names it. `TesseraMoreThanARequestTest` is the example;
 - test a lookup at the identity authority (§1.2 rule 5, 'An OID that no home holds'): an OID
   that no home holds is one of a home the authority issued (`authority request: #createHome`)
   and reserved no range to, which the directory does not place (`TesseraLookupTest unheldHome`,

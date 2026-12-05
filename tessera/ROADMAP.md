@@ -41,8 +41,11 @@ Appendix B are beyond this plan's horizon.
   the entries (5e5a), and more than one request to a home, each naming whole attempts in the
   order of positions, as many as fit, with `k` at 478 and a configuration value and each
   attempt's round reported (5e5b), and the fetch window, up to 16 fetches of a staging at once
-  within the bound, a root too large for its share fetched again (5e5c, L2295). Next: more than a
-  request holds at the gate staging scale (L2301).
+  within the bound, a root too large for its share fetched again (5e5c, L2295), and more than a
+  request holding, an attempt awaiting more OIDs than `k` named `k` at a time with each next
+  request at once, and a staging's turn after a reply costing as many steps as its homes, not its
+  OIDs (5e5c, L2301). Next: §7.2's remaining cases of 5e (L2296–L2298, L2300,
+  L2303; a lagging replica standing in for a collected member), then the cache (5f).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).

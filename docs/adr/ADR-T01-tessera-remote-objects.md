@@ -3961,4 +3961,55 @@ answered later than another, so the simulated world holds back the fetches of on
 declares X1 and X2 is named only once X2 is answered, 301 ms after X1, and the large binding of 40
 OIDs, fetched 16 at a time, only once its fortieth fetch is answered; each is named whole, in one
 request, at a stager whose k is 40, the large binding's. Not yet: L2301, more than a request holds
-at the gate staging scale.
+at the gate staging scale, *done 2026-12-05:* see the next note.
+
+**Slice 5e5c, more than a request holds (2026-12-05).** §7.2 L2301; §2.3, 'What a request names',
+'The first request, and the next at once', 'Rounds are bounded'; §1.2 rule 5, 'When an attempt comes
+to wait'. `TesseraMoreThanARequestTest` builds the case at the gate staging scale with the profile's
+k of 478: B publishes 600 small deeply immutable objects behind a root while its voter on the
+stager's machine is cut off, a third home C in the stager's group publishes an object holding
+references to all 600 (its turn declares B's root and copies its contents), and a key at A declares
+only C's object and sums the labels of the 600. Every first fetch of the 600 goes to the lagging
+replica and finds nothing published, so the key awaits all 600 at once. The staging deadline is the
+profile's 10 s, not the 1 s of the cases beside it: some 1,800 fetches of B, 16 at a time, and up to
+four requests make one pass, which took about 1.5 s. One finding changed the staging. An attempt
+began to wait for a home only once nothing was left that it knew to fetch from there, and the
+staging tested that condition every time a request was built (`awaitedFrom:`). But an answer that
+shows OIDs published puts them back into work, so an attempt named in part — 478 of its 600 OIDs —
+had fetches of B to make when the answer arrived, and awaited nothing from B: its other 122 OIDs
+would have been named only once those fetches were answered, a request later than §2.3 bounds,
+although 'the next at once' names exactly them: 'an OID of a named attempt that the request did not
+name'. Rule 5's condition governs when a wait begins; a wait once begun goes on. The staging now
+keeps the OIDs whose wait has begun (`TesseraStaging` version 3, `waiting`), marked when
+`awaitedFrom:` finds nothing left to fetch from their home — which the home asks after every reply
+and every answer (`requestObservations`), so a wait is kept from the moment it begins — and dropped
+when an answer comes; an OID found unpublished by a later fetch, or awaited again when the floor
+drops its answer, begins a further wait under the same condition. The order of the waits is fixed
+with the world's holds. In the first run an attempt behind the key awaits one unpublished OID of B,
+its fetch held until the key's first request is sent and B's observations held until it awaits too:
+the requests name 478 and 123 OIDs, the key in full in 2 requests against j + ⌈600/k⌉ = 2, and the
+attempt behind in its first round against a bound of 3, j counting the key's wait once for each k of
+its OIDs. In the repeat an attempt ahead of the key declares 360 unpublished OIDs, most of a
+request, and the attempt behind, whose one fetch comes back first, opens the round while B's
+observations are held: the requests name 1, 478, 478 and 4 OIDs, the attempt ahead whole and the
+key's 118 filling what was left, and the key is named in full in 3 requests against 1 + 2. In both
+runs each leaf is fetched first and again from the lagging replica, which declines the answer's
+least revision the second time, then from another supplier, and the key commits. L2301's last
+sentence, the counterexample of a leader that names an attempt only whole, is the model's, not a
+run's: the leader names an attempt of more than k OIDs in part.
+*Amended the same day, the cost and the scale:* at the profile's k both runs passed in the live
+image, once `awaitedHomes` no longer collected the awaited OIDs of a home once for each of its
+unpublished OIDs, but not within the reference executor's budget of 200 million steps a test: each
+run handled some 8,500 events of the world with 600 OIDs in one staging, and the questions the home
+asks a staging after every reply each scanned them all. They now cost as many steps as the
+staging's homes (`TesseraStaging` version 4): `unpublishedHomes` keeps the homes of its unpublished
+OIDs; `begun` the homes whose waits have begun, a home leaving it when an OID of it is found
+unpublished anew, so that `beginWaitsFrom:` does not look for work of that home again until then;
+`unchecked` the items of work `takeLookupsWhere:` has not yet looked at; and `limitFor:window:`
+counts the work for reading no further than the room in the window (`readsInWorkUpTo:`).
+`TesseraOids homeOf:` reads an OID's first eight bytes alone, at 209 steps in place of 560. The key's
+phases fell from about 15 s of wall time in the live image to 3.4 s. The test scales k to 40
+(`withObservationOids:`, as `TesseraObservationRoundsTest` and `TesseraFetchWindowTest` do) with 60
+objects and an attempt ahead of 30 OIDs, the same proportions at a tenth of the work: the requests
+name 40 and 21 OIDs, and 1, 40, 40 and 10, the key in full in 2 of 2 and 3 of 3 requests, staged in
+about 0.4 s; the class runs in 4 s under the reference executor.

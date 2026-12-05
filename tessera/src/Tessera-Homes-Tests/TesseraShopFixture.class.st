@@ -427,3 +427,18 @@ TesseraShopFixture >> publishBlob: aSize [
 	"TM5's slice 5e5c: a deeply immutable shelf labelled 'blob' whose contents are aSize bytes, published with the turn and answered as a live reference — one object of about aSize bytes encoded, so that a stager's fetch whose limit is a share of what the bound has left may not hold it (TesseraFetchWindowTest)."
 	^ (TesseraShelfFixture label: 'blob' contents: (ByteArray new: aSize)) publishDeeplyImmutable
 ]
+
+{ #category : #staging }
+TesseraShopFixture >> publishLeaves: aCount [
+	"TM5's slice 5e5c: aCount small deeply immutable objects and a root that references them (§7.2 L2301), published with the turn and answered as a live reference to the root — a shelf whose contents are a new Array of aCount leaves, each a shelf labelled with its place from 1 and holding nothing: 2 + aCount objects."
+	| leaves |
+	leaves := Array new: aCount.
+	1 to: aCount do: [ :i | leaves at: i put: (TesseraShelfFixture label: i contents: nil) ].
+	^ (TesseraShelfFixture label: 'leaves' contents: leaves) publishDeeplyImmutable
+]
+
+{ #category : #staging }
+TesseraShopFixture >> publishHolderOf: aShelf [
+	"TM5's slice 5e5c: a deeply immutable object of this home that holds references to every entry of aShelf, an object of another home this turn declares for reading (§7.2 L2301) — a shelf labelled 'holder' whose contents are a new Array of them —, published with the turn and answered as a live reference; each entry is held as its object's stored reference and takes its flag from what was staged (TESSERA §1.1.3, §1.1.4)."
+	^ (TesseraShelfFixture label: 'holder' contents: (Array withAll: aShelf contents)) publishDeeplyImmutable
+]

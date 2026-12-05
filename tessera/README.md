@@ -50,7 +50,9 @@ that staged a member under a refused credential before it is evaluated; under a 
 of the home's own work, each request is still answered within two of its entries, and the home's
 ledger ticks while its entry waits; more attempts than one request names are named over several
 requests, whole and in the order of their positions, each within the rounds §2.3 bounds; and a
-staging keeps up to 16 fetches on their way, their limits together within the staged-byte bound.
+staging keeps up to 16 fetches on their way, their limits together within the staged-byte bound,
+and an attempt that awaits more OIDs than one request holds is named k at a time, each next
+request at once.
 The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):

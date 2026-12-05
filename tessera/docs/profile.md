@@ -200,7 +200,13 @@ declares six OIDs in place of the 370 the binding bound holds, its deadline 250 
 home's followers acknowledging 300 ms late, and 24 new attempts taking freed positions in L2294;
 `TesseraFetchWindowTest`, §1.2 rule 6 and §7.2 L2295: a deadline of 1 s, a staged-byte bound of
 16 KiB where a blob of 6 or 9 KiB must not fit a share, and in L2295 `k` of 40 with a large binding
-of 40 OIDs, more than the fetch window of 16, which is not scaled).
+of 40 OIDs, more than the fetch window of 16, which is not scaled; `TesseraMoreThanARequestTest`,
+§7.2 L2301, at the gate staging scale with `k` of 40 in place of 478 (`withObservationOids:`), so
+that 60 objects in place of 600 are more than a request holds, an attempt ahead of the key whose
+binding declares 30 OIDs, three quarters of a request as 360 are of 478, and the profile's staging
+deadline of 10 s in place of the 1 s of the cases beside it, so that the key's one pass outlasts
+the holds of B's observations and up to four requests; at the profile's `k` its runs passed in the
+live image but not within the reference executor's step budget).
 One configuration
 goes beyond `P0-default-22`'s one group (T50): `TesseraSeveralGroupsTest`'s simulated world hosts
 two groups of three voters on the same three machines, so that a supplier's group can be down while

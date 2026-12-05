@@ -436,7 +436,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   (`unpublishedOfB:`) and the check of a key rejected on one (`assertNotYetPublished:oid:`), both
   from `TesseraObservationLoadTest`.
 
-### The fetch window (slice 5e5c)
+### The fetch window, and more than a request (slice 5e5c)
 
 - **Up to 16 fetches of a staging at once** (§1.2 rule 6, 'Evidence awaiting verification', 'The
   bound'; `TesseraFetchWindowTest`): a staging keeps up to the profile's fetch window of 16 fetches
@@ -470,6 +470,41 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 - `TesseraHome stage:fetch:limit:in:` replaces `stage:fetch:in:` and `TesseraStaging
   sent:token:limit:` replaces `sent:token:`; `TesseraShopFixture publishBlob:` publishes one large
   object; `unpublishedOfB:` and `assertNotYetPublished:oid:` move up to `TesseraGroupCase`.
+- **More than a request holds** (§7.2 L2301; §2.3, 'What a request names', 'The first request, and
+  the next at once', 'Rounds are bounded'; `TesseraMoreThanARequestTest`): at the gate staging
+  scale, with A's `k` scaled from the profile's 478 to 40 and the profile's staging deadline of
+  10 s, B publishes 60 small deeply immutable objects behind a root while its replica on the
+  stager's machine is cut off, a third home C publishes an object holding references to all 60, and
+  a key at A declares only C's object. Every first fetch of the 60 finds nothing published, so the
+  key awaits all 60 at once. Requests to B name 40 and then 21 OIDs, the key's rest with an attempt
+  behind it that awaits one OID; with an attempt ahead whose binding declares 30 OIDs, they name 1,
+  40, 40 and 10, the attempt ahead whole and the key's 10 filling what was left. The key is named in
+  full within `j + ⌈60/k⌉` requests (2 of 2, and 3 of 3), each request naming it but the last full;
+  it stages the 60 in about 0.4 s from a supplier that applied the answers — each fetched first and
+  again from the lagging replica, which declines the second, then from another — and commits. At
+  the profile's `k` the same runs (600 objects, some 1,800 fetches and 8,500 events of the world
+  each) gave the same proportions — requests of 478 and 123, and of 1, 478, 478 and 4 — and passed
+  in the live image, but not within the reference executor's step budget.
+- **A wait once begun goes on** (§2.3, 'The first request, and the next at once': 'an OID of a named
+  attempt that the request did not name'; §1.2 rule 5): `TesseraStaging` keeps the OIDs whose wait
+  has begun (`waiting`), and an attempt still awaits them while it fetches again from the home what
+  an answer showed published, so that the next request names them at once. Before, an attempt with
+  such fetches to make awaited nothing from the home, and the rest of a wait of more than `k` OIDs
+  was named only after those fetches were answered, a request later than §2.3's bound allows. An
+  OID found unpublished by a later fetch, or awaited again when the floor drops its answer, begins
+  a further wait once nothing is left to fetch from its home.
+- **A staging's turn after a reply costs as many steps as its homes, not its OIDs** (TM5's slice
+  5e5c): with hundreds of OIDs in one staging, the questions the home asks after every reply had
+  each scanned all of them, and the key of L2301 at the profile's `k` staged for minutes in the live
+  image. `TesseraStaging` version 4 keeps the homes of its unpublished OIDs (`unpublishedHomes`)
+  and the homes whose waits have begun (`begun`), so that `awaitedHomes` no longer collects the
+  awaited OIDs of every home, nor `beginWaitsFrom:` looks for work of a home again until an OID of
+  it is found unpublished anew; `takeLookupsWhere:` looks only at the items of work added since it
+  last looked (`unchecked`); `limitFor:window:` counts the work for reading no further than the
+  room in the window (`readsInWorkUpTo:`); and `TesseraOids homeOf:` reads the first eight bytes
+  alone, at 209 steps in place of 560.
+- `TesseraShopFixture publishLeaves:` publishes a root of many small objects, and `publishHolderOf:`
+  an object that holds references to every object another home's object holds.
 
 ### Under the hood
 

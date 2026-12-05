@@ -18,7 +18,12 @@ TesseraOids class >> bytesOf: anInteger [
 
 { #category : #converting }
 TesseraOids class >> homeOf: anOid [
-	^ (self integerOf: anOid) bitShift: -64
+	"The home of anOid, its upper 64 bits (§1.1.1; ADR-T01 B.4): read from its first eight bytes alone, at less than half the steps of the whole integer, since a staging asks it of every OID it fetches and awaits (TM5's slice 5e5c)."
+	| var home |
+	(anOid class == ByteArray and: [ anOid size = 16 ]) ifFalse: [ ^ TesseraEncodingError new signal: 'an OID is 16 bytes' ].
+	home := 0.
+	1 to: 8 do: [ :i | home := (home bitShift: 8) + (anOid at: i) ].
+	^ home
 ]
 
 { #category : #converting }
