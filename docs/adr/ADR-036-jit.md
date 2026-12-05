@@ -2556,8 +2556,9 @@ amendments of slice WS-J3a):
 
 - *The heap keeps a label's TLAB across its detach* (`mt-heap`'s `alloc.rs`). `Heap::end_attempt`
   keeps the popped allocation frame — chunk, top, end, the next chunk's size — in the worker's
-  state, the four detached last (`WorkerState::detached`, a fixed array: the detach stays
-  allocation-free inside a rollback's `NoAllocZone`); `open_label` takes the label's frame back
+  state, the four live labels' detached last (`WorkerState::detached`, a fixed array: the detach
+  stays allocation-free inside a rollback's `NoAllocZone`; a commit or a discard gives the label's
+  frame up, the review's fix below); `open_label` takes the label's frame back
   when the label is attached again on that worker before a collection, its chunk checked under the
   chunk table's lock (still the label's, undiscarded, top and end as left), and otherwise opens a
   fresh frame as before. B.8's own option, "carrying the open chunk in the record", was not taken:
@@ -2660,6 +2661,41 @@ verifying binary (barrier-verify, heap-verify, frozen-verify) over the image sui
 with `--gc-compact always` (no store bypassed the site, every heap verified); clippy at the default
 features for macOS and `x86_64-pc-windows-msvc`, and with `level0-bound`, `alloc.rs`' feature;
 rustdoc with warnings as errors; `tools/docs_check.py`. No `unsafe`, no dependency.
+
+**The review's findings, fixed on `ws-j3a`** (2026-12-05; the independent review of hand-back 1:
+nothing blocking, the ownership answers exact):
+
+- *Finished labels' kept frames.* The detach kept a frame before every commit and rollback too, and
+  neither dropped it, so four short attempts committed a quantum beside a long one pushed the long
+  one's frame out (the reviewer's probe: 11 chunks in 11 quanta). `Heap::commit_attempt` and
+  `Heap::discard_attempt` now drop the label's kept frame on their worker
+  (`WorkerState::drop_detached`), and every detach drops, under the chunk table's lock it takes
+  anyway, the kept frames whose chunk the table no longer shows as their label's — a label finished
+  on another worker (`drop_finished`); a new frame takes a free entry before it pushes the oldest
+  out. The module doc, ADR-019 B.8's and ADR-020 A.5's amendments say what holds: four live labels
+  a worker, and beyond them the oldest falls out and opens a fresh chunk at its next attach, as
+  before the slice. Tests: `finished_labels_give_their_kept_frames_up` (the probe: one chunk in 11
+  quanta beside 44 short attempts; four committed through another worker; a finished label's id
+  reused) and the commit's and discard's drop in `a_kept_frame_is_resumed_only_where_it_may_be`.
+- *The lists' order is load-bearing.* `space.rs`' doc and WS-F4.3's note in ADR-020 said nothing at
+  run time relied on it; the halving search does. Both corrected, ADR-020's amendment says so, and
+  debug builds now check it where `ChunkTable::replace` takes a collection's table and where
+  `Heap::attempt_chunk_ranges` answers a label's ranges, beside `ChunkRanges::refresh`'s check.
+- *Tests the review found missing*: a relabel into a label while its frame is kept, then its
+  resumption (`a_label_relabelled_into_while_its_frame_is_kept_resumes_it`, its list interleaving
+  with the child's and sorted); `resume_tlab`'s top and end checks rejecting
+  (`a_kept_frame_whose_chunk_moved_on_is_not_resumed`); and `alloc_in_enclosing_label` with a
+  collection between the layers' detach and their re-attach
+  (`contexts_reified_inside_a_layer_for_its_enclosing_label_survive_a_collection_between` in
+  `mt-interp`'s `tests/transactions.rs`, a layer merged and a layer discarded, under collector
+  stress at every allocation; a probe confirmed the path runs four times a pass, each allocation
+  collecting). The resumption's tests run on a heap without collector stress and assert that no
+  collection came unasked, so that `MANYTALK_GC_STRESS` skips none of their assertions; a
+  collection's case is a test of its own.
+- *K65* (slice WS-K65, a commit of its own): `a_nested_label_opens_with_a_small_first_chunk_doubling`
+  failed under `MANYTALK_GC_STRESS` on main too — the chunk-size cap rises with the threshold at each
+  collection and the test compared every chunk with the cap read at its end; it now records the cap
+  at each chunk's opening.
 
 **The readings**: none yet. The rule and the rows were written into the slice's records before any
 number (one hold of at most 60 minutes at night after the integrator's word: the attempt row and its

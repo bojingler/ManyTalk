@@ -4300,8 +4300,12 @@ ranges at every test and rebuilt as many at every refresh. Since slice WS-J3a:
   detach stays allocation-free inside a rollback's `NoAllocZone` (B.7); the label's next attach on
   that worker, before a collection, continues in that chunk, its next chunk's size doubling on,
   once the chunk table, read under its lock, shows the chunk still the label's, not discarded, with
-  the top and end the detach left. On another worker, after a collection, or once four other labels
-  were detached there since, the attach opens a fresh chunk as before. No allocator can have used
+  the top and end the detach left. A committed or discarded label gives its kept frame up — at the
+  commit or the discard on the worker that kept it, else at that worker's next detach, which drops
+  every kept frame whose chunk the table no longer shows as its label's —, so the four frames are
+  live labels' and short attempts finished between two runs of a long one take none of them. On
+  another worker, after a collection, or once four other live labels were detached there since, the
+  attach opens a fresh chunk as before, the rest of the chunk it left unused. No allocator can have used
   the chunk's rest meanwhile: a chunk is one frame's TLAB, a label is open on one worker at a time
   (ADR-020 A.5), and only the worker that detached the label keeps its frame. The frame is kept by
   the worker rather than by the record: the record would carry a heap frame for its label and each

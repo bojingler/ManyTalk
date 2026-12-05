@@ -1809,12 +1809,12 @@ compared by its caller in the same step.
 object? —, took 19.7 of the 20.7 points of an attempt's own cost on `Plain` (WS-J0A). Its ranges
 were many because the reference executor detaches an attempt at every quantum's end and the next
 attach opened a fresh chunk. Since slice WS-J3a a worker keeps the allocation frames of the four
-labels it detached last, and a label attached again there before a collection continues in the
-chunk it left (`Heap::end_attempt`, the chunk checked under the chunk table's lock), so an attempt
-holds few chunks; and the record's check tries the range of its last hit before it halves the
-ranges, which the heap answers in address order (`ChunkRanges::contains`). J3b's compiled
-`InAttempt` mode is to inline the common path — the stamp's compare and the hint's range — and call
-the test out of line otherwise.
+live labels it detached last (a label committed or discarded gives its frame up), and a label
+attached again there before a collection continues in the chunk it left (`Heap::end_attempt`, the
+chunk checked under the chunk table's lock), so an attempt holds few chunks; and the record's check
+tries the range of its last hit before it halves the ranges, which the heap answers in address order
+(`ChunkRanges::contains`). J3b's compiled `InAttempt` mode is to inline the common path — the
+stamp's compare and the hint's range — and call the test out of line otherwise.
 
 ## 6. Syntax, sources, image, the in-image compiler (ADR-004, ADR-005, ADR-012, ADR-013, ADR-014, ADR-021 B, F)
 
