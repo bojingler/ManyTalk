@@ -3350,6 +3350,9 @@ survey of the tree.
     silent keys that keep retrying take every queue position the healthy key needs: it is refused
     `QueueFull` on every attempt, as claim 1 (L2812) allows. The staging model found it as a
     progress counterexample (four keys, three positions); the case should state the premise.
+    *Answered* by the administrator on 2026-12-05: the twenty-first draft of v1.5 takes the fix,
+    the case stating that the load stays within the queue's positions. The staging model already
+    runs the case under that premise; nothing of the port changes.
 15. **A rise of the floor after a lookup that named a home** (L2798; rule 5). "Dropped and asked
     for again" would leave a fetch already sent to that home without its ground. The port drops
     every refused answer, a lookup's that named a home too, gives up the place and with it every
