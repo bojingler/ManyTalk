@@ -1800,9 +1800,16 @@ class Group:
     homes, each with its own revision (the format: an entry of a home advances that home's
     revision by one, and leaves the others'). With homes of groups (slice 5j), a version 4
     history: each group's log has its own index sequence and term, and each entry names its
-    group."""
+    group. With `version` 5 (TM5's slice 5q), version 4's layout whatever the shape (a home
+    opened without a group is of group 1), each completion's `dependencies` and the entry type
+    `publicationObservation`."""
 
-    def __init__(self):
+    def __init__(self, version=None):
+        self.version = version
+        # Version 5: each published OID's home, and each object's version number (the fixtures'
+        # stand-in for C(TCE(OBJ)), which no history here encodes).
+        self.pub_of: dict[str, int] = {}
+        self.versions: dict[str, int] = {}
         self.homes: dict[int, Home] = {}
         self.events: list[dict] = []
         self.index = 0
@@ -1816,8 +1823,19 @@ class Group:
         self.edit = None
 
     def home(self, n: int, operations: str = "stock-1", initial=None, group=None) -> Home:
+        if self.version == 5 and group is None:
+            group = 1
         self.homes[n] = Home(n, operations, initial, group)
         return self.homes[n]
+
+    def version_of(self, x: str) -> str:
+        """Version 5: the hex of the 16 bytes that stand for C(TCE(OBJ)) of `x`'s version now:
+        distinct for each change of the object, the same until it changes."""
+        n = self.versions.get(x, 0)
+        return h384(f"{x} version {n}".encode())[:16].hex()
+
+    def dependency(self, x: str) -> dict:
+        return {"oid": x, "version": self.version_of(x)}
 
     def group_of(self, home: int):
         h = self.homes.get(home)
@@ -1913,6 +1931,8 @@ class Group:
         """The home's creation (§1.1.2): its root, and for shop-1 its map of items."""
         h = self.homes[home]
         published = [h.root] if h.operations == "stock-1" else [h.root, h.items]
+        for x in published:
+            self.pub_of[x] = home
         return self.entry(
             home,
             "placementControl",
@@ -1931,9 +1951,30 @@ class Group:
         h.next_effect[self.term_of(home)] += 1
         return oid_at(home, e)
 
+    def reads_of(self, home: int, b: dict) -> list:
+        """Version 5: what a request is taken to read of its home by default: its receiver and a
+        first argument that are published objects of the home (a reading the oracle allows: it
+        checks no dependency beyond what the specification requires)."""
+        out = [b["receiver"]]
+        if b["args"] and isinstance(b["args"][0], dict) and "ref" in b["args"][0]:
+            out.append(b["args"][0]["ref"])
+        return [x for x in out if self.pub_of.get(x) == home]
+
     def complete(
-        self, home: int, k: dict, b: dict, outcome: tuple, published=None, changed=None
+        self,
+        home: int,
+        k: dict,
+        b: dict,
+        outcome: tuple,
+        published=None,
+        changed=None,
+        reads=None,
+        deps=None,
     ) -> tuple[int, int]:
+        """A completion at `home`. Version 5: `dependencies` are `deps` where given, else the
+        objects of `changed` and `reads` (by default `reads_of`), once, in the order of their
+        OIDs, each with its version now; the objects a committed completion changes take a new
+        version after it."""
         h = self.homes[home]
         if outcome[0] == "committed":
             effects = [
@@ -1946,18 +1987,25 @@ class Group:
             effects = []
             rec_outcome = {"kind": "rejected", "reason": outcome[1], "detail": outcome[2]}
             changed = [] if changed is None else changed
-        seq, rev = self.entry(
-            home,
-            "mutationCompletion",
-            {
-                "key": k,
-                "binding": b,
-                "outcome": rec_outcome,
-                "published": published or [],
-                "changed": changed,
-                "effects": effects,
-            },
-        )
+        record = {
+            "key": k,
+            "binding": b,
+            "outcome": rec_outcome,
+            "published": published or [],
+            "changed": changed,
+            "effects": effects,
+        }
+        if self.version == 5:
+            if deps is None:
+                read = self.reads_of(home, b) if reads is None else reads
+                deps = [self.dependency(x) for x in sorted(set(changed) | set(read))]
+            record["dependencies"] = deps
+        seq, rev = self.entry(home, "mutationCompletion", record)
+        for x in published or []:
+            self.pub_of.setdefault(x, home)
+        if outcome[0] == "committed":
+            for x in changed:
+                self.versions[x] = self.versions.get(x, 0) + 1
         h.done[kid(k)] = (rev, outcome, rcpt3(home, k, b, rev, outcome, effects))
         return seq, rev
 
@@ -1992,8 +2040,10 @@ class Group:
 
     def publication(self, home: int) -> tuple[int, int]:
         """An observation of publication of the home (OBP, §2.3 'Observations of publication'),
-        which records its revision alone (§2.1); its answers are not in the log."""
-        return self.entry(home, "strictObservation", {"observation": "publication"})
+        which records its revision alone (§2.1); its answers are not in the log. Version 5 types
+        it publicationObservation (TESSERA v1.6 L900)."""
+        type_ = "publicationObservation" if self.version == 5 else "strictObservation"
+        return self.entry(home, type_, {"observation": "publication"})
 
     def noop(self, home: int) -> tuple[int, int]:
         return self.entry(home, "noOp", {})
@@ -2069,12 +2119,12 @@ class Group:
             }
         )
 
-    def write(self, name: str):
+    def write(self, name: str, directory: str = HERE):
         groups = sorted({h.group for h in self.homes.values() if h.group is not None})
         if groups:
             header = {
                 "format": "tessera-history",
-                "version": 4,
+                "version": 5 if self.version == 5 else 4,
                 "timeline": TIMELINE,
                 "maxBatch": 1,
                 "profile": V3_PROFILE,
@@ -2099,7 +2149,7 @@ class Group:
             }
         if self.edit is not None:
             self.edit(header)
-        with open(os.path.join(HERE, name), "w", encoding="utf-8") as f:
+        with open(os.path.join(directory, name), "w", encoding="utf-8") as f:
             f.write(json.dumps(header, separators=(", ", ": ")) + "\n")
             for e in self.events:
                 f.write(json.dumps(e, separators=(", ", ": ")) + "\n")
@@ -3664,6 +3714,286 @@ def r_v4_shop_2_holder_of_mutable_recorded_4(g: Group):
     root3 = g.homes[3].root
     seq = s2(g, 2, "h-1", "publishHolderOf:", [ref(root3)], rej(4, root3), declares(root3))
     g.mark("reject", seq)
+
+
+# ----- slice tessera-oracle-v5: version 5, the dependency set (TESSERA v1.6 §1.3 L567) ---------
+
+
+def v5(g: Group):
+    """Makes `g` a version 5 history (TM5's slice 5q): version 4's layout, a home opened without a
+    group of group 1, each completion's dependencies, publicationObservation."""
+    g.version = 5
+
+
+def stock_request(g: Group, home: int, token: str, selector: str, args: list, outcome, **kw):
+    """A stock-1 request to `home`'s root under alice's session, answered with its receipt;
+    returns the completion's seq."""
+    k, b = key("alice", 5, token), binding3(selector, args, g.homes[home].root)
+    return g_request(g, home, "alice", 1, token, k, b, outcome, **kw)
+
+
+SOLD_OUT_REJECTION = ("rejected", 1, SOLD_OUT)
+
+
+@fixture3
+def a_v5_one_home(g: Group):
+    """Version 5, one home in one group (the format: version 4's layout whatever the shape). Each
+    completion names the root, which holds the count (§1.3 L567): a replenishment and a sale that
+    change it, named with the version each read, which changes after each (the format: the
+    version the home's prefix gave it); two sales recorded sold out, read-only and named with
+    one version, no completion between them changing the root; a rejection's dependencies as a
+    commit's (L568); a lookup and a strict read; a replenishment that reads the new version."""
+    v5(g)
+    h = g.home(2)
+    g.open(2)
+    stock_request(g, 2, "r-1", "replenish:", [1], ("committed", 1, []))
+    stock_request(g, 2, "o-1", "sellOneFor:", ["o-1"], ("committed", 0, [ship("o-1")]))
+    stock_request(g, 2, "o-2", "sellOneFor:", ["o-2"], SOLD_OUT_REJECTION)
+    stock_request(g, 2, "o-3", "sellOneFor:", ["o-3"], SOLD_OUT_REJECTION)
+    k = key("alice", 5, "o-2")
+    g.invoke(2, "alice", 1, "o-2b", "lookup", k, binding3("sellOneFor:", ["o-2"], h.root))
+    g.status(2, k, 2)
+    g.reply(1, "o-2b", g.resp(2, k))
+    q = h.count()
+    g.invoke(2, "dave", 5, "d-1", "query", query=q)
+    _, r = g.read(2, 0, q)
+    g.reply(5, "d-1", {"kind": "read", "result": 0, "revision": r})
+    stock_request(g, 2, "r-2", "replenish:", [2], ("committed", 2, []))
+
+
+@fixture3
+def a_v5_two_groups(g: Group):
+    """a_v4_two_groups written as version 5: the ObjectGone rejection at home 2 of a send to X of
+    home 3 names no dependency (an object of another home is not in the set, §1.3 L567), and
+    home 3's observation of publication is a publicationObservation (TESSERA v1.6 L900)."""
+    v5(g)
+    a_v4_two_groups(g)
+
+
+@fixture3
+def a_v5_publication_observations(g: Group):
+    """a_v3_publication_observations written as version 5, one group of two homes: each
+    observation of publication typed publicationObservation (TESSERA v1.6 L900)."""
+    v5(g)
+    a_v3_publication_observations(g)
+
+
+@fixture3
+def a_v5_shop_2_own_objects(g: Group):
+    """shop-2 in version 5, one home in one group: what it reads, tests and stores into of its
+    own is in each dependency set (§1.3 L567): a blob it publishes (not a dependency of its own
+    publication), read and tested; a marked shelf kept (the shop's state stored into), whose kept
+    state testIfMarked: reads before it tests the blob's flag; a kept new shelf, relabelled
+    (changed and named), whose label a later read takes at its new version; a shipment of an absent
+    label, rejected, read-only."""
+    v5(g)
+    g.home(2, "shop-2", initial={"items": {"tea": 2}})
+    g.open(2)
+    root = g.homes[2].root
+    blob = graph(g, 2, "blob-1", "publishBlob:", [3], 1)[0]
+    s2(g, 2, "label-1", "labelOf:", [ref(blob)], ok("blob"))
+    s2(g, 2, "imm-1", "isImmutable:", [ref(blob)], ok(True))
+    s2(g, 2, "mark-0", "testIfMarked:", [ref(blob)], ok({"sym": "notMarked"}))
+    graph(g, 2, "mark-1", "publishMarkedShelf", [], 1)
+    s2(g, 2, "mark-2", "testIfMarked:", [ref(blob)], ok(True))
+    shelf = alloc(g, 2, 1)[0]
+    s2(g, 2, "keep-1", "keepNewShelf", [], ok(True), published=[shelf])
+    s2(g, 2, "relabel-1", "relabelKept", [], ok(True), changed=[shelf], reads=[root])
+    s2(g, 2, "label-2", "labelOfKept", [], ok("relabelled"), reads=[root, shelf])
+    s2(g, 2, "ship-1", "ship:of:", [1, "coffee"], ("rejected", 1, NOT_FOUND), changed=[])
+
+
+@fixture3
+def r_v5_changed_not_a_dependency(g: Group):
+    """§1.3 L567, the format ("Every object of changed is in it"): a shop's stock:count: changes
+    its root and its map of items, and names the root alone."""
+    v5(g)
+    g.home(2, "shop-1")
+    g.open(2)
+    h = g.homes[2]
+    seq = g_request(g, 2, "carol", 1, "s-1", key("carol", 6, "s-1"),
+                    binding3("stock:count:", ["tea", 2], h.root), ("committed", 2, []),
+                    changed=[h.root, h.items], deps=[g.dependency(h.root)])
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v5_dependency_it_publishes(g: Group):
+    """The format ("Not in it: what the evaluation published"), §1.3 L567: a shop's
+    publishNew:count: names the object it publishes among its dependencies."""
+    v5(g)
+    g.home(2, "shop-1")
+    g.open(2)
+    x = oid_at(2, 3)
+    seq = g_request(g, 2, "carol", 1, "p-1", key("carol", 6, "p-1"),
+                    binding3("publishNew:count:", ["item", 1], g.homes[2].root),
+                    ("committed", ref(x), []), published=[x], changed=[],
+                    deps=[g.dependency(x)])
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v5_dependency_of_another_home(g: Group):
+    """§1.3 L567 ("An object staged from another home is not in it"): a sale at home 2 names home
+    3's root, of the same group, beside its own."""
+    v5(g)
+    g.home(2, initial={"count": 1})
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    deps = [g.dependency(g.homes[2].root), g.dependency(g.homes[3].root)]
+    seq = stock_request(g, 2, "o-1", "sellOneFor:", ["o-1"], ("committed", 0, [ship("o-1")]),
+                        deps=deps)
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v5_dependency_twice(g: Group):
+    """§1.3 L567 ("counted once"), the format ("once"): a replenishment names the root twice."""
+    v5(g)
+    g.home(2)
+    g.open(2)
+    root = g.homes[2].root
+    seq = stock_request(g, 2, "r-1", "replenish:", [1], ("committed", 1, []),
+                        deps=[g.dependency(root), g.dependency(root)])
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v5_dependencies_out_of_order(g: Group):
+    """The format ("in the order of their OIDs' bytes"): a shop's stock:count: names its map of
+    items before its root, whose OID is the lower."""
+    v5(g)
+    g.home(2, "shop-1")
+    g.open(2)
+    h = g.homes[2]
+    seq = g_request(g, 2, "carol", 1, "s-1", key("carol", 6, "s-1"),
+                    binding3("stock:count:", ["tea", 2], h.root), ("committed", 2, []),
+                    changed=[h.root, h.items],
+                    deps=[g.dependency(h.items), g.dependency(h.root)])
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v5_versions_differ_without_change(g: Group):
+    """The format ("two dependencies on one object with no completion between them that changed it
+    name the same version"), §2.1 L907: two sales recorded sold out name two versions of the root,
+    and nothing changed it between them."""
+    v5(g)
+    g.home(2)
+    g.open(2)
+    root = g.homes[2].root
+    stock_request(g, 2, "o-1", "sellOneFor:", ["o-1"], SOLD_OUT_REJECTION)
+    other = {"oid": root, "version": h384(b"another version")[:16].hex()}
+    seq = stock_request(g, 2, "o-2", "sellOneFor:", ["o-2"], SOLD_OUT_REJECTION, deps=[other])
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v5_dependency_not_published(g: Group):
+    """§1.3 L567 ("each published object of the turn's own home"): a replenishment names, beside
+    the root, an OID of the leader's block under which nothing is published."""
+    v5(g)
+    g.home(2)
+    g.open(2)
+    root = g.homes[2].root
+    x = oid_at(2, 50)
+    seq = stock_request(g, 2, "r-1", "replenish:", [1], ("committed", 1, []),
+                        deps=[g.dependency(root), g.dependency(x)])
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v5_sale_without_dependencies(g: Group):
+    """§1.3 L567, stock-1: a sale reads the count in every outcome, which a published object of
+    the home holds; one recorded sold out names no dependency."""
+    v5(g)
+    g.home(2)
+    g.open(2)
+    seq = stock_request(g, 2, "o-1", "sellOneFor:", ["o-1"], SOLD_OUT_REJECTION, deps=[])
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v5_shop_2_read_without_its_shelf(g: Group):
+    """§1.3 L567, shop-2: labelOf: reads its argument, a blob the home published, and names the
+    root alone."""
+    v5(g)
+    g.home(2, "shop-2")
+    g.open(2)
+    root = g.homes[2].root
+    blob = graph(g, 2, "blob-1", "publishBlob:", [3], 1)[0]
+    g.mark("reject", s2(g, 2, "label-1", "labelOf:", [ref(blob)], ok("blob"), reads=[root]))
+
+
+@fixture3
+def r_v5_dependency_set_refusal_unfounded(g: Group):
+    """Appendix A L3268, §2.5 row 1: a request refused LimitExceeded(dependencySet) at a home
+    whose whole log publishes one object, so no dependency set there passes 10,000."""
+    v5(g)
+    g.home(2)
+    g.open(2)
+    k, b = key("alice", 5, "r-1"), binding3("replenish:", [1], g.homes[2].root)
+    g.invoke(2, "alice", 1, "r-1", "request", k, b)
+    reason = "LimitExceeded(dependencySet)"
+    g.mark("reject", g.reply(1, "r-1", {"kind": "notAdmitted", "reason": reason}))
+
+
+def unpublished_query(g: Group, detail_of) -> tuple[str, int]:
+    """Version 5, stock-1 at home 2: a sale to X, an OID of the home's first range under which
+    nothing is published, rejected NotYetPublished naming home 2 and its revision (§1.2 rule 5
+    'The decision'), naming no dependency (it read no published object of the home, §1.3 L567);
+    then a strict query to X failing at its NoOp, its detail `detail_of(x, revision)`. Returns X
+    and the reply's seq."""
+    v5(g)
+    g.home(2)
+    g.open(2)
+    x = oid_at(2, 900)
+    at_own_home(g, 1, *send_to(x, "bob", 6, "order-x"))
+    q = {"receiver": x, "selector": "count", "args": [], "declared": declares(x)}
+    g.invoke(2, "dave", 5, "d-1", "query", query=q)
+    _, p = g.noop(2)
+    detail = detail_of(x, p)
+    return x, g.reply(5, "d-1", {"kind": "queryFailed", "reason": 10, "detail": detail})
+
+
+@fixture3
+def a_v5_unpublished_details(g: Group):
+    """The format's responses (a detail of reasons 5, 10 and 11 is the array of R7's elements, the
+    reference written as one; so is a completion's and a query failure's), in version 5: a
+    rejection and a query failure, NotYetPublished for an OID of the home's own range, each its
+    detail [X, 2, revision] (edition 16 R7)."""
+    unpublished_query(g, lambda x, p: [ref(x), 2, p])
+
+
+@fixture3
+def r_v5_query_failure_detail_a_reference(g: Group):
+    """Edition 16 R7, the format's responses: a query failure NotYetPublished whose detail is the
+    reference alone, not R7's [reference, homeId, position]."""
+    _, seq = unpublished_query(g, lambda x, p: ref(x))
+    g.mark("reject", seq)
+
+
+@fixture3
+def m_v5_publication_as_strict_observation(g: Group):
+    """The reader, TESSERA v1.6 L900: an observation of publication typed strictObservation in
+    version 5, which types it publicationObservation."""
+    v5(g)
+    g.home(2)
+    g.open(2)
+    seq, _ = g.entry(2, "strictObservation", {"observation": "publication"})
+    g.mark("line", seq + 1)
+
+
+@fixture3
+def m_v5_completion_without_dependencies(g: Group):
+    """The reader: a completion of version 5 without its dependencies (always present)."""
+    v5(g)
+    g.home(2)
+    g.open(2)
+    seq = stock_request(g, 2, "r-1", "replenish:", [1], ("committed", 1, []))
+    del g.events[seq - 1]["record"]["dependencies"]
+    g.mark("line", seq + 1)
 
 
 def m_v2_invocation_home(h: Hist):
