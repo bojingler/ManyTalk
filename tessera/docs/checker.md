@@ -197,36 +197,77 @@ recorded part is taken, and what the specification fixes of it is checked.
 - **Observations of publication** (version 3, TM5's slice 5e1; §2.3 'Observations of publication',
   L938–L950): a `strictObservation` `publication` records its revision alone (§2.1 L903). It
   advances its home's revision as every entry does, changes no state, and answers no caller of its
-  home: no lookup, retry, query or failure is placed at it. Among a home's entries that take its
-  slot of serialized admission (a `mutationCompletion`, a `strictObservation` of any kind, a `noOp`
-  and a `sessionControl` `close`, the format's list), no observation of publication follows another
-  (check `publication`; L948 'Within two entries': the leader makes one "unless its preceding
-  state-dependent entry was one"). A tick (L948: "Ticks are not counted"), a compaction, an
-  allocation block, a checkpoint's control, a retirement, a reservation, a home's creation and the
-  entries of the group's other homes are not counted. That a home makes at most one for every two
-  of its state-dependent entries, and one more (L949 'Coalesced'), follows from it. Like every
-  entry it comes after its home's creation (check `placement`).
+  home: no lookup, retry, query or failure is placed at it. Like every entry it comes after its
+  home's creation (check `placement`). Its place among the home's entries that take its slot of
+  serialized admission (a `mutationCompletion`, a `strictObservation` of any kind, a `noOp` and a
+  `sessionControl` `close`, the format's list) follows TESSERA v1.6's L948 'Within two entries':
+  the next one is an observation "unless its preceding state-dependent entry was one and other
+  work waits for the slot: a ready attempt, or a transition of the home's own control work, which
+  then goes first. Where no other work waits, an observation follows an observation, and the
+  leader makes no entry between them to make room for it." Two in a row are therefore legal, and
+  the oracle rejects what the history shows against the rule (check `publication`):
+  - a `noOp` of the home between two of its observations of publication, all three in one term
+    (so no new leader's first entry, §2.1), at `maxBatch` 1, that confirms no strict query of the
+    home: none was invoked before the `noOp` was seen committed whose reply is absent, a failure,
+    `mutationRequiresRequest` or `unavailable` (§2.3 'A failure is ordered as a result is'). It is
+    an entry made to make room for the second (§7.2 L2275: "`B` may make no entry before it");
+  - two observations in a row, in one term, while an attempt of the home was ready and waited: a
+    key `K2` of the home decided after the second, in that term, whose binding declares nothing
+    (ready once queued, §2.5 'Service in order'), with one delivery that could run it (any other
+    refused); and a key `K1` of a home of the group decided in that term at an index below the
+    first's, each delivery of which that could run it came after `K2`'s on the same channel, its
+    caller and `connection`, whose records arrive in order (§6.5.4 'Records': "A replayed or
+    reordered record is refused"). `K2`'s delivery reached the leader before `K1`'s, so before the
+    first observation, and the leader chose the second only once the first was committed and
+    applied (§1.2 'Serialized admission'). The finding stands at the second observation.
+
+  Where only the order of invocation across channels suggests that such an attempt waited (a
+  delivery of `K2` invoked before the first delivery of a key that a completion at or before the
+  first observation answered), the oracle notes it and accepts. A tick (L948: "Ticks are not
+  counted"), a compaction, an allocation block, a checkpoint's control, a retirement, a
+  reservation, a home's creation and the entries of the group's other homes are not counted.
 - **Rejections naming another home** (version 3, TM5's slice 5e2; §1.2 rule 5 'By an observation of
   publication at its home', §2.3, §7.2 L2132 and L2249–L2252): a completion at home `A` recorded
   `NotYetPublished` (10) or `ObjectGone` (11) whose detail, R7's `[qualified reference, homeId,
   position]`, names a home `B` other than `A` and a position `p` is decided from `B`'s log, since "a
   checker that holds the log finds the same answers from the revision" (§2.3 'What it records'). The
-  detail names the binding's receiver `x` in the turn's timeline; `x` is of `B`, its upper 64 bits
-  naming `B` (the format's 'Several homes'); and the binding declares `x`, for reading or for
-  testing (a send to a cross-home object that the request does not declare is `UndeclaredRead`, rule
-  7, and the fact is staged only for an OID that the request declares, rule 5); where one of these
-  fails, check `outcome`. `B` is a home of the header, whose log the history holds (otherwise
-  unsupported: a home of another group, §1.1.2). `B`'s entry at revision `p` is an observation of
-  publication, committed before `A`'s entry in the log, and seen committed after the first
-  invocation of a delivery that could have run the key (a request presenting its binding, not
-  refused): its request is sent after the attempt's staging began, which follows the delivery's
-  arrival, and it answers no request received after its evaluation (check `observed`). Nothing is
-  published under `x` in `B`'s state through `p`, and the reason is 11 exactly where the prefix of
-  `B` through `p` shows `x` spent, in a block of a term earlier than the term of `B`'s entry at `p`
-  (§1.1.1; check `spent`). An OID that such a rejection finds spent is never published at `B`
-  afterwards (check `never-published`, at `B`'s entry that publishes it; §1.1.1 'Spent OIDs':
-  nothing ever will be). A rejection naming `A` itself keeps the rule of 'Spent, from the revision'
-  above: the home's own state at the serialization point.
+  detail names the binding's receiver `x` in the turn's timeline, and the binding declares `x`, for
+  reading or for testing (a send to a cross-home object that the request does not declare is
+  `UndeclaredRead`, rule 7, and the fact is staged only for an OID that the request declares, rule
+  5); where one of these fails, check `outcome`. `B` is a home of the header, whose log the history
+  holds (otherwise unsupported: a home of another group, §1.1.2). `x` lies in a range reserved to
+  `B` (check `range`; TESSERA v1.6 §1.2 rule 5 'The decision': the rejection names another home
+  "only where the OID lies in a range reserved to it"; below, 'The home of an OID'). `B`'s entry
+  at revision `p` is an observation of publication, committed before `A`'s entry in the log, and
+  seen committed after the first invocation of a delivery that could have run the key (a request
+  presenting its binding, not refused): its request is sent after the attempt's staging began,
+  which follows the delivery's arrival, and it answers no request received after its evaluation
+  (check `observed`). Nothing is published under `x` in `B`'s state through `p`, and the reason is
+  11 exactly where the prefix of `B` through `p` shows `x` spent, in a block of a term earlier than
+  the term of `B`'s entry at `p` (§1.1.1; check `spent`). An OID that such a rejection finds spent
+  is never published at `B` afterwards (check `never-published`, at `B`'s entry that publishes it;
+  §1.1.1 'Spent OIDs': nothing ever will be). A rejection naming `A` itself keeps the rule of
+  'Spent, from the revision' above: the home's own state at the serialization point.
+- **The home of an OID** (version 3; TESSERA v1.6 §1.2 rule 5 'An OID that no home holds', §1.1.1,
+  §1.1.2: "the range reservation record resolves any OID to its home"; an OID's bits do not name
+  its home, the administrator's answer to the port's finding 10). A home's reserved ranges are the
+  header's first (number 1) and those its `rangeReservation`s add, wherever they stand in its log:
+  the identity authority reserves a range before the home's state holds it, and never withdraws
+  it. The format gives them as serials of the home (its 'Several homes'), so a range of `B` holds
+  the OIDs whose upper half is `B` and whose serial lies in it. A `NotYetPublished` or
+  `ObjectGone` naming another home `B` for an OID in no range of `B` is a defect (check `range`).
+  One naming the turn's own home `A`, at revision `p` of its state, is decided as one of `A`'s
+  objects where that state holds a range containing the OID (the header's, or a
+  `rangeReservation` of `A` at or below `p`); otherwise the OID is of no range `A` holds, so of no
+  block of `A` (§1.1.1: a block takes its OIDs from the home's reservations), and never spent
+  there: the reason must be 10 (check `spent`), and the OID must not lie in a range of another
+  home that the history shows reserved before the key's first delivery that could run it was
+  invoked (check `range`). The lookup that decides such an OID is made after the attempt's staging
+  began and finds every range reserved before then ('The fact': "A range that held the OID before
+  the attempt began would therefore still be found"). A range is shown reserved by the `seq` of
+  the first entry of its home seen committed that holds it (its `rangeReservation`) or allocates
+  from it (a block); the header's first ranges are shown by no entry of their own. The same holds
+  of a strict query's failure, from the query's invocation.
 
 ## Several homes (version 3)
 
@@ -393,11 +434,17 @@ the session is open; and the reader's refusals of an `installation` in version 3
 fields and refusals in version 2, and of malformed `homes` and `declared`.
 
 For observations of publication (TM5's slice 5e1) they cover one home's observations between its
-completion, a `noOp` that took the slot first and a strict read that a tick precedes, the other
-home's observation beside it in the log and another after its own completion, none answering a
-caller; and this seeded defect: two observations of one home with only a tick of the home and a
-completion of the other home between them; and the reader's refusal of the record in versions 1
-and 2.
+completion and a strict read that a tick precedes, two of them in a row, the other home's
+observation beside it in the log and another after its own completion, none answering a caller;
+and the reader's refusal of the record in versions 1 and 2. For TESSERA v1.6's L948 they cover two
+observations in a row at an idle home with a tick of the home and a completion of the other home
+between them; L2275's shape, a request reaching an idle home just after its observation began and
+answered by the next; a `noOp` of a failing query between two; and two in a row while an attempt
+that declares nothing, sent first on a channel of its own, perhaps waited (accepted, with a note);
+and these seeded defects: L2275's shape with a `noOp` between the observations that confirms no
+query, made to make room (rejected: L948 forbids it, "the leader makes no entry between them to
+make room for it"), and two in a row while an attempt of the home was ready, its delivery sent on
+one channel before that of a key of the other home decided before the first observation.
 
 For rejections naming another home (TM5's slice 5e2) they cover a send at one home to an OID of
 the other home's block not given out, `NotYetPublished` on the other home's observation of
@@ -407,9 +454,21 @@ them declared for testing alone (L2250); and both kinds on one observation besid
 names the home itself; and these seeded defects: a rejection resting on the other home's `noOp`,
 on an observation after it in the log, and on one seen committed before the key's delivery was
 invoked; `NotYetPublished` for an OID published at or before the observation and for one spent
-there, `ObjectGone` for one not spent; an OID the binding does not declare; an OID whose upper
-half names another home than the one named; an OID found spent and published afterwards; and a
-home the header does not list, refused as unsupported.
+there, `ObjectGone` for one not spent; an OID the binding does not declare; an OID found spent
+and published afterwards; and a home the header does not list, refused as unsupported.
+
+For the home of an OID (TESSERA v1.6 §1.2 rule 5) they cover `NotYetPublished` naming the other
+home for an OID in its first reservation; naming the turn's own home for an OID whose upper half
+names the other home and whose serial lies outside every range of it, and for one whose upper half
+names no home of the history; an OID of the other home's second reservation, its
+`rangeReservation` committed after the sends, named for the other home and for the turn's own
+(the history cannot show which the lookup found), and named for the other home once its
+`rangeReservation` has committed; a flag tested in `shop-2` for an OID in no range; and these
+seeded defects: naming the other home for an OID of the turn's own first reservation, and for one
+outside every range of the other home (the accepted form names the turn's own home); naming the
+turn's own home for an OID of the other home's range whose `rangeReservation` committed before
+the send was invoked; and `ObjectGone` naming the turn's own home for an OID of no range it holds,
+whose serial lies in its block of an earlier term.
 
 For version 4 and `shop-2` (slice 5j) they cover two histories of version 3 written as one group's;
 two groups with their own index sequences and terms, interleaved, and `ObjectGone` at one resting on
@@ -609,12 +668,29 @@ and dependency assumptions.
     manifest identity are checked for their form only.
   - A failing query is confirmed by a `NoOp` at `maxBatch = 1`; with batches, by any entry.
   - Version 3: the format gives a home's reservations by serial and, from TM5's slice 5a4, reads
-    an OID's home from its upper 64 bits ('Several homes'). The checker reads them only for a
-    rejection that names another home (TM5's slice 5e2), whose OID must name that home there; it
-    does not require the serial in that home's reservations, which the identity authority may
-    have extended before the home's log records it (§1.1.1). Otherwise an OID is of the home whose
-    transition published it, an ID is checked against its own home's blocks and reservations by
-    serial, and no OID or effect ID may be of two homes as 16 bytes.
+    an OID's home from its upper 64 bits ('Several homes'). TESSERA v1.6 resolves an OID's home
+    from the range reservation record alone (§1.1.2; §1.2 rule 5), and the administrator's answer
+    to the port's finding 10 is that an OID's bits do not name its home. The checker reads the
+    format's ranges as holding the OIDs of their home: a range of `B` holds the OIDs whose upper
+    half is `B` and whose serial lies in it, and an OID whose serial lies in no range of the home
+    its upper half names is of no home. It judges by them a rejection that names another home,
+    which must name the home of a range holding the OID, at any position of that home's log (the
+    identity authority may have reserved it before the home's log records it, §1.1.1), and one
+    that names the turn's own home (above, 'The home of an OID'). Otherwise an OID is of the home
+    whose transition published it, an ID is checked against its own home's blocks and
+    reservations by serial, and no OID or effect ID may be of two homes as 16 bytes.
+  - Version 3, TESSERA v1.6 §1.2 rule 5: a range is shown reserved before a turn's attempt began
+    where an entry of its home that holds it or allocates from it was seen committed (its `seq`)
+    before the first invocation of a delivery that could run the key; the identity authority
+    records a reservation before the home's state holds it and before the home allocates from it
+    (§1.1.1). The header's first ranges carry no time: the format does not say when they were
+    reserved, so the oracle takes one as shown by its home's first block, as any other.
+  - Version 3, TESSERA v1.6 §2.3 L948: the format's `connection` is "the channel the reply comes
+    back on"; the checker takes it, with the invocation's `caller`, as the secure channel of
+    §6.5.4, whose records arrive in order or are refused, so that a delivery invoked before
+    another on it reached the leader first, and as one channel across the homes of a group, whose
+    leader serves them all. A transport that delivers one message twice (§1.4 'What an attempt
+    is') changes nothing: the finding needs the waiting key to have one delivery that could run it.
   - Version 3, a rejection naming another home: the OID its detail names is the binding's
     receiver, the one object the operation specifications send to (a flag test or
     `publishDeeplyImmutable` of another object does not occur in them). It is declared by a live
@@ -705,14 +781,33 @@ and dependency assumptions.
   so none of these is checked: that an observation answers every request received before its
   evaluation and none after (L949), within two entries of the request's arrival (L948); one
   request at a time from a staging home, no queue position, and the rounds' bound (L940–L946).
+- Of TESSERA v1.6's L948, whether other work waited for the slot when the leader chose an
+  observation after an observation. The format shows no delivery's arrival at the leader, no
+  attempt's readiness, no transition of control work held for the slot and no moment of choice,
+  and the entries' `seq` follows their commit (in a history written across processes, the end of
+  the run). The oracle decides only what one channel's order shows (above), and notes what the
+  order of invocations across channels suggests. Not checked: an attempt that declares an object
+  of another home and whose staging completed before the choice; one sent on another channel or
+  by another caller; control work (a retirement, a compaction, a reservation, a checkpoint; the
+  format's list of the slot's entries holds only a session's close, while §1.2 counts the home's
+  control transitions among its state-dependent ones); with batches (`maxBatch` above 1), an entry
+  made to make room, since a `noOp` may confirm a batch's members; and L2274's bound, at most one
+  observation for every two state-dependent entries and one more while `B`'s queue is kept full,
+  beyond the cases above, since a full queue is not shown.
   A rejection that rests on one at another home is decided from the observation's entry (above,
   from slice 5e2), and only as far as the format shows (above, 'Readings the format leaves open').
 - Of the rejections `NotYetPublished` and `ObjectGone` (§1.2 rule 5): a strict query's failure
   with either naming another home (§2.3 'Queries that read across homes') is decided as a turn's is
-  (from slice 5j), but that its observation follows the query's delivery is not checked. A
-  rejection naming the turn's own home for an OID whose upper half
-  names another home, the lookup at the identity authority of 'An OID that no home holds', keeps
-  the own home's rule and its blocks by serial. That an attempt which declared an OID published at
+  (from slice 5j), but that its observation follows the query's delivery is not checked. Of
+  TESSERA v1.6's 'An OID that no home holds': when the identity authority reserved a range, which
+  the history shows only from its home's entry that holds it or allocates from it; so a rejection
+  naming the turn's own home for an OID of another home's range that no entry shows reserved
+  before the key's first delivery is accepted (the lookup may have preceded the reservation), and
+  one naming another home is accepted for a range of it whatever its position. The lookup, its
+  answer's revision at the authority home, and a cache of the range reservation record are not in
+  the format. A send to an OID of no range that the binding does not declare keeps rule 7's
+  `UndeclaredRead` where its upper half names another home of the history, and the turn's own
+  home's rule otherwise. That an attempt which declared an OID published at
   the other home is not rejected (L2251, L2253: the fetch names the answer's revision) is a
   completion of a send to another home's object, §1.1.4's, refused as unsupported.
 - Across the homes of version 3: real time between homes (an entry answers only deliveries received

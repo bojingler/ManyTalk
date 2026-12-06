@@ -41,8 +41,8 @@ use super::super::history::{
     Binding, Body, Declared, DeclaredKind, Entry, History, Key, Oid, Outcome, Query, Record, Value,
 };
 use super::{
-    Check, HomeFacts, Oracle, QueryOutcome, RequestOutcome, State, covered, describe, home_of,
-    ids_of,
+    Check, HomeFacts, Oracle, QueryOutcome, RequestOutcome, Sent, State, covered, describe,
+    home_of, ids_of,
 };
 
 /// An object of a publication's graph: its home, the revision of the transition that published
@@ -243,6 +243,9 @@ pub(super) struct World {
     /// The objects of graphs that results bound to OIDs in the rounds before (`check_group`).
     pub bound: BTreeMap<NodeKey, Oid>,
     pub by_oid: HashMap<Oid, NodeKey>,
+    /// The group's deliveries of keyed requests, to every home, in order of invocation
+    /// ([`Sent`]: TESSERA v1.6 §2.3 L948, what arrived before what on one channel).
+    pub sent: Vec<Sent>,
 }
 
 impl World {
@@ -254,8 +257,9 @@ impl World {
     /// The world of one home alone in its group (version 2), from its log.
     pub(super) fn of_one_home(h: &History) -> World {
         let home = h.header.home;
+        let facts = h.header.profile.oids.map(HomeFacts::reserving);
         let mut w = World {
-            homes: [(home, HomeFacts::default())].into(),
+            homes: [(home, facts.unwrap_or_default())].into(),
             specs: [(home, (h.header.operations.clone(), None))].into(),
             ..World::default()
         };
@@ -331,7 +335,9 @@ pub(super) struct Turn<'t> {
     /// The index of its entry in its group's log, where it has one.
     pub index: Option<u64>,
     /// What its recorded rejection or failure says staging found: nothing published under the
-    /// OID, at the home named (§1.2 rule 5).
+    /// OID, at the home named (§1.2 rule 5); where it names the turn's own home for an object of
+    /// no range that home holds, what a lookup at the identity authority found (TESSERA v1.6
+    /// §1.2 rule 5 'The decision'), which the oracle decides from the ranges reserved.
     pub claim: Option<(Oid, u64)>,
     pub query: bool,
 }

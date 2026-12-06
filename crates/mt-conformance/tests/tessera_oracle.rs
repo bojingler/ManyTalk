@@ -122,9 +122,25 @@ accept! {
     // Version 3, §1.5: a retirement and a close at one home leave the other home's keys alone.
     v3_retirement_and_close_at_one_home: "a-v3-retire-close-one-home.jsonl",
     // Version 3, §2.3 'Observations of publication' (TM5's slice 5e1): observations of
-    // publication between a home's completion, NoOp and strict read, none answering a caller; a
-    // tick and the other home's entries not counted (L948), each home's slot its own.
+    // publication between a home's completion and strict read, two in a row, none answering a
+    // caller; a tick and the other home's entries not counted (L948), each home's slot its own.
     v3_publication_observations: "a-v3-publication-observations.jsonl",
+    // Version 3, TESSERA v1.6 §2.3 L948 'Within two entries', §7.2 L2275: two observations of
+    // publication in a row where nothing waits for the slot, a tick and another home's completion
+    // between them; a request reaching an idle home just after its observation began, answered
+    // by the next; a NoOp of a failing query between two, work that waited; a ready attempt that
+    // perhaps waited, on a channel of its own (a note).
+    v3_observations_in_a_row: "a-v3-observations-in-a-row.jsonl",
+    v3_request_after_an_observation: "a-v3-request-after-an-observation.jsonl",
+    v3_query_failure_between_observations: "a-v3-query-failure-between-observations.jsonl",
+    v3_observations_while_perhaps_ready: "a-v3-observations-while-perhaps-ready.jsonl",
+    // Version 3, TESSERA v1.6 §1.2 rule 5 'An OID that no home holds', §1.1.1, §1.1.2: an OID in
+    // another home's first reservation, named for it; OIDs in no range reserved to any home,
+    // named for the turn's own home; an OID of a range reserved later, named for either home;
+    // one of a range already reserved, named for its home; a flag tested in no range (shop-2).
+    v3_unpublished_by_range: "a-v3-unpublished-by-range.jsonl",
+    v3_unpublished_in_a_later_range: "a-v3-unpublished-in-a-later-range.jsonl",
+    v4_shop_2_flag_in_no_range: "a-v4-shop-2-flag-in-no-range.jsonl",
     // Version 3, §1.2 rule 5 (TM5's slice 5e2), L2249-L2252 across homes: NotYetPublished at one
     // home naming the other home and its observation of publication, a retry and a delayed
     // delivery answered alike after the OID is published; NotYetPublished before the other home's
@@ -260,15 +276,21 @@ reject! {
     v3_completion_before_home_create: "r-v3-completion-before-create.jsonl" => Placement at 5,
     v3_other_declared_answered_committed: "r-v3-conflict-answered-committed.jsonl" => Binding at 13,
     v3_closed_session_at_the_other_home: "r-v3-closed-at-other-home.jsonl" => StatusOrder at 13,
-    // Version 3, §2.3 L948 'Within two entries': two observations of publication of one home in a
-    // row among the entries of its slot, a tick and the other home's completion between them.
-    v3_adjacent_publication_observations: "r-v3-adjacent-publication-observations.jsonl" => Publication at 14,
+    // Version 3, TESSERA v1.6 §2.3 L948 'Within two entries': two observations of publication of
+    // one home in a row while an attempt of the home that reached the leader first, on one
+    // channel (§6.5.4), was ready; a NoOp between two that confirms no query, made to make room
+    // (§7.2 L2275).
+    v3_observations_while_ready: "r-v3-observations-while-ready.jsonl" => Publication at 14,
+    v3_entry_to_make_room: "r-v3-entry-to-make-room.jsonl" => Publication at 9,
     // Version 3, §1.2 rule 5 (TM5's slice 5e2): a rejection naming the other home that rests on
     // no observation of publication there, on one after it in the log, or on one committed
     // before its delivery was invoked; for an OID published at or before the observation, spent
     // and named NotYetPublished, not spent and named ObjectGone (§1.1.1, L2132); for an OID the
-    // binding does not declare (rule 7: UndeclaredRead) or whose upper half names another home;
-    // an OID found spent and published afterwards (L2250); a home the header does not list.
+    // binding does not declare (rule 7: UndeclaredRead) or in no range reserved to the home
+    // named (TESSERA v1.6 §1.2 rule 5 'The decision'); an OID found spent and published
+    // afterwards (L2250); a home the header does not list. Naming the turn's own home: for an
+    // OID of a range that another home's entry showed reserved before the delivery, or ObjectGone
+    // for an OID of no range that the home's state holds.
     v3_rests_on_no_observation: "r-v3-rests-on-no-observation.jsonl" => Observed at 7,
     v3_observation_after_the_rejection: "r-v3-observation-after-rejection.jsonl" => Observed at 6,
     v3_observation_before_the_request: "r-v3-observation-before-request.jsonl" => Observed at 7,
@@ -276,7 +298,10 @@ reject! {
     v3_not_yet_published_but_spent: "r-v3-not-yet-published-but-spent.jsonl" => Spent at 10,
     v3_gone_but_not_spent: "r-v3-gone-but-not-spent.jsonl" => Spent at 7,
     v3_unpublished_and_undeclared: "r-v3-unpublished-undeclared.jsonl" => Outcome at 7,
-    v3_unpublished_naming_the_wrong_home: "r-v3-unpublished-names-wrong-home.jsonl" => Outcome at 7,
+    v3_unpublished_naming_the_wrong_home: "r-v3-unpublished-names-wrong-home.jsonl" => Range at 7,
+    v3_unpublished_outside_every_range: "r-v3-unpublished-outside-every-range.jsonl" => Range at 7,
+    v3_own_home_for_reserved_range: "r-v3-own-home-for-reserved-range.jsonl" => Range at 7,
+    v3_object_gone_in_no_range: "r-v3-object-gone-in-no-range.jsonl" => Spent at 9,
     v3_published_after_gone: "r-v3-published-after-object-gone.jsonl" => NeverPublished at 13,
     v3_unlisted_home_named: "r-v3-unpublished-at-unlisted-home.jsonl" => Unsupported at 6,
     // Version 4 (slice 5j): within a group the observation still precedes the rejection; an
@@ -401,6 +426,21 @@ fn reused_attempt_id_is_the_senders_fault() {
             .iter()
             .any(|n| n.check == Check::Delivery && n.message.contains("reused attempt ID")),
         "the reuse must be reported as the sender's:\n{v}"
+    );
+}
+
+/// TESSERA v1.6 §2.3 L948: two observations of publication in a row while an attempt of the
+/// home, sent before a key decided earlier but on a channel of its own, perhaps waited ready —
+/// accepted, with a note, since the format shows no delivery's arrival.
+#[test]
+fn perhaps_ready_attempt_is_a_note() {
+    let v = verdict("a-v3-observations-while-perhaps-ready.jsonl");
+    assert!(v.accepted(), "{v}");
+    assert!(
+        v.notes
+            .iter()
+            .any(|n| n.check == Check::Publication && n.message.contains("reached the leader")),
+        "the attempt that perhaps waited must be noted:\n{v}"
     );
 }
 
@@ -796,7 +836,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 146, "the fixtures generate.py writes");
+    assert_eq!(n, 157, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

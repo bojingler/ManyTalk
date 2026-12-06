@@ -50,14 +50,19 @@
 //! encoded and compared (two bindings that differ in them alone are two bindings), nothing more.
 //! An observation of publication (TM5's slice 5e1; §2.3 'Observations of publication') advances
 //! its home's revision, changes no state and answers no caller, its answers being in no entry;
-//! among the entries that take the home's slot of serialized admission, no two follow each other
-//! (§2.3 L948 'Within two entries', L949 'Coalesced'). From TM5's slice 5e2 a completion recorded
+//! among the entries that take the home's slot of serialized admission two may follow each other
+//! where no other work waits (TESSERA v1.6 §2.3 L948 'Within two entries'), and the oracle rejects
+//! an entry made between them to make room, and two in a row while one channel's order shows a
+//! ready attempt of the home waiting. From TM5's slice 5e2 a completion recorded
 //! `NotYetPublished` or `ObjectGone` naming another home and a position there is decided from that
-//! home's log (§1.2 rule 5; §2.3 'What it records'): the OID is the receiver, of that home by its
-//! upper 64 bits and declared by the binding; the position is an observation of publication of
-//! that home, committed before the completion and after a delivery that could run the key; nothing
-//! is published under the OID there through it; the reason is 11 exactly where the prefix through
-//! it shows the OID spent (§1.1.1, L2132); and an OID found spent is never published there later.
+//! home's log (§1.2 rule 5; §2.3 'What it records'): the OID is the receiver, in a range reserved
+//! to that home (TESSERA v1.6 §1.1.2) and declared by the binding; the position is an observation
+//! of publication of that home, committed before the completion and after a delivery that could
+//! run the key; nothing is published under the OID there through it; the reason is 11 exactly
+//! where the prefix through it shows the OID spent (§1.1.1, L2132); and an OID found spent is never
+//! published there later. One naming the turn's own home for an OID of no range its state holds is
+//! `NotYetPublished`, and the OID is of no range the history shows reserved to another home before
+//! the key's first delivery (TESSERA v1.6 §1.2 rule 5 'An OID that no home holds').
 //!
 //! **What version 4 and `shop-2` add** (slice 5j; the format's 'Several groups' and `shop-2`): each
 //! group's log is checked as version 3's is, every entry naming a group of the header and a home of
@@ -158,9 +163,11 @@ pub enum Check {
     /// Version 3: a home's creation that is not its first entry other than its allocation blocks,
     /// or that comes again; an entry of a home before its creation (§1.1.2, §2.1).
     Placement,
-    /// Version 3: an observation of publication that follows another of its home's with none of
-    /// the home's entries that take its slot of serialized admission between them (§2.3 L948
-    /// 'Within two entries', L949 'Coalesced').
+    /// Version 3: an entry of the home's slot made between two of its observations of
+    /// publication to make room for the second, a `NoOp` that confirms no strict query of the
+    /// home, in the term of both (TESSERA v1.6 §2.3 L948 'Within two entries': "Where no other
+    /// work waits, an observation follows an observation, and the leader makes no entry between
+    /// them to make room for it"; §7.2 L2275).
     Publication,
     /// Version 3 (TM5's slice 5e2): `NotYetPublished` or `ObjectGone` naming another home that
     /// rests on no observation of publication there as §1.2 rule 5 requires: the position named is
@@ -170,6 +177,11 @@ pub enum Check {
     /// Version 3 (TM5's slice 5e2): an OID that a rejection at another home found spent at its
     /// home, published there later (§1.1.1 'Spent OIDs': nothing ever will be).
     NeverPublished,
+    /// Version 3 (TESSERA v1.6 §1.2 rule 5 'An OID that no home holds', §1.1.1, §1.1.2):
+    /// `NotYetPublished` or `ObjectGone` naming another home whose reserved ranges do not hold
+    /// the OID, or naming the turn's own home for an OID of a range that the history shows
+    /// reserved to another home before the key's first delivery that could run it.
+    Range,
     /// Outside what the oracle can decide (an operation specification it does not know, or an
     /// operation the specification does not define).
     Unsupported,
@@ -209,6 +221,7 @@ impl Check {
             Check::Publication => "publication",
             Check::Observed => "observed",
             Check::NeverPublished => "never-published",
+            Check::Range => "range",
             Check::Unsupported => "unsupported",
         }
     }
@@ -286,6 +299,10 @@ pub fn check(h: &History) -> Verdict {
     o.v
 }
 
+/// An invocation not yet answered, as [`check_group`] follows it: the home it is addressed to
+/// (`None` for one the header does not list), and its place in [`World::sent`] for a keyed request.
+type Unanswered = (Option<u64>, Option<usize>);
+
 /// Version 3 of the format (TESSERA §1.1.2: several homes in one group). A group's homes share its
 /// log, its terms and its leader, and nothing else: each home is checked by the oracle of one home
 /// over its own history — its entries, the invocations addressed to it and their replies (a reply
@@ -336,15 +353,18 @@ fn check_group(h: &History) -> Verdict {
     let groups: BTreeSet<u64> = hd.groups.iter().map(|g| g.group).collect();
     let mut by_home: BTreeMap<u64, Vec<Event>> = listed.iter().map(|&n| (n, Vec::new())).collect();
     // The home of each unanswered invocation by connection and attempt, `None` for one addressed
-    // to a home the header does not list.
-    let mut open: HashMap<(u64, String), VecDeque<Option<u64>>> = HashMap::new();
+    // to a home the header does not list, with its place among the world's keyed requests.
+    let mut open: HashMap<(u64, String), VecDeque<Unanswered>> = HashMap::new();
     // Each group's last entry: version 4's checks of a log are each group's (the format,
     // 'Several groups').
     let mut prev: HashMap<Option<u64>, &Entry> = HashMap::new();
     let mut publisher: HashMap<Oid, (u64, u64)> = HashMap::new();
     let mut recorder: HashMap<Oid, (u64, u64)> = HashMap::new();
     let mut world = World {
-        homes: listed.iter().map(|&n| (n, HomeFacts::default())).collect(),
+        homes: homes
+            .iter()
+            .map(|(s, _, _)| (s.home, HomeFacts::reserving(s.oids)))
+            .collect(),
         specs: homes
             .iter()
             .map(|(s, g, _)| (s.home, (s.operations.clone(), *g)))
@@ -355,16 +375,32 @@ fn check_group(h: &History) -> Verdict {
         let seq = ev.seq;
         match &ev.body {
             Body::Invoke {
+                caller,
                 connection,
                 attempt,
                 home,
-                ..
+                op,
             } => {
                 let home = home.unwrap_or_default();
                 let known = listed.contains(&home);
+                let sent = match op {
+                    Op::Request { key, binding } if known => {
+                        world.sent.push(Sent {
+                            seq,
+                            home,
+                            caller: caller.clone(),
+                            connection: *connection,
+                            key: key.clone(),
+                            binding: binding.clone(),
+                            refused: false,
+                        });
+                        Some(world.sent.len() - 1)
+                    }
+                    _ => None,
+                };
                 open.entry((*connection, attempt.clone()))
                     .or_default()
-                    .push_back(known.then_some(home));
+                    .push_back((known.then_some(home), sent));
                 match by_home.get_mut(&home) {
                     Some(events) => events.push(ev.clone()),
                     None => reject(
@@ -381,16 +417,21 @@ fn check_group(h: &History) -> Verdict {
             Body::Reply {
                 connection,
                 attempt,
-                ..
+                response,
             } => match open
                 .get_mut(&(*connection, attempt.clone()))
                 .and_then(VecDeque::pop_front)
             {
-                Some(Some(home)) => by_home
-                    .get_mut(&home)
-                    .expect("a listed home")
-                    .push(ev.clone()),
-                Some(None) => {}
+                Some((Some(home), sent)) => {
+                    if let Some(i) = sent {
+                        world.sent[i].refused = refusal(response);
+                    }
+                    by_home
+                        .get_mut(&home)
+                        .expect("a listed home")
+                        .push(ev.clone())
+                }
+                Some((None, _)) => {}
                 None => reject(
                     &mut v,
                     Check::Delivery,
@@ -647,18 +688,33 @@ impl Delivery {
     /// Answered with a refusal that says this delivery proposed nothing and will not run (§1.4,
     /// rule 6; §6.2): it is not the delivery that ran its key.
     fn refused(&self) -> bool {
-        matches!(
-            self.reply,
-            Some((
-                _,
-                Response::NotAdmitted { .. }
-                    | Response::Redirect
-                    | Response::BindingNotRetained
-                    | Response::Malformed
-                    | Response::Unauthorized
-            ))
-        )
+        self.reply.as_ref().is_some_and(|(_, r)| refusal(r))
     }
+}
+
+/// A response that says its delivery proposed nothing and will not run (§1.4, rule 6; §6.2).
+fn refusal(r: &Response) -> bool {
+    matches!(
+        r,
+        Response::NotAdmitted { .. }
+            | Response::Redirect
+            | Response::BindingNotRetained
+            | Response::Malformed
+            | Response::Unauthorized
+    )
+}
+
+/// Version 3: a delivery of a keyed request to a home of the group, as [`check_group`] reads it:
+/// its invocation's `seq`, the home it is addressed to, its caller and `connection`, its key and
+/// binding, and whether a refusal answered it ([`refusal`]).
+pub(super) struct Sent {
+    seq: u64,
+    home: u64,
+    caller: String,
+    connection: u64,
+    key: Key,
+    binding: Binding,
+    refused: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -705,10 +761,77 @@ struct HomeFacts {
     published: HashMap<Oid, (u64, u64)>,
     /// The home's allocation blocks.
     blocks: Vec<Block>,
+    /// The ranges of OIDs reserved to the home that the history shows: the header's first and
+    /// those its `rangeReservation`s add, in order of number.
+    ranges: Vec<Reserved>,
+    /// Each key's first completion at the home: its binding, and its entry's index and term.
+    completed: HashMap<Key, (Binding, u64, u64)>,
+}
+
+/// A range of OIDs that the identity authority reserved to a home, by serial: the format writes a
+/// home's reservations as serials of that home, whose OIDs name it in their upper half (the
+/// format's 'Several homes'). TESSERA v1.6 §1.1.2: "the range reservation record resolves any OID
+/// to its home"; §1.1.1: a reservation is never withdrawn, moved or given out again.
+#[derive(Clone, Copy, Debug)]
+struct Reserved {
+    number: u64,
+    lo: u64,
+    hi: u64,
+    /// The `seq` of the home's first entry seen committed that holds the range (its
+    /// `rangeReservation`) or allocates from it (a block): the authority had reserved it by then,
+    /// since it "records it durably before the home that it names allocates from it" (§1.1.1),
+    /// and before the home's state holds it. `None` where no entry shows it.
+    shown: Option<u64>,
 }
 
 impl HomeFacts {
+    /// A home whose first reservation of OIDs is `first` (the header's, number 1).
+    fn reserving(first: (u64, u64)) -> HomeFacts {
+        HomeFacts {
+            ranges: vec![Reserved {
+                number: 1,
+                lo: first.0,
+                hi: first.1,
+                shown: None,
+            }],
+            ..HomeFacts::default()
+        }
+    }
+
     fn add(&mut self, seq: u64, e: &Entry, published: &[Oid]) {
+        match &e.record {
+            Record::RangeReservation {
+                kind: RangeKind::Oids,
+                number,
+                range: (lo, hi),
+            } => match self.ranges.iter_mut().find(|r| r.number == *number) {
+                Some(r) => {
+                    r.shown.get_or_insert(seq);
+                }
+                None => self.ranges.push(Reserved {
+                    number: *number,
+                    lo: *lo,
+                    hi: *hi,
+                    shown: Some(seq),
+                }),
+            },
+            Record::AllocationBlock {
+                serials: Some((lo, hi)),
+                ..
+            } => {
+                for r in self.ranges.iter_mut() {
+                    if r.lo <= *hi && *lo <= r.hi {
+                        r.shown.get_or_insert(seq);
+                    }
+                }
+            }
+            Record::MutationCompletion { key, binding, .. } => {
+                self.completed
+                    .entry(key.clone())
+                    .or_insert_with(|| (binding.clone(), e.index, e.term));
+            }
+            _ => {}
+        }
         self.entries.entry(e.revision).or_insert(FactEntry {
             seq,
             index: e.index,
@@ -734,9 +857,27 @@ impl HomeFacts {
 }
 
 /// The home an OID names in its upper 64 bits (the format's 'Several homes', 'OIDs and
-/// reservations': "an OID's home is read from its upper half").
+/// reservations': "an OID's home is read from its upper half"): the home whose ranges, written as
+/// its serials, are to hold it ([`range_of`]; TESSERA v1.6 §1.1.2 resolves an OID's home from the
+/// range reservation record alone).
 fn home_of(oid: &Oid) -> u64 {
     u64::from_be_bytes(oid.0[..8].try_into().expect("8 bytes"))
+}
+
+/// The home of the history and its range that hold `oid`, where one does: TESSERA v1.6 §1.1.2,
+/// "the range reservation record resolves any OID to its home". The format gives each home's
+/// ranges as serials of that home, so a range of home `H` holds the OIDs whose upper half is `H`
+/// and whose serial lies in it; an OID's bits alone do not name its home (the administrator's
+/// answer to the port's finding 10), its serial outside every range of `H` being in none.
+fn range_of(w: &World, oid: &Oid) -> Option<(u64, Reserved)> {
+    let home = home_of(oid);
+    let serial = oid.serial();
+    w.homes
+        .get(&home)?
+        .ranges
+        .iter()
+        .find(|r| (r.lo..=r.hi).contains(&serial))
+        .map(|r| (home, *r))
 }
 
 struct Completion {
@@ -952,6 +1093,15 @@ fn takes_the_slot(r: &Record) -> bool {
     )
 }
 
+/// A binding that declares no dependency (§1.2 rule 1): its attempt has nothing to stage.
+fn declares_nothing(b: &Binding) -> bool {
+    b.declared.as_deref().unwrap_or(&[]).is_empty()
+}
+
+/// Among a home's entries that take its slot: its last observation of publication, where only
+/// `NoOp`s followed it, with those `NoOp`s, each with its `seq` (§2.3 L948).
+type Since<'h> = (&'h Entry, Vec<(u64, &'h Entry)>);
+
 /// The state, for a finding.
 fn describe_state(state: &State) -> String {
     match state {
@@ -1129,6 +1279,14 @@ struct Oracle<'h> {
     /// The home's reservations so far, by kind, in order of number from 1 (version 2).
     oid_ranges: Vec<(u64, u64)>,
     effect_ranges: Vec<(u64, u64)>,
+    /// The revision from which the home's state holds each of `oid_ranges`: 0 for the header's,
+    /// a `rangeReservation`'s own revision for the others (TESSERA v1.6 §1.2 rule 5 'The
+    /// decision': "Where the home's applied state there holds a range that contains the OID").
+    oid_ranges_from: Vec<u64>,
+    /// Version 3: the home's observations of publication in a row among the entries of its slot,
+    /// in one term: the first's revision, the second's, their term, and the second's `seq` (§2.3
+    /// L948).
+    in_a_row: Vec<(u64, u64, u64, u64)>,
     status_obs: HashMap<Key, Vec<u64>>,
     read_obs: HashMap<u64, (QueryRef, Value)>,
     noops: Vec<u64>,
@@ -1170,6 +1328,8 @@ impl<'h> Oracle<'h> {
             inclusions: Vec::new(),
             oid_ranges: h.header.profile.oids.into_iter().collect(),
             effect_ranges: h.header.profile.effect_ids.into_iter().collect(),
+            oid_ranges_from: h.header.profile.oids.iter().map(|_| 0).collect(),
+            in_a_row: Vec::new(),
             status_obs: HashMap::new(),
             read_obs: HashMap::new(),
             noops: Vec::new(),
@@ -1202,6 +1362,7 @@ impl<'h> Oracle<'h> {
     fn run(&mut self) {
         self.deliveries();
         self.replay();
+        self.observations_in_a_row();
         self.observations();
         self.responses();
     }
@@ -1376,13 +1537,30 @@ impl<'h> Oracle<'h> {
     /// below it, or in an allocation block committed at or below it in a term earlier than the
     /// term of the entry at the position. Abandoned incarnations do not appear in the format;
     /// nothing of a leader's allocation is used (L2061, L2132). `None` where the position is
-    /// outside the log.
+    /// outside the log. From version 3 a block holds the OIDs of the home's own ranges alone,
+    /// those whose upper half names the home (the format's 'Several homes'): an OID of another
+    /// home's range, or of none, is in no block of this home whatever its serial.
     fn spent_at(&self, oid: &Oid, position: u64) -> Option<bool> {
         let term = self.entry_at(position)?.term;
+        let own = self.h.header.version < 3 || home_of(oid) == self.h.header.home;
         Some(
             self.published_at(oid, position)
-                || in_earlier_block(&self.blocks, oid.serial(), position, term),
+                || (own && in_earlier_block(&self.blocks, oid.serial(), position, term)),
         )
+    }
+
+    /// Version 3: whether the home's state at revision `position` holds a range of OIDs that
+    /// contains `oid`: the header's first or one its `rangeReservation`s added at or below the
+    /// revision, the OID's upper half naming the home (TESSERA v1.6 §1.1.1: "A home's reserved
+    /// ranges are home state"; §1.2 rule 5 'The decision').
+    fn holds_range(&self, oid: &Oid, position: u64) -> bool {
+        let serial = oid.serial();
+        home_of(oid) == self.h.header.home
+            && self
+                .oid_ranges
+                .iter()
+                .zip(&self.oid_ranges_from)
+                .any(|(&(lo, hi), &from)| from <= position && (lo..=hi).contains(&serial))
     }
 
     fn status_at(&self, key: &Key, position: u64) -> Status {
@@ -1439,9 +1617,10 @@ impl<'h> Oracle<'h> {
         // Version 3: the revision of the home's creation, and of its first entry before it other
         // than its allocation blocks.
         let mut created: Option<u64> = None;
-        // The home's last entry that took its slot of serialized admission: its revision, and
-        // whether it was an observation of publication (§2.3 L948).
-        let mut slot_before: Option<(u64, bool)> = None;
+        // Among the home's entries that take its slot of serialized admission: its last
+        // observation of publication, where only NoOps followed it, with those NoOps and their
+        // `seq` (§2.3 L948).
+        let mut since_publication: Option<Since<'h>> = None;
         let log = self.log.clone();
         for (raw, e) in log {
             let seq = Some(raw);
@@ -1500,12 +1679,7 @@ impl<'h> Oracle<'h> {
             self.states.push(state.clone());
             let r = e.revision;
             if takes_the_slot(&e.record) {
-                let publication = matches!(
-                    e.record,
-                    Record::StrictObservation(Observation::Publication)
-                );
-                self.within_two_entries(raw, e, publication, slot_before);
-                slot_before = Some((r, publication));
+                since_publication = self.within_two_entries(raw, e, since_publication);
             }
             match &e.record {
                 Record::AllocationBlock {
@@ -1621,7 +1795,7 @@ impl<'h> Oracle<'h> {
                     kind,
                     number,
                     range,
-                } => self.reservation(raw, *kind, *number, *range),
+                } => self.reservation(raw, r, *kind, *number, *range),
             }
             prev = Some(e);
         }
@@ -1669,32 +1843,234 @@ impl<'h> Oracle<'h> {
         }
     }
 
-    /// Version 3, for an entry of the home that takes its slot of serialized admission: an
-    /// observation of publication never follows another (§2.3 L948 'Within two entries': the
-    /// leader chooses one as its next state-dependent entry "unless its preceding state-dependent
-    /// entry was one"). The home's other entries, ticks among them, and the entries of other homes
-    /// of the group are not counted (L948). So among the home's `n` state-dependent entries there
-    /// are at most `⌈n/2⌉` observations of publication, one for every two and one more (L949
-    /// 'Coalesced'), which the check of adjacent ones implies.
+    /// Version 3, for an entry of the home that takes its slot of serialized admission (a
+    /// completion, a strict observation of any kind, a `NoOp`, a session's close: the format's
+    /// list). TESSERA v1.6 §2.3 L948 'Within two entries': the leader's next state-dependent entry,
+    /// while it holds a request, is an observation of publication "unless its preceding
+    /// state-dependent entry was one and other work waits for the slot: a ready attempt, or a
+    /// transition of the home's own control work, which then goes first. Where no other work
+    /// waits, an observation follows an observation, and the leader makes no entry between them
+    /// to make room for it." Two observations in a row are therefore legal where nothing waited,
+    /// and the history shows neither when a delivery reached the leader, nor when an attempt was
+    /// ready, nor when the leader chose an entry: they are kept for a note
+    /// ([`Self::observations_in_a_row`]), not rejected. What the log does show is an entry made to
+    /// make room: a `NoOp` between two observations of the home, in the term of both (so no
+    /// leader's first entry of its term), that confirms no strict query of the home. A `NoOp` is
+    /// proposed where a failing query's observation would stand (§2.3 'A failure is ordered as a
+    /// result is'), and none could answer a query invoked after it was seen committed; with
+    /// batches (`maxBatch` above 1) one may confirm the members of a batch, and nothing is
+    /// checked. Ticks and the entries of other homes are not counted (L948). Returns what follows
+    /// for the next entry of the slot.
     fn within_two_entries(
         &mut self,
         seq: u64,
-        e: &Entry,
-        publication: bool,
-        slot_before: Option<(u64, bool)>,
-    ) {
-        if let (true, Some((before, true))) = (publication, slot_before) {
-            let msg = format!(
-                "an observation of publication of home {} at revision {} follows its observation \
-                 of publication at revision {before}, with none of the home's entries that take \
-                 its slot of serialized admission between them (a completion, a strict \
-                 observation, a NoOp or a session's close): the leader makes one only where its \
-                 preceding state-dependent entry was not one (§2.3 L948 'Within two entries'), at \
-                 most one for every two (L949 'Coalesced')",
-                self.h.header.home, e.revision
-            );
-            self.reject(Check::Publication, Some(seq), msg);
+        e: &'h Entry,
+        since: Option<Since<'h>>,
+    ) -> Option<Since<'h>> {
+        match &e.record {
+            Record::StrictObservation(Observation::Publication) => {
+                if let Some((first, noops)) = since
+                    && first.term == e.term
+                    && noops.iter().all(|(_, n)| n.term == e.term)
+                {
+                    if noops.is_empty() {
+                        self.in_a_row
+                            .push((first.revision, e.revision, e.term, seq));
+                    } else if self.h.header.max_batch == 1 {
+                        for (nseq, n) in noops {
+                            if self.query_invoked_before(nseq) {
+                                continue;
+                            }
+                            let msg = format!(
+                                "a NoOp of home {} at revision {}, between its observations of \
+                                 publication at revisions {} and {} in term {}, confirms no \
+                                 strict query of the home (none was invoked before it that it \
+                                 could answer, §2.3 'A failure is ordered as a result is'): an \
+                                 entry made to make room for the second observation, which the \
+                                 leader does not make (§2.3 L948 'Within two entries': \"Where \
+                                 no other work waits, an observation follows an observation, and \
+                                 the leader makes no entry between them to make room for it\"; \
+                                 §7.2 L2275)",
+                                self.h.header.home, n.revision, first.revision, e.revision, e.term
+                            );
+                            self.reject(Check::Publication, Some(nseq), msg);
+                        }
+                    }
+                }
+                Some((e, Vec::new()))
+            }
+            Record::NoOp => since.map(|(first, mut noops)| {
+                noops.push((seq, e));
+                (first, noops)
+            }),
+            _ => None,
         }
+    }
+
+    /// Whether a strict query of the home was invoked before `seq` that a `NoOp` there could
+    /// answer: its reply a failure, `MutationRequiresRequest` or `Unavailable` (§2.3: a `NoOp`
+    /// that does not commit under its leader leaves its query `Unavailable`), or none in the
+    /// history.
+    fn query_invoked_before(&self, seq: u64) -> bool {
+        self.deliveries.iter().any(|d| {
+            matches!(d.op, Op::Query(_))
+                && d.seq < seq
+                && matches!(
+                    d.reply,
+                    None | Some((
+                        _,
+                        Response::QueryFailed { .. }
+                            | Response::MutationRequiresRequest
+                            | Response::Unavailable
+                    ))
+                )
+        })
+    }
+
+    /// Version 3: two observations of publication of the home in a row, in one term (TESSERA
+    /// v1.6 §2.3 L948; §7.2 L2274), while a ready attempt of the home waited for the slot, which
+    /// would then have gone first. The leader chose the second once the first was committed and
+    /// applied (§1.2 'Serialized admission': "The next entry waits until its predecessor is
+    /// committed and applied"), so after the evaluation of every entry of the group's log before
+    /// the first, each completion among them following the arrival of a delivery of its key. An
+    /// attempt that declares nothing is ready once queued (§2.5 'Service in order': it "never
+    /// waits on a staging"). The format shows no delivery's arrival; it shows one order of
+    /// arrival, that of the records of one channel (§6.5.4 'Records': "A replayed or reordered
+    /// record is refused"), which the history names by its caller and `connection`
+    /// ([`Self::waited_on_one_channel`]): a finding. Where only the order of invocation suggests
+    /// it, across channels, a note.
+    fn observations_in_a_row(&mut self) {
+        let here = self.h.header.home;
+        let term_of = |o: &Self, r: u64| o.entry_at(r).map(|e| e.term);
+        let mut found = Vec::new();
+        let mut notes = Vec::new();
+        for &(p1, p2, term, seq2) in &self.in_a_row {
+            if let Some(msg) = self.waited_on_one_channel(p1, p2, term) {
+                found.push((seq2, msg));
+                continue;
+            }
+            let before = self
+                .completions
+                .iter()
+                .filter(|(_, c)| c.revision <= p1 && term_of(self, c.revision) == Some(term))
+                .filter_map(|(k, c)| {
+                    self.first_runnable_invocation(k, &c.binding)
+                        .map(|f| (f, k.clone()))
+                })
+                .max();
+            let Some((bound, known)) = before else {
+                continue;
+            };
+            let waiting = self
+                .completions
+                .iter()
+                .filter(|(_, c)| c.revision > p2 && term_of(self, c.revision) == Some(term))
+                .filter(|(_, c)| declares_nothing(&c.binding))
+                .filter_map(|(k, c)| {
+                    self.deliveries
+                        .iter()
+                        .filter(|d| match &d.op {
+                            Op::Request { key, binding } => {
+                                key == k && *binding == c.binding && !d.refused()
+                            }
+                            _ => false,
+                        })
+                        .map(|d| d.seq)
+                        .filter(|&s| s < bound)
+                        .max()
+                        .map(|s| (c.revision, s, k.clone()))
+                })
+                .min();
+            if let Some((r3, s, k)) = waiting {
+                notes.push((
+                    s,
+                    format!(
+                        "home {here} made observations of publication at revisions {p1} and {p2} \
+                         in a row (term {term}); key {k}, which declares nothing and was decided \
+                         at revision {r3}, had a delivery invoked at seq {s}, before the first \
+                         delivery of key {known} (seq {bound}), which a completion at or before \
+                         revision {p1} answered: unless its delivery reached the leader later \
+                         than that one, its attempt was ready when the leader chose the second \
+                         observation, and went first (TESSERA v1.6 §2.3 L948 'Within two \
+                         entries'). The format shows no delivery's arrival."
+                    ),
+                ));
+            }
+        }
+        for (s, msg) in found {
+            self.reject(Check::Publication, Some(s), msg);
+        }
+        for (s, msg) in notes {
+            self.note(Check::Publication, Some(s), msg);
+        }
+    }
+
+    /// Why a ready attempt of the home waited for the slot when the leader chose the second of
+    /// its observations of publication at revisions `p1` and `p2`, in `term`, where the history
+    /// shows it: a key `K2` of the home, decided after the second in that term, declaring nothing,
+    /// with one delivery `d2` that could run it (any other refused, so `d2` reached the leader and
+    /// ran it); and a key `K1` of a home of the group, decided in that term at an index below the
+    /// first's, every delivery of which that could run it came after `d2` on `d2`'s channel (its
+    /// caller and `connection`). Whichever of them ran `K1`, `d2` reached the same leader before
+    /// it (§6.5.4 'Records'), and so before the first observation was chosen; and it was answered
+    /// only after the second.
+    fn waited_on_one_channel(&self, p1: u64, p2: u64, term: u64) -> Option<String> {
+        let w = self.facts?;
+        let here = self.h.header.home;
+        let group = w.group_of(here);
+        let (i1, i2) = (self.entry_at(p1)?.index, self.entry_at(p2)?.index);
+        let runnable = |home: u64, k: &Key, b: &Binding| -> Vec<&Sent> {
+            w.sent
+                .iter()
+                .filter(|s| s.home == home && s.key == *k && s.binding == *b && !s.refused)
+                .collect()
+        };
+        let mut waiting: Vec<_> = w
+            .homes
+            .get(&here)?
+            .completed
+            .iter()
+            .filter(|(_, (b, i, t))| *t == term && *i > i2 && declares_nothing(b))
+            .collect();
+        waiting.sort_by_key(|(_, (_, i, _))| *i);
+        for (k2, (b2, _, _)) in waiting {
+            let [d2] = runnable(here, k2, b2)[..] else {
+                continue;
+            };
+            let channel = |s: &Sent| s.caller == d2.caller && s.connection == d2.connection;
+            for d1 in w.sent.iter().filter(|s| channel(s) && s.seq > d2.seq) {
+                let Some((b1, idx, t1)) =
+                    w.homes.get(&d1.home).and_then(|f| f.completed.get(&d1.key))
+                else {
+                    continue;
+                };
+                if w.group_of(d1.home) != group || *b1 != d1.binding || *t1 != term || *idx >= i1 {
+                    continue;
+                }
+                if !runnable(d1.home, &d1.key, b1)
+                    .iter()
+                    .all(|s| channel(s) && s.seq > d2.seq)
+                {
+                    continue;
+                }
+                return Some(format!(
+                    "home {here} made observations of publication at revisions {p1} and {p2} in \
+                     a row (term {term}) while the attempt of key {k2}, which declares nothing \
+                     (ready once queued, §2.5 'Service in order'), waited for the slot: its one \
+                     delivery that could run it (seq {}) and every such delivery of key {} at \
+                     home {} (from seq {}) came from caller {:?} on connection {}, whose records \
+                     arrive in order (§6.5.4 'Records'), so it reached the leader first; key {}'s \
+                     completion, at index {idx}, precedes the first observation (index {i1}), \
+                     and the leader chose the second only once the first was committed and \
+                     applied (§1.2 'Serialized admission'); key {k2} was decided only after the \
+                     second. A ready attempt goes first (TESSERA v1.6 §2.3 L948 'Within two \
+                     entries': the next entry is an observation \"unless its preceding \
+                     state-dependent entry was one and other work waits for the slot\")",
+                    d2.seq, d1.key, d1.home, d1.seq, d2.caller, d2.connection, d1.key
+                ));
+            }
+        }
+        None
     }
 
     /// `H(TCE(KEY))` of a key at the header's timeline and home (R0, R6).
@@ -1954,7 +2330,14 @@ impl<'h> Oracle<'h> {
     /// never withdrawn, moved or given out again). The format numbers them per kind from 2, the
     /// header's first range being 1; a repeat of a held number changes nothing and names the
     /// same range.
-    fn reservation(&mut self, seq: u64, kind: RangeKind, number: u64, range: (u64, u64)) {
+    fn reservation(
+        &mut self,
+        seq: u64,
+        revision: u64,
+        kind: RangeKind,
+        number: u64,
+        range: (u64, u64),
+    ) {
         let s = Some(seq);
         let held = match kind {
             RangeKind::Oids => &self.oid_ranges,
@@ -1983,7 +2366,10 @@ impl<'h> Oracle<'h> {
                 )),
                 None => {
                     match kind {
-                        RangeKind::Oids => self.oid_ranges.push(range),
+                        RangeKind::Oids => {
+                            self.oid_ranges.push(range);
+                            self.oid_ranges_from.push(revision);
+                        }
                         RangeKind::EffectIds => self.effect_ranges.push(range),
                     }
                     None
@@ -2140,7 +2526,9 @@ impl<'h> Oracle<'h> {
                         recorded.clone()
                     }
                     (Outcome::Rejected { reason, detail }, None) if matches!(reason, 10 | 11) => {
-                        if self.unpublished_rejection(s, x, r, *reason, detail, "the completion") {
+                        let start = self.first_runnable_invocation(key, binding);
+                        let what = "the completion";
+                        if self.unpublished_rejection(s, x, r, *reason, detail, what, start) {
                             recorded.clone()
                         } else {
                             self.expected_unpublished(x, r)
@@ -2477,7 +2865,8 @@ impl<'h> Oracle<'h> {
     /// `prior`. A receiver that is not published at the home is `Unpublished`, unless another
     /// home of the group publishes it (a send to another home's object, §1.1.4, is Phase 0b's)
     /// and the recorded outcome is not a rejection naming another home (`elsewhere`), which that
-    /// home's log decides (§1.2 rule 5).
+    /// home's log decides (§1.2 rule 5), nor one naming the receiver at this home, which the
+    /// home's state and the ranges reserved decide (TESSERA v1.6 §1.2 rule 5 'The decision').
     fn evaluate_request(
         &self,
         b: &Binding,
@@ -2486,8 +2875,14 @@ impl<'h> Oracle<'h> {
         index: u64,
         recorded: &Outcome,
     ) -> RequestOutcome {
+        let claim = match recorded {
+            Outcome::Rejected { reason, detail } => self.claim_any(*reason, detail),
+            Outcome::Committed { .. } => None,
+        };
         if !self.published_at(&b.receiver, prior) {
+            let claimed = claim.is_some_and(|(o, _)| o == b.receiver);
             if self.home_named_elsewhere(recorded).is_none()
+                && !claimed
                 && let Some(why) = self.of_another_home(&b.receiver)
             {
                 return RequestOutcome::Unsupported(why);
@@ -2504,10 +2899,6 @@ impl<'h> Oracle<'h> {
             State::Stock(count) => Self::stock_request(b, *count),
             State::Shop(items) => Self::shop_request(b, items),
             State::Shop2 { items, kept } => {
-                let claim = match recorded {
-                    Outcome::Rejected { reason, detail } => self.claim_of(*reason, detail),
-                    Outcome::Committed { .. } => None,
-                };
                 let turn = Turn {
                     declared: b.declared.as_deref().unwrap_or(&[]),
                     prior,
@@ -2523,8 +2914,20 @@ impl<'h> Oracle<'h> {
     /// The object and the home that a recorded `NotYetPublished` or `ObjectGone` names, where the
     /// home is another (version 3): what staging found, which that home's log decides.
     fn claim_of(&self, reason: u32, detail: &Value) -> Option<(Oid, u64)> {
+        self.claim_any(reason, detail)
+            .filter(|(_, home)| *home != self.h.header.home)
+    }
+
+    /// The object and the home, this one or another, that a recorded `NotYetPublished` or
+    /// `ObjectGone` names (version 3): what staging found at another home, or what the home's
+    /// state, or a lookup at the identity authority that found the OID in no reserved range,
+    /// decided at this one (TESSERA v1.6 §1.2 rule 5 'The decision').
+    fn claim_any(&self, reason: u32, detail: &Value) -> Option<(Oid, u64)> {
         self.facts?;
-        shop2::claim(reason, detail).filter(|(_, home)| *home != self.h.header.home)
+        if self.h.header.version < 3 {
+            return None;
+        }
+        shop2::claim(reason, detail)
     }
 
     /// `stock-1` for a keyed request, with the count `count`.
@@ -2666,7 +3069,9 @@ impl<'h> Oracle<'h> {
             return QueryOutcome::Unsupported(format!("revision {p} is outside the committed log"));
         };
         if !self.published_at(&q.receiver, p - 1) {
-            if let Some(why) = self.of_another_home(&q.receiver) {
+            if !claim.is_some_and(|(o, _)| o == q.receiver)
+                && let Some(why) = self.of_another_home(&q.receiver)
+            {
                 return QueryOutcome::Unsupported(why);
             }
             return QueryOutcome::Unpublished(q.receiver);
@@ -2777,17 +3182,22 @@ impl<'h> Oracle<'h> {
         ])
     }
 
-    /// Why `NotYetPublished` or `ObjectGone` at an entry of revision `r` is wrong, if it is: its
-    /// detail names the OID qualified by the timeline, the home, and the position of the fact,
-    /// which for the home's own OID is its state at the serialization point (§1.2, rule 5), the
-    /// revision before the entry or the entry's own; the prefix through that position decides
-    /// spent (§1.1.1, L2132).
+    /// Why `NotYetPublished` or `ObjectGone` at an entry of revision `r`, naming the home itself,
+    /// is wrong, if it is: its detail names the OID qualified by the timeline, the home, and the
+    /// position of the fact, which is the home's state at the serialization point (§1.2, rule 5),
+    /// the revision before the entry or the entry's own; the prefix through that position decides
+    /// spent (§1.1.1, L2132). From version 3 an OID of no range that the state there holds is in
+    /// none of the home's blocks, so it is `NotYetPublished`, and it is not of a range that the
+    /// history shows reserved to another home before `start`, the first invocation of a delivery
+    /// that could run the key (TESSERA v1.6 §1.2 rule 5 'An OID that no home holds';
+    /// [`Self::own_range_error`]).
     fn unpublished_error(
         &self,
         oid: Oid,
         r: u64,
         reason: u32,
         detail: &Value,
+        start: Option<u64>,
     ) -> Option<(Check, String)> {
         let Value::Array(items) = detail else {
             return Some((
@@ -2833,6 +3243,9 @@ impl<'h> Oracle<'h> {
                 ),
             ));
         }
+        if let Some(found) = self.own_range_error(oid, p, start) {
+            return Some(found);
+        }
         match (reason, self.spent_at(&oid, p)) {
             (_, None) => Some((
                 Check::Spent,
@@ -2854,6 +3267,52 @@ impl<'h> Oracle<'h> {
         }
     }
 
+    /// Version 3 (TESSERA v1.6 §1.2 rule 5 'An OID that no home holds'): why a `NotYetPublished`
+    /// or `ObjectGone` naming the turn's own home for `oid`, at the revision `position` of its
+    /// state at the serialization point, is wrong where that state holds no range containing the
+    /// OID, if it is. The leader learns the home of a declared OID from the range reservation
+    /// record, which it may cache (§1.1.2), and the ranges of its own home from its state; where
+    /// neither holds one, from a lookup at the identity authority made after the attempt's staging
+    /// began. Only "an answer that finds the OID in no reserved range" decides it at the turn's
+    /// own home ('The decision'). So the OID must not lie in a range of another home that the
+    /// identity authority had reserved before the key's first delivery that could run it was
+    /// invoked (`start`), as an entry of that home seen committed before then shows: its
+    /// `rangeReservation`, or a block from it (§1.1.1: the authority records a reservation
+    /// before the home allocates from it, and a reservation is never withdrawn). A range that no
+    /// entry shows so early may have been reserved after the lookup, and is not judged.
+    fn own_range_error(
+        &self,
+        oid: Oid,
+        position: u64,
+        start: Option<u64>,
+    ) -> Option<(Check, String)> {
+        if self.h.header.version < 3 || self.holds_range(&oid, position) {
+            return None;
+        }
+        let here = self.h.header.home;
+        let (home, range) = range_of(self.facts?, &oid)?;
+        let (shown, start) = (range.shown?, start?);
+        if home == here || shown >= start {
+            return None;
+        }
+        Some((
+            Check::Range,
+            format!(
+                "it names the turn's own home {here} for OID {oid}, of range {} [{}, {}] of home \
+                 {home}, which the identity authority had reserved before the key's first \
+                 delivery that could run it was invoked (seq {start}): home {home}'s entry seen \
+                 committed at seq {shown} holds that range or allocates from it (§1.1.1). The \
+                 leader finds the OID's home from the range reservation record or a lookup made \
+                 after the attempt's staging began, so the rejection names home {home} and rests \
+                 on its observation of publication; only an OID in no range reserved to any home \
+                 is decided at the turn's own home (§1.2 rule 5 'An OID that no home holds', 'The \
+                 decision'; §1.1.2)",
+                range.number, range.lo, range.hi
+            ),
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn unpublished_rejection(
         &mut self,
         seq: Option<u64>,
@@ -2862,8 +3321,9 @@ impl<'h> Oracle<'h> {
         reason: u32,
         detail: &Value,
         what: &str,
+        start: Option<u64>,
     ) -> bool {
-        match self.unpublished_error(oid, r, reason, detail) {
+        match self.unpublished_error(oid, r, reason, detail, start) {
             None => true,
             Some((check, msg)) => {
                 self.reject(check, seq, format!("{what}: {msg}"));
@@ -2943,10 +3403,14 @@ impl<'h> Oracle<'h> {
     /// whose answers are in no entry, and `B`'s log decides it, since "a checker that holds the
     /// log finds the same answers from the revision" (§2.3 'What it records'), whatever group
     /// holds it (version 4, the format's 'Several groups'). It holds where: the detail names `x`
-    /// in the turn's timeline (R7); `x` is of `B`, its upper 64 bits naming `B` (the format,
-    /// 'Several homes'); the request declares `x` (`declared`: rule 5 stages the fact only for an
-    /// OID that the request declares, and a send to an undeclared cross-home object is
-    /// `UndeclaredRead`, rule 7); `B` is a home of the history, whose log the oracle holds; `B`'s
+    /// in the turn's timeline (R7); the request declares `x` (`declared`: rule 5 stages the fact
+    /// only for an OID that the request declares, and a send to an undeclared cross-home object
+    /// is `UndeclaredRead`, rule 7); `B` is a home of the history, whose log the oracle holds;
+    /// `x` lies in a range reserved to `B` ([`range_of`]: TESSERA v1.6 §1.2 rule 5, the decision
+    /// names `B` "only where the OID lies in a range reserved to it"), the header's first or one
+    /// that a `rangeReservation` of `B` shows wherever it stands in `B`'s log, since the identity
+    /// authority records a reservation before `B`'s state holds it, and may have before the
+    /// lookup that named `B` (§1.1.1); `B`'s
     /// entry at revision `p` is an observation of publication, committed before the turn's entry
     /// (at `index`) where the two homes share a group's log, and seen committed after a delivery
     /// that could have run the key was invoked (at `start`: its request is sent after the
@@ -2995,16 +3459,6 @@ impl<'h> Oracle<'h> {
             out.push((Check::Outcome, None, msg));
             return out;
         };
-        if home_of(&x) != home {
-            let msg = format!(
-                "{what}: {name} names home {home} for OID {x}, which names home {} in its upper \
-                 64 bits: the rejection names the object's home (§1.2 rule 5), and an OID's home \
-                 is read from its upper half (the format, 'Several homes')",
-                home_of(&x)
-            );
-            out.push((Check::Outcome, None, msg));
-            return out;
-        }
         let is_declared = declared
             .iter()
             .any(|d| d.oid == x && d.timeline == timeline && d.revision.is_none());
@@ -3026,6 +3480,27 @@ impl<'h> Oracle<'h> {
             out.push((Check::Unsupported, None, msg));
             return out;
         };
+        if range_of(w, &x).is_none_or(|(of, _)| of != home) {
+            let ranges: Vec<String> = there
+                .ranges
+                .iter()
+                .map(|r| format!("{} [{}, {}]", r.number, r.lo, r.hi))
+                .collect();
+            let msg = format!(
+                "{what}: {name} names home {home} for OID {x} (upper half {}, serial {}), which \
+                 lies in no range reserved to that home that the history shows ({}; the header's \
+                 first and its rangeReservations, as serials of home {home}): the rejection names \
+                 the home whose reserved range holds the OID, which the range reservation record \
+                 resolves, and an OID in no range reserved to any home is decided as \
+                 NotYetPublished naming the turn's own home (TESSERA v1.6 §1.1.2; §1.2 rule 5 'An \
+                 OID that no home holds', 'The decision')",
+                home_of(&x),
+                x.serial(),
+                ranges.join(", ")
+            );
+            out.push((Check::Range, None, msg));
+            return out;
+        }
         let Some(at) = there.entries.get(&p).copied() else {
             let msg = format!(
                 "{what}: {name} names revision {p} of home {home}, which its log does not hold: \
@@ -3400,7 +3875,7 @@ impl<'h> Oracle<'h> {
                         };
                         let p: Vec<u64> = all
                             .into_iter()
-                            .filter(|p| self.query_fails_so(&q, *p, &resp, false))
+                            .filter(|p| self.query_fails_so(&q, *p, &resp, false, Some(invoke)))
                             .collect();
                         if p.is_empty() {
                             // What makes a failure naming another home wrong, where it is so
@@ -3841,9 +4316,9 @@ impl<'h> Oracle<'h> {
             return;
         }
         let low = self.base.max(minimum.map_or(0, |m| m.revision));
-        let fails = self
-            .last_revision()
-            .is_some_and(|last| (low..=last).any(|r| self.query_fails_so(q, r + 1, resp, true)));
+        let fails = self.last_revision().is_some_and(|last| {
+            (low..=last).any(|r| self.query_fails_so(q, r + 1, resp, true, None))
+        });
         if !fails {
             let msg = format!(
                 "{} for the stale read of {}, which fails so at no revision of the committed log from revision {low} on \
@@ -3855,11 +4330,21 @@ impl<'h> Oracle<'h> {
         }
     }
 
-    fn query_fails_so(&self, q: &Query, p: u64, resp: &Response, stale: bool) -> bool {
+    /// Whether the query fails as `resp` says at the `NoOp` of revision `p` (or a stale read at
+    /// the revision before it); `start`, the query's invocation, for a failure naming the home.
+    fn query_fails_so(
+        &self,
+        q: &Query,
+        p: u64,
+        resp: &Response,
+        stale: bool,
+        start: Option<u64>,
+    ) -> bool {
         let claim = match resp {
-            Response::QueryFailed { reason, detail } if !stale => self.claim_of(*reason, detail),
+            Response::QueryFailed { reason, detail } if !stale => self.claim_any(*reason, detail),
             _ => None,
         };
+        let here = self.h.header.home;
         match (self.evaluate_query(q, p, stale, claim), resp) {
             (QueryOutcome::MutationRequiresRequest, Response::MutationRequiresRequest) => true,
             (QueryOutcome::FailsAnyDetail, Response::QueryFailed { .. }) => true,
@@ -3873,7 +4358,7 @@ impl<'h> Oracle<'h> {
             (QueryOutcome::Unpublished(x), Response::QueryFailed { reason, detail }) => {
                 matches!(reason, 10 | 11)
                     && match claim {
-                        Some((c, named)) if c == x => {
+                        Some((c, named)) if c == x && named != here => {
                             let declared = q.declared.as_deref().unwrap_or(&[]);
                             let index = self.entry_at(p).map(|e| e.index);
                             self.foreign_claim(
@@ -3888,7 +4373,9 @@ impl<'h> Oracle<'h> {
                             )
                             .is_empty()
                         }
-                        _ => self.unpublished_error(x, p, *reason, detail).is_none(),
+                        _ => self
+                            .unpublished_error(x, p, *reason, detail, start)
+                            .is_none(),
                     }
             }
             (

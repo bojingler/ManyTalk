@@ -1698,7 +1698,9 @@ V3_PROFILE = {
 
 def oid_at(home: int, serial: int) -> str:
     """An OID of `home`: the home's ID in the high 64 bits, the serial in the low 64 (the format's
-    'Several homes'); the checker reads the home from them for a rejection naming another home."""
+    'Several homes'). The format gives each home's reserved ranges as serials of the home, so they
+    hold the OIDs that name it; an OID whose serial lies in none of them is of no home (TESSERA
+    v1.6 §1.1.2, §1.2 rule 5 'An OID that no home holds')."""
     return f"{home:016x}{serial:016x}"
 
 
@@ -2436,13 +2438,12 @@ def r_v3_closed_at_other_home(g: Group):
 @fixture3
 def a_v3_publication_observations(g: Group):
     """§2.3 'Observations of publication' (TM5's slice 5e1): home 3 makes observations of
-    publication interleaved with its other state-dependent entries, never two in a row among
-    them: one after its creation, one after a sale, one after a NoOp that took the slot first
-    (finding 9 of ADR-T01's TM5 notes), and one after a strict read that a tick precedes (a tick
-    takes no slot). Home 2's observation stands next to home 3's in the log, and home 2's slot
-    is its own (§2.3 L948: the entries of other homes are not counted). The sale and the read are
-    answered at their own entries, never at an observation of publication, which answers no
-    caller of its home."""
+    publication interleaved with its other state-dependent entries: one after its creation, one
+    after a sale, one right after that one, nothing else waiting (TESSERA v1.6 §2.3 L948), and one
+    after a strict read that a tick precedes (a tick takes no slot). Home 2's observation stands
+    next to home 3's in the log, and home 2's slot is its own (§2.3 L948: the entries of other
+    homes are not counted). The sale and the read are answered at their own entries, never at an
+    observation of publication, which answers no caller of its home."""
     h2, h3 = g.home(2), g.home(3, initial={"count": 1})
     g.open(2)
     g.open(3)
@@ -2459,7 +2460,6 @@ def a_v3_publication_observations(g: Group):
         ("committed", 0, [ship("order-b")]),
     )
     g.publication(3)
-    g.noop(3)
     g.publication(3)
     q = h3.count()
     g.invoke(3, "dave", 2, "d-1", "query", query=q)
@@ -2481,10 +2481,11 @@ def a_v3_publication_observations(g: Group):
 
 
 @fixture3
-def r_v3_adjacent_publication_observations(g: Group):
-    """§2.3 L948 'Within two entries': two observations of publication of home 3 with no other
-    entry of its slot between them; a completion of home 2 and a tick of home 3 stand between them
-    in the log, and neither is counted."""
+def a_v3_observations_in_a_row(g: Group):
+    """TESSERA v1.6 §2.3 L948 'Within two entries': two observations of publication of home 3
+    with no other entry of its slot between them, at an idle home: nothing waits for the slot, so
+    an observation follows an observation. A completion of home 2 and a tick of home 3 stand
+    between them in the log, and neither is counted."""
     h2, h3 = g.home(2), g.home(3)
     g.open(2)
     g.open(3)
@@ -2511,8 +2512,111 @@ def r_v3_adjacent_publication_observations(g: Group):
         ("committed", 2, []),
     )
     g.tick(3)
-    seq, _ = g.publication(3)
+    g.publication(3)
+
+
+def await_two(g: Group, conn: int, token: str, x: str) -> tuple[int, int]:
+    """carol's sale at home 2 to `x` of home 3, NotYetPublished on the observation of
+    publication of home 3 that follows its delivery; returns the observation's seq and
+    revision."""
+    k, b = send_to(x, "carol", 7, token)
+    g.invoke(2, "carol", conn, token, "request", k, b)
+    seq, p = g.publication(3)
+    unpublished(g, 2, k, b, 10, 3, p)
+    g.reply(conn, token, g.resp(2, k))
+    return seq, p
+
+
+@fixture3
+def r_v3_observations_while_ready(g: Group):
+    """TESSERA v1.6 §2.3 L948, §7.2 L2274: bob sends a restock to home 3, declaring nothing, then
+    a restock to home 2, on one connection, whose records arrive in order (§6.5.4 'Records'); the
+    second commits, then home 3 makes two observations of publication in a row for carol's sales
+    at home 2, and only then the first restock. Its attempt reached the leader before the second
+    restock's and was ready (§2.5 'Service in order'), so it waited for the slot when the leader
+    chose the second observation, and goes first."""
+    h2, h3 = g.home(2), g.home(3)
+    g.open(2)
+    g.open(3)
+    k3, b3 = key("bob", 6, "restock-3"), binding3("replenish:", [1], h3.root)
+    k2, b2 = key("bob", 6, "restock-2"), binding3("replenish:", [2], h2.root)
+    g.invoke(3, "bob", 1, "b-3", "request", k3, b3)
+    g_request(g, 2, "bob", 1, "b-2", k2, b2, ("committed", 2, []))
+    await_two(g, 2, "order-x", oid_at(3, 100))
+    seq, _ = await_two(g, 3, "order-y", oid_at(3, 200))
     g.mark("reject", seq)
+    g.complete(3, k3, b3, ("committed", 1, []))
+    g.reply(1, "b-3", g.resp(3, k3))
+
+
+@fixture3
+def a_v3_observations_while_perhaps_ready(g: Group):
+    """TESSERA v1.6 §2.3 L948: home 3's restock sent first, declaring nothing, and decided after
+    two observations of publication of home 3 in a row; another restock of home 3, sent after it
+    on a connection of its own, committed before them. The format shows no delivery's arrival, so
+    the first may have reached the leader after the second observation was chosen. Accepted, with
+    a note."""
+    g.home(2)
+    h3 = g.home(3)
+    g.open(2)
+    g.open(3)
+    k3, b3 = key("bob", 6, "restock-3"), binding3("replenish:", [1], h3.root)
+    k2, b2 = key("bob", 6, "restock-2"), binding3("replenish:", [2], h3.root)
+    g.invoke(3, "bob", 1, "b-3", "request", k3, b3)
+    g_request(g, 3, "bob", 4, "b-2", k2, b2, ("committed", 2, []))
+    await_two(g, 2, "order-x", oid_at(3, 100))
+    await_two(g, 3, "order-y", oid_at(3, 200))
+    g.complete(3, k3, b3, ("committed", 3, []))
+    g.reply(1, "b-3", g.resp(3, k3))
+
+
+@fixture3
+def a_v3_request_after_an_observation(g: Group):
+    """TESSERA v1.6 §7.2 L2275: home 3 is idle; carol's first sale at home 2 awaits it, and its
+    observation of publication begins; her second sale's request reaches home 3 just after, and
+    the next entry of home 3's slot is the observation that answers it, with no entry before it
+    (§2.3 L948, L949 'Coalesced': the first does not answer a request received after it)."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    await_two(g, 2, "order-x", oid_at(3, 100))
+    await_two(g, 3, "order-y", oid_at(3, 200))
+
+
+@fixture3
+def r_v3_entry_to_make_room(g: Group):
+    """TESSERA v1.6 §7.2 L2275, §2.3 L948: as a-v3-request-after-an-observation, with a NoOp of
+    home 3 between the two observations that confirms no strict query of the home: an entry made
+    to make room for the second observation, which the leader does not make ("Where no other work
+    waits, an observation follows an observation, and the leader makes no entry between them to
+    make room for it")."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    await_two(g, 2, "order-x", oid_at(3, 100))
+    seq, _ = g.noop(3)
+    g.mark("reject", seq)
+    await_two(g, 3, "order-y", oid_at(3, 200))
+
+
+@fixture3
+def a_v3_query_failure_between_observations(g: Group):
+    """§2.3 'A failure is ordered as a result is', TESSERA v1.6 §2.3 L948: between two
+    observations of publication of home 3, a strict query of home 3 that mutates stops with
+    mutationRequiresRequest at a NoOp, which takes the slot: work that waited, not an entry made
+    to make room."""
+    g.home(2)
+    h3 = g.home(3)
+    g.open(2)
+    g.open(3)
+    await_two(g, 2, "order-x", oid_at(3, 100))
+    q = {"receiver": h3.root, "selector": "replenish:", "args": [1], "declared": []}
+    g.invoke(3, "dave", 4, "q-1", "query", query=q)
+    g.noop(3)
+    g.reply(4, "q-1", {"kind": "mutationRequiresRequest"})
+    await_two(g, 3, "order-y", oid_at(3, 200))
 
 
 # ----- slice 5e2: NotYetPublished and ObjectGone naming another home (§1.2 rule 5) ------------
@@ -2598,8 +2702,9 @@ def a_v3_object_gone_elsewhere(g: Group):
     leader a send at home 2 to X, an OID of home 3's block never given out, is NotYetPublished on
     an observation of publication of home 3; after it, a new key's send to X, and a send to Y of
     the same old block declared for testing alone (§1.2 rule 7), are ObjectGone, each on an
-    observation of the new term, whose prefix shows the old term's block spent. Home 3's NoOps
-    take its slot between its observations (§2.3 L948); X and Y are never published."""
+    observation of the new term, whose prefix shows the old term's block spent. The new leader's
+    NoOp takes home 3's slot first (§2.1); its two observations then follow each other, nothing
+    else waiting (TESSERA v1.6 §2.3 L948); X and Y are never published."""
     g.home(2)
     g.home(3)
     g.open(2)
@@ -2609,7 +2714,6 @@ def a_v3_object_gone_elsewhere(g: Group):
     g.new_term(2, 3)
     g.noop(3)
     awaits(g, 2, 1, "b-2", *send_to(x, "bob", 6, "order-x2"), 11, 3)
-    g.noop(3)
     awaits(g, 2, 2, "c-1", *send_to(y, "carol", 7, "order-y", declares(y, "test")), 11, 3)
 
 
@@ -2757,14 +2861,133 @@ def r_v3_published_after_object_gone(g: Group):
 
 @fixture3
 def r_v3_unpublished_names_wrong_home(g: Group):
-    """§1.2 rule 5, the format's 'Several homes': NotYetPublished at home 2 naming home 3 for X,
-    whose upper half names home 2."""
+    """TESSERA v1.6 §1.2 rule 5 'The decision', §1.1.2: NotYetPublished at home 2 naming home 3
+    for X, of home 2's first reservation, in no range reserved to home 3."""
     g.home(2)
     g.home(3)
     g.open(2)
     g.open(3)
     k, b = send_to(oid_at(2, 100), "bob", 6, "order-x")
     g.mark("reject", awaits(g, 2, 1, "b-1", k, b, 10, 3))
+
+
+# ----- TESSERA v1.6 §1.2 rule 5 'An OID that no home holds': the home of an OID by range --------
+
+FIRST_RANGE_END = 1 << 20
+# A serial outside every range these fixtures reserve to a home.
+OUTSIDE = 4 * FIRST_RANGE_END + 100
+
+
+def at_own_home(g: Group, conn: int, k: dict, b: dict, reason: int = 10) -> int:
+    """The send `b` at home 2, rejected with `reason` naming home 2 and the revision of its own
+    applied state at the serialization point (§1.2 rule 5 'The decision'); returns the
+    completion's seq."""
+    g.invoke(2, k["caller"], conn, k["token"], "request", k, b)
+    seq, _ = unpublished(g, 2, k, b, reason, 2, g.homes[2].revision)
+    g.reply(conn, k["token"], g.resp(2, k))
+    return seq
+
+
+def reserve_second(g: Group, home: int) -> tuple[int, int]:
+    """The home's second reservation of OIDs, the serials after its first (§1.1.1)."""
+    rng = [FIRST_RANGE_END + 1, 2 * FIRST_RANGE_END]
+    return g.entry(home, "rangeReservation", {"kind": "oids", "number": 2, "range": rng})
+
+
+@fixture3
+def a_v3_unpublished_by_range(g: Group):
+    """TESSERA v1.6 §1.2 rule 5, §1.1.1, §1.1.2: sales at home 2, each declaring the object it
+    sends to, none published. X, inside home 3's first reservation, is NotYetPublished naming
+    home 3 on its observation of publication. Y, whose upper half names home 3 and whose serial
+    lies outside every range reserved to it, and Z, whose upper half names no home of the history,
+    are in no range reserved to any home: NotYetPublished naming the turn's own home 2 and the
+    revision of its state at the serialization point. W lies in home 3's second reservation, whose
+    rangeReservation commits after the sales: naming home 3 (its range reserved before the
+    lookup) and naming home 2 (reserved after it) are both accepted, since the history does not
+    show when the identity authority reserved the range."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    x, y = oid_at(3, 900), oid_at(3, OUTSIDE)
+    z, w = oid_at(9, 100), oid_at(3, FIRST_RANGE_END + 5000)
+    awaits(g, 2, 1, "b-1", *send_to(x, "bob", 6, "order-x"), 10, 3)
+    at_own_home(g, 1, *send_to(y, "bob", 6, "order-y"))
+    at_own_home(g, 1, *send_to(z, "bob", 6, "order-z"))
+    awaits(g, 2, 2, "c-1", *send_to(w, "carol", 7, "order-w"), 10, 3)
+    at_own_home(g, 2, *send_to(w, "carol", 7, "order-w2"))
+    reserve_second(g, 3)
+
+
+@fixture3
+def r_v3_unpublished_outside_every_range(g: Group):
+    """TESSERA v1.6 §1.2 rule 5 'The decision', §1.1.2: NotYetPublished at home 2 naming home 3
+    for Y, whose upper half names home 3 and whose serial lies outside every range reserved to it
+    (the accepted form names home 2, a-v3-unpublished-by-range)."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    k, b = send_to(oid_at(3, OUTSIDE), "bob", 6, "order-y")
+    g.mark("reject", awaits(g, 2, 1, "b-1", k, b, 10, 3))
+
+
+@fixture3
+def a_v3_unpublished_in_a_later_range(g: Group):
+    """TESSERA v1.6 §1.2 rule 5, §1.1.1: home 3's second reservation commits; a sale at home 2 to
+    W of that range, declared, is NotYetPublished naming home 3 on its observation of
+    publication (the range reservation record resolves W to home 3, §1.1.2)."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    reserve_second(g, 3)
+    k, b = send_to(oid_at(3, FIRST_RANGE_END + 5000), "bob", 6, "order-w")
+    awaits(g, 2, 1, "b-1", k, b, 10, 3)
+
+
+@fixture3
+def r_v3_own_home_for_reserved_range(g: Group):
+    """TESSERA v1.6 §1.2 rule 5 'The fact', 'The decision': NotYetPublished at home 2 naming home
+    2 for W of home 3's second reservation, whose rangeReservation home 3 committed before the
+    sale was invoked: the identity authority had reserved the range before the attempt began, so
+    the lookup finds W of home 3, and the rejection names home 3 on its observation."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    reserve_second(g, 3)
+    k, b = send_to(oid_at(3, FIRST_RANGE_END + 5000), "bob", 6, "order-w")
+    g.mark("reject", at_own_home(g, 1, k, b))
+
+
+@fixture3
+def r_v3_object_gone_in_no_range(g: Group):
+    """§1.1.1 'Spent OIDs', TESSERA v1.6 §1.2 rule 5 'The decision': after a change of leader,
+    ObjectGone at home 2 naming home 2 for Z, whose upper half names no home of the history and
+    whose serial lies in home 2's block of the earlier term: Z is in no range that home 2's state
+    holds, so in no block of it, and is not spent; the turn is NotYetPublished."""
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+    g.new_term(2, 3)
+    k, b = send_to(oid_at(9, 100), "bob", 6, "order-z")
+    g.mark("reject", at_own_home(g, 1, k, b, 11))
+
+
+@fixture3
+def a_v4_shop_2_flag_in_no_range(g: Group):
+    """shop-2, TESSERA v1.6 §1.2 rule 5 'The decision': home 2 tests the flag of Y, declared for
+    testing, whose upper half names home 3 (another group) and whose serial lies outside every
+    range reserved to it: NotYetPublished naming home 2 and the revision of its state."""
+    two_shops(g)
+    y = oid_at(3, OUTSIDE)
+    k = key("carol", S2_SESSION, "imm-y")
+    b = binding3("isImmutable:", [ref(y)], g.homes[2].root, declares(y, "test"))
+    g.invoke(2, "carol", 1, "imm-y", "request", k, b)
+    g.complete(2, k, b, ("rejected", 10, [ref(y), 2, g.homes[2].revision]))
+    g.reply(1, "imm-y", g.resp(2, k))
 
 
 @fixture3
