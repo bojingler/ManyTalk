@@ -766,6 +766,14 @@ trampoline as the other helpers are —, so both architectures compile both mode
 `mt_jit::COMPILES_IN_ATTEMPT` is gone, and `run_in_attempt` runs `run_jit::<InAttempt>` with the
 session's JIT on and outside Level 0.
 
+*On the TESSERA branch* (its hood item H14, ADR-019 C.12 as amended; 2026-12-06): an attempt that
+records its owned reads (`Transaction recordReads`) runs interpreted on both architectures from
+the primitive on — `run_in_attempt` takes compiled `InAttempt` code only while the attempt does not
+record, since compiled code's inline loads tell the mode of no read. `crates/mt-interp/tests/jit.rs`
+(`a_recording_attempt_runs_interpreted_and_records_every_owned_read`) pins it: after
+`recordReads`, `readObjects` answers every object of the loop, and the attempt's `InAttempt`
+entries stop after the send, where its control enters compiled code more than a hundred times.
+
 **D.4 Level 0 (J4).** Two ways:
 
 - (a) the `Level0` continuation mode compiled as `Plain` with its additions out of line — a send's
