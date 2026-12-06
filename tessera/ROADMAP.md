@@ -137,7 +137,7 @@ batch reruns run in the model; the implementation keeps `maxBatch = 1`.
   alone (`RetiredRequest`'s disposition from the retirement evidence), the entry type
   `PublicationObservation`, and the failing-home cases under one group (done); 5p, what a rebuilt
   voter keeps of its vote (done); 5q, the dependency set of the own home's objects read, with a
-  read set (hood item H10). The models and the oracle follow apart (T27); the history format's type
+  read set (hood item H14, the kernel's part built: `Transaction recordReads`, `readObjects`). The models and the oracle follow apart (T27); the history format's type
   `publicationObservation` waits for a version that comes with 5q's dependency set.
 
 ## TM6: Phase 0c
@@ -174,7 +174,7 @@ statement. TESSERA is maintained on `main` afterwards.
 
 ## Hood items still to build
 
-Built so far: H1, H2, H3, H4, H5, H6, H9, H10, H11, H12 and H13 (see [CHANGELOG.md](CHANGELOG.md)).
+Built so far: H1, H2, H3, H4, H5, H6, H9, H10, H11, H12, H13 and H14 (see [CHANGELOG.md](CHANGELOG.md)).
 
 | Item | What | When |
 |---|---|---|

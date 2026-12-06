@@ -284,6 +284,20 @@
 //! below it (`mt_process::StepMeter::floor`), so `Process::step_limit` is still one load and one
 //! compare; every change that can lower it answers `Step::ModeSwitch`, so that `run_for` reads it
 //! again before the next step. The family refusal asks `Process::has_live_meter`, paused or not.
+//!
+//! # TESSERA's slice tessera-hood-readset: the owned reads (ADR-T01 F row H14)
+//!
+//! [`prim_transaction_record_reads`] answers `Transaction recordReads` (ADR-019 C.12 as amended):
+//! it sets the record's `owned_reads` recording (`mt_process::OwnedReads`, B.3 as amended), and
+//! from then on [`AttemptAccess`]'s `read_owned` — the hook the barrier calls on every read it
+//! admits as owned, and that `Plain` and [`SpeculativeAccess`] leave empty — records each object
+//! out of line ([`record_owned_read`]), leaving out tag 1, tag 0 and the attempt's own
+//! allocations; broader Level 0's chain mode never records. [`prim_transaction_read_objects`]
+//! answers `Transaction readObjects`, the recorded objects in the order of their first read. A
+//! recording attempt runs interpreted (`Interpreter::run_in_attempt`), since compiled `InAttempt`
+//! code loads owned slots inline, and the family-starting rows refuse while it records
+//! (`crate::families`). Inside an attempt that does not record, an owned read pays the record's
+//! presence and one load of its flag.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

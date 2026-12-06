@@ -180,6 +180,28 @@ pub struct StepPause {
 /// The end of a chain in [`OwnedReads`]' index: no further object with the same identity hash.
 const NO_NEXT: u32 = u32::MAX;
 
+/// The hasher of [`OwnedReads`]' index (std only, ADR-007): an identity hash, which the heap
+/// draws from the worker's stream (ADR-019 C.7), multiplied by the golden ratio's 64-bit constant,
+/// so that neighbouring hashes spread over the table.
+#[derive(Clone, Copy, Debug, Default)]
+struct IdentityHashHasher(u64);
+
+impl std::hash::Hasher for IdentityHashHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(8) ^ u64::from(b)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.0 = (u64::from(n) ^ self.0).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
 /// The growth of the owned-read record failed ([`OwnedReads::record`]): the caller ends the
 /// attempt as a failed growth of its other logs ends it, a witness exhaustion
 /// (`mt_authority::tm::Conflict::Exhausted`; ADR-020 F.6).
@@ -199,9 +221,10 @@ pub struct ReadsExhausted;
 /// allocate. This type only keeps them:
 ///
 /// - **Deduplication** without an address-keyed table: a last-object filter catches a loop over one
-///   object; behind it an index keyed by the object's **identity hash**, which never changes for an
-///   object that stays out of the value branch (ADR-001; C.7), chains the recorded objects of each
-///   hash, and a hit is confirmed against the recorded oop itself. A moving collection updates the
+///   object; behind it an index keyed by the object's **identity hash** — assigned at allocation
+///   and never changed but by a value's completion (ADR-001; C.7), which inside an attempt only
+///   the attempt's own construction storage meets, never recorded — chains the recorded objects
+///   of each hash, and a hit is confirmed against the recorded oop itself. A moving collection updates the
 ///   oops in place ([`trace`](Self::trace)) and leaves the index valid, so nothing is rebuilt; the
 ///   last-object filter, which holds an address, is forgotten at every trace and at every layer's
 ///   end ([`Attempt::pop_layer`]), the two moments an address can come to name another object.
@@ -219,7 +242,7 @@ pub struct OwnedReads {
     /// [`NO_NEXT`].
     next: Vec<u32>,
     /// The identity hash of a recorded object → the index of the first recorded object with it.
-    index: std::collections::HashMap<u32, u32>,
+    index: std::collections::HashMap<u32, u32, std::hash::BuildHasherDefault<IdentityHashHasher>>,
     /// The last object asked about, recorded or not, or `Oop::NULL` (forgotten at a trace and at a
     /// layer's end).
     last: Oop,
@@ -2694,7 +2717,16 @@ mod tests {
         assert!(reads.recording());
         // `a` and `c` share the identity hash 7: the chain tells them apart.
         let (a, b, c) = (obj(1), obj(2), obj(3));
-        for (oop, hash) in [(a, 7), (a, 7), (b, 9), (c, 7), (a, 7), (b, 9), (c, 7), (a, 7)] {
+        for (oop, hash) in [
+            (a, 7),
+            (a, 7),
+            (b, 9),
+            (c, 7),
+            (a, 7),
+            (b, 9),
+            (c, 7),
+            (a, 7),
+        ] {
             reads.record(oop, hash).unwrap();
         }
         assert_eq!(reads.objects(), [a, b, c]);
@@ -2743,9 +2775,15 @@ mod tests {
             seen.push(*o);
             *o = moved(*o);
         });
-        assert!(seen.contains(&a) && seen.contains(&b), "the reads are roots");
+        assert!(
+            seen.contains(&a) && seen.contains(&b),
+            "the reads are roots"
+        );
         assert_eq!(attempt.owned_reads.objects(), [obj(10), obj(11)]);
-        assert!(!attempt.owned_reads.is_last(b), "the filter forgot the old address");
+        assert!(
+            !attempt.owned_reads.is_last(b),
+            "the filter forgot the old address"
+        );
         // The moved objects are found under their hashes; the newcomer at `b`'s old address is not
         // taken for `b`.
         attempt.owned_reads.record(obj(11), 4).unwrap();

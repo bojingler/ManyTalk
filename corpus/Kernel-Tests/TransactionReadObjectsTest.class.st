@@ -149,6 +149,23 @@ TransactionReadObjectsTest >> testAllocationsValuesSharedStorageAndShapesAreNotA
 ]
 
 { #category : #tests }
+TransactionReadObjectsTest >> testAReadOnlyCopyIsNotAnsweredItsSourceIs [
+	"asReadOnlyCopy answers a read-only identity Array (tag 1), immutable storage: reading it
+	records nothing, whoever made it; making it reads its source, which is answered."
+	| source copy answer |
+	source := Array new: 2.
+	copy := source asReadOnlyCopy.
+	answer := Transaction atomic: [ | inside |
+		Transaction recordReads.
+		copy at: 1.
+		inside := source asReadOnlyCopy.
+		inside at: 2.
+		Transaction readObjects ].
+	self assert: copy isReadOnly.
+	self assert: (self is: answer exactly: { source })
+]
+
+{ #category : #tests }
 TransactionReadObjectsTest >> testReadsBeforeRecordReadsAreNotAnswered [
 	"Recording begins with recordReads: an object read only before it is not answered, one read
 	before and after it is, at its read after it."

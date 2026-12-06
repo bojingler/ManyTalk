@@ -4,7 +4,7 @@ What changed in TESSERA on ManyTalk, by milestone, the newest first. TESSERA is 
 branch `TESSERA` and has no release of its own: it reaches ManyTalk's releases with the branch's
 merge into `main` (decision T5), and is maintained there afterwards. Each milestone lists what the
 project `tessera/` gained and, apart, what changed **under the hood** — ManyTalk's kernel, crates
-and commands, the branch's hood items H1 to H13 —, which goes into ManyTalk's own
+and commands, the branch's hood items H1 to H14 —, which goes into ManyTalk's own
 [CHANGELOG.md](../CHANGELOG.md) at the merge. The reasons are in the design record
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
@@ -110,6 +110,20 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   its first poll past them, at most one straight-line run late, where the interpreter ends exactly
   at the limit (ADR-019 B.12 as amended; ADR-T01's notes of H3). A test with the JIT on and under
   its exit stress shows the interpreter's answers.
+- **The read set of an attempt** (H14; slice tessera-hood-readset; TESSERA v1.6 §1.3 L567, the
+  administrator's decision of 2026-12-05): `Transaction recordReads` makes the running attempt
+  record, until it ends, the distinct objects whose contents its code reads in the process's own
+  storage — slots, bytes and words, by bytecode and by primitives —, and `Transaction
+  readObjects` answers them, each once, in the order of their first read (rows
+  `transactionRecordReads`, `transactionReadObjects`). Left out are the attempt's own
+  allocations, completed values and read-only objects, runtime-protected objects, shared storage
+  and an object's header (class, size, identity). A retry or an abort drops the record, an
+  `atomicNested:` block's end keeps its reads; a recording attempt runs interpreted, and
+  `parallelCollect:` and its kin are refused while it records. The barrier tells the access mode
+  of each owned read (`AccessMode::read_owned`), whose hook is empty in ordinary execution; the
+  record deduplicates by a last-object filter and an index by identity hash, valid across a moving
+  collection (ADR-019 B.3 and C.12 as amended). Kernel-Tests gains `TransactionReadObjectsTest`;
+  the home's use of it, its turns' dependency set, is the next step.
 
 ## TM5 — Phase 0b's staging, several homes (2026-12-05)
 

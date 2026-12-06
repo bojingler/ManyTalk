@@ -197,7 +197,12 @@ timeline, its crossings, the maker's refusals and basicNew's ordinary resident. 
 tessera-hood-bytes (ADR-T01 F row H11) adds ByteCopyTest: ByteBuffer >>
 replaceFrom:to:with:startingAt: and ByteArray >> copyFrom:to: as primitives, each against the
 inherited loop — every range, overlaps both ways, the refusals, a mebibyte, inside transactions
-and a buffer another principal owns (PrimitiveBarrierTestKeeper's).
+and a buffer another principal owns (PrimitiveBarrierTestKeeper's). Slice tessera-hood-readset
+(ADR-T01 F row H14) adds TransactionReadObjectsTest with the fixtures
+TransactionReadObjectsFixture and TransactionReadObjectsWords: Transaction recordReads and
+readObjects, an attempt's owned reads — what is answered and what is not, the order, the layers,
+a retry and an abort, a moving collection, twenty thousand objects, the family refusal and an
+actor's turn.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

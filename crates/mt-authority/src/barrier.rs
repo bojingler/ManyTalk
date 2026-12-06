@@ -19,6 +19,14 @@
 //! and words are read plainly, as before, and their writes go through `write_owned`; since WS-A9.4
 //! a shared region's slots and units go to the mode as region 0's do (J.3).
 //!
+//! **Owned reads are told to the mode** on the branch TESSERA (ADR-T01 F row H14; ADR-019 C.12 as
+//! amended; slice tessera-hood-readset): before every load of a read the dispatch admits as owned
+//! — [`read_slot`], [`read_byte`], [`read_word`], [`read_bytes`] — and for a whole-object read
+//! [`resolve_object_in`] admits as owned, the barrier calls [`AccessMode::read_owned`] with the
+//! object's tag; a primitive that reads an object it authorized a write of says so through
+//! [`read_owned_trusted`]. `Plain`'s hook is empty and compiles away; an attempt's records the
+//! object while its code asked (`Transaction recordReads`), and its refusal is the read's fault.
+//!
 //! **Transaction-local exclusions wait** (ADR-019 F.3, A.5; §4.16.6; slice WS-A9.3): when the slow
 //! path finds that only another attempt's transaction-local grant refuses an otherwise authorized
 //! access, it answers [`AccessFault::Coordinate`], which the dispatch hands a bytecode as
@@ -3221,8 +3229,14 @@ mod tests {
             read_slot_resolving(&mut spy, &tables, &mut ca, &heap, slots, 1),
             Ok(one)
         );
-        assert_eq!(read_byte(&mut spy, &tables, &mut ca, &heap, bytes, 2), Ok(0));
-        assert_eq!(read_word(&mut spy, &tables, &mut ca, &heap, words, 1), Ok(0));
+        assert_eq!(
+            read_byte(&mut spy, &tables, &mut ca, &heap, bytes, 2),
+            Ok(0)
+        );
+        assert_eq!(
+            read_word(&mut spy, &tables, &mut ca, &heap, words, 1),
+            Ok(0)
+        );
         assert_eq!(
             read_bytes(&mut spy, &tables, &mut ca, &heap, value).as_deref(),
             Ok(&b"hi"[..])

@@ -2246,7 +2246,10 @@ fn a_retry_starts_without_recording_and_an_abort_drops_the_record() {
             .retry_attempt(&mut s.heap, &mut process, RetryWait::None),
         Step::ModeSwitch
     );
-    assert!(process.attempt.is_none(), "the record went with the rollback");
+    assert!(
+        process.attempt.is_none(),
+        "the record went with the rollback"
+    );
     step_until(&mut s, &mut process, |p| p.txn.is_some());
     let next = process.attempt.as_ref().expect("the next attempt");
     assert!(
