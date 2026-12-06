@@ -59,6 +59,22 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    Threadripper PRO 9985WX 64-Cores (Windows): 64 cores, 128 logical processors in 2 processor
    groups of up to 64 …".
 
+6. **The bodies' durations** (from 0.8 on; the administrator's decision D171, slice WS-J5b; §34.4,
+   E.3, E.6): G.5's bodies are sized by their duration in the arm being read, no longer by fixed
+   iteration counts — L = 50 was "10 µs" as 0.1's interpreter ran it, 5.19 µs after T0 and 0.51 µs
+   under the JIT, so the checks' ratios had drifted to other bodies than the checks name. A section
+   whose heading names ManyTalk 0.8 or later — or no version at all, unless it names a milestone's
+   base (``pass 1 (M7.0 base 4ff745d)``) — has, in its checks table, a column whose header begins
+   with ``L`` (the iterations per body chosen) and one, not the first, whose header begins with
+   ``body`` (``body, µs``: the body's duration in the run whose ``measured`` number binds, its inline
+   loop's ms × 1000 / K); a check whose ``body`` cell's first number lies outside its nominal
+   duration (10 µs, 100 µs) ± 10 %, or that records no L or no duration, fails, and the report says
+   so plainly. A second arm or layout in parentheses (``10.04 (9.97)``) is reported, not checked.
+   Sections before 0.8 are read as before. The bench's rows (``--with-benches``) carry the same two
+   columns (``| … | speed-up over the inline loop | L | body, µs | … |``) and are guarded alike: on
+   the release machine a row outside its nominal ± 10 %, or a table without the columns, fails;
+   elsewhere it is reported as data.
+
 ``--with-benches`` reruns the regression rows: ``cargo build --release -p manytalk`` and
 ``cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling --brackets off``
 (G.5's program, medians of 3; unbracketed since slice WS-D9.3, the gate's choice — the brackets of
@@ -130,6 +146,14 @@ QUIET_CPU = 5.0
 MACHINE_LINE = re.compile(r"^\*\*Machine:?\*\*:?")
 MACHINE_KEYS = ("hw.model", "hw.perflevel0.physicalcpu", "hw.perflevel1.physicalcpu")
 NOT_THE_RELEASE_MACHINE = "not the release machine (D39)"
+# Contract item 6 (D171; slice WS-J5b): a check's body within its nominal duration ± 10 %, bound
+# from 0.8 on.
+BODY_TOLERANCE = 0.10
+GUARDED_FROM = (0, 8)
+VERSION = re.compile(r"\bManyTalk (\d+)\.(\d+)")
+MILESTONE_BASE = re.compile(r"\bM\d+(?:\.\d+)? base\b")
+NUMBER = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)")
+L_HEADER = re.compile(r"^l(?![a-z0-9])")
 
 
 @dataclass(frozen=True)
@@ -174,6 +198,8 @@ class Check:
     # The bench's row: the body and the operation of `family_costs --only scaling`.
     body: str
     operation: str
+    # The body's nominal duration, µs (contract item 6; D171).
+    nominal: float
 
     def label(self) -> str:
         return f"{self.key} (at least {self.criterion:g}× on 15 workers, {self.source})"
@@ -187,12 +213,12 @@ def _body(text: str) -> re.Pattern:
 
 CHECKS = (
     Check("G.5's 10 µs bodies outside a transaction", _body(r"10 us bodies outside a transaction"),
-          8.0, "ADR-018 G.5, ratified", "10 µs", "outside a transaction"),
+          8.0, "ADR-018 G.5, ratified", "10 µs", "outside a transaction", 10.0),
     Check("Q.2's 100 µs bodies inside one transaction", _body(r"100 us bodies inside one transaction"),
-          7.0, "ADR-020 Q.2, ratified", "100 µs", "inside, window 16"),
+          7.0, "ADR-020 Q.2, ratified", "100 µs", "inside, window 16", 100.0),
     Check("G.5's 10 µs bodies inside one transaction", _body(r"10 us bodies inside one transaction"),
           5.0, "D38: 6.04× measured after slice A11.4, the owner's 8× not reached",
-          "10 µs", "inside, window 16"),
+          "10 µs", "inside, window 16", 10.0),
 )
 
 
@@ -419,17 +445,23 @@ def check_categories(section: Section, report: Report) -> None:
 
 
 def check_recorded(section: Section, report: Report) -> None:
-    """Contract item 4: the two ratified numbers and the owner's target, as the section records
-    them."""
+    """Contract items 4 and 6: the two ratified numbers and the owner's target, as the section
+    records them, and from 0.8 on each check's body duration (D171)."""
     table = None
     for header, rows in tables(section.body):
         names = [normalise(h) for h in header]
         if names and names[0] == "check" and "measured" in names:
-            table = (names.index("measured"), warm_column(names), reshuffle_column(names), rows)
+            table = (names.index("measured"), warm_column(names), reshuffle_column(names), rows,
+                     body_column(names), l_column(names))
     if table is None:
         report.fail("checks: no table whose first column is \"check\" with a column \"measured\"")
         return
-    measured_at, warm_at, reshuffle_at, rows = table
+    measured_at, warm_at, reshuffle_at, rows, body_at, l_at = table
+    guarded = guards_bodies(section)
+    if guarded and (body_at is None or l_at is None):
+        missing = " and ".join(name for name, at in (("\"L\"", l_at), ("\"body, µs\"", body_at)) if at is None)
+        report.fail(f"checks: the table has no column {missing}: from 0.8 on each check records the L "
+                    "chosen and its body's measured duration (D171; §34.4, E.3, E.6)")
     for check in CHECKS:
         row = next((r for r in rows if check.pattern.search(normalise(r[0]))), None)
         if row is None or measured_at >= len(row):
@@ -444,6 +476,10 @@ def check_recorded(section: Section, report: Report) -> None:
         beside += reshuffle_beside(row[reshuffle_at] if reshuffle_at is not None and reshuffle_at < len(row)
                                    else None, reshuffle_at is not None)
         verdict(report, f"recorded check {check.label()}", float(match.group(1)), check, beside)
+        if guarded and body_at is not None and l_at is not None:
+            guard_body(report, f"recorded check {check.label()}", check,
+                       row[body_at] if body_at < len(row) else "", row[l_at] if l_at < len(row) else "",
+                       binding=True)
 
 
 def warm_column(names: list[str]) -> int | None:
@@ -456,6 +492,52 @@ def reshuffle_column(names: list[str]) -> int | None:
     """The index of a checks table's reshuffle column — its header begins with ``reshuffle`` (slice
     WS-P4.1; ADR-026 C.2) — or ``None``."""
     return next((i for i, name in enumerate(names) if name.startswith("reshuffle")), None)
+
+
+def body_column(names: list[str]) -> int | None:
+    """The index of a table's body-duration column — its header, not the first, begins with
+    ``body`` (``body, µs``; contract item 6, D171) — or ``None``."""
+    return next((i for i, name in enumerate(names) if i > 0 and name.startswith("body")), None)
+
+
+def l_column(names: list[str]) -> int | None:
+    """The index of a table's L column — its header begins with ``L`` followed by no letter or
+    digit (``L``, ``L, iterations per body``; contract item 6, D171) — or ``None``."""
+    return next((i for i, name in enumerate(names) if i > 0 and L_HEADER.match(name)), None)
+
+
+def guards_bodies(section: Section) -> bool:
+    """Whether contract item 6 binds the section (D171): its heading names ManyTalk 0.8 or later,
+    or no version and no milestone's base; sections before 0.8 are read as before."""
+    found = VERSION.search(section.heading)
+    if found is not None:
+        return (int(found.group(1)), int(found.group(2))) >= GUARDED_FROM
+    return MILESTONE_BASE.search(section.heading) is None
+
+
+def guard_body(report: Report, what: str, check: Check, cell: str, l_cell: str, binding: bool) -> None:
+    """Contract item 6 (D171; §34.4, E.3, E.6): the body's recorded duration — the first number of
+    ``cell``, µs — within ``check``'s nominal ± 10 %, and an L recorded; a failure on the release
+    machine (``binding``), data elsewhere."""
+    low, high = check.nominal * (1 - BODY_TOLERANCE), check.nominal * (1 + BODY_TOLERANCE)
+    found, l_found = NUMBER.search(cell or ""), NUMBER.search(l_cell or "")
+    l_text = f"L = {l_found.group(1)}" if l_found else "no L recorded"
+    if found is None or l_found is None:
+        problem = (f"{what}: the body's duration is not recorded (\"{cell}\", {l_text}): from 0.8 on each "
+                   f"check's bodies are sized by duration, {check.body} each (D171; §34.4, E.3, E.6)")
+        report.fail(problem) if binding else report.ok(problem)
+        return
+    us = float(found.group(1))
+    if low <= us <= high:
+        report.ok(f"{what}: each body {us:g} µs ({l_text}), within {check.body} ± 10 % (D171)")
+        return
+    problem = (f"{what}: each body took {us:g} µs ({l_text}), outside {check.body} ± 10 % ({low:g} to "
+               f"{high:g} µs): the speed-up is not of the bodies the check names; size the bodies by "
+               "duration in the arm being read and re-measure (D171; §34.4, E.3, E.6)")
+    if binding:
+        report.fail(problem)
+    else:
+        report.ok(f"{problem} — data on this machine, {NOT_THE_RELEASE_MACHINE}")
 
 
 def reshuffle_beside(cell: str | None, has_column: bool) -> str:
@@ -535,15 +617,23 @@ def parse_bench(text: str, report: Report, binding: bool = True) -> None:
     """The three checks from ``family_costs --only scaling``'s rows on 15 workers: verdicts on
     the release machine (``binding``); elsewhere data, each number reported beside the release
     machine's criterion and nothing failing (contract item 5; D39)."""
+    # Each row with the body and L columns of the last table header before it (contract item 6:
+    # the bench's `- doit:` lines interrupt its tables, so a row's header is the last one seen).
     rows = []
+    columns: tuple[int | None, int | None] = (None, None)
     for line in text.splitlines():
         if line.startswith("|") and not re.match(r"^\|[-:| ]+\|$", line):
             cells = split_row(line)
+            names = [normalise(c) for c in cells]
+            if names and names[0] == "body" and "workers" in names:
+                columns = (body_column(names), l_column(names))
+                continue
             if len(cells) >= 6:
-                rows.append(cells)
+                rows.append((cells, columns))
     for check in CHECKS:
-        row = next((r for r in rows if r[0] == check.body and r[1] == "15"
-                    and r[2].startswith(check.operation)), None)
+        found = next(((r, c) for r, c in rows if r[0] == check.body and r[1] == "15"
+                      and r[2].startswith(check.operation)), None)
+        row, (body_at, l_at) = found if found is not None else (None, (None, None))
         what = f"bench check {check.label()}" if binding else f"bench data {check.label()}"
         if row is None:
             missing = f"{what}: the bench printed no row for {check.body} on 15 workers, {check.operation}"
@@ -558,6 +648,13 @@ def parse_bench(text: str, report: Report, binding: bool = True) -> None:
             verdict(report, what, float(match.group(1)), check)
         else:
             report.ok(f"{what}: {float(match.group(1)):.2f}× — data on this machine, {NOT_THE_RELEASE_MACHINE}")
+        if body_at is None or l_at is None:
+            unguarded = (f"{what}: the bench printed no L or body duration (columns \"L\" and \"body, µs\"): "
+                         "a bench before slice WS-J5b, its bodies not sized by duration (D171)")
+            report.fail(unguarded) if binding else report.ok(unguarded)
+        else:
+            guard_body(report, what, check, row[body_at] if body_at < len(row) else "",
+                       row[l_at] if l_at < len(row) else "", binding)
     parse_bench_warm(text, report)
     for line in text.splitlines():
         if "marked: CPU usage" in line:

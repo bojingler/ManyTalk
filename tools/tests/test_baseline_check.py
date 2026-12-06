@@ -58,15 +58,21 @@ OTHER = baseline_check.Machine("Mac15,14", 24, 8)
 WARM_CELLS = ("10.48× (8 workers: 6.80×)", "8.95×", "5.91×")
 # ADR-026 C.2 (slice WS-P4.1): the candidate's reshuffle, its layout L1, beside each check.
 RESHUFFLE_CELLS = ("10.02×", "7.91× (window 16)", "6.11×")
+# Contract item 6 (D171; slice WS-J5b): each check's L and its body's measured duration, µs, the
+# columns `L` and `body, µs` after `measured`; bound from 0.8 on, and in a heading naming no version.
+BODY_CELLS = (("977", "10.04"), ("9921", "99.80 (101.20)"), ("977", "9.96"))
 
 
 def section(heading: str, commit_line: str | None = None, rows: dict[str, str] | None = None,
             checks: tuple = CHECK_ROWS, fallback: str | None = None,
             machine_line: str | None = MACHINE_LINE, warm: tuple[str, ...] | None = None,
-            reshuffle: tuple[str, ...] | None = None) -> str:
+            reshuffle: tuple[str, ...] | None = None,
+            bodies: tuple[tuple[str, str], ...] | None = BODY_CELLS) -> str:
     """A §34.4 baseline section in the shape of P1.1's (ADR-021 E.3), with P1.4's machine line;
     with ``warm``, its checks table has a warm column after the criterion (slice WS-P2.1's shape),
-    one cell a check; with ``reshuffle``, a reshuffle column after it (ADR-026 C.2's shape)."""
+    one cell a check; with ``reshuffle``, a reshuffle column after it (ADR-026 C.2's shape); with
+    ``bodies`` (by default), the columns ``L`` and ``body, µs`` after ``measured`` (D171's shape,
+    slice WS-J5b), one pair of cells a check."""
     rows = dict(CATEGORY_ROWS if rows is None else rows)
     if fallback is not None:
         rows["fallback progress"] = fallback
@@ -84,7 +90,7 @@ def section(heading: str, commit_line: str | None = None, rows: dict[str, str] |
         program = "—" if name == "fallback progress" else "`a_bench`"
         lines.append(f"| {name} | {program} | {measured} | — |")
     lines += ["", "### The two ratified numbers and the owner's target", ""]
-    header = ["check", "measured", "criterion"]
+    header = ["check", "measured"] + ([] if bodies is None else ["L", "body, µs"]) + ["criterion"]
     if warm is not None:
         header.append("warm: operations 2 and 3 of three in one process")
     if reshuffle is not None:
@@ -92,7 +98,8 @@ def section(heading: str, commit_line: str | None = None, rows: dict[str, str] |
     header.append("WS-F4.3 (cf05b81)")
     lines += ["| " + " | ".join(header) + " |", "|---|" + "---:|" * (len(header) - 1)]
     for index, (name, measured, criterion) in enumerate(checks):
-        cells = ([name, measured, criterion] + ([] if warm is None else [warm[index]])
+        cells = ([name, measured] + ([] if bodies is None else list(bodies[index])) + [criterion]
+                 + ([] if warm is None else [warm[index]])
                  + ([] if reshuffle is None else [reshuffle[index]]) + ["1.00×"])
         lines.append("| " + " | ".join(cells) + " |")
     lines.append("")
@@ -274,7 +281,7 @@ class BaselineCheckTests(unittest.TestCase):
         report = self.repo.check(results(section("## The §34.4 baseline", f"**Commit:** `{self.short}`")))
         self.assert_passes(report)
         recorded = [line for line in report.lines if line.startswith("recorded check ")]
-        self.assertEqual(len(recorded), 3)
+        self.assertEqual(len(recorded), 6)  # each check's verdict and its body's guard (D171)
         self.assertFalse(any("warm" in line for line in recorded), recorded)
 
     def test_a_section_with_warm_columns_reports_them_beside_the_cold_checks(self):
@@ -333,6 +340,67 @@ class BaselineCheckTests(unittest.TestCase):
         self.assertIn("10.17× passes; warm 10.48× beside it (reported, not a criterion: D40 question 4); reshuffle "
                       "10.02× beside it", "\n".join(report.lines))
 
+    def test_from_0_8_each_check_records_its_bodys_duration_within_ten_percent(self):
+        # Contract item 6 (the administrator's decision D171, slice WS-J5b; §34.4, E.3, E.6): the
+        # first hold on 0.8's candidate read G.5's "10 µs" bodies at 0.51 µs under the JIT and 5.19
+        # µs without it, L fixed at 50: the ratios were of other bodies than the checks name.
+        commit = f"**Commit:** `{self.short}`"
+        heading = f"## ManyTalk 0.8: the §34.4 baseline (release candidate {self.short})"
+        report = self.repo.check(results(section(heading, commit)))
+        self.assert_passes(report)
+        joined = "\n".join(report.lines)
+        self.assertIn("recorded check G.5's 10 µs bodies outside a transaction (at least 8× on 15 workers, ADR-018 "
+                      "G.5, ratified): each body 10.04 µs (L = 977), within 10 µs ± 10 % (D171)", joined)
+        # A second arm or layout in parentheses is reported, not checked.
+        self.assertIn("each body 99.8 µs (L = 9921), within 100 µs ± 10 %", joined)
+        drifted = (("50", "5.19"), ("500", "50.2"), ("50", "0.51"))
+        report = self.repo.check(results(section(heading, commit, bodies=drifted)))
+        self.assert_fails(report, "recorded check G.5's 10 µs bodies outside a transaction (at least 8× on 15 "
+                          "workers, ADR-018 G.5, ratified): each body took 5.19 µs (L = 50), outside 10 µs ± 10 % "
+                          "(9 to 11 µs): the speed-up is not of the bodies the check names",
+                          "each body took 50.2 µs (L = 500), outside 100 µs ± 10 % (90 to 110 µs)",
+                          "each body took 0.51 µs (L = 50)")
+        self.assertEqual(len(report.failures), 3, report.failures)
+        # The bounds are inclusive: 9 and 11 µs pass, 8.9 and 11.1 fail.
+        for cell, passes in (("9", True), ("11.0", True), ("8.9", False), ("11.1", False), ("10.20 (5.19)", True)):
+            with self.subTest(cell=cell):
+                report = self.repo.check(results(section(heading, commit, bodies=((("977", cell),) + BODY_CELLS[1:]))))
+                self.assertEqual(report.failures == [], passes, "\n".join(report.lines))
+        # Nothing recorded fails, plainly: a cell without a number, no L, no columns at all.
+        report = self.repo.check(results(section(heading, commit, bodies=(("977", "—"),) + BODY_CELLS[1:])))
+        self.assert_fails(report, "the body's duration is not recorded (\"—\", L = 977)")
+        report = self.repo.check(results(section(heading, commit, bodies=(("", "10.04"),) + BODY_CELLS[1:])))
+        self.assert_fails(report, "the body's duration is not recorded (\"10.04\", no L recorded)")
+        report = self.repo.check(results(section(heading, commit, bodies=None)))
+        self.assert_fails(report, "checks: the table has no column \"L\" and \"body, µs\": from 0.8 on each check "
+                          "records the L chosen and its body's measured duration (D171")
+        # A later version binds too.
+        report = self.repo.check(results(section("## ManyTalk 0.10: the §34.4 baseline", commit, bodies=drifted)))
+        self.assert_fails(report, "each body took 5.19 µs")
+
+    def test_sections_before_0_8_are_read_as_before(self):
+        # Contract item 6 binds from 0.8 on: an earlier version's section, or a milestone's pass,
+        # passes without the columns and is not guarded where it has them.
+        commit = f"**Commit:** `{self.short}`"
+        drifted = (("50", "5.19"), ("500", "50.2"), ("50", "0.51"))
+        for heading in ("## ManyTalk 0.7: the §34.4 baseline (release candidate 88b60ca9)",
+                        "## ManyTalk 0.2: the §34.4 baseline, pass 1 on the M8.0 base",
+                        f"## The §34.4 baseline, pass 1 (M7.0 base {self.short})"):
+            for bodies in (None, drifted):
+                with self.subTest(heading=heading, bodies=bodies):
+                    report = self.repo.check(results(section(heading, commit, bodies=bodies)))
+                    self.assert_passes(report)
+                    self.assertFalse(any("each body" in line for line in report.lines), report.lines)
+        guarded = {"## ManyTalk 0.8: the §34.4 baseline (release candidate 3449b5df)": True,
+                   "## ManyTalk 0.8.1: the §34.4 baseline": True,
+                   "## ManyTalk 1.0: the §34.4 baseline": True,
+                   "## The §34.4 baseline": True,
+                   "## ManyTalk 0.7: the §34.4 baseline (release candidate 88b60ca9)": False,
+                   "## The §34.4 baseline, pass 1 (M7.0 base 4ff745d)": False}
+        for heading, expected in guarded.items():
+            with self.subTest(heading=heading):
+                self.assertEqual(baseline_check.guards_bodies(baseline_check.Section(heading, 1, [])), expected)
+
     def test_no_section_fails(self):
         report = self.repo.check(results())
         self.assert_fails(report, "no level-2 section")
@@ -385,7 +453,8 @@ class BaselineCheckTests(unittest.TestCase):
                 self.assertIn("bench data G.5's 10 µs bodies inside one transaction (at least 5× on 15 workers, D38: "
                               "6.04× measured after slice A11.4, the owner's 8× not reached): 1.79× — data on this "
                               "machine, not the release machine (D39)", joined)
-                self.assertEqual(sum(1 for line in report.lines if line.startswith("recorded check ")), 3)
+                # Each check's verdict and its body's guard (contract item 6; D171).
+                self.assertEqual(sum(1 for line in report.lines if line.startswith("recorded check ")), 6)
         self.assertIn("this machine cannot be read (sysctl)",
                       "\n".join(self.repo.check(text, machine=None).lines))
         # The same bench output on the release machine is a verdict, and 1.79× fails D38's check.
@@ -429,22 +498,36 @@ class BaselineCheckTests(unittest.TestCase):
         self.assertIn("1.79× is under 5×", out)
 
 
+# `family_costs --only scaling`'s output since slice WS-J5b (D171): the columns `L` and `body, µs`
+# after the speed-up, the bench's `- doit:` lines between its rows.
 BENCH_OUTPUT = textwrap.dedent("""
     # ADR-020 Q: closed child transactions
 
     ## scaling (Q.1, Q.2): G.5's program inside `Transaction atomic:`, through `manytalk run`
 
-    | body | workers | operation | inline loop, ms | elapsed, ms | speed-up over the inline loop | µs per invocation, (elapsed − inline) / K |
-    |---|---:|---|---:|---:|---:|---:|
-    | 10 µs | 1 | outside a transaction (M4) | 1027.0 | 1091.0 | 0.94× | 0.61 |
-    | 10 µs | 15 | outside a transaction (M4) | 1027.0 | 101.0 | 10.17× | - |
-    | 10 µs | 15 | inside, window 0 | 1027.0 | 1902.0 | 0.54× | - |
-    | 10 µs | 15 | inside, window 16 | 1027.0 | 573.0 | 1.79× | - |
-    | 100 µs | 15 | outside a transaction (M4) | 1013.0 | 84.0 | 12.06× | - |
-    | 100 µs | 15 | inside, window 0 | 1013.0 | 400.0 | 2.53× | - |
-    | 100 µs | 15 | inside, window 16 | 1013.0 | 129.0 | 7.86× | - |
+    | body | workers | operation | inline loop, ms | elapsed, ms | speed-up over the inline loop | L | body, µs | µs per invocation, (elapsed − inline) / K |
+    |---|---:|---|---:|---:|---:|---:|---:|---:|
+    - doit: 753e5d0d5d0cfaed argv=1667 env=4092
+    | 10 µs | 1 | outside a transaction (M4) | 1027.0 | 1091.0 | 0.94× | 977 | 10.27 | 0.61 |
+    - doit: 0935cf49189f50fd argv=1667 env=4092
+    | 10 µs | 15 | outside a transaction (M4) | 1027.0 | 101.0 | 10.17× | 977 | 10.27 | - |
+    | 10 µs | 15 | inside, window 0 | 1027.0 | 1902.0 | 0.54× | 977 | 10.27 | - |
+    | 10 µs | 15 | inside, window 16 | 1027.0 | 573.0 | 1.79× | 977 | 10.27 | - |
+    - doit: 4bbe8fdc615bd63d argv=1667 env=4092
+    | 100 µs | 15 | outside a transaction (M4) | 1013.0 | 84.0 | 12.06× | 9921 | 101.30 | - |
+    | 100 µs | 15 | inside, window 0 | 1013.0 | 400.0 | 2.53× | 9921 | 101.30 | - |
+    | 100 µs | 15 | inside, window 16 | 1013.0 | 129.0 | 7.86× | 9921 | 101.30 | - |
 
     _scaling (Q.1, Q.2): CPU usage (user + sys) 4.2 % before, 6.2 % after; load 3.10 before, 3.40 after; 300.0 s — **marked: CPU usage 5 % or more, repeat**_
+    """)
+
+# The output before slice WS-J5b: L fixed, no `L` or `body, µs` column.
+OLD_BENCH_OUTPUT = textwrap.dedent("""
+    | body | workers | operation | inline loop, ms | elapsed, ms | speed-up over the inline loop | µs per invocation, (elapsed − inline) / K |
+    |---|---:|---|---:|---:|---:|---:|
+    | 10 µs | 15 | outside a transaction (M4) | 1027.0 | 101.0 | 10.17× | - |
+    | 10 µs | 15 | inside, window 16 | 1027.0 | 573.0 | 1.79× | - |
+    | 100 µs | 15 | inside, window 16 | 1013.0 | 129.0 | 7.86× | - |
     """)
 
 # `family_costs --only scaling --warm`'s table after the cold rows (slice WS-P2.1).
@@ -507,6 +590,39 @@ class BenchOutputTests(unittest.TestCase):
         cold = baseline_check.Report()
         baseline_check.parse_bench(BENCH_OUTPUT, cold)
         self.assertFalse(any(line.startswith("bench warm ") for line in cold.lines), cold.lines)
+
+    def test_the_bench_rows_body_durations_are_guarded(self):
+        # Contract item 6 (D171; slice WS-J5b): each check's row carries its L and its body's
+        # duration, read under the table's header across the bench's `- doit:` lines.
+        report = baseline_check.Report()
+        baseline_check.parse_bench(BENCH_OUTPUT, report)
+        joined = "\n".join(report.lines)
+        self.assertIn("bench check G.5's 10 µs bodies outside a transaction (at least 8× on 15 workers, ADR-018 G.5, "
+                      "ratified): each body 10.27 µs (L = 977), within 10 µs ± 10 % (D171)", joined)
+        self.assertIn("each body 101.3 µs (L = 9921), within 100 µs ± 10 %", joined)
+        # A body outside its nominal ± 10 %: a failure on the release machine, data elsewhere.
+        drifted = BENCH_OUTPUT.replace("| 977 | 10.27 |", "| 50 | 0.51 |")
+        report = baseline_check.Report()
+        baseline_check.parse_bench(drifted, report)
+        failures = [f for f in report.failures if "each body took" in f]
+        self.assertEqual(len(failures), 2, report.lines)
+        self.assertIn("bench check G.5's 10 µs bodies outside a transaction (at least 8× on 15 workers, ADR-018 G.5, "
+                      "ratified): each body took 0.51 µs (L = 50), outside 10 µs ± 10 % (9 to 11 µs)", failures[0])
+        report = baseline_check.Report()
+        baseline_check.parse_bench(drifted, report, binding=False)
+        self.assertEqual(report.failures, [], report.lines)
+        self.assertIn("each body took 0.51 µs (L = 50), outside 10 µs ± 10 % (9 to 11 µs): the speed-up is not of "
+                      "the bodies the check names; size the bodies by duration in the arm being read and re-measure "
+                      "(D171; §34.4, E.3, E.6) — data on this machine, not the release machine (D39)",
+                      "\n".join(report.lines))
+        # A bench before the slice prints neither column: a failure on the release machine.
+        report = baseline_check.Report()
+        baseline_check.parse_bench(OLD_BENCH_OUTPUT, report)
+        unguarded = [f for f in report.failures if "printed no L or body duration" in f]
+        self.assertEqual(len(unguarded), 3, report.lines)
+        report = baseline_check.Report()
+        baseline_check.parse_bench(OLD_BENCH_OUTPUT, report, binding=False)
+        self.assertEqual(report.failures, [], report.lines)
 
     def test_a_missing_row_fails(self):
         report = baseline_check.Report()
