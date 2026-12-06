@@ -63,17 +63,20 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    E.3, E.6): G.5's bodies are sized by their duration in the arm being read, no longer by fixed
    iteration counts — L = 50 was "10 µs" as 0.1's interpreter ran it, 5.19 µs after T0 and 0.51 µs
    under the JIT, so the checks' ratios had drifted to other bodies than the checks name. A section
-   whose heading names ManyTalk 0.8 or later — or no version at all, unless it names a milestone's
-   base (``pass 1 (M7.0 base 4ff745d)``) — has, in its checks table, a column whose header begins
-   with ``L`` (the iterations per body chosen) and one, not the first, whose header begins with
-   ``body`` (``body, µs``: the body's duration in the run whose ``measured`` number binds, its inline
-   loop's ms × 1000 / K); a check whose ``body`` cell's first number lies outside its nominal
-   duration (10 µs, 100 µs) ± 10 %, or that records no L or no duration, fails, and the report says
-   so plainly. A second arm or layout in parentheses (``10.04 (9.97)``) is reported, not checked.
-   Sections before 0.8 are read as before. The bench's rows (``--with-benches``) carry the same two
-   columns (``| … | speed-up over the inline loop | L | body, µs | … |``) and are guarded alike: on
-   the release machine a row outside its nominal ± 10 %, or a table without the columns, fails;
-   elsewhere it is reported as data.
+   whose heading opens with ManyTalk 0.8 or later (``## ManyTalk 0.8: …``; a version named later
+   in the heading is not read) — or opens with no version, unless it names a milestone's base
+   before M10 (``pass 1 (M7.0 base 4ff745d)``) — has, in its checks tables, a column whose header
+   begins with ``L`` (the iterations per body chosen) and one, not the first, whose header begins
+   with ``body`` (``body, µs``: the body's duration in the run whose ``measured`` number binds, its
+   inline loop's ms × 1000 / K); a check whose ``body`` cell holds a number outside its nominal
+   duration (10 µs, 100 µs) ± 10 % — every number is guarded, the shipped arm's and any other arm's
+   or layout's beside it (``10.04 (9.97)``), every arm being calibrated —, or that records no L or
+   no duration, fails, and the report says so plainly; so does a checks table without the columns.
+   Every checks table of the section is guarded (a table per arm, in any order); the criteria read
+   the last one, as before. Sections before 0.8 are read as before. The bench's rows
+   (``--with-benches``) carry the same two columns (``| … | speed-up over the inline loop | L |
+   body, µs | … |``) and are guarded alike: on the release machine a row outside its nominal ±
+   10 %, or a table without the columns, fails; elsewhere it is reported as data.
 
 ``--with-benches`` reruns the regression rows: ``cargo build --release -p manytalk`` and
 ``cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling --brackets off``
@@ -150,9 +153,14 @@ NOT_THE_RELEASE_MACHINE = "not the release machine (D39)"
 # from 0.8 on.
 BODY_TOLERANCE = 0.10
 GUARDED_FROM = (0, 8)
-VERSION = re.compile(r"\bManyTalk (\d+)\.(\d+)")
-MILESTONE_BASE = re.compile(r"\bM\d+(?:\.\d+)? base\b")
-NUMBER = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)")
+# The version a section's heading opens with (``## ManyTalk 0.8: …``, ``## ManyTalk 0.8.1: …``),
+# never one named later in it (``…, compared with ManyTalk 0.7``).
+LEADING_VERSION = re.compile(r"^## ManyTalk (\d+)\.(\d+)(?:\.\d+)*:")
+# The milestones' bases the sections before 0.1 measured (``pass 1 (M7.0 base 4ff745d)``): those
+# before M10 alone, the ones that exist; any other heading without a leading version is guarded.
+MILESTONE_BASE = re.compile(r"\bM([0-9])(?:\.\d+)? base\b")
+# A number in a cell, not part of a word (``L1``) or of a longer number.
+NUMBER = re.compile(r"(?<![A-Za-z0-9_.])(\d+(?:\.\d+)?)(?![0-9A-Za-z])")
 L_HEADER = re.compile(r"^l(?![a-z0-9])")
 
 
@@ -445,23 +453,19 @@ def check_categories(section: Section, report: Report) -> None:
 
 
 def check_recorded(section: Section, report: Report) -> None:
-    """Contract items 4 and 6: the two ratified numbers and the owner's target, as the section
-    records them, and from 0.8 on each check's body duration (D171)."""
-    table = None
+    """Contract items 4 and 6: the two ratified numbers and the owner's target, as the section's
+    last checks table records them, and from 0.8 on each check's body durations in every checks
+    table of the section (D171: a table per arm is guarded whatever its order)."""
+    found = []
     for header, rows in tables(section.body):
         names = [normalise(h) for h in header]
         if names and names[0] == "check" and "measured" in names:
-            table = (names.index("measured"), warm_column(names), reshuffle_column(names), rows,
-                     body_column(names), l_column(names))
-    if table is None:
+            found.append((names.index("measured"), warm_column(names), reshuffle_column(names), rows,
+                          body_column(names), l_column(names)))
+    if not found:
         report.fail("checks: no table whose first column is \"check\" with a column \"measured\"")
         return
-    measured_at, warm_at, reshuffle_at, rows, body_at, l_at = table
-    guarded = guards_bodies(section)
-    if guarded and (body_at is None or l_at is None):
-        missing = " and ".join(name for name, at in (("\"L\"", l_at), ("\"body, µs\"", body_at)) if at is None)
-        report.fail(f"checks: the table has no column {missing}: from 0.8 on each check records the L "
-                    "chosen and its body's measured duration (D171; §34.4, E.3, E.6)")
+    measured_at, warm_at, reshuffle_at, rows, _, _ = found[-1]
     for check in CHECKS:
         row = next((r for r in rows if check.pattern.search(normalise(r[0]))), None)
         if row is None or measured_at >= len(row):
@@ -476,10 +480,31 @@ def check_recorded(section: Section, report: Report) -> None:
         beside += reshuffle_beside(row[reshuffle_at] if reshuffle_at is not None and reshuffle_at < len(row)
                                    else None, reshuffle_at is not None)
         verdict(report, f"recorded check {check.label()}", float(match.group(1)), check, beside)
-        if guarded and body_at is not None and l_at is not None:
-            guard_body(report, f"recorded check {check.label()}", check,
-                       row[body_at] if body_at < len(row) else "", row[l_at] if l_at < len(row) else "",
-                       binding=True)
+    if guards_bodies(section):
+        for index, (_, _, _, rows, body_at, l_at) in enumerate(found):
+            guard_table(report, rows, body_at, l_at, index, len(found))
+
+
+def guard_table(report: Report, rows: list[list[str]], body_at: int | None, l_at: int | None,
+                index: int, count: int) -> None:
+    """Contract item 6 over one checks table (``index`` of ``count`` in the section): its columns
+    ``L`` and ``body, µs``, and every check's row in it guarded (D171; §34.4, E.3, E.6)."""
+    which = "the table" if count == 1 else f"checks table {index + 1} of {count}"
+    if body_at is None or l_at is None:
+        missing = " and ".join(name for name, at in (("\"L\"", l_at), ("\"body, µs\"", body_at)) if at is None)
+        report.fail(f"checks: {which} has no column {missing}: from 0.8 on each check records the L "
+                    "chosen and its body's measured duration (D171; §34.4, E.3, E.6)")
+        return
+    for check in CHECKS:
+        row = next((r for r in rows if check.pattern.search(normalise(r[0]))), None)
+        if row is None:
+            if count > 1:
+                report.fail(f"recorded check {check.label()}: no row in {which}")
+            continue
+        where = "" if count == 1 else f" ({which})"
+        guard_body(report, f"recorded check {check.label()}{where}", check,
+                   row[body_at] if body_at < len(row) else "", row[l_at] if l_at < len(row) else "",
+                   binding=True)
 
 
 def warm_column(names: list[str]) -> int | None:
@@ -507,37 +532,42 @@ def l_column(names: list[str]) -> int | None:
 
 
 def guards_bodies(section: Section) -> bool:
-    """Whether contract item 6 binds the section (D171): its heading names ManyTalk 0.8 or later,
-    or no version and no milestone's base; sections before 0.8 are read as before."""
-    found = VERSION.search(section.heading)
+    """Whether contract item 6 binds the section (D171): its heading opens with ManyTalk 0.8 or
+    later (``## ManyTalk 0.8: …``; a version named later in it is not read); or opens with no
+    version and names no milestone's base before M10 (``pass 1 (M7.0 base 4ff745d)``, the passes
+    before 0.1). Sections before 0.8 are read as before; any other heading is guarded."""
+    found = LEADING_VERSION.match(section.heading)
     if found is not None:
         return (int(found.group(1)), int(found.group(2))) >= GUARDED_FROM
     return MILESTONE_BASE.search(section.heading) is None
 
 
 def guard_body(report: Report, what: str, check: Check, cell: str, l_cell: str, binding: bool) -> None:
-    """Contract item 6 (D171; §34.4, E.3, E.6): the body's recorded duration — the first number of
-    ``cell``, µs — within ``check``'s nominal ± 10 %, and an L recorded; a failure on the release
-    machine (``binding``), data elsewhere."""
+    """Contract item 6 (D171; §34.4, E.3, E.6): the body's recorded durations — every number of
+    ``cell``, µs, the shipped arm's and any other arm's or layout's beside it (``10.04 (9.97)``),
+    since every arm is calibrated — each within ``check``'s nominal ± 10 %, and an L recorded; a
+    failure on the release machine (``binding``), data elsewhere."""
     low, high = check.nominal * (1 - BODY_TOLERANCE), check.nominal * (1 + BODY_TOLERANCE)
-    found, l_found = NUMBER.search(cell or ""), NUMBER.search(l_cell or "")
-    l_text = f"L = {l_found.group(1)}" if l_found else "no L recorded"
-    if found is None or l_found is None:
+    durations, l_found = NUMBER.findall(cell or ""), NUMBER.findall(l_cell or "")
+    l_text = f"L = {' and '.join(l_found)}" if l_found else "no L recorded"
+    if not durations or not l_found:
         problem = (f"{what}: the body's duration is not recorded (\"{cell}\", {l_text}): from 0.8 on each "
                    f"check's bodies are sized by duration, {check.body} each (D171; §34.4, E.3, E.6)")
         report.fail(problem) if binding else report.ok(problem)
         return
-    us = float(found.group(1))
-    if low <= us <= high:
-        report.ok(f"{what}: each body {us:g} µs ({l_text}), within {check.body} ± 10 % (D171)")
+    outside = [float(d) for d in durations if not low <= float(d) <= high]
+    if not outside:
+        shown = " and ".join(f"{float(d):g}" for d in durations)
+        report.ok(f"{what}: each body {shown} µs ({l_text}), within {check.body} ± 10 % (D171)")
         return
-    problem = (f"{what}: each body took {us:g} µs ({l_text}), outside {check.body} ± 10 % ({low:g} to "
-               f"{high:g} µs): the speed-up is not of the bodies the check names; size the bodies by "
-               "duration in the arm being read and re-measure (D171; §34.4, E.3, E.6)")
-    if binding:
-        report.fail(problem)
-    else:
-        report.ok(f"{problem} — data on this machine, {NOT_THE_RELEASE_MACHINE}")
+    for us in outside:
+        problem = (f"{what}: each body took {us:g} µs ({l_text}), outside {check.body} ± 10 % ({low:g} to "
+                   f"{high:g} µs): the speed-up is not of the bodies the check names; size the bodies by "
+                   "duration in the arm being read and re-measure (D171; §34.4, E.3, E.6)")
+        if binding:
+            report.fail(problem)
+        else:
+            report.ok(f"{problem} — data on this machine, {NOT_THE_RELEASE_MACHINE}")
 
 
 def reshuffle_beside(cell: str | None, has_column: bool) -> str:

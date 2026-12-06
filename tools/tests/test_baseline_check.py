@@ -351,8 +351,8 @@ class BaselineCheckTests(unittest.TestCase):
         joined = "\n".join(report.lines)
         self.assertIn("recorded check G.5's 10 µs bodies outside a transaction (at least 8× on 15 workers, ADR-018 "
                       "G.5, ratified): each body 10.04 µs (L = 977), within 10 µs ± 10 % (D171)", joined)
-        # A second arm or layout in parentheses is reported, not checked.
-        self.assertIn("each body 99.8 µs (L = 9921), within 100 µs ± 10 %", joined)
+        # Every number of the cell is guarded: a second arm or layout in parentheses too.
+        self.assertIn("each body 99.8 and 101.2 µs (L = 9921), within 100 µs ± 10 %", joined)
         drifted = (("50", "5.19"), ("500", "50.2"), ("50", "0.51"))
         report = self.repo.check(results(section(heading, commit, bodies=drifted)))
         self.assert_fails(report, "recorded check G.5's 10 µs bodies outside a transaction (at least 8× on 15 "
@@ -361,8 +361,11 @@ class BaselineCheckTests(unittest.TestCase):
                           "each body took 50.2 µs (L = 500), outside 100 µs ± 10 % (90 to 110 µs)",
                           "each body took 0.51 µs (L = 50)")
         self.assertEqual(len(report.failures), 3, report.failures)
-        # The bounds are inclusive: 9 and 11 µs pass, 8.9 and 11.1 fail.
-        for cell, passes in (("9", True), ("11.0", True), ("8.9", False), ("11.1", False), ("10.20 (5.19)", True)):
+        # The bounds are inclusive: 9 and 11 µs pass, 8.9 and 11.1 fail; every number of the cell is
+        # guarded, whichever arm comes first (every arm is calibrated), not words like `L1`.
+        for cell, passes in (("9", True), ("11.0", True), ("8.9", False), ("11.1", False), ("10.20 (5.19)", False),
+                             ("9.95 (0.51)", False), ("0.51 (9.95)", False), ("10.20 (9.80)", True),
+                             ("10.20 (L1: 9.80)", True), ("10.20 µs; 9.80 µs", True)):
             with self.subTest(cell=cell):
                 report = self.repo.check(results(section(heading, commit, bodies=((("977", cell),) + BODY_CELLS[1:]))))
                 self.assertEqual(report.failures == [], passes, "\n".join(report.lines))
@@ -377,6 +380,35 @@ class BaselineCheckTests(unittest.TestCase):
         # A later version binds too.
         report = self.repo.check(results(section("## ManyTalk 0.10: the §34.4 baseline", commit, bodies=drifted)))
         self.assert_fails(report, "each body took 5.19 µs")
+        # The off arm's cell first: the shipped arm's drifted body behind it fails all the same.
+        report = self.repo.check(results(section(heading, commit, bodies=(("96 (977)", "9.95 (0.51)"),) + BODY_CELLS[1:])))
+        self.assert_fails(report, "each body took 0.51 µs (L = 96 and 977), outside 10 µs ± 10 %")
+        self.assertEqual(len(report.failures), 1, report.failures)
+
+    def test_from_0_8_every_checks_table_is_guarded(self):
+        # A table per arm (D171): each is guarded whatever its order, the criteria reading the last.
+        commit = f"**Commit:** `{self.short}`"
+        heading = f"## ManyTalk 0.8: the §34.4 baseline (release candidate {self.short})"
+        drifted = (("50", "0.51"), ("500", "5.0"), ("50", "0.51"))
+
+        def two(first: tuple, second: tuple) -> str:
+            text = section(heading, commit, bodies=first)
+            table = section(heading, commit, bodies=second).split("### The two ratified numbers and the owner's target")[1]
+            return text + "\n### The checks, the other arm" + table
+
+        for first, second in ((drifted, BODY_CELLS), (BODY_CELLS, drifted)):
+            with self.subTest(first=first):
+                report = self.repo.check(results(two(first, second)))
+                self.assert_fails(report, "each body took 0.51 µs (L = 50)", "each body took 5 µs (L = 500)")
+                which = "checks table 1 of 2" if first is drifted else "checks table 2 of 2"
+                self.assertTrue(all(which in f for f in report.failures), report.failures)
+                self.assertEqual(len(report.failures), 3, report.failures)
+        report = self.repo.check(results(two(BODY_CELLS, BODY_CELLS)))
+        self.assert_passes(report)
+        self.assertEqual(sum(1 for line in report.lines if "within" in line and "(checks table" in line), 6)
+        # A table without the columns fails even when the other has them.
+        report = self.repo.check(results(two(None, BODY_CELLS)))
+        self.assert_fails(report, "checks: checks table 1 of 2 has no column \"L\" and \"body, µs\"")
 
     def test_sections_before_0_8_are_read_as_before(self):
         # Contract item 6 binds from 0.8 on: an earlier version's section, or a milestone's pass,
@@ -395,7 +427,13 @@ class BaselineCheckTests(unittest.TestCase):
                    "## ManyTalk 0.8.1: the §34.4 baseline": True,
                    "## ManyTalk 1.0: the §34.4 baseline": True,
                    "## The §34.4 baseline": True,
+                   # Only the leading "ManyTalk X.Y:" is read, never a version named later.
+                   "## The §34.4 baseline, compared with ManyTalk 0.7 (abc1234)": True,
+                   "## Release 0.8: the §34.4 baseline, ManyTalk 0.7's method": True,
+                   # Only the milestones' bases before M10 (the passes that exist) are left alone.
+                   "## The §34.4 baseline, pass 1 (M10.0 base abc1234)": True,
                    "## ManyTalk 0.7: the §34.4 baseline (release candidate 88b60ca9)": False,
+                   "## ManyTalk 0.2: the §34.4 baseline, pass 1 on the M8.0 base (9e0b819)": False,
                    "## The §34.4 baseline, pass 1 (M7.0 base 4ff745d)": False}
         for heading, expected in guarded.items():
             with self.subTest(heading=heading):

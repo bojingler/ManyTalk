@@ -3966,13 +3966,16 @@ P1.3's release-candidate pass satisfy:
    reads the same three keys where it runs (`--this-machine MODEL:P:E` stands in for them in a
    test) and says which machine it is on.
 6. **The bodies' durations** (from 0.8 on; the administrator's decision D171, slice WS-J5b; §34.4,
-   E.3, E.6): the checks table of a section whose heading names ManyTalk 0.8 or later, or no
-   version and no milestone's base, has a column whose header begins with `L` (the iterations per
-   body chosen) and one, not the first, whose header begins with `body` (`body, µs`: the body's
-   duration in the run whose `measured` number binds, its inline loop's ms × 1000 / K); a check
-   whose `body` cell's first number lies outside its nominal 10 or 100 µs ± 10 %, or that records
-   no L or no duration, fails, the report saying so plainly. A second arm or layout in parentheses
-   is reported, not checked. Sections before 0.8 are read as before. Since the first hold on 0.8's
+   E.3, E.6): every checks table of a section whose heading opens with ManyTalk 0.8 or later (`##
+   ManyTalk 0.8: …`; a version named later in the heading is not read), or opens with no version
+   and names no milestone's base before M10, has a column whose header begins with `L` (the
+   iterations per body chosen) and one, not the first, whose header begins with `body` (`body,
+   µs`: the body's duration in the run whose `measured` number binds, its inline loop's ms × 1000 /
+   K); a check whose `body` cell holds any number outside its nominal 10 or 100 µs ± 10 % — the
+   shipped arm's and any other arm's or layout's beside it (`10.04 (9.97)`) alike, every arm being
+   calibrated, and in every checks table of the section (a table per arm, in any order) —, or that
+   records no L or no duration, fails, the report saying so plainly. The criteria read the last
+   checks table, as before. Sections before 0.8 are read as before. Since the first hold on 0.8's
    candidate read a "10 µs" body — L fixed at 50 — at 0.51 µs under the JIT and 5.19 µs without it,
    `family_costs` chooses L per body and worker count before the timed runs, so that one body's
    median in the inline loop is the nominal duration within ±5 %, and prints L and `body, µs`
