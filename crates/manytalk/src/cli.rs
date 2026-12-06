@@ -179,9 +179,11 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
                             (--parallel or --workers), off the opt-out; the reference executor,
                             every command's default, runs no compiled code, and `--jit on`
                             with it is an error; compiled for arm64 on macOS and x86-64 on
-                            Windows, inside a transaction's attempt too, elsewhere interpreted
-                            (one notice where --jit on asked); beside --level0 (either form)
-                            nothing compiled (ADR-036 D.4 (b)); default MANYTALK_JIT, else on
+                            Windows, inside a transaction's attempt too, elsewhere interpreted;
+                            a notice that the JIT is off where --jit on or MANYTALK_JIT=on asked
+                            for it, or where a system it is built for refused it (ADR-036 C.1);
+                            beside --level0 (either form) nothing compiled and no code region
+                            (ADR-036 D.4 (b)); default MANYTALK_JIT, else on
 "
 );
 

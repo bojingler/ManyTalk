@@ -861,8 +861,10 @@ impl World {
     /// executor's default since slice WS-J5a), with B.1's exit stress when `stress`, its code under
     /// `budget` bytes (A.4; `MANYTALK_JIT_CODE_BUDGET`, [`mt_jit::REGION_BYTES`] by default), before
     /// anything runs: makes the session's code region, or answers why the system refused it (C.1:
-    /// the session then runs interpreted, and the caller decides whether to give the one notice). The reference executor never compiles (B.8): its sessions
-    /// do not call this, and a worker of one runs interpreted even so.
+    /// the session then runs interpreted, and the caller decides whether to give the one notice).
+    /// The reference executor never compiles (B.8): its sessions do not call this, and a worker of
+    /// one runs interpreted even so; nor, since slice WS-J5a's review, does a session under either
+    /// Level 0 form (D.4 (b)).
     pub fn enable_jit(&self, stress: bool, budget: usize) -> Result<(), mt_jit::Refused> {
         if self.jit_region.get().is_none() {
             let region = mt_jit::Region::new(budget, stress)?;

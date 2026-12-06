@@ -48,9 +48,11 @@ each with its SHA-256 beside it.
   Elsewhere the session runs interpreted. With the JIT on, one worker, on the release machine
   `Plain`'s loop takes about 0.29 of its interpreted time, `send` 0.08, json 0.40 and the compiler
   0.50, and inside one attempt `Plain` 0.31 and the compiler 0.53; on the administrator's Windows
-  machine `loop` 0.048, `send` 0.067, `Plain` 0.30, json 0.40, the compiler 0.52 and `Float` 0.86,
-  and inside one attempt `Plain` 0.32 to 0.33 and the compiler 0.54, `tx_costs`' attempts of 1 000
-  operations 0.31 to 0.71 (slice WS-W7; `crates/mt-conformance/benches/RESULTS.md`, the J sections).
+  machine, at its two layouts, `loop` 0.049 and 0.052, `send` 0.067 and 0.069, `Plain` 0.30, json
+  0.40, the compiler 0.52 and `Float` 0.768 and 0.825 (the JIT-off build at the first layout reading
+  slower, a layout's swing that row had shown before), and inside one attempt `Plain` 0.33 and 0.32
+  and the compiler 0.54 and 0.55, `tx_costs`' attempts of 1 000 operations 0.31 to 0.71 (slice
+  WS-W7; `crates/mt-conformance/benches/RESULTS.md`, the J sections).
   `MANYTALK_JIT_STATS` writes the JIT's counts as a command returns; `MANYTALK_JIT_STRESS=exit`, a
   test setting, exits at every entry point. A new crate, `mt-jit`, holds the arm64 and x86-64
   encoders and templates (ADR-007); the process's stacks and frame record are `#[repr(C)]` in every
