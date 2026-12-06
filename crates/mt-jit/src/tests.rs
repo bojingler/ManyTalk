@@ -832,7 +832,11 @@ fn the_x64_golden_listing_holds() {
 /// arm64's does — at each of its three inline caches' hits (two sends, a super send), after its
 /// backward jump's poll and at its sealed binding's read —, tests the object of each of its four
 /// owned stores against both ends of the window and calls the store helper for each from its
-/// out-of-line half; compiled in `Plain` it does none of it.
+/// out-of-line half; compiled in `Plain` it does none of it. Each compare is read with the branch
+/// after it (the review of slice WS-J3b2): `jne` after the epoch's, `jb` after the window's low
+/// end and `jae` after its high end — unsigned, as a signed branch or `ja` would pass every other
+/// test here and, with user addresses below 2^47, the running tests too; the golden listing is
+/// written by the same code.
 #[test]
 fn the_x64_attempt_templates_compare_the_epoch_and_test_the_window() {
     use std::mem::offset_of;
@@ -861,17 +865,50 @@ fn the_x64_attempt_templates_compare_the_epoch_and_test_the_window() {
             helpers,
         );
         let body = text.split("## m\n").nth(1).expect("the method's section");
-        let with = |needle: &str| body.lines().filter(|l| l.ends_with(needle)).count();
+        let lines: Vec<&str> = body.lines().collect();
+        // The mnemonic of the instruction after each line ending in `needle`: a listing line ends
+        // in its mnemonic and its label (`… {disp32} jb L15`).
+        let branches_after = |needle: &str| -> Vec<String> {
+            (0..lines.len())
+                .filter(|&i| lines[i].ends_with(needle))
+                .map(|i| {
+                    let next: Vec<&str> = lines
+                        .get(i + 1)
+                        .map_or(Vec::new(), |l| l.split_whitespace().collect());
+                    next.len()
+                        .checked_sub(2)
+                        .map_or_else(String::new, |k| next[k].to_owned())
+                })
+                .collect()
+        };
         let operand = |offset: usize| format!("qword ptr [rbx + {offset}]");
         (
-            with(&operand(offset_of!(Ctx, attempt_epoch))),
-            with(&format!("rax, {}", operand(offset_of!(Ctx, own_lo)))),
-            with(&format!("rax, {}", operand(offset_of!(Ctx, own_hi)))),
-            with("movabs r10, 0x7f1234569000"),
+            branches_after(&operand(offset_of!(Ctx, attempt_epoch))),
+            branches_after(&format!("rax, {}", operand(offset_of!(Ctx, own_lo)))),
+            branches_after(&format!("rax, {}", operand(offset_of!(Ctx, own_hi)))),
+            body.lines()
+                .filter(|l| l.ends_with("movabs r10, 0x7f1234569000"))
+                .count(),
         )
     };
-    assert_eq!(count(CodeMode::Plain), (0, 0, 0, 0), "Plain");
-    assert_eq!(count(CodeMode::InAttempt), (5, 4, 4, 4), "InAttempt");
+    let none: Vec<String> = Vec::new();
+    assert_eq!(
+        count(CodeMode::Plain),
+        (none.clone(), none.clone(), none, 0),
+        "Plain"
+    );
+    let (epoch, low, high, helper_calls) = count(CodeMode::InAttempt);
+    assert_eq!(
+        epoch, ["jne"; 5],
+        "InAttempt: each epoch compare (three caches' hits, the backward jump, the sealed read) \
+         then jne"
+    );
+    assert_eq!(low, ["jb"; 4], "InAttempt: each window's low end then jb");
+    assert_eq!(
+        high, ["jae"; 4],
+        "InAttempt: each window's high end then jae"
+    );
+    assert_eq!(helper_calls, 4, "InAttempt: a store helper call per store");
 }
 
 /// The flush counts leave the mode's bit free (slice WS-J3b1; ADR-036 B.10 as amended): a raw
