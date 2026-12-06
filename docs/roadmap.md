@@ -85,6 +85,14 @@ series (D45).
   administrator's Windows machine the image suite with the JIT on gives the reference executor's
   every outcome, and `scripts/check.sh` passes. With the JIT off, no guard row is above 1.03 at
   both layouts, on the release machine and on the administrator's Windows machine.
+- **J3's gates and readings** (WS-J3b3): `scripts/check.sh` fails if a JIT lane's runs entered no
+  compiled attempt, and five attempt rows join the JIT's differential rows under every
+  configuration. On the release machine, with the JIT on, `Plain` inside an attempt takes 0.31 of
+  its time before J3b and the compiler inside one 0.53, so the JIT gains inside an attempt 3.2×
+  and 1.9× against 3.5× and 2.0× outside; outside attempts nothing moved (1.000 and 1.005). An
+  empty transaction is 1.07 of its time (an entry into compiled code and an exit each attempt),
+  and a shared write outside attempts 1.06, where both builds count the same work; that row was
+  read at one layout above the floor and is read again at both layouts in J5's hold.
 - **Level 0 stays interpreted under the JIT** (WS-J4, D164 (3)): `--level0` beside `--jit on` runs
   no compiled code, recorded with two tests that read the JIT's own counts at zero.
 - **Fixes:**
@@ -114,16 +122,15 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | J3b3: the JIT's gates and the readings with attempts | ADR-036 F, D.3 | open (J3a, J3b1, J3b2 and J4 are done) | — |
-| 2 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
-| 3 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
-| 4 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
-| 5 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
-| 6 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
-| 7 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
-| 8 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
+| 1 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
+| 2 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
+| 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
+| 4 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
+| 5 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
+| 6 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
+| 7 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
 
-### The JIT (items 1 and 2)
+### The JIT (item 1)
 
 - **Its constraints:** the engine plan's section 3.
   - The reference executor stays the interpreter and the oracle (`--reference` with `--jit on`
@@ -131,7 +138,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   - The JIT is off by default until J5's go/no-go (D164 (2)).
   - `Plain` comes first, transactions (J3) before the default is switched on, and Level 0 stays
     interpreted (D164 (3)).
-- **Its sizes:** J3b3 M, J5 M (J2, J3a, J3b1, J3b2 and J4 are done).
+- **Its sizes:** J5 M (J2, J3 and J4 are done).
 - **Its platforms:**
   - arm64 macOS first, x86-64 Windows second (J2);
   - Windows on arm64 keeps compiling;
@@ -145,7 +152,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   - the barrier's removal;
   - T2 and T3, after J5's readings.
 
-### Round L, the everyday library (item 3; D168)
+### Round L, the everyday library (item 2; D168)
 
 - **What the corpus lacks today:** no audit against ANSI's protocols; ANSI's `Bag`,
   `SortedCollection`, `ScaledDecimal`, `DateAndTime`, `Duration` and file streams; `allInstances`,
@@ -163,7 +170,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 - **Its rules:** the corpus's (ADR-009 P8 to P11, D9). Everything the round adds sees only what the
   caller may see. Each slice reports the image's growth and the check's added time.
 
-### After the JIT and round L (items 4 to 8)
+### After the JIT and round L (items 3 to 7)
 
 - **Waiting workers beside the copy:** a collection paused longer with workers waiting beside the
   copy threads. On the administrator's Linux machine, 127 − k waiting workers beside k copy threads
@@ -228,6 +235,10 @@ Each is recorded in the documents for the stream that next works there:
   once under the machine's load (2026-12-05, WS-J3a's checks under GC stress): its thread joined
   its workers inside `Heap::idle` while one of them, leading a collection, waited for the others
   to park. The rerun passed. A race of the test, it seems; a bounded look (D75).
+- **The attempt gate's floor:** `scripts/check.sh` asks each JIT lane for at least one entry into
+  compiled attempt code (WS-J3b3), which catches attempts run interpreted, not a loss of one kind
+  of attempt (family members, `atomicNested:` layers) among tens of thousands of entries; a floor
+  as a share of the entries, as the exit stress's ratio is, would (WS-J3b3's review, note 1).
 - **The `Float` row:** a `Float`'s boxed result is completed as a value whose hash goes through
   big integers, half the `Float` row's time (WS-J0A). It is a fix of its own, outside the JIT.
 

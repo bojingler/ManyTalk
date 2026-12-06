@@ -50,7 +50,9 @@ differential ``scripts/check.sh`` runs::
                      JIT on, each of whose lines must count methods compiled and entries into
                      compiled code, so that a run that ran interpreted is no vacuous agreement, and
                      --jit-count asks a line for at least MIN of a count a setting moves (flushes,
-                     exit_stress), so that a setting dropped or refused is none either
+                     exit_stress), so that a setting dropped or refused is none either, or since
+                     slice WS-J3b3 of the entries into code compiled for attempts
+                     (attempt_entries), so that a suite whose attempts ran interpreted is none
     tools/level0_diff.py workloads --form jit ...
                      the workload under --workers N --jit on (each --workers count; 1 and the
                      default by default) against the oracle; no form under --reference, which
@@ -67,7 +69,15 @@ differential ``scripts/check.sh`` runs::
                      without the frozen code region), every answer the oracle's, every flagged
                      run compiling and entering compiled code, each setting moving its count
                      (the exit stress's exits in every run, the budget's flushes over the rows),
-                     and no setting reported ignored (`manytalk: MANYTALK_… ignored`)
+                     and no setting reported ignored (`manytalk: MANYTALK_… ignored`). Since
+                     slice WS-J3b3 five rows run inside an attempt (D.3's mode): `attempt-Plain`,
+                     `attempt-loop` and `attempt-SmallInteger`, the rows' loops in WS-J0A's form
+                     (temporaries, setup, loop, check and state inside one `Transaction atomic:`,
+                     the objects allocated inside), `attempt-older` (Plain's loop storing into
+                     objects and an outer temporary made before the attempt, which commits) and
+                     `attempt-abort` (the same, the attempt aborted by an error caught outside
+                     it, the doit answering the restored state); each of their flagged runs
+                     must also enter code compiled for attempts (`attempt_entries` above 0)
 
 The rules of a comparison (F.2, K.4):
 
@@ -201,24 +211,64 @@ def row_doit(temps: str, setup: str, n: str, body: str, check: str, state: str) 
 # `{n}` is the iteration count. The timed doits check their results in part and `Plain`'s not at
 # all (WS-J0C's review): here `Plain` checks its maximum, its OrderedCollection and every slot of
 # its Array, and answers all three.
+def attempt_doit(temps: str, setup: str, n: str, body: str, check: str, state: str) -> str:
+    """A row's loop in WS-J0A's form inside an attempt (slice WS-J3b3; ADR-036 D.3): the body,
+    its setup, its check and its final state inside one ``Transaction atomic:``, the row's
+    temporaries the attempt's block's and its objects allocated inside, the doit answering what
+    the attempt answers."""
+    return (f"| n | n := {n}. Transaction atomic: [ | {temps} | {setup} 1 to: n do: [ :i | {body} ]. "
+            f"({check}) ifFalse: [ Error signal: 'level0_diff: a wrong result' ]. {state} ]")
+
+
+# The rows that run inside an attempt take their loops from these (slice WS-J3b3).
+LOOP_ROW = ("var x", "x := 0.", "{n}", "x := i", "x = n", "{ n. x }")
+SMALLINTEGER_ROW = ("var x", "x := 0.", "{n}", "x := x + i", "x = (n * (n + 1) // 2)", "{ n. x }")
+PLAIN_ROW = ("a oc var m", "a := Array new: 100. oc := OrderedCollection new. m := 0.", "{n}",
+             "a at: i \\\\ 100 + 1 put: i. m := m max: (a at: i \\\\ 100 + 1). oc addLast: i. "
+             "oc size > 10 ifTrue: [ oc removeFirst ]",
+             "(m = n and: [ oc asArray = ((n - 9) to: n) asArray ]) and: [ (1 to: 100) allSatisfy: "
+             "[ :k | (a at: k) = (n - ((n - k + 1) \\\\ 100)) ] ]",
+             "{ n. m. a. oc asArray }")
+# `Plain`'s loop over objects made before the attempt: its stores into the OrderedCollection's
+# instance variables and its outer temporary `m` (a Context older than the attempt) go through the
+# store helper and the undo log (ADR-019 C.2, C.3); the attempt commits.
+ATTEMPT_OLDER = (f"| n a oc var m r | n := {{n}}. {PLAIN_ROW[1]} r := Transaction atomic: [ "
+                 f"1 to: n do: [ :i | {PLAIN_ROW[3]} ]. m ]. "
+                 f"(r = n and: [ {PLAIN_ROW[4]} ]) ifFalse: [ Error signal: 'level0_diff: a wrong result' ]. "
+                 f"{{ n. r. m. a. oc asArray }}")
+# The same loop over objects made before the attempt, the OrderedCollection holding 1 to 10, the
+# attempt then aborted by an error caught outside it: the doit answers the restored state — `m` 0,
+# the Array's slots nil, the collection 1 to 10 — which an inline store without its undo entry
+# would leave changed.
+ATTEMPT_ABORT = (f"| n a oc var m r | n := {{n}}. {PLAIN_ROW[1]} 1 to: 10 do: [ :k | oc addLast: k ]. "
+                 f"r := [ Transaction atomic: [ 1 to: n do: [ :i | {PLAIN_ROW[3]} ]. 1 / 0 ] ] "
+                 "on: ZeroDivide do: [ :e | e return: #aborted ]. "
+                 "((r = #aborted and: [ m = 0 ]) and: [ oc asArray = (1 to: 10) asArray and: [ a allSatisfy: "
+                 "[ :x | x isNil ] ] ]) ifFalse: [ Error signal: 'level0_diff: a wrong result' ]. "
+                 "{ n. r. m. a. oc asArray }")
 JIT_ROWS = {
-    "loop": row_doit("var x", "x := 0.", "{n}", "x := i", "x = n", "{ n. x }"),
+    "loop": row_doit(*LOOP_ROW),
     "send": row_doit("var x", "x := 0.", "{n}", "x := i yourself", "x = n", "{ n. x }"),
-    "SmallInteger": row_doit("var x", "x := 0.", "{n}", "x := x + i", "x = (n * (n + 1) // 2)", "{ n. x }"),
+    "SmallInteger": row_doit(*SMALLINTEGER_ROW),
     "Float": row_doit("var f", "f := 0.0.", "{n}", "f := f + 1.5", "f = (n * 1.5)", "{ n. f }"),
     "object": row_doit("var x", "x := nil.", "{n}", "x := Message basicNew", "x class == Message",
                        "{ n. x class. x selector. x arguments }"),
     "Array": row_doit("var x", "x := nil.", "{n}", "x := Array new: 16", "x size = 16", "{ n. x }"),
     "garbage": row_doit("var x", "x := nil.", "{n} // 40", "x := Array new: 1000", "x size = 1000",
                         "{ n. x size. x first. x last }"),
-    "Plain": row_doit("a oc var m", "a := Array new: 100. oc := OrderedCollection new. m := 0.", "{n}",
-                      "a at: i \\\\ 100 + 1 put: i. m := m max: (a at: i \\\\ 100 + 1). oc addLast: i. "
-                      "oc size > 10 ifTrue: [ oc removeFirst ]",
-                      "(m = n and: [ oc asArray = ((n - 9) to: n) asArray ]) and: [ (1 to: 100) allSatisfy: "
-                      "[ :k | (a at: k) = (n - ((n - k + 1) \\\\ 100)) ] ]",
-                      "{ n. m. a. oc asArray }"),
+    "Plain": row_doit(*PLAIN_ROW),
     "block": row_doit("b var x", "x := 0. b := [ :k | k ].", "{n}", "x := b value: i", "x = n", "{ n. x }"),
+    # ADR-036 D.3's mode (slice WS-J3b3): the loops inside one attempt, in WS-J0A's form.
+    "attempt-Plain": attempt_doit(*PLAIN_ROW),
+    "attempt-loop": attempt_doit(*LOOP_ROW),
+    "attempt-SmallInteger": attempt_doit(*SMALLINTEGER_ROW),
+    "attempt-older": ATTEMPT_OLDER,
+    "attempt-abort": ATTEMPT_ABORT,
 }
+# The rows that run inside an attempt: each run with the JIT on must also enter `InAttempt` code
+# (MANYTALK_JIT_STATS' `attempt_entries` above 0), so that an attempt run interpreted — the mode
+# refused, the arm of `run_for` lost — is no vacuous agreement (slice WS-J3b3).
+ATTEMPT_RAN = ("attempt_entries",)
 # The flagged configurations of the rows: (name, options, environment, per run, per configuration),
 # each against the oracle under --reference — one worker and the default count, then B.1's exit
 # stress, A.4's flush under the smallest code budget, and B.2's collections moving methods (the
@@ -545,6 +595,9 @@ def check_jit_stats(paths: list[Path], minimums: list[tuple[Path, str, int]],
             report.disagree(f"{display(path)}: {name}={short(counts)}, under the {least} the run claims: "
                             + ("it ran no compiled code, so its agreement is vacuous (ADR-036 C.1: the JIT off, "
                                "the flag lost, or the interpreter stepping compiled methods)" if name in JIT_RAN
+                               else "its attempts ran no compiled code, so its agreement says nothing of the "
+                               "attempts' (ADR-036 D.3: an attempt run interpreted, the mode refused)"
+                               if name in ATTEMPT_RAN
                                else "a setting it claims did not take effect (dropped, or refused and ignored)"))
         else:
             print(f"level0_diff: {display(path)}: {name}={short(counts)} (at least {least})")
@@ -810,8 +863,9 @@ def cmd_rows(args: argparse.Namespace) -> int:
         for row in args.row or list(JIT_ROWS):
             doit = JIT_ROWS[row].replace("{n}", str(args.iterations))
             answers = {}
+            ran = JIT_RAN + (ATTEMPT_RAN if row.startswith("attempt-") else ())
             runs = [("oracle", ["--reference"], {}, False, ())] + [
-                (n, f, e, True, JIT_RAN + each) for n, f, e, each, _ in JIT_ROW_CONFIGURATIONS]
+                (n, f, e, True, ran + each) for n, f, e, each, _ in JIT_ROW_CONFIGURATIONS]
             for name, flags, settings, flagged, wanted in runs:
                 done, totals = run_with_jit_stats(common + flags + ["--eval", doit], args.timeout, stats, settings)
                 for setting in ignored_settings(done.stderr):
@@ -825,7 +879,8 @@ def cmd_rows(args: argparse.Namespace) -> int:
                 if missing and not args.allow_vacuous:
                     report.disagree(f"row {row} under {name}: {', '.join(missing)} (each wanted above 0), so the run "
                                     f"is not what it claims (ADR-036 C.1: the JIT off, the flag lost, the "
-                                    f"interpreter stepping compiled methods, or a setting dropped)")
+                                    f"interpreter stepping compiled methods, an attempt run interpreted (D.3), "
+                                    f"or a setting dropped)")
                 for key, value in totals.items():
                     together.setdefault(name, {}).setdefault(key, 0)
                     together[name][key] += value

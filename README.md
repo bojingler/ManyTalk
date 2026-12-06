@@ -32,6 +32,9 @@ off by default. What it leaves out is refused before any effect, with a test: se
 | 0.6 | 2026-11-26 | The frozen code region; the MCP commands as a preview |
 | 0.7 | 2026-11-29 | [Claude Code with a running image](docs/claude-code.md), the MCP commands released |
 
+Unreleased, on main after 0.7.0: a baseline JIT behind `--jit on`, off by default, which since J3
+also compiles code inside transactions' attempts ([ADR-036](docs/adr/ADR-036-jit.md)).
+
 Each release's changes and known limits are in the [CHANGELOG](CHANGELOG.md), what comes next is in
 the [roadmap](docs/roadmap.md), the administrator's decisions are in
 [docs/decisions.md](docs/decisions.md), and the performance readings are in

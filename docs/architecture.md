@@ -48,7 +48,7 @@ carries the kernel written in ManyTalk, built from `corpus/` (§8): among it the
 (`Kernel-Compiler`, §6), `PackageManager`, the one writer of code modification (§6, §9), and the
 web tools with their server (§9).
 
-The JIT (ADR-036; slices WS-J1a, WS-J1b, WS-J1c, WS-J2a, WS-J3b1 and WS-J3b2; `--jit on`, off by default). `mt-jit`
+The JIT (ADR-036; slices WS-J1a, WS-J1b, WS-J1c, WS-J2a, WS-J3b1, WS-J3b2 and WS-J3b3; `--jit on`, off by default). `mt-jit`
 compiles a method's or block's bytecodes into arm64 code on macOS and x86-64 code on Windows by
 templates that run on the interpreter's own frame records and value stack, so that every exit leaves
 an interpreter frame at a `pc` and the interpreter takes over there (B.1); `mt-interp`'s `run_jit`,
@@ -87,7 +87,10 @@ read the JIT's own counts at zero. The reference executor never compiles (B.8): 
 oracle, and since slice J1c `scripts/check.sh` pairs
 every outcome of the image suite, the stage-6 soak's selection, the Level 0 workloads and E.5's rows
 under `--parallel --jit on` with its own through `tools/level0_diff.py`, beside the exit stress with
-the flush and moving collections and the verifying binary with the JIT on (B.11).
+the flush and moving collections and the verifying binary with the JIT on (B.11); since slice J3b3
+the rows include five inside an attempt (three loops, stores into older objects, an aborted
+attempt's restored state), and each of the four suites' runs must have entered `InAttempt` code
+(`MANYTALK_JIT_STATS`' `attempt_entries`), so that attempts run interpreted fail the gate.
 
 The platform layer (ADR-024 B). ManyTalk runs on macOS and, from 0.2.0 on, Windows 11; every
 difference between them is an item or an arm under `cfg(windows)` beside the macOS code, so macOS

@@ -50803,6 +50803,169 @@ twins read 0.945 to 1.042; the one above 1.03, `SharedStorage` read outside an a
 (1.042; L0 1.006), is a twin outside an attempt, which `run_in_attempt` never runs. The empty
 transaction, which passes `run_in_attempt` once an attempt, reads 0.971 and 1.004 inside.
 
+## J3b: the JIT on inside attempts (WS-J3b3)
+
+ADR-036 F's J3, its last part (D.3): the readings with the `InAttempt` mode compiled (slices
+WS-J3b1 on arm64, WS-J3b2 on x86-64), on the release machine. Main `010ddc1d` holds both; before
+them, under `--jit on`, a process inside an attempt ran interpreted while the code outside was
+compiled. These rows read what compiling the attempts gains, beside the attempt's own cost under
+the JIT and the `Plain` code outside, which the mode's separation must have left as it was. The
+x86-64 rows with the JIT on belong to J5's visit to the administrator's Windows machine. WS-J3b3
+changes no crate code (`scripts/check.sh`, `tools/` and the records), so no flag-off guard rows
+are read: J3b1's and J3b2's stand, none flagged.
+
+**Fixed before any number** (the slice's records, 2026-12-06 08:15; D164 (8), the design's §8):
+- *The arms.* Main `ca011c3f` (before J3b: attempts interpreted under `--jit on`) and main
+  `010ddc1d` (J3b), release builds of `git archive`s at L0, each tree building its own image.
+- *The runs.* `manytalk run --image IMAGE --workers 1 --jit off|on --eval DOIT` (`--jit on` needs
+  the parallel executor, B.8; one worker as J1c's rows), no `MANYTALK_JIT*` or `MANYTALK_GC_*`
+  setting inherited, the doit's own clock: four arms, each binary with the JIT off and on.
+  J3a's form: a warm-up of every arm, then seven rounds, the arms rotated each round and reversed
+  every other.
+- *The rows, in this order.* (1) WS-J0A's attempt rows — `Plain`'s loop (1 000 000 iterations)
+  and the compiler (20 passes), each inside one `Transaction atomic:` — on the four arms;
+  (2) `tx_costs`' rollback and detection sections on the four arms, five runs round by round
+  (`tx_costs` runs the reference executor, so each build is named through a two-line wrapper that
+  adds `--workers 1 --jit off|on` to `manytalk run`, outside the doit's clock); (3) `Plain` and
+  the compiler outside attempts, the JIT on, on both binaries.
+- *The ratios.* The gain of compiling attempts, J3b on over before-J3b on; the JIT's speed-up
+  inside attempts, J3b off over on, beside D.3's bound (4.1× before J3a, read here, not assumed)
+  and `Plain`'s own outside; an attempt's own cost under the JIT (row 1 over row 3); `Plain`'s
+  code unmoved (row 3, J3b over before); the two binaries with the JIT off beside. The spread is
+  the larger of two arms' range over its median.
+- *The rules.* R1: a row-1 or row-2 inside row whose J3b-on over before-J3b-on is above 1.03 is
+  flagged to the integrator (compiling attempts must not slow them); R2: a row-3 row or a row-2
+  outside twin above 1.03 is flagged (the `Plain` code moved); R3: the JIT-off ratio above 1.03
+  is a note (one layout; the guard rows are J3b1's and J3b2's). The gain is read, not required.
+- *The hold.* One, at most 60 minutes, booked in the schedule: D55's rule first (60 s below 5 %
+  total CPU), D150's form after 30 minutes of waiting (start and settle guards below 10 %, a run
+  read at 5 % or more before or after it marked and run once more, both kept, the repeat used),
+  `caffeinate -i` from the wait's start, the measuring lock taken and released, the load recorded
+  every 10 s; no command starts unless it fits the slot.
+
+### Before the hold: counts, not times
+
+Untimed (2026-12-06 08:21, before the hold), each attempt row once at its timed size on one
+worker. `MANYTALK_JIT_STATS` with `--jit on`, and for the owned stores the measuring build
+`interp-stats` of `010ddc1d` with the JIT off (`storeReceiverVariable`, `storeOuterTemporary` and
+their popping forms, the stores whose object compiled `InAttempt` code tests against its window;
+the same program, the same stores, no retry on one worker):
+
+| row | build | methods compiled (for attempts) | entries (into `InAttempt` code) | helper sends | owned stores | through the helper | the window's hits | exits besides the quantum's end |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| `Plain` inside one attempt | before J3b | 54 | 11 (—) | 192 | | | | `step_return` 7, `step_miss` 1, `result` 2 |
+| `Plain` inside one attempt | J3b | 70 (16) | 138 231 (138 220) | 7 045 657 | 2 136 389 | 524 | 99.975 % | `step_return` 8, `step_miss` 2, `result` 2 |
+| the compiler inside one attempt | before J3b | 54 | 10 (—) | 143 | | | | `step_return` 7, `step_miss` 1, `result` 2 |
+| the compiler inside one attempt | J3b | 662 (608) | 109 294 (109 284) | 5 549 992 | 606 446 | 1 205 | 99.80 % | `step_nonlocal` 43 785, `step_return` 993, `step_miss` 2, `result` 2, `reenter` 1 |
+| `Plain` | both | 45 | 138 228 | 7 045 555 | | | | `step_return` 7, `step_miss` 2, `result` 1 |
+| the compiler | both | 630 | 109 292 | 5 549 962 | | | | `step_nonlocal` 43 786, `step_return` 992, `step_miss` 2, `result` 1, `reenter` 1 |
+
+- **Before J3b the attempts ran interpreted** under `--jit on`: 10 and 11 entries into compiled
+  code, the doit's few sends outside the attempt (the build predates the per-mode counts).
+- **The window holds:** 524 of 2.1 million owned stores and 1 205 of 606 000 went through the
+  store helper. **The code epoch's exits:** a changed epoch exits as `step_miss` at a backward
+  jump; each row has the two `step_miss` exits its twin outside has, and no code was installed
+  during the doits, so none came from the epoch.
+- **Where the remaining time goes:** the attempt rows send what their twins send through the send
+  helper (7.05 M and 5.55 M, the primitives' sends, now through the interpreter's send in the
+  attempt's mode with its effect gate and, for `at:put:`, the ownership test in Rust), each send
+  hitting an inline cache compares the epoch, each owned store tests the window inline, and the
+  compiler's non-local returns go to the unwinder as outside. 16 and 608 methods are compiled a
+  second time, for attempts.
+
+### The hold (2026-12-06 08:40 to 09:05, under D55's rule)
+
+The slot opened at 08:40. Another session's image server (its `manytalk mcp`, idle, at a median
+of 1.2 % of one core through the lock, 4.2 % through the slot) and the system's monitors kept the
+readings at 5.1 to 6.5 % (one at 14.5 %). **60 s ran below 5 % at 08:50:48, after 648 s of
+waiting**, and the hold took the measuring lock under D55's rule, the floor's median 3.12 % (2.1
+to 4.9). It read every row of the plan and released the lock at 09:04:41 (833 s); nothing was
+deferred. The load
+through the runs: total CPU every 10 s, a median of 8.0 % (4 to 15 %), the measured process's own
+core (6.25 %) included; recurring beside it a network filter (median 3.4 % of one core),
+`powermetrics` (3.0 %) and a menu-bar monitor (2.5 %). 84 timed runs, 12 warm-ups and the
+`tx_costs` command: 10 read at 5 % or more before or after and run again, one repeat of the rows
+still marked; every command answered status 0 and every doit its check.
+
+**The builds.** Release builds of `git archive`s, L0, each tree building its own image (the same
+corpus, byte for byte). SHA-256 of the binaries: main `ca011c3f` (J3b1's base binary)
+`b6bb5c40a4b3c0d38dcc4b0eccff416e61607ec8ca18bd776eec89cd3bf16599`, main `010ddc1d`
+`9dd962bedef98379cd9f73adb9e33ae52eb0b7dcf415664b451c39a86cc5a189`; of the image
+`7f272f930d2136d74b8538b6d71c0d8f9bb362f82295bb6e1b831e7580ae5576`.
+
+| row (ms, the doit's own clock, one worker) | before J3b, off | before J3b, on | J3b, off | J3b, on | spread | **J3b on / before J3b on** | J3b off / on |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `Plain` inside one attempt (WS-J0A's row, 1 000 000 iterations) | 2 124 | 2 123 | 2 140 | 663 | 2.0 % | **0.312** | 3.23× |
+| the compiler inside one attempt (20 passes) | 1 160 | 1 159 | 1 163 | 613 | 2.5 % | **0.529** | 1.90× |
+| `Plain` (`tx_costs`' PLAIN, 1 000 000 iterations) | | 606 | | 606 | 2.0 % | **1.000** | |
+| the compiler (WS-J0A's A1, 20 passes) | | 576 | | 579 | 2.1 % | **1.005** | |
+
+The spread is the largest of a row's arms' range over its median.
+
+- **The gain of compiling attempts:** `Plain`'s loop inside an attempt runs in 0.312 of the time
+  it took with the JIT on before J3b, the compiler in 0.529. Before J3b the JIT changed nothing
+  inside an attempt (on / off 1.00 and 1.00).
+- **D.3's bound, read:** inside an attempt the JIT now gains 3.23× on `Plain`'s loop and 1.90× on
+  the compiler, against 3.5× and 2.0× outside (J1c: on / off 0.287 and 0.50). The 4.1× zero-floor
+  bound WS-J0A put on the gain inside an attempt (the ownership test's 19.7 points) was J3a's to
+  lift; the gain read stays under it, and close to the one outside.
+- **An attempt's own cost under the JIT:** `Plain` inside 663 ms against 606 outside (1.094, 57 ns
+  an iteration), the compiler 613 against 579 (1.059). Under the interpreter it was 1.6 % and
+  2.6 % (J3a's hold, the reference executor): 34 ns an iteration then, of the same order, on an
+  iteration now 3.5 times shorter. The counts above say where: the primitives' sends in the
+  attempt's mode, the inline epoch compares and window tests; the store helper is negligible.
+- **`Plain` code unmoved:** 1.000 and 1.005 outside attempts with the JIT on.
+- **With the JIT off** the two builds read 1.008 and 1.003 inside attempts (beside, one layout;
+  the guard rows are J3b1's and J3b2's).
+
+`tx_costs`' rollback and detection sections on one worker, the four arms round by round, a warm-up
+and five runs (the twins' medians, ms; "added" `tx_costs`' own added time inside an attempt, ns an
+operation; an empty transaction's per attempt). The command's readings after it were 5.4 % and
+7.7 %, so it ran twice, both kept, the second used (the first in brackets where a ratio differs by
+more than 0.01):
+
+| measurement (attempts × operations) | inside: before, on | inside: J3b, on | **inside on / on** | outside on / on | inside off / off | added, before on | added, J3b on | added, J3b off |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| an empty transaction (400 000 × 1) | 287 | 308 | **1.073** (1.056) | 1.000 | 1.012 (0.991) | 712.5 | 765.0 | 745.0 |
+| owned write, first in the attempt (3 000 × 1 000) | 668 | 255 | **0.382** | 1.005 (0.990) | 0.996 | 157.3 | 19.2 | 28.9 |
+| owned write, repeated (3 000 × 1 000) | 639 | 243 | **0.380** | 1.005 (0.990) | 0.994 | 147.3 | 14.9 | 18.9 |
+| owned read (3 000 × 1 000) | 560 | 205 | **0.366** | 1.005 | 1.016 (1.002) | 123.6 | 4.9 | 10.9 |
+| `SharedStorage` read (2 000 × 1 000) | 289 | 167 | **0.578** | 1.015 (0.993) | 1.003 (1.017) | 75.3 | 13.2 | 16.3 |
+| `SharedStorage` write (2 000 × 1 000) | 436 | 294 | **0.674** | **1.062** (1.037) | 1.002 | 96.3 | 17.7 | 28.3 |
+| `var` class variable read (2 000 × 1 000) | 391 | 147 | **0.376** | 1.017 | 0.990 (1.005) | 135.3 | 12.2 | 13.8 |
+| `var` class variable write (2 000 × 1 000) | 404 | 130 | **0.322** | 1.016 | 1.007 | 140.3 | 2.2 | 5.3 |
+| class-side `var` slot read (2 000 × 1 000) | 402 | 160 | **0.398** | 1.023 | 0.998 (1.012) | 135.8 | 13.2 | 11.8 |
+| class-side `var` slot write (2 000 × 1 000) | 517 | 241 | **0.466** | 1.004 (0.991) | 0.992 | 143.3 | 4.7 | 5.8 |
+
+- **Attempts that work gain:** inside an attempt the rows of 1 000 operations read 0.32 to 0.67 of
+  their time before J3b, whose JIT ran them interpreted while their twins outside ran compiled
+  (its "added" 75 to 157 ns an operation is mostly the interpreter's step, not the attempt). With
+  the attempts compiled an operation's added cost inside an attempt is 2 to 19 ns, about the
+  interpreter's own or below it (5 to 29 ns with the JIT off).
+- **Flagged by the rule, R1: the empty transaction, 1.073** (1.056 in the first run): 287 against
+  308 ms, 40 to 53 ns more an attempt (16 and 21 ms over 400 000) over about 720. The counts
+  (untimed, after the hold, both binaries with the JIT on): J3b enters `InAttempt` code once per
+  attempt (`attempt_entries` 400 000), the block's return into `atomic:`'s frame exits
+  (`step_return` 400 007: a return into a frame without compiled code, B.1) and the interpreter
+  steps the two instructions after it (`interpreted` 800 011), where before J3b the attempt's
+  whole body was the interpreter's.
+  An entry and an exit an attempt is the price of compiling an attempt that does nothing; one
+  that does any work recovers it (the rows above).
+- **Flagged by the rule, R2: `SharedStorage` write's outside twin, 1.062** (1.037 in the first
+  run): 242 against 257 ms, 4.5 to 7.5 ns more a write, outside any attempt. Both binaries count
+  the same work there (27 343 entries, 2 000 099 helper sends, the same exits: untimed, after the
+  hold), so the code runs the same path and reads slower on it; the other twins outside read 0.990
+  to 1.025, `Plain` (7 M helper sends) 1.000 and the compiler 1.005. Not looked into further
+  (D75); the integrator's to take on. Read at one layout (L0), both runs above D55's floor (5.4 %
+  and 7.7 %): whether it is the code or a layout swing is open, and the row is read again quiet at
+  both layouts in J5's hold (the integrator, after the slice's review).
+- **With the JIT off** the inside rows read 0.990 to 1.016 (0.991 to 1.017), J3b against before.
+
+**The rule's verdict.** Rows 1 and 3: nothing flagged — compiling attempts gains 3.2× and 1.9×
+on WS-J0A's rows, and the `Plain` code outside reads as before. Row 2: two rows flagged, the empty
+transaction inside (1.073) and `SharedStorage` write's twin outside (1.062), both above 1.03 in
+both runs of the command; every other row inside gains 1.5× to 3.1×. No R3 note.
+
 ## Commands
 
 ```
@@ -51139,6 +51302,18 @@ atos -o <manytalk.dSYM>/Contents/Resources/DWARF/manytalk -arch arm64 -l <load a
 MANYTALK_INTERP_STATS=<file> <counts>/manytalk run --image <image> --eval <doit>   # the counts
 # On the administrator's Windows machine the same, RUSTFLAGS the target's flags of
 # .cargo/config.toml with '-C link-arg=/MAP' (and the seed's flag at L1).
+# J3b: the JIT on inside attempts (slice WS-J3b3): main ca011c3f and 010ddc1d, each a release
+# build of a `git archive` in a tree of its own (L0), each building its own image.
+<manytalk> run --image <image> --workers 1 --jit off|on --eval <doit>    # a row: its clock, ms
+cargo bench -p mt-conformance --bench tx_costs --no-run                  # in the 010ddc1d tree
+<tx_costs> --only rollback,detection --runs 5 --build base-off=<wrapper>,<image> \
+    --build base-on=<wrapper>,<image> --build j3b-off=<wrapper>,<image> \
+    --build j3b-on=<wrapper>,<image>
+# where each <wrapper> is two lines of sh: `cmd=$1; shift; exec <manytalk> "$cmd" --workers 1
+# --jit off|on "$@"` (tx_costs runs `manytalk run` under the reference executor otherwise).
+MANYTALK_JIT_STATS=<file> <manytalk> run --image <image> --workers 1 --jit on --eval <doit>
+MANYTALK_INTERP_STATS=<file> <interp-stats manytalk> run --image <image> --workers 1 --jit off \
+    --eval <doit>                                                       # the owned stores
 ```
 
 `-- --quick` makes any of them a smoke run (workloads a sixteenth as long, three runs); `--runs N`

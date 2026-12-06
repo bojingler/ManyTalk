@@ -11,7 +11,10 @@ conformance/level0-trace-tests.toml, naming tests the corpus defines. Since slic
 differential (ADR-036 B.8): --complete-pair's every test run and --jit-stats' counts, the workloads'
 jit form and the rows command over stand-ins (no form under --reference, a run that compiled
 nothing reported, each configuration's settings and no other), the rows' loops platform_costs'
-verbatim, and scripts/check.sh's soak selection the stage-6 gate's."""
+verbatim, and scripts/check.sh's soak selection the stage-6 gate's. Since slice WS-J3b3 the
+attempts' (ADR-036 D.3): the rows inside an attempt, their loops the rows', each run with the JIT on
+entering code compiled for attempts, a seeded wrong answer of the aborted attempt's caught, and
+check.sh asking each of its four suites' runs for `attempt_entries`."""
 
 from __future__ import annotations
 
@@ -267,6 +270,34 @@ class JitPairingTests(unittest.TestCase):
         # None of --pair, --complete-pair and --selected-pair: invalid input.
         self.assertEqual(run("results", "--jit-stats", "x")[0], 2)
 
+    def test_the_gate_asks_every_suite_run_for_attempts_run_compiled(self):
+        # Slice WS-J3b3 (ADR-036 D.3): a run whose attempts ran interpreted — its stats file's
+        # attempt_entries 0, as a hand-edited copy of a real line here — fails the count check.sh
+        # asks of each of its four suites' runs.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            oracle = self.write(root, "oracle", ["P.C>>testA"])
+            line = ("jit-stats: test --image k --jit on --parallel: compiled=23576 refused=0 entries=6402514 "
+                    "flushes=2 attempt_compiled=2444 attempt_entries={} helper_stores=2574\n")
+            compiled, interpreted = root / "compiled.stats", root / "interpreted.stats"
+            compiled.write_text(line.format(62483), encoding="utf-8")
+            interpreted.write_text(line.format(62483) + line.format(0), encoding="utf-8")
+            code, out, _ = run("results", "--pair", str(oracle), str(oracle), "--jit-stats", str(compiled),
+                               "--jit-count", str(compiled), "attempt_entries", "1")
+            self.assertEqual(code, 0, out)
+            self.assertIn("attempt_entries=62 483 (at least 1)", out)
+            code, out, _ = run("results", "--pair", str(oracle), str(oracle), "--jit-stats", str(interpreted),
+                               "--jit-count", str(interpreted), "attempt_entries", "1")
+            self.assertEqual(code, 1, out)
+            found = disagreements(out)
+            self.assertEqual(len(found), 1, out)
+            self.assertIn("interpreted.stats: attempt_entries=62 483, 0, under the 1 the run claims: its attempts "
+                          "ran no compiled code", found[0])
+        # check.sh's pairing asks it of the parallel, stress, verify and soak runs, each once.
+        text = re.sub(r"\\\n\s*", " ", (REPO / "scripts" / "check.sh").read_text(encoding="utf-8"))
+        asked = re.findall(r'--jit-count "\$jit_dir/(\w+)\.stats" attempt_entries 1\b', text)
+        self.assertEqual(sorted(asked), ["parallel", "soak", "stress", "verify"])
+
     def test_a_selected_pair_names_the_selected_tests_the_flagged_run_never_ran(self):
         # The review of ee8c30a9: the soak's completeness, over the oracle's tests its selection
         # selects as manytalk test --filter does.
@@ -299,6 +330,8 @@ class JitInputsTests(unittest.TestCase):
         flat = re.sub(r"\\\n\s*", "", bench).replace("\\\\", "\\")
         plain = re.search(r'const PLAIN: &str = "(.*?)";', flat, re.DOTALL).group(1)
         for name, doit in level0_diff.JIT_ROWS.items():
+            if name.startswith("attempt-"):
+                continue  # their loops are the rows' (the next test)
             body = re.search(r"do: \[ :i \| (.*?) \]\. \(", doit).group(1)
             check = re.search(r"\]\. \((.*)\) ifFalse:", doit).group(1)
             if name == "Plain":
@@ -312,6 +345,29 @@ class JitInputsTests(unittest.TestCase):
             for text in (body, check):
                 self.assertTrue(f'"{text}"' in flat or f"do: [ :i | {text} ]" in flat or f"({text})" in flat,
                                 f"{name}: {text!r} is not platform_costs'")
+
+    def test_the_attempt_rows_are_the_rows_loops_inside_an_attempt(self):
+        # Slice WS-J3b3: three rows in WS-J0A's form — the row's temporaries, setup, loop, check and
+        # state inside one `Transaction atomic:` —, and Plain's loop over objects made before an
+        # attempt that commits and one that aborts, its state then the one before the attempt.
+        rows = level0_diff.JIT_ROWS
+        self.assertEqual(sorted(n for n in rows if n.startswith("attempt-")),
+                         ["attempt-Plain", "attempt-SmallInteger", "attempt-abort", "attempt-loop", "attempt-older"])
+        for name in ("Plain", "loop", "SmallInteger"):
+            body = re.search(r"do: \[ :i \| (.*?) \]\. \(", rows[name]).group(1)
+            check = re.search(r"\]\. \((.*)\) ifFalse:", rows[name]).group(1)
+            temps = re.match(r"\| n (.*?) \|", rows[name]).group(1)
+            inside = rows[f"attempt-{name}"]
+            self.assertTrue(inside.startswith(f"| n | n := {{n}}. Transaction atomic: [ | {temps} | "), inside)
+            self.assertIn(f"1 to: n do: [ :i | {body} ]. ({check}) ifFalse: [ Error signal: ", inside)
+            self.assertTrue(inside.endswith(" ]"), inside)
+        plain = re.search(r"do: \[ :i \| (.*?) \]\. \(", rows["Plain"]).group(1)
+        for name in ("attempt-older", "attempt-abort"):
+            made, attempt = rows[name].split("Transaction atomic: [ ", 1)
+            self.assertIn("a := Array new: 100. oc := OrderedCollection new. m := 0.", made)
+            self.assertTrue(attempt.startswith(f"1 to: n do: [ :i | {plain} ]. "), attempt)
+        self.assertIn("on: ZeroDivide do: [ :e | e return: #aborted ]", rows["attempt-abort"])
+        self.assertIn("r = #aborted and: [ m = 0 ]", rows["attempt-abort"])
 
     def test_check_sh_soaks_the_stage6_selection(self):
         self.assertEqual(filters_of("jit_soak_filters", REPO / "scripts" / "check.sh"),
@@ -368,7 +424,10 @@ WORKLOAD_STANDIN = textwrap.dedent('''\
 # state taken from the doit's text; with the JIT on it writes its counts (nothing entered under
 # NOJIT_ROWS, no flush under NOFLUSH_ROWS) and, under the exit stress, answers Plain's state one element longer, the seeded
 # disagreement; a run whose MANYTALK_ settings are not its configuration's alone exits 3, so that a
-# run inheriting another's settings shows.
+# run inheriting another's settings shows. Since slice WS-J3b3 a doit with an attempt counts its
+# entries into code compiled for attempts (none under NOATTEMPT_ROWS: attempts run interpreted),
+# and under SEED_ABORT_ROWS the aborted attempt's row answers, on the default worker count, the
+# state its stores left — an inline store without its undo entry —, the seeded wrong answer.
 ROWS_STANDIN = textwrap.dedent('''\
     #!/usr/bin/env python3
     import os, sys
@@ -397,12 +456,15 @@ ROWS_STANDIN = textwrap.dedent('''\
         flushes = 2 if "MANYTALK_JIT_CODE_BUDGET" in settings and sends and not os.environ.get("NOFLUSH_ROWS") else 0
         allocates = any(word in doit for word in ("basicNew", "new:", "1.5", "addLast:"))
         forced = 3 if "MANYTALK_GC_STRESS" in settings and allocates and not os.environ.get("NOGC_ROWS") else 0
+        attempts = entries if "Transaction atomic:" in doit and not os.environ.get("NOATTEMPT_ROWS") else 0
         with open(os.environ["MANYTALK_JIT_STATS"], "a") as f:
             f.write(f"jit-stats: run: compiled=11 entries={entries} exit_stress={stress} flushes={flushes} "
-                    f"gc_stress={forced}\\n")
+                    f"gc_stress={forced} attempt_entries={attempts}\\n")
     state = "#(" + doit.split("[ :i | ")[1][:20] + ")"
-    if jit and settings.get("MANYTALK_JIT_STRESS") == "exit" and "oc addLast:" in doit:
+    if jit and settings.get("MANYTALK_JIT_STRESS") == "exit" and "oc addLast:" in doit and "Transaction" not in doit:
         state = state.replace(")", " 1)")
+    if jit and "--parallel" in args and "on: ZeroDivide" in doit and os.environ.get("SEED_ABORT_ROWS"):
+        state = "#(20000 #aborted 20000 #(20000 19901))"
     print(state)
 ''')
 
@@ -585,6 +647,37 @@ class StandInTests(unittest.TestCase):
             self.assertTrue(all("exit_stress=1 under 0.9 x entries=5" in d for d in disagreements(out)), out)
             self.assertEqual(run("rows", "--manytalk", str(manytalk), "--row", "nothing")[0], 2)
             self.assertEqual(run("rows", "--manytalk", str(manytalk), "--iterations", "99")[0], 2)
+
+    def test_the_attempt_rows_need_attempts_run_compiled_and_the_restored_state(self):
+        # Slice WS-J3b3 (ADR-036 D.3): every run of a row inside an attempt with the JIT on enters
+        # code compiled for attempts, and the aborted attempt's row answers the oracle's restored
+        # state under every configuration — the seeded wrong answer, the stores' state left on the
+        # default worker count, is the one disagreement.
+        attempt_rows = [name for name in level0_diff.JIT_ROWS if name.startswith("attempt-")]
+        rows = [arg for name in attempt_rows for arg in ("--row", name)]
+        with tempfile.TemporaryDirectory() as tmp:
+            manytalk = self.standin(Path(tmp), ROWS_STANDIN)
+            code, out, err = run("rows", "--manytalk", str(manytalk), *rows)
+            self.assertEqual(code, 0, out + err)
+            self.assertIn(f"{len(attempt_rows) * 5} workload run(s)", out)
+            self.assertIn("row attempt-abort at 20000 iterations: 5 configuration(s), every final state the oracle's",
+                          out)
+            with mock.patch.dict(os.environ, {"SEED_ABORT_ROWS": "1"}):
+                code, out, _ = run("rows", "--manytalk", str(manytalk), *rows)
+            self.assertEqual(code, 1, out)
+            found = disagreements(out)
+            self.assertEqual(len(found), 1, out)
+            self.assertIn("row attempt-abort: the final state under --parallel --jit on differs from the oracle's",
+                          found[0])
+            # Attempts run interpreted: every run of every attempt row, and no other row, is reported.
+            with mock.patch.dict(os.environ, {"NOATTEMPT_ROWS": "1"}):
+                code, out, _ = run("rows", "--manytalk", str(manytalk), *rows, "--row", "loop")
+            self.assertEqual(code, 1, out)
+            found = disagreements(out)
+            self.assertEqual(len(found), len(attempt_rows) * 5, out)
+            self.assertTrue(all("attempt_entries (each wanted above 0)" in d and "an attempt run interpreted" in d
+                                for d in found), out)
+            self.assertFalse([d for d in found if d.startswith("row loop ")], out)
 
     def test_the_tests_command_runs_each_form(self):
         with tempfile.TemporaryDirectory() as tmp:
