@@ -25,7 +25,8 @@ series (D45).
 - **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
   `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
 
-**On `main` since 0.7.0** (unreleased; the CHANGELOG's `[Unreleased]` has each in full):
+**On `main` since 0.7.0**, the candidate for 0.8.0 (unreleased; the CHANGELOG's `[0.8.0]` has
+each):
 - **A cheaper interpreter step** (WS-T0): `Plain` takes 0.70 of its time on the release machine
   and 0.83 on the administrator's Windows machine.
 - **`String >> at:` in constant time a character** over a String with characters beyond ASCII
@@ -93,6 +94,14 @@ series (D45).
   empty transaction is 1.07 of its time (an entry into compiled code and an exit each attempt),
   and a shared write outside attempts 1.06, where both builds count the same work; that row was
   read at one layout above the floor and is read again at both layouts in J5's hold.
+- **The candidate for 0.8.0** (WS-J5a): the JIT on by default wherever the parallel executor runs
+  (`--parallel`, `--workers N`), `--jit off` the opt-out; every command's default executor stays
+  the reference executor, so a plain `run`, `test`, `serve` or `mcp` stays interpreted, and a
+  Level 0 session makes no code region. `scripts/check.sh` and the release gate keep explicit
+  interpreter runs (the suite, the verifier, the soaks with and without fault injection, the
+  fixpoint, the statement); the version is 0.8.0. On the administrator's Windows machine, with the
+  JIT on, `Plain` takes 0.30 of its time, the compiler 0.52, and inside an attempt 0.33 and 0.54
+  (WS-W7), as on the release machine.
 - **Level 0 stays interpreted under the JIT** (WS-J4, D164 (3)): `--level0` beside `--jit on` runs
   no compiled code, recorded with two tests that read the JIT's own counts at zero.
 - **Fixes:**
@@ -108,7 +117,10 @@ series (D45).
   - `manytalk mcp`'s `SIGHUP` test says why it cannot run where `SIGHUP` is ignored (WS-K62);
   - `manytalk mcp`'s supervisor bounds an idle image's stop after the end of its input, and after a
     termination signal there lets queued calls finish while each answers within 5 s (WS-K63);
-  - a heap test's check of chunk sizes under GC stress (WS-K65).
+  - a heap test's check of chunk sizes under GC stress (WS-K65);
+  - the web server's listener test binds a port the system picks, so that the release gate's
+    simultaneous runs cannot meet on one, and the supervisor's test of a signal after the end of
+    the input waits until the end was read (WS-J5a).
 - **Documents:** the third-party notice beside `LICENSE` (WS-K52); `docs/web-tools.md` in two parts
   with a screenshot of each tab (WS-K57); the Claude Code guide says that the plugin's server runs
   the reference executor, one worker, and how an entry of one's own gets more workers or the JIT
@@ -122,7 +134,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
+| 1 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | the candidate on `main` (WS-J5a, WS-W7); both gates and the baseline next | the administrator's go/no-go and the release (D164 (2)) |
 | 2 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
 | 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
 | 4 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
@@ -135,7 +147,8 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 - **Its constraints:** the engine plan's section 3.
   - The reference executor stays the interpreter and the oracle (`--reference` with `--jit on`
     is a usage error).
-  - The JIT is off by default until J5's go/no-go (D164 (2)).
+  - The candidate turns the JIT on by default under the parallel executor; the default ships
+    only with J5's go (D164 (2)), and a no-go reverts it as ADR-036's notes of WS-J5a list.
   - `Plain` comes first, transactions (J3) before the default is switched on, and Level 0 stays
     interpreted (D164 (3)).
 - **Its sizes:** J5 M (J2, J3 and J4 are done).
