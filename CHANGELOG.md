@@ -146,7 +146,11 @@ each with its SHA-256 beside it.
 - Tests: nine tests of `CapturePlanTest`, `ActorTest` and `ActorMailboxTest` read their ledger
   baseline once the session-wide counts hold still, instead of depending on what earlier tests left
   running (slices WS-K58, WS-K58b); `manytalk mcp`'s `SIGHUP` test fails at once, saying so, where
-  `SIGHUP` is ignored (slice WS-K62). The product is unchanged.
+  `SIGHUP` is ignored (slice WS-K62); `HttpServerTest`'s listener actor binds a port the system
+  chooses, where a fixed 8799 met another run of the suite binding it at the same moment — the
+  release gate's three reference runs, side by side in its phase B, reach the test within seconds
+  of each other — or a throw-away server of the same range (slice WS-J5a). The product is
+  unchanged.
 
 ### Security
 
