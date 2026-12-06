@@ -3711,9 +3711,10 @@ off. The gate unsets `MANYTALK_JIT`, `MANYTALK_JIT_STRESS`, `MANYTALK_JIT_CODE_B
 `MANYTALK_JIT_STATS` at its start, the stage gates inheriting it, so that no setting of the caller's
 shell decides a run; `scripts/stage5-gate.sh` and `scripts/stage6-gate.sh` unset them too, run
 alone, their soaks — stage 5's `soak` and `soak-fi`, stage 6's `soak` and `soak-fi` — running with
-the JIT, the default. Step 5 is unchanged: with `--with-benches` its rerun of the scaling rows runs
-under the default too, and G.5's bodies are fixed iteration counts, shorter under the JIT, so that
-its ratios may read lower without a regression (ADR-036's notes of slice WS-J5a).
+the JIT, the default. Step 5: with `--with-benches` its rerun of the scaling rows runs under the
+default too; since slice WS-J5b (the administrator's decision D171) G.5's bodies are sized by their
+duration in the arm being read, no longer fixed iteration counts that the JIT ran in a tenth of
+their nominal time, and the step guards each check's body duration (contract item 6 below).
 
 **The browser legs come first** (ADR-029 K row 8; ADR-028 "Verification at the release"): step 4's
 legs run in no gate before the release gate, so a slice that changes what a leg relies on is found
@@ -3922,7 +3923,7 @@ by one or two threads fewer than offered, a seat not taken in time, as slice WS-
 
 `tools/baseline_check.py [RESULTS.md] [--repo DIR] [--with-benches] [--bench-output FILE] [--lock
 FILE] [--quiet-wait S] [--this-machine MODEL:P:E]` (step 5; ADR-021 E.1, E.3, E.6, J.1; slice
-WS-D7.2; item 5 slice WS-D8.1) reads the §34.4 baseline
+WS-D7.2; item 5 slice WS-D8.1, item 6 slice WS-J5b) reads the §34.4 baseline
 section of `crates/mt-conformance/benches/RESULTS.md` under a **contract** that P1.1's pass and
 P1.3's release-candidate pass satisfy:
 
@@ -3964,6 +3965,18 @@ P1.3's release-candidate pass satisfy:
    Max of ADR-021 E.6 —; a section without one, with two, or with a key missing fails. The tool
    reads the same three keys where it runs (`--this-machine MODEL:P:E` stands in for them in a
    test) and says which machine it is on.
+6. **The bodies' durations** (from 0.8 on; the administrator's decision D171, slice WS-J5b; §34.4,
+   E.3, E.6): the checks table of a section whose heading names ManyTalk 0.8 or later, or no
+   version and no milestone's base, has a column whose header begins with `L` (the iterations per
+   body chosen) and one, not the first, whose header begins with `body` (`body, µs`: the body's
+   duration in the run whose `measured` number binds, its inline loop's ms × 1000 / K); a check
+   whose `body` cell's first number lies outside its nominal 10 or 100 µs ± 10 %, or that records
+   no L or no duration, fails, the report saying so plainly. A second arm or layout in parentheses
+   is reported, not checked. Sections before 0.8 are read as before. Since the first hold on 0.8's
+   candidate read a "10 µs" body — L fixed at 50 — at 0.51 µs under the JIT and 5.19 µs without it,
+   `family_costs` chooses L per body and worker count before the timed runs, so that one body's
+   median in the inline loop is the nominal duration within ±5 %, and prints L and `body, µs`
+   beside each speed-up.
 
 `--with-benches` then reruns the regression rows — `cargo build --release -p manytalk` and `cargo
 bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling --brackets off`, unbracketed
@@ -3974,7 +3987,9 @@ waited for up to `--quiet-wait`, 1800 s) under the measuring lock: it waits whil
 with its pid inside and removes it afterwards (`--lock FILE`, else `$MT_MEASURING_LOCK`, else no
 lock). The bench's 15-worker rows give the same three numbers (window 16 inside a transaction),
 reported as checks against the same criteria on the release machine and as data elsewhere (item 5;
-"Which machine the checks bind" below), and a run the bench marked for its CPU readings is reported
+"Which machine the checks bind" below), each row's body duration guarded as item 6 says — a row
+outside its nominal ± 10 %, or a table without the `L` and `body, µs` columns, fails on the release
+machine —, and a run the bench marked for its CPU readings is reported
 as marked; `--bench-output FILE` reads a saved bench output instead of running it, and an output of
 `--warm` gives its table "The checks warm" beside the checks, never checked. Exit status 0 when
 everything that binds here holds, 1 otherwise.
@@ -3983,8 +3998,9 @@ everything that binds here holds, 1 otherwise.
 uncommitted change, a commit off `HEAD`'s history, every missing, empty or placeholder row, the
 criteria, a heading inside a fence, the machine paragraph read across its lines, missing, doubled,
 malformed or after the first `###`, the release machine and another — a different model or core
-count, or keys that cannot be read — over the same saved bench output), parses a saved scaling
-section, holds the tool's categories to E.1's table and the repository's section to the release
+count, or keys that cannot be read — over the same saved bench output, and since slice WS-J5b each
+check's body duration from 0.8 on, inside and outside ± 10 %, missing, and sections before 0.8 read
+as before), parses a saved scaling section, its rows' durations guarded, holds the tool's categories to E.1's table and the repository's section to the release
 machine.
 
 **Which machine the checks bind** (the administrator's decision D39, 2026-10-28). The three

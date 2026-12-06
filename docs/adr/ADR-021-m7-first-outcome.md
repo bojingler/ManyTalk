@@ -9202,3 +9202,17 @@ link-arg=/MAP`) lists `mt_interp::primitives::not_implemented` and
 `mt_interp::transactions::prim_after_commit` at one address, `prim_after_commit_in_attempt` apart.
 The whole `scripts/check.sh` on the same tree passed there, exit 0, in 37 minutes (ADR-036's
 notes of WS-J4).
+
+## Implementation notes of slice WS-J5b (the checks' bodies sized by duration, 2026-12-06)
+
+The administrator's decision D171 (2026-12-06, "Fix tonight"): D38's row — G.5's 10 µs bodies
+inside one transaction, at least 5× (D40, D46) — and the two ratified checks are read with bodies
+of their nominal duration in the arm being read. The first hold on 0.8's candidate read D38's row
+at 0.34× with the JIT and 3.55× without it (0.7.0: 5.83×), its operation about 150 ms in every arm,
+the transaction's fixed cost, against an inline loop of bodies that T0 and the JIT had shortened to
+0.58 and 0.06 of 0.7.0's. `family_costs` chooses L before the timed runs (ADR-018's notes of the
+slice), and E.6's step 5 guards it: `tools/baseline_check.py`'s contract item 6 requires, from 0.8
+on, the checks table's columns `L` and `body, µs` and fails a check whose recorded body duration
+lies outside its nominal ± 10 % — the rerun's rows on the release machine alike —, saying so
+plainly; sections before 0.8 are read as before. The criteria stay 8×, 7× and 5×; the baseline is
+re-measured on the new candidate (WS-P14).

@@ -120,6 +120,15 @@ each with its SHA-256 beside it.
 - **`docs/web-tools.md` in two parts, with a screenshot of each tab** (slice WS-K57): *Using the
   tools* for the page's user, one section per tab, and *Reference* for developers. The archives
   carry the seven screenshots with `docs/` (about 6 MB).
+- **The §34.4 checks' bodies are sized by their duration** (the administrator's decision D171;
+  slice WS-J5b; ADR-018 G.5, ADR-020 Q.2, ADR-021 D38). G.5's "1, 10 and 100 µs" bodies were fixed
+  iteration counts, G.5's interpreted rate of M4: T0's interpreter ran a "10 µs" body in 5.19 µs
+  and the JIT in 0.51 µs, so that the release gate's three checks read 2.55×, 2.00× and 0.34× with
+  the JIT (8.80×, 7.28× and 3.55× without it) with nothing regressed. `family_costs` now chooses
+  the iterations per body before its timed runs, in the same binary, JIT setting and worker count,
+  so that each body takes its nominal duration within ±5 %, and prints L and the body's measured
+  duration beside each speed-up; `tools/baseline_check.py` fails a check from 0.8 on whose recorded
+  body lies outside its nominal ± 10 %. The criteria stay 8×, 7× and 5×.
 - The staged-conformance statement is ManyTalk 0.8's, its scope 0.7's: `StagedConformance current`
   answers the version `'0.8.0'`.
 - **The plugin's workflow skill says what a made-up `client` does** (the administrator,
@@ -203,9 +212,7 @@ each with its SHA-256 beside it.
   value whose hash goes through big integers, a fix of its own outside the JIT.
 - **What the JIT's gates leave**: `scripts/check.sh` asks each JIT lane for at least one entry into
   compiled attempt code, which catches attempts run interpreted, not the loss of one kind of attempt
-  among tens of thousands of entries. G.5's scaling bodies are fixed iteration counts, shorter under
-  the JIT, so that their ratios under the default may read lower without a regression; a reading
-  below its threshold is read again with `MANYTALK_JIT=off` before it is called one.
+  among tens of thousands of entries.
 - **Which sends Level 0 tries follows the image's layout** (both forms; ADR-022 H.2, H.3), as in
   0.7: a method is tried only where its worker's predictor holds a record of it, in sets that two
   other methods' lessons can hold until one of them changes or `RuntimeDiagnostics

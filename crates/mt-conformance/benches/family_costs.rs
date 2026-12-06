@@ -656,7 +656,9 @@ fn calibrate(cli: &Cli, flags: &[String], nominal_us: f64) -> Calibration {
         if verified && (us - nominal_us).abs() <= CALIBRATION_TOLERANCE * nominal_us {
             break;
         }
-        l = ((l as f64 * nominal_us / us.max(1e-3)).round() as u64).max(1);
+        // A step scales L a hundredfold at most, so that a probe read as 0 ms runs no endless body.
+        let scale = (nominal_us / us.max(1e-3)).clamp(0.01, 100.0);
+        l = ((l as f64 * scale).round() as u64).max(1);
         us = probe(l, k, &mut probes);
         verified = true;
     }

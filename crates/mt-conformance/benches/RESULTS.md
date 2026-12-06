@@ -65,6 +65,24 @@ nothing (each clock is its own monomorphised commit).
   interpreter with the interpreter), and `tools/platform_study.py` records the setting in every
   run's record and its log. A table taken since 0.8 names its arm; the §34.4 baseline reads both,
   `MANYTALK_JIT=on` and `MANYTALK_JIT=off` (slice WS-P14); the sections before 0.8 ran interpreted.
+- **G.5's bodies sized by duration** (since 0.8; the administrator's decision D171, slice WS-J5b;
+  §34.4, E.3, E.6). A body the tables name by a duration — "1 µs", "10 µs", "100 µs" — in
+  `family_costs`' `scaling`, `conflict` and `--warm` takes that duration in the arm being read: before
+  the timed runs of each body and worker count the bench chooses L, the iterations per body, in the
+  same binary, `MANYTALK_JIT` and worker count as the operation — a probe at G.5's interpreted L (5
+  iterations a µs), then L scaled by nominal / measured, each probe an untimed run and five timed
+  runs of about 50 ms of the inline loop, until one body's median is the nominal duration within
+  ±5 %, half a second or so a body —, and prints L and `body, µs` (the row's own inline loop over
+  K) beside each speed-up, the calibrations after the table. The ratio is defined as before: the
+  inline loop of K bodies against the operation. The inline loop runs as one future the doit waits
+  for, its temporaries its own: `manytalk run`'s step budget counts the doit's own steps, and the
+  JIT's L near 1 000 for 10 µs would spend it at the doit's top level. Until 0.8 L was fixed at 5,
+  50 and 500, G.5's interpreted rate of M4: T0's interpreter ran a "10 µs" body in 5.19 µs and the
+  JIT in 0.51 µs (0.7.0: 9.02 µs), so a baseline section's ratios before 0.8 are of those bodies.
+  From 0.8 on the baseline's checks table records each check's L and body duration (columns `L` and
+  `body, µs`), and `tools/baseline_check.py` fails a check whose body lies outside its nominal ±
+  10 %. The other benches' duration-named bodies (`sched_costs`, `gc_costs`, `tx_costs`'s `g5`,
+  `level0_costs`' kernels, `family_costs`' in-process `recovery` and `heap`) keep their fixed L.
 - **Image measurements** run through `manytalk run --eval` on an image built from `corpus/`; each
   doit times its own loop with `SystemClock monotonicMillis`, so process start and image load stay
   outside. A loop of `Transaction atomic: [ body ]` has a twin `[ body ] value`, the same block

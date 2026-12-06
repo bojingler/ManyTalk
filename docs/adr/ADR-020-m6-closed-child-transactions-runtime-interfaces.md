@@ -4877,3 +4877,13 @@ where a relabel merges, where `replace` takes a table, where the heap answers a 
 where a record reads them (`ChunkRanges::refresh`); a later change to the relabel, the rebuild or
 the table that breaks it fails `cargo test`. WS-F4.3's note above, that nothing at run time relies
 on the order, held until this slice.
+
+## Implementation notes of slice WS-J5b (Q.2's bodies sized by duration, 2026-12-06)
+
+The administrator's decision D171: Q.2's "100 µs" bodies inside one transaction (window 16, 15
+workers, at least 7×) were L = 500 iterations, which the first hold on 0.8's candidate read at 50.2
+µs without the JIT and 5.0 µs with it (0.7.0: 87.8 µs), so that Q.2 read 7.28× and 2.00× against
+0.7.0's 9.05× with nothing regressed. `family_costs` now sizes the bodies by duration in the arm
+being read (L near 1 000 without the JIT, 10 000 with it, on the release machine; ADR-018's notes
+of the slice), the `conflict` section's 10 µs bodies with them, and `tools/baseline_check.py` fails
+a recorded Q.2 from 0.8 on whose body lies outside 100 µs ± 10 %. Q.2's number, 7×, is unchanged.

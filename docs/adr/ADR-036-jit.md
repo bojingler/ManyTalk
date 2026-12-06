@@ -3329,7 +3329,8 @@ G.5's bodies are fixed iteration counts (L = 50, "10 µs" as the interpreter ran
 JIT each body is shorter, the fixed costs of a fork, a transaction or a join weigh more, and the
 8×, 7× and 5× ratios may read lower without any regression; a reading below its threshold under
 the JIT is read against the same row with `MANYTALK_JIT=off` (the baseline's off arm) before it is
-called a regression.
+called a regression. (Superseded by D171: the bodies are sized by duration since slice WS-J5b,
+whose notes below give the first hold's numbers.)
 
 **The cut** in the same slice, separate commits in the order the integrator set (answer 3): the
 switch 49b4d5f7 (this ADR's amendments above, `docs/cli.md`, the guide, the skills), the lanes
@@ -3369,3 +3370,31 @@ rule (no region), the benches' line naming the arm and the rest stay true either
    `tools/platform_study.py`'s `jit_setting`), mt-jit's description and ADR-002's amendment, and
    SECURITY.md's bullet on compiled code ("Under the parallel executor the JIT writes machine
    code"), which under a no-go speaks of `--jit on`.
+
+## Implementation notes (slice WS-J5b: the checks' bodies sized by duration, 2026-12-06)
+
+**The first hold's numbers** (WS-P14 on the candidate 3449b5df, cold, 15 workers, L0). G.5's bodies
+were fixed iteration counts (L = 5, 50 and 500 for "1, 10 and 100 µs"), G.5's interpreted rate of
+M4. T0 had shortened them to 0.58 of 0.7.0's, and the JIT runs them in about a tenth of the
+interpreter's time: a "10 µs" body read 0.51 µs with the JIT, 5.19 µs without it and 9.02 µs on
+0.7.0; a "100 µs" body 5.0, 50.2 and 87.8 µs. The three checks missed accordingly: G.5's 10 µs
+bodies outside a transaction 2.55× with the JIT, 8.80× without, 10.49× on 0.7.0 (at least 8×);
+Q.2's 100 µs bodies inside 2.00×, 7.28× and 9.05× (at least 7×); D38's 10 µs bodies inside 0.34×,
+3.55× and 5.83× (at least 5×), its operation about 150 ms in every arm, the transaction's fixed
+cost. **Why**: nothing regressed; the inline loop shrank under the operations' fixed costs — a
+fork, a transaction, a join —, which the JIT does not shorten, so the ratios were of other bodies
+than the checks name. WS-J5a's note above had foreseen the drift and read it against the JIT-off
+arm; T0's share of it, in that arm too, had gone unnoticed.
+
+**The decision** (the administrator, 2026-12-06, "Fix tonight"; D171): each body takes its nominal
+duration in the arm being read; the ratified numbers stay (8×, 7×, 5×) and the baseline is
+re-measured on the new candidate. **The slice**: `family_costs` (`scaling`, `conflict`, `--warm`)
+chooses L per body and worker count before the timed runs, in the same binary, `MANYTALK_JIT` and
+worker count, a few probes of about 50 ms runs (half a second or so a body), so that one body's
+median in the inline loop is the nominal duration within ±5 %; the quick runs on 15 workers chose
+L = 100, 977 and 9 921 with the JIT and 8, 100 and 1 000 without it, their rows' bodies 0.96 to
+102.4 µs of 1, 10 and 100 (−4 % to +4 %). The inline loop runs as one future the doit waits for,
+since compiled code charges each instruction to the step budget (B.3), which counts the doit's own
+steps: at L = 1 000 the top-level loop exhausted it. `tools/baseline_check.py` (contract item 6)
+fails a 0.8 or later check whose recorded body lies outside its nominal ± 10 %, or that records no
+L or duration, and so does a rerun's row on the release machine.
