@@ -12,6 +12,7 @@ TesseraSimulationTest >> entry: anIndex term: aTerm payload: someBytes [
 
 { #category : #tests }
 TesseraSimulationTest >> testADamagedEntryStopsTheNodeUntilItIsRebuiltWithItsVote [
+	"§2.1 L886: a damaged acknowledged entry stops the store; a rebuild empties the log and keeps the term and vote, whose record verifies. A record of the term and vote that does not verify refuses the rebuild, the store staying stopped: the node votes no more under its membership (TESSERA v1.6, slice 5p; until then it abstained in that term alone)."
 	| store |
 	store := TesseraMemoryStore node: 1 quota: 1000.
 	store attach: #first.
@@ -27,8 +28,9 @@ TesseraSimulationTest >> testADamagedEntryStopsTheNodeUntilItIsRebuiltWithItsVot
 	self assert: store termAndVote = #(3 2) description: 'a rebuilt voter keeps the vote it cast'.
 	store damageVote.
 	self should: [ store termAndVote ] raise: TesseraLogFault.
-	store rebuild.
-	self assert: store termAndVote = #(3 #abstain) description: 'a vote it cannot verify: no vote in that term'
+	self should: [ store rebuild ] raise: TesseraStoreRefused.
+	self assert: store isStopped.
+	self should: [ store termAndVote ] raise: TesseraLogFault
 ]
 
 { #category : #tests }

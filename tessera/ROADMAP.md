@@ -136,8 +136,8 @@ batch reruns run in the model; the implementation keeps `maxBatch = 1`.
   5n, fit on what staging counted, fact charges included (done); 5o, a status that names its answer
   alone (`RetiredRequest`'s disposition from the retirement evidence), the entry type
   `PublicationObservation`, and the failing-home cases under one group (done); 5p, what a rebuilt
-  voter keeps of its vote; 5q, the dependency set of the own home's objects read, with a read set
-  (hood item H10). The models and the oracle follow apart (T27); the history format's type
+  voter keeps of its vote (done); 5q, the dependency set of the own home's objects read, with a
+  read set (hood item H10). The models and the oracle follow apart (T27); the history format's type
   `publicationObservation` waits for a version that comes with 5q's dependency set.
 
 ## TM6: Phase 0c

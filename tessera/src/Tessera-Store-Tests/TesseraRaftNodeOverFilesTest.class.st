@@ -28,3 +28,10 @@ TesseraRaftNodeOverFilesTest >> reopenStoreOf: anId [
 	"After a crash, the store opened again from its disk, as a restarted process opens it."
 	^ stores at: anId put: (self newStoreFor: anId)
 ]
+
+{ #category : #stores }
+TesseraRaftNodeOverFilesTest >> damageVoteOf: anId [
+	"A byte flipped in both copies of the term-and-vote record on anId's disk, so that neither verifies when the store is opened again."
+	(disks at: anId) damage: 'raft/vote-1' at: 15.
+	^ (disks at: anId) damage: 'raft/vote-2' at: 15
+]

@@ -1148,7 +1148,11 @@ its first slice (allocation by term, above):
   (a node's durable state: entries and the term-and-vote record with checksums verified on read,
   a quota, one writer, corruption hooks; a rebuild empties the log, keeps a verified vote and
   counts an epoch, so that a rebuilt voter never votes twice in a term and is told apart from a
-  reverted disk — a finding for the administrator on §2.1 L886–887).
+  reverted disk — a finding for the administrator on §2.1 L886–887). A vote that did not verify
+  became `#abstain` at its term until slice 5p (2026-12-06): under TESSERA v1.6's L886 a voter
+  whose record of its term and vote does not verify votes no more under its membership and
+  rejoins only as a new voter, so the rebuild is refused, as the file store's was already
+  (`TesseraRaftNodeTest`, L2468's two cases over both stores).
 - **Raft** (`TesseraRaftNode`): a plain object the world steps, which appends the actions it
   wants (messages, timers, became leader, stepped down, committed through); one vote a term, the
   log-up-to-date rule, the consistency check and suffix truncation, a leader's commit of the
@@ -1283,7 +1287,8 @@ histories are accepted by the checker written apart (T27). The milestone closes 
   written apart judges histories and evaluates no code. The case is out of the branch's scope,
   and not needed while no other implementation of TESSERA exists.
 - **Findings against the text**, collected for the administrator and not acted on: §2.1
-  L886–887 (a rebuilt voter's vote, above); Appendix A's coalescing row bounds waiting attempts
+  L886–887 (a rebuilt voter's vote, above; answered by v1.6's L886, slice 5p); Appendix A's
+  coalescing row bounds waiting attempts
   per key where §6.2 bounds each group (G 14); §6.2 sheds past the group bound with
   `NotAdmitted(QueueFull)` (L1476), which L1077 lets conform only while the queue is full.
 - **Decisions** taken within TM2: the branch's T25 (stale reads in TM2), T26 (fencing stays in
@@ -1499,6 +1504,8 @@ push follows the full check of the first slice (T33, T21's moment).
   - **rebuild** keeps the term and vote of an intact copy, so that the voter never votes twice
     in a term, counts the epoch, and refuses when neither copy is intact: then the terms it voted
     in are unknown, and the node needs its operator. This is why the record has two copies.
+    TESSERA v1.6's L886 says the same: such a voter votes no more under its membership, and
+    rejoins only as a new voter, by a change of configuration (slice 5p).
   - **Tests:** `TesseraFileStoreTest` (27), and `TesseraRaftNodeOverFilesTest`, which runs
     `TesseraRaftNodeTest`'s eight cases again over file stores, a restarted voter reopening its
     store from its disk. `TesseraRaftNodeTest` gained three hooks for it (`newStoreFor:`,

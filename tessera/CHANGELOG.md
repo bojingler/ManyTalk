@@ -92,6 +92,15 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   `TesseraFailingHomeTest`: L2266 (a queue full of attempts that wait) and L2269 (a session that
   closes during a wait) in one group, B's observations held back while its suppliers answer, as
   L2112 makes a home that cannot make an entry.
+- **What a rebuilt voter keeps of its vote** (slice 5p; §2.1 L886, §7.3 L2468): a rebuild restores
+  a voter's log and state alone, and keeps its term and vote where their record verifies. Where it
+  does not, the voter may have cast a vote it no longer knows of, so it votes no more under its
+  membership and rejoins only as a new voter: the memory store now refuses that rebuild
+  (`TesseraStoreRefused`), as the file store did with neither copy of the record intact, where it
+  used to abstain in that term alone. `TesseraRaftNodeTest` gains L2468's two cases, run over
+  both stores: a voter that votes and then has its log corrupted keeps its vote and grants no
+  second in its term; one whose record of its term and vote is corrupted is not rebuilt, and the
+  other two elect and commit without it.
 
 ### Under the hood
 

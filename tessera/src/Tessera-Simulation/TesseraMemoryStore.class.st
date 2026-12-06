@@ -108,9 +108,10 @@ TesseraMemoryStore >> node [
 
 { #category : #faults }
 TesseraMemoryStore >> rebuild [
-	"Empty the log, its base, the record of eligibility and the checkpoints for a catch-up from the node's peers, under the node's identity, the epoch counted (§2.1: a voter that found a bad checksum is a lost domain until rebuilt from its peers). The term and vote stay when they verify, so that the node never votes twice in a term (Raft's election safety); a vote that fails its checksum becomes #abstain at its term, and the node votes again only in a later term. The homes of my group stay: they are the group's, not my state."
-	| intact |
-	intact := voteChecksum = (self checksumOfTerm: term vote: vote).
+	"Empty the log, its base, the record of eligibility and the checkpoints for a catch-up from the node's peers, under the node's identity, the epoch counted (§2.1: a voter that found a bad checksum is a lost domain until rebuilt from its peers). A rebuild restores the log and state alone: the term and vote are the node's own, and stay where their record verifies, so that the node never votes twice in a term (Raft's election safety; §2.1 L886). Where it does not verify, the node may have cast a vote it no longer knows of, and its term too is unknown: it votes no more under its membership and rejoins only as a new voter, by a change of configuration (L886; TESSERA v1.6, slice 5p), so I refuse (TesseraStoreRefused) and stay stopped, changing nothing, as TesseraFileStore does with neither copy of the record intact. The homes of my group stay: they are the group's, not my state."
+	voteChecksum = (self checksumOfTerm: term vote: vote) ifFalse: [
+		stopped := true.
+		^ TesseraStoreRefused new signal: 'the record of the term and vote of node ' , node printString , ' does not verify: it votes no more under its membership, and rejoins only as a new voter' ].
 	entries := OrderedCollection new.
 	verifiedEntries := Dictionary new.
 	accepted := Dictionary new.
@@ -124,7 +125,6 @@ TesseraMemoryStore >> rebuild [
 	stopped := false.
 	epoch := epoch + 1.
 	writer := nil.
-	intact ifFalse: [ self writeTerm: term vote: #abstain ].
 	^ epoch
 ]
 

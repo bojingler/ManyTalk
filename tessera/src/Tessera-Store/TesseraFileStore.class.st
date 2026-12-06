@@ -301,8 +301,8 @@ TesseraFileStore >> readWhole: aPath size: aSize [
 
 { #category : #faults }
 TesseraFileStore >> rebuild [
-	"Empty the log, its base, the record of eligibility and the checkpoints for a catch-up from the node's peers, under the node's identity, the epoch counted (§2.1), so that a rebuilt voter is told apart from a disk reverted to an earlier state. The term and vote stay as an intact copy of their record holds them, so that the node never votes twice in a term; with neither copy intact the terms it voted in are unknown, and I refuse (TesseraStoreRefused): the node needs its operator. The homes of my group stay: they are the group's, not my state."
-	voteKnown ifFalse: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' has no intact copy of its term and vote and cannot be rebuilt by itself' ].
+	"Empty the log, its base, the record of eligibility and the checkpoints for a catch-up from the node's peers, under the node's identity, the epoch counted (§2.1), so that a rebuilt voter is told apart from a disk reverted to an earlier state. A rebuild restores the log and state alone: the term and vote are the node's own, and stay as an intact copy of their record holds them, so that the node never votes twice in a term (§2.1 L886). With neither copy intact the terms it voted in are unknown: it votes no more under its membership and rejoins only as a new voter, by a change of configuration (L886; TESSERA v1.6, slice 5p), and I refuse (TesseraStoreRefused), staying stopped: the node needs its operator. The homes of my group stay: they are the group's, not my state."
+	voteKnown ifFalse: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' has no intact copy of its term and vote: it votes no more under its membership, and rejoins only as a new voter' ].
 	(disk sizeOf: self eligibilityPath) ifNotNil: [ :size | self drop: self eligibilityPath ].
 	(disk list: self logDirectory) do: [ :each | each value ifFalse: [ self drop: self logDirectory , '/' , each key ] ].
 	(disk list: self checkpointDirectory) do: [ :each | each value ifFalse: [ self drop: self checkpointDirectory , '/' , each key ] ].

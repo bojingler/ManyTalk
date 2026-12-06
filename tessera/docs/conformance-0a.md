@@ -58,6 +58,8 @@ does not cover the trusted dependencies (§6.3); each is stated here with its ow
 - **The directory**: static, one group for the home; not a dependency that fails in 0a.
 - **Storage**: a voter's store keeps what it acknowledged; every record carries a checksum
   verified on read, and damage stops the voter until it is rebuilt from its peers (§2.1, §7.3).
+  A rebuilt voter keeps its term and vote where their record verifies; where it does not, the
+  rebuild is refused and the voter votes no more under its membership (L886, L2468; slice 5p).
   Its budget is the voter's: one voter's storage may fail.
 - **Timers**: the leader's monotonic timer for the ledger of elapsed time, assumed to run at no
   more than 1.01 times real time (Appendix A, an assumption); a lease holder's clock counts through
