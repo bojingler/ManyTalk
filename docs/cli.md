@@ -641,8 +641,8 @@ compiled for attempts, the entries into their code and their stores made through
 exits by cause and, since slice WS-J1c, the collections `MANYTALK_GC_STRESS` forced
 (`jit-stats: <the command line>: compiled=… attempt_entries=… exit_step_return=… gc_stress=…`)
 —, a reading beside the measurements (ADR-036 E.5) and what
-`scripts/check.sh`'s JIT gates read to know a run's settings took effect, nothing a program
-observes.
+`scripts/check.sh`'s JIT gates read to know a run's settings took effect and, since slice
+WS-J3b3, that its attempts ran compiled (`attempt_entries`), nothing a program observes.
 
 ## 3. Each command's own options
 

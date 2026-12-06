@@ -766,6 +766,17 @@ trampoline as the other helpers are —, so both architectures compile both mode
 `mt_jit::COMPILES_IN_ATTEMPT` is gone, and `run_in_attempt` runs `run_jit::<InAttempt>` with the
 session's JIT on and outside Level 0.
 
+*Read by WS-J3b3* (2026-12-06, on the release machine under D55's rule; RESULTS.md's "J3b: the JIT
+on inside attempts (WS-J3b3)", its notes below): with the JIT on, `Plain`'s loop inside one attempt
+runs in 0.312 of its time before J3b, which ran attempts interpreted, and the compiler in 0.529; the
+JIT's gain inside an attempt is 3.23× and 1.90×, against 3.5× and 2.0× outside (J1c): close to the
+gain outside, and short of the 4.1× bound above, which the ownership test's cost set before J3a made
+it cheap. An attempt's own cost under the JIT is 9.4 % and 5.9 % of the loop outside (57 ns an
+iteration on `Plain`'s, 34 ns under the interpreter): the primitives' sends in the attempt's mode,
+the inline compares and window tests; the window took 99.975 % and 99.80 % of the owned stores.
+`tx_costs`' attempts of 1 000 operations read 0.32 to 0.67 of their time before; an empty
+transaction reads 1.073, an entry into compiled code and an exit at its return each attempt.
+
 **D.4 Level 0 (J4).** Two ways:
 
 - (a) the `Level0` continuation mode compiled as `Plain` with its additions out of line — a send's
@@ -938,7 +949,7 @@ correctly within the slice, WS-J0C reports what it has, and the go/no-go reads m
 | WS-J0C | The spike (E) and C.5's macOS probe | M | the release machine: at most three holds | nothing beyond this record |
 | J1 | `Plain` on arm64 behind `--jit on` or `off` (off by default) and `MANYTALK_JIT`; `mt-jit` with G1's arm64 encoder and A.5's templates; the region through `mt-platform` (C.2, C.4); B's mechanisms and tests; the differential, the exit stress, GC stress and the bypass test in `scripts/check.sh`; the flag-off guard rows at two layouts and the rows with the JIT on; `docs/cli.md`; the amendments below. In three parts: J1a the crate, `mt-core`'s stack and the frame record (B.10), the region, `run_jit` with its entry points, the templates without sends (every send an exit); J1b inline caches, linked frames and returns, the closures' activations, the region's flush (A.4); J1c the oracle, the stresses, the gates and the readings | J1a M, J1b M to L, J1c M: together L to XL, above the engine plan's first estimate (L) | the release machine; quiet holds for the readings | decided by D164 (questions 1 and 5: the generator, the crates, the foreign functions) |
 | J2 | x86-64: its templates and encoder; Windows' region (C.3) and its views (B.7); Windows on arm64 kept compiling; the gates on Windows with the JIT on | M to L | the administrator's Windows machine: a build and suite visit (about two hours) and a readings visit (about three hours), each told a day ahead (D169: an untimed visit whenever the machine is available, the administrator told while it runs; the readings visit on a reserved machine); the Linux machine optional, untimed, for the x86-64 templates' tests | the visits |
-| J3 | The ownership test made cheap (a fifth of an attempt's time, WS-J0A), then the `InAttempt` mode compiled (D.3) | L | the release machine; its Windows run within J2's or J5's visit | question 3 |
+| J3 | The ownership test made cheap (a fifth of an attempt's time, WS-J0A), then the `InAttempt` mode compiled (D.3). *Built in four parts*: WS-J3a the test, WS-J3b1 the mode on arm64, WS-J3b2 on x86-64, WS-J3b3 the gates and the readings (`Plain`'s loop inside an attempt in 0.312 of its time with the JIT on before J3b, the compiler 0.529; the notes of each) | L | the release machine; its Windows run within J2's or J5's visit (J3b2's build and suite visit; the x86-64 readings with the JIT on in J5's) | question 3 |
 | J4 | Level 0: D.4 (b) recorded with its test, or D.4 (a) | S for (b), M to L for (a) | the release machine | question 3 |
 | J5 | The default's go/no-go: both release gates with the JIT on, §34.4's baseline with the JIT on and off, the release (a minor version) | M | the release machine; the administrator's Windows machine for its gate (about a day) | question 2; the go/no-go; the release |
 
@@ -3121,3 +3132,71 @@ the one above 1.03 a twin outside an attempt at one layout (`SharedStorage` read
 the empty transaction inside 0.971 and 1.004. The directory was removed at 04:34, nothing left
 running. The readings' arms precede the fifth and sixth commits, which change a test and the records
 alone.
+
+## Implementation notes (slice WS-J3b3: the gates and the readings with attempts, 2026-12-06)
+
+F's J3, its last part (D.3), the third of three (J3b1 arm64 and its tests, J3b2 x86-64, J3b3 the
+gates and the readings). Built on the branch `ws-j3b3` from main 010ddc1d, the design's §7.5 and
+§8 (WS-J3b1's design note). **No crate code changes**: `scripts/check.sh`, `tools/level0_diff.py`
+and its tests, and the records; so no flag-off guard rows (J3b1's and J3b2's stand, none flagged),
+and the readings' J3b arm is main 010ddc1d itself.
+
+**The gates** (`scripts/check.sh`, the JIT's pairing). Each of the four suites' runs — the
+differential's image suite, the soak's selection, the stress lane's and the verifying binary's —
+must count `attempt_entries` 1 or more (`--jit-count FILE attempt_entries 1`), so that a suite
+whose attempts ran interpreted, whose transaction suites would then agree with the oracle and say
+nothing of `InAttempt` code, fails; `level0_diff.py` names such a count as attempts run
+interpreted, not as a setting dropped. *Shown failing* (a scratch build of 010ddc1d whose
+`run_in_attempt` takes the attempt's interpreter under a seeded variable, never committed): the
+parallel lane's command ran 2 139 tests, every outcome the oracle's, `compiled=18 704`,
+`entries=6 403 023`, `attempt_entries=0`, and the pairing with the gate failed with that one
+disagreement. `tools/tests/test_level0_diff.py` keeps a hand-edited stats line at
+`attempt_entries=0` failing the count and check.sh asking it of the four runs.
+
+**The rows** (`tools/level0_diff.py`'s `JIT_ROWS`). Five rows inside an attempt: `attempt-Plain`,
+`attempt-loop` and `attempt-SmallInteger` in WS-J0A's form — the row's temporaries, setup, loop,
+check and final state inside one `Transaction atomic:`, the objects allocated inside —;
+`attempt-older`, `Plain`'s loop over an Array, an `OrderedCollection` and an outer temporary made
+before an attempt that commits (its stores through the store helper and the undo log); and
+`attempt-abort`, the same aborted by `ZeroDivide` caught outside it, the doit checking and
+answering the restored state (`m` 0, the Array's slots nil, the collection 1 to 10). Each runs
+under `--reference` and every configuration of `JIT_ROW_CONFIGURATIONS` (one worker, the default,
+the exit stress, a 16K code budget, GC stress without the frozen code region), and each of their
+runs with the JIT on must also count `attempt_entries` above 0. On 010ddc1d all 25 runs answer
+the oracle's state; on main ca011c3f, whose attempts ran interpreted, every run of `attempt-loop`
+with the JIT on is reported. *Shown failing* (the scratch build, a second seeded variable under
+which the window's test emits nothing, so that every owned store is made inline without its undo
+entry, as J3b1's seed S2): `attempt-abort` fails under all five configurations (the restored state
+wrong: `m` 20 000 for 0, the collection 19 991 to 20 000 for 1 to 10), while `attempt-older` and
+`attempt-Plain`, whose attempts commit, agree — which is why the abort row is there. The tool's
+tests: the attempt rows are the rows' loops, the stand-in's seeded wrong answer of the aborted
+attempt is the one disagreement, and a stand-in whose attempts run interpreted is reported for
+every run of every attempt row and no other row.
+
+**The readings** (RESULTS.md's "J3b: the JIT on inside attempts (WS-J3b3)"; the plan, its rows,
+ratios and rules fixed in the slice's records at 08:15, before any number). Main ca011c3f against
+main 010ddc1d, release builds of `git archive`s at L0, each with its own image, one worker, the JIT
+off and on, a warm-up and seven rounds alternating. One hold, booked for 08:40: another session's
+idle image server (a median of 1.2 % of one core through the lock, 4.2 % through the slot) and the
+system's monitors held the readings at 5.1 to 6.5 % (one at 14.5 %); 60 s ran below 5 % at 08:50:48,
+so the hold ran under D55's rule, the lock from 08:50:48 to 09:04:41, the floor's median 3.12 %,
+every row read. The untimed counts first: 16 and 608 methods compiled for attempts, 138 220 and
+109 284 entries into their code, 524 of 2 136 389 and 1 205 of 606 446 owned stores through the
+helper (the window's hit rate 99.975 % and 99.80 %), no exit of the code epoch's. The rows:
+
+- WS-J0A's attempt rows, J3b on against before J3b on: `Plain`'s loop 0.312 (2 123 → 663 ms), the
+  compiler 0.529 (1 159 → 613 ms); the JIT's gain inside an attempt 3.23× and 1.90× (D.3 above).
+- `Plain` and the compiler outside attempts, the JIT on: 1.000 and 1.005.
+- `tx_costs`' rollback and detection sections: inside an attempt 0.322 to 0.674 for the rows of
+  1 000 operations; outside 0.990 to 1.025 but one; with the JIT off 0.990 to 1.017.
+- **Two rows above 1.03, flagged to the integrator by the rule:** the empty transaction inside,
+  1.073 (1.056 in the command's first run; 40 to 53 ns an attempt over about 720), where J3b
+  enters compiled code once an attempt and the block's return into `atomic:`'s frame exits
+  (`attempt_entries` 400 000, `step_return` 400 007, `interpreted` 800 011: untimed, after the
+  hold), the price of compiling an attempt that does nothing; and `SharedStorage` write's twin
+  outside any attempt, 1.062 (1.037; 4.5 to 7.5 ns a write), where both binaries count the same
+  entries, helper sends and exits, so the same path reads slower, not looked into further (D75).
+
+The x86-64 readings with the JIT on are J5's visit's. **The checks** (targeted, D137): the tool
+tests (`test_level0_diff.py`, 28), `tools/docs_check.py`, `tools/cli_doc_check.py`, and the rows on
+the release binary (above).

@@ -241,6 +241,27 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `tx_costs`' attempts' sections, the slice against main at two layouts): no row above 1.03 at
   both, `Plain` 0.997 and 1.005 (RESULTS.md's "J3b2: the flag-off guard rows on the
   administrator's Windows machine (WS-J3b2)").
+- **The JIT's gates ask for attempts run compiled, five rows run inside attempts, and the readings
+  with the JIT on inside attempts** (ADR-036 D.3 and F's J3, its last part; slice WS-J3b3).
+  `scripts/check.sh`'s JIT gates fail a suite run — the differential's image suite, the soak's
+  selection, the exit stress's and the verifying binary's — whose attempts entered no compiled
+  code (`MANYTALK_JIT_STATS`' `attempt_entries` at least 1 in each). `tools/level0_diff.py rows`
+  gains `attempt-Plain`, `attempt-loop` and `attempt-SmallInteger` (the rows' loops inside one
+  `Transaction atomic:`, their objects allocated inside), `attempt-older` (stores into objects and
+  an outer temporary made before the attempt) and `attempt-abort` (the attempt aborted by an error
+  caught outside it, the restored state answered), each against `--reference` under every JIT
+  configuration (one worker and the default, the exit stress, a 16K code budget, GC stress), each
+  run with the JIT on entering compiled attempt code. Shown failing with seeded builds, never
+  committed: attempts kept interpreted pass every outcome of the image suite and fail the count;
+  every owned store made inline without its undo entry fails `attempt-abort` under every
+  configuration. The readings (RESULTS.md's "J3b: the JIT on inside attempts (WS-J3b3)", the
+  release machine under D55's rule, one worker): with the JIT on, `Plain`'s loop inside one
+  attempt runs in 0.312 of its time before J3b and the compiler in 0.529 — the JIT gaining 3.2×
+  and 1.9× inside an attempt, against 3.5× and 2.0× outside —, the code outside attempts as
+  before (1.000, 1.005), `tx_costs`' attempts of 1 000 operations in 0.32 to 0.67 of their time;
+  two rows above the rule's 1.03, flagged: the empty transaction (1.073, an entry into compiled
+  code and an exit an attempt) and `SharedStorage` write outside an attempt (1.062, the same work
+  counted on both builds). No crate code changed.
 
 ### Changed
 
