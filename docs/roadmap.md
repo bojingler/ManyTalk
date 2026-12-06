@@ -108,6 +108,11 @@ each):
   J5's first hold, no regression among them. Each body is now sized to its nominal 10 µs or 100 µs
   in the arm being read, the ratified numbers unchanged, and `tools/baseline_check.py` refuses a
   check whose body strays by more than 10 %.
+- **J5's go** (D172, WS-J5c): the JIT stays on by default. The §34.4 scaling checks bind with the
+  JIT off, `tools/baseline_check.py --with-benches` rerunning them so, and the JIT-on readings
+  stand beside them: G.5 7.20× (10.19× off), Q.2 8.31× (8.66×), D38 3.23× (2.93× in the bench row
+  step 5 reruns). D38's criterion is 2.5× for the 0.8 series, by its own rule; G.5's JIT-on reading
+  and a callback's cost with the JIT (1.2–1.3 of its time) are 0.8.0's known limits.
 - **Level 0 stays interpreted under the JIT** (WS-J4, D164 (3)): `--level0` beside `--jit on` runs
   no compiled code, recorded with two tests that read the JIT's own counts at zero.
 - **Fixes:**
@@ -140,10 +145,10 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | the candidate on `main` (WS-J5a, WS-W7, WS-J5b); both gates and the baseline next | the administrator's go/no-go and the release (D164 (2)) |
+| 1 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | go decided (D172); the Windows gate passed, the baseline and the Mac gate on the candidate next | the administrator's acceptance and the release |
 | 2 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
 | 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
-| 4 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
+| 4 | The tuning after the collector and the JIT, D38's 5× again among it (an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
 | 5 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
 | 6 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
 | 7 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
@@ -153,8 +158,8 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 - **Its constraints:** the engine plan's section 3.
   - The reference executor stays the interpreter and the oracle (`--reference` with `--jit on`
     is a usage error).
-  - The candidate turns the JIT on by default under the parallel executor; the default ships
-    only with J5's go (D164 (2)), and a no-go reverts it as ADR-036's notes of WS-J5a list.
+  - The JIT is on by default under the parallel executor (D164 (2), J5's go D172); the §34.4
+    checks bind with it off.
   - `Plain` comes first, transactions (J3) before the default is switched on, and Level 0 stays
     interpreted (D164 (3)).
 - **Its sizes:** J5 M (J2, J3 and J4 are done).
@@ -164,6 +169,10 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   - nothing ships for Linux.
 - **A release behind the flag** is possible now that J2 is done (D164 (3)'s first part). Whether to
   make one is the administrator's decision.
+- **The next JIT slice (D172):** each element of a parallel collection starts interpreted and
+  enters compiled code through 6 helper sends and 3 entries, about 0.9 µs on one worker and 1.35
+  of the interpreter's operation on 15 workers, so G.5 reads 7.20× with the JIT on; a callback's
+  entry and exit cost about 0.1 µs. Both are to come down before the checks bind the JIT on.
 - **Levers after J1, each a bounded look (D75):**
   - the frozen region's addresses in code;
   - the method cache kept across collections for the region's entries (ADR-033 H.7: not taken
