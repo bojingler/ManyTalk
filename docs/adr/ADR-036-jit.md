@@ -582,6 +582,14 @@ ADR-003's and ADR-007's amendments).
 - *Refused, the JIT is off*: where the system refuses executable memory — `MAP_JIT` under a hardened
   runtime without the entitlement, a Windows process under ACG (C.3) —, the session runs interpreted
   with one notice and no retry, as with `--jit off`.
+  *Since slice WS-J5a* (the JIT on by default under the parallel executor, D164 (2)): the notice is
+  given where the session asked for the JIT (`--jit on`, `MANYTALK_JIT=on`) or where the build is
+  one that makes regions (`mt_platform::JIT_BUILT`: macOS on arm64, Windows on x86-64), so that the
+  refusal is the system's; where the build makes none (Linux, macOS on x86-64, Windows on arm64)
+  the default runs interpreted without it (D164 (5): a property of the build, not a refusal). The
+  region is then made by every parallel session that does not opt out: 64 MiB of address space and
+  the trampolines' 4 KiB on macOS, committed as code is written, and on Windows a section the system
+  charges to the commit limit whole when it is made (C.3 as built by WS-J2a: `SEC_COMMIT`).
 
 **C.2 macOS on arm64** (Apple's documentation, read on 2026-12-01).
 
@@ -800,6 +808,10 @@ JIT is off stays where the system gives no code region). The tests that say so r
 JIT's own counts: `mt-interp`'s `jit::a_level0_session_runs_no_compiled_code` and `manytalk`'s
 `jit::a_level0_session_with_the_jit_on_runs_no_compiled_code`. (a) stays open for later.
 
+*Beside the default* (slice WS-J5a): a `--level0` session of the parallel executor, the JIT on by
+default, runs as one with `--jit on` beside the flag — its region made, nothing compiled, no notice
+of its own —, and `manytalk`'s test reads its counts at zero under the default too.
+
 ### E. The spike (item 6; slice WS-J0C)
 
 **E.1 What it compiles.** arm64, the `Plain` mode, A.5's instructions as far as the eight `interp`
@@ -951,7 +963,7 @@ correctly within the slice, WS-J0C reports what it has, and the go/no-go reads m
 | J2 | x86-64: its templates and encoder; Windows' region (C.3) and its views (B.7); Windows on arm64 kept compiling; the gates on Windows with the JIT on | M to L | the administrator's Windows machine: a build and suite visit (about two hours) and a readings visit (about three hours), each told a day ahead (D169: an untimed visit whenever the machine is available, the administrator told while it runs; the readings visit on a reserved machine); the Linux machine optional, untimed, for the x86-64 templates' tests | the visits |
 | J3 | The ownership test made cheap (a fifth of an attempt's time, WS-J0A), then the `InAttempt` mode compiled (D.3). *Built in four parts*: WS-J3a the test, WS-J3b1 the mode on arm64, WS-J3b2 on x86-64, WS-J3b3 the gates and the readings (`Plain`'s loop inside an attempt in 0.312 of its time with the JIT on before J3b, the compiler 0.529; the notes of each) | L | the release machine; its Windows run within J2's or J5's visit (J3b2's build and suite visit; the x86-64 readings with the JIT on in J5's) | question 3 |
 | J4 | Level 0: D.4 (b) recorded with its test, or D.4 (a) | S for (b), M to L for (a) | the release machine | question 3 |
-| J5 | The default's go/no-go: both release gates with the JIT on, §34.4's baseline with the JIT on and off, the release (a minor version) | M | the release machine; the administrator's Windows machine for its gate (about a day) | question 2; the go/no-go; the release |
+| J5 | The default's go/no-go: both release gates with the JIT on, §34.4's baseline with the JIT on and off, the release (a minor version). *The candidate built by slice WS-J5a*: `--jit` on by default under the parallel executor (the reference executor, every command's default executor, still never compiling), C.1's notice where the JIT was asked for or a system refused, `scripts/check.sh`'s interpreter runs under the parallel executor stated `--jit off`, the release gate for 0.8.0 run as it ships with three `--jit off` runs beside, and the cut, version 0.8.0 (its notes below) | M | the release machine; the administrator's Windows machine for its gate (about a day) | question 2; the go/no-go; the release |
 
 *The order* (D164, question 7): T0's slice first, then WS-J0C, then J0's go/no-go (the
 administrator's, on E.6's statuses); J1a, J1b, J1c in turn; J2 after J1b, once the templates' shape
@@ -3203,3 +3215,56 @@ layouts in J5's hold (the integrator, after the slice's review).
 The x86-64 readings with the JIT on are J5's visit's. **The checks** (targeted, D137): the tool
 tests (`test_level0_diff.py`, 28), `tools/docs_check.py`, `tools/cli_doc_check.py`, and the rows on
 the release binary (above).
+
+## Implementation notes (slice WS-J5a: the default's candidate, 2026-12-06)
+
+The candidate J5's go/no-go reads (F's J5 row; D164 (2)), on main 11d9dd59, the design note
+approved by the integrator at about 11:30 with four answers, built from 11:30 on.
+
+**The default.** `session::DEFAULT_JIT` is true: `--jit` defaults to `on` wherever the parallel
+executor runs (`--parallel`, `--workers N`), `--jit off` and `MANYTALK_JIT=off` the opt-outs, the
+option before the environment. `RuntimeOptions::jit()` is unchanged (`is_parallel()` and the
+option, else the environment, else the default), and so is B.8: every session command's default
+executor is the reference executor, which never compiles, so a plain `manytalk run`, `test`,
+`serve` or `mcp` stays interpreted, without an error or a notice, and so does the Claude Code
+plugin's server (no runtime option, D170); only an explicit `--jit on` beside it is the usage
+error. Whether the parallel executor should become the default executor is outside D164 (the
+integrator's answer (a)), and unchanged. Level 0 beside the default runs as with `--jit on` beside
+it (D.4 above).
+
+**The notice** (C.1 as amended above; the integrator's answer 1). `session::jit_refusal_reported
+(asked, built)`, a pure function, decides: the notice when the session asked for the JIT
+(`RuntimeOptions::jit_asked`: `--jit on` or `MANYTALK_JIT=on`) or when the build makes regions
+(`mt_platform::JIT_BUILT`: macOS on arm64, Windows on x86-64), so that a refusal there — ACG, a
+hardened runtime without the entitlement — is reported under the default too; silent under the
+default on a build that makes none (Linux, macOS on x86-64, Windows on arm64), where a line on
+every parallel session would speak of the build, not of a refusal.
+
+**The memory** (the integrator's answer (b)). Every parallel session now makes C.1's region unless
+it opts out: `MANYTALK_JIT_CODE_BUDGET` (64 MiB by default) of address space and 4 KiB of
+trampolines; on macOS committed as code is written, on Windows one `SEC_COMMIT` section mapped
+twice, charged to the commit limit whole when it is made. `docs/cli.md` ("The JIT") and the
+CHANGELOG name it, `--jit off` the way out.
+
+**The lanes.** `scripts/check.sh`: the interpreter's runs under the parallel executor state
+`--jit off` (the whole suite in the quiet tail, the verifying binary's three runs at 15 workers),
+the JIT's gates `--jit on` as before, the Level 0 legs and the Rust tests the default; the JIT's
+settings unset at the start. The release gate for 0.8.0 (`docs/conformance.md`, "The gate with the
+JIT on"): every parallel run that states nothing runs with the JIT — stage 6's soak and
+fault-injection soak among them, the first runs of fault injection with the JIT on —, three runs
+state `--jit off` (1 `stage6-soak-jit-off` over min(N, 100) seeds, the integrator's answer 2; 2
+`fixpoint-jit-off`; 3 `statement-parallel-jit-off`), and 3 `jit-default` reads
+`MANYTALK_JIT_STATS` to show that the default compiled where the JIT compiles.
+
+**G.5's bodies under the JIT** (the integrator's answer (c); step 5 unchanged). `--with-benches`
+reruns `family_costs --only scaling` through `manytalk run --workers n`, which now runs the JIT.
+G.5's bodies are fixed iteration counts (L = 50, "10 µs" as the interpreter ran it), so under the
+JIT each body is shorter, the fixed costs of a fork, a transaction or a join weigh more, and the
+8×, 7× and 5× ratios may read lower without any regression; a reading below its threshold under
+the JIT is read against the same row with `MANYTALK_JIT=off` (the baseline's off arm) before it is
+called a regression.
+
+**The cut** in the same slice, separate commits in the order the integrator set (answer 3): the
+switch (this ADR's amendments above, `docs/cli.md`, the guide, the skills), the lanes, the gate,
+the version 0.8.0, the CHANGELOG's `[0.8.0]` and the README — so that a no-go is a revert of the
+switch's commit and one line of the CHANGELOG and the README.

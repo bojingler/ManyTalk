@@ -233,7 +233,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
 | `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
 | `--gc-frozen-code on\|off` | `on` or `off` | `on` (since slice WS-FC4; D136) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)) | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
-| `--jit on\|off` | `on` or `off` | `off` (until slice J5; D164 (2)) | `MANYTALK_JIT` | all four and `mcp`, `on` under the parallel executor alone | use, an experiment | Whether the session runs bytecodes as compiled code between sends, arm64 on macOS and x86-64 on Windows, inside a transaction's attempt too ([the JIT](#the-jit)); beside `--level0` (either form) accepted, and nothing compiled | [ADR-036](adr/ADR-036-jit.md); D164, D167 |
+| `--jit on\|off` | `on` or `off` | `on` under the parallel executor (since slice WS-J5a, the candidate of J5's go/no-go; D164 (2)); the reference executor, every command's default, never compiles | `MANYTALK_JIT` | all four and `mcp`, `on` under the parallel executor alone | use | Whether the session runs bytecodes as compiled code between sends, arm64 on macOS and x86-64 on Windows, inside a transaction's attempt too ([the JIT](#the-jit)); `off` the opt-out; beside `--level0` (either form) accepted, and nothing compiled | [ADR-036](adr/ADR-036-jit.md); D164, D167 |
 | `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once; the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling, and the frozen code region's words, about 16 MiB, above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
 
 ### Executors, seeds and the clock
@@ -586,12 +586,22 @@ then no longer carries —; the rule step at the stop's end holds it within the 
 ### The JIT
 
 **`--jit on|off`** ([ADR-036](adr/ADR-036-jit.md); the administrator's decisions D164 and D167;
-slices WS-J1a and WS-J1b) says whether the session runs compiled code. Without it
-`MANYTALK_JIT=on|off`, then `off`; another word is a usage error, exit status 2. `run`, `test`,
-`serve`, `verify --fixpoint` and `mcp` take it, before the command or after it.
+slices WS-J1a, WS-J1b and WS-J5a) says whether the session runs compiled code. Without it
+`MANYTALK_JIT=on|off`, then **`on` under the parallel executor**; another word is a usage error,
+exit status 2. `run`, `test`, `serve`, `verify --fixpoint` and `mcp` take it, before the command or
+after it.
 
-- **`off`**, the default until slice J5's go/no-go (D164 (2)): the interpreter alone.
-- **`on`**: a process outside transactions and Level 0 (the `Plain` mode, ADR-036 D.1) runs each
+**What "on by default" means** (D164 (2); slice WS-J5a, the candidate of J5's go/no-go). Every
+session command's default executor is still the reference executor, which never compiles: a plain
+`manytalk run`, `test`, `serve` or `mcp` stays interpreted, and so does the Claude Code plugin's
+server. The JIT comes with the parallel executor — `--parallel` or `--workers N` —, where it is on
+unless `--jit off` or `MANYTALK_JIT=off` says otherwise. Under either Level 0 form nothing is
+compiled (below).
+
+- **`off`**: the interpreter alone; the opt-out under the parallel executor, the way back for a
+  workload the JIT does not suit and the way to spare its memory (below). Until slice WS-J5a it was
+  the default.
+- **`on`**, the parallel executor's default: a process outside transactions and Level 0 (the `Plain` mode, ADR-036 D.1) runs each
   method and block, at its first activation, as arm64 code compiled from its bytecodes, on the
   interpreter's own frames, so that every exit leaves an interpreter frame and the interpreter
   takes over there (B.1). Compiled code runs temporaries, instance variables through the access
@@ -609,23 +619,34 @@ slices WS-J1a and WS-J1b) says whether the session runs compiled code. Without i
   variable or an outer temporary of an object the innermost attempt or `atomicNested:` layer
   allocated in place, and into any other through the interpreter's store, which records the old
   contents for a rollback; its sends go through their inline caches or the interpreter's own send
-  in the attempt's mode. **`on` needs
+  in the attempt's mode. **An explicit `on` needs
   the parallel executor** (`--parallel` or `--workers N`): with the reference executor, the default
   or `--reference`, it is a usage error ("`--jit on` needs the parallel executor …"), since the
   reference executor stays the interpreter and the oracle (B.8); there `MANYTALK_JIT=on` is
-  ignored. **Level 0 stays interpreted** (D.4 (b), D164; slice WS-J4): beside `--level0` or
+  ignored, and the default asks for nothing. **Level 0 stays interpreted** (D.4 (b), D164; slice WS-J4): beside `--level0` or
   `--level0=broad` the session runs with no compiled code and no notice of its own — every
   process of a Level 0 session runs in Level 0's modes, which the JIT does not compile, or in an
-  attempt, which runs interpreted under Level 0 —, and `MANYTALK_JIT_STATS` counts `compiled=0`; where the system gives no code region
-  (Linux, for one; below) the notice that the JIT is off still appears.
+  attempt, which runs interpreted under Level 0 —, and `MANYTALK_JIT_STATS` counts `compiled=0`; the
+  notice that the JIT is off follows the rule below.
 
 What it changes for a program: nothing it may observe — the answers, the exceptions and the step
 counts are the interpreter's (B.3) — but its speed. The JIT compiles on macOS on arm64 and, since
-slice WS-J2a, on Windows on x86-64. Where the system gives no executable memory — Windows on
-arm64, macOS on x86-64 or Linux in this release, a binary re-signed with the hardened runtime and
-no `allow-jit` entitlement (C.5 item 6), or a Windows process whose Arbitrary Code Guard prohibits
-dynamic code (C.3) — the session runs interpreted, with one notice on standard error
-(`manytalk: the JIT is off: …`; C.1). The code
+slice WS-J2a, on Windows on x86-64. Where the session gets no executable memory it runs
+interpreted. **The notice** `manytalk: the JIT is off: …` (C.1), once a process on standard
+error, says so where a system refuses it — a binary re-signed with the hardened runtime and no
+`allow-jit` entitlement (C.5 item 6), a Windows process whose Arbitrary Code Guard prohibits dynamic
+code (C.3) —, under the default too; where this release builds no JIT — Windows on arm64, macOS on
+x86-64, Linux — it appears only when the session asked for the JIT (`--jit on`, `MANYTALK_JIT=on`),
+and the default runs interpreted without a word (D164 (5); slice WS-J5a).
+
+**Its memory.** A session that runs the JIT — every parallel session by default since slice
+WS-J5a — makes its code region before anything runs: `MANYTALK_JIT_CODE_BUDGET` (64 MiB by
+default) of address space and 4 KiB of trampolines. On macOS the pages are committed as code is
+written. On Windows the region is one section backed by the paging file and mapped twice, writable
+and executable, and the section is charged to the commit limit whole when it is made: about 64 MiB
+of commit charge per parallel session, beside the heap's (ADR-034 C.6). `--jit off` (or
+`MANYTALK_JIT=off`) makes no region; a smaller `MANYTALK_JIT_CODE_BUDGET` makes a smaller one, at
+the price of more flushes. The code
 lives in one region per process (C.1), shared by the workers — a method is compiled once, by the
 first worker that runs it (A.3) —, under a code budget: **`MANYTALK_JIT_CODE_BUDGET`**, a size
 with `K`, `M` or `G` (powers of 1024) from `16K` to `1G`, `64M` by default (A.4; another value is
@@ -1036,8 +1057,8 @@ Code](claude-code.md)), with `--watch` its `watch` option, `--browser` its `brow
 since slice WS-MV8, `--writer` its `writer` option. It passes no runtime option and has no option
 for one (the administrator's decision D170), so the plugin's session runs the **reference
 executor**: one worker serves every process, task scope, parallel collection and actor of the
-image, every scheduling decision drawn from seed 1, and `--jit on` is not available there ([the
-JIT](#the-jit)); `image_info` names the executor and its workers (`executor` `reference`,
+image, every scheduling decision drawn from seed 1, and the JIT does not run there: the reference
+executor never compiles, and `--jit on` beside it is a usage error ([the JIT](#the-jit)); `image_info` names the executor and its workers (`executor` `reference`,
 `workers` 1; `parallel` and the count under `--parallel` or `--workers N`). The parallel
 executor, and with it the JIT, is a `.mcp.json` entry of one's own that passes `--parallel` or
 `--workers N` ([Developing applications with Claude
@@ -1272,7 +1293,7 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_GC_PLACEMENT` | `--gc-placement` | all four sessions | Reported and ignored | ADR-032 D.3 |
 | `MANYTALK_GC_COMPACT` | `--gc-compact` | all four sessions | Reported and ignored (`budget` too since slice WS-RC2d) | ADR-034 B.1, B.3 |
 | `MANYTALK_GC_FROZEN_CODE` | `--gc-frozen-code` | all four sessions and `mcp` | Reported and ignored | ADR-033 H.3 |
-| `MANYTALK_JIT` | `--jit` | all four sessions and `mcp`, under the parallel executor | Reported and ignored | ADR-036 B.1, B.8 |
+| `MANYTALK_JIT` | `--jit` | all four sessions and `mcp`, under the parallel executor (`off` its opt-out from the default `on`, since slice WS-J5a; ignored under the reference executor) | Reported and ignored | ADR-036 B.1, B.8 |
 | `MANYTALK_JIT_STRESS=exit` | — | all four sessions and `mcp` with the JIT on | Any other value is reported and ignored | ADR-036 B.1 |
 | `MANYTALK_JIT_CODE_BUDGET` | — | all four sessions and `mcp` with the JIT on | Reported and ignored (the default, `64M`) | ADR-036 A.4 |
 | `MANYTALK_JIT_STATS` | — | every command | A file it cannot append to is reported on standard error; unset, nothing is collected | ADR-036 E.5 |

@@ -171,6 +171,23 @@ and the macOS build does not know it.
 The heap sizes itself under a ceiling, and its collector copies with several threads: section 13
 says how, with the runtime options `--heap-limit`, `--heap-fixed` and `--gc-threads`.
 
+**The executor and the JIT.** `run`, `test`, `serve` and `mcp` run the **reference executor** by
+default: one worker, every scheduling decision drawn from a seed, and no compiled code, so a plain
+`manytalk run` stays interpreted. `--parallel` (the cores less one) or `--workers N` runs the
+**parallel executor**, and with it, on macOS on Apple Silicon and Windows on x86_64, the **JIT**:
+each method and block is compiled at its first activation into machine code on the interpreter's
+own frames, a loop of sends and arithmetic running in a third of its interpreted time or less;
+the answers are the interpreter's ([ADR-036](adr/ADR-036-jit.md)). `--jit off` is the opt-out,
+which also spares the code region's 64 MiB of address space — on Windows of commit charge — per
+session; with `--level0` nothing is compiled. [The command line](cli.md#the-jit) has the rules:
+
+```sh
+$ target/release/manytalk run --parallel --eval '| var n | n := 0. 1 to: 10000000 do: [ :i | n := n + i ]. n'
+50000005000000
+$ target/release/manytalk run --parallel --jit off --eval '| var n | n := 0. 1 to: 10000000 do: [ :i | n := n + i ]. n'
+50000005000000
+```
+
 ## 4. Change the corpus
 
 Every class is one Tonel file (`corpus/<Package>/<Class>.class.st`): an optional class comment as
@@ -343,7 +360,8 @@ Examples-ProgrammingModel.Example10InvocationPrivateCells>>testIndependentInvoca
 2 tests: 2 passed, 0 failed, 0 errors, 0 skipped (0.003 s, seed 1)
 ```
 
-`--parallel` runs the same tests under the parallel executor, `--seeds 1..100` once per seed.
+`--parallel` runs the same tests under the parallel executor — with the JIT, where it compiles
+(section 3) —, `--seeds 1..100` once per seed.
 `--coverage -o build/results.json` writes the results file that flips the rows of the conformance
 matrix (see [conformance.md](conformance.md)); the whole suite — about 1850 tests, those that need
 a build with the cargo feature `fault-injection` or the flag `--level0` (section 11) or

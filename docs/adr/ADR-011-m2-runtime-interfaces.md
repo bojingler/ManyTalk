@@ -4034,7 +4034,8 @@ fails it.
 
 ## Amendment (ADR-036 B.8: the reference executor runs no compiled code; slice WS-J1a, 2026-12-02)
 
-ADR-036 B.8 as built. `--jit on|off` joins the runtime options of A (off by default; `run`,
+ADR-036 B.8 as built. `--jit on|off` joins the runtime options of A (off by default until slice
+WS-J5a, below; `run`,
 `test`, `serve`, `mcp` and `verify --fixpoint`; `MANYTALK_JIT` when it is absent). The reference
 executor of A.1 stays the interpreter and the oracle: **`--jit on` with it — given as
 `--reference` or the default — is a usage error**, exit status 2 ("`--jit on` needs the parallel
@@ -4054,3 +4055,12 @@ the JIT's oracle in `scripts/check.sh`: its whole-suite run writes the results f
 selection, the exit stress, the verifying binary), and the workloads' and rows' oracle runs are
 `--reference` too. As the amendment says, `--jit on` beside `--reference` is the usage error, and
 `MANYTALK_JIT=on` leaves a reference run interpreted: its counts read `compiled=0`.
+
+**Since slice WS-J5a** (ADR-036 F, the administrator's decision D164 (2); 2026-12-06, the candidate
+J5's go/no-go reads). Under the parallel executor `--jit` defaults to `on` (`MANYTALK_JIT=off` or
+`--jit off` the opt-out); A.1's reference executor stays every command's default executor and runs
+no compiled code, so a session given neither `--parallel` nor `--workers N` is interpreted, without
+an error or a notice, and only an explicit `--jit on` beside it is the usage error above. C.1's
+notice that the JIT is off is given where the session asked for the JIT, or where a system the JIT
+is built for refused its region; where the build makes none (Linux, Windows on arm64) the default
+runs interpreted without it.

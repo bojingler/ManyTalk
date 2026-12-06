@@ -235,9 +235,11 @@ pub use transactions::{Arming, Export, ReservationSite, TxHooks};
 /// serial readiness, a policy and a debugging aid (§27.5: "limit speculative depth").
 pub const DEFAULT_SPECULATION_WINDOW: u32 = 16;
 
-/// The session's JIT setting off (ADR-036; [`World::jit_setting`]), the default.
+/// The session's JIT setting off (ADR-036; [`World::jit_setting`]): a world's own default, and the
+/// session's under the reference executor or `--jit off`.
 pub const JIT_OFF: u8 = 0;
-/// The JIT on (`--jit on`, `MANYTALK_JIT=on`).
+/// The JIT on (`--jit on`, `MANYTALK_JIT=on`, or the parallel executor's default since slice
+/// WS-J5a).
 pub const JIT_ON: u8 = 1;
 /// The JIT on with B.1's exit stress (`MANYTALK_JIT_STRESS=exit`): every entry point of compiled
 /// code exits once before it runs, and `run_jit` enters again at the same `pc`.
@@ -573,7 +575,8 @@ pub struct World {
     /// levelZero` answers summed.
     level0_counters: level0::SessionCounters,
     /// The session's JIT setting (ADR-036 B.1, B.9; slice WS-J1a; `--jit on|off`, `MANYTALK_JIT`,
-    /// off by default): [`JIT_OFF`], [`JIT_ON`] or [`JIT_STRESS`] (on, with B.1's exit stress,
+    /// off until the session enables it — the parallel executor's default since slice WS-J5a):
+    /// [`JIT_OFF`], [`JIT_ON`] or [`JIT_STRESS`] (on, with B.1's exit stress,
     /// `MANYTALK_JIT_STRESS=exit`). Set by the session before anything runs
     /// ([`World::enable_jit`]) and read once per quantum by `Interpreter::run_for`'s dispatch, one
     /// relaxed load beside [`World::level0`]'s.
@@ -854,11 +857,11 @@ impl World {
         self.level0.store(form as u8, Ordering::Relaxed);
     }
 
-    /// Turns the JIT on for the session (ADR-036 B.1; `--jit on`, `MANYTALK_JIT=on`), with B.1's
-    /// exit stress when `stress`, its code under `budget` bytes (A.4; `MANYTALK_JIT_CODE_BUDGET`,
-    /// [`mt_jit::REGION_BYTES`] by default), before anything runs: makes the session's code
-    /// region, or answers why the system refused it (C.1: the session then runs interpreted, and
-    /// the caller gives the one notice). The reference executor never compiles (B.8): its sessions
+    /// Turns the JIT on for the session (ADR-036 B.1; `--jit on`, `MANYTALK_JIT=on`, the parallel
+    /// executor's default since slice WS-J5a), with B.1's exit stress when `stress`, its code under
+    /// `budget` bytes (A.4; `MANYTALK_JIT_CODE_BUDGET`, [`mt_jit::REGION_BYTES`] by default), before
+    /// anything runs: makes the session's code region, or answers why the system refused it (C.1:
+    /// the session then runs interpreted, and the caller decides whether to give the one notice). The reference executor never compiles (B.8): its sessions
     /// do not call this, and a worker of one runs interpreted even so.
     pub fn enable_jit(&self, stress: bool, budget: usize) -> Result<(), mt_jit::Refused> {
         if self.jit_region.get().is_none() {

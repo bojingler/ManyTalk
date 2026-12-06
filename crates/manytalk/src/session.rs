@@ -506,9 +506,22 @@ fn env_gc_stress() -> Option<u32> {
     })
 }
 
-/// Whether a session runs compiled code when neither `--jit` nor `MANYTALK_JIT` says (ADR-036 F,
-/// D164 (2); slice WS-J1a): off until slice J5's go/no-go, `--jit on` the opt-in.
-pub const DEFAULT_JIT: bool = false;
+/// Whether a session of the parallel executor runs compiled code when neither `--jit` nor
+/// `MANYTALK_JIT` says (ADR-036 F, D164 (2)): off from slice WS-J1a, **on** since slice WS-J5a, the
+/// candidate J5's go/no-go reads, `--jit off` the opt-out. The reference executor — every session
+/// command's default executor — never compiles, whatever this says (B.8): a plain `manytalk run`,
+/// `test`, `serve` or `mcp` stays interpreted, and the JIT comes with `--parallel` or `--workers`.
+pub const DEFAULT_JIT: bool = true;
+
+/// Whether the session reports, on standard error, that the system gave no code region (ADR-036
+/// C.1, D164 (5); slice WS-J5a): where the session asked for the JIT (`asked`: `--jit on` or
+/// `MANYTALK_JIT=on`), or where this build makes regions (`built`, [`mt_platform::JIT_BUILT`]), so
+/// that the refusal is the system's (Arbitrary Code Guard, a hardened runtime). Silent where the
+/// JIT runs by default only and the build makes no region (Linux, Windows on arm64): a property
+/// of the build, not a refusal.
+pub fn jit_refusal_reported(asked: bool, built: bool) -> bool {
+    asked || built
+}
 
 /// `--jit on|off`'s and `MANYTALK_JIT`'s value (ADR-036 B.1; slice WS-J1a): `on` runs the `Plain`
 /// mode's bytecodes as compiled code where it can, `off` the interpreter alone.
@@ -718,9 +731,9 @@ pub struct RuntimeOptions {
     pub gc_frozen_code: Option<bool>,
     /// `--jit on|off` (ADR-036 B.1, F; slice WS-J1a; `None` by default): whether the session runs
     /// the `Plain` mode's bytecodes as compiled code where it can. Without it `MANYTALK_JIT`, then
-    /// [`DEFAULT_JIT`], off ([`RuntimeOptions::jit`]). Under the parallel executor alone: `--jit
-    /// on` with the reference executor is a usage error (B.8), and the environment's setting is
-    /// ignored there.
+    /// [`DEFAULT_JIT`], on since slice WS-J5a ([`RuntimeOptions::jit`]). Under the parallel
+    /// executor alone: `--jit on` with the reference executor is a usage error (B.8), and the
+    /// environment's setting is ignored there.
     pub jit: Option<bool>,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
@@ -890,10 +903,16 @@ impl RuntimeOptions {
     }
 
     /// Whether the session runs compiled code (ADR-036 B.1, B.8: the option first): under the
-    /// parallel executor `--jit`, else `MANYTALK_JIT`, else [`DEFAULT_JIT`]; under the reference
-    /// executor never.
+    /// parallel executor `--jit`, else `MANYTALK_JIT`, else [`DEFAULT_JIT`] (on since slice
+    /// WS-J5a); under the reference executor never.
     pub fn jit(&self) -> bool {
         self.is_parallel() && self.jit.or_else(env_jit).unwrap_or(DEFAULT_JIT)
+    }
+
+    /// Whether the session asked for the JIT itself (slice WS-J5a): `--jit on`, else
+    /// `MANYTALK_JIT=on` where `--jit` is absent — not the default ([`jit_refusal_reported`]).
+    pub fn jit_asked(&self) -> bool {
+        self.jit.or_else(env_jit) == Some(true)
     }
 
     /// Whether compiled code carries B.1's exit stress (`MANYTALK_JIT_STRESS=exit`).
@@ -1432,11 +1451,13 @@ impl Session {
         interp.set_ledger(Arc::clone(&ledger));
         // ADR-036 B.1, C.1 (slice WS-J1a): the session's JIT, its region made before anything
         // runs; where the system refuses executable memory the session runs interpreted, with one
-        // notice a process.
+        // notice a process — since slice WS-J5a, the JIT on by default, only where the session
+        // asked for it or the build makes regions (`jit_refusal_reported`).
         if options.jit()
             && let Err(refused) = interp
                 .world
                 .enable_jit(options.jit_stress(), options.jit_code_budget())
+            && jit_refusal_reported(options.jit_asked(), mt_platform::JIT_BUILT)
         {
             static NOTICE: std::sync::Once = std::sync::Once::new();
             NOTICE.call_once(|| errln!("manytalk: the JIT is off: {refused} (ADR-036 C.1)"));

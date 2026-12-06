@@ -7,7 +7,9 @@
 //! flushed many times, A.4) and four workers as under the reference executor; and an epoch
 //! advanced on one worker takes effect at another's compiled send. Where the system gives no
 //! executable memory the session runs interpreted (C.1), and the answers are the same. A session
-//! under either Level 0 form with the JIT on runs no compiled code (D.4 (b), slice WS-J4).
+//! under either Level 0 form with the JIT on runs no compiled code (D.4 (b), slice WS-J4). Since
+//! slice WS-J5a the JIT is on by default under the parallel executor alone (D164 (2)), and C.1's
+//! notice follows the session's asking.
 
 mod common;
 
@@ -255,9 +257,10 @@ fn stat(line: &str, name: &str) -> Option<u64> {
 /// reference executor's, and `MANYTALK_JIT_STATS`' line counts nothing compiled, entered or
 /// stepped by the JIT, on one worker and on four, for a doit that sends Level 0's candidates,
 /// `perform:`, creates processes (a future, `parallelCollect:`'s children) and runs a loop inside
-/// an attempt (`run_for`'s attempts' arm, which tests Level 0 itself: slice WS-J3b1). `--jit on`
-/// alone compiles the same doit where the JIT compiles (macOS on arm64, Windows on x86-64), the
-/// attempt's `InAttempt` code with it (slices WS-J3b1 and WS-J3b2).
+/// an attempt (`run_for`'s attempts' arm, which tests Level 0 itself: slice WS-J3b1), with `--jit
+/// on` and, since slice WS-J5a, under the default. `--jit on` alone compiles the same doit where
+/// the JIT compiles (macOS on arm64, Windows on x86-64), the attempt's `InAttempt` code with it
+/// (slices WS-J3b1 and WS-J3b2).
 #[test]
 fn a_level0_session_with_the_jit_on_runs_no_compiled_code() {
     let doit = "| a b | a := 30 factorial. b := 1071 gcd: 462. { a + b. [ (1 to: 3000) inject: 0 \
@@ -283,6 +286,9 @@ fn a_level0_session_with_the_jit_on_runs_no_compiled_code() {
         &["--workers", "1", "--level0=broad", "--jit", "on"],
         &["--workers", "4", "--level0", "--jit", "on"],
         &["--workers", "4", "--level0=broad", "--jit", "on"],
+        // Slice WS-J5a: the JIT on by default beside either form, interpreted alike.
+        &["--workers", "1", "--level0"],
+        &["--workers", "4", "--level0=broad"],
     ] {
         let (answer, line) = with_stats(args);
         assert_eq!(answer, want, "{args:?}");
@@ -376,4 +382,119 @@ fn gc_stress_is_reported_ignored_when_malformed_and_counted_when_in_force() {
     assert_eq!(out, "2000", "{err}");
     assert!(!err.contains("ignored"), "{err}");
     assert!(forced > 0, "{err}");
+}
+
+/// `manytalk <command> args… --image <the image>` with the `MANYTALK_JIT*` settings cleared and
+/// `env` set, its counts in a `MANYTALK_JIT_STATS` file of its own: its standard output trimmed,
+/// its standard error, its exit status and the stats line.
+fn session(command: &str, args: &[&str], env: &[(&str, &str)]) -> (String, String, i32, String) {
+    static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let stats = std::env::temp_dir().join(format!(
+        "manytalk-jit-default-{}-{}",
+        std::process::id(),
+        RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_file(&stats);
+    let mut cmd = common::manytalk_command();
+    cmd.arg(command)
+        .args(["--image", image().to_str().unwrap()])
+        .args(args)
+        .env_remove("MANYTALK_JIT")
+        .env_remove("MANYTALK_JIT_STRESS")
+        .env_remove("MANYTALK_JIT_CODE_BUDGET")
+        .env("MANYTALK_JIT_STATS", &stats);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let output = cmd.output().unwrap();
+    let line = std::fs::read_to_string(&stats).unwrap_or_default();
+    let _ = std::fs::remove_file(&stats);
+    (
+        String::from_utf8_lossy(&output.stdout).trim().to_string(),
+        String::from_utf8_lossy(&output.stderr).to_string(),
+        output.status.code().unwrap_or(-1),
+        line,
+    )
+}
+
+/// ADR-036 F, the administrator's decision D164 (2) (slice WS-J5a, the candidate J5's go/no-go
+/// reads): with neither `--jit` nor `MANYTALK_JIT`, the parallel executor runs the JIT — a loop and
+/// an attempt compiled and entered, where the JIT compiles (macOS on arm64, Windows on x86-64) —,
+/// while the reference executor, every command's default, runs none, with no error and no notice;
+/// `--jit off` and `MANYTALK_JIT=off` are the opt-outs, the option before the environment;
+/// `MANYTALK_JIT=on` beside the reference executor is ignored, as before. Where the JIT is not
+/// built the default runs interpreted without a word (D164 (5): `jit_refusal_reported`), and an
+/// explicit `--jit on` still gives C.1's notice. `manytalk test` takes the same default.
+#[test]
+fn the_default_compiles_under_the_parallel_executor_alone() {
+    let doit = "| var s | s := 0. 1 to: 3000 do: [ :i | s := s + i ]. \
+                { s. Transaction atomic: [ | var t | t := 0. 1 to: 3000 do: [ :i | t := t + i ]. t ] }";
+    let built = cfg!(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    ));
+    let want = "#(4501500 4501500)";
+    let eval = |args: &[&str], env: &[(&str, &str)]| {
+        session("run", &[args, &["--eval", doit]].concat(), env)
+    };
+    let quiet = |stderr: &str, what: &str| {
+        assert!(!stderr.contains("the JIT is off"), "{what}: {stderr}");
+        assert!(!stderr.contains("panicked"), "{what}: {stderr}");
+    };
+    // The parallel executor's default: compiled where built, silent where not.
+    for args in [&["--workers", "1"][..], &["--parallel"]] {
+        let (answer, stderr, status, line) = eval(args, &[]);
+        assert_eq!((answer.as_str(), status), (want, 0), "{args:?}: {stderr}");
+        quiet(&stderr, &format!("{args:?}"));
+        if built {
+            for name in ["compiled", "entries", "attempt_entries"] {
+                assert!(stat(&line, name) > Some(0), "{args:?}, {name}: {line}");
+            }
+        } else {
+            assert_eq!(stat(&line, "compiled"), Some(0), "{args:?}: {line}");
+        }
+    }
+    // The reference executor, the default executor, and every opt-out: nothing compiled.
+    for (args, env) in [
+        (&[][..], &[][..]),
+        (&["--reference"][..], &[][..]),
+        (&[][..], &[("MANYTALK_JIT", "on")][..]),
+        (&["--workers", "1", "--jit", "off"][..], &[][..]),
+        (&["--workers", "1"][..], &[("MANYTALK_JIT", "off")][..]),
+    ] {
+        let (answer, stderr, status, line) = eval(args, env);
+        assert_eq!(
+            (answer.as_str(), status),
+            (want, 0),
+            "{args:?} {env:?}: {stderr}"
+        );
+        quiet(&stderr, &format!("{args:?} {env:?}"));
+        assert_eq!(stat(&line, "compiled"), Some(0), "{args:?} {env:?}: {line}");
+        assert_eq!(stat(&line, "entries"), Some(0), "{args:?} {env:?}: {line}");
+    }
+    // The option before the environment; asked for where not built, the notice (C.1).
+    let (answer, stderr, status, line) = eval(
+        &["--workers", "1", "--jit", "on"],
+        &[("MANYTALK_JIT", "off")],
+    );
+    assert_eq!((answer.as_str(), status), (want, 0), "{stderr}");
+    if built {
+        quiet(&stderr, "--jit on over MANYTALK_JIT=off");
+        assert!(stat(&line, "compiled") > Some(0), "{line}");
+    } else {
+        assert!(stderr.contains("manytalk: the JIT is off: "), "{stderr}");
+    }
+    // `manytalk test` under the parallel executor compiles by default too.
+    let (out, stderr, status, line) = session(
+        "test",
+        &["--workers", "1", "--filter", "IntervalIterableTest"],
+        &[],
+    );
+    assert_eq!(status, 0, "{out}\n{stderr}");
+    quiet(&stderr, "test --workers 1");
+    if built {
+        assert!(stat(&line, "compiled") > Some(0), "test: {line}");
+    } else {
+        assert_eq!(stat(&line, "compiled"), Some(0), "test: {line}");
+    }
 }

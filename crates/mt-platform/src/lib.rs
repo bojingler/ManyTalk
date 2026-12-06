@@ -148,7 +148,7 @@ mod placement;
 mod signals;
 mod topology;
 
-pub use code_region::{CodeRegion, Refused, RegionError};
+pub use code_region::{CodeRegion, JIT_BUILT, Refused, RegionError};
 pub use descriptors::{descriptor_limit, limit_of_proc_limits, limit_of_ulimit};
 pub use groups::{GroupSpread, ProcessorGroup, WorkerPlacement, active_processors, assign_groups};
 pub use mapping::Mapping;

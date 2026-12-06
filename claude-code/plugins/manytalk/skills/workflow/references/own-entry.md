@@ -30,8 +30,10 @@ project's own already serves it, change its `args` instead:
 ```
 
 - `command`: the binary read above.
-- `--workers N` or `--parallel`; `"--jit", "on"` only beside one of them, never alone (a usage
-  error: the server does not start).
+- `--workers N` or `--parallel`: the parallel executor, and with it the JIT, on by default where
+  it compiles (macOS on Apple Silicon, Windows on x86_64); `"--jit", "off"` beside one of them only
+  when the user wants the JIT off; `"--jit", "on"` is not needed, and given without either it is a
+  usage error (the server does not start).
 - `--writer`, `--watch on`, `--browser on` as read above.
 - `${CLAUDE_PROJECT_DIR:-.}` is the form Claude Code's MCP page gives for a project's entry. If the
   new server's `image_info` answers `project` `null` or another project's name, write the

@@ -175,12 +175,13 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
                             the Symbols and the completed values (ADR-033 G.1; the same commands
                             and `mcp`; not `build`); default MANYTALK_GC_FROZEN_CODE, else on
   --jit <on|off>            run bytecodes as compiled code between sends (ADR-036; the same
-                            commands and `mcp`): off by default; on needs the parallel
-                            executor (--parallel or --workers), the reference executor running
-                            no compiled code; compiled for arm64 on macOS and x86-64 on
+                            commands and `mcp`): on by default under the parallel executor
+                            (--parallel or --workers), off the opt-out; the reference executor,
+                            every command's default, runs no compiled code, and `--jit on`
+                            with it is an error; compiled for arm64 on macOS and x86-64 on
                             Windows, inside a transaction's attempt too, elsewhere interpreted
-                            with one notice; beside --level0 (either form) accepted, nothing
-                            compiled (ADR-036 D.4 (b)); default MANYTALK_JIT, else off
+                            (one notice where --jit on asked); beside --level0 (either form)
+                            nothing compiled (ADR-036 D.4 (b)); default MANYTALK_JIT, else on
 "
 );
 
@@ -298,8 +299,9 @@ Options:
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): on (the default) or off; default
                              MANYTALK_GC_FROZEN_CODE
-  --jit <on|off>             compiled code (ADR-036; inside attempts too): off (the default) or
-                             on, which needs --parallel or --workers; default MANYTALK_JIT
+  --jit <on|off>             compiled code (ADR-036; inside attempts too): on by default under
+                             --parallel or --workers, off the opt-out; the reference executor
+                             runs none (--jit on an error there); default MANYTALK_JIT
 ";
 
 /// Help of `manytalk run`.
@@ -339,8 +341,9 @@ Options:
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): on (the default) or off; default
                              MANYTALK_GC_FROZEN_CODE
-  --jit <on|off>             compiled code (ADR-036; inside attempts too): off (the default) or
-                             on, which needs --parallel or --workers; default MANYTALK_JIT
+  --jit <on|off>             compiled code (ADR-036; inside attempts too): on by default under
+                             --parallel or --workers, off the opt-out; the reference executor
+                             runs none (--jit on an error there); default MANYTALK_JIT
 ";
 
 /// Help of `manytalk test`.
@@ -399,8 +402,9 @@ Options:
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): on (the default) or off; default
                              MANYTALK_GC_FROZEN_CODE
-  --jit <on|off>             compiled code (ADR-036; inside attempts too): off (the default) or
-                             on, which needs --parallel or --workers; default MANYTALK_JIT
+  --jit <on|off>             compiled code (ADR-036; inside attempts too): on by default under
+                             --parallel or --workers, off the opt-out; the reference executor
+                             runs none (--jit on an error there); default MANYTALK_JIT
 ";
 
 /// The text of [`SERVE_USAGE`] with the platform's words (ADR-024 B.15): what standard input is
@@ -520,8 +524,9 @@ Options:
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): on (the default) or off; default
                              MANYTALK_GC_FROZEN_CODE
-  --jit <on|off>             compiled code (ADR-036; inside attempts too): off (the default) or
-                             on, which needs --parallel or --workers; default MANYTALK_JIT
+  --jit <on|off>             compiled code (ADR-036; inside attempts too): on by default under
+                             --parallel or --workers, off the opt-out; the reference executor
+                             runs none (--jit on an error there); default MANYTALK_JIT
 "
         )
     };
@@ -966,9 +971,9 @@ fn parse_runtime_flag(
                 "--gc-frozen-code",
             )?)?);
         }
-        // ADR-036 B.1 (slice WS-J1a): the session's compiled code, off by default;
-        // `MANYTALK_JIT` when it is absent. `on` needs the parallel executor
-        // (`refuse_jit_under_reference`, checked once the command's options are read).
+        // ADR-036 B.1 (slice WS-J1a): the session's compiled code, on by default under the
+        // parallel executor since slice WS-J5a; `MANYTALK_JIT` when it is absent. `on` needs the
+        // parallel executor (`refuse_jit_under_reference`, checked once the options are read).
         "--jit" => runtime.jit = Some(crate::session::parse_jit(&value(args, i, "--jit")?)?),
         flag if flag.starts_with("--level0=") => {
             return Err(format!(
@@ -3468,7 +3473,9 @@ mod tests {
 
     /// ADR-036 B.1, B.8 (slice WS-J1a): `--jit on|off` for `run`, `test`, `serve`, `mcp` and
     /// `verify --fixpoint`, before the command and after it; `on` needs the parallel executor —
-    /// with the reference executor, the default or `--reference`, a usage error.
+    /// with the reference executor, the default or `--reference`, a usage error. Since slice
+    /// WS-J5a the parallel executor runs the JIT by default, and C.1's notice follows
+    /// `jit_refusal_reported`.
     #[test]
     fn the_jit_setting_is_parsed_and_needs_the_parallel_executor() {
         let runtime_of = |words: &[&str]| match parse(&args(words)).unwrap() {
@@ -3499,11 +3506,29 @@ mod tests {
             let off = runtime_of(&[command, &["--jit", "off"]].concat());
             assert_eq!(off.jit, Some(false));
             assert!(!off.jit());
+            let off = runtime_of(&[command, &["--jit", "off", "--parallel"]].concat());
+            assert!(!off.jit(), "{command:?}: `--jit off`, the opt-out");
+            assert!(!off.jit_asked());
             assert_eq!(runtime_of(command).jit, None, "{command:?}");
             assert!(
                 !runtime_of(command).jit(),
                 "the reference executor never compiles"
             );
+            // ADR-036 F, D164 (2) (slice WS-J5a): the parallel executor without `--jit` runs the
+            // JIT by default, unless the environment says `MANYTALK_JIT=off`; nothing was asked.
+            for parallel in [&["--parallel"][..], &["--workers", "1"]] {
+                let default = runtime_of(&[command, parallel].concat());
+                assert_eq!(default.jit, None, "{command:?} {parallel:?}");
+                let environment = std::env::var("MANYTALK_JIT").ok();
+                assert_eq!(
+                    default.jit(),
+                    environment.as_deref() != Some("off"),
+                    "{command:?} {parallel:?}: the default (MANYTALK_JIT {environment:?})"
+                );
+                assert_eq!(default.jit_asked(), environment.as_deref() == Some("on"));
+                let asked = runtime_of(&[command, parallel, &["--jit", "on"]].concat());
+                assert!(asked.jit() && asked.jit_asked(), "{command:?} {parallel:?}");
+            }
             for words in [
                 [command, &["--jit", "on"]].concat(),
                 [&["--jit", "on"], command].concat(),
@@ -3515,10 +3540,30 @@ mod tests {
         }
         const {
             assert!(
-                !crate::session::DEFAULT_JIT,
-                "off until J5 (ADR-036 F, D164 (2))"
+                crate::session::DEFAULT_JIT,
+                "on since slice WS-J5a, the candidate of J5's go/no-go (ADR-036 F, D164 (2))"
             )
         };
+        // C.1's notice where the system gives no code region (D164 (5); slice WS-J5a): where the
+        // session asked for the JIT, or where the build makes regions (the system refused);
+        // silent under the default where the build makes none.
+        use crate::session::jit_refusal_reported;
+        assert!(
+            jit_refusal_reported(true, true),
+            "asked, a system's refusal"
+        );
+        assert!(
+            jit_refusal_reported(true, false),
+            "asked, no region built here"
+        );
+        assert!(
+            jit_refusal_reported(false, true),
+            "the default, a system's refusal"
+        );
+        assert!(
+            !jit_refusal_reported(false, false),
+            "the default, no region built here"
+        );
         for word in ["yes", "ON", "1", ""] {
             let error = parse(&args(&["run", "--eval", "3", "--jit", word])).unwrap_err();
             assert!(error.contains("on or off"), "{word:?}: {error}");
