@@ -142,6 +142,15 @@ each with its SHA-256 beside it.
   `MANYTALK_JIT=off` and without the caller's other `MANYTALK_JIT*`, `MANYTALK_GC_STRESS` or
   `MANYTALK_GC_FROZEN_CODE`, and fails on the release machine a bench whose header names another
   arm or none. D38's check is 2.5× for the 0.8 series (known limits below).
+- **0.8.0's §34.4 baseline** (slice WS-P14; ADR-021 E; D164 (8)), measuring only, in
+  `crates/mt-conformance/benches/RESULTS.md`'s sections "ManyTalk 0.8: the §34.4 baseline (release
+  candidate df19e2d0)" and its idle rows': every category in two arms, the JIT on as it ships and
+  `MANYTALK_JIT=off`, at both code layouts, beside 0.7.0's; the rows no JIT setting reaches (the
+  in-process ones, the reference executor's, Level 0's idle rows) read once. Measured on the night
+  of 2026-12-06 under D55's quiet rule, Level 0's idle rows in D150's form. Two bounded looks
+  (D75) after its first hold: D38's lower ratio is the check's composition, not a regression, and
+  G.5's with the JIT on is each element's entry into compiled code (known limits below).
+  `tools/baseline_check.py` passes on it.
 - The staged-conformance statement is ManyTalk 0.8's, its scope 0.7's: `StagedConformance current`
   answers the version `'0.8.0'`.
 - **The plugin's workflow skill says what a made-up `client` does** (the administrator,
@@ -218,11 +227,16 @@ each with its SHA-256 beside it.
   Windows arm64 build runs interpreted. A workload whose code outgrows the region's budget flushes
   and compiles again and again, each flush a world stop.
 - **Rows the JIT reads slower**: inside an attempt the empty transaction reads 1.073 of its time
-  before J3b compiled attempts on arm64 and 1.032 and 1.005 at the two layouts on x86-64 (slice
-  WS-W7) — an entry into compiled code and an exit an attempt —, and `SharedStorage`'s write outside
-  any attempt 1.062 on arm64, the same work counted on both builds, at one layout above D55's floor
-  (read again for J5's go/no-go). Half of the `Float` row's time completes the boxed result as a
-  value whose hash goes through big integers, a fix of its own outside the JIT.
+  before J3b compiled attempts on arm64 (1.056 and 1.038 at the two layouts, read again on a quiet
+  night for 0.8.0's §34.4 baseline) and 1.032 and 1.005 on x86-64 (slice WS-W7) — an entry into
+  compiled code and an exit an attempt. `SharedStorage`'s write outside any attempt, 1.062 at one
+  layout in J3b3's reading, reads 1.004 and 1.025 there: not reproduced. With the JIT on against
+  off at both layouts the baseline also reads `(Task execute: [ i ]) value` 1.06 and 1.08 and the
+  collector's burst inside one transaction 1.06 and 1.09, callbacks into blocks each entered anew;
+  and 60 values with the JIT on, 50 with it off, lie beyond 0.7.0's range slower or in neither
+  direction, named in the baseline's "Rows beyond 0.7.0's range": none of these traced (D75). Half
+  of the `Float` row's time completes the boxed result as a value whose hash goes through big
+  integers, a fix of its own outside the JIT.
 - **What the JIT's gates leave**: `scripts/check.sh` asks each JIT lane for at least one entry into
   compiled attempt code, which catches attempts run interpreted, not the loss of one kind of attempt
   among tens of thousands of entries.
