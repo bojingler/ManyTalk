@@ -113,6 +113,20 @@ holds the enclosing attempt's writes and the layer's, and a member of a transact
 collection lists its own. TESSERA's turns read it (ADR-T01 C.1, C.5, F row H2; the branch's
 decision T11).
 
+Owned reads (ADR-019 C.12 as amended for ADR-T01 H14, on the branch TESSERA). recordReads, inside
+a transaction, makes its attempt record from then on the distinct objects whose contents its code
+reads in the process's own storage — slots, bytes and words, by bytecode and by primitives —, and
+readObjects answers them as a fresh Array, each once, in the order of its first read. Left out are
+the objects the transaction allocated, completed values and read-only objects, runtime-protected
+objects (Contexts, classes), shared storage, whose reads the transaction validates already, and
+an object's shape (class, size, identity). Recording lasts until the attempt ends: code under it
+cannot turn it off, a retry or an abort drops it with the attempt, and an atomicNested: block's
+end keeps its reads. While recording, the transaction runs interpreted, and a
+transaction-compatible collection or reduction, whose members' reads the record would not see,
+is refused with TransactionEffectError; so is recordReads inside such a member. Outside a
+transaction recordReads does nothing and readObjects answers an empty Array. TESSERA's turns
+read it as their dependency set's reads (TESSERA v1.6 §1.3).
+
 Step limits (ADR-019 B.12 as amended for ADR-T01 H3, on the branch TESSERA). stepLimit: aCount
 during: aBlock evaluates aBlock inside a transaction with at most aCount further steps of the
 process: at the limit the transaction ends at once, without a retry and without running the
@@ -254,6 +268,39 @@ Transaction class >> writtenObjects [
 	discarded atomicNested: block's writes are gone with it. An empty Array outside a transaction,
 	and in a runtime without the transaction primitives, where no transaction can run."
 	<primitive: #transactionWrittenObjects>
+	^ #()
+]
+
+{ #category : #reflecting }
+Transaction class >> recordReads [
+	"From now until the running transaction's attempt ends, record the distinct objects whose
+	contents its code reads in the active process's own storage — an object's slots by bytecode or
+	by a primitive (at:, instVarAt:, a copy, a comparison), a byte or word object's contents —,
+	for readObjects to answer (ADR-T01 F row H14; ADR-019 C.12 as amended; a corpus choice for
+	TESSERA's turns). Not recorded: what the transaction allocated itself, a completed value or
+	read-only object, which never changes, a runtime-protected object (a Context, a class), shared
+	storage (a SharedStorage cell, a shared region's or region 0's object), whose reads the
+	transaction validates already, and an object's shape (class, size, identity), which a read
+	of its header gives. Idempotent; nothing turns recording off but the attempt's end: a retry
+	or an abort drops the record, so a retried block records again only if it asks again, and an
+	atomicNested: block's end keeps it on and keeps the block's reads. While recording, the
+	transaction runs interpreted. A transaction-compatible collection or reduction is refused
+	with TransactionEffectError, since its members' reads would not reach the record, and so is
+	this message inside such a member. Answers nil; outside a transaction, and in a runtime
+	without the transaction primitives, it does nothing."
+	<primitive: #transactionRecordReads>
+	^ nil
+]
+
+{ #category : #reflecting }
+Transaction class >> readObjects [
+	"The objects the running transaction's attempt has recorded since recordReads, as a fresh
+	Array: each once however often it was read, in the order of its first read (ADR-T01 F row
+	H14; ADR-019 C.12 as amended). A snapshot: reads after it are not in it. The reads of an
+	atomicNested: block stay listed after its end, merged or discarded, since what the block read
+	decided what it did. An empty Array when nothing is recorded, outside a transaction, and in a
+	runtime without the transaction primitives, where no transaction can run."
+	<primitive: #transactionReadObjects>
 	^ #()
 ]
 

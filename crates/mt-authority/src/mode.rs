@@ -13,6 +13,9 @@
 //! - [`AccessMode::write_owned`]: owner-only storage the barrier admitted a write of is about to
 //!   change. `Plain` does nothing; `InAttempt` appends the unit's old contents to the attempt's
 //!   undo log before the store, unless the attempt allocated the object (C.2).
+//! - [`AccessMode::read_owned`] (TESSERA, ADR-T01 H14): owner-only storage the barrier admitted
+//!   a read of is about to be read. `Plain` does nothing; `InAttempt` records the object while the
+//!   attempt's code asked for its owned reads.
 //! - [`AccessMode::read_shared`]: a read of a shared location — a `SharedStorage` cell, a `var`
 //!   binding's `VALUE`, a region-0 object's slot, a class-side `var` slot, a slot of a shared
 //!   region's object (WS-A9.4; J.3). `Plain` runs the ordinary protocol (D.2); `InAttempt` TL2's
@@ -38,7 +41,11 @@
 //!   and `write_owned` answer `Guard` themselves, since `read_binding` and `write_binding` reach
 //!   the mode without the dispatch.
 //!
-//! Owned reads are the same plain loads in both modes, and the barrier makes them itself.
+//! Owned reads are the same plain loads in both modes, and the barrier makes them itself. Since
+//! TESSERA's slice tessera-hood-readset (ADR-T01 F row H14; ADR-019 B.3 and C.12 as amended) the
+//! barrier tells the mode of each one first, [`AccessMode::read_owned`]: `Plain`'s hook is empty
+//! and compiles away; an attempt's records the object while its code asked for its owned reads
+//! (`Transaction recordReads`), behind one test of the record's flag.
 //!
 //! **`Plain`** (slice M5.0; WS-T2.2): its owned-write hook is empty, and every shared location
 //! runs the versioned protocol over its orec — a cell's inline orec (`crate::shared::read_cell`,
@@ -62,7 +69,7 @@
 //! the program's behalf into owner-only storage with `crate::write_owned_slot_trusted`, which
 //! calls [`AccessMode::write_owned`] first.
 
-use mt_core::Oop;
+use mt_core::{Oop, Tag};
 use mt_heap::Heap;
 
 use crate::barrier::AccessFault;
@@ -138,6 +145,23 @@ pub trait AccessMode {
         heap: &Heap,
         location: Location,
     ) -> Result<(), ModeFault>;
+
+    /// The contents of `oop`, tagged `tag`, are about to be read as owned storage (ADR-019 B.3
+    /// and C.12 as amended for ADR-T01 H14, TESSERA; slice tessera-hood-readset): the barrier's
+    /// dispatch admitted a read of a slot, byte or word, or a primitive's whole-object read
+    /// ([`crate::resolve_object_in`]), as owned (the dispatch's `Admit::Owned`) — a completed
+    /// value's or read-only identity object's (tag 1) included, never a shared location —, and
+    /// the load follows when this hook answers `Ok`. [`Plain`] does nothing — this default —,
+    /// which compiles away; an attempt's mode records the object into the attempt's owned reads
+    /// while its code asked for them, leaving out tag 1, tag 0 and its own allocations, and
+    /// answers [`ModeFault::Conflict`] with `Conflict::Exhausted` when the record cannot grow
+    /// (ADR-020 F.6's witness exhaustion: the attempt ends without a retry). Never called for a
+    /// write.
+    #[inline(always)]
+    fn read_owned(&mut self, heap: &Heap, tag: Tag, oop: Oop) -> Result<(), ModeFault> {
+        let _ = (heap, tag, oop);
+        Ok(())
+    }
 
     /// The value at the shared `location` (D.2, D.3), one linearizable event (§3.3).
     fn read_shared(

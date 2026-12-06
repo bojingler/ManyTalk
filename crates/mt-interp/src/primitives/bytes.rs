@@ -275,7 +275,19 @@ pub fn byte_buffer_replace_from<M: Mode>(
         Err(refusal) => return Ok(refused(interp, heap, process, call, refusal)),
     }
     // Write includes Read: the receiver, owner-only storage, is read with plain loads in every
-    // mode (ADR-019 C.1).
+    // mode (ADR-019 C.1). On the branch TESSERA (ADR-T01 H14; C.12 as amended) the mode is told of
+    // that read, so an attempt that records its owned reads sees it.
+    if read.is_none() {
+        let told = mt_authority::read_owned_trusted(
+            &mut M::access(&mut process.attempt),
+            heap,
+            receiver,
+            Trusted::primitive(),
+        );
+        if let Err(refusal) = told {
+            return Ok(refused(interp, heap, process, call, refusal));
+        }
+    }
     let bytes = read.unwrap_or_else(|| forward_copy_within(heap.bytes(receiver), to, from, count));
     let stored = mt_authority::write_owned_bytes_trusted(
         &mut M::access(&mut process.attempt),

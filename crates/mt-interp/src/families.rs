@@ -200,7 +200,8 @@ const ARRIVAL_DOOMED: u8 = 3;
 /// the rest of the step that ended an attempt, a `Process.txn` a test set by hand — the send is
 /// ordinary execution's: the row's ordinary function. On the branch TESSERA (ADR-019 B.12 as
 /// amended for ADR-T01 H3) refused before effect while a step limit is live
-/// (`refuse_family_under_step_limit`).
+/// (`refuse_family_under_step_limit`), and (C.12 as amended for ADR-T01 H14) while the attempt
+/// records its owned reads (`refuse_family_while_recording_reads`).
 pub fn prim_collection_run_in_attempt(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -221,6 +222,17 @@ pub fn prim_collection_run_in_attempt(
             "parallelCollect: and parallelDo: (primitive collectionRun)",
         );
     }
+    // ADR-019 C.12 as amended for ADR-T01 H14 (TESSERA): nor while the attempt records its owned
+    // reads.
+    if records_owned_reads(process) {
+        return refuse_family_while_recording_reads(
+            interp,
+            heap,
+            process,
+            call,
+            "parallelCollect: and parallelDo: (primitive collectionRun)",
+        );
+    }
     // H.6, J.3 (slice WS-F4.2): a candidate admits a nested operation only at its turn.
     if Interpreter::candidate_scope(process).is_some() {
         return Ok(interp.park_for_turn(process));
@@ -231,7 +243,8 @@ pub fn prim_collection_run_in_attempt(
 /// `reductionRun` inside an attempt (ADR-020 H.1, K.4; the row's `fun_in_attempt`, slice
 /// WS-F4.1): the transactional admission of a reduction's family, whose combining nodes are members
 /// established in left-to-right postorder (§12.5), as [`prim_collection_run_in_attempt`] — under
-/// a live step limit refused as it is (TESSERA, ADR-T01 H3).
+/// a live step limit (TESSERA, ADR-T01 H3) and while the attempt records its owned reads (H14)
+/// refused as it is.
 pub fn prim_reduction_run_in_attempt(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -243,6 +256,15 @@ pub fn prim_reduction_run_in_attempt(
     }
     if process.has_live_meter() {
         return refuse_family_under_step_limit(
+            interp,
+            heap,
+            process,
+            call,
+            "parallelReduceFixed:initial: and parallelReduce:initial: (primitive reductionRun)",
+        );
+    }
+    if records_owned_reads(process) {
+        return refuse_family_while_recording_reads(
             interp,
             heap,
             process,
@@ -273,6 +295,41 @@ fn refuse_family_under_step_limit(
 ) -> Out {
     let message = format!(
         "{what} inside Transaction stepLimit:during: would start family members, whose steps the limit does not count (ADR-019 B.12)"
+    );
+    interp.signal_from_primitive(
+        heap,
+        process,
+        call,
+        global_names::TRANSACTION_EFFECT_ERROR,
+        &message,
+    )
+}
+
+/// Whether `process`'s attempt records its owned reads (ADR-019 C.12 as amended for ADR-T01 H14,
+/// TESSERA; `Transaction recordReads`).
+fn records_owned_reads(process: &Process) -> bool {
+    process
+        .attempt
+        .as_deref()
+        .is_some_and(|attempt| attempt.owned_reads.recording())
+}
+
+/// The refusal of a family's start while the attempt records its owned reads (ADR-019 C.12 as
+/// amended for ADR-T01 H14, TESSERA; slice tessera-hood-readset): `collectionRun` and
+/// `reductionRun` signal `TransactionEffectError` before effect, as under a step limit (B.12).
+/// A member runs in a process of its own, with a record of its own that its hand-in gives to the
+/// family: its reads would never reach the parent's owned reads, and a turn that read through its
+/// members would answer a read set short of them. Members started earlier in the attempt, before
+/// `recordReads`, ran unrecorded; their operation's join returned before it could be sent.
+fn refuse_family_while_recording_reads(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    what: &str,
+) -> Out {
+    let message = format!(
+        "{what} inside a transaction that records its owned reads (Transaction recordReads) would start family members, whose reads the record does not see (ADR-019 C.12)"
     );
     interp.signal_from_primitive(
         heap,

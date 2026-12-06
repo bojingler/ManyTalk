@@ -1906,6 +1906,14 @@ impl Interpreter {
     /// 0 then (B.3). Out of line, as `run_speculative` is, so that `run_for`'s loop keeps its
     /// layout (the review's note 9). A step whose `Process.txn` a test set without a record runs
     /// interpreted.
+    ///
+    /// On the branch TESSERA (slice tessera-hood-readset; ADR-019 C.12 as amended for ADR-T01
+    /// H14) an attempt that records its owned reads (`Transaction recordReads`) runs interpreted
+    /// too: compiled `InAttempt` code loads owned slots inline, past the mode's hook, so no
+    /// compiled code is entered while the record is on — `recordReads` answers
+    /// `Step::ModeSwitch`, which leaves compiled code that sent it, and this test sends every
+    /// later dispatch of the attempt to the interpreter. One load of the record's flag per
+    /// dispatch, with the JIT on only.
     #[inline(never)]
     pub(crate) fn run_in_attempt(
         &mut self,
@@ -1916,7 +1924,10 @@ impl Interpreter {
         if mt_jit::COMPILES_IN_ATTEMPT
             && self.world.jit()
             && !self.world.level0()
-            && process.attempt.is_some()
+            && process
+                .attempt
+                .as_deref()
+                .is_some_and(|attempt| !attempt.owned_reads.recording())
         {
             return self.run_jit::<transactions::InAttempt>(heap, process, left);
         }

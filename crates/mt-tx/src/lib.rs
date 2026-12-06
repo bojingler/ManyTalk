@@ -78,6 +78,16 @@
 //! aKey`: a count of further steps, which ends the attempt at the charge when it reaches a limit),
 //! process state and transactional (ADR-019 B.12 as amended again).
 //!
+//! # TESSERA's slice tessera-hood-readset (ADR-T01 F row H14; ADR-019 B.3 and C.12 as amended)
+//!
+//! [`PRIMITIVES`] registers `transactionRecordReads` (`Transaction class >> recordReads`: from
+//! now until the attempt ends, the attempt records the distinct objects of owner-only storage its
+//! code reads) and `transactionReadObjects` (`Transaction class >> readObjects`: those objects,
+//! each once, in the order of their first read), process state and transactional
+//! (`mt_interp::transactions::prim_transaction_record_reads`,
+//! `mt_interp::transactions::prim_transaction_read_objects`); outside a transaction's attempt
+//! the one answers nil and the other an empty Array.
+//!
 //! The acceptor loop, witnesses and closed children are built by M6's round-1 streams (§20,
 //! ADR-006 "Closed children", ADR-020): the families in `mt_interp::families`, the layers in
 //! `mt_interp::transactions`.
@@ -172,6 +182,20 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "transactionStepCharge",
         E::ProcessState,
         transactions::prim_transaction_step_charge,
+    ),
+    // ADR-T01 F row H14, ADR-019 B.3 and C.12 as amended (slice tessera-hood-readset): the
+    // attempt's owned reads, begun and answered; process state, so transactional and guards
+    // inside a speculative attempt. Outside a transaction's attempt `recordReads` answers nil and
+    // `readObjects` an empty Array.
+    PrimitiveEntry::new(
+        "transactionRecordReads",
+        E::ProcessState,
+        transactions::prim_transaction_record_reads,
+    ),
+    PrimitiveEntry::new(
+        "transactionReadObjects",
+        E::ProcessState,
+        transactions::prim_transaction_read_objects,
     ),
 ];
 
@@ -371,12 +395,13 @@ mod tests {
         // a clock that counts through sleep, an external effect (forbidden) as
         // `clockMonotonicMillis` is; slice tessera-hood-stepcharge (H3's second part, T47):
         // `transactionStepPause`, `transactionStepResume` and `transactionStepCharge`, process
-        // state (transactional).
+        // state (transactional); slice tessera-hood-readset (ADR-T01 F row H14):
+        // `transactionRecordReads` and `transactionReadObjects`, process state (transactional).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 313);
+        assert_eq!(entries.len(), 315);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -386,7 +411,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 42),
                 ("forbidden", 97),
-                ("transactional", 174),
+                ("transactional", 176),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -450,6 +475,8 @@ mod tests {
             "transactionStepPause",
             "transactionStepResume",
             "transactionStepCharge",
+            "transactionRecordReads",
+            "transactionReadObjects",
         ] {
             assert_eq!(class(name), T, "{name}");
         }

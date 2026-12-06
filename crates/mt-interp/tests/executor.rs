@@ -1167,6 +1167,24 @@ fn diagnostics_answer_processes_and_ledger_counts() {
 }
 
 #[test]
+fn without_the_transaction_rows_the_owned_read_methods_answer_their_bodies() {
+    // ADR-T01 F row H14 (ADR-019 C.12 as amended; slice tessera-hood-readset): this registry
+    // carries the kernel's and the facilities' rows, not `mt-tx`'s, as a runtime without the
+    // transaction primitives does: `Transaction recordReads` answers its body's nil and
+    // `Transaction readObjects` its body's empty Array — a literal, read-only, so no caller can
+    // grow a record nobody keeps.
+    let mut s = Session::open(1, None);
+    assert_eq!(
+        s.int(
+            "| a read | a := Array new: 1. read := Transaction readObjects. \
+             (Transaction recordReads isNil and: [ a at: 1. \
+               read isEmpty and: [ read isArray ] ]) ifTrue: [ 1 ] ifFalse: [ 0 ]"
+        ),
+        1
+    );
+}
+
+#[test]
 fn fault_injection_answers_not_available_without_the_feature() {
     let mut s = Session::open(1, None);
     let answer = s.int(

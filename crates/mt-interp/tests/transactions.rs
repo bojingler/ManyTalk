@@ -2138,6 +2138,171 @@ fn written_objects_answers_the_logs_targets_each_once_and_no_runtime_storage() {
 }
 
 // -------------------------------------------------------------------------------------------------
+// The owned reads of an attempt (ADR-019 B.3 and C.12 as amended for ADR-T01 H14; TESSERA's slice
+// tessera-hood-readset)
+// -------------------------------------------------------------------------------------------------
+
+/// The doit of [`read_objects_answers_each_owned_object_read_once_and_nothing_else`]: answers 1
+/// when the recording attempt's answer is exactly `{ b. a. words }` and the primitives do nothing
+/// outside the attempt, a negative count otherwise.
+const OWNED_READS: &str = "| a b c words t storage region shared literal read outside | \
+     a := Array new: 2. b := ByteBuffer new: 2. c := Array new: 1. t := 3. \
+     words := TransactionReadObjectsWords new: 2. \
+     storage := SharedStorage size: 1 initial: 0. region := SharedRegion create. \
+     shared := region allocateDuring: [ Array new: 2 ]. literal := #(1 2). \
+     read := Transaction atomic: [ | fresh | \
+        a at: 1. Transaction recordReads. \
+        b at: 1. a at: 2. t + 1. storage at: 1. shared at: 1. literal at: 1. \
+        fresh := Array new: 1. fresh at: 1. b at: 2. c at: 1 put: 0. a at: 1. \
+        words basicAt: 2. a size. c class. \
+        Transaction readObjects ]. \
+     outside := Transaction recordReads. \
+     ((read size = 3 and: [ (read at: 1) == b and: [ (read at: 2) == a \
+        and: [ (read at: 3) == words ] ] ]) \
+      and: [ outside isNil and: [ Transaction readObjects isEmpty ] ]) \
+       ifTrue: [ 1 ] ifFalse: [ read size negated - 10 ]";
+
+#[test]
+fn read_objects_answers_each_owned_object_read_once_and_nothing_else() {
+    // ADR-T01 F row H14 (ADR-019 C.12 as amended; slice tessera-hood-readset): from
+    // `Transaction recordReads` on, the attempt records the owned objects its code reads — a
+    // ByteBuffer's bytes, an Array's slots, a word object's words —, each once at its first read
+    // (`a`, read before the recording, is answered at its read after it); not the outer
+    // temporary's defining Context (tag 0, a runtime read), the SharedStorage cell, the shared
+    // region's object (shared locations, the TL2 read set's), the read-only literal (tag 1), the
+    // Array the attempt allocated, the Array only stored into (`c`), nor a size or a class (the
+    // header). Outside the attempt `recordReads` answers nil and `readObjects` an empty Array.
+    // Under collector stress every allocation moves the objects between the reads.
+    for stress in [false, true] {
+        let mut s = Session::open(5);
+        s.heap.set_gc_stress(stress);
+        assert_eq!(
+            s.int(OWNED_READS),
+            1,
+            "stress {stress}\n{}",
+            s.transcript.lock().unwrap()
+        );
+        s.heap.set_gc_stress(false);
+        assert_eq!(s.collect(), 0, "stress {stress}");
+        assert_eq!(s.heap.open_attempt(), None);
+    }
+}
+
+#[test]
+fn the_owned_reads_survive_moving_collections_and_hold_twenty_thousand_objects() {
+    // ADR-T01 F row H14 (slice tessera-hood-readset): the record keys its index by identity
+    // hashes, so the collections that collector stress forces every third allocation — each
+    // read is followed by an allocation — move the recorded objects between reads without a
+    // duplicate or a loss, and the answer names them where they are now; without stress, 20 000
+    // distinct objects read twice — twice TESSERA's dependency bound — are all answered once,
+    // in order.
+    for (stress, n) in [(true, 100), (false, 20_000)] {
+        let mut s = Session::open(7);
+        if stress {
+            s.heap.set_gc_stress_every(3);
+        }
+        let doit = format!(
+            "| objects read var same | objects := Array new: {n}. \
+             1 to: {n} do: [ :i | objects at: i put: (Array new: 1) ]. \
+             read := Transaction atomic: [ Transaction recordReads. \
+                1 to: 2 do: [ :round | objects do: [ :each | each at: 1. Array new: 1 ] ]. \
+                Transaction readObjects ]. \
+             same := read size = ({n} + 1) and: [ (read at: 1) == objects ]. \
+             same ifTrue: [ 1 to: {n} do: [ :i | \
+                (read at: i + 1) == (objects at: i) ifFalse: [ same := false ] ] ]. \
+             same ifTrue: [ 1 ] ifFalse: [ read size negated - 10 ]"
+        );
+        assert_eq!(
+            s.int(&doit),
+            1,
+            "stress {stress}, {n} objects\n{}",
+            s.transcript.lock().unwrap()
+        );
+        s.heap.set_gc_stress(false);
+        assert_eq!(s.collect(), 0, "stress {stress}");
+        assert_eq!(s.heap.open_attempt(), None);
+    }
+}
+
+#[test]
+fn a_retry_starts_without_recording_and_an_abort_drops_the_record() {
+    // ADR-T01 F row H14 (ADR-019 B.3, B.6 as amended; slice tessera-hood-readset): the owned
+    // reads live in the attempt's record, so a retry's rollback drops them with it — the next
+    // attempt begins neither recording nor holding an object — and the retried block records
+    // again because it asks again; an abort drops them too, and the next transaction records
+    // nothing unless it asks.
+    let mut s = Session::open(1);
+    let mut process = s.spawn(
+        "| a b | a := Array new: 1. b := Array new: 1. \
+         Transaction atomic: [ Transaction recordReads. a at: 1. \
+            Checkpoint reach: #read. b at: 1. Transaction readObjects size ]",
+    );
+    step_until(&mut s, &mut process, |p| {
+        p.attempt.as_ref().is_some_and(|a| a.owned_reads.len() == 1)
+    });
+    assert!(process.attempt.as_ref().unwrap().owned_reads.recording());
+    assert_eq!(
+        s.interp
+            .retry_attempt(&mut s.heap, &mut process, RetryWait::None),
+        Step::ModeSwitch
+    );
+    assert!(process.attempt.is_none(), "the record went with the rollback");
+    step_until(&mut s, &mut process, |p| p.txn.is_some());
+    let next = process.attempt.as_ref().expect("the next attempt");
+    assert!(
+        !next.owned_reads.recording() && next.owned_reads.is_empty(),
+        "a retry starts without recording"
+    );
+    let pid = s.admit_process(process);
+    assert_eq!(s.run(pid), Run::Done(int(2)), "recorded again: a and b");
+    assert_eq!(
+        s.int(
+            "| a b | a := Array new: 1. b := Array new: 1. \
+             [ Transaction atomic: [ Transaction recordReads. a at: 1. 1 / 0 ] ] \
+               on: ZeroDivide do: [ :e | e return: 0 ]. \
+             Transaction atomic: [ b at: 1. Transaction readObjects size ]"
+        ),
+        0,
+        "the abort dropped the record"
+    );
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
+}
+
+#[test]
+fn recording_reads_refuses_the_families_and_answers_alike_under_the_parallel_executor() {
+    // ADR-T01 F row H14 (ADR-019 C.12 as amended; slice tessera-hood-readset): under four
+    // workers the doit of the first test answers the same; while recording, a
+    // transaction-compatible collection and reduction are refused with `TransactionEffectError`
+    // before effect — a member's reads would not reach the record —, before `recordReads` the
+    // same transaction runs them, and `recordReads` inside a member is refused too.
+    let (mut s, pool) = open_parallel(4);
+    let families = "| cell answer | cell := SharedStorage size: 1 initial: 0. \
+         answer := Transaction atomic: [ | before refused inside | \
+            before := #(1 2 3) parallelReduce: [ :a :b | a + b ] initial: 0. \
+            inside := #(1 2) parallelCollect: [ :x | \
+              [ Transaction recordReads. x ] on: TransactionEffectError do: [ :e | e return: 0 ] ]. \
+            Transaction recordReads. \
+            refused := ([ #(1 2) parallelCollect: [ :x | cell at: 1 put: x. x ] ] \
+                on: TransactionEffectError do: [ :e | e return: 100 ]) \
+              + ([ #(1 2 3) parallelReduce: [ :a :b | cell at: 1 put: a. a + b ] initial: 0 ] \
+                on: TransactionEffectError do: [ :e | e return: 1000 ]). \
+            before + refused + (inside at: 1) + (inside at: 2) + (cell at: 1) ]. \
+         answer";
+    for (doit, want) in [(OWNED_READS, 1), (families, 6 + 1100)] {
+        let pid = s.admit(doit);
+        assert_eq!(
+            s.run(pid),
+            Run::Done(int(want)),
+            "{doit}\n{}",
+            s.transcript.lock().unwrap()
+        );
+    }
+    assert_eq!(s.heap.open_attempt(), None);
+    drop(pool);
+}
+
+// -------------------------------------------------------------------------------------------------
 // A step limit inside an attempt (ADR-019 B.12 as amended for ADR-T01 H3; TESSERA's slice
 // tessera-hood-steplimit)
 // -------------------------------------------------------------------------------------------------

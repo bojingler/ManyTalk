@@ -82,6 +82,13 @@
 //! lowers them ([`Attempt::charge_meters`]). Each meter keeps the least limit of the counting
 //! meters at or below it (`StepMeter::floor`), so the least limit in force is still one load.
 //!
+//! **TESSERA's slice tessera-hood-readset** (ADR-T01 F row H14; ADR-019 B.3 and C.12 as amended)
+//! adds [`Attempt::owned_reads`] ([`OwnedReads`]): once `Transaction recordReads` asked, the
+//! distinct objects of owner-only storage the attempt reads, in the order of their first read,
+//! which the attempt's mode records and `Transaction readObjects` answers. Deduplicated by a
+//! last-object filter and an index keyed by identity hashes, so a moving collection leaves it
+//! valid; dropped with the record, kept across a layer's merge and discard.
+//!
 //! **Allocation-free rollback** (B.7, §27.6.8): everything a rollback calls here —
 //! [`UndoLog::entries`], [`EntryCheckpoint::restore_into`], [`QuotaCharges::charges`] and the
 //! `clear`s — swaps, truncates or reads, and allocates nothing.
@@ -168,6 +175,139 @@ pub struct StepPause {
     pub key: Oop,
     /// How many meters were live when it began.
     pub meters: u32,
+}
+
+/// The end of a chain in [`OwnedReads`]' index: no further object with the same identity hash.
+const NO_NEXT: u32 = u32::MAX;
+
+/// The growth of the owned-read record failed ([`OwnedReads::record`]): the caller ends the
+/// attempt as a failed growth of its other logs ends it, a witness exhaustion
+/// (`mt_authority::tm::Conflict::Exhausted`; ADR-020 F.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadsExhausted;
+
+/// The owned reads of an attempt (ADR-019 B.3 and C.12 as amended for ADR-T01 H14, TESSERA;
+/// `Transaction recordReads`, `Transaction readObjects`; slice tessera-hood-readset): from the
+/// moment the attempt's code asks for it ([`begin`](Self::begin)) until the attempt ends, the
+/// distinct objects whose contents the attempt reads in **owner-only storage**, each once, in the
+/// order of their first read. Not the read set of shared locations ([`Attempt::reads`], TL2's,
+/// D.3): those are versioned and validated; these are plain loads, recorded and never validated.
+///
+/// What enters is decided by the access mode (`mt_interp::transactions::AttemptAccess`): reads
+/// the barrier admits as owned — not completed values or read-only identity objects (tag 1), not
+/// runtime-protected objects (tag 0), never a shared location — of objects the attempt did not
+/// allocate. This type only keeps them:
+///
+/// - **Deduplication** without an address-keyed table: a last-object filter catches a loop over one
+///   object; behind it an index keyed by the object's **identity hash**, which never changes for an
+///   object that stays out of the value branch (ADR-001; C.7), chains the recorded objects of each
+///   hash, and a hit is confirmed against the recorded oop itself. A moving collection updates the
+///   oops in place ([`trace`](Self::trace)) and leaves the index valid, so nothing is rebuilt; the
+///   last-object filter, which holds an address, is forgotten at every trace and at every layer's
+///   end ([`Attempt::pop_layer`]), the two moments an address can come to name another object.
+/// - **Growth** by `try_reserve`: a failed growth records nothing and answers [`ReadsExhausted`].
+/// - **Lifetime**: the record's, so a retry or an abort drops it — the next attempt records only
+///   if its code asks again — and an `atomicNested:` layer's merge or discard keeps it, as a
+///   discarded layer's shared reads stay (ADR-020 B.2): a read stays observed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnedReads {
+    /// Whether reads are recorded: set once by [`begin`](Self::begin), never cleared.
+    recording: bool,
+    /// The objects, in the order of their first read (roots while the record lives).
+    objects: Vec<Oop>,
+    /// For `objects[k]`, the index of the next recorded object with the same identity hash, or
+    /// [`NO_NEXT`].
+    next: Vec<u32>,
+    /// The identity hash of a recorded object → the index of the first recorded object with it.
+    index: std::collections::HashMap<u32, u32>,
+    /// The last object asked about, recorded or not, or `Oop::NULL` (forgotten at a trace and at a
+    /// layer's end).
+    last: Oop,
+}
+
+impl OwnedReads {
+    /// Begins recording (`Transaction recordReads`); idempotent.
+    pub fn begin(&mut self) {
+        self.recording = true;
+    }
+
+    /// Whether reads are recorded: one load, the attempt's mode's test on every owned read.
+    #[inline(always)]
+    pub fn recording(&self) -> bool {
+        self.recording
+    }
+
+    /// The recorded objects in the order of their first read, each once.
+    pub fn objects(&self) -> &[Oop] {
+        &self.objects
+    }
+
+    /// How many distinct objects are recorded.
+    pub fn len(&self) -> usize {
+        self.objects.len()
+    }
+
+    /// Whether no object is recorded.
+    pub fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
+
+    /// Whether `oop` is the last object asked about: the caller's filter before anything else.
+    #[inline]
+    pub fn is_last(&self, oop: Oop) -> bool {
+        self.last == oop
+    }
+
+    /// Notes `oop` as the last object asked about without recording it: an object the caller
+    /// decided to leave out (the attempt's own allocation, a value), so that a loop over it is
+    /// filtered too.
+    pub fn pass(&mut self, oop: Oop) {
+        self.last = oop;
+    }
+
+    /// Records `oop`, whose identity hash is `hash`, unless it is recorded already; grows with
+    /// `try_reserve`, so a failed growth records nothing and answers [`ReadsExhausted`].
+    pub fn record(&mut self, oop: Oop, hash: u32) -> Result<(), ReadsExhausted> {
+        if self.last == oop {
+            return Ok(());
+        }
+        let mut k = self.index.get(&hash).copied().unwrap_or(NO_NEXT);
+        while k != NO_NEXT {
+            if self.objects[k as usize] == oop {
+                self.last = oop;
+                return Ok(());
+            }
+            k = self.next[k as usize];
+        }
+        let at = u32::try_from(self.objects.len()).map_err(|_| ReadsExhausted)?;
+        if at == NO_NEXT
+            || self.objects.try_reserve(1).is_err()
+            || self.next.try_reserve(1).is_err()
+            || self.index.try_reserve(1).is_err()
+        {
+            return Err(ReadsExhausted);
+        }
+        // The new object heads its hash's chain; the older ones follow it.
+        let older = self.index.insert(hash, at).unwrap_or(NO_NEXT);
+        self.objects.push(oop);
+        self.next.push(older);
+        self.last = oop;
+        Ok(())
+    }
+
+    /// Forgets the last object asked about (a layer's end: its label's chunks may be discarded,
+    /// and an address of them reused).
+    pub fn forget_last(&mut self) {
+        self.last = Oop::NULL;
+    }
+
+    /// Visits the recorded objects (ADR-019 M) and forgets the last object asked about, whose
+    /// address a moving collection may give to another object. The index, keyed by identity
+    /// hashes, stays valid.
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.objects.iter_mut().for_each(&mut *visitor);
+        self.last = Oop::NULL;
+    }
 }
 
 /// What the boundary frame waits for at the retry point (ADR-019 B.6 step 3), after the rollback
@@ -1101,6 +1241,12 @@ pub struct Attempt {
     /// The pauses in force over the meters, innermost last (B.3 and B.12 as amended again for
     /// H3, T47; `Transaction uncounted:key:`): dropped with the record as the meters are.
     pub pauses: Vec<StepPause>,
+    /// The owned reads (B.3 and C.12 as amended for ADR-T01 H14, TESSERA; `Transaction
+    /// recordReads`, `Transaction readObjects`): the distinct objects of owner-only storage the
+    /// attempt read since its code asked, in the order of their first read; dropped with the
+    /// record, so a retry starts without recording, kept by an `atomicNested:` layer's merge and
+    /// discard. The attempt's mode fills it ([`OwnedReads`]).
+    pub owned_reads: OwnedReads,
 }
 
 impl Attempt {
@@ -1146,6 +1292,7 @@ impl Attempt {
             chain: ChainMarks::default(),
             meters: Vec::new(),
             pauses: Vec::new(),
+            owned_reads: OwnedReads::default(),
         }
     }
 
@@ -1404,6 +1551,9 @@ impl Attempt {
             .map_or(LayerMarks::default(), |l| l.marks);
         self.quota.set_floor(self.marks.quota as usize);
         self.undo.clear_filter();
+        // B.3 as amended for ADR-T01 H14 (TESSERA): the owned reads stay, but the last object
+        // asked about may lie in the layer's chunks, which a discard frees.
+        self.owned_reads.forget_last();
         Some(layer)
     }
 
@@ -1470,7 +1620,7 @@ impl Attempt {
     /// root's wait. A member's link to its family is not traced: the family is its parent's
     /// to trace, once. Stripe entries and the chunks' ranges hold none; the undo filter is
     /// cleared. On the branch TESSERA (slice tessera-hood-stepcharge) the step meters' and
-    /// pauses' keys too.
+    /// pauses' keys too, and (slice tessera-hood-readset) the owned reads.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         self.undo.trace(visitor);
         self.reads.trace(visitor);
@@ -1502,6 +1652,9 @@ impl Attempt {
         for pause in &mut self.pauses {
             visitor(&mut pause.key);
         }
+        // B.3 as amended for ADR-T01 H14 (TESSERA): the owned reads, none of them in the
+        // attempt's chunks (the mode leaves its own allocations out), so a discard never meets one.
+        self.owned_reads.trace(visitor);
     }
 }
 
@@ -2525,5 +2678,115 @@ mod tests {
         written.clear();
         empty.written_objects(&heap, &mut written);
         assert!(written.is_empty(), "no entry, no object");
+    }
+
+    #[test]
+    fn owned_reads_keep_each_object_once_in_the_order_of_its_first_read() {
+        // ADR-T01 F row H14 (ADR-019 B.3, C.12 as amended; slice tessera-hood-readset): an object
+        // read again — at once, after others, under a hash it shares with another object — is kept
+        // once, at its first read; nothing is recorded before `begin` asks for it (the mode tests
+        // `recording` first), and `begin` is idempotent.
+        let obj = |a: u64| Oop::from_address(0x1000 + 8 * a);
+        let mut reads = OwnedReads::default();
+        assert!(!reads.recording() && reads.is_empty());
+        reads.begin();
+        reads.begin();
+        assert!(reads.recording());
+        // `a` and `c` share the identity hash 7: the chain tells them apart.
+        let (a, b, c) = (obj(1), obj(2), obj(3));
+        for (oop, hash) in [(a, 7), (a, 7), (b, 9), (c, 7), (a, 7), (b, 9), (c, 7), (a, 7)] {
+            reads.record(oop, hash).unwrap();
+        }
+        assert_eq!(reads.objects(), [a, b, c]);
+        assert_eq!(reads.len(), 3);
+        // A left-out object passes the filter without being recorded, and filters its next read:
+        // the mode's decision for an object does not change while the filter remembers it.
+        reads.pass(obj(4));
+        assert!(reads.is_last(obj(4)));
+        reads.record(obj(4), 11).unwrap();
+        assert_eq!(reads.objects(), [a, b, c]);
+        reads.record(obj(5), 11).unwrap();
+        assert_eq!(reads.objects(), [a, b, c, obj(5)]);
+    }
+
+    #[test]
+    fn owned_reads_stay_valid_when_a_collection_moves_the_objects() {
+        // ADR-T01 F row H14 (slice tessera-hood-readset): a moving collection rewrites the
+        // recorded oops in place through `trace`; the index is keyed by identity hashes, which do
+        // not move, so a read of a moved object finds it recorded, and the address it left — now
+        // another object's — is no hit: the last-object filter is forgotten at the trace.
+        let obj = |a: u64| Oop::from_address(0x1000 + 8 * a);
+        let mut attempt = Attempt::new(
+            AttemptId(50),
+            boundary(),
+            50,
+            0,
+            0,
+            EntryCheckpoint::default(),
+        );
+        attempt.owned_reads.begin();
+        let (a, b) = (obj(1), obj(2));
+        attempt.owned_reads.record(a, 3).unwrap();
+        attempt.owned_reads.record(b, 4).unwrap();
+        // The collection moves `a` to 10 and `b` to 11, and another object takes `b`'s address.
+        let moved = |o: Oop| {
+            if o == a {
+                obj(10)
+            } else if o == b {
+                obj(11)
+            } else {
+                o
+            }
+        };
+        let mut seen = Vec::new();
+        attempt.trace(&mut |o| {
+            seen.push(*o);
+            *o = moved(*o);
+        });
+        assert!(seen.contains(&a) && seen.contains(&b), "the reads are roots");
+        assert_eq!(attempt.owned_reads.objects(), [obj(10), obj(11)]);
+        assert!(!attempt.owned_reads.is_last(b), "the filter forgot the old address");
+        // The moved objects are found under their hashes; the newcomer at `b`'s old address is not
+        // taken for `b`.
+        attempt.owned_reads.record(obj(11), 4).unwrap();
+        attempt.owned_reads.record(obj(10), 3).unwrap();
+        attempt.owned_reads.record(b, 5).unwrap();
+        assert_eq!(attempt.owned_reads.objects(), [obj(10), obj(11), b]);
+    }
+
+    #[test]
+    fn owned_reads_stay_across_a_layer_and_go_with_the_record() {
+        // ADR-T01 F row H14 (slice tessera-hood-readset): an `atomicNested:` layer's end keeps the
+        // reads made inside it — merged or discarded, a read stays observed — and forgets the last
+        // object asked about, which may lie in a discarded chunk; a retry's record, made afresh,
+        // starts without recording (B.6).
+        let obj = |a: u64| Oop::from_address(0x1000 + 8 * a);
+        let mut attempt = Attempt::new(
+            AttemptId(60),
+            boundary(),
+            60,
+            0,
+            0,
+            EntryCheckpoint::default(),
+        );
+        attempt.owned_reads.begin();
+        attempt.owned_reads.record(obj(1), 1).unwrap();
+        let marks = attempt.entry_marks();
+        attempt.push_layer(layer(AttemptId(61), marks));
+        attempt.owned_reads.record(obj(2), 2).unwrap();
+        attempt.owned_reads.pass(obj(3));
+        attempt.pop_layer().expect("the layer");
+        assert_eq!(attempt.owned_reads.objects(), [obj(1), obj(2)]);
+        assert!(!attempt.owned_reads.is_last(obj(3)));
+        let next = Attempt::new(
+            AttemptId(62),
+            boundary(),
+            62,
+            0,
+            0,
+            EntryCheckpoint::default(),
+        )
+        .retrying(attempt.age, 1);
+        assert!(!next.owned_reads.recording() && next.owned_reads.is_empty());
     }
 }

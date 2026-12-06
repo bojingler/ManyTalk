@@ -874,6 +874,49 @@ fn a_step_limit_ends_an_attempt_that_runs_compiled_code() {
     mt_interp::jit::collect_stats(false);
 }
 
+/// ADR-T01 F row H14 (ADR-019 C.12 as amended; TESSERA's slice tessera-hood-readset): compiled
+/// `InAttempt` code loads an owned slot inline, past the mode's `read_owned` hook, so an attempt
+/// that records its owned reads runs interpreted from `Transaction recordReads` on — the row
+/// answers `Step::ModeSwitch`, which leaves the compiled code that sent it, and
+/// `Interpreter::run_in_attempt` enters no compiled code while the record is on. An attempt reads
+/// forty objects' instance variables through an accessor 12 000 times, compiled on arm64 where
+/// the JIT compiles attempts, then asks to record and reads them as often again: every object is
+/// answered once, in order, as with the JIT off — compiled code's inline loads would have left
+/// the forty out.
+#[test]
+fn a_recording_attempt_runs_interpreted_and_records_every_owned_read() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let doit = "| holders var sum read | holders := Array new: 40. \
+         1 to: 40 do: [ :i | holders at: i put: (TransactionReadObjectsFixture new state: i; yourself) ]. \
+         sum := 0. \
+         read := Transaction atomic: [ \
+            1 to: 300 do: [ :k | holders do: [ :h | sum := sum + h state ] ]. \
+            Transaction recordReads. \
+            1 to: 300 do: [ :k | holders do: [ :h | sum := sum + h state ] ]. \
+            Transaction readObjects ]. \
+         { sum. read size. (read at: 1) == holders. \
+           (1 to: 40) inject: true into: [ :ok :i | ok and: [ (read at: i + 1) == (holders at: i) ] ] }";
+    let want = "#(492000 41 true true)";
+    let mut session = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+    assert_eq!(session.eval(doit), want, "the interpreter's answer");
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    for setting in [JIT_ON, JIT_STRESS] {
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        assert_eq!(session.eval(doit), want, "setting {setting}");
+        assert_eq!(session.heap.open_attempt(), None, "setting {setting}");
+        let t = mt_interp::jit::take_totals();
+        assert!(
+            !mt_jit::COMPILES_IN_ATTEMPT || t.attempt_entries > 0,
+            "setting {setting}: the attempt ran compiled code before it recorded: {t:?}"
+        );
+    }
+    mt_interp::jit::collect_stats(false);
+}
+
 /// The review's finding 1 of slice WS-J3b1: a worker that runs without its JIT although the
 /// session's is on — here withheld, as while a run is nested in a helper call — runs a quantum of
 /// `run_jit::<M>` with `M`'s own interpreter, so an attempt is never stepped as `Plain` (whose

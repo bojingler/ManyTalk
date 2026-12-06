@@ -114,8 +114,8 @@ use mt_core::{
 use mt_heap::{Roots, Visit};
 
 pub use attempt::{
-    Attempt, AttemptKind, ChainMarks, Labels, Layer, MemberLink, MemberMode, RetryWait, StepMeter,
-    StepPause,
+    Attempt, AttemptKind, ChainMarks, Labels, Layer, MemberLink, MemberMode, OwnedReads,
+    ReadsExhausted, RetryWait, StepMeter, StepPause,
 };
 pub use frame::{
     AtomicPhase, ChildPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef, FrameStack,

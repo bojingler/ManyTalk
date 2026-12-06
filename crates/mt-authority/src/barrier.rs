@@ -727,6 +727,12 @@ pub fn resolve_object_in<M: AccessMode>(
     });
     if !is_dynamic(tag) || ctx.permits(tag, op) {
         return match dispatch(mode, tables, ctx, tag, op, None) {
+            // TESSERA, ADR-T01 H14 (ADR-019 C.12 as amended): a whole-object read of owned
+            // storage is told to the mode, which records the object in an attempt that asked.
+            Ok(Admit::Owned) if op == Access::Read => {
+                mode.read_owned(heap, tag, oop).map_err(fault_of)?;
+                Ok(Resolution::Plain)
+            }
             Ok(_) | Err(Denied::Retry) => Ok(Resolution::Plain),
             Err(Denied::Fault(f)) => Err(f),
             Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
@@ -763,6 +769,11 @@ pub fn resolve_object_in<M: AccessMode>(
         stats::missed(probe, Outcome::Refused);
     });
     let verdict = decided.verdict?;
+    // TESSERA, ADR-T01 H14 (ADR-019 C.12 as amended): an owned read the slow path admitted — the
+    // owner's, a lease's, a range verdict's — is told to the mode before anything is cached.
+    if op == Access::Read && !matches!(verdict, Verdict::Shared { .. }) {
+        mode.read_owned(heap, tag, oop).map_err(fault_of)?;
+    }
     match verdict {
         Verdict::Owner => ctx.admit(tag, op),
         Verdict::Lease(_) if op == Access::Read => ctx.admit(tag, Access::Read),
@@ -869,6 +880,9 @@ pub fn read_slot<M: AccessMode>(
     match dispatch(mode, tables, ctx, tag, Access::Read, Some(at))? {
         Admit::Owned => {
             bound!(bound_read(heap, tables, ctx, oop));
+            // TESSERA, ADR-T01 H14 (ADR-019 C.12 as amended): an attempt that records its owned
+            // reads notes the object; `Plain`'s hook is empty.
+            mode.read_owned(heap, tag, oop).map_err(denied)?;
             Ok(heap.slot(oop, index))
         }
         // Shared storage (`var` class variables, class-side cells, `#globals` instances, a shared
@@ -1200,6 +1214,7 @@ pub fn read_byte<M: AccessMode>(
     match dispatch(mode, tables, ctx, tag, Access::Read, Some(at))? {
         Admit::Owned => {
             bound!(bound_read(heap, tables, ctx, oop));
+            mode.read_owned(heap, tag, oop).map_err(denied)?;
             Ok(heap.byte(oop, index))
         }
         Admit::Shared => {
@@ -1282,6 +1297,7 @@ pub fn read_word<M: AccessMode>(
     match dispatch(mode, tables, ctx, tag, Access::Read, Some(at))? {
         Admit::Owned => {
             bound!(bound_read(heap, tables, ctx, oop));
+            mode.read_owned(heap, tag, oop).map_err(denied)?;
             Ok(heap.word(oop, index))
         }
         Admit::Shared => {
@@ -1360,9 +1376,11 @@ pub fn read_bytes<'h, M: AccessMode>(
         index: None,
         value: None,
     };
-    match dispatch(mode, tables, ctx, heap.tag(oop), Access::Read, Some(at))? {
+    let tag = heap.tag(oop);
+    match dispatch(mode, tables, ctx, tag, Access::Read, Some(at))? {
         Admit::Owned => {
             bound!(bound_read(heap, tables, ctx, oop));
+            mode.read_owned(heap, tag, oop).map_err(denied)?;
             Ok(Cow::Borrowed(heap.bytes(oop)))
         }
         Admit::Shared => {
@@ -1398,6 +1416,25 @@ fn shared_bytes<M: AccessMode>(
         bytes.extend_from_slice(&word.to_le_bytes()[..take]);
     }
     Ok(bytes)
+}
+
+/// Tells `mode` of a trusted read of `oop`'s contents as owned storage (TESSERA, ADR-T01 H14;
+/// ADR-019 C.12 as amended; slice tessera-hood-readset): for a primitive that reads an object
+/// with the trusted loads after the barrier admitted a **write** of it as owned (a receiver
+/// copied within itself, `byteBufferReplaceFrom`), so that the attempt's owned reads see the
+/// read the write authorization covered. [`AccessMode::read_owned`] with the object's tag; an
+/// immediate is nothing. `Plain`'s hook is empty. A refusal is the read's fault, before effect.
+#[inline]
+pub fn read_owned_trusted<M: AccessMode>(
+    mode: &mut M,
+    heap: &Heap,
+    oop: Oop,
+    _: Trusted,
+) -> Result<(), AccessFault> {
+    if !oop.is_reference() {
+        return Ok(());
+    }
+    mode.read_owned(heap, heap.tag(oop), oop).map_err(fault_of)
 }
 
 /// Trusted read of oop slot `index`: no ownership check (the runtime reads its own
@@ -3064,6 +3101,177 @@ mod tests {
         // `Plain` reads region 0 with its ordinary protocol: the value itself.
         assert_eq!(
             read_shared_slot_trusted(&mut Plain, &tables, &heap, shared, 1, t),
+            Ok(one)
+        );
+    }
+
+    /// An access mode that records the owned reads the barrier tells it of (TESSERA, ADR-T01
+    /// H14; ADR-019 C.12 as amended) and refuses them all when `refuse` is set, as an attempt's
+    /// record that cannot grow does.
+    struct OwnedReadSpy {
+        owned_reads: Vec<(Tag, Oop)>,
+        refuse: bool,
+    }
+
+    impl AccessMode for OwnedReadSpy {
+        const GUARDED: bool = false;
+
+        fn read_owned(&mut self, _: &Heap, tag: Tag, oop: Oop) -> Result<(), ModeFault> {
+            if self.refuse {
+                return Err(ModeFault::Conflict(crate::tm::Conflict::Exhausted));
+            }
+            self.owned_reads.push((tag, oop));
+            Ok(())
+        }
+
+        fn write_owned(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+        ) -> Result<(), ModeFault> {
+            Ok(())
+        }
+
+        fn read_shared(
+            &mut self,
+            _: &SharedTables,
+            heap: &Heap,
+            location: Location,
+        ) -> Result<Oop, ModeFault> {
+            match location {
+                Location::Slot { object, slot } => Ok(heap.slot(object, slot)),
+                _ => Ok(Oop::NULL),
+            }
+        }
+
+        fn write_shared(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+            _: Oop,
+        ) -> Result<(), ModeFault> {
+            Ok(())
+        }
+
+        fn read_shared_unit(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+        ) -> Result<u64, ModeFault> {
+            Ok(0)
+        }
+
+        fn write_shared_unit(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+            _: u64,
+            _: u64,
+        ) -> Result<(), ModeFault> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn every_owned_read_is_told_to_the_mode_and_nothing_else_is() {
+        // TESSERA, ADR-T01 F row H14 (ADR-019 C.12 as amended; slice tessera-hood-readset): a
+        // read the dispatch admits as owned — a slot, a byte, a word, the bytes, a primitive's
+        // whole-object read — is told to the mode before the load, with the object's tag (a
+        // completed value's too: the mode decides what it records); a write, a whole-object write
+        // and a region-0 read are not. A refusal of the mode is the read's fault, before the load.
+        let (tables, mut ca, _) = world();
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let tag = ca.home_tag();
+        let slots = object(&mut heap, &mut roots, tag, Format::Pointers, 2);
+        let bytes = object(&mut heap, &mut roots, tag, Format::Bytes, 3);
+        let words = object(&mut heap, &mut roots, tag, Format::Words, 2);
+        let shared = object(
+            &mut heap,
+            &mut roots,
+            Tag(IMAGE_SHARED_TAG),
+            Format::Pointers,
+            1,
+        );
+        let value = {
+            let req = AllocRequest::bytes(ClassIndex::new(1).unwrap(), 2)
+                .in_branch(Branch::Value)
+                .in_class(AllocationClass::Application);
+            let oop = heap.alloc(WorkerId(0), &mut roots, req).unwrap();
+            heap.set_bytes(oop, b"hi");
+            heap.complete_value(oop, 5).unwrap();
+            oop
+        };
+        let one = Oop::small_integer(1).unwrap();
+        let mut spy = OwnedReadSpy {
+            owned_reads: Vec::new(),
+            refuse: false,
+        };
+        // The first access misses and fills the cache (`Denied::Retry`); the hook is the hit's.
+        assert_eq!(
+            write_slot_resolving(&mut spy, &tables, &mut ca, &mut heap, slots, 1, one),
+            Ok(())
+        );
+        assert!(spy.owned_reads.is_empty(), "a write is no read");
+        assert_eq!(
+            read_slot_resolving(&mut spy, &tables, &mut ca, &heap, slots, 1),
+            Ok(one)
+        );
+        assert_eq!(read_byte(&mut spy, &tables, &mut ca, &heap, bytes, 2), Ok(0));
+        assert_eq!(read_word(&mut spy, &tables, &mut ca, &heap, words, 1), Ok(0));
+        assert_eq!(
+            read_bytes(&mut spy, &tables, &mut ca, &heap, value).as_deref(),
+            Ok(&b"hi"[..])
+        );
+        assert!(read_slot_resolving(&mut spy, &tables, &mut ca, &heap, shared, 0).is_ok());
+        assert_eq!(
+            resolve_object_in(&mut spy, &tables, &mut ca, &heap, words, Access::Read),
+            Ok(Resolution::Plain)
+        );
+        assert_eq!(
+            resolve_object_in(&mut spy, &tables, &mut ca, &heap, bytes, Access::Write),
+            Ok(Resolution::Plain)
+        );
+        assert_eq!(
+            spy.owned_reads,
+            [
+                (tag, slots),
+                (tag, bytes),
+                (tag, words),
+                (Tag::VALUE, value),
+                (tag, words)
+            ],
+            "the owned reads, in order; neither the region-0 read nor the writes"
+        );
+        let mut refusing = OwnedReadSpy {
+            owned_reads: Vec::new(),
+            refuse: true,
+        };
+        let exhausted = AccessFault::Conflict(crate::tm::Conflict::Exhausted);
+        assert_eq!(
+            read_slot(&mut refusing, &tables, &mut ca, &heap, slots, 1),
+            Err(Denied::Fault(exhausted))
+        );
+        assert_eq!(
+            read_bytes(&mut refusing, &tables, &mut ca, &heap, bytes),
+            Err(Denied::Fault(exhausted))
+        );
+        assert_eq!(
+            resolve_object_in(&mut refusing, &tables, &mut ca, &heap, slots, Access::Read),
+            Err(exhausted)
+        );
+        assert_eq!(
+            resolve_object_in(&mut refusing, &tables, &mut ca, &heap, slots, Access::Write),
+            Ok(Resolution::Plain),
+            "a write never asks"
+        );
+        // `Plain`'s hook is empty: the same reads answer as they always did.
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut ca, &heap, slots, 1),
             Ok(one)
         );
     }

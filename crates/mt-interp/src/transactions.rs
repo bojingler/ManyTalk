@@ -1002,10 +1002,58 @@ pub(crate) fn log_owned(attempt: &mut Attempt, heap: &Heap, location: Location) 
     attempt.undo.log(location, old, heap.ident_hash(object));
 }
 
+/// Records the owned read of `oop`, tagged `tag`, into `attempt`'s owned reads, which its code
+/// asked for (ADR-019 C.12 as amended for ADR-T01 H14, TESSERA; slice tessera-hood-readset): the
+/// out-of-line half of [`AttemptAccess::read_owned`]. The last object asked about passes at once;
+/// a completed value or read-only identity object (tag 1: immutable storage, untracked, C.9), a
+/// runtime-protected object (tag 0) and an object the attempt or an open layer allocated
+/// (`Attempt::owns`: no read of it can depend on anything older than the attempt, and a discarded
+/// layer's object must never be traced) pass without an entry; any other object is recorded once
+/// (`mt_process::OwnedReads::record`). A record that cannot grow answers `Conflict::Exhausted`,
+/// the witness exhaustion of ADR-020 F.6, with which the attempt ends without a retry.
+#[cold]
+#[inline(never)]
+fn record_owned_read(
+    attempt: &mut Attempt,
+    heap: &Heap,
+    tag: mt_core::Tag,
+    oop: Oop,
+) -> Result<(), ModeFault> {
+    if attempt.owned_reads.is_last(oop) {
+        return Ok(());
+    }
+    if tag == mt_core::Tag::VALUE || tag == mt_core::Tag::RUNTIME || attempt.owns(heap, oop) {
+        attempt.owned_reads.pass(oop);
+        return Ok(());
+    }
+    attempt
+        .owned_reads
+        .record(oop, heap.ident_hash(oop))
+        .map_err(|_| ModeFault::Conflict(tm::Conflict::Exhausted))
+}
+
 impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
     /// A transaction's attempt is not guarded (ADR-022 C.4): its accesses are TL2's, and the
     /// barrier's dispatch is the release's for it; nor is broader Level 0's chain (ADR-028 B.5).
     const GUARDED: bool = false;
+
+    /// ADR-019 C.12 as amended for ADR-T01 H14 (TESSERA; slice tessera-hood-readset): an owned
+    /// read is recorded while the attempt's code asked for its owned reads (`Transaction
+    /// recordReads`) — the record's presence and one load of its flag on this path, the rest out
+    /// of line ([`record_owned_read`]). Broader Level 0's chain mode never records (`CHAIN`, a
+    /// constant): its record is no transaction's, and `recordReads` begins nothing there.
+    #[inline(always)]
+    fn read_owned(&mut self, heap: &Heap, tag: mt_core::Tag, oop: Oop) -> Result<(), ModeFault> {
+        if CHAIN {
+            return Ok(());
+        }
+        match self.attempt.as_deref_mut() {
+            Some(attempt) if attempt.owned_reads.recording() => {
+                record_owned_read(attempt, heap, tag, oop)
+            }
+            _ => Ok(()),
+        }
+    }
 
     fn write_owned(
         &mut self,
@@ -1518,6 +1566,91 @@ pub fn prim_transaction_written_objects(
     {
         // Rooted in the scratch holder across the Array's allocation, a collection point.
         attempt.written_objects(heap, &mut interp.scratch);
+    }
+    let count = interp.scratch.len() - mark;
+    let built = (|| -> Result<Oop, VmError> {
+        let array = interp.new_runtime_array(heap, process, count)?;
+        for i in 0..count {
+            crate::runtime::rt_set_slot(heap, array, i, interp.scratch[mark + i])?;
+        }
+        Ok(array)
+    })();
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(built?))
+}
+
+/// `Transaction class >> recordReads` (`transactionRecordReads`; ADR-T01 F row H14; ADR-019 B.3
+/// and C.12 as amended; slice tessera-hood-readset): from now until the attempt ends, the running
+/// transaction's attempt records the distinct objects of owner-only storage whose contents its
+/// code reads — slots, bytes and words, by bytecode and by primitive — in its owned reads
+/// (`mt_process::OwnedReads`), which [`prim_transaction_read_objects`] answers. Idempotent, and
+/// nothing turns it off but the attempt's end: a retry or an abort drops it with the record, so a
+/// retried block records only if it asks again; an `atomicNested:` layer's merge or discard
+/// leaves it on. Answers `nil`, the first time through `Step::ModeSwitch`, so that compiled
+/// `InAttempt` code that sent it is left and `Interpreter::run_in_attempt` runs the rest of the
+/// attempt interpreted, the one mode whose reads all pass the hook (C.12's JIT paragraph).
+/// Outside a transaction's attempt — no record, broader Level 0's chain record, the `afterCommit:`
+/// blocks — it does nothing and answers `nil`; inside a family member (ADR-020 B.3) it signals
+/// `TransactionEffectError` before effect: a member's record is handed in to its family, whose
+/// parent's owned reads would not see it. Process state (§30.1), transactional, a guard inside a
+/// speculative attempt. A corpus choice for TESSERA's turns: the specification names no such
+/// message.
+pub fn prim_transaction_record_reads(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    if call.arity != 0 {
+        return Ok(PrimResult::Fail);
+    }
+    let nil = interp.nil;
+    if !in_transaction_attempt(process) {
+        return Ok(PrimResult::Return(nil));
+    }
+    let Some(attempt) = process.attempt.as_deref_mut() else {
+        return Ok(PrimResult::Return(nil));
+    };
+    if attempt.member.is_some() {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            "Transaction recordReads inside a member of a transaction-compatible operation: a member's reads would not reach its parent's record (ADR-019 C.12, ADR-T01 H14)",
+        );
+    }
+    if attempt.owned_reads.recording() {
+        return Ok(PrimResult::Return(nil));
+    }
+    attempt.owned_reads.begin();
+    Ok(answer_switched(process, call, nil))
+}
+
+/// `Transaction class >> readObjects` (`transactionReadObjects`; ADR-T01 F row H14; ADR-019 B.3
+/// and C.12 as amended; slice tessera-hood-readset): a fresh `Array` of the objects the running
+/// attempt's owned reads hold, each once, in the order of their first read since `recordReads`
+/// — a snapshot: reads after it are not in it. An empty Array when nothing is recorded, and
+/// outside a transaction's attempt (no record, broader Level 0's chain record, the `afterCommit:`
+/// blocks). The Array is allocated as [`prim_transaction_written_objects`]' is — in the process's
+/// home region, tentatively with the attempt, the objects rooted in the scratch holder across the
+/// allocation —, so it is the attempt's own and reading it records nothing. Process state
+/// (§30.1), transactional, a guard inside a speculative attempt. A corpus choice for TESSERA's
+/// turns: the specification names no such message.
+pub fn prim_transaction_read_objects(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    let mark = interp.scratch.len();
+    if in_transaction_attempt(process)
+        && let Some(attempt) = process.attempt.as_deref()
+    {
+        // Rooted in the scratch holder across the Array's allocation, a collection point.
+        interp
+            .scratch
+            .extend_from_slice(attempt.owned_reads.objects());
     }
     let count = interp.scratch.len() - mark;
     let built = (|| -> Result<Oop, VmError> {
