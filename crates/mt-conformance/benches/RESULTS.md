@@ -57,6 +57,14 @@ nothing (each clock is its own monomorphised commit).
   clock and every location are reset between runs. Ages come in blocks of 4 096 from a shared
   counter — the TM alone, as WS-T2.0 measured it — or, for comparison, one per attempt from a
   shared counter, as `atomicRun` draws attempt ids from `World::next_attempt_id`.
+- **The JIT's arm** (since 0.8; ADR-036 F; slice WS-J5a's review). `manytalk run --workers N` and
+  `--parallel` run the JIT by default since 0.8, the reference executor interpreted. Every bench
+  names in its header (`support::header`) the setting its doits ran under — `MANYTALK_JIT` as the
+  bench's environment passes it on, or the default —, `level0_costs`'
+  flag-off arm states `--jit off` (Level 0 runs interpreted, D.4 (b), so its ratios compare the
+  interpreter with the interpreter), and `tools/platform_study.py` records the setting in every
+  run's record and its log. A table taken since 0.8 names its arm; the §34.4 baseline reads both,
+  `MANYTALK_JIT=on` and `MANYTALK_JIT=off` (slice WS-P14); the sections before 0.8 ran interpreted.
 - **Image measurements** run through `manytalk run --eval` on an image built from `corpus/`; each
   doit times its own loop with `SystemClock monotonicMillis`, so process start and image load stay
   outside. A loop of `Transaction atomic: [ body ]` has a twin `[ body ] value`, the same block

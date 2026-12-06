@@ -59,6 +59,12 @@
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench family_costs
 //! -- --runs 5` (`--quick` is the smoke run; `--only scaling,conflict`; `--workers 1,2,4,8,15`;
 //! `--bodies 1,10,100` and `--warm` for `scaling`; `--manytalk PATH`, `--image PATH`).
+//!
+//! The JIT's arm (since 0.8; ADR-036 F; slice WS-J5a's review): the doits run through `manytalk
+//! run` under the parallel executor run with the JIT, the default there, unless `MANYTALK_JIT`
+//! says otherwise, and those under the reference executor interpreted; the header names the
+//! setting (`support::jit_setting`). The §34.4 baseline reads both arms, `MANYTALK_JIT=on` and
+//! `MANYTALK_JIT=off`; the sections before 0.8 ran interpreted.
 
 mod support;
 #[path = "../tests/tm_support/mod.rs"]

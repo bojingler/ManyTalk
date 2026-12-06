@@ -353,11 +353,29 @@ pub fn machine() -> String {
     format!("{described}; {rustc}; {build}")
 }
 
+/// The JIT's setting the bench's `manytalk` children run under (ADR-036 F; slice WS-J5a's
+/// review), for the header: `MANYTALK_JIT` as the bench's environment passes it on, else the
+/// default — since 0.8 the JIT on under the parallel executor (`--workers N`, `--parallel`) where
+/// the binary compiles, the reference executor's doits interpreted. A row that states `--jit`
+/// itself (level0_costs' flag-off arm) says so in its own section. The §34.4 baseline reads both
+/// arms with `MANYTALK_JIT=on` and `MANYTALK_JIT=off`.
+pub fn jit_setting() -> String {
+    match std::env::var("MANYTALK_JIT") {
+        Ok(value) => {
+            format!("JIT: `MANYTALK_JIT={value}` for every doit that states no `--jit` (ADR-036 F)")
+        }
+        Err(_) => "JIT: `MANYTALK_JIT` unset, the default: on under the parallel executor \
+                   where the binary compiles, the reference executor interpreted (ADR-036 F)"
+            .to_string(),
+    }
+}
+
 /// Prints a bench's header: what it measures, the machine, the date's load; then lets the machine
 /// settle ([`settle`]).
 pub fn header(title: &str, args: &Args) {
     println!("# {title}\n");
     println!("- machine: {}", machine());
+    println!("- {}", jit_setting());
     println!(
         "- runs: one warm-up and the median of {} timed runs{}",
         args.runs,
