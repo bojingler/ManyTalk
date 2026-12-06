@@ -194,10 +194,10 @@ SEEDED = [
 # stage-8 row `passing` moves to stage 9. Since slice WS-H5.2 the section is the statement of
 # ManyTalk 0.3 (its heading, the README's and getting-started's links; ADR-028 A.4), since
 # slice WS-H6.1 of ManyTalk 0.4 (ADR-032 H), since slice WS-RCH of ManyTalk 0.5 (ADR-034 F.3),
-# since slice WS-FCH of ManyTalk 0.6 (ADR-033 H.3), and since slice WS-MCH of ManyTalk 0.7 (ADR-035
-# I).
+# since slice WS-FCH of ManyTalk 0.6 (ADR-033 H.3), since slice WS-MCH of ManyTalk 0.7 (ADR-035
+# I), and since slice WS-J5a of ManyTalk 0.8 (ADR-036 F).
 CONFORMANCE_DOC = ROOT / "docs" / "conformance.md"
-STATEMENT_HEADING = "## The staged-conformance statement of ManyTalk 0.7"
+STATEMENT_HEADING = "## The staged-conformance statement of ManyTalk 0.8"
 FLAG_ROWS_HEADING = "### The rows of stages 7 and 8, passing behind the flag"
 LATER_ROWS_HEADING = "### The rows of stage 9"
 WITHDRAWN_ROWS_HEADING = "### The withdrawn rows"

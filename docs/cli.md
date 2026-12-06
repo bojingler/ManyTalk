@@ -1415,7 +1415,7 @@ change nothing, named as given with where it applies ([section 2](#2-the-runtime
 $ manytalk run --workers 0 --eval '3 + 4'
 manytalk: `0` is not a worker count between 1 and 4096
 
-manytalk — a parallel Smalltalk (ManyTalk 0.7: …
+manytalk — a parallel Smalltalk (ManyTalk 0.8: …
 ```
 
 Usage errors found when the image is opened (a heap size below what the image needs, or more than

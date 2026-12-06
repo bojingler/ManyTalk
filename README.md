@@ -19,7 +19,7 @@ coverage in a conformance matrix.
 on x86_64. It implements the reference language, stages 1 to 6 of the specification, under both
 executors; implicit speculation (Level 0) is an experiment behind `--level0` and `--level0=broad`,
 off by default. What it leaves out is refused before any effect, with a test: see the
-[staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-07).
+[staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-08).
 
 | Release | Date | What it brought |
 |---|---|---|
