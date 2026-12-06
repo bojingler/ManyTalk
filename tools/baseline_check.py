@@ -27,25 +27,23 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    failure — when no cell after the first holds more than a dash, or when a cell holds
    ``PENDING``, ``TODO`` or ``TBD``; the ``fallback progress`` row must say ``not applicable``
    (Level 0 is disabled, A.2).
-4. **The checks**: a table whose header's first cell is ``check`` with a column ``measured``,
-   with a row for each of the two ratified numbers and the owner's target, found by its first
-   cell — ``10 µs bodies outside a transaction`` (at least 8× on 15 workers, ADR-018 G.5), ``100
-   µs bodies inside one transaction`` (at least 7×, ADR-020 Q.2) and ``10 µs bodies inside one
-   transaction`` (at least 5×: the owner's target of 8×, M4 parity by D37 question 3, was not
-   reached, and by D38 the value measured after slice A11.4, 6.04×, is 0.1's check, less the
-   margin the ratified checks keep; at least 2.5× from 0.8 on, item 7) —, the number being the
-   first ``N.NN×`` of its ``measured`` cell. Each is reported as a check; a missing row or a
-   number under its criterion fails. A
-   column whose header begins with ``warm`` (slice WS-P2.1; ADR-022 J row 2: ``family_costs
-   --only scaling --warm``, three operations in one process, the first discarded) is reported
-   beside each check, its first ``N.NN×``, and never checked: the criterion stays the cold
-   number's until the owner decides (D40, question 4). A column whose header begins with
-   ``reshuffle`` (slice WS-P4.1; ADR-026 C.2: the candidate's reshuffle, its layout L1 — the same
-   commit built with ``-C metadata=placement-N`` — measured beside the shipped build, L0) is
-   reported the same way, its first ``N.NN×``, and never checked (the owner's decision D62,
-   question 3); the ``measured`` cell may then hold ``L0 (L1)``, its first ``N.NN×`` the shipped
-   build's, which the criterion binds. A section without either column reports the cold numbers
-   alone, as before.
+4. **The checks**: a table whose header's first cell is ``check`` with a column ``measured``, with a
+   row for each of the two ratified numbers and the owner's target, found by its first cell — ``10
+   µs bodies outside a transaction`` (at least 8× on 15 workers, ADR-018 G.5), ``100 µs bodies
+   inside one transaction`` (at least 7×, ADR-020 Q.2) and ``10 µs bodies inside one transaction``
+   (at least 5×: the owner's target of 8×, M4 parity by D37 question 3, was not reached, and by D38
+   the value measured after slice A11.4, 6.04×, is 0.1's check, less the margin the ratified checks
+   keep; at least 2.5× in the 0.8 series, item 7) —, the number being the first ``N.NN×`` of its
+   ``measured`` cell. Each is reported as a check; a missing row or a number under its criterion
+   fails. A column whose header begins with ``warm`` (slice WS-P2.1; ADR-022 J row 2: ``family_costs
+   --only scaling --warm``, three operations in one process, the first discarded) is reported beside
+   each check, its first ``N.NN×``, and never checked: the criterion stays the cold number's until
+   the owner decides (D40, question 4). A column whose header begins with ``reshuffle`` (slice
+   WS-P4.1; ADR-026 C.2: the candidate's reshuffle, its layout L1 — the same commit built with ``-C
+   metadata=placement-N`` — measured beside the shipped build, L0) is reported the same way, its
+   first ``N.NN×``, and never checked (the owner's decision D62, question 3); the ``measured`` cell
+   may then hold ``L0 (L1)``, its first ``N.NN×`` the shipped build's, which the criterion binds. A
+   section without either column reports the cold numbers alone, as before.
 5. **The machine** the checks bind (D39, the owner's decision of 2026-10-28; ADR-022 J row 10,
    slice WS-D8.1): one paragraph before the section's first ``###`` heading that starts with
    ``**Machine:**`` and names the release machine as the bench reads it from ``sysctl`` —
@@ -82,21 +80,24 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
 7. **The binding arm** (from 0.8 on, the section's version read as item 6 reads it; the
    administrator's decision D172, ADR-036 F's go/no-go; slice WS-J5c): the JIT stays on by
    default, and the checks, which measure the runtime's parallel machinery, bind with it off
-   (``MANYTALK_JIT=off``), the JIT-on readings recorded beside them. Such a section's checks table
-   writes each ``measured`` cell with the JIT-off arm's number first and the JIT-on arm's in
-   parentheses (``10.19× (7.20×)``): the criteria read the first ``N.NN×``, as item 4 says, and
-   item 6's guard reads every number of the ``body, µs`` cell, both arms'. The tool does not tell
-   the arms apart in the table — the column's header stays ``measured``, and a number's arm is the
-   convention's, as L1's parenthesis was by D62 —, so the section's text names them. D38's check
-   is **at least 2.5×** from 0.8 on (D172 as amended: 2.5× for 0.8.0 by D38's own rule, the
-   measured 2.93× with the JIT off less the margin D38 kept at 0.1, 6.04× to 5×; a known limit
-   whose cause ADR-021's and ADR-036's notes record; 5× stays the target of the tuning round);
-   sections before 0.8 keep 5×.
-   The bench's rerun runs in the binding arm (``--with-benches`` below), and a bench output whose
-   header names its JIT setting (``- JIT: `MANYTALK_JIT=off` …``, the line every spawning bench
-   prints since 0.8) names ``MANYTALK_JIT=off``: one naming another setting is not the binding
-   arm's, a failure on the release machine and data elsewhere; an output without the line is read
-   as before.
+   (``MANYTALK_JIT=off``), the JIT-on readings recorded beside them. The criteria read the last
+   checks table (item 4), so such a section has one checks table, each ``measured`` cell with the
+   JIT-off arm's number first and the JIT-on arm's in parentheses (``10.19× (7.20×)``): the
+   criteria read the first ``N.NN×``, and item 6's guard reads every number of the ``body, µs``
+   cell, both arms'. The tool does not tell the arms apart in the table — the column's header
+   stays ``measured``, and a number's arm is the convention's, as L1's parenthesis was by D62 —,
+   so the section's text names them, and the report says which arm binds. **D38's check is at
+   least 2.5× in the 0.8 series alone** — a heading that opens with ManyTalk 0.8 (``## ManyTalk
+   0.8: …``, ``## ManyTalk 0.8.1: …``) — by D172 as amended, D38's own rule: the bench row that
+   ``--with-benches`` reruns read 2.93× with the JIT off (its runs 2.85 to 3.08×; the cold doits
+   3.02×), less D38's margin (about 0.83, 5× under 6.04×), 2.43×, rounded to the half: 2.5×; a
+   known limit whose cause ADR-021's and ADR-036's notes record, 5× staying the target of the
+   tuning round. Sections before 0.8, from 0.9 on, and headings without a version keep 5×, unless
+   a new decision says otherwise. The bench's rerun runs in the binding arm (``--with-benches``
+   below), and from 0.8 on its output's header names its JIT setting (``- JIT: `MANYTALK_JIT=off`
+   …``, the line every spawning bench prints since 0.8) as ``MANYTALK_JIT=off``: an output naming
+   another setting, or without the line, is not the binding arm's, a failure on the release
+   machine and data elsewhere.
 
 ``--with-benches`` reruns the regression rows: ``cargo build --release -p manytalk`` and
 ``MANYTALK_JIT=off cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling
@@ -106,17 +107,18 @@ section's quiet readings before and after it marking a disturbed run as before; 
 binding arm, the JIT off, item 7: ``MANYTALK_JIT=off`` in its environment and no other
 ``MANYTALK_JIT*`` setting of the caller's inherited, since the release gate unsets the JIT's
 settings at its start and the rerun would otherwise read the shipped JIT-on arm against criteria
-that bind the JIT off), on a quiet machine — total CPU usage (user + sys of the second sample of
-``top -l 2 -n 0 -s 2``; elsewhere as ``tools/machine.py cpu`` reads it, on Windows every processor
-group's) below 5 %, the owner's rule, waited for up to ``--quiet-wait`` seconds — and under the
-measuring lock: the tool waits while the lock file exists (polling every 2 s), creates it with its
-pid inside, and removes it afterwards. The lock file is ``--lock FILE`` or ``$MT_MEASURING_LOCK``;
-without either no lock is taken. The bench's 15-worker rows give the same three numbers (window
-16 for the two inside a transaction), each reported as a check against its criterion on the
-release machine and as data elsewhere (item 5); a run the bench marked (CPU usage of 5 % or more
-before or after it) is reported as marked. ``--bench-output FILE`` reads a saved bench output
-instead of running it; an output of ``--warm`` has the table "The checks warm" too, whose
-15-worker rows are reported beside the checks, never checked (D40, question 4).
+that bind the JIT off; nor ``MANYTALK_GC_STRESS`` or ``MANYTALK_GC_FROZEN_CODE``, so that the rerun
+reads the shipped collector's settings), on a quiet machine — total CPU usage (user + sys of the
+second sample of ``top -l 2 -n 0 -s 2``; elsewhere as ``tools/machine.py cpu`` reads it, on Windows
+every processor group's) below 5 %, the owner's rule, waited for up to ``--quiet-wait`` seconds —
+and under the measuring lock: the tool waits while the lock file exists (polling every 2 s), creates
+it with its pid inside, and removes it afterwards. The lock file is ``--lock FILE`` or
+``$MT_MEASURING_LOCK``; without either no lock is taken. The bench's 15-worker rows give the same
+three numbers (window 16 for the two inside a transaction), each reported as a check against its
+criterion on the release machine and as data elsewhere (item 5); a run the bench marked (CPU usage
+of 5 % or more before or after it) is reported as marked. ``--bench-output FILE`` reads a saved
+bench output instead of running it; an output of ``--warm`` has the table "The checks warm" too,
+whose 15-worker rows are reported beside the checks, never checked (D40, question 4).
 
 Usage:
     tools/baseline_check.py [RESULTS.md] [--repo DIR] [--with-benches] [--bench-output FILE]
@@ -182,6 +184,9 @@ FROM_0_8 = (0, 8)
 # JIT line (`support::jit_setting`, every spawning bench since 0.8: ``- JIT: `MANYTALK_JIT=off` for
 # every doit that states no `--jit` (ADR-036 F)``) says which arm ran.
 BENCH_JIT = {"MANYTALK_JIT": "off"}
+# The settings the rerun drops besides every ``MANYTALK_JIT*``: the collector's, which would change
+# what it reads (as ``tools/level0_diff.py``'s runs drop them), so that the shipped settings run.
+BENCH_DROPPED = ("MANYTALK_GC_STRESS", "MANYTALK_GC_FROZEN_CODE")
 BENCH_JIT_LINE = re.compile(r"^-\s*(JIT:.*\S)")
 BENCH_JIT_OFF = re.compile(r"`MANYTALK_JIT=off`")
 # The version a section's heading opens with (``## ManyTalk 0.8: …``, ``## ManyTalk 0.8.1: …``),
@@ -229,7 +234,7 @@ class OtherMachine:
 @dataclass(frozen=True)
 class Check:
     """One of the two ratified numbers or the check of the owner's target row (E.3; D37, question 3;
-    D38; from 0.8 on D172's criterion, ``D38_FROM_0_8``)."""
+    D38; in the 0.8 series D172's criterion, ``D38_FOR_0_8``)."""
     key: str
     pattern: re.Pattern
     criterion: float
@@ -260,13 +265,16 @@ CHECKS = (
           "10 µs", "inside, window 16", 10.0),
 )
 # Contract item 7 (the administrator's decision D172 (2), 2026-12-06, amended at 20:58: "2.5×, by
-# D38's own rule"; slice WS-J5c): from 0.8 on D38's check is the measured value less the margin D38
-# kept at 0.1 (6.04× to 5×, about 0.83) — 0.8.0's candidate read 2.93× with the JIT off, its runs
-# 2.85 to 3.08× —, a known limit whose cause ADR-021's and ADR-036's notes record; 5× stays the
-# target of the tuning round. Sections before 0.8 keep 5×.
-D38_FROM_0_8 = replace(CHECKS[2], criterion=2.5,
-                       source="D172: 2.5× for 0.8.0, the measured 2.93× less D38's margin, a known "
-                              "limit; 5× the target")
+# D38's own rule"; slice WS-J5c): in the 0.8 series alone D38's check is the measured value less
+# D38's margin — the bench row that `--with-benches` reruns read 2.93× with the JIT off on 0.8.0's
+# candidate, its runs 2.85 to 3.08× (the cold doits 3.02×); less the margin D38 kept at 0.1 (about
+# 0.83, 5× under 6.04×), 2.43×, rounded to the half: 2.5× —, a known limit whose cause ADR-021's and
+# ADR-036's notes record; 5× stays the target of the tuning round. Sections before 0.8, from 0.9 on
+# and without a version keep 5×, unless a new decision says otherwise.
+D38_SERIES = (0, 8)
+D38_FOR_0_8 = replace(CHECKS[2], criterion=2.5,
+                      source="D172: 2.5× for 0.8 alone, the bench row's 2.93× less D38's margin (about "
+                             "0.83), 2.43×, rounded to the half; a known limit; 5× the target")
 
 
 @dataclass
@@ -493,9 +501,9 @@ def check_categories(section: Section, report: Report) -> None:
 
 def check_recorded(section: Section, report: Report) -> None:
     """Contract items 4, 6 and 7: the two ratified numbers and the owner's target, as the section's
-    last checks table records them, against the criteria that bind the section (D38's 2.5× from 0.8
-    on, D172), and from 0.8 on each check's body durations in every checks table of the section
-    (D171: a table per arm is guarded whatever its order)."""
+    last checks table records them, against the criteria that bind the section (D38's 2.5× in the
+    0.8 series, D172), and from 0.8 on each check's body durations in every checks table of the
+    section (D171: a table per arm is guarded whatever its order)."""
     checks = checks_for(section)
     found = []
     for header, rows in tables(section.body):
@@ -509,8 +517,9 @@ def check_recorded(section: Section, report: Report) -> None:
     measured_at, warm_at, reshuffle_at, rows, _, _ = found[-1]
     if from_0_8(section):
         report.ok("checks: from 0.8 on the checks bind with the JIT off (D172): each check's number is "
-                  "the first N.NN× of its measured cell, the JIT-off arm's, the JIT-on arm's beside it in "
-                  "parentheses (the section's convention; the tool does not tell the arms apart)")
+                  "the first N.NN× of its measured cell in the last checks table, the JIT-off arm's, the "
+                  "JIT-on arm's beside it in parentheses (the section's convention; the tool does not tell "
+                  "the arms apart)")
     for check in checks:
         row = next((r for r in rows if check.pattern.search(normalise(r[0]))), None)
         if row is None or measured_at >= len(row):
@@ -595,12 +604,21 @@ def guards_bodies(section: Section) -> bool:
     return from_0_8(section)
 
 
+def in_0_8_series(section: Section) -> bool:
+    """Whether the section's heading opens with ManyTalk 0.8 (``## ManyTalk 0.8: …``, ``##
+    ManyTalk 0.8.1: …``): the series D172 gives D38's 2.5× (contract item 7). A heading without a
+    version, or one from 0.9 on, is not, until a new decision says otherwise."""
+    found = LEADING_VERSION.match(section.heading)
+    return found is not None and (int(found.group(1)), int(found.group(2))) == D38_SERIES
+
+
 def checks_for(section: Section | None) -> tuple[Check, ...]:
-    """The checks with the criteria that bind ``section`` (contract items 4 and 7): from 0.8 on
-    D38's at least 2.5× (D172 as amended), before 0.8 at least 5×; ``CHECKS`` without a section."""
-    if section is None or not from_0_8(section):
+    """The checks with the criteria that bind ``section`` (contract items 4 and 7): in the 0.8
+    series D38's at least 2.5× (D172 as amended), elsewhere at least 5×; ``CHECKS`` without a
+    section."""
+    if section is None or not in_0_8_series(section):
         return CHECKS
-    return CHECKS[:2] + (D38_FROM_0_8,)
+    return CHECKS[:2] + (D38_FOR_0_8,)
 
 
 def guard_body(report: Report, what: str, check: Check, cell: str, l_cell: str, binding: bool) -> None:
@@ -709,8 +727,8 @@ def parse_bench(text: str, report: Report, binding: bool = True, checks: tuple[C
     """The three checks from ``family_costs --only scaling``'s rows on 15 workers: verdicts on
     the release machine (``binding``); elsewhere data, each number reported beside the release
     machine's criterion and nothing failing (contract item 5; D39). ``checks`` carry the criteria
-    that bind the section (D38's 2.5× from 0.8 on); with ``jit_off`` (from 0.8 on, contract item 7,
-    D172) a header naming its JIT setting must name the binding arm, ``MANYTALK_JIT=off``."""
+    that bind the section (D38's 2.5× in the 0.8 series); with ``jit_off`` (from 0.8 on, contract
+    item 7, D172) the header must name its JIT setting as the binding arm, ``MANYTALK_JIT=off``."""
     if jit_off:
         check_bench_arm(text, report, binding)
     # Each row with the body and L columns of the last table header before it (contract item 6:
@@ -758,20 +776,23 @@ def parse_bench(text: str, report: Report, binding: bool = True, checks: tuple[C
 
 
 def check_bench_arm(text: str, report: Report, binding: bool) -> None:
-    """Contract item 7 over a bench output (D172): the JIT line of its header (``- JIT:
-    `MANYTALK_JIT=off` …``, ``support::jit_setting``) names the binding arm, the JIT off; a line
-    naming another setting — ``MANYTALK_JIT=on``, or unset and so the default, on — is a failure on
-    the release machine (``binding``) and data elsewhere. An output without the line (a bench
-    before 0.8, a fixture) says nothing of its arm and is read as before."""
+    """Contract item 7 over a bench output (D172), from 0.8 on: the JIT line of its header (``-
+    JIT: `MANYTALK_JIT=off` …``, ``support::jit_setting``, which every spawning bench prints since
+    0.8) names the binding arm, the JIT off; an output whose line names another setting —
+    ``MANYTALK_JIT=on``, or unset and so the default, on —, or that has no such line, is a failure
+    on the release machine (``binding``) and data elsewhere."""
     found = [m.group(1) for m in (BENCH_JIT_LINE.match(line.strip()) for line in text.splitlines()) if m]
-    if not found:
-        return
     other = next((line for line in found if not BENCH_JIT_OFF.search(line)), None)
-    if other is None:
+    if found and other is None:
         report.ok(f"bench: the binding arm ran, the JIT off (D172): {shorten(found[0], 120)}")
         return
-    problem = (f"bench: the bench ran another arm than the binding one: \"{shorten(other, 120)}\"; from 0.8 "
-               "on the checks bind with the JIT off, MANYTALK_JIT=off (D172)")
+    if other is None:
+        problem = ("bench: the bench's header names no JIT setting (no line \"- JIT: …\", which every "
+                   "spawning bench prints since 0.8): from 0.8 on the checks bind with the JIT off, "
+                   "MANYTALK_JIT=off (D172)")
+    else:
+        problem = (f"bench: the bench ran another arm than the binding one: \"{shorten(other, 120)}\"; from "
+                   "0.8 on the checks bind with the JIT off, MANYTALK_JIT=off (D172)")
     if binding:
         report.fail(problem)
     else:
@@ -846,11 +867,13 @@ def release_lock(lock: Path) -> None:
 
 def bench_environment(base: Mapping[str, str] | None = None) -> dict[str, str]:
     """The bench's environment (contract item 7; D172): ``base`` (the process's own by default)
-    less every ``MANYTALK_JIT*`` setting, with ``MANYTALK_JIT=off`` — the binding arm, whatever the
-    caller's shell holds or the release gate, which unsets the JIT's settings at its start, leaves:
-    the shipped default, the JIT on, is not the arm the checks bind."""
+    less every ``MANYTALK_JIT*`` setting and the collector's ``BENCH_DROPPED``, with
+    ``MANYTALK_JIT=off`` — the binding arm, whatever the caller's shell holds or the release gate,
+    which unsets the JIT's settings at its start, leaves: the shipped default, the JIT on, is not
+    the arm the checks bind, and the collector runs its shipped settings."""
     source = os.environ if base is None else base
-    environment = {key: value for key, value in source.items() if not key.upper().startswith("MANYTALK_JIT")}
+    environment = {key: value for key, value in source.items()
+                   if not key.upper().startswith("MANYTALK_JIT") and key.upper() not in BENCH_DROPPED}
     environment.update(BENCH_JIT)
     return environment
 
@@ -885,7 +908,8 @@ def run_bench(repo: Path, lock: Path | None, quiet_wait: float, report: Report) 
             report.fail(f"bench: {' '.join(BUILD)} failed: {shorten(build.stderr.strip(), 300)}")
             return None
         report.ok("bench: the binding arm, the JIT off (D172): MANYTALK_JIT=off " + " ".join(BENCH)
-                  + " (no other MANYTALK_JIT* setting inherited)")
+                  + " (no other MANYTALK_JIT* setting, nor MANYTALK_GC_STRESS or MANYTALK_GC_FROZEN_CODE, "
+                  "inherited)")
         bench = subprocess.run(BENCH, cwd=repo, capture_output=True, text=True, env=bench_environment())
         sys.stdout.write(bench.stdout)
         if bench.returncode != 0:
@@ -938,7 +962,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--with-benches", action="store_true",
                         help="rerun family_costs --only scaling --runs 3 --brackets off on a quiet machine under the "
                              "measuring lock, in the binding arm: MANYTALK_JIT=off, no other MANYTALK_JIT* "
-                             "setting inherited (D172)")
+                             "setting, MANYTALK_GC_STRESS or MANYTALK_GC_FROZEN_CODE inherited (D172)")
     parser.add_argument("--bench-output", metavar="FILE", help="read a saved bench output instead of running the bench")
     parser.add_argument("--lock", metavar="FILE", default=os.environ.get("MT_MEASURING_LOCK"),
                         help="the measuring lock file (default $MT_MEASURING_LOCK; none when unset)")

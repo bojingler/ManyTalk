@@ -64,7 +64,7 @@ layout. Every tool answers `--help`.
 | `python3 tools/conformance_results.py RESULTS.json [...]` | Set `passing`/`failing` from one or more results files (schema below); a `skipped` test is listed with its reason and never counts as passing; `--stage N` additionally fails unless every row of stage 1..N is passing; `--require-mode reference\|parallel` fails unless every file declares that `run.mode`, and the comma list `reference,parallel` admits either mode and requires each to be present (both executors ran; the worst outcome over both decides every row); `--require-soak N` fails unless every test of the gated stages passed with `seeds_run >= N` or is skipped with a message; `--dry-run` reports without writing |
 | `python3 tools/stage_plan.py --stage N [--check]` | Report the stage-N plan (`conformance/stageN-plan.toml`, sections "Stage 2 plan" to "Stage 7 plan" below; stage 4's vocabulary is ADR-018 M.4, stage 5's ADR-019 Q.5, stage 6's ADR-020 R.5 with the flag `m6b` of J.5's rows, which WS-D6 planned in M6's round 1, stage 7's ADR-022 K.1 with the flags `level0` and `deterministic` and the form `differential`, which WS-D8.1 planned in M8's round 1) per test form, package, facility, stream and — for stages 3 to 7 — runtime checkpoint, and the rows a stage's flag marks; `--check` fails when the plan and the stage-N rows of the matrix disagree, an entry is malformed against the stage's vocabulary (`STAGES` in the tool; a flag is `true` or absent), or an `interleaving` row lists fewer matrix tests than orders (covered by the tools' tests) |
 | `python3 tools/stage2_plan.py [--check]` | The same for stage 2 under the tool's original name (`stage_plan.py --stage 2`) |
-| `python3 tools/baseline_check.py [RESULTS.md] [--with-benches] [--this-machine MODEL:P:E]` | The release gate's step 5 (ADR-021 E.6, J.1): the §34.4 baseline section of `crates/mt-conformance/benches/RESULTS.md` complete under its contract and measured on an ancestor of `HEAD` with nothing measured changed since, else "re-measure"; the two ratified numbers and the administrator's target as checks; the machine they bind, the section's `**Machine:**` paragraph against the machine the tool runs on (D39, slice WS-D8.1); `--with-benches` reruns the regression rows on a quiet machine under the measuring lock, verdicts on the release machine and data elsewhere; from 0.8 on the checks bind with the JIT off, D38's at 2.5×, and the rerun runs with `MANYTALK_JIT=off` (D172, slice WS-J5c) ("The baseline check" below) |
+| `python3 tools/baseline_check.py [RESULTS.md] [--with-benches] [--this-machine MODEL:P:E]` | The release gate's step 5 (ADR-021 E.6, J.1): the §34.4 baseline section of `crates/mt-conformance/benches/RESULTS.md` complete under its contract and measured on an ancestor of `HEAD` with nothing measured changed since, else "re-measure"; the two ratified numbers and the administrator's target as checks; the machine they bind, the section's `**Machine:**` paragraph against the machine the tool runs on (D39, slice WS-D8.1); `--with-benches` reruns the regression rows on a quiet machine under the measuring lock, verdicts on the release machine and data elsewhere; from 0.8 on the checks bind with the JIT off and the rerun runs with `MANYTALK_JIT=off`, D38's at 2.5× in the 0.8 series (D172, slice WS-J5c) ("The baseline check" below) |
 | `python3 tools/quickstart_check.py lines\|run [--root DIR] README.md` | The half of `scripts/quickstart-check.sh` that reads README.md's quickstart block and runs it line by line, the serve line's interaction replaced (ADR-021 G.5; "The quickstart check" below) |
 | `python3 tools/browser_legs.py --manytalk BIN --image IMAGE --out DIR -- FLAG...` | The release gate's step 4 (ADR-021 D.9, J.1): every leg of `tools/browser_check.py` against one throw-away server whose session token never reaches a log, each leg's verdict read from its summary, a flag the check does not offer yet "not built yet"; `--offered` lists the flags it offers ("The release gate" below) |
 | `python3 tools/gc_checks.py counts\|heap-tests\|aligned\|determinism …` | The release gate's step 1d (ADR-032 G.4; slice WS-H6.2): the machine's copy-thread counts, `cargo test -p mt-heap` at them (`MT_COPY_COUNTS`), the aligned comparison of the oracle build's `Copier` against the parallel copy at every count, collection by collection, and C.3's determinism test seed by seed ("The collector's checks" below) |
@@ -3713,7 +3713,8 @@ shell decides a run; `scripts/stage5-gate.sh` and `scripts/stage6-gate.sh` unset
 alone, their soaks — stage 5's `soak` and `soak-fi`, stage 6's `soak` and `soak-fi` — running with
 the JIT, the default. Step 5 is the exception: the §34.4 checks bind with the JIT off (the
 administrator's go/no-go, D172; contract item 7 below), so with `--with-benches` its rerun of the
-scaling rows runs with `MANYTALK_JIT=off` and no other `MANYTALK_JIT*` setting, the JIT-on readings
+scaling rows runs with `MANYTALK_JIT=off` and none of the caller's other `MANYTALK_JIT*`,
+`MANYTALK_GC_STRESS` or `MANYTALK_GC_FROZEN_CODE` settings, the JIT-on readings
 standing beside the recorded checks as data; since slice WS-J5b (the administrator's decision
 D171) G.5's bodies are sized by their duration in the arm being read, no longer fixed iteration
 counts that the JIT ran in a tenth of their nominal time, and the step guards each check's body
@@ -3760,7 +3761,7 @@ slice N2.1").
 | 2 | `manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel` | the bootstrap fixpoint over the whole corpus (ADR-021 B.4, WS-B6.3), 0 differences, about 20 s; since slice WS-J5a with the JIT, the default, and again with `--jit off` (`fixpoint-jit-off`) | 1800 s each |
 | 3 | `manytalk test --image DIR/kernel.mtimage --filter Conformance-Statement --coverage -o DIR/statement.json`, the same with `--parallel`, each again with `--level0` (`statement-level0.json`, `statement-parallel-level0.json`) and with `--level0=broad` (`statement-broad.json`, `statement-parallel-broad.json`), since slice WS-J5a with `--parallel --jit off` (`statement-parallel-jit-off.json`) and the check of the JIT's default (`jit-default`, above), then `python3 tools/spec_matrix.py --check` | the statement's tests under both executors without the flag and with either form (ADR-022 A.3, K.4; ADR-028 N.4), under the parallel executor with the JIT, the default, and without it, and the statement's rows against the matrix (above) | 600 s each, 120 s `jit-default` |
 | 4 | `python3 tools/browser_legs.py --manytalk ./target/release/manytalk --image DIR/kernel.mtimage --out DIR/browser --leg-limit 600 -- '' --two-tabs --actor-cycle --regions --attempts --edit --inspect --reload --busy --cancel-evaluation --takeover --cancel --workers --menus` | the browser checks (ADR-021 D.9), every leg of `tools/browser_check.py` — since WS-D8.2 with the durable sessions' four legs of slice WS-E9.0 (D42), since WS-E9.2 its `--cancel` (D37, question 6, cut for 0.1) and `--workers` (D43), and since WS-E10.1 `--menus` (the browser's pane menus) —, each against a throw-away server of its own, below; `--no-browser` skips the step | 600 s and 600 s per leg |
-| 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the administrator's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below; `--with-benches` reruns the scaling with `--brackets off` since slice WS-D9.3 (ADR-027's kit finding 7, ADR-028 M row 4d), and with `MANYTALK_JIT=off` since slice WS-J5c, the arm the checks bind from 0.8 on, D38's at 2.5× (D172) | 120 s (3600 s with `--with-benches`) |
+| 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the administrator's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below; `--with-benches` reruns the scaling with `--brackets off` since slice WS-D9.3 (ADR-027's kit finding 7, ADR-028 M row 4d), and with `MANYTALK_JIT=off` since slice WS-J5c, the arm the checks bind from 0.8 on, D38's at 2.5× in the 0.8 series (D172) | 120 s (3600 s with `--with-benches`) |
 | 6 | `scripts/quickstart-check.sh` | the README quickstart on a clean machine (ADR-021 G.5 as amended), below | 1800 s |
 | 7 | `scripts/check.sh` | fmt, build, test, clippy, doc, `lint`, the matrix with the statement's check, `docs_check.py`, `cli_doc_check.py`, `web/embed.py --check`, the tools' tests | 3600 s |
 | 8 | the release's version, `0.8.0` (ADR-036 F, the administrator's decision D164 (2); `0.7.0` before it, ADR-035 I as the administrator's decisions D136, question 4, and D153 chose it, `0.6.0`, ADR-033 H.3 as the administrator's decisions D136 and D148 chose it, `0.5.0`, ADR-034 F.3 as the administrator's word of 2026-11-20 chose it, `0.4.0`, ADR-032 H as the administrator's decision D94, question 11, chose it, `0.3.0`, ADR-028 P.1 as D74, item 9, and D76 chose it, `0.2.2`, ADR-027 E (a) as D69 chose it, `0.2.1`, ADR-026 D (a) as D62 chose it, and `0.2.0`, ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.8.0]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.8.0 (image format 1, bytecode 2, runtime layout 10)` (layout 10 since slice WS-W2.1, ADR-023 D.2; the check reads the version, whatever the three numbers) and the CHANGELOG's `## [0.8.0]` heading — failing until the round sets the version and cuts the section (slice WS-FCH; ADR-021 G.6; ADR-036 F), as J.1 intends | 60 s |
@@ -3955,12 +3956,13 @@ P1.3's release-candidate pass satisfy:
    Q.2, ratified) and one with `10 µs bodies inside one transaction` (at least 5×: the
    administrator's target of M4 parity, 8× by D37 question 3, was not reached, and by D38 the value
    measured after slice A11.4, 6.04×, is 0.1's check, less the margin the ratified checks keep; at
-   least 2.5× from 0.8 on, item 7); the number is the first `N.NN×` of the `measured` cell. Each
-   is reported as a check, and a missing row or a number under its criterion fails. Since slice WS-P2.1 (ADR-022 J row 2) a column whose
-   header begins with `warm` — the same check measured warm, `family_costs --only scaling --warm`'s
-   three operations in one process, the first discarded — is reported beside each check, its first
-   `N.NN×`, and never checked: the criterion stays the cold number's (the administrator's decision
-   D40, question 4; D46 kept D38's row at at least 5× cold).
+   least 2.5× in the 0.8 series, item 7); the number is the first `N.NN×` of the `measured` cell.
+   Each is reported as a check, and a missing row or a number under its criterion fails. Since slice
+   WS-P2.1 (ADR-022 J row 2) a column whose header begins with `warm` — the same check measured
+   warm, `family_costs --only scaling --warm`'s three operations in one process, the first discarded
+   — is reported beside each check, its first `N.NN×`, and never checked: the criterion stays the
+   cold number's (the administrator's decision D40, question 4; D46 kept D38's row at at least 5×
+   cold).
 5. **The machine** the checks bind (D39; ADR-022 J row 10): a paragraph before the section's first
    `###` heading that begins `**Machine:**` and names the release machine as the benches read it
    from `sysctl`, each key and its value in backticks — `` `hw.model` `Mac16,6` ``,
@@ -3986,16 +3988,19 @@ P1.3's release-candidate pass satisfy:
 7. **The binding arm** (from 0.8 on, the section's version read as item 6 reads it; the
    administrator's go/no-go of ADR-036 F, D172, slice WS-J5c): the JIT stays on by default, and the
    checks, which measure the runtime's parallel machinery, bind with it off (`MANYTALK_JIT=off`),
-   the JIT-on readings recorded beside them. The section's checks table writes each `measured`
-   cell with the JIT-off arm's number first and the JIT-on arm's in parentheses (`10.19×
-   (7.20×)`); the criteria read the first `N.NN×`, and item 6 guards every number of the `body,
-   µs` cell, both arms'. This is a convention the section's text states: the tool does not tell the
-   arms apart, the column's header staying `measured` and a parenthesis meaning what the section
-   says, as L1's did by D62; from 0.8 on its report says which arm binds. **D38's check is at least
-   2.5×** from 0.8 on — D172 as amended, by D38's own rule: the measured 2.93× with the JIT off,
-   its runs 2.85 to 3.08×, less the margin D38 kept at 0.1 (5× under 6.04×) —, a known limit whose
-   cause the CHANGELOG and ADR-021's and ADR-036's notes record; 5× stays the target of the tuning
-   round, and sections before 0.8 keep 5×.
+   the JIT-on readings recorded beside them. The criteria read the last checks table (item 4), so
+   the section has one checks table, each `measured` cell with the JIT-off arm's number first and
+   the JIT-on arm's in parentheses (`10.19× (7.20×)`); the criteria read the first `N.NN×`, and item
+   6 guards every number of the `body, µs` cell, both arms'. This is a convention the section's text
+   states: the tool does not tell the arms apart, the column's header staying `measured` and a
+   parenthesis meaning what the section says, as L1's did by D62; from 0.8 on its report says which
+   arm binds. **D38's check is at least 2.5× in the 0.8 series alone** — a heading that opens with
+   ManyTalk 0.8 (`## ManyTalk 0.8: …`, `## ManyTalk 0.8.1: …`) — by D172 as amended, D38's own
+   rule: the bench row that `--with-benches` reruns read 2.93× with the JIT off on the candidate,
+   its runs 2.85 to 3.08× (the cold doits 3.02×); less D38's margin, about 0.83 (5× under 6.04× at
+   0.1), that is 2.43×, rounded to the half: 2.5×. A known limit whose cause the CHANGELOG and
+   ADR-021's and ADR-036's notes record; 5× stays the target of the tuning round. Sections before
+   0.8, from 0.9 on and headings without a version keep 5×, unless a new decision says otherwise.
 
 `--with-benches` then reruns the regression rows — `cargo build --release -p manytalk` and
 `MANYTALK_JIT=off cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling
@@ -4004,7 +4009,8 @@ doubled the step, the kit's finding 7; ADR-028 M row 4d), the section's readings
 it still marking a disturbed run, and since slice WS-J5c in the binding arm (item 7): the bench's
 environment carries `MANYTALK_JIT=off` and no other `MANYTALK_JIT*` setting of the caller's, since
 the release gate unsets the JIT's settings at its start and the rerun would otherwise read the
-shipped default, the JIT on, against criteria that bind the JIT off — on a quiet machine (total
+shipped default, the JIT on, against criteria that bind the JIT off, nor `MANYTALK_GC_STRESS` or
+`MANYTALK_GC_FROZEN_CODE`, so that the shipped collector's settings run — on a quiet machine (total
 CPU usage below 5 %, the second sample of `top -l 2 -n 0 -s 2`, waited for up to `--quiet-wait`,
 1800 s) under the measuring lock: it waits while the lock file exists, polling every 2 s, creates it
 with its pid inside and removes it afterwards (`--lock FILE`, else `$MT_MEASURING_LOCK`, else no
@@ -4013,8 +4019,8 @@ reported as checks against the same criteria on the release machine and as data 
 "Which machine the checks bind" below), each row's body duration guarded as item 6 says — a row
 outside its nominal ± 10 %, or a table without the `L` and `body, µs` columns, fails on the release
 machine —, from 0.8 on the header's JIT line (`` - JIT: `MANYTALK_JIT=off` … ``, which every
-spawning bench prints since 0.8) naming the binding arm — one naming another setting fails on the
-release machine and is data elsewhere; an output without the line is read as before —, and a run
+spawning bench prints since 0.8) naming the binding arm — an output naming another setting, or
+without the line, fails on the release machine and is data elsewhere —, and a run
 the bench marked for its CPU readings is reported as marked; `--bench-output FILE` reads a saved
 bench output instead of running it, and an output of `--warm` gives its table "The checks warm" beside the checks, never checked. Exit status 0 when
 everything that binds here holds, 1 otherwise.
@@ -4025,10 +4031,12 @@ criteria, a heading inside a fence, the machine paragraph read across its lines,
 malformed or after the first `###`, the release machine and another — a different model or core
 count, or keys that cannot be read — over the same saved bench output, and since slice WS-J5b each
 check's body duration from 0.8 on, inside and outside ± 10 %, missing, and sections before 0.8 read
-as before; since slice WS-J5c D38's row at 2.6× passing a 0.8 section and failing a 0.7 one, its
-bounds at 2.5×, the bench's header naming the JIT off or another arm), parses a saved scaling
+as before; since slice WS-J5c D38's row at 2.6× passing a 0.8 or 0.8.1 section and failing a 0.7,
+0.9, 1.0 or unversioned one, its bounds at 2.5×, the bench's header naming the JIT off, another arm
+or none), parses a saved scaling
 section, its rows' durations guarded, runs the rerun with the subprocess mocked to show that the
-bench's environment carries `MANYTALK_JIT=off` and no other `MANYTALK_JIT*` setting, holds the
+bench's environment carries `MANYTALK_JIT=off` and no other `MANYTALK_JIT*`, `MANYTALK_GC_STRESS`
+or `MANYTALK_GC_FROZEN_CODE` setting, holds the
 tool's categories to E.1's table and the repository's section to the release machine.
 
 **Which machine the checks bind** (the administrator's decision D39, 2026-10-28). The three

@@ -148,11 +148,12 @@
 #   5. the baseline (E.6): python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md
 #      — the §34.4 baseline section with every category of E.1 filled, measured on an ancestor of
 #      HEAD with no change since to *.rs, Cargo.*, corpus/ or web/ (else "re-measure"), the two
-#      ratified numbers and the owner's target row (at least 5×, D38; 2.5× from 0.8 on, D172) as
+#      ratified numbers and the owner's target row (at least 5×, D38; 2.5× for 0.8, D172) as
 #      checks, binding with the JIT off from 0.8 on (D172) —; --with-benches reruns the
 #      regression rows (family_costs --only scaling --runs 3 --brackets off: the brackets nearly
 #      doubled the step, ADR-027's kit finding 7, ADR-028 M row 4d) on a quiet machine under the
-#      measuring lock, with MANYTALK_JIT=off, which baseline_check.py sets for the bench alone;
+#      measuring lock, with MANYTALK_JIT=off (and none of the caller's MANYTALK_JIT*,
+#      MANYTALK_GC_STRESS or MANYTALK_GC_FROZEN_CODE), which baseline_check.py sets for the bench;
 #   6. the clean-machine quickstart (G.5 as amended): scripts/quickstart-check.sh — README.md's
 #      Quickstart block in a fresh clone at HEAD, the developer's CARGO_HOME read-only and
 #      offline, a fresh target/, 600 s for the build, 300 s for each of the two test lines (since

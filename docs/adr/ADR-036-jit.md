@@ -1052,7 +1052,9 @@ were put, the record of what was weighed; the text they settle follows the decis
    - *Recommendation: (b).* The JIT is worth its code only if most programs run it; J5's gates and
      baseline are the evidence, and the opt-out keeps the interpreter one flag away.
    - *Decided 2026-12-01 by D164*: (b), on by default once J5's gates and baseline pass with it on,
-     `--jit off` the opt-out, as recommended.
+     `--jit off` the opt-out, as recommended. *Amended 2026-12-06 by D172* (J5's go/no-go): on by
+     default, the §34.4 checks binding with the JIT off and the JIT-on readings recorded beside them
+     (the notes of slice WS-J5c).
 3. **Which modes it must cover before a release** (D).
    - (a) `Plain` alone for a release behind the flag (after J2, a preview); transactions (J3) before
      the default is switched on; Level 0 left interpreted (D.4 (b)).
@@ -3405,14 +3407,15 @@ L or duration, and so does a rerun's row on the release machine.
 ## Implementation notes (slice WS-J5c: the go/no-go, D172, 2026-12-06)
 
 **The go/no-go, D172** (the administrator, 2026-12-06 at about 20:30, its second answer amended at
-20:58; F's J5 row). The readings are WS-P14's on the candidate df19e2d0 (cold, 15 workers, the
-shipped layout L0; D171's bodies of their nominal duration in each arm):
+20:58; F's J5 row; D164 (2) amended above). The readings are WS-P14's on the candidate df19e2d0
+(cold, 15 workers, the shipped layout L0; D171's bodies of their nominal duration in each arm):
 
 | Check | Criterion | The JIT on | The JIT off |
 |---|---|---|---|
-| G.5's 10 µs bodies outside a transaction (ADR-018 G.5) | at least 8× | 7.20× | 10.19× |
-| Q.2's 100 µs bodies inside one transaction (ADR-020 Q.2) | at least 7× | 8.31× | 8.66× |
-| D38's 10 µs bodies inside one transaction (the doits) | at least 5×; 2.5× for 0.8.0 | 3.27× | 3.02× |
+| G.5's 10 µs bodies outside a transaction (ADR-018 G.5; the bench's `scaling` row) | at least 8× | 7.20× | 10.19× |
+| Q.2's 100 µs bodies inside one transaction (ADR-020 Q.2; the bench's `scaling` row) | at least 7× | 8.31× | 8.66× |
+| D38's 10 µs bodies inside one transaction (the cold doits) | at least 5×; 2.5× in the 0.8 series | 3.27× | 3.02× |
+| the same, the bench's `scaling` row, which step 5 reruns | | | 2.93× (runs 2.85 to 3.08×) |
 
 1. **"Go, checks bind JIT off."** The JIT stays on by default in 0.8.0 (D164 (2)). The §34.4
    scaling checks measure the runtime's parallel machinery and bind with the JIT off, the JIT-on
@@ -3427,26 +3430,33 @@ shipped layout L0; D171's bodies of their nominal duration in each arm):
      JIT off's (`tx_costs g5`, the explicit scheduling overhead), above E.6's 1.05 for any row: an
      entry into compiled code and an exit each invocation.
 2. **"Known limit, 2.5× for 0.8"** (the administrator's amendment at 20:58 of the 3× first
-   answered: "2.5×, by D38's own rule"). D38's criterion for 0.8.0 is the measured value less the
-   margin D38 kept at 0.1 (5× under 6.04×, about 0.83): the bench's row read 2.93× with the JIT
-   off, its runs 2.85 to 3.08×, so 3× had no margin. **The cause**: T0 made an iteration outside a
-   transaction 1.7 times cheaper, not its cost inside one, so a 10 µs body takes about 100
-   iterations where 0.7.0's took 50, and the operation inside the transaction follows L on both
-   binaries (0.7.0's 88b60ca9 at L 50, 100 and 200: 151, 403 and 503 ms; df19e2d0 with the JIT
-   off: 147, 335 and 389 ms). 0.7.0's own binary reads 4.28× at 100 iterations; it read 5.92× at
-   50 only because its slower interpreter filled 10 µs with them. Not a regression. 5× stays the
-   target of the tuning round.
+   answered: "2.5×, by D38's own rule"). D38's criterion for the 0.8 series is the measured value
+   less D38's margin: the bench row that step 5 reruns read 2.93× with the JIT off, its runs 2.85
+   to 3.08× (the cold doits 3.02×), so 3× had no margin; less D38's margin (about 0.83, 5× under
+   6.04× at 0.1), 2.43×, rounded to the half: 2.5×. From 0.9 on the check is 5× again unless a
+   new decision says otherwise. **The cause**: T0 made an iteration outside a transaction 1.7
+   times cheaper, not its cost inside one, so a 10 µs body takes about 100 iterations where
+   0.7.0's took 50, and the operation inside the transaction follows L on both binaries (0.7.0's
+   88b60ca9 at L 50, 100 and 200: 151, 403 and 503 ms; df19e2d0 with the JIT off: 147, 335 and
+   389 ms). 0.7.0's own binary reads 4.28× at 100 iterations; it read 5.92× at 50 only because its
+   slower interpreter filled 10 µs with them. Not a regression. 5× stays the target of the tuning
+   round.
 
 **The slice** (tools and documents only, so that the baseline measured that night stays valid:
-`tools/baseline_check.py`'s `MEASURED_PATHS`). `tools/baseline_check.py`'s contract item 7: from
-0.8 on (the section's version read as item 6 reads it) D38's criterion is 2.5×, before 0.8 5×;
-`--with-benches` runs the bench with `MANYTALK_JIT=off` and no other `MANYTALK_JIT*` setting of
-the caller's (the release gate unsets the JIT's settings at its start, which alone would leave the
-default, the JIT on, read against criteria that bind the JIT off), and a bench output whose header
-names its JIT setting (`support::jit_setting`) must name `MANYTALK_JIT=off`, else a failure on the
-release machine and data elsewhere. The checks table of a section from 0.8 on writes each
-`measured` cell with the JIT-off arm's number first and the JIT-on arm's in parentheses; the
-criteria read the first, the body guard every number. The tool does not tell the arms apart in the
-table — the column's header stays `measured`, and the section was not yet written when the slice
-was — so the convention is documented (`docs/conformance.md`, "The baseline check", item 7) and
-the section's text names the arms.
+`tools/baseline_check.py`'s `MEASURED_PATHS`). `tools/baseline_check.py`'s contract item 7:
+- D38's criterion is 2.5× for a section whose heading opens with ManyTalk 0.8 (0.8.x included),
+  5× before 0.8, from 0.9 on and for a heading without a version.
+- From 0.8 on (the section's version read as item 6 reads it) the checks bind with the JIT off.
+  The criteria read the last checks table, so the section has one, each `measured` cell with the
+  JIT-off arm's number first and the JIT-on arm's in parentheses; the body guard reads every
+  number. The tool does not tell the arms apart in the table — the column's header stays
+  `measured`, and the section was not yet written when the slice was —, so the convention is
+  documented (`docs/conformance.md`, "The baseline check", item 7), the section's text names the
+  arms and the report says which binds.
+- `--with-benches` runs the bench with `MANYTALK_JIT=off` and no other `MANYTALK_JIT*` setting of
+  the caller's (the release gate unsets the JIT's settings at its start, which alone would leave
+  the default, the JIT on, read against criteria that bind the JIT off), nor `MANYTALK_GC_STRESS`
+  or `MANYTALK_GC_FROZEN_CODE`, so that the shipped collector's settings run.
+- From 0.8 on a bench output's header names its JIT setting (`support::jit_setting`) as
+  `MANYTALK_JIT=off`: another setting, or no such line, fails on the release machine and is data
+  elsewhere.

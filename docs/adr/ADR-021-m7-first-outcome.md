@@ -1039,8 +1039,8 @@ number `L0 (L1)`, and the checks table gains a column whose header begins with `
 `tools/baseline_check.py` reports beside each check and never checks, as it reports the `warm`
 column; the criteria bind L0. *Amendment (the administrator's decision D172, slice WS-J5c,
 2026-12-06):* from 0.8 on the checks bind with the JIT off, the JIT-on numbers beside them, and
-D38's row is checked at **at least 2.5×** for 0.8.0, by D38's own rule (the notes of slice
-WS-J5c).
+D38's row is checked at **at least 2.5×** for the 0.8 series alone, by D38's own rule (the notes
+of slice WS-J5c).
 
 **E.4 The decisions the baseline makes**, each with its experiment and its rule (the rule decides;
 the administrator is told; a rule's outcome that changes a layout goes through the amendment it
@@ -9224,10 +9224,13 @@ re-measured on the new candidate (WS-P14).
 
 The administrator's go/no-go of ADR-036 F (D172, 2026-12-06; its second answer amended at 20:58,
 "2.5×, by D38's own rule"): from 0.8 on the three checks bind with the JIT off, and D38's row is
-checked at **at least 2.5×** for 0.8.0 — the measured value less the margin D38 kept at 0.1, 5×
-under 6.04× (about 0.83), the candidate's bench row having read 2.93× with the JIT off, its runs
-2.85 to 3.08×. A known limit, not a regression: T0 made an iteration outside a transaction 1.7
-times cheaper, not its cost inside one, so the 10 µs body of D171 takes about 100 iterations where
-0.7.0's took 50, and the operation follows L on both binaries; 0.7.0's own binary reads 4.28× at
-100 iterations (5.92× at 50). 5× stays the target of the tuning round. `tools/baseline_check.py`'s
-contract item 7 applies 2.5× to sections from 0.8 on and 5× before (ADR-036's notes of the slice).
+checked at **at least 2.5×** for the 0.8 series alone — the measured value less D38's margin: the
+bench row that step 5 reruns read 2.93× with the JIT off on the candidate, its runs 2.85 to 3.08×
+(the cold doits 3.02×); less D38's margin, about 0.83 (5× under 6.04× at 0.1), that is 2.43×,
+rounded to the half: 2.5×. From 0.9 on, and for a heading without a version, the check is 5×
+again unless a new decision says otherwise. A known limit, not a regression: T0 made an iteration
+outside a transaction 1.7 times cheaper, not its cost inside one, so the 10 µs body of D171 takes
+about 100 iterations where 0.7.0's took 50, and the operation follows L on both binaries; 0.7.0's
+own binary reads 4.28× at 100 iterations (5.92× at 50). 5× stays the target of the tuning round.
+`tools/baseline_check.py`'s contract item 7 applies 2.5× to a section whose heading opens with
+ManyTalk 0.8 and 5× to any other (ADR-036's notes of the slice).
