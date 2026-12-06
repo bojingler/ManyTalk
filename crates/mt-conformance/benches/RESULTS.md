@@ -50956,7 +50956,9 @@ more than 0.01):
   the same work there (27 343 entries, 2 000 099 helper sends, the same exits: untimed, after the
   hold), so the code runs the same path and reads slower on it; the other twins outside read 0.990
   to 1.025, `Plain` (7 M helper sends) 1.000 and the compiler 1.005. Not looked into further
-  (D75); the integrator's to take on.
+  (D75); the integrator's to take on. Read at one layout (L0), both runs above D55's floor (5.4 %
+  and 7.7 %): whether it is the code or a layout swing is open, and the row is read again quiet at
+  both layouts in J5's hold (the integrator, after the slice's review).
 - **With the JIT off** the inside rows read 0.990 to 1.016 (0.991 to 1.017), J3b against before.
 
 **The rule's verdict.** Rows 1 and 3: nothing flagged — compiling attempts gains 3.2× and 1.9×

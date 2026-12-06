@@ -261,7 +261,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   before (1.000, 1.005), `tx_costs`' attempts of 1 000 operations in 0.32 to 0.67 of their time;
   two rows above the rule's 1.03, flagged: the empty transaction (1.073, an entry into compiled
   code and an exit an attempt) and `SharedStorage` write outside an attempt (1.062, the same work
-  counted on both builds). No crate code changed.
+  counted on both builds, read at one layout above the floor: read again at both layouts in J5's
+  hold). No crate code changed.
 
 ### Changed
 

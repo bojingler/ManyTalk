@@ -770,8 +770,8 @@ session's JIT on and outside Level 0.
 on inside attempts (WS-J3b3)", its notes below): with the JIT on, `Plain`'s loop inside one attempt
 runs in 0.312 of its time before J3b, which ran attempts interpreted, and the compiler in 0.529; the
 JIT's gain inside an attempt is 3.23× and 1.90×, against 3.5× and 2.0× outside (J1c): close to the
-gain outside, and short of the 4.1× bound above, which the ownership test's cost set before J3a made
-it cheap. An attempt's own cost under the JIT is 9.4 % and 5.9 % of the loop outside (57 ns an
+gain outside, and short of the 4.1× bound above, which the ownership test's cost set before J3a
+made that test cheap. An attempt's own cost under the JIT is 9.4 % and 5.9 % of the loop outside (57 ns an
 iteration on `Plain`'s, 34 ns under the interpreter): the primitives' sends in the attempt's mode,
 the inline compares and window tests; the window took 99.975 % and 99.80 % of the owned stores.
 `tx_costs`' attempts of 1 000 operations read 0.32 to 0.67 of their time before; an empty
@@ -3196,6 +3196,9 @@ helper (the window's hit rate 99.975 % and 99.80 %), no exit of the code epoch's
   hold), the price of compiling an attempt that does nothing; and `SharedStorage` write's twin
   outside any attempt, 1.062 (1.037; 4.5 to 7.5 ns a write), where both binaries count the same
   entries, helper sends and exits, so the same path reads slower, not looked into further (D75).
+That reading is one layout's (L0), and both `tx_costs` runs were read above D55's floor (5.4 % and
+7.7 %), so whether it is the code or a layout swing is open: the row is read again quiet at both
+layouts in J5's hold (the integrator, after the slice's review).
 
 The x86-64 readings with the JIT on are J5's visit's. **The checks** (targeted, D137): the tool
 tests (`test_level0_diff.py`, 28), `tools/docs_check.py`, `tools/cli_doc_check.py`, and the rows on

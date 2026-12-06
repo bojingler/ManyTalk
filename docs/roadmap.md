@@ -91,7 +91,8 @@ series (D45).
   its time before J3b and the compiler inside one 0.53, so the JIT gains inside an attempt 3.2×
   and 1.9× against 3.5× and 2.0× outside; outside attempts nothing moved (1.000 and 1.005). An
   empty transaction is 1.07 of its time (an entry into compiled code and an exit each attempt),
-  and a shared write outside attempts 1.06, where both builds count the same work.
+  and a shared write outside attempts 1.06, where both builds count the same work; that row was
+  read at one layout above the floor and is read again at both layouts in J5's hold.
 - **Level 0 stays interpreted under the JIT** (WS-J4, D164 (3)): `--level0` beside `--jit on` runs
   no compiled code, recorded with two tests that read the JIT's own counts at zero.
 - **Fixes:**
@@ -234,6 +235,10 @@ Each is recorded in the documents for the stream that next works there:
   once under the machine's load (2026-12-05, WS-J3a's checks under GC stress): its thread joined
   its workers inside `Heap::idle` while one of them, leading a collection, waited for the others
   to park. The rerun passed. A race of the test, it seems; a bounded look (D75).
+- **The attempt gate's floor:** `scripts/check.sh` asks each JIT lane for at least one entry into
+  compiled attempt code (WS-J3b3), which catches attempts run interpreted, not a loss of one kind
+  of attempt (family members, `atomicNested:` layers) among tens of thousands of entries; a floor
+  as a share of the entries, as the exit stress's ratio is, would (WS-J3b3's review, note 1).
 - **The `Float` row:** a `Float`'s boxed result is completed as a value whose hash goes through
   big integers, half the `Float` row's time (WS-J0A). It is a fix of its own, outside the JIT.
 
