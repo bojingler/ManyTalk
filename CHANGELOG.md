@@ -229,8 +229,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   has since J3b1. Tests: `mt-jit`'s attempt tests run on x86-64 (each failing under a seeded fault
   of the x86-64 templates: the window, the give-back, each epoch compare), the cross-architecture
   test compares both modes, the golden listing gains both golden methods in `InAttempt` (checked
-  against the system's assembler), a listing test counts the new compares and helper calls, and the
-  synthetic unwind test walks them. On the administrator's Windows machine: those tests,
+  against the system's assembler), a listing test reads the new compares with the branch after
+  each and counts the helper calls, and the synthetic unwind test walks them. On the administrator's Windows machine: those tests,
   `mt-interp --test jit` and `manytalk --test jit` (whose Level 0 test had asserted no `InAttempt`
   code off arm64, a reader of the gate by architecture, corrected), in debug and release; the image
   suite with `--jit on` paired with `--reference` by `tools/level0_diff.py`, every outcome the

@@ -3043,10 +3043,14 @@ stress" in `InAttempt` — its `Plain` sections and the trampolines unchanged, l
 `tools/x64_golden_check.py` matches its 108 goldens and the listing's 9 013 instructions with clang
 and llvm-objdump; `the_x64_attempt_templates_compare_the_epoch_and_test_the_window` counts, in
 "every template", five epoch compares (three caches' hits, the backward jump, the sealed read), four
-tests of each end of the window and four store-helper calls in `InAttempt`, none in `Plain`. On
-Windows on x86-64: `mt-jit`'s running tests of WS-J3b1 (the window, a refused store and a flush
-inside the helper, the three epoch compares, the mode bit at the linked return) and the synthetic
-unwind test, which walks every instruction of both golden methods in both modes.
+tests of each end of the window and four store-helper calls in `InAttempt`, none in `Plain`, and
+since the review's should-fix (the fifth commit) reads the branch after each compare — `jne` after
+the epoch's, `jb` after the window's low end, `jae` after its high end —, as the golden listing is
+written by the same code and a signed branch in the window would pass the running tests too (user
+addresses below 2^47): `ja` seeded at the high end and `jl` at the low end each fail it. On Windows
+on x86-64: `mt-jit`'s running tests of WS-J3b1 (the window, a refused store and a flush inside the
+helper, the three epoch compares, the mode bit at the linked return) and the synthetic unwind test,
+which walks every instruction of both golden methods in both modes.
 
 **Seeded failures** (on the administrator's Windows machine, a clone of its own, `mt-jit`'s running
 tests under each, then restored): the window always missing (X1: the inline case's runtime stores 1,
