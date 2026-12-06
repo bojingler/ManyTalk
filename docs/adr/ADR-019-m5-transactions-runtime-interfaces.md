@@ -415,6 +415,16 @@ with the record, so a retry's record starts with neither. The keys are the recor
 are gone, so that no key of a meter opened inside a discarded `atomicNested:` layer is traced into
 the layer's discarded chunks. No heap or image layout changes.
 
+*Amended 2026-12-06 (ADR-T01 H14, TESSERA):* the record also keeps `owned_reads: OwnedReads`, the
+owned reads of C.12: whether the attempt's code asked to record them (`recording`, set once by
+`Transaction recordReads`, never cleared), the distinct objects of owner-only storage it read
+since, in the order of their first read (`objects: Vec<Oop>`), and their index — a map from an
+object's identity hash to its first entry and a chain through the entries of the same hash — with
+the last object asked about (`last`). A retry's new record starts neither recording nor holding an
+object; an `atomicNested:` layer's merge or discard keeps it. The objects are the record's only
+new oops: `Attempt::trace` visits them and forgets `last`, which holds an address; the index holds
+none. No heap or image layout changes.
+
 **B.4 Entry.** `atomicRun` outside an attempt:
 
 1. secures the reporting reservation: `Process.reserved_failure` when it was allocated with the
@@ -797,6 +807,11 @@ for the attempt: region creation, conversion and transfer are refused inside it 
 - `InAttempt` wraps `&mut Attempt`: `write_owned` appends to the undo log before the store (C.2);
   `read_shared` and `write_shared` run TL2 (D.3, D.4); owned reads are the same plain loads; its
   safepoints are `Plain`'s.
+
+  *Amended 2026-12-06 (ADR-T01 H14, TESSERA):* an owned read stays a plain load in both modes, but
+  the barrier first tells the mode of it, `AccessMode::read_owned(heap, tag, oop)` (C.12):
+  `Plain`'s is empty and inlined away, so ordinary execution's code is today's; `InAttempt`'s tests
+  the record's flag and records out of line only while the attempt records.
 - What `epoch_store_hook` stood for is done by the `InAttempt` arms (C.2, C.3) and the entry
   checkpoint (C.4); the hook and its call sites go. The trusted accessors are C.11's.
 - Verification: D.9's dispatch-bound benchmark of `Plain` against e4b4bfb, within noise, over a
@@ -826,6 +841,10 @@ for the attempt: region creation, conversion and transfer are refused inside it 
   a miss logs again, which is harmless because a backward replay restores the oldest value last.
   The filter holds oops and is cleared at every collection.
 - No read-set entry, no orec, no validation, no conflict detection (§3.4.1: "should not").
+
+  *Amended 2026-12-06 (ADR-T01 H14, TESSERA):* still none: owned storage takes no read-set entry
+  and no validation. An attempt whose code asked may list the owned objects it read (C.12), a
+  record of what it observed, never validated and never a cause of a retry.
 - Structural mutations of owned storage are refused rather than logged: `basicResize:` (H.2).
 
 **C.3 Lexical variables and captured cells (§17.2).**
@@ -937,6 +956,83 @@ trusted read of a shared location — a region-0 object's slot, a `var` binding,
 object — goes through `Plain`'s versioned read (D.2), so that it never observes a commit in part
 (§3.4); `globalAt`'s read is one. J.3's audit of `resolve_object`'s callers covers region 0's
 objects as well as shared regions'.
+
+**C.12 Owned reads** (*added 2026-12-06 for ADR-T01 H14, TESSERA*). TESSERA v1.6 §1.3 makes a
+turn's dependency set each published object of the turn's own home that it read, tested or stored
+into, once; the home's objects are its actor's owned storage, which C.2 tracks for rollback only,
+and the administrator decided (2026-12-05) to keep a read set of the own home's objects only.
+`Transaction recordReads` (row `transactionRecordReads`, effect `processState`, transactional)
+makes the running transaction's attempt record, from then until it ends, the distinct objects
+whose contents its code reads as owned storage; `Transaction readObjects` (row
+`transactionReadObjects`, the same classes) answers them as a fresh Array, each once, in the order
+of their first read — a snapshot, allocated as `writtenObjects`' Array is (the attempt's own).
+Outside a transaction's attempt — no record, broader Level 0's chain record, the `afterCommit:`
+blocks — the one answers nil and the other an empty Array. Both selectors are corpus choices.
+
+- **What is recorded.** The barrier calls the mode's `read_owned` wherever its dispatch admits a
+  read as owned (`Admit::Owned`): `read_slot`, `read_byte`, `read_word` and `read_bytes` — every
+  bytecode slot read and every primitive's element read (`at:`, `instVarAt:`, `basicAt:` over
+  pointers, bytes and words, a byte object's contents for `=`, `hash`, printing and copies) — and
+  `resolve_object_in` for a whole-object read (the owner's verdict, a lease's, a range's, on the
+  fast path and the slow one: `shallowCopy`, a graph a primitive authorizes). A primitive that
+  reads an object with trusted loads after authorizing a write of it says so
+  (`read_owned_trusted`: `byteBufferReplaceFrom` copying a buffer within itself). The attempt's
+  mode records the object unless it is the last one asked about, of tag 1 (a completed value or
+  read-only identity object: immutable storage, untracked, C.9 — TESSERA's staged objects of
+  other homes are such values), of tag 0 (runtime-protected), or the attempt's own (C.2's range
+  check over its and its open layers' chunks). Shared storage never reaches the hook: its reads
+  are D.3's, in the read set and validated.
+- **What the barrier does not see, and why it need not.** (1) An object's shape — its class,
+  size, format, identity hash and read-only bit, read from the header (`class`, `basicSize`,
+  `isReadOnly`): no `become:` exists, `basicResize:` is refused inside an attempt (H.2), and code
+  modification is refused there (B.10), so a home's object keeps its shape across the turns that
+  run in transactions; a test of an object's class reads no contents. (2) Identity: `==` and
+  `identityHash` read none. (3) The interpreter's own reads of activations and code — Contexts
+  and outer temporaries (tag 0), closures, methods, literals, bytecodes (`rt_slot`) — are no
+  object contents of the program's. (4) Sealed bindings and globals (`read_binding`; code
+  metadata, C.9) and `var` bindings (shared, D.1). (5) A primitive's trusted reads of an object
+  it authorized a write of: `byteBufferReplaceFrom`'s self-copy is told; `StringBuilder`'s
+  append reads the builder's slots after their write authorization and writes them, so
+  `writtenObjects` lists it. (6) Compiled code's inline loads and family members' reads: none
+  while recording, below.
+- **The JIT.** Compiled `InAttempt` code (ADR-036 D.3) loads owned slots inline, past the hook,
+  in both backends. A recording attempt runs interpreted instead of compiled code getting the
+  hook: the row answers `Step::ModeSwitch`, which ends the compiled run that sent it (the
+  helper's `EXIT_RESULT`; compiled callers left on the stack resume interpreted), and
+  `Interpreter::run_in_attempt` enters no compiled code while the record is on — one load of the
+  flag per dispatch with the JIT on. Only recording attempts pay, never `Plain` or another
+  attempt; TESSERA's turns are short and bounded by B.12's limits. Giving compiled code the hook
+  would change both backends' code generation of main's JIT for one branch's use.
+- **Families.** While the attempt records, `collectionRun` and `reductionRun` are refused with
+  `TransactionEffectError` before effect, as under a step limit (B.12), and `recordReads` inside a
+  family member is refused too: a member runs in its own process under its own record, handed in
+  to the family (ADR-020), whose reads of the parent's objects would never reach the parent's
+  owned reads; handing them in would order the members' first reads by their interleaving. A turn
+  that evaluates under a step limit refuses families already.
+- **Level 0.** Restricted Level 0 speculates outside transactions only, and the rows, process
+  state, are guards in a speculative attempt (ADR-022 C.4). Broader Level 0's chain mode never
+  records (a constant of the mode), and its record is no transaction's (`Process.txn` none):
+  there the rows do nothing. Inside a transaction under either flag the attempt records as
+  without it.
+- **Cost.** `Plain` is unchanged: its hook is the trait's empty default, inlined away, and so is
+  the speculative mode's. Inside an attempt that does not record, an owned read adds the record's
+  presence and one load of its flag, two predictable branches; the rest is out of line
+  (`record_owned_read`, cold): the last-object compare, the tag and range tests, then one lookup
+  in the index by identity hash. No address keys anything but `last`, so a moving collection
+  rehashes nothing (M), and a recorded object's hash never changes — only a value's completion
+  changes one, which inside an attempt meets only its own construction storage (J.7), never
+  recorded. About 20 to 40 bytes per recorded object (the vectors' growth slack included);
+  TESSERA bounds a turn's dependencies at 10,000 (Appendix A), and the tests answer 20,000.
+- **Growth.** Each of the record's vectors and its index grows with `try_reserve`; a growth that
+  fails records nothing and answers `Conflict::Exhausted`, the witness exhaustion of ADR-020 F.6:
+  the attempt ends without a retry, delivered as F.6's outer exhaustion is.
+- **Lifetime.** The record's: a retry or an abort drops it, so a retried block records only if
+  it asks again, and nothing the code under it runs turns it off. An `atomicNested:` layer's merge
+  or discard keeps the reads made inside it — what the layer read decided what it did, as a
+  discarded layer's shared reads stay its failure witness (ADR-020 B.2) — and keeps recording on
+  when the layer asked: the recording flag is the attempt's, not the layer's, so discarding an
+  `atomicNested:` layer that sent `recordReads` does not stop recording. The layer's end forgets
+  `last`, which may lie in a discarded chunk.
 
 ### D. The shared-memory protocol (§3.3–3.4, §16.3; ADR-006 "TL2-hybrid")
 
@@ -1869,6 +1965,10 @@ and X-27.6.10-03 (exhaustion during encoding and during reconstruction) are `fau
   entries of stripes hold no oop; the dedup filter is cleared at every collection.
 - **Address-free keys.** The redo buffer's index and the dedup filter key on `(identity hash,
   unit)`, never on an address, and an entry compares its relocated oop, so a move rehashes nothing.
+
+  *Amended 2026-12-06 (ADR-T01 H14, TESSERA):* the owned reads' objects are roots of the record
+  (C.12); their index keys on identity hashes, and `Attempt::trace` forgets the one address the
+  record keeps (`last`).
 - **Proportional to live obligations (§29.1).** A record exists only while its attempt lives;
   commit and rollback truncate every log at once, so a discarded attempt's log is never traced
   again; a process keeps a log's capacity up to 4 096 entries and frees the rest.
@@ -1938,6 +2038,18 @@ it, in `corpus/PRIMITIVES.md` and `mt-tx`'s `PRIMITIVES`:
 `transactionStepLimit` also signals `InvalidArgument` at the send for a refused key. And to
 "Changed:": `exceptionSignal`'s and `exceptionOuter`'s handler search ends the pauses whose
 activations it moves below (B.12).
+
+*Amended 2026-12-06 (ADR-T01 H14, TESSERA):* two rows after `transactionStepCharge`, in
+`corpus/PRIMITIVES.md` and `mt-tx`'s `PRIMITIVES`:
+
+| Name | Corpus | Semantics | Signals | Effect | `TxClass` |
+|---|---|---|---|---|---|
+| `transactionRecordReads` | `Transaction class >> recordReads` | C.12 | `TransactionEffectError` (at the send inside a family member); nothing else — `nil` outside a transaction's attempt | processState | Transactional |
+| `transactionReadObjects` | `Transaction class >> readObjects` | C.12 | never (an empty Array outside a transaction's attempt) | processState | Transactional |
+
+And to "Changed:": `collectionRun` and `reductionRun` refuse with `TransactionEffectError` before
+effect inside an attempt that records its owned reads (C.12); `byteBufferReplaceFrom` tells the
+mode of its receiver's read when it copies the receiver within itself.
 
 Changed: `allocationDomainSelect` accepts a `SharedRegion` (J.2); `sharedAt` and `sharedAtPut` go
 through the mode (D.3, D.4) and signal `AccessSuspended` where they signalled `OwnershipError` for
