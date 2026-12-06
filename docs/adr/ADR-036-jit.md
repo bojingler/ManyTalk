@@ -1,6 +1,7 @@
 # ADR-036: The JIT compiler: a baseline tier on the interpreter's frames, a spike, slices J1 to J5
 
-Status: Accepted (2026-12-02, J0's go: the administrator's decision D167). Proposed on 2026-12-01
+Status: Accepted as built (2026-12-07, at release 0.8.0: the administrator's decision D173, with
+D171's and D172's amendments; accepted 2026-12-02, J0's go: D167). Proposed on 2026-12-01
 (the engine plan's step J0, the administrator's decision D163). Written by slice WS-J0B beside
 WS-J0A, which measured where the interpreter's time goes; documents only, no code changed. Reviewed
 and revised the same day, the findings and their resolution at the end; WS-J0A's numbers cited and

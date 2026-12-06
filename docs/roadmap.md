@@ -10,10 +10,13 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.7.0** (2026-11-29), MCP's own release, is the current release and the one supported
-series (D45).
+**ManyTalk 0.8.0** (2026-12-07), the JIT's release (D173), is the current release and the one
+supported series (D45).
 - **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 1,
   bytecode 2, runtime layout 10.
+- **The JIT** ([ADR-036](adr/ADR-036-jit.md)): on by default wherever the parallel executor runs
+  (`--parallel`, `--workers N`), `--jit off` the opt-out; every command's default executor, the
+  reference executor, stays the interpreter. The §34.4 scaling checks bind with the JIT off (D172).
 - **The language:** the reference language, stages 1 to 6 under both executors. Restricted Level 0
   (stage 7) is behind `--level0` and broader Level 0 (stage 8) behind `--level0=broad`, each off by
   default. What it leaves out, stage 9 among it, is refused before effect with a test
@@ -25,8 +28,7 @@ series (D45).
 - **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
   `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
 
-**On `main` since 0.7.0**, the candidate for 0.8.0 (unreleased; the CHANGELOG's `[0.8.0]` has
-each):
+**Released in 0.8.0** (the CHANGELOG's `[0.8.0]` has each):
 - **A cheaper interpreter step** (WS-T0): `Plain` takes 0.70 of its time on the release machine
   and 0.83 on the administrator's Windows machine.
 - **`String >> at:` in constant time a character** over a String with characters beyond ASCII
@@ -145,7 +147,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | go decided (D172); the Windows gate passed, the baseline and the Mac gate on the candidate next | the administrator's acceptance and the release |
+| 1 | The JIT's next slice: the entry into compiled code per element of a parallel collection, and a callback's entry and exit (D172) | ADR-036 F, its notes of D172 | after 0.8.0; with round L or before it, the administrator's choice | G.5 at 8× with the JIT on, the checks then bound as shipped |
 | 2 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
 | 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
 | 4 | The tuning after the collector and the JIT, D38's 5× again among it (an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
@@ -162,7 +164,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
     checks bind with it off.
   - `Plain` comes first, transactions (J3) before the default is switched on, and Level 0 stays
     interpreted (D164 (3)).
-- **Its sizes:** J5 M (J2, J3 and J4 are done).
+- **Its sizes:** the next slice S to M (J1 to J5 are done, released in 0.8.0).
 - **Its platforms:**
   - arm64 macOS first, x86-64 Windows second (J2);
   - Windows on arm64 keeps compiling;

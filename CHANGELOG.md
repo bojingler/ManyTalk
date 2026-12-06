@@ -7,7 +7,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
-## [0.8.0] - 2026-12-XX
+## [0.8.0] - 2026-12-07
 
 ManyTalk 0.8, the JIT's release (ADR-036; the administrator's decisions D163, D164 and D167): a
 baseline JIT compiles each method and block, at its first activation, into arm64 code on macOS and
