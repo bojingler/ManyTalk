@@ -26,7 +26,9 @@ const PATIENCE: Duration = Duration::from_secs(180);
 
 /// How long after closing the parent's input a test signals it, tripled in a debug build: longer
 /// than any lag of the parent's reader of its input under load, so that the parent has read the end
-/// before the signal, as after MCP's shutdown (slice WS-J5a; the release gate's rehearsal).
+/// before the signal, as after MCP's shutdown (slice WS-J5a; the release gate's rehearsal). Unix
+/// only, as the one test that signals.
+#[cfg(unix)]
 const SIGNAL_AFTER_CLOSE: Duration = Duration::from_secs(2);
 
 fn manytalk() -> Command {
