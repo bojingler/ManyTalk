@@ -322,7 +322,10 @@ sandbox, and never something to get around: if one stops you, tell the user why.
   registers nothing and learns nothing. The `client` is who you are as a writer: every workspace
   of this session — a subagent's too — and this session after `claude --resume` or a restart of
   the image is one writer, which overwrites its own code without the user's dialog. Pass this
-  session's id and no other: never another session's, never a made-up one. A workspace without it
+  session's id and no other: never another session's, never a made-up one. A made-up id is
+  dropped without an error — `open_workspace` answers `client` null and `clientRefused` false —,
+  so that workspace is a writer of its own and the user is never offered "don't ask again" for
+  it: when a grant is missing, read the answer's `client` first. A workspace without it
   is a writer of its own, asked about what other workspaces of the session wrote. When
   `open_workspace` answers `clientRefused`, the id you passed is not the session Claude Code's own
   hook named — after a `--fork-session`, say —: the workspace is a writer of its own; open the next

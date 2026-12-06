@@ -122,6 +122,10 @@ each with its SHA-256 beside it.
   carry the seven screenshots with `docs/` (about 6 MB).
 - The staged-conformance statement is ManyTalk 0.8's, its scope 0.7's: `StagedConformance current`
   answers the version `'0.8.0'`.
+- **The plugin's workflow skill says what a made-up `client` does** (the administrator,
+  2026-12-06): `open_workspace` drops an id that is not the session's without an error (`client`
+  null, `clientRefused` false, kept as built by D166), so the workspace is a writer of its own and
+  is never offered "don't ask again"; a missing grant is diagnosed from the answer's `client`.
 
 ### Removed
 
