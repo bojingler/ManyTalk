@@ -31,9 +31,7 @@ off by default. What it leaves out is refused before any effect, with a test: se
 | 0.5 | 2026-11-21 | Sliding compaction; application projects |
 | 0.6 | 2026-11-26 | The frozen code region; the MCP commands as a preview |
 | 0.7 | 2026-11-29 | [Claude Code with a running image](docs/claude-code.md), the MCP commands released |
-
-Unreleased, on main after 0.7.0: a baseline JIT behind `--jit on`, off by default, which since J3
-also compiles code inside transactions' attempts ([ADR-036](docs/adr/ADR-036-jit.md)).
+| 0.8 | 2026-12-XX | A baseline JIT ([ADR-036](docs/adr/ADR-036-jit.md)), on by default under the parallel executor (`--parallel`, `--workers N`; `--jit off` the opt-out); the reference executor, every command's default, stays interpreted |
 
 Each release's changes and known limits are in the [CHANGELOG](CHANGELOG.md), what comes next is in
 the [roadmap](docs/roadmap.md), the administrator's decisions are in
