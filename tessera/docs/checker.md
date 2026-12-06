@@ -5,19 +5,19 @@ the implementation"; the branch's decision T27): the oracle of §7.2 and the exe
 §7.8, in Rust, from the specification (`spec/TESSERA_foundation_specification.md`, edition 16's
 `spec/TESSERA-A1-edition-16.md`, and for the status answers 8 and 9 the port's edition MT-1,
 [edition.md](edition.md) §2, decision T40) and the history format
-([history-format.md](history-format.md), versions 1 to 4) alone. Its authors read no line of the
+([history-format.md](history-format.md), versions 1 to 5) alone. Its authors read no line of the
 Smalltalk. It lives in `crates/mt-conformance`:
 
 | File | What |
 |---|---|
 | `tests/tessera_support/json.rs` | a JSON reader of its own (ADR-007: no JSON crate) |
-| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 4, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
+| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 5, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
 | `tests/tessera_support/tce.rs` | edition 16's `TCE-1` (R1), R2's values and R6's `KEY`, `BIND` and `QUERY` with their declared dependencies, for receipts (R7), read observations (R8) and retirements |
 | `tests/tessera_support/sha384.rs` | edition 16's `H` (R0), SHA-384, for the digests of keys, bindings and queries |
-| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, in version 3 for each home of the group and the log that binds them, and in version 4 for each group's log |
+| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, in version 3 for each home of the group and the log that binds them, in version 4 for each group's log, and in version 5 each completion's dependency set |
 | `tests/tessera_support/oracle/shop2.rs` | `shop-2`: the shelves each home's log publishes, in every group, and what a turn or a query that reaches them gives (§1.1.3, §1.1.4, §1.2) |
 | `tests/tessera_oracle.rs` | the oracle on the fixtures, and on a directory of gate histories |
-| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
+| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-v5-*` for version 5's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
 | `tests/tessera_model.rs` | the executable model of §7.8 for 0a, on `stateright` |
 | `tests/tessera_staging_model.rs` | the executable model of §7.8's staging progress (L2785–L2806) and its staging faults, on `stateright` (TM5) |
 | `tests/tessera_query_model.rs` | the executable model of §7.8's queries with declared dependencies and the joined query after a publication (L2803, L2804) and their faults, on `stateright` (TM5) |
@@ -34,7 +34,8 @@ of publication (§1.2 rule 5); and from slice 5j, with version 4, several groups
 'Several groups'), each group's log checked as version 3's is, and the operation specification
 `shop-2` (from version 2, a home alone in its group running it), whose turns and queries read,
 test and store into objects of other homes, declared or not (§1.1.3, §1.1.4, §1.2 rules 2, 5 and
-7; below, '`shop-2` and several groups').
+7; below, '`shop-2` and several groups'); and from the port's slice 5q, with version 5, each
+completion's dependency set (TESSERA v1.6 §1.3 L567, §2.1 L905; below, 'The dependency set').
 A history whose `operations` names another specification, or a home of one, is refused as
 unsupported: the oracle cannot compute its results again (§7.2, L2114).
 
@@ -399,6 +400,46 @@ homes are checked again while results at one home bind objects that another read
 rounds; the last round's findings stand). An outcome that rests on an OID of a graph that no result
 has named, whose object, value and closures are open, is taken as recorded, with a note.
 
+## The dependency set (version 5)
+
+**Version 5** (the format's 'What version 5 changes from version 4'; TESSERA v1.6 L900) writes
+version 4's layout whatever the shape, one home in one group included. The reader refuses in it the
+header's top-level `home`, `homes`, `voters`, `operations` and `initial`, an `installation`, a
+`strictObservation` of publication (version 5 types it `publicationObservation`) and a
+`mutationCompletion` without `dependencies`; versions 1 to 4 know neither `publicationObservation`,
+nor `dependencies`, nor the refusal `LimitExceeded(dependencySet)`. A version is 16 bytes in hex.
+
+**A completion's dependencies** (§1.3 L567: "each published object of the turn's own home that it
+read, tested, or stored into, counted once"; L568: a rejection bears them as a commit does; §2.1
+L905 and L907). On every completion, committed or rejected (check `dependencies`):
+
+- each object once, in the order of the OIDs' bytes (the format), and at most 10,000 (Appendix A
+  L3268; §7.2 L2174: a turn at the bound commits);
+- each a published object of the completion's own home in the state the evaluation read, through
+  the revision before the completion: not an object the completion publishes (the format: "Not in
+  it: what the evaluation published"), not one of another home (by the other homes' publications
+  and ranges: "an object staged from another home is not in it"), not an OID under which the home
+  has published nothing yet;
+- every object of `changed` among them (the format: "Every object of `changed` is in it");
+- one object named by two completions, with no completion between them whose `changed` holds it,
+  named with one version (the format; L907: an unexpected version mismatch is a consistency
+  fault);
+- what the operation specification reads, tests or stores into of the home's own, for a request
+  to the home's root. `stock-1`'s `replenish:`, `sellOneFor:` and block request read the count;
+  `shop-1`'s and `shop-2`'s `stock:count:` and `ship:of:` read the items; `shop-2`'s reads of what
+  is kept read it, and its committed `keep:`, `keepFirstOf:`, `keepNewShelf` and
+  `publishMarkedShelf` store into it. Such a completion names at least one object; which object
+  holds the count, the items or `kept` the format leaves open, so the root is not required.
+  `shop-2`'s `labelOf:`, `sumOfLabelsIn:`, `firstOf:`, `sumAlong:`, `relabel:`,
+  `publishHolderOf:` and `keepFirstOf:` of a shelf the home has published name that shelf;
+  `isImmutable:` of a published object of the home, and `testIfMarked:` while something is kept,
+  name the object whose flag they test.
+
+**The refusal `LimitExceeded(dependencySet)`** (§2.5 row 1: a request is refused naming a bound it
+passes; Appendix A L3268) stands only at a home whose log publishes more than 10,000 objects: a
+dependency set holds published objects of the turn's own home, so at a smaller home none passes the
+bound (check `not-admitted`).
+
 The fixtures cover L2118, L2119, L2120, L2121–L2129, L2131 and L2132, §7.2's requirements
 L2136–L2140, and these broken variants of L2435–L2462: a read evaluated too early, validation before
 the inherited prefix, a transient refusal recorded, a read answered from no logged observation (0a's
@@ -501,6 +542,24 @@ declared mutable object recorded 4; within one group, an observation after the r
 of a group the header lacks, an entry of a home in another group's log, an index of a group given
 twice; and the reader's refusal of a home in two groups and of what versions 3 and 4 do not know of
 each other.
+
+For version 5 (slice tessera-oracle-v5) they cover one home in one group: a replenishment and a
+sale that change the root and name it with the version each read; two sales recorded sold out,
+read-only, that name one version; a lookup, a strict read, and a replenishment that reads the new
+version. They also cover version 4's two groups and version 3's observations of publication
+written as version 5, a rejection there naming no dependency; `shop-2`'s own blob read and tested,
+a marked shelf kept, a kept new shelf relabelled and read at its new version, and a shipment
+rejected read-only; and a rejection and a query failure `NotYetPublished`, each with R7's detail
+`[reference, homeId, position]` (the format's responses, in every version). And these seeded
+defects: a changed object not named; an object the completion publishes named, as are one of
+another home and an OID under which nothing is published; one OID twice; two out of order; a
+version that differs with no change between; a sale naming nothing; `labelOf:` not naming its own
+blob; `LimitExceeded(dependencySet)` at a home of one object; a query failure whose detail is the
+reference alone; and the reader's refusal of an observation of publication typed
+`strictObservation`, of a completion without `dependencies`, and of what versions 4 and 5 do not
+know of each other. Built in memory, since such histories are too large for fixtures: a dependency
+set of 10,000 objects (accepted) and of 10,001 (rejected); the refusal at a home of 10,003 objects
+(accepted) and at one of four (rejected).
 
 For `shop-1`, the invocation `close` and stale reads (slice tessera-history-v2b) they cover a shop's
 stock, shipments (one refused for want of stock, one of an absent label), a new object, a price
@@ -732,6 +791,15 @@ and dependency assumptions.
     would refuse the publication, the format does not say; such an evaluation is refused as
     unsupported. `publishHolderOf:` as a query reads `x` first, as the format orders its steps
     ("reads `x`'s contents ... and publishes"), so the read's failure is the query's.
+  - Version 5: the dependency set's bound is Appendix A's 10,000, which the header does not carry;
+    the bound's check and the refusal's rest on it, and a run with a scaled bound would need a
+    header field for it.
+  - Version 5: of "two dependencies on one object with no completion between them that changed
+    it", the checker takes the earlier completion's own change as between them, so the next
+    completion naming the object may name a new version; and only a completion's `changed` changes
+    an object, since the format writes no other change of an object.
+  - Version 5: a `version` is compared only with the versions other completions name (above); the
+    checker does not compute `C(TCE(OBJ))` (edition 16 R0, R3).
   - `shop-2`: a link's referent and a holder's entries are objects of their own publications,
     not of the link's or the holder's graph, and the holder's entries bind to OIDs that the
     publication of `x`'s graph published; how many objects `publishLink:holding:`,
@@ -825,6 +893,19 @@ and dependency assumptions.
   recorded); how many objects a publication publishes beside its root, and what `keepNewShelf`
   and `stock:count:` publish; a completion's `changed`; what the format leaves to the implementing
   session (above, 'Readings the format leaves open').
+- Of version 5's dependency set (§1.3 L567), beyond what is checked above:
+  - that a version is the checksum `C(TCE(OBJ))` of the object as the home's prefix gave it. The
+    format writes no object's class, shape version, flags, format or slots, nor the version an
+    object was published with, so neither an object's first version nor a version after a change
+    can be computed.
+  - that the set holds nothing the evaluation did not read, test or store into.
+  - which object holds `stock-1`'s count, `shop-1`'s items or `shop-2`'s `kept`: only that the set
+    is not empty.
+  - objects reached through a shelf (a list's entries, a chain's links, a holder's entries, a kept
+    shelf's referents), and flag tests other than those listed above.
+  - that `changed` is not empty where an evaluation stored.
+  - the charge toward the transition bound (`dependencyCharge`, L567), which the format does not
+    carry.
 - Log-free reads are not in the format. A stale answer's revision shows that its entry had
   committed before the reply was received; the oracle does not use that to order strict responses,
   since a stale read stands outside every order. Which replica answered a stale read, and whether it

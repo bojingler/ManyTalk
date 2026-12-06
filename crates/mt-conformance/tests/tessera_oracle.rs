@@ -9,7 +9,9 @@
 //! invocation `close` (§1.4, §1.5) and stale reads (`*-stale-*`, §2.3), and (`*-v3-*`, slice
 //! tessera-checker-v3) for what version 3, several homes in one group (§1.1.2), lets it check,
 //! its observations of publication (§2.3) among it from TM5's slice 5e1 and from slice 5e2 the
-//! rejections at another home that rest on them (§1.2 rule 5); each test asserts that
+//! rejections at another home that rest on them (§1.2 rule 5), (`*-v4-*`, slice 5j) for several
+//! groups and `shop-2`, and (`*-v5-*`, slice tessera-oracle-v5) for version 5's dependency set
+//! (TESSERA v1.6 §1.3 L567, §2.1 L905); each test asserts that
 //! the oracle accepts it, or rejects it naming the check and the event
 //! (`seq`) the case states, and for an `m-*` history that the reader refuses it naming its line.
 //! `generate.py` beside them writes them (receipts need edition 16's encoding). `gate/` holds
@@ -176,6 +178,21 @@ accept! {
     v4_shop_2_chain_of_links: "a-v4-shop-2-chain-of-links.jsonl",
     v4_shop_2_leaves_and_holders: "a-v4-shop-2-leaves-and-holders.jsonl",
     v4_shop_2_holder_and_link_refusals: "a-v4-shop-2-holder-and-link-refusals.jsonl",
+    // Version 5 (TM5's slice 5q; TESSERA v1.6 §1.3 L567, §2.1 L905): one home in one group, each
+    // completion naming the root with the version it read, which changes after a completion that
+    // changes it; two read-only rejections naming one version (L568: as a commit does).
+    v5_one_home: "a-v5-one-home.jsonl",
+    // Version 5: two groups, a rejection at one of a send to the other's object naming no
+    // dependency; observations of publication typed publicationObservation (L900).
+    v5_two_groups: "a-v5-two-groups.jsonl",
+    v5_publication_observations: "a-v5-publication-observations.jsonl",
+    // Version 5, shop-2: what a shop reads, tests and stores into of its own in each dependency
+    // set (a blob, what is kept, a kept shelf relabelled), its own publication not among them.
+    v5_shop_2_own_objects: "a-v5-shop-2-own-objects.jsonl",
+    // The format's responses (every version; written by the port since its slice 5q): a detail of
+    // reasons 5, 10 and 11 is R7's array, the reference written as one, in a rejection and in a
+    // query failure alike.
+    v5_unpublished_details: "a-v5-unpublished-details.jsonl",
 }
 
 reject! {
@@ -354,6 +371,29 @@ reject! {
         "r-v4-shop-2-link-holding-mutable-committed.jsonl" => Outcome at 6,
     v4_shop_2_holder_of_mutable_recorded_4:
         "r-v4-shop-2-holder-of-mutable-recorded-4.jsonl" => Outcome at 6,
+    // Version 5, the dependency set (§1.3 L567, §2.1 L905 and L907; the format): an object
+    // changed and not named; an object the completion publishes, one of another home and an OID
+    // under which nothing is published named; an object named twice, and out of order; a version
+    // that differs with no change between; a sale that reads the count naming nothing; shop-2's
+    // labelOf: not naming its own blob; and LimitExceeded(dependencySet) at a home of one object
+    // (Appendix A L3268, §2.5 row 1).
+    v5_changed_not_a_dependency: "r-v5-changed-not-a-dependency.jsonl" => Dependencies at 4,
+    v5_dependency_it_publishes: "r-v5-dependency-it-publishes.jsonl" => Dependencies at 4,
+    v5_dependency_of_another_home:
+        "r-v5-dependency-of-another-home.jsonl" => Dependencies at 6,
+    v5_dependency_not_published: "r-v5-dependency-not-published.jsonl" => Dependencies at 4,
+    v5_dependency_twice: "r-v5-dependency-twice.jsonl" => Dependencies at 4,
+    v5_dependencies_out_of_order: "r-v5-dependencies-out-of-order.jsonl" => Dependencies at 4,
+    v5_versions_differ_without_change:
+        "r-v5-versions-differ-without-change.jsonl" => Dependencies at 7,
+    v5_sale_without_dependencies: "r-v5-sale-without-dependencies.jsonl" => Dependencies at 4,
+    v5_shop_2_read_without_its_shelf:
+        "r-v5-shop-2-read-without-its-shelf.jsonl" => Dependencies at 7,
+    v5_dependency_set_refusal_unfounded:
+        "r-v5-dependency-set-refusal-unfounded.jsonl" => NotAdmitted at 4,
+    // Edition 16 R7: a query failure NotYetPublished whose detail is the reference alone.
+    v5_query_failure_detail_a_reference:
+        "r-v5-query-failure-detail-a-reference.jsonl" => Unexplained at 8,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -377,6 +417,11 @@ malformed! {
     v2_with_an_observation_of_publication: "m-v2-publication-observation.jsonl" at line 7,
     // Version 4 (slice 5j), §1.1.2: a home listed in two groups.
     v4_home_in_two_groups: "m-v4-home-in-two-groups.jsonl" at line 1,
+    // Version 5 (slice 5q): an observation of publication typed strictObservation (TESSERA v1.6
+    // L900), and a completion without its dependencies.
+    v5_publication_as_strict_observation:
+        "m-v5-publication-as-strict-observation.jsonl" at line 4,
+    v5_completion_without_dependencies: "m-v5-completion-without-dependencies.jsonl" at line 5,
 }
 
 /// Appendix A: a gate run scales `T_retire` to no less than 60 seconds; the header's finding names
@@ -809,6 +854,279 @@ fn what_version_4_and_the_others_do_not_know_names_its_line() {
     History::parse(&shop_2(&v2)).unwrap_or_else(|e| panic!("{e}"));
 }
 
+/// The reader (slice 5q): version 5 writes version 4's layout for every shape, with no header's
+/// `home`, `homes`, `voters`, `operations` or `initial` and no `installation`; its completions
+/// carry `dependencies`, each an OID and a version of 16 bytes (`C`, edition 16 R0); an
+/// observation of publication is a `publicationObservation` whose record is version 3's. Version 4
+/// knows neither the entry type, nor `dependencies`, nor the refusal
+/// `LimitExceeded(dependencySet)`; no version is above 5.
+#[test]
+fn what_version_5_and_the_others_do_not_know_names_its_line() {
+    use tessera_support::history::History;
+    let lines = |name: &str| -> Vec<String> {
+        std::fs::read_to_string(fixture(name))
+            .expect("a fixture")
+            .lines()
+            .map(str::to_string)
+            .collect()
+    };
+    let v5_lines = lines("a-v5-one-home.jsonl");
+    let v5 = &v5_lines[0];
+    let completion = v5_lines
+        .iter()
+        .find(|l| l.contains("\"mutationCompletion\""))
+        .expect("a completion")
+        .replacen("\"seq\": 4", "\"seq\": 1", 1);
+    let v4_lines = lines("a-v4-two-groups.jsonl");
+    let (v4, v4_entry) = (&v4_lines[0], &v4_lines[1]);
+    let deps_at = completion.find(", \"dependencies\"").expect("dependencies");
+    let without_deps = format!("{}}}}}", &completion[..deps_at]);
+    let with_deps =
+        |deps: &str| format!("{}, \"dependencies\": {deps}}}}}", &completion[..deps_at]);
+    let root = "00000000000000020000000000000001";
+    let entry = |group: &str, kind: &str, record: &str| {
+        format!(
+            "{{\"seq\": 1, \"kind\": \"entry\", \"index\": 1, \"term\": 1,{group} \"home\": 2, \
+             \"type\": \"{kind}\", \"revision\": 1, \"record\": {record}}}"
+        )
+    };
+    let publication = r#"{"observation": "publication"}"#;
+    let refusal = "{\"seq\": 1, \"kind\": \"reply\", \"connection\": 1, \"attempt\": \"a\", \
+                   \"response\": {\"kind\": \"notAdmitted\", \"reason\": \
+                   \"LimitExceeded(dependencySet)\"}}";
+    let at_top = |field: &str| v5.replacen('{', &format!("{{{field}, "), 1);
+    let cases = [
+        (at_top("\"home\": 2"), 1),
+        (at_top("\"homes\": []"), 1),
+        (at_top("\"voters\": 3"), 1),
+        (at_top("\"operations\": \"stock-1\""), 1),
+        (at_top("\"initial\": {\"count\": 0}"), 1),
+        (v5.replacen("\"version\": 5", "\"version\": 6", 1), 1),
+        (
+            format!("{}}}", &v5[..v5.find(", \"groups\"").expect("groups")]),
+            1,
+        ),
+        (
+            format!(
+                "{v5}\n{}\n",
+                entry(
+                    " \"group\": 1,",
+                    "installation",
+                    &format!("{{\"root\": \"{root}\", \"published\": [\"{root}\"]}}")
+                )
+            ),
+            2,
+        ),
+        (
+            format!(
+                "{v5}\n{}\n",
+                entry(
+                    " \"group\": 1,",
+                    "publicationObservation",
+                    r#"{"observation": "read"}"#
+                )
+            ),
+            2,
+        ),
+        (format!("{v5}\n{without_deps}\n"), 2),
+        (format!("{v5}\n{}\n", with_deps("{}")), 2),
+        (
+            format!("{v5}\n{}\n", with_deps(&format!("[\"{root}\"]"))),
+            2,
+        ),
+        (
+            format!(
+                "{v5}\n{}\n",
+                with_deps(&format!("[{{\"oid\": \"{root}\", \"version\": \"00ff\"}}]"))
+            ),
+            2,
+        ),
+        (
+            format!(
+                "{v5}\n{}\n",
+                with_deps(&format!("[{{\"oid\": \"{root}\"}}]"))
+            ),
+            2,
+        ),
+        (
+            format!(
+                "{v4}\n{}\n",
+                entry(" \"group\": 1,", "publicationObservation", publication)
+            ),
+            2,
+        ),
+        (
+            format!(
+                "{v4}\n{}\n",
+                with_deps("[]").replacen("\"group\": 1", "\"group\": 2", 1)
+            ),
+            2,
+        ),
+        (format!("{v4}\n{refusal}\n"), 2),
+    ];
+    for (text, line) in cases {
+        let err = History::parse(&text).expect_err(&text);
+        assert_eq!(err.line, line, "{err}");
+    }
+    for ok in [
+        entry(" \"group\": 1,", "publicationObservation", publication),
+        with_deps("[]"),
+        refusal.to_string(),
+    ] {
+        History::parse(&format!("{v5}\n{ok}\n")).unwrap_or_else(|e| panic!("{ok}: {e}"));
+    }
+    History::parse(&format!("{v4}\n{v4_entry}\n")).unwrap_or_else(|e| panic!("{e}"));
+    History::parse(&format!(
+        "{v4}\n{}\n",
+        without_deps.replacen("\"group\": 1", "\"group\": 2", 1)
+    ))
+    .unwrap_or_else(|e| panic!("a completion of version 4 without dependencies: {e}"));
+}
+
+/// A version 5 history of one shop-1 home: its creation, a price list of `listed` objects, a
+/// `stock:count:` whose dependency set names the root, the map of items and the first `named - 2`
+/// objects of the list (`named` in all), and a delivery refused `LimitExceeded(dependencySet)`.
+/// Returns the text, the completion's `seq` and the refusal's.
+fn dependency_set_of(listed: u64, named: u64) -> (String, u64, u64) {
+    let header = std::fs::read_to_string(fixture("a-v5-one-home.jsonl"))
+        .expect("a fixture")
+        .lines()
+        .next()
+        .expect("a header")
+        .replacen("\"stock-1\"", "\"shop-1\"", 1)
+        .replacen("{\"count\": 0}", "{\"items\": {}}", 1);
+    let oid = |serial: u64| format!("{:016x}{serial:016x}", 2);
+    let quoted = |serials: std::ops::Range<u64>| {
+        serials
+            .map(|n| format!("\"{}\"", oid(n)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let entry = |seq: u64, revision: u64, kind: &str, record: String| {
+        format!(
+            "{{\"seq\": {seq}, \"kind\": \"entry\", \"index\": {revision}, \"term\": 1, \
+             \"group\": 1, \"home\": 2, \"type\": \"{kind}\", \"revision\": {revision}, \
+             \"record\": {record}}}"
+        )
+    };
+    let (root, items) = (oid(1), oid(2));
+    let request = |seq: u64, token: &str, selector: &str, args: &str| {
+        let key = format!("{{\"caller\": \"carol\", \"session\": 6, \"token\": \"{token}\"}}");
+        let binding = format!(
+            "{{\"receiver\": \"{root}\", \"selector\": \"{selector}\", \"args\": {args}, \
+             \"declared\": []}}"
+        );
+        let invoke = format!(
+            "{{\"seq\": {seq}, \"time\": 1, \"kind\": \"invoke\", \"caller\": \"carol\", \
+             \"connection\": 1, \"attempt\": \"{token}\", \"op\": \"request\", \"home\": 2, \
+             \"key\": {key}, \"binding\": {binding}}}"
+        );
+        (invoke, key, binding)
+    };
+    let completion =
+        |key: &str, binding: &str, result: u64, published: &str, changed: &str, deps: &str| {
+            format!(
+                "{{\"key\": {key}, \"binding\": {binding}, \"outcome\": {{\"kind\": \"committed\", \
+             \"result\": {result}, \"effects\": []}}, \"published\": [{published}], \"changed\": \
+             [{changed}], \"effects\": [], \"dependencies\": [{deps}]}}"
+            )
+        };
+    let version = "00000000000000000000000000000000";
+    let deps = (1..=named)
+        .map(|n| format!("{{\"oid\": \"{}\", \"version\": \"{version}\"}}", oid(n)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let (list_invoke, list_key, list_binding) =
+        request(3, "p-1", "publishPriceList:of:", &format!("[{listed}, 1]"));
+    let (stock_invoke, stock_key, stock_binding) =
+        request(5, "s-1", "stock:count:", "[\"tea\", 1]");
+    let (refused_invoke, _, _) = request(7, "s-2", "stock:count:", "[\"tea\", 2]");
+    let lines = [
+        header,
+        entry(
+            1,
+            1,
+            "allocationBlock",
+            "{\"term\": 1, \"serials\": [1, 16384], \"effects\": [1, 256]}".into(),
+        ),
+        entry(
+            2,
+            2,
+            "placementControl",
+            format!(
+                "{{\"control\": \"homeCreate\", \"root\": \"{root}\", \"published\": [\"{root}\", \
+                 \"{items}\"]}}"
+            ),
+        ),
+        list_invoke,
+        entry(
+            4,
+            3,
+            "mutationCompletion",
+            completion(
+                &list_key,
+                &list_binding,
+                listed,
+                &quoted(3..3 + listed),
+                "",
+                "",
+            ),
+        ),
+        stock_invoke,
+        entry(
+            6,
+            4,
+            "mutationCompletion",
+            completion(
+                &stock_key,
+                &stock_binding,
+                1,
+                "",
+                &format!("\"{root}\""),
+                &deps,
+            ),
+        ),
+        refused_invoke,
+        "{\"seq\": 8, \"time\": 1, \"kind\": \"reply\", \"connection\": 1, \"attempt\": \"s-2\", \
+         \"response\": {\"kind\": \"notAdmitted\", \"reason\": \"LimitExceeded(dependencySet)\"}}"
+            .into(),
+    ];
+    (lines.join("\n") + "\n", 6, 8)
+}
+
+/// Appendix A L3268 (a dependency set of at most 10,000 objects), §7.2 L2174 (a turn with its
+/// dependency set at its bound commits), §2.5 row 1 (a refusal names a bound the request passes):
+/// at a home that publishes 10,003 objects, a completion naming 10,000 of them is accepted, one
+/// naming 10,001 is rejected; and the refusal `LimitExceeded(dependencySet)` there is accepted,
+/// since a dependency set can pass the bound. Built in memory: such a history is too large to be
+/// a fixture.
+#[test]
+fn dependency_set_at_its_bound_and_past_it() {
+    use tessera_support::history::History;
+    use tessera_support::oracle::check;
+    let (at_bound, _, _) = dependency_set_of(10_001, 10_000);
+    let h = History::parse(&at_bound).unwrap_or_else(|e| panic!("{e}"));
+    let v = check(&h);
+    assert!(v.accepted(), "a dependency set at its bound:\n{v}");
+    let (past, completion, refusal) = dependency_set_of(10_001, 10_001);
+    let h = History::parse(&past).unwrap_or_else(|e| panic!("{e}"));
+    let v = check(&h);
+    assert!(
+        v.rejects(Check::Dependencies, completion),
+        "a dependency set past its bound must be rejected:\n{v}"
+    );
+    assert!(
+        !v.rejects(Check::NotAdmitted, refusal),
+        "a refusal where a dependency set can pass its bound must stand:\n{v}"
+    );
+    let (small, _, refusal) = dependency_set_of(2, 4);
+    let v = check(&History::parse(&small).unwrap_or_else(|e| panic!("{e}")));
+    assert!(
+        v.rejects(Check::NotAdmitted, refusal),
+        "a refusal at a home of four objects must be rejected:\n{v}"
+    );
+}
+
 /// Every fixture is accepted or rejected as its name says (`a-*`, `r-*`), or refused by the reader
 /// (`m-*`), and every one has a test above.
 #[test]
@@ -836,7 +1154,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 157, "the fixtures generate.py writes");
+    assert_eq!(n, 175, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

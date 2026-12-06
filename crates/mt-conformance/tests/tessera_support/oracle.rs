@@ -1,8 +1,8 @@
 //! The oracle of TESSERA §7.2 (L2112–L2133) for one home, the operation specifications `stock-1`,
 //! `shop-1` and `shop-2` of `tessera/docs/history-format.md`, and the durable-status order of §1.4;
 //! for version 3 of the format, several homes in one group (§1.1.2), the same for each home and the
-//! checks of the group's log that binds them ([`check`]); and for version 4, several groups, the
-//! same for each group's log.
+//! checks of the group's log that binds them ([`check`]); for version 4, several groups, the same
+//! for each group's log; and for version 5, the same with each completion's dependency set.
 //!
 //! **What it takes as given.** The operation specification, the invocations with their keys,
 //! bindings and arguments, and the committed log as the evidence that §7.2 lets it use: the order
@@ -72,6 +72,16 @@
 //! gives is decided from what the request declared and what the object's home's log shows of it,
 //! as §1.1.3, §1.1.4's table and §1.2's rules 2, 5 and 7 say ([`shop2`]).
 //!
+//! **What version 5 adds** (TM5's slice 5q; TESSERA v1.6 §1.3 L567, §2.1 L905 and L907, Appendix
+//! A L3268): each completion's dependency set, "each published object of the turn's own home that
+//! it read, tested, or stored into, counted once", with the version that it read
+//! ([`Oracle::dependency_set`]): each object once, in the format's order, at most 10,000; each a
+//! published object of the home in the state the evaluation read, so neither one the completion
+//! publishes nor one of another home; every object of `changed` among them; the version of an
+//! object the same in two completions with no change of it between them; and what the operation
+//! specification reads or tests of the home's own. A refusal `LimitExceeded(dependencySet)` stands
+//! only at a home whose log publishes more objects than the bound.
+//!
 //! **Stale reads** (§2.3) stand outside every order: each answer is checked against the state at
 //! the revision it names, which the committed log holds, in the home's timeline and the run's one
 //! recovery lineage, no lower than a minimum position given and in its lineage and timeline. A
@@ -82,9 +92,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use super::history::{
-    Binding, Body, Declared, Disposition, EffectRecord, Entry, Event, Header, History, HomeSpec,
-    Initial, Key, Observation, Oid, Op, Outcome, Position, Profile, Query, QueryRef, RangeKind,
-    Record, Response, Retired, RetiredKey, Value, hex,
+    Binding, Body, DEPENDENCY_SET_REFUSAL, Declared, Dependency, Disposition, EffectRecord, Entry,
+    Event, Header, History, HomeSpec, Initial, Key, Observation, Oid, Op, Outcome, Position,
+    Profile, Query, QueryRef, RangeKind, Record, Response, Retired, RetiredKey, Value, hex,
 };
 use super::sha384::sha384;
 use super::tce::{self, Tce};
@@ -182,6 +192,13 @@ pub enum Check {
     /// the OID, or naming the turn's own home for an OID of a range that the history shows
     /// reserved to another home before the key's first delivery that could run it.
     Range,
+    /// Version 5 (TM5's slice 5q; TESSERA v1.6 §1.3 L567, §2.1 L905 and L907, Appendix A L3268):
+    /// a completion's dependency set that is not one: an object named twice or out of the
+    /// format's order, past the bound, not a published object of the home before the completion,
+    /// without an object the completion changed, or without one that its operation reads or
+    /// tests by the operation specification; or a dependency whose version differs from the one
+    /// an earlier completion read of the object, with no change of it between them.
+    Dependencies,
     /// Outside what the oracle can decide (an operation specification it does not know, or an
     /// operation the specification does not define).
     Unsupported,
@@ -222,6 +239,7 @@ impl Check {
             Check::Observed => "observed",
             Check::NeverPublished => "never-published",
             Check::Range => "range",
+            Check::Dependencies => "dependencies",
             Check::Unsupported => "unsupported",
         }
     }
@@ -282,7 +300,7 @@ impl fmt::Display for Verdict {
     }
 }
 
-/// Checks a history: in versions 1 and 2 its one home; in versions 3 and 4 each home and each
+/// Checks a history: in versions 1 and 2 its one home; in versions 3 to 5 each home and each
 /// group's log that binds them (`check_group`).
 pub fn check(h: &History) -> Verdict {
     if h.header.version >= 3 {
@@ -321,10 +339,10 @@ type Unanswered = (Option<u64>, Option<usize>);
 /// ([`HomeFacts`], TM5's slice 5e2; §1.2 rule 5); in `shop-2` every such send is decided from it
 /// ([`World`], slice 5j).
 ///
-/// Version 4 (the format's 'Several groups'): the same, with each group's log checked by itself
-/// (its indices, terms and homes' entries), every entry naming a group of the header and a home of
-/// that group; what binds the groups is what binds two homes beyond their log, which the homes'
-/// oracles decide over every group's entries.
+/// Versions 4 and 5 (the format's 'Several groups'): the same, with each group's log checked by
+/// itself (its indices, terms and homes' entries), every entry naming a group of the header and a
+/// home of that group; what binds the groups is what binds two homes beyond their log, which the
+/// homes' oracles decide over every group's entries.
 fn check_group(h: &History) -> Verdict {
     let hd = &h.header;
     let mut top = Oracle::new(h);
@@ -891,6 +909,53 @@ struct Completion {
     effects: Vec<EffectRecord>,
 }
 
+/// A completion's record as [`Oracle::dependency_set`] reads it beside its dependencies.
+struct Completed<'a> {
+    key: &'a Key,
+    binding: &'a Binding,
+    recorded: &'a Outcome,
+    published: &'a [Oid],
+    changed: &'a [Oid],
+}
+
+/// The `stock-1` requests that read the count in every outcome: a sale (the block form one too,
+/// the format's reading) and a replenishment.
+const STOCK_READS: &[&str] = &["replenish:", "sellOneFor:", "<block>"];
+
+/// The `shop-1` and `shop-2` requests that read the items in every outcome.
+const SHOP_READS: &[&str] = &["stock:count:", "ship:of:"];
+
+/// The `shop-2` requests that read what is kept in every outcome (§1.2 rule 7: the shop's own
+/// state chooses).
+const KEPT_READS: &[&str] = &[
+    "labelOfKept",
+    "keptLabelsAnd:",
+    "sumOfKept",
+    "isKeptImmutable",
+    "countOfKept:",
+    "relabelKept",
+    "testIfMarked:",
+];
+
+/// The `shop-2` requests that store into what is kept where they commit.
+const KEPT_STORES: &[&str] = &[
+    "keep:",
+    "keepFirstOf:",
+    "keepNewShelf",
+    "publishMarkedShelf",
+];
+
+/// The `shop-2` requests that read their argument `x` first, a shelf.
+const X_READS: &[&str] = &[
+    "labelOf:",
+    "sumOfLabelsIn:",
+    "firstOf:",
+    "sumAlong:",
+    "relabel:",
+    "publishHolderOf:",
+    "keepFirstOf:",
+];
+
 /// The state of the home's root as its operation specification states it, the outbox apart.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum State {
@@ -1190,6 +1255,10 @@ const INCLUSION_LAG_MICROS: u64 = 3_600_000_000;
 /// Appendix A: up to 256 records per control entry.
 const CONTROL_RECORDS: usize = 256;
 
+/// Appendix A L3268: a dependency set of at most 10,000 objects. The header does not carry it, and
+/// the format's version 5 names this bound ("a dependency set past its bound of 10,000 objects").
+const DEPENDENCY_SET: usize = 10_000;
+
 /// The last tick in the log (§1.5): its term, index, committed position and reading.
 #[derive(Clone, Copy)]
 struct TickAt {
@@ -1300,6 +1369,10 @@ struct Oracle<'h> {
     group: Option<u64>,
     /// `shop-2`: the objects of graphs that results here bound to OIDs, with each result's `seq`.
     learned: Vec<(NodeKey, Oid, u64)>,
+    /// Version 5: each object's version that the last completion naming it among its dependencies
+    /// read, with that completion's revision, until a completion changes the object (TESSERA v1.6
+    /// §2.1 L905, L907).
+    versions_read: HashMap<Oid, ([u8; 16], u64)>,
     /// The stale answers' recovery lineages, with each reply's `seq`.
     lineages: Vec<(u64, u64)>,
 }
@@ -1338,6 +1411,7 @@ impl<'h> Oracle<'h> {
             facts: None,
             group: None,
             learned: Vec::new(),
+            versions_read: HashMap::new(),
             lineages: Vec::new(),
         }
     }
@@ -1743,7 +1817,18 @@ impl<'h> Oracle<'h> {
                     published,
                     changed,
                     effects,
+                    dependencies,
                 } => {
+                    if let Some(deps) = dependencies {
+                        let at = Completed {
+                            key,
+                            binding,
+                            recorded: outcome,
+                            published,
+                            changed,
+                        };
+                        self.dependency_set(raw, e, &at, deps, &state);
+                    }
                     state = self.completion(
                         raw, e, key, binding, outcome, published, changed, effects, &state,
                     );
@@ -1834,7 +1919,7 @@ impl<'h> Oracle<'h> {
                     "an entry of type {} of home {home} at revision {} before the home's creation: \
                      homeCreate is its first entry other than its allocation blocks, and no \
                      completion or observation of the home precedes it (§1.1.2, §2.1)",
-                    record_type(record),
+                    self.type_name(record),
                     e.revision
                 );
                 self.reject(Check::Placement, s, msg);
@@ -2709,6 +2794,217 @@ impl<'h> Oracle<'h> {
             },
         );
         after
+    }
+
+    /// The format's name of an entry's type in this history: version 5 types an observation of
+    /// publication `publicationObservation` (TESSERA v1.6 L900).
+    fn type_name(&self, r: &Record) -> &'static str {
+        match r {
+            Record::StrictObservation(Observation::Publication) if self.h.header.version >= 5 => {
+                "publicationObservation"
+            }
+            _ => record_type(r),
+        }
+    }
+
+    /// Version 5 (TM5's slice 5q): a completion's dependency set, its `dependencies` (TESSERA
+    /// v1.6 §1.3 L567: "each published object of the turn's own home that it read, tested, or
+    /// stored into, counted once, which its entry records with the version that it read"; §2.1
+    /// L905: a mutation completion records its dependencies, which are its dependency set,
+    /// expected versions and changes; L568: a rejection bears them as a commit does). Checked:
+    ///
+    /// - each object once, in the order of the OIDs' bytes (the format), and no more than
+    ///   Appendix A's 10,000 objects (L3268; a turn past it is refused, nothing recorded);
+    /// - each a published object of the home in the state the evaluation read, the prefix before
+    ///   the completion's revision: not one the completion publishes, nor an object of another
+    ///   home ("An object staged from another home is not in it"), nor an OID under which nothing
+    ///   is published there yet;
+    /// - every object of `changed` among them, since the evaluation stored into it;
+    /// - its version the one the home's prefix gave the object: the version an earlier completion
+    ///   read of it, where no completion between them (the earlier one included) changed it
+    ///   (§2.1 L907: an unexpected version mismatch is a consistency fault). The format records
+    ///   no version at a publication, so a first read is not compared;
+    /// - what the operation specification reads or tests, where the receiver is the home's root:
+    ///   a published object of the home in every outcome of a request that reads the home's own
+    ///   state (`stock-1`'s count, `shop-1`'s items, `shop-2`'s kept) or, committed, stores into
+    ///   it; and `shop-2`'s argument `x`, a published object of the home at the serialization
+    ///   point, where the request reads it (a shelf of a publication, or the kept shelf) or tests
+    ///   its flag (`isImmutable:`, and `testIfMarked:` once something is kept). Which object holds
+    ///   the count, the items or what is kept the format leaves open, so only that one is named.
+    fn dependency_set(
+        &mut self,
+        seq: u64,
+        e: &Entry,
+        c: &Completed,
+        deps: &[Dependency],
+        before: &State,
+    ) {
+        let r = e.revision;
+        let key = c.key;
+        let home = self.h.header.home;
+        let mut findings: Vec<String> = Vec::new();
+        for w in deps.windows(2) {
+            if w[0].oid == w[1].oid {
+                findings.push(format!(
+                    "the dependencies of key {key} at revision {r} name {} twice: the dependency \
+                     set counts each object once (§1.3 L567; the format)",
+                    w[1].oid
+                ));
+            } else if w[0].oid > w[1].oid {
+                findings.push(format!(
+                    "the dependencies of key {key} at revision {r} name {} after {}: the format \
+                     writes them in the order of their OIDs' bytes",
+                    w[1].oid, w[0].oid
+                ));
+            }
+        }
+        if deps.len() > DEPENDENCY_SET {
+            findings.push(format!(
+                "key {key} at revision {r} records a dependency set of {} objects, past \
+                 Appendix A's bound of {DEPENDENCY_SET} (L3268): the turn is refused with \
+                 LimitExceeded(dependencySet) and nothing is recorded (§1.3)",
+                deps.len()
+            ));
+        }
+        for d in deps {
+            let x = d.oid;
+            if self.published_at(&x, r - 1) {
+                continue;
+            }
+            let other_range = self
+                .facts
+                .and_then(|w| range_of(w, &x))
+                .map(|(h, _)| h)
+                .filter(|h| *h != home);
+            let why = if c.published.contains(&x) {
+                "an object the completion publishes: what the evaluation published is not in its \
+                 dependency set (the format; §1.3 L567: a published object that it read, tested \
+                 or stored into)"
+                    .to_string()
+            } else if let Some(other) = self.foreign.get(&x).copied().or(other_range) {
+                format!(
+                    "an object of home {other}: the dependency set holds objects of the turn's own \
+                     home, and \"an object staged from another home is not in it\" (§1.3 L567)"
+                )
+            } else if let Some(p) = self.published.get(&x) {
+                format!(
+                    "published at revision {p} of the home, after the state the evaluation read \
+                     (through revision {}): the dependency set holds published objects (§1.3 \
+                     L567)",
+                    r - 1
+                )
+            } else {
+                format!(
+                    "nothing is published under it at the home through revision {}: the \
+                     dependency set holds published objects of the home (§1.3 L567)",
+                    r - 1
+                )
+            };
+            findings.push(format!(
+                "dependency {x} of key {key} at revision {r}: {why}"
+            ));
+        }
+        for x in c.changed {
+            if !deps.iter().any(|d| d.oid == *x) {
+                findings.push(format!(
+                    "key {key} at revision {r} changes {x}, which its dependencies do not name: \
+                     an object that the evaluation stored into is in its dependency set, with \
+                     the version it read (§1.3 L567, §2.1 L905; the format: \"Every object of \
+                     changed is in it\")"
+                ));
+            }
+        }
+        for d in deps {
+            if let Some((v, at)) = self.versions_read.get(&d.oid)
+                && *v != d.version
+            {
+                findings.push(format!(
+                    "dependency {} of key {key} at revision {r} names version {}; the completion \
+                     at revision {at} read version {} of it, and no completion between them \
+                     changed it: the version of an object is the one the home's prefix gave it \
+                     (the format; §2.1 L905, L907: an unexpected version mismatch is a \
+                     consistency fault)",
+                    d.oid,
+                    hex(&d.version),
+                    hex(v)
+                ));
+            }
+            self.versions_read.insert(d.oid, (d.version, r));
+        }
+        for x in c.changed {
+            self.versions_read.remove(x);
+        }
+        let (reads, required) = self.required_dependencies(c, before, r);
+        if let Some(what) = reads
+            && deps.is_empty()
+        {
+            findings.push(format!(
+                "key {key} at revision {r} records no dependency; {}'s {} {what}, held by a \
+                 published object of the home's own, which is in the dependency set (§1.3 L567)",
+                self.h.header.operations, c.binding.selector
+            ));
+        }
+        for (x, what) in required {
+            if !deps.iter().any(|d| d.oid == x) {
+                findings.push(format!(
+                    "key {key} at revision {r}: {}'s {} {what} {x}, a published object of the \
+                     home's own at the serialization point, which its dependencies do not name \
+                     (§1.3 L567: each published object of the turn's own home that it read, \
+                     tested or stored into)",
+                    self.h.header.operations, c.binding.selector
+                ));
+            }
+        }
+        for msg in findings {
+            self.reject(Check::Dependencies, Some(seq), msg);
+        }
+    }
+
+    /// What the operation specification lets the oracle require of a completion's dependency
+    /// set ([`Self::dependency_set`]): why it is not empty, where the request reads or stores into
+    /// the home's own state; and the objects it must name, each with why.
+    fn required_dependencies(
+        &self,
+        c: &Completed,
+        before: &State,
+        r: u64,
+    ) -> (Option<&'static str>, Vec<(Oid, &'static str)>) {
+        let b = c.binding;
+        if self.root != Some(b.receiver) {
+            return (None, Vec::new());
+        }
+        let selector = b.selector.as_str();
+        let committed = matches!(c.recorded, Outcome::Committed { .. });
+        let spec = self.h.header.operations.as_str();
+        let reads = match spec {
+            "stock-1" if STOCK_READS.contains(&selector) => Some("reads the count"),
+            "shop-1" | "shop-2" if SHOP_READS.contains(&selector) => Some("reads the items"),
+            "shop-2" if KEPT_READS.contains(&selector) => Some("reads what is kept"),
+            "shop-2" if committed && KEPT_STORES.contains(&selector) => {
+                Some("stores into what is kept")
+            }
+            _ => None,
+        };
+        let mut required = Vec::new();
+        if spec == "shop-2"
+            && let Some(Value::Ref { oid, .. }) = b.args.first()
+            && self.published_at(oid, r - 1)
+        {
+            let shelf = self
+                .facts
+                .is_some_and(|w| w.roots.contains_key(oid) || w.by_oid.contains_key(oid));
+            let something_kept = matches!(
+                before,
+                State::Shop2 { kept, .. } if !matches!(kept, Kept::Nil | Kept::Unknown)
+            );
+            if shelf && X_READS.contains(&selector) {
+                required.push((*oid, "reads"));
+            } else if selector == "isImmutable:" || (selector == "testIfMarked:" && something_kept)
+            {
+                required.push((*oid, "tests the flag of"));
+            }
+        }
+        (reads, required)
     }
 
     /// `NotYetPublished` or `ObjectGone` recorded for a receiver the prefix shows published, if it
@@ -3824,6 +4120,21 @@ impl<'h> Oracle<'h> {
                                     "NotAdmitted(AllocationExhausted) for {}, which allocates nothing in {} (§2.5: work \
                                      that allocates nothing is never refused with it)",
                                     binding.selector, self.h.header.operations
+                                );
+                                self.reject(Check::NotAdmitted, s, msg);
+                            }
+                            // Version 5: a dependency set holds published objects of the home
+                            // alone, read from a prefix of its committed log, which the history
+                            // holds whole (the format).
+                            let objects = self.published.len();
+                            if reason == DEPENDENCY_SET_REFUSAL && objects <= DEPENDENCY_SET {
+                                let msg = format!(
+                                    "NotAdmitted({reason}) at a home whose whole log publishes \
+                                     {objects} object(s): a dependency set holds published \
+                                     objects of the turn's own home (§1.3 L567), so none here \
+                                     passes Appendix A's bound of {DEPENDENCY_SET} (L3268), and a \
+                                     request is refused with LimitExceeded naming a bound it \
+                                     passes (§2.5, row 1)"
                                 );
                                 self.reject(Check::NotAdmitted, s, msg);
                             }

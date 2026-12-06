@@ -1,4 +1,4 @@
-//! The history reader: `tessera/docs/history-format.md`, versions 1 to 4, into Rust values.
+//! The history reader: `tessera/docs/history-format.md`, versions 1 to 5, into Rust values.
 //! Malformed input is an error naming its line, and so is what the history's version does not
 //! know: an entry type, a status answer or a field of another version.
 //!
@@ -31,6 +31,16 @@
 //! them, in the order of the groups' IDs, no group and no home twice; and every entry's `group`,
 //! one of the header's, whose `index` and `term` are that group's. Versions 1 to 3 know neither.
 //! Everything else is version 3's.
+//!
+//! Version 5 (TM5's slice 5q: the dependency set, TESSERA v1.6 §1.3 L567, §2.1 L905) writes
+//! version 4's layout for every shape, one home in one group included, and has no header's
+//! `home`, `homes`, `voters`, `operations` or `initial` and no `installation`; every
+//! `mutationCompletion` carries `dependencies`, its dependency set, each a published object of the
+//! completion's own home with the checksum `C(TCE(OBJ))` (edition 16 R0, R3) of the version its
+//! evaluation read, `[]` where it read none; an observation of publication is an entry of type
+//! `publicationObservation` (L900), and a `strictObservation` is a status lookup or a read; and
+//! `notAdmitted` may carry `"LimitExceeded(dependencySet)"` (Appendix A L3268). Versions 1 to 4
+//! know none of these. Everything else is version 4's.
 //!
 //! The header's `operations` names the operation specification, `stock-1`, `shop-1` or (from
 //! version 2) `shop-2`, and its `initial` the starting state, read by the specification:
@@ -359,6 +369,16 @@ pub struct EffectRecord {
     pub instruction: Value,
 }
 
+/// One member of a completion's dependency set (version 5; TESSERA v1.6 §1.3 L567, §2.1 L905): a
+/// published object of the completion's own home that its evaluation read, tested or stored into,
+/// and its expected version, the checksum `C(TCE(OBJ))` of the version the evaluation read
+/// (edition 16 R0: `C` is the first 16 bytes of `H`; R3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dependency {
+    pub oid: Oid,
+    pub version: [u8; 16],
+}
+
 /// The durable status a logged status observation records, as R8's `OBS` answer: 0
 /// `Unrecorded`, 1 `Committed`, 2 `Rejected`, 3 `ClosedSession`, 4 `RetiredRequest`, 5
 /// `SessionRetired` with no disposition, 6 with `NoAdmissions`, 7 with `HadAdmissions`; and in
@@ -388,7 +408,9 @@ pub enum Observation {
     /// Version 3 (TM5's slice 5e1): an observation of publication, the log record OBP (§2.3
     /// 'Observations of publication', L938-L950), which records its revision alone (§2.1 L903:
     /// "An observation of publication records its revision alone"), the entry's `revision`. Its
-    /// answers travel to the homes that asked and are not in the log (§2.3 L950).
+    /// answers travel to the homes that asked and are not in the log (§2.3 L950). Versions 3 and
+    /// 4 write it as a `strictObservation`, version 5 as a `publicationObservation` (TESSERA v1.6
+    /// L900: the type `PublicationObservation`).
     Publication,
 }
 
@@ -409,6 +431,9 @@ pub enum RangeKind {
 }
 
 /// An entry's record, by the entry's `type`.
+// A completion is the most frequent record and the largest; a history is read once into one
+// vector, so boxing its fields would only add an indirection to every match on it.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Record {
     AllocationBlock {
@@ -433,7 +458,13 @@ pub enum Record {
         published: Vec<Oid>,
         changed: Vec<Oid>,
         effects: Vec<EffectRecord>,
+        /// Version 5: the dependency set, in the order the history gives it; `None` in versions
+        /// 1 to 4, which do not carry it.
+        dependencies: Option<Vec<Dependency>>,
     },
+    /// A logged strict observation (a status lookup or a read); in versions 3 and 4 also an
+    /// observation of publication, which version 5 writes as an entry of type
+    /// `publicationObservation` and reads into the same record.
     StrictObservation(Observation),
     NoOp,
     /// Version 2: a retirement (§1.5) naming one key or more.
@@ -476,12 +507,12 @@ pub enum Record {
 }
 
 /// An entry of the committed log: in version 3 the group's log, each entry of one home; in
-/// version 4 one group's log, which `group` names, its `index` and `term` that group's.
+/// versions 4 and 5 one group's log, which `group` names, its `index` and `term` that group's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub index: u64,
     pub term: u64,
-    /// Version 4: the group whose log holds the entry; `None` in versions 1 to 3.
+    /// Versions 4 and 5: the group whose log holds the entry; `None` in versions 1 to 3.
     pub group: Option<u64>,
     pub home: u64,
     pub revision: u64,
@@ -574,10 +605,10 @@ pub struct GroupSpec {
 /// `effect_ids` are the one home's, and `homes` is empty. In version 3 `homes` holds every home,
 /// in the order they opened, and those fields are empty (`""`, 0, `Initial::Unknown`, `None`)
 /// until the oracle makes the history of one home, whose header gives them as that home's. In
-/// version 4 `groups` holds every group, and `homes` is empty and `voters` 0 as well.
+/// versions 4 and 5 `groups` holds every group, and `homes` is empty and `voters` 0 as well.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The format's version, 1 to 4.
+    /// The format's version, 1 to 5.
     pub version: u64,
     /// The operation specification: `stock-1`, `shop-1`, or a name the checker does not know.
     pub operations: String,
@@ -589,7 +620,7 @@ pub struct Header {
     pub profile: Profile,
     /// Version 3: every home the run opened in the group, in the order they opened.
     pub homes: Vec<HomeSpec>,
-    /// Version 4: every group the run opened, in the order of their IDs.
+    /// Versions 4 and 5: every group the run opened, in the order of their IDs.
     pub groups: Vec<GroupSpec>,
 }
 
@@ -987,6 +1018,13 @@ fn response(r: &Json, version: u64) -> R<Response> {
                      know"
                 ));
             }
+            // Version 5's refusal for the bound of the dependency set (Appendix A L3268).
+            if reason == DEPENDENCY_SET_REFUSAL && version < 5 {
+                return Err(format!(
+                    "notAdmitted with {reason:?}, which version {version} of the format does not \
+                     know (version 5)"
+                ));
+            }
             Response::NotAdmitted { reason }
         }
         "bindingNotRetained" => Response::BindingNotRetained,
@@ -1106,9 +1144,71 @@ const V2_TYPES: &[&str] = &[
 /// `installation`, and has no `installation`.
 const V3_TYPE: &str = "placementControl";
 
+/// The entry type version 5 adds: an observation of publication (TESSERA v1.6 L900), which
+/// versions 3 and 4 write as a `strictObservation`.
+const V5_TYPE: &str = "publicationObservation";
+
+/// Version 5's refusal of a delivery whose dependency set passes its bound (Appendix A L3268),
+/// as the format spells it.
+pub const DEPENDENCY_SET_REFUSAL: &str = "LimitExceeded(dependencySet)";
+
+/// A completion's `dependencies` (version 5; TESSERA v1.6 §1.3 L567, §2.1 L905): always present,
+/// `[]` where the evaluation read no published object of its home; each `{"oid", "version"}`, the
+/// OID as the hex of its 16 bytes and the version as the hex of `C(TCE(OBJ))`, 16 bytes (edition
+/// 16 R0, R3). Versions 1 to 4 do not know it. The order and the uniqueness the format requires
+/// are the oracle's checks, which name the event.
+fn dependencies(r: &Json, version: u64) -> R<Option<Vec<Dependency>>> {
+    let items = match (r.get("dependencies"), version >= 5) {
+        (None, false) => return Ok(None),
+        (Some(_), false) => {
+            return Err(format!(
+                "\"dependencies\", which version {version} of the format does not know \
+                 (version 5)"
+            ));
+        }
+        (None, true) => {
+            return Err(
+                "no \"dependencies\" (version 5: always present, [] where the \
+                        evaluation read no published object of its home)"
+                    .into(),
+            );
+        }
+        (Some(Json::Arr(items)), true) => items,
+        (Some(other), true) => {
+            return Err(format!(
+                "\"dependencies\" is {}, not an array",
+                other.kind()
+            ));
+        }
+    };
+    items
+        .iter()
+        .enumerate()
+        .map(|(n, d)| {
+            let at = |e: String| format!("dependencies[{n}]: {e}");
+            if !matches!(d, Json::Obj(_)) {
+                return Err(at(format!("{}, not {{\"oid\", \"version\"}}", d.kind())));
+            }
+            let version = bytes_of_hex(&string(d, "version").map_err(at)?).map_err(at)?;
+            Ok(Dependency {
+                oid: oid_field(d, "oid").map_err(at)?,
+                version: version.try_into().map_err(|_| {
+                    at(
+                        "\"version\" is not the hex of 16 bytes, C(TCE(OBJ)) (edition 16 R0, \
+                        R3)"
+                        .into(),
+                    )
+                })?,
+            })
+        })
+        .collect::<R<_>>()
+        .map(Some)
+}
+
 fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
-    let unknown_to_version =
-        (V2_TYPES.contains(&kind) && version < 2) || (kind == V3_TYPE && version < 3);
+    let unknown_to_version = (V2_TYPES.contains(&kind) && version < 2)
+        || (kind == V3_TYPE && version < 3)
+        || (kind == V5_TYPE && version < 5);
     if unknown_to_version {
         return Err(format!(
             "an entry of type {kind:?}, which version {version} of the format does not know"
@@ -1120,7 +1220,8 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
              \"placementControl\" \"homeCreate\""
         ));
     }
-    if !V1_TYPES.contains(&kind) && !V2_TYPES.contains(&kind) && kind != V3_TYPE {
+    if !V1_TYPES.contains(&kind) && !V2_TYPES.contains(&kind) && ![V3_TYPE, V5_TYPE].contains(&kind)
+    {
         return Err(format!("an entry of an unknown type {kind:?}"));
     }
     Ok(match kind {
@@ -1171,8 +1272,19 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
                 published: oids(r, "published")?,
                 changed: oids(r, "changed")?,
                 effects,
+                dependencies: dependencies(r, version)?,
             }
         }
+        // Version 5 (TESSERA v1.6 L900): the record is versions 3's and 4's.
+        "publicationObservation" => match string(r, "observation")?.as_str() {
+            "publication" => Record::StrictObservation(Observation::Publication),
+            other => {
+                return Err(format!(
+                    "an observation {other:?} typed publicationObservation, which records an \
+                     observation of publication alone, {{\"observation\": \"publication\"}}"
+                ));
+            }
+        },
         "strictObservation" => {
             Record::StrictObservation(match string(r, "observation")?.as_str() {
                 "status" => Observation::Status {
@@ -1199,7 +1311,13 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
                     },
                 },
                 // §2.3 L950: "The entry records its revision", and nothing else of it is logged.
-                "publication" if version >= 3 => Observation::Publication,
+                "publication" if (3..5).contains(&version) => Observation::Publication,
+                "publication" if version >= 5 => {
+                    return Err(format!(
+                        "an observation of publication typed strictObservation, which version \
+                         {version} of the format types publicationObservation (TESSERA v1.6 L900)"
+                    ));
+                }
                 "publication" => {
                     return Err(format!(
                         "an observation of publication, which version {version} of the format \
@@ -1339,9 +1457,9 @@ fn homes(j: &Json) -> R<Vec<HomeSpec>> {
     Ok(out)
 }
 
-/// Version 4's `groups`: at least one, each with its `group`, its `voters` and its `homes` as
-/// version 3 gives them, in the order of their IDs, no group twice and no home in two groups (a
-/// home is served by one group, §1.1.2).
+/// Version 4's and 5's `groups`: at least one, each with its `group`, its `voters` and its
+/// `homes` as version 3 gives them, in the order of their IDs, no group twice and no home in two
+/// groups (a home is served by one group, §1.1.2).
 fn groups(j: &Json) -> R<Vec<GroupSpec>> {
     let Json::Arr(items) = field(j, "groups")? else {
         return Err("\"groups\" is not an array".into());
@@ -1390,14 +1508,15 @@ fn header(j: &Json) -> R<Header> {
         return Err("the header's \"format\" is not \"tessera-history\"".into());
     }
     let version = uint(j, "version")?;
-    if !(1..=4).contains(&version) {
+    if !(1..=5).contains(&version) {
         return Err(format!(
-            "the header's \"version\" is {version}, not 1, 2, 3 or 4"
+            "the header's \"version\" is {version}, not 1, 2, 3, 4 or 5"
         ));
     }
     let p = field(j, "profile")?;
-    // Version 3 gives each home's in `homes`, and version 4 each group's in `groups`, and neither
-    // has these; versions 1 and 2 have no `homes`, and only version 4 has `groups`.
+    // Version 3 gives each home's in `homes`, and versions 4 and 5 each group's in `groups` (in
+    // version 5 whatever the run's shape, one home in one group included), and none of them has
+    // these; versions 1 and 2 have no `homes`, and only versions 4 and 5 have `groups`.
     if version >= 3 {
         let per = if version >= 4 {
             "of its \"groups\""
@@ -1427,7 +1546,8 @@ fn header(j: &Json) -> R<Header> {
         for name in ["homes", "voters"] {
             if j.get(name).is_some() {
                 return Err(format!(
-                    "the header's \"{name}\", which version 4 gives for each of its \"groups\""
+                    "the header's \"{name}\", which version {version} gives for each of its \
+                     \"groups\""
                 ));
             }
         }
@@ -1437,7 +1557,7 @@ fn header(j: &Json) -> R<Header> {
         ));
     }
     let (operations, home, initial, homes, groups) = match version {
-        4 => (String::new(), 0, Initial::Unknown, Vec::new(), groups(j)?),
+        4.. => (String::new(), 0, Initial::Unknown, Vec::new(), groups(j)?),
         3 => (String::new(), 0, Initial::Unknown, homes(j)?, Vec::new()),
         _ => {
             let operations = string(j, "operations")?;
@@ -1581,7 +1701,7 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
         "fault" => Body::Fault,
         "entry" => {
             let kind = string(j, "type")?;
-            // Version 4: every entry names the group whose log holds it.
+            // Versions 4 and 5: every entry names the group whose log holds it.
             let group = match (j.get("group"), version >= 4) {
                 (_, true) => Some(uint(j, "group")?),
                 (None, false) => None,
