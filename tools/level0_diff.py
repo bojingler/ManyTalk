@@ -595,6 +595,9 @@ def check_jit_stats(paths: list[Path], minimums: list[tuple[Path, str, int]],
             report.disagree(f"{display(path)}: {name}={short(counts)}, under the {least} the run claims: "
                             + ("it ran no compiled code, so its agreement is vacuous (ADR-036 C.1: the JIT off, "
                                "the flag lost, or the interpreter stepping compiled methods)" if name in JIT_RAN
+                               else "its attempts ran no compiled code, so its agreement says nothing of the "
+                               "attempts' (ADR-036 D.3: an attempt run interpreted, the mode refused)"
+                               if name in ATTEMPT_RAN
                                else "a setting it claims did not take effect (dropped, or refused and ignored)"))
         else:
             print(f"level0_diff: {display(path)}: {name}={short(counts)} (at least {least})")

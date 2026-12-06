@@ -291,7 +291,8 @@ class JitPairingTests(unittest.TestCase):
             self.assertEqual(code, 1, out)
             found = disagreements(out)
             self.assertEqual(len(found), 1, out)
-            self.assertIn("interpreted.stats: attempt_entries=62 483, 0, under the 1 the run claims", found[0])
+            self.assertIn("interpreted.stats: attempt_entries=62 483, 0, under the 1 the run claims: its attempts "
+                          "ran no compiled code", found[0])
         # check.sh's pairing asks it of the parallel, stress, verify and soak runs, each once.
         text = re.sub(r"\\\n\s*", " ", (REPO / "scripts" / "check.sh").read_text(encoding="utf-8"))
         asked = re.findall(r'--jit-count "\$jit_dir/(\w+)\.stats" attempt_entries 1\b', text)
