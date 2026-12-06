@@ -149,8 +149,11 @@ each with its SHA-256 beside it.
   `SIGHUP` is ignored (slice WS-K62); `HttpServerTest`'s listener actor binds a port the system
   chooses, where a fixed 8799 met another run of the suite binding it at the same moment — the
   release gate's three reference runs, side by side in its phase B, reach the test within seconds
-  of each other — or a throw-away server of the same range (slice WS-J5a). The product is
-  unchanged.
+  of each other — or a throw-away server of the same range (slice WS-J5a); `manytalk mcp`'s test
+  of a signal after the end of the input signals 2 s after closing the input (6 s in a debug build)
+  and checks that at least half its saves are still queued then, where under load its signal could
+  reach the parent before the parent's reader had read the end, and was taken as a signal before it
+  (slice WS-J5a). The product is unchanged.
 
 ### Security
 
