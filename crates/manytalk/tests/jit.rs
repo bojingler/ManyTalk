@@ -258,9 +258,11 @@ fn stat(line: &str, name: &str) -> Option<u64> {
 /// stepped by the JIT, on one worker and on four, for a doit that sends Level 0's candidates,
 /// `perform:`, creates processes (a future, `parallelCollect:`'s children) and runs a loop inside
 /// an attempt (`run_for`'s attempts' arm, which tests Level 0 itself: slice WS-J3b1), with `--jit
-/// on` and, since slice WS-J5a, under the default. `--jit on` alone compiles the same doit where
-/// the JIT compiles (macOS on arm64, Windows on x86-64), the attempt's `InAttempt` code with it
-/// (slices WS-J3b1 and WS-J3b2).
+/// on` and, since slice WS-J5a, under the default; since WS-J5a's review such a session makes no
+/// code region either (`RuntimeOptions::jit`), `run_for`'s order staying `mt-interp`'s
+/// `a_level0_session_runs_no_compiled_code`'s to prove. `--jit on` alone compiles the same doit
+/// where the JIT compiles (macOS on arm64, Windows on x86-64), the attempt's `InAttempt` code with
+/// it (slices WS-J3b1 and WS-J3b2).
 #[test]
 fn a_level0_session_with_the_jit_on_runs_no_compiled_code() {
     let doit = "| a b | a := 30 factorial. b := 1071 gcd: 462. { a + b. [ (1 to: 3000) inject: 0 \

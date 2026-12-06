@@ -3475,7 +3475,8 @@ mod tests {
     /// `verify --fixpoint`, before the command and after it; `on` needs the parallel executor —
     /// with the reference executor, the default or `--reference`, a usage error. Since slice
     /// WS-J5a the parallel executor runs the JIT by default, and C.1's notice follows
-    /// `jit_refusal_reported`.
+    /// `jit_refusal_reported`; under either Level 0 form no session runs it, and so none makes a
+    /// code region (D.4 (b); slice WS-J5a's review).
     #[test]
     fn the_jit_setting_is_parsed_and_needs_the_parallel_executor() {
         let runtime_of = |words: &[&str]| match parse(&args(words)).unwrap() {
@@ -3528,6 +3529,19 @@ mod tests {
                 assert_eq!(default.jit_asked(), environment.as_deref() == Some("on"));
                 let asked = runtime_of(&[command, parallel, &["--jit", "on"]].concat());
                 assert!(asked.jit() && asked.jit_asked(), "{command:?} {parallel:?}");
+            }
+            // ADR-036 D.4 (b) (slice WS-J5a's review): under either Level 0 form the session
+            // runs no compiled code and makes no code region, asked for or by default.
+            for words in [
+                [command, &["--parallel", "--level0"]].concat(),
+                [command, &["--workers", "1", "--level0=broad"]].concat(),
+                [command, &["--workers", "4", "--level0", "--jit", "on"]].concat(),
+                [command, &["--parallel", "--level0=broad", "--jit", "on"]].concat(),
+            ] {
+                assert!(
+                    !runtime_of(&words).jit(),
+                    "{words:?}: Level 0 stays interpreted"
+                );
             }
             for words in [
                 [command, &["--jit", "on"]].concat(),

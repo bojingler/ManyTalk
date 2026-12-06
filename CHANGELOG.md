@@ -86,7 +86,8 @@ each with its SHA-256 beside it.
   of address space (`MANYTALK_JIT_CODE_BUDGET`) and 4 KiB of trampolines; on macOS the pages are
   committed as code is written, on Windows the region is one section backed by the paging file and
   mapped twice, charged to the commit limit whole when it is made — about 64 MiB of commit charge a
-  parallel session beside the heap's. `--jit off` makes no region (`docs/cli.md`, "The JIT").
+  parallel session beside the heap's. `--jit off` makes no region, nor does a session under either
+  Level 0 form, which compiles nothing (`docs/cli.md`, "The JIT").
 - **A cheaper interpreter step** (ADR-036 question 7 (b), the administrator's decision D164 (7);
   slice WS-T0): each worker keeps the places of the bytecodes it ran last while no collection has
   moved them, and the decode is inlined into the step. On the release machine `Plain`'s loop takes

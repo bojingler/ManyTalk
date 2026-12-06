@@ -53,7 +53,7 @@ The JIT (ADR-036; slices WS-J1a, WS-J1b, WS-J1c, WS-J2a, WS-J3b1, WS-J3b2, WS-J3
 — the reference executor, every command's default executor, never compiles, so a plain `manytalk
 run` stays interpreted; where this build makes no region, `mt_platform::JIT_BUILT` false, the
 default runs interpreted without C.1's notice, which only a session that asked for the JIT
-gets). `mt-jit`
+gets; a session under either Level 0 form makes no region, `RuntimeOptions::jit` false). `mt-jit`
 compiles a method's or block's bytecodes into arm64 code on macOS and x86-64 code on Windows by
 templates that run on the interpreter's own frame records and value stack, so that every exit leaves
 an interpreter frame at a `pc` and the interpreter takes over there (B.1); `mt-interp`'s `run_jit`,

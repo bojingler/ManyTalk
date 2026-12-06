@@ -904,9 +904,14 @@ impl RuntimeOptions {
 
     /// Whether the session runs compiled code (ADR-036 B.1, B.8: the option first): under the
     /// parallel executor `--jit`, else `MANYTALK_JIT`, else [`DEFAULT_JIT`] (on since slice
-    /// WS-J5a); under the reference executor never.
+    /// WS-J5a); under the reference executor never, nor under either Level 0 form (D.4 (b)), whose
+    /// session therefore makes no code region — no 64 MiB of address space, on Windows of commit
+    /// charge, for code it never compiles (slice WS-J5a's review). `run_for` still tests Level 0
+    /// before the JIT (slice WS-J4), for a world that has both.
     pub fn jit(&self) -> bool {
-        self.is_parallel() && self.jit.or_else(env_jit).unwrap_or(DEFAULT_JIT)
+        self.is_parallel()
+            && self.level0 == mt_interp::Level0Form::Off
+            && self.jit.or_else(env_jit).unwrap_or(DEFAULT_JIT)
     }
 
     /// Whether the session asked for the JIT itself (slice WS-J5a): `--jit on`, else

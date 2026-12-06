@@ -626,8 +626,8 @@ compiled (below).
   ignored, and the default asks for nothing. **Level 0 stays interpreted** (D.4 (b), D164; slice WS-J4): beside `--level0` or
   `--level0=broad` the session runs with no compiled code and no notice of its own — every
   process of a Level 0 session runs in Level 0's modes, which the JIT does not compile, or in an
-  attempt, which runs interpreted under Level 0 —, and `MANYTALK_JIT_STATS` counts `compiled=0`; the
-  notice that the JIT is off follows the rule below.
+  attempt, which runs interpreted under Level 0 —, and `MANYTALK_JIT_STATS` counts `compiled=0`;
+  since slice WS-J5a's review such a session makes no code region either (below).
 
 What it changes for a program: nothing it may observe — the answers, the exceptions and the step
 counts are the interpreter's (B.3) — but its speed. The JIT compiles on macOS on arm64 and, since
@@ -645,7 +645,7 @@ default) of address space and 4 KiB of trampolines. On macOS the pages are commi
 written. On Windows the region is one section backed by the paging file and mapped twice, writable
 and executable, and the section is charged to the commit limit whole when it is made: about 64 MiB
 of commit charge per parallel session, beside the heap's (ADR-034 C.6). `--jit off` (or
-`MANYTALK_JIT=off`) makes no region; a smaller `MANYTALK_JIT_CODE_BUDGET` makes a smaller one, at
+`MANYTALK_JIT=off`) makes no region, nor does a session under either Level 0 form; a smaller `MANYTALK_JIT_CODE_BUDGET` makes a smaller one, at
 the price of more flushes. The code
 lives in one region per process (C.1), shared by the workers — a method is compiled once, by the
 first worker that runs it (A.3) —, under a code budget: **`MANYTALK_JIT_CODE_BUDGET`**, a size

@@ -809,8 +809,12 @@ JIT's own counts: `mt-interp`'s `jit::a_level0_session_runs_no_compiled_code` an
 `jit::a_level0_session_with_the_jit_on_runs_no_compiled_code`. (a) stays open for later.
 
 *Beside the default* (slice WS-J5a): a `--level0` session of the parallel executor, the JIT on by
-default, runs as one with `--jit on` beside the flag — its region made, nothing compiled, no notice
-of its own —, and `manytalk`'s test reads its counts at zero under the default too.
+default, runs as one with `--jit on` beside the flag — nothing compiled, no notice of its own —, and
+`manytalk`'s test reads its counts at zero under the default too. Since the slice's review neither
+makes a code region: `RuntimeOptions::jit()` answers false under either Level 0 form, so that such
+a session reserves no 64 MiB, on Windows no commit charge, for code it never compiles; `run_for`
+still tests Level 0 before the JIT, which `mt-interp`'s test proves on a world that has both, and
+`manytalk`'s unit test of the setting reads `jit()` false under both forms, asked for or not.
 
 ### E. The spike (item 6; slice WS-J0C)
 
@@ -3224,13 +3228,14 @@ approved by the integrator at about 11:30 with four answers, built from 11:30 on
 **The default.** `session::DEFAULT_JIT` is true: `--jit` defaults to `on` wherever the parallel
 executor runs (`--parallel`, `--workers N`), `--jit off` and `MANYTALK_JIT=off` the opt-outs, the
 option before the environment. `RuntimeOptions::jit()` is unchanged (`is_parallel()` and the
-option, else the environment, else the default), and so is B.8: every session command's default
+option, else the environment, else the default) but for Level 0 — since the slice's review false
+under either form, whose session therefore makes no region (D.4 above) —, and so is B.8: every session command's default
 executor is the reference executor, which never compiles, so a plain `manytalk run`, `test`,
 `serve` or `mcp` stays interpreted, without an error or a notice, and so does the Claude Code
 plugin's server (no runtime option, D170); only an explicit `--jit on` beside it is the usage
 error. Whether the parallel executor should become the default executor is outside D164 (the
 integrator's answer (a)), and unchanged. Level 0 beside the default runs as with `--jit on` beside
-it (D.4 above).
+it, interpreted and without a region (D.4 above).
 
 **The notice** (C.1 as amended above; the integrator's answer 1). `session::jit_refusal_reported
 (asked, built)`, a pure function, decides: the notice when the session asked for the JIT
@@ -3241,7 +3246,7 @@ default on a build that makes none (Linux, macOS on x86-64, Windows on arm64), w
 every parallel session would speak of the build, not of a refusal.
 
 **The memory** (the integrator's answer (b)). Every parallel session now makes C.1's region unless
-it opts out: `MANYTALK_JIT_CODE_BUDGET` (64 MiB by default) of address space and 4 KiB of
+it opts out or runs Level 0: `MANYTALK_JIT_CODE_BUDGET` (64 MiB by default) of address space and 4 KiB of
 trampolines; on macOS committed as code is written, on Windows one `SEC_COMMIT` section mapped
 twice, charged to the commit limit whole when it is made. `docs/cli.md` ("The JIT") and the
 CHANGELOG name it, `--jit off` the way out.

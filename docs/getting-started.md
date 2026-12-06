@@ -179,7 +179,8 @@ each method and block is compiled at its first activation into machine code on t
 own frames, a loop of sends and arithmetic running in a third of its interpreted time or less;
 the answers are the interpreter's ([ADR-036](adr/ADR-036-jit.md)). `--jit off` is the opt-out,
 which also spares the code region's 64 MiB of address space — on Windows of commit charge — per
-session; with `--level0` nothing is compiled. [The command line](cli.md#the-jit) has the rules:
+session; with `--level0` nothing is compiled, and no region is made. [The command
+line](cli.md#the-jit) has the rules:
 
 ```sh
 $ target/release/manytalk run --parallel --eval '| var n | n := 0. 1 to: 10000000 do: [ :i | n := n + i ]. n'
@@ -1245,8 +1246,8 @@ Beside the statement, the known limits of 0.8:
   interpreted, and so does a build for any other platform. `thisContext`, non-local returns and the
   global stores run in the interpreter, compiled code exiting to it there; a workload whose code
   outgrows the region's budget flushes it and compiles again, each flush a world stop. Every
-  parallel session reserves the region's 64 MiB, on Windows as commit charge; `--jit off` is the way
-  out ([the command line](cli.md#the-jit); the CHANGELOG's known limits).
+  parallel session outside Level 0 reserves the region's 64 MiB, on Windows as commit charge; `--jit
+  off` is the way out ([the command line](cli.md#the-jit); the CHANGELOG's known limits).
 
 - The browser's edits live in the running image unless `manytalk serve --sources-dir` or
   `--project` writes them to the sources (section 7), and a new version of a class with subclasses is refused (the
