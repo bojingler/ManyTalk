@@ -618,13 +618,16 @@ SSH) and treat the tunnel as granting shell-equivalent access.
   which reflection refuses (§6.8.1, §6.8.4) — within the process's own activations. It is not a
   sandbox: the host primitives an image may use are the boundary, as above.
 - **Compiled code** (since 0.8; ADR-036 C). Under the parallel executor the JIT writes machine code,
-  compiled by its templates from bytecodes the verifier accepted, into one region per session, no
-  page of it writable and executable at the same address: on macOS a `MAP_JIT` mapping that each
-  thread switches between writing and executing, on Windows one section mapped twice, writable for
-  the compiler and executable for the workers. Where the system refuses executable memory —
-  `MAP_JIT` under a hardened runtime without its entitlement, Arbitrary Code Guard on Windows — the
-  session says so and runs interpreted. The reference executor, every command's default, and
-  `--jit off` make no region.
+  compiled by its templates from bytecodes the verifier accepted, into one region per session,
+  never writable and executable for one thread at once (W^X): on macOS one readable, writable and
+  executable `MAP_JIT` mapping, which Apple silicon never lets a thread write and execute at once —
+  the compiling thread switches its own write protection off for a copy and on again
+  (`pthread_jit_write_protect_np`), the other threads executing meanwhile —; on Windows one section
+  mapped twice, a view writable for the compiler and a view executable for the workers, neither
+  both. Where the system refuses executable memory — `MAP_JIT` under a hardened runtime without its
+  entitlement, Arbitrary Code Guard on Windows — the session runs interpreted, saying so where the
+  session asked for the JIT or the build makes regions. The reference executor, every command's
+  default, a Level 0 session and `--jit off` make no region.
 - **The release archive** `manytalk-<version>-macos-arm64.tar.gz` (`scripts/package.sh`) is
   unsigned and not notarised (the administrator's decision D37, question 15); its SHA-256 is
   published beside it (`<archive>.sha256`). Check the digest before you remove the quarantine
