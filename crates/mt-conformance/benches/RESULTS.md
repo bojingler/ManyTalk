@@ -50974,6 +50974,53 @@ on WS-J0A's rows, and the `Plain` code outside reads as before. Row 2: two rows 
 transaction inside (1.073) and `SharedStorage` write's twin outside (1.062), both above 1.03 in
 both runs of the command; every other row inside gains 1.5× to 3.1×. No R3 note.
 
+## J3 and the JIT on, on the administrator's Windows machine (WS-W7)
+
+ADR-036 F's J5 visit (D169): x86-64's readings with the JIT on since J2c, now with attempts compiled
+(WS-J3b2) and the ownership test made cheap (WS-J3a). WS-J2c read the JIT-on rows outside attempts
+on `79ead872`; WS-J3b2 and WS-J3b3 deferred x86-64's JIT-on readings with attempts to this visit.
+Main `11d9dd59` alone is read, the JIT on against the JIT off within one binary: WS-J5a's switch
+changes only the default, so these rows stand for the candidate. Readings only; no crate code
+changed. A timing there is data (the Windows rules).
+
+**Fixed before any timed number** (the slice's records, 2026-12-06 11:21, sent to the integrator
+before the measuring lock was taken, and approved as written):
+- *The arms.* Release builds of a `git archive` of `11d9dd59`, each in a tree of its own, at L0 and
+  L1 (the repository's x86-64 flags with the linker's map, L1 adding `-C metadata=placement-1`, as
+  WS-J2b, WS-J2c and WS-J3b2 built them); L0's image for both where the two are byte-equal. Within
+  one binary, `--workers 1 --jit off` against `--workers 1 --jit on` (the JIT runs on the parallel
+  executor's workers alone, B.8): four arms, the JIT off and on at each layout; no `MANYTALK_JIT*`,
+  `MANYTALK_GC_*` or `MANYTALK_INTERP_STATS` setting inherited.
+- *The rows, in this order.* (1) WS-J0A's attempt rows, `Plain`'s loop (1 000 000 iterations) and
+  the compiler (20 passes) inside one `Transaction atomic:` each, WS-J3b3's doits verbatim, beside
+  WS-J3b3's arm64 ratios; (2) `tx_costs`' rollback and detection sections, five runs, the four arms
+  round by round, each a wrapper program adding `--workers 1 --jit off|on` to `manytalk run`
+  (WS-J3b3's wrappers as a Windows program, outside the doit's clock); (3) E.6's rows as WS-J2c read
+  them — the eight `platform_costs` `interp` rows, `Plain` among them, and WS-J0A's two programs —,
+  beside WS-J2c's ratios.
+- *Untimed, first.* `MANYTALK_JIT_STATS` at L0 over the two attempt rows and their twins outside,
+  and the measuring build `interp-stats` (L0's flags) with the JIT off over the two attempt rows,
+  for the owned stores and the window's hit rate (WS-J3b3's method).
+- *The form.* Each doit row: its doit once under the reference executor, untimed, whose answer but
+  its milliseconds every run must give; a warm-up of every arm; five rounds, the arms' order rotated
+  each round and reversed every other; a whole row inside one hold; medians of five, the ratio
+  "on / off" per row and layout, σ the JIT-off arm's relative standard deviation.
+- *The flags, to the integrator at once.* **F1**: a JIT-on row slower than the JIT off, on / off
+  above 1.00 at both layouts (each doit row; each `tx_costs` measurement inside and outside an
+  attempt). **F2**: an attempt row whose x86-64 gain is less than half of arm64's, the gain read as
+  "off / on − 1" (the strictest reading of half: flagged below 2.11× for `Plain`'s loop, below
+  1.45× for the compiler), at either layout. **F3**: any run whose status is not 0 or whose answer
+  differs from the reference executor's.
+- *The quiet rule.* WS-W4's for this machine: ProBalance off; no `cargo`, `rustc` or `manytalk`
+  process; ten readings of `tools/machine.py`'s total CPU, 2 s each, whose median is below 1 %; the
+  work directory's measuring lock; a settle guard before each run and a reading after it, a run read
+  at 1 % or more run once more, both kept, the second used; two failed settle guards in a row void
+  the hold; a hold at most 55 minutes, cut at 59, at most three; a row taken only if its estimate
+  fits; no D150 form (the integrator: a floor wait past 30 minutes is reported, and the machine left
+  idle, rather than measured under load); nothing timed after 20:00.
+
+*The readings follow (the slice is running).*
+
 ## Commands
 
 ```
