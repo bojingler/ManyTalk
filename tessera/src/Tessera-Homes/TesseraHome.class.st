@@ -534,10 +534,11 @@ TesseraHome >> immutability: aNotification in: aTurn [
 
 { #category : #immutability }
 TesseraHome >> isDeeplyImmutable: anObject in: aTurn [
-	"§1.1.3's flag test, answered from the receiver's publication record and from nothing it holds: a value (told by its class, codec isValue:, without a message to it), a temporary frozen in this turn, the turn's copy of a staged object of another home, which was staged deeply immutable (§1.2 rule 5), or an object of the home published with the flag."
+	"§1.1.3's flag test, answered from the receiver's publication record and from nothing it holds: a value (told by its class, codec isValue:, without a message to it), a temporary frozen in this turn, the turn's copy of a staged object of another home, which was staged deeply immutable (§1.2 rule 5), or an object of the home published with the flag. A published object of the home so tested is a dependency of the turn, though nothing of it is read (TesseraTurn noteTested:; TESSERA v1.6 §1.3 L567: each published object of the turn's own home that it read, tested or stored into; slice 5q)."
 	(codec isValue: anObject) ifTrue: [ ^ true ].
 	(aTurn isFrozen: anObject) ifTrue: [ ^ true ].
 	(aTurn oidOfCopy: anObject) notNil ifTrue: [ ^ true ].
+	(table includes: anObject) ifTrue: [ aTurn noteTested: anObject ].
 	^ table isImmutable: anObject
 ]
 
@@ -3114,10 +3115,10 @@ TesseraHome >> endIfPastBound: aStaging [
 
 { #category : #evaluating }
 TesseraHome >> dependenciesOf: aTurnOrNil written: someWritten [
-	"The dependency set of an evaluation (TESSERA v1.6 §1.3 L567, §2.1 L905; slice 5q): each published object of the home that it read (aTurnOrNil reads; nil for an evaluation that never began) or stored into (someWritten, writtenPublished's), counted once — an object of the home's table, or the kernel collection whose storage was reached (TesseraHomeTable ownerOfStorage:), published before the turn (a version applied) —, with the version it read: { oid. C(TCE(OBJ)) } of the applied version (§2.1), in the order of the OIDs (TesseraHomeTable oidsInOrder:, which picks a large set from the table's own order). An object staged from another home is not in it, nor a fact about one, nor an object the turn publishes. A transition records them as its expected versions, which every replica checks before it applies the entry (checkExpected:)."
+	"The dependency set of an evaluation (TESSERA v1.6 §1.3 L567, §2.1 L905; slice 5q): each published object of the home that it read (aTurnOrNil reads; nil for an evaluation that never began), tested (aTurnOrNil tested: a flag test, isDeeplyImmutable:in:) or stored into (someWritten, writtenPublished's), counted once — an object of the home's table, or the kernel collection whose storage was reached (TesseraHomeTable ownerOfStorage:), published before the turn (a version applied) —, with the version it read: { oid. C(TCE(OBJ)) } of the applied version (§2.1), in the order of the OIDs (TesseraHomeTable oidsInOrder:, which picks a large set from the table's own order). An object staged from another home is not in it, nor a fact about one, nor an object the turn publishes. A transition records them as its expected versions, which every replica checks before it applies the entry (checkExpected:)."
 	| oids |
 	oids := Set new.
-	((aTurnOrNil isNil ifTrue: [ #() ] ifFalse: [ aTurnOrNil reads ]) , someWritten) do: [ :each |
+	((aTurnOrNil isNil ifTrue: [ #() ] ifFalse: [ aTurnOrNil reads , aTurnOrNil tested ]) , someWritten) do: [ :each |
 		| var oid |
 		oid := table oidOf: each.
 		oid isNil ifTrue: [ (table ownerOfStorage: each) ifNotNil: [ :owner | oid := table oidOf: owner ] ].

@@ -107,16 +107,19 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   (`C(TCE(OBJ))`), as its transition's expected versions; a rejection records its set as a commit
   does. The home takes the turn's reads from the kernel (`Transaction recordReads` before the
   evaluation, `readObjects` right after it; H14) and maps them to its published objects as it maps
-  what the turn wrote (`TesseraHome dependenciesOf:written:`); objects staged from other homes are
-  not in it. Each dependency is charged 32 bytes toward the transition bound, where the binding's
-  declared dependencies were charged until now, and a set of more than 10,000 objects is refused
+  what the turn wrote (`TesseraHome dependenciesOf:written:`), with each object whose flag the
+  turn tested, which the home answers from its table without reading it (`TesseraTurn tested`;
+  found by the checker written apart); objects staged from other homes are not in it. Each
+  dependency is charged 32 bytes toward the transition bound, where the binding's declared
+  dependencies were charged until now, and a set of more than 10,000 objects is refused
   `NotAdmitted(LimitExceeded(dependencySet))` (`TesseraProfile dependencySet`), nothing recorded.
   Every replica checks each expected version before it installs a transition (`checkExpected:`),
   so a replica whose version of an object a turn only read has diverged is quarantined too. The
   profile `MT-P0-1` is at version 3: its difference 4 (no read set) is gone. New cases:
   TesseraHomeTest's 'tests - dependencies' (each object read once; an object stored into, and
-  one the turn publishes; a rejection's set; the bound), TesseraGroupRecoveryTest's read-only
-  dependency at another version. The bound is the configuration's `dependencySet`, the
+  one the turn publishes; one whose flag is tested; a rejection's set; the bound),
+  TesseraGroupRecoveryTest's read-only dependency at another version (a sale of a sold-out
+  stock). The bound is the configuration's `dependencySet`, the
   profile's unless a run scales it (`withDependencySet:`), and the bound's case scales it to 100:
   at 10,000 it would publish 9,999 objects in one turn, about 8 s in the image, past a test's
   step budget under `manytalk test`. A turn's versions are now put in order from the table's own

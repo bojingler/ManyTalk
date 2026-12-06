@@ -962,3 +962,21 @@ TesseraHomeTest >> reopenWithDependencySet: aCount [
 	home := TesseraHome spawnWith: configuration log: log.
 	rootRef := self ask: home to: #open
 ]
+
+{ #category : #'tests - dependencies' }
+TesseraHomeTest >> testAnObjectWhoseFlagIsTestedIsADependency [
+	"TESSERA v1.6 §1.3 L567 (slice 5q): an object of the home whose flag a turn tests is in its dependency set, though the test reads nothing of it — the home answers it from its table (TesseraHome isDeeplyImmutable:in:) —, whether the flag is set or not: a frozen catalogue and a mutable item, each tested by isImmutable:. Found by the checker written apart (T27), whose rule for shop-2's testIfMarked: a history of TesseraLookupTest broke."
+	| frozen item testedFrozen testedItem |
+	frozen := (self submit: #publishNew:count: with: { 'catalog'. 3 } token: 't1') value.
+	self submit: #stock:count: with: { 'a'. 5 } token: 't2'.
+	item := (self query: #item: with: { 'a' }) result.
+	testedFrozen := self submit: #isImmutable: with: { frozen } token: 't3'.
+	self assert: testedFrozen isCommitted.
+	self assert: testedFrozen result.
+	self assert: (self dependenciesOfLastTransition includes: frozen oid).
+	testedItem := self submit: #isImmutable: with: { item } token: 't4'.
+	self assert: testedItem isCommitted.
+	self deny: testedItem result.
+	self assert: (self dependenciesOfLastTransition includes: item oid).
+	self deny: (self dependenciesOfLastTransition includes: frozen oid) description: 'only what this turn tested'
+]

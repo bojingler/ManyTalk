@@ -140,6 +140,13 @@ batch reruns run in the model; the implementation keeps `maxBatch = 1`.
   set (hood item H14: `Transaction recordReads`, `readObjects`), and the history format's version
   5, which carries it and types `publicationObservation` (done). The models and the oracle follow
   apart (T27).
+- **What the history format cannot yet decide** (among the 36 histories slice 5q's export, in
+  the format's version 5, writes for the first time): `shop-2` lacks
+  the fixture's request `republish:` (TesseraAwaitingTest's flag test of an unpublished object),
+  and a range the identity authority reserved to a home outside that home's log is in no history,
+  so a `NotYetPublished` naming that home for an OID of it is rejected (TesseraLookupTest's OID
+  of a range no record holds). For the checker written apart (T27): the request and its rule, and
+  the authority's reservations in the format, or the case's home committing the range.
 - **The cost of a publication**: a turn that publishes 9,999 objects takes about 8 s in the image
   (0.7 ms an object, linear), past a test's step budget, so the dependency bound's case scales the
   bound (slice 5q). Measured apart for 2,500 small objects: building the versions about 86 µs an

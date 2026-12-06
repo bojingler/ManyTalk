@@ -84,16 +84,17 @@ TesseraGroupRecoveryTest >> testAnUnexpectedVersionQuarantinesTheReplica [
 
 { #category : #tests }
 TesseraGroupRecoveryTest >> testAReadOnlyDependencyAtAnotherVersionQuarantinesTheReplica [
-	"§1.3 L567, §2.1 L905–907 (TESSERA v1.6; slice 5q): a turn that only reads the stock records it in its dependency set with the version it read, so a follower whose applied version of the stock differs does not install the transition, though it changes nothing: the consistency fault quarantines it, and the leader goes on."
+	"§1.3 L567, L568, §2.1 L905–907 (TESSERA v1.6; slice 5q): a sale of a sold-out stock only reads it, and is recorded rejected with its dependency set, the stock at the version it read, so a follower whose applied version of the stock differs does not install the transition, though it changes nothing: the consistency fault quarantines it, and the leader goes on. stock-1's requests alone, so that the history format's checker decides the run."
 	| first follower look |
 	first := self leader.
 	follower := (#(1 2 3) reject: [ :each | each = first ]) first.
-	self assert: (self submit: (self attempt: #replenish: with: #(2) token: 'deploy' session: alice attempt: 1) at: first) isCommitted.
+	self assert: (self submit: (self attempt: #replenish: with: #(1) token: 'deploy' session: alice attempt: 1) at: first) isCommitted.
+	self assert: (self submit: (self attempt: #sellOneFor: with: #('o1') token: 'sale' session: alice attempt: 1) at: first) isCommitted.
 	self runFor: 1000.
 	self fault: { #diverge. follower. root oid } asReadOnlyCopy.
-	look := self submit: (self attempt: #count with: #() token: 'look' session: alice attempt: 1) at: first.
-	self assert: look isCommitted.
-	self assert: look result equals: 2.
+	look := self submit: (self attempt: #sellOneFor: with: #('o2') token: 'sold out' session: alice attempt: 1) at: first.
+	self assert: look isRejected.
+	self assert: look reason equals: 1.
 	self runFor: 1000.
 	self assert: ((self homeOf: follower) request: #isQuarantined) observation value description: 'the follower quarantined itself at a transition that changes nothing'.
 	self deny: ((self homeOf: first) request: #isQuarantined) observation value

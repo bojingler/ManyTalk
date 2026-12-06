@@ -3327,8 +3327,11 @@ not a layer's; and the JIT test counts the `InAttempt` entries, which stop at `r
   The home maps the reads and `writtenObjects` to its published objects as it maps writes, an
   object's private storage to its owner (`TesseraHome dependenciesOf:written:`), keeps those of
   its own home, and orders them by OID; objects staged from other homes are shared values and
-  never owned reads. Recording costs nothing measurable: the shop's turns take the same steps
-  under the reference executor and `--parallel` with and without it, and a turn that reads 10,000
+  never owned reads. A flag test (§1.1.3's `isDeeplyImmutable`) reads nothing of its object, which
+  the home answers from its table, so the home notes each object of its own that a turn tests
+  (`TesseraTurn tested`); the checker written apart found the gap in an exported history.
+  Recording costs nothing measurable: the shop's turns take the same steps under the reference
+  executor and `--parallel` with and without it, and a turn that reads 10,000
   published objects takes about 0.56 s in the image, its set's checksums and ordering included.
   The cost the bound's case meets is publication's (about 0.8 ms an object), not the read set's,
   so the case scales the bound, the configuration's `dependencySet` (`withDependencySet:`), to
