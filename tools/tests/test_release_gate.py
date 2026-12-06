@@ -9,7 +9,7 @@ limit, and runs nothing; --with-benches, --no-browser and --no-build change what
 change; step 3 runs the statement without the flag and under either form; step 1d's selections
 are the stage-6 gate's; step 8 expects the release's version, 0.8.0 (ADR-036 F), of Cargo.toml, the
 binary and the CHANGELOG, which its shell checks against stand-ins; since slice WS-J5a, the JIT on by
-default under the parallel executor, three runs state --jit off and step 3's check of the default,
+default under the parallel executor, four runs state --jit off and step 3's check of the default,
 whose shell is run against stand-ins, fails when the default compiled nothing where the JIT
 compiles, or when the interpreter's runs compiled something; the browser step's flag list
 follows D37 with WS-E9.0's four legs and WS-E9.2's two, and a leg tools/browser_check.py does not
@@ -60,8 +60,10 @@ STEPS = ["0", "1", "1b", "1c", "1d", "2", "3", "4", "5", "6", "7", "8", "9"]
 # 3, 5, 2, 6, 4), B the stage gates' runs and 1d side by side, C the judging (1, 1b, 1c, then 3's
 # matrix), D 7 and 9; with --with-benches step 5's rerun is phase E, last.
 RUN_ORDER = ["0", "8", "3", "5", "2", "6", "4", "1", "1b", "1c", "1d", "7", "9"]
-# Since slice WS-J5a (ADR-036 F, D164 (2)): the gate's runs that state --jit off.
-JIT_OFF_RUNS = {("1", "stage6-soak-jit-off"), ("2", "fixpoint-jit-off"), ("3", "statement-parallel-jit-off")}
+# Since slice WS-J5a (ADR-036 F, D164 (2)): the gate's runs that state --jit off, since its review
+# the fault-injection soak's among them.
+JIT_OFF_RUNS = {("1", "stage6-soak-jit-off"), ("1", "stage6-soak-fi-jit-off"), ("2", "fixpoint-jit-off"),
+                ("3", "statement-parallel-jit-off")}
 RELEASE_VERSION = "0.8.0"
 STAGE6 = REPO / "scripts" / "stage6-gate.sh"
 
@@ -139,7 +141,8 @@ class ReleaseGateScriptTests(unittest.TestCase):
         for part in ("ADR-021 J.1", "ADR-022 K.4", "tools/browser_legs.py", "tools/baseline_check.py",
                      "scripts/quickstart-check.sh", "scripts/package.sh --out DIR/package --no-build", "token=… redacted",
                      "scripts/stage7-gate.sh --seeds N --out", "--skip-stage6 --stage6-out DIR/stage6", RELEASE_VERSION, "D94", "ADR-034 F.3", "ADR-033 H.3", "ADR-035 I", "ADR-036 F",
-                     "stage6-soak-jit-off", "fixpoint-jit-off", "statement-parallel-jit-off", "jit-default",
+                     "stage6-soak-jit-off", "stage6-soak-fi-jit-off", "fixpoint-jit-off", "statement-parallel-jit-off",
+                     "jit-default",
                      "scripts/stage8-gate.sh --seeds N --out", "--skip-stage7 --stage7-out DIR/stage7", "ADR-028 N.4",
                      "--brackets off", "--level0=broad", "level0-trace", "ADR-032 G.4", "tools/gc_checks.py",
                      "copier-oracle,gc-log", "target/oracle/release", "MT_COPY_COUNTS"):
@@ -168,8 +171,12 @@ class ReleaseGateScriptTests(unittest.TestCase):
         # since WS-FC4 five builds.
         self.assertEqual(len(steps["1d"]), 30 + 2 * len(counts.copies))
         # Step 0 since slice WS-K48 the third-party notice's list first (D154); since slice WS-J5a
-        # the three runs with --jit off and step 3's check of the JIT's default.
-        self.assertEqual(sum(len(v) for v in steps.values()), 31 + 30 + 2 * len(counts.copies))
+        # the four runs with --jit off (the fault-injection soak's since its review) and step 3's
+        # check of the JIT's default.
+        self.assertEqual(sum(len(v) for v in steps.values()), 32 + 30 + 2 * len(counts.copies))
+        # Exactly the runs JIT_OFF_RUNS names state --jit off; every other runs as the release ships.
+        self.assertEqual({(number, name) for number, parts in steps.items() for name, rest in parts
+                          if " --jit off" in rest}, JIT_OFF_RUNS)
         image = f"{out}/kernel.mtimage"
         token = f"{out}/memory-token"
         threads = threads_passed()
@@ -202,6 +209,10 @@ class ReleaseGateScriptTests(unittest.TestCase):
                                                          f"--jit off --seeds 1..7 --test-budget 100 "
                                                          + " ".join(f"--filter {f}" for f in filters_of("gc_soak_filters"))
                                                          + f" --coverage -o {out}/stage6-soak-jit-off.json"),
+            ("1", "stage6-soak-fi-jit-off"): (1800 + 3 * 7, f"./target/fi/release/manytalk test --image {image} "
+                                                           f"--parallel --jit off --seeds 1..7 "
+                                                           + " ".join(f"--filter {f}" for f in filters_of("fi_soak_filters", STAGE6))
+                                                           + f" --coverage -o {out}/stage6-soak-fi-jit-off.json"),
             ("2", "fixpoint"): (1800, f"./target/release/manytalk verify corpus {image} --fixpoint --parallel"),
             ("2", "fixpoint-jit-off"): (1800, f"./target/release/manytalk verify corpus {image} --fixpoint --parallel "
                                               f"--jit off"),
@@ -497,6 +508,8 @@ class ReleaseGateScriptTests(unittest.TestCase):
         # The determinism test's interleaving rows and the soak's selection, verbatim.
         self.assertEqual(filters_of("gc_interleaving_filters"), filters_of("interleaving_filters", STAGE6))
         self.assertEqual(filters_of("gc_soak_filters"), filters_of("soak_filters", STAGE6))
+        # Since slice WS-J5a's review: the fault-injection soak's selection under the interpreter.
+        self.assertEqual(filters_of("jit_off_fi_soak_filters"), filters_of("fi_soak_filters", STAGE6))
 
     def test_step_8_expects_the_release_version_of_cargo_the_binary_and_the_changelog(self):
         # ADR-036 F: 0.8.0, the JIT's release (the administrator's decision D164 (2)); the shell

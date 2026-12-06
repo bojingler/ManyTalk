@@ -36,8 +36,13 @@
 # The soak's region table grows with every seed, since shared regions never retire in M5
 # (ADR-019 notes "WS-A9.4"); docs/conformance.md records what that costs at 100, 300 and 1000
 # seeds.
+# The JIT (since slice WS-J5a; ADR-036 F, D164 (2)): the soaks of step 3 run the parallel executor,
+# the JIT on by default there, so they run compiled code where the JIT compiles, as the release
+# ships; the gate unsets the JIT's settings at its start, as the release gate does, so that no
+# setting of the caller's shell decides a run.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_STATS
 
 seeds=1000
 out=build/stage5-gate

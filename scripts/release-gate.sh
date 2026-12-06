@@ -43,8 +43,8 @@
 #      --with-benches), 2 with its run with --jit off, 6 and 4;
 #   B. five lanes side by side: the stage-6, stage-7 and stage-8 gates' runs (--part runs: every
 #      step that writes a results file or a log, each stage's in its order), step 1d and, since
-#      slice WS-J5a, step 1's soak of the interpreter (stage6-soak-jit-off); every step
-#      among them that runs cargo — the Rust rows, the exit tests, the model checks, the heap's
+#      slice WS-J5a, step 1's soaks of the interpreter (stage6-soak-jit-off,
+#      stage6-soak-fi-jit-off); every step among them that runs cargo — the Rust rows, the exit tests, the model checks, the heap's
 #      tests: 16 to 71 GiB resident each on the release machine — holds the memory token, a
 #      directory DIR/memory-token that one step at a time makes, so that no two run at once;
 #   C. the judging in order: the stage-6, stage-7 and stage-8 gates' differential checks, stage
@@ -70,7 +70,9 @@
 #      --memory-token DIR/memory-token) in phase B, its judging (--part judge) in phase C; since
 #      slice WS-J5a beside it, in a lane of its own, the stage-6 soak's selection under the
 #      interpreter (--parallel --jit off) over seeds 1..min(N, 100) at --test-budget 100
-#      (stage6-soak-jit-off), the gate's own soak running with the JIT, the default;
+#      (stage6-soak-jit-off) and, since its review, the fault-injection soak's selection in the
+#      fault-injection build under the interpreter over the same seeds (stage6-soak-fi-jit-off),
+#      the gate's own soaks running with the JIT, the default;
 #   1b. restricted Level 0 (ADR-022 K.4; slice WS-D8.2): scripts/stage7-gate.sh --seeds N --out
 #      DIR/stage7 --no-build --skip-stage6 --stage6-out DIR/stage6 — the suite and the stage-6
 #      soak's selection under --level0 on both executors, the two stage-7 rows, the differential
@@ -184,9 +186,11 @@
 # its verifying binary at the cores less one and its oversubscription soak, step 2's fixpoint, step
 # 3's statement-parallel, step 4's --workers leg, step 6's test --parallel line and step 7's
 # check.sh — runs compiled code where the JIT compiles; the stage-7 and stage-8 gates' parallel
-# runs are Level 0's, interpreted whatever the setting (D.4 (b)). Beside them three runs state
-# --jit off (1 stage6-soak-jit-off, 2 fixpoint-jit-off, 3 statement-parallel-jit-off), and
-# 3 jit-default checks that the default ran. The gate unsets the JIT's settings at its start, so
+# runs are Level 0's, interpreted whatever the setting (D.4 (b)). Beside them four runs state
+# --jit off (1 stage6-soak-jit-off, 1 stage6-soak-fi-jit-off — since the slice's review, so that
+# fault injection still runs under the parallel interpreter somewhere: check.sh builds no
+# fault-injection binary —, 2 fixpoint-jit-off, 3 statement-parallel-jit-off), and 3 jit-default
+# checks that the default ran. The gate unsets the JIT's settings at its start, so
 # that no setting of the caller's shell decides a run, the stage gates' included.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -266,7 +270,8 @@ if [[ -z $dry_run ]]; then
     mkdir -p "$out"
     rm -f "$out"/statement.json "$out"/statement-parallel.json "$out"/statement-level0.json \
         "$out"/statement-parallel-level0.json "$out"/statement-broad.json "$out"/statement-parallel-broad.json \
-        "$out"/statement-parallel-jit-off.json "$out"/stage6-soak-jit-off.json
+        "$out"/statement-parallel-jit-off.json "$out"/stage6-soak-jit-off.json \
+        "$out"/stage6-soak-fi-jit-off.json
 fi
 # The stage gates change into the repository root themselves, so they need absolute directories.
 case $out in
@@ -366,6 +371,14 @@ gc_aligned_excluded=(
 )
 # The oversubscription soak's seeds: the stage gates' N up to 100 (a rehearsal's N below it).
 gc_soak_seeds=$(( seeds < 100 ? seeds : 100 ))
+# Since slice WS-J5a's review: the stage-6 gate's fault-injection soak's selection, its
+# fi_soak_filters verbatim (tools/tests keep the two equal), for step 1's stage6-soak-fi-jit-off.
+jit_off_fi_soak_filters=(
+    --filter Conformance-Exhaustion --filter ExportProjectionTest --filter ActorTest
+    --filter Example29 --filter TransactionFailureTest --filter TaskScopeTest
+    --filter ParallelCollectionTest --filter StructuredPlanTest --filter NestedTransactionTest
+    --filter ChildFailureExportTest --filter TransactionalCollectionTest
+)
 
 # The browser checks of step 4, every flag of tools/browser_check.py the gate runs, '' the default
 # leg (ADR-021 D.9; the --cancel leg, cut by D37, question 6, for 0.1, since slice WS-E9.2; a
@@ -908,11 +921,18 @@ lane_gc() {
 }
 # 1. Since slice WS-J5a (ADR-036 F, D164 (2)): the stage-6 soak's selection under the interpreter,
 #    the stage-6 gate's own soak running with the JIT (the default), over seeds 1..min(N, 100) at
-#    the soak's budget (the selection is step 1d's gc_soak_filters, the stage-6 gate's verbatim).
+#    the soak's budget (the selection is step 1d's gc_soak_filters, the stage-6 gate's verbatim);
+#    since the slice's review then the fault-injection soak's selection in the fault-injection
+#    build under the interpreter over the same seeds at its limit, the stage-6 gate's soak-fi
+#    running with the JIT, so that fault injection under the parallel interpreter runs somewhere
+#    (check.sh builds no fault-injection binary).
 lane_jit_off() {
     run_step 1 stage6-soak-jit-off $((1800 + 12 * gc_soak_seeds)) "$release" test --image "$image" --parallel \
         --jit off --seeds "1..$gc_soak_seeds" --test-budget 100 "${gc_soak_filters[@]}" \
         --coverage -o "$out_abs/stage6-soak-jit-off.json"
+    run_step 1 stage6-soak-fi-jit-off $((1800 + 3 * gc_soak_seeds)) "$fi_release" test --image "$image" --parallel \
+        --jit off --seeds "1..$gc_soak_seeds" "${jit_off_fi_soak_filters[@]}" \
+        --coverage -o "$out_abs/stage6-soak-fi-jit-off.json"
 }
 start_lane lane_stage6
 start_lane lane_stage7

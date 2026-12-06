@@ -54,8 +54,15 @@
 # Every step runs whatever an earlier one answered; the exit status is 1 when any step failed.
 # Every run takes the default speculation window (16, ADR-020 J.2): the M6b rows' tests skip under
 # a window too small for their orders, and a skipped test never turns a row passing.
+# The JIT (since slice WS-J5a; ADR-036 F, D164 (2)): the soaks of step 3 — the soak and the
+# fault-injection soak, whose results step 4 reads as the rows' parallel mode — run the parallel
+# executor, the JIT on by default there, so they run compiled code where the JIT compiles, as the
+# release ships; the release gate runs their selections with --jit off beside them. The gate unsets the JIT's
+# settings at its start, as the release gate does, so that no setting of the caller's shell
+# decides a run, whether it runs alone or inside the stage-7 or the release gate.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_STATS
 
 seeds=1000
 out=build/stage6-gate

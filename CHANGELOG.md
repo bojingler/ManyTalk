@@ -61,6 +61,14 @@ each with its SHA-256 beside it.
   executor's by `tools/level0_diff.py`; the exit stress with the flush and moving collections; the
   verifying binary with the JIT on; each run having compiled and entered code, attempts' code
   among it. `MANYTALK_GC_STRESS` that is no whole number is now reported and ignored.
+- **The release gate runs the release as it ships, the JIT on by default** (ADR-036 F; slice
+  WS-J5a; `docs/conformance.md`, "The gate with the JIT on"): its parallel runs that state no
+  `--jit` run compiled code, four runs keep the parallel interpreter beside them — the stage-6
+  soak's selection and the fault-injection soak's, in the fault-injection build, over seeds 1 to
+  min(N, 100), the fixpoint and the statement, each at `--jit off` —, and step 3's `jit-default`
+  checks that the default compiled where the JIT compiles and that the reference executor and
+  `--jit off` did not. The release gate and the stage-5 and stage-6 gates unset the JIT's settings
+  at their start.
 - **`THIRD-PARTY-NOTICES.txt` in the repository, beside `LICENSE`** (the administrator's decision
   D161; slice WS-K52): both release targets' notice in one file, which `scripts/check.sh` keeps
   equal to what `tools/third_party_notices.py` writes. Each archive still carries its own target's.

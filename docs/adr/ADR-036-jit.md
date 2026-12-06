@@ -3256,9 +3256,13 @@ CHANGELOG name it, `--jit off` the way out.
 the JIT's gates `--jit on` as before, the Level 0 legs and the Rust tests the default; the JIT's
 settings unset at the start. The release gate for 0.8.0 (`docs/conformance.md`, "The gate with the
 JIT on"): every parallel run that states nothing runs with the JIT — stage 6's soak and
-fault-injection soak among them, the first runs of fault injection with the JIT on —, three runs
-state `--jit off` (1 `stage6-soak-jit-off` over min(N, 100) seeds, the integrator's answer 2; 2
-`fixpoint-jit-off`; 3 `statement-parallel-jit-off`), and 3 `jit-default` reads
+fault-injection soak among them, the first runs of fault injection with the JIT on, and, run alone,
+stage 5's `soak` and `soak-fi`, the stage-5 and stage-6 gates unsetting the JIT's settings as the
+release gate does —, four runs state `--jit off` (1 `stage6-soak-jit-off` over min(N, 100) seeds,
+the integrator's answer 2, and since the review 1 `stage6-soak-fi-jit-off`, the fault-injection
+soak's selection in the fault-injection build over the same seeds, so that fault injection under
+the parallel interpreter still runs somewhere — `scripts/check.sh` builds no fault-injection binary
+—; 2 `fixpoint-jit-off`; 3 `statement-parallel-jit-off`), and 3 `jit-default` reads
 `MANYTALK_JIT_STATS` to show that the default compiled where the JIT compiles.
 
 **G.5's bodies under the JIT** (the integrator's answer (c); step 5 unchanged). `--with-benches`
