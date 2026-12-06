@@ -3274,6 +3274,38 @@ the JIT is read against the same row with `MANYTALK_JIT=off` (the baseline's off
 called a regression.
 
 **The cut** in the same slice, separate commits in the order the integrator set (answer 3): the
-switch (this ADR's amendments above, `docs/cli.md`, the guide, the skills), the lanes, the gate,
-the version 0.8.0, the CHANGELOG's `[0.8.0]` and the README — so that a no-go is a revert of the
-switch's commit and one line of the CHANGELOG and the README.
+switch 49b4d5f7 (this ADR's amendments above, `docs/cli.md`, the guide, the skills), the lanes
+b2ef0126, the gate c223758a, the version 0.8.0 032c84ab, the CHANGELOG's `[0.8.0]` and the README
+76a40f4a; after the independent review of 76a40f4a and the 20-seed rehearsal, the rehearsal's two
+fixes (`HttpServerTest`'s port 0, K63's supervisor test) and the review's findings, each in a commit
+of its own.
+
+**What a no-go reverts** (the review's list, as the slice's tip stands). The default goes back to
+`off`; the version, the lanes' `--jit off`, the fault-injection soak at `--jit off`, the Level 0
+rule (no region), the benches' line naming the arm and the rest stay true either way:
+
+1. The switch, 49b4d5f7. The review's commits changed some of its lines again — cli.rs's help,
+   `RuntimeOptions::jit` and the J4 test, `World::enable_jit`'s doc, the Level 0 region's sentences
+   in `docs/cli.md`, the guide and `docs/architecture.md`, and these notes —, so `git revert` meets
+   conflicts there (tried on 1debd834); each is resolved by keeping the later text with the default
+   `off`. At its core: `session::DEFAULT_JIT = false`, the CLI's const assert and `tests/jit.rs`'
+   test of the default turned round, `jit_refusal_reported` kept.
+2. Step 3's `jit-default` in `scripts/release-gate.sh`, dropped or inverted — the default then
+   compiles nothing, and the step as it stands fails —, with its test in
+   `tools/tests/test_release_gate.py`.
+3. The CHANGELOG's lines that say the default: the intro's "It is on by default under the parallel
+   executor" with what follows on the reference executor, the Changed entry "The JIT is on by
+   default under the parallel executor" with its memory, the Added entry "The release gate runs the
+   release as it ships, the JIT on by default", and the known limit's G.5 note ("What the JIT's
+   gates leave"); and the README's status paragraph ("where a baseline JIT is on by default"), the
+   0.8 row of its table needing no change.
+4. `docs/conformance.md`'s "The gate with the JIT on" and its step rows 1 to 3 that say "with the
+   JIT, the default".
+5. The header comments: `scripts/check.sh`'s on the default and on the Level 0 legs,
+   `scripts/release-gate.sh`'s "The JIT (since slice WS-J5a …)", phases A and B and steps 1 to 3
+   and 8, and since the review `scripts/stage5-gate.sh`'s and `scripts/stage6-gate.sh`'s.
+6. The sentences the review's commits added that name the default: `docs/getting-started.md`'s
+   known limit on every parallel session's 64 MiB, `docs/claude-code.md`'s opening ("the JIT comes
+   with more workers"), CONTRIBUTING's tenth release ("with the JIT on by default"), RESULTS.md's
+   Method bullet, the benches' module docs and header text (`support::jit_setting`,
+   `tools/platform_study.py`'s `jit_setting`), mt-jit's description and ADR-002's amendment.
