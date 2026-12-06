@@ -152,7 +152,7 @@ TesseraNodeMain class >> configurationFromFacts: someFacts index: anIndex root: 
 
 { #category : #running }
 TesseraNodeMain class >> runNode: anId peerPorts: somePorts clientPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName homes: someHomes scaled: someIntervalsOrNil [
-	"Run node anId as runNode:…classes:scaled: does, with a replica of each of the deployment's homes in someHomes, { rootName. classNames } each in the order of the deployment's homes (TM5's slice 5i1; T52): each home's configuration built from the deployment's facts (configurationFromFacts:index:root:classes:), its replica reaching the one loop through an address that names its home, the loop holding them all (TesseraNodeLoop address:peers:group:store:homes:timing:), and one server answering callers for each home, a delivery going to the home it names (serveHomes:authorityPort:port:). A deployment of one home runs as before, its address and its loop naming no home. The server's task captures only values: the replicas' references with each home's facts, read-only. The loop holds the node's machine credential as a replica of the group (machineCredentialFrom:node:), under which the node's replicas answer each other's stagings (TM5's slice 5i2)."
+	"Run node anId as runNode:…classes:scaled: does, with a replica of each of the deployment's homes in someHomes, { rootName. classNames } each in the order of the deployment's homes (TM5's slice 5i1; T52): each home's configuration built from the deployment's facts (configurationFromFacts:index:root:classes:), its replica reaching the one loop through an address that names its home, the loop holding them all (TesseraNodeLoop address:peers:group:store:homes:timing:), and one server answering callers for each home, a delivery going to the home it names (serveHomes:authorityPort:port:). A deployment of one home runs as before, its address and its loop naming no home. The server's task captures only values: the replicas' references with each home's facts, read-only. The loop holds the node's machine credential as a replica of the group (machineCredentialFrom:node:), under which the node's replicas answer each other's stagings (TM5's slice 5i2), and the records of the homes' first reservations of OIDs, from the same facts, by which they route a declared OID before they look it up (TesseraNodeLoop firstRanges:; TESSERA v1.6, slice 5m)."
 	| deployment facts named base configurations replicas served loop clientPort runner |
 	SystemClock continuousMicros.
 	deployment := aName utf8Encoded.
@@ -180,6 +180,7 @@ TesseraNodeMain class >> runNode: anId peerPorts: somePorts clientPorts: someCli
 		timing: TesseraNodeLoop defaultTiming.
 	loop lease: (self holderFor: anId facts: facts) authorityPort: anAuthorityPort.
 	loop supplierCredential: (self machineCredentialFrom: facts node: anId) group: (facts at: 8).
+	loop firstRanges: (configurations collect: [ :each | { each home. each lowSerial. each highSerial } ]).
 	loop listenOn: (somePorts at: anId).
 	loop peerPorts: somePorts.
 	clientPort := someClientPorts at: anId.

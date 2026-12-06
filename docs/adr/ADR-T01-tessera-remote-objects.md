@@ -3337,6 +3337,19 @@ survey of the tree.
     in for a cache it does not keep, so an OID of a placed home outside its reservations, and one
     of the own home's key outside its own, are decided without the lookup they need. Slice 5m
     keeps a cache of reservation records and routes by it.
+    *Done* in slice 5m (2026-12-06; `TesseraHome rangeOf:`): a leader routes a declared OID by the
+    ranges its home's state holds, then by the deployment's records of every home's first
+    reservation (the static directory records them with each home's group, `TesseraDirectory
+    rangeOf:`; a node's loop holds them from the deployment's facts), then by the ranges its
+    lookups' answers named (`TesseraRangeCache`, the record of each answer kept with it), and looks
+    the OID up where none holds it, its own key outside its own ranges included. A lookup's answer
+    carries the record `{ home. low. high }` (`TesseraAuthority rangeOfOid:`, the authority's wire
+    too). An answer naming the turn's own home stages the OID as one in no range: at the slot the
+    home's state decides it if it then holds the range (L443), and nothing is fetched from the own
+    home. The rejection for an OID in no range names the revision of the state the evaluation
+    read, as finding 5 settled, where the port had named the revision the turn is recorded at.
+    The floor's drop of a cached range (L452) and early shedding only for known ranges (L480,
+    L485) follow in the slice's second part.
 11. **Fact charges past the bound** (rule 6, L456–L457). Only a supplier's statement of a size
     establishes that a binding does not fit, yet a fact charge can pass the bound as well: a
     closure that fills the bound to within less than a charge, beside a declared OID under which

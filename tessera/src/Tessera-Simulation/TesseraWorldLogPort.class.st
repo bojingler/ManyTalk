@@ -198,3 +198,9 @@ TesseraWorldLogPort >> propose: aType home: aHome payload: someBytes whileWaitin
 	answer = #crashed ifTrue: [ ^ TesseraCrash new signal: 'node ' , node printString , ' is gone' ].
 	^ answer
 ]
+
+{ #category : #staging }
+TesseraWorldLogPort >> rangeOf: anOid [
+	"The record { home. low. high } of the first reservation the deployment's static directory records that holds anOid, or nil (TesseraWorld rangeOf:replyTo:; TESSERA v1.6, slice 5m)."
+	^ self ask: #rangeOf:replyTo: with: { anOid }
+]

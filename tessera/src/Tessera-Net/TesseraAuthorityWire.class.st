@@ -7,7 +7,7 @@ Class {
 
 { #category : #answers }
 TesseraAuthorityWire class >> answerFrom: someBytes [
-	"What an answer says, read-only at every level: { #facts. facts } (the eleven or twelve fields factsBytes: takes), { #session. statement }, { #grant. request. statement }, { #range. kind. number. { low. high } }, with the home it is for as a fifth element where the answer names it (rangeBytes:number:range:home:; TM5's slice 5i1), { #lookedUp. home. token. { { oid. home or nil } }. credential } (lookedUpBytes:token:answers:credential:; TM5's slice 5i2), or { #refused. request or nil. text (a String) }."
+	"What an answer says, read-only at every level: { #facts. facts } (the eleven or twelve fields factsBytes: takes), { #session. statement }, { #grant. request. statement }, { #range. kind. number. { low. high } }, with the home it is for as a fifth element where the answer names it (rangeBytes:number:range:home:; TM5's slice 5i1), { #lookedUp. home. token. { { oid. { home. low. high } or nil } }. credential } (lookedUpBytes:token:answers:credential:; TM5's slice 5i2, the range record since TESSERA v1.6's slice 5m), or { #refused. request or nil. text (a String) }."
 	| structure |
 	structure := self structureOf: someBytes.
 	(structure first = 1 and: [ structure size = 12 or: [ structure size = 13 ] ]) ifTrue: [ ^ self readOnly: { #facts. self factsFrom: structure allButFirst } ].
@@ -161,7 +161,7 @@ TesseraAuthorityWire class >> lookUpRequest: aRequest [
 
 { #category : #answers }
 TesseraAuthorityWire class >> lookedUpBytes: aHome token: aToken answers: somePairs credential: someCredentialBytes [
-	"The answer to a lookup (lookUpRequest:; TM5's slice 5i2): the home and token it repeats, for each OID asked { oid. home whose reserved range holds it, or nil } in the request's order (TesseraAuthority homeOfOid:), and the signed credential of the authority's machine, under which a leader accepts it in the role of identity authority (TesseraHome isLookupAnswer:)."
+	"The answer to a lookup (lookUpRequest:; TM5's slice 5i2): the home and token it repeats, for each OID asked { oid. range } in the request's order, range the record of the reservation whose range holds it, { home. low. high }, or nil (TesseraAuthority rangeOfOid:; TESSERA v1.6, slice 5m), and the signed credential of the authority's machine, under which a leader accepts it in the role of identity authority (TesseraHome isLookupAnswer:)."
 	^ TesseraTce encode: { 9. aHome. aToken. (somePairs collect: [ :each | { each first. each last } ]) asArray. someCredentialBytes }
 ]
 
@@ -173,13 +173,19 @@ TesseraAuthorityWire class >> isOidList: aStructure [
 
 { #category : #structures }
 TesseraAuthorityWire class >> isLookupPairs: aStructure [
-	"Whether aStructure is a lookup's answers: a non-empty Array of { oid. home or nil }, the OID as isOid: takes it, the home an Integer or nil."
+	"Whether aStructure is a lookup's answers: a non-empty Array of { oid. range }, the OID as isOid: takes it, the range nil or the record { home. low. high } of three Integers, low not above high (TESSERA v1.6, slice 5m)."
 	^ aStructure isArray and: [ aStructure notEmpty and: [ aStructure allSatisfy: [ :each |
-		each isArray and: [ each size = 2 and: [ (self isOid: each first) and: [ each last isNil or: [ each last isInteger ] ] ] ] ] ] ]
+		each isArray and: [ each size = 2 and: [ (self isOid: each first) and: [ each last isNil or: [ self isRangeRecord: each last ] ] ] ] ] ] ]
 ]
 
 { #category : #structures }
 TesseraAuthorityWire class >> isOid: anObject [
 	"Whether anObject is an OID as the port writes one: 16 bytes, the home's 64 bits and the serial's (TesseraOids oidOfHome:serial:; §1.1.1)."
 	^ anObject class == ByteArray and: [ anObject size = 16 ]
+]
+
+{ #category : #structures }
+TesseraAuthorityWire class >> isRangeRecord: aStructure [
+	"Whether aStructure is the record of a reservation a lookup answers, { home. low. high }: three Integers, the serials low to high of that home's OIDs (TesseraAuthority rangeOfOid:; TESSERA v1.6, slice 5m)."
+	^ aStructure isArray and: [ aStructure size = 3 and: [ (aStructure allSatisfy: [ :each | each isInteger ]) and: [ (aStructure at: 2) <= (aStructure at: 3) ] ] ]
 ]

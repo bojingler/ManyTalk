@@ -78,14 +78,16 @@ TesseraLeasedSeveralHomesNodeLoopTest >> tearDown [
 
 { #category : #tests }
 TesseraLeasedSeveralHomesNodeLoopTest >> testAnOidNoHomeHoldsIsLookedUpAtTheAuthoritysProcess [
-	"A request at home 2 that declares for reading an OID of a home the authority never issued awaits a lookup at the identity authority (§1.2 rule 5, 'An OID that no home holds'; §7.2 L2256; TM5's slice 5i2): the stager's port puts it on its loop's inbox, the loop sends it on its connection to the authority's process (TesseraNodeLoop lookUp:), whose answer — no reserved range holds the OID — comes back to the stager under the authority's credential (lookedUp:), and the attempt is rejected NotYetPublished naming the OID, the turn's own home and the attempt's revision, as on a simulated group (TesseraLookupTest)."
-	| unheld standIn response |
+	"A request at home 2 that declares for reading an OID of a home the authority never issued awaits a lookup at the identity authority (§1.2 rule 5, 'An OID that no home holds'; §7.2 L2256; TM5's slice 5i2): the stager's port puts it on its loop's inbox, the loop sends it on its connection to the authority's process (TesseraNodeLoop lookUp:), whose answer — no reserved range holds the OID — comes back to the stager under the authority's credential (lookedUp:), and the attempt is rejected NotYetPublished naming the OID, the turn's own home and the revision of its state the evaluation read, as on a simulated group (TesseraLookupTest): below the revision the turn is recorded at, by more than one where a tick was appended while it was evaluated (L443, L2256; TESSERA v1.6, slice 5m)."
+	| unheld standIn response read |
 	self openAll.
 	unheld := TesseraOids oidOfHome: (configurations at: 2) home + 50 serial: 1.
 	standIn := RemoteStandIn for: TesseraShelfFixture oid: unheld timeline: 1.
 	response := self queued: (self attemptAt: 2 send: #labelOf: with: { standIn } reading: { standIn } token: 'unheld') index: 2.
 	self assert: (response notNil and: [ response isRejected ]) description: 'not rejected: ' , response printString.
+	read := ((response outcomeRecord at: 3) at: 3).
+	self assert: (read isInteger and: [ read < response revision ]) description: 'the revision read is not below the turn''s: ' , response outcomeRecord printString.
 	self
-		assert: response outcome = (TesseraTce encode: (TesseraRecords notYetPublished: (TesseraQualifiedReference timeline: 1 oid: unheld) home: (configurations at: 2) home position: response revision))
+		assert: response outcome = (TesseraTce encode: (TesseraRecords notYetPublished: (TesseraQualifiedReference timeline: 1 oid: unheld) home: (configurations at: 2) home position: read))
 		description: 'another rejection: ' , response outcomeRecord printString
 ]

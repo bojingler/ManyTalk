@@ -64,15 +64,8 @@ TesseraAuthority >> floorBytes [
 
 { #category : #reservations }
 TesseraAuthority >> homeOfOid: anOid [
-	"The home whose reserved range holds anOid, or nil when no range does."
-	| home serial |
-	self checkAvailable.
-	home := TesseraOids homeOf: anOid.
-	serial := TesseraOids serialOf: anOid.
-	^ (reservations anySatisfy: [ :range |
-		(range at: 1) = #oids and: [ (range at: 2) = home and: [ serial between: (range at: 4) and: (range at: 5) ] ] ])
-			ifTrue: [ home ]
-			ifFalse: [ nil ]
+	"The home whose reserved range holds anOid, or nil when no range does (rangeOfOid:)."
+	^ (self rangeOfOid: anOid) ifNotNil: [ :range | range first ]
 ]
 
 { #category : #homes }
@@ -588,4 +581,16 @@ TesseraAuthority >> deploymentFactsOf: aHome [
 			found ].
 	further isEmpty ifTrue: [ ^ facts ].
 	^ (facts asArray , { further asArray asReadOnlyCopy }) asReadOnlyCopy
+]
+
+{ #category : #reservations }
+TesseraAuthority >> rangeOfOid: anOid [
+	"The record of the reservation whose range holds anOid, { home. low. high } (the serials of that home's OIDs it reserves), or nil when no range reserved to any home holds it: what a lookup answers (§1.2 rule 5, 'The lookup'; §1.1.2: the range reservation record resolves an OID to its home; TESSERA v1.6, slice 5m). A reservation is never withdrawn (§1.1.1), so a record answered once stays true. The port reserves a home's ranges under its key (ADR-T01 B.4): the record names the home whose key the OID carries."
+	| home serial found |
+	self checkAvailable.
+	home := TesseraOids homeOf: anOid.
+	serial := TesseraOids serialOf: anOid.
+	found := reservations detect: [ :range |
+		(range at: 1) = #oids and: [ (range at: 2) = home and: [ serial between: (range at: 4) and: (range at: 5) ] ] ] ifNone: [ ^ nil ].
+	^ { home. found at: 4. found at: 5 } asReadOnlyCopy
 ]

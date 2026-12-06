@@ -259,3 +259,10 @@ TesseraNodeLogPort >> reply: aResponse delivery: aDelivery [
 	(aDelivery isNil or: [ aDelivery isSymbol ]) ifTrue: [ ^ self ].
 	(SharedQueue on: aDelivery) nextPut: aResponse
 ]
+
+{ #category : #staging }
+TesseraNodeLogPort >> rangeOf: anOid [
+	"The record { home. low. high } of the first reservation of a home of the deployment that holds anOid, asked of the loop (TesseraNodeLoop rangeOf:; TESSERA v1.6, slice 5m), or nil; nil on a node of one home, which stages nothing."
+	home isNil ifTrue: [ ^ nil ].
+	^ self ask: #rangeOf with: { anOid } otherwise: nil
+]

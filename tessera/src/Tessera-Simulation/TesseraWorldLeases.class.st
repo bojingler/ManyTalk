@@ -430,11 +430,11 @@ TesseraWorldLeases >> lookUp: someOids token: aToken replica: aReplica incarnati
 
 { #category : #lookups }
 TesseraWorldLeases >> lookupArrives: anEvent [
-	"{ #lookupRequest. replica. incarnation. { oids. token } } at the authority: held while lookups are withheld or the authority is down (heldLookups); otherwise, after any held before it, answered from the authority's committed state now, each OID with the home whose reserved range holds it or nil (TesseraAuthority homeOfOid:), under the credential the authority's machine holds (authorityLookupCredential; TM5's slice 5e4b) — or the machine credential of the voter that answers in its place (answerLookupsAs:) —, sent back as { #lookedUp. replica. incarnation. answer. token } after a network delay (TM5's slice 5e4a)."
+	"{ #lookupRequest. replica. incarnation. { oids. token } } at the authority: held while lookups are withheld or the authority is down (heldLookups); otherwise, after any held before it, answered from the authority's committed state now, each OID with the record of the reservation whose range holds it, { home. low. high }, or nil (TesseraAuthority rangeOfOid:; TESSERA v1.6, slice 5m), under the credential the authority's machine holds (authorityLookupCredential; TM5's slice 5e4b) — or the machine credential of the voter that answers in its place (answerLookupsAs:) —, sent back as { #lookedUp. replica. incarnation. answer. token } after a network delay (TM5's slice 5e4a)."
 	| request answers signer |
 	request := anEvent at: 4.
 	withholdsLookups ifTrue: [ ^ self holdLookup: anEvent ].
-	answers := [ request first collect: [ :oid | { oid. self ask: #homeOfOid: with: { oid } } asReadOnlyCopy ] ]
+	answers := [ request first collect: [ :oid | { oid. self ask: #rangeOfOid: with: { oid } } asReadOnlyCopy ] ]
 		on: TesseraAuthorityRefused
 		do: [ :e | e return: nil ].
 	answers isNil ifTrue: [ ^ self holdLookup: anEvent ].

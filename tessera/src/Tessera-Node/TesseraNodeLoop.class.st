@@ -4,11 +4,11 @@ Under fencing mechanism 3 (§6.4.3; TM4's slice 4f4) my owner gives me, before I
 
 Several homes of my group (TM5's slice 5i1): homes holds { home ID. replica } for each home whose replica runs on my node, in the order the homes opened (address:peers:group:store:homes:timing:); a node of one home holds { nil. replica }, which takes every question as its one home's (address:peers:group:store:home:timing:). Each home has at most one waiting proposal (pending, by the home its proposal names; §1.2, one unresolved entry per home), so that a proposal of one home leaves another's waiting: a commit answers each whose entry it reached, leaving leadership answers them all #lost. applyThrough: and led go to every replica; a wake to the replica whose port asked for it (TesseraNodeLogPort home), or onto that home's waiting proposal alone; a further range to the home the authority's answer names (replicaOf:). The store is told the homes (TesseraFileStore homes:), so that a compaction keeps what each of them still needs.
 
-Staging across the homes of my node (TM5's slice 5i2, T52): my replicas take their turns as a simulated group's do (TesseraHome worldServe:, worldFetched:token:, worldObserved:token:, worldLookedUp:token:, worldWake:), a home whose queue still holds ready groups asking for its next turn through its port (#serve; TesseraNodeLogPort yieldServing:), and I never wait on a replica. A stager's fetch (#fetch) goes to my replica of the fetched object's home as a delivery ({ fetch. #fetch:. { #stager. replica. token. credential. group } }), whose answer the supplier's port signs with supplier — the signed machine credential of my node as a replica of my group, and the group's number, which my owner gives me from the deployment's facts (supplierCredential:group:; TesseraNodeMain machineCredentialFrom:node:) — and sends to the stager; a request for observations of publication (#observe) goes to my replica of the observed home as a delivery, its answer carrying the same credential. A lookup (#lookUp) waits in lookups, { home. token. oids } each, until the authority answers it on my connection to it, and goes again on each new connection; its answer goes to the home it names as a TesseraLookupAnswer. #groupOf answers my group's number for a home I run a replica of, nil for any other. Without supplier, fetches and observations are dropped, and a stager's deadline ends the staging."
+Staging across the homes of my node (TM5's slice 5i2, T52): my replicas take their turns as a simulated group's do (TesseraHome worldServe:, worldFetched:token:, worldObserved:token:, worldLookedUp:token:, worldWake:), a home whose queue still holds ready groups asking for its next turn through its port (#serve; TesseraNodeLogPort yieldServing:), and I never wait on a replica. A stager's fetch (#fetch) goes to my replica of the fetched object's home as a delivery ({ fetch. #fetch:. { #stager. replica. token. credential. group } }), whose answer the supplier's port signs with supplier — the signed machine credential of my node as a replica of my group, and the group's number, which my owner gives me from the deployment's facts (supplierCredential:group:; TesseraNodeMain machineCredentialFrom:node:) — and sends to the stager; a request for observations of publication (#observe) goes to my replica of the observed home as a delivery, its answer carrying the same credential. A lookup (#lookUp) waits in lookups, { home. token. oids } each, until the authority answers it on my connection to it, and goes again on each new connection; its answer goes to the home it names as a TesseraLookupAnswer. #groupOf answers my group's number for a home I run a replica of, nil for any other. #rangeOf answers the record { home. low. high } of the first reservation of OIDs of a home of my deployment that holds an OID, from the records my owner gives me before I start (ranges, firstRanges:; TESSERA v1.6, slice 5m), nil for any other OID: what a replica routes a declared OID by before it looks it up at the authority (§1.2 rule 5, L440). Without supplier, fetches and observations are dropped, and a stager's deadline ends the staging."
 Class {
 	#name : #TesseraNodeLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'listener', 'ports', 'outgoing', 'retryAt', 'readers', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authorityPort', 'authority', 'authorityReader', 'authorityRetryAt', 'leaseDueAt', 'validations', 'supplier', 'lookups' ],
+	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'listener', 'ports', 'outgoing', 'retryAt', 'readers', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authorityPort', 'authority', 'authorityReader', 'authorityRetryAt', 'leaseDueAt', 'validations', 'supplier', 'lookups', 'ranges' ],
 	#category : 'Tessera-Node'
 }
 
@@ -69,7 +69,7 @@ TesseraNodeLoop >> acceptPeers [
 
 { #category : #inbox }
 TesseraNodeLoop >> answer: aQuestion into: someActions [
-	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it, a tick and an inclusion record with the position the voter appended them at, or nil (TM5's slice 5e5a: the home counts its entries appended ahead of the slot); a wake, a compaction and a request for a further range have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:). A stored checkpoint is asked for by home (TM5's slice 5a1); a wake names its home where the node runs several (TM5's slice 5i1). A home's request for its next turn (#serve), a stager's fetch, request for observations and lookup (#fetch, #observe, #lookUp) have no cell either, and #groupOf is answered at once (TM5's slice 5i2)."
+	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it, a tick and an inclusion record with the position the voter appended them at, or nil (TM5's slice 5e5a: the home counts its entries appended ahead of the slot); a wake, a compaction and a request for a further range have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:). A stored checkpoint is asked for by home (TM5's slice 5a1); a wake names its home where the node runs several (TM5's slice 5i1). A home's request for its next turn (#serve), a stager's fetch, request for observations and lookup (#fetch, #observe, #lookUp) have no cell either, and #groupOf is answered at once (TM5's slice 5i2), as #rangeOf is (TESSERA v1.6, slice 5m)."
 	| selector arguments cell |
 	selector := aQuestion first.
 	arguments := aQuestion at: 2.
@@ -85,6 +85,7 @@ TesseraNodeLoop >> answer: aQuestion into: someActions [
 	selector = #observe ifTrue: [ ^ self observe: arguments ].
 	selector = #lookUp ifTrue: [ ^ self lookUp: arguments ].
 	selector = #groupOf ifTrue: [ ^ self reply: (self groupOf: arguments first) to: cell ].
+	selector = #rangeOf ifTrue: [ ^ self reply: (self rangeOf: arguments first) to: cell ].
 	selector = #compactThrough ifTrue: [
 		^ [ raft store compactThrough: arguments first by: 1 ]
 			on: TesseraStoreRefused, TesseraLogFault
@@ -710,4 +711,20 @@ TesseraNodeLoop >> supplierCredential: someCredentialBytes group: aGroupNumber [
 TesseraNodeLoop >> sendLookups [
 	"Send every lookup not yet answered on my connection to the authority (sendLookup:): on a new connection, and once the authority grants again after refusing (TM5's slice 5i2)."
 	self lookups asArray do: [ :each | self sendLookup: each ]
+]
+
+{ #category : #staging }
+TesseraNodeLoop >> firstRanges: someRecords [
+	"Before I start (TESSERA v1.6, slice 5m): the records { home. low. high } of the first reservations of OIDs of my deployment's homes, the serials low to high of each home's OIDs, from the deployment's facts (TesseraNodeMain), which rangeOf: answers from."
+	ranges := (someRecords collect: [ :each | each asArray asReadOnlyCopy ]) asArray asReadOnlyCopy
+]
+
+{ #category : #staging }
+TesseraNodeLoop >> rangeOf: anOid [
+	"The record { home. low. high } of the first reservation my owner gave me (firstRanges:) that holds anOid, or nil: what a replica routes a declared OID by before it looks it up (§1.1.2; §1.2 rule 5, L440; TESSERA v1.6, slice 5m). The port reserves a home's OIDs under its key (ADR-T01 B.4)."
+	| home serial |
+	ranges isNil ifTrue: [ ^ nil ].
+	home := TesseraOids homeOf: anOid.
+	serial := TesseraOids serialOf: anOid.
+	^ ranges detect: [ :each | each first = home and: [ serial between: (each at: 2) and: (each at: 3) ] ] ifNone: [ nil ]
 ]

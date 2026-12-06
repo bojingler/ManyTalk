@@ -36,7 +36,7 @@ TesseraAuthorityLoop >> answer: aQuestion [
 
 { #category : #answering }
 TesseraAuthorityLoop >> answerTo: aPayload from: aReader [
-	"The answer's bytes to one request, or nil for a lease request that waits (its grant goes on aReader once committed). A request the wire does not read is a TesseraFrameError, which ends the connection; one the authority refuses is answered with its reason. The deployment's facts are my home's with the deployment's further homes (TesseraAuthority deploymentFactsOf:), and a further range names the home it is for (TM5's slice 5i1). A staging leader's lookup, which a node relays, is answered from the authority's committed state, each OID with the home whose reserved range holds it or nil (TesseraAuthority homeOfOid:), under the authority's own credential, in the role of identity authority (§1.2 rule 5, 'The lookup'; TM5's slice 5i2); while the authority refuses, the refusal goes back and the node asks again."
+	"The answer's bytes to one request, or nil for a lease request that waits (its grant goes on aReader once committed). A request the wire does not read is a TesseraFrameError, which ends the connection; one the authority refuses is answered with its reason. The deployment's facts are my home's with the deployment's further homes (TesseraAuthority deploymentFactsOf:), and a further range names the home it is for (TM5's slice 5i1). A staging leader's lookup, which a node relays, is answered from the authority's committed state, each OID with the record of the reservation whose range holds it, { home. low. high }, or nil (TesseraAuthority rangeOfOid:; TESSERA v1.6, slice 5m), under the authority's own credential, in the role of identity authority (§1.2 rule 5, 'The lookup'; TM5's slice 5i2); while the authority refuses, the refusal goes back and the node asks again."
 	| request selector argument |
 	request := TesseraAuthorityWire requestFrom: aPayload.
 	selector := request first.
@@ -55,7 +55,7 @@ TesseraAuthorityLoop >> answerTo: aPayload from: aReader [
 			TesseraAuthorityWire
 				lookedUpBytes: argument first
 				token: (argument at: 2)
-				answers: ((argument at: 3) collect: [ :oid | { oid. authority homeOfOid: oid } ]) asArray
+				answers: ((argument at: 3) collect: [ :oid | { oid. authority rangeOfOid: oid } ]) asArray
 				credential: authority credentialBytes ] ].
 	^ self lease: argument from: aReader
 ]

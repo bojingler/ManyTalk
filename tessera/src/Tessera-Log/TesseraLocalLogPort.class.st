@@ -150,3 +150,9 @@ TesseraLocalLogPort >> propose: aType home: aHome payload: someBytes whileWaitin
 	"Propose to the one-replica log, which commits at once: no wake falls due while the entry waits, so aBlock is not used."
 	^ (log request: #propose:home:payload: withArguments: { aType. aHome. someBytes } asReadOnlyCopy) observation value
 ]
+
+{ #category : #staging }
+TesseraLocalLogPort >> rangeOf: anOid [
+	"nil: TM1's one-replica log knows no static directory, and no record of another home's reservations (TESSERA v1.6, slice 5m)."
+	^ nil
+]

@@ -276,28 +276,33 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   less than a deadline ago is recent and no staging sends another, so a case that needs a failed
   probe lets two deadlines pass after the last answered one. `TesseraCacheTest` is the example,
   `TesseraStagingCacheTest` the cache alone;
-- test a lookup at the identity authority (§1.2 rule 5, 'An OID that no home holds'): an OID
-  that no home holds is one of a home the authority issued (`authority request: #createHome`)
-  and reserved no range to, which the directory does not place (`TesseraLookupTest unheldHome`,
-  `oidOf:serial:`); a key at a home that declares it is looked up when its staging begins. The
-  world's fault `{ #withholdLookups. true }` makes the authority unreachable (lookups are held, and
-  answered once it is `false` again), and `{ #lookupAnsweredBy. node }` has that voter's machine
-  answer in its place, under a credential the leader refuses (`nil` ends it). `lookupLog` (the
-  world's) notes each lookup that reached the authority, `#lookupAnswered` or `#lookupHeld`. To
-  reserve the range afterwards and open the home under it, use
-  `homeConfigurationOf:inGroup:` and `openHome:`; the root it publishes is serial 1. A send to an
-  OID found in no range is recorded `NotYetPublished` naming the turn's own home and the response's
-  `revision`. A rise of the floor (slice 5e4b): `{ #renew. node }` gives that node's machine a
-  credential of the next epoch for what it signs from then on (fetches and answers of
-  observations), `{ #renew. #authority }` the authority's for its lookup answers, and
-  `{ #raiseFloor. identities }` has the issuer sign the next floor, revoking those credential
-  identities, and hands it to every replica that is up. Read the identities from the leader's
-  records of answers (`answerRecords`, `{ token. home or #authority. identity. epoch. position }`
-  each) or from the world (`supplierCredentialOf:home:`). A floor that revokes the authority's
-  first credential refuses its statements of issuance too, so record the session at the home
-  first. A dropped answer gives up the place at once (`placeHolds` outcome `#answerDropped`), and
-  `lookupReport` (`{ sent. answered. closed }`) counts lookups apart from `requesterReport`. The
-  cases of `TesseraLookupTest` are the examples;
+- test a lookup at the identity authority (§1.2 rule 5, 'An OID that no home holds'): an OID that no
+  home holds is one of a home the authority issued (`authority request: #createHome`) and reserved
+  no range to, which the directory does not place (`TesseraLookupTest unheldHome`, `oidOf:serial:`);
+  a key at a home that declares it is looked up when its staging begins. The world's fault `{
+  #withholdLookups. true }` makes the authority unreachable (lookups are held, and answered once it
+  is `false` again), and `{ #lookupAnsweredBy. node }` has that voter's machine answer in its place,
+  under a credential the leader refuses (`nil` ends it). `lookupLog` (the world's) notes each lookup
+  that reached the authority, `#lookupAnswered` or `#lookupHeld`. To reserve the range afterwards
+  and open the home under it, use `homeConfigurationOf:inGroup:` and `openHome:`; the root it
+  publishes is serial 1, and the directory then holds the record of that first reservation, by which
+  leaders route its OIDs. A further range, which no record a leader holds gives (`authority request:
+  #reserveOidsFor:incarnation:` again), is looked up, and its range then cached (slice 5m;
+  `TesseraLookupTest>>testAnOidOfARangeNoRecordHoldsIsLookedUpAtOnceAndAwaitsItsHome`); so is an OID
+  of a placed home's key outside its reservations. A send to an OID found in no range is recorded
+  `NotYetPublished` naming the turn's own home and the revision its evaluation read
+  (`readRevisionOf:`, the response's `revision` less one where no tick was appended meanwhile). A
+  rise of the floor (slice 5e4b): `{ #renew. node }` gives that node's machine a credential of the
+  next epoch for what it signs from then on (fetches and answers of observations), `{ #renew.
+  #authority }` the authority's for its lookup answers, and `{ #raiseFloor. identities }` has the
+  issuer sign the next floor, revoking those credential identities, and hands it to every replica
+  that is up. Read the identities from the leader's records of answers (`answerRecords`, `{ token.
+  home or #authority. identity. epoch. position }` each) or from the world
+  (`supplierCredentialOf:home:`). A floor that revokes the authority's first credential refuses its
+  statements of issuance too, so record the session at the home first. A dropped answer gives up the
+  place at once (`placeHolds` outcome `#answerDropped`), and `lookupReport` (`{ sent. answered.
+  closed }`) counts lookups apart from `requesterReport`. The cases of `TesseraLookupTest` are the
+  examples;
 - test a strict query with declared dependencies (§2.3, 'Queries that read across homes';
   §1.1.4; §7.2 L2298–L2302): build its QUERY with `declared`
   (`TesseraRecords queryReceiver:operation:arguments:declared:` over `Tessera

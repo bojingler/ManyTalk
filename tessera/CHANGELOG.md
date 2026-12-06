@@ -48,6 +48,23 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   `TesseraPublicationTest>>testARequestJustAfterAnObservationBeganIsAnsweredByTheNext` (L2275),
   shows the second request answered by the very next entry; the thousand-key case (L2274) keeps
   its bound with B's queue full. The history format says so; the oracle's rule follows apart (T27).
+- **Routing by range reservation records** (slice 5m, its first part; §1.2 rule 5, L440 to L443;
+  ADR-T01 finding 10): a leader learns a declared OID's home from the ranges its home's state holds,
+  the deployment's records of every home's first reservation (the static directory keeps them with
+  each home's group; a node's loop holds them from the deployment's facts), and the ranges its
+  lookups' answers named, which it caches with each answer's record (`TesseraRangeCache`); it looks
+  up an OID that none holds, whatever its key says. A lookup's answer, on the authority's wire too,
+  carries the record `{ home. low. high }`. An OID of a placed home's key outside that home's
+  reservations is now `Rejected(NotYetPublished)` naming the turn's own home, not the home its key
+  names, and that rejection names the revision of the state the evaluation read (L443, L2256), not
+  the revision the turn is recorded at. A fetch made while a lookup is out leaves the looked-up OID
+  a share of the staged-byte bound, so that the OID is fetched at once when the lookup names its
+  home (L2262's repeat). New cases in `TesseraLookupTest`: an OID of a range reserved later, looked
+  up and its range cached, and an OID of a placed home's key outside its reservations. L2285's
+  repeat, left from slice 5k, runs as `TesseraChainInAFurtherRangeTest`: with ranges of 24 OIDs, B
+  spends its first reservation and publishes the chain in a further range; the key at A awaits the
+  authority once and B once, and commits. A leader caches the records its port answers too, so that
+  the port is asked once a range.
 
 ### Under the hood
 

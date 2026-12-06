@@ -287,13 +287,13 @@ TesseraWorld >> start [
 
 { #category : #homes }
 TesseraWorld >> openHome: aConfiguration replyTo: aQueue [
-	"Open a home in its group (§1.1.2; several homes in one group since TM5's slice 5a2, several groups since 5c): record it in the static directory, in the group its configuration names, at placement generation 1 (TesseraDirectory record:group:; TM5's slice 5a3), give every voter of that group that is up its replica of it, tell each of the group's stores the group's homes (TesseraMemoryStore homes:, so that a compaction keeps what each home still needs), and have the group's current leader's replica commit its creation; the root's reference comes back on aQueue once a run reaches it. Answered at once: #alreadyOpen for a home open already, #otherGroup for a configuration of a group I do not host, #refused when the directory refuses the home (past the profile's 64), #noLeader when no voter of the group leads. A voter that restarts later gets its replicas at its boot."
+	"Open a home in its group (§1.1.2; several homes in one group since TM5's slice 5a2, several groups since 5c): record it in the static directory, in the group its configuration names, at placement generation 1, with the record of its first reservation of OIDs, the configuration's serials (TesseraDirectory record:group:serials:; TM5's slice 5a3; TESSERA v1.6, slice 5m: the records leaders route by), give every voter of that group that is up its replica of it, tell each of the group's stores the group's homes (TesseraMemoryStore homes:, so that a compaction keeps what each home still needs), and have the group's current leader's replica commit its creation; the root's reference comes back on aQueue once a run reaches it. Answered at once: #alreadyOpen for a home open already, #otherGroup for a configuration of a group I do not host, #refused when the directory refuses the home (past the profile's 64), #noLeader when no voter of the group leads. A voter that restarts later gets its replicas at its boot."
 	| home number members leader id |
 	home := aConfiguration home.
 	(configurations includesKey: home) ifTrue: [ ^ (SharedQueue on: aQueue) nextPut: #alreadyOpen ].
 	number := self groupNumberOf: aConfiguration group.
 	number ifNil: [ ^ (SharedQueue on: aQueue) nextPut: #otherGroup ].
-	[ directory record: home group: aConfiguration group ] on: TesseraDirectoryRefused do: [ :e | ^ (SharedQueue on: aQueue) nextPut: #refused ].
+	[ directory record: home group: aConfiguration group serials: { aConfiguration lowSerial. aConfiguration highSerial } ] on: TesseraDirectoryRefused do: [ :e | ^ (SharedQueue on: aQueue) nextPut: #refused ].
 	configurations at: home put: aConfiguration.
 	homeOrder add: home.
 	configuration ifNil: [ configuration := aConfiguration ].
@@ -1379,4 +1379,10 @@ TesseraWorld >> committedLogOfGroup: aGroupNumber [
 	archived := archive at: aGroupNumber ifAbsent: [ Dictionary new ].
 	kept := ((1 to: base) collect: [ :index | archived at: index ifAbsent: [ nil ] ]) asArray reject: [ :each | each isNil ].
 	^ (kept , entries asArray) asReadOnlyCopy
+]
+
+{ #category : #staging }
+TesseraWorld >> rangeOf: anOid replyTo: aQueue [
+	"The record { home. low. high } of the first reservation the static directory records that holds anOid, or nil (TesseraDirectory rangeOf:): the records of range reservations a leader routes a declared OID by, as the deployment distributes them in Phase 0 (§1.1.2; §1.2 rule 5, L440; TESSERA v1.6, slice 5m)."
+	(SharedQueue on: aQueue) nextPut: (directory rangeOf: anOid)
 ]

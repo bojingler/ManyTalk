@@ -369,12 +369,16 @@ session'). What binds the homes is the one log: every entry has one index and on
 its home, and an index holds one home's entry (a home batch carries one home's transitions, §1.2
 'Home batches'; the simulated runs write no batch).
 
-**OIDs and reservations.** An OID of the port names its home in its upper 64 bits and its serial
-in its lower 64 (the port's layout, ADR-T01 B.4), so two homes' reservations of the same
-serials, as the header's example shows, are disjoint ranges of OIDs (§1.1.1), and an OID's home
-is read from its upper half. Effect IDs are written the same way. A reader that resolves an OID
-to its home reads its upper half, and the header's `oids` and `effectIds` are serials of that
-home.
+**OIDs and reservations.** An OID of the port carries a home's key in its upper 64 bits and its
+serial in its lower 64 (the port's layout, ADR-T01 B.4), and the authority reserves a home's
+ranges only under its key, so two homes' reservations of the same serials, as the header's example
+shows, are disjoint ranges of OIDs (§1.1.1): a range is the OIDs of one key whose serials lie in
+it. Effect IDs are written the same way. The header's `oids` and `effectIds` are serials of that
+home's key. The key does not make an OID an object of that home: an OID is of the home whose
+range holds it, by the header's first reservations and the `rangeReservation` entries (§1.1.2,
+the range reservation record resolves an OID to its home), and an OID that no range holds is of
+no home (§1.2 rule 5, L440 to L443; ADR-T01 finding 10). A reader resolves an OID to its home by
+those ranges; the port routes by them since its slice 5m.
 
 ## Several groups (version 4)
 

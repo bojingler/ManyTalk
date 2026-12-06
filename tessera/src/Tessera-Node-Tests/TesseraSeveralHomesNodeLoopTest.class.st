@@ -103,8 +103,8 @@ TesseraSeveralHomesNodeLoopTest >> replicaOf: anIndex at: aNode [
 
 { #category : #running }
 TesseraSeveralHomesNodeLoopTest >> setUp [
-	"Two homes of one group, each with its own configuration from one authority, a replica of each on each of three loops, each loop holding its node's machine credential (machine node-<i>, a replica of group 1; TesseraNodeMain machineCredentialFromIssuer:machine:group:), under which its replicas answer each other's stagings (TM5's slice 5i2)."
-	| theConfigurations theAddresses theHomes theGroup theCredentials issuer runner |
+	"Two homes of one group, each with its own configuration from one authority, a replica of each on each of three loops, each loop holding its node's machine credential (machine node-<i>, a replica of group 1; TesseraNodeMain machineCredentialFromIssuer:machine:group:), under which its replicas answer each other's stagings (TM5's slice 5i2), and the records of both homes' first reservations of OIDs, as TesseraNodeMain gives them (TesseraNodeLoop firstRanges:; TESSERA v1.6, slice 5m)."
+	| theConfigurations theAddresses theHomes theGroup theCredentials theRanges issuer runner |
 	self sleepsInRealTime ifFalse: [ ^ self skip: 'a virtual clock (manytalk test''s reference executor): real-time loops run in the image and under --parallel' ].
 	authority := (Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | spec name: 'tessera authority'; arguments: 'tessera-node' utf8Encoded ])) reference.
 	theConfigurations := ((1 to: 2) collect: [ :each | self newConfiguration ]) asArray asReadOnlyCopy.
@@ -112,7 +112,8 @@ TesseraSeveralHomesNodeLoopTest >> setUp [
 	theHomes := (theAddresses collect: [ :address |
 		(theConfigurations collect: [ :each | { each home. TesseraHome spawnWith: each log: (address forHome: each home) } asReadOnlyCopy ]) asArray asReadOnlyCopy ]) asArray asReadOnlyCopy.
 	issuer := (authority request: #credentialBytes) observation value.
-	theCredentials := ((1 to: 3) collect: [ :i | { TesseraNodeMain machineCredentialFromIssuer: issuer machine: ('node-' , i printString) utf8Encoded group: 1. 1 } asReadOnlyCopy ]) asArray asReadOnlyCopy.
+	theRanges := (theConfigurations collect: [ :each | { each home. each lowSerial. each highSerial } asReadOnlyCopy ]) asArray asReadOnlyCopy.
+	theCredentials := ((1 to: 3) collect: [ :i | { TesseraNodeMain machineCredentialFromIssuer: issuer machine: ('node-' , i printString) utf8Encoded group: 1. 1. theRanges } asReadOnlyCopy ]) asArray asReadOnlyCopy.
 	theGroup := self group.
 	runner := self class.
 	configurations := theConfigurations.
@@ -179,7 +180,7 @@ TesseraSeveralHomesNodeLoopTest >> waitUntil: aBlock millis: milliseconds [
 
 { #category : #running }
 TesseraSeveralHomesNodeLoopTest class >> loopsAt: someAddresses homes: someHomes group: aGroup credentials: someCredentialsOrNil [
-	"One loop per address, each over a file store on a memory disk, running the replicas someHomes holds for its node ({ home ID. replica } each), listening on a port the system chooses and told its peers' ports, and holding its node's machine credential of someCredentialsOrNil, { signed credential. group number } each, under which its replicas answer stagers (TesseraNodeLoop supplierCredential:group:; TM5's slice 5i2); not yet started."
+	"One loop per address, each over a file store on a memory disk, running the replicas someHomes holds for its node ({ home ID. replica } each), listening on a port the system chooses and told its peers' ports, and holding its node's machine credential of someCredentialsOrNil, { signed credential. group number } each, under which its replicas answer stagers (TesseraNodeLoop supplierCredential:group:; TM5's slice 5i2), with, as a third element, the records { home. low. high } of the homes' first reservations of OIDs, by which the replicas route a declared OID (TesseraNodeLoop firstRanges:; TESSERA v1.6, slice 5m); not yet started."
 	| loops ports |
 	loops := ((1 to: someAddresses size) collect: [ :i |
 		TesseraNodeLoop
@@ -190,7 +191,10 @@ TesseraSeveralHomesNodeLoopTest class >> loopsAt: someAddresses homes: someHomes
 			homes: (someHomes at: i)
 			timing: TesseraNodeLoop defaultTiming ]) asArray.
 	someCredentialsOrNil isNil ifFalse: [
-		1 to: loops size do: [ :i | (loops at: i) supplierCredential: (someCredentialsOrNil at: i) first group: (someCredentialsOrNil at: i) last ] ].
+		1 to: loops size do: [ :i | | given |
+			given := someCredentialsOrNil at: i.
+			(loops at: i) supplierCredential: given first group: (given at: 2).
+			given size > 2 ifTrue: [ (loops at: i) firstRanges: (given at: 3) ] ] ].
 	ports := (loops collect: [ :each | each listenOn: 0 ]) asArray.
 	loops do: [ :each | each peerPorts: ports ].
 	^ loops

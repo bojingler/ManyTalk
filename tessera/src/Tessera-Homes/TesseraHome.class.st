@@ -1939,13 +1939,13 @@ TesseraHome >> answerFetch: aFetch [
 
 { #category : #staging }
 TesseraHome >> stagingFor: aDelivery [
-	"The staging an attempt in progress needs (§1.2 rules 2, 3 and 5; TM5's slice 5b3), or nil where its request declares nothing that needs staging: a TesseraStaging of every object of another home it declares (declaredOf:) — #read for reading, #test for testing alone — and of every member of another home that a read declaration of a deeply immutable object of this home reaches through this home's applied state (foreignReferencesFrom:), under the configuration's staged-byte bound (rule 6). A strict query's attempt stages as a keyed request's does (§2.3, 'Queries that read across homes': 'they are staged in the same way'; TM5's slice 5h1). Its attempt comes to wait for a place now, on the leader's timer (rule 8, 'The wait for a place'; TesseraStaging queuedAt:)."
+	"The staging an attempt in progress needs (§1.2 rules 2, 3 and 5; TM5's slice 5b3), or nil where its request declares nothing that needs staging: a TesseraStaging of every object it declares whose OID this home's state holds no range for (holdsRangeOf:; L440, L443; TESSERA v1.6, slice 5m: of another home, or of no home yet, looked up first) (declaredOf:) — #read for reading, #test for testing alone — and of every member of another home that a read declaration of a deeply immutable object of this home reaches through this home's applied state (foreignReferencesFrom:), under the configuration's staged-byte bound (rule 6). A strict query's attempt stages as a keyed request's does (§2.3, 'Queries that read across homes': 'they are staged in the same way'; TM5's slice 5h1). Its attempt comes to wait for a place now, on the leader's timer (rule 8, 'The wait for a place'; TesseraStaging queuedAt:)."
 	| declared work |
 	declared := self declaredOf: aDelivery.
 	declared ifNil: [ ^ nil ].
 	work := OrderedCollection new.
 	declared do: [ :each |
-		(self isOwnReference: (each at: 2))
+		((self isOwnReference: (each at: 2)) and: [ self holdsRangeOf: ((each at: 2) at: 3) ])
 			ifTrue: [ each first = 1 ifTrue: [ (self foreignReferencesFrom: ((each at: 2) at: 3)) do: [ :oid | work add: { oid. #read } ] ] ]
 			ifFalse: [ work add: { (each at: 2) at: 3. each first = 1 ifTrue: [ #read ] ifFalse: [ #test ] } ] ].
 	work isEmpty ifTrue: [ ^ nil ].
@@ -2143,14 +2143,14 @@ TesseraHome >> stagingDeadline: aPass [
 
 { #category : #'staged reads' }
 TesseraHome >> stagedRead: aNotification in: aTurn [
-	"A send inside the turn to an object named by a stand-in or a stored reference (TesseraStagedRead; TESSERA §1.1.4, §1.2 rule 7; TM5's slice 5b4), decided from what was staged for the turn's attempt, what staging found coming before the kind of declaration: an object of this home joins the turn (ownRead:in:) — its key names this home, so that the home's own state decides it, and no lookup is made for it (§1.2 rule 5, 'The decision': the home's own state comes first; ADR-T01 B.4) —; an object for which an observation of publication answered that nothing is published under its OID rejects the turn, whatever the send, a flag test too (unpublishedRead:code:home:position:in:; §1.2 rule 5, 'The decision'; TM5's slice 5e2), and so does one that a lookup at the identity authority found in no reserved range, Rejected(NotYetPublished) naming the OID, this home and the revision at which the turn is recorded, the one its entry will be applied at, since the home has one unresolved entry at a time (nextRevision, past the ticks appended ahead of it; TM5's slices 5e4a and 5e5a); the flag test is answered from what was staged (§1.1.3: true for a staged member or an immutable fact, false for a mutable one), and so is publishDeeplyImmutable (the receiver unchanged, or Rejected(ImmutabilityViolation) for a mutable object, which comes before §1.1.4's table); any other send goes to the turn's copy of a staged member of the declared closure (copyOf:in:); otherwise the turn is rejected, the reason recorded in the turn whether or not the application catches the signal: Rejected(CrossHomeTransaction) for a declared mutable object, Rejected(UndeclaredRead) for a deeply immutable one declared for testing alone and for anything that nothing declared covers. Answers what the notification is resumed with: { #send. receiver }, { #answer. result } or { #unchanged }."
+	"A send inside the turn to an object named by a stand-in or a stored reference (TesseraStagedRead; TESSERA §1.1.4, §1.2 rule 7; TM5's slice 5b4), decided from what was staged for the turn's attempt, what staging found coming before the kind of declaration: an object whose OID a range of this home's applied state holds joins the turn (ownRead:in:) — the home's own state decides it, before anything staged (§1.2 rule 5, 'The decision', L443: 'Where the home's applied state there holds a range that contains the OID, the OID is of the turn's own home and is decided as one, and the staged fact is not used'; holdsRangeOf:; TESSERA v1.6, slice 5m) —; an object for which an observation of publication answered that nothing is published under its OID rejects the turn, whatever the send, a flag test too (unpublishedRead:code:home:position:in:; §1.2 rule 5, 'The decision'; TM5's slice 5e2), and so does one that a lookup at the identity authority found in no reserved range, Rejected(NotYetPublished) naming the OID, this home and the revision of its applied state at the serialization point, as for an object of this home (L443, L2256: below the revision at which the turn is recorded where a tick is appended while it is evaluated; TESSERA v1.6, slice 5m; until then the port named the revision the turn is recorded at); the flag test is answered from what was staged (§1.1.3: true for a staged member or an immutable fact, false for a mutable one), and so is publishDeeplyImmutable (the receiver unchanged, or Rejected(ImmutabilityViolation) for a mutable object, which comes before §1.1.4's table); any other send goes to the turn's copy of a staged member of the declared closure (copyOf:in:); otherwise the turn is rejected, the reason recorded in the turn whether or not the application catches the signal: Rejected(CrossHomeTransaction) for a declared mutable object, Rejected(UndeclaredRead) for a deeply immutable one declared for testing alone and for anything that nothing declared covers. Answers what the notification is resumed with: { #send. receiver }, { #answer. result } or { #unchanged }."
 	| oid answer member fact |
 	oid := aNotification oid.
 	(aNotification timeline isNil or: [ aNotification timeline = configuration timeline ]) ifFalse: [ ^ self undeclaredRead: aNotification in: aTurn ].
-	(table isOwnOid: oid) ifTrue: [ ^ self ownRead: aNotification in: aTurn ].
+	(self holdsRangeOf: oid) ifTrue: [ ^ self ownRead: aNotification in: aTurn ].
 	answer := aTurn staging isNil ifTrue: [ nil ] ifFalse: [ aTurn staging answerOf: oid ].
 	answer ifNotNil: [
-		(answer at: 2) = #noRange ifTrue: [ ^ self unpublishedRead: aNotification code: #unpublished home: configuration home position: self nextRevision in: aTurn ].
+		(answer at: 2) = #noRange ifTrue: [ ^ self unpublishedRead: aNotification code: #unpublished home: configuration home position: revision in: aTurn ].
 		^ self unpublishedRead: aNotification code: (answer at: 2) home: (answer at: 3) position: (answer at: 4) in: aTurn ].
 	member := aTurn staging notNil and: [ aTurn staging hasMember: oid ].
 	fact := aTurn staging isNil ifTrue: [ nil ] ifFalse: [ aTurn staging factOf: oid ].
@@ -2634,8 +2634,10 @@ TesseraHome >> oidsAwaitedBy: aBlock [
 
 { #category : #lookups }
 TesseraHome >> noteLookupsFor: aStaging [
-	"The staging awaits a lookup at the identity authority of each OID of its work whose key names no home my port places, and not this home (§1.2 rule 5, 'An OID that no home holds'; TM5's slice 5e4a, the leader's cache of range reservation records being the port's directory, since a home's ranges all lie under its key: ADR-T01 B.4): moved at once, before any probe or fetch of the pass (TesseraStaging takeLookupsWhere:), and a lookup is sent where none is outstanding (requestLookups)."
-	(aStaging takeLookupsWhere: [ :home | home ~= configuration home and: [ (log groupOf: home) isNil ] ]) ifTrue: [ self requestLookups ]
+	"The staging awaits a lookup at the identity authority of each OID of its work whose range neither the leader's records nor this home's state holds (§1.2 rule 5, 'An OID that no home holds', L440: 'Where neither holds a range for the OID, it looks the OID up at the authority'; TM5's slice 5e4a; TESSERA v1.6, slice 5m: routed by rangeOf:, never by the OID's key, ADR-T01 finding 10), and of each OID a record names as this home's that its state does not hold yet (a range reserved to it after it began): moved at once, before any probe or fetch of the pass (TesseraStaging takeLookupsWhere:), and a lookup is sent where none is outstanding (requestLookups)."
+	(aStaging takeLookupsWhere: [ :oid | | range |
+		range := self rangeOf: oid.
+		range isNil or: [ range first = configuration home ] ]) ifTrue: [ self requestLookups ]
 ]
 
 { #category : #lookups }
@@ -2683,16 +2685,19 @@ TesseraHome >> lookedUp: anAnswer token: aToken [
 
 { #category : #lookups }
 TesseraHome >> answerLookups: anAnswer request: aToken [
-	"Give anAnswer, verified, to every staging in progress that began before its lookup was sent (§1.2 rule 5, 'The lookup': it is made after the attempt's staging began; TesseraStaging beganBefore:; TM5's slice 5e4a): each OID it names that the staging awaits is answered (TesseraStaging lookedUp:home:ownHome:record:token:), a home putting it back to be fetched, none staging the fact with aToken, the lookup's token (§6.2, 'What an evaluation of a query serves'; TM5's slice 5h2), with the record of what answered — the credential identity and epoch of the authority's machine, and no lineage, timeline or position, which a lookup in Phase 0 does not give —, which the leader's record of its answers keeps too (rule 5, 'Records of answers'; TM5's slice 5e4b). A staging in a place takes the answer as one of its pass (answeredIn:, so that a fetch it leads to and its deadline do not refuse it, §1.2 rule 5, 'Not a fetch, and not bounded by the deadline') and goes on fetching; a parked one that awaits nothing more waits for a place again."
+	"Give anAnswer, verified, to every staging in progress that began before its lookup was sent (§1.2 rule 5, 'The lookup': it is made after the attempt's staging began; TesseraStaging beganBefore:; TM5's slice 5e4a): each OID it names that the staging awaits is answered (TesseraStaging lookedUp:home:ownHome:record:token:), a range of another home putting it back to be fetched from that home, none staging the fact with aToken, the lookup's token (§6.2, 'What an evaluation of a query serves'; TM5's slice 5h2), with the record of what answered — the credential identity and epoch of the authority's machine, and no lineage, timeline or position, which a lookup in Phase 0 does not give —, which the leader's record of its answers keeps too (rule 5, 'Records of answers'; TM5's slice 5e4b). A range of another home is cached with that record (TesseraRangeCache; L440: 'An answer that names a home is cached and used as any other'; TESSERA v1.6, slice 5m). A range reserved to this home is nothing to fetch: its OID is staged as one in no range, for which the decision at the serialization point reads this home's state first (L443), and which this home gives out only from ranges its state holds. A staging in a place takes the answer as one of its pass (answeredIn:, so that a fetch it leads to and its deadline do not refuse it, §1.2 rule 5, 'Not a fetch, and not bounded by the deadline') and goes on fetching; a parked one that awaits nothing more waits for a place again."
 	| arrived record |
 	arrived := queue nextToken.
 	record := self recordOfAnswer: anAnswer credential lineage: nil timeline: nil position: nil.
 	queue requester noteAnswerFrom: #authority token: aToken record: record.
+	anAnswer answers do: [ :pair |
+		(pair last notNil and: [ pair last first ~= configuration home ]) ifTrue: [ queue ranges add: pair last record: record ] ].
 	queue groupsInOrder do: [ :each | | staging |
 		staging := each staging.
 		(staging notNil and: [ staging isComplete not and: [ staging beganBefore: aToken ] ]) ifTrue: [
-			anAnswer answers do: [ :pair |
-				(staging isAwaitingLookup: pair first) ifTrue: [ staging lookedUp: pair first home: pair last ownHome: configuration home record: record token: aToken ] ].
+			anAnswer answers do: [ :pair | | home |
+				home := (pair last isNil or: [ pair last first = configuration home ]) ifTrue: [ nil ] ifFalse: [ pair last first ].
+				(staging isAwaitingLookup: pair first) ifTrue: [ staging lookedUp: pair first home: home ownHome: configuration home record: record token: aToken ] ].
 			staging hasPlace
 				ifTrue: [
 					staging answeredIn: arrived.
@@ -3053,4 +3058,30 @@ TesseraHome >> consultedBy: aResponse [
 TesseraHome >> requeue: someMembers of: aGroup [
 	"someMembers, { delivery. digest } of deliveries of aGroup's query key that its evaluation could not serve, in the order received, stay (§6.2, 'What remains of a group'; TM5's slice 5h2): the earliest becomes the key's next attempt in progress, on the query kept, which is every member's query, since the query key names its digest; it takes a queue position then and is staged afresh (place:kind:key:digest:; §1.2 rule 3), and the others join it. aGroup gave up its position when it was taken for the slot, so one is free; where none were, they would be answered Unavailable(QueueFull), as a shed query is."
 	someMembers do: [ :each | self place: { aGroup head first. aGroup head at: 2. each first } kind: #query key: aGroup keyDigest digest: each last ]
+]
+
+{ #category : #lookups }
+TesseraHome >> rangeOf: anOid [
+	"The record { home. low. high } of the reservation whose range holds anOid, as this leader knows it (§1.2 rule 5, 'An OID that no home holds', L440; §1.1.2; TESSERA v1.6, slice 5m): its own home's ranges from its state (ownRangeOf:), then the records it cached (TesseraAttemptQueue ranges) — the ranges its lookups' answers named, and those its port answered before —, then the records the deployment distributes, which its port answers (the static directory's first reservations) and it caches with no answer's record, so that the port is asked once for each range, not for every OID; nil where none holds it, and the OID is looked up. Never the OID's key alone (ADR-T01 finding 10)."
+	(self ownRangeOf: anOid) ifNotNil: [ :range | ^ range ].
+	(queue ranges rangeOf: anOid) ifNotNil: [ :range | ^ range ].
+	^ (log rangeOf: anOid) ifNotNil: [ :range |
+		queue ranges add: range record: nil.
+		range ]
+]
+
+{ #category : #lookups }
+TesseraHome >> ownRangeOf: anOid [
+	"{ this home. low. high } of the range of this home's reservations, as its applied state holds them (rangesOf:; §1.1.1: the first and every range a committed RSV added), that holds anOid, or nil (§1.2 rule 5, L440, L443: 'the ranges of its own home from the home's state'; TESSERA v1.6, slice 5m). The port reserves a home's OIDs under its key (ADR-T01 B.4)."
+	| serial |
+	(TesseraOids homeOf: anOid) = configuration home ifFalse: [ ^ nil ].
+	serial := TesseraOids serialOf: anOid.
+	(self rangesOf: #oids) do: [ :each | (serial between: each first and: each last) ifTrue: [ ^ { configuration home. each first. each last } asReadOnlyCopy ] ].
+	^ nil
+]
+
+{ #category : #lookups }
+TesseraHome >> holdsRangeOf: anOid [
+	"Whether this home's applied state holds a range that contains anOid (ownRangeOf:): at the serialization point, the OID is then of the turn's own home and decided as one (§1.2 rule 5, 'The decision', L443; TESSERA v1.6, slice 5m)."
+	^ (self ownRangeOf: anOid) notNil
 ]
