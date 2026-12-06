@@ -7,8 +7,11 @@ reading its results, step 1c the stage-8 gate after both, reading theirs, and st
 collector's checks after them, at the machine's counts —, every one with its real command and its
 limit, and runs nothing; --with-benches, --no-browser and --no-build change what J.1 says they
 change; step 3 runs the statement without the flag and under either form; step 1d's selections
-are the stage-6 gate's; step 8 expects the release's version, 0.7.0 (ADR-035 I), of Cargo.toml, the
-binary and the CHANGELOG, which its shell checks against stand-ins; the browser step's flag list
+are the stage-6 gate's; step 8 expects the release's version, 0.8.0 (ADR-036 F), of Cargo.toml, the
+binary and the CHANGELOG, which its shell checks against stand-ins; since slice WS-J5a, the JIT on by
+default under the parallel executor, three runs state --jit off and step 3's check of the default,
+whose shell is run against stand-ins, fails when the default compiled nothing where the JIT
+compiles, or when the interpreter's runs compiled something; the browser step's flag list
 follows D37 with WS-E9.0's four legs and WS-E9.2's two, and a leg tools/browser_check.py does not
 offer yet is listed as not built yet; the statement's filter selects the statement's tests, which the corpus
 defines; and the session token never reaches a log — tools/browser_legs.py, step 4's driver, run
@@ -23,6 +26,7 @@ import contextlib
 import functools
 import io
 import json
+import os
 import re
 import shlex
 import stat
@@ -56,7 +60,9 @@ STEPS = ["0", "1", "1b", "1c", "1d", "2", "3", "4", "5", "6", "7", "8", "9"]
 # 3, 5, 2, 6, 4), B the stage gates' runs and 1d side by side, C the judging (1, 1b, 1c, then 3's
 # matrix), D 7 and 9; with --with-benches step 5's rerun is phase E, last.
 RUN_ORDER = ["0", "8", "3", "5", "2", "6", "4", "1", "1b", "1c", "1d", "7", "9"]
-RELEASE_VERSION = "0.7.0"
+# Since slice WS-J5a (ADR-036 F, D164 (2)): the gate's runs that state --jit off.
+JIT_OFF_RUNS = {("1", "stage6-soak-jit-off"), ("2", "fixpoint-jit-off"), ("3", "statement-parallel-jit-off")}
+RELEASE_VERSION = "0.8.0"
 STAGE6 = REPO / "scripts" / "stage6-gate.sh"
 
 
@@ -132,7 +138,8 @@ class ReleaseGateScriptTests(unittest.TestCase):
             self.assertIn(flag, result.stdout)
         for part in ("ADR-021 J.1", "ADR-022 K.4", "tools/browser_legs.py", "tools/baseline_check.py",
                      "scripts/quickstart-check.sh", "scripts/package.sh --out DIR/package --no-build", "token=… redacted",
-                     "scripts/stage7-gate.sh --seeds N --out", "--skip-stage6 --stage6-out DIR/stage6", RELEASE_VERSION, "D94", "ADR-034 F.3", "ADR-033 H.3", "ADR-035 I",
+                     "scripts/stage7-gate.sh --seeds N --out", "--skip-stage6 --stage6-out DIR/stage6", RELEASE_VERSION, "D94", "ADR-034 F.3", "ADR-033 H.3", "ADR-035 I", "ADR-036 F",
+                     "stage6-soak-jit-off", "fixpoint-jit-off", "statement-parallel-jit-off", "jit-default",
                      "scripts/stage8-gate.sh --seeds N --out", "--skip-stage7 --stage7-out DIR/stage7", "ADR-028 N.4",
                      "--brackets off", "--level0=broad", "level0-trace", "ADR-032 G.4", "tools/gc_checks.py",
                      "copier-oracle,gc-log", "target/oracle/release", "MT_COPY_COUNTS"):
@@ -160,8 +167,9 @@ class ReleaseGateScriptTests(unittest.TestCase):
         # verifier runs; steps 1, 1b and 1c each their runs and their judging (slice WS-K22); step 0
         # since WS-FC4 five builds.
         self.assertEqual(len(steps["1d"]), 30 + 2 * len(counts.copies))
-        # Step 0 since slice WS-K48 the third-party notice's list first (D154).
-        self.assertEqual(sum(len(v) for v in steps.values()), 27 + 30 + 2 * len(counts.copies))
+        # Step 0 since slice WS-K48 the third-party notice's list first (D154); since slice WS-J5a
+        # the three runs with --jit off and step 3's check of the JIT's default.
+        self.assertEqual(sum(len(v) for v in steps.values()), 31 + 30 + 2 * len(counts.copies))
         image = f"{out}/kernel.mtimage"
         token = f"{out}/memory-token"
         threads = threads_passed()
@@ -190,7 +198,13 @@ class ReleaseGateScriptTests(unittest.TestCase):
             ("1c", "stage8-judge"): (600, f"scripts/stage8-gate.sh --seeds 7 --out {out}/stage8 --no-build "
                                           f"--skip-stage7 --stage7-out {out}/stage7 --stage6-out {out}/stage6"
                                           f"{threads} --dry-run --part judge"),
+            ("1", "stage6-soak-jit-off"): (1800 + 12 * 7, f"./target/release/manytalk test --image {image} --parallel "
+                                                         f"--jit off --seeds 1..7 --test-budget 100 "
+                                                         + " ".join(f"--filter {f}" for f in filters_of("gc_soak_filters"))
+                                                         + f" --coverage -o {out}/stage6-soak-jit-off.json"),
             ("2", "fixpoint"): (1800, f"./target/release/manytalk verify corpus {image} --fixpoint --parallel"),
+            ("2", "fixpoint-jit-off"): (1800, f"./target/release/manytalk verify corpus {image} --fixpoint --parallel "
+                                              f"--jit off"),
             ("3", "statement-reference"): (600, f"./target/release/manytalk test --image {image} --filter Conformance-Statement "
                                                 f"--coverage -o {out}/statement.json"),
             ("3", "statement-parallel"): (600, f"./target/release/manytalk test --image {image} --parallel --filter "
@@ -205,6 +219,10 @@ class ReleaseGateScriptTests(unittest.TestCase):
             ("3", "statement-parallel-broad"): (600, f"./target/release/manytalk test --image {image} --parallel "
                                                      f"--level0=broad --filter Conformance-Statement --coverage -o "
                                                      f"{out}/statement-parallel-broad.json"),
+            ("3", "statement-parallel-jit-off"): (600, f"./target/release/manytalk test --image {image} --parallel "
+                                                       f"--jit off --filter Conformance-Statement --coverage -o "
+                                                       f"{out}/statement-parallel-jit-off.json"),
+            ("3", "jit-default"): (120, f"bash -c <release-gate-jit-default> ./target/release/manytalk {image} {out}"),
             ("3", "statement-matrix"): (600, "python3 tools/spec_matrix.py --check"),
             ("4", "browser-checks"): (600 + 600 * len(FLAGS), f"python3 -B tools/browser_legs.py --manytalk ./target/release/manytalk "
                                                               f"--image {image} --out {out}/browser --leg-limit 600 -- "
@@ -427,13 +445,15 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertIn('run_step 1d gc-counts 60 bash -c "$gc_counts_sh"', text)
 
     def test_the_phases_run_the_short_steps_first_and_the_runs_side_by_side(self):
-        # Slice WS-K22 (the review's R1 and R2): phase A's short steps, B's four lanes, C's judging
+        # Slice WS-K22 (the review's R1 and R2): phase A's short steps, B's lanes (four, since slice
+        # WS-J5a five), C's judging
         # in order, D's check and archive, E's quiet rerun; every step listed as J.1 numbers it.
         text = script_text()
         order = ["start_lane build_release", "wait_lanes\nfi", "run_step 0 image", "run_step 8 version",
                  "run_step 3 statement-reference ", "run_step 5 baseline 120", "run_step 2 fixpoint",
                  "run_step 6 quickstart", "run_step 4 browser-checks", "start_lane lane_stage6",
-                 "start_lane lane_stage7", "start_lane lane_stage8", "start_lane lane_gc", "wait_lanes\n\n",
+                 "start_lane lane_stage7", "start_lane lane_stage8", "start_lane lane_gc",
+                 "start_lane lane_jit_off", "wait_lanes\n\n",
                  "run_step 1 stage6-judge", "run_step 1b stage7-judge", "run_step 1c stage8-judge",
                  "run_step 3 statement-matrix", "run_step 7 check", "run_step 9 package",
                  "run_step 5 baseline 3600"]
@@ -479,8 +499,8 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertEqual(filters_of("gc_soak_filters"), filters_of("soak_filters", STAGE6))
 
     def test_step_8_expects_the_release_version_of_cargo_the_binary_and_the_changelog(self):
-        # ADR-035 I: 0.7.0, MCP's own release (the administrator's decisions D136, question 4, and
-        # D153); the shell checks all three, in a scratch tree.
+        # ADR-036 F: 0.8.0, the JIT's release (the administrator's decision D164 (2)); the shell
+        # checks all three, in a scratch tree.
         self.assertIn(f"release_version={RELEASE_VERSION}", script_text())
         program = re.search(r"^version_sh='\n(.*?)\n'$", script_text(), re.MULTILINE | re.DOTALL).group(1)
         with tempfile.TemporaryDirectory() as tmp:
@@ -495,21 +515,78 @@ class ReleaseGateScriptTests(unittest.TestCase):
                 argv = [BASH, "-c", program, "release-gate-version", str(binary), RELEASE_VERSION]
                 return subprocess.run(proctree.args(argv), capture_output=True, text=True, cwd=root)
 
-            good = "manytalk 0.7.0 (image format 1, bytecode 2, runtime layout 9)"
-            result = attempt("0.7.0", good, "## [0.7.0] - 2026-11-28")
+            good = "manytalk 0.8.0 (image format 1, bytecode 2, runtime layout 9)"
+            result = attempt("0.8.0", good, "## [0.8.0] - 2026-12-XX")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            for part in ("workspace version 0.7.0 in Cargo.toml is the release version", "version line matches 0.7.0",
-                         "CHANGELOG.md has ## [0.7.0]"):
+            for part in ("workspace version 0.8.0 in Cargo.toml is the release version", "version line matches 0.8.0",
+                         "CHANGELOG.md has ## [0.8.0]"):
                 self.assertIn(part, result.stdout)
-            result = attempt("0.1.0", good, "## [0.7.0] - 2026-11-28")
+            result = attempt("0.1.0", good, "## [0.8.0] - 2026-12-XX")
             self.assertEqual(result.returncode, 1)
-            self.assertIn("the workspace version in Cargo.toml is 0.1.0, not the release version 0.7.0", result.stderr)
-            result = attempt("0.7.0", "manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)", "## [0.7.0]")
+            self.assertIn("the workspace version in Cargo.toml is 0.1.0, not the release version 0.8.0", result.stderr)
+            result = attempt("0.8.0", "manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 9)", "## [0.8.0]")
             self.assertEqual(result.returncode, 1)
             self.assertIn("the version line is not", result.stderr)
-            result = attempt("0.7.0", good, "## [0.6.0] - 2026-11-26")
+            result = attempt("0.8.0", good, "## [0.7.0] - 2026-11-29")
             self.assertEqual(result.returncode, 1)
-            self.assertIn("CHANGELOG.md has no ## [0.7.0] heading", result.stderr)
+            self.assertIn("CHANGELOG.md has no ## [0.8.0] heading", result.stderr)
+
+    def test_step_3_checks_the_jits_default_as_it_ships(self):
+        # Slice WS-J5a (ADR-036 F, D164 (2)): the shell runs a stand-in binary under the parallel
+        # executor, the reference executor and --jit off, rustc's host a stand-in's too; the default
+        # must compile where the JIT compiles and nothing elsewhere, the other two never, and no run
+        # may print C.1's notice.
+        program = re.search(r"^jit_default_sh='\n(.*?)\n'$", script_text(), re.MULTILINE | re.DOTALL).group(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            binary = root / "manytalk"
+            binary.write_text(textwrap.dedent("""\
+                #!/bin/sh
+                parallel=; off=
+                for a in "$@"; do case $a in --parallel) parallel=1 ;; off) off=1 ;; esac; done
+                c=0; e=0; a=0
+                if [ -n "$parallel" ] && [ -z "$off" ] && [ "$STANDIN" != dead ]; then c=12; e=40; a=3; fi
+                if [ "$STANDIN" = always ]; then c=1; e=1; a=1; fi
+                if [ "$STANDIN" = notice ]; then echo "manytalk: the JIT is off: refused (ADR-036 C.1)" >&2; fi
+                echo "jit-stats: run: compiled=$c refused=0 entries=$e attempt_entries=$a gc_stress=0" >> "$MANYTALK_JIT_STATS"
+                echo "#(4501500 4501500)"
+                """), encoding="utf-8", newline="\n")
+            binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
+            rustc = bin_dir / "rustc"
+
+            def attempt(host: str, standin: str) -> subprocess.CompletedProcess:
+                rustc.write_text(f"#!/bin/sh\necho 'rustc 1.0.0'\necho 'host: {host}'\n", encoding="utf-8", newline="\n")
+                rustc.chmod(rustc.stat().st_mode | stat.S_IXUSR)
+                env = dict(os.environ, STANDIN=standin, PATH=str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
+                argv = [BASH, "-c", program, "release-gate-jit-default", str(binary), "image", str(root)]
+                return subprocess.run(proctree.args(argv), capture_output=True, text=True, cwd=root, env=env)
+
+            for host in ("aarch64-apple-darwin", "x86_64-pc-windows-msvc"):
+                with self.subTest(host=host):
+                    result = attempt(host, "")
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn(f"jit-default: parallel (run --parallel): exit 0, answer #(4501500 4501500), "
+                                  f"compiled=12 entries=40 attempt_entries=3", result.stdout)
+                    self.assertIn(f"the JIT is on by default under the parallel executor and compiles on {host}",
+                                  result.stdout)
+                    result = attempt(host, "dead")
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn(f"parallel ran no compiled code on {host}, where the JIT compiles", result.stderr)
+            result = attempt("x86_64-unknown-linux-gnu", "dead")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("the JIT is on by default under the parallel executor, off under", result.stdout)
+            result = attempt("x86_64-unknown-linux-gnu", "")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("jit-default: parallel counted compiled code", result.stderr)
+            result = attempt("aarch64-apple-darwin", "always")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("jit-default: reference counted compiled code", result.stderr)
+            self.assertIn("jit-default: parallel-jit-off counted compiled code", result.stderr)
+            result = attempt("aarch64-apple-darwin", "notice")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("jit-default: parallel printed the notice that the JIT is off", result.stderr)
 
     def test_no_browser_skips_step_4(self):
         result, _, _ = dry_run("--no-browser")
@@ -536,11 +613,12 @@ class ReleaseGateScriptTests(unittest.TestCase):
                      "cargo build --release -p manytalk", "--features fault-injection", "build corpus -o"):
             self.assertIn(part, text)
         # Step 3 runs the statement under both executors without the flag and with either form
-        # (ADR-022 K.4; ADR-028 N.4).
+        # (ADR-022 K.4; ADR-028 N.4), since slice WS-J5a under the parallel executor with --jit off
+        # too, and checks the JIT's default (ADR-036 F).
         self.assertEqual(re.findall(r"^run_step 3 (\S+)", text, re.MULTILINE),
                          ["statement-reference", "statement-parallel", "statement-reference-level0",
                           "statement-parallel-level0", "statement-reference-broad", "statement-parallel-broad",
-                          "statement-matrix"])
+                          "statement-parallel-jit-off", "jit-default", "statement-matrix"])
         # Every run_step call carries a numeric limit (or an arithmetic one over the seeds or the legs).
         calls = re.findall(r"^\s*run_step\s+(\S+)\s+(\S+)\s+(\S+)", text, re.MULTILINE)
         self.assertGreaterEqual(len(calls), 18)
@@ -577,9 +655,15 @@ class ReleaseGateScriptTests(unittest.TestCase):
             "none disagreeing with the oracle",
             "    level0_diff: DISAGREEMENT P.C>>testX: the oracle passed (results.json), under the flag failed: boom (x.json)",
             "fixpoint: 5953 methods, 6672 blocks, 0 differences",
-            "workspace version 0.7.0 in Cargo.toml is the release version (ADR-035 I)",
-            "release-gate: the workspace version in Cargo.toml is 0.1.0, not the release version 0.7.0 (the round sets it, ADR-035 I)",
-            "release-gate: CHANGELOG.md has no ## [0.1.0] heading (the round cuts the section, ADR-021 G.6; ADR-035 I)",
+            "workspace version 0.8.0 in Cargo.toml is the release version (ADR-036 F)",
+            "release-gate: the workspace version in Cargo.toml is 0.1.0, not the release version 0.8.0 (the round sets it, ADR-036 F)",
+            "release-gate: CHANGELOG.md has no ## [0.1.0] heading (the round cuts the section, ADR-021 G.6; ADR-036 F)",
+            "jit-default: parallel (run --parallel): exit 0, answer #(4501500 4501500), compiled=12 entries=40 "
+            "attempt_entries=3",
+            "jit-default: the JIT is on by default under the parallel executor and compiles on aarch64-apple-darwin, "
+            "off under the reference executor and with --jit off (ADR-036 F)",
+            "release-gate: jit-default: parallel ran no compiled code on aarch64-apple-darwin, where the JIT compiles "
+            "(ADR-036 F, D164 (2))",
             "gc_checks: passed: cargo test -p mt-heap at 1,4,8,15 copy threads (MT_COPY_COUNTS): 120 passed, 0 failed, "
             "0 ignored in 3 test binaries",
             "gc_checks: suite-threads-15: equal to the oracle over 958 collections (1575052054 words copied) of its 958",

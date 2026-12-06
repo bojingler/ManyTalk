@@ -3589,8 +3589,11 @@ compaction's checks under `--gc-compact always` (ADR-034 E.4), for the sliding c
 release slice WS-RCH set step 8 to 0.5.0 (ADR-034 F.3, the administrator's word of 2026-11-20),
 since slice WS-FC4 step 0 builds the verifying binary and step 1d runs the frozen code region's
 checks (ADR-033 G.8), for stage C's release slice WS-FCH set step 8 to 0.6.0 (ADR-033 H.3, the
-administrator's decisions D136 and D148), and for MCP's own release slice WS-MCH set it to 0.7.0
-(ADR-035 I, the administrator's decisions D136, question 4, and D153) — thirteen steps:
+administrator's decisions D136 and D148), for MCP's own release slice WS-MCH set it to 0.7.0
+(ADR-035 I, the administrator's decisions D136, question 4, and D153), and for the JIT's release
+slice WS-J5a set it to 0.8.0 (ADR-036 F, the administrator's decision D164 (2)) and added the runs
+with `--jit off` and the check of the JIT's default ("The gate with the JIT on" below) — thirteen
+steps:
 
 ```sh
 scripts/release-gate.sh --seeds 1000                       # the gate, a milestone's exit (the default count)
@@ -3622,10 +3625,11 @@ The thirteen steps keep J.1's numbers, commands, limits and files, and the summa
 that order, but they run in five phases: **A** the short steps first, so that a gate failing on one
 says so within minutes (0.3.0's gate met its step-4 failure 4 h 20 min in) — step 0's check of the
 third-party notice's list (since slice WS-K48), its builds (five since slice WS-FC4) side by side,
-each in a target directory of its own, the image, 8, 3's six runs, 5 without `--with-benches`, 2, 6
-and 4; **B** four lanes side by side: the stage-6, stage-7 and
-stage-8 gates' runs (`--part runs`: every step that writes a results file or a log of its own, each
-stage's in its order) and step 1d; **C** the judging in the stage gates' order (`--part judge`: each
+each in a target directory of its own, the image, 8, 3's six runs (since slice WS-J5a eight with the
+run with `--jit off` and the check of the default), 5 without `--with-benches`, 2 (since slice
+WS-J5a twice), 6 and 4; **B** four lanes side by side, five since slice WS-J5a: the stage-6, stage-7
+and stage-8 gates' runs (`--part runs`: every step that writes a results file or a log of its own,
+each stage's in its order), step 1d and step 1's soak with `--jit off`; **C** the judging in the stage gates' order (`--part judge`: each
 one's differential check, stage plans, matrix checks and ingestion over its runs' files), then 3's
 matrix check; **D** step 7, after the matrix (its tools' tests read it) and alone, then step 9,
 whose documents a run over 1000 seeds has just brought up to date; **E** with `--with-benches`, step
@@ -3675,6 +3679,34 @@ every test passed with the same seeds, and the checkpoints of four tests differ:
 0.4.0's serial gates on that machine as well; the fourth's had not differed before (104 in the four
 serial gates, 102 in the phased one, under broad Level 0), and it passed.
 
+**The gate with the JIT on** (slice WS-J5a; ADR-036 F, the administrator's decision D164 (2)). The
+gate runs the release as it ships: the JIT on by default under the parallel executor, so that every
+run under `--parallel` or `--workers N` that states no `--jit` runs compiled code where the JIT
+compiles (macOS on arm64, Windows on x86-64) — the stage-6 gate's soak and fault-injection soak over
+N seeds, step 1d's parallel suites at every count, its GC stress, its verifying binary at the cores
+less one and its oversubscription soak, step 2's fixpoint, step 3's `statement-parallel`, step 4's
+`--workers` leg, step 6's `test --parallel` line and step 7's `scripts/check.sh`, whose JIT lanes
+state `--jit on`. The stage-7 and stage-8 gates' parallel runs are Level 0's, interpreted whatever
+the setting (ADR-036 D.4 (b)); the Rust rows, the exit tests and the model checks run in process,
+interpreted. Beside them three runs keep the interpreter under the parallel executor at the gate,
+`--jit off` stated: **1 `stage6-soak-jit-off`**, the stage-6 soak's selection (step 1d's
+`gc_soak_filters`, the stage-6 gate's verbatim) over seeds 1..min(N, 100) at `--test-budget 100`,
+`DIR/stage6-soak-jit-off.json`, a lane of its own in phase B (the administrator's answer to WS-J5a's
+design note: `scripts/check.sh` keeps the whole suite and the verifying binary under the parallel
+interpreter, and a second soak over all N seeds would add a lane as long as the stage gates');
+**2 `fixpoint-jit-off`**; **3 `statement-parallel-jit-off`** (`statement-parallel-jit-off.json`).
+And **3 `jit-default`** shows that the default ran: `manytalk run` over a loop and a loop inside an
+attempt, each run's counts in a `MANYTALK_JIT_STATS` file in `DIR` (`jit-default-<run>.stats`),
+under `--parallel` without `--jit` — methods compiled, entries and entries into attempts' code above
+0 where rustc's host is `aarch64-apple-darwin` or `x86_64-pc-windows-msvc`, as `scripts/check.sh`
+decides, 0 elsewhere —, under the reference executor and with `--parallel --jit off` (0 both), each
+answering `#(4501500 4501500)` with exit status 0 and none printing C.1's notice that the JIT is
+off. The gate unsets `MANYTALK_JIT`, `MANYTALK_JIT_STRESS`, `MANYTALK_JIT_CODE_BUDGET` and
+`MANYTALK_JIT_STATS` at its start, the stage gates inheriting it, so that no setting of the caller's
+shell decides a run. Step 5 is unchanged: with `--with-benches` its rerun of the scaling rows runs
+under the default too, and G.5's bodies are fixed iteration counts, shorter under the JIT, so that
+its ratios may read lower without a regression (ADR-036's notes of slice WS-J5a).
+
 **The browser legs come first** (ADR-029 K row 8; ADR-028 "Verification at the release"): step 4's
 legs run in no gate before the release gate, so a slice that changes what a leg relies on is found
 only there, hours into a gate. The integrator runs step 4's legs, its command below, on the release
@@ -3709,12 +3741,12 @@ slice N2.1").
 | Step | What runs | Covers | Limit |
 |---|---|---|---:|
 | 0 | `python3 -B tools/third_party_notices.py check` first, the third-party notice's list against the toolchain for the host target (slice WS-K48; D154), so that a toolchain the list is not for fails here and not at step 9; `cargo build --release -p manytalk`, the same with `--features fault-injection` into `target/fi`, with `--features level0-trace` into `target/l0t`, with `--features copier-oracle,gc-log` into `target/oracle` and with `--features barrier-verify,heap-verify,frozen-verify` into `target/barrier-verify` (unless `--no-build`); `manytalk build corpus -o DIR/kernel.mtimage` | the release binaries — the recorder's, never shipped, for step 1c's trace check (ADR-028 K.2), since slice WS-H6.2 the oracle's, never shipped, `Copier` beside the parallel copy with a record per collection, for step 1d's comparisons (ADR-032 A.2), and since slice WS-FC4 the verifying binary, never shipped, `scripts/check.sh`'s, for step 1d's verifier runs (ADR-033 B.8, G.8; ADR-034 E.4) — and a fresh image, never a stale `build/kernel.mtimage` | 3600 s each build, 600 s the image |
-| 1 | `scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build` | every row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check ("The stage-6 gate"); it writes the matrix only in a run over at least 1000 seeds, the gate's count, and runs with `--dry-run` below that | 3600 + 12·N s |
+| 1 | `scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build`; since slice WS-J5a beside it `manytalk test --image DIR/kernel.mtimage --parallel --jit off --seeds 1..min(N, 100) --test-budget 100` over the soak's selection (`stage6-soak-jit-off`) | every row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check ("The stage-6 gate"), its soaks with the JIT, the default; it writes the matrix only in a run over at least 1000 seeds, the gate's count, and runs with `--dry-run` below that; the soak's selection under the interpreter ("The gate with the JIT on") | 3600 + 12·N s; 1800 + 12·min(N, 100) s the soak with `--jit off` |
 | 1b | `scripts/stage7-gate.sh --seeds N --out DIR/stage7 --no-build --skip-stage6 --stage6-out DIR/stage6` | restricted Level 0 (ADR-022 K.4, slice WS-D8.2): the suite and the stage-6 soak's selection under `--level0` on both executors, the two stage-7 rows, the differential check against step 1's runs without the flag, the exit tests and the model check of the slot protocol ("The stage-7 gate"); `--dry-run` below 1000 seeds, as step 1; should ADR-022 G.5 remove the flag, the step goes with it (A.4) | 3600 + 18·N s |
 | 1c | `scripts/stage8-gate.sh --seeds N --out DIR/stage8 --no-build --skip-stage7 --stage7-out DIR/stage7 --stage6-out DIR/stage6` | broader Level 0 (ADR-028 N.4, slice WS-D9.3): the suite and the stage-6 soak's selection under `--level0=broad` on both executors, the eight stage-8 rows, the differential check against step 1's runs without the flag, the recorder's trace check, the exit tests and the model check of the chain's protocol, every row of stages 1 to 8 over the files of steps 1 to 1c ("The stage-8 gate"); `--dry-run` below 1000 seeds, as step 1; should ADR-028 L.5 remove `broad`, the step goes with it (A.5) | 3600 + 18·N s |
 | 1d | `python3 tools/gc_checks.py heap-tests`, `manytalk test --gc-threads K` under both executors per count K, the same under `MANYTALK_GC_STRESS=2000`, `tools/gc_checks.py aligned` over the suite and the fixpoint, `tools/gc_checks.py determinism` under the heap rule and a fixed heap 3 MiB above the image (`--heap-fixed`, the image's bytes rounded up to a MiB and 3 MiB: 20M for 0.6.0's kernel image; 16M until slice WS-FC2b), and the oversubscription soak, at the machine's counts (`tools/gc_checks.py counts`); since slice WS-RC1 the compaction's, since slice WS-FC4 the comparisons and determinism tests at `--gc-frozen-code on` and `off` and the verifying binary's four runs | the collector's correctness checks (ADR-032 G.4, slice WS-H6.2) that steps 1 to 1c and 7 do not run: `cargo test -p mt-heap` at every count, the image suite under both executors at every count, GC stress at the cores less one, the aligned comparison against the oracle, C.3's determinism test, and an oversubscription soak with more copy threads than the machine has logical processors ("The collector's checks" below) | 1800 s the heap's tests, the comparisons and each determinism test, 900 s each suite, 1200 s each stress, 1800 + 12·min(N, 100) s the soak |
-| 2 | `manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel` | the bootstrap fixpoint over the whole corpus (ADR-021 B.4, WS-B6.3), 0 differences, about 20 s | 1800 s |
-| 3 | `manytalk test --image DIR/kernel.mtimage --filter Conformance-Statement --coverage -o DIR/statement.json`, the same with `--parallel`, each again with `--level0` (`statement-level0.json`, `statement-parallel-level0.json`) and with `--level0=broad` (`statement-broad.json`, `statement-parallel-broad.json`), then `python3 tools/spec_matrix.py --check` | the statement's tests under both executors without the flag and with either form (ADR-022 A.3, K.4; ADR-028 N.4) and the statement's rows against the matrix (above) | 600 s each |
+| 2 | `manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel` | the bootstrap fixpoint over the whole corpus (ADR-021 B.4, WS-B6.3), 0 differences, about 20 s; since slice WS-J5a with the JIT, the default, and again with `--jit off` (`fixpoint-jit-off`) | 1800 s each |
+| 3 | `manytalk test --image DIR/kernel.mtimage --filter Conformance-Statement --coverage -o DIR/statement.json`, the same with `--parallel`, each again with `--level0` (`statement-level0.json`, `statement-parallel-level0.json`) and with `--level0=broad` (`statement-broad.json`, `statement-parallel-broad.json`), since slice WS-J5a with `--parallel --jit off` (`statement-parallel-jit-off.json`) and the check of the JIT's default (`jit-default`, above), then `python3 tools/spec_matrix.py --check` | the statement's tests under both executors without the flag and with either form (ADR-022 A.3, K.4; ADR-028 N.4), under the parallel executor with the JIT, the default, and without it, and the statement's rows against the matrix (above) | 600 s each, 120 s `jit-default` |
 | 4 | `python3 tools/browser_legs.py --manytalk ./target/release/manytalk --image DIR/kernel.mtimage --out DIR/browser --leg-limit 600 -- '' --two-tabs --actor-cycle --regions --attempts --edit --inspect --reload --busy --cancel-evaluation --takeover --cancel --workers --menus` | the browser checks (ADR-021 D.9), every leg of `tools/browser_check.py` — since WS-D8.2 with the durable sessions' four legs of slice WS-E9.0 (D42), since WS-E9.2 its `--cancel` (D37, question 6, cut for 0.1) and `--workers` (D43), and since WS-E10.1 `--menus` (the browser's pane menus) —, each against a throw-away server of its own, below; `--no-browser` skips the step | 600 s and 600 s per leg |
 | 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the administrator's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below; `--with-benches` reruns the scaling with `--brackets off` since slice WS-D9.3 (ADR-027's kit finding 7, ADR-028 M row 4d) | 120 s (3600 s with `--with-benches`) |
 | 6 | `scripts/quickstart-check.sh` | the README quickstart on a clean machine (ADR-021 G.5 as amended), below | 1800 s |
@@ -4025,8 +4057,13 @@ either form; that step 1d follows step 1c with every part at the machine's count
 `tools/gc_checks.py counts` reads them, its oracle built in step 0, the stage gates' test threads
 reaching its `cargo test`, its selections the stage-6 gate's verbatim and its soak's seeds N up to
 100 (slice WS-H6.2; `tools/tests/test_gc_checks.py` checks the tool); that step 8's shell, run
-against a stand-in binary, `Cargo.toml` and `CHANGELOG.md` in a scratch tree, passes on `0.7.0`
-everywhere and fails on each of the three wrong;
+against a stand-in binary, `Cargo.toml` and `CHANGELOG.md` in a scratch tree, passes on `0.8.0`
+everywhere and fails on each of the three wrong; that the three runs with `--jit off` are listed
+with their commands and step 3's check of the JIT's default, its shell run against a stand-in binary
+and a stand-in `rustc` naming the host, passes where the default compiled on a host the JIT compiles
+on and where it did not elsewhere, and fails where the default compiled nothing on such a host,
+where it compiled elsewhere, where the reference executor or `--jit off` compiled, and where a run
+printed C.1's notice (slice WS-J5a);
 that the browser flags follow D37 with WS-E9.0's four legs and a flag `browser_check.py` does not
 offer is listed as not built yet; that no stub or guard is left; that the statement's filter selects
 the statement's tests; and that the session token never reaches a log — step 4's driver, run against
@@ -4036,7 +4073,7 @@ step's log turns every `token=` value into `…` —; that `--test-threads` reac
 as the machine's choice does, and a count that is not positive is refused; that the Windows step runner
 — the script's own `record` and `run_step`, run through the branch `MT_PLATFORM=windows` takes —
 reports a step's status, the limit's 124 and the tree's peak and redacts the step's log (slice
-WS-N1.2); that the phases run in their order, step 0's builds and phase B's four lanes side by side,
+WS-N1.2); that the phases run in their order, step 0's builds and phase B's five lanes side by side,
 the stage gates' runs with the memory token and their judging without it, step 1d's heap tests
 taking it, and the summary in J.1's order whatever order the lanes ran (slice WS-K22); and the
 driver's verdicts over the summaries' shapes.

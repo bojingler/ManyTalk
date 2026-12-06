@@ -6,9 +6,10 @@
 # N.4, P.1, D76), extended by slice WS-H6.2, of the collector's release, 0.4.0 (ADR-032 G.4, H;
 # the administrator's decision D94, question 11), of the sliding compaction's release, 0.5.0
 # (ADR-034 E.4, F.3; slices WS-RC1 and WS-RCH), of stage C's release, 0.6.0 (ADR-033 G.8, H.3;
-# the administrator's decisions D136 and D148; slices WS-FC4 and WS-FCH), and of MCP's own
-# release, 0.7.0 (ADR-035 I; the administrator's decisions D136, question 4, and D153; slice
-# WS-MCH) —, derived from scripts/stage6-gate.sh:
+# the administrator's decisions D136 and D148; slices WS-FC4 and WS-FCH), of MCP's own release,
+# 0.7.0 (ADR-035 I; the administrator's decisions D136, question 4, and D153; slice WS-MCH), and of
+# the JIT's release, 0.8.0 (ADR-036 F; the administrator's decision D164 (2); slice WS-J5a) —,
+# derived from scripts/stage6-gate.sh:
 #
 #   scripts/release-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]
 #                           [--test-threads N]
@@ -37,10 +38,12 @@
 # and R2) they run in five phases, the same commands with the same flags, seeds and files:
 #   A. the short steps first, so that a gate that fails on one says so within minutes: step 0's
 #      check of the third-party notice's list (since slice WS-K48), its five builds side by side
-#      (each in a target directory of its own), the image, 8, 3's six statement runs, 5 (without
-#      --with-benches), 2, 6 and 4;
-#   B. four lanes side by side: the stage-6, stage-7 and stage-8 gates' runs (--part runs: every
-#      step that writes a results file or a log, each stage's in its order) and step 1d; every step
+#      (each in a target directory of its own), the image, 8, 3's six statement runs, since slice
+#      WS-J5a its seventh with --jit off and its check of the JIT's default, 5 (without
+#      --with-benches), 2 with its run with --jit off, 6 and 4;
+#   B. five lanes side by side: the stage-6, stage-7 and stage-8 gates' runs (--part runs: every
+#      step that writes a results file or a log, each stage's in its order), step 1d and, since
+#      slice WS-J5a, step 1's soak of the interpreter (stage6-soak-jit-off); every step
 #      among them that runs cargo — the Rust rows, the exit tests, the model checks, the heap's
 #      tests: 16 to 71 GiB resident each on the release machine — holds the memory token, a
 #      directory DIR/memory-token that one step at a time makes, so that no two run at once;
@@ -64,7 +67,10 @@
 #      row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check —;
 #      it records conformance/matrix.toml and docs/coverage.md only in a run over at least 1000
 #      seeds, the gate's count, and runs with --dry-run below that; its runs (--part runs
-#      --memory-token DIR/memory-token) in phase B, its judging (--part judge) in phase C;
+#      --memory-token DIR/memory-token) in phase B, its judging (--part judge) in phase C; since
+#      slice WS-J5a beside it, in a lane of its own, the stage-6 soak's selection under the
+#      interpreter (--parallel --jit off) over seeds 1..min(N, 100) at --test-budget 100
+#      (stage6-soak-jit-off), the gate's own soak running with the JIT, the default;
 #   1b. restricted Level 0 (ADR-022 K.4; slice WS-D8.2): scripts/stage7-gate.sh --seeds N --out
 #      DIR/stage7 --no-build --skip-stage6 --stage6-out DIR/stage6 — the suite and the stage-6
 #      soak's selection under --level0 on both executors, the two stage-7 rows, the differential
@@ -114,11 +120,17 @@
 #      under --gc-compact always there —, and once under --gc-compact always without it, check.sh's
 #      runs at the machine's counts, each copy at the cores less one threads;
 #   2. the fixpoint (ADR-021 B.4): manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel,
-#      the whole corpus recompiled in the image, 0 differences;
+#      the whole corpus recompiled in the image, 0 differences — since slice WS-J5a with the JIT, the
+#      default, and again with --jit off (fixpoint-jit-off);
 #   3. the statement (A.2; ADR-022 A.3, K.4; ADR-028 N.4): manytalk test --filter
 #      Conformance-Statement under the reference and the parallel executor, each without the flag,
-#      with --level0 and with --level0=broad, and python3 tools/spec_matrix.py --check (the
-#      statement's rows);
+#      with --level0 and with --level0=broad, since slice WS-J5a under the parallel executor with
+#      --jit off too (the run without it has the JIT, the default), and python3
+#      tools/spec_matrix.py --check (the statement's rows); and since slice WS-J5a jit-default, the
+#      JIT's default as it ships: manytalk run under --parallel with MANYTALK_JIT_STATS counts
+#      methods compiled, entries and entries into attempts' code where the JIT compiles (rustc's
+#      host aarch64-apple-darwin or x86_64-pc-windows-msvc; elsewhere none, and no notice), the
+#      reference executor and --jit off none;
 #   4. the browser checks (D.9): python3 tools/browser_legs.py runs every leg of
 #      tools/browser_check.py — (none), --two-tabs, --actor-cycle, --regions, --attempts, --edit,
 #      --inspect, WS-E9.0's durable sessions' --reload, --busy, --cancel-evaluation and
@@ -145,12 +157,12 @@
 #      line's round trips over the WebSocket;
 #   7. scripts/check.sh (fmt, build, test, clippy, doc, lint, the matrix with the statement's
 #      check, docs_check.py, cli_doc_check.py, web/embed.py --check, the tools' tests);
-#   8. the version: the release's version, 0.7.0 — MCP's own release, with the method cache of two
-#      ways (ADR-035 I, the administrator's decisions D136, question 4, and D153; 0.6.0 before it,
-#      ADR-033 H.3, and 0.5.0, ADR-034 F.3) —, is the workspace version of Cargo.toml, manytalk
-#      --version prints it with the three format versions, and CHANGELOG.md has its "## [0.7.0]"
-#      heading — failing until the round sets the version and cuts the section (ADR-021 G.6;
-#      ADR-035 I), as J.1 intends;
+#   8. the version: the release's version, 0.8.0 — the JIT's release, the JIT on by default under
+#      the parallel executor (ADR-036 F, the administrator's decision D164 (2); 0.7.0 before it,
+#      ADR-035 I, 0.6.0, ADR-033 H.3, and 0.5.0, ADR-034 F.3) —, is the workspace version of
+#      Cargo.toml, manytalk --version prints it with the three format versions, and CHANGELOG.md has
+#      its "## [0.8.0]" heading — failing until the round sets the version and cuts the section
+#      (ADR-021 G.6; ADR-036 F), as J.1 intends;
 #   9. the archive (G.1): scripts/package.sh --out DIR/package --no-build — the archive of step 0's
 #      binary, its SHA-256 beside it, and its smoke test inside the script (unpacked, ./manytalk
 #      --version, ./manytalk run --eval '3 + 4' with the image found next to the executable,
@@ -165,8 +177,20 @@
 # (ADR-021 J.1; ADR-022 L.6). On Windows (ADR-024 C.2) the same script runs under Git Bash: every
 # step as a Job Object through tools/proctree.py, absolute paths written C:/…, and the summary names
 # the toolchain (rustc --version) on every platform.
+#
+# The JIT (since slice WS-J5a; ADR-036 F, D164 (2)): the gate runs as the release ships, the JIT on
+# by default under the parallel executor, so every run under --parallel or --workers without --jit
+# — stage 6's soak and fault-injection soak over N seeds, step 1d's parallel runs at every count,
+# its verifying binary at the cores less one and its oversubscription soak, step 2's fixpoint, step
+# 3's statement-parallel, step 4's --workers leg, step 6's test --parallel line and step 7's
+# check.sh — runs compiled code where the JIT compiles; the stage-7 and stage-8 gates' parallel
+# runs are Level 0's, interpreted whatever the setting (D.4 (b)). Beside them three runs state
+# --jit off (1 stage6-soak-jit-off, 2 fixpoint-jit-off, 3 statement-parallel-jit-off), and
+# 3 jit-default checks that the default ran. The gate unsets the JIT's settings at its start, so
+# that no setting of the caller's shell decides a run, the stage gates' included.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_STATS
 
 seeds=1000
 out=build/release-gate
@@ -241,7 +265,8 @@ fi
 if [[ -z $dry_run ]]; then
     mkdir -p "$out"
     rm -f "$out"/statement.json "$out"/statement-parallel.json "$out"/statement-level0.json \
-        "$out"/statement-parallel-level0.json "$out"/statement-broad.json "$out"/statement-parallel-broad.json
+        "$out"/statement-parallel-level0.json "$out"/statement-broad.json "$out"/statement-parallel-broad.json \
+        "$out"/statement-parallel-jit-off.json "$out"/stage6-soak-jit-off.json
 fi
 # The stage gates change into the repository root themselves, so they need absolute directories.
 case $out in
@@ -277,10 +302,9 @@ fi_release=./target/fi/release/manytalk
 oracle_release=./target/oracle/release/manytalk
 # The verifying binary (slice WS-FC4): scripts/check.sh's, in its target directory.
 verify_release=./target/barrier-verify/release/manytalk
-# The release this gate admits: MCP's own release, 0.7.0 (ADR-035 I; ADR-026 Found 7; the
-# administrator's decisions D136, question 4, and D153); step 8 expects it of Cargo.toml, the
-# binary and the CHANGELOG.
-release_version=0.7.0
+# The release this gate admits: the JIT's release, 0.8.0 (ADR-036 F; ADR-026 Found 7; the
+# administrator's decision D164 (2)); step 8 expects it of Cargo.toml, the binary and the CHANGELOG.
+release_version=0.8.0
 
 # Step 1d's selections (ADR-032 G.4). The determinism test's: the stage gates' interleaving rows,
 # scripts/stage6-gate.sh's interleaving_filters verbatim (C.3's test of slices WS-R1P.1, WS-R1P.3
@@ -365,7 +389,7 @@ redact_pl='s/token=[^\s&"\x27<>\\]+/token=\xe2\x80\xa6/g'
 # baseline's commit, machine (D39: on another machine a rerun is data), categories and checks, the
 # quickstart's lines, the archive's name, size and digest, and step 1d's lines of
 # tools/gc_checks.py (its counts, comparisons and verdicts).
-summary_re='^[0-9]+ tests: |^leftover turns: |stage-[678] gate (passed|FAILED)|stage gate|soak gate|mode gate|level0_diff: (differential check|DISAGREEMENT|trace check)|spec_matrix: |docs_check: |all gates passed|version line|workspace version|CHANGELOG.md has|differences|^browser leg [^:]*: (passed|FAILED)|^browser checks: [0-9]+ (of|throw-away)|^baseline_check: (commit|machine|category [^:]*: (no row|the row)|categories: |checks: |(recorded|bench) check|bench data|bench: (the|could)|.* has no level-2 section|FAILED|the §34)|^quickstart(-check)?: (line [0-9]+: |FAILED|passed)|^(archive|sha256): |^package: |^gc_checks: '
+summary_re='^[0-9]+ tests: |^leftover turns: |stage-[678] gate (passed|FAILED)|stage gate|soak gate|mode gate|level0_diff: (differential check|DISAGREEMENT|trace check)|spec_matrix: |docs_check: |all gates passed|version line|workspace version|CHANGELOG.md has|differences|^browser leg [^:]*: (passed|FAILED)|^browser checks: [0-9]+ (of|throw-away)|^baseline_check: (commit|machine|category [^:]*: (no row|the row)|categories: |checks: |(recorded|bench) check|bench data|bench: (the|could)|.* has no level-2 section|FAILED|the §34)|^quickstart(-check)?: (line [0-9]+: |FAILED|passed)|^(archive|sha256): |^package: |^gc_checks: |^jit-default: |^release-gate: jit-default: '
 
 summary=()
 failed=0
@@ -508,9 +532,9 @@ version_sh='
 release=$1; expected=$2
 workspace=$(awk -F"\"" "/^version = /{ print \$2; exit }" Cargo.toml)
 if [[ $workspace == "$expected" ]]; then
-    echo "workspace version $workspace in Cargo.toml is the release version (ADR-035 I)"
+    echo "workspace version $workspace in Cargo.toml is the release version (ADR-036 F)"
 else
-    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-035 I)" >&2
+    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-036 F)" >&2
     exit 1
 fi
 line=$("$release" --version) || exit 1
@@ -525,9 +549,64 @@ fi
 if grep -q "^## \[$expected\]" CHANGELOG.md; then
     echo "CHANGELOG.md has ## [$expected]"
 else
-    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; ADR-035 I)" >&2
+    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; ADR-036 F)" >&2
     exit 1
 fi
+'
+
+# Step 3's check of the JIT's default (slice WS-J5a; ADR-036 F, D164 (2)), run under the limit as a
+# shell of its own: a loop and a loop inside an attempt through manytalk run, each run's counts in a
+# MANYTALK_JIT_STATS file in DIR — under the parallel executor without --jit (the default: methods
+# compiled, entries and entries into attempts' code above 0 where the JIT compiles, by rustc's host
+# as scripts/check.sh decides, elsewhere 0), under the reference executor and with --jit off (0) —,
+# each answering the loops' sums with exit status 0 and no notice that the JIT is off.
+jit_default_sh='
+release=$1; image=$2; dir=$3
+host=$(rustc -vV 2> /dev/null | sed -n "s/^host: //p" | tr -d "\r")
+case $host in
+    aarch64-apple-darwin | x86_64-pc-windows-msvc) built=1 ;;
+    *) built= ;;
+esac
+doit="| var s | s := 0. 1 to: 3000 do: [ :i | s := s + i ]. { s. Transaction atomic: [ | var t | t := 0. 1 to: 3000 do: [ :i | t := t + i ]. t ] }"
+want="#(4501500 4501500)"
+failed=0
+count() { sed -n "s/.*[[:space:]]$1=\([0-9][0-9]*\).*/\1/p" "$2" | head -n 1; }
+probe() {
+    local name=$1 expect=$2
+    shift 2
+    local stats=$dir/jit-default-$name.stats err=$dir/jit-default-$name.err answer status
+    rm -f "$stats"
+    answer=$(MANYTALK_JIT_STATS="$stats" "$release" run --image "$image" "$@" --eval "$doit" 2> "$err")
+    status=$?
+    answer=$(printf "%s" "$answer" | tr -d "\r")
+    local compiled entries attempts
+    compiled=$(count compiled "$stats"); entries=$(count entries "$stats"); attempts=$(count attempt_entries "$stats")
+    echo "jit-default: $name (run${*:+ $*}): exit $status, answer $answer, compiled=${compiled:-none} entries=${entries:-none} attempt_entries=${attempts:-none}"
+    if [[ $status -ne 0 || $answer != "$want" ]]; then
+        echo "release-gate: jit-default: $name did not answer $want with exit status 0" >&2; cat "$err" >&2; failed=1
+    fi
+    if grep -q "the JIT is off" "$err"; then
+        echo "release-gate: jit-default: $name printed the notice that the JIT is off" >&2; cat "$err" >&2; failed=1
+    fi
+    if [[ $expect == compiled ]]; then
+        if ! [[ ${compiled:-0} -gt 0 && ${entries:-0} -gt 0 && ${attempts:-0} -gt 0 ]]; then
+            echo "release-gate: jit-default: $name ran no compiled code on $host, where the JIT compiles (ADR-036 F, D164 (2))" >&2; failed=1
+        fi
+    elif [[ ${compiled:-} != 0 || ${entries:-} != 0 ]]; then
+        echo "release-gate: jit-default: $name counted compiled code, or no counts (B.8; --jit off)" >&2; failed=1
+    fi
+}
+if [[ -n $built ]]; then
+    probe parallel compiled --parallel
+else
+    probe parallel interpreted --parallel
+fi
+probe reference interpreted
+probe parallel-jit-off interpreted --parallel --jit off
+if [[ $failed -eq 0 ]]; then
+    echo "jit-default: the JIT is on by default under the parallel executor${built:+ and compiles on $host}, off under the reference executor and with --jit off (ADR-036 F)"
+fi
+exit $failed
 '
 
 # Step 1d's guard, run under the limit as a shell of its own: the counts could not be read.
@@ -635,7 +714,7 @@ if [[ -n $build ]]; then
 fi
 run_step 0 image 600 "$release" build corpus -o "$image"
 
-# 8. The release's version: Cargo.toml's, the version line's, the CHANGELOG heading's (ADR-035 I).
+# 8. The release's version: Cargo.toml's, the version line's, the CHANGELOG heading's (ADR-036 F).
 run_step 8 version 60 bash -c "$version_sh" release-gate-version "$release" "$release_version"
 
 # 3. The statement under both executors, each without the flag and with either form (ADR-022 A.3,
@@ -653,6 +732,11 @@ run_step 3 statement-reference-broad 600 "$release" test --image "$image" --leve
     --filter Conformance-Statement --coverage -o "$out_abs/statement-broad.json"
 run_step 3 statement-parallel-broad 600 "$release" test --image "$image" --parallel --level0=broad \
     --filter Conformance-Statement --coverage -o "$out_abs/statement-parallel-broad.json"
+# Since slice WS-J5a (ADR-036 F): the statement under the interpreter beside the run above with the
+# JIT (the default), and the check that the default ran.
+run_step 3 statement-parallel-jit-off 600 "$release" test --image "$image" --parallel --jit off \
+    --filter Conformance-Statement --coverage -o "$out_abs/statement-parallel-jit-off.json"
+run_step 3 jit-default 120 bash -c "$jit_default_sh" release-gate-jit-default "$release" "$image" "$out_abs"
 
 # 5. The baseline present and measured on this tree (its rerun with --with-benches in phase E).
 if [[ -z $benches ]]; then
@@ -661,6 +745,8 @@ fi
 
 # 2. The fixpoint over the whole corpus (WS-B6.3): 0 differences, about 20 s on 15 workers.
 run_step 2 fixpoint 1800 "$release" verify corpus "$image" --fixpoint --parallel
+# Since slice WS-J5a: the run above has the JIT (the default), this one the interpreter.
+run_step 2 fixpoint-jit-off 1800 "$release" verify corpus "$image" --fixpoint --parallel --jit off
 
 # 6. The clean-machine quickstart: README.md's block on a fresh clone at HEAD.
 run_step 6 quickstart 1800 scripts/quickstart-check.sh
@@ -681,9 +767,10 @@ else
     fi
 fi
 
-# Phase B, the runs side by side (the review's R1): four lanes — the stage-6, stage-7 and stage-8
+# Phase B, the runs side by side (the review's R1): five lanes — the stage-6, stage-7 and stage-8
 # gates' runs (--part runs: every step that writes a results file or a log), each with its stage's
-# steps in their order, and step 1d —, every step that runs cargo holding the memory token. Each
+# steps in their order, step 1d and, since slice WS-J5a, step 1's soak of the interpreter —, every
+# step that runs cargo holding the memory token. Each
 # stage gate writes the same files and logs into its directory as when it runs whole; the stage-7
 # and stage-8 gates' runs read nothing of stage 6's (their differential checks are the judges').
 
@@ -819,10 +906,19 @@ lane_gc() {
         "$release" test --image "$image" --parallel --gc-threads "$gc_oversubscribed" --seeds "1..$gc_soak_seeds" \
         --test-budget 100 "${gc_soak_filters[@]}"
 }
+# 1. Since slice WS-J5a (ADR-036 F, D164 (2)): the stage-6 soak's selection under the interpreter,
+#    the stage-6 gate's own soak running with the JIT (the default), over seeds 1..min(N, 100) at
+#    the soak's budget (the selection is step 1d's gc_soak_filters, the stage-6 gate's verbatim).
+lane_jit_off() {
+    run_step 1 stage6-soak-jit-off $((1800 + 12 * gc_soak_seeds)) "$release" test --image "$image" --parallel \
+        --jit off --seeds "1..$gc_soak_seeds" --test-budget 100 "${gc_soak_filters[@]}" \
+        --coverage -o "$out_abs/stage6-soak-jit-off.json"
+}
 start_lane lane_stage6
 start_lane lane_stage7
 start_lane lane_stage8
 start_lane lane_gc
+start_lane lane_jit_off
 wait_lanes
 
 # Phase C, the judging in order: each stage gate's differential check, stage plans, matrix checks
