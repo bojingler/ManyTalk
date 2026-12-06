@@ -89,7 +89,9 @@ D94, question 11, took it; the seventh at the end of the sliding compaction's bu
 at the end of stage C's build, the frozen code region, ManyTalk 0.6.0, version `0.6.0`, ADR-033
 H.3 as the administrator's decisions D136 and D148 took it, with the MCP commands as a preview; the
 ninth, MCP's own release, ManyTalk 0.7.0, version `0.7.0`, ADR-035 I as the administrator's
-decisions D136, question 4, and D153 took it, with the method cache of two ways):
+decisions D136, question 4, and D153 took it, with the method cache of two ways; the tenth, the
+JIT's release, ManyTalk 0.8.0, version `0.8.0`, ADR-036 F as the administrator's decisions D163,
+D164 and D167 took it, with the JIT on by default under the parallel executor):
 
 1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8, WS-D9, WS-H6.2, WS-RC1,
    WS-FC4; ADR-021 J.1, ADR-022 K.4, ADR-028 N.4, ADR-032 G.4, ADR-034 E.4, ADR-033 G.8) passes on the release candidate
@@ -100,7 +102,9 @@ decisions D136, question 4, and D153 took it, with the method cache of two ways)
    against the oracle, C.3's determinism test and an oversubscription soak; since 0.5.0 also the
    sliding compaction's, every collection compacting; since 0.6.0 the frozen code region's
    verifiers at the machine's counts, and every aligned comparison and determinism test with the
-   region formed and at `off`), the bootstrap fixpoint, the
+   region formed and at `off`), since 0.8.0 the JIT's (the parallel runs with the JIT as it ships,
+   beside a soak and its fault-injection run, the fixpoint and the statement at `--jit off`, and
+   step 3's check of the JIT's default), the bootstrap fixpoint, the
    staged-conformance statement under both executors without the flag and under `--level0` and
    `--level0=broad`, the browser checks, the §34.4 baseline measured on that candidate, the README
    quickstart from a fresh clone, `scripts/check.sh`, the version and the archive. The stage-7 gate, `scripts/stage7-gate.sh`
@@ -156,7 +160,8 @@ decisions D136, question 4, and D153 took it, with the method cache of two ways)
    series, `README.md`'s status table and `docs/roadmap.md` close the milestone,
    `docs/adr/README.md` records the milestone's or the round's ADR as accepted (ADR-021 for 0.1,
    ADR-022 for 0.2, ADR-026 for 0.2.1, ADR-027 for 0.2.2, ADR-028 for 0.3.0, ADR-032 for 0.4.0,
-   ADR-034 for 0.5.0, ADR-033 and ADR-035 for 0.7.0 at the administrator's acceptance, D157), and
+   ADR-034 for 0.5.0, ADR-033 and ADR-035 for 0.7.0 at the administrator's acceptance, D157;
+   ADR-036 for 0.8.0 at J0's go, before its build, D167), and
    the toolchain of the release build (`rustc --version`) is recorded in the CHANGELOG section and
    the baseline (G.3). Should that toolchain not be the one `tools/third_party_notices.toml` names —
    `scripts/check.sh` warns, the release gate's step 0 fails, `scripts/package.sh` refuses —, the

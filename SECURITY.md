@@ -617,6 +617,14 @@ SSH) and treat the tunnel as granting shell-equivalent access.
   another context of its own process, both the runtime's, writes that context's argument slots,
   which reflection refuses (§6.8.1, §6.8.4) — within the process's own activations. It is not a
   sandbox: the host primitives an image may use are the boundary, as above.
+- **Compiled code** (since 0.8; ADR-036 C). Under the parallel executor the JIT writes machine code,
+  compiled by its templates from bytecodes the verifier accepted, into one region per session, no
+  page of it writable and executable at the same address: on macOS a `MAP_JIT` mapping that each
+  thread switches between writing and executing, on Windows one section mapped twice, writable for
+  the compiler and executable for the workers. Where the system refuses executable memory —
+  `MAP_JIT` under a hardened runtime without its entitlement, Arbitrary Code Guard on Windows — the
+  session says so and runs interpreted. The reference executor, every command's default, and
+  `--jit off` make no region.
 - **The release archive** `manytalk-<version>-macos-arm64.tar.gz` (`scripts/package.sh`) is
   unsigned and not notarised (the administrator's decision D37, question 15); its SHA-256 is
   published beside it (`<archive>.sha256`). Check the digest before you remove the quarantine
@@ -634,7 +642,8 @@ Only the current series is supported (the administrator's decision D45, 2026-10-
 
 | Version | Supported |
 |---|---|
-| 0.7.x — `main`, from which ManyTalk 0.7 is cut (version `0.7.0`, MCP's own release, ADR-035 I as the administrator's decisions D136, question 4, and D153 took it) | yes: security fixes land on `main` and ship in the next 0.7.x archive |
+| 0.8.x — `main`, from which ManyTalk 0.8 is cut (version `0.8.0`, the JIT's release, ADR-036 F as the administrator's decisions D163, D164 and D167 took it) | yes: security fixes land on `main` and ship in the next 0.8.x archive |
+| 0.7.x — ManyTalk 0.7, the tag `v0.7.0` | no: its support ended with the cut of 0.8.0; upgrade to 0.8.x |
 | 0.6.x — ManyTalk 0.6, the tag `v0.6.0` (its MCP commands a preview) | no: its support ended with the cut of 0.7.0; upgrade to 0.7.x |
 | 0.5.x — ManyTalk 0.5, the tag `v0.5.0` | no: its support ended with the cut of 0.6.0; upgrade to 0.6.x |
 | 0.4.x — ManyTalk 0.4, the tag `v0.4.0` | no: its support ended with the cut of 0.5.0; upgrade to 0.5.x |
