@@ -158,9 +158,9 @@ through another home's closure is fetched at the revision of the answer that sho
 wait at the identity authority and one at the object's home, which needs slice 5m's routing. Its
 nineteenth draft lets an observation of publication follow another where no other work waits for the
 slot, and so forbids the NoOp that the port commits at an idle home to keep the fourteenth draft's
-alternation (finding 9; slice 5l drops it). And the port routes a declared OID by the home its bits
-name where the directory places that home, so an OID of a placed home outside its reservations, or
-of its own home's key outside its own, is decided without being looked up at the identity authority
-as §1.2 rule 5 requires (finding 10; slice 5m routes by reservation records). The findings against
-the specification's text that the branch has sent to the administrator, and the administrator's
-answers, are listed in the design record (ADR-T01).
+alternation (finding 9; slice 5l dropped it). And the port routes a declared OID by the home its
+bits name where the directory places that home, so an OID of a placed home outside its reservations,
+or of its own home's key outside its own, is decided without being looked up at the identity
+authority as §1.2 rule 5 requires (finding 10; slice 5m routes by reservation records). The findings
+against the specification's text that the branch has sent to the administrator, and the
+administrator's answers, are listed in the design record (ADR-T01).

@@ -3308,8 +3308,9 @@ survey of the tree.
    its request (the first at an idle home), and a ready attempt waits behind at most one (§2.5,
    claim 2). §7.2 asserts the thousand-key count with `B`'s queue kept full and adds a case of a
    request to an idle `B` just after it began an observation; §7.8 adds the variant that waits
-   for another entry. The port drops the NoOp (slice 5l), and the oracle's check that no
-   observation follows another, and the staging model, are revised apart (T27).
+   for another entry. The port dropped the NoOp in slice 5l (2026-12-06; `TesseraHome
+   serveNext`, the case L2275 added), and the oracle's check that no observation follows
+   another, and the staging model, are revised apart (T27).
 10. **A lookup when the OID names its home.** §1.2 rule 5 looks an OID up at the authority where
     neither the cache of range reservation records nor the home's state holds a range for it, and
     §7.2 L2256–L2262 reserve a range to a home after a lookup found it in none. Here an OID's key

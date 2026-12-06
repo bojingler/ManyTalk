@@ -176,7 +176,7 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   (`invoke:operation:node:at:replyTo:`);
   its answer is a `TesseraObservationAnswer` (`codeOf:` an OID: `#published`, `#unpublished`,
   `#spent`; `revision`, `credential`), a follower's a redirect. The leader replica answers
-  `publicationReport` — `{ received. observations. replaced. fillers }` — and
+  `publicationReport` — `{ received. observations. replaced }` — and
   `publicationRecords` — `{ revision. requests answered. most slot entries since a receipt. most
   ticks since a receipt. fewest positions held at a receipt }`, the ticks apart from the entries,
   as §7.2 L2273 reports them —; the committed log's OBP entries (record 77) give each

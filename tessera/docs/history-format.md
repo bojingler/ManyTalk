@@ -346,10 +346,13 @@ compaction loses none.
   spent if nothing is published under it and its serial lies in an allocation block of a term
   earlier than the entry's (§1.1.1, 'Spent OIDs'). It takes the home's slot of serialized
   admission, as a `mutationCompletion`, the other observations, a `noOp` and a session's close
-  (`sessionControl` close) do: among those entries of a home, no two observations of publication
-  follow each other, and there is at most one of them for every two, and one more (§2.3 'Within
-  two entries', 'Coalesced'). Where a home holds a request just after an observation and nothing
-  else is ready, a `noOp` takes the slot first (finding 9 of ADR-T01's TM5 notes).
+  (`sessionControl` close) do. An observation of publication follows another of its home's only
+  where no other work waited for the slot (a ready attempt, or a transition of the home's own
+  control work, which then goes first), and the home makes no entry between them to make room for
+  it; while work waits, there is at most one of them for every two of those entries, and one more
+  (§2.3 L948 'Within two entries', 'Coalesced'; TESSERA v1.6). Until the port's slice 5l a home
+  that held a request just after an observation, with nothing else ready, committed a `noOp`
+  first, as the fourteenth draft of v1.5 required; histories written since have none there.
 
 `revision` is the home revision the entry advanced the home to: every entry of the home advances
 it by one.

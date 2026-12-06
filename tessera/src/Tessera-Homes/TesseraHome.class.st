@@ -863,14 +863,12 @@ TesseraHome >> place: aDelivery kind: aKind key: aKeyDigest digest: aDigest [
 
 { #category : #queue }
 TesseraHome >> serveNext [
-	"Give the slot to the next state-dependent entry. Where the leader holds a request for an observation of publication, that entry is an observation unless the preceding one was (observePublication; §2.3, 'Within two entries'; TM5's slice 5e1). Where a tick was proposed while the last entry was unresolved, the work it may have made due takes the slot next (TesseraAttemptQueue takeWorkDue, takeDueWork; TM5's slice 5e5a). Otherwise serve the queue's first ready group, which leaves the queue (§6.2; §2.5 claim 2), giving up the staging place it held (§1.2 rule 8): its one entry — or the response of an attempt in progress that proposed none — answers every member, each by its digest; a leadership lost while its entry waits answers each as lostLeadershipResponseFor: says, an entry the voter's store has no room for as exhaustedResponseFor: says (§2.4). The record of the hold, released at the leader's timer's reading once the turn is over, is kept, naming the group's key (TesseraAttemptQueue noteHold:of:; TM5's slices 5d1 and 5e5b). The places free then go to the groups that wait for one (stageWaiting). Where no group is ready, a request is held and the last entry was an observation, a NoOp takes the slot (commitFiller). A crash point may end the turn before the replies."
+	"Give the slot to the next state-dependent entry. Where the leader holds a request for an observation of publication, that entry is an observation (observePublication), unless the preceding one was an observation and other work waits for the slot — a ready group, or work a tick may have made due — which then goes first (§2.3 L948, 'Within two entries': 'Where no other work waits, an observation follows an observation, and the leader makes no entry between them to make room for it'; TM5's slice 5e1; TESSERA v1.6 in slice 5l, which drops the NoOp the port committed between two observations at an idle home, finding 9). Where a tick was proposed while the last entry was unresolved, the work it may have made due takes the slot next (TesseraAttemptQueue takeWorkDue, takeDueWork; TM5's slice 5e5a). Otherwise serve the queue's first ready group, which leaves the queue (§6.2; §2.5 claim 2), giving up the staging place it held (§1.2 rule 8): its one entry — or the response of an attempt in progress that proposed none — answers every member, each by its digest; a leadership lost while its entry waits answers each as lostLeadershipResponseFor: says, an entry the voter's store has no room for as exhaustedResponseFor: says (§2.4). The record of the hold, released at the leader's timer's reading once the turn is over, is kept, naming the group's key (TesseraAttemptQueue noteHold:of:; TM5's slices 5d1 and 5e5b). The places free then go to the groups that wait for one (stageWaiting). A crash point may end the turn before the replies."
 	| group answers |
-	(queue publications isHolding and: [ lastWasPublication not ]) ifTrue: [ ^ self observePublication ].
+	(queue publications isHolding and: [ lastWasPublication not or: [ queue hasWorkDue not and: [ queue next isNil ] ] ]) ifTrue: [ ^ self observePublication ].
 	queue takeWorkDue ifTrue: [ ^ self takeDueWork ].
 	group := queue next.
-	group ifNil: [
-		queue publications isHolding ifTrue: [ self commitFiller ].
-		^ self ].
+	group ifNil: [ ^ self ].
 	queue remove: group.
 	answers := [ [ self responsesFor: group ]
 			on: TesseraLeadershipLost
@@ -2389,17 +2387,6 @@ TesseraHome >> observePublication [
 ]
 
 { #category : #publication }
-TesseraHome >> commitFiller [
-	"The leader holds a request for an observation of publication, its last slot entry was an observation and no group is ready: a NoOp takes the slot, so that the next entry can be the observation (finding F-5e-1 of the TESSERA session: §2.3 forbids two observations in a row and bounds them to one for every two state-dependent entries, so an idle home would otherwise never answer). A leadership lost leaves the requests held, for the redirect of the next turn (redirectQueue; TM5's slice 5e1)."
-	[ self commitNoOp.
-		queue publications noteFiller ]
-		on: TesseraLeadershipLost, TesseraLogExhausted
-		do: [ :e |
-			leaderTerm := nil.
-			e return: nil ]
-]
-
-{ #category : #publication }
 TesseraHome >> publicationAnswerTo: aRequest [
 	"The answer of the observation just applied to aRequest: for each OID it names, in its order, what the state at this revision shows (publicationOf:), with this home, its lineage, timeline and revision (TesseraObservationAnswer); the answering machine's credential is attached on the way (TesseraWorld reply:delivery:replica:incarnation:; TM5's slice 5e1)."
 	^ TesseraObservationAnswer
@@ -2427,7 +2414,7 @@ TesseraHome >> hasWork [
 
 { #category : #publication }
 TesseraHome >> publicationReport [
-	"The leader's record of the requests for observations of publication it received: { received. observations made. requests replaced. fillers } (TesseraPublicationRequests report; TM5's slice 5e1)."
+	"The leader's record of the requests for observations of publication it received: { received. observations made. requests replaced } (TesseraPublicationRequests report; TM5's slice 5e1)."
 	^ queue publications report
 ]
 

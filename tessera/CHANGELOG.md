@@ -40,6 +40,14 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   a lagging replica, which the port's ran already, and moves those with a collected member to
   §7.5, not run. L2285's repeat, with an OID whose range the stager does not know, comes with
   slice 5m's routing by range reservation records.
+- **An observation follows an observation** (slice 5l; §2.3 L948, §7.2 L2274, L2275): where a home
+  holds a request, its last state-dependent entry was an observation and no other work waits (a
+  ready attempt, or work a tick made due), the next entry is the observation that answers it; the
+  NoOp the port committed between them at an idle home, as the fourteenth draft of v1.5 required
+  (finding 9), is gone, and with it the publication report's count of them. A new case,
+  `TesseraPublicationTest>>testARequestJustAfterAnObservationBeganIsAnsweredByTheNext` (L2275),
+  shows the second request answered by the very next entry; the thousand-key case (L2274) keeps
+  its bound with B's queue full. The history format says so; the oracle's rule follows apart (T27).
 
 ### Under the hood
 

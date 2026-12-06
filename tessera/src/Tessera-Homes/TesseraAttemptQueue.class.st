@@ -241,3 +241,9 @@ TesseraAttemptQueue >> useCacheOf: aByteCount [
 	"Keep a cache of verified objects and facts within aByteCount bytes from now on, none at 0 (TesseraHomeConfiguration cacheBytes; TM5's slice 5f)."
 	cache := TesseraStagingCache bytes: aByteCount
 ]
+
+{ #category : #serving }
+TesseraAttemptQueue >> hasWorkDue [
+	"Whether a tick proposed while an entry was unresolved may have made work due that takes the slot (noteWorkDue), without taking it as takeWorkDue does: other work that waits for the slot, which goes before an observation of publication that would follow another (TesseraHome serveNext; §2.3 L948; TESSERA v1.6, slice 5l)."
+	^ workDue == true
+]

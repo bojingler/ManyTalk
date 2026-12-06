@@ -131,10 +131,10 @@ batch reruns run in the model; the implementation keeps `maxBatch = 1`.
 - **L2259's cache of ranges** (above).
 - **TESSERA v1.6** (2026-12-05), in slices: 5k, L2281's added assertion (done) and L2285's repeat
   without a collection, which needs 5m's routing; 5l, an observation that follows an observation
-  where nothing else waits, the NoOp dropped; 5m, routing by range reservation records, a lookup's
-  range dropped when the floor refuses its answer, early shedding only for ranges the leader holds;
-  5n, fit on what staging counted, fact charges included; 5o, a status that names its answer alone
-  (`RetiredRequest`'s disposition from the retirement evidence), the entry type
+  where nothing else waits, the NoOp dropped (done); 5m, routing by range reservation records, a
+  lookup's range dropped when the floor refuses its answer, early shedding only for ranges the
+  leader holds; 5n, fit on what staging counted, fact charges included; 5o, a status that names its
+  answer alone (`RetiredRequest`'s disposition from the retirement evidence), the entry type
   `PublicationObservation`, and the failing-home cases under one group; 5p, what a rebuilt voter
   keeps of its vote; 5q, the dependency set of the own home's objects read, with a read set (hood
   item H10). The models and the oracle follow apart (T27).

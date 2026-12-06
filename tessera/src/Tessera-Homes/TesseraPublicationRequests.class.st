@@ -1,10 +1,10 @@
 "I am a home's leader's record of the requests for observations of publication it holds (TESSERA §2.3, 'Observations of publication'; TM5's slice 5e1), leader memory as the attempt queue that keeps me is: never logged, checkpointed or moved, and losing me loses no information, since a requester resends its request when the home's leadership changes.
 
-A request takes no queue position and is never QueueFull: held keeps only the latest request from each other home, requester -> { request. delivery. slot entries at its receipt. reading at its receipt. ticks at its receipt. positions the attempt queue held at its receipt } (§2.3, 'No queue'; hold:delivery:entries:positions:at:, which answers the delivery of the request it replaced, or nil). The leader's next observation takes them all (takeAll) and answers each from one entry (§2.3, 'Coalesced'). made counts the observations, and observations keeps the last 256 records { revision. requests answered. the most slot entries between a request's receipt and the observation. the most ticks between them. the fewest positions held at a receipt } (noteObservation:of:entries:), from which a run reports that an observation came within two of the home's state-dependent entries (§2.3, 'Within two entries'; §7.2 L2273, L2274), the ticks — which §2.3 does not count — apart, and that the queue was at its limit when each request came (L2273): ticks counts the ticks of the ledger the replica applied (noteTick, from TesseraHome applyTick:at:; TM5's slice 5e5a, L2273's repeat with commits slowed, so that the home appends ticks while an entry is unresolved). fillers counts the NoOps committed because the home held a request, its last slot entry was an observation and nothing else was ready (finding F-5e-1 of the TESSERA session: §2.3 forbids two observations in a row). report answers { received. made. replaced. fillers }."
+A request takes no queue position and is never QueueFull: held keeps only the latest request from each other home, requester -> { request. delivery. slot entries at its receipt. reading at its receipt. ticks at its receipt. positions the attempt queue held at its receipt } (§2.3, 'No queue'; hold:delivery:entries:positions:at:, which answers the delivery of the request it replaced, or nil). The leader's next observation takes them all (takeAll) and answers each from one entry (§2.3, 'Coalesced'). made counts the observations, and observations keeps the last 256 records { revision. requests answered. the most slot entries between a request's receipt and the observation. the most ticks between them. the fewest positions held at a receipt } (noteObservation:of:entries:), from which a run reports that an observation came within two of the home's state-dependent entries (§2.3, 'Within two entries'; §7.2 L2273, L2274), the ticks — which §2.3 does not count — apart, and that the queue was at its limit when each request came (L2273): ticks counts the ticks of the ledger the replica applied (noteTick, from TesseraHome applyTick:at:; TM5's slice 5e5a, L2273's repeat with commits slowed, so that the home appends ticks while an entry is unresolved). report answers { received. made. replaced }. Until TESSERA v1.6 (slice 5l) I also counted the NoOps the leader committed between two observations at an idle home; v1.6's L948 lets an observation follow another where no other work waits, and the leader makes no entry between them."
 Class {
 	#name : #TesseraPublicationRequests,
 	#superclass : #IdentityObject,
-	#instVars : [ 'held', 'received', 'replaced', 'fillers', 'made', 'observations', 'ticks' ],
+	#instVars : [ 'held', 'received', 'replaced', 'made', 'observations', 'ticks' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -22,11 +22,6 @@ TesseraPublicationRequests >> dropAll [
 { #category : #holding }
 TesseraPublicationRequests >> isHolding [
 	^ held notEmpty
-]
-
-{ #category : #reporting }
-TesseraPublicationRequests >> noteFiller [
-	fillers := fillers + 1
 ]
 
 { #category : #reporting }
@@ -49,7 +44,8 @@ TesseraPublicationRequests >> observationRecords [
 
 { #category : #reporting }
 TesseraPublicationRequests >> report [
-	^ { received. made. replaced. fillers } asReadOnlyCopy
+	"{ received. observations made. requests replaced } (the class comment)."
+	^ { received. made. replaced } asReadOnlyCopy
 ]
 
 { #category : #private }
@@ -57,7 +53,6 @@ TesseraPublicationRequests >> setEmpty [
 	held := Dictionary new.
 	received := 0.
 	replaced := 0.
-	fillers := 0.
 	made := 0.
 	observations := OrderedCollection new.
 	ticks := 0
