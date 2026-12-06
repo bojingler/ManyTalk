@@ -53,7 +53,11 @@
 //!   interpreted rate (0.2 µs an iteration), which T0's interpreter (a "10 µs" body 5.19 µs) and
 //!   the JIT (0.51 µs) left behind, so that the checks' ratios had drifted to shorter bodies. The
 //!   inline loop runs as one future the doit waits for (`inline_loop`): `manytalk run`'s step
-//!   budget counts the doit's own steps, and the JIT's L near 1 000 for 10 µs would spend it. With
+//!   budget counts the doit's own steps, and the JIT's L near 1 000 for 10 µs would spend it. So
+//!   the step budget no longer bounds the inline loop — the future's steps are not the doit's, and
+//!   `run` has no wall-clock limit —: its K × L iterations end by construction, L bounded by the
+//!   calibration (a step scales it a hundredfold at most, six probes at most, a calibration that
+//!   gives up printed `L*`), and a loop that did not end would run until the bench is stopped. With
 //!   `--warm` (slice WS-P2.1; ADR-022 J row 2) the release gate's three checks are measured warm
 //!   too, beside the cold rows: the doit's inline loop, then three operations in one process at
 //!   its top level, the first discarded and the median of the rest, on the section's worker
@@ -612,6 +616,20 @@ struct Calibration {
     probes: usize,
     /// The calibration's wall-clock time, ms, the processes' starts included.
     ms: f64,
+    /// Whether the last probe read the median within the tolerance; when not, the rows print
+    /// `L*`, the lines after the table say so and the bench says so on stderr.
+    converged: bool,
+}
+
+impl Calibration {
+    /// L as the tables print it: `L*` when the calibration did not converge.
+    fn shown(&self) -> String {
+        if self.converged {
+            self.l.to_string()
+        } else {
+            format!("{}*", self.l)
+        }
+    }
 }
 
 /// A probe's timed runs: each about this many ms of bodies of the nominal duration.
@@ -630,8 +648,12 @@ const CALIBRATION_PROBES: usize = 6;
 /// each), its bodies scaled up once or twice while its runs are too short to read on the image's
 /// millisecond clock; then L scaled by nominal / measured and probed again, until a probe of
 /// [`PROBE_MS`]-long runs reads the median within the tolerance, at most [`CALIBRATION_PROBES`]
-/// probes in all. The JIT compiles a method at its first activation (ADR-036 A.4), so each probe's
-/// untimed first run is warm-up enough. About half a second a body and worker count.
+/// probes in all; a calibration that gives up there is marked (`L*`, a note after the table and a
+/// line on stderr). The JIT compiles each block literal at its own first activation (ADR-036 A.4),
+/// so each timed run of a probe — like the g5 doit's inline loop, a literal of its own — pays its
+/// own compilation once, a cost of microseconds against its 50 ms, and the untimed first run warms
+/// what the runs share: the process, its worker, the image's pages and the doit method's code.
+/// About half a second a body and worker count.
 fn calibrate(cli: &Cli, flags: &[String], nominal_us: f64) -> Calibration {
     let started = Instant::now();
     let mut probes = 0;
@@ -662,11 +684,18 @@ fn calibrate(cli: &Cli, flags: &[String], nominal_us: f64) -> Calibration {
         us = probe(l, k, &mut probes);
         verified = true;
     }
+    let converged = verified && (us - nominal_us).abs() <= CALIBRATION_TOLERANCE * nominal_us;
+    if !converged {
+        eprintln!(
+            "family_costs: the {nominal_us} µs body did not converge in {probes} probes ({flags:?}):              L = {l} reads {us:.2} µs a body; its rows print L* (D171)"
+        );
+    }
     Calibration {
         l,
         us,
         probes,
         ms: started.elapsed().as_secs_f64() * 1e3,
+        converged,
     }
 }
 
@@ -756,7 +785,7 @@ fn scaling(cli: &Cli, args: &Args, conflict: bool) {
             // D171: L sized in the arm being read — this binary, this environment, n workers.
             let c = calibrate(cli, &flags(Some(n), None), nominal);
             sized.push((name, n, c));
-            let l = c.l;
+            let (l, shown) = (c.l, c.shown());
             let mut doits = Vec::new();
             if !conflict {
                 doits.push((
@@ -783,7 +812,7 @@ fn scaling(cli: &Cli, args: &Args, conflict: bool) {
             }
             for ((op, _), r) in doits.iter().zip(&t) {
                 println!(
-                    "| {name} | {n} | {op} | {} | {} | {}× | {l} | {} | {} |",
+                    "| {name} | {n} | {op} | {} | {} | {}× | {shown} | {} | {} |",
                     f1(r[0]),
                     f1(r[1]),
                     f2(r[0] / r[1]),
@@ -814,11 +843,16 @@ fn scaling(cli: &Cli, args: &Args, conflict: bool) {
 fn print_sized(sized: &[(&str, u32, Calibration)]) {
     for (name, n, c) in sized {
         println!(
-            "- {name}, {n} workers: L = {}; the probes' median {} µs a body ({} probes, {} ms)",
-            c.l,
+            "- {name}, {n} workers: L = {}; the probes' median {} µs a body ({} probes, {} ms){}",
+            c.shown(),
             f2(c.us),
             c.probes,
-            f1(c.ms)
+            f1(c.ms),
+            if c.converged {
+                ""
+            } else {
+                " — **not converged**: the median outside ±5 % after the last probe (D171)"
+            }
         );
     }
 }
@@ -953,16 +987,19 @@ fn warm_checks(
     let measured_before = sized.len();
     for &n in &warm_counts {
         // D171: each check's body sized as the cold rows' are, on n workers.
-        let ls: Vec<u64> = WARM_CHECKS
+        let cs: Vec<Calibration> = WARM_CHECKS
             .iter()
-            .map(|c| sized_for(cli, sized, c.body, c.nominal, n).l)
+            .map(|c| sized_for(cli, sized, c.body, c.nominal, n))
             .collect();
         let doits: Vec<(Vec<String>, String)> = WARM_CHECKS
             .iter()
-            .zip(&ls)
-            .map(|(c, &l)| {
+            .zip(&cs)
+            .map(|(c, cal)| {
                 let k = args.scaled(c.k);
-                (flags(Some(n), c.window), g5_warm(l, k, c.window.is_some()))
+                (
+                    flags(Some(n), c.window),
+                    g5_warm(cal.l, k, c.window.is_some()),
+                )
             })
             .collect();
         for (flags, doit) in &doits {
@@ -982,7 +1019,8 @@ fn warm_checks(
                 later.extend([v[2], v[3]]);
             }
         }
-        for ((c, (inline, first, later)), l) in WARM_CHECKS.iter().zip(samples.iter_mut()).zip(&ls)
+        for ((c, (inline, first, later)), cal) in
+            WARM_CHECKS.iter().zip(samples.iter_mut()).zip(&cs)
         {
             let (i, f, w) = (middle(inline), middle(first), middle(later));
             let row = cold
@@ -990,13 +1028,14 @@ fn warm_checks(
                 .find(|&&(b, workers, op, _)| b == c.body && workers == n && op == c.operation)
                 .map_or("-".to_string(), |r| format!("{}×", f2(r.3)));
             println!(
-                "| {} | {n} | {} | {} | {} | {}× | {}× | {row} | {l} | {} |",
+                "| {} | {n} | {} | {} | {} | {}× | {}× | {row} | {} | {} |",
                 c.check,
                 f1(i),
                 f1(f),
                 f1(w),
                 f2(i / f),
                 f2(i / w),
+                cal.shown(),
                 f2(i * 1e3 / args.scaled(c.k) as f64),
             );
         }

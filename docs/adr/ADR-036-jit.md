@@ -3391,9 +3391,11 @@ duration in the arm being read; the ratified numbers stay (8×, 7×, 5×) and th
 re-measured on the new candidate. **The slice**: `family_costs` (`scaling`, `conflict`, `--warm`)
 chooses L per body and worker count before the timed runs, in the same binary, `MANYTALK_JIT` and
 worker count, a few probes of about 50 ms runs (half a second or so a body), so that one body's
-median in the inline loop is the nominal duration within ±5 %; the quick runs on 15 workers chose
-L = 100, 977 and 9 921 with the JIT and 8, 100 and 1 000 without it, their rows' bodies 0.96 to
-102.4 µs of 1, 10 and 100 (−4 % to +4 %). The inline loop runs as one future the doit waits for,
+median in the inline loop is the nominal duration within ±5 %; the quick run on the slice's tip
+(`--quick`, 15 workers) chose L = 96, 962 and 10 081 with the JIT and 8, 96 and 1 000 without it,
+the probes' medians within ±5 % (0.96 to 100.00 µs); its rows' own inline loops — a sixteenth of K,
+about 60 ms on the millisecond clock — read the bodies at 0.96 to 104.0 µs, the 10 µs rows down to
+9.44 µs (9.28 in `conflict`): inside the guard's ±10 %, some outside the calibration's ±5 %. The inline loop runs as one future the doit waits for,
 since compiled code charges each instruction to the step budget (B.3), which counts the doit's own
 steps: at L = 1 000 the top-level loop exhausted it. `tools/baseline_check.py` (contract item 6)
 fails a 0.8 or later check whose recorded body lies outside its nominal ± 10 %, or that records no
