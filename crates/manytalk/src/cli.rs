@@ -182,8 +182,9 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
                             Windows, inside a transaction's attempt too, elsewhere interpreted;
                             a notice that the JIT is off where --jit on or MANYTALK_JIT=on asked
                             for it, or where a system it is built for refused it (ADR-036 C.1);
-                            beside --level0 (either form) nothing compiled and no code region
-                            (ADR-036 D.4 (b)); default MANYTALK_JIT, else on
+                            beside --level0 (either form) nothing compiled, no code region and
+                            no notice, --jit on included (ADR-036 D.4 (b)); default
+                            MANYTALK_JIT, else on
 "
 );
 

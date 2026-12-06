@@ -627,7 +627,9 @@ compiled (below).
   `--level0=broad` the session runs with no compiled code and no notice of its own — every
   process of a Level 0 session runs in Level 0's modes, which the JIT does not compile, or in an
   attempt, which runs interpreted under Level 0 —, and `MANYTALK_JIT_STATS` counts `compiled=0`;
-  since slice WS-J5a's review such a session makes no code region either (below).
+  since slice WS-J5a's review such a session makes no code region either (below), so it never
+  asks for one and gives no notice that the JIT is off, `--jit on` beside the flag included, on a
+  build that makes no JIT as on one that does.
 
 What it changes for a program: nothing it may observe — the answers, the exceptions and the step
 counts are the interpreter's (B.3) — but its speed. The JIT compiles on macOS on arm64 and, since
