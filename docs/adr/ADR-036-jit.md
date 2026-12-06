@@ -3366,4 +3366,6 @@ rule (no region), the benches' line naming the arm and the rest stay true either
    known limit on every parallel session's 64 MiB, `docs/claude-code.md`'s opening ("the JIT comes
    with more workers"), CONTRIBUTING's tenth release ("with the JIT on by default"), RESULTS.md's
    Method bullet, the benches' module docs and header text (`support::jit_setting`,
-   `tools/platform_study.py`'s `jit_setting`), mt-jit's description and ADR-002's amendment.
+   `tools/platform_study.py`'s `jit_setting`), mt-jit's description and ADR-002's amendment, and
+   SECURITY.md's bullet on compiled code ("Under the parallel executor the JIT writes machine
+   code"), which under a no-go speaks of `--jit on`.
