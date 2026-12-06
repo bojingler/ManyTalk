@@ -340,11 +340,14 @@ MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
 # --- The JIT's gates (ADR-036 B.8, B.11; slice WS-J1c) --------------------------------------------
 # The differential: the image suite, the stage-6 soak's selection over seeds 1..20 and
 # tools/level0_diff.py's workloads (the stage-7 and stage-8 gates' kinds over seeds 1..50) and rows
-# (E.5's rows' final states, Plain's whole state among them) under --parallel --jit on against the
+# (E.5's rows' final states, Plain's whole state among them, and since slice WS-J3b3 five rows
+# inside an attempt, D.3's mode: three loops in WS-J0A's form, stores into older objects and an
+# aborted attempt's restored state) under --parallel --jit on against the
 # reference executor's run above, the oracle (B.8), through tools/level0_diff.py's pairing: every
 # outcome and message equal once the seed prefix is dropped (ADR-022 F.2), every test of the whole
 # suite and of the soak's selection run, each run's JIT counting methods compiled and entries into
-# compiled code (MANYTALK_JIT_STATS), and each environment setting a run claims moving the count it
+# compiled code (MANYTALK_JIT_STATS) — since slice WS-J3b3 code compiled for attempts too
+# (`attempt_entries`) —, and each environment setting a run claims moving the count it
 # moves: the code budget its flushes, the exit stress its exits at nine in ten entries or more, GC
 # stress the collections it forced (`gc_stress`); a setting the binary reports ignored fails the
 # run, and a malformed option is the command line's usage error. Beside it each mechanism once, not every
@@ -471,7 +474,11 @@ else
     # at 1M its flushes number in the tens of thousands, at the 64M default one or two, so 1 000
     # tells a lost budget (the review of ee8c30a9, finding 1), the exit stress exits at 0.999 of
     # the entries, so 0.9 tells it reached them (the re-review of ae6551b6), and GC stress in both
-    # lanes that claim it forced collections; the soak ran its whole selection.
+    # lanes that claim it forced collections; the soak ran its whole selection. Since slice
+    # WS-J3b3 each of the four suites' runs entered code compiled for attempts (ADR-036 D.3:
+    # `attempt_entries`): their transaction suites run `InAttempt` code, so a count of 0 tells
+    # attempts run interpreted — the mode's arm of `run_for` lost, its compilation refused —,
+    # whose agreement with the oracle would say nothing of that code.
     status=0
     python3 -B tools/level0_diff.py results \
         --complete-pair "$check_dir/reference.json" "$jit_dir/parallel.json" \
@@ -482,6 +489,10 @@ else
         --jit-count "$jit_dir/stress.stats" flushes 1000 --jit-count "$jit_dir/stress.stats" exit_stress 1 \
         --jit-ratio "$jit_dir/stress.stats" exit_stress entries 0.9 \
         --jit-count "$jit_dir/stress.stats" gc_stress 1 --jit-count "$jit_dir/verify.stats" gc_stress 1 \
+        --jit-count "$jit_dir/parallel.stats" attempt_entries 1 \
+        --jit-count "$jit_dir/stress.stats" attempt_entries 1 \
+        --jit-count "$jit_dir/verify.stats" attempt_entries 1 \
+        --jit-count "$jit_dir/soak.stats" attempt_entries 1 \
         || status=$?
     if [[ $status -ne 0 ]]; then
         jit_failed+=(pairing)
