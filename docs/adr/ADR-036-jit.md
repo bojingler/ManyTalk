@@ -3095,4 +3095,9 @@ worker (`attempt_entries=49 959`, `helper_stores=2 266`), both counts required a
 stress (`check.sh`'s stress lane: `MANYTALK_JIT_STRESS=exit`, a 1M code budget,
 `MANYTALK_GC_STRESS=10000`, `--gc-frozen-code off`, at the default): every outcome the oracle's,
 `flushes=45 172`, `exit_stress/entries` 0.999, `gc_stress=2 558`, `attempt_entries=4 944 987`,
-`attempt_compiled=14 564`, `helper_stores=2 779`.
+`attempt_compiled=14 564`, `helper_stores=2 779`. `scripts/check.sh` whole on the third commit
+(00:38 to 01:18): every gate passed (the assemblers' golden checks skip there, none installed; they
+ran on the release machine), its JIT lanes entering `InAttempt` code in each — `attempt_entries`
+65 621 in the differential at the default, 552 283 in the soak's selection, 4 934 043 under the exit
+stress, 112 442 under the verifying binary with GC stress —; then `manytalk --test jit` in release,
+4 of 4. The directory was removed afterwards, nothing left running.

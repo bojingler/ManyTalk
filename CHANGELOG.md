@@ -236,7 +236,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   suite with `--jit on` paired with `--reference` by `tools/level0_diff.py`, every outcome the
   oracle's at 63 workers and at one, `InAttempt` code entered (62 483 and 49 959 entries); and the
   exit stress with GC stress, every outcome the oracle's (4 944 987 `InAttempt` entries, 45 172
-  flushes).
+  flushes). `scripts/check.sh` whole there passed, `InAttempt` code entered in each of its JIT
+  lanes.
 
 ### Changed
 
