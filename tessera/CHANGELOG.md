@@ -116,9 +116,11 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   profile `MT-P0-1` is at version 3: its difference 4 (no read set) is gone. New cases:
   TesseraHomeTest's 'tests - dependencies' (each object read once; an object stored into, and
   one the turn publishes; a rejection's set; the bound), TesseraGroupRecoveryTest's read-only
-  dependency at another version. The bound's case publishes 9,999 objects in one turn, about
-  0.8 ms an object in the image, which passes the reference executor's step budget: it is skipped
-  there and runs in the image and under `--parallel`.
+  dependency at another version. The bound is the configuration's `dependencySet`, the
+  profile's unless a run scales it (`withDependencySet:`), and the bound's case scales it to 100:
+  at 10,000 it would publish 9,999 objects in one turn, about 8 s in the image, past a test's
+  step budget under `manytalk test`. A turn's versions are now put in order from the table's own
+  order of OIDs (`TesseraHomeTable inOidOrder:`), not sorted by their bytes.
 - **The history format's version 5** (slice 5q): version 4's layout for every shape, one home in
   one group included; a `mutationCompletion` carries its `dependencies`, `{oid, version}` each;
   an observation of publication is an entry of type `publicationObservation`; and

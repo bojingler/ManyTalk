@@ -178,9 +178,10 @@ the expected versions of the objects it changed alone, and charged the dependenc
 declared, since the runtime kept no read set (the profile's difference 4); slice 5q records the
 turn's dependency set, each published object of its home it read, tested or stored into, with the
 version it read, charges it, refuses a set past 10,000 objects (L567, L905, L3268, L2174), and has
-every replica check it; the history format's version 5 carries it. The case at that bound
-publishes 9,999 objects in one turn and runs in the image and under the parallel executor alone:
-the reference executor's step budget is less than that publication costs. The
+every replica check it; the history format's version 5 carries it. The case at that bound runs
+with the bound scaled to 100 objects, which a run may do and reports (the configuration's
+`dependencySet`): at 10,000 it would publish 9,999 objects in one turn, past a test's step budget.
+The
 findings against the specification's text that the branch has sent to the administrator, and the
 administrator's answers,
 are listed in the design record (ADR-T01).

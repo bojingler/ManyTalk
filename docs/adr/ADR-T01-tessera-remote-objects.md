@@ -3330,7 +3330,9 @@ not a layer's; and the JIT test counts the `InAttempt` entries, which stop at `r
   never owned reads. Recording costs nothing measurable: the shop's turns take the same steps
   under the reference executor and `--parallel` with and without it, and a turn that reads 10,000
   published objects takes about 0.56 s in the image, its set's checksums and ordering included.
-  The cost the bound's case meets is publication's (about 0.8 ms an object), not the read set's.
+  The cost the bound's case meets is publication's (about 0.8 ms an object), not the read set's,
+  so the case scales the bound, the configuration's `dependencySet` (`withDependencySet:`), to
+  100 objects, as gate runs scale `k` and the queue.
 - **The history format's version 5** (slice 5q). Version 4's layout for every shape; a
   `mutationCompletion` carries `dependencies`; an observation of publication is typed
   `publicationObservation`, which versions 3 and 4 write as `strictObservation`. The checker reads

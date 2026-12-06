@@ -141,9 +141,11 @@ batch reruns run in the model; the implementation keeps `maxBatch = 1`.
   5, which carries it and types `publicationObservation` (done). The models and the oracle follow
   apart (T27).
 - **The cost of a publication**: a turn that publishes 9,999 objects takes about 8 s in the image
-  (0.8 ms an object, linear) and passes the reference executor's step budget, so the dependency
-  bound's case runs only in the image and under `--parallel` (slice 5q). Where the time goes, and
-  what the encodings and the apply path could save, is to be measured.
+  (0.7 ms an object, linear), past a test's step budget, so the dependency bound's case scales the
+  bound (slice 5q). Measured apart for 2,500 small objects: building the versions about 86 µs an
+  object, encoding them 86 µs, decoding 124 µs, installing 82 µs, and a turn encodes and decodes
+  each more than once (the turn's entry, the log, the apply, the bytes kept). What the codec and
+  the apply path could save is to be measured.
 
 ## TM6: Phase 0c
 

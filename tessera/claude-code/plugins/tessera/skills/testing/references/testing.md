@@ -50,9 +50,11 @@ A turn's dependency set (§1.3 L567) is its transition's expected versions, `{ o
 each in the order of the OIDs; `TesseraHomeTest`'s `dependenciesOfLastTransition` answers them.
 Keep a case within the reference executor's step budget, 200 million steps a test with every
 actor's steps counted: a turn left running when the budget ends spends the next tests' budgets
-too. A case that cannot — the dependency bound's, which publishes 9,999 objects in one turn —
-skips there (`runsUnderTheReferenceStepBudget`, told by the virtual clock as `sleepsInRealTime`
-is, below) and runs in the image and under `--parallel`.
+too, and under `--parallel` the budget counts every step of the test's worker, which with two
+workers runs much of the home's work. Scale the bound, not the objects: the dependency bound's
+case opens its home with a bound of 100 (`reopenWithDependencySet:`, the configuration's
+`withDependencySet:`), where the profile's 10,000 would have one turn publish 9,999 objects, some
+8 s in the image.
 
 ## A simulated group
 

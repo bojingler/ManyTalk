@@ -146,8 +146,8 @@ TesseraHomeTable >> holdStorage: someObjects of: aCollection [
 
 { #category : #accessing }
 TesseraHomeTable >> inOidOrder: someObjects [
-	"someObjects, objects of the home, each once, in the order of their OIDs' bytes (objectsInOidOrder)."
-	^ (((someObjects collect: [ :each | oids at: each ]) asSet asArray) sorted: [ :a :b | TesseraRecords isBytes: a before: b ]) asArray collect: [ :oid | objects at: oid ]
+	"someObjects, objects of the home, each once, in the order of their OIDs' bytes (objectsInOidOrder), picked from my order where they are many (oidsInOrder:): a turn that publishes 10,000 objects sorted their OIDs by their bytes, some 70 million steps, until slice 5q."
+	^ (self oidsInOrder: (someObjects collect: [ :each | oids at: each ]) asSet) collect: [ :oid | objects at: oid ]
 ]
 
 { #category : #storage }

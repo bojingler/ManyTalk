@@ -788,11 +788,12 @@ TesseraHomeTest >> testAFullOutboxRefusesOnlyEffectProducingMutations [
 
 { #category : #'tests - outbox quota' }
 TesseraHomeTest >> testTheConfigurationCarriesTheBoundsOfAGateRun [
-	"A configuration starts with the profile's outbox quota and maxBatch (Appendix A: 32 MiB, 1) and with no cache of verified objects and facts (§1.2 rule 8; TM5's slice 5f); a gate run scales the first, and each copying method changes what it sets alone (copyWith:), the cache's room among them. maxBatch is carried as a parameter (§7.1), and a value other than 1 is refused: home batches (§1.2) are not built."
-	| scaled cached |
+	"A configuration starts with the profile's outbox quota and maxBatch (Appendix A: 32 MiB, 1), with no cache of verified objects and facts (§1.2 rule 8; TM5's slice 5f) and with the profile's bound of a dependency set (Appendix A L3268: 10,000; slice 5q); a gate run scales the first, and each copying method changes what it sets alone (copyWith:), the cache's room and the dependency set's bound among them. maxBatch is carried as a parameter (§7.1), and a value other than 1 is refused: home batches (§1.2) are not built."
+	| scaled cached bounded |
 	self assert: configuration outboxQuota equals: TesseraProfile outboxQuota.
 	self assert: configuration maxBatch equals: 1.
 	self assert: configuration cacheBytes equals: 0.
+	self assert: configuration dependencySet equals: TesseraProfile dependencySet.
 	scaled := (((configuration withOutboxQuota: 4096) withQueueOf: 8 groupsOf: 2) withRetirementAfter: 60000000 inclusionLag: 1000000) withMaxBatch: 1.
 	self assert: scaled outboxQuota equals: 4096.
 	self assert: scaled maxBatch equals: 1.
@@ -805,10 +806,15 @@ TesseraHomeTest >> testTheConfigurationCarriesTheBoundsOfAGateRun [
 	self assert: scaled blockSerials equals: configuration blockSerials.
 	self assert: scaled home equals: configuration home.
 	self assert: scaled manifest equals: configuration manifest.
+	self assert: scaled dependencySet equals: TesseraProfile dependencySet.
 	cached := scaled withCacheBytes: TesseraProfile stagingCacheBytes.
 	self assert: cached cacheBytes equals: TesseraProfile stagingCacheBytes.
 	self assert: cached outboxQuota equals: 4096.
 	self assert: (cached withOutboxQuota: 8192) cacheBytes equals: TesseraProfile stagingCacheBytes.
+	bounded := cached withDependencySet: 100.
+	self assert: bounded dependencySet equals: 100.
+	self assert: bounded cacheBytes equals: TesseraProfile stagingCacheBytes.
+	self assert: (bounded withOutboxQuota: 8192) dependencySet equals: 100.
 	self should: [ configuration withMaxBatch: 2 ] raise: Error
 ]
 
@@ -911,18 +917,22 @@ TesseraHomeTest >> testARejectedTurnRecordsItsDependencies [
 
 { #category : #'tests - dependencies' }
 TesseraHomeTest >> testADependencySetAtItsBoundCommitsAndOnePastIsRefused [
-	"Appendix A L3268, §7.2 L2174 (TESSERA v1.6; slice 5q): a dependency set of 10,000 objects — the shop, the Array it keeps and 9,998 items of it read — commits; with one item more the attempt is refused NotAdmitted(LimitExceeded(dependencySet)), and nothing is recorded against its key. The 9,999 items are published in one turn, which passes the reference executor's step budget: there the case is skipped (runsUnderTheReferenceStepBudget), and it runs in the image and under --parallel."
+	"Appendix A L3268, §7.2 L2174 (TESSERA v1.6; slice 5q): a configuration carries the profile's bound of 10,000 objects; a dependency set at the bound commits, and with one object more the attempt is refused NotAdmitted(LimitExceeded(dependencySet)), nothing recorded against its key. The bound is scaled to 100 here, as a run may scale it (reopenWithDependencySet:): the shop, the Array it keeps and 98 items of it read. At the profile's bound the case would publish 9,999 objects in one turn, some 8 seconds in the image and past a test's step budget under manytalk test."
 	| committed refused |
-	self runsUnderTheReferenceStepBudget ifTrue: [ ^ self skip: 'the reference executor''s step budget: publishing 9,999 objects in one turn passes it; the case runs in the image and under --parallel' ].
-	self assert: (self submit: #keepItems: with: { 9999 } token: 't1') isCommitted.
-	committed := self submit: #sumOfKeptItems: with: { 9998 } token: 't2'.
+	self assert: TesseraProfile dependencySet equals: 10000.
+	self assert: configuration dependencySet equals: TesseraProfile dependencySet.
+	self reopenWithDependencySet: 100.
+	self assert: configuration dependencySet equals: 100.
+	self assert: (self submit: #keepItems: with: { 99 } token: 't1') isCommitted.
+	committed := self submit: #sumOfKeptItems: with: { 98 } token: 't2'.
 	self assert: committed isCommitted.
-	self assert: committed result equals: 9998.
-	self assert: self dependenciesOfLastTransition size equals: TesseraProfile dependencySet.
-	refused := self submit: #sumOfKeptItems: with: { 9999 } token: 't3'.
+	self assert: committed result equals: 98.
+	self assert: self dependenciesOfLastTransition size equals: 100.
+	refused := self submit: #sumOfKeptItems: with: { 99 } token: 't3'.
 	self assert: refused kind equals: #notAdmitted.
 	self assert: refused text equals: #'LimitExceeded(dependencySet)'.
-	self assert: (self lookUp: #sumOfKeptItems: with: { 9999 } token: 't3') kind equals: #unrecorded
+	self assert: (self lookUp: #sumOfKeptItems: with: { 99 } token: 't3') kind equals: #unrecorded.
+	self assert: (self submit: #sumOfKeptItems: with: { 98 } token: 't2') receipt equals: committed receipt
 ]
 
 { #category : #'tests - dependencies' }
@@ -945,10 +955,10 @@ TesseraHomeTest >> testAnObjectStoredIntoIsADependencyAndOnePublishedIsNot [
 ]
 
 { #category : #helpers }
-TesseraHomeTest >> runsUnderTheReferenceStepBudget [
-	"Whether this runs under manytalk test's reference executor, whose step budget for a test (200 million, every actor's steps counted) is less than a publication of 9,999 objects in one turn costs (slice 5q: about 0.8 ms an object in the image): told by its virtual clock, on which a sleep with nothing else to run ends at once (TesseraNodeLoopTest sleepsInRealTime); the image and the parallel executor sleep on the monotonic clock."
-	| began |
-	began := SystemClock monotonicMillis.
-	SystemClock sleepMillis: 50.
-	^ SystemClock monotonicMillis - began < 40
+TesseraHomeTest >> reopenWithDependencySet: aCount [
+	"Replace the test's home by one over a fresh log, its configuration the same but for a dependency set's bound of aCount objects, as a run may scale it (TesseraHomeConfiguration withDependencySet:; Appendix A L3268): the same home, reservations and root."
+	configuration := configuration withDependencySet: aCount.
+	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
+	home := TesseraHome spawnWith: configuration log: log.
+	rootRef := self ask: home to: #open
 ]
