@@ -92,8 +92,8 @@ each):
   its time before J3b and the compiler inside one 0.53, so the JIT gains inside an attempt 3.2×
   and 1.9× against 3.5× and 2.0× outside; outside attempts nothing moved (1.000 and 1.005). An
   empty transaction is 1.07 of its time (an entry into compiled code and an exit each attempt),
-  and a shared write outside attempts 1.06, where both builds count the same work; that row was
-  read at one layout above the floor and is read again at both layouts in J5's hold.
+  and a shared write outside attempts 1.06, where both builds count the same work; read again
+  quietly at both layouts in J5's first hold, it is 1.004 and 1.025, a swing of the layout.
 - **The candidate for 0.8.0** (WS-J5a): the JIT on by default wherever the parallel executor runs
   (`--parallel`, `--workers N`), `--jit off` the opt-out; every command's default executor stays
   the reference executor, so a plain `run`, `test`, `serve` or `mcp` stays interpreted, and a
@@ -102,6 +102,12 @@ each):
   fixpoint, the statement); the version is 0.8.0. On the administrator's Windows machine, with the
   JIT on, `Plain` takes 0.30 of its time, the compiler 0.52, and inside an attempt 0.33 and 0.54
   (WS-W7), as on the release machine.
+- **The §34.4 checks' bodies sized by duration** (WS-J5b, D171): the three ratified checks' bodies
+  were fixed iteration counts, which T0 and then the JIT shortened (a "10 µs" body took 5.2 µs
+  interpreted and 0.5 µs compiled), so the checks read 2.55×, 2.00× and 0.34× with the JIT on in
+  J5's first hold, no regression among them. Each body is now sized to its nominal 10 µs or 100 µs
+  in the arm being read, the ratified numbers unchanged, and `tools/baseline_check.py` refuses a
+  check whose body strays by more than 10 %.
 - **Level 0 stays interpreted under the JIT** (WS-J4, D164 (3)): `--level0` beside `--jit on` runs
   no compiled code, recorded with two tests that read the JIT's own counts at zero.
 - **Fixes:**
@@ -134,7 +140,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | the candidate on `main` (WS-J5a, WS-W7); both gates and the baseline next | the administrator's go/no-go and the release (D164 (2)) |
+| 1 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | the candidate on `main` (WS-J5a, WS-W7, WS-J5b); both gates and the baseline next | the administrator's go/no-go and the release (D164 (2)) |
 | 2 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
 | 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
 | 4 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
