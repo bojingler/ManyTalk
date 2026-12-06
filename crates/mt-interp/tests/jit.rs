@@ -881,11 +881,12 @@ fn a_step_limit_ends_an_attempt_that_runs_compiled_code() {
 /// `Interpreter::run_in_attempt` enters no compiled code while the record is on. Attempts read
 /// forty objects' instance variables through an accessor: one that never records (the control: its
 /// loop runs compiled where the JIT compiles attempts, arm64 here); two that ask first and then
-/// loop 300 and 3 000 times, whose `InAttempt` entries are the same few — those before the send
-/// (2, and 4 under the exit stress), whatever the loop's length —; and one that runs the loop compiled, then asks and runs it twice
-/// more. Every recording answer is complete, in order, as with the JIT off: compiled code's inline
-/// loads would have left the forty out. Main's review of the slice asked for the entry count, so
-/// that a later change that lets compiled code in cannot silently drop reads.
+/// loop 300 and 3 000 times, whose `InAttempt` entries are the same few — those before the send (2,
+/// and 4 under the exit stress), whatever the loop's length —; and one that runs the loop compiled,
+/// then asks and runs it twice more. Every recording answer is complete, in order, as with the JIT
+/// off: compiled code's inline loads would have left the forty out. Main's review of the slice
+/// asked for the entry count, so that a later change that lets compiled code in cannot silently
+/// drop reads.
 #[test]
 fn a_recording_attempt_runs_interpreted_and_records_every_owned_read() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);

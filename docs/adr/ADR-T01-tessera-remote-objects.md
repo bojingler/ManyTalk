@@ -3220,6 +3220,101 @@ now only `deploying.md` said not to.
   as it was given, as `data_directory`'s errors do.
 
 
+
+## Implementation notes of slice tessera-hood-readset (H14, the read set of an attempt; 2026-12-06 04:00 to 05:30)
+
+TESSERA v1.6 §1.3 (L567) makes a turn's dependency set each published object of the turn's own
+home that it read, tested or stored into, counted once and charged 32 bytes toward the transition
+bound; Appendix A bounds it at 10,000 objects. The port knew what a turn stored into (H2) but not
+what it read: the runtime keeps no read set of actor-owned storage (the profile's difference 4).
+The administrator decided on 2026-12-05 (the v1.6 port impact, item 2) to keep a read set of the
+own home's objects only, which the home maps to its published objects as it maps
+`writtenObjects`. Built on the slice's branch from `TESSERA` a961776d in main's areas
+(mt-authority, mt-process, mt-interp, mt-tx, Kernel-Transactions), so it stays on the branch until
+the merge (T4, T29). Main reviewed the ADR-019 text (B.3, C.1, C.2, a new C.12, M, O) before the
+build had gone far, found the design sound and asked for three changes, all made: C.12 says that
+compiled `InAttempt` code exists in both backends (main's WS-J3b2 compiles it on x86-64 too and
+removes `mt_jit::COMPILES_IN_ATTEMPT`); C.12's lifetime says the recording flag is the attempt's,
+not a layer's; and the JIT test counts the `InAttempt` entries, which stop at `recordReads`.
+
+- **The surface** is the session's proposal: `Transaction recordReads` (row
+  `transactionRecordReads`) and `Transaction readObjects` (row `transactionReadObjects`), process
+  state and transactional, in `writtenObjects`' category. `recordReads` is idempotent and answers
+  nil; only the attempt's end ends recording, so a turn's application code cannot hide its reads.
+  It answers through `Step::ModeSwitch` the first time, which is what lets compiled code go (the
+  JIT below). `readObjects` is a snapshot in the order of first reads, allocated as
+  `writtenObjects`' Array is, so reading the answer records nothing.
+- **The hook.** The barrier already makes every owned load itself, so the hook sits there:
+  `AccessMode::read_owned(heap, tag, oop)`, a default method that does nothing and is
+  `#[inline(always)]`, called in the `Admit::Owned` arms of `read_slot`, `read_byte`, `read_word`
+  and `read_bytes`, and in `resolve_object_in` for a whole-object read admitted as owned on the
+  fast path or the slow one (the owner's, a lease's, a range's verdict) — the choke point of the
+  primitives' bulk reads (`shallowCopy`, `asReadOnlyCopy`, a graph a primitive authorizes, the
+  byte primitives). `Plain` and the speculative mode keep the default, so ordinary execution's
+  code is unchanged. A primitive that reads an object after authorizing a write of it calls
+  `read_owned_trusted`; one does: `byteBufferReplaceFrom` copying within its receiver.
+- **What the attempt records.** `AttemptAccess::read_owned` tests the record's presence and its
+  flag — two predictable branches where the brief allowed one: the flag lives in the record, and
+  the mode reaches the record through an `Option` — and goes out of line to `record_owned_read`:
+  the last-object filter, then tag 1 (completed values and read-only identity objects, immutable
+  storage: C.9; staged objects of other homes are such values, and `asReadOnlyCopy`'s answer is
+  one), tag 0 and `Attempt::owns` pass without an entry (and set the filter), and anything else is
+  recorded. Broader Level 0's chain mode returns at once (`CHAIN`, a constant). The home marks its
+  frozen objects immutable in its own table only, so its published objects stay ordinary owned
+  storage, recorded when read.
+- **The record** (`mt_process::OwnedReads`, `Attempt::owned_reads`): the objects in first-read
+  order, a chain per identity hash and a map from the hash to the chain's head (one multiplication
+  as the hasher, std only). Identity hashes never change for an object outside the value branch,
+  and a value's completion inside an attempt meets only the attempt's own construction storage,
+  which is never recorded; so a moving collection leaves the index valid, and `trace` visits the
+  objects and forgets `last`, the one address kept. A layer's end forgets `last` too, since it may
+  lie in a discarded chunk. Growth by `try_reserve`; a failure answers `Conflict::Exhausted`
+  through the barrier's fault, which ends the attempt as F.6's witness exhaustion does.
+- **The catalogue of reads the barrier does not see** (ADR-019 C.12): an object's header (class,
+  size, format, identity hash, read-only bit) — its shape, fixed for a home's object across turns
+  that run in transactions, since no `become:` exists and `basicResize:` and code modification are
+  refused inside an attempt; `==` and `identityHash`; the interpreter's own reads of activations
+  and code (Contexts and outer temporaries, closures, methods, literals: `rt_slot`); sealed
+  bindings and `var` bindings; trusted reads after a write authorization (`byteBufferReplaceFrom`'s
+  self-copy told; the `StringBuilder` append's reads of its builder, which it writes, so
+  `writtenObjects` lists it); compiled code's inline loads and family members' reads, which do not
+  happen while recording. A "test" in §1.3's sense that is a class test or an identity test is
+  therefore not recorded; a test that reads a slot is.
+- **The JIT.** A recording attempt runs interpreted: `Interpreter::run_in_attempt` asks the
+  record's flag before choosing compiled `InAttempt` code. Giving compiled code the hook would have
+  changed both backends' code generation in main's JIT for one branch's use; only recording
+  attempts pay. The test removes the fallback by hand once: compiled code's inline loads then left
+  the forty objects out (`SubscriptOutOfBounds` in the test's check), so it guards the property.
+- **Families and Level 0.** While recording, `collectionRun` and `reductionRun` refuse with
+  `TransactionEffectError` before effect, as under a step limit, and `recordReads` inside a member
+  is refused: a member's record is handed in to its family, not to the parent's owned reads, and a
+  hand-in would order the members' first reads by their interleaving. A turn's evaluation runs
+  under a step limit, which refuses families already. Restricted Level 0 speculates outside
+  transactions only, the rows being guards there; broader Level 0's chain record is no
+  transaction's, so the rows do nothing there.
+- **Tests.** Rust: `mt-authority`'s barrier test (every owned read told to the mode with its tag,
+  writes and region-0 reads not, a refusal the read's fault, `Plain` unchanged); `mt-process`'s
+  three (dedup under a shared hash, a trace that moves the objects, a layer's end and a retry);
+  `mt-interp/tests/transactions.rs`'s four (exactly the owned objects read, under collector stress
+  too; collections every third allocation between the reads and 20,000 objects; a retry starts
+  without recording and an abort drops the record; the same answers and the family refusal under
+  four workers); `tests/jit.rs`'s (four attempts, the `InAttempt` entries equal and at most a
+  handful for 300 and 3,000 iterations after `recordReads`, above a hundred for the control);
+  `tests/executor.rs`'s (the bodies, without `mt-tx`'s rows); `mt-tx`'s counts (315 rows, 176
+  transactional). Corpus: `Kernel-Tests/TransactionReadObjectsTest` (18 tests) with the fixtures
+  `TransactionReadObjectsFixture` (an actor's turn, instance variables) and
+  `TransactionReadObjectsWords` (a word object).
+- **Checks** (targeted, D137; no full check): `cargo fmt --check`; clippy (`--all-targets`, `-D
+  warnings`) for the four crates natively, for `x86_64-pc-windows-msvc` and with `--all-features`
+  for `aarch64-pc-windows-msvc`; rustdoc (`-D warnings`) natively and for
+  `x86_64-pc-windows-msvc`; the tests of `mt-authority`, `mt-process`, `mt-tx` and `mt-interp`
+  (every test binary); `-p mt-syntax --test corpus_syntax`; the image built (0 errors, 0
+  warnings) and `manytalk lint corpus` at 0; `TransactionReadObjectsTest` (18) under the
+  reference executor, `--parallel`, `--level0` and `--level0=broad`, and every kernel test class
+  matching `Transaction` (318 tests) under those and `--workers 2`; `docs_check` — all green.
+- **Left to the session:** the home's use (`TesseraHome`, its turns' dependency set) and
+  `tessera/docs/profile.md`'s difference 4.
+
 ## Implementation notes of TM5 (Phase 0b's staging, several homes; from 2026-12-04)
 
 TM5's design round (2026-12-04 07:00 to 07:55): the session read §1.2, §2.3, §2.5, §6.2, §7.1,

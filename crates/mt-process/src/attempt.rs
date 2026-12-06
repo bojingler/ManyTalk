@@ -222,9 +222,9 @@ pub struct ReadsExhausted;
 ///
 /// - **Deduplication** without an address-keyed table: a last-object filter catches a loop over one
 ///   object; behind it an index keyed by the object's **identity hash** — assigned at allocation
-///   and never changed but by a value's completion (ADR-001; C.7), which inside an attempt only
-///   the attempt's own construction storage meets, never recorded — chains the recorded objects
-///   of each hash, and a hit is confirmed against the recorded oop itself. A moving collection updates the
+///   and never changed but by a value's completion (ADR-001; C.7), which inside an attempt only the
+///   attempt's own construction storage meets, never recorded — chains the recorded objects of each
+///   hash, and a hit is confirmed against the recorded oop itself. A moving collection updates the
 ///   oops in place ([`trace`](Self::trace)) and leaves the index valid, so nothing is rebuilt; the
 ///   last-object filter, which holds an address, is forgotten at every trace and at every layer's
 ///   end ([`Attempt::pop_layer`]), the two moments an address can come to name another object.

@@ -291,7 +291,7 @@
 //! it sets the record's `owned_reads` recording (`mt_process::OwnedReads`, B.3 as amended), and
 //! from then on [`AttemptAccess`]'s `read_owned` — the hook the barrier calls on every read it
 //! admits as owned, and that `Plain` and [`SpeculativeAccess`] leave empty — records each object
-//! out of line ([`record_owned_read`]), leaving out tag 1, tag 0 and the attempt's own
+//! out of line (`record_owned_read`), leaving out tag 1, tag 0 and the attempt's own
 //! allocations; broader Level 0's chain mode never records. [`prim_transaction_read_objects`]
 //! answers `Transaction readObjects`, the recorded objects in the order of their first read. A
 //! recording attempt runs interpreted (`Interpreter::run_in_attempt`), since compiled `InAttempt`
@@ -1054,7 +1054,7 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
     /// ADR-019 C.12 as amended for ADR-T01 H14 (TESSERA; slice tessera-hood-readset): an owned
     /// read is recorded while the attempt's code asked for its owned reads (`Transaction
     /// recordReads`) — the record's presence and one load of its flag on this path, the rest out
-    /// of line ([`record_owned_read`]). Broader Level 0's chain mode never records (`CHAIN`, a
+    /// of line (`record_owned_read`). Broader Level 0's chain mode never records (`CHAIN`, a
     /// constant): its record is no transaction's, and `recordReads` begins nothing there.
     #[inline(always)]
     fn read_owned(&mut self, heap: &Heap, tag: mt_core::Tag, oop: Oop) -> Result<(), ModeFault> {
