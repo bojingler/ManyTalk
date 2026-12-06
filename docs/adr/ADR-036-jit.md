@@ -3069,8 +3069,9 @@ runs only with the JIT on; `mt-interp`'s change is `run_in_attempt`'s condition,
 already `true && …` (the same code) and on x86-64 gains arm64's test of the JIT's flag, one load and
 branch per attempt's quantum, never per step; `manytalk`'s is `--jit`'s help text. So arm64's
 flag-off path changed nowhere and no Mac readings are needed; x86-64's attempts' dispatch gains the
-one test arm64's has had since WS-J3b1 (its guard rows read, none flagged), and its readings with
-the JIT on and off belong to J3b3 and J5's visit.
+one test arm64's has had since WS-J3b1 (its guard rows read, none flagged), and its guard rows
+were read on the administrator's Windows machine (below, none flagged); the readings with the JIT
+on belong to J3b3 and J5's visit.
 
 **The checks on the release machine** (macOS on arm64; untimed): `mt-jit`'s 34 tests,
 `mt-interp --test jit`'s 14, `manytalk --test jit`'s 4, `manytalk`'s unit tests and its `cli` test;
@@ -3105,3 +3106,18 @@ ran on the release machine), its JIT lanes entering `InAttempt` code in each —
 65 621 in the differential at the default, 552 283 in the soak's selection, 4 934 043 under the exit
 stress, 112 442 under the verifying binary with GC stress —; then `manytalk --test jit` in release,
 4 of 4. The directory was removed afterwards, nothing left running.
+
+**The flag-off guard rows on Windows** (the integrator's word after the hand-back; the rule fixed at
+01:21 on 2026-12-06, before any number; RESULTS.md's section "J3b2: the flag-off guard rows on the
+administrator's Windows machine (WS-J3b2)"). J3b1's rows and rule — the reference executor's ten
+rows and `tx_costs`' rollback, detection and failures sections, a row above 1.03 at both layouts
+flagged — on main `6f22519c` against the slice's `99548681`, release builds of `git archive`s at L0
+and L1 in WS-W4's form, every command under `--jit off` and `MANYTALK_JIT=off`, medians of five,
+WS-W4's quiet rule (a floor below 1 %, a run read at 1 % or more run again). Two holds, 02:06:57 to
+02:56:54 and 03:36:18 to 04:33:42, each after 39 minutes of waiting for the floor, read every row:
+**no row flagged**. The ten rows read 0.926 to 1.022 of the base's, `Plain` 0.997 and 1.005 (`Float`
+at L1, 0.926, the base's L1 build slower than the other three); `tx_costs`' twins 0.945 to 1.042,
+the one above 1.03 a twin outside an attempt at one layout (`SharedStorage` read at L1; L0 1.006),
+the empty transaction inside 0.971 and 1.004. The directory was removed at 04:34, nothing left
+running. The readings' arms precede the fifth and sixth commits, which change a test and the records
+alone.

@@ -237,7 +237,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   oracle's at 63 workers and at one, `InAttempt` code entered (62 483 and 49 959 entries); and the
   exit stress with GC stress, every outcome the oracle's (4 944 987 `InAttempt` entries, 45 172
   flushes). `scripts/check.sh` whole there passed, `InAttempt` code entered in each of its JIT
-  lanes.
+  lanes. With the JIT off, J3b1's guard rows read there (the reference executor's ten rows and
+  `tx_costs`' attempts' sections, the slice against main at two layouts): no row above 1.03 at
+  both, `Plain` 0.997 and 1.005 (RESULTS.md's "J3b2: the flag-off guard rows on the
+  administrator's Windows machine (WS-J3b2)").
 
 ### Changed
 
