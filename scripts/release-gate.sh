@@ -148,10 +148,11 @@
 #   5. the baseline (E.6): python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md
 #      — the §34.4 baseline section with every category of E.1 filled, measured on an ancestor of
 #      HEAD with no change since to *.rs, Cargo.*, corpus/ or web/ (else "re-measure"), the two
-#      ratified numbers and the owner's target row (at least 5×, D38) as checks —; --with-benches
-#      reruns the regression rows (family_costs --only scaling --runs 3 --brackets off: the
-#      brackets nearly doubled the step, ADR-027's kit finding 7, ADR-028 M row 4d) on a quiet
-#      machine under the measuring lock;
+#      ratified numbers and the owner's target row (at least 5×, D38; 2.5× from 0.8 on, D172) as
+#      checks, binding with the JIT off from 0.8 on (D172) —; --with-benches reruns the
+#      regression rows (family_costs --only scaling --runs 3 --brackets off: the brackets nearly
+#      doubled the step, ADR-027's kit finding 7, ADR-028 M row 4d) on a quiet machine under the
+#      measuring lock, with MANYTALK_JIT=off, which baseline_check.py sets for the bench alone;
 #   6. the clean-machine quickstart (G.5 as amended): scripts/quickstart-check.sh — README.md's
 #      Quickstart block in a fresh clone at HEAD, the developer's CARGO_HOME read-only and
 #      offline, a fresh target/, 600 s for the build, 300 s for each of the two test lines (since
@@ -191,7 +192,9 @@
 # fault injection still runs under the parallel interpreter somewhere: check.sh builds no
 # fault-injection binary —, 2 fixpoint-jit-off, 3 statement-parallel-jit-off), and 3 jit-default
 # checks that the default ran. The gate unsets the JIT's settings at its start, so
-# that no setting of the caller's shell decides a run, the stage gates' included.
+# that no setting of the caller's shell decides a run, the stage gates' included. Step 5's rerun is
+# the exception: the §34.4 checks bind with the JIT off (D172), and baseline_check.py runs the
+# bench with MANYTALK_JIT=off.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_STATS

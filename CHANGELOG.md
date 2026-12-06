@@ -128,7 +128,18 @@ each with its SHA-256 beside it.
   the iterations per body before its timed runs, in the same binary, JIT setting and worker count,
   so that each body takes its nominal duration within ±5 %, and prints L and the body's measured
   duration beside each speed-up; `tools/baseline_check.py` fails a check from 0.8 on whose recorded
-  body lies outside its nominal ± 10 %. The criteria stay 8×, 7× and 5×.
+  body lies outside its nominal ± 10 %. The ratified criteria stay 8× and 7×; D38's, 5× by D171, is
+  2.5× for 0.8.0 by D172 (below).
+- **The §34.4 checks bind with the JIT off** (the administrator's go/no-go of ADR-036 F, D172;
+  slice WS-J5c). The JIT stays on by default. The release gate's three checks measure the runtime's
+  parallel machinery and bind with `MANYTALK_JIT=off`, the JIT-on readings recorded beside them: on
+  the candidate df19e2d0, 15 workers, the JIT off and on, G.5's 10 µs bodies outside a transaction
+  read 10.19× and 7.20× (at least 8×), Q.2's 100 µs bodies inside one 8.66× and 8.31× (at least
+  7×), D38's 10 µs bodies inside one 3.02× and 3.27×. From 0.8 on `tools/baseline_check.py` reads
+  each check's first number, the JIT-off arm's, the JIT-on arm's in parentheses beside it; its
+  `--with-benches` reruns the bench with `MANYTALK_JIT=off` and no other `MANYTALK_JIT*` setting,
+  and fails on the release machine a bench whose header names another arm. D38's check is 2.5× for
+  0.8.0 (known limits below).
 - The staged-conformance statement is ManyTalk 0.8's, its scope 0.7's: `StagedConformance current`
   answers the version `'0.8.0'`.
 - **The plugin's workflow skill says what a made-up `client` does** (the administrator,
@@ -213,6 +224,18 @@ each with its SHA-256 beside it.
 - **What the JIT's gates leave**: `scripts/check.sh` asks each JIT lane for at least one entry into
   compiled attempt code, which catches attempts run interpreted, not the loss of one kind of attempt
   among tens of thousands of entries.
+- **The §34.4 checks bind with the JIT off** (D172; above): they measure the runtime's parallel
+  machinery — its forks, transactions and joins —, and the JIT-on readings stand beside them as
+  data: a cost the JIT alone adds to a check's row shows there, not in the release gate's verdict.
+- **G.5's 10 µs bodies outside a transaction read 7.20× with the JIT on**, under the 8× that binds
+  the JIT off (10.19×; D172). Each `parallelCollect:` element starts interpreted, then pays six
+  helper sends and three entries into compiled code, about 0.9 µs more an element on one worker;
+  the JIT on against off reads 1.07 on 1 worker, 1.22 on 8, 1.34 on 12 and 1.35 on 15. It is not
+  compilation (the warm operations read the same) nor the efficiency cores. The entry cost per
+  element into compiled code is the next JIT slice.
+- **A parallel callback costs more with the JIT** (ADR-036 E.6): about 0.1 µs more an invocation,
+  1.2 to 1.3 times the JIT off's (`tx_costs g5`, the explicit scheduling overhead), above E.6's
+  1.05 for any row — the entry into compiled code and the exit, each invocation (D172).
 - **Which sends Level 0 tries follows the image's layout** (both forms; ADR-022 H.2, H.3), as in
   0.7: a method is tried only where its worker's predictor holds a record of it, in sets that two
   other methods' lessons can hold until one of them changes or `RuntimeDiagnostics
@@ -300,8 +323,14 @@ each with its SHA-256 beside it.
   controls the image; an authenticated user can spawn tasks and actors until the ledger and the
   actor table are full; an actor something still reaches, a busy actor and two actors in a request
   cycle stay; any code of the image may change the collector's settings at run time (D120); no TLS.
-- The regression check of 10 µs bodies inside one transaction is checked at 5× on the release
-  machine; the administrator's 8× target is closed (D46).
+- **D38's check, 10 µs bodies inside one transaction, is 2.5× for 0.8.0** on the release machine
+  (D172 as amended: the measured 2.93× with the JIT off, its runs 2.85 to 3.08×, less the margin D38
+  kept at 0.1, 5× under 6.04×); 5× stays the target of the tuning round, and the administrator's 8×
+  is closed (D46). Nothing regressed: T0 made an iteration outside a transaction 1.7 times cheaper,
+  not its cost inside one, so a 10 µs body (D171) now takes about 100 iterations where 0.7.0's took
+  50, and the operation inside the transaction follows L on both binaries; 0.7.0's own binary reads
+  4.28× at 100 iterations, and read 5.92× at 50 only because its slower interpreter filled 10 µs
+  with them.
 - A test of `mt-heap`'s, `auto_tests`'
   `a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers`, hung once
   under the machine's load and passed on its rerun: a race of the test, it seems, not yet looked

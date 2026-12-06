@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Check that the §34.4 baseline is present and measured on the tree being released (ADR-021 E.1,
 E.3, E.6, J.1 step 5; D37, question 3; D38; slice WS-D7.2; the warm numbers beside the checks,
-slice WS-P2.1, ADR-022 J row 2; the reshuffle beside them, slice WS-P4.1, ADR-026 C.2). The
-release gate's step 5.
+slice WS-P2.1, ADR-022 J row 2; the reshuffle beside them, slice WS-P4.1, ADR-026 C.2; the
+bodies' durations, D171, slice WS-J5b; the binding arm, the JIT off, and D38's 2.5× for 0.8,
+D172, slice WS-J5c). The release gate's step 5.
 
 The section's contract, which P1.1's pass and P1.3's release-candidate pass of
 ``crates/mt-conformance/benches/RESULTS.md`` satisfy:
@@ -32,8 +33,9 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    µs bodies inside one transaction`` (at least 7×, ADR-020 Q.2) and ``10 µs bodies inside one
    transaction`` (at least 5×: the owner's target of 8×, M4 parity by D37 question 3, was not
    reached, and by D38 the value measured after slice A11.4, 6.04×, is 0.1's check, less the
-   margin the ratified checks keep) —, the number being the first ``N.NN×`` of its ``measured``
-   cell. Each is reported as a check; a missing row or a number under its criterion fails. A
+   margin the ratified checks keep; at least 2.5× from 0.8 on, item 7) —, the number being the
+   first ``N.NN×`` of its ``measured`` cell. Each is reported as a check; a missing row or a
+   number under its criterion fails. A
    column whose header begins with ``warm`` (slice WS-P2.1; ADR-022 J row 2: ``family_costs
    --only scaling --warm``, three operations in one process, the first discarded) is reported
    beside each check, its first ``N.NN×``, and never checked: the criterion stays the cold
@@ -77,14 +79,36 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    (``--with-benches``) carry the same two columns (``| … | speed-up over the inline loop | L |
    body, µs | … |``) and are guarded alike: on the release machine a row outside its nominal ±
    10 %, or a table without the columns, fails; elsewhere it is reported as data.
+7. **The binding arm** (from 0.8 on, the section's version read as item 6 reads it; the
+   administrator's decision D172, ADR-036 F's go/no-go; slice WS-J5c): the JIT stays on by
+   default, and the checks, which measure the runtime's parallel machinery, bind with it off
+   (``MANYTALK_JIT=off``), the JIT-on readings recorded beside them. Such a section's checks table
+   writes each ``measured`` cell with the JIT-off arm's number first and the JIT-on arm's in
+   parentheses (``10.19× (7.20×)``): the criteria read the first ``N.NN×``, as item 4 says, and
+   item 6's guard reads every number of the ``body, µs`` cell, both arms'. The tool does not tell
+   the arms apart in the table — the column's header stays ``measured``, and a number's arm is the
+   convention's, as L1's parenthesis was by D62 —, so the section's text names them. D38's check
+   is **at least 2.5×** from 0.8 on (D172 as amended: 2.5× for 0.8.0 by D38's own rule, the
+   measured 2.93× with the JIT off less the margin D38 kept at 0.1, 6.04× to 5×; a known limit
+   whose cause ADR-021's and ADR-036's notes record; 5× stays the target of the tuning round);
+   sections before 0.8 keep 5×.
+   The bench's rerun runs in the binding arm (``--with-benches`` below), and a bench output whose
+   header names its JIT setting (``- JIT: `MANYTALK_JIT=off` …``, the line every spawning bench
+   prints since 0.8) names ``MANYTALK_JIT=off``: one naming another setting is not the binding
+   arm's, a failure on the release machine and data elsewhere; an output without the line is read
+   as before.
 
 ``--with-benches`` reruns the regression rows: ``cargo build --release -p manytalk`` and
-``cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling --brackets off``
-(G.5's program, medians of 3; unbracketed since slice WS-D9.3, the gate's choice — the brackets of
-ADR-027 C.2 nearly doubled the step, the kit's finding 7, ADR-028 M row 4d —, the section's quiet
-readings before and after it marking a disturbed run as before), on a quiet machine — total CPU usage (user + sys of the second sample of ``top -l 2
--n 0 -s 2``; elsewhere as ``tools/machine.py cpu`` reads it, on Windows every processor group's)
-below 5 %, the owner's rule, waited for up to ``--quiet-wait`` seconds — and under the
+``MANYTALK_JIT=off cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling
+--brackets off`` (G.5's program, medians of 3; unbracketed since slice WS-D9.3, the gate's choice —
+the brackets of ADR-027 C.2 nearly doubled the step, the kit's finding 7, ADR-028 M row 4d —, the
+section's quiet readings before and after it marking a disturbed run as before; the bench in the
+binding arm, the JIT off, item 7: ``MANYTALK_JIT=off`` in its environment and no other
+``MANYTALK_JIT*`` setting of the caller's inherited, since the release gate unsets the JIT's
+settings at its start and the rerun would otherwise read the shipped JIT-on arm against criteria
+that bind the JIT off), on a quiet machine — total CPU usage (user + sys of the second sample of
+``top -l 2 -n 0 -s 2``; elsewhere as ``tools/machine.py cpu`` reads it, on Windows every processor
+group's) below 5 %, the owner's rule, waited for up to ``--quiet-wait`` seconds — and under the
 measuring lock: the tool waits while the lock file exists (polling every 2 s), creates it with its
 pid inside, and removes it afterwards. The lock file is ``--lock FILE`` or ``$MT_MEASURING_LOCK``;
 without either no lock is taken. The bench's 15-worker rows give the same three numbers (window
@@ -111,7 +135,8 @@ import signal
 import subprocess
 import sys
 import time
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import machine as machine_facts
@@ -150,9 +175,15 @@ MACHINE_LINE = re.compile(r"^\*\*Machine:?\*\*:?")
 MACHINE_KEYS = ("hw.model", "hw.perflevel0.physicalcpu", "hw.perflevel1.physicalcpu")
 NOT_THE_RELEASE_MACHINE = "not the release machine (D39)"
 # Contract item 6 (D171; slice WS-J5b): a check's body within its nominal duration ± 10 %, bound
-# from 0.8 on.
+# from 0.8 on; contract item 7 (D172; slice WS-J5c) from 0.8 on too.
 BODY_TOLERANCE = 0.10
-GUARDED_FROM = (0, 8)
+FROM_0_8 = (0, 8)
+# Contract item 7 (D172): the bench's rerun runs in the binding arm, the JIT off, and its header's
+# JIT line (`support::jit_setting`, every spawning bench since 0.8: ``- JIT: `MANYTALK_JIT=off` for
+# every doit that states no `--jit` (ADR-036 F)``) says which arm ran.
+BENCH_JIT = {"MANYTALK_JIT": "off"}
+BENCH_JIT_LINE = re.compile(r"^-\s*(JIT:.*\S)")
+BENCH_JIT_OFF = re.compile(r"`MANYTALK_JIT=off`")
 # The version a section's heading opens with (``## ManyTalk 0.8: …``, ``## ManyTalk 0.8.1: …``),
 # never one named later in it (``…, compared with ManyTalk 0.7``).
 LEADING_VERSION = re.compile(r"^## ManyTalk (\d+)\.(\d+)(?:\.\d+)*:")
@@ -198,7 +229,7 @@ class OtherMachine:
 @dataclass(frozen=True)
 class Check:
     """One of the two ratified numbers or the check of the owner's target row (E.3; D37, question 3;
-    D38)."""
+    D38; from 0.8 on D172's criterion, ``D38_FROM_0_8``)."""
     key: str
     pattern: re.Pattern
     criterion: float
@@ -228,6 +259,14 @@ CHECKS = (
           5.0, "D38: 6.04× measured after slice A11.4, the owner's 8× not reached",
           "10 µs", "inside, window 16", 10.0),
 )
+# Contract item 7 (the administrator's decision D172 (2), 2026-12-06, amended at 20:58: "2.5×, by
+# D38's own rule"; slice WS-J5c): from 0.8 on D38's check is the measured value less the margin D38
+# kept at 0.1 (6.04× to 5×, about 0.83) — 0.8.0's candidate read 2.93× with the JIT off, its runs
+# 2.85 to 3.08× —, a known limit whose cause ADR-021's and ADR-036's notes record; 5× stays the
+# target of the tuning round. Sections before 0.8 keep 5×.
+D38_FROM_0_8 = replace(CHECKS[2], criterion=2.5,
+                       source="D172: 2.5× for 0.8.0, the measured 2.93× less D38's margin, a known "
+                              "limit; 5× the target")
 
 
 @dataclass
@@ -453,9 +492,11 @@ def check_categories(section: Section, report: Report) -> None:
 
 
 def check_recorded(section: Section, report: Report) -> None:
-    """Contract items 4 and 6: the two ratified numbers and the owner's target, as the section's
-    last checks table records them, and from 0.8 on each check's body durations in every checks
-    table of the section (D171: a table per arm is guarded whatever its order)."""
+    """Contract items 4, 6 and 7: the two ratified numbers and the owner's target, as the section's
+    last checks table records them, against the criteria that bind the section (D38's 2.5× from 0.8
+    on, D172), and from 0.8 on each check's body durations in every checks table of the section
+    (D171: a table per arm is guarded whatever its order)."""
+    checks = checks_for(section)
     found = []
     for header, rows in tables(section.body):
         names = [normalise(h) for h in header]
@@ -466,7 +507,11 @@ def check_recorded(section: Section, report: Report) -> None:
         report.fail("checks: no table whose first column is \"check\" with a column \"measured\"")
         return
     measured_at, warm_at, reshuffle_at, rows, _, _ = found[-1]
-    for check in CHECKS:
+    if from_0_8(section):
+        report.ok("checks: from 0.8 on the checks bind with the JIT off (D172): each check's number is "
+                  "the first N.NN× of its measured cell, the JIT-off arm's, the JIT-on arm's beside it in "
+                  "parentheses (the section's convention; the tool does not tell the arms apart)")
+    for check in checks:
         row = next((r for r in rows if check.pattern.search(normalise(r[0]))), None)
         if row is None or measured_at >= len(row):
             report.fail(f"recorded check {check.label()}: no row")
@@ -482,20 +527,21 @@ def check_recorded(section: Section, report: Report) -> None:
         verdict(report, f"recorded check {check.label()}", float(match.group(1)), check, beside)
     if guards_bodies(section):
         for index, (_, _, _, rows, body_at, l_at) in enumerate(found):
-            guard_table(report, rows, body_at, l_at, index, len(found))
+            guard_table(report, rows, body_at, l_at, index, len(found), checks)
 
 
 def guard_table(report: Report, rows: list[list[str]], body_at: int | None, l_at: int | None,
-                index: int, count: int) -> None:
+                index: int, count: int, checks: tuple[Check, ...] = CHECKS) -> None:
     """Contract item 6 over one checks table (``index`` of ``count`` in the section): its columns
-    ``L`` and ``body, µs``, and every check's row in it guarded (D171; §34.4, E.3, E.6)."""
+    ``L`` and ``body, µs``, and every check's row in it guarded (D171; §34.4, E.3, E.6), each check
+    labelled with the criterion that binds the section (``checks``)."""
     which = "the table" if count == 1 else f"checks table {index + 1} of {count}"
     if body_at is None or l_at is None:
         missing = " and ".join(name for name, at in (("\"L\"", l_at), ("\"body, µs\"", body_at)) if at is None)
         report.fail(f"checks: {which} has no column {missing}: from 0.8 on each check records the L "
                     "chosen and its body's measured duration (D171; §34.4, E.3, E.6)")
         return
-    for check in CHECKS:
+    for check in checks:
         row = next((r for r in rows if check.pattern.search(normalise(r[0]))), None)
         if row is None:
             if count > 1:
@@ -531,15 +577,30 @@ def l_column(names: list[str]) -> int | None:
     return next((i for i, name in enumerate(names) if i > 0 and L_HEADER.match(name)), None)
 
 
-def guards_bodies(section: Section) -> bool:
-    """Whether contract item 6 binds the section (D171): its heading opens with ManyTalk 0.8 or
-    later (``## ManyTalk 0.8: …``; a version named later in it is not read); or opens with no
-    version and names no milestone's base before M10 (``pass 1 (M7.0 base 4ff745d)``, the passes
-    before 0.1). Sections before 0.8 are read as before; any other heading is guarded."""
+def from_0_8(section: Section) -> bool:
+    """Whether the section is 0.8's or later, as contract items 6 and 7 read it (D171, D172): its
+    heading opens with ManyTalk 0.8 or later (``## ManyTalk 0.8: …``; a version named later in it is
+    not read); or opens with no version and names no milestone's base before M10 (``pass 1 (M7.0
+    base 4ff745d)``, the passes before 0.1), every section without a version since then being
+    written for 0.8 or later. Sections before 0.8 are read as before."""
     found = LEADING_VERSION.match(section.heading)
     if found is not None:
-        return (int(found.group(1)), int(found.group(2))) >= GUARDED_FROM
+        return (int(found.group(1)), int(found.group(2))) >= FROM_0_8
     return MILESTONE_BASE.search(section.heading) is None
+
+
+def guards_bodies(section: Section) -> bool:
+    """Whether contract item 6 binds the section (D171): from 0.8 on (``from_0_8``); any heading
+    that is neither a version before 0.8 nor a milestone's base before M10 is guarded."""
+    return from_0_8(section)
+
+
+def checks_for(section: Section | None) -> tuple[Check, ...]:
+    """The checks with the criteria that bind ``section`` (contract items 4 and 7): from 0.8 on
+    D38's at least 2.5× (D172 as amended), before 0.8 at least 5×; ``CHECKS`` without a section."""
+    if section is None or not from_0_8(section):
+        return CHECKS
+    return CHECKS[:2] + (D38_FROM_0_8,)
 
 
 def guard_body(report: Report, what: str, check: Check, cell: str, l_cell: str, binding: bool) -> None:
@@ -643,10 +704,15 @@ def check_commit(section: Section, repo: Path, report: Report) -> None:
 
 # --- the bench ---------------------------------------------------------------------------------
 
-def parse_bench(text: str, report: Report, binding: bool = True) -> None:
+def parse_bench(text: str, report: Report, binding: bool = True, checks: tuple[Check, ...] = CHECKS,
+                jit_off: bool = False) -> None:
     """The three checks from ``family_costs --only scaling``'s rows on 15 workers: verdicts on
     the release machine (``binding``); elsewhere data, each number reported beside the release
-    machine's criterion and nothing failing (contract item 5; D39)."""
+    machine's criterion and nothing failing (contract item 5; D39). ``checks`` carry the criteria
+    that bind the section (D38's 2.5× from 0.8 on); with ``jit_off`` (from 0.8 on, contract item 7,
+    D172) a header naming its JIT setting must name the binding arm, ``MANYTALK_JIT=off``."""
+    if jit_off:
+        check_bench_arm(text, report, binding)
     # Each row with the body and L columns of the last table header before it (contract item 6:
     # the bench's `- doit:` lines interrupt its tables, so a row's header is the last one seen).
     rows = []
@@ -660,7 +726,7 @@ def parse_bench(text: str, report: Report, binding: bool = True) -> None:
                 continue
             if len(cells) >= 6:
                 rows.append((cells, columns))
-    for check in CHECKS:
+    for check in checks:
         found = next(((r, c) for r, c in rows if r[0] == check.body and r[1] == "15"
                       and r[2].startswith(check.operation)), None)
         row, (body_at, l_at) = found if found is not None else (None, (None, None))
@@ -685,13 +751,34 @@ def parse_bench(text: str, report: Report, binding: bool = True) -> None:
         else:
             guard_body(report, what, check, row[body_at] if body_at < len(row) else "",
                        row[l_at] if l_at < len(row) else "", binding)
-    parse_bench_warm(text, report)
+    parse_bench_warm(text, report, checks)
     for line in text.splitlines():
         if "marked: CPU usage" in line:
             report.ok(f"bench: the bench marked the run (CPU usage of 5 % or more before or after it): {shorten(line.strip('_ '), 160)}")
 
 
-def parse_bench_warm(text: str, report: Report) -> None:
+def check_bench_arm(text: str, report: Report, binding: bool) -> None:
+    """Contract item 7 over a bench output (D172): the JIT line of its header (``- JIT:
+    `MANYTALK_JIT=off` …``, ``support::jit_setting``) names the binding arm, the JIT off; a line
+    naming another setting — ``MANYTALK_JIT=on``, or unset and so the default, on — is a failure on
+    the release machine (``binding``) and data elsewhere. An output without the line (a bench
+    before 0.8, a fixture) says nothing of its arm and is read as before."""
+    found = [m.group(1) for m in (BENCH_JIT_LINE.match(line.strip()) for line in text.splitlines()) if m]
+    if not found:
+        return
+    other = next((line for line in found if not BENCH_JIT_OFF.search(line)), None)
+    if other is None:
+        report.ok(f"bench: the binding arm ran, the JIT off (D172): {shorten(found[0], 120)}")
+        return
+    problem = (f"bench: the bench ran another arm than the binding one: \"{shorten(other, 120)}\"; from 0.8 "
+               "on the checks bind with the JIT off, MANYTALK_JIT=off (D172)")
+    if binding:
+        report.fail(problem)
+    else:
+        report.ok(f"{problem} — data on this machine, {NOT_THE_RELEASE_MACHINE}")
+
+
+def parse_bench_warm(text: str, report: Report, checks: tuple[Check, ...] = CHECKS) -> None:
     """The warm numbers of a ``scaling --warm`` output (its table "The checks warm": a first
     column ``check`` naming each check as ``CHECKS`` does, a column ``workers``, a column whose
     header begins with ``warm``), on 15 workers: reported beside the checks, never checked (D40,
@@ -702,7 +789,7 @@ def parse_bench_warm(text: str, report: Report) -> None:
         if not names or names[0] != "check" or warm_at is None or "workers" not in names:
             continue
         workers_at = names.index("workers")
-        for check in CHECKS:
+        for check in checks:
             row = next((r for r in rows if normalise(r[0]) == normalise(check.key)
                         and workers_at < len(r) and r[workers_at] == "15"), None)
             match = SPEED_UP.search(row[warm_at]) if row is not None and warm_at < len(row) else None
@@ -757,9 +844,21 @@ def release_lock(lock: Path) -> None:
         pass
 
 
+def bench_environment(base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The bench's environment (contract item 7; D172): ``base`` (the process's own by default)
+    less every ``MANYTALK_JIT*`` setting, with ``MANYTALK_JIT=off`` — the binding arm, whatever the
+    caller's shell holds or the release gate, which unsets the JIT's settings at its start, leaves:
+    the shipped default, the JIT on, is not the arm the checks bind."""
+    source = os.environ if base is None else base
+    environment = {key: value for key, value in source.items() if not key.upper().startswith("MANYTALK_JIT")}
+    environment.update(BENCH_JIT)
+    return environment
+
+
 def run_bench(repo: Path, lock: Path | None, quiet_wait: float, report: Report) -> str | None:
     """Rebuilds the release binary and runs the scaling section on a quiet machine under the
-    lock; answers the bench's output, or ``None`` when it could not run."""
+    lock, in the binding arm, the JIT off (``bench_environment``; contract item 7, D172); answers
+    the bench's output, or ``None`` when it could not run."""
     deadline = time.monotonic() + quiet_wait
     cpu = None
     while True:
@@ -785,8 +884,9 @@ def run_bench(repo: Path, lock: Path | None, quiet_wait: float, report: Report) 
         if build.returncode != 0:
             report.fail(f"bench: {' '.join(BUILD)} failed: {shorten(build.stderr.strip(), 300)}")
             return None
-        report.ok("bench: " + " ".join(BENCH))
-        bench = subprocess.run(BENCH, cwd=repo, capture_output=True, text=True)
+        report.ok("bench: the binding arm, the JIT off (D172): MANYTALK_JIT=off " + " ".join(BENCH)
+                  + " (no other MANYTALK_JIT* setting inherited)")
+        bench = subprocess.run(BENCH, cwd=repo, capture_output=True, text=True, env=bench_environment())
         sys.stdout.write(bench.stdout)
         if bench.returncode != 0:
             report.fail(f"bench: the bench failed with exit status {bench.returncode}: {shorten(bench.stderr.strip(), 300)}")
@@ -802,9 +902,10 @@ def run_bench(repo: Path, lock: Path | None, quiet_wait: float, report: Report) 
 
 def check(results: Path, repo: Path, *, bench_text: str | None = None,
           read_machine=this_machine) -> Report:
-    """Contract items 1 to 5 over ``results`` (and the bench's output when given), the machine
-    the tool runs on read by ``read_machine`` (``sysctl`` by default; a test's stand-in). The
-    report's ``binding`` says whether the checks bind here (item 5)."""
+    """Contract items 1 to 7 over ``results`` (and the bench's output when given, against the
+    criteria and the arm that bind the section, item 7), the machine the tool runs on read by
+    ``read_machine`` (``sysctl`` by default; a test's stand-in). The report's ``binding`` says
+    whether the checks bind here (item 5)."""
     report = Report()
     try:
         text = results.read_text(encoding="utf-8")
@@ -823,7 +924,8 @@ def check(results: Path, repo: Path, *, bench_text: str | None = None,
         check_recorded(section, report)
     report.binding = binding
     if bench_text is not None:
-        parse_bench(bench_text, report, binding)
+        parse_bench(bench_text, report, binding, checks_for(section),
+                    jit_off=section is not None and from_0_8(section))
     return report
 
 
@@ -835,7 +937,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default=str(ROOT), help="the git checkout whose HEAD is checked (default: this one)")
     parser.add_argument("--with-benches", action="store_true",
                         help="rerun family_costs --only scaling --runs 3 --brackets off on a quiet machine under the "
-                             "measuring lock")
+                             "measuring lock, in the binding arm: MANYTALK_JIT=off, no other MANYTALK_JIT* "
+                             "setting inherited (D172)")
     parser.add_argument("--bench-output", metavar="FILE", help="read a saved bench output instead of running the bench")
     parser.add_argument("--lock", metavar="FILE", default=os.environ.get("MT_MEASURING_LOCK"),
                         help="the measuring lock file (default $MT_MEASURING_LOCK; none when unset)")

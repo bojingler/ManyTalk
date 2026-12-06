@@ -121,7 +121,8 @@ D164 and D167 took it, with the JIT on by default under the parallel executor):
    results of steps 1 and 1b. The release gate runs on a machine with Chrome installed and a free
    `MT_DEVTOOLS_PORT` for the browser checks, and with `--with-benches` under the measuring lock
    `MT_MEASURING_LOCK`, so that the baseline's regression rows are measured again on a quiet
-   machine, step 5's rerun since M9 unbracketed (`--brackets off`; ADR-028 M row 4d); a rehearsal
+   machine, step 5's rerun since M9 unbracketed (`--brackets off`; ADR-028 M row 4d) and since 0.8
+   with the JIT off, the arm the checks bind (`MANYTALK_JIT=off`; D172); a rehearsal
    runs `--seeds 100`, and `--dry-run` lists the thirteen steps with their commands and limits
    (`docs/conformance.md`, "The release gate"). Since slice WS-K22 the gate runs the same steps in
    phases — the short ones first, then the three stage gates' runs and step 1d side by side (one
