@@ -167,3 +167,15 @@ TesseraStagingCase >> responseOn: someReplies after: someTicks [
 	self runFor: someTicks.
 	^ self responseOn: someReplies
 ]
+
+{ #category : #helpers }
+TesseraStagingCase >> closureBytesOf: anOid home: aHome [
+	"The bytes of the members of the home aHome's closure of anOid, as its replica on the case's leader supplies it to a fetch at the gate's bound; a member of another home is named, not supplied, and counts nothing here."
+	| replies bundle |
+	replies := SharedQueue new: 4.
+	(world request: #fetch:node:home:at:replyTo: withArguments: { { anOid. TesseraProfile gateStagedBytes. 0 } asReadOnlyCopy. self leader. aHome. self now. replies reference } asReadOnlyCopy) observation value.
+	self runFor: 100.
+	bundle := self responseOn: replies.
+	self assert: (bundle notNil and: [ bundle hasObjects ]) description: 'no closure: ' , bundle printString.
+	^ bundle members inject: 0 into: [ :sum :each | sum + each size ]
+]

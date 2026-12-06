@@ -72,6 +72,15 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   attempt that declares an object of no known range is not shed on its account (`TesseraProbeTest`).
   L2259: a key sent once B has published in a range reserved after A's leader cached B's first is
   looked up and commits.
+- **Fit on what staging counted, fact charges included** (slice 5n; §1.2 rule 6, L457; ADR-T01
+  finding 11): a staging whose count passes the staged-byte bound, a fact's charge as much as an
+  object's size, ends `NotAdmitted(LimitExceeded(stagedBytes))` before it fetches more, so that the
+  order in which sizes and facts arrive does not decide it. Before, a closure that filled the bound
+  to within less than a fact charge, beside a declared OID under which nothing is published, was
+  admitted once the observation's answer came after the closure. A new case,
+  `TesseraFetchWindowTest>>testAFactChargePastTheBoundIsRefusedLimitExceededInEitherOrder` (L2198),
+  reads a link of B that holds an object of a third home, so that B's answer arrives once before the
+  closure is staged and once after it; both attempts are refused.
 
 ### Under the hood
 

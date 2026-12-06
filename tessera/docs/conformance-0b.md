@@ -167,6 +167,10 @@ every home's first reservation, and the ranges the authority's answers named, wh
 caches — and looks up an OID that none holds; a rejection for an OID in no range names the turn's
 own home and the revision its evaluation read (L443). A rise of the floor that refuses a lookup's
 answer takes the range cached from it, and the OIDs routed by it are looked up again (L452, L2263);
-early shedding looks only at objects of a known range (L480). The findings against the
-specification's text that the branch has sent to the administrator, and the administrator's answers,
+early shedding looks only at objects of a known range (L480). Until slice 5n a fact's charge that
+took what staging counted past the staged-byte bound refused nothing, so a closure that filled the
+bound beside an OID under which nothing is published was admitted; slice 5n refuses it
+`LimitExceeded(stagedBytes)` in either order of the answer and the closure (L457, L2198). The
+findings against the specification's text that the branch has sent to the administrator, and the
+administrator's answers,
 are listed in the design record (ADR-T01).

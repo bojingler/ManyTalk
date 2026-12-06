@@ -1,4 +1,4 @@
-"The fetch window of a staging (TESSERA §1.2 rule 6, 'Evidence awaiting verification': 'An attempt's staging has at most the fetch window of replies unanswered or unverified at one time', the profile's 16; 'The bound': 'The limits of an attempt's fetches together never exceed it'; §7.2 L2280; TM5's slice 5e5c), on the ground of TesseraStagingCase: the case's home, B, supplies, and each test opens a further home that stages. The world's fetch log gives, for the fetches for reading (a limit above zero, so that the leader's probes, of limit zero, are left out), the most on their way at once and the most bytes their limits came to at once (windowOf:), and the arrival of the last reply to a fetch of some roots (lastReplyTo:); its observation log gives the time each request for observations was made (requestTimes), which the stager's leader's records of its requests name the attempts of (TesseraHome requesterRecords). A supplier that signs one member to a reply (#signEach) makes a closure of 182 objects take 182 fetches; a large object (TesseraShopFixture publishBlob:) does not fit a share of what a small bound has left; and the fault #holdFetchesOf holds back the fetch of one OID until #releaseFetchesOf."
+"The fetch window of a staging (TESSERA §1.2 rule 6, 'Evidence awaiting verification': 'An attempt's staging has at most the fetch window of replies unanswered or unverified at one time', the profile's 16; 'The bound': 'The limits of an attempt's fetches together never exceed it'; §7.2 L2280; TM5's slice 5e5c), and the bound on what staging counted, fact charges included (§1.2 rule 6, L457; §7.2 L2198; TESSERA v1.6, slice 5n), on the ground of TesseraStagingCase: the case's home, B, supplies, and each test opens a further home that stages; L2198's case opens one more, whose object B's link holds, so that the stager's closure reaches a third home (closureBytesOf:home:). The world's fetch log gives, for the fetches for reading (a limit above zero, so that the leader's probes, of limit zero, are left out), the most on their way at once and the most bytes their limits came to at once (windowOf:), and the arrival of the last reply to a fetch of some roots (lastReplyTo:); its observation log gives the time each request for observations was made (requestTimes), which the stager's leader's records of its requests name the attempts of (TesseraHome requesterRecords), and how many answers have come back (observationAnswers). A supplier that signs one member to a reply (#signEach) makes a closure of 182 objects take 182 fetches; a large object (TesseraShopFixture publishBlob:) does not fit a share of what a small bound has left; the fault #holdFetchesOf holds back the fetch of one OID until #releaseFetchesOf, and #holdObservations a home's requests for observations until #releaseObservations."
 Class {
 	#name : #TesseraFetchWindowTest,
 	#superclass : #TesseraStagingCase,
@@ -221,4 +221,44 @@ TesseraFetchWindowTest >> windowOf: someOids [
 			bytes := bytes max: (out inject: 0 into: [ :sum :limit | sum + limit ]) ].
 		(each at: 2) = #reply ifTrue: [ out removeKey: (each at: 3) ifAbsent: [ nil ] ] ].
 	^ { most. bytes }
+]
+
+{ #category : #helpers }
+TesseraFetchWindowTest >> observationAnswers [
+	"How many answers of observations of publication have come back so far (TesseraWorld observationLog, #answer)."
+	^ (self ask: #observationLog) inject: 0 into: [ :sum :each | (each at: 2) = #answer ifTrue: [ sum + 1 ] ifFalse: [ sum ] ]
+]
+
+{ #category : #tests }
+TesseraFetchWindowTest >> testAFactChargePastTheBoundIsRefusedLimitExceededInEitherOrder [
+	"§7.2 L2198 (TESSERA v1.6, slice 5n; §1.2 rule 6, 'The bound', L457: the fact charge of a fact that is to be staged establishes that a binding does not fit as a size does, 'so the order in which sizes and facts arrive does not decide it'): a further home D publishes a shelf X, and B a link R holding it, its key declaring X for reading. At a stager of one place whose bound holds R's closure, R and X, with their fact charges and one fact charge more but one byte, a key reads R beside an OID of B under which nothing is published. The stager awaits B once its fetches of B are answered, whether X, of D, is staged or not (§7.2 L2280). With B's observations held until X is staged, the answer's fact charge takes the count one byte past the bound; with X's fetches held until B's answer has arrived, the fact charge comes first, before the closure is staged, and X no longer fits what the bound has left. Both attempts are refused NotAdmitted(LimitExceeded(stagedBytes)), neither UnstagedDependency."
+	| other x replies response root unused bound stager after answers before |
+	other := self openStager: [ :each | each ].
+	x := (self submit: #publishLink:holding: with: { 1. nil } at: other token: 'x') result oid.
+	replies := self deliver: (Tessera attemptOn: target reading: { self standInOf: x } testing: #() requestId: (alice requestId: 'r') send: #publishLink:holding: withArguments: { 2. self standInOf: x } attempt: 1) toHome: configuration home.
+	response := self responseOn: replies after: 3000.
+	self assert: (response notNil and: [ response isCommitted ]) description: 'R was not published: ' , response printString.
+	root := self standInOf: response result oid.
+	self runFor: 1000.
+	unused := (self unpublishedOfB: 1) first.
+	bound := (self closureBytesOf: root oid home: configuration home) + (self closureBytesOf: x home: other first home) + (3 * TesseraProfile factCharge) - 1.
+	stager := self openStager: [ :each | each withStagedBytes: bound places: 1 deadline: self deadlineMicros ].
+	self fault: { #holdObservations. configuration home } asReadOnlyCopy.
+	after := self at: stager send: #labelOf: with: { root } reading: { root. unused } testing: #() token: 'after' attempt: 1.
+	self assert: (self run: [ self repliedRoots includes: x ] within: 600) description: 'X was not fetched'.
+	self runFor: 100.
+	self assert: after size equals: 0.
+	self fault: { #releaseObservations. configuration home } asReadOnlyCopy.
+	self assert: (self run: [ after size > 0 ] within: 1000) description: 'the first attempt was not decided'.
+	self assert: (self responseOn: after) isRefused: #'LimitExceeded(stagedBytes)'.
+	self assert: ((self at: stager ask: #placeHolds) last at: 9) equals: bound + 1.
+	answers := self observationAnswers.
+	self fault: { #holdFetchesOf. x } asReadOnlyCopy.
+	before := self at: stager send: #labelOf: with: { root } reading: { root. unused } testing: #() token: 'before' attempt: 1.
+	self assert: (self run: [ self observationAnswers > answers ] within: 600) description: 'B was not awaited while X was held'.
+	self assert: before size equals: 0.
+	self fault: { #releaseFetchesOf. x } asReadOnlyCopy.
+	self assert: (self run: [ before size > 0 ] within: 1000) description: 'the second attempt was not decided'.
+	self assert: (self responseOn: before) isRefused: #'LimitExceeded(stagedBytes)'.
+	Transcript show: 'a fact charge past the bound, L2198, bound ' , bound printString , ' bytes: B''s answer after the closure and before it, LimitExceeded(stagedBytes) both'; cr
 ]

@@ -240,7 +240,10 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   `{ #holdFetchesOf. oid }` holds back every stager's fetch of that root until
   `{ #releaseFetchesOf. oid }`, so that one fetch of an attempt is answered at once and another
   later; the world's `observationLog` gives when each request for observations was made, in the
-  order of `requesterRecords`. `TesseraFetchWindowTest` is the example;
+  order of `requesterRecords`. `TesseraFetchWindowTest` is the example. To order a fact's charge
+  before a closure is staged (§7.2 L2198), let the closure reach an object of a third home and hold
+  that object's fetches: the stager awaits B once its fetches of B are answered (L2280).
+  `closureBytesOf:home:` sizes each home's part of such a closure;
 - test more than a request holds (§7.2 L2286; §2.3, 'What a request names', 'Rounds are bounded'):
   a third home in the staging home's group (`newHomeConfigurationInGroup:`, `openHome:`) publishes
   an object holding references to 60 of B's (`TesseraShopFixture publishLeaves:`,

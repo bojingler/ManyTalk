@@ -228,7 +228,8 @@ declares six OIDs in place of the 370 the binding bound holds, its deadline 250 
 home's followers acknowledging 300 ms late, and 24 new attempts taking freed positions in L2279;
 `TesseraFetchWindowTest`, §1.2 rule 6 and §7.2 L2280: a deadline of 1 s, a staged-byte bound of
 16 KiB where a blob of 6 or 9 KiB must not fit a share, and in L2280 `k` of 40 with a large binding
-of 40 OIDs, more than the fetch window of 16, which is not scaled; `TesseraMoreThanARequestTest`,
+of 40 OIDs, more than the fetch window of 16, which is not scaled, and in L2198 a bound that holds
+the closure's count and one fact charge but one byte; `TesseraMoreThanARequestTest`,
 §7.2 L2286, at the gate staging scale with `k` of 40 in place of 478 (`withObservationOids:`), so
 that 60 objects in place of 600 are more than a request holds, an attempt ahead of the key whose
 binding declares 30 OIDs, three quarters of a request as 360 are of 478, and the profile's staging

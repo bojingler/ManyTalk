@@ -761,3 +761,9 @@ TesseraStaging >> dropObservationAnswer: anOid [
 	waiting remove: anOid ifAbsent: [ nil ].
 	unpublishedHomes := nil
 ]
+
+{ #category : #fetching }
+TesseraStaging >> hasCountedPastBound [
+	"Whether what I have counted, members and facts alike, has passed the bound (rule 6, 'The bound', L457: 'A binding's declared dependencies do not fit when a charge that they bear would take what the attempt has counted past the bound: … or the fact charge of a fact that is to be staged. A fact's charge establishes it as a size does'; TESSERA v1.6, slice 5n). A fact staged — a mutable or immutable root's, an observation's answer, a lookup's of no range, one from the leader's cache — counts one fact charge (stageFact:fact:record:, answered:code:home:revision:token:); a fetch's limit keeps the members it brings within what the bound had left when it was made, so that a fact staged since, or a member that arrives after one, takes me past it."
+	^ used > bound
+]

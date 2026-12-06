@@ -2065,31 +2065,34 @@ TesseraHome >> worldFetched: anAnswer token: aToken [
 
 { #category : #staging }
 TesseraHome >> fetchNextFor: aStaging [
-	"Make the staging's next fetches, up to the profile's fetch window of them on their way at once (TesseraStaging hasRoomIn:; §1.2 rule 6, 'Evidence awaiting verification': 'An attempt's staging has at most the fetch window of replies unanswered or unverified at one time'; TM5's slice 5e5c), or end it #staged once nothing is left to fetch, no fetch is outstanding and it awaits no answer of an observation of publication or of a lookup (§1.2 rules 3 and 5). First, what a bundle has named since whose key names no home my port places goes to a lookup at once, never behind a fetch (noteLookupsFor:; TM5's slice 5e4a). An item the leader's cache can stage is staged from it in place of a fetch (stagedFromCache:in:; rule 8, 'An optional cache'; TM5's slice 5f). A fetch { rootOid. limit. leastRevision } of an object declared for reading names as its limit a share of what the bound has left less the limits of the fetches on their way, so that the limits of an attempt's fetches together never exceed the bound (TesseraStaging limitFor:window:; rule 6, 'The bound'); where a statement showed its root to need more than that, it waits, first of the staging's work, for the replies on their way to free it (TesseraStaging putBack:), and where it needs more than the bound has left the attempt ends NotAdmitted(LimitExceeded(stagedBytes)) (TesseraStaging exceedsBound:). One of an object declared for testing alone names a limit of zero (rule 5). Its least revision is the highest at which an answer showed an object of the OID's home published, 0 where none did (TesseraStaging leastRevisionFor:; rule 5, 'After an answer shows an OID published'; TM5's slice 5e2); it goes through the port to a replica of the OID's home, the one after each that declined the OID for lagging that revision (fetch:home:token:supplier:, TesseraStaging supplierTurnOf:; TM5's slice 5e2b), its answer coming back as fetched:token:. What is staged already is not fetched again. A port that carries no fetch — TM1's one-replica log, a node's process — answers #unsupported, which ends the staging as an unstaged dependency. Each ending notes the leader's timer's reading (TesseraStaging endWith:at:; TM5's slice 5d1)."
+	"Make the staging's next fetches, up to the profile's fetch window of them on their way at once (TesseraStaging hasRoomIn:; §1.2 rule 6, 'Evidence awaiting verification': 'An attempt's staging has at most the fetch window of replies unanswered or unverified at one time'; TM5's slice 5e5c), or end it #staged once nothing is left to fetch, no fetch is outstanding and it awaits no answer of an observation of publication or of a lookup (§1.2 rules 3 and 5). First, what a bundle has named since whose range this leader does not hold goes to a lookup at once, never behind a fetch (noteLookupsFor:; TM5's slice 5e4a; TESSERA v1.6, slice 5m). A staging that has counted past the bound, a fact's charge included, ends NotAdmitted(LimitExceeded(stagedBytes)) before anything more is fetched (endIfPastBound:; L457; slice 5n). An item the leader's cache can stage is staged from it in place of a fetch (stagedFromCache:in:; rule 8, 'An optional cache'; TM5's slice 5f). A fetch { rootOid. limit. leastRevision } of an object declared for reading names as its limit a share of what the bound has left less the limits of the fetches on their way, so that the limits of an attempt's fetches together never exceed the bound (TesseraStaging limitFor:window:; rule 6, 'The bound'); where a statement showed its root to need more than that, it waits, first of the staging's work, for the replies on their way to free it (TesseraStaging putBack:), and where it needs more than the bound has left the attempt ends NotAdmitted(LimitExceeded(stagedBytes)) (TesseraStaging exceedsBound:). One of an object declared for testing alone names a limit of zero (rule 5). Its least revision is the highest at which an answer showed an object of the OID's home published, 0 where none did (TesseraStaging leastRevisionFor:; rule 5, 'After an answer shows an OID published'; TM5's slice 5e2); it goes through the port to a replica of the OID's home, the one after each that declined the OID for lagging that revision (fetch:home:token:supplier:, TesseraStaging supplierTurnOf:; TM5's slice 5e2b), its answer coming back as fetched:token:. What is staged already is not fetched again. A port that carries no fetch — TM1's one-replica log, a node's process — answers #unsupported, which ends the staging as an unstaged dependency. Each ending notes the leader's timer's reading (TesseraStaging endWith:at:; TM5's slice 5d1)."
 	self noteLookupsFor: aStaging.
+	(self endIfPastBound: aStaging) ifTrue: [ ^ self ].
 	[ aStaging isComplete or: [ (aStaging hasRoomIn: TesseraProfile fetchWindow) not ] ] whileFalse: [ | next |
 		next := aStaging nextWork.
 		next ifNil: [
 			(aStaging hasOutstanding or: [ aStaging isAwaiting ]) ifTrue: [ ^ self ].
 			^ aStaging endWith: #staged at: log reading ].
-		((aStaging covers: next first kind: next last) or: [ self stagedFromCache: next in: aStaging ]) ifFalse: [ | limit token home |
-			(aStaging exceedsBound: next first) ifTrue: [
-				^ aStaging endWith: (TesseraResponse notAdmitted: #'LimitExceeded(stagedBytes)') at: log reading ].
-			limit := next last = #read
-				ifTrue: [ aStaging limitFor: next first window: TesseraProfile fetchWindow ]
-				ifFalse: [ 0 ].
-			limit ifNil: [
-				aStaging putBack: next.
-				^ self ].
-			token := queue nextToken.
-			home := TesseraOids homeOf: next first.
-			aStaging sent: next token: token limit: limit.
-			(log
-				fetch: { next first. limit. aStaging leastRevisionFor: home } asReadOnlyCopy
-				home: home
-				token: token
-				supplier: (aStaging supplierTurnOf: next first)) == #unsupported
-				ifTrue: [ aStaging endWith: (TesseraResponse notAdmitted: #UnstagedDependency) at: log reading ] ] ]
+		((aStaging covers: next first kind: next last) or: [ self stagedFromCache: next in: aStaging ])
+			ifTrue: [ (self endIfPastBound: aStaging) ifTrue: [ ^ self ] ]
+			ifFalse: [ | limit token home |
+				(aStaging exceedsBound: next first) ifTrue: [
+					^ aStaging endWith: (TesseraResponse notAdmitted: #'LimitExceeded(stagedBytes)') at: log reading ].
+				limit := next last = #read
+					ifTrue: [ aStaging limitFor: next first window: TesseraProfile fetchWindow ]
+					ifFalse: [ 0 ].
+				limit ifNil: [
+					aStaging putBack: next.
+					^ self ].
+				token := queue nextToken.
+				home := TesseraOids homeOf: next first.
+				aStaging sent: next token: token limit: limit.
+				(log
+					fetch: { next first. limit. aStaging leastRevisionFor: home } asReadOnlyCopy
+					home: home
+					token: token
+					supplier: (aStaging supplierTurnOf: next first)) == #unsupported
+					ifTrue: [ aStaging endWith: (TesseraResponse notAdmitted: #UnstagedDependency) at: log reading ] ] ]
 ]
 
 { #category : #admission }
@@ -3105,4 +3108,12 @@ TesseraHome >> knownFetchHomesOf: aStaging [
 TesseraHome >> cachedRanges [
 	"{ home. low. high } of every range this leader's cache of range reservation records holds, in the order cached, read-only (TesseraRangeCache ranges; TESSERA v1.6, slice 5m). Leader memory, encoded nowhere."
 	^ queue ranges ranges
+]
+
+{ #category : #staging }
+TesseraHome >> endIfPastBound: aStaging [
+	"End aStaging NotAdmitted(LimitExceeded(stagedBytes)) where what it has counted, facts included, has passed the bound, and answer whether it did (TesseraStaging hasCountedPastBound; §1.2 rule 6, 'The bound', L457: 'the fact charge of a fact that is to be staged … establishes it as a size does', so that the order in which sizes and facts arrive does not decide it; §7.2 L2198; TESSERA v1.6, slice 5n). Staging stops there, as for a size that does not fit (TesseraStaging exceedsBound:)."
+	(aStaging outcome isNil and: [ aStaging hasCountedPastBound ]) ifFalse: [ ^ false ].
+	aStaging endWith: (TesseraResponse notAdmitted: #'LimitExceeded(stagedBytes)') at: log reading.
+	^ true
 ]

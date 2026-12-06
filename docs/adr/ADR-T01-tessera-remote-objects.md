@@ -3362,6 +3362,11 @@ survey of the tree.
     nothing is published, does not fit, and once the closure is staged no size statement can show
     it, so every attempt ends `UnstagedDependency` and none is refused. Found by the staging model,
     which takes such a charge as the report.
+    *Done* in slice 5n (2026-12-06; `TesseraHome endIfPastBound:`): a staging that has counted past
+    the bound, a fact's charge included, ends `NotAdmitted(LimitExceeded(stagedBytes))` before it
+    fetches more (`TesseraStaging hasCountedPastBound`), whether the fact or the last size came
+    first (L2198: `TesseraFetchWindowTest`, a closure that reaches a member of a third home, so
+    that B's answer can arrive before the closure is staged). The staging model needs no change.
 12. **"What the bound has left"** (rule 6, L458). With several fetches out whose limits together
     never exceed the bound, fit is independent of the order of replies only if a fetch's limit is
     the bound less what is counted, not also less the other fetches' limits, for the decision that
