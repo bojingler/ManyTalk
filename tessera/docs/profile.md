@@ -247,3 +247,4 @@ the staging home's is not; its second group's voters hold no leases, since the i
 genesis names one group.
 Across processes, `staging_across_homes` (TM5's slice 5i3) runs two homes of one group at the
 profile's staging values, under leases of 20 s.
+`TesseraLookedUpRangeTest` scales ranges and blocks as `TesseraFurtherRangeTest` does.

@@ -2272,12 +2272,12 @@ TesseraHome >> discardedReplies [
 
 { #category : #staging }
 TesseraHome >> shedWaiting [
-	"Early shedding (§1.2 rule 8; TM5's slice 5d2): every attempt that waits for a staging place and would stage by a fetch from a home B (TesseraStaging fetchHomes) ends NotAdmitted(UnstagedDependency) before it takes a place, staging nothing, where this leader's last probe of B failed, sent in its current term, no longer than one staging deadline ago, with none answered since (TesseraProbes sheds:at:within:term:), and the leader's cache cannot stage what the attempt declares at B (mayStageFromCache:home:; rule 8's third condition, 'Not from a cache'; TM5's slice 5f) — and only then: a staging that ended at its deadline, or what another machine reports, is no evidence. It holds no place and has no evaluation, and is answered from the slot as any attempt whose staging ended (refusalOfBinding:staging:); its record names the object it declares of B, which the probe after the one on its way may name (probeDeadline:). Phase 0 has no forks, so no declared OID lies in a fork's range (the exemption of rule 5)."
+	"Early shedding (§1.2 rule 8; TM5's slice 5d2): every attempt that waits for a staging place and would stage by a fetch from a home B an object whose range this leader holds (knownFetchHomesOf:; L480: an object whose range it does not hold is of no home it knows until a lookup names one, and the attempt is not shed on its account; TESSERA v1.6, slice 5m) ends NotAdmitted(UnstagedDependency) before it takes a place, staging nothing, where this leader's last probe of B failed, sent in its current term, no longer than one staging deadline ago, with none answered since (TesseraProbes sheds:at:within:term:), and the leader's cache cannot stage what the attempt declares at B (mayStageFromCache:home:; rule 8's third condition, 'Not from a cache'; TM5's slice 5f) — and only then: a staging that ended at its deadline, or what another machine reports, is no evidence. It holds no place and has no evaluation, and is answered from the slot as any attempt whose staging ended (refusalOfBinding:staging:); its record names the object it declares of B, which the probe after the one on its way may name (probeDeadline:). Phase 0 has no forks, so no declared OID lies in a fork's range (the exemption of rule 5; L485)."
 	| now |
 	leaderTerm ifNil: [ ^ self ].
 	now := log reading.
 	(queue stagingGroups select: [ :each | each needsPlace ]) do: [ :each |
-		(each staging fetchHomes detect: [ :pair |
+		((self knownFetchHomesOf: each staging) detect: [ :pair |
 			(queue probes sheds: pair first at: now within: configuration stagingDeadline term: leaderTerm)
 				and: [ (self mayStageFromCache: each staging home: pair first) not ] ] ifNone: [ nil ]) ifNotNil: [ :pair |
 			queue probes noteShed: pair first oid: pair last at: now.
@@ -2286,11 +2286,11 @@ TesseraHome >> shedWaiting [
 
 { #category : #staging }
 TesseraHome >> probeFor: aStaging [
-	"A staging begins that fetches from the homes of aStaging fetchHomes: probe each of them, naming the object the staging declares of it, unless a probe of it is on its way or was answered less than one staging deadline ago (§1.2 rule 8, 'When'; TesseraProbes wantsProbe:at:within:; TM5's slice 5d2)."
+	"A staging begins that fetches from the homes of the objects it declares whose range this leader holds (knownFetchHomesOf:; L480; TESSERA v1.6, slice 5m): probe each of them, naming the object the staging declares of it, unless a probe of it is on its way or was answered less than one staging deadline ago (§1.2 rule 8, 'When'; TesseraProbes wantsProbe:at:within:; TM5's slice 5d2). A home a lookup is yet to name is not probed for it."
 	| now |
 	leaderTerm ifNil: [ ^ self ].
 	now := log reading.
-	aStaging fetchHomes do: [ :pair |
+	(self knownFetchHomesOf: aStaging) do: [ :pair |
 		(queue probes wantsProbe: pair first at: now within: configuration stagingDeadline) ifTrue: [ self probe: pair first naming: pair last at: now ] ]
 ]
 
@@ -2324,17 +2324,18 @@ TesseraHome >> answersProbe: anAnswer of: anOid [
 
 { #category : #staging }
 TesseraHome >> probeDeadline: aToken [
-	"The deadline of the probe named aToken, one staging deadline after its sending (§1.2 rule 8, 'Answered or failed'; TM5's slice 5d2): a probe still on its way fails now, whatever object it named. While this replica leads, another probe of its home is sent at once where an attempt for that home asks for one: an attempt queued that declares an object of it — waiting for a place or staging —, as rule 8's 'When' requires, or one shed for it while the probe was on its way, which rule 8 allows ('It MAY send probes at other times'), each naming that attempt's object. So the evidence stays recent while the home cannot be reached, and once it can answer, the probe on its way then ends within a deadline of its sending and the probe after it is answered: shedding for it ends no later than one deadline after it can answer, and the time of that probe ('What follows'). Then the attempts waiting for a place that the failure is evidence against are shed (stageWaiting). A probe that has ended — answered — is not looked at."
-	| probe home queued named |
+	"The deadline of the probe named aToken, one staging deadline after its sending (§1.2 rule 8, 'Answered or failed'; TM5's slice 5d2): a probe still on its way fails now, whatever object it named. While this replica leads, another probe of its home is sent at once where an attempt for that home asks for one: an attempt queued that declares an object of it whose range the leader holds (knownFetchHomesOf:; TESSERA v1.6, slice 5m) — waiting for a place or staging —, as rule 8's 'When' requires, or one shed for it while the probe was on its way, which rule 8 allows ('It MAY send probes at other times'), each naming that attempt's object. So the evidence stays recent while the home cannot be reached, and once it can answer, the probe on its way then ends within a deadline of its sending and the probe after it is answered: shedding for it ends no later than one deadline after it can answer, and the time of that probe ('What follows'). Then the attempts waiting for a place that the failure is evidence against are shed (stageWaiting). A probe that has ended — answered — is not looked at."
+	| probe home var found named |
 	probe := queue probes probeOfToken: aToken.
 	home := queue probes fail: aToken at: log reading.
 	(home isNil or: [ leaderTerm isNil ]) ifTrue: [ ^ self ].
-	queued := queue stagingGroups
-		detect: [ :each | each staging isComplete not and: [ each staging fetchHomes anySatisfy: [ :pair | pair first = home ] ] ]
-		ifNone: [ nil ].
-	named := queued
+	found := nil.
+	queue stagingGroups do: [ :each |
+		(found isNil and: [ each staging isComplete not ]) ifTrue: [
+			found := (self knownFetchHomesOf: each staging) detect: [ :pair | pair first = home ] ifNone: [ nil ] ] ].
+	named := found
 		ifNil: [ queue probes shedOidOf: home since: (probe at: 3) ]
-		ifNotNil: [ (queued staging fetchHomes detect: [ :pair | pair first = home ]) last ].
+		ifNotNil: [ found last ].
 	named ifNotNil: [ self probe: home naming: named at: log reading ].
 	self stageWaiting
 ]
@@ -2736,16 +2737,18 @@ TesseraHome >> answerRecords [
 
 { #category : #staging }
 TesseraHome >> raiseFloor: aFloor [
-	"A rise of the floor at this replica (§6.5.3; §1.2 rule 5, 'Verification records', 'When the floor refuses one'; §7.2 L2263, L2293; TM5's slice 5e4b): aFloor, which supersedes mine, becomes the floor everything is verified under from now on. The leader's cache drops every entry whose record names a credential aFloor refuses (TesseraStagingCache dropRefusedBy:; T51; TM5's slice 5f). Of the attempts in the queue that have not been evaluated — the slot takes a group out of the queue before it evaluates it (serveNext), so that no recorded outcome rests on what is staged —, one that staged a member or a fact under a supplier's credential aFloor refuses ends NotAdmitted(UnstagedDependency), though it had completed (TesseraStaging refusesSupplierUnder:, unstageAt:); otherwise every answer of an observation or a lookup whose credential aFloor refuses is dropped and asked for again, the attempt keeping its position and holding no place for the wait (TesseraStaging dropAnswersRefusedBy:at:). The new requests and lookups go at once. Under the open suite (TS-0) the floor's signature is not checked, as the configuration's is not (TM7)."
+	"A rise of the floor at this replica (§6.5.3; §1.2 rule 5, 'Verification records', 'When the floor refuses one'; §7.2 L2263, L2293; TM5's slice 5e4b): aFloor, which supersedes mine, becomes the floor everything is verified under from now on. The leader's cache drops every entry whose record names a credential aFloor refuses (TesseraStagingCache dropRefusedBy:; T51; TM5's slice 5f), and its cache of ranges every range a lookup's answer under such a credential named (TesseraRangeCache dropRefusedBy:; L452: 'A lookup's answer that named a home takes with it the range that the leader cached from it'; TESSERA v1.6, slice 5m). Of the attempts in the queue that have not been evaluated — the slot takes a group out of the queue before it evaluates it (serveNext), so that no recorded outcome rests on what is staged —, one that staged a member or a fact under a supplier's credential aFloor refuses ends NotAdmitted(UnstagedDependency), though it had completed (TesseraStaging refusesSupplierUnder:, unstageAt:); otherwise every answer of an observation or a lookup whose credential aFloor refuses is dropped and asked for again, and every OID the attempt knew the home of from a range dropped is looked up again, the attempt keeping its position and holding no place for the wait (TesseraStaging dropAnswersRefusedBy:ranges:at:). The new requests and lookups go at once. Under the open suite (TS-0) the floor's signature is not checked, as the configuration's is not (TM7)."
+	| dropped |
 	(aFloor supersedes: floor) ifFalse: [ ^ self ].
 	floor := aFloor.
 	queue cache dropRefusedBy: floor.
+	dropped := queue ranges dropRefusedBy: floor.
 	queue groupsInOrder do: [ :each | | staging |
 		staging := each staging.
 		(staging notNil and: [ staging isComplete not or: [ staging isStaged ] ]) ifTrue: [
 			(staging refusesSupplierUnder: floor)
 				ifTrue: [ staging unstageAt: log reading ]
-				ifFalse: [ (staging dropAnswersRefusedBy: floor at: log reading) ifNotNil: [ :hold | queue noteHold: hold of: each ] ] ] ].
+				ifFalse: [ (staging dropAnswersRefusedBy: floor ranges: dropped at: log reading) ifNotNil: [ :hold | queue noteHold: hold of: each ] ] ] ].
 	self requestObservations.
 	self requestLookups.
 	self stageWaiting
@@ -3084,4 +3087,22 @@ TesseraHome >> ownRangeOf: anOid [
 TesseraHome >> holdsRangeOf: anOid [
 	"Whether this home's applied state holds a range that contains anOid (ownRangeOf:): at the serialization point, the OID is then of the turn's own home and decided as one (§1.2 rule 5, 'The decision', L443; TESSERA v1.6, slice 5m)."
 	^ (self ownRangeOf: anOid) notNil
+]
+
+{ #category : #lookups }
+TesseraHome >> knowsRangeOf: anOid [
+	"Whether this leader holds the range of anOid: in its home's state, or a record it cached or its port answers (rangeOf:; §1.2 rule 5, L440; TESSERA v1.6, slice 5m)."
+	^ (self rangeOf: anOid) notNil
+]
+
+{ #category : #staging }
+TesseraHome >> knownFetchHomesOf: aStaging [
+	"aStaging's fetch homes, each { home. oid } (TesseraStaging fetchHomesWhere:), of the objects whose range this leader holds (knowsRangeOf:): early shedding and probes consider no other (§1.2 rule 8, 'A failed probe', L480: 'An object whose range neither holds is of no home that the leader knows until a lookup names one, and the lookup is made once the attempt's staging has begun, so the attempt is not shed on that object's account'; TESSERA v1.6, slice 5m). An OID of a range the leader holds is of the home whose key it carries (ADR-T01 B.4)."
+	^ aStaging fetchHomesWhere: [ :oid | self knowsRangeOf: oid ]
+]
+
+{ #category : #lookups }
+TesseraHome >> cachedRanges [
+	"{ home. low. high } of every range this leader's cache of range reservation records holds, in the order cached, read-only (TesseraRangeCache ranges; TESSERA v1.6, slice 5m). Leader memory, encoded nowhere."
+	^ queue ranges ranges
 ]

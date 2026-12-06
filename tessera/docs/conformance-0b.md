@@ -156,15 +156,17 @@ gate (§7.5), and asks two things of 0b that the runs above did not show: that a
 through another home's closure is fetched at the revision of the answer that showed it published
 (L2281), which slice 5k's assertion shows, and L2285's repeat without the collection, at most one
 wait at the identity authority and one at the object's home, which slice 5m's routing shows
-(`TesseraChainInAFurtherRangeTest`). Its nineteenth draft lets an observation of publication follow
-another where no other work waits for the slot, and so forbids the NoOp that the port committed at
-an idle home to keep the fourteenth draft's alternation (finding 9; slice 5l dropped it). And until
-slice 5m the port routed a declared OID by the home its bits name where the directory placed that
-home, so an OID of a placed home outside its reservations, or of its own home's key outside its own,
-was decided without being looked up at the identity authority as §1.2 rule 5 requires (finding 10).
-Slice 5m routes by range reservation records — the ranges its home's state holds, the directory's
-records of every home's first reservation, and the ranges the authority's answers named, which the
-leader caches — and looks up an OID that none holds; a rejection for an OID in no range names the
-turn's own home and the revision its evaluation read (L443). The findings against the
+(`TesseraLookedUpRangeTest`). Its nineteenth draft lets an observation of publication follow another
+where no other work waits for the slot, and so forbids the NoOp that the port committed at an idle
+home to keep the fourteenth draft's alternation (finding 9; slice 5l dropped it). And until slice 5m
+the port routed a declared OID by the home its bits name where the directory placed that home, so an
+OID of a placed home outside its reservations, or of its own home's key outside its own, was decided
+without being looked up at the identity authority as §1.2 rule 5 requires (finding 10). Slice 5m
+routes by range reservation records — the ranges its home's state holds, the directory's records of
+every home's first reservation, and the ranges the authority's answers named, which the leader
+caches — and looks up an OID that none holds; a rejection for an OID in no range names the turn's
+own home and the revision its evaluation read (L443). A rise of the floor that refuses a lookup's
+answer takes the range cached from it, and the OIDs routed by it are looked up again (L452, L2263);
+early shedding looks only at objects of a known range (L480). The findings against the
 specification's text that the branch has sent to the administrator, and the administrator's answers,
 are listed in the design record (ADR-T01).

@@ -3348,8 +3348,14 @@ survey of the tree.
     home's state decides it if it then holds the range (L443), and nothing is fetched from the own
     home. The rejection for an OID in no range names the revision of the state the evaluation
     read, as finding 5 settled, where the port had named the revision the turn is recorded at.
-    The floor's drop of a cached range (L452) and early shedding only for known ranges (L480,
-    L485) follow in the slice's second part.
+    In its second part a rise of the floor drops every cached range whose answer's credential it
+    refuses (`TesseraRangeCache dropRefusedBy:`; a record the port answered has no answer and is
+    kept); each attempt looks up again every OID of such a range that it fetches, awaits, holds an
+    observation's answer for or had a lookup place, gives up its place for the wait as for a
+    dropped answer, and keeps an observation's answer for the OID only where the new lookup names
+    the home that gave it (`TesseraStaging dropAnswersRefusedBy:ranges:at:`, L452, L2263). Early
+    shedding and probes look only at objects whose range the leader holds (`TesseraHome
+    knownFetchHomesOf:`, L480); Phase 0 has no forks, so L485's exemption has no case.
 11. **Fact charges past the bound** (rule 6, L456–L457). Only a supplier's statement of a size
     establishes that a binding does not fit, yet a fact charge can pass the bound as well: a
     closure that fills the bound to within less than a charge, beside a declared OID under which

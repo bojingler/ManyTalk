@@ -255,16 +255,8 @@ TesseraStaging >> holdReleasedAt: aReading [
 
 { #category : #fetching }
 TesseraStaging >> fetchHomes [
-	"The homes I still fetch from, each { home. oid } with the first object of it I fetch or have on its way — the fetches on their way first, in the order of their tokens, then what is left to fetch —, in that order, each home once: those whose probes early shedding consults, and an object each to name in a probe (§1.2 rule 8; TM5's slice 5d2)."
-	| found seen |
-	found := OrderedCollection new.
-	seen := Dictionary new.
-	(((outstanding keys asArray sorted: [ :a :b | a <= b ]) collect: [ :each | outstanding at: each ]) , work asArray) do: [ :each | | home |
-		home := TesseraOids homeOf: each first.
-		(seen includesKey: home) ifFalse: [
-			seen at: home put: true.
-			found add: { home. each first } asReadOnlyCopy ] ].
-	^ found asArray
+	"The homes I still fetch from, each { home. oid }, of every object (fetchHomesWhere:)."
+	^ self fetchHomesWhere: [ :oid | true ]
 ]
 
 { #category : #awaiting }
@@ -486,17 +478,8 @@ TesseraStaging >> unstageAt: aReading [
 
 { #category : #floor }
 TesseraStaging >> dropAnswersRefusedBy: aFloor at: aReading [
-	"The leader's floor has risen to aFloor (§1.2 rule 5, 'When the floor refuses one': 'A record of an answer that names a credential which the leader's floor now refuses is dropped, whether the answer is staged in a place or kept by an attempt that awaits publication. The answer is then asked for again … The attempt keeps its position, holds no place for the wait, and does not end'; §7.2 L2263; TM5's slice 5e4b): every answer whose record aFloor refuses is dropped and its OID awaited again (dropAnswer:). Where one is and I hold a place, completed or not, I give it up at aReading and what I staged first, my hold recorded #answerDropped (parkAt:as:), so that I hold no place while I await the new answer. Answers the record of that hold, or nil."
-	| refused hold |
-	refused := (answerRecords keys select: [ :oid | aFloor refusesRecord: (answerRecords at: oid) last ]) asArray.
-	refused isEmpty ifTrue: [ ^ nil ].
-	hold := placed isNil
-		ifTrue: [ nil ]
-		ifFalse: [
-			outcome := nil.
-			self parkAt: aReading as: #answerDropped ].
-	refused do: [ :oid | self dropAnswer: oid ].
-	^ hold
+	"The leader's floor has risen to aFloor and its cache dropped no range (dropAnswersRefusedBy:ranges:at:): every answer whose record aFloor refuses is dropped and its OID awaited again. Answers the record of the hold I gave up for it, or nil."
+	^ self dropAnswersRefusedBy: aFloor ranges: #() at: aReading
 ]
 
 { #category : #floor }
@@ -680,10 +663,16 @@ TesseraStaging >> answered: anOid code: aCode home: aHome revision: aRevision re
 
 { #category : #lookups }
 TesseraStaging >> lookedUp: anOid home: aHome ownHome: anOwnHome record: aRecord token: aToken [
-	"A lookup's answer for anOid, which I await (§1.2 rule 5, 'The fact'; TM5's slice 5e4a), to the lookup sent under aToken, under the credential aRecord names: aHome, whose reserved range holds it, puts it back at the front of work, to be fetched from that home — a parked staging reaches it again from what it declares when it takes a place (takePlace:) —; nil, no reserved range, stages the fact { #answered. #noRange. anOwnHome. nil. aToken } at one fact charge (answered:code:home:revision:token:). Either is kept (lookedUp), so that the OID is not looked up again in this attempt, with the record of the answer, which gives no lineage, timeline or position in Phase 0 ('Records of answers'; TM5's slice 5e4b) and which a rise of the floor past its credential drops (dropAnswersRefusedBy:at:)."
-	| kind |
+	"A lookup's answer for anOid, which I await (§1.2 rule 5, 'The fact'; TM5's slice 5e4a), to the lookup sent under aToken, under the credential aRecord names: aHome, whose reserved range holds it, puts it back at the front of work, to be fetched from that home — a parked staging reaches it again from what it declares when it takes a place (takePlace:) —; nil, no reserved range, stages the fact { #answered. #noRange. anOwnHome. nil. aToken } at one fact charge (answered:code:home:revision:token:). Either is kept (lookedUp), so that the OID is not looked up again in this attempt, with the record of the answer, which gives no lineage, timeline or position in Phase 0 ('Records of answers'; TM5's slice 5e4b) and which a rise of the floor past its credential drops (dropAnswersRefusedBy:at:). Where an observation's answer is kept for anOid — it is looked up again after the floor took the range it was routed by (lookUpAgain:) —, that answer serves where aHome gave it, and keeps its record, and is dropped otherwise (dropObservationAnswer:; L452; TESSERA v1.6, slice 5m)."
+	| kind previous |
 	kind := lookups removeKey: anOid ifAbsent: [ ^ self ].
 	lookedUp at: anOid put: (aHome ifNil: [ #none ]).
+	previous := answerRecords at: anOid ifAbsent: [ nil ].
+	(previous notNil and: [ previous first = #observation ]) ifTrue: [
+		(previous at: 3) = aHome ifTrue: [
+			parked ifFalse: [ work addFirst: { anOid. kind } asReadOnlyCopy ].
+			^ self ].
+		self dropObservationAnswer: anOid ].
 	answerRecords at: anOid put: { #lookup. (aHome ifNil: [ #noRange ] ifNotNil: [ #home ]). aHome. nil. aRecord } asReadOnlyCopy.
 	aHome ifNil: [ ^ self answered: anOid code: #noRange home: anOwnHome revision: nil token: aToken ].
 	parked ifFalse: [ work addFirst: { anOid. kind } asReadOnlyCopy ]
@@ -699,4 +688,76 @@ TesseraStaging >> requestsReliedOnConsulting: someOids [
 			and: [ someOids = #all or: [ (someOids includes: oid) or: [ (self declaredKindOf: oid) = #read ] ] ])
 			ifTrue: [ tokens add: (fact at: 5) ] ].
 	^ tokens asArray
+]
+
+{ #category : #fetching }
+TesseraStaging >> fetchHomesWhere: aBlock [
+	"The homes I still fetch from, each { home. oid } with the first object of it I fetch or have on its way — the fetches on their way first, in the order of their tokens, then what is left to fetch —, in that order, each home once, of the objects whose OID satisfies aBlock: those whose probes early shedding consults, and an object each to name in a probe (§1.2 rule 8; TM5's slice 5d2). The leader passes a block that holds only for an OID whose range it knows (TesseraHome knownFetchHomesOf:; L480; TESSERA v1.6, slice 5m)."
+	| found seen |
+	found := OrderedCollection new.
+	seen := Dictionary new.
+	(((outstanding keys asArray sorted: [ :a :b | a <= b ]) collect: [ :each | outstanding at: each ]) , work asArray) do: [ :each |
+		(aBlock value: each first) ifTrue: [ | home |
+			home := TesseraOids homeOf: each first.
+			(seen includesKey: home) ifFalse: [
+				seen at: home put: true.
+				found add: { home. each first } asReadOnlyCopy ] ] ].
+	^ found asArray
+]
+
+{ #category : #floor }
+TesseraStaging >> dropAnswersRefusedBy: aFloor ranges: someRanges at: aReading [
+	"The leader's floor has risen to aFloor (§1.2 rule 5, 'When the floor refuses one': 'A record of an answer that names a credential which the leader's floor now refuses is dropped, whether the answer is staged in a place or kept by an attempt that awaits publication. The answer is then asked for again … The attempt keeps its position, holds no place for the wait, and does not end'; §7.2 L2263; TM5's slice 5e4b): every answer whose record aFloor refuses is dropped and its OID awaited again (dropAnswer:). someRanges, each { home. low. high }, are the ranges the leader's cache dropped with the answers they came from (TesseraRangeCache dropRefusedBy:): 'an attempt that knew an OID's home from that range holds the answer for this rule: it looks the OID up again, as it does an OID whose range it does not know' (L452; TESSERA v1.6, slice 5m), so every OID of them that I fetch, await, hold an observation's answer for or had a lookup place, but whose own lookup's answer the floor does not refuse, is looked up again (oidsRoutedBy:, lookUpAgain:). Where any is and I hold a place, completed or not, I give it up at aReading and what I staged first, my hold recorded #answerDropped (parkAt:as:), so that I hold no place while I await the new answer. Answers the record of that hold, or nil."
+	| refused rerouted hold |
+	refused := (answerRecords keys select: [ :oid | aFloor refusesRecord: (answerRecords at: oid) last ]) asArray.
+	rerouted := (self oidsRoutedBy: someRanges) reject: [ :oid | | entry |
+		entry := answerRecords at: oid ifAbsent: [ nil ].
+		(refused includes: oid) or: [ entry notNil and: [ entry first = #lookup ] ] ].
+	(refused isEmpty and: [ rerouted isEmpty ]) ifTrue: [ ^ nil ].
+	hold := placed isNil
+		ifTrue: [ nil ]
+		ifFalse: [
+			outcome := nil.
+			self parkAt: aReading as: #answerDropped ].
+	refused do: [ :oid | self dropAnswer: oid ].
+	rerouted do: [ :oid | self lookUpAgain: oid ].
+	^ hold
+]
+
+{ #category : #floor }
+TesseraStaging >> oidsRoutedBy: someRanges [
+	"The OIDs I fetch or have a fetch of on its way, await from a home, hold an observation's answer for, or that a lookup's answer placed in a home, that lie in one of someRanges, each { home. low. high } (dropAnswersRefusedBy:ranges:at:; L452; TESSERA v1.6, slice 5m). A range holds the OIDs of its home's key whose serials lie in it (ADR-T01 B.4)."
+	| found |
+	someRanges isEmpty ifTrue: [ ^ #() ].
+	found := Set new.
+	work do: [ :each | found add: each first ].
+	outstanding do: [ :each | found add: each first ].
+	unpublished keysDo: [ :oid | found add: oid ].
+	waiting do: [ :oid | found add: oid ].
+	lookedUp keysAndValuesDo: [ :oid :home | home = #none ifFalse: [ found add: oid ] ].
+	answerRecords keysAndValuesDo: [ :oid :entry | entry first = #observation ifTrue: [ found add: oid ] ].
+	^ (found select: [ :oid | someRanges anySatisfy: [ :range | (TesseraOids homeOf: oid) = range first and: [ (TesseraOids serialOf: oid) between: (range at: 2) and: (range at: 3) ] ] ]) asArray
+]
+
+{ #category : #floor }
+TesseraStaging >> lookUpAgain: anOid [
+	"Look anOid up again, as an OID whose range I do not know (§1.2 rule 5, 'When the floor refuses one', L452; TESSERA v1.6, slice 5m): what a lookup placed it in is forgotten (lookedUp), it leaves work, and it is awaited at the authority with the kind my binding declares it for, #read for a member a bundle named. An observation's answer kept for it stays, and serves only once the new lookup names the home that gave it (lookedUp:home:ownHome:record:token:)."
+	lookedUp removeKey: anOid ifAbsent: [ nil ].
+	work := work reject: [ :each | each first = anOid ].
+	lookups at: anOid put: (self declaredKindOf: anOid)
+]
+
+{ #category : #floor }
+TesseraStaging >> dropObservationAnswer: anOid [
+	"An observation's answer kept for anOid, which a new lookup shows to be of another home than the one that gave it (lookedUp:home:ownHome:record:token:; §1.2 rule 5, L452: 'An answer of an observation of publication for the OID serves only once the new lookup names the home that gave it, and is dropped if it names another'; TESSERA v1.6, slice 5m): the answer and the fact it staged are dropped, the OID awaits that home no longer, and an answer that showed it published no longer raises the least revision of that home's fetches (reviseLeastRevisionOf:)."
+	| entry fact |
+	entry := answerRecords removeKey: anOid ifAbsent: [ ^ self ].
+	fact := facts at: anOid ifAbsent: [ nil ].
+	(fact isArray and: [ fact first = #answered ]) ifTrue: [
+		facts removeKey: anOid.
+		placed isNil ifFalse: [ used := used - TesseraProfile factCharge ] ].
+	(entry at: 2) = #published ifTrue: [ self reviseLeastRevisionOf: (entry at: 3) ].
+	unpublished removeKey: anOid ifAbsent: [ nil ].
+	waiting remove: anOid ifAbsent: [ nil ].
+	unpublishedHomes := nil
 ]

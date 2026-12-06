@@ -162,3 +162,27 @@ TesseraProbeTest >> testSilentAttemptsAreShedFromTheFirstFailedProbe [
 	self assert: (report at: 4) equals: 10.
 	Transcript show: 'probes, shedding: H given a place ' , (waited // 1000) printString , ' ms after the first silent staging (a deadline of ' , self deadlineTicks printString , ' ms); ' , (report at: 4) printString , ' attempts shed; ' , (report at: 3) printString , ' probes of the silent home, each failing'; cr
 ]
+
+{ #category : #tests }
+TesseraProbeTest >> testAnAttemptIsNotShedForAnObjectWhoseRangeTheLeaderDoesNotHold [
+	"§1.2 rule 8, 'A failed probe', L480: 'An object whose range neither holds is of no home that the leader knows until a lookup names one, and the lookup is made once the attempt's staging has begun, so the attempt is not shed on that object's account' (TESSERA v1.6, slice 5m). The first home's supplier is silent, and two silent keys at a stager of four places have the stager's leader's probe of it fail. A key then declares, under the first home's key, an OID past its first reservation, which no range holds: it is not shed, though the last probe of the home its key names failed, and that home is not probed for it; it takes a place, its lookup answers that no range holds the OID, and it is recorded Rejected(NotYetPublished) naming the OID, the stager's home and the revision its evaluation read. Before slice 5m the leader took the home from the key and shed it."
+	| catalogue stager silent failed unknown key response read sheds |
+	catalogue := self publish: #publishCatalogue:of: with: #(0 0) token: 'catalogue'.
+	stager := self openStager: [ :each | each withStagedBytes: TesseraProfile gateStagedBytes places: 4 deadline: self deadlineMicros ].
+	self fault: { #silenceSupplier. self leader. configuration home } asReadOnlyCopy.
+	silent := (1 to: 2) collect: [ :each | self silentKey: each attempt: 1 at: stager reading: catalogue ].
+	self runFor: 1500.
+	failed := (self at: stager ask: #probeReport) at: 3.
+	self assert: failed >= 1 description: 'the probe of the silent home did not fail'.
+	unknown := RemoteStandIn for: (Smalltalk at: #TesseraShelfFixture) oid: (TesseraOids oidOfHome: configuration home serial: configuration highSerial + 1) timeline: 1.
+	key := self at: stager send: #labelOf: with: { unknown } reading: { unknown } testing: #() token: 'unknown' attempt: 1.
+	self runFor: 1500.
+	silent do: [ :each | self assert: (self responseOn: each) isRefused: #UnstagedDependency ].
+	response := self responseOn: key.
+	self assert: (response notNil and: [ response isRejected ]) description: 'not rejected (shed?): ' , response printString.
+	read := (response outcomeRecord at: 3) at: 3.
+	self assert: (read isInteger and: [ read < response revision ]) description: 'the revision read is not below the turn''s: ' , response outcomeRecord printString.
+	self assert: response isRecordedAs: (self unpublished: #NotYetPublished oid: unknown oid home: stager first home position: read).
+	sheds := self at: stager ask: #shedRecords.
+	self assert: (sheds noneSatisfy: [ :each | (each at: 4) = unknown oid ]) description: 'shed for an object of no range: ' , sheds printString
+]

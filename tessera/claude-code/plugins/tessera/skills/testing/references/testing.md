@@ -292,7 +292,11 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   leaders route its OIDs. A further range, which no record a leader holds gives (`authority request:
   #reserveOidsFor:incarnation:` again), is looked up, and its range then cached (slice 5m;
   `TesseraLookupTest>>testAnOidOfARangeNoRecordHoldsIsLookedUpAtOnceAndAwaitsItsHome`); so is an OID
-  of a placed home's key outside its reservations. A send to an OID found in no range is recorded
+  of a placed home's key outside its reservations. For objects B publishes in such a range,
+  `TesseraLookedUpRangeTest` shrinks the ranges to 24 OIDs, as `TesseraFurtherRangeTest` does, and
+  has B spend its first reservation (`spendFirstRangeOfB`) on the lagging-replica ground; A's
+  leader's `cachedRanges` reads the ranges it cached, asked through `askAWhenFree:` so that no
+  question waits behind a turn awaiting its proposal. A send to an OID found in no range is recorded
   `NotYetPublished` naming the turn's own home and the revision its evaluation read
   (`readRevisionOf:`, the response's `revision` less one where no tick was appended meanwhile). A
   rise of the floor (slice 5e4b): `{ #renew. node }` gives that node's machine a credential of the
