@@ -1922,7 +1922,9 @@ conformance report. The administrator decided its open questions on 2026-12-02:
   reported as a difference.
 - **T40, a retired request's disposition.** The port's own edition of the reproducibility part
   adds OBS answers that carry `RetiredRequest`'s disposition, with vectors, as T6 adds data
-  types.
+  types. *Withdrawn* in slice 5o (2026-12-06): TESSERA v1.6 (L905) has a logged observation name
+  the status alone, `RetiredRequest`'s disposition being the key's retirement evidence, home state
+  at the observation's revision, so the port logs edition 16's answer 4 and answers 8 and 9 go.
 - **T41, the authority.** Across processes the Phase 0 identity authority, which grants the
   leases, is a fourth process with a data directory of its own, which the nodes reach over
   loopback; on the simulated group it is an actor of its own. L3304 wants a separate durable

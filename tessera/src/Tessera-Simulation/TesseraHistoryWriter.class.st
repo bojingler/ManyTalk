@@ -35,14 +35,14 @@ TesseraHistoryWriter >> binding: aBinding [
 
 { #category : #records }
 TesseraHistoryWriter >> entry: anEntry [
-	"A committed entry and its record decoded. A home's creation (its record of code 65) is written as type installation in versions 1 and 2, and as placementControl in version 3 (§2.1: HomeCreate is a PlacementControl transition), whatever type an older log gave it."
+	"A committed entry and its record decoded. A home's creation (its record of code 65) is written as type installation in versions 1 and 2, and as placementControl in version 3 (§2.1: HomeCreate is a PlacementControl transition), whatever type an older log gave it. An observation of publication (its record of code 77) is written as type strictObservation, as the format's versions 3 and 4 have it, whatever type its log gave it: since slice 5o its log type is publicationObservation (TESSERA v1.6 L900)."
 	| payload revision type |
 	payload := TesseraTce decode: anEntry payload.
 	revision := (revisions at: anEntry home ifAbsent: [ 0 ]) + 1.
 	revisions at: anEntry home put: revision.
 	type := payload first = 65
 		ifTrue: [ version >= 3 ifTrue: [ 'placementControl' ] ifFalse: [ 'installation' ] ]
-		ifFalse: [ anEntry type asString ].
+		ifFalse: [ payload first = 77 ifTrue: [ 'strictObservation' ] ifFalse: [ anEntry type asString ] ].
 	^ { 'kind' -> 'entry'. 'index' -> anEntry index. 'term' -> anEntry term. 'home' -> anEntry home. 'type' -> type. 'revision' -> revision. 'record' -> (self record: payload) }
 ]
 

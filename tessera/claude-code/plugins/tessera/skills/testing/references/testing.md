@@ -85,7 +85,7 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   the storage classes' shares (§2.4): normal entries an eighth of Q, reclamation control 10%,
   readiness 5%, each from its own; past its share a write is answered `#notAdmitted`
   (`ResourceExhausted`), a status lookup or a retry of a recorded key `#outcomeUnknown`, and a
-  query `#unavailable` (`resourceExhausted`), and `storage` reads
+  query `#unavailable` (`ResourceExhausted`, as L984 spells it), and `storage` reads
   each store's bytes by class (`{ node. normal. reclamation. readiness. used. quota }`); the
   world's `log` notes `#exhausted` with the entry's type;
 - the group runs under the leases of fencing mechanism 3 (§6.4.3), granted by the case's identity
@@ -229,7 +229,10 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   with `#slowAcks` it lets more attempts await the home than one request names. To let new
   attempts take freed positions, deliver one for each reply that came, never into a full queue,
   which would shed its latest attempt awaiting publication. `TesseraObservationRoundsTest` is the
-  example;
+  example. A home that cannot make an entry, in the group of the home that stages (§7.2 L2112),
+  is made so by holding back its observations for the rest of the case while its suppliers
+  answer; one whose suppliers do not answer by `#silenceSupplier`. `TesseraFailingHomeTest` runs
+  L2266 and L2269 so;
 - test the fetch window (§1.2 rule 6, 'Evidence awaiting verification', 'The bound'; §7.2 L2280):
   a staging keeps up to the profile's 16 fetches on their way (`TesseraProfile fetchWindow`, never
   scaled), each fetch for reading naming a share of what the bound has left less the limits of

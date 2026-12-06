@@ -245,7 +245,9 @@ One configuration
 goes beyond `P0-default-22`'s one group (T50): `TesseraSeveralGroupsTest`'s simulated world hosts
 two groups of three voters on the same three machines, so that a supplier's group can be down while
 the staging home's is not; its second group's voters hold no leases, since the identity authority's
-genesis names one group.
+genesis names one group. The default profile's one group runs those cases too, as v1.6's L2112
+makes them: `TesseraFailingHomeTest` holds back the observations of B alone (L2266, L2269), and
+`TesseraStagingTimeTest` and `TesseraProbeTest` silence B's suppliers alone (L2232, L2236–L2241).
 Across processes, `staging_across_homes` (TM5's slice 5i3) runs two homes of one group at the
 profile's staging values, under leases of 20 s.
 `TesseraLookedUpRangeTest` scales ranges and blocks as `TesseraFurtherRangeTest` does.

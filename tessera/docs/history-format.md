@@ -308,7 +308,10 @@ compaction loses none.
   Rejected, 3 ClosedSession, 4 RetiredRequest, 5 SessionRetired, 6 SessionRetiredNoAdmissions, 7
   SessionRetiredHadAdmissions; in version 2 also the port's edition MT-1's 8
   RetiredRequestWasCommitted and 9 RetiredRequestWasRejected (`edition.md` §2, decision T40:
-  edition 16's 4 carries no disposition). A read's `query` is the hex of `H(TCE(QUERY))`, R8's
+  edition 16's 4 carries no disposition). Since slice 5o the port writes 4 for a retired request
+  (TESSERA v1.6 L905: the answer names the status alone, and the disposition is the key's
+  retirement, the `retirement` record that names it); a reader still reads 8 and 9 in histories
+  written before. A read's `query` is the hex of `H(TCE(QUERY))`, R8's
   subject, and its `result` an outcome as a completion's is.
 - `noOp`: `{}`.
 
@@ -339,7 +342,9 @@ compaction loses none.
   (§1.1.2): `root` its root's OID, `published` the OIDs it published, the root among them. It is
   the home's first entry other than its allocation blocks.
 - `strictObservation`, besides a status lookup and a read: `{"observation": "publication"}` (OBP,
-  §2.3 'Observations of publication'; TM5's slice 5e1), an observation of publication, which
+  §2.3 'Observations of publication'; TM5's slice 5e1), an observation of publication — since
+  slice 5o of log type `PublicationObservation` (TESSERA v1.6 L900), which these versions still
+  write as `strictObservation` —, which
   records its revision alone, the entry's `revision` (§2.1). Its answers travel to the homes that
   asked and are not in the log; a reader finds them from the prefix through the entry: an OID is
   published there if the home's creation or a completion at or before the entry published it, and

@@ -246,7 +246,7 @@ TesseraSeveralHomesNodeLoopTest >> testAReadOfAnotherHomeIsStagedFromTheNodesOwn
 
 { #category : #tests }
 TesseraSeveralHomesNodeLoopTest >> testAnUnpublishedReadIsObservedAtTheNodesOwnReplica [
-	"A request at home 2 that declares for reading an OID of home 1 under which nothing is published — the last serial of home 1's latest allocation block, which no turn took — awaits an observation of publication (TM5's slice 5i2; §1.2 rule 5; §2.3): the request goes through the loop to the node's own replica of home 1, which leads, logs the observation (OBP, record 77) and answers with the node's machine credential, and the attempt is rejected NotYetPublished naming the OID, home 1 and the revision of that observation (R7)."
+	"A request at home 2 that declares for reading an OID of home 1 under which nothing is published — the last serial of home 1's latest allocation block, which no turn took — awaits an observation of publication (TM5's slice 5i2; §1.2 rule 5; §2.3): the request goes through the loop to the node's own replica of home 1, which leads, logs the observation (OBP, record 77, of log type publicationObservation since TESSERA v1.6's slice 5o) and answers with the node's machine credential, and the attempt is rejected NotYetPublished naming the OID, home 1 and the revision of that observation (R7)."
 	| home before blocks oid standIn response after observed |
 	self openAll.
 	home := (configurations at: 1) home.
@@ -258,7 +258,7 @@ TesseraSeveralHomesNodeLoopTest >> testAnUnpublishedReadIsObservedAtTheNodesOwnR
 	response := self queued: (self attemptAt: 2 send: #labelOf: with: { standIn } reading: { standIn } token: 'unpublished') index: 2.
 	self assert: (response notNil and: [ response isRejected ]) description: 'not rejected: ' , response printString.
 	after := self ask: #entriesFrom with: #(1) at: self leader.
-	observed := ((after select: [ :each | each home = home and: [ each type = #strictObservation and: [ (TesseraTce decode: each payload) first = 77 ] ] ])
+	observed := ((after select: [ :each | each home = home and: [ each type = #publicationObservation ] ])
 		collect: [ :each | (TesseraTce decode: each payload) at: 3 ]) asArray.
 	self assert: observed notEmpty description: 'home 1 logged an observation of publication'.
 	self

@@ -81,6 +81,17 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   `TesseraFetchWindowTest>>testAFactChargePastTheBoundIsRefusedLimitExceededInEitherOrder` (L2198),
   reads a link of B that holds an object of a third home, so that B's answer arrives once before the
   closure is staged and once after it; both attempts are refused.
+- **A status observation names its answer alone; `PublicationObservation`** (slice 5o; §2.1 L900,
+  L905, §2.4 L1022, §7.2 L2112): a logged status observation of a retired request records edition
+  16's answer 4, `RetiredRequest`, its disposition being the key's retirement evidence, which a
+  checker reads from the log; the port's answers 8 and 9 (decision T40) are withdrawn, and
+  histories carry 4 since. An observation of publication is logged with type
+  `publicationObservation`, appended to the log's types so that earlier codes stand; the history
+  format's versions 3 and 4 still write it as `strictObservation`. A strict read refused for a full
+  store is `Unavailable(ResourceExhausted)`, as L984 spells it. New
+  `TesseraFailingHomeTest`: L2266 (a queue full of attempts that wait) and L2269 (a session that
+  closes during a wait) in one group, B's observations held back while its suppliers answer, as
+  L2112 makes a home that cannot make an entry.
 
 ### Under the hood
 

@@ -22,8 +22,8 @@ TesseraPublicationTest >> observe: someOids for: aRequester at: aNode after: som
 
 { #category : #helpers }
 TesseraPublicationTest >> publicationEntries [
-	"The observations of publication in the first home's committed log, each { index. revision }, in log order."
-	^ (((self ask: #committedLog) select: [ :each | each home = configuration home and: [ each type = #strictObservation and: [ (TesseraTce decode: each payload) first = 77 ] ] ])
+	"The observations of publication in the first home's committed log, of log type publicationObservation (TESSERA v1.6 L900; slice 5o), each { index. revision }, in log order."
+	^ (((self ask: #committedLog) select: [ :each | each home = configuration home and: [ each type = #publicationObservation ] ])
 		collect: [ :each | { each index. (TesseraTce decode: each payload) at: 3 } ]) asArray
 ]
 

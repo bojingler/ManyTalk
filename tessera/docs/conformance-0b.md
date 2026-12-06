@@ -170,7 +170,10 @@ answer takes the range cached from it, and the OIDs routed by it are looked up a
 early shedding looks only at objects of a known range (L480). Until slice 5n a fact's charge that
 took what staging counted past the staged-byte bound refused nothing, so a closure that filled the
 bound beside an OID under which nothing is published was admitted; slice 5n refuses it
-`LimitExceeded(stagedBytes)` in either order of the answer and the closure (L457, L2198). The
+`LimitExceeded(stagedBytes)` in either order of the answer and the closure (L457, L2198). Slice
+5o logs a retired request's status as edition 16's answer 4, an observation of publication as a
+`PublicationObservation` (L900, L905), and runs L2266 and L2269 in one group as L2112 makes them
+(`TesseraFailingHomeTest`). The
 findings against the specification's text that the branch has sent to the administrator, and the
 administrator's answers,
 are listed in the design record (ADR-T01).

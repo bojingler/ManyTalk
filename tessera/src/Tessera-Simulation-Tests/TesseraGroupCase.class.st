@@ -341,8 +341,8 @@ TesseraGroupCase >> unusedOidOf: aHome [
 
 { #category : #helpers }
 TesseraGroupCase >> publicationRevisionsOf: aHome [
-	"The revisions of the observations of publication (OBP, record 77) in the committed log of aHome, a home of the first group, in log order (§2.3; TM5's slice 5e1)."
-	^ (((self ask: #committedLog) select: [ :each | each home = aHome and: [ each type = #strictObservation and: [ (TesseraTce decode: each payload) first = 77 ] ] ])
+	"The revisions of the observations of publication (OBP, record 77, log type publicationObservation since TESSERA v1.6's slice 5o) in the committed log of aHome, a home of the first group, in log order (§2.3; TM5's slice 5e1)."
+	^ (((self ask: #committedLog) select: [ :each | each home = aHome and: [ each type = #publicationObservation ] ])
 		collect: [ :each | (TesseraTce decode: each payload) at: 3 ]) asArray
 ]
 

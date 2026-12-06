@@ -38,7 +38,13 @@ type 7 but `false`, `true` and `null`.
 
 (`TesseraTceTest >> testFloatsAreBinary64Items`.)
 
-## 2. A retired request's disposition (decision T40)
+## 2. A retired request's disposition (decision T40, withdrawn)
+
+*Withdrawn in slice 5o (2026-12-06).* TESSERA v1.6 (L905) has a logged observation name the status
+alone: `RetiredRequest` is edition 16's answer 4, and its disposition is the key's retirement
+evidence, home state at the observation's revision, which a checker that holds the log reads. The
+port logs answer 4 and writes neither 8 nor 9; histories written before keep them, and the checker
+reads them (`history-format.md`). What follows is the section as it stood.
 
 A status observation (R8's `OBS`) answers 0 to 7 in edition 16. This edition adds answer 8,
 `RetiredRequest` with the disposition `WasCommitted`, and answer 9, `RetiredRequest` with
@@ -50,7 +56,8 @@ dispositions. Edition 16's answer 4 carries no disposition, a finding against it
 | OBS-MT-01 | OBS-01's key and revision, answer 8 | `85181f01860a01074863616c6c65722d411903e942000119013b08` |
 | OBS-MT-02 | OBS-01's key and revision, answer 9 | `85181f01860a01074863616c6c65722d411903e942000119013b09` |
 
-(`TesseraRecordsTest >> testTheRetiredRequestObservationsOfThePortsEdition`.)
+(`TesseraRecordsTest >> testTheRetiredRequestObservationsOfThePortsEdition`, until slice 5o;
+`testARetiredRequestObservationRecordsItsAnswerAlone` checks answer 4 since.)
 
 ## 3. The code identity of a block (decision T22)
 

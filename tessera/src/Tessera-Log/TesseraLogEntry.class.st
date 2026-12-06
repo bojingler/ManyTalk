@@ -40,8 +40,8 @@ TesseraLogEntry class >> typeCode: aSymbol [
 
 { #category : #types }
 TesseraLogEntry class >> typeNames [
-	"§2.1's types, then the port's own: 19 AllocationBlock, the control transition of §1.1.1's allocation by term, which §2.1's list does not name; 20 AuthorityRecord, a record of the Phase 0 identity authority's journal (TesseraAuthorityJournal; TM4's slice 4f1), which no group's log carries; 21 RangeReservation, a further range of a home's reservations that its leader obtained from the identity authority (§1.1.1; TM4's slice 4f5)."
-	^ #(#mutationCompletion #strictObservation #retirement #sessionControl #codeControl #freeze #moveClosureOrThaw #installation #placementControl #gcProtection #gcTombstone #outboxControl #referenceTransfer #timelineControl #checkpointControl #membershipControl #noOp #tick #allocationBlock #authorityRecord #rangeReservation)
+	"§2.1's types, then the port's own: 19 AllocationBlock, the control transition of §1.1.1's allocation by term, which §2.1's list does not name; 20 AuthorityRecord, a record of the Phase 0 identity authority's journal (TesseraAuthorityJournal; TM4's slice 4f1), which no group's log carries; 21 RangeReservation, a further range of a home's reservations that its leader obtained from the identity authority (§1.1.1; TM4's slice 4f5). Then 22 PublicationObservation, an observation of publication, which §2.1's list names since TESSERA v1.6 (L900, L905; slice 5o), after the port's own so that every earlier code stands in the logs and checkpoints already written."
+	^ #(#mutationCompletion #strictObservation #retirement #sessionControl #codeControl #freeze #moveClosureOrThaw #installation #placementControl #gcProtection #gcTombstone #outboxControl #referenceTransfer #timelineControl #checkpointControl #membershipControl #noOp #tick #allocationBlock #authorityRecord #rangeReservation #publicationObservation)
 ]
 
 { #category : #accessing }

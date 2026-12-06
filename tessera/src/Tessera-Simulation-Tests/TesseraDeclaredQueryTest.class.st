@@ -79,8 +79,8 @@ TesseraDeclaredQueryTest >> queryOf: aSelector with: someArguments reading: some
 
 { #category : #helpers }
 TesseraDeclaredQueryTest >> readsAt: aConfiguration [
-	"How many observations of strict reads (OBS of kind 2, R8) the committed log holds for aConfiguration's home; observations of publication (record 77) are not counted."
-	^ ((self ask: #committedLog) select: [ :each | each home = aConfiguration home and: [ each type = #strictObservation and: [ (TesseraTce decode: each payload) first ~= 77 ] ] ]) size
+	"How many observations of strict reads (OBS of kind 2, R8) the committed log holds for aConfiguration's home; observations of publication, of log type publicationObservation since TESSERA v1.6's slice 5o, are not counted."
+	^ ((self ask: #committedLog) select: [ :each | each home = aConfiguration home and: [ each type = #strictObservation ] ]) size
 ]
 
 { #category : #helpers }

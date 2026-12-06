@@ -264,9 +264,9 @@ TesseraRecordsTest >> transition [
 ]
 
 { #category : #tests }
-TesseraRecordsTest >> testTheRetiredRequestObservationsOfThePortsEdition [
-	"The port's own edition (decision T40): a status observation's answer 8 is RetiredRequest with the disposition WasCommitted, 9 with WasRejected, beside edition 16's 0 to 7; OBS-MT-01 and OBS-MT-02 are OBS-01's key and revision with them."
-	self assert: (TesseraRecords statusObservationKey: self key revision: 315 answer: #retiredWasCommitted) is: '85181f01860a01074863616c6c65722d411903e942000119013b08' named: 'OBS-MT-01'.
-	self assert: (TesseraRecords statusObservationKey: self key revision: 315 answer: #retiredWasRejected) is: '85181f01860a01074863616c6c65722d411903e942000119013b09' named: 'OBS-MT-02'.
-	self assert: (TesseraRecords statusAnswer: #retiredRequest) equals: 4
+TesseraRecordsTest >> testARetiredRequestObservationRecordsItsAnswerAlone [
+	"TESSERA v1.6 L905 (slice 5o): a status observation records the status it found, and not what goes with it; RetiredRequest is R8's answer 4 whatever its disposition, which a checker finds from the key's retirement evidence. The port's answers 8 and 9 of decision T40, which carried the disposition, are withdrawn: OBS-01's key and revision with answer 4 end in 04, and the names of the withdrawn answers are answers no more."
+	self assert: (TesseraRecords statusAnswer: #retiredRequest) equals: 4.
+	self assert: (TesseraRecords statusObservationKey: self key revision: 315 answer: #retiredRequest) is: '85181f01860a01074863616c6c65722d411903e942000119013b04' named: 'OBS-01 with answer 4'.
+	#(#retiredWasCommitted #retiredWasRejected) do: [ :each | self assert: (TesseraRecords statusAnswer: each) equals: -1 ]
 ]

@@ -16,8 +16,8 @@ TesseraStagingLeaderTest >> deliver: aRequest operation: aSelector toHome: aHome
 
 { #category : #helpers }
 TesseraStagingLeaderTest >> observationsAt: aStager [
-	"How many strict observations (OBS, R8, and observations of publication) the committed log holds for aStager's home."
-	^ ((self ask: #committedLog) select: [ :each | each home = aStager first home and: [ each type = #strictObservation ] ]) size
+	"How many logged observations the committed log holds for aStager's home: strict observations (OBS, R8) and observations of publication (log type publicationObservation since TESSERA v1.6's slice 5o)."
+	^ ((self ask: #committedLog) select: [ :each | each home = aStager first home and: [ each type = #strictObservation or: [ each type = #publicationObservation ] ] ]) size
 ]
 
 { #category : #helpers }
