@@ -51019,7 +51019,128 @@ before the measuring lock was taken, and approved as written):
   fits; no D150 form (the integrator: a floor wait past 30 minutes is reported, and the machine left
   idle, rather than measured under load); nothing timed after 20:00.
 
-*The readings follow (the slice is running).*
+### Before the hold: counts, not times
+
+Untimed (2026-12-06 11:24, before the hold), each row once at its timed size on one worker at L0:
+`MANYTALK_JIT_STATS` with `--jit on`, and for the owned stores the build `interp-stats` with the
+JIT off (`storeReceiverVariable`, `storeOuterTemporary` and their popping forms):
+
+| row | methods compiled (for attempts) | entries (into `InAttempt` code) | helper sends | owned stores | through the helper | the window's hits | exits besides the quantum's end |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `Plain` inside one attempt | 70 (16) | 138 231 (138 220) | 7 045 657 | 2 136 389 | 524 | 99.975 % | `step_return` 8, `step_miss` 2, `result` 2 |
+| the compiler inside one attempt | 662 (608) | 109 294 (109 284) | 5 549 992 | 606 446 | 1 205 | 99.80 % | `step_nonlocal` 43 785, `step_return` 993, `step_miss` 2, `result` 2, `reenter` 1 |
+| `Plain` | 45 | 138 228 | 7 045 555 | | | | `step_return` 7, `step_miss` 2, `result` 1 |
+| the compiler | 630 | 109 292 | 5 549 962 | | | | `step_nonlocal` 43 786, `step_return` 992, `step_miss` 2, `result` 1, `reenter` 1 |
+
+**Every count is arm64's** (WS-J3b3's table above) to the count: x86-64 compiles the same methods
+for attempts, enters their code as often, sends the same sends through the helper, takes the same
+524 and 1 205 owned stores through the store helper (the window's hit rate 99.975 % and 99.80 %)
+and exits as often. The code epoch's exits: each attempt row has the two `step_miss` exits its
+twin outside has, and no code was installed during the doits, so none came from the epoch.
+
+### The hold (2026-12-06 11:28 to 11:51, under D55's floor rule)
+
+| hold | taken – released | the start | what ran | runs (repeated after a mark; timed runs kept marked) | readings around the runs |
+|---|---|---|---|---|---|
+| H1 | 11:28:02 – 11:50:38 (22.6 min) | D55's floor rule met after 101 s (0.32 %; the four floors before it 1.01 to 1.08 %) | every row of the rule, in its order | 240 timed runs, 48 warm-ups, 12 reference runs and the `tx_costs` command (10; 4) | 0.24 to 3.65 %, median 0.33 % |
+
+No settle guard failed; the `tx_costs` command (242 s) read 0.28 % before and 0.37 % after it and
+ran once. Every command answered status 0 and every doit its check, and every run's answer was the
+reference executor's (`Plain`'s loop inside an attempt 1 000 000, the compiler's 24 sources,
+json's 1 995 characters and 40 keys; the loops and `Plain` check themselves).
+
+**The builds** (release builds of a `git archive` of `11d9dd59`; the three trees built the same
+image byte for byte, J3b2's and J3b3's):
+
+| build | SHA-256 |
+|---|---|
+| `11d9dd59` L0 | `f8fe02e3c6e1970c2fe7f1d7148e69744ae59b8c66001cf3c5174436cb3292b3` |
+| `11d9dd59` L1 | `1b6826b233a65a4700910f9f44e63452d529c29058304283192ec9bddccdba6a` |
+| `11d9dd59` `interp-stats`, L0's flags (the counts alone) | `a2793cbf0de748b49f54003ea417a9c5fec488377ba96ada75e5ac37dcfd6e60` |
+| the image | `7f272f930d2136d74b8538b6d71c0d8f9bb362f82295bb6e1b831e7580ae5576` |
+
+**The readings** (milliseconds, the doit's own clock, one worker; σ the JIT-off arm's relative
+standard deviation over its five runs; "on / off" within one binary and one layout; beside it,
+WS-J3b3's arm64 ratio, J3b on over J3b off at L0, for the attempt rows and WS-J2c's ratio on
+`79ead872` for the rest, at the same layout):
+
+| row | layout | off | σ | on | **on / off** | speed-up | beside |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `Plain` inside one attempt | L0 | 2 597 | 0.7 % | 856 | **0.330** | 3.03× | arm64 0.310 (3.23×) |
+| `Plain` inside one attempt | L1 | 2 599 | 1.9 % | 842 | **0.324** | 3.09× | arm64 0.310 (3.23×) |
+| the compiler inside one attempt | L0 | 1 466 | 0.3 % | 788 | **0.538** | 1.86× | arm64 0.527 (1.90×) |
+| the compiler inside one attempt | L1 | 1 459 | 0.7 % | 795 | **0.545** | 1.84× | arm64 0.527 (1.90×) |
+| `Plain` | L0 | 2 603 | 1.2 % | 779 | **0.299** | 3.34× | J2c 0.301 |
+| `Plain` | L1 | 2 577 | 0.9 % | 785 | **0.305** | 3.28× | J2c 0.299 |
+| `send` | L0 | 655 | 0.2 % | 44 | **0.067** | 14.9× | J2c 0.067 |
+| `send` | L1 | 652 | 2.1 % | 45 | **0.069** | 14.5× | J2c 0.066 |
+| the compiler | L0 | 1 455 | 0.8 % | 756 | **0.520** | 1.92× | J2c 0.521 |
+| the compiler | L1 | 1 447 | 0.3 % | 756 | **0.522** | 1.91× | J2c 0.519 |
+| json | L0 | 2 679 | 0.4 % | 1 082 | **0.404** | 2.48× | J2c 0.401 |
+| json | L1 | 2 666 | 0.4 % | 1 088 | **0.408** | 2.45× | J2c 0.400 |
+| `loop` | L0 | 350 | 3.8 % | 17 | **0.049** | 20.6× | J2c 0.048 |
+| `loop` | L1 | 346 | 2.8 % | 18 | **0.052** | 19.2× | J2c 0.047 |
+| `SmallInteger` | L0 | 414 | 2.0 % | 20 | **0.048** | 20.7× | J2c 0.050 |
+| `SmallInteger` | L1 | 409 | 0.4 % | 21 | **0.051** | 19.5× | J2c 0.047 |
+| `Float` | L0 | 1 016 | 0.6 % | 780 | **0.768** | 1.30× | J2c 0.860 |
+| `Float` | L1 | 952 | 0.4 % | 785 | **0.825** | 1.21× | J2c 0.860 |
+| `object` | L0 | 354 | 0.4 % | 195 | **0.551** | 1.82× | J2c 0.551 |
+| `object` | L1 | 355 | 1.2 % | 197 | **0.555** | 1.80× | J2c 0.549 |
+| `Array` | L0 | 561 | 0.7 % | 216 | **0.385** | 2.60× | J2c 0.384 |
+| `Array` | L1 | 559 | 1.8 % | 217 | **0.388** | 2.58× | J2c 0.381 |
+| `garbage` | L0 | 68 | 2.8 % | 57 | **0.838** | 1.19× | J2c 0.831 |
+| `garbage` | L1 | 68 | 3.7 % | 56 | **0.824** | 1.21× | J2c 0.803 |
+
+- **Inside attempts the JIT gains on x86-64 what it gains on arm64:** 3.03× and 3.09× on `Plain`'s
+  loop (arm64 3.23×), 1.86× and 1.84× on the compiler (arm64 1.90×); outside, 3.34× and 3.28× on
+  `Plain` and 1.92× and 1.91× on the compiler. An attempt's own cost under the JIT, read across
+  two rows of the hold minutes apart (beside, not interleaved): `Plain`'s loop 856 against 779 ms
+  at L0 (1.099) and 842 against 785 at L1 (1.073), the compiler 788 against 756 (1.042) and 795
+  against 756 (1.052) — arm64's 1.094 and 1.059 —, where with the JIT off the attempt rows read
+  their twins' times within 1 % (0.998 to 1.009).
+- **E.6's rows read as WS-J2c read them** on `79ead872`, two days earlier, before J3a, J3b and J4:
+  `Plain`, the programs, `object` and `Array` within 2 % of J2c's ratios, `garbage` within 2.6 %,
+  and `send` and the loops, whose compiled times (17 to 45 ms) are read to the millisecond, at J2c's
+  compiled times within that millisecond. `Float` reads 0.768 and 0.825 against J2c's 0.860: the JIT
+  on runs it in 780 and 785 ms (809 and 803 then), and the JIT off at L0 in 1 016 ms against 952 at
+  L1 — a layout's swing of the JIT-off build at L0, which J3b2's guard rows saw in that row too (970
+  to 1 053 ms with the JIT off), and the reason the L0 ratio reads below J2c's; not looked into
+  (D75).
+
+`tx_costs`' rollback and detection sections, the four arms round by round, its warm-up and five
+runs (the twins' medians, ms; the JIT's ratio inside an attempt beside arm64's, J3b on over J3b
+off in WS-J3b3's command at L0):
+
+| measurement (attempts × operations) | inside, L0: off, on | **on / off** | inside, L1: off, on | **on / off** | arm64 inside on / off | outside on / off, L0 | L1 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| an empty transaction (400 000 × 1) | 436, 450 | **1.032** | 439, 441 | **1.005** | 0.948 | 0.056 | 0.057 |
+| owned write, first in the attempt (3 000 × 1 000) | 874, 331 | 0.379 | 859, 329 | 0.383 | 0.382 | 0.340 | 0.342 |
+| owned write, repeated (3 000 × 1 000) | 836, 321 | 0.384 | 834, 311 | 0.373 | 0.376 | 0.343 | 0.340 |
+| owned read (3 000 × 1 000) | 745, 267 | 0.358 | 736, 267 | 0.363 | 0.355 | 0.352 | 0.352 |
+| `SharedStorage` read (2 000 × 1 000) | 380, 227 | 0.597 | 377, 227 | 0.602 | 0.570 | 0.557 | 0.585 |
+| `SharedStorage` write (2 000 × 1 000) | 604, 421 | 0.697 | 623, 445 | 0.714 | 0.668 | 0.689 | 0.702 |
+| `var` class variable read (2 000 × 1 000) | 512, 175 | 0.342 | 515, 178 | 0.346 | 0.369 | 0.311 | 0.313 |
+| `var` class variable write (2 000 × 1 000) | 532, 163 | 0.306 | 534, 165 | 0.309 | 0.316 | 0.302 | 0.304 |
+| class-side `var` slot read (2 000 × 1 000) | 530, 187 | 0.353 | 523, 188 | 0.359 | 0.390 | 0.328 | 0.331 |
+| class-side `var` slot write (2 000 × 1 000) | 671, 316 | 0.471 | 663, 305 | 0.460 | 0.466 | 0.450 | 0.452 |
+
+The empty transaction's own cost an attempt: 1 000 and 1 120 ns at L0 (the JIT off and on), 1 010
+and 1 098 ns at L1; the "added" costs subtract it.
+
+**The rule's verdict.**
+- **F1, one flag: the empty transaction inside an attempt, 1.032 at L0 and 1.005 at L1** (436
+  against 450 ms and 439 against 441 over 400 000 attempts, 35 and 5 ns an attempt), sent to the
+  integrator at 11:40. It is J3b3's row: an empty attempt enters compiled code once and exits once
+  (on arm64 `attempt_entries` 400 000 and `step_return` 400 007 for it, J3b3's counts), and
+  recovers neither, while every attempt that does work gains — the rows of 1 000 operations read
+  0.31 to 0.71 inside, as arm64's 0.32 to 0.67. On arm64 the same ratio read 0.948 (J3b3's command,
+  one layout, above the floor), on x86-64 the entry and exit cost a little more than the
+  interpreter's steps they replace. The integrator: the known one, carried by the CHANGELOG's
+  known limits. Every other row, doit rows and `tx_costs`' measurements inside and outside, reads
+  the JIT on below the JIT off at both layouts.
+- **F2: none.** The attempt rows gain 2.03 and 2.09 (`Plain`'s loop; half of arm64's: 1.11) and
+  0.86 and 0.84 (the compiler; half of arm64's: 0.45), "off / on − 1".
+- **F3: none.**
 
 ## Commands
 
@@ -51369,6 +51490,16 @@ cargo bench -p mt-conformance --bench tx_costs --no-run                  # in th
 MANYTALK_JIT_STATS=<file> <manytalk> run --image <image> --workers 1 --jit on --eval <doit>
 MANYTALK_INTERP_STATS=<file> <interp-stats manytalk> run --image <image> --workers 1 --jit off \
     --eval <doit>                                                       # the owned stores
+# J3 and the JIT on, on the administrator's Windows machine (slice WS-W7): main 11d9dd59, a
+# release build of a `git archive` in a tree of its own per layout, RUSTFLAGS the target's flags
+# of .cargo/config.toml with '-C link-arg=/MAP' (and '-C metadata=placement-1' at L1).
+<manytalk> run --image <image> --eval <doit>                        # the outcome, untimed
+<manytalk> run --image <image> --workers 1 --jit off|on --eval <doit>    # a row: its clock, ms
+<tx_costs> --only rollback,detection --runs 5 --build off-L0=<wrapper>,<image> \
+    --build on-L0=<wrapper>,<image> --build off-L1=<wrapper>,<image> \
+    --build on-L1=<wrapper>,<image>
+# where each <wrapper> is a small Rust program doing what WS-J3b3's two lines of sh do: run
+# <manytalk> with `--workers 1 --jit off|on` inserted after the command, its exit status passed on.
 ```
 
 `-- --quick` makes any of them a smoke run (workloads a sixteenth as long, three runs); `--runs N`

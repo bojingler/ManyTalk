@@ -3220,6 +3220,64 @@ The x86-64 readings with the JIT on are J5's visit's. **The checks** (targeted, 
 tests (`test_level0_diff.py`, 28), `tools/docs_check.py`, `tools/cli_doc_check.py`, and the rows on
 the release binary (above).
 
+## Implementation notes (slice WS-W7: J5's x86-64 readings with the JIT on, 2026-12-06)
+
+F's J5, its readings on the administrator's Windows machine (D169): the x86-64 readings with the
+JIT on, attempts included, which J3b2 and J3b3 left to J5's visit. Readings only, on main
+`11d9dd59` (WS-J5a's switch changes only the default, so they stand for the candidate); **no crate
+code changes**, so no flag-off guard rows (J3b2's stand, none flagged). The branch `ws-w7` from
+main `11d9dd59` holds the records alone.
+
+**The rule** (RESULTS.md's "J3 and the JIT on, on the administrator's Windows machine (WS-W7)";
+fixed in the slice's records at 11:21, sent to the integrator before the measuring lock and
+approved as written, committed before the first number): release builds of a `git archive` of
+`11d9dd59` at L0 and L1, `--workers 1 --jit off` against `--workers 1 --jit on` within one binary;
+WS-J0A's two attempt rows, `tx_costs`' rollback and detection sections (through four wrapper
+programs adding the executor's flags to `manytalk run`) and E.6's rows as WS-J2c read them; medians
+of five, the arms alternating run by run, a whole row inside one hold, under WS-W4's quiet rule
+(no D150 form); flagged at once: a JIT-on row above the JIT off at both layouts (F1), an attempt
+row gaining less than half of arm64's (F2), a status or answer unlike the reference executor's
+(F3).
+
+**The counts first** (untimed, L0, one worker, 11:24): every count of the two attempt rows and
+their twins outside is arm64's to the count (J3b3's table) — 16 and 608 methods compiled for
+attempts, 138 220 and 109 284 entries into their code, 524 of 2 136 389 and 1 205 of 606 446 owned
+stores through the store helper (the window's hit rate 99.975 % and 99.80 %), the same exits, none
+of the code epoch's.
+
+**The hold**: one, under D55's floor rule (met at 11:28:02 after 101 s of waiting, the floor
+0.32 %), the lock from 11:28:02 to 11:50:38; every row of the rule read, in its order; 240 timed
+runs, 48 warm-ups, 12 reference runs and the `tx_costs` command, 10 runs repeated after a mark,
+the readings 0.24 to 3.65 % (median 0.33 %), no settle guard failed, every status 0 and every
+answer the reference executor's. The builds' SHA-256: L0 `f8fe02e3…`, L1 `1b6826b2…`, the image
+`7f272f93…` (J3b2's and J3b3's).
+
+**The readings** (on / off, L0 and L1):
+- WS-J0A's attempt rows: `Plain`'s loop inside an attempt 0.330 and 0.324 (3.03× and 3.09×; arm64
+  3.23×), the compiler inside an attempt 0.538 and 0.545 (1.86× and 1.84×; arm64 1.90×). D.3's
+  gain inside an attempt holds on x86-64 as on arm64, an attempt's own cost under the JIT 4 to
+  10 % over its twin outside (arm64 6 to 9 %).
+- E.6's rows as WS-J2c read them on `79ead872`: `Plain` 0.299 and 0.305 (J2c 0.301, 0.299), the
+  compiler 0.520 and 0.522, json 0.404 and 0.408, `send` 0.067 and 0.069, `loop` 0.049 and 0.052,
+  `SmallInteger` 0.048 and 0.051, `object` 0.551 and 0.555, `Array` 0.385 and 0.388, `garbage` 0.838
+  and 0.824: J2c's within 2.6 %, `send` and the loops within their compiled millisecond. `Float`
+  reads 0.768 and 0.825 against J2c's 0.860 and 0.860: the JIT on runs it in 780 and 785 ms (809 and
+  803 then), and **the JIT off at L0 in 1 016 ms against 952 at L1 — a layout's swing of the JIT-off
+  build at L0, which J3b2's guard rows saw in that row too (970 to 1 053 ms), is why the L0 ratio
+  reads below J2c's**; at L1 it reads 4 % below J2c's, the JIT on 2 % faster than then.
+- `tx_costs`: inside an attempt the rows of 1 000 operations read 0.31 to 0.71 of the JIT off's
+  time (arm64's J3b on over off, in J3b3's command: 0.32 to 0.67), outside 0.30 to 0.70, the empty
+  transaction outside 0.056 and 0.057.
+- **F1, one flag: the empty transaction inside an attempt, 1.032 and 1.005** (436 → 450 and 439 →
+  441 ms over 400 000 attempts, 35 and 5 ns an attempt), sent to the integrator at 11:40: J3b3's
+  row — an empty attempt enters compiled code once and exits once and recovers neither (arm64
+  0.948 for the same ratio, one layout, above the floor); every attempt that does work gains. The
+  integrator: the known one, which the CHANGELOG's known limits carry. **F2 and F3: none.**
+
+**The checks** (targeted, D137; records only): `tools/docs_check.py` and the `cli_doc_check` test.
+On the machine: the slice's work directory, made at 11:21 and removed at 11:51:19, the repository
+carried over as a git bundle; nothing of the slice's left running.
+
 ## Implementation notes (slice WS-J5a: the default's candidate, 2026-12-06)
 
 The candidate J5's go/no-go reads (F's J5 row; D164 (2)), on main 11d9dd59, the design note
