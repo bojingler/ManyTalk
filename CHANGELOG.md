@@ -166,9 +166,10 @@ each with its SHA-256 beside it.
   release gate's three reference runs, side by side in its phase B, reach the test within seconds
   of each other — or a throw-away server of the same range (slice WS-J5a); `manytalk mcp`'s test
   of a signal after the end of the input signals 2 s after closing the input (6 s in a debug build)
-  and checks that at least half its saves are still queued then, where under load its signal could
-  reach the parent before the parent's reader had read the end, and was taken as a signal before it
-  (slice WS-J5a). The product is unchanged.
+  and checks that the saves still queued then outlast the progress limit, so that a deadline the
+  answers did not restart would fail it, where under load its signal could reach the parent before
+  the parent's reader had read the end (slice WS-J5a). The product is unchanged: such a signal is
+  still taken as one before the end (a known limit below).
 
 ### Security
 
@@ -227,7 +228,12 @@ each with its SHA-256 beside it.
   disk, and a change of a package's policies or `#globals`, are taken in by a restart from the files
   alone. A take-over recovers nothing of the killed writer's unfinished session. A server that
   outlives a `/mcp` Reconnect leaves the new one read-only until it ends. A token file written by
-  0.7.0 or earlier, whose server cannot be told, is left and named.
+  0.7.0 or earlier, whose server cannot be told, is left and named. A termination signal that
+  reaches `manytalk mcp` before its reader of standard input has seen the input's end — the client
+  closing the input and signalling at once, or a loaded machine delaying the reader — is taken as a
+  signal before the end: the image is told to stop at once and given 350 ms (1000 ms in a debug
+  build), and calls queued behind the one under way are not answered; MCP's shutdown, which waits
+  between the close and the signal, finishes the queue (slice WS-J5a's rehearsal).
 - **On Windows, what the journal's access and the files' stamps leave** (ADR-035 J.8, K.8), as in
   0.7: a process that opened `build/journal/` before a start's check keeps what it opened, and
   whoever may rename `build/` may replace it after the check: a project folder other accounts may
