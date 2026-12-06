@@ -1,8 +1,8 @@
-"I am what one evaluation of a home keeps beside the objects it changes, home-private and made afresh for each request or query, inside the transaction the turn abandons: the outbox instructions it enqueued (TesseraEnqueue), in order; the temporaries it froze (TESSERA §1.1.3: publishDeeplyImmutable, deeplyImmutableCopy), in order, each with a snapshot of its children as they were when it was frozen, which the commit compares; and the first violation it met — of §1.1.3's rules, or of its declarations (§1.2 rule 7: UndeclaredRead, CrossHomeTransaction) —, the REJ the commit records whether or not the application caught the signal. My workKey is the key of the turn's work bound (a fresh IdentityObject, which the home never hands out; Transaction stepLimit:key:during:, hood item H3, T47): with it the home pauses the bound while it does a primitive's work for the turn and charges the primitive's extra work by edition 16's R5.5 column (TesseraHome answerTo:in:). staging is what was staged for the turn's attempt (a TesseraStaging, or nil; TM5's slice 5b4); copies, the copies the turn reads of its staged members, by OID, made the first time it reaches one (TesseraStagedCodec; TesseraHome stagedRead:in:); foreign maps each copy to the OID of the object it copies, which the home's codec reads while the turn runs (TesseraObjectCodec foreign:); originals keeps what each copy held when it was made, which the commit compares, since a staged object is deeply immutable and a store into its copy breaks §1.1.3 (TesseraHome violationAtCommit:changed:)."
+"I am what one evaluation of a home keeps beside the objects it changes, home-private and made afresh for each request or query, inside the transaction the turn abandons: the outbox instructions it enqueued (TesseraEnqueue), in order; the temporaries it froze (TESSERA §1.1.3: publishDeeplyImmutable, deeplyImmutableCopy), in order, each with a snapshot of its children as they were when it was frozen, which the commit compares; and the first violation it met — of §1.1.3's rules, or of its declarations (§1.2 rule 7: UndeclaredRead, CrossHomeTransaction) —, the REJ the commit records whether or not the application caught the signal. My workKey is the key of the turn's work bound (a fresh IdentityObject, which the home never hands out; Transaction stepLimit:key:during:, hood item H3, T47): with it the home pauses the bound while it does a primitive's work for the turn and charges the primitive's extra work by edition 16's R5.5 column (TesseraHome answerTo:in:). staging is what was staged for the turn's attempt (a TesseraStaging, or nil; TM5's slice 5b4); copies, the copies the turn reads of its staged members, by OID, made the first time it reaches one (TesseraStagedCodec; TesseraHome stagedRead:in:); foreign maps each copy to the OID of the object it copies, which the home's codec reads while the turn runs (TesseraObjectCodec foreign:); originals keeps what each copy held when it was made, which the commit compares, since a staged object is deeply immutable and a store into its copy breaks §1.1.3 (TesseraHome violationAtCommit:changed:). reads are the objects of the home's actor whose contents the evaluation read, as the evaluation ended, empty until then: the reads of the dependency set, which the home completes with what the evaluation stored into (TESSERA v1.6 §1.3 L567; TesseraHome dependenciesOf:written:; slice 5q)."
 Class {
 	#name : #TesseraTurn,
 	#superclass : #IdentityObject,
-	#instVars : [ 'instructions', 'frozen', 'snapshots', 'violation', 'workKey', 'staging', 'copies', 'foreign', 'originals' ],
+	#instVars : [ 'instructions', 'frozen', 'snapshots', 'violation', 'workKey', 'staging', 'copies', 'foreign', 'originals', 'reads' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -52,7 +52,8 @@ TesseraTurn >> setUp [
 	staging := nil.
 	copies := nil.
 	foreign := IdentityDictionary new.
-	originals := IdentityDictionary new
+	originals := IdentityDictionary new.
+	reads := #()
 ]
 
 { #category : #freezing }
@@ -125,4 +126,16 @@ TesseraTurn >> copies: aDictionary foreign: aMap originals: someSnapshots [
 TesseraTurn >> originals [
 	"What each staged copy, and what holds a copied collection's elements, held when it was made, by the object."
 	^ originals
+]
+
+{ #category : #dependencies }
+TesseraTurn >> reads [
+	"The objects of the home's actor whose contents the evaluation read, as it ended (TESSERA v1.6 §1.3 L567; slice 5q); empty until then."
+	^ reads
+]
+
+{ #category : #dependencies }
+TesseraTurn >> reads: someObjects [
+	"Keep what the evaluation read, as it ended (Transaction readObjects; hood item H14)."
+	reads := someObjects
 ]

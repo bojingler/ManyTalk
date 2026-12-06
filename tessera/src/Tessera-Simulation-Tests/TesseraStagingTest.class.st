@@ -389,3 +389,26 @@ TesseraStagingTest >> testAnOidWithNothingPublishedAwaitsAnObservation [
 	rejected := self submitToSecond: (self atSecond: #labelOf: with: { self standInOf: unpublished } reading: { self standInOf: unpublished } testing: #() token: 'u2').
 	self assert: rejected isRecordedAs: (self unpublished: #NotYetPublished oid: unpublished home: configuration home position: (self publicationRevisionsOf: configuration home) last)
 ]
+
+{ #category : #tests }
+TesseraStagingTest >> testTheHistoryOfVersionFiveCarriesTheDependencySets [
+	"Slice 5q (TESSERA v1.6 §1.3 L567–568, §2.1 L900, L905): a run is written in the history format's version 5, in version 4's layout. A turn at the second home that reads only what was staged from the first home — the catalogue and the members of its closure — has no dependency, since objects of other homes are not in a dependency set; a turn that stocks the second home's shop has the shop among its dependencies, with the version it read; a turn rejected NotYetPublished carries its dependency set too; and the observation of publication at the first home is an entry of type publicationObservation."
+	| catalogue sum stocked unpublished rejected lines completion |
+	catalogue := self publishCatalogue.
+	sum := self submitToSecond: (self atSecond: #sumOfLabelsIn: with: { catalogue } reading: { catalogue } testing: #() token: 'v1').
+	self assert: (sum notNil and: [ sum isCommitted ]) description: 'not committed: ' , sum printString.
+	stocked := self submitToSecond: (self atSecond: #stock:count: with: { 'widget'. 2 } reading: #() testing: #() token: 'v2').
+	self assert: (stocked notNil and: [ stocked isCommitted ]) description: 'not committed: ' , stocked printString.
+	unpublished := TesseraOids oidOfHome: configuration home serial: configuration highSerial.
+	rejected := self submitToSecond: (self atSecond: #labelOf: with: { self standInOf: unpublished } reading: { self standInOf: unpublished } testing: #() token: 'v3').
+	self assert: (rejected notNil and: [ rejected isRejected ]) description: 'not rejected: ' , rejected printString.
+	lines := self historyLines.
+	self assert: (lines first includesSubstring: '"version":5').
+	self assert: (lines first includesSubstring: '"groups":[{"group":1,"voters":3,"homes":[{"home":').
+	completion := [ :token | lines detect: [ :each | (each includesSubstring: '"type":"mutationCompletion"') and: [ each includesSubstring: '"token":"' , token , '"' ] ] ].
+	self assert: ((completion value: 'v1') includesSubstring: '"dependencies":[]') description: 'a turn that read only what was staged has no dependency'.
+	self assert: ((completion value: 'v2') includesSubstring: '{"oid":"' , (TesseraTce hexOf: secondRoot oid) , '","version":"') description: 'the shop it stocked'.
+	self assert: ((completion value: 'v3') includesSubstring: '"dependencies":[') description: 'a rejection carries its dependency set'.
+	self assert: (lines anySatisfy: [ :each | (each includesSubstring: '"type":"publicationObservation"') and: [ each includesSubstring: '"record":{"observation":"publication"}' ] ]) description: 'the observation of publication'.
+	self deny: (lines anySatisfy: [ :each | (each includesSubstring: '"type":"strictObservation"') and: [ each includesSubstring: '"observation":"publication"' ] ])
+]

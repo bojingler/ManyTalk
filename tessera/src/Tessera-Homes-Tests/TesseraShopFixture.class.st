@@ -493,3 +493,37 @@ TesseraShopFixture >> keepNewShelf [
 	large := TesseraShelfFixture label: 'kept' contents: nil.
 	^ true
 ]
+
+{ #category : #requests }
+TesseraShopFixture >> sumOfCountsOf: someLabels [
+	"Read each named item twice and answer the sum of their counts: a request that stores into nothing, whose dependency set is the shop, its items' Dictionary and each item read, each once (TESSERA v1.6 §1.3 L567; slice 5q)."
+	| var sum |
+	sum := 0.
+	2 timesRepeat: [ someLabels do: [ :each | sum := sum + (items at: each) count ] ].
+	^ sum
+]
+
+{ #category : #requests }
+TesseraShopFixture >> sumOfCountsThenFail: someLabels [
+	"Read the named items, then fail: the rejection records the dependency set of what the turn read (TESSERA v1.6 §1.3 L567–568; slice 5q)."
+	^ Error signal: 'counted ' , (self sumOfCountsOf: someLabels) printString
+]
+
+{ #category : #requests }
+TesseraShopFixture >> keepItems: aCount [
+	"An Array of aCount items in a field, labelled 1 to aCount, each with a count of 1: aCount published objects made within the turn's work bound (the dependency bound's case; slice 5q)."
+	| list |
+	list := Array new: aCount.
+	1 to: aCount do: [ :i | list at: i put: (TesseraItemFixture label: i count: 1) ].
+	large := list.
+	^ aCount
+]
+
+{ #category : #requests }
+TesseraShopFixture >> sumOfKeptItems: aCount [
+	"Read the first aCount items of the kept Array and answer the sum of their counts: a dependency set of the shop, the Array and aCount items (Appendix A L3268, §7.2 L2174; slice 5q)."
+	| var sum |
+	sum := 0.
+	1 to: aCount do: [ :i | sum := sum + (large at: i) count ].
+	^ sum
+]

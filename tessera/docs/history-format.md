@@ -1,4 +1,4 @@
-# The history format of TESSERA's gate runs (version 4)
+# The history format of TESSERA's gate runs (version 5)
 
 The image's gate runs (milestone TM2 onward) write what happened in each run as a **history**, and
 a checker written apart from the implementation reads it (TESSERA §7.1: "a checker written
@@ -9,7 +9,7 @@ and this format, never from the Smalltalk.
 ## Versions
 
 The header's `version` names the version a history is written in. The checker reads versions 1
-to 4, and refuses in a history what its version does not know. A history keeps the meaning of its
+to 5, and refuses in a history what its version does not know. A history keeps the meaning of its
 version: nothing below changes a record, a response or a field of an earlier version.
 
 **What version 2 changes from version 1** (milestone TM4: retirement, session closure and
@@ -76,9 +76,39 @@ simulated world, T50):
   world's, so that two groups' replicas never share one.
 - Everything else is version 3's.
 
-Which version a simulated run is written in follows from its shape: a run of one home in one
-group in version 2, of several homes in one group in version 3, and of several groups in
-version 4.
+Until slice 5q, which version a simulated run was written in followed from its shape: a run of
+one home in one group in version 2, of several homes in one group in version 3, and of several
+groups in version 4.
+
+**What version 5 changes from version 4** (TM5's follow-up slice 5q: the dependency set,
+TESSERA v1.6 §1.3 L567, §2.1 L905; and slice 5o's entry type, L900):
+
+- **The layout is version 4's, whatever the run's shape**: `"version": 5`, the header's `groups`,
+  every entry naming its group. A run of one home in one group is one group of one home: version
+  5 has no `home`, `homes`, `voters`, `operations` or `initial` at the header's top, and no
+  `installation`.
+- **A `mutationCompletion` carries `dependencies`**, its dependency set (§1.3 L567): `[{"oid",
+  "version"}, ...]`, each published object of the completion's own home that its evaluation read,
+  tested or stored into, once, in the order of their OIDs' bytes; `version` is the hex of
+  `C(TCE(OBJ))` of the version the evaluation read, the object's expected version (§2.1, L905).
+  It is always present, `[]` where the evaluation read no published object of its home. A
+  rejected request's completion carries its dependency set as a committed one's does (L568). Not
+  in it: what the evaluation published (a completion's `published`), and objects of other homes,
+  staged or not (the binding's `declared` names those it declared). Every object of `changed`
+  is in it, since the evaluation stored into it. The version of an object is the one the home's
+  prefix gave it: two dependencies on one object with no completion between them that changed it
+  name the same `version`.
+- **A refusal**: `notAdmitted` with `"LimitExceeded(dependencySet)"`, a dependency set past its
+  bound of 10,000 objects (Appendix A L3268; the reason's spelling is the port's, as for the other
+  bounds), nothing recorded.
+- **An observation of publication** is an entry of type `publicationObservation` (TESSERA v1.6
+  L900: the type `PublicationObservation`), its record `{"observation": "publication"}` as in
+  versions 3 and 4, where its type was `strictObservation`. In version 5 a `strictObservation`
+  is a status lookup or a read.
+- Everything else is version 4's.
+
+Since slice 5q every history the port writes is of version 5 (below, 'How the histories are
+made').
 
 **In every version** the header's `operations` names one of the operation specifications below,
 `stock-1`, `shop-1` or (from version 2) `shop-2`, and `initial` is that specification's starting
@@ -221,7 +251,11 @@ answered `outcomeUnknown` (§1.4, rule 5: "`Unavailable(reason)` ... is not a su
 - `committed` and `rejected`: with `revision`, `receipt` (the canonical bytes of the RCPT,
   edition 16 R7), and either `result` or `reason` (R7's number, 1 to 11) and `detail`. The
   instructions a committed request enqueued are its entry's `effects`; the receipt names their
-  effect IDs.
+  effect IDs. A `detail` is written as a value is, except that of reasons 5, 10 and 11, which is
+  the array of its elements as R7 gives them, `[reference, homeId]` or `[reference, homeId,
+  position]`, the reference written as one (`{"ref", "timeline"}`); so is a completion's and a
+  query failure's. The port's writer could not write such a detail until slice 5q, so no history
+  written before holds one.
 - `requestIdConflict`.
 - `unrecorded`: with `revision`.
 - `outcomeUnknown`.
@@ -234,8 +268,9 @@ answered `outcomeUnknown` (§1.4, rule 5: "`Unavailable(reason)` ... is not a su
   session at a home', and for a `close`, §1.5); in version 3 also `"UnstagedDependency"` (§1.2
   rules 3 and 6: a declared dependency not staged, an attempt shed early among them) and
   `"LimitExceeded(stagedBytes)"` (§1.2 rule 6: the declared dependencies do not fit the staged-byte
-  bound). It says that this delivery proposed nothing and will not execute (§1.4). A reason that
-  §1.4 requires recorded is never a refusal.
+  bound); in version 5 also `"LimitExceeded(dependencySet)"` (Appendix A L3268). It says that
+  this delivery proposed nothing and will not execute (§1.4). A reason that §1.4 requires
+  recorded is never a refusal.
 - `bindingNotRetained`, `malformed`, `unauthorized`. `bindingNotRetained` means what `notAdmitted`
   with `"BindingNotRetained"` means.
 - `closedSession` (§1.4 rule 4): the key's session is closed at the home and the key has no
@@ -302,7 +337,7 @@ compaction loses none.
   `{"kind": "rejected", "reason", "detail"}`; a committed request's instructions are the record's
   `effects`), `published` (OIDs of objects published),
   `changed` (OIDs of published objects changed), `effects` (`[{"ordinal", "effectId",
-  "instruction"}]`).
+  "instruction"}]`); in version 5 also `dependencies` (`[{"oid", "version"}]`, above).
 - `strictObservation`: `{"observation": "status", "key", "answer"}` or `{"observation": "read",
   "query", "result"}`. A status `answer` is R8's answer code: 0 Unrecorded, 1 Committed, 2
   Rejected, 3 ClosedSession, 4 RetiredRequest, 5 SessionRetired, 6 SessionRetiredNoAdmissions, 7
@@ -337,14 +372,15 @@ compaction loses none.
   The ranges of a kind are numbered 2, 3, … in order, the header's being 1; an entry that names a
   number already held again names the same range, and changes nothing.
 
-`record` by `type`, in version 3 only:
+`record` by `type`, from version 3 on:
 - `placementControl`: `{"control": "homeCreate", "root", "published"}`, the home's creation
   (§1.1.2): `root` its root's OID, `published` the OIDs it published, the root among them. It is
   the home's first entry other than its allocation blocks.
-- `strictObservation`, besides a status lookup and a read: `{"observation": "publication"}` (OBP,
-  §2.3 'Observations of publication'; TM5's slice 5e1), an observation of publication — since
-  slice 5o of log type `PublicationObservation` (TESSERA v1.6 L900), which these versions still
-  write as `strictObservation` —, which
+- `strictObservation` in versions 3 and 4, besides a status lookup and a read, and
+  `publicationObservation` from version 5: `{"observation": "publication"}` (OBP, §2.3
+  'Observations of publication'; TM5's slice 5e1), an observation of publication — since slice 5o
+  of log type `PublicationObservation` (TESSERA v1.6 L900), which versions 3 and 4 write as
+  `strictObservation` —, which
   records its revision alone, the entry's `revision` (§2.1). Its answers travel to the homes that
   asked and are not in the log; a reader finds them from the prefix through the entry: an OID is
   published there if the home's creation or a completion at or before the entry published it, and
@@ -560,17 +596,18 @@ again (§1.5). Once its session is closed, a key with no completion is never adm
 
 ## How the histories are made
 
-A simulated world's `historyLines` writes version 4 for a run whose homes are open in more than
-one group (the cases of `TesseraSeveralGroupsTest` and the others built on
-`TesseraSeveralGroupsCase`; slice 5j), version 3 for a run of several homes in one group (the
-cases of `TesseraSeveralHomesTest`) and version 2 for a run of one; `historyLinesOfVersion:`
-writes the version it is told, version 3 and below of a world of several groups its first group
-alone. In version 4 each group in which a home is open is written with its voters, its homes and
+A simulated world's `historyLines` writes version 5 for every run (slice 5q); until then it wrote
+version 4 for a run whose homes are open in more than one group (the cases of
+`TesseraSeveralGroupsTest` and the others built on `TesseraSeveralGroupsCase`; slice 5j), version
+3 for a run of several homes in one group (the cases of `TesseraSeveralHomesTest`) and version 2
+for a run of one. `historyLinesOfVersion:` writes the version it is told, version 3 and below of
+a world of several groups its first group alone. In versions 4 and 5 each group in which a home
+is open is written with its voters, its homes and
 its whole committed log, the entries a compaction dropped among them. The shop of the simulated
 cases (`TesseraShopFixture`) is written as `shop-2` from version 2 and as `shop-1` in version 1.
-Across processes, a node's caller writes version 3 for a deployment of several homes
-(`TesseraNodeCaller writeHistory:configurations:entries:`; TM5's slice 5i3), naming each
-invocation's home.
+Across processes, a node's caller writes version 5 since slice 5q, for one home as for a
+deployment of several (`TesseraNodeCaller writeHistory:configurations:entries:`; TM5's slice 5i3);
+until then version 2 for one home and version 3 for several.
 
 `python3 tessera/tools/export_histories.py`, from the repository's root, builds the project's
 image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and writes each history
@@ -587,6 +624,7 @@ it sees a killed node gone, and a `fault` (`restart`) once a restarted node answ
 the end it asks a node for the group's committed log (the wire's
 `entries`) and writes the history between a line `>>> tessera-history <name>` and a line
 `<<< tessera-history`, the entries after its events. `time` is then milliseconds since the
-caller started, on its monotonic clock. Version 2 asks for the log whole: where the nodes compact
+caller started, on its monotonic clock. From version 2 on it asks for the log whole: where the
+nodes compact
 their log during the run, the caller must fetch it during the run as well, merging by index. The
 test hands the history to the checker and fails unless it is accepted.

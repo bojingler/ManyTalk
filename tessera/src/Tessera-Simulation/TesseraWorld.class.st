@@ -492,9 +492,8 @@ TesseraWorld >> committedLog [
 
 { #category : #inspecting }
 TesseraWorld >> historyLines [
-	"The run as a history in the format of tessera/docs/history-format.md, one JSON line each, read-only: for the checker written apart (T27). A run of one home is written in the format's version 2, one of several homes in one group in its version 3 (TM5's slice 5a4), which names each home, and one whose homes are open in more than one group in its version 4 (TM5's follow-up slice 5j), which names each group (historyLinesOfVersion:)."
-	((1 to: groupNames size) select: [ :each | (self homesOfGroup: each) notEmpty ]) size > 1 ifTrue: [ ^ self historyLinesOfVersion: 4 ].
-	^ self historyLinesOfVersion: ((self homesOfGroup: 1) size > 1 ifTrue: [ 3 ] ifFalse: [ 2 ])
+	"The run as a history in the format of tessera/docs/history-format.md, one JSON line each, read-only: for the checker written apart (T27). Since slice 5q every run is written in the format's version 5, which names each group and each home, and carries each completion's dependency set (historyLinesOfVersion:). Until then a run of one home was written in version 2, one of several homes in one group in version 3 (TM5's slice 5a4), and one whose homes are open in more than one group in version 4 (TM5's follow-up slice 5j)."
+	^ self historyLinesOfVersion: 5
 ]
 
 { #category : #homes }
@@ -815,10 +814,10 @@ TesseraWorld >> endStall: anEvent [
 
 { #category : #inspecting }
 TesseraWorld >> historyLinesOfVersion: anInteger [
-	"The run as a history in the format's version anInteger: version 1 as the checker read it before TM4's slice 4g, version 2 for one home (TM4), version 3 for every home open in the first group, in the order they opened (TM5's slice 5a4), of its voters and its log (committedLog; TM5's slice 5c), version 4 for every group in which a home is open, by number, each with its voters, its homes in the order they opened and its log (committedLogOfGroup:; TM5's follow-up slice 5j). Versions 1 and 2 write the home opened first; before any opened, the world's configuration."
+	"The run as a history in the format's version anInteger: version 1 as the checker read it before TM4's slice 4g, version 2 for one home (TM4), version 3 for every home open in the first group, in the order they opened (TM5's slice 5a4), of its voters and its log (committedLog; TM5's slice 5c), versions 4 and 5 for every group in which a home is open, by number, each with its voters, its homes in the order they opened and its log (committedLogOfGroup:; TM5's follow-up slice 5j; version 5 slice 5q, which adds the dependency sets). Versions 1 and 2 write the home opened first; before any opened, the world's configuration."
 	| homes writer |
 	writer := TesseraHistoryWriter new version: anInteger; yourself.
-	anInteger = 4 ifTrue: [
+	anInteger >= 4 ifTrue: [
 		^ (writer linesFor: history log: log groups: (((1 to: groupNames size) select: [ :each | (self homesOfGroup: each) notEmpty ]) collect: [ :each |
 			{ each. perGroup. (self homesOfGroup: each) collect: [ :home | configurations at: home ]. self committedLogOfGroup: each } ]) asArray) asReadOnlyCopy ].
 	homes := (self homesOfGroup: 1) isEmpty

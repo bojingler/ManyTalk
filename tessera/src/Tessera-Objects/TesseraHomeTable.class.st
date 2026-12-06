@@ -180,3 +180,13 @@ TesseraHomeTable >> restorePublications: somePairs [
 	published := Dictionary new.
 	somePairs do: [ :each | published at: each first put: each last ]
 ]
+
+{ #category : #accessing }
+TesseraHomeTable >> oidsInOrder: aSetOfOids [
+	"The OIDs of aSetOfOids, OIDs of my objects, in the order of their bytes: sorted where they are few against me, and picked from my own order where they are many (ordered, insertOrdered:), which costs one lookup for each of my OIDs in place of n log n comparisons of bytes — a dependency set of 10,000 objects (TESSERA v1.6 Appendix A L3268; slice 5q). Where my order lacks one of them, they are sorted."
+	| picked |
+	aSetOfOids size * 16 < ordered size ifTrue: [ ^ (aSetOfOids asArray sorted: [ :a :b | TesseraRecords isBytes: a before: b ]) asArray ].
+	picked := (ordered select: [ :each | aSetOfOids includes: each ]) asArray.
+	picked size = aSetOfOids size ifTrue: [ ^ picked ].
+	^ (aSetOfOids asArray sorted: [ :a :b | TesseraRecords isBytes: a before: b ]) asArray
+]

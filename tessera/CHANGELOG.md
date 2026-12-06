@@ -101,8 +101,42 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   both stores: a voter that votes and then has its log corrupted keeps its vote and grants no
   second in its term; one whose record of its term and vote is corrupted is not rebuilt, and the
   other two elect and commit without it.
+- **The dependency set** (slice 5q; §1.3 L567, L568, §2.1 L905, L907, Appendix A L3268, §7.2
+  L2174): a turn records its dependency set, each published object of its own home that it read,
+  tested or stored into, once, in the order of their OIDs, with the version it read
+  (`C(TCE(OBJ))`), as its transition's expected versions; a rejection records its set as a commit
+  does. The home takes the turn's reads from the kernel (`Transaction recordReads` before the
+  evaluation, `readObjects` right after it; H14) and maps them to its published objects as it maps
+  what the turn wrote (`TesseraHome dependenciesOf:written:`); objects staged from other homes are
+  not in it. Each dependency is charged 32 bytes toward the transition bound, where the binding's
+  declared dependencies were charged until now, and a set of more than 10,000 objects is refused
+  `NotAdmitted(LimitExceeded(dependencySet))` (`TesseraProfile dependencySet`), nothing recorded.
+  Every replica checks each expected version before it installs a transition (`checkExpected:`),
+  so a replica whose version of an object a turn only read has diverged is quarantined too. The
+  profile `MT-P0-1` is at version 3: its difference 4 (no read set) is gone. New cases:
+  TesseraHomeTest's 'tests - dependencies' (each object read once; an object stored into, and
+  one the turn publishes; a rejection's set; the bound), TesseraGroupRecoveryTest's read-only
+  dependency at another version. The bound's case publishes 9,999 objects in one turn, about
+  0.8 ms an object in the image, which passes the reference executor's step budget: it is skipped
+  there and runs in the image and under `--parallel`.
+- **The history format's version 5** (slice 5q): version 4's layout for every shape, one home in
+  one group included; a `mutationCompletion` carries its `dependencies`, `{oid, version}` each;
+  an observation of publication is an entry of type `publicationObservation`; and
+  `LimitExceeded(dependencySet)` is a refusal. The simulated world writes every run in it, and
+  the node caller its histories (`TesseraWorld historyLines`, `TesseraNodeCaller`); the tests of
+  versions 3 and 4 name their version. A rejection's or a query failure's detail of reasons 5, 10
+  and 11, the array of its elements in edition 16's R7, is written as such
+  (`TesseraHistoryWriter detail:`), where the writer refused it in every version until now.
+  TesseraStagingTest's new case: a turn that reads only what was staged from another home has no
+  dependency, one that stocks its shop has the shop among them, a rejection carries its set, and
+  the observation of publication is typed.
 
 ### Under the hood
+
+- **Main's batch AI merged** (d485d39d; WS-J3b2): x86-64 compiles `InAttempt` code too, and
+  `mt_jit::COMPILES_IN_ATTEMPT` is gone. `run_in_attempt` keeps H14's test, so an attempt that
+  records its reads runs interpreted on both backends, and H14's JIT test runs its control loop
+  compiled on both. The x86-64 golden listing is regenerated under TESSERA's send prelude mask.
 
 - **Main's batch AH merged** (6f22519c; WS-J3b1, WS-W6): attempts may run compiled `InAttempt`
   code with the JIT on, through `run_for`'s new `run_in_attempt`. H3's step limit (`Transaction
@@ -123,7 +157,7 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   of each owned read (`AccessMode::read_owned`), whose hook is empty in ordinary execution; the
   record deduplicates by a last-object filter and an index by identity hash, valid across a moving
   collection (ADR-019 B.3 and C.12 as amended). Kernel-Tests gains `TransactionReadObjectsTest`;
-  the home's use of it, its turns' dependency set, is the next step.
+  the home's use of it is slice 5q's dependency set (above).
 
 ## TM5 — Phase 0b's staging, several homes (2026-12-05)
 

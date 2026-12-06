@@ -187,11 +187,11 @@ TesseraSeveralHomesTest >> testTheDirectoryRecordsBothHomesAndTheAuthorityResolv
 
 { #category : #tests }
 TesseraSeveralHomesTest >> testTheHistoryOfVersionThreeNamesEveryHome [
-	"TM5's slice 5a4: a run of two homes is written in the history format's version 3 — the header lists both homes in the order they opened, each with its operation specification, initial state and first reservations; each invocation names the home it is addressed to; each entry names its home and that home's revision; each home's creation is a placementControl entry, homeCreate (§2.1), where version 2 writes an installation."
+	"TM5's slice 5a4: a run of two homes is written in the history format's version 3 (historyLinesOfVersion:; historyLines writes version 5 since slice 5q) — the header lists both homes in the order they opened, each with its operation specification, initial state and first reservations; each invocation names the home it is addressed to; each entry names its home and that home's revision; each home's creation is a placementControl entry, homeCreate (§2.1), where version 2 writes an installation."
 	| lines invocation |
 	self assert: (self submit: #replenish: with: #(3) token: 'one' to: configuration home at: self leader) isCommitted.
 	self assert: (self submit: #replenish: with: #(5) token: 'two' to: second home at: self leader) isCommitted.
-	lines := self historyLines.
+	lines := self historyLinesOfVersion: 3.
 	self assert: (lines first includesSubstring: '"version":3').
 	self assert: (lines first includesSubstring: '"homes":[{"home":' , configuration home printString , ',"operations":"stock-1","initial":{"count":0},"oids":[').
 	self assert: (lines first includesSubstring: '},{"home":' , second home printString , ',"operations":"stock-1","initial":{"count":0},"oids":[').

@@ -289,12 +289,12 @@ TesseraSeveralGroupsTest >> testAnAnswerJustBeforeTheDeadlineIsKeptAndStagedAgai
 
 { #category : #tests }
 TesseraSeveralGroupsTest >> testTheHistoryOfVersionFourNamesEveryGroup [
-	"TM5's follow-up slice 5j: a run whose homes are open in two groups is written in the history format's version 4 — the header lists each group with its voters and its homes, and has no homes or voters of its own; each entry names its group, and its index is that group's; the second group's entries are its home's; each group's committed log is written whole; an invocation at the second group's home names that home; and the staging cases' shop is shop-2. Version 3 of the same run writes the first group alone, as before."
+	"TM5's follow-up slice 5j: a run whose homes are open in two groups is written in the history format's version 4 (historyLinesOfVersion:; historyLines writes version 5 since slice 5q, in the same layout) — the header lists each group with its voters and its homes, and has no homes or voters of its own; each entry names its group, and its index is that group's; the second group's entries are its home's; each group's committed log is written whole; an invocation at the second group's home names that home; and the staging cases' shop is shop-2. Version 3 of the same run writes the first group alone, as before."
 	| catalogue sum lines entries firstLog secondLog invocation |
 	catalogue := self publishCatalogue.
 	sum := self submitToSecond: (self atSecond: #sumOfLabelsIn: with: { catalogue } reading: { catalogue } token: 'g2' attempt: 1).
 	self assert: (sum notNil and: [ sum isCommitted ]) description: 'not committed: ' , sum printString.
-	lines := self historyLines.
+	lines := self historyLinesOfVersion: 4.
 	self assert: (lines first includesSubstring: '"version":4').
 	self assert: (lines first includesSubstring: '"groups":[{"group":1,"voters":3,"homes":[{"home":' , configuration home printString , ',"operations":"shop-2","initial":{"items":{}},"oids":[').
 	self assert: (lines first includesSubstring: '{"group":2,"voters":3,"homes":[{"home":' , second home printString , ',"operations":"shop-2","initial":{"items":{}},"oids":[').
@@ -310,6 +310,7 @@ TesseraSeveralGroupsTest >> testTheHistoryOfVersionFourNamesEveryGroup [
 	self assert: ((entries select: [ :each | each includesSubstring: ',"group":2,' ]) allSatisfy: [ :each | each includesSubstring: '"home":' , second home printString , ',' ]).
 	invocation := lines detect: [ :each | (each includesSubstring: '"kind":"invoke"') and: [ each includesSubstring: '"token":"g2"' ] ].
 	self assert: (invocation includesSubstring: ',"home":' , second home printString , '}').
+	self deny: (lines anySatisfy: [ :each | each includesSubstring: '"dependencies":' ]) description: 'version 4 has no dependency sets'.
 	self assert: ((self historyLinesOfVersion: 3) first includesSubstring: '"version":3').
 	self deny: ((self historyLinesOfVersion: 3) anySatisfy: [ :each | each includesSubstring: '"group":' ]) description: 'version 3 as before'
 ]

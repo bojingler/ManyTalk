@@ -43,6 +43,14 @@ A retry under the same key must answer the same receipt, never a second change. 
 no faults; use it for an application's logic and its rejections, and `close` the deployment at
 the end.
 
+A turn's dependency set (§1.3 L567) is its transition's expected versions, `{ oid. version }`
+each in the order of the OIDs; `TesseraHomeTest`'s `dependenciesOfLastTransition` answers them.
+Keep a case within the reference executor's step budget, 200 million steps a test with every
+actor's steps counted: a turn left running when the budget ends spends the next tests' budgets
+too. A case that cannot — the dependency bound's, which publishes 9,999 objects in one turn —
+skips there (`runsUnderTheReferenceStepBudget`, told by the virtual clock as `sleepsInRealTime`
+is, below) and runs in the image and under `--parallel`.
+
 ## A simulated group
 
 `TesseraGroupCase` (in `Tessera-Simulation-Tests`) runs a home on a simulated group of three

@@ -360,3 +360,9 @@ TesseraProfile class >> stagingCacheBytes [
 	"Appendix A, Staging memory: of a home's 16 MiB, 4 MiB are its staging places and 'The other 12 MiB MAY hold a cache of verified objects and facts, of which nothing is promised (§1.2, rule 8)'. A home keeps no cache unless its configuration gives one room (TesseraHomeConfiguration withCacheBytes:; TM5's slice 5f)."
 	^ 12 * 1024 * 1024
 ]
+
+{ #category : #transition }
+TesseraProfile class >> dependencySet [
+	"Appendix A, Dependency set: at most 10,000 objects in a turn's dependency set (TESSERA v1.6 §1.3 L567, A L3268); passing it is NotAdmitted(LimitExceeded(dependencySet)), the port's name for the bound (slice 5q)."
+	^ 10000
+]

@@ -412,12 +412,11 @@ TesseraHomeTest >> testTheImmutableFlagIsLoggedAndRebuilt [
 
 { #category : #helpers }
 TesseraHomeTest >> chargeOfLastTransition [
-	"The transition charge of R5.5, recomputed from the log's last entry, a transition of no effects: its binding, the dependency charge of what the binding declares, its outcome and each version it records."
-	| transition binding |
+	"The transition charge of R5.5, recomputed from the log's last entry, a transition of no effects: its binding, the dependency charge of its dependency set — the objects its expected versions record (TESSERA v1.6 §1.3 L567; slice 5q; until then the dependencies the binding declared) —, its outcome and each version it records."
+	| transition |
 	transition := self lastTransition.
 	self assert: (transition at: 6) isEmpty.
-	binding := transition at: 3.
-	^ TesseraRecords chargeOfBinding: binding dependencies: (binding at: 6) size objects: (transition at: 5) outcome: (transition at: 4) effects: #()
+	^ TesseraRecords chargeOfBinding: (transition at: 3) dependencies: (transition at: 9) size objects: (transition at: 5) outcome: (transition at: 4) effects: #()
 ]
 
 { #category : #'tests - receipts' }
@@ -870,4 +869,86 @@ TesseraHomeTest >> testAHomeWhoseClassDefinesWhatTheWalkSendsDoesNotOpen [
 	refused := [ self ask: replica to: #open. nil ] on: TesseraEncodingError do: [ :e | e return: e messageText ].
 	self assert: refused notNil description: 'the home is refused'.
 	self assert: (refused includesSubstring: 'instVarAt:') description: refused
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> dependenciesOfLastTransition [
+	"The OIDs of the last transition's dependency set, as its expected versions record them (TRN's ninth field, { oid. C(TCE(OBJ)) } each; TESSERA v1.6 §1.3 L567, slice 5q)."
+	^ (self lastTransition at: 9) collect: [ :pair | pair first ]
+]
+
+{ #category : #'tests - dependencies' }
+TesseraHomeTest >> testATurnRecordsEachObjectItReadOnce [
+	"TESSERA v1.6 §1.3 L567, §2.1 L905 (slice 5q): a request that reads three items twice each and stores into nothing records its dependency set — the shop, its items' Dictionary and the three items, each once — with the version it read."
+	| answer dependencies read |
+	self submit: #stock:count: with: { 'a'. 1 } token: 't1'.
+	self submit: #stock:count: with: { 'b'. 2 } token: 't2'.
+	self submit: #stock:count: with: { 'c'. 3 } token: 't3'.
+	read := #('a' 'b' 'c') collect: [ :each | (self query: #item: with: { each }) result oid ].
+	answer := self submit: #sumOfCountsOf: with: { #('a' 'b' 'c') } token: 't4'.
+	self assert: answer isCommitted.
+	self assert: answer result equals: 12.
+	dependencies := self dependenciesOfLastTransition.
+	self assert: dependencies size equals: 5.
+	self assert: dependencies asSet size equals: 5.
+	self assert: (dependencies includes: rootRef oid).
+	read do: [ :each | self assert: (dependencies includes: each) description: 'an item read is a dependency' ]
+]
+
+{ #category : #'tests - dependencies' }
+TesseraHomeTest >> testARejectedTurnRecordsItsDependencies [
+	"TESSERA v1.6 §1.3 L567–568, §7.2 L2175 (slice 5q): a turn recorded as rejected changes no object and records its dependency set as a commit does — the shop, its Dictionary and the two items it read before it failed —, since the binding and the dependencies are borne by every outcome."
+	| rejected transition |
+	self submit: #stock:count: with: { 'a'. 1 } token: 't1'.
+	self submit: #stock:count: with: { 'b'. 2 } token: 't2'.
+	rejected := self submit: #sumOfCountsThenFail: with: { #('a' 'b') } token: 't3'.
+	self assert: rejected isRejected.
+	transition := self lastTransition.
+	self assert: (transition at: 5) isEmpty.
+	self assert: (transition at: 9) size equals: 4.
+	self assert: ((transition at: 9) collect: [ :pair | pair first ]) asSet size equals: 4
+]
+
+{ #category : #'tests - dependencies' }
+TesseraHomeTest >> testADependencySetAtItsBoundCommitsAndOnePastIsRefused [
+	"Appendix A L3268, §7.2 L2174 (TESSERA v1.6; slice 5q): a dependency set of 10,000 objects — the shop, the Array it keeps and 9,998 items of it read — commits; with one item more the attempt is refused NotAdmitted(LimitExceeded(dependencySet)), and nothing is recorded against its key. The 9,999 items are published in one turn, which passes the reference executor's step budget: there the case is skipped (runsUnderTheReferenceStepBudget), and it runs in the image and under --parallel."
+	| committed refused |
+	self runsUnderTheReferenceStepBudget ifTrue: [ ^ self skip: 'the reference executor''s step budget: publishing 9,999 objects in one turn passes it; the case runs in the image and under --parallel' ].
+	self assert: (self submit: #keepItems: with: { 9999 } token: 't1') isCommitted.
+	committed := self submit: #sumOfKeptItems: with: { 9998 } token: 't2'.
+	self assert: committed isCommitted.
+	self assert: committed result equals: 9998.
+	self assert: self dependenciesOfLastTransition size equals: TesseraProfile dependencySet.
+	refused := self submit: #sumOfKeptItems: with: { 9999 } token: 't3'.
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #'LimitExceeded(dependencySet)'.
+	self assert: (self lookUp: #sumOfKeptItems: with: { 9999 } token: 't3') kind equals: #unrecorded
+]
+
+{ #category : #'tests - dependencies' }
+TesseraHomeTest >> testAnObjectStoredIntoIsADependencyAndOnePublishedIsNot [
+	"TESSERA v1.6 §1.3 L567 (slice 5q): an object a turn read and stored into is in its dependency set once — reserving an item reads and stores into the shop (its count sold) and the item, and reads the Dictionary —; an object the turn publishes is not, since it expects no version: adding an item reads the shop and stores into the Dictionary, and the new item is no dependency."
+	| item reserved added restocked |
+	self submit: #stock:count: with: { 'a'. 5 } token: 't1'.
+	item := (self query: #item: with: { 'a' }) result oid.
+	self assert: (self submit: #reserve:of: with: { 2. 'a' } token: 't2') isCommitted.
+	reserved := self dependenciesOfLastTransition.
+	self assert: reserved size equals: 3.
+	self assert: (reserved includes: rootRef oid).
+	self assert: (reserved includes: item).
+	self assert: (self submit: #stock:count: with: { 'b'. 1 } token: 't3') isCommitted.
+	restocked := self dependenciesOfLastTransition.
+	added := (self query: #item: with: { 'b' }) result oid.
+	self assert: restocked size equals: 2.
+	self assert: (restocked includes: rootRef oid).
+	self deny: (restocked includes: added) description: 'an object the turn publishes is no dependency'
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> runsUnderTheReferenceStepBudget [
+	"Whether this runs under manytalk test's reference executor, whose step budget for a test (200 million, every actor's steps counted) is less than a publication of 9,999 objects in one turn costs (slice 5q: about 0.8 ms an object in the image): told by its virtual clock, on which a sleep with nothing else to run ends at once (TesseraNodeLoopTest sleepsInRealTime); the image and the parallel executor sleep on the monotonic clock."
+	| began |
+	began := SystemClock monotonicMillis.
+	SystemClock sleepMillis: 50.
+	^ SystemClock monotonicMillis - began < 40
 ]

@@ -1,19 +1,29 @@
-# The port's execution profile, MT-P0-1 (version 2)
+# The port's execution profile, MT-P0-1 (version 3)
 
 TESSERA asks an implementation to publish a versioned execution profile before it runs Phase 0
 (§1.3). This is the port's: `P0-default-22`'s sizing (Appendix A) with every difference the port
 makes, and a reproducibility part of edition 16 with the port's own edition beside it. The values
 in force are `TesseraProfile`'s, one method each, named after Appendix A's row. A value changes
 only by a new version of this profile, never in place (§0.5). Version 1 was Phase 0a's; version 2
-is Phase 0b's, and says below what it changes.
+is Phase 0b's; version 3 enables the dependency set of TESSERA v1.6, and each says below what it
+changes.
 
 | | |
 |---|---|
-| Profile | MT-P0-1, version 2, of 2026-12-05 (the branch TESSERA, milestone TM5); version 1 of 2026-12-03 (milestone TM4) was Phase 0a's |
+| Profile | MT-P0-1, version 3, of 2026-12-06 (the branch TESSERA, TESSERA v1.6's slice 5q); version 2 of 2026-12-05 (milestone TM5) was Phase 0b's, version 1 of 2026-12-03 (milestone TM4) Phase 0a's |
 | Sizing part | Appendix A's `P0-default-22`, with the differences below |
 | Reproducibility part | edition 16 (Appendix A.1) without `TIS-1`, and the port's edition MT-1 ([edition.md](edition.md)) |
 | Trust suite | TS-0, the open stub suite: it checks structure and identities and signs nothing (differences 18 and 25) |
 | Fault budget | one voter domain of each group of three voters (one group; two in one gate configuration, below); the identity authority's, for an outage longer than the leases a quorum holds (§6.4.3) |
+
+## What version 3 changes
+
+Version 3 enables the dependency set (TESSERA v1.6 §1.3 L567, §2.1 L905; slice 5q): a turn's
+dependency set is each published object of its own home that it read, tested or stored into,
+once, which its entry records with the version it read, and the dependency charge counts it,
+where version 2 counted the dependencies its binding declared. The row `Dependency set` (10,000
+objects) takes effect, passing it `NotAdmitted(LimitExceeded(dependencySet))`. Difference 4 is
+narrowed: the kernel records the reads of an attempt (hood item H14). No other value changes.
 
 ## What version 2 changes
 
@@ -23,7 +33,8 @@ Appendix A's: the staged-byte bound and the fact charge, the staging places, the
 cache (off unless a home's configuration sets it), the fetch window and the staging deadline, and
 `k`, the OIDs one request for observations of publication or one lookup names, which is the
 port's (difference 24). The evidence bound and dependency sets stay not enabled: a supplier signs
-one statement a bundle. Differences 24 to 27 are new, and the gate runs report the scales of
+one statement a bundle (version 3 enables the dependency set).
+Differences 24 to 27 are new, and the gate runs report the scales of
 TM5's cases and one configuration of two groups (below).
 
 ## The reproducibility part
@@ -75,7 +86,8 @@ IDs it took stay burned (§1.1.1).
 | Fetch window | 16 replies of one attempt's staging unanswered or unverified at once, not scaled by a gate run (TM5's slice 5e5c); a fetch for reading names a share of what the bound has left less the limits of the fetches on their way, so that their limits together stay within it | none: a further fetch waits for a reply; a root too large for its share, not for the bound, is fetched again with the room it needs | `fetchWindow` |
 | Staging deadline | 10 seconds from the start of each pass of an attempt's staging, on the leader's timer (slice 5b3b); a fetch without a reply is not made again before it | `NotAdmitted(UnstagedDependency)` for a staging still fetching, its replies discarded unread and its place released; a staging that completed keeps its place until its evaluation ends | `stagingDeadlineMicros` |
 | OIDs a request | 478 (`k`; difference 24): what one request for observations of publication, or one lookup, names, within the binding bound less 64 bytes at 17 bytes an OID (TM5's slice 5e5b) | none: whole attempts as many as fit, the rest in the next request; an attempt that alone awaits more is named in part | `observationOids` |
-| Evidence, dependency set | not enabled yet: a supplier signs one statement a bundle | — | — |
+| Dependency set | 10,000 objects, each published object of the turn's own home that it read or stored into, once (version 3; difference 4) | `NotAdmitted(LimitExceeded(dependencySet))` | `dependencySet` |
+| Evidence | not enabled yet: a supplier signs one statement a bundle | — | — |
 | Code closure | not enabled: no `CodeControl` (difference 19) | — | — |
 
 **Client retry.** Appendix A's: the same key, backoff from 50 ms to 5 s. The port's callers: the
@@ -144,10 +156,17 @@ record is ADR-T01 (its section G, and the notes of each milestone).
    column, through a pause and a charge of the step limit (T47). Until the security layer,
    reflection on the home's own activations can find the turn's key and lift its limit
    (ADR-019 B.12's known limit).
-4. **Dependencies.** An entry records the objects it wrote with their expected versions and what
-   its binding names; the runtime keeps no read set. TESSERA v1.6 makes the
-   dependency set the own home's published objects that a turn read, tested or stored into
-   (§1.3), which needs one; slice 5q builds it (hood item H10).
+4. **Dependencies.** Since version 3 a turn's dependency set (§1.3 L567) is the own home's
+   published objects whose contents its evaluation read, as the kernel records them
+   (`Transaction recordReads`, `readObjects`; hood item H14), or that it stored into
+   (`Transaction writtenObjects`, H2), each once, with the version it read; a storage array
+   counts as its collection. Two reads are not seen. An object's header — its class, size and
+   identity (`class`, `basicSize`, `==`, `identityHash`) — is not a read of its contents; a
+   published object's shape never changes in Phase 0, so "tested" is read as a test of its
+   contents. And an object of the home made read-only by the kernel (`asReadOnlyCopy`) is not
+   recorded, while the object it was copied from is; its contents never change, so only its
+   dependency charge is missed. Until version 3 the charge counted the dependencies the binding
+   declared, and an entry recorded the expected versions of the objects it changed alone.
 5. **Determinism** is bounded, not enforced: every effect is refused inside the turn, while
    diagnostics and shared mutable state stay readable.
 6. **Loopback only** until the security layer: a group's three voters are three processes on one

@@ -69,6 +69,10 @@ others are served by the key's next attempt, staged afresh; a supplier whose ans
 another recovery lineage or timeline is refused, even signed; and across processes three node
 processes run a replica of each of two homes of one group and stage across them, a lookup going
 to the identity authority's process, through a lost reply and its leader's crash.
+Since TM5 the port takes TESSERA v1.6 (2026-12-05) in slices 5k to 5q (ROADMAP, 'Left open by
+TM5'): among them, a turn records its dependency set, each published object of its own home that
+it read, tested or stored into, with the version it read, which every replica checks before it
+installs the turn (the kernel's read set, H14; the history format's version 5).
 The design record is
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
 with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):

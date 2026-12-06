@@ -1,4 +1,4 @@
-"TESSERA §7.3's application and recovery cases for one home on a simulated group of three (TesseraGroupCase, §1.2's stock): a crash at each point of an entry's life on its leader — after the versions are installed and before the completion and the outbox (§2.2's case), between the commit and the apply, between the apply and the reply — leaves the whole committed sale or nothing, the retry finds it, and the crashed replica recovers by replay to the others' state; a voter whose acknowledged entry fails its checksum stops (§2.1), the group goes on with its majority, and the voter rebuilt from its peers catches up to the same state, no result changed; a replica whose applied version of an object differs from the one a committed transition expects is quarantined by the consistency fault (§2.1), and rebuilt."
+"TESSERA §7.3's application and recovery cases for one home on a simulated group of three (TesseraGroupCase, §1.2's stock): a crash at each point of an entry's life on its leader — after the versions are installed and before the completion and the outbox (§2.2's case), between the commit and the apply, between the apply and the reply — leaves the whole committed sale or nothing, the retry finds it, and the crashed replica recovers by replay to the others' state; a voter whose acknowledged entry fails its checksum stops (§2.1), the group goes on with its majority, and the voter rebuilt from its peers catches up to the same state, no result changed; a replica whose applied version of an object differs from the one a committed transition expects is quarantined by the consistency fault (§2.1), and rebuilt — also when the transition only read the object, which its dependency set records with the version read (TESSERA v1.6 §1.3 L567; slice 5q)."
 Class {
 	#name : #TesseraGroupRecoveryTest,
 	#superclass : #TesseraGroupCase,
@@ -80,4 +80,21 @@ TesseraGroupRecoveryTest >> testAnUnexpectedVersionQuarantinesTheReplica [
 	self deny: ((self homeOf: follower) request: #isQuarantined) observation value.
 	self assert: self digests asSet size = 1 description: 'the rebuilt replica holds what the others hold'.
 	self assert: (self countAt: first) equals: 1
+]
+
+{ #category : #tests }
+TesseraGroupRecoveryTest >> testAReadOnlyDependencyAtAnotherVersionQuarantinesTheReplica [
+	"§1.3 L567, §2.1 L905–907 (TESSERA v1.6; slice 5q): a turn that only reads the stock records it in its dependency set with the version it read, so a follower whose applied version of the stock differs does not install the transition, though it changes nothing: the consistency fault quarantines it, and the leader goes on."
+	| first follower look |
+	first := self leader.
+	follower := (#(1 2 3) reject: [ :each | each = first ]) first.
+	self assert: (self submit: (self attempt: #replenish: with: #(2) token: 'deploy' session: alice attempt: 1) at: first) isCommitted.
+	self runFor: 1000.
+	self fault: { #diverge. follower. root oid } asReadOnlyCopy.
+	look := self submit: (self attempt: #count with: #() token: 'look' session: alice attempt: 1) at: first.
+	self assert: look isCommitted.
+	self assert: look result equals: 2.
+	self runFor: 1000.
+	self assert: ((self homeOf: follower) request: #isQuarantined) observation value description: 'the follower quarantined itself at a transition that changes nothing'.
+	self deny: ((self homeOf: first) request: #isQuarantined) observation value
 ]

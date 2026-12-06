@@ -84,8 +84,8 @@ TesseraNodeCaller >> history [
 
 { #category : #history }
 TesseraNodeCaller >> historyLinesFor: aConfiguration entries: someEntries [
-	"The run as the checker's history (TesseraHistoryWriter), in the format's version 2: the header from aConfiguration, my events and the faults I saw in the order I saw them, then someEntries, the group's committed log."
-	^ self historyLinesFor: aConfiguration entries: someEntries version: 2
+	"The run as the checker's history (TesseraHistoryWriter), in the format's version 5 (slice 5q; version 2 until then): the header from aConfiguration, my events and the faults I saw in the order I saw them, then someEntries, the group's committed log."
+	^ self historyLinesFor: aConfiguration entries: someEntries version: 5
 ]
 
 { #category : #delivering }
@@ -148,8 +148,8 @@ TesseraNodeCaller >> waitUntilGone: aNode within: someMillis [
 
 { #category : #history }
 TesseraNodeCaller >> writeHistory: aName configuration: aConfiguration entries: someEntries [
-	"Write the run's history in the format's version 2 (writeHistory:configuration:entries:version:)."
-	^ self writeHistory: aName configuration: aConfiguration entries: someEntries version: 2
+	"Write the run's history in the format's version 5 (slice 5q; version 2 until then; writeHistory:configuration:entries:version:)."
+	^ self writeHistory: aName configuration: aConfiguration entries: someEntries version: 5
 ]
 
 { #category : #'the gate' }
@@ -296,7 +296,7 @@ TesseraNodeCaller >> writeHistory: aName configuration: aConfiguration entries: 
 
 { #category : #'the retirement' }
 TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts deployment: aName root: aRootName classes: someNames scaled: someIntervals [
-	"TM4's slice 4g, the caller's side of a retirement across processes (§1.5 'Retirement', §1.4 rule 2), the nodes running a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros }: replenish the stock by two under one key ('committed at node N'); then retry the key every 2 s, which is answered by its recorded completion until it retires and then retiredRequest, without running, for at most four times T_retire, and between the retries keep the committed log every node gives (collectEntriesFrom:) every 100 ms, so that the prefix a qualifying checkpoint lets the nodes drop is fetched before they drop it (fetched every 2 s it was lost once, in the full check of 2026-12-04 04:30, the machine loaded); retry it once more; read the count; write the run as the checker's history in the format's version 2, from the log kept, which must run unbroken from the first entry to the read's (a gap otherwise); answer the line 'retirement: …', with how long after the commit the caller first saw an inclusion record cover it, to 100 ms. A key that does not retire is answered with what the log kept holds, for the reader."
+	"TM4's slice 4g, the caller's side of a retirement across processes (§1.5 'Retirement', §1.4 rule 2), the nodes running a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros }: replenish the stock by two under one key ('committed at node N'); then retry the key every 2 s, which is answered by its recorded completion until it retires and then retiredRequest, without running, for at most four times T_retire, and between the retries keep the committed log every node gives (collectEntriesFrom:) every 100 ms, so that the prefix a qualifying checkpoint lets the nodes drop is fetched before they drop it (fetched every 2 s it was lost once, in the full check of 2026-12-04 04:30, the machine loaded); retry it once more; read the count; write the run as the checker's history in the format's version 5 (slice 5q; version 2 until then), from the log kept, which must run unbroken from the first entry to the read's (a gap otherwise); answer the line 'retirement: …', with how long after the commit the caller first saw an inclusion record cover it, to 100 ms. A key that does not retire is answered with what the log kept holds, for the reader."
 	| caller first committedAt deadline var retired var includedAt var last again read configuration entries |
 	caller := self ports: someClientPorts.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
@@ -332,7 +332,7 @@ TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts deployment: 
 	configuration := (((TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: aName utf8Encoded) deployment: aName utf8Encoded root: aRootName classes: someNames)
 		withTicksOf: someIntervals first rateBound: TesseraProfile timerRateBound)
 		withRetirementAfter: (someIntervals at: 2) inclusionLag: (someIntervals at: 3)).
-	caller writeHistory: 'tm4-retirement' configuration: configuration entries: entries version: 2.
+	caller writeHistory: 'tm4-retirement' configuration: configuration entries: entries version: 5.
 	^ 'retirement: retried at node ' , retired first printString , ': ' , (retired at: 2) kind , ' ' , (retired at: 2) disposition printString
 		, '; under another binding: ' , (again at: 2) kind , ' ' , (again at: 2) disposition printString
 		, '; read ' , (read at: 2) result printString
@@ -490,8 +490,8 @@ TesseraNodeCaller >> submitWithoutReply: aSelector with: someArguments reading: 
 
 { #category : #history }
 TesseraNodeCaller >> writeHistory: aName configurations: someConfigurations entries: someEntries [
-	"Write the run's history of several homes on the Transcript between a line '>>> tessera-history aName' and a line '<<< tessera-history', in the format's version 3 (TM5's slice 5i3): the header's homes from someConfigurations, in the order the homes opened, every invocation naming its home."
+	"Write the run's history of several homes on the Transcript between a line '>>> tessera-history aName' and a line '<<< tessera-history', in the format's version 5 (slice 5q; version 3 from TM5's slice 5i3 until then): the header's group with its homes from someConfigurations, in the order the homes opened, every invocation naming its home."
 	Transcript show: '>>> tessera-history ' , aName; cr.
-	((TesseraHistoryWriter new version: 3; yourself) linesFor: history asArray log: faults asArray entries: someEntries configurations: someConfigurations voters: ports size) do: [ :line | Transcript show: line; cr ].
+	((TesseraHistoryWriter new version: 5; yourself) linesFor: history asArray log: faults asArray entries: someEntries configurations: someConfigurations voters: ports size) do: [ :line | Transcript show: line; cr ].
 	Transcript show: '<<< tessera-history'; cr
 ]

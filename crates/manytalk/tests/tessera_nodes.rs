@@ -1163,9 +1163,10 @@ fn a_key_retires_across_processes() {
         errors(&dir)
     );
     println!("the caller, {}", answer.trim().trim_matches('\''));
-    // The run's history, in the format's version 2 (TM4's slice 4g): the checker written apart
-    // (T27) finds the retirement after the completion's verified inclusion and `T_retire`
-    // credited by the ledger (§1.5), and every answer the caller received standing.
+    // The run's history, in the format's version 5 (version 2 from TM4's slice 4g until slice
+    // 5q): the checker written apart (T27) finds the retirement after the completion's verified
+    // inclusion and `T_retire` credited by the ledger (§1.5), and every answer the caller
+    // received standing.
     // `TESSERA_KEEP_HISTORIES`, a directory, keeps a copy, and the caller's line beside it (the
     // conformance report's values).
     let Some((name, history)) = caller_history(&seen) else {
@@ -1224,7 +1225,8 @@ const SHOPS: &str = "#(#(#TesseraShopFixture #(#TesseraShopFixture #TesseraItemF
 /// authority's process. None sends to what it declares, so each commits. A fourth request,
 /// declaring the item, is sent to the leader and its reply lost, and the harness kills the leader
 /// on the caller's line, wherever its staging or its commit stands (§8); the retry commits once.
-/// The run's history, in the format's version 3, is accepted by the checker written apart (T27).
+/// The run's history, in the format's version 5 (version 3 until slice 5q), is accepted by the
+/// checker written apart (T27).
 #[test]
 fn staging_across_homes() {
     let Some((corpus, tessera)) = roots() else {
@@ -1329,7 +1331,7 @@ fn staging_across_homes() {
         errors(&dir)
     );
     println!("the caller, {answer}");
-    // The run's history, in the format's version 3: the checker written apart (T27) finds each
+    // The run's history, in the format's version 5: the checker written apart (T27) finds each
     // home's results from its own operations, the observation of publication at the first home,
     // and the lost reply's key run once. `TESSERA_KEEP_HISTORIES`, a directory, keeps a copy.
     let Some((name, history)) = caller_history(&seen) else {
@@ -1338,8 +1340,8 @@ fn staging_across_homes() {
     assert!(
         history
             .first()
-            .is_some_and(|header| header.contains("\"version\":3")),
-        "the history is not of version 3: {}",
+            .is_some_and(|header| header.contains("\"version\":5")),
+        "the history is not of version 5: {}",
         history.join("\n")
     );
     let file = dir.join(format!("{name}.jsonl"));

@@ -182,12 +182,15 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    framing to the implementation, R5.5, R8): TRN `[64, KEY, BIND, outcome, versions, effects,
    nextSerial, nextEffect, expected]` (`expected` since TM2: `[oid, C(TCE(OBJ))]` of the applied
    version of each changed object published before the turn, §2.1's expected versions, checked by
-   every replica before it installs; a TRN of eight elements expects nothing), GEN `[65, homeId,
-   rootOid, versions, nextSerial]` (the root's publication), OBV `[66, OBS]` (a status lookup or a
-   strict read), and since TM2 BLK `[68, homeId, term, lowSerial, highSerial, lowEffect,
-   highEffect]` (an allocation block, log type `allocationBlock`, the port's 19th) and NOP `[69]`
-   (a failed strict query's place, log type `noOp`); every applied entry advances the home
-   revision. The expected versions are not charged: R5.5's charge counts the versions themselves.
+   every replica before it installs; a TRN of eight elements expects nothing; since slice 5q, of
+   each object of the turn's dependency set, TESSERA v1.6 L567 and L905, a rejection's too), GEN
+   `[65, homeId, rootOid, versions, nextSerial]` (the root's publication), OBV `[66, OBS]` (a status
+   lookup or a strict read), and since TM2 BLK `[68, homeId, term, lowSerial, highSerial, lowEffect,
+   highEffect]` (an allocation block, log type `allocationBlock`, the port's 19th) and NOP `[69]` (a
+   failed strict query's place, log type `noOp`); every applied entry advances the home revision.
+   The expected versions are not charged: R5.5's charge counts the versions themselves,
+   and the dependency charge counted the dependencies the binding declared; since slice 5q it
+   counts the dependency set, 32 bytes an object.
    An application failure is REJ reason 1 with the detail `[#doesNotUnderstand, selector]` (R5.3)
    or `[#signal, className, messageText]`; a result that is no value or live reference,
    `[#resultNotAValue, className]`; a field that cannot be persisted, `[#notPersistable, text]`.
@@ -452,7 +455,10 @@ The port publishes a profile of its own, working name `MT-P0-1` (§1.3): the siz
    `signalContext`, `instVarAt:`) can find the key and lift the turn's own limit (ADR-019 B.12's
    known limit).
 4. An entry records the objects it wrote with their expected versions and what its binding names;
-   the runtime keeps no read set for actor-owned storage.
+   the runtime keeps no read set for actor-owned storage. Since slice 5q (profile version 3) the
+   entry records the dependency set, from the kernel's read set (H14) and write set (H2); an
+   object's header and a read-only object of the home are not seen as reads (profile.md,
+   difference 4).
 5. Determinism is bounded, not enforced: inside the transaction every effect is refused, while
    diagnostics and shared mutable state stay readable.
 6. Loopback only until H8: a deployment of three nodes is three processes on one machine.
@@ -1228,7 +1234,8 @@ its first slice (allocation by term, above):
   stand and is answered only then; an `Unavailable` is no answer and logs nothing; a stale read
   never logs.
 - **Expected versions** (§2.1, L905, L907; C.7's TRN amended): a transition records the checksum
-  of the applied version of each changed object that was published before it; every replica
+  of the applied version of each changed object that was published before it (since slice 5q of
+  each object of its dependency set, which a rejection records too); every replica
   checks them inside the transaction that installs the entry, and a mismatch is a consistency
   fault (`TesseraConsistencyFault`), never another result: the entry is not installed and the
   replica quarantines itself — it applies, leads and serves nothing more until it is rebuilt from
@@ -3314,6 +3321,20 @@ not a layer's; and the JIT test counts the `InAttempt` entries, which stop at `r
   matching `Transaction` (318 tests) under those and `--workers 2`; `docs_check` — all green.
 - **Left to the session:** the home's use (`TesseraHome`, its turns' dependency set) and
   `tessera/docs/profile.md`'s difference 4.
+- **The home's use** (slice 5q, 2026-12-06). A turn's evaluation runs after `Transaction
+  recordReads`, inside its step limit, and the home takes `readObjects` as soon as the evaluation
+  returns, so its own work after it (encoding, publication) is not read on the turn's account.
+  The home maps the reads and `writtenObjects` to its published objects as it maps writes, an
+  object's private storage to its owner (`TesseraHome dependenciesOf:written:`), keeps those of
+  its own home, and orders them by OID; objects staged from other homes are shared values and
+  never owned reads. Recording costs nothing measurable: the shop's turns take the same steps
+  under the reference executor and `--parallel` with and without it, and a turn that reads 10,000
+  published objects takes about 0.56 s in the image, its set's checksums and ordering included.
+  The cost the bound's case meets is publication's (about 0.8 ms an object), not the read set's.
+- **The history format's version 5** (slice 5q). Version 4's layout for every shape; a
+  `mutationCompletion` carries `dependencies`; an observation of publication is typed
+  `publicationObservation`, which versions 3 and 4 write as `strictObservation`. The checker reads
+  it from its own slice (T27), from the specification and the format alone.
 
 ## Implementation notes of TM5 (Phase 0b's staging, several homes; from 2026-12-04)
 
@@ -3532,7 +3553,8 @@ refused lookup's range dropped and looked up again; the query cases' premises an
 twentieth adds premises to early shedding: an attempt is shed only on account of an object whose
 range the leader holds. v1.6 is committed unedited; edition 16's files and `P0-default-22` are
 unchanged. What it asks of the port comes in slices 5k to 5q (ROADMAP, 'Left open by TM5'), the
-dependency set with a hood item for a read set (H10); until then profile difference 4 stands. The
+dependency set with a hood item for a read set (H14, built; the home's use in slice 5q, profile
+version 3). The
 line numbers of this record and of the port, which cited v1.5's fourteenth draft, cite v1.6: each
 was mapped to the line that holds the same paragraph, the fourteenth draft's words where the text
 changed (findings quote them).
