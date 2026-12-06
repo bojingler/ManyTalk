@@ -50701,6 +50701,108 @@ still marked); every command answered status 0.
 the ten rows read 0.978 to 1.012 of the base's at L0 and L1 and `tx_costs`' attempts' twins 0.977
 to 1.047, none above 1.03 at both layouts.
 
+## J3b2: the flag-off guard rows on the administrator's Windows machine (WS-J3b2)
+
+ADR-036 F's J3, its third part (D.3): the `InAttempt` mode compiled on x86-64, behind `--jit on`,
+off by default. With the JIT off x86-64's build changes in one place: `run_for`'s attempts' arm,
+`run_in_attempt`, tested a constant false there before the slice (`mt_jit::COMPILES_IN_ATTEMPT`,
+so the compiler dropped the test) and now tests the session's JIT flag, as arm64's has since J3b1 —
+one load and branch per attempt's quantum — before it runs `run_mode::<InAttempt>`; the rest of the
+slice is code that runs with the JIT on. These rows read what that costs the interpreter on
+x86-64, with J3b1's rows and rule, on Windows.
+
+**Fixed before the first timed number** (the slice's records, 2026-12-06 01:21; the integrator's
+word after the slice's hand-back): J3b1's rows — `platform_costs`' eight `interp` rows, `Plain`
+among them (`tx_costs`' loop verbatim), and WS-J0A's two programs, under the reference executor,
+each doit's own clock, and `tx_costs`' rollback, detection and failures sections, the four builds
+round by round —; the arms — main's release build of the slice's base, `6f22519c`, against the
+slice's, `99548681`, release builds of `git archive`s at L0 and L1 in WS-W4's form (the
+configuration's x86-64 flags with `/MAP`, L1 adding `-C metadata=placement-1`), each with its
+own image, the four byte for byte the same, every command under `--jit off` and
+`MANYTALK_JIT=off` —; medians of five, a warm-up of each arm and the arms rotated round by round;
+WS-W4's quiet rule for this machine (ProBalance off; no `cargo`, `rustc` or `manytalk` process;
+ten readings of `tools/machine.py`'s total CPU, 2 s each, whose median is below 1 %; a settle
+guard before each run and a reading after, a run read at 1 % or more run once more, the second
+used; a hold at most 55 minutes); and the rule — **a row above 1.03 at both layouts is flagged** to
+the integrator. The order, the integrator's: `tx_costs`, `Plain`, then the rest as the night
+allows, the machine available until 08:00. A timing there is data (the Windows rules).
+
+**The holds** (2026-12-06, the rule's driver, unattended). The machine idled near 1 %, as WS-W4
+found: the floor rule was met at 02:06:57 after 39 minutes of waiting (the floors' medians 1.1 to
+1.5 % before) and at 03:36:18 after 39 minutes again. Hold 1 (02:06:57 to 02:56:54, 2 997 s):
+`tx_costs` first — its first run (415 s) read 1.77 % after it and ran again, 414 s, unmarked, the
+one used —, then `Plain`, `loop`, `send` and `SmallInteger`; `Float` did not fit. Hold 2 (03:36:18
+to 04:33:42, 3 443 s): `Float`, `object`, `Array`, `garbage`, the compiler and json. 443 runs,
+warm-ups and repeats included; 202 read at 1 % or more and run again, and 143 of the 200 timed runs
+kept are marked still (the readings 0.67 to 2.95 %, medians 0.97 and 0.99 % through the holds); no
+settle guard failed; every command answered status 0. Every row of the rule is read. The arms'
+SHA-256: base `e9461841…` (L0) and `619ba832…` (L1), the slice `d7bf87e4…` and `7744746f…`, the
+image `7f272f93…` for all four.
+
+| row (ms, the doit's own clock) | layout | base `6f22519c` | σ | `99548681` off | off / base |
+|---|---|---:|---:|---:|---:|
+| `loop` | L0 | 362 | 3.5 % | 363 | 1.003 |
+| `loop` | L1 | 359 | 1.7 % | 367 | 1.022 |
+| `send` | L0 | 672 | 0.6 % | 673 | 1.001 |
+| `send` | L1 | 673 | 1.8 % | 670 | 0.996 |
+| `SmallInteger` | L0 | 429 | 1.4 % | 427 | 0.995 |
+| `SmallInteger` | L1 | 429 | 1.2 % | 423 | 0.986 |
+| `Float` | L0 | 1 001 | 1.4 % | 970 | 0.969 |
+| `Float` | L1 | 1 053 | 0.8 % | 975 | 0.926 |
+| `object` | L0 | 367 | 1.0 % | 367 | 1.000 |
+| `object` | L1 | 363 | 1.2 % | 362 | 0.997 |
+| `Array` | L0 | 581 | 1.0 % | 578 | 0.995 |
+| `Array` | L1 | 581 | 1.5 % | 565 | 0.972 |
+| `garbage` | L0 | 74 | 1.1 % | 72 | 0.973 |
+| `garbage` | L1 | 72 | 0.6 % | 71 | 0.986 |
+| `Plain` | L0 | 2 637 | 1.6 % | 2 628 | 0.997 |
+| `Plain` | L1 | 2 610 | 0.7 % | 2 622 | 1.005 |
+| the compiler | L0 | 1 522 | 0.7 % | 1 484 | 0.975 |
+| the compiler | L1 | 1 505 | 0.6 % | 1 511 | 1.004 |
+| json | L0 | 2 777 | 0.9 % | 2 733 | 0.984 |
+| json | L1 | 2 723 | 0.4 % | 2 747 | 1.009 |
+
+`tx_costs`' attempts' sections under `MANYTALK_JIT=off` (the twins' medians of five, ms; the
+failures' µs per failure), the four builds round by round:
+
+| measurement | layout | outside: base, slice | ratio | inside: base, slice | ratio |
+|---|---|---:|---:|---:|---:|
+| an empty transaction (400 000 × 1) | L0 | 38, 37 | 0.974 | 479, 465 | 0.971 |
+| an empty transaction | L1 | 38, 37 | 0.974 | 473, 475 | 1.004 |
+| owned write, first in the attempt (3 000 × 1 000) | L0 | 801, 798 | 0.996 | 902, 902 | 1.000 |
+| owned write, first | L1 | 803, 793 | 0.988 | 910, 892 | 0.980 |
+| owned write, repeated (3 000 × 1 000) | L0 | 812, 799 | 0.984 | 867, 881 | 1.016 |
+| owned write, repeated | L1 | 810, 807 | 0.996 | 878, 865 | 0.985 |
+| owned read (3 000 × 1 000) | L0 | 746, 744 | 0.997 | 772, 770 | 0.997 |
+| owned read | L1 | 738, 740 | 1.003 | 772, 764 | 0.990 |
+| `SharedStorage` read (2 000 × 1 000) | L0 | 353, 355 | 1.006 | 400, 397 | 0.993 |
+| `SharedStorage` read | L1 | 354, 369 | 1.042 | 399, 393 | 0.985 |
+| `SharedStorage` write (2 000 × 1 000) | L0 | 671, 652 | 0.972 | 770, 728 | 0.945 |
+| `SharedStorage` write | L1 | 645, 662 | 1.026 | 729, 744 | 1.021 |
+| `var` class variable read (2 000 × 1 000) | L0 | 505, 494 | 0.978 | 536, 535 | 0.998 |
+| `var` class variable read | L1 | 500, 504 | 1.008 | 535, 531 | 0.993 |
+| `var` class variable write (2 000 × 1 000) | L0 | 547, 544 | 0.995 | 546, 546 | 1.000 |
+| `var` class variable write | L1 | 549, 548 | 0.998 | 549, 549 | 1.000 |
+| class-side `var` slot read (2 000 × 1 000) | L0 | 524, 521 | 0.994 | 544, 545 | 1.002 |
+| class-side `var` slot read | L1 | 520, 524 | 1.008 | 554, 543 | 0.980 |
+| class-side `var` slot write (2 000 × 1 000) | L0 | 699, 694 | 0.993 | 696, 694 | 0.997 |
+| class-side `var` slot write | L1 | 698, 699 | 1.001 | 703, 692 | 0.984 |
+| `Error signal:` (20 000 failures, µs) | L0 | 1.70, 1.65 | 0.971 | 22.80, 22.35 | 0.980 |
+| `Error signal:` | L1 | 1.70, 1.65 | 0.971 | 22.35, 22.55 | 1.009 |
+| a payload of 0 elements (µs) | L0 | 3.10, 3.05 | 0.984 | 26.40, 26.50 | 1.004 |
+| a payload of 0 elements | L1 | 3.10, 3.15 | 1.016 | 26.70, 26.55 | 0.994 |
+| a payload of 64 elements (µs) | L0 | 3.10, 3.15 | 1.016 | 27.45, 27.25 | 0.993 |
+| a payload of 64 elements | L1 | 3.05, 3.10 | 1.016 | 27.50, 27.40 | 0.996 |
+| a payload of 1 024 elements (µs) | L0 | 3.15, 3.05 | 0.968 | 40.50, 40.30 | 0.995 |
+| a payload of 1 024 elements | L1 | 3.05, 3.10 | 1.016 | 40.50, 40.40 | 0.998 |
+
+**The rule, every row read: no row flagged.** The ten rows read 0.926 to 1.022 of the base's,
+`Plain` 0.997 and 1.005; the slice's `Float` at L1 (0.926) is the base's L1 build reading slower
+than the other three (1 053 ms against 970 to 1 001), a layout's, not the slice's. `tx_costs`'
+twins read 0.945 to 1.042; the one above 1.03, `SharedStorage` read outside an attempt at L1
+(1.042; L0 1.006), is a twin outside an attempt, which `run_in_attempt` never runs. The empty
+transaction, which passes `run_in_attempt` once an attempt, reads 0.971 and 1.004 inside.
+
 ## Commands
 
 ```

@@ -713,7 +713,7 @@ the costs. J2 repeats the passing form in `manytalk.exe` itself, with the ACG te
 code only where it would run `run_mode::<Plain>`: no shell, no `Process.txn`, no `World::level0`. A
 process inside an attempt, a speculative shell and every process of a `--level0` session run
 interpreted. *Since slice WS-J3b1* a process inside an attempt runs `InAttempt` code on arm64 (D.3
-as built).
+as built), *since slice WS-J3b2* on x86-64 too.
 
 **D.2 Switching modes.** A mode changes only where `run_for` dispatches again (`Step::ModeSwitch`, a
 quantum's start). Compiled code reaches such a point by an exit — entering `Transaction atomic:` is
@@ -758,6 +758,13 @@ of WS-J3b1), read under the worker's current stamp: inside it the store is made 
 entry needed; outside, the store helper makes it through the interpreter's `rt_set_owned_slot` in
 the attempt's mode (the ownership test, the undo entry, the mode's refusals), under `createBlock`'s
 discipline.
+
+*As built by WS-J3b2* (2026-12-06; its notes): the same on x86-64 — its templates compare the
+attempt's code epoch at the same three places and test the window at the same two stores, comparing
+`rax` with the context's words where arm64 loads them, the store helper called through the helper
+trampoline as the other helpers are —, so both architectures compile both modes;
+`mt_jit::COMPILES_IN_ATTEMPT` is gone, and `run_in_attempt` runs `run_jit::<InAttempt>` with the
+session's JIT on and outside Level 0.
 
 **D.4 Level 0 (J4).** Two ways:
 
@@ -3008,3 +3015,133 @@ the two programs and the part on one worker were deferred at the slot's end. **N
 fourth (19:20 to 20:15, D150's form under load, lock 19:52:54 to 19:57:16): the compiler 1.001
 and 0.994, json 0.989 and 1.003. Every row of the rule is read; none is above 1.03 at both
 layouts.
+
+## Implementation notes (slice WS-J3b2: the `InAttempt` mode compiled on x86-64, 2026-12-06)
+
+F's J3, its third part (D.3), the second of three (J3b1 arm64 and its tests, J3b2 x86-64, J3b3 the
+gates and the readings). Built on the branch `ws-j3b2` from main 6f22519c, after WS-J3b1's design
+(its §6, "Both architectures") and its review, which cited x86-64's sites; no design note of its
+own.
+
+**The templates** (`compile_x64.rs`; arm64's of WS-J3b1, the same places, this architecture's
+forms). `Cx` carries the mode and the out-of-line stores (`SlowStore`); `barrier` becomes
+`barrier_in`, as on arm64, `Plain`'s bytes unchanged:
+
+- *The code epoch* (ADR-019 B.10): an inline cache's hit compares `r8`, the session's epoch it has
+  just compared with the cache's, with the context's `attempt_epoch` (one `cmp` with memory, a
+  change to the helper); a backward jump compares after its poll (`attempt_epoch_check`: two loads —
+  x86-TSO's load is an acquire load, arm64's `ldar` — and a `cmp` with the context's word) and exits
+  at the jump with the poll's charge given back (`stub(pc, EXIT_STEP_MISS, -1)`, the review's
+  finding 4); `pushGlobal`'s barrier compares on its `VALUE` branch (`r9`, free there), a change to
+  the step stub.
+- *The window* (ADR-019 C.2, C.3): `storeReceiverVariable` after the barrier's admission and
+  `storeOuterTemporary` after `outer`'s checks compare the object in `rax` with the context's
+  `own_lo` and `own_hi` — two `cmp`s with memory, `jb` and `jae` to the out-of-line half, no
+  register clobbered — and store inline inside it.
+- *The store helper* under `createBlock`'s discipline (finding 2): the charge, the frame's `pc` the
+  store's, the object moved from `rax` to `r8` before `rax` takes the third argument, the slot in
+  `r9`, `next | pop << 32` in `rax` — Microsoft's convention through the helper trampoline, the
+  answer's buffer in `rcx`, the context in `rdx`, `r8`, `r9`, then the third argument above the
+  shadow space; then `test rax, rax; jne` the method's exit (a refusal's `EXIT_STEP_MISS`), else the
+  charge given back in `rdi` and a jump to where the inline store's half goes on.
+- *The stamps* (x86-64's 835 and 907-908, as the design's review cited them): no change — the send
+  writes `ctx.flush << 32 | index` and the return compares 32 bits, so the mode's bit travels as on
+  arm64; `a_compiled_return_into_a_caller_of_the_other_mode_exits` now runs both modes here.
+- *The unwind data* (WS-J2c): nothing new in the trampolines — the store helper is called through
+  the helper trampoline, as `createBlock`'s and the send's are —, and compiled code still never
+  moves `rsp`, never `call`s, and reaches the trampolines by `jmp` through a register; the code's
+  range from the `int3` before it covers the new code with the entry's depth.
+
+**The gate goes** (the brief's choice: true on x86-64, or gone). `mt_jit::COMPILES_IN_ATTEMPT` and
+`CompileError::Unsupported`, its refusal, are removed: both architectures compile both modes, and a
+constant true everywhere would test nothing. Its readers: `mt-interp`'s `run_in_attempt` (now
+`world.jit() && !world.level0() && process.attempt.is_some()`), `mt-jit`'s tests (the attempt tests,
+no longer `cfg(not(target_arch = "x86_64"))`; `a_method_has_an_entry_of_its_own_in_each_mode` and
+the linked-return test unconditional) and `mt-interp`'s `tests/jit.rs` (the attempts' counts
+asserted on both architectures).
+
+**The tests.** On every system: the cross-architecture test compares both modes (3 000 generated
+methods, each in `Plain` and `InAttempt`: the same entry points, depths, continuations and
+refusals); the golden listing (`golden/x64.lst`) gains "every template" and "a loop under the exit
+stress" in `InAttempt` — its `Plain` sections and the trampolines unchanged, line for line —, and
+`tools/x64_golden_check.py` matches its 108 goldens and the listing's 9 013 instructions with clang
+and llvm-objdump; `the_x64_attempt_templates_compare_the_epoch_and_test_the_window` counts, in
+"every template", five epoch compares (three caches' hits, the backward jump, the sealed read), four
+tests of each end of the window and four store-helper calls in `InAttempt`, none in `Plain`, and
+since the review's should-fix (the fifth commit) reads the branch after each compare — `jne` after
+the epoch's, `jb` after the window's low end, `jae` after its high end —, as the golden listing is
+written by the same code and a signed branch in the window would pass the running tests too (user
+addresses below 2^47): `ja` seeded at the high end and `jl` at the low end each fail it. On Windows
+on x86-64: `mt-jit`'s running tests of WS-J3b1 (the window, a refused store and a flush inside the
+helper, the three epoch compares, the mode bit at the linked return) and the synthetic unwind test,
+which walks every instruction of both golden methods in both modes.
+
+**Seeded failures** (on the administrator's Windows machine, a clone of its own, `mt-jit`'s running
+tests under each, then restored): the window always missing (X1: the inline case's runtime stores 1,
+not 0); no window test, every store inline (X2: with no window, and with the runtime refusing, the
+store made inline, the runtime never asked); no compare at the backward jump (X3: the loop runs on
+to the budget), at the cache's hit (X4: one send through the runtime with the epochs different), at
+the sealed read (X5: the value read inline); the slow store's charge not given back after a store
+(X6: 4 steps charged for 2). Each failed the test of what it took out (exit 101), and no other.
+
+**arm64 and the flag-off path.** *Same bytes* (J2a's check, a scratch test included into the base's
+and the head's `mt-jit` by a temporary line): 45 000 generated methods (three seeds) hash the same
+on 6f22519c and here for arm64 `Plain`, arm64 `InAttempt`, x86-64 `Plain`, and both trampolines;
+only x86-64 `InAttempt` differs, refused there (`Unsupported`), compiled here with the same refusals
+as the other three (30, 29, 16 of each seed's methods). *The flag-off path*, from the diff: `mt-jit`
+runs only with the JIT on; `mt-interp`'s change is `run_in_attempt`'s condition, which on arm64 was
+already `true && …` (the same code) and on x86-64 gains arm64's test of the JIT's flag, one load and
+branch per attempt's quantum, never per step; `manytalk`'s is `--jit`'s help text. So arm64's
+flag-off path changed nowhere and no Mac readings are needed; x86-64's attempts' dispatch gains the
+one test arm64's has had since WS-J3b1 (its guard rows read, none flagged), and its guard rows
+were read on the administrator's Windows machine (below, none flagged); the readings with the JIT
+on belong to J3b3 and J5's visit.
+
+**The checks on the release machine** (macOS on arm64; untimed): `mt-jit`'s 34 tests,
+`mt-interp --test jit`'s 14, `manytalk --test jit`'s 4, `manytalk`'s unit tests and its `cli` test;
+`clippy -D warnings` over `manytalk`, `mt-jit` and `mt-interp` with all targets for macOS, Windows
+on x86-64 and Windows on arm64; rustdoc with `-D warnings` for macOS and Windows on x86-64;
+`cargo fmt`, `tools/docs_check.py` and `tools/cli_doc_check.py`.
+
+*A reader missed*: `manytalk`'s `a_level0_session_with_the_jit_on_runs_no_compiled_code` asserted,
+off arm64, that its control run (`--jit on` alone) entered no `InAttempt` code — a reader of the
+gate written as `cfg!(target_arch = "aarch64")`, not by the constant's name, so the search for the
+constant's readers did not find it. On the administrator's Windows machine it read
+`attempt_entries=38` and failed (in debug and in release); the second commit makes it assert
+`InAttempt` code entered on both architectures.
+
+**On the administrator's Windows machine** (x86-64, Rust 1.99.1, the repository by bundle; untimed,
+non-exclusive under D169; from 00:24 on 2026-12-06). At the first commit, in debug and in release:
+`mt-jit`'s 36 tests pass (the attempt tests, the golden listing, the attempt templates' listing
+test, both unwind tests), `mt-interp --test jit`'s 14 (13 in release), `manytalk --test jit` 3 of 4
+— the reader above, fixed by the second commit. The seeded failures above. The release and debug
+builds and the image; a doit with two attempts under `--parallel --jit on` answered `5000050000`
+(`attempt_compiled=20 attempt_entries=2460 helper_stores=3063`). The image suite with `--jit on`
+against `--reference` (`tools/level0_diff.py results --complete-pair`): 2139 tests, 2009 passed, 130
+skipped under each, every outcome the oracle's, at the default (63 workers: `compiled=23 576`,
+`attempt_compiled=2 444`, `attempt_entries=62 483`, `helper_stores=2 574`, two flushes) and at one
+worker (`attempt_entries=49 959`, `helper_stores=2 266`), both counts required at least 1. The exit
+stress (`check.sh`'s stress lane: `MANYTALK_JIT_STRESS=exit`, a 1M code budget,
+`MANYTALK_GC_STRESS=10000`, `--gc-frozen-code off`, at the default): every outcome the oracle's,
+`flushes=45 172`, `exit_stress/entries` 0.999, `gc_stress=2 558`, `attempt_entries=4 944 987`,
+`attempt_compiled=14 564`, `helper_stores=2 779`. `scripts/check.sh` whole on the third commit
+(00:38 to 01:18): every gate passed (the assemblers' golden checks skip there, none installed; they
+ran on the release machine), its JIT lanes entering `InAttempt` code in each — `attempt_entries`
+65 621 in the differential at the default, 552 283 in the soak's selection, 4 934 043 under the exit
+stress, 112 442 under the verifying binary with GC stress —; then `manytalk --test jit` in release,
+4 of 4. The directory was removed afterwards, nothing left running.
+
+**The flag-off guard rows on Windows** (the integrator's word after the hand-back; the rule fixed at
+01:21 on 2026-12-06, before any number; RESULTS.md's section "J3b2: the flag-off guard rows on the
+administrator's Windows machine (WS-J3b2)"). J3b1's rows and rule — the reference executor's ten
+rows and `tx_costs`' rollback, detection and failures sections, a row above 1.03 at both layouts
+flagged — on main `6f22519c` against the slice's `99548681`, release builds of `git archive`s at L0
+and L1 in WS-W4's form, every command under `--jit off` and `MANYTALK_JIT=off`, medians of five,
+WS-W4's quiet rule (a floor below 1 %, a run read at 1 % or more run again). Two holds, 02:06:57 to
+02:56:54 and 03:36:18 to 04:33:42, each after 39 minutes of waiting for the floor, read every row:
+**no row flagged**. The ten rows read 0.926 to 1.022 of the base's, `Plain` 0.997 and 1.005 (`Float`
+at L1, 0.926, the base's L1 build slower than the other three); `tx_costs`' twins 0.945 to 1.042,
+the one above 1.03 a twin outside an attempt at one layout (`SharedStorage` read at L1; L0 1.006),
+the empty transaction inside 0.971 and 1.004. The directory was removed at 04:34, nothing left
+running. The readings' arms precede the fifth and sixth commits, which change a test and the records
+alone.

@@ -235,7 +235,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
 | `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
 | `--gc-frozen-code on\|off` | `on` or `off` | `on` (since slice WS-FC4; D136) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)) | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
-| `--jit on\|off` | `on` or `off` | `off` (until slice J5; D164 (2)) | `MANYTALK_JIT` | all four and `mcp`, `on` under the parallel executor alone | use, an experiment | Whether the session runs bytecodes as compiled code between sends, arm64 on macOS and x86-64 on Windows, inside a transaction's attempt on arm64 alone ([the JIT](#the-jit)); beside `--level0` (either form) accepted, and nothing compiled | [ADR-036](adr/ADR-036-jit.md); D164, D167 |
+| `--jit on\|off` | `on` or `off` | `off` (until slice J5; D164 (2)) | `MANYTALK_JIT` | all four and `mcp`, `on` under the parallel executor alone | use, an experiment | Whether the session runs bytecodes as compiled code between sends, arm64 on macOS and x86-64 on Windows, inside a transaction's attempt too ([the JIT](#the-jit)); beside `--level0` (either form) accepted, and nothing compiled | [ADR-036](adr/ADR-036-jit.md); D164, D167 |
 | `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once; the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling, and the frozen code region's words, about 16 MiB, above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
 
 ### Executors, seeds and the clock
@@ -603,16 +603,15 @@ slices WS-J1a and WS-J1b) says whether the session runs compiled code. Without i
   or through the interpreter's own send (a primitive, a marker method such as `ensure:`,
   `doesNotUnderstand:`), the code of a method or block it activates entered at once; a return
   pops its frame and goes on in its caller's code. `thisContext`, a non-local return and the global
-  stores stay the interpreter's (A.5). Since slice J3b1 code inside a transaction's attempt
-  (`Transaction atomic:`) runs compiled too on macOS on arm64, in a mode of its own (D.3): a
+  stores stay the interpreter's (A.5). Since slices J3b1 (arm64) and J3b2 (x86-64) code inside a
+  transaction's attempt (`Transaction atomic:`) runs compiled too, in a mode of its own (D.3): a
   method is compiled once for outside attempts and once for inside, and no code of one runs in the
   other. It compares the code-modification epoch at its sends, backward jumps and sealed global
   reads, a change retrying the attempt as the interpreter does; it stores into an instance
   variable or an outer temporary of an object the innermost attempt or `atomicNested:` layer
   allocated in place, and into any other through the interpreter's store, which records the old
   contents for a rollback; its sends go through their inline caches or the interpreter's own send
-  in the attempt's mode. On Windows on x86-64 an attempt runs interpreted until slice J3b2.
-  **`on` needs
+  in the attempt's mode. **`on` needs
   the parallel executor** (`--parallel` or `--workers N`): with the reference executor, the default
   or `--reference`, it is a usage error ("`--jit on` needs the parallel executor …"), since the
   reference executor stays the interpreter and the oracle (B.8); there `MANYTALK_JIT=on` is

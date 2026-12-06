@@ -178,10 +178,9 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
                             commands and `mcp`): off by default; on needs the parallel
                             executor (--parallel or --workers), the reference executor running
                             no compiled code; compiled for arm64 on macOS and x86-64 on
-                            Windows, elsewhere interpreted with one notice; inside a
-                            transaction's attempt compiled on arm64, interpreted on x86-64;
-                            beside --level0 (either form) accepted, nothing compiled (ADR-036
-                            D.4 (b)); default MANYTALK_JIT, else off
+                            Windows, inside a transaction's attempt too, elsewhere interpreted
+                            with one notice; beside --level0 (either form) accepted, nothing
+                            compiled (ADR-036 D.4 (b)); default MANYTALK_JIT, else off
 "
 );
 
@@ -299,9 +298,8 @@ Options:
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): on (the default) or off; default
                              MANYTALK_GC_FROZEN_CODE
-  --jit <on|off>             compiled code (ADR-036; inside attempts on arm64 alone): off (the
-                             default) or on, which needs --parallel or --workers; default
-                             MANYTALK_JIT
+  --jit <on|off>             compiled code (ADR-036; inside attempts too): off (the default) or
+                             on, which needs --parallel or --workers; default MANYTALK_JIT
 ";
 
 /// Help of `manytalk run`.
@@ -359,9 +357,8 @@ Options:
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): on (the default) or off; default
                              MANYTALK_GC_FROZEN_CODE
-  --jit <on|off>             compiled code (ADR-036; inside attempts on arm64 alone): off (the
-                             default) or on, which needs --parallel or --workers; default
-                             MANYTALK_JIT
+  --jit <on|off>             compiled code (ADR-036; inside attempts too): off (the default) or
+                             on, which needs --parallel or --workers; default MANYTALK_JIT
 ";
 
 /// Help of `manytalk test`.
@@ -422,9 +419,8 @@ Options:
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): on (the default) or off; default
                              MANYTALK_GC_FROZEN_CODE
-  --jit <on|off>             compiled code (ADR-036; inside attempts on arm64 alone): off (the
-                             default) or on, which needs --parallel or --workers; default
-                             MANYTALK_JIT
+  --jit <on|off>             compiled code (ADR-036; inside attempts too): off (the default) or
+                             on, which needs --parallel or --workers; default MANYTALK_JIT
 ";
 
 /// The text of [`SERVE_USAGE`] with the platform's words (ADR-024 B.15): what standard input is
@@ -544,9 +540,8 @@ Options:
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
                              copies (ADR-033 G.1): on (the default) or off; default
                              MANYTALK_GC_FROZEN_CODE
-  --jit <on|off>             compiled code (ADR-036; inside attempts on arm64 alone): off (the
-                             default) or on, which needs --parallel or --workers; default
-                             MANYTALK_JIT
+  --jit <on|off>             compiled code (ADR-036; inside attempts too): off (the default) or
+                             on, which needs --parallel or --workers; default MANYTALK_JIT
 "
         )
     };

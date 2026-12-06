@@ -257,7 +257,7 @@ fn stat(line: &str, name: &str) -> Option<u64> {
 /// `perform:`, creates processes (a future, `parallelCollect:`'s children) and runs a loop inside
 /// an attempt (`run_for`'s attempts' arm, which tests Level 0 itself: slice WS-J3b1). `--jit on`
 /// alone compiles the same doit where the JIT compiles (macOS on arm64, Windows on x86-64), the
-/// attempt's `InAttempt` code where the templates compile the mode (arm64).
+/// attempt's `InAttempt` code with it (slices WS-J3b1 and WS-J3b2).
 #[test]
 fn a_level0_session_with_the_jit_on_runs_no_compiled_code() {
     let doit = "| a b | a := 30 factorial. b := 1071 gcd: 462. { a + b. [ (1 to: 3000) inject: 0 \
@@ -300,15 +300,11 @@ fn a_level0_session_with_the_jit_on_runs_no_compiled_code() {
             stat(&line, "compiled") > Some(10) && stat(&line, "entries") > Some(10),
             "--jit on alone compiles the doit: {line}"
         );
-        // Slice WS-J3b1: arm64's templates compile the attempt; x86-64's from WS-J3b2.
-        if cfg!(target_arch = "aarch64") {
-            assert!(
-                stat(&line, "attempt_entries") > Some(0),
-                "--jit on alone enters the attempt's InAttempt code: {line}"
-            );
-        } else {
-            assert_eq!(stat(&line, "attempt_entries"), Some(0), "{line}");
-        }
+        // Slices WS-J3b1 and WS-J3b2: both architectures' templates compile the attempt.
+        assert!(
+            stat(&line, "attempt_entries") > Some(0),
+            "--jit on alone enters the attempt's InAttempt code: {line}"
+        );
     }
 }
 

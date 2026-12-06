@@ -22,6 +22,13 @@
 //! returns into compiled code by a jump to the return point compiled code gave it (`r11`).
 //!
 //! **Steps, entry points, sends and returns** as `compile.rs` says for arm64.
+//!
+//! **Modes** (ADR-036 D.3 as built; slice WS-J3b2, arm64's of WS-J3b1 carried over): `InAttempt`
+//! code compares the attempt's code epoch (`Ctx::attempt_epoch`) with the session's at an inline
+//! cache's hit, after a backward jump's poll and at a sealed binding's read, and tests the object
+//! of `storeReceiverVariable` and `storeOuterTemporary` against the window (`Ctx::own_lo`,
+//! `Ctx::own_hi`) — a compare of `rax` with the context's words —, a miss calling the store
+//! helper through the helper trampoline, whose frame and unwind data are the other helpers'.
 
 use std::mem::offset_of;
 
@@ -418,16 +425,34 @@ struct Stub {
     charge: i32,
 }
 
+/// The out-of-line half of an `InAttempt` store whose object lies outside the window (slice
+/// WS-J3b2; `compile.rs`'s `SlowStore`): the store helper's call, the object in `rax`; `charge`
+/// what ran since the last charge, the store included, which the call's side charges before it
+/// and gives back after a store, so that both sides join at `done` with the same charge pending.
+struct SlowStore {
+    label: Label,
+    done: Label,
+    pc: u32,
+    next: u32,
+    slot: u32,
+    pop: bool,
+    charge: u32,
+}
+
 struct Cx {
     a: Asm,
     helpers: Helpers,
     exit: usize,
     helper: usize,
     stress: bool,
+    /// The mode the code is compiled for (slices WS-J3b1, WS-J3b2).
+    mode: CodeMode,
     pending: u32,
     /// The code's reserve: its deepest point plus one, which helper calls write into the context.
     reserve: u32,
     stubs: Vec<Stub>,
+    /// `InAttempt` stores' out-of-line halves (slice WS-J3b2).
+    slow_stores: Vec<SlowStore>,
     method_exit: Label,
     fatal: Label,
     /// The label of each `pc` that needs one (a jump's target or an entry point).
@@ -542,12 +567,39 @@ impl Cx {
     /// `barrier`): reads the slot into `r8`, or stores the value stack's top through the store
     /// site's helper.
     fn barrier(&mut self, n: u32, write: bool, miss: Label) {
+        self.barrier_in(n, write, miss, None, false);
+    }
+
+    /// [`barrier`](Self::barrier) for `InAttempt` code (slice WS-J3b2; `compile.rs`'s
+    /// `barrier_in`): a write's object tested against the window before the store, outside it to
+    /// `window`'s label (the store helper's call, [`SlowStore`]); with `sealed`, a read of a
+    /// completed value — a sealed binding's (`pushGlobal`; `Tag::IMMUTABLE` is `Tag::VALUE`) —
+    /// compares the attempt's code epoch first, a change to `miss` (ADR-019 B.10, as
+    /// `step::<InAttempt>` compares it).
+    fn barrier_in(
+        &mut self,
+        n: u32,
+        write: bool,
+        miss: Label,
+        window: Option<Label>,
+        sealed: bool,
+    ) {
         self.checked_object(n, miss);
         self.tag();
+        let ok = self.a.label();
+        self.a.alu_imm(Alu::Cmp, Size::Q, R10, imm(Tag::VALUE.0));
+        if write {
+            self.a.jcc(Cond::E, miss);
+        } else if sealed {
+            let other = self.a.label();
+            self.a.jcc(Cond::Ne, other);
+            self.attempt_epoch_check(miss, R9);
+            self.a.jmp(ok);
+            self.a.bind(other);
+        } else {
+            self.a.jcc(Cond::E, ok);
+        }
         let a = &mut self.a;
-        let ok = a.label();
-        a.alu_imm(Alu::Cmp, Size::Q, R10, imm(Tag::VALUE.0));
-        a.jcc(Cond::E, if write { miss } else { ok });
         a.alu_imm(Alu::Cmp, Size::Q, R10, imm(Tag::RUNTIME.0));
         a.jcc(Cond::E, miss);
         a.alu_imm(Alu::Cmp, Size::Q, R10, imm(IMAGE_SHARED_TAG));
@@ -565,11 +617,56 @@ impl Cx {
         a.bind(ok);
         let at = imm(BODY + 8 * n);
         if write {
+            if let Some(slow) = window {
+                self.window(slow);
+            }
             self.a.load(Size::Q, R8, m(ST, -8));
             self.emit_ref_store(R8, RCX, at, miss);
         } else {
             self.a.load(Size::Q, R8, m(RCX, at));
         }
+    }
+
+    /// `InAttempt` code's compare of the session's code epoch with its attempt's (ADR-019 B.10;
+    /// slice WS-J3b2, `compile.rs`'s `attempt_epoch_check`), to `changed` where they differ;
+    /// clobbers `t`. x86-TSO's load is an acquire load (arm64's `ldar`).
+    fn attempt_epoch_check(&mut self, changed: Label, t: Reg) {
+        let a = &mut self.a;
+        a.load(Size::Q, t, m(CTX, ctx!(code_epoch)));
+        a.load(Size::Q, t, m(t, 0));
+        a.alu_load(Alu::Cmp, Size::Q, t, m(CTX, ctx!(attempt_epoch)));
+        a.jcc(Cond::Ne, changed);
+    }
+
+    /// The window's test (slice WS-J3b2, `compile.rs`'s `window`; ADR-019 C.2, C.3): the object
+    /// in `rax` inside `[own_lo, own_hi)` — the innermost label allocated it, a store needs no
+    /// undo entry — or to `slow`, the store helper's call; compares with the context's words, no
+    /// register clobbered.
+    fn window(&mut self, slow: Label) {
+        let a = &mut self.a;
+        a.alu_load(Alu::Cmp, Size::Q, RAX, m(CTX, ctx!(own_lo)));
+        a.jcc(Cond::B, slow);
+        a.alu_load(Alu::Cmp, Size::Q, RAX, m(CTX, ctx!(own_hi)));
+        a.jcc(Cond::Ae, slow);
+    }
+
+    /// An `InAttempt` store's out-of-line half (slice WS-J3b2, `compile.rs`'s `slow_store`),
+    /// emitted after the code: its label, which the window's test jumps to, and the label after
+    /// the store, where both halves join. `slot` is the object's slot, `pop` whether the
+    /// instruction pops.
+    fn slow_store(&mut self, pc: u32, next: u32, slot: u32, pop: bool) -> (Label, Label) {
+        let label = self.a.label();
+        let done = self.a.label();
+        self.slow_stores.push(SlowStore {
+            label,
+            done,
+            pc,
+            next,
+            slot,
+            pop,
+            charge: self.pending + 1,
+        });
+        (label, done)
     }
 
     /// `emit_ref_store` (B.5; `compile.rs`'s): the plain 64-bit store of `value` at
@@ -753,6 +850,13 @@ impl Cx {
         a.load(Size::Q, R8, m(R8, 0));
         a.alu_load(Alu::Cmp, Size::Q, R8, m(RCX, ic!(epoch)));
         a.jcc(Cond::Ne, slow);
+        if self.mode == CodeMode::InAttempt {
+            // ADR-019 B.10 (slice WS-J3b2, as arm64's since WS-J3b1): the session's epoch
+            // against the attempt's, as `send_at::<InAttempt>` compares first; a change goes to
+            // the helper, whose send retries the attempt.
+            a.alu_load(Alu::Cmp, Size::Q, R8, m(CTX, ctx!(attempt_epoch)));
+            a.jcc(Cond::Ne, slow);
+        }
         // The method and its bytecodes, two words of the code table's weak array, not cleared:
         // the index in `r8`, the pair's address in `r9`.
         a.load(Size::D, R8, m(RCX, ic!(index)));
@@ -1105,9 +1209,11 @@ impl Cx {
     }
 }
 
-/// Compiles `info`'s bytecodes to x86-64 code (`compile.rs`'s `compile`, its arguments alike).
-/// The `Plain` mode alone until slice WS-J3b2: `InAttempt` is refused (`Unsupported`), and
-/// `mt-interp` sends no attempt here meanwhile ([`crate::COMPILES_IN_ATTEMPT`]).
+/// Compiles `info`'s bytecodes to x86-64 code for `mode` (`compile.rs`'s `compile`, its arguments
+/// alike). Both modes since slice WS-J3b2: `InAttempt` code differs from `Plain` code where
+/// arm64's does (ADR-036 D.3 as built) — the code epoch compared at an inline cache's hit, after
+/// a backward jump's poll and at a sealed binding's read; the two owned stores tested against the
+/// window, a miss through the store helper.
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(crate) fn compile(
     info: &MethodInfo<'_>,
@@ -1118,15 +1224,12 @@ pub(crate) fn compile(
     sites: u32,
     mode: CodeMode,
 ) -> Result<Output, CompileError> {
-    if mode != CodeMode::Plain {
-        return Err(CompileError::Unsupported);
-    }
-    compile_with(Asm::new(), info, stress, exit, helper, helpers, sites).map(|(out, _)| out)
+    compile_with(Asm::new(), info, stress, exit, helper, helpers, sites, mode).map(|(out, _)| out)
 }
 
 /// [`compile`] with the encoder `a` (one that writes a listing, for the golden listing), which it
 /// answers beside the code.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn compile_with(
     a: Asm,
     info: &MethodInfo<'_>,
@@ -1135,6 +1238,7 @@ fn compile_with(
     helper: usize,
     helpers: Helpers,
     sites: u32,
+    mode: CodeMode,
 ) -> Result<(Output, Asm), CompileError> {
     use Instruction as I;
     let an = analyse(info)?;
@@ -1151,9 +1255,11 @@ fn compile_with(
         exit,
         helper,
         stress,
+        mode,
         pending: 0,
         reserve: max_depth + 1,
         stubs: Vec::new(),
+        slow_stores: Vec::new(),
         method_exit: Label(0),
         fatal: Label(0),
         labels: vec![None; code_len + 1],
@@ -1251,10 +1357,18 @@ fn compile_with(
             }
             I::StoreReceiverVariable(n) | I::PopStoreReceiverVariable(n) => {
                 let miss = cx.step_stub(pc, EXIT_STEP_MISS);
+                let pop = matches!(ins, I::PopStoreReceiverVariable(_));
+                // `InAttempt` (slice WS-J3b2): the window's test before the store, a miss to the
+                // store helper, which undo-logs as `log_owned` does.
+                let slow = (mode == CodeMode::InAttempt)
+                    .then(|| cx.slow_store(pc, next, u32::from(n), pop));
                 cx.a.load(Size::Q, RAX, m(FP, frame!(receiver)));
-                cx.barrier(u32::from(n), true, miss);
-                if matches!(ins, I::PopStoreReceiverVariable(_)) {
+                cx.barrier_in(u32::from(n), true, miss, slow.map(|(l, _)| l), false);
+                if pop {
                     cx.a.alu_imm(Alu::Sub, Size::Q, ST, 8);
+                }
+                if let Some((_, done)) = slow {
+                    cx.a.bind(done);
                 }
                 cx.pending += 1;
             }
@@ -1269,7 +1383,9 @@ fn compile_with(
                 // (region 0's tag) exits to the versioned protocol.
                 let miss = cx.step_stub(pc, EXIT_STEP_MISS);
                 cx.literal(u32::from(n), miss);
-                cx.barrier(global_binding::VALUE as u32, false, miss);
+                // `InAttempt` (slice WS-J3b2): a sealed binding's read compares the code epoch.
+                let sealed = mode == CodeMode::InAttempt;
+                cx.barrier_in(global_binding::VALUE as u32, false, miss, None, sealed);
                 cx.push(R8);
                 cx.pending += 1;
             }
@@ -1287,14 +1403,25 @@ fn compile_with(
                 // store (the slot's check, a completed value refused), the store site's helper.
                 let miss = cx.step_stub(pc, EXIT_STEP_MISS);
                 let slot = context::NAMED_SLOTS as u32 + u32::from(index);
+                let pop = matches!(ins, I::PopStoreOuterTemporary { .. });
+                // `InAttempt` (slice WS-J3b2): a context older than the attempt's innermost label
+                // is undo-logged (C.3) — outside the window, the store helper.
+                let slow =
+                    (mode == CodeMode::InAttempt).then(|| cx.slow_store(pc, next, slot, pop));
                 cx.outer(level, slot, miss);
                 cx.tag();
                 cx.a.alu_imm(Alu::Cmp, Size::Q, R10, imm(Tag::VALUE.0));
                 cx.a.jcc(Cond::E, miss);
+                if let Some((l, _)) = slow {
+                    cx.window(l);
+                }
                 cx.a.load(Size::Q, R8, m(ST, -8));
                 cx.emit_ref_store(R8, RCX, imm(BODY + 8 * slot), miss);
-                if matches!(ins, I::PopStoreOuterTemporary { .. }) {
+                if pop {
                     cx.a.alu_imm(Alu::Sub, Size::Q, ST, 8);
+                }
+                if let Some((_, done)) = slow {
+                    cx.a.bind(done);
                 }
                 cx.pending += 1;
             }
@@ -1358,6 +1485,13 @@ fn compile_with(
             }
             I::JumpBackward(dd) => {
                 cx.poll(pc);
+                if mode == CodeMode::InAttempt {
+                    // ADR-019 B.10 (slice WS-J3b2): after the poll, as `step::<InAttempt>`
+                    // compares; a change exits at the jump, its charge given back (the poll
+                    // charged it), and the interpreter's step retries.
+                    let changed = cx.stub(pc, EXIT_STEP_MISS, -1);
+                    cx.attempt_epoch_check(changed, R10);
+                }
                 let t = cx.label_at(next - u32::from(dd));
                 cx.a.jmp(t);
             }
@@ -1429,6 +1563,29 @@ fn compile_with(
         let exit = cx.method_exit;
         cx.a.jmp(exit);
     }
+    // `InAttempt` stores outside the window (slice WS-J3b2, arm64's of WS-J3b1): `createBlock`'s
+    // discipline — the store charged and the frame's `pc` the instruction's before the call; the
+    // helper pops and advances the `pc` on a store, gives the charge back on a refusal
+    // ([`EXIT_STEP_MISS`]: the interpreter executes the instruction). After a store the charge is
+    // given back in the register too, so that this half joins the inline one at `done` with the
+    // same charge pending (the helper counted it into the steps already). The object goes from
+    // `rax` to `r8` before `rax` takes the third argument.
+    let slow_stores = std::mem::take(&mut cx.slow_stores);
+    for s in slow_stores {
+        cx.a.bind(s.label);
+        charge(&mut cx.a, s.charge);
+        cx.a.store_imm(Size::D, m(FP, frame!(pc)), imm(s.pc));
+        cx.a.mov(R8, RAX);
+        cx.a.mov_imm(R9, u64::from(s.slot));
+        cx.a.mov_imm(RAX, u64::from(s.next) | (u64::from(s.pop) << 32));
+        let helper = cx.helpers.store;
+        cx.call(helper);
+        let exit = cx.method_exit;
+        cx.a.test(Size::Q, RAX, RAX);
+        cx.a.jcc(Cond::Ne, exit);
+        give_back(&mut cx.a, s.charge);
+        cx.a.jmp(s.done);
+    }
     let (method_exit, fatal) = (cx.method_exit, cx.fatal);
     cx.a.bind(fatal);
     cx.a.mov_imm(RAX, u64::from(EXIT_FATAL));
@@ -1453,12 +1610,13 @@ fn compile_with(
 }
 
 /// The golden listing's text (`crates/mt-jit/golden/x64.lst`; ADR-036's notes of slice WS-J2a):
-/// the trampolines and each of `methods` (a name, the method, whether with the exit stress),
-/// every instruction with its offset, its bytes and its Intel-syntax text, the labels between
-/// them, in sections `tools/x64_golden_check.py` assembles one by one.
+/// the trampolines and each of `methods` (a name, the method, whether with the exit stress, its
+/// mode — `InAttempt` since slice WS-J3b2), every instruction with its offset, its bytes and its
+/// Intel-syntax text, the labels between them, in sections `tools/x64_golden_check.py` assembles
+/// one by one.
 #[cfg(test)]
 pub(crate) fn listing(
-    methods: &[(&str, MethodInfo<'_>, bool)],
+    methods: &[(&str, MethodInfo<'_>, bool, CodeMode)],
     exit: usize,
     helper: usize,
     helpers: Helpers,
@@ -1503,9 +1661,18 @@ pub(crate) fn listing(
     );
     let (_, a, _) = prefix_with(Asm::with_listing());
     section(&mut out, "trampolines", &a);
-    for (name, info, stress) in methods {
-        let (_, a) = compile_with(Asm::with_listing(), info, *stress, exit, helper, helpers, 0)
-            .expect("the listing's methods compile");
+    for (name, info, stress, mode) in methods {
+        let (_, a) = compile_with(
+            Asm::with_listing(),
+            info,
+            *stress,
+            exit,
+            helper,
+            helpers,
+            0,
+            *mode,
+        )
+        .expect("the listing's methods compile");
         section(&mut out, name, &a);
     }
     out
@@ -1534,7 +1701,7 @@ pub(crate) fn prefix_instructions() -> (Vec<u8>, Vec<(u32, String)>) {
 }
 
 /// A method's bytes and instructions as [`compile`] compiles it with the same arguments, for the
-/// synthetic unwinding test (slice WS-J2c).
+/// synthetic unwinding test (slices WS-J2c, WS-J3b2).
 #[cfg(all(test, windows, target_arch = "x86_64"))]
 pub(crate) fn compiled_instructions(
     info: &MethodInfo<'_>,
@@ -1543,6 +1710,7 @@ pub(crate) fn compiled_instructions(
     helper: usize,
     helpers: Helpers,
     sites: u32,
+    mode: CodeMode,
 ) -> (Vec<u8>, Vec<(u32, String)>) {
     let (out, a) = compile_with(
         Asm::with_listing(),
@@ -1552,6 +1720,7 @@ pub(crate) fn compiled_instructions(
         helper,
         helpers,
         sites,
+        mode,
     )
     .expect("the method compiles");
     (out.bytes, instructions(&a))
@@ -1576,9 +1745,11 @@ mod tests {
             exit: 0,
             helper: 0,
             stress: false,
+            mode: CodeMode::Plain,
             pending: 0,
             reserve: 1,
             stubs: Vec::new(),
+            slow_stores: Vec::new(),
             method_exit: Label(0),
             fatal: Label(0),
             labels: Vec::new(),

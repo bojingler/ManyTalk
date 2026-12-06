@@ -2,7 +2,8 @@
 //! bytecodes become arm64 or x86-64 code by templates (A.1's T1, A.2's G1) that run on the
 //! interpreter's own frame records and value stack, so that every exit is an interpreter frame at
 //! a `pc` (B.1). Off by default (`--jit on|off`, `MANYTALK_JIT`; `mt-interp`'s `run_jit`), the
-//! `Plain` mode alone (D.1), on macOS on arm64 and — since slice WS-J2a — Windows on x86-64.
+//! `Plain` mode (D.1) and — since slices WS-J3b1 and WS-J3b2 — the `InAttempt` mode (D.3), on
+//! macOS on arm64 and — since slice WS-J2a — Windows on x86-64.
 //!
 //! **What slice J1a built** (ADR-036 F, the J1 row): the crate, the region (C.2, through
 //! `mt-platform`'s [`CodeRegion`]), the entry into compiled code with its entry points and entry
@@ -50,8 +51,11 @@
 //! carry [`MODE_BIT`] for `InAttempt` code, so that the compiled send's stamp and the compiled
 //! return's check of its caller (B.10) never join code of two modes. A run ([`Jit::run`]) is one
 //! mode; in debug builds every entry and every helper's return into compiled code asserts that
-//! the process's `txn` agrees with the code's mode. x86-64 compiles `Plain` alone until WS-J3b2
-//! ([`COMPILES_IN_ATTEMPT`]).
+//! the process's `txn` agrees with the code's mode.
+//!
+//! **What slice WS-J3b2 adds** (F's J3, D.3): the same `InAttempt` templates on x86-64 — the
+//! three code-epoch compares, the window's inline test and the store helper's call —, so that
+//! both architectures compile both modes and an attempt runs compiled code wherever the JIT runs.
 //!
 //! **Where the `unsafe` lives** (B.10; ADR-007's amendment of slice WS-J1a): in this crate, the
 //! entry into compiled code ([`Jit::run`]) and the `extern "C"` shims compiled code calls, which
@@ -229,11 +233,6 @@ impl CodeMode {
 /// turn looks its code up again, a compiled return into it exits —, so no stamp joins code of two
 /// modes.
 pub const MODE_BIT: u32 = 1 << 31;
-
-/// Whether this build's templates compile the `InAttempt` mode: arm64's since slice WS-J3b1;
-/// x86-64's from WS-J3b2 on, until then a process inside an attempt runs interpreted there
-/// (`mt-interp`'s `run_in_attempt`).
-pub const COMPILES_IN_ATTEMPT: bool = cfg!(not(target_arch = "x86_64"));
 
 /// The receiver's key of an immediate `oop` in the inline caches, `None` for a reference, the
 /// null word or a deferred one (the runtime keys a reference by its class index): its class's

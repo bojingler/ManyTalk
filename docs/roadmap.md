@@ -77,12 +77,14 @@ series (D45).
   one 0.74; an attempt's own cost over the same loop outside falls from 45 % to 1.6 % on `Plain`
   and from 37 % to 2.6 % on the compiler. Outside attempts the readings are unchanged; the JIT is
   unchanged.
-- **J3b's first part, the attempt compiled on arm64** (WS-J3b1), behind `--jit on`: a method runs
-  compiled inside a transaction's attempt as well, as code of its own for that mode, never mixed
-  with the code outside attempts; the code epoch is compared inline, and a store into an object the
-  attempt allocated is tested inline against the attempt's current chunk, the rest through the
-  interpreter's own path. x86-64 runs attempts interpreted until J3b2, and a `--level0` session
-  still runs no compiled code. With the JIT off, no guard row is above 1.03 at both layouts.
+- **The attempt compiled** (WS-J3b1 on arm64, WS-J3b2 on x86-64), behind `--jit on`: a method
+  runs compiled inside a transaction's attempt as well, as code of its own for that mode, never
+  mixed with the code outside attempts; the code epoch is compared inline, and a store into an
+  object the attempt allocated is tested inline against the attempt's current chunk, the rest
+  through the interpreter's own path. A `--level0` session still runs no compiled code. On the
+  administrator's Windows machine the image suite with the JIT on gives the reference executor's
+  every outcome, and `scripts/check.sh` passes. With the JIT off, no guard row is above 1.03 at
+  both layouts, on the release machine and on the administrator's Windows machine.
 - **Level 0 stays interpreted under the JIT** (WS-J4, D164 (3)): `--level0` beside `--jit on` runs
   no compiled code, recorded with two tests that read the JIT's own counts at zero.
 - **Fixes:**
@@ -112,7 +114,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | J3b's rest: the attempt compiled on x86-64 (J3b2), then the JIT's gates and the readings with attempts (J3b3) | ADR-036 F, D.3 | open (J3a, J3b1 and J4 are done) | — |
+| 1 | J3b3: the JIT's gates and the readings with attempts | ADR-036 F, D.3 | open (J3a, J3b1, J3b2 and J4 are done) | — |
 | 2 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
 | 3 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
 | 4 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
@@ -129,7 +131,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   - The JIT is off by default until J5's go/no-go (D164 (2)).
   - `Plain` comes first, transactions (J3) before the default is switched on, and Level 0 stays
     interpreted (D164 (3)).
-- **Its sizes:** J3b2 S to M, J3b3 M, J5 M (J2, J3a, J3b1 and J4 are done).
+- **Its sizes:** J3b3 M, J5 M (J2, J3a, J3b1, J3b2 and J4 are done).
 - **Its platforms:**
   - arm64 macOS first, x86-64 Windows second (J2);
   - Windows on arm64 keeps compiling;
