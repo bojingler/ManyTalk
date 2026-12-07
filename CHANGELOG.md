@@ -7,6 +7,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- `docs/library-audit.md`, round L's audit (slice WS-L0; D168): the corpus against the public ANSI
+  draft's protocols, selector by selector — 522 entries of 93 protocols, 295 present, 13 different
+  and 214 missing —, and against 245 everyday selectors of Pharo 12 and VisualWorks 7.x — 99
+  present, 3 different, 143 missing —; the defects met on the way (among them `Fraction
+  numerator: 3 denominator: 1` answering a `Fraction`, a non-resumable `ZeroDivide` and
+  `WriteStream on: StringBuilder new` failing); the exact scope of slices L1 (in two parts, L1a
+  and L1c), L1b, L3, L4, L5 and L6; eight decisions for the administrator before L1, each with a
+  recommendation; ten proposed compatibility rows.
+
+### Changed
+
+- `docs/compatibility-plan.md`: row 19 plans `SortedCollection`, `asSortedCollection` and
+  `asSortedCollection:` for the kernel (D168), in-place `sort:` staying the parcel's; the plan
+  links the library audit.
+
 ## [0.8.0] - 2026-12-07
 
 ManyTalk 0.8, the JIT's release (ADR-036; the administrator's decisions D163, D164 and D167): a
