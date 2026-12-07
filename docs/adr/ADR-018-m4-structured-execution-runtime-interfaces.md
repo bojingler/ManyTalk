@@ -4693,3 +4693,24 @@ one future the doit waits for, since `manytalk run`'s step budget counts the doi
 check's definition — the inline loop of K = 100 000 bodies against the operation on 15 workers, at
 least 8× — and its number are unchanged; `tools/baseline_check.py` fails a check from 0.8 on whose
 recorded body lies outside 10 µs ± 10 % (ADR-021's notes of the slice).
+
+## Amendment (ADR-036: the quantum under the JIT, slice WS-J6, 2026-12-08)
+
+ADR-036 B.3 as amended by slice WS-J6 amends this record's driver (A7.3's notes, "A driver runs
+what it claims"; G.4's levers as built): the one quantum for which `Executor::run_claimed` runs a
+claimed invocation inline, like every quantum of the parallel executor, is
+`mt_interp::jit::JIT_QUANTUM_SCALE` (8) times the scheduler's steps while the session's JIT is on
+— 8 192 —, outside Level 0; the reference executor's driver step, the JIT off and Level 0 keep the
+scheduler's 1 024. **Why**: the quantum is the share of time a process runs before its worker looks
+at the others, counted in steps because a step was the interpreter's unit of time. Compiled code
+charges the interpreter's steps (ADR-036 B.3) and runs about ten times as many a µs (about 18 on
+x86-64), so at 1 024 a 10 µs body of G.5's operation spanned 14 quanta with the JIT where it spans
+2 without, and every quantum's end after a claim's first invocation yielded — the claim's other
+positions then runnable on the worker — was a round trip through the scheduler: 13 an element with
+the JIT against 1 without, on shared lines whose cost grows with the workers (G.5 read 7.20× with
+the JIT against 10.19× without at 0.8.0; ADR-036's notes of slice WS-J6). Scaled, a compiled
+quantum lasts about as long in time as an interpreted one, as G.4's one inline quantum meant it,
+and G.5's operation passes one round trip an element in both arms. Nothing observable changes: the
+steps a process counts and every budget below the executor's quantum are the interpreter's, and
+the claim's rule (§27.4: no claimed position waits behind an invocation that waits or spins) is as
+before.

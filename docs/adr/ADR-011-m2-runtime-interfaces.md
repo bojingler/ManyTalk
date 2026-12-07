@@ -4064,3 +4064,15 @@ an error or a notice, and only an explicit `--jit on` beside it is the usage err
 notice that the JIT is off is given where the session asked for the JIT, or where a system the JIT
 is built for refused its region; where the build makes none (Linux, Windows on arm64) the default
 runs interpreted without it.
+
+**Since slice WS-J6** (ADR-036 B.3 as amended; 2026-12-08). A.2's quantum under the JIT: while
+the session's JIT is on, outside Level 0, the parallel executor's quantum is
+`mt_interp::jit::JIT_QUANTUM_SCALE` (8) times `Scheduler::next_quantum`'s — 8 192 steps for
+`DEFAULT_QUANTUM`'s 1 024 — (`Executor::run_quanta`, `Executor::quantum_scale`), and so is the
+run-on bound of 64 quanta. Compiled code charges the interpreter's steps and runs about ten times
+as many a µs (about 18 on x86-64), so that a quantum of 1 024 lasted a tenth of an interpreted one
+and every structured invocation that outlived it passed the scheduler (requeue, pick, wake, steal)
+about ten times as often (ADR-018's amendment of the slice; G.5 read 7.20× with the JIT against
+10.19× without at 0.8.0). The scale keeps the quantum's time; the steps a process counts, the
+reference executor's seeded quanta (rule 4 above: the reference executor never compiles), the JIT
+off and Level 0 are unchanged, and every budget below the executor's quantum counts steps.

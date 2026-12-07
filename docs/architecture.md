@@ -78,6 +78,10 @@ allocated — a window, the label's range of its last hit, which the worker's co
 entry and after every call into the runtime — and otherwise through a helper that makes the
 interpreter's store, undo entry included — the same templates on both architectures, x86-64's
 comparing `rax` with the context's words where arm64 loads them into registers.
+Since slice WS-J6 the parallel executor's quantum under the JIT is `JIT_QUANTUM_SCALE` (8) times
+the scheduler's steps (`Executor::run_quanta`; ADR-036 B.3 as amended): compiled code counts the
+interpreter's steps but runs about ten times as many a µs, so that the quantum keeps its time, and
+a structured invocation that outlives it passes the scheduler as often as an interpreted one.
 The code lives in one region of `mt-platform`'s (`CodeRegion`: on macOS a `MAP_JIT` mapping, W^X per
 thread; on Windows one section mapped twice, writable for the compiler and executable for the
 workers, slice WS-J2a) with one code table shared by the workers (compiled once, published under the
@@ -987,7 +991,8 @@ the scope slab's lock and emptied at every collection, the entry selectors inter
 invocation settles by one compare-and-swap of its position and one decrement of the unsettled count
 (`MemberStates`, `Ledger::settle_succeeded`); the last one takes the lock to record the outcome.
 Under the parallel executor a driver runs the positions it claims on its own worker, each for one
-quantum in a slot `Running` from the start (`Executor::run_claimed`, `Scheduler::install_running`);
+quantum (under the JIT eight times the steps, slice WS-J6) in a slot `Running` from the start
+(`Executor::run_claimed`, `Scheduler::install_running`);
 one that yields or parks becomes an ordinary scheduled process and the rest of the claim is spawned
 on the driver's worker (`Scheduler::spawn_local`). The admission enumerates an `Interval` of small
 integers itself. The scheduler keeps per-invocation state per worker: re-used slots, local spawns,

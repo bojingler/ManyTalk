@@ -7,6 +7,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- **The parallel executor's quantum is longer in steps under the JIT, and about the same in
+  time** (ADR-036 B.3 as amended, ADR-018 G.4, ADR-011 A.2; slice WS-J6). While a session's JIT is
+  on, a quantum is 8 times the scheduler's 1 024 steps. The reference executor, `--jit off` and
+  Level 0 keep 1 024. Compiled code counts the interpreter's steps but runs about ten times as
+  many a µs (about 18 on x86-64), so a quantum of 1 024 steps lasted a tenth of an interpreted
+  one. A `parallelCollect:` invocation of 10 µs then passed through the scheduler 13 times with
+  the JIT against once without, on shared queues and locks whose cost grows with the workers.
+  That was 0.8.0's known limit: G.5's 10 µs bodies read 7.20× with the JIT against 10.19×
+  without. Now such an invocation passes through the scheduler as often in both arms. The steps a
+  process counts, its answers and every step budget below the quantum are unchanged. The release
+  machine's reading is to come. The fixed cost of an entry into compiled code and of a call back
+  into the runtime (about 0.1 µs a callback) is unchanged; ADR-036's notes of the slice name its
+  three remaining levers.
+
 ## [0.8.0] - 2026-12-07
 
 ManyTalk 0.8, the JIT's release (ADR-036; the administrator's decisions D163, D164 and D167): a

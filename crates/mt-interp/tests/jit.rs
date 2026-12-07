@@ -1040,7 +1040,7 @@ fn a_compiled_body_passes_as_many_quantum_ends_as_an_interpreted_one_of_its_time
     );
     let budget = t.exits[mt_jit::EXIT_BUDGET as usize];
     assert!(
-        budget >= K && budget <= K + K / 4,
+        (K..=K + K / 4).contains(&budget),
         "one quantum end an element with the JIT: {t:?}"
     );
 }
