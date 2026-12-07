@@ -3663,7 +3663,16 @@ attention, cancellation and yield requests are polled at every poll whatever the
   the JIT spends 1 000 steps and at most one straight-line run more at each yield, outside an
   attempt and inside one, the process's steps and answer the JIT off's (fails when `run_jit`'s
   budget is scaled instead).
-- The whole `tests/jit.rs` (17), `manytalk`'s `tests/jit.rs` (5) and `mt-jit`'s tests (34) pass.
+- The whole `tests/jit.rs` (17), `manytalk`'s `tests/jit.rs` (5) and `mt-jit`'s tests (34) pass,
+  and so does `mt-interp`'s every test (239).
+- `scripts/check.sh`'s JIT gates, run alone against a fresh reference run: the stress, verify and
+  differential lanes (the suite 2 009 passed, 0 failed in each; the soak's selection over seeds
+  1..20, 925; the Level 0 workloads 150 and 150 runs, the rows 70, every digest the oracle's), the
+  pairing 7 472 outcomes, none disagreeing; the suite under `--parallel --jit off`, and
+  Conformance-LevelZero under either Level 0 form, pass; the stage-6 gate's soak selection under
+  the parallel executor with the JIT on over seeds 1..100 passes (925, 0 failed). Clippy, on the
+  host and for `x86_64-pc-windows-msvc`, and `cargo check` for that target pass: the scale is
+  platform-independent.
 
 **The cost an entry and a callback still pays** (the integrator's condition 5: named here, each
 lever a later slice). The rows a quantum's scale does not reach — `tx_costs g5` and gc-burst
