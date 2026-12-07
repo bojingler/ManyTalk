@@ -1626,15 +1626,14 @@ Behaviours the evaluations showed, beyond a missing name. The defects are L1's t
    `replaceFrom:to:with:startingAt:` when the stream grows), and so do `WriteStream on: String new`
    and `ReadWriteStream on: String new` once written to. Compatibility row 1 names
    `WriteStream on: StringBuilder new` as the way to build text; the way that works is the
-   `StringBuilder` itself,
-   which has the puttable protocol (`nextPutAll:`, `nextPut:`, `print:`, `cr`, `tab`, `space`,
-   `contents`). Decision 6 settles what classic text-stream code meets; row 1's text is corrected
-   with it (L1c).
-8. **`printString:` is not missing**, as D168's survey had it: `Number >> printString: base` and
-   `printStringBase:` exist, with the meaning both oracles give `printString:`
-   (`255 printString: 16` is `'FF'`); floats print in base 10 only. What is missing is
-   `printPaddedWith:to:`,
-   `printStringRadix:` and ANSI's `printOn:base:showRadix:` (decision 2).
+   `StringBuilder` itself, which has the puttable protocol (`nextPutAll:`, `nextPut:`, `print:`,
+   `cr`, `tab`, `space`, `contents`). Decision 6 settles what classic text-stream code meets;
+   row 1's text is corrected with it (L1c).
+8. **`printString:` is not missing**, as the survey before D168 had it:
+   `Number >> printString: base` and `printStringBase:` exist, with the meaning both oracles give
+   `printString:` (`255 printString: 16` is `'FF'`); floats print in base 10 only. What is missing
+   is `printPaddedWith:to:`, `printStringRadix:` and ANSI's `printOn:base:showRadix:`
+   (decision 2).
 9. **String order is by code point and case-sensitive**: `'abc' < 'ABD'` is false. ANSI leaves the
    collation to the implementation; Pharo and VisualWorks compare ignoring case (proposed row P2).
 10. **`SystemEntropy` and `SystemClock` live in `Web-Server`**, where `Random` (L1a) and the date
@@ -1724,8 +1723,7 @@ printing and parsing, the host's local offset by one primitive, the IANA databas
 - The everyday ones: `Date class >> today`, `year:month:day:`, `readFrom:`; `Time class >> now`,
   `millisecondsToRun:`, `millisecondClockValue`; `DateAndTime class >> fromString:`;
   `Date >> addDays:`, `daysInMonth`; `DateAndTime >> asDate`, `asTime`;
-  `Duration class >> milliseconds:`,
-  `minutes:`; `Number >> seconds`, `milliSeconds`.
+  `Duration class >> milliseconds:`, `minutes:`; `Number >> seconds`, `milliSeconds`.
 - Without the IANA database, `timeZoneName` and `timeZoneAbbreviation` name the offset
   (`UTC+01:00`).
 
@@ -1763,7 +1761,7 @@ follow the move.
 
 ## 8. Decisions before L1
 
-Each with the integrator's recommendation (marked **Recommended**).
+Each with a recommendation (marked **Recommended**).
 
 1. **`ScaledDecimal`'s place.** ANSI's `<scaledDecimal>` and `asScaledDecimal:`; the scanner
    already reads `1.50s2` and `3s` (`NumberParts` classifies them), and the lowering refuses them
@@ -1773,9 +1771,9 @@ Each with the integrator's recommendation (marked **Recommended**).
    - (b) the class without the literal (`asScaledDecimal:` only);
    - (c) the compatibility parcel.
 
-   **Recommended: (a)**, in L1a: exact decimals are what money needs, both oracles have them, and
-   the scanner is done. If the literal needs a new literal kind in the image, the image format's
-   ADR is amended in L1a.
+   **Recommended: (a)**, in L1a: exact decimals are what money needs, both oracles have them
+   (VisualWorks as `FixedPoint`), and the scanner is done. If the literal needs a new literal kind
+   in the image, the image format's ADR is amended in L1a.
 2. **`printString:` versus `printString: base`, and the radix.** Today `printString: base` and
    `printStringBase:` answer the digits (`'FF'`, `'-FF'`), as both oracles mean `printString:`;
    ANSI's `printStringRadix:` answers the digits alone, Pharo's and VisualWorks' `'16rFF'`.
@@ -1783,13 +1781,14 @@ Each with the integrator's recommendation (marked **Recommended**).
    answers `'16rFF'` as both oracles (proposed row P9 records ANSI's digits-only reading);
    `printOn:base:showRadix:` as ANSI; `printPaddedWith:to:` as both oracles
    (`5 printPaddedWith: $0 to: 3` is `'005'`); floats keep printing in base 10 only (row 10).
-3. **`deepCopy`'s semantics.** Pharo's `deepCopy` copies each field's `deepCopy` without a map (a
-   cycle does not end), its `veryDeepCopy` keeps sharing and cycles; values are their own copies
-   here (row 2, §1.7). **Recommended:** `deepCopy` copies the receiver and, recursively, each
-   identity object the caller owns that it reaches, each once (a map keeps sharing and cycles);
-   values, read-only objects, classes and methods, region 0's and the shared regions' objects and
-   the protocol objects (`SharedReference`, `Future`, actor references) are answered as themselves.
-   The copy is allocated where `copy` allocates. `veryDeepCopy` is the parcel's alias (P8).
+3. **`deepCopy`'s semantics.** Pharo's `deepCopy` copies each field's `deepCopy` without a map (its
+   comment warns that cycles are not preserved), its `veryDeepCopy` keeps sharing and cycles; values
+   are their own copies here (row 2, §1.7). **Recommended:** `deepCopy` copies the receiver and,
+   recursively, each identity object the caller owns that it reaches, each once (a map keeps sharing
+   and cycles); values, read-only objects, classes and methods, region 0's and the shared regions'
+   objects and the protocol objects (`SharedReference`, `Future`, actor references) are answered as
+   themselves. The copy is allocated where `copy` allocates. `veryDeepCopy` is the parcel's alias
+   (P8).
 4. **`Random`'s seeding.** §30.4: a process-local pseudorandom generator is ordinary transactional
    state, external entropy an external-effect interface, distinct protocols (row 12).
    **Recommended:**
