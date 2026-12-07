@@ -4677,3 +4677,19 @@ read under it before. Tested by `mt-ledger`'s
 changed: a `Ready` unit's managed discard, which the executor's `on_abandoned` makes under the
 slab's lock through the authority tables' write lock (D.1's second sentence; no path takes the
 endpoint lock under the tables' lock, so no cycle), left to the integrator.
+
+## Implementation notes of slice WS-J5b (G.5's bodies sized by duration, 2026-12-06)
+
+The administrator's decision D171 ("Fix tonight", 2026-12-06): G.5's "10 µs" bodies are 10 µs in
+the arm being read. Since M4 they were L = 50 iterations, the interpreter's 10 µs then; the first
+hold on 0.8's candidate (WS-P14) read one at 5.19 µs without the JIT (T0's interpreter) and 0.51 µs
+with it, so that the operation's fixed costs weighed ten times more against the inline loop and the
+ratified check read 2.55× (8.80× without the JIT, 10.49× on 0.7.0) — no regression, other bodies.
+`family_costs`' `scaling` now chooses L per body and worker count before the timed runs, in the
+same binary, settings and worker count, so that one body's median in the inline loop is the
+nominal duration within ±5 % (about 1 000 for 10 µs under the JIT, 100 without it, on the release
+machine), and prints L and the row's body duration beside each speed-up; the inline loop runs as
+one future the doit waits for, since `manytalk run`'s step budget counts the doit's own steps. The
+check's definition — the inline loop of K = 100 000 bodies against the operation on 15 workers, at
+least 8× — and its number are unchanged; `tools/baseline_check.py` fails a check from 0.8 on whose
+recorded body lies outside 10 µs ± 10 % (ADR-021's notes of the slice).

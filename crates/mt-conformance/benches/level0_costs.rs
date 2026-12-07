@@ -9,6 +9,10 @@
 //! `corpus` section under the three forms; their numbers go into M9's sections of `RESULTS.md`,
 //! whose headings do not name the §34.4 baseline either (L.1, G.1's rule).
 //!
+//! Since slice WS-J5a's review the flag-off arm states `--jit off` (ADR-036 D.4 (b): Level 0 runs
+//! interpreted, so the flag off is compared as the interpreter, not as the JIT the parallel
+//! executor runs by default).
+//!
 //! Every doit is Smalltalk through the release `manytalk run`, as `family_costs` and `sched_costs`
 //! run theirs: it first defines the bench's class, `Level0Bench` (a fresh identity class of the
 //! category `Level0-Bench`, its methods compiled by the in-image compiler and installed, ADR-021
@@ -231,7 +235,10 @@ fn at(name: &str) -> usize {
 // ------------------------------------------------------------------------------------------
 
 /// A form of Level 0 a run takes (ADR-028 A.2; slice M9.0's `Level0Form`): the flag off, bare
-/// `--level0` (`restricted`, M8's) or `--level0=broad`.
+/// `--level0` (`restricted`, M8's) or `--level0=broad`. Since slice WS-J5a's review the flag off
+/// states `--jit off`: a Level 0 session runs interpreted (ADR-036 D.4 (b)), so that every
+/// flag-off/flag-on ratio compares the interpreter with the interpreter, whatever the JIT's
+/// default under the parallel executor and whatever `MANYTALK_JIT` says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Form {
     Off,
@@ -243,7 +250,7 @@ impl Form {
     /// `manytalk`'s options for the form.
     fn flags(self) -> &'static [&'static str] {
         match self {
-            Form::Off => &[],
+            Form::Off => &["--jit", "off"],
             Form::Restricted => &["--level0"],
             Form::Broad => &["--level0=broad"],
         }
@@ -1863,8 +1870,8 @@ fn forms_check(builds: &[Build], forms: &[Form]) {
                     Some(3.0) => "broad",
                     _ => "no mode",
                 };
-                let shown = if form.flags().is_empty() {
-                    "the flag off".to_string()
+                let shown = if form == Form::Off {
+                    "the flag off (`--jit off`)".to_string()
                 } else {
                     format!("`{}`", form.flags().join(" "))
                 };

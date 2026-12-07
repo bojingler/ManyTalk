@@ -48,7 +48,12 @@ carries the kernel written in ManyTalk, built from `corpus/` (§8): among it the
 (`Kernel-Compiler`, §6), `PackageManager`, the one writer of code modification (§6, §9), and the
 web tools with their server (§9).
 
-The JIT (ADR-036; slices WS-J1a, WS-J1b, WS-J1c, WS-J2a, WS-J3b1, WS-J3b2 and WS-J3b3; `--jit on`, off by default). `mt-jit`
+The JIT (ADR-036; slices WS-J1a, WS-J1b, WS-J1c, WS-J2a, WS-J3b1, WS-J3b2, WS-J3b3 and WS-J5a;
+`--jit on|off`, on by default under the parallel executor since slice WS-J5a, `session::DEFAULT_JIT`
+— the reference executor, every command's default executor, never compiles, so a plain `manytalk
+run` stays interpreted; where this build makes no region, `mt_platform::JIT_BUILT` false, the
+default runs interpreted without C.1's notice, which only a session that asked for the JIT
+gets; a session under either Level 0 form makes no region, `RuntimeOptions::jit` false). `mt-jit`
 compiles a method's or block's bytecodes into arm64 code on macOS and x86-64 code on Windows by
 templates that run on the interpreter's own frame records and value stack, so that every exit leaves
 an interpreter frame at a `pc` and the interpreter takes over there (B.1); `mt-interp`'s `run_jit`,
@@ -400,7 +405,8 @@ its implementation notes):
   the owner's cancellation accepted, the scope settled — leaves the list too; a scope's join that
   any other wake reaches parks at the hold again.
 - `--reference` stays the default.
-- `--parallel`/`--workers N` select the parallel executor. On Windows the default is one processor
+- `--parallel`/`--workers N` select the parallel executor, and with it the JIT, on by default
+  since slice WS-J5a (ADR-036 F; `--jit off` the opt-out). On Windows the default is one processor
   group's processors less one, and Windows places the workers at every count: the administrator's
   decision D123 (`session::WORKER_DEFAULT`; ADR-024's section "Windows' processor groups for the
   workers", slice WS-N5). Only the measuring build `worker-groups` gives each worker a whole group,
@@ -2539,7 +2545,7 @@ callback's unhandled-error report reaches the `Transcript` service instead of st
 `server.cancelConnection` cancels another tab's connection task through the cancellation
 capability the listener holds for it, reading nothing of that process; and since slice WS-E9.0
 `server.cancelEvaluation` cancels an evaluation through the session that started it. The
-staged-conformance statement lists the debugger among what 0.7 leaves out (row `R-21.1-08`).
+staged-conformance statement lists the debugger among what 0.8 leaves out (row `R-21.1-08`).
 
 *The sources (ADR-021 D.6; slices WS-E8.4 and WS-E8.2; D37, question 9).* The browser's changes
 live in the running image and vanish with it — no image is saved at run time (ADR-005) — unless

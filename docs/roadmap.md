@@ -10,10 +10,13 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.7.0** (2026-11-29), MCP's own release, is the current release and the one supported
-series (D45).
+**ManyTalk 0.8.0** (2026-12-07), the JIT's release (D173), is the current release and the one
+supported series (D45).
 - **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 1,
   bytecode 2, runtime layout 10.
+- **The JIT** ([ADR-036](adr/ADR-036-jit.md)): on by default wherever the parallel executor runs
+  (`--parallel`, `--workers N`), `--jit off` the opt-out; every command's default executor, the
+  reference executor, stays the interpreter. The §34.4 scaling checks bind with the JIT off (D172).
 - **The language:** the reference language, stages 1 to 6 under both executors. Restricted Level 0
   (stage 7) is behind `--level0` and broader Level 0 (stage 8) behind `--level0=broad`, each off by
   default. What it leaves out, stage 9 among it, is refused before effect with a test
@@ -25,7 +28,7 @@ series (D45).
 - **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
   `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
 
-**On `main` since 0.7.0** (unreleased; the CHANGELOG's `[Unreleased]` has each in full):
+**Released in 0.8.0** (the CHANGELOG's `[0.8.0]` has each):
 - **A cheaper interpreter step** (WS-T0): `Plain` takes 0.70 of its time on the release machine
   and 0.83 on the administrator's Windows machine.
 - **`String >> at:` in constant time a character** over a String with characters beyond ASCII
@@ -91,8 +94,27 @@ series (D45).
   its time before J3b and the compiler inside one 0.53, so the JIT gains inside an attempt 3.2×
   and 1.9× against 3.5× and 2.0× outside; outside attempts nothing moved (1.000 and 1.005). An
   empty transaction is 1.07 of its time (an entry into compiled code and an exit each attempt),
-  and a shared write outside attempts 1.06, where both builds count the same work; that row was
-  read at one layout above the floor and is read again at both layouts in J5's hold.
+  and a shared write outside attempts 1.06, where both builds count the same work; read again
+  quietly at both layouts in J5's first hold, it is 1.004 and 1.025, a swing of the layout.
+- **The candidate for 0.8.0** (WS-J5a): the JIT on by default wherever the parallel executor runs
+  (`--parallel`, `--workers N`), `--jit off` the opt-out; every command's default executor stays
+  the reference executor, so a plain `run`, `test`, `serve` or `mcp` stays interpreted, and a
+  Level 0 session makes no code region. `scripts/check.sh` and the release gate keep explicit
+  interpreter runs (the suite, the verifier, the soaks with and without fault injection, the
+  fixpoint, the statement); the version is 0.8.0. On the administrator's Windows machine, with the
+  JIT on, `Plain` takes 0.30 of its time, the compiler 0.52, and inside an attempt 0.33 and 0.54
+  (WS-W7), as on the release machine.
+- **The §34.4 checks' bodies sized by duration** (WS-J5b, D171): the three ratified checks' bodies
+  were fixed iteration counts, which T0 and then the JIT shortened (a "10 µs" body took 5.2 µs
+  interpreted and 0.5 µs compiled), so the checks read 2.55×, 2.00× and 0.34× with the JIT on in
+  J5's first hold, no regression among them. Each body is now sized to its nominal 10 µs or 100 µs
+  in the arm being read, the ratified numbers unchanged, and `tools/baseline_check.py` refuses a
+  check whose body strays by more than 10 %.
+- **J5's go** (D172, WS-J5c): the JIT stays on by default. The §34.4 scaling checks bind with the
+  JIT off, `tools/baseline_check.py --with-benches` rerunning them so, and the JIT-on readings
+  stand beside them: G.5 7.20× (10.19× off), Q.2 8.31× (8.66×), D38 3.23× (2.93× in the bench row
+  step 5 reruns). D38's criterion is 2.5× for the 0.8 series, by its own rule; G.5's JIT-on reading
+  and a callback's cost with the JIT (1.2–1.3 of its time) are 0.8.0's known limits.
 - **Level 0 stays interpreted under the JIT** (WS-J4, D164 (3)): `--level0` beside `--jit on` runs
   no compiled code, recorded with two tests that read the JIT's own counts at zero.
 - **Fixes:**
@@ -108,7 +130,10 @@ series (D45).
   - `manytalk mcp`'s `SIGHUP` test says why it cannot run where `SIGHUP` is ignored (WS-K62);
   - `manytalk mcp`'s supervisor bounds an idle image's stop after the end of its input, and after a
     termination signal there lets queued calls finish while each answers within 5 s (WS-K63);
-  - a heap test's check of chunk sizes under GC stress (WS-K65).
+  - a heap test's check of chunk sizes under GC stress (WS-K65);
+  - the web server's listener test binds a port the system picks, so that the release gate's
+    simultaneous runs cannot meet on one, and the supervisor's test of a signal after the end of
+    the input waits until the end was read (WS-J5a).
 - **Documents:** the third-party notice beside `LICENSE` (WS-K52); `docs/web-tools.md` in two parts
   with a screenshot of each tab (WS-K57); the Claude Code guide says that the plugin's server runs
   the reference executor, one worker, and how an entry of one's own gets more workers or the JIT
@@ -122,10 +147,10 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | J5: the default's go/no-go — both release gates and §34.4's baseline with the JIT on — and a minor release | ADR-036 F | last | the administrator's go/no-go and the release (D164 (2)) |
+| 1 | The JIT's next slice: the entry into compiled code per element of a parallel collection, and a callback's entry and exit (D172) | ADR-036 F, its notes of D172 | after 0.8.0; with round L or before it, the administrator's choice | G.5 at 8× with the JIT on, the checks then bound as shipped |
 | 2 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
 | 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
-| 4 | The tuning after the collector and the JIT | the engine plan, section 4 | after J5 | readings after both (D82) |
+| 4 | The tuning after the collector and the JIT, D38's 5× again among it (an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
 | 5 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
 | 6 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
 | 7 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
@@ -135,16 +160,21 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 - **Its constraints:** the engine plan's section 3.
   - The reference executor stays the interpreter and the oracle (`--reference` with `--jit on`
     is a usage error).
-  - The JIT is off by default until J5's go/no-go (D164 (2)).
+  - The JIT is on by default under the parallel executor (D164 (2), J5's go D172); the §34.4
+    checks bind with it off.
   - `Plain` comes first, transactions (J3) before the default is switched on, and Level 0 stays
     interpreted (D164 (3)).
-- **Its sizes:** J5 M (J2, J3 and J4 are done).
+- **Its sizes:** the next slice S to M (J1 to J5 are done, released in 0.8.0).
 - **Its platforms:**
   - arm64 macOS first, x86-64 Windows second (J2);
   - Windows on arm64 keeps compiling;
   - nothing ships for Linux.
 - **A release behind the flag** is possible now that J2 is done (D164 (3)'s first part). Whether to
   make one is the administrator's decision.
+- **The next JIT slice (D172):** each element of a parallel collection starts interpreted and
+  enters compiled code through 6 helper sends and 3 entries, about 0.9 µs on one worker and 1.35
+  of the interpreter's operation on 15 workers, so G.5 reads 7.20× with the JIT on; a callback's
+  entry and exit cost about 0.1 µs. Both are to come down before the checks bind the JIT on.
 - **Levers after J1, each a bounded look (D75):**
   - the frozen region's addresses in code;
   - the method cache kept across collections for the region's entries (ADR-033 H.7: not taken

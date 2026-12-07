@@ -817,8 +817,9 @@ constant `Mode::CHAIN` is declared in `mt-interp`, false on the four modes.
 
 ## Amendment (ADR-036 B.4: the check in compiled code; slice WS-J1a, 2026-12-02)
 
-ADR-036 B.4 as built by its first part (the administrator's decisions D164 and D167). With
-`--jit on` (off by default), compiled code runs this record's dispatch at every
+ADR-036 B.4 as built by its first part (the administrator's decisions D164 and D167). With the
+JIT on (`--jit on`; since slice WS-J5a the parallel executor's default), compiled code runs this
+record's dispatch at every
 `pushReceiverVariable`, `storeReceiverVariable`, `popStoreReceiverVariable` and `pushGlobal`, its
 fast path inline (`mt_jit`'s barrier template): the holder a reference, located, of a format that
 holds oops, without an overflow length, with the slot below its size — `slot_ok` —, then the H1

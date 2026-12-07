@@ -80,6 +80,12 @@
 //! N` for `strings`).
 //! The scaling rows of `futures-demo` and `subdivisions` are medians of 3 whatever `--runs` says
 //! (ADR-018 G.5's method).
+//!
+//! The JIT's arm (since 0.8; ADR-036 F; slice WS-J5a's review): the doits run through `manytalk
+//! run` under the parallel executor run with the JIT, the default there, unless `MANYTALK_JIT`
+//! says otherwise, and those under the reference executor interpreted; the header names the
+//! setting (`support::jit_setting`). The §34.4 baseline reads both arms, `MANYTALK_JIT=on` and
+//! `MANYTALK_JIT=off`; the sections before 0.8 ran interpreted.
 
 mod support;
 

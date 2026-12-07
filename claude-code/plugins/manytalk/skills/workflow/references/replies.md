@@ -30,7 +30,7 @@ Claude Code shows as the call's failure.
 ## `image_info`
 
 ```json
-{"release": "0.7.0", "statement": "ManyTalk 0.7.0 (the reference language, stages 1 to 6, Level 0 disabled)",
+{"release": "0.8.0", "statement": "ManyTalk 0.8.0 (the reference language, stages 1 to 6, Level 0 disabled)",
  "executor": "reference", "workers": 1, "levelZero": "disabled", "toolset": 2,
  "project": "Shapes", "applicationPackages": ["Shapes", "Shapes-Tests"],
  "writeGrant": "/path/to/shapes/src", "writeGrantHolder": "this endpoint and the browser tabs",

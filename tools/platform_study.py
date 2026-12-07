@@ -1261,6 +1261,18 @@ def quiet_limit(system: str, given: float | None = None) -> float:
     return QUIET_LIMITS.get(system, QUIET_CPU)
 
 
+def jit_setting(env: dict[str, str] | None = None) -> str:
+    """The JIT's setting a run's ``manytalk`` sees (ADR-036 F; slice WS-J5a's review):
+    ``MANYTALK_JIT`` from the run's environment — the configuration's, else the study's own —, else
+    the default since 0.8, the JIT on under the parallel executor (``--workers N``, ``--parallel``)
+    where the binary compiles and the reference executor interpreted. The §34.4 baseline reads both
+    arms with ``MANYTALK_JIT=on`` and ``MANYTALK_JIT=off``."""
+    value = (env if env is not None else os.environ).get("MANYTALK_JIT")
+    if value is None:
+        return "MANYTALK_JIT unset: the default, on under the parallel executor, the reference executor interpreted"
+    return f"MANYTALK_JIT={value}"
+
+
 def redact(text: str) -> str:
     """``text`` with every ``token=…`` redacted (D.7: a log leaves a machine so)."""
     return TOKEN.sub("token=REDACTED", text)
@@ -1972,6 +1984,7 @@ def run_command(command: Command, config: Config, binaries: Binaries, hold: Hold
             "placement": placement_record(config.placement, topo),
             "pad": hold.pad,
             "env": dict(config.env),
+            "jit": jit_setting(env),
             "features": list(build.features),
             "rustflags": build.rustflags,
             "commit": hold.commit,
@@ -2694,6 +2707,7 @@ def run_study(args, study: Study, facts: machine.Facts, *, read_cpu=None, prepar
             outcome = "the toolchain moved"
             return 1
         commit = git(repo, "rev-parse", "HEAD")
+        say(log, f"jit: {jit_setting()} (a configuration's environment may set its own)")
         # ADR-026 B.6 item 4: the commits the set's roles build (--build ROLE=COMMIT); ADR-027 C.4:
         # the levers a role combines (--build ROLE:LEVERS=COMMIT, the set's own).
         args.commits = resolve_commits(repo, getattr(args, "build", None))

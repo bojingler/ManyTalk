@@ -1,6 +1,7 @@
 # ADR-036: The JIT compiler: a baseline tier on the interpreter's frames, a spike, slices J1 to J5
 
-Status: Accepted (2026-12-02, J0's go: the administrator's decision D167). Proposed on 2026-12-01
+Status: Accepted as built (2026-12-07, at release 0.8.0: the administrator's decision D173, with
+D171's and D172's amendments; accepted 2026-12-02, J0's go: D167). Proposed on 2026-12-01
 (the engine plan's step J0, the administrator's decision D163). Written by slice WS-J0B beside
 WS-J0A, which measured where the interpreter's time goes; documents only, no code changed. Reviewed
 and revised the same day, the findings and their resolution at the end; WS-J0A's numbers cited and
@@ -582,6 +583,14 @@ ADR-003's and ADR-007's amendments).
 - *Refused, the JIT is off*: where the system refuses executable memory — `MAP_JIT` under a hardened
   runtime without the entitlement, a Windows process under ACG (C.3) —, the session runs interpreted
   with one notice and no retry, as with `--jit off`.
+  *Since slice WS-J5a* (the JIT on by default under the parallel executor, D164 (2)): the notice is
+  given where the session asked for the JIT (`--jit on`, `MANYTALK_JIT=on`) or where the build is
+  one that makes regions (`mt_platform::JIT_BUILT`: macOS on arm64, Windows on x86-64), so that the
+  refusal is the system's; where the build makes none (Linux, macOS on x86-64, Windows on arm64)
+  the default runs interpreted without it (D164 (5): a property of the build, not a refusal). The
+  region is then made by every parallel session that does not opt out: 64 MiB of address space and
+  the trampolines' 4 KiB on macOS, committed as code is written, and on Windows a section the system
+  charges to the commit limit whole when it is made (C.3 as built by WS-J2a: `SEC_COMMIT`).
 
 **C.2 macOS on arm64** (Apple's documentation, read on 2026-12-01).
 
@@ -808,6 +817,14 @@ JIT is off stays where the system gives no code region). The tests that say so r
 JIT's own counts: `mt-interp`'s `jit::a_level0_session_runs_no_compiled_code` and `manytalk`'s
 `jit::a_level0_session_with_the_jit_on_runs_no_compiled_code`. (a) stays open for later.
 
+*Beside the default* (slice WS-J5a): a `--level0` session of the parallel executor, the JIT on by
+default, runs as one with `--jit on` beside the flag — nothing compiled, no notice of its own —, and
+`manytalk`'s test reads its counts at zero under the default too. Since the slice's review neither
+makes a code region: `RuntimeOptions::jit()` answers false under either Level 0 form, so that such
+a session reserves no 64 MiB, on Windows no commit charge, for code it never compiles; `run_for`
+still tests Level 0 before the JIT, which `mt-interp`'s test proves on a world that has both, and
+`manytalk`'s unit test of the setting reads `jit()` false under both forms, asked for or not.
+
 ### E. The spike (item 6; slice WS-J0C)
 
 **E.1 What it compiles.** arm64, the `Plain` mode, A.5's instructions as far as the eight `interp`
@@ -959,7 +976,7 @@ correctly within the slice, WS-J0C reports what it has, and the go/no-go reads m
 | J2 | x86-64: its templates and encoder; Windows' region (C.3) and its views (B.7); Windows on arm64 kept compiling; the gates on Windows with the JIT on | M to L | the administrator's Windows machine: a build and suite visit (about two hours) and a readings visit (about three hours), each told a day ahead (D169: an untimed visit whenever the machine is available, the administrator told while it runs; the readings visit on a reserved machine); the Linux machine optional, untimed, for the x86-64 templates' tests | the visits |
 | J3 | The ownership test made cheap (a fifth of an attempt's time, WS-J0A), then the `InAttempt` mode compiled (D.3). *Built in four parts*: WS-J3a the test, WS-J3b1 the mode on arm64, WS-J3b2 on x86-64, WS-J3b3 the gates and the readings (`Plain`'s loop inside an attempt in 0.312 of its time with the JIT on before J3b, the compiler 0.529; the notes of each) | L | the release machine; its Windows run within J2's or J5's visit (J3b2's build and suite visit; the x86-64 readings with the JIT on in J5's) | question 3 |
 | J4 | Level 0: D.4 (b) recorded with its test, or D.4 (a) | S for (b), M to L for (a) | the release machine | question 3 |
-| J5 | The default's go/no-go: both release gates with the JIT on, §34.4's baseline with the JIT on and off, the release (a minor version) | M | the release machine; the administrator's Windows machine for its gate (about a day) | question 2; the go/no-go; the release |
+| J5 | The default's go/no-go: both release gates with the JIT on, §34.4's baseline with the JIT on and off, the release (a minor version). *The candidate built by slice WS-J5a*: `--jit` on by default under the parallel executor (the reference executor, every command's default executor, still never compiling), C.1's notice where the JIT was asked for or a system refused, `scripts/check.sh`'s interpreter runs under the parallel executor stated `--jit off`, the release gate for 0.8.0 run as it ships with three `--jit off` runs beside, and the cut, version 0.8.0 (its notes below) | M | the release machine; the administrator's Windows machine for its gate (about a day) | question 2; the go/no-go; the release |
 
 *The order* (D164, question 7): T0's slice first, then WS-J0C, then J0's go/no-go (the
 administrator's, on E.6's statuses); J1a, J1b, J1c in turn; J2 after J1b, once the templates' shape
@@ -1044,7 +1061,9 @@ were put, the record of what was weighed; the text they settle follows the decis
    - *Recommendation: (b).* The JIT is worth its code only if most programs run it; J5's gates and
      baseline are the evidence, and the opt-out keeps the interpreter one flag away.
    - *Decided 2026-12-01 by D164*: (b), on by default once J5's gates and baseline pass with it on,
-     `--jit off` the opt-out, as recommended.
+     `--jit off` the opt-out, as recommended. *Amended 2026-12-06 by D172* (J5's go/no-go): on by
+     default, the §34.4 checks binding with the JIT off and the JIT-on readings recorded beside them
+     (the notes of slice WS-J5c).
 3. **Which modes it must cover before a release** (D).
    - (a) `Plain` alone for a release behind the flag (after J2, a preview); transactions (J3) before
      the default is switched on; Level 0 left interpreted (D.4 (b)).
@@ -3235,3 +3254,342 @@ layouts in J5's hold (the integrator, after the slice's review).
 The x86-64 readings with the JIT on are J5's visit's. **The checks** (targeted, D137): the tool
 tests (`test_level0_diff.py`, 28), `tools/docs_check.py`, `tools/cli_doc_check.py`, and the rows on
 the release binary (above).
+
+## Implementation notes (slice WS-W7: J5's x86-64 readings with the JIT on, 2026-12-06)
+
+F's J5, its readings on the administrator's Windows machine (D169): the x86-64 readings with the
+JIT on, attempts included, which J3b2 and J3b3 left to J5's visit. Readings only, on main
+`11d9dd59` (WS-J5a's switch changes only the default, so they stand for the candidate); **no crate
+code changes**, so no flag-off guard rows (J3b2's stand, none flagged). The branch `ws-w7` from
+main `11d9dd59` holds the records alone.
+
+**The rule** (RESULTS.md's "J3 and the JIT on, on the administrator's Windows machine (WS-W7)";
+fixed in the slice's records at 11:21, sent to the integrator before the measuring lock and
+approved as written, committed before the first number): release builds of a `git archive` of
+`11d9dd59` at L0 and L1, `--workers 1 --jit off` against `--workers 1 --jit on` within one binary;
+WS-J0A's two attempt rows, `tx_costs`' rollback and detection sections (through four wrapper
+programs adding the executor's flags to `manytalk run`) and E.6's rows as WS-J2c read them; medians
+of five, the arms alternating run by run, a whole row inside one hold, under WS-W4's quiet rule
+(no D150 form); flagged at once: a JIT-on row above the JIT off at both layouts (F1), an attempt
+row gaining less than half of arm64's (F2), a status or answer unlike the reference executor's
+(F3).
+
+**The counts first** (untimed, L0, one worker, 11:24): every count of the two attempt rows and
+their twins outside is arm64's to the count (J3b3's table) — 16 and 608 methods compiled for
+attempts, 138 220 and 109 284 entries into their code, 524 of 2 136 389 and 1 205 of 606 446 owned
+stores through the store helper (the window's hit rate 99.975 % and 99.80 %), the same exits, none
+of the code epoch's.
+
+**The hold**: one, under D55's floor rule (met at 11:28:02 after 101 s of waiting, the floor
+0.32 %), the lock from 11:28:02 to 11:50:38; every row of the rule read, in its order; 240 timed
+runs, 48 warm-ups, 12 reference runs and the `tx_costs` command, 10 runs repeated after a mark,
+the readings 0.24 to 3.65 % (median 0.33 %), no settle guard failed, every status 0 and every
+answer the reference executor's. The builds' SHA-256: L0 `f8fe02e3…`, L1 `1b6826b2…`, the image
+`7f272f93…` (J3b2's and J3b3's).
+
+**The readings** (on / off, L0 and L1):
+- WS-J0A's attempt rows: `Plain`'s loop inside an attempt 0.330 and 0.324 (3.03× and 3.09×; arm64
+  3.23×), the compiler inside an attempt 0.538 and 0.545 (1.86× and 1.84×; arm64 1.90×). D.3's
+  gain inside an attempt holds on x86-64 as on arm64, an attempt's own cost under the JIT 4 to
+  10 % over its twin outside (arm64 6 to 9 %).
+- E.6's rows as WS-J2c read them on `79ead872`: `Plain` 0.299 and 0.305 (J2c 0.301, 0.299), the
+  compiler 0.520 and 0.522, json 0.404 and 0.408, `send` 0.067 and 0.069, `loop` 0.049 and 0.052,
+  `SmallInteger` 0.048 and 0.051, `object` 0.551 and 0.555, `Array` 0.385 and 0.388, `garbage` 0.838
+  and 0.824: J2c's within 2.6 %, `send` and the loops within their compiled millisecond. `Float`
+  reads 0.768 and 0.825 against J2c's 0.860 and 0.860: the JIT on runs it in 780 and 785 ms (809 and
+  803 then), and **the JIT off at L0 in 1 016 ms against 952 at L1 — a layout's swing of the JIT-off
+  build at L0, which J3b2's guard rows saw in that row too (970 to 1 053 ms), is why the L0 ratio
+  reads below J2c's**; at L1 it reads 4 % below J2c's, the JIT on 2 % faster than then.
+- `tx_costs`: inside an attempt the rows of 1 000 operations read 0.31 to 0.71 of the JIT off's
+  time (arm64's J3b on over off, in J3b3's command: 0.32 to 0.67), outside 0.30 to 0.70, the empty
+  transaction outside 0.056 and 0.057.
+- **F1, one flag: the empty transaction inside an attempt, 1.032 and 1.005** (436 → 450 and 439 →
+  441 ms over 400 000 attempts, 35 and 5 ns an attempt), sent to the integrator at 11:40: J3b3's
+  row — an empty attempt enters compiled code once and exits once and recovers neither (arm64
+  0.948 for the same ratio, one layout, above the floor); every attempt that does work gains. The
+  integrator: the known one, which the CHANGELOG's known limits carry. **F2 and F3: none.**
+
+**The checks** (targeted, D137; records only): `tools/docs_check.py` and the `cli_doc_check` test.
+On the machine: the slice's work directory, made at 11:21 and removed at 11:51:19, the repository
+carried over as a git bundle; nothing of the slice's left running.
+
+## Implementation notes (slice WS-J5a: the default's candidate, 2026-12-06)
+
+The candidate J5's go/no-go reads (F's J5 row; D164 (2)), on main 11d9dd59, the design note
+approved by the integrator at about 11:30 with four answers, built from 11:30 on.
+
+**The default.** `session::DEFAULT_JIT` is true: `--jit` defaults to `on` wherever the parallel
+executor runs (`--parallel`, `--workers N`), `--jit off` and `MANYTALK_JIT=off` the opt-outs, the
+option before the environment. `RuntimeOptions::jit()` is unchanged (`is_parallel()` and the
+option, else the environment, else the default) but for Level 0 — since the slice's review false
+under either form, whose session therefore makes no region (D.4 above) —, and so is B.8: every session command's default
+executor is the reference executor, which never compiles, so a plain `manytalk run`, `test`,
+`serve` or `mcp` stays interpreted, without an error or a notice, and so does the Claude Code
+plugin's server (no runtime option, D170); only an explicit `--jit on` beside it is the usage
+error. Whether the parallel executor should become the default executor is outside D164 (the
+integrator's answer (a)), and unchanged. Level 0 beside the default runs as with `--jit on` beside
+it, interpreted and without a region (D.4 above).
+
+**The notice** (C.1 as amended above; the integrator's answer 1). `session::jit_refusal_reported
+(asked, built)`, a pure function, decides: the notice when the session asked for the JIT
+(`RuntimeOptions::jit_asked`: `--jit on` or `MANYTALK_JIT=on`) or when the build makes regions
+(`mt_platform::JIT_BUILT`: macOS on arm64, Windows on x86-64), so that a refusal there — ACG, a
+hardened runtime without the entitlement — is reported under the default too; silent under the
+default on a build that makes none (Linux, macOS on x86-64, Windows on arm64), where a line on
+every parallel session would speak of the build, not of a refusal.
+
+**The memory** (the integrator's answer (b)). Every parallel session now makes C.1's region unless
+it opts out or runs Level 0: `MANYTALK_JIT_CODE_BUDGET` (64 MiB by default) of address space and 4 KiB of
+trampolines; on macOS committed as code is written, on Windows one `SEC_COMMIT` section mapped
+twice, charged to the commit limit whole when it is made. `docs/cli.md` ("The JIT") and the
+CHANGELOG name it, `--jit off` the way out.
+
+**The lanes.** `scripts/check.sh`: the interpreter's runs under the parallel executor state
+`--jit off` (the whole suite in the quiet tail, the verifying binary's three runs at 15 workers),
+the JIT's gates `--jit on` as before, the Level 0 legs and the Rust tests the default; the JIT's
+settings unset at the start. The release gate for 0.8.0 (`docs/conformance.md`, "The gate with the
+JIT on"): every parallel run that states nothing runs with the JIT — stage 6's soak and
+fault-injection soak among them, the first runs of fault injection with the JIT on, and, run alone,
+stage 5's `soak` and `soak-fi`, the stage-5 and stage-6 gates unsetting the JIT's settings as the
+release gate does —, four runs state `--jit off` (1 `stage6-soak-jit-off` over min(N, 100) seeds,
+the integrator's answer 2, and since the review 1 `stage6-soak-fi-jit-off`, the fault-injection
+soak's selection in the fault-injection build over the same seeds, so that fault injection under
+the parallel interpreter still runs somewhere — `scripts/check.sh` builds no fault-injection binary
+—; 2 `fixpoint-jit-off`; 3 `statement-parallel-jit-off`), and 3 `jit-default` reads
+`MANYTALK_JIT_STATS` to show that the default compiled where the JIT compiles.
+
+**G.5's bodies under the JIT** (the integrator's answer (c); step 5 unchanged). `--with-benches`
+reruns `family_costs --only scaling` through `manytalk run --workers n`, which now runs the JIT.
+G.5's bodies are fixed iteration counts (L = 50, "10 µs" as the interpreter ran it), so under the
+JIT each body is shorter, the fixed costs of a fork, a transaction or a join weigh more, and the
+8×, 7× and 5× ratios may read lower without any regression; a reading below its threshold under
+the JIT is read against the same row with `MANYTALK_JIT=off` (the baseline's off arm) before it is
+called a regression. (Superseded by D171: the bodies are sized by duration since slice WS-J5b,
+whose notes below give the first hold's numbers; and by D172: the checks bind with the JIT off,
+`--with-benches` rerunning with `MANYTALK_JIT=off`, the notes of slice WS-J5c below.)
+
+**The cut** in the same slice, separate commits in the order the integrator set (answer 3): the
+switch 49b4d5f7 (this ADR's amendments above, `docs/cli.md`, the guide, the skills), the lanes
+b2ef0126, the gate c223758a, the version 0.8.0 032c84ab, the CHANGELOG's `[0.8.0]` and the README
+76a40f4a; after the independent review of 76a40f4a and the 20-seed rehearsal, the rehearsal's two
+fixes (`HttpServerTest`'s port 0, K63's supervisor test) and the review's findings, each in a commit
+of its own.
+
+**What a no-go reverts** (the review's list, as the slice's tip stands). The default goes back to
+`off`; the version, the lanes' `--jit off`, the fault-injection soak at `--jit off`, the Level 0
+rule (no region), the benches' line naming the arm and the rest stay true either way:
+
+1. The switch, 49b4d5f7. The review's commits changed some of its lines again — cli.rs's help,
+   `RuntimeOptions::jit` and the J4 test, `World::enable_jit`'s doc, the Level 0 region's sentences
+   in `docs/cli.md`, the guide and `docs/architecture.md`, and these notes —, so `git revert` meets
+   conflicts there (tried on 1debd834); each is resolved by keeping the later text with the default
+   `off`. At its core: `session::DEFAULT_JIT = false`, the CLI's const assert and `tests/jit.rs`'
+   test of the default turned round, `jit_refusal_reported` kept.
+2. Step 3's `jit-default` in `scripts/release-gate.sh`, dropped or inverted — the default then
+   compiles nothing, and the step as it stands fails —, with its test in
+   `tools/tests/test_release_gate.py`.
+3. The CHANGELOG's lines that say the default: the intro's "It is on by default under the parallel
+   executor" with what follows on the reference executor, the Changed entry "The JIT is on by
+   default under the parallel executor" with its memory, the Added entry "The release gate runs the
+   release as it ships, the JIT on by default", and the known limit's G.5 note ("What the JIT's
+   gates leave"); and the README's status paragraph ("where a baseline JIT is on by default"), the
+   0.8 row of its table needing no change.
+4. `docs/conformance.md`'s "The gate with the JIT on" and its step rows 1 to 3 that say "with the
+   JIT, the default".
+5. The header comments: `scripts/check.sh`'s on the default and on the Level 0 legs,
+   `scripts/release-gate.sh`'s "The JIT (since slice WS-J5a …)", phases A and B and steps 1 to 3
+   and 8, and since the review `scripts/stage5-gate.sh`'s and `scripts/stage6-gate.sh`'s.
+6. The sentences the review's commits added that name the default: `docs/getting-started.md`'s
+   known limit on every parallel session's 64 MiB, `docs/claude-code.md`'s opening ("the JIT comes
+   with more workers"), CONTRIBUTING's tenth release ("with the JIT on by default"), RESULTS.md's
+   Method bullet, the benches' module docs and header text (`support::jit_setting`,
+   `tools/platform_study.py`'s `jit_setting`), mt-jit's description and ADR-002's amendment, and
+   SECURITY.md's bullet on compiled code ("Under the parallel executor the JIT writes machine
+   code"), which under a no-go speaks of `--jit on`.
+
+## Implementation notes (slice WS-J5b: the checks' bodies sized by duration, 2026-12-06)
+
+**The first hold's numbers** (WS-P14 on the candidate 3449b5df, cold, 15 workers, L0). G.5's bodies
+were fixed iteration counts (L = 5, 50 and 500 for "1, 10 and 100 µs"), G.5's interpreted rate of
+M4. T0 had shortened them to 0.58 of 0.7.0's, and the JIT runs them in about a tenth of the
+interpreter's time: a "10 µs" body read 0.51 µs with the JIT, 5.19 µs without it and 9.02 µs on
+0.7.0; a "100 µs" body 5.0, 50.2 and 87.8 µs. The three checks missed accordingly: G.5's 10 µs
+bodies outside a transaction 2.55× with the JIT, 8.80× without, 10.49× on 0.7.0 (at least 8×);
+Q.2's 100 µs bodies inside 2.00×, 7.28× and 9.05× (at least 7×); D38's 10 µs bodies inside 0.34×,
+3.55× and 5.83× (at least 5×), its operation about 150 ms in every arm, the transaction's fixed
+cost. **Why**: nothing regressed; the inline loop shrank under the operations' fixed costs — a
+fork, a transaction, a join —, which the JIT does not shorten, so the ratios were of other bodies
+than the checks name. WS-J5a's note above had foreseen the drift and read it against the JIT-off
+arm; T0's share of it, in that arm too, had gone unnoticed.
+
+**The decision** (the administrator, 2026-12-06, "Fix tonight"; D171): each body takes its nominal
+duration in the arm being read; the ratified numbers stay (8×, 7×, 5×) and the baseline is
+re-measured on the new candidate. **The slice**: `family_costs` (`scaling`, `conflict`, `--warm`)
+chooses L per body and worker count before the timed runs, in the same binary, `MANYTALK_JIT` and
+worker count, a few probes of about 50 ms runs (half a second or so a body), so that one body's
+median in the inline loop is the nominal duration within ±5 %; the quick run on the slice's tip
+(`--quick`, 15 workers) chose L = 96, 962 and 10 081 with the JIT and 8, 96 and 1 000 without it,
+the probes' medians within ±5 % (0.96 to 100.00 µs); its rows' own inline loops — a sixteenth of K,
+about 60 ms on the millisecond clock — read the bodies at 0.96 to 104.0 µs, the 10 µs rows down to
+9.44 µs (9.28 in `conflict`): inside the guard's ±10 %, some outside the calibration's ±5 %. The inline loop runs as one future the doit waits for,
+since compiled code charges each instruction to the step budget (B.3), which counts the doit's own
+steps: at L = 1 000 the top-level loop exhausted it. `tools/baseline_check.py` (contract item 6)
+fails a 0.8 or later check whose recorded body lies outside its nominal ± 10 %, or that records no
+L or duration, and so does a rerun's row on the release machine.
+
+## Implementation notes (slice WS-J5c: the go/no-go, D172, 2026-12-06)
+
+**The go/no-go, D172** (the administrator, 2026-12-06 at about 20:30, its second answer amended at
+20:58; F's J5 row; D164 (2) amended above). The readings are WS-P14's on the candidate df19e2d0
+(cold, 15 workers, the shipped layout L0; D171's bodies of their nominal duration in each arm):
+
+| Check | Criterion | The JIT on | The JIT off |
+|---|---|---|---|
+| G.5's 10 µs bodies outside a transaction (ADR-018 G.5; the bench's `scaling` row) | at least 8× | 7.20× | 10.19× |
+| Q.2's 100 µs bodies inside one transaction (ADR-020 Q.2; the bench's `scaling` row) | at least 7× | 8.31× | 8.66× |
+| D38's 10 µs bodies inside one transaction (the cold doits) | at least 5×; 2.5× in the 0.8 series | 3.27× | 3.02× |
+| the same, the bench's `scaling` row, which step 5 reruns | | | 2.93× (runs 2.85 to 3.08×) |
+
+1. **"Go, checks bind JIT off."** The JIT stays on by default in 0.8.0 (D164 (2)). The §34.4
+   scaling checks measure the runtime's parallel machinery and bind with the JIT off, the JIT-on
+   readings recorded beside them. Two known limits (the CHANGELOG's `[0.8.0]`):
+   - *G.5 with the JIT on, 7.20×* against the JIT off's 10.19×. Each `parallelCollect:` element
+     starts interpreted, then pays six helper sends and three entries into compiled code, about
+     0.9 µs more an element on one worker. The JIT on against off reads 1.07 on 1 worker, 1.22 on
+     8, 1.34 on 12 and 1.35 on 15. It is not compilation (the warm operations read the same) and
+     not the efficiency cores. **The entry cost per element** into compiled code is **the next JIT
+     slice**.
+   - *The callback cost*: about 0.1 µs more an invocation with the JIT on, 1.2 to 1.3 times the
+     JIT off's (`tx_costs g5`, the explicit scheduling overhead), above E.6's 1.05 for any row: an
+     entry into compiled code and an exit each invocation.
+2. **"Known limit, 2.5× for 0.8"** (the administrator's amendment at 20:58 of the 3× first
+   answered: "2.5×, by D38's own rule"). D38's criterion for the 0.8 series is the measured value
+   less D38's margin: the bench row that step 5 reruns read 2.93× with the JIT off, its runs 2.85
+   to 3.08× (the cold doits 3.02×), so 3× had no margin; less D38's margin (about 0.83, 5× under
+   6.04× at 0.1), 2.43×, rounded to the half: 2.5×. From 0.9 on the check is 5× again unless a
+   new decision says otherwise. **The cause**: T0 made an iteration outside a transaction 1.7
+   times cheaper, not its cost inside one, so a 10 µs body takes about 100 iterations where
+   0.7.0's took 50, and the operation inside the transaction follows L on both binaries (0.7.0's
+   88b60ca9 at L 50, 100 and 200: 151, 403 and 503 ms; df19e2d0 with the JIT off: 147, 335 and
+   389 ms). 0.7.0's own binary reads 4.28× at 100 iterations; it read 5.92× at 50 only because its
+   slower interpreter filled 10 µs with them. Not a regression. 5× stays the target of the tuning
+   round.
+
+**The slice** (tools and documents only, so that the baseline measured that night stays valid:
+`tools/baseline_check.py`'s `MEASURED_PATHS`). `tools/baseline_check.py`'s contract item 7:
+- D38's criterion is 2.5× for a section whose heading opens with ManyTalk 0.8 (0.8.x included),
+  5× before 0.8, from 0.9 on and for a heading without a version.
+- From 0.8 on (the section's version read as item 6 reads it) the checks bind with the JIT off.
+  The criteria read the last checks table, so the section has one, each `measured` cell with the
+  JIT-off arm's number first and the JIT-on arm's in parentheses; the body guard reads every
+  number. The tool does not tell the arms apart in the table — the column's header stays
+  `measured`, and the section was not yet written when the slice was —, so the convention is
+  documented (`docs/conformance.md`, "The baseline check", item 7), the section's text names the
+  arms and the report says which binds.
+- `--with-benches` runs the bench with `MANYTALK_JIT=off` and no other `MANYTALK_JIT*` setting of
+  the caller's (the release gate unsets the JIT's settings at its start, which alone would leave
+  the default, the JIT on, read against criteria that bind the JIT off), nor `MANYTALK_GC_STRESS`
+  or `MANYTALK_GC_FROZEN_CODE`, so that the shipped collector's settings run.
+- From 0.8 on a bench output's header names its JIT setting (`support::jit_setting`) as
+  `MANYTALK_JIT=off`: another setting, or no such line, fails on the release machine and is data
+  elsewhere.
+
+## Implementation notes (slice WS-JH: 0.8.0's release gates and archives, 2026-12-06 and 07)
+
+The release gate read with the JIT on, as 0.8.0 ships (D164 (2)), on both machines; the go/no-go
+(D172) and the acceptance (D173) came between the two runs, so the Windows gate ran on the
+candidate 3449b5df and the release machine's on the release commit 9b070e68, which adds to
+3449b5df the benches, `tools/baseline_check.py`, documents and records (WS-J5b, WS-J5c, WS-P14's
+section, D171 to D173).
+
+**The release gate on the candidate 3449b5df on the administrator's Windows machine**
+(`scripts/release-gate.sh --seeds 1000` without `--with-benches`, step 5 being data there; a fresh
+work directory, the candidate from a full bundle sent by scp, the gate started detached under a
+limit of six hours and waited on by its pid; 2026-12-06 15:16:16 to 18:24:07, 3 h 08 min, exit 1,
+at 63 workers and 47 test threads, rustc 1.99.1 (58cf8f9c3 2026-10-13); the gate's phases side by
+side, so its times are data): **every step passed but step 5.**
+
+- Step 0 (the notice's list; five builds, 43 s side by side; the image).
+- The stage-6 gate (runs 7 156 s; the soak's 1 055 tests over 1000 parallel seeds on 63 workers
+  with the JIT on, 925 passed and 130 skipped; the fault-injection soak's 238, 236 passed and 2
+  skipped; all 240 rows of stages 1 to 5 and all 290 of stages 1 to 6), the stage-7 gate (8 007 s;
+  the differential check of 3 790 test outcomes, 65 traces and 400 workload runs, none disagreeing
+  with the oracle; all 292 rows) and the stage-8 gate (8 537 s; 3 798 test outcomes, the trace check
+  over 381 690 events; all 300 rows; every test of stages 1 to 8 over 1000 seeds or more), side by
+  side.
+- **Step 1's runs under `--jit off`** (WS-J5a): `stage6-soak-jit-off`, the soak's 1 055 tests
+  under the parallel interpreter over seeds 1 to 100 (925 passed, 130 skipped; 317 s), and
+  `stage6-soak-fi-jit-off`, the fault-injection soak's selection in the fault-injection build under
+  the interpreter over the same seeds (236 passed, 2 skipped; 40 s): both passed.
+- All 40 of step 1d's parts at 1, 4, 8, 63 and 127 copy threads (the oversubscription soak 1 642 s).
+- Step 2's fixpoint (9 227 methods, 10 560 blocks, 0 differences; 11 s) and its run with `--jit
+  off` (20 s); step 3's statement in its seven legs, `statement-parallel-jit-off` among them, and
+  the matrix.
+- **Step 3's `jit-default` on x86-64:** the parallel executor's run without `--jit` answered
+  `#(4501500 4501500)` with compiled code counted (55 methods compiled, 90 entries, 39 entries in
+  attempts); the reference executor's run and `--parallel --jit off`'s counted none: "the JIT is on
+  by default under the parallel executor and compiles on x86_64-pc-windows-msvc, off under the
+  reference executor and with --jit off".
+- The browser checks, 16 of 16 legs (180 s); the quickstart on a fresh clone (200 s);
+  `scripts/check.sh` (2 250 s); the version; the archive of 3449b5df and its smoke test.
+- Step 5 failed as expected: `baseline_check` read 0.7's section (88b60ca9), 96 files changed
+  since, "re-measure", on a machine that is not the release machine. It was not run again there:
+  without benches it checks RESULTS.md's text, which the release machine's step 5 covers.
+
+**WS-J5b's tree df19e2d0 on the same machine** (the gate's clone, fetched from an incremental
+bundle; 2026-12-06 18:41:35 to 18:43:20): `cargo clippy --all-targets -- -D warnings`, the release
+build, `family_costs --quick --only scaling` and `--only conflict` with `MANYTALK_JIT=on` and `off`
+(a build-and-run check, not a measurement: no `L*`, every calibration converged, the probes'
+medians 0.98–1.02 µs, 9.60–10.20 µs and 98–102 µs for the 1, 10 and 100 µs bodies; L 138–141,
+1 330–1 415 and 13 889–14 205 with the JIT, 6, 74–78 and 781–806 without), and
+`tools/tests/test_baseline_check.py` (35 tests): all passed.
+
+**The Windows archive of 9b070e68** (`scripts/package.sh` alone in a fresh work directory from a
+full bundle; 2026-12-07 00:26:57 to 00:27:50, the release build 39.6 s): the release build, a fresh
+image, the archive and its smoke test (`--version`, `run --eval '3 + 4'` beside the executable and
+from an unrelated directory, `verify`; no C runtime DLL imported, an 8 MiB main stack) passed;
+`manytalk-0.8.0-windows-x86_64.zip`, 19 860 521 bytes, SHA-256
+`d1a6ff7c8463195313a7fcd97d716b4cbe0d3fad88223f6d68c724a9c137590b` (the release's, below).
+
+**The release gate on 9b070e68 on the release machine** (`scripts/release-gate.sh --seeds 1000
+--with-benches` in this slice's worktree, the tree clean before and after; started detached under a
+limit of five hours, `tmp/locks/QUIET-WANTED` held for its whole run and step 5's rerun under the
+measuring lock `tmp/locks/MEASURING`, no other slice on the machine; 2026-12-07
+00:27:10 to 02:41:53, 2 h 15 min, exit 0, at 15 workers and cargo's default test threads, rustc
+1.99.1 (58cf8f9c3 2026-10-13)): **every step passed.**
+
+- Step 0 (five builds, 35 s each side by side; the image); the stage-6 gate (runs 4 453 s; the
+  soak's 1 055 tests over 1000 parallel seeds on 15 workers with the JIT on, 925 passed and 130
+  skipped; the fault-injection soak's 238, 236 passed and 2 skipped; all 240 rows of stages 1 to 5
+  and all 290 of stages 1 to 6), the stage-7 gate (5 053 s; the differential check of 3 790 test
+  outcomes, 65 traces and 400 workload runs, none disagreeing with the oracle; all 292 rows) and the
+  stage-8 gate (5 425 s; 3 798 test outcomes, the trace check over 381 690 events; all 300 rows;
+  every test of stages 1 to 8 over 1000 seeds or more), side by side.
+- Step 1's runs under `--jit off`: `stage6-soak-jit-off` (925 passed, 130 skipped; 225 s) and
+  `stage6-soak-fi-jit-off` (236 passed, 2 skipped; 19 s).
+- All 38 of step 1d's parts at 1, 4, 8 and 15 copy threads: the heap's tests (267 passed), the
+  suite under both executors at each count, GC stress copying and compacting, every comparison
+  with the oracle (the fixpoint's 4 094 collections equal at every count), every determinism leg,
+  the verifying binary's four runs and the oversubscription soak (229 s).
+- The fixpoint (9 227 methods, 10 560 blocks, 0 differences; 10 s) and with `--jit off` (19 s); the
+  statement in its seven legs and the matrix; `jit-default` as on x86-64 (55 methods compiled, 90
+  entries, 39 in attempts under the parallel executor; none under the reference executor or with
+  `--jit off`; "compiles on aarch64-apple-darwin"); the browser checks, 16 of 16 legs (141 s); the
+  quickstart on a fresh clone (150 s); `scripts/check.sh` (2 023 s); the version.
+- Step 5 (270 s): WS-P14's section on df19e2d0, an ancestor with nothing measured changed since,
+  on the release machine; its recorded checks, the JIT-off arm's, 10.19×, 8.66× and 3.02× (the last
+  against D172's 2.5× for 0.8), each body within 10 % of its nominal duration (D171); the rerun of
+  the regression rows in the arm that binds, `MANYTALK_JIT=off` (D172), on a quiet machine (CPU
+  usage 1.4 %, under the measuring lock): 9.95×, 8.80× and 3.04×, the bodies 10.15, 99.4 and
+  10.25 µs. "The §34.4 baseline is present, measured on this tree, every check holds."
+- Step 9, the archive and its smoke test (`--version`, `run --eval '3 + 4'` beside the executable
+  and from an unrelated directory, `verify`): `manytalk-0.8.0-macos-arm64.tar.gz` of 9b070e68,
+  19 235 442 bytes, SHA-256 `87e65e26715bd63d0e9f191176f2b142f3ed069780998973446753e47ed728d1`
+  and the Windows archive of 9b070e68 above, each with its `.sha256`, are the release's.
+
+**The release.** After the acceptance (D173), 9b070e68 was pushed as main, tagged `v0.8.0` and
+released on 2026-12-07 with both archives and their `.sha256` files, which verified when
+downloaded again.
+
+No log that left a machine held a session token. Nothing is left on the Windows machine: each
+work directory removed after its run (the last at 2026-12-07 00:28), no process of ours running.

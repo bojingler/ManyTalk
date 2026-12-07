@@ -13,7 +13,9 @@ recovery, Claude beside the browser and other writers, and how the plugin is kep
 release (slices WS-CC1, WS-CC2, WS-RJ1 and WS-MV3).
 
 The plugin and this guide are released with ManyTalk 0.7, MCP's own release (the administrator's
-decision D136, question 4); ManyTalk 0.6 carried them as a preview.
+decision D136, question 4); ManyTalk 0.6 carried them as a preview. This page describes ManyTalk
+0.8, the JIT's release: the plugin's server stays interpreted by default, and the JIT comes with
+more workers (section 5.2).
 
 1. [What it is and what it is not](#1-what-it-is-and-what-it-is-not)
 2. [The plugin](#2-the-plugin)
@@ -106,7 +108,8 @@ in on your word (section 12).
   under the **reference executor** ([the command line](cli.md#executors-seeds-and-the-clock)): one
   worker serves every process, task scope, parallel collection and actor of the image, every
   scheduling decision drawn from seed 1. Parallel work runs correctly there but gains no speed, and
-  the JIT is not available ([`--jit on`](cli.md#the-jit) needs the parallel executor).
+  the JIT does not run: the reference executor never compiles, and the JIT, on by default since
+  0.8, comes with the parallel executor alone ([the JIT](cli.md#the-jit)).
   `image_info` says which executor runs: `executor` `reference` and `workers` 1 here, `parallel`
   and the count under `--parallel` or `--workers N`. For more workers, or the JIT, the project is
   served through an entry of your own, which you may ask Claude to write
@@ -183,7 +186,7 @@ binary serves the `kernel.mtimage` beside it. Unpack the archive once under `~/m
 `~/.local/bin`:
 
 ```sh
-version=0.7.0                                   # the version in the archive's name
+version=0.8.0                                   # the version in the archive's name
 cd ~/Downloads                                  # where the archive and its .sha256 are
 shasum -a 256 -c manytalk-$version-macos-arm64.tar.gz.sha256
 mkdir -p ~/manytalk
@@ -193,7 +196,7 @@ mkdir -p ~/.local/bin
 ln -sf ~/manytalk/current/manytalk ~/.local/bin/manytalk
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 source ~/.zshrc
-manytalk --version                              # manytalk 0.7.0 (image format …)
+manytalk --version                              # manytalk 0.8.0 (image format …)
 ```
 
 The binary finds the kernel's corpus and image next to itself through the links. If a browser
@@ -408,7 +411,7 @@ commands below but the `PATH` line (a user setting the visit changes nothing of)
 steps, the administrator's own. The same steps as on macOS, in PowerShell with `manytalk.exe`:
 
 ```powershell
-$version = '0.7.0'                              # the version in the archive's name
+$version = '0.8.0'                              # the version in the archive's name
 cd $HOME\Downloads
 (Get-FileHash .\manytalk-$version-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-$version-windows-x86_64.zip.sha256).Split(' ')[0]   # True
 Unblock-File .\manytalk-$version-windows-x86_64.zip
@@ -457,8 +460,10 @@ New-Item -ItemType Junction -Path $HOME\manytalk\current -Target $HOME\manytalk\
   is the administrator's to read.
 - **More workers, the JIT** (section 5.2): the same entry and steps, its `command` the binary's
   full path where `manytalk` is not found, as for the plugin's option above. The JIT compiles on
-  Windows on x86-64; on Windows on arm64 the session runs interpreted, with one notice on standard
-  error ([the command line](cli.md#the-jit)). An old server is ended outright there (section 5.2).
+  Windows on x86-64, on by default under the parallel executor, its code region charged to the
+  commit limit whole (64 MiB; `--jit off` makes none); on Windows on arm64 the session runs
+  interpreted, without a notice unless the entry gives `--jit on` ([the command
+  line](cli.md#the-jit)). An old server is ended outright there (section 5.2).
 
 ## 5. Attaching to a running image
 
@@ -580,7 +585,7 @@ and the plugin's hooks fire.
 An entry of your own is for what the options cannot say: another project directory than the
 session's (`--project <dir>`), or flags the plugin does not pass (`--kernel`, a fixed `--web-port`
 with `--token-file`, `--approve-in browser`, `--trace-file`, `--mcp-tools read`, the runtime
-options such as `--parallel`, `--workers N` and `--jit on` of section 5.2), and attaching to
+options such as `--parallel`, `--workers N` and `--jit off` of section 5.2), and attaching to
 `serve --mcp` (section 5).
 
 - **Another directory than the session's.** Both servers start, the plugin's on the session's
@@ -691,15 +696,17 @@ Claude Code's hooks page says ([hooks](https://code.claude.com/docs/en/hooks) an
 
 The plugin's server runs the image under the reference executor, one worker, and the plugin has no
 option to change that (section 2; the administrator's decision D170, slice WS-CC4). That suits
-most work, but concurrent code gains no speed in the live image, and the JIT is off. The parallel
-executor is an entry of your own that serves the session's project with a runtime option
+most work, but concurrent code gains no speed in the live image, and the JIT does not run there.
+The parallel executor, and with it the JIT, is an entry of your own that serves the session's
+project with a runtime option
 ([the command line](cli.md#2-the-runtime-options)), the plugin's server off, as section 5.1 says
 for the session's own project:
 
 - `--parallel`: the processors less one worker threads; `--workers N`: N of them;
-- `--jit on` beside either: the JIT, an experiment until slice J5's go or no-go (the
-  administrator's decision D164). Given alone it is a usage error and the server does not start
-  (section 9).
+- the JIT comes with either: on by default under the parallel executor since 0.8 (the
+  administrator's decision D164), on macOS on Apple Silicon and Windows on x86_64; `"--jit",
+  "off"` beside either is the opt-out. `--jit on` given without either is a usage error and the
+  server does not start (section 9).
 
 **You can ask Claude to make this change for you**, in the session ("run the image with four
 workers"). Claude writes the entry and the copied hooks (steps 2 and 3), as the workflow skill
@@ -727,7 +734,7 @@ normally picks up a settings file's hooks ([hooks](https://code.claude.com/docs/
    }
    ```
 
-   - `--workers 4` or `--parallel`, and `"--jit", "on"` beside either.
+   - `--workers 4` or `--parallel`, which bring the JIT; `"--jit", "off"` beside either opts out.
    - `command` is what the plugin's `manytalk` option names (the binary's path where `manytalk` is
      not on `PATH`); `timeout` is the plugin's (section 2).
    - The plugin's options do not reach this entry: carry them over while the plugin's server still
@@ -1081,7 +1088,7 @@ headers is unconfirmed: treat a debug log of an attached session as holding the 
 | With the `browser` option, the tab says "Disconnected, reconnecting" | The image restarted — a crash, a hang or `/manytalk:rewind-image` — and serves the page again on the same port under the same token: the tab reconnects by itself within seconds, to a new session of the page (section 5). Had another program taken the port, the browser opened a new tab on the new one; close the old tab. A tab that never comes back is a server that stopped: `/mcp` shows it failed or gone. |
 | `/mcp` shows the plugin's server failed right after `claude plugin install … --config …` | The install set only the options it named, and an unset `manytalk` leaves the server without its command (section 3.5): `claude plugin configure manytalk@manytalk` lists the options `not set` (by Claude Code's documentation; not yet walked here); set them with `/plugin configure manytalk@manytalk` or install again naming all four, then start the session again. |
 | `/mcp` shows the server failed, standard error `…/<Class>.class.st:<line>:<column>: unterminated string in method body, in the body of the method defined at line <n> (…)` | A Tonel file that does not read: the start builds the image from every file of the project and stops at the first that does not read, naming it — and, since slice WS-MC5, the definition whose body the reader could not end. 0.7.0's writer wrote such a file for a method whose source began with a comment (`Farewell >> "Edited in [` on the definition line); fix the definition line by hand (`git diff` shows the change), or check the file out again, then **Reconnect** in `/mcp`. Since slice WS-MC5 the writer puts such a comment in the body and never writes a file it cannot read back. |
-| `/mcp` shows your entry's server failed, standard error ``manytalk: `--jit on` needs the parallel executor (`--parallel` or `--workers <n>`): the reference executor runs no compiled code (ADR-036 B.8)`` | The entry gave `--jit on` without `--parallel` or `--workers N`: a usage error, exit status 2, before anything is served ([the JIT](cli.md#the-jit)). Add `"--workers", "4"` or `"--parallel"` beside it (section 5.2), then **Reconnect**. The plugin's server cannot ask for the JIT: it runs the reference executor (section 2). |
+| `/mcp` shows your entry's server failed, standard error ``manytalk: `--jit on` needs the parallel executor (`--parallel` or `--workers <n>`): the reference executor runs no compiled code (ADR-036 B.8)`` | The entry gave `--jit on` without `--parallel` or `--workers N`: a usage error, exit status 2, before anything is served ([the JIT](cli.md#the-jit)). Add `"--workers", "4"` or `"--parallel"` beside it (section 5.2) — which bring the JIT by default, so `--jit on` may go —, then **Reconnect**. The plugin's server cannot ask for the JIT: it runs the reference executor (section 2). |
 | After a Reconnect, `image_info`'s `readOnly` names `process <pid> — manytalk mcp, over stdio (a Claude Code session) …` | Another process writes the project: another session of yours in it, the plugin's server while it is on in `/mcp`, or, with neither, the server before the Reconnect, which outlived it (section 5.2 says what ends one by itself and what does not). End that last one — `kill <pid>` on macOS, a clean stop (when its input had ended, its queued calls finish as long as each answers within 5 s, a single longer call such as a long save is stopped and its write offered again at the next start, and a server still starting is waited for until it serves); `Stop-Process -Id <pid>` on Windows, outright —; the pid is in `build/mcp.lock` too, and the new server takes writing over within seconds (section 5.2). |
 | `manytalk mcp: … could not be opened` with the `browser` option | The default browser did not start (no browser, a headless machine): the server serves all the same; a `.mcp.json` entry of your own with `--web-port <n> --token-file <file>` gives you the URL in a file (section 5.1). |
 

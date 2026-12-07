@@ -322,7 +322,10 @@ sandbox, and never something to get around: if one stops you, tell the user why.
   registers nothing and learns nothing. The `client` is who you are as a writer: every workspace
   of this session — a subagent's too — and this session after `claude --resume` or a restart of
   the image is one writer, which overwrites its own code without the user's dialog. Pass this
-  session's id and no other: never another session's, never a made-up one. A workspace without it
+  session's id and no other: never another session's, never a made-up one. A made-up id is
+  dropped without an error — `open_workspace` answers `client` null and `clientRefused` false —,
+  so that workspace is a writer of its own and the user is never offered "don't ask again" for
+  it: when a grant is missing, read the answer's `client` first. A workspace without it
   is a writer of its own, asked about what other workspaces of the session wrote. When
   `open_workspace` answers `clientRefused`, the id you passed is not the session Claude Code's own
   hook named — after a `--fork-session`, say —: the workspace is a writer of its own; open the next
@@ -407,8 +410,9 @@ sandbox, and never something to get around: if one stops you, tell the user why.
 `image_info`'s `executor` and `workers` say what runs the image. The plugin's server passes no
 runtime option, and the plugin has none for one: the reference executor, one worker for every
 process, task scope, parallel collection and actor, every scheduling decision drawn from seed 1,
-and no JIT. Concurrent code is correct there but gains no speed: never judge its speed in this
-image. When the user asks for more workers or the JIT, an entry of the project's own serves it
+and no JIT (the reference executor never compiles; the JIT, on by default, comes with the
+parallel executor). Concurrent code is correct there but gains no speed: never judge its speed in
+this image. When the user asks for more workers or the JIT, an entry of the project's own serves it
 ([references/own-entry.md](references/own-entry.md) has the entry, the hooks and where each value
 comes from; the guide's section 5.2 the whole procedure):
 
@@ -417,8 +421,8 @@ comes from; the guide's section 5.2 the whole procedure):
 2. Read the plugin's options while its server runs: `image_info`'s `writer`, `watch` and
    `project`; the binary and `--browser` from its command line, read only (the pid in
    `build/mcp.lock`). Ask the user for what you cannot read.
-3. Write the entry in the project's `.mcp.json` — `--workers N` or `--parallel`, `--jit on` only
-   beside one of them — and copy the hooks into its `.claude/settings.json`, both merged beside
+3. Write the entry in the project's `.mcp.json` — `--workers N` or `--parallel`, which bring the
+   JIT; `--jit off` beside one of them only when the user wants it off — and copy the hooks into its `.claude/settings.json`, both merged beside
    what is there. The hooks apply at once and fail without effect until the new server connects.
 4. Tell the user what is theirs, and that the image changes only when they do it: turn
    `plugin:manytalk:image` off in `/mcp` (or disable the plugin for themselves,

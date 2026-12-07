@@ -1,8 +1,9 @@
 //! The JIT's baseline tier (ADR-036; the administrator's decisions D164 and D167): each method's
 //! bytecodes become arm64 or x86-64 code by templates (A.1's T1, A.2's G1) that run on the
 //! interpreter's own frame records and value stack, so that every exit is an interpreter frame at
-//! a `pc` (B.1). Off by default (`--jit on|off`, `MANYTALK_JIT`; `mt-interp`'s `run_jit`), the
-//! `Plain` mode (D.1) and — since slices WS-J3b1 and WS-J3b2 — the `InAttempt` mode (D.3), on
+//! a `pc` (B.1). On by default under the parallel executor since slice WS-J5a, off under the
+//! reference executor (`--jit on|off`, `MANYTALK_JIT`; `mt-interp`'s `run_jit`), the `Plain` mode
+//! (D.1) and — since slices WS-J3b1 and WS-J3b2 — the `InAttempt` mode (D.3), on
 //! macOS on arm64 and — since slice WS-J2a — Windows on x86-64.
 //!
 //! **What slice J1a built** (ADR-036 F, the J1 row): the crate, the region (C.2, through

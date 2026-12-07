@@ -41,9 +41,23 @@
 //!   the parent's chunk list, in order and interleaved as a window's candidates leave them, and a
 //!   discard (`Heap::discard_attempt`), per member or layer; and the space a member's first chunk
 //!   keeps until the next collection (G.5's bodies on the booted image).
-//! - `scaling` (`manytalk run`): G.5's program inside `Transaction atomic:` — K bodies of about
-//!   1, 10 and 100 µs (L = 5, 50, 500; K = 200 000, 100 000, 10 000) — on 1, 2, 4, 8 and 15
-//!   workers under windows 0 and 16, and outside a transaction; medians of 3, G.5's method. With
+//! - `scaling` (`manytalk run`): G.5's program inside `Transaction atomic:` — K bodies of 1, 10
+//!   and 100 µs (K = 200 000, 100 000, 10 000) — on 1, 2, 4, 8 and 15 workers under windows 0 and
+//!   16, and outside a transaction; medians of 3, G.5's method. **The bodies are sized by their
+//!   duration** (the administrator's decision D171, slice WS-J5b; §34.4, E.3, E.6): before the
+//!   timed runs of each body and worker count, `calibrate` chooses L, the iterations per body, in
+//!   the same binary, settings (`MANYTALK_JIT`) and worker count, so that one body's median in the
+//!   inline loop is the nominal duration within ±5 % — a few probes of about 50 ms runs, half a
+//!   second or so a body —; the tables print L and `body, µs` (the row's inline loop over K) beside
+//!   the speed-up, and the calibrations after them. Until 0.8 L was fixed at 5, 50 and 500, G.5's
+//!   interpreted rate (0.2 µs an iteration), which T0's interpreter (a "10 µs" body 5.19 µs) and
+//!   the JIT (0.51 µs) left behind, so that the checks' ratios had drifted to shorter bodies. The
+//!   inline loop runs as one future the doit waits for (`inline_loop`): `manytalk run`'s step
+//!   budget counts the doit's own steps, and the JIT's L near 1 000 for 10 µs would spend it. So
+//!   the step budget no longer bounds the inline loop — the future's steps are not the doit's, and
+//!   `run` has no wall-clock limit —: its K × L iterations end by construction, L bounded by the
+//!   calibration (a step scales it a hundredfold at most, six probes at most, a calibration that
+//!   gives up printed `L*`), and a loop that did not end would run until the bench is stopped. With
 //!   `--warm` (slice WS-P2.1; ADR-022 J row 2) the release gate's three checks are measured warm
 //!   too, beside the cold rows: the doit's inline loop, then three operations in one process at
 //!   its top level, the first discarded and the median of the rest, on the section's worker
@@ -54,11 +68,20 @@
 //!   to back as before; `--bodies 1,10,100` measures those bodies alone (each a body's µs; all
 //!   by default), so that a lever set can run the section a body a command.
 //! - `conflict` (`manytalk run`): the same with every body also incrementing one shared counter
-//!   (full conflict, serial by construction), 50 000 bodies of 10 µs.
+//!   (full conflict, serial by construction), 50 000 bodies of 10 µs, sized as `scaling`'s are
+//!   (the increment beyond them). The `recovery` and `heap` sections' "10 µs" bodies (in-process,
+//!   L = 50) stay fixed: no check reads them.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench family_costs
 //! -- --runs 5` (`--quick` is the smoke run; `--only scaling,conflict`; `--workers 1,2,4,8,15`;
 //! `--bodies 1,10,100` and `--warm` for `scaling`; `--manytalk PATH`, `--image PATH`).
+//!
+//! The JIT's arm (since 0.8; ADR-036 F; slice WS-J5a's review): the doits run through `manytalk
+//! run` under the parallel executor run with the JIT, the default there, unless `MANYTALK_JIT`
+//! says otherwise, and those under the reference executor interpreted; the header names the
+//! setting (`support::jit_setting`). The §34.4 baseline reads both arms, `MANYTALK_JIT=on` and
+//! `MANYTALK_JIT=off`, each with its own L (D171: about 100, 1 000 and 10 000 under the JIT, 8,
+//! 100 and 1 000 without it, on the release machine); the sections before 0.8 ran interpreted.
 
 mod support;
 #[path = "../tests/tm_support/mod.rs"]
@@ -550,10 +573,136 @@ fn parks_of(cli: &Cli, args: &Args, k: u64) {
 // scaling and conflict: G.5's program inside a transaction
 // ------------------------------------------------------------------------------------------
 
-/// G.5's doit (ADR-018 G.5): the inline loop and the operation over `(1 to: k)`, each timed;
-/// inside `Transaction atomic:` when `inside`; with every body incrementing the shared counter
-/// `c` when `conflict`. It checks the results' sum (and the counter) and answers `{ inline.
-/// elapsed }`.
+/// G.5's inline loop (ADR-018 G.5; §34.4): `k` bodies of `l` iterations one after the other, the
+/// loop the operation's speed-up is over. Since slice WS-J5b (D171) it runs as one future that the
+/// doit waits for, so that its steps are not the doit's own: `manytalk run`'s step budget (200
+/// million) counts the evaluating process's steps alone (ADR-028 O.4 item 3), compiled code
+/// charges each instruction it executes (ADR-036 B.3), and the bodies sized by duration under the
+/// JIT (L near 1 000 for 10 µs) would spend it at the doit's top level. Its temporaries are the
+/// block's own; the fork and the join cost the loop microseconds of its second. Answers the sum.
+fn inline_loop(l: u64, k: u64) -> String {
+    format!(
+        "[ | n m var t | n := {k}. m := {l}. t := 0. \
+         1 to: n do: [ :j | | var acc | acc := 0. 1 to: m do: [ :i | acc := acc + (i * 2) ]. t := t + acc ]. \
+         t ] future value"
+    )
+}
+
+/// The calibration's probe (slice WS-J5b; D171): [`inline_loop`] of `k` bodies of L = `l` once
+/// untimed and then `reps` times timed, as [`g5`] times it; answers each timed run's ms.
+fn probe_doit(l: u64, k: u64, reps: usize) -> String {
+    let warm = inline_loop(l, (k / 5).max(1));
+    let timed = inline_loop(l, k);
+    let mut doit = format!("| out var t0 var r | out := Array new: {reps}. r := {warm}. ");
+    for i in 1..=reps {
+        doit.push_str(&format!(
+            "t0 := SystemClock monotonicMillis. r := {timed}. \
+             out at: {i} put: SystemClock monotonicMillis - t0. "
+        ));
+    }
+    doit.push_str("out");
+    doit
+}
+
+/// A body sized by its duration (slice WS-J5b; D171; §34.4 E.3, E.6; ADR-018 G.5, ADR-020 Q.2,
+/// D38): the L chosen and what its probes read.
+#[derive(Clone, Copy, Debug)]
+struct Calibration {
+    /// The iterations per body chosen.
+    l: u64,
+    /// The last probe's median µs per body at `l`.
+    us: f64,
+    /// The probes run (each one `manytalk run`).
+    probes: usize,
+    /// The calibration's wall-clock time, ms, the processes' starts included.
+    ms: f64,
+    /// Whether the last probe read the median within the tolerance; when not, the rows print
+    /// `L*`, the lines after the table say so and the bench says so on stderr.
+    converged: bool,
+}
+
+impl Calibration {
+    /// L as the tables print it: `L*` when the calibration did not converge.
+    fn shown(&self) -> String {
+        if self.converged {
+            self.l.to_string()
+        } else {
+            format!("{}*", self.l)
+        }
+    }
+}
+
+/// A probe's timed runs: each about this many ms of bodies of the nominal duration.
+const PROBE_MS: f64 = 50.0;
+/// A probe's timed runs, of which the median is read.
+const PROBE_REPS: usize = 5;
+/// The calibration's aim: the median within ±5 % of the nominal duration (D171).
+const CALIBRATION_TOLERANCE: f64 = 0.05;
+/// The calibration's probes at most, the rough ones included.
+const CALIBRATION_PROBES: usize = 6;
+
+/// Sizes a body of `nominal_us` µs in the arm being read (slice WS-J5b; D171): the same binary,
+/// `manytalk run` options `flags` (the operation's worker count) and environment (`MANYTALK_JIT`)
+/// as the operation, so that one body's median time in the inline loop is the nominal duration
+/// within ±5 %. Deterministic in form: a probe at G.5's interpreted L (5 iterations a µs, 0.2 µs
+/// each), its bodies scaled up once or twice while its runs are too short to read on the image's
+/// millisecond clock; then L scaled by nominal / measured and probed again, until a probe of
+/// [`PROBE_MS`]-long runs reads the median within the tolerance, at most [`CALIBRATION_PROBES`]
+/// probes in all; a calibration that gives up there is marked (`L*`, a note after the table and a
+/// line on stderr). The JIT compiles each block literal at its own first activation (ADR-036 A.4),
+/// so each timed run of a probe — like the g5 doit's inline loop, a literal of its own — pays its
+/// own compilation once, a cost of microseconds against its 50 ms, and the untimed first run warms
+/// what the runs share: the process, its worker, the image's pages and the doit method's code.
+/// About half a second a body and worker count.
+fn calibrate(cli: &Cli, flags: &[String], nominal_us: f64) -> Calibration {
+    let started = Instant::now();
+    let mut probes = 0;
+    let probe = |l: u64, k: u64, probes: &mut usize| {
+        *probes += 1;
+        let mut ms = cli.run(flags, &probe_doit(l, k, PROBE_REPS));
+        median(&mut ms) * 1e3 / k as f64
+    };
+    let k = ((PROBE_MS * 1e3 / nominal_us).ceil() as u64).max(1);
+    let mut l = ((nominal_us * 5.0).round() as u64).max(1);
+    let (mut rough, mut us) = (k, probe(l, k, &mut probes));
+    while probes < 3 {
+        let run_ms = us * rough as f64 / 1e3;
+        if run_ms >= PROBE_MS / 2.0 {
+            break;
+        }
+        rough = rough.saturating_mul((PROBE_MS / run_ms.max(0.5)).ceil().min(100.0) as u64);
+        us = probe(l, rough, &mut probes);
+    }
+    let mut verified = rough == k;
+    while probes < CALIBRATION_PROBES {
+        if verified && (us - nominal_us).abs() <= CALIBRATION_TOLERANCE * nominal_us {
+            break;
+        }
+        // A step scales L a hundredfold at most, so that a probe read as 0 ms runs no endless body.
+        let scale = (nominal_us / us.max(1e-3)).clamp(0.01, 100.0);
+        l = ((l as f64 * scale).round() as u64).max(1);
+        us = probe(l, k, &mut probes);
+        verified = true;
+    }
+    let converged = verified && (us - nominal_us).abs() <= CALIBRATION_TOLERANCE * nominal_us;
+    if !converged {
+        eprintln!(
+            "family_costs: the {nominal_us} µs body did not converge in {probes} probes ({flags:?}):              L = {l} reads {us:.2} µs a body; its rows print L* (D171)"
+        );
+    }
+    Calibration {
+        l,
+        us,
+        probes,
+        ms: started.elapsed().as_secs_f64() * 1e3,
+        converged,
+    }
+}
+
+/// G.5's doit (ADR-018 G.5): the inline loop ([`inline_loop`]) and the operation over `(1 to:
+/// k)`, each timed; inside `Transaction atomic:` when `inside`; with every body incrementing the
+/// shared counter `c` when `conflict`. It checks the results' sum (and the counter) and answers `{
+/// inline. elapsed }`.
 fn g5(l: u64, k: u64, inside: bool, conflict: bool) -> String {
     let count = if conflict {
         " c at: 1 put: (c at: 1) + 1."
@@ -573,10 +722,11 @@ fn g5(l: u64, k: u64, inside: bool, conflict: bool) -> String {
     } else {
         "total = (results inject: 0 into: [ :a :b | a + b ])"
     };
+    let inline = inline_loop(l, k);
     format!(
-        "| k l t0 inline t1 results elapsed var total c | k := {k}. l := {l}. \
-         c := SharedStorage size: 1 initial: 0. t0 := SystemClock monotonicMillis. total := 0. \
-         1 to: k do: [ :j | | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. total := total + acc ]. \
+        "| k l t0 inline t1 results elapsed total c | k := {k}. l := {l}. \
+         c := SharedStorage size: 1 initial: 0. t0 := SystemClock monotonicMillis. \
+         total := {inline}. \
          inline := SystemClock monotonicMillis - t0. t1 := SystemClock monotonicMillis. \
          results := {op}. elapsed := SystemClock monotonicMillis - t1. \
          ({check}) ifFalse: [ Error signal: 'G.5 check' ]. {{ inline. elapsed }}"
@@ -597,36 +747,45 @@ fn scaling(cli: &Cli, args: &Args, conflict: bool) {
         "scaling (Q.1, Q.2): G.5's program inside `Transaction atomic:`, through `manytalk run`"
     });
     let runs = if args.quick { 1 } else { 3 };
-    let bodies: &[(&str, u64, u64)] = if conflict {
+    // Each body's name, its nominal µs and K; its L chosen by duration per worker count (slice
+    // WS-J5b; D171: `calibrate`), no longer fixed (L = 5, 50, 500 until 0.8, G.5's interpreted
+    // rate, which T0 and the JIT left far behind).
+    let bodies: &[(&str, f64, u64)] = if conflict {
         // K = 50 000: every candidate re-executes, and twice 100 000 executions with the inline
         // loop passed `manytalk run`'s step budget (200 million) on one worker while it counted
         // every step its worker ran; since slice WS-K12 (ADR-028 O.4 item 3) it counts the doit's
         // own steps, and K stays 50 000 so that the rows compare with the earlier baselines'.
-        &[("10 µs", 50, 50_000)]
+        &[("10 µs", 10.0, 50_000)]
     } else {
         &[
-            ("1 µs", 5, 200_000),
-            ("10 µs", 50, 100_000),
-            ("100 µs", 500, 10_000),
+            ("1 µs", 1.0, 200_000),
+            ("10 µs", 10.0, 100_000),
+            ("100 µs", 100.0, 10_000),
         ]
     };
     println!(
-        "| body | workers | operation | inline loop, ms | elapsed, ms | speed-up over the inline loop | µs per invocation, (elapsed − inline) / K |"
+        "| body | workers | operation | inline loop, ms | elapsed, ms | speed-up over the inline loop | L | body, µs | µs per invocation, (elapsed − inline) / K |"
     );
-    println!("|---|---:|---|---:|---:|---:|---:|");
+    println!("|---|---:|---|---:|---:|---:|---:|---:|---:|");
     // Every row's speed-up, for the warm table's cold column (`--warm`).
     let mut cold: Vec<(&str, u32, &str, f64)> = Vec::new();
+    // Every body's calibration per worker count, for the lines after the table and `--warm`.
+    let mut sized: Vec<(&str, u32, Calibration)> = Vec::new();
     // ADR-027 C.2 (slice WS-P5.1): every timed run bracketed, a run read at the marking level
     // repeated (`--tries N`), the last try kept marked when every try was; `--brackets off` (or
     // `--quick`) runs them as before, back to back.
     let mut br = support::Bracketer::from_args(args);
     let mut bracket_rows: Vec<(String, Vec<support::Bracket>)> = Vec::new();
-    for &(name, l, k) in bodies {
+    for &(name, nominal, k) in bodies {
         if !conflict && !support::wants_body(args, name) {
             continue;
         }
         let k = args.scaled(k);
         for &n in &worker_counts(args) {
+            // D171: L sized in the arm being read — this binary, this environment, n workers.
+            let c = calibrate(cli, &flags(Some(n), None), nominal);
+            sized.push((name, n, c));
+            let (l, shown) = (c.l, c.shown());
             let mut doits = Vec::new();
             if !conflict {
                 doits.push((
@@ -653,10 +812,11 @@ fn scaling(cli: &Cli, args: &Args, conflict: bool) {
             }
             for ((op, _), r) in doits.iter().zip(&t) {
                 println!(
-                    "| {name} | {n} | {op} | {} | {} | {}× | {} |",
+                    "| {name} | {n} | {op} | {} | {} | {}× | {shown} | {} | {} |",
                     f1(r[0]),
                     f1(r[1]),
                     f2(r[0] / r[1]),
+                    f2(r[0] * 1e3 / k as f64),
                     if n == 1 {
                         f2((r[1] - r[0]) * 1e3 / k as f64)
                     } else {
@@ -668,13 +828,50 @@ fn scaling(cli: &Cli, args: &Args, conflict: bool) {
         }
     }
     println!(
-        "\nMedians of {runs}, the operations alternating run by run; L = 5, 50 and 500 iterations per body, K = 200 000, 100 000 and 10 000 bodies (G.5; the full conflict 50 000 of 10 µs)."
+        "\nMedians of {runs}, the operations alternating run by run; K = 200 000, 100 000 and 10 000 bodies (G.5; the full conflict 50 000 of 10 µs). Each body sized by its duration (D171; §34.4): L, the iterations per body, chosen per body and worker count before the timed runs, in the same binary, settings and worker count, so that one body's median in the inline loop is the nominal µs within ±5 %; `body, µs` is the row's own inline loop over K. The inline loop runs as one future the doit waits for (its steps are not the doit's own: `manytalk run`'s step budget)."
     );
+    print_sized(&sized);
     support::print_brackets(&bracket_rows, &br);
     if args.warm && !conflict {
-        warm_checks(cli, args, &cold, &mut br);
+        warm_checks(cli, args, &cold, &mut sized, &mut br);
     }
     s.end();
+}
+
+/// The calibrations after a table (slice WS-J5b; D171): per body and worker count, L, the last
+/// probe's median and what the probes took.
+fn print_sized(sized: &[(&str, u32, Calibration)]) {
+    for (name, n, c) in sized {
+        println!(
+            "- {name}, {n} workers: L = {}; the probes' median {} µs a body ({} probes, {} ms){}",
+            c.shown(),
+            f2(c.us),
+            c.probes,
+            f1(c.ms),
+            if c.converged {
+                ""
+            } else {
+                " — **not converged**: the median outside ±5 % after the last probe (D171)"
+            }
+        );
+    }
+}
+
+/// The calibration of body `name` (`nominal` µs) on `n` workers: the cold rows' (`sized`), else
+/// measured now and kept there (`--warm` with `--bodies` leaving the checks' bodies out).
+fn sized_for<'a>(
+    cli: &Cli,
+    sized: &mut Vec<(&'a str, u32, Calibration)>,
+    name: &'a str,
+    nominal: f64,
+    n: u32,
+) -> Calibration {
+    if let Some(&(_, _, c)) = sized.iter().find(|(b, w, _)| *b == name && *w == n) {
+        return c;
+    }
+    let c = calibrate(cli, &flags(Some(n), None), nominal);
+    sized.push((name, n, c));
+    c
 }
 
 /// One of the release gate's three checks (ADR-021 E.3, J.1 step 5; D38) as `scaling` measures
@@ -682,9 +879,10 @@ fn scaling(cli: &Cli, args: &Args, conflict: bool) {
 struct WarmCheck {
     /// The check as `tools/baseline_check.py` names it.
     check: &'static str,
-    /// The body as the table above names it, and its L and K.
+    /// The body as the table above names it, its nominal µs (its L sized by duration, D171) and
+    /// K.
     body: &'static str,
-    l: u64,
+    nominal: f64,
     k: u64,
     /// The operation as the table above names it, and its window (`None` outside a
     /// transaction).
@@ -696,7 +894,7 @@ const WARM_CHECKS: [WarmCheck; 3] = [
     WarmCheck {
         check: "G.5's 10 µs bodies outside a transaction",
         body: "10 µs",
-        l: 50,
+        nominal: 10.0,
         k: 100_000,
         operation: "outside a transaction (M4)",
         window: None,
@@ -704,7 +902,7 @@ const WARM_CHECKS: [WarmCheck; 3] = [
     WarmCheck {
         check: "Q.2's 100 µs bodies inside one transaction",
         body: "100 µs",
-        l: 500,
+        nominal: 100.0,
         k: 10_000,
         operation: "inside, window 16",
         window: Some(16),
@@ -712,7 +910,7 @@ const WARM_CHECKS: [WarmCheck; 3] = [
     WarmCheck {
         check: "G.5's 10 µs bodies inside one transaction",
         body: "10 µs",
-        l: 50,
+        nominal: 10.0,
         k: 100_000,
         operation: "inside, window 16",
         window: Some(16),
@@ -732,10 +930,11 @@ fn g5_warm(l: u64, k: u64, inside: bool) -> String {
     } else {
         op.to_string()
     };
+    let inline = inline_loop(l, k);
     format!(
-        "| k l t0 inline t1 r1 e1 t2 r2 e2 t3 r3 e3 sum var total c | k := {k}. l := {l}. \
-         c := SharedStorage size: 1 initial: 0. t0 := SystemClock monotonicMillis. total := 0. \
-         1 to: k do: [ :j | | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. total := total + acc ]. \
+        "| k l t0 inline t1 r1 e1 t2 r2 e2 t3 r3 e3 sum total c | k := {k}. l := {l}. \
+         c := SharedStorage size: 1 initial: 0. t0 := SystemClock monotonicMillis. \
+         total := {inline}. \
          inline := SystemClock monotonicMillis - t0. \
          t1 := SystemClock monotonicMillis. r1 := {op}. e1 := SystemClock monotonicMillis - t1. \
          t2 := SystemClock monotonicMillis. r2 := {op}. e2 := SystemClock monotonicMillis - t2. \
@@ -771,6 +970,7 @@ fn warm_checks(
     cli: &Cli,
     args: &Args,
     cold: &[(&str, u32, &str, f64)],
+    sized: &mut Vec<(&str, u32, Calibration)>,
     br: &mut support::Bracketer,
 ) {
     let runs = if args.quick { 1 } else { 3 };
@@ -780,18 +980,25 @@ fn warm_checks(
         warm_counts.extend(counts.iter().copied().max());
     }
     println!(
-        "\n### The checks warm: three operations in one process, the first discarded\n\n| check | workers | inline loop, ms | first operation, ms | operations 2 and 3, ms | cold: the first operation's speed-up | warm: speed-up of operations 2 and 3 | cold: the row above |"
+        "\n### The checks warm: three operations in one process, the first discarded\n\n| check | workers | inline loop, ms | first operation, ms | operations 2 and 3, ms | cold: the first operation's speed-up | warm: speed-up of operations 2 and 3 | cold: the row above | L | body, µs |"
     );
-    println!("|---|---:|---:|---:|---:|---:|---:|---:|");
+    println!("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
     let mut bracket_rows: Vec<(String, Vec<support::Bracket>)> = Vec::new();
+    let measured_before = sized.len();
     for &n in &warm_counts {
+        // D171: each check's body sized as the cold rows' are, on n workers.
+        let cs: Vec<Calibration> = WARM_CHECKS
+            .iter()
+            .map(|c| sized_for(cli, sized, c.body, c.nominal, n))
+            .collect();
         let doits: Vec<(Vec<String>, String)> = WARM_CHECKS
             .iter()
-            .map(|c| {
+            .zip(&cs)
+            .map(|(c, cal)| {
                 let k = args.scaled(c.k);
                 (
                     flags(Some(n), c.window),
-                    g5_warm(c.l, k, c.window.is_some()),
+                    g5_warm(cal.l, k, c.window.is_some()),
                 )
             })
             .collect();
@@ -812,23 +1019,28 @@ fn warm_checks(
                 later.extend([v[2], v[3]]);
             }
         }
-        for (c, (inline, first, later)) in WARM_CHECKS.iter().zip(samples.iter_mut()) {
+        for ((c, (inline, first, later)), cal) in
+            WARM_CHECKS.iter().zip(samples.iter_mut()).zip(&cs)
+        {
             let (i, f, w) = (middle(inline), middle(first), middle(later));
             let row = cold
                 .iter()
                 .find(|&&(b, workers, op, _)| b == c.body && workers == n && op == c.operation)
                 .map_or("-".to_string(), |r| format!("{}×", f2(r.3)));
             println!(
-                "| {} | {n} | {} | {} | {} | {}× | {}× | {row} |",
+                "| {} | {n} | {} | {} | {} | {}× | {}× | {row} | {} | {} |",
                 c.check,
                 f1(i),
                 f1(f),
                 f1(w),
                 f2(i / f),
                 f2(i / w),
+                cal.shown(),
+                f2(i * 1e3 / args.scaled(c.k) as f64),
             );
         }
     }
+    print_sized(&sized[measured_before..]);
     println!(
         "\nMedians of {runs} runs, the three doits alternating run by run after a warm-up of each: the inline loop and the first operation of each run, and of operations 2 and 3 of every run pooled ({} values a row); each doit runs the cold doit's inline loop and then three operations at its top level, the first of them the cold shape. Reported beside the cold rows, never checked: the gate's criterion stays the cold shape's until the owner decides (D40 question 4).",
         runs * 2

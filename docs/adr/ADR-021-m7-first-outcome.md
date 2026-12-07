@@ -1048,7 +1048,10 @@ the next baseline section measures the candidate's shipped build (L0, E.2's amen
 reshuffle (L1) alternating run by run, the at-a-glance table and the checks table writing each
 number `L0 (L1)`, and the checks table gains a column whose header begins with `reshuffle`, which
 `tools/baseline_check.py` reports beside each check and never checks, as it reports the `warm`
-column; the criteria bind L0.
+column; the criteria bind L0. *Amendment (the administrator's decision D172, slice WS-J5c,
+2026-12-06):* from 0.8 on the checks bind with the JIT off, the JIT-on numbers beside them, and
+D38's row is checked at **at least 2.5×** for the 0.8 series alone, by D38's own rule (the notes
+of slice WS-J5c).
 
 **E.4 The decisions the baseline makes**, each with its experiment and its rule (the rule decides;
 the administrator is told; a rule's outcome that changes a layout goes through the amendment it
@@ -9213,3 +9216,32 @@ link-arg=/MAP`) lists `mt_interp::primitives::not_implemented` and
 `mt_interp::transactions::prim_after_commit` at one address, `prim_after_commit_in_attempt` apart.
 The whole `scripts/check.sh` on the same tree passed there, exit 0, in 37 minutes (ADR-036's
 notes of WS-J4).
+
+## Implementation notes of slice WS-J5b (the checks' bodies sized by duration, 2026-12-06)
+
+The administrator's decision D171 (2026-12-06, "Fix tonight"): D38's row — G.5's 10 µs bodies
+inside one transaction, at least 5× (D40, D46) — and the two ratified checks are read with bodies
+of their nominal duration in the arm being read. The first hold on 0.8's candidate read D38's row
+at 0.34× with the JIT and 3.55× without it (0.7.0: 5.83×), its operation about 150 ms in every arm,
+the transaction's fixed cost, against an inline loop of bodies that T0 and the JIT had shortened to
+0.58 and 0.06 of 0.7.0's. `family_costs` chooses L before the timed runs (ADR-018's notes of the
+slice), and E.6's step 5 guards it: `tools/baseline_check.py`'s contract item 6 requires, from 0.8
+on, the checks table's columns `L` and `body, µs` and fails a check whose recorded body duration
+lies outside its nominal ± 10 % — the rerun's rows on the release machine alike —, saying so
+plainly; sections before 0.8 are read as before. The criteria stay 8×, 7× and 5×; the baseline is
+re-measured on the new candidate (WS-P14).
+
+## Implementation notes of slice WS-J5c (D38's criterion for 0.8, D172, 2026-12-06)
+
+The administrator's go/no-go of ADR-036 F (D172, 2026-12-06; its second answer amended at 20:58,
+"2.5×, by D38's own rule"): from 0.8 on the three checks bind with the JIT off, and D38's row is
+checked at **at least 2.5×** for the 0.8 series alone — the measured value less D38's margin: the
+bench row that step 5 reruns read 2.93× with the JIT off on the candidate, its runs 2.85 to 3.08×
+(the cold doits 3.02×); less D38's margin, about 0.83 (5× under 6.04× at 0.1), that is 2.43×,
+rounded to the half: 2.5×. From 0.9 on, and for a heading without a version, the check is 5×
+again unless a new decision says otherwise. A known limit, not a regression: T0 made an iteration
+outside a transaction 1.7 times cheaper, not its cost inside one, so the 10 µs body of D171 takes
+about 100 iterations where 0.7.0's took 50, and the operation follows L on both binaries; 0.7.0's
+own binary reads 4.28× at 100 iterations (5.92× at 50). 5× stays the target of the tuning round.
+`tools/baseline_check.py`'s contract item 7 applies 2.5× to a section whose heading opens with
+ManyTalk 0.8 and 5× to any other (ADR-036's notes of the slice).

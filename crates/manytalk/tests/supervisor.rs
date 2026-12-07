@@ -24,6 +24,19 @@ use std::time::{Duration, Instant};
 /// Longest wait for any answer before the test fails instead of hanging.
 const PATIENCE: Duration = Duration::from_secs(180);
 
+/// How long after closing the parent's input a test signals it, tripled in a debug build: longer
+/// than any lag of the parent's reader of its input under load, so that the parent has read the end
+/// before the signal, as after MCP's shutdown (slice WS-J5a; the release gate's rehearsal). Unix
+/// only, as the one test that signals.
+#[cfg(unix)]
+const SIGNAL_AFTER_CLOSE: Duration = Duration::from_secs(2);
+
+/// The supervisor's default `Limits::progress` in a release build (`mcp::STOP_AFTER_INPUT`),
+/// tripled in a debug build: how long a child serving after a signal after the end of its input may
+/// go without progress.
+#[cfg(unix)]
+const PROGRESS: Duration = Duration::from_secs(5);
+
 fn manytalk() -> Command {
     common::manytalk_command()
 }
@@ -847,6 +860,20 @@ fn calls_queued_behind_the_end_of_the_input_all_land() {
 /// default (15 s in a debug build): each save answers within it, while the thirty take about twice
 /// as long, so a count that no answer restarted would stop the child in the middle of the queue.
 /// Before, the signal stopped the child at once and the saves it had not taken were lost.
+///
+/// The signal comes [`SIGNAL_AFTER_CLOSE`] after the close (tripled in a debug build, as the
+/// supervisor's limits are) and the first answer (slice WS-J5a), and the test asserts that the
+/// saves still queued then take longer than [`PROGRESS`] and a quarter, read at their lower bound
+/// from the rate since the first answer, so that a deadline the answers did not restart would stop
+/// the child in the middle of the queue and fail the test (WS-J5a's re-review). The parent learns
+/// of the end of its input from its reader thread, which under load can fall behind the child's
+/// first answer: a signal the parent takes before it read the end is a signal before the end — the
+/// child told to stop at once, under the signal's limit (1000 ms in a debug build) —, which the
+/// release gate's rehearsal met under `scripts/check.sh`'s load ("the image did not finish its stop
+/// within 1000 ms", no "a signal after the end of the input"). MCP's shutdown leaves that time
+/// between its close and its signal; the test leaves it too, and still asserts the signal's path.
+/// That the supervisor takes such a signal as one before the end is its own behaviour, a known
+/// limit of 0.8.0 (the CHANGELOG).
 #[cfg(unix)]
 #[test]
 fn a_signal_after_the_end_of_the_input_lets_a_working_child_finish() {
@@ -865,13 +892,45 @@ fn a_signal_after_the_end_of_the_input_lets_a_working_child_finish() {
         .unwrap();
     stdin.flush().unwrap();
     mcp.close();
+    let closed = Instant::now();
     let first = mcp.response(100);
+    let first_at = Instant::now();
     assert!(first.contains("\"isError\":false"), "{first}");
+    let scale = if cfg!(debug_assertions) { 3 } else { 1 };
+    let after_close = SIGNAL_AFTER_CLOSE * scale;
+    while closed.elapsed() < after_close {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let answered = {
+        let lines = mcp.stdout.lock().unwrap();
+        (100..100 + count)
+            .filter(|&id| lines.iter().any(|line| is_response_to(line, id)))
+            .count() as u32
+    };
+    // The work left at the signal, at its lower bound: since the first answer `answered - 1` more
+    // saves ended and at most one is under way, so a save took at least the time since the first
+    // answer over `answered`. It must outlast the progress limit by a quarter.
+    let progress = PROGRESS * scale;
+    let per_save = first_at.elapsed() / answered.max(1);
+    let left = per_save * (count - answered);
+    assert!(
+        left > progress + progress / 4,
+        "the saves queued at the signal must outlast the progress limit ({} ms) by a quarter, else \
+         a deadline the answers did not restart could go unseen: {answered} of {count} answered \
+         {} ms after the close, at least {} ms a save, at least {} ms left",
+        progress.as_millis(),
+        closed.elapsed().as_millis(),
+        per_save.as_millis(),
+        left.as_millis()
+    );
     let signalled = Instant::now();
     signal(mcp.pid(), "TERM");
     let (status, lines, errors) = mcp.exit_within(PATIENCE);
     println!(
-        "SIGTERM after the first save: exit {:?} {} ms later",
+        "SIGTERM {} ms after the close, {answered} of {count} saves answered, at least {} ms left: \
+         exit {:?} {} ms later",
+        signalled.duration_since(closed).as_millis(),
+        left.as_millis(),
         status.code(),
         signalled.elapsed().as_millis()
     );

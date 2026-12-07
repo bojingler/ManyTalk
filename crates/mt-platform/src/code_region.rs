@@ -30,11 +30,23 @@
 //! (ADR-036's notes of slice WS-J2b).
 //!
 //! **Elsewhere** — macOS on x86-64 (no target), Linux (nothing ships for Linux) —
-//! [`CodeRegion::new`] answers [`Refused`] and the JIT stays off with one notice (C.1). A system
-//! that refuses the mapping (a hardened runtime without the `allow-jit` entitlement answers
-//! `EINVAL`, C.5 item 6) is refused the same way, never retried.
+//! [`CodeRegion::new`] answers [`Refused`] and the JIT stays off, with one notice where the session
+//! asked for it (C.1; [`JIT_BUILT`] false, slice WS-J5a). A system that refuses the mapping (a
+//! hardened runtime without the `allow-jit` entitlement answers `EINVAL`, C.5 item 6) is refused
+//! the same way, never retried, with the notice under the default too.
 
 use std::fmt;
+
+/// Whether this build makes code regions at all (ADR-036 C.1, B.9): macOS on arm64 and Windows on
+/// x86-64. Elsewhere [`CodeRegion::new`] always answers [`Refused`], a property of the build and
+/// not a system's refusal; where this is true a [`Refused`] is the system's (a hardened runtime
+/// without `allow-jit`, Arbitrary Code Guard). The session's notice that the JIT is off tells the
+/// two apart since the JIT is on by default under the parallel executor (D164 (2), (5); slice
+/// WS-J5a): silent under the default where no region is built, said wherever a system refuses.
+pub const JIT_BUILT: bool = cfg!(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(windows, target_arch = "x86_64")
+));
 
 /// Why the system gave no executable region: the JIT is off for the session, with one notice
 /// (ADR-036 C.1).
@@ -610,6 +622,7 @@ mod tests {
         all(windows, target_arch = "x86_64")
     ))]
     fn writes_go_above_the_published_part_and_within_the_region() {
+        const { assert!(JIT_BUILT, "this build makes regions (slice WS-J5a)") };
         let mut region = CodeRegion::new(1 << 16).expect("a code region (ADR-036 C.5 item 2)");
         assert_eq!(region.published(), 0);
         // arm64's `mov w0, #42; ret`, little-endian (never executed here).
@@ -642,6 +655,7 @@ mod tests {
         all(windows, target_arch = "x86_64")
     )))]
     fn the_region_is_refused_where_the_jit_does_not_compile() {
+        const { assert!(!JIT_BUILT, "this build makes no region (slice WS-J5a)") };
         assert!(CodeRegion::new(1 << 16).is_err());
     }
 

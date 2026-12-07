@@ -27,8 +27,16 @@
 #      defects among them (frozen-verify), and the default build again;
 #   4. the verdict: every lane's and step's outcome; `all gates passed` only when every one passed.
 # Each step opens with its start time and closes with its wall time (C5).
+#
+# Since slice WS-J5a the JIT is on by default under the parallel executor (ADR-036 F, D164 (2)):
+# every run whose subject is the interpreter under the parallel executor states `--jit off` — the
+# whole suite and the verifying binary's three runs at 15 workers —, the JIT's gates state `--jit
+# on`, and the rest take the default: the Rust tests, which test what ships, and the Level 0 legs,
+# which run interpreted whatever the setting (D.4 (b)). No JIT setting of the caller's shell
+# reaches a run, so the default is the binary's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_STATS
 
 step_name=
 step_started=$SECONDS
@@ -311,6 +319,8 @@ step "the whole image suite, the reference executor, on the release binary (WS-K
 # Since slice WS-J1c with its results file, the oracle of the JIT's differential below.
 ./target/release/manytalk test --image target/check-level0/kernel.mtimage --coverage -o "$check_dir/reference.json"
 
+# The two Level 0 legs under the parallel executor take the JIT's default (slice WS-J5a): Level 0
+# runs interpreted beside it (ADR-036 D.4 (b)), so they also show the default beside either form.
 step "Conformance-LevelZero under --level0, the parallel executor (ADR-022 K.5)"
 ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0 --parallel \
     --filter Conformance-LevelZero
@@ -319,35 +329,39 @@ step "Conformance-LevelZero and Example 20 under --level0=broad, the parallel ex
 ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0=broad --parallel \
     --filter Conformance-LevelZero --filter Example20Level0SuffixRecovery
 
-step "the whole image suite, the parallel executor, on the release binary (WS-K14)"
-./target/release/manytalk test --image target/check-level0/kernel.mtimage --parallel
+# Since slice WS-J5a the interpreter's run, `--jit off` stated (the JIT's differential below runs the
+# same suite with the JIT on).
+step "the whole image suite, the parallel executor, the interpreter (--jit off), on the release binary (WS-K14; slice WS-J5a)"
+./target/release/manytalk test --image target/check-level0/kernel.mtimage --parallel --jit off
 
 # ADR-033 B.8 (slice WS-Z0; the owner's decisions D101, D102 question 12): no store bypasses the
 # store site. Every collection compares the oop slots the last one left with its snapshot and
 # aborts on a change the site did not record; the binary reports what it verified as it returns.
 # ADR-033 G.8, H.3 (slice WS-FC4): the frozen code region formed (`--gc-frozen-code on`, the
 # setting stated so that the default does not decide it), the region verifier's write guard in
-# every physical store and its checks after every collection, the heap verifier's too.
+# every physical store and its checks after every collection, the heap verifier's too. Since slice
+# WS-J5a the three runs at 15 workers state `--jit off`, the interpreter's runs (the JIT's verify
+# lane below runs the verifying binary with the JIT on).
 step "the image suite under the verifying binary, the region formed, the reference executor, MANYTALK_GC_STRESS=10000 (ADR-033 B.8, G.8)"
 MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
     --image target/check-level0/kernel.mtimage --gc-frozen-code on
 
-step "the image suite under the verifying binary, the region formed, 15 workers, MANYTALK_GC_STRESS=10000 (ADR-033 B.8, G.8)"
+step "the image suite under the verifying binary, the region formed, 15 workers, --jit off, MANYTALK_GC_STRESS=10000 (ADR-033 B.8, G.8)"
 MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
-    --image target/check-level0/kernel.mtimage --workers 15 --gc-frozen-code on
+    --image target/check-level0/kernel.mtimage --workers 15 --gc-frozen-code on --jit off
 
 # ADR-034 E.4 (slice WS-RC1): the sliding compaction under stress, every collection compacting at
 # 15 workers, whose stopped workers take its seats: the check before each slide, the roots'
 # records and third visit, the heap verifier after each compaction, and barrier-verify's
 # comparison across it; since slice WS-FC4 with the region formed and its verifier, and once
 # without it, the opt-out's leg (ADR-033 H.3).
-step "the image suite under --gc-compact always, the region formed, 15 workers, MANYTALK_GC_STRESS=10000, the verifiers after every compaction (ADR-034 E.4, ADR-033 G.8)"
+step "the image suite under --gc-compact always, the region formed, 15 workers, --jit off, MANYTALK_GC_STRESS=10000, the verifiers after every compaction (ADR-034 E.4, ADR-033 G.8)"
 MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
-    --image target/check-level0/kernel.mtimage --workers 15 --gc-compact always --gc-frozen-code on
+    --image target/check-level0/kernel.mtimage --workers 15 --gc-compact always --gc-frozen-code on --jit off
 
-step "the image suite under --gc-compact always, without the region (--gc-frozen-code off), 15 workers, MANYTALK_GC_STRESS=10000 (ADR-034 E.4, ADR-033 H.3)"
+step "the image suite under --gc-compact always, without the region (--gc-frozen-code off), 15 workers, --jit off, MANYTALK_GC_STRESS=10000 (ADR-034 E.4, ADR-033 H.3)"
 MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
-    --image target/check-level0/kernel.mtimage --workers 15 --gc-compact always --gc-frozen-code off
+    --image target/check-level0/kernel.mtimage --workers 15 --gc-compact always --gc-frozen-code off --jit off
 
 # --- The JIT's gates (ADR-036 B.8, B.11; slice WS-J1c) --------------------------------------------
 # The differential: the image suite, the stage-6 soak's selection over seeds 1..20 and
