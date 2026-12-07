@@ -87,6 +87,8 @@ struct Session {
     heap: Heap,
     interp: Interpreter,
     values: Arc<Values>,
+    /// The session's scheduler (its picks, slice WS-J6's test).
+    sched: Arc<Scheduler>,
 }
 
 /// A session under `mode` with the JIT `setting` (`JIT_OFF`, `JIT_ON`, `JIT_STRESS`).
@@ -121,6 +123,7 @@ fn open_with_budget(mode: Mode, setting: u8, budget: usize) -> Session {
         heap,
         interp,
         values,
+        sched,
     }
 }
 
@@ -954,4 +957,143 @@ fn plain_code_entered_inside_an_attempt_is_caught() {
         message.contains("compiled code of the Plain mode entered for a process inside an attempt"),
         "{message}"
     );
+}
+
+/// ADR-036 B.3 as amended by slice WS-J6 (ADR-018 G.4; ADR-011 A.2): under the parallel executor
+/// with the session's JIT on — and under its exit stress — a quantum is `JIT_QUANTUM_SCALE`, 8,
+/// times the scheduler's steps; the reference executor (with a region made too: it never compiles,
+/// B.8), the JIT off and either Level 0 form (D.4 (b)) keep the scheduler's.
+#[test]
+fn the_quantum_is_scaled_under_the_jit_and_the_parallel_executor_alone() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    assert_eq!(mt_interp::jit::JIT_QUANTUM_SCALE, 8);
+    // The scheduler's quantum (no process runnable: no draw) and the executor's factor.
+    let quantum = |mode: Mode, setting: u8, form: Level0Form| {
+        let mut session = open(mode, setting);
+        session.interp.world.set_level0_form(form);
+        let base = session.sched.next_quantum();
+        let executor = Executor::new(&mut session.interp, &mut session.heap);
+        base * executor.quantum_scale()
+    };
+    let parallel = Mode::Parallel { workers: 1 };
+    let reference = Mode::Reference { seed: 1 };
+    let base = mt_sched::DEFAULT_QUANTUM;
+    assert_eq!(quantum(parallel, JIT_ON, Level0Form::Off), base * 8);
+    assert_eq!(quantum(parallel, JIT_STRESS, Level0Form::Off), base * 8);
+    assert_eq!(quantum(parallel, JIT_OFF, Level0Form::Off), base);
+    assert_eq!(quantum(reference, JIT_ON, Level0Form::Off), base);
+    assert_eq!(quantum(reference, JIT_OFF, Level0Form::Off), base);
+    for form in [Level0Form::Restricted, Level0Form::Broad] {
+        assert_eq!(quantum(parallel, JIT_ON, form), base, "{form:?}");
+    }
+}
+
+/// The scale's effect (slice WS-J6; ADR-018 G.4): G.5's operation, its bodies of about the same
+/// time in both arms — L 800 compiled, L 80 interpreted, the ratio of about 10 at which WS-J5b's
+/// calibration sizes them —, passes as many quantum ends per element through the scheduler with
+/// the JIT as without it: each body spans two quanta (about 11 700 steps against 8 192, 1 170
+/// against 1 024), so after the claim's first invocation yields, each element is picked twice. At
+/// the scheduler's 1 024 the compiled body spanned 12 quanta, each end a requeue and a pick (0.8.0:
+/// 13 round trips an element of G.5's operation with the JIT, 1 without). The answers are the
+/// interpreter's.
+#[test]
+fn a_compiled_body_passes_as_many_quantum_ends_as_an_interpreted_one_of_its_time() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    const K: u64 = 160;
+    let op = |l: u64| {
+        format!(
+            "((1 to: {K}) asArray parallelCollect: [ :j | | var acc | acc := 0. 1 to: {l} do: [ :i \
+             | acc := acc + (i * 2) ]. acc ]) inject: 0 into: [ :a :b | a + b ]"
+        )
+    };
+    mt_interp::jit::collect_stats(true);
+    let run = |setting: u8, l: u64| {
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        let _ = mt_interp::jit::take_totals();
+        let before = session.sched.picks();
+        let answer = session.eval(&op(l));
+        let picks = (session.sched.picks() - before) as f64 / K as f64;
+        assert_eq!(
+            answer,
+            (K * l * (l + 1)).to_string(),
+            "the JIT setting {setting}, L {l}"
+        );
+        (picks, mt_interp::jit::take_totals())
+    };
+    let (off, _) = run(JIT_OFF, 80);
+    let (on, t) = run(JIT_ON, 800);
+    mt_interp::jit::collect_stats(false);
+    assert!(
+        off >= 1.5,
+        "the interpreted bodies span quanta, so the claims' invocations are picked: {off}"
+    );
+    assert!(
+        on <= off + 0.25,
+        "picks an element with the JIT {on:.2} against {off:.2} without (the quantum unscaled: \
+         about 12)"
+    );
+    let budget = t.exits[mt_jit::EXIT_BUDGET as usize];
+    assert!(
+        budget >= K && budget <= K + K / 4,
+        "one quantum end an element with the JIT: {t:?}"
+    );
+}
+
+/// Slice WS-J6: the quantum's scale is the executor's `run_quanta` alone — every budget below it
+/// counts steps. So a step limit that clamps what it gives `run_for` or `run_in_attempt` (the
+/// TESSERA branch's `Transaction stepLimit:during:`, its `run_metered`) is unaffected: under the
+/// JIT a quantum of `run_for` that yields has spent its budget in steps, plus at most one
+/// straight-line run to the next poll (B.3), outside an attempt and inside one, and the process
+/// counts the interpreter's steps in all.
+#[test]
+fn a_budget_below_the_executor_counts_steps_under_the_jit() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    const BUDGET: u32 = 1000;
+    let doits = [
+        "| var x | x := 0. 1 to: 20000 do: [ :i | x := x + i ]. x",
+        "Transaction atomic: [ | var x | x := 0. 1 to: 20000 do: [ :i | x := x + i ]. x ]",
+    ];
+    mt_interp::jit::collect_stats(true);
+    for doit in doits {
+        let mut off = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+        let want = off.steps(doit, BUDGET);
+        let _ = mt_interp::jit::take_totals();
+        let mut session = open(Mode::Parallel { workers: 1 }, JIT_ON);
+        let mut process = session.process(doit);
+        let mut yields = 0u32;
+        let outcome = loop {
+            let before = process.steps;
+            let step = session
+                .interp
+                .run_for(&mut session.heap, &mut process, BUDGET);
+            let used = process.steps - before;
+            match step {
+                Step::Yield => {
+                    assert!(
+                        (u64::from(BUDGET)..u64::from(BUDGET) + 64).contains(&used),
+                        "a quantum of {BUDGET} spent {used} steps: {doit}"
+                    );
+                    yields += 1;
+                }
+                Step::Continue | Step::ModeSwitch => {}
+                other => break session.outcome(other),
+            }
+        };
+        let t = mt_interp::jit::take_totals();
+        assert!(
+            t.entries > 100 && yields > 100,
+            "compiled code ran the loop: {yields} yields, {t:?}: {doit}"
+        );
+        assert_eq!((outcome, process.steps), want, "{doit}");
+    }
+    mt_interp::jit::collect_stats(false);
 }

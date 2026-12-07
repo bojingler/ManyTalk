@@ -754,7 +754,12 @@ impl<'vm> Executor<'vm> {
         self.sched.publish_run(self.worker, process.pid, shell);
         let mut ran = 0u32;
         loop {
-            let quantum = self.sched.next_quantum();
+            // ADR-036 B.3 as amended by slice WS-J6 (ADR-018 G.4): under the JIT a quantum is
+            // `JIT_QUANTUM_SCALE` times the scheduler's steps, about as long in time.
+            let quantum = self
+                .sched
+                .next_quantum()
+                .saturating_mul(self.quantum_scale());
             let start = process.steps;
             let mut budget = quantum;
             let step = loop {
@@ -2128,6 +2133,21 @@ impl<'vm> Executor<'vm> {
 
     fn is_parallel(&self) -> bool {
         !matches!(self.sched.mode(), mt_sched::Mode::Reference { .. })
+    }
+
+    /// The factor `run_quanta` gives the scheduler's quantum (ADR-036 B.3 as amended by slice
+    /// WS-J6; ADR-018 G.4): [`crate::jit::JIT_QUANTUM_SCALE`] while the session's JIT is on
+    /// ([`crate::World::jit`], a region made), outside Level 0 (which runs no compiled code,
+    /// ADR-036 D.4 (b)), under the parallel executor; 1 otherwise — the reference executor's
+    /// seeded quanta, the JIT off and Level 0 keep the scheduler's. One relaxed load per quantum
+    /// with the JIT off, beside `run_for`'s own test of the flag.
+    #[inline]
+    pub fn quantum_scale(&self) -> u32 {
+        if self.interp.world.jit() && !self.interp.world.level0() && self.is_parallel() {
+            crate::jit::JIT_QUANTUM_SCALE
+        } else {
+            1
+        }
     }
 
     /// Recipient termination (§4.20.4, Companion §1.5; allocation-free): every unclaimed
