@@ -39,7 +39,8 @@ draft's slips are read as meant: `<number>`'s list prints `operand` for `/`,
 - **present**: it is there and works as the standard specifies — where the standard leaves a
   behaviour implementation-defined, the corpus's choice is named;
 - **different**: it is there but behaves otherwise, with the compatibility row that records the
-  difference (or a proposed row, section 9), or with the slice that removes it;
+  difference (or a proposed row, section 9), the specification section that makes it
+  intentional, or the slice that removes it;
 - **missing**: it is not there. A selector present on some of the checked classes and not on others
   counts as missing, with where it is present: a `String` that lacks `occurrencesOf:` does not
   conform to `<collection>`, however many `Collection` subclasses have it.
@@ -67,12 +68,12 @@ parcel, and "—" where nothing is planned.
 | Fundamental (§5.3) | 60 | 57 | 1 | 2 |
 | Valuable (§5.4) | 15 | 11 | 0 | 4 |
 | Exception (§5.5) | 42 | 35 | 4 | 3 |
-| Numeric (§5.6) | 100 | 56 | 4 | 40 |
-| Collection (§5.7) | 210 | 113 | 4 | 93 |
+| Numeric (§5.6) | 100 | 52 | 8 | 40 |
+| Collection (§5.7) | 210 | 113 | 7 | 90 |
 | Date and time (§5.8) | 54 | 0 | 0 | 54 |
 | Stream (§5.9) | 30 | 23 | 0 | 7 |
 | File stream (§5.10) | 11 | 0 | 0 | 11 |
-| **All** | **522** | **295** | **13** | **214** |
+| **All** | **522** | **291** | **20** | **211** |
 
 **The everyday selectors:**
 
@@ -81,14 +82,14 @@ parcel, and "—" where nothing is planned.
 | Reflection | 60 | 40 | 0 | 20 |
 | Copying | 4 | 2 | 0 | 2 |
 | Printing | 15 | 6 | 1 | 8 |
-| Strings | 41 | 18 | 0 | 23 |
+| Strings | 41 | 16 | 2 | 23 |
 | Collections | 64 | 13 | 2 | 49 |
 | Numbers | 20 | 9 | 0 | 11 |
 | Streams | 16 | 11 | 0 | 5 |
 | Assert | 4 | 0 | 0 | 4 |
 | Random | 5 | 0 | 0 | 5 |
 | Date and time | 16 | 0 | 0 | 16 |
-| **All** | **245** | **99** | **3** | **143** |
+| **All** | **245** | **97** | **5** | **143** |
 
 **Per protocol** (the protocols without messages of their own left out):
 
@@ -127,7 +128,7 @@ parcel, and "—" where nothing is planned.
 | 5.5.18 | `<MessageNotUnderstood>` | 3 | 3 | 0 | 0 |
 | 5.5.19 | `<exceptionSet>` | 1 | 1 | 0 | 0 |
 | 5.6.1 | `<magnitude>` | 7 | 4 | 0 | 3 |
-| 5.6.2 | `<number>` | 42 | 31 | 2 | 9 |
+| 5.6.2 | `<number>` | 42 | 27 | 6 | 9 |
 | 5.6.3 | `<rational>` | 2 | 0 | 0 | 2 |
 | 5.6.4 | `<Fraction>` | 3 | 2 | 1 | 0 |
 | 5.6.5 | `<integer>` | 18 | 10 | 0 | 8 |
@@ -136,7 +137,7 @@ parcel, and "—" where nothing is planned.
 | 5.6.8 | `<floatCharacterization>` | 12 | 2 | 0 | 10 |
 | 5.6.9 | `<Fraction factory>` | 1 | 0 | 1 | 0 |
 | 5.7.1 | `<collection>` | 23 | 17 | 0 | 6 |
-| 5.7.2 | `<abstractDictionary>` | 19 | 14 | 1 | 4 |
+| 5.7.2 | `<abstractDictionary>` | 19 | 14 | 2 | 3 |
 | 5.7.5 | `<extensibleCollection>` | 5 | 5 | 0 | 0 |
 | 5.7.6 | `<Bag>` | 4 | 0 | 0 | 4 |
 | 5.7.7 | `<Set>` | 3 | 3 | 0 | 0 |
@@ -151,8 +152,8 @@ parcel, and "—" where nothing is planned.
 | 5.7.18 | `<OrderedCollection>` | 13 | 4 | 0 | 9 |
 | 5.7.19 | `<Interval factory>` | 2 | 2 | 0 | 0 |
 | 5.7.20 | `<collection factory>` | 2 | 2 | 0 | 0 |
-| 5.7.21 | `<Dictionary factory>` | 3 | 2 | 0 | 1 |
-| 5.7.22 | `<IdentityDictionary factory>` | 3 | 2 | 0 | 1 |
+| 5.7.21 | `<Dictionary factory>` | 3 | 2 | 1 | 0 |
+| 5.7.22 | `<IdentityDictionary factory>` | 3 | 2 | 1 | 0 |
 | 5.7.23 | `<initializableCollection factory>` | 5 | 4 | 0 | 1 |
 | 5.7.24 | `<Array factory>` | 7 | 7 | 0 | 0 |
 | 5.7.25 | `<Bag factory>` | 7 | 0 | 0 | 7 |
@@ -179,14 +180,17 @@ parcel, and "—" where nothing is planned.
 
 What the numbers say:
 
-- **The fundamental, valuable, exception and stream protocols are nearly whole** (126 of 147
-  present). Their gaps are small and mostly names: `argumentCount` (`numArgs` exists),
-  `allSuperclasses` (`withAllSuperclasses` exists), `isAlphaNumeric`, ANSI's `tag`, `isNested` and
-  `resignalAs:`, and the streams' `close`, `flush`, `nextLine`, `skipTo:`, `nextMatchFor:` and the
-  `with:` factories.
+- **The fundamental, valuable and exception protocols are nearly whole** (103 of 117 present).
+  Their gaps are small and mostly names: `argumentCount` (`numArgs` exists), `allSuperclasses`
+  (`withAllSuperclasses` exists), `isAlphaNumeric`, ANSI's `tag`, `isNested` and `resignalAs:`.
+- **The stream protocols** have 23 of their 30 entries, over the collections they stream. Text is
+  the gap: a write stream over a `String` or a `StringBuilder` fails once written to (section 6,
+  item 7), the `with:` factories of `WriteStream` and `ReadWriteStream` are missing, and so are
+  `close`, `flush`, `nextLine`, `skipTo:` and `nextMatchFor:`.
 - **The numeric protocols** lack ANSI's float functions and characterisation (`tan`, `arcSin`,
   `log:`, `epsilon`, `fmax`, …), the bit masks, `roundTo:`, `truncateTo:`, `reciprocal` on
-  integers and floats, `numerator` and `denominator` on integers, and `ScaledDecimal`.
+  integers and floats, `numerator` and `denominator` on integers, and `ScaledDecimal`; `//`,
+  `\\`, `quo:` and `rem:` by a float zero raise a plain `Error`.
 - **The collection protocols** are the largest gap: besides the absent `Bag` and
   `SortedCollection` (30 entries between them and their factories), the sequences lack most of
   ANSI's copying and searching (`copyReplaceAll:with:`, `copyWithout:`, `indexOfSubCollection:`,
@@ -375,7 +379,7 @@ counted in the protocols it conforms to.
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
 | `defaultAction` | present | `Exception` (Kernel-Exceptions) | — |
-| `description` | different | `Exception` (Kernel-Exceptions); answers the class's name and ignores the signaler's text; ANSI incorporates the text: L1a aligns it, no row | L1a |
+| `description` | different | `Exception` (Kernel-Exceptions); answers the class's name and ignores the signaler's text, which ANSI says it "should" incorporate (a recommendation): L1a reads the text field itself (`messageText` falls back to `description`), no row | L1a |
 | `isResumable` | present | `Exception` (Kernel-Exceptions) | — |
 | `messageText` | different | `Exception` (Kernel-Exceptions); without a text it answers `description`, as Pharo does; ANSI answers nil (proposed row P5) | — |
 | `tag` | missing | answers the tag, else `messageText` | L1a |
@@ -495,7 +499,7 @@ counted in the protocols it conforms to.
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
 | `dividend` | present | `ZeroDivide` (Kernel-Exceptions) | — |
-| `isResumable` | different | `Error` (Kernel-Exceptions); false, inherited from `Error`; ANSI and Pharo answer true: L1a aligns it, no row | L1a |
+| `isResumable` | different | `Error` (Kernel-Exceptions); false, inherited from `Error`; ANSI and Pharo answer true: L1a aligns it once checked against Level 0 (§25.4: resumable signals may be barriers), no row | L1a |
 
 **5.5.17 `<MessageNotUnderstoodSelector>`** — 1 message: 1 present, 0 different, 0 missing. Checked
 on `MessageNotUnderstood class`.
@@ -535,7 +539,7 @@ on `MessageNotUnderstood class`.
 | `max:` | missing | on `Magnitude` (Kernel-Values), so numbers and characters have it; `String` lacks it, though ANSI's strings conform to `<magnitude>` | L1c |
 | `min:` | missing | on `Magnitude` (Kernel-Values), so numbers and characters have it; `String` lacks it, though ANSI's strings conform to `<magnitude>` | L1c |
 
-**5.6.2 `<number>`** — 42 messages: 31 present, 2 different, 9 missing. Checked on `SmallInteger`,
+**5.6.2 `<number>`** — 42 messages: 27 present, 6 different, 9 missing. Checked on `SmallInteger`,
 `LargeInteger`, `Float`, `Fraction`.
 
 | Selector | Answer | Where, or how it differs | Slice |
@@ -543,12 +547,12 @@ on `MessageNotUnderstood class`.
 | `*` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers) | — |
 | `+` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers) | — |
 | `-` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers) | — |
-| `/` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers) | — |
-| `//` | present | `Integer`, `Number` (Kernel-Numbers) | — |
+| `/` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers); a `Float` receiver or argument divided by zero answers an infinity or NaN (`1 / 0.0` is `Infinity`), the continuation value ANSI allows (implementation-defined); integers and fractions signal `ZeroDivide`; Pharo and VisualWorks signal it for floats too | — |
+| `//` | different | `Integer`, `Number` (Kernel-Numbers); a `Float` receiver or argument and a zero divisor raise a plain `Error` (`cannot truncate Infinity`), neither the `ZeroDivide` nor the continuation value ANSI allows (§5.6.2.5, §5.6.2.9, §5.6.2.26, §5.6.2.30); integers and fractions signal `ZeroDivide`: L1a signals it, no row | L1a |
 | `<` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers) | — |
 | `=` | present | `Object` (Kernel-Objects); by value across the classes: `1 = 1.0`, `(1/2) = 0.5` | — |
 | `>` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers) | — |
-| `\\` | present | `Integer`, `Number` (Kernel-Numbers) | — |
+| `\\` | different | `Integer`, `Number` (Kernel-Numbers); a `Float` receiver or argument and a zero divisor raise a plain `Error` (`cannot truncate Infinity`), neither the `ZeroDivide` nor the continuation value ANSI allows (§5.6.2.5, §5.6.2.9, §5.6.2.26, §5.6.2.30); integers and fractions signal `ZeroDivide`: L1a signals it, no row | L1a |
 | `abs` | present | `Number`, `Float` (Kernel-Numbers) | — |
 | `asFloat` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers) | — |
 | `asFloatD` | missing | one binary64 `Float`: answer `asFloat` (proposed row P7 for the globals) | L1a |
@@ -565,11 +569,11 @@ on `MessageNotUnderstood class`.
 | `negative` | present | `Number` (Kernel-Numbers) | — |
 | `positive` | present | `Number` (Kernel-Numbers) | — |
 | `printString` | present | `Object` (Kernel-Objects); a `Fraction` prints as Pharo does (see `<Fraction>`) | — |
-| `quo:` | present | `Integer`, `Number` (Kernel-Numbers) | — |
+| `quo:` | different | `Integer`, `Number` (Kernel-Numbers); a `Float` receiver or argument and a zero divisor raise a plain `Error` (`cannot truncate Infinity`), neither the `ZeroDivide` nor the continuation value ANSI allows (§5.6.2.5, §5.6.2.9, §5.6.2.26, §5.6.2.30); integers and fractions signal `ZeroDivide`: L1a signals it, no row | L1a |
 | `raisedTo:` | present | `Number` (Kernel-Numbers) | — |
 | `raisedToInteger:` | missing | `raisedToPositiveInteger:` exists | L1a |
 | `reciprocal` | missing | on `Fraction` (Kernel-Numbers); not on `SmallInteger`, `LargeInteger`, `Float` | L1a |
-| `rem:` | present | `Integer`, `Number` (Kernel-Numbers) | — |
+| `rem:` | different | `Integer`, `Number` (Kernel-Numbers); a `Float` receiver or argument and a zero divisor raise a plain `Error` (`cannot truncate Infinity`), neither the `ZeroDivide` nor the continuation value ANSI allows (§5.6.2.5, §5.6.2.9, §5.6.2.26, §5.6.2.30); integers and fractions signal `ZeroDivide`: L1a signals it, no row | L1a |
 | `rounded` | present | `Integer`, `Float`, `Number` (Kernel-Numbers) | — |
 | `roundTo:` | missing | — | L1a |
 | `sign` | present | `Number`, `Float` (Kernel-Numbers) | — |
@@ -672,7 +676,7 @@ on `MessageNotUnderstood class`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `numerator:denominator:` | different | `Fraction class` (Kernel-Numbers); `Fraction numerator: 3 denominator: 1` answers `(3/1)`, a `Fraction`: ANSI and row 16 want the `Integer`; a defect, L1a fixes it | L1a |
+| `numerator:denominator:` | different | `Fraction class` (Kernel-Numbers); intentional (spec §1.5 over ANSI §5.6.9.1): `Fraction numerator: 3 denominator: 1` answers `(3/1)` and `Fraction numerator: 4 denominator: 2` answers `(2/1)`, lowest terms with denominator 1 permitted as a representation (F-34.3-189, F-34.3-200), where ANSI wants an `<integer>`; compatibility row 16's "normalises to the Integer" holds for `/` (`4 / 2` is 2) | — |
 
 ### Collection protocols (§5.7)
 
@@ -705,12 +709,12 @@ on `MessageNotUnderstood class`.
 | `select:` | present | `SequenceableCollection`, `Collection`, `Dictionary`, `ValueSequence` (Kernel-Collections) | — |
 | `size` | present | `ArrayedCollection`, `OrderedCollection`, `HashedCollection`, `Interval` (Kernel-Collections); `String`, `ByteArray` (Kernel-Text) | — |
 
-**5.7.2 `<abstractDictionary>`** — 19 messages: 14 present, 1 different, 4 missing. Checked on
+**5.7.2 `<abstractDictionary>`** — 19 messages: 14 present, 2 different, 3 missing. Checked on
 `Dictionary`, `IdentityDictionary`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `addAll:` | missing | inherited `Collection >> addAll:` adds the argument's elements, so a dictionary argument fails: `Dictionary >> addAll:` stores its keys and values | L1c |
+| `addAll:` | different | `Collection` (Kernel-Collections); inherited `Collection >> addAll:` adds the argument's elements, a dictionary's values, so a dictionary argument fails; L1c's `Dictionary >> addAll:` stores its keys and values | L1c |
 | `at:` | present | `Dictionary` (Kernel-Collections) | — |
 | `at:ifAbsent:` | present | `Dictionary` (Kernel-Collections) | — |
 | `at:ifAbsentPut:` | present | `Dictionary` (Kernel-Collections) | — |
@@ -936,23 +940,23 @@ Checked on `OrderedCollection`.
 | `new` | present | `ArrayedCollection class`, `OrderedCollection class`, `HashedCollection class` (Kernel-Collections) | — |
 | `new:` | present | `ArrayedCollection class`, `OrderedCollection class`, `HashedCollection class` (Kernel-Collections) | — |
 
-**5.7.21 `<Dictionary factory>`** — 3 messages: 2 present, 0 different, 1 missing. Checked on
+**5.7.21 `<Dictionary factory>`** — 3 messages: 2 present, 1 different, 0 missing. Checked on
 `Dictionary class`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
 | `new` | present | `HashedCollection class` (Kernel-Collections) | — |
 | `new:` | present | `HashedCollection class` (Kernel-Collections) | — |
-| `withAll:` | missing | `Collection class >> withAll:` adds elements, so a dictionary argument fails (as `addAll:`) | L1c |
+| `withAll:` | different | `Collection class` (Kernel-Collections); `Collection class >> withAll:` adds elements, so a dictionary argument fails (as `addAll:`) | L1c |
 
-**5.7.22 `<IdentityDictionary factory>`** — 3 messages: 2 present, 0 different, 1 missing. Checked
+**5.7.22 `<IdentityDictionary factory>`** — 3 messages: 2 present, 1 different, 0 missing. Checked
 on `IdentityDictionary class`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
 | `new` | present | `HashedCollection class` (Kernel-Collections) | — |
 | `new:` | present | `HashedCollection class` (Kernel-Collections) | — |
-| `withAll:` | missing | as `Dictionary`'s | L1c |
+| `withAll:` | different | `Collection class` (Kernel-Collections); as `Dictionary`'s | L1c |
 
 **5.7.23 `<initializableCollection factory>`** — 5 messages: 4 present, 0 different, 1 missing.
 Checked on `Array class`, `OrderedCollection class`.
@@ -1370,7 +1374,7 @@ VisualWorks).
 
 ### Strings
 
-41 selectors: 18 present, 0 different, 23 missing.
+41 selectors: 16 present, 2 different, 23 missing.
 
 | Selector | Receiver | Dialects | Answer | Where, or how it differs | Slice |
 |---|---|---|---|---|---|
@@ -1392,8 +1396,8 @@ VisualWorks).
 | `bindWith:` | String | VW | missing | VisualWorks' `<1p>` macros (proposed row P8) | parcel |
 | `join:` | String | Pharo | missing | — | L1c |
 | `capitalized` | String | Pharo | missing | — | L1c |
-| `asNumber` | String | Pharo VW | present | `String` (Kernel-Text) | — |
-| `asInteger` | String | Pharo VW | present | `String` (Kernel-Text) | — |
+| `asNumber` | String | Pharo VW | different | `String` (Kernel-Text); `self asInteger`: `'3.14' asNumber` answers 3 where both oracles answer 3.14; L1c reads every number literal (with L1a's `Number readFrom:`) | L1c |
+| `asInteger` | String | Pharo VW | present | `String` (Kernel-Text); `'12ab' asInteger` answers 12; `'ab12' asInteger` answers nil where Pharo, which skips to the first digit, answers 12 | — |
 | `utf8Encoded` | String | Pharo | present | `String` (Kernel-Text) | — |
 | `utf8Decoded` | ByteArray | Pharo | present | `ByteArray` (Kernel-Text) | — |
 | `match:` | String | Pharo VW | missing | — | L1c |
@@ -1402,7 +1406,7 @@ VisualWorks).
 | `copyUpToLast:` | String | Pharo | missing | — | L1c |
 | `copyAfterLast:` | String | Pharo | missing | — | L1c |
 | `padLeftTo:` | String | Pharo | missing | — | L1c |
-| `compare:` | String | Pharo | present | `String` (Kernel-Text) | — |
+| `compare:` | String | Pharo | different | `String` (Kernel-Text); answers -1, 0 or 1 by code point, case-sensitive; Pharo answers 1, 2 or 3 ignoring case (proposed row P2) | — |
 | `new:withAll:` | String class | Pharo VW | missing | answers a value | L1c |
 | `cr` | String class | Pharo VW | present | `String class` (Kernel-Text) | — |
 | `lf` | String class | Pharo | missing | — | L1c |
@@ -1508,7 +1512,7 @@ VisualWorks).
 | `infinity` | Float class | Pharo VW | present | `Float class` (Kernel-Numbers) | — |
 | `nan` | Float class | Pharo VW | present | `Float class` (Kernel-Numbers) | — |
 | `maxVal` | SmallInteger class | Pharo VW | present | `SmallInteger class` (Kernel-Numbers) | — |
-| `readFrom:` | Number class | Pharo VW | missing | `String >> asNumber` exists | L1a |
+| `readFrom:` | Number class | Pharo VW | missing | `String >> asNumber` exists but reads integers only | L1a |
 | `readFrom:` | Integer class | Pharo VW | missing | `String >> asNumber` exists | L1a |
 | `@` | SmallInteger | Pharo VW | missing | `Number >> @` refuses (`shouldNotImplement`): no `Point` (decision 7) | L1a |
 | `x` | Point | Pharo VW | missing | no `Point` (decision 7) | L1a |
@@ -1605,18 +1609,26 @@ everyday selector. The tables mark the rows it touches ("on TESSERA").
 
 Behaviours the evaluations showed, beyond a missing name. The defects are L1's to fix:
 
-1. **`Fraction numerator: 3 denominator: 1` answers `(3/1)`**, a `Fraction` with denominator 1,
-   and `Fraction numerator: 4 denominator: 2` answers `(2/1)`. ANSI (§5.6.9.1) wants the integer,
-   and so does compatibility row 16 ("normalises to the Integer"); `4 / 2` does answer 2. A defect
-   (L1a).
-2. **`Float >> integerPart` answers an `Integer`** (`3.5 integerPart` is 3); ANSI, Pharo and
+1. **`Float >> integerPart` answers an `Integer`** (`3.5 integerPart` is 3); ANSI, Pharo and
    VisualWorks answer 3.0. L1a aligns it.
-3. **`ZeroDivide` is not resumable** (`[1/0] on: ZeroDivide do: [:e | e resume: 5]` fails), as it
+2. **`ZeroDivide` is not resumable** (`[1/0] on: ZeroDivide do: [:e | e resume: 5]` fails), as it
    inherits `Error >> isResumable`; ANSI's `<ZeroDivide>` and Pharo's `ArithmeticError` answer true.
-   L1a aligns it.
-4. **`Exception >> description` answers the class's name and ignores the signaler's text**
-   (`[Error signal: '3'] on: Error do: [:e | e description]` is `#Error`); ANSI incorporates the
-   text. L1a aligns it; `messageText`'s fallback to `description` stays (proposed row P5).
+   L1a aligns it after checking it against Level 0: §25.4 lets the runtime treat a resumable
+   signal as a barrier, so making a frequent exception resumable may cost speculation.
+3. **`Exception >> description` answers the class's name and ignores the signaler's text**
+   (`[Error signal: '3'] on: Error do: [:e | e description]` is `#Error`). ANSI only recommends
+   the text: it "should be incorporated" (§5.5.1.2). L1a aligns it, reading the text field itself,
+   since `messageText` falls back to `description` (proposed row P5) and would recurse; the
+   subclasses that override `description` (`ZeroDivide`, `KeyNotFound`, `SubscriptOutOfBounds`,
+   `MessageNotUnderstood`, `CompileError`, `VerifyError`, `TransactionFailure`,
+   `CodeChangeRefused`, `IndependentFailure`, `ProducerCancelled`, `ActorFailureReport`) keep
+   their own texts or are aligned with it.
+4. **`//`, `\\`, `quo:` and `rem:` by a float zero raise a plain `Error`** (`1.0 // 0` and
+   `1 rem: 0.0` fail with `cannot truncate Infinity`): they divide, then truncate the infinity.
+   ANSI lets a float division by zero signal `ZeroDivide` or answer a continuation value
+   (§5.6.2.5, §5.6.2.9, §5.6.2.26, §5.6.2.30); `/` answers the infinity or NaN, the continuation
+   value, and integers and fractions signal `ZeroDivide`. L1a signals `ZeroDivide`, as Pharo and
+   VisualWorks do.
 5. **`Dictionary >> addAll:` and `Dictionary class >> withAll:` fail on a dictionary argument**:
    inherited `Collection >> addAll:` adds the argument's elements, a dictionary's values, and
    `Dictionary >> add:` wants an `Association`. ANSI's `addAll:` takes a dictionary. L1c.
@@ -1634,11 +1646,17 @@ Behaviours the evaluations showed, beyond a missing name. The defects are L1's t
    `printString:` (`255 printString: 16` is `'FF'`); floats print in base 10 only. What is missing
    is `printPaddedWith:to:`, `printStringRadix:` and ANSI's `printOn:base:showRadix:`
    (decision 2).
-9. **String order is by code point and case-sensitive**: `'abc' < 'ABD'` is false. ANSI leaves the
-   collation to the implementation; Pharo and VisualWorks compare ignoring case (proposed row P2).
-10. **`SystemEntropy` and `SystemClock` live in `Web-Server`**, where `Random` (L1a) and the date
-    and time classes (L3) should not depend on them: each slice moves the class it reads into a
-    kernel package.
+9. **String order is by code point and case-sensitive**: `'abc' < 'ABD'` is false, and
+   `'abc' compare: 'ABD'` answers 1 (of -1, 0, 1). ANSI leaves the collation to the
+   implementation; Pharo and VisualWorks compare ignoring case, and Pharo's `compare:` answers 1,
+   2 or 3 (proposed row P2).
+10. **`String >> asNumber` reads integers only**: it is `self asInteger`, so `'3.14' asNumber`
+    answers 3 where both oracles answer 3.14. L1c reads every number literal, with L1a's
+    `Number readFrom:`.
+11. **`SystemEntropy` and `SystemClock` live in `Web-Server`**, where `Random` (L1a) and the date
+    and time classes (L3) should not depend on them. TESSERA changes `SystemClock`'s class file,
+    `Web-Server`'s package comment and its `PRIMITIVES.md`: `SystemClock` moves after TESSERA's
+    merge (section 7), `SystemEntropy` in L1a.
 
 ## 7. The scope per slice
 
@@ -1650,11 +1668,18 @@ host grants. Each slice reports the image's growth and the check's added time, a
 compatibility rows. The lists below are each slice's exact selectors; "(fix)" marks a present
 selector whose behaviour changes.
 
+TESSERA changes `Web-Server`'s `SystemClock` and `NetSocket` class files, its package comment and
+its `PRIMITIVES.md`. A class moved out of `Web-Server` before the branch's merge conflicts with
+it: `SystemClock` stays where it is until then and moves with L4 and L5; the moves of
+`SystemEntropy` (L1a) and of the encodings (L6) touch only the package comment and the
+primitives' list, small conflicts for whichever of the two merges second.
+
 ### L1a: objects, reflection, exceptions, numbers, printing, assertions, `Random` (M)
 
 Classes added: **`Random`** (decision 4), **`AssertionFailure`** (an `Error`), **`ScaledDecimal`**
 (decision 1) and **`Point`** (decision 7). `SystemEntropy` moves from `Web-Server` into the kernel
-package that holds `Random`.
+package that holds `Random`. L1a also touches `SequenceableCollection` and `ValueSequence`
+(`Kernel-Collections`) for `atRandom` and `shuffled`, which L1c changes too (decision 8).
 
 | Class | Selectors |
 |---|---|
@@ -1662,12 +1687,11 @@ package that holds `Random`.
 | `Behavior`, `ClassDescription` | `allSuperclasses`, `instVarNames`, `allInstVarNames`, `instSize`, `allSelectors`, `whichClassIncludesSelector:`, `sourceCodeAt:`, `classVarNames`, `theNonMetaClass` — class metadata, region 0's, which every caller may see |
 | `BlockClosure` | `argumentCount`, `assert` |
 | `Character` | `isAlphaNumeric` (ASCII until M10) |
-| `Exception` and its subclasses | `tag`, `tag:`, `isNested`, `resignalAs:`, `description` (fix: with the signaler's text); `ZeroDivide >> isResumable` (fix: true) |
-| `Number` | `asFloatD`, `asFloatE`, `asFloatQ`, `asFraction`, `asScaledDecimal:`, `raisedToInteger:`, `reciprocal`, `roundTo:`, `truncateTo:`, `**`, `log`, `log:`, `printShowingDecimalPlaces:`, `integerPart` (fix: a `Float` answers a `Float`), `@` (decision 7) |
+| `Exception` and its subclasses | `tag`, `tag:`, `isNested`, `resignalAs:`, `description` (fix: with the signaler's text, read from the text field, since `messageText` falls back to `description`; the eleven subclasses that override `description` checked with it); `ZeroDivide >> isResumable` (fix: true, once checked against Level 0, where §25.4 lets a resumable signal be a barrier) |
+| `Number` | `asFloatD`, `asFloatE`, `asFloatQ`, `asFraction`, `asScaledDecimal:`, `raisedToInteger:`, `reciprocal`, `roundTo:`, `truncateTo:`, `**`, `log`, `log:`, `printShowingDecimalPlaces:`, `integerPart` (fix: a `Float` answers a `Float`), `//`, `\\`, `quo:`, `rem:` (fix: `ZeroDivide` for a float zero divisor), `@` (decision 7) |
 | `Integer` | `numerator`, `denominator`, `allMask:`, `anyMask:`, `noMask:`, `bitAt:put:`, `highBit`, `isPrime`, `atRandom`, `<<`, `>>`, `printStringRadix:`, `printOn:base:showRadix:`, `printPaddedWith:to:`, `printStringHex` (decision 2) |
 | `Float` | `arcCos`, `arcSin`, `tan`, `degreesToRadians`, `radiansToDegrees`, `floorLog:` |
 | `Float class` | `denormalized`, `emax`, `emin`, `epsilon`, `fmax`, `fmin`, `fminDenormalized`, `fminNormalized`, `precision`, `radix` (binary64's; `e` and `pi` exist) |
-| `Fraction class` | `numerator:denominator:` (fix: an integer when the denominator divides the numerator) |
 | `Number class`, `Integer class` | `readFrom:` (a string or a read stream) |
 | `ScaledDecimal` | ANSI's `<scaledDecimal>` (`scale`) and `<number>`, its literal `1.50s2` (decision 1) |
 | `Random` | `Random class >> new`, `seed:`; `next`, `nextInt:`, `next:`; `SequenceableCollection` and `ValueSequence` `atRandom`, `shuffled` (decision 4) |
@@ -1689,7 +1713,7 @@ Classes added: **`Bag`**, **`SortedCollection`** and **`Stack`**, owned identity
 | `OrderedCollection` | `add:after:`, `add:afterIndex:`, `add:before:`, `addAll:after:`, `addAll:afterIndex:`, `addAll:before:`, `addAll:beforeIndex:`, `addAllFirst:`, `addAllLast:`, `removeAtIndex:`, `removeFirst:`, `removeLast:` |
 | `Dictionary` | `addAll:` (fix: a dictionary argument), `collect:` (fix, decision 5), `keyAtValue:`, `removeAllKeys:`, `removeAllKeys:ifAbsent:`, `at:ifPresent:ifAbsent:`, `keysSortedSafely`, `keysAndValuesRemove:`; `Dictionary class >> withAll:` (fix), `newFrom:` |
 | Collection classes | `Collection class >> with:with:with:with:`; `ByteArray class >> with:` to `with:with:with:with:`; `String class >> with:with:` to `with:with:with:with:`; `Array class`, `String class >> new:withAll:` |
-| `String` | `between:and:`, `max:`, `min:`, `subStrings:`, `subStrings`, `lines`, `tokensBasedOn:`, `trimBoth`, `trimSeparators`, `includesSubstring:caseSensitive:`, `startsWith:`, `format:`, `join:`, `capitalized`, `match:`, `padLeftTo:`, `writeStream` (decision 6); `String class >> lf`, `crlf`, `streamContents:` (decision 6) |
+| `String` | `asNumber` (fix: every number literal), `between:and:`, `max:`, `min:`, `subStrings:`, `subStrings`, `lines`, `tokensBasedOn:`, `trimBoth`, `trimSeparators`, `includesSubstring:caseSensitive:`, `startsWith:`, `format:`, `join:`, `capitalized`, `match:`, `padLeftTo:`, `writeStream` (decision 6); `String class >> lf`, `crlf`, `streamContents:` (decision 6) |
 | Streams | `PositionableStream >> close`; `Stream >> nextLine`, `nextMatchFor:`, `skipTo:`, `upToAll:`; `WriteStream >> flush`, `lf`, `space:`, `tab:`; `WriteStream class >> with:`, `ReadWriteStream class >> with:`; `TranscriptStream >> endEntry`; text over a `String` (decision 6) |
 
 L2's string selectors that need no Unicode data (`trimSeparators`, `copyReplaceAll:with:`,
@@ -1704,9 +1728,12 @@ heap-walk primitive. No class added.
 
 ### L3: date and time as values (M)
 
-Classes added: **`Date`**, **`Time`**, **`DateAndTime`** and **`Duration`**, values (row 11), over
-`SystemClock` (moved from `Web-Server` into a kernel package), UTC with fixed offsets, ISO 8601
-printing and parsing, the host's local offset by one primitive, the IANA database deferred.
+Classes added: **`Date`**, **`Time`**, **`DateAndTime`** and **`Duration`**, values (row 11), UTC
+with fixed offsets, ISO 8601 printing and parsing, the host's local offset by one primitive, the
+IANA database deferred. `SystemClock` stays in `Web-Server`, whose class file TESSERA changes, and
+moves into a kernel package after the branch's merge, with L4 and L5; until then L3's classes read
+the clocks through the primitives `SystemClock` binds (`clockWallMillis`,
+`clockMonotonicMillis`), so that no kernel package requires `Web-Server`.
 
 - ANSI's §5.8 whole: `<DateAndTime>`'s 28 messages (`+`, `-`, `<`, `=`, `>`, `asLocal`, `asUTC`,
   `dayOfMonth`, `dayOfWeek`, `dayOfWeekAbbreviation`, `dayOfWeekName`, `dayOfYear`, `hour`,
@@ -1786,9 +1813,9 @@ Each with a recommendation (marked **Recommended**).
    are their own copies here (row 2, §1.7). **Recommended:** `deepCopy` copies the receiver and,
    recursively, each identity object the caller owns that it reaches, each once (a map keeps sharing
    and cycles); values, read-only objects, classes and methods, region 0's and the shared regions'
-   objects and the protocol objects (`SharedReference`, `Future`, actor references) are answered as
-   themselves. The copy is allocated where `copy` allocates. `veryDeepCopy` is the parcel's alias
-   (P8).
+   objects and the protocol objects (`SharedReference`, `Future`, actor references and, on TESSERA,
+   `RemoteStandIn`) are answered as themselves. The copy is allocated where `copy` allocates.
+   `veryDeepCopy` is the parcel's alias (P8).
 4. **`Random`'s seeding.** §30.4: a process-local pseudorandom generator is ordinary transactional
    state, external entropy an external-effect interface, distinct protocols (row 12).
    **Recommended:**
@@ -1815,12 +1842,15 @@ Each with a recommendation (marked **Recommended**).
 7. **`Point`.** `Number >> @` exists and refuses (`shouldNotImplement`). **Recommended:** a value
    class `Point` in L1a (`x`, `y`, arithmetic, `=`, `printOn:` as `3@4`): `@` is everyday in both
    oracles and costs little; `Rectangle` and the graphics stay out.
-8. **L1 as one slice or two.** At this scope L1 is about L: 93 entries tagged L1a and 178 tagged
+8. **L1 as one slice or two.** At this scope L1 is about L: 96 entries tagged L1a and 179 tagged
    L1c in sections 3 and 4. **Recommended:** two slices, **L1a** (objects, reflection, exceptions,
-   numbers, printing, assertions, `Random`, `ScaledDecimal`, `Point`; `Kernel-Objects`,
-   `Kernel-Exceptions`, `Kernel-Numbers`) and **L1c** (`Bag`, `SortedCollection`, `Stack` and the
-   collection, string and stream selectors; `Kernel-Collections`, `Kernel-Text`), side by side:
-   they touch different packages; L1b follows L1a.
+   numbers, printing, assertions, `Random`, `ScaledDecimal`, `Point`: mostly `Kernel-Objects`,
+   `Kernel-Exceptions`, `Kernel-Numbers`, `Kernel-Values`) and then **L1c** (`Bag`,
+   `SortedCollection`, `Stack` and the collection, string and stream selectors:
+   `Kernel-Collections`, `Kernel-Text`), one after the other. They are not disjoint: L1a's
+   `atRandom` and `shuffled` go into `SequenceableCollection` and `ValueSequence`, which L1c
+   rewrites, and L1c's `String >> asNumber` uses L1a's `Number readFrom:`. L1b (a heap walk in
+   the runtime and `Behavior`) may run beside L1c once L1a has landed.
 
 ## 9. Proposed compatibility rows
 
@@ -1831,7 +1861,7 @@ plan's next number when the slice that meets it lands (or when the administrator
 | # | Area | Classic behaviour | ManyTalk behaviour | Bridge idea (compatibility parcel) | Status |
 |---|---|---|---|---|---|
 | P1 | `ByteArray` as a value | `ByteArray new: n`, `at:put:`, `replaceFrom:to:with:startingAt:` on any byte array | a `ByteArray` is a value, as a `String` is (row 1); `ByteBuffer` holds mutable bytes (`ByteBuffer new: n`, `at:put:`, `asByteArray`) | `ByteArray new:` answering a `ByteBuffer` in compatibility mode | deferred |
-| P2 | String order | Pharo and VisualWorks compare strings with `<` ignoring case (`'abc' < 'ABD'` is true) | code-point order, case-sensitive, consistent with `=`; ANSI leaves the collation to the implementation; Unicode collation is M10's | `caseInsensitiveLessOrEqual:`-style selectors; sorting with `asLowercase` keys | none |
+| P2 | String order | Pharo and VisualWorks compare strings with `<` ignoring case (`'abc' < 'ABD'` is true); Pharo's `compare:` answers 1, 2 or 3 ignoring case | code-point order, case-sensitive, consistent with `=`; `compare:` answers -1, 0 or 1; ANSI leaves the collation to the implementation; Unicode collation is M10's | `caseInsensitiveLessOrEqual:`-style selectors; sorting with `asLowercase` keys | none |
 | P3 | `asInteger` | ANSI: `asInteger` rounds (§5.6.2.16) | truncates, as Pharo and VisualWorks (`3.7 asInteger` is 3) | none — the oracles agree | none |
 | P4 | Fraction printing | ANSI and VisualWorks print `1/2` | `(1/2)`, as Pharo | none | none |
 | P5 | `messageText` | ANSI: nil when the signaler gave no text | `description` when no text was given, as Pharo | none | none |
