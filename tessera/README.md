@@ -156,9 +156,14 @@ under `src/`, built over the kernel's corpus.
 ```sh
 manytalk build --project tessera --kernel corpus     # the image, tessera/build/Tessera.mtimage
 manytalk test --project tessera --kernel corpus      # the project's tests, reference executor
-manytalk test --project tessera --kernel corpus --parallel
-manytalk mcp --project tessera --kernel corpus       # the image's MCP endpoint over stdio
+manytalk test --project tessera --kernel corpus --parallel   # the parallel executor, JIT on
+manytalk test --project tessera --kernel corpus --workers 2  # two workers, another interleaving
+manytalk mcp --project tessera --kernel corpus --workers 4 --jit on   # the image's MCP endpoint
 ```
+
+A change passes all three test runs before it is committed. Under the parallel executor the JIT is
+on by default since ManyTalk 0.8.0 (ADR-036), and the project's tests run with it; `--jit off`
+beside `--parallel` tells a failure of the JIT from another.
 
 Code is changed in the running image through the endpoint's code tools, which write it back to
 the Tonel files under `src/` ([docs/claude-code.md](../docs/claude-code.md)); the files are the

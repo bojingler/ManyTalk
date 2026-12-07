@@ -142,6 +142,11 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   `mt_jit::COMPILES_IN_ATTEMPT` is gone. `run_in_attempt` keeps H14's test, so an attempt that
   records its reads runs interpreted on both backends, and H14's JIT test runs its control loop
   compiled on both. The x86-64 golden listing is regenerated under TESSERA's send prelude mask.
+- **ManyTalk 0.8.0 merged** (c333690d): the JIT is on by default under the parallel executor,
+  so the project's tests under `--parallel` and `--workers 2` run with it, and they are the
+  project's standing runs beside the reference executor's; the live image runs `--workers 4
+  --jit on` (the administrator's decision, 2026-12-08). The version line keeps TESSERA's runtime
+  layout 11.
 
 - **Main's batch AH merged** (6f22519c; WS-J3b1, WS-W6): attempts may run compiled `InAttempt`
   code with the JIT on, through `run_for`'s new `run_in_attempt`. H3's step limit (`Transaction
