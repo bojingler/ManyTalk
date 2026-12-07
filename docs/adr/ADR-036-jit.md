@@ -3461,3 +3461,103 @@ L or duration, and so does a rerun's row on the release machine.
 - From 0.8 on a bench output's header names its JIT setting (`support::jit_setting`) as
   `MANYTALK_JIT=off`: another setting, or no such line, fails on the release machine and is data
   elsewhere.
+
+## Implementation notes (slice WS-JH: 0.8.0's release gates and archives, 2026-12-06 and 07)
+
+The release gate read with the JIT on, as 0.8.0 ships (D164 (2)), on both machines; the go/no-go
+(D172) and the acceptance (D173) came between the two runs, so the Windows gate ran on the
+candidate 3449b5df and the release machine's on the release commit 9b070e68, which adds to
+3449b5df the benches, `tools/baseline_check.py`, documents and records (WS-J5b, WS-J5c, WS-P14's
+section, D171 to D173).
+
+**The release gate on the candidate 3449b5df on the administrator's Windows machine**
+(`scripts/release-gate.sh --seeds 1000` without `--with-benches`, step 5 being data there; a fresh
+work directory, the candidate from a full bundle sent by scp, the gate started detached under a
+limit of six hours and waited on by its pid; 2026-12-06 15:16:16 to 18:24:07, 3 h 08 min, exit 1,
+at 63 workers and 47 test threads, rustc 1.99.1 (58cf8f9c3 2026-10-13); the gate's phases side by
+side, so its times are data): **every step passed but step 5.**
+
+- Step 0 (the notice's list; five builds, 43 s side by side; the image).
+- The stage-6 gate (runs 7 156 s; the soak's 1 055 tests over 1000 parallel seeds on 63 workers
+  with the JIT on, 925 passed and 130 skipped; the fault-injection soak's 238, 236 passed and 2
+  skipped; all 240 rows of stages 1 to 5 and all 290 of stages 1 to 6), the stage-7 gate (8 007 s;
+  the differential check of 3 790 test outcomes, 65 traces and 400 workload runs, none disagreeing
+  with the oracle; all 292 rows) and the stage-8 gate (8 537 s; 3 798 test outcomes, the trace check
+  over 381 690 events; all 300 rows; every test of stages 1 to 8 over 1000 seeds or more), side by
+  side.
+- **Step 1's runs under `--jit off`** (WS-J5a): `stage6-soak-jit-off`, the soak's 1 055 tests
+  under the parallel interpreter over seeds 1 to 100 (925 passed, 130 skipped; 317 s), and
+  `stage6-soak-fi-jit-off`, the fault-injection soak's selection in the fault-injection build under
+  the interpreter over the same seeds (236 passed, 2 skipped; 40 s): both passed.
+- All 40 of step 1d's parts at 1, 4, 8, 63 and 127 copy threads (the oversubscription soak 1 642 s).
+- Step 2's fixpoint (9 227 methods, 10 560 blocks, 0 differences; 11 s) and its run with `--jit
+  off` (20 s); step 3's statement in its seven legs, `statement-parallel-jit-off` among them, and
+  the matrix.
+- **Step 3's `jit-default` on x86-64:** the parallel executor's run without `--jit` answered
+  `#(4501500 4501500)` with compiled code counted (55 methods compiled, 90 entries, 39 entries in
+  attempts); the reference executor's run and `--parallel --jit off`'s counted none: "the JIT is on
+  by default under the parallel executor and compiles on x86_64-pc-windows-msvc, off under the
+  reference executor and with --jit off".
+- The browser checks, 16 of 16 legs (180 s); the quickstart on a fresh clone (200 s);
+  `scripts/check.sh` (2 250 s); the version; the archive of 3449b5df and its smoke test.
+- Step 5 failed as expected: `baseline_check` read 0.7's section (88b60ca9), 96 files changed
+  since, "re-measure", on a machine that is not the release machine. It was not run again there:
+  without benches it checks RESULTS.md's text, which the release machine's step 5 covers.
+
+**WS-J5b's tree df19e2d0 on the same machine** (the gate's clone, fetched from an incremental
+bundle; 2026-12-06 18:41:35 to 18:43:20): `cargo clippy --all-targets -- -D warnings`, the release
+build, `family_costs --quick --only scaling` and `--only conflict` with `MANYTALK_JIT=on` and `off`
+(a build-and-run check, not a measurement: no `L*`, every calibration converged, the probes'
+medians 0.98–1.02 µs, 9.60–10.20 µs and 98–102 µs for the 1, 10 and 100 µs bodies; L 138–141,
+1 330–1 415 and 13 889–14 205 with the JIT, 6, 74–78 and 781–806 without), and
+`tools/tests/test_baseline_check.py` (35 tests): all passed.
+
+**The Windows archive of 9b070e68** (`scripts/package.sh` alone in a fresh work directory from a
+full bundle; 2026-12-07 00:26:57 to 00:27:50, the release build 39.6 s): the release build, a fresh
+image, the archive and its smoke test (`--version`, `run --eval '3 + 4'` beside the executable and
+from an unrelated directory, `verify`; no C runtime DLL imported, an 8 MiB main stack) passed;
+`manytalk-0.8.0-windows-x86_64.zip`, 19 860 521 bytes, SHA-256
+`d1a6ff7c8463195313a7fcd97d716b4cbe0d3fad88223f6d68c724a9c137590b` (the release's, below).
+
+**The release gate on 9b070e68 on the release machine** (`scripts/release-gate.sh --seeds 1000
+--with-benches` in this slice's worktree, the tree clean before and after; started detached under a
+limit of five hours, `tmp/locks/QUIET-WANTED` held for its whole run and step 5's rerun under the
+measuring lock `tmp/locks/MEASURING`, no other slice on the machine; 2026-12-07
+00:27:10 to 02:41:53, 2 h 15 min, exit 0, at 15 workers and cargo's default test threads, rustc
+1.99.1 (58cf8f9c3 2026-10-13)): **every step passed.**
+
+- Step 0 (five builds, 35 s each side by side; the image); the stage-6 gate (runs 4 453 s; the
+  soak's 1 055 tests over 1000 parallel seeds on 15 workers with the JIT on, 925 passed and 130
+  skipped; the fault-injection soak's 238, 236 passed and 2 skipped; all 240 rows of stages 1 to 5
+  and all 290 of stages 1 to 6), the stage-7 gate (5 053 s; the differential check of 3 790 test
+  outcomes, 65 traces and 400 workload runs, none disagreeing with the oracle; all 292 rows) and the
+  stage-8 gate (5 425 s; 3 798 test outcomes, the trace check over 381 690 events; all 300 rows;
+  every test of stages 1 to 8 over 1000 seeds or more), side by side.
+- Step 1's runs under `--jit off`: `stage6-soak-jit-off` (925 passed, 130 skipped; 225 s) and
+  `stage6-soak-fi-jit-off` (236 passed, 2 skipped; 19 s).
+- All 38 of step 1d's parts at 1, 4, 8 and 15 copy threads: the heap's tests (267 passed), the
+  suite under both executors at each count, GC stress copying and compacting, every comparison
+  with the oracle (the fixpoint's 4 094 collections equal at every count), every determinism leg,
+  the verifying binary's four runs and the oversubscription soak (229 s).
+- The fixpoint (9 227 methods, 10 560 blocks, 0 differences; 10 s) and with `--jit off` (19 s); the
+  statement in its seven legs and the matrix; `jit-default` as on x86-64 (55 methods compiled, 90
+  entries, 39 in attempts under the parallel executor; none under the reference executor or with
+  `--jit off`; "compiles on aarch64-apple-darwin"); the browser checks, 16 of 16 legs (141 s); the
+  quickstart on a fresh clone (150 s); `scripts/check.sh` (2 023 s); the version.
+- Step 5 (270 s): WS-P14's section on df19e2d0, an ancestor with nothing measured changed since,
+  on the release machine; its recorded checks, the JIT-off arm's, 10.19×, 8.66× and 3.02× (the last
+  against D172's 2.5× for 0.8), each body within 10 % of its nominal duration (D171); the rerun of
+  the regression rows in the arm that binds, `MANYTALK_JIT=off` (D172), on a quiet machine (CPU
+  usage 1.4 %, under the measuring lock): 9.95×, 8.80× and 3.04×, the bodies 10.15, 99.4 and
+  10.25 µs. "The §34.4 baseline is present, measured on this tree, every check holds."
+- Step 9, the archive and its smoke test (`--version`, `run --eval '3 + 4'` beside the executable
+  and from an unrelated directory, `verify`): `manytalk-0.8.0-macos-arm64.tar.gz` of 9b070e68,
+  19 235 442 bytes, SHA-256 `87e65e26715bd63d0e9f191176f2b142f3ed069780998973446753e47ed728d1`
+  and the Windows archive of 9b070e68 above, each with its `.sha256`, are the release's.
+
+**The release.** After the acceptance (D173), 9b070e68 was pushed as main, tagged `v0.8.0` and
+released on 2026-12-07 with both archives and their `.sha256` files, which verified when
+downloaded again.
+
+No log that left a machine held a session token. Nothing is left on the Windows machine: each
+work directory removed after its run (the last at 2026-12-07 00:28), no process of ours running.

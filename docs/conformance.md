@@ -4269,6 +4269,38 @@ whose documents alone differ from 88b60ca9: `manytalk-0.7.0-macos-arm64.tar.gz` 
 `01794ea5…62601e3`, built by `scripts/package.sh` there). No log held a session token. The details
 are in ADR-035's "Implementation notes of slice WS-MCH".
 
+**At 0.8.0's cut** (slice WS-JH, 2026-12-06 and 07; the release commit 9b070e68: the candidate
+3449b5df with slices WS-J5b and WS-J5c, D171 to D173, 0.8.0's §34.4 baseline of slice WS-P14 and
+the acceptance's records). The JIT is on by default under the parallel executor (ADR-036 F, D164
+(2), D172), so the gate ran as the release ships, beside its own runs under `--jit off`.
+`scripts/release-gate.sh --seeds 1000 --with-benches` passed every step on the release machine in
+2 h 15 min: the stage-6 gate (runs 4 453 s; the soak's 1 055 tests over 1000 parallel seeds on 15
+workers with the JIT on, and since slice WS-J5a the soak and the fault-injection soak's selection
+under the parallel interpreter over seeds 1 to 100; all 290 rows of stages 1 to 6), the stage-7
+gate (5 053 s; the differential check of 3 790 test outcomes, 65 traces and 400 workload runs, none
+disagreeing with the oracle; all 292 rows) and the stage-8 gate (5 425 s; 3 798 test outcomes, the
+trace check over 381 690 events; all 300 rows), side by side; all 38 parts of step 1d; the
+fixpoint (9 227 methods, 10 560 blocks, 0 differences) with the JIT and with `--jit off`, the
+statement in its seven legs, the check of the JIT's default (compiled code under the parallel
+executor, none under the reference executor or with `--jit off`) and the matrix, the 16 browser
+legs, the baseline of slice WS-P14 with its three checks rerun in the arm that binds, the JIT off
+(D172: 9.95×, 8.80× and 3.04×), the quickstart on a fresh clone (150 s), `scripts/check.sh`
+(2 023 s), the version and the archive (19 235 442 bytes). On the administrator's Windows machine,
+at 63 workers and 47 test threads, its times data, the same command without `--with-benches` on
+the candidate 3449b5df passed every step but step 5, the baseline not yet measured (3 h 08 min: the
+stage gates' soaks over 1000 seeds, all 300 rows of stages 1 to 8, all 40 parts of 1d at 1, 4, 8,
+63 and 127 copy threads, the runs under `--jit off`, and the JIT's default compiling on x86-64).
+What 9b070e68 adds to 3449b5df is the benches, `tools/baseline_check.py`, documents and records;
+on that machine WS-J5b's tree df19e2d0 passed clippy, the release build, `family_costs`' scaling
+and conflict sections with the JIT on and off (every body sized within ±5 %) and the tool's tests.
+9b070e68 is the release commit, tagged `v0.8.0` and released on 2026-12-07 with both archives and
+their `.sha256` files: `manytalk-0.8.0-macos-arm64.tar.gz` (19 235 442 bytes, SHA-256
+`87e65e26715bd63d0e9f191176f2b142f3ed069780998973446753e47ed728d1`, step 9's) and
+`manytalk-0.8.0-windows-x86_64.zip` (19 860 521 bytes, SHA-256
+`d1a6ff7c8463195313a7fcd97d716b4cbe0d3fad88223f6d68c724a9c137590b`, built by `scripts/package.sh`
+alone on the Windows machine). No log held a session token. The details are in ADR-036's
+"Implementation notes of slice WS-JH".
+
 ## Adding a requirement test
 
 1. Find the identifier in `conformance/matrix.toml` (or run the generator if the bullet is new).
