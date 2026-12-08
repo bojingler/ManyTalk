@@ -178,6 +178,21 @@ supported series (D45).
 - **[architecture.md](architecture.md) restructured for reading** (WS-DOCA): 187 headings instead
   of 11 and no paragraph over 120 words; readings, superseded states and history moved out to
   `RESULTS.md` and the ADRs; three statements corrected against the code.
+- **A transaction's read set and undo log hold each location once** (WS-K71; ADR-019's amendment):
+  their 64-way filters alone let two locations of one way take an entry at every re-read or
+  rewrite, so a parallel child re-reading two cells 2^20 times inside `Transaction atomic:` ended
+  with `#applicationExhaustion`, and an outer attempt's set and its validation grew by every read.
+  An exact index now backs each filter, built at the first collision; a re-read costs what it did
+  and a broader Level 0 chain's store is cheaper than before.
+- **Copies of shared objects are consistent** (WS-K72; D178): `copy` of a region-0 or shared
+  region's object is taken inside `Transaction atomic:`, and `deepCopy` of one is made from that
+  snapshot, the deep part outside the transaction. `SharedDictionary copy` answers a `Dictionary`
+  snapshot; the other `Kernel-Shared` facilities refuse `copy`. An owned object's copy is as before.
+- **`deepCopy` copies a structured child's own objects** (WS-K73): its test asks what the caller
+  may write — owned regions, fresh storage, a write lease covering the object whole — instead of
+  domain ownership, which a `TaskScope` fork or a parallel collection's callback never has over
+  its own allocations (D174 (3) read as "may write"). D177 amends D174 (3) for the TESSERA
+  branch's stand-ins.
 
 The [README](../README.md) gives the status in short, a line per release.
 
@@ -298,15 +313,22 @@ Each is recorded in the documents for the stream that next works there:
   forcing tests independent of the size and a size sweep up to about 30 000 classes. Its first
   correctness finding, a transaction's read set recording a location again on every re-read when
   two locations share a filter way (a family member then exhausted, an outer attempt's set and
-  validation growing with its reads), is WS-K71's fix.
+  validation growing with its reads), is fixed (WS-K71).
+- **Level 0 and a child's fresh objects:** a structured child's new objects are never admissible
+  operands of a speculative attempt (`mt-interp`'s `level0.rs`, the operand checks), though since
+  WS-K73 `deepCopy` holds them as the child's own. Whether admitting them pays is for the Level 0
+  stream.
+- **`deepCopy` under a partial lease:** a child whose write lease is a temporary footprint over
+  named slots, or a union of ranges, holds no object whole, so `deepCopy` answers such an object
+  as itself — the bulk read refuses those leases too (WS-K73's rustdoc of `holds_as_own`).
 - **The witness datum filter:** a candidate's witness log deduplicates its datums through a 64-way
   direct-mapped filter keyed on the object's address and the datum (`tm::WitnessEntry::way`), the
   pattern WS-K71 replaced in the read set. A candidate that re-scans more than 64 locations takes
-  a new entry at most of its re-reads, fills `WITNESS_ENTRIES` (2^16) after about 65 000 reads and re-runs as
-  the head at its turn: speculation lost, never a failure (ADR-020 F.6 and its amendment of
-  WS-K71). The read set's exact index does not carry over directly — the filter keys on addresses,
-  which a collection moves, and holds datums, not versions —, so an exact index of its own, keyed
-  by identity hash, unit and datum, is the fix.
+  a new entry on most of its re-reads, fills `WITNESS_ENTRIES` (2^16) after about 65 000 reads
+  and re-runs as the head at its turn: speculation lost, never a failure (ADR-020 F.6 and its
+  amendment of WS-K71). The read set's exact index does not carry over directly — the filter keys
+  on addresses, which a collection moves, and holds datums, not versions —, so an exact index of
+  its own, keyed by identity hash, unit and datum, is the fix.
 - **The Claude Code walkthrough:** parts 5.5 to 6 of the administrator's walkthrough await their
   next session, with WS-MC5's fixes in place (D160). They cover:
   - the take-over's notice to a session attached before the writer ends;
@@ -352,11 +374,6 @@ Each is recorded in the documents for the stream that next works there:
 
 - **The checks' arm:** with WS-J6, G.5 reads at least 8× with the JIT on; whether the §34.4 checks
   bind the shipped arm again, as D172 foresaw, is the administrator's decision.
-- **Copying a shared object:** `copy` and `deepCopy` now say that a region-0 or shared region's
-  object is consistent only when copied inside `Transaction atomic:`. Whether `IdentityObject >>
-  copy` should run that clause itself for a shared receiver, and whether `copy` of the
-  `Kernel-Shared` classes (a second facade over the same storage today) should answer a snapshot,
-  is the administrator's call.
 - **The next release:** its timing is the administrator's call.
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
