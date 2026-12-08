@@ -98,7 +98,7 @@ class TableTests(unittest.TestCase):
         self.assertIn("Effect bits", text)
         self.assertIn("π = 0.200", text)
 
-    def test_the_no_record_table_shares_the_lost_candidacies(self) -> None:
+    def test_the_no_record_table_shares_the_two_cases_apart(self) -> None:
         no_records = {
             ("suite", "broad"): {
                 "candidates": 90,
@@ -108,7 +108,9 @@ class TableTests(unittest.TestCase):
             }
         }
         text = level0_bound.no_record_table(no_records)
-        self.assertIn("| suite | broad | 98 | 8 | 8.16% | 2 | 2.04% | 10.20% |", text)
+        self.assertIn("| suite | broad | 98 | 8 | 8.16% | 2 | 2.04% |", text)
+        self.assertIn("placed afresh", text)
+        self.assertNotIn("(a) + (b)", text)
 
 
 class DirectoryTests(unittest.TestCase):

@@ -1193,7 +1193,11 @@ default (A11.6's 7–13 µs) — counts as zero overlap. Per-site records (metho
 should a method's sites behave differently. The predictor's say costs the eligible path one byte's
 test. (Slice L1.5's notes: a refusal of the operands is a lesson too; drops and refusals back off
 to 2, zero-overlap runs to 10; the floor measures an attempt's own run against 5 µs, and from its
-issue against `LEVEL0_FLOOR_NS` only when no start was recorded.)
+issue against `LEVEL0_FLOOR_NS` only when no start was recorded.) (Slice WS-K69's amendment at
+the end: a method that may be a candidate and whose two-way set holds two other methods'
+histories is placed all the same, in the way of a record unused since the set's last eviction,
+else of the one that keeps least that nothing else keeps; until then it got no record and was no
+candidate, "a method the predictor cannot follow is not tried".)
 
 **H.3 Fallback is inline execution, never displaced** (§26.3). A dropped send is re-executed inline
 after the rewind (C.7), a suppressed method runs inline, a full table runs inline (C.2), and
@@ -7481,3 +7485,132 @@ way into compiled code. The tests `mt-interp`'s `jit::a_level0_session_runs_no_c
 `manytalk`'s `jit::a_level0_session_with_the_jit_on_runs_no_compiled_code` read the JIT's own counts
 at zero, the first while Level 0 issues attempts (ADR-036's notes of slice WS-J4). ADR-036 D.4 (a),
 the `Level0` continuation compiled, stays open for later.
+
+## Amendment (slice WS-K69: the predictor places every candidate method, 2026-12-08)
+
+H.2's method records are two-way sets, and the set is chosen by a hash of the class index and the
+selector's identity hash. Since slice L1.1 a record with a history never yielded its way. A method
+whose set held two other methods' histories got no record, and it was no candidate on that worker
+until its cache entry was filled again. The method's candidacy therefore depended on which methods
+shared its set. Those depend on the class table's size, since a metaclass's index is the class
+count plus its class's index. The L1.6 notes saw it once (`CorpusParseTest >> classGroup:`) and the
+release at 0.3.0 once (`Level0Fixture sumTo:`). Slice WS-K50 saw Example 20 fail under the flag on
+one machine. At 654 classes it hung seven scripted tests of `Conformance-LevelZero` under
+`--level0=broad`:
+
+- `Level0Fixture class` had index 1186, and with `#slowPure:` that is set 108.
+- After `forgetPredictions`, the harness's own sends taught two lessons in that set:
+  `SequenceableCollection >> do:` sent to an `Array` was refused for its receiver, and
+  `ArrayedCollection class >> with:with:with:with:` sent to `Array class` was accepted four times
+  with zero overlap.
+- So `slowPure:` was never a candidate, its chain never opened, and the script held the other
+  process for a `#level0Validated` or `#level0Published` that never came.
+
+No answer changed, since the send ran inline. A program loses the speculation; it cannot wait as
+the scripts did.
+
+**The rule since the slice** (`Predictor::place_evicting`, `Interpreter::level0_place_keyed`),
+with the review round's changes: a method that may be a candidate — C.1 items 1 and 4, its summary
+admitting speculation with a loop or at least four sends — finds its record at its classification
+or candidacy, or it is placed in the first of these ways:
+
+1. a way that is empty;
+2. a way of another method of its class and selector (the method changed);
+3. a way without a history;
+4. else the way that comes first in `PredictorRecord::eviction_order`.
+
+For rule 4 the ways compare as follows:
+
+- A record not used since the set's last eviction goes first (the second chance). A record's
+  `used` bit is set when it is placed and whenever a classification, a candidacy, a countdown or a
+  lesson finds it. An eviction clears it on the set's other way. So a record whose method is no
+  longer sent, its countdown frozen, cannot pin its way: it goes at the set's next eviction.
+- Then the record that keeps least that nothing else keeps (`PredictorRecord::kept_alone`): a
+  lasting suppression first, then the shorter countdown, then the shorter zero-overlap run. A
+  lasting suppression costs the least to give. Its method cache entry's byte shows neither bit
+  and never asks for the record again, and the shared table holds the lesson for the next
+  classification. That table is advice, not a store (ADR-028 J.4 item 3): 4 096 words with
+  collisions, and a publication that loses four compare-and-swaps gives up. A lasting lesson lost
+  there costs the method its attempts again until it lasts again.
+- Of two equal ways the first is given.
+
+The placement reads the method's shared lesson first. A method whose shared lesson lasts takes ways
+1 to 3 only: an eviction would store nothing, since its byte shows neither bit without a record.
+Neither does a method that may never be a candidate (its record keeps nothing but its summary),
+nor a worker that only observes an outcome or a site's lesson (`level0_observer_record`). Such a
+worker may not send the method at all, and it learns on the method's shared lesson when it keeps
+no record (`Interpreter::level0_apply`). An overlap, which only ends a run, places no record.
+
+The evicted record's lesson goes to the shared table: its exponent, its lasting bit, its sites' bit
+and, since the review round, its zero-overlap run, three bits of the lesson's word (ADR-028's
+amendment of the slice). A placement merges the run back (`PredictorRecord::adopt_fresh`). A record
+that is found keeps its own run, which reaches the table only at its eviction. A lesson learnt
+without a record publishes its run as well. The newest publication's run stands, since an overlap
+ends a run. So an eviction costs the evicted method its countdown on this worker and nothing else
+the table keeps.
+
+The slot of the evicted method still names the way. So a countdown checks that its record is still
+its method's: the class index and the method's identity hash, one hash on the suppressed send's
+path. Two methods of one class with equal identity hashes in one set are taken for each other,
+advice that errs. If the record is another method's, the countdown leaves it alone and the entry is
+a candidate again, its countdown gone with its record. A countdown that finds its record lasting
+ends the entry's candidacy, as a lesson does.
+
+A candidacy whose record has gone since the classification places the method afresh, with the
+shared lesson (until the slice that candidacy ran inline). It places it from the byte's verdict
+(`level0_summary_of_byte`): eligible, and `NO_RECEIVER_READ` as the byte says. It does not walk the
+bytecodes again on the send's path. Only a classification reads a record's summary, to make the
+byte again, and it makes the same byte from it. A method is now suppressed by its own lessons
+alone, never by other methods' lessons in its set. The measuring build `level0-stats` counts the
+evictions per placed method (`evictions`, the table's last column). The `level0-bound` census's case
+(a), a candidate method classified without a record, cannot happen, so its count stays 0 in the
+report.
+
+**What remains.**
+
+- Three live methods with a history whose sends meet in one set evict each other. With the run in
+  the shared table each method's own observations still add up. So each reaches a lasting
+  suppression after at most `LEVEL0_ZERO_OVERLAP` × (`LEVEL0_BACKOFF_MAX` + 1) = 44 zero-overlap
+  attempts, or three drop lessons. That is the bound without evictions too; an eviction loses the
+  countdown alone, so the attempts come sooner, not more of them. After that no candidacy of the
+  three evicts.
+- Methods that speculate profitably have no history, so they replace each other in a free way
+  without an eviction. Each such placement at a candidacy costs a lookup, a placement and one load
+  of the shared table, and walks no bytecodes.
+- The bound holds per worker, with the shared table's words kept. A word another key overwrites,
+  a publication that gives up, or a reset loses a lesson or a run, which is learnt again. A record
+  placed on another worker takes a run published by this one; the workers learn together, as for
+  the exponent. Under the parallel executor the newest publication's run can also shrink a run
+  that another worker published longer, since the run is a count of consecutive observations and
+  not merged. That is advice as well: it can delay a suppression, never undo one, since the
+  exponent and the lasting bit are merged, never replaced, and each worker's records keep their
+  own runs.
+- An overlap ends the shared run as well (the re-review): a record without a history gives its
+  way without publishing, so the overlap publishes the run's end when the table holds a run.
+
+**Tests.** The following tests are new:
+
+- `level0_predictor::tests::a_full_set_gives_a_new_method_the_way_that_keeps_least_alone`, beside
+  `a_record_with_a_history_keeps_its_way_and_a_changed_method_frees_it`, which still holds for
+  `place`.
+- `a_record_unused_since_the_sets_last_eviction_goes_first_and_ties_go_to_the_first_way`, among
+  the predictor's unit tests. A stale record whose frozen countdown outranks a live method's run
+  goes first, and of two equal ways the first is given.
+- `a_countdown_on_a_slot_whose_record_went_to_another_method_leaves_that_record_alone`, among
+  `level0`'s unit tests, now with the lasting record's ending of the entry's candidacy.
+- `three_zero_overlap_methods_whose_sends_meet_in_one_set_each_reach_a_lasting_suppression`, among
+  `level0`'s unit tests. Each round issues the three before it observes them, so an observation
+  may find its record gone. Each of the three reaches a lasting suppression after 44 attempts, at
+  most the bound (43, 20 and 43 evictions in all), and none evicts afterwards. Without the run in
+  the shared table none of them lasts.
+- `a_lasting_shared_lesson_and_an_observation_evict_no_record`, among `level0`'s unit tests.
+- `an_overlap_ends_the_shared_run_so_that_a_placement_does_not_bring_it_back`, among `level0`'s
+  unit tests.
+- `a_method_whose_predictor_set_other_methods_lessons_fill_is_still_a_candidate`, in
+  `tests/level0.rs`. This test fills `slowPure:`'s set with two other methods' countdowns before
+  its first send, whatever the class count, through the test hook
+  `Interpreter::level0_crowd_predictor_set`. It then sees attempts under `--level0` and segments
+  under `--level0=broad`. On the earlier rule it sees none: its candidacies read 0.
+
+The counts before and after, on `Conformance-LevelZero` and the workloads, are in ADR-029's notes
+of the slice.

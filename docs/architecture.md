@@ -3193,6 +3193,14 @@ Fallback is inline execution, never displaced. The defaults are set on the measu
   or delay, never an outcome.
 - **Reset.** `RuntimeDiagnostics resetLevelZeroPredictor` starts the predictor afresh on every
   worker, as `manytalk test` does before each test's seed under the flag.
+- **A record for every candidate** (ADR-029 K row 6's replacement rule; WS-K69). The records sit
+  in two-way sets chosen by the class index and the selector. A method that may be a candidate
+  always gets one: in a full set it takes the way of a record no send has used since the set's
+  last eviction, else of the record that keeps least that nothing else keeps, a lasting
+  suppression first, then the shorter countdown. The evicted lesson, its zero-overlap run
+  included, goes to the shared table for its method's next placement. Before, such a method was
+  never a candidate on that worker, so candidacy depended on the class count (at 654 classes
+  seven scripted `Conformance-LevelZero` tests hung).
 
 #### Where it gains, and collection
 

@@ -239,6 +239,29 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - `WriteStream on: StringBuilder new`, `WriteStream on: String new` and
   `ReadWriteStream on: String new` failed once written to; the first two answer a builder now
   (D174 (6)), the third a `TextReadWriteStream` (slice WS-L1c).
+- **Level 0's predictor places every candidate method** (slice WS-K69; ADR-022 H.2, ADR-028
+  J.4, ADR-029 K row 6's replacement rule). A method record's two-way set is chosen by a hash of
+  the class index and the selector, and a method whose set held two other methods' lessons got no
+  record and was never a candidate on that worker. Candidacy therefore depended on the size of
+  the class table, a metaclass's index being the class count plus its class's. With 654 classes
+  `Level0Fixture class >> slowPure:` shared its set with two lessons the `Conformance-LevelZero`
+  harness teaches, so its chain never opened. Seven scripted tests under `--level0=broad` (five
+  under the parallel executor) then waited forever for `#level0Validated` or
+  `#level0Published`. Such a wait is possible only in a schedule script. Programs ran the send
+  inline and answered the same, but lost the speculation. A full set now gives a method that may
+  be a candidate the way of a record no send has used since the set's last eviction, else of the
+  record that keeps least that nothing else keeps: a lasting suppression first, then the shorter
+  countdown, then the shorter zero-overlap run. The evicted record's lesson goes to the workers'
+  shared table for its method's next placement, its zero-overlap run included, in three new bits
+  of the table's word. So three methods whose sends meet in one set still reach their
+  suppression, each after at most 44 zero-overlap attempts on a worker. A method that may never
+  be a candidate, a method whose shared lesson lasts and a worker that only observes an outcome
+  take a free way only. A countdown checks that its record is still its method's, and ends its
+  entry's candidacy when the record lasts. A record gone since the classification is placed
+  afresh at the candidacy, from the entry's byte rather than a second walk of the bytecodes. The
+  measuring build `level0-stats` counts the evictions in a last column, `evictions`. The
+  `level0-bound` census's case (a), a candidate method classified without a record, no longer
+  occurs; it reports 0, and `tools/level0_bound.py` no longer counts case (b) as lost.
 - A transaction's read set holds each location once (slice WS-K71; WS-K70's finding F1; ADR-019
   D.3, ADR-020 F.6). Its 64-way dedup filter alone let two locations of one way, re-read in turn,
   take an entry at every read — cells 1 and 65 of one `SharedStorage` always, two one-cell
