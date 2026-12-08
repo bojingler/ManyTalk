@@ -77,6 +77,26 @@ A caller below the façade — a raw delivery (`Tessera attemptOn:…`), another
 | `#stale` | — | a stale read's result at `revision` of one replica, `text` { timeline. lineage } (T25) | use it as of that revision |
 | `#noCachedValue` | no | the replica has not reached the minimum position asked | another replica, or later |
 
+## Copies of remote objects (`DeepCopyRefused`)
+
+A stand-in's `deepCopy` and `level1Copy`, and a deep copy of a local object that holds stand-ins,
+either answer a copy or signal `DeepCopyRefused` (ADR-T01 D.11, decisions T53 to T57).
+`deepCopyIfRefused: [:refusal | ...]` answers the block's value instead. Retry only a transient
+refusal.
+
+| `reason` | `subject` | Transient | What it means, and the caller's next step |
+|---|---|---|---|
+| `mutableRemoteInLocalGraph` | the object's `TesseraQualifiedReference` | no | A local object being deep-copied holds a stand-in of a mutable remote object. Deep-copy that object by itself, or write the copy as the guide shows. |
+| `mutableRemoteOfOtherHome` | the object's reference | no | The snapshot reaches a mutable object of another home. Use `level1Copy`, or copy that object by itself. |
+| `tooLarge` | a size in bytes | no | The snapshot passes the result bound (64 KiB), or the fetched immutable parts pass the staged-byte bound (1 MiB). Publish a snapshot in a keyed request and copy that, or copy smaller parts. |
+| `classMissing` | a class name, or a fetched object's class OID | no | This image lacks a class of the graph. |
+| `shapeDiffers` | a class name, or the decoder's text | no | This image defines a class with other instance variables than the home's. |
+| `notPublished`, `rejected` | the object's reference | no | Nothing is published under the OID, or the home refused the query. |
+| `unverified`, `malformed` | the object's reference, or the decoder's text | no | An answer did not verify (a member's digest or flag) or did not decode. |
+| `notStaged` | the object's reference | no | Inside a turn, only a declared deeply immutable object is copied; the turn records `UndeclaredRead` as for any send. |
+| `insideTransaction` | the object's reference | no | The copy ran inside an application's `Transaction atomic:`, where the object's home cannot be asked. Copy outside the transaction. |
+| `unreachable` | the object's reference | yes | No route to the home, or no authoritative answer from it. Try again later. |
+
 ## Closing a session
 
 A session is open for at most `T_session` (Appendix A: 7 days) from its issuance, on the identity
