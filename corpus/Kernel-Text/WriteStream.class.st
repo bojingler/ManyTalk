@@ -1,8 +1,9 @@
 "I append elements to an owned, growable sequence: WriteStream on: (Array new: 8) or on a
 ByteBuffer. When the sequence is full I replace it with a copy twice the size in the same
 allocation domain; contents answers the written prefix as a new sequence of the collection's
-species. For text use StringBuilder, which completes immutable Strings; I serve identity
-collections and byte buffers. I am a put-only stream and therefore not iterable although I am
+species. Text is written on a StringBuilder, which completes immutable Strings: on: and with: a
+String or a StringBuilder answer a builder (D174 (6), slice WS-L1c); I serve identity
+collections and byte buffers. with: writes after the sequence's elements (ANSI). I am a put-only stream and therefore not iterable although I am
 a Stream by class (ADR-010, decided 2026-10-17): isIterable answers false, and do:, next,
 collect: and select: refuse with shouldNotImplement rather than silently supplying nothing (a
 fresh write stream is always atEnd, so an inherited do: or a lazy collect: over it would supply
@@ -14,10 +15,36 @@ Class {
 	#category : 'Kernel-Text'
 }
 
+{ #category : #'instance creation' }
+WriteStream class >> on: aSequence [
+	"A stream writing on aSequence from its start. Text is written on a StringBuilder (D174 (6),
+	slice WS-L1c): on: a String, which is a value and cannot be written, answers a new, empty
+	builder, and on: a StringBuilder answers that builder, emptied, as a classic stream over a
+	collection forgets what the collection held; contents completes the String."
+	aSequence isString ifTrue: [ ^ StringBuilder new ].
+	aSequence class == StringBuilder ifTrue: [ ^ aSequence reset; yourself ].
+	^ super on: aSequence
+]
+
+{ #category : #'instance creation' }
+WriteStream class >> with: aSequence [
+	"A stream writing on aSequence after its elements, which its contents keeps (ANSI). A String
+	answers a StringBuilder holding its characters, a StringBuilder itself (D174 (6))."
+	aSequence isString ifTrue: [ ^ StringBuilder new nextPutAll: aSequence; yourself ].
+	aSequence class == StringBuilder ifTrue: [ ^ aSequence ].
+	^ self basicNew with: aSequence
+]
+
 { #category : #initialization }
 WriteStream >> on: aSequence [
 	super on: aSequence.
 	readLimit := 0
+]
+
+{ #category : #initialization }
+WriteStream >> with: aSequence [
+	super on: aSequence.
+	position := readLimit
 ]
 
 { #category : #writing }
@@ -58,6 +85,29 @@ WriteStream >> tab [
 { #category : #writing }
 WriteStream >> space [
 	self nextPut: Character space
+]
+
+{ #category : #writing }
+WriteStream >> lf [
+	self nextPut: Character lf
+]
+
+{ #category : #writing }
+WriteStream >> space: anInteger [
+	"Write anInteger spaces (Pharo's)."
+	anInteger timesRepeat: [ self space ]
+]
+
+{ #category : #writing }
+WriteStream >> tab: anInteger [
+	"Write anInteger tabs (Pharo's)."
+	anInteger timesRepeat: [ self tab ]
+]
+
+{ #category : #writing }
+WriteStream >> flush [
+	"Nothing to write out: what is written is in the sequence (ANSI's <puttableStream>)."
+	^ self
 ]
 
 { #category : #accessing }

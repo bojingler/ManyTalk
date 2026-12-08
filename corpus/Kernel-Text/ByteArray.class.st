@@ -23,6 +23,26 @@ ByteArray class >> new: size [
 ]
 
 { #category : #'instance creation' }
+ByteArray class >> with: aByte [
+	^ self withAll: (Array with: aByte)
+]
+
+{ #category : #'instance creation' }
+ByteArray class >> with: firstByte with: secondByte [
+	^ self withAll: (Array with: firstByte with: secondByte)
+]
+
+{ #category : #'instance creation' }
+ByteArray class >> with: firstByte with: secondByte with: thirdByte [
+	^ self withAll: (Array with: firstByte with: secondByte with: thirdByte)
+]
+
+{ #category : #'instance creation' }
+ByteArray class >> with: firstByte with: secondByte with: thirdByte with: fourthByte [
+	^ self withAll: (Array with: firstByte with: secondByte with: thirdByte with: fourthByte)
+]
+
+{ #category : #'instance creation' }
 ByteArray class >> withAll: aCollection [
 	| buffer var index |
 	buffer := ByteBuffer new: aCollection size.
@@ -44,6 +64,25 @@ ByteArray >> size [
 { #category : #accessing }
 ByteArray >> species [
 	^ ByteArray
+]
+
+{ #category : #copying }
+ByteArray >> , aSequence [
+	"A ByteArray of my bytes followed by aSequence's. Two ByteArrays are joined into a ByteBuffer
+	of the joint size, byte by byte through the indexed-slot primitives, and an empty side answers
+	the other (slice WS-K68 in WS-L1c: 16 interpreter steps a byte, where ValueSequence's , took
+	118; no primitive copies bytes between two byte objects on main yet, so a constant
+	cost waits for the ByteBuffer copy primitives on the TESSERA branch). Any other sequence of
+	bytes joins as ValueSequence joins it."
+	| size buffer |
+	aSequence class == ByteArray ifFalse: [ ^ super , aSequence ].
+	aSequence isEmpty ifTrue: [ ^ self ].
+	self isEmpty ifTrue: [ ^ aSequence ].
+	size := self size.
+	buffer := ByteBuffer new: size + aSequence size.
+	1 to: size do: [ :index | buffer basicAt: index put: (self basicAt: index) ].
+	1 to: aSequence size do: [ :index | buffer basicAt: size + index put: (aSequence basicAt: index) ].
+	^ buffer asByteArray
 ]
 
 { #category : #testing }

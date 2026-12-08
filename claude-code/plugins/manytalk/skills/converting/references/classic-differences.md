@@ -10,14 +10,15 @@ ManyTalk form. Every row below holds for this release.
 | Classic | ManyTalk | Write instead |
 |---|---|---|
 | `String new: 5`, then `at:put:` | a String is a value: `at:put:` is not understood | build text with `StringBuilder` |
-| `WriteStream on: String new`, `String new writeStream` | `WriteStream` serves Arrays and byte buffers; on a String it fails when it grows | `StringBuilder new`: `nextPutAll:`, `print:`, `nextPut:`, `cr`, `space`, then `contents` |
+| `WriteStream on: String new`, `String new writeStream` | a String is a value: both answer a `StringBuilder` (so do `WriteStream with: 'abc'`, seeded, and `String streamContents:`), whose `contents` is the String; `ReadWriteStream on: String new` answers a `TextReadWriteStream`, which reads back | nothing to change; `StringBuilder new` names the builder directly |
 | `#(1 2 3) at: 1 put: 9` | a literal Array is read-only (`ImmutableError`), and so is its `copy` | `Array withAll: #(1 2 3)`, `Array new: n`, a brace array `{ 1. 2. 3 }` |
 | `#abc = 'abc'` is true in Pharo | a Symbol never equals a String | compare `aSymbol asString = aString`, or Symbols with Symbols |
-| `asSortedCollection`, `SortedCollection`, in-place `sort`, `sort:` | none of them | `sorted`, `sorted:` answer a new Array; keep a collection sorted by sorting when reading |
+| in-place `sort`, `sort:` | nothing sorts in place; `SortedCollection`, `asSortedCollection`, `asSortedCollection:` keep a collection in its sort block's order and refuse positional adds (`addFirst:`, `at:put:`) | `sorted`, `sorted:` answer a new Array; a `SortedCollection` keeps one sorted |
 | `(1 to: 3) == (1 to: 3)` is false | an `Interval` is a value: true | nothing to change, unless code relied on identity |
 | `aStream select: […]`, `collect: […]` answering a collection | lazy streams that read the source as they are read | `upToEnd` to materialise |
 | `do:` on a fresh `WriteStream` silently does nothing | a put-only stream refuses `do:`, `next`, `collect:`, `select:` | `ReadWriteStream` to read back what was written |
-| `Bag`, `sum`, `max`, `detectMax:`, `ifEmpty:ifNotEmpty:`, `copyReplaceAll:with:` | not in the kernel | `inject:into:`, `detect:`, `isEmpty`, a method of your own or an extension (below) |
+| `aDictionary collect:` answering a `Bag` (VisualWorks) | a Dictionary with the same keys (ANSI, Pharo) | `aDictionary values collect:` for the values' collection |
+| an extension that adds `sum`, `max`, `ifEmpty:`, `copyReplaceAll:with:` or the like to the kernel's collections | the kernel has them (`Bag`, `Stack`, `sum`, `detectMax:`, `ifEmpty:ifNotEmpty:`, `copyReplaceAll:with:`, `join:`, `format:`, …): `save_method` refuses the extension as an override | delete the extension and use the kernel's method |
 
 ```smalltalk run
 | builder |
@@ -36,7 +37,8 @@ builder := StringBuilder new.
 | `[ … ] fork`, `Processor yield` loops | `fork` is not understood | `[ … ] future`, `Task execute:`, a `TaskScope`, an actor (`manytalk:concurrency`) |
 | `Semaphore`, `Mutex`, `Delay` | not defined: the compiler reports an undeclared variable | futures and their `value`, actors, `SharedQueue`, `Transaction atomic:` |
 | a `Dictionary` shared between processes under a lock | an identity object belongs to one process or actor | `SharedDictionary`, or an actor owning the `Dictionary` |
-| `Date today`, `Time now`, `Random new` | not kernel globals in this release | pass time and random numbers in from outside, or keep them out of the converted core |
+| `Date today`, `Time now` | not kernel globals in this release | pass time in from outside, or keep it out of the converted core |
+| `Random new` anywhere | `Random` is in the kernel: `Random new` seeds from the system's entropy and is refused inside a transaction; `Random seed: n` draws the same everywhere | create the generator outside the transaction, or seed it |
 | `become:` | refused ("This message is not appropriate for this object") | build new objects and replace references explicitly |
 | `addDependent:`, `changed:`, `update:` | no dependents mechanism | explicit subscribers, an actor that publishes |
 | `finalize`, weak registries that run code when an object dies | no finalization | close resources explicitly (`ensure:`, a `close` method) |

@@ -104,6 +104,13 @@ HashedCollection >> removeSlotAt: index [
 		next := next \\ array size + 1 ]
 ]
 
+{ #category : #hashing }
+HashedCollection >> rehash [
+	"Place every member again by its hash (ANSI): needed only after an identity object's
+	additional equality changed what its hash answers; a value's hash never changes (spec §1.7.5)."
+	self growTo: array size
+]
+
 { #category : #removing }
 HashedCollection >> removeAll [
 	self setCapacity: array size

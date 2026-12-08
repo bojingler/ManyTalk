@@ -28,10 +28,11 @@ The contract (A.4), final whatever the runtime does:
    holding the key and its value for that evaluation; size and isEmpty count the live entries when
    they are asked, by a pass over my slots (O(capacity)), and an entry counted may vanish at any
    later collection.
-4. Derived collections are strong snapshots: collect:, select: and reject: answer
-   IdentityDictionaries (my species) from each live key to its collected or selected value, keys,
-   values, associations and asArray (the values) answer Arrays; only copy answers a
-   WeakIdentityKeyDictionary, weak like me, with ephemerons of its own — and deepCopy, rebuilt by
+4. Derived collections are strong snapshots: collect:, select: and reject: (and so
+   intersection: and difference:, slice WS-L1c) answer IdentityDictionaries (my species) from
+   each live key to its collected or selected value, keys, values, associations and asArray
+   (the values) answer Arrays; only copy answers a WeakIdentityKeyDictionary, weak like me, with
+   ephemerons of its own — and deepCopy, rebuilt by
    storing the deep copy of each live entry's value at the deep copy of its key (D174 (3); slice
    WS-L1a), each placed by the copied key's own identity hash: a copied key is held weakly there
    too, so an entry whose copied key nothing else reaches, the rest of the copied graph included,
@@ -270,6 +271,40 @@ WeakIdentityKeyDictionary >> valuesDo: aBlock [
 WeakIdentityKeyDictionary >> do: aBlock [
 	"Evaluate aBlock with the value of each live entry, as Dictionary >> do: does."
 	self valuesDo: aBlock
+]
+
+{ #category : #enumerating }
+WeakIdentityKeyDictionary >> flatCollect: aBlock [
+	"Dictionary's (slice WS-L1c): over a strong snapshot of the live values, an Array."
+	^ self values flatCollect: aBlock
+]
+
+{ #category : #enumerating }
+WeakIdentityKeyDictionary >> groupedBy: aBlock [
+	"Dictionary's (slice WS-L1c): the live values grouped, each group an Array."
+	^ self values groupedBy: aBlock
+]
+
+{ #category : #'set operations' }
+WeakIdentityKeyDictionary >> union: aCollection [
+	"Dictionary's (slice WS-L1c): the live values and then aCollection's elements, each once, an
+	Array."
+	^ self values union: aCollection
+]
+
+{ #category : #'set operations' }
+WeakIdentityKeyDictionary >> intersection: aCollection [
+	"Dictionary's (slice WS-L1c): a filter, as difference: is one through reject: — a strong
+	snapshot, an IdentityDictionary of the live entries whose values aCollection includes, as
+	select: answers it."
+	^ self select: [ :each | aCollection includes: each ]
+]
+
+{ #category : #converting }
+WeakIdentityKeyDictionary >> asDictionary [
+	"A strong snapshot (ADR-023 A.4 item 4): an IdentityDictionary of the live entries, as
+	collect: answers one."
+	^ self collect: [ :each | each ]
 ]
 
 { #category : #enumerating }

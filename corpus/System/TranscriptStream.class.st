@@ -111,6 +111,12 @@ TranscriptStream >> flush [
 	self primFlush
 ]
 
+{ #category : #writing }
+TranscriptStream >> endEntry [
+	"Pharo's and VisualWorks' name for flush."
+	^ self flush
+]
+
 { #category : #accessing }
 TranscriptStream >> contents [
 	"The service's recent output (TranscriptService bufferLimit), including everything this

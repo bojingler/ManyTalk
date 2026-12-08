@@ -123,6 +123,9 @@ SharedDictionaryTest >> testEnumeratesAsAnIterableOverItsValues [
 	self assert: (dictionary includes: 3).
 	self assert: (dictionary detect: [ :each | each even ]) even.
 	self assert: #(2 3 4 5) equals: (dictionary collect: [ :each | each + 1 ]) asArray sorted.
+	"D174 (5), slice WS-L1c: collect: answers an owned Dictionary with the same keys."
+	self assert: Dictionary equals: (dictionary collect: [ :each | each + 1 ]) class.
+	self assert: 3 equals: ((dictionary collect: [ :each | each + 1 ]) at: #b).
 	self assert: #(#c #d) equals: (dictionary select: [ :each | each > 2 ]) keys asArray sorted.
 	self assert: (dictionary select: [ :each | each > 2 ]) isCollection
 ]

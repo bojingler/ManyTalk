@@ -3,7 +3,11 @@ addFirst: and addLast: are cheap. I am an owned identity object; making room rep
 Array with a fresh one in the same allocation domain: of the same size while my elements fill at
 most half of it, twice as large otherwise. So a collection used as a queue (addLast: and
 removeFirst, as the Transcript service's buffer of recent output) keeps an array of at most four
-times its largest size (capacity), however many elements have passed through it."
+times its largest size (capacity), however many elements have passed through it. Since slice
+WS-L1c the positional protocol of ANSI's <OrderedCollection> is whole: add:after:, add:before:,
+add:afterIndex:, addAll:beforeIndex: and its kin, addAllFirst:, addAllLast:, each moving the
+elements after the insertion once (openGap:beforeIndex:), with removeAtIndex:, removeFirst: and
+removeLast:. SortedCollection, my subclass, refuses every positional add."
 Class {
 	#name : #OrderedCollection,
 	#superclass : #SequenceableCollection,
@@ -73,12 +77,99 @@ OrderedCollection >> addFirst: anObject [
 
 { #category : #adding }
 OrderedCollection >> add: anObject beforeIndex: index [
-	| size |
-	size := self size.
-	(index between: 1 and: size + 1) ifFalse: [ ^ SubscriptOutOfBounds signalFor: index ].
-	self addLast: anObject.
-	size to: index by: -1 do: [ :i | self at: i + 1 put: (self at: i) ].
-	^ self at: index put: anObject
+	"Insert anObject before the element at index, from 1 to my size + 1; answer anObject (ANSI)."
+	(index between: 1 and: self size + 1) ifFalse: [ ^ SubscriptOutOfBounds signalFor: index ].
+	^ self insert: anObject beforeIndex: index
+]
+
+{ #category : #adding }
+OrderedCollection >> add: newObject afterIndex: index [
+	"Insert newObject after the element at index, from 0 to my size; answer newObject (ANSI)."
+	^ self add: newObject beforeIndex: index + 1
+]
+
+{ #category : #adding }
+OrderedCollection >> add: newObject after: oldObject [
+	"Insert newObject after the first element = oldObject; answer newObject (ANSI). An Error when
+	oldObject is not mine."
+	^ self add: newObject beforeIndex: (self indexOfElement: oldObject) + 1
+]
+
+{ #category : #adding }
+OrderedCollection >> add: newObject before: oldObject [
+	"Insert newObject before the first element = oldObject; answer newObject (ANSI). An Error
+	when oldObject is not mine."
+	^ self add: newObject beforeIndex: (self indexOfElement: oldObject)
+]
+
+{ #category : #adding }
+OrderedCollection >> addAll: newObjects beforeIndex: index [
+	"Insert newObjects' elements, in their order, before the element at index, from 1 to my size
+	+ 1, moving my elements once; answer newObjects (ANSI)."
+	| incoming start |
+	(index between: 1 and: self size + 1) ifFalse: [ ^ SubscriptOutOfBounds signalFor: index ].
+	incoming := Array withAll: newObjects.
+	self openGap: incoming size beforeIndex: index.
+	start := firstIndex + index - 1.
+	array replaceFrom: start to: start + incoming size - 1 with: incoming startingAt: 1.
+	^ newObjects
+]
+
+{ #category : #adding }
+OrderedCollection >> addAll: newObjects afterIndex: index [
+	"Insert newObjects' elements, in their order, after the element at index, from 0 to my size;
+	answer newObjects (ANSI)."
+	^ self addAll: newObjects beforeIndex: index + 1
+]
+
+{ #category : #adding }
+OrderedCollection >> addAll: newObjects after: oldObject [
+	"Insert newObjects' elements, in their order, after the first element = oldObject; answer
+	newObjects (ANSI). An Error when oldObject is not mine."
+	^ self addAll: newObjects beforeIndex: (self indexOfElement: oldObject) + 1
+]
+
+{ #category : #adding }
+OrderedCollection >> addAll: newObjects before: oldObject [
+	"Insert newObjects' elements, in their order, before the first element = oldObject; answer
+	newObjects (ANSI). An Error when oldObject is not mine."
+	^ self addAll: newObjects beforeIndex: (self indexOfElement: oldObject)
+]
+
+{ #category : #adding }
+OrderedCollection >> addAllFirst: newObjects [
+	"Insert newObjects' elements, in their order, before my first; answer newObjects (ANSI)."
+	^ self addAll: newObjects beforeIndex: 1
+]
+
+{ #category : #adding }
+OrderedCollection >> addAllLast: newObjects [
+	"Add newObjects' elements, in their order, after my last; answer newObjects (ANSI)."
+	^ self addAll: newObjects beforeIndex: self size + 1
+]
+
+{ #category : #private }
+OrderedCollection >> indexOfElement: anObject [
+	"The index of the first element = anObject; an Error when there is none."
+	^ self indexOf: anObject ifAbsent: [ self error: 'Object is not in the collection' ]
+]
+
+{ #category : #private }
+OrderedCollection >> insert: anObject beforeIndex: index [
+	"Store anObject before the element at index, which the caller keeps from 1 to my size + 1;
+	answer anObject. SortedCollection's add: inserts through it."
+	self openGap: 1 beforeIndex: index.
+	^ array at: firstIndex + index - 1 put: anObject
+]
+
+{ #category : #private }
+OrderedCollection >> openGap: count beforeIndex: index [
+	"Room for count elements before the element at index (1 to my size + 1): the elements from
+	index on move count places towards the end, the array replaced first when it lacks the room
+	(makeRoomAtLast:). The gap's slots are the caller's to fill."
+	lastIndex + count > array size ifTrue: [ self makeRoomAtLast: count ].
+	lastIndex to: firstIndex + index - 1 by: -1 do: [ :i | array at: i + count put: (array at: i) ].
+	lastIndex := lastIndex + count
 ]
 
 { #category : #removing }
@@ -103,12 +194,42 @@ OrderedCollection >> removeLast [
 
 { #category : #removing }
 OrderedCollection >> removeIndex: index [
+	"Remove the element at index and answer it; the elements after it move one place towards the
+	front."
 	| object |
 	object := self at: index.
-	index to: self size - 1 do: [ :i | self at: i put: (self at: i + 1) ].
+	firstIndex + index - 1 to: lastIndex - 1 do: [ :i | array at: i put: (array at: i + 1) ].
 	array at: lastIndex put: nil.
 	lastIndex := lastIndex - 1.
 	^ object
+]
+
+{ #category : #removing }
+OrderedCollection >> removeAtIndex: index [
+	"ANSI's name for removeIndex:."
+	^ self removeIndex: index
+]
+
+{ #category : #removing }
+OrderedCollection >> removeFirst: n [
+	"Remove my first n elements and answer them as an Array in their order (Pharo's and
+	VisualWorks'); SubscriptOutOfBounds, nothing removed, when I hold fewer."
+	| removed |
+	n > self size ifTrue: [ ^ SubscriptOutOfBounds signalFor: n ].
+	removed := Array new: n.
+	1 to: n do: [ :i | removed at: i put: self removeFirst ].
+	^ removed
+]
+
+{ #category : #removing }
+OrderedCollection >> removeLast: n [
+	"Remove my last n elements and answer them as an Array in their order (Pharo's and
+	VisualWorks'); SubscriptOutOfBounds, nothing removed, when I hold fewer."
+	| removed |
+	n > self size ifTrue: [ ^ SubscriptOutOfBounds signalFor: n ].
+	removed := Array new: n.
+	n to: 1 by: -1 do: [ :i | removed at: i put: self removeLast ].
+	^ removed
 ]
 
 { #category : #removing }
@@ -170,9 +291,19 @@ OrderedCollection >> asOrderedCollection [
 { #category : #private }
 OrderedCollection >> makeRoomAtLast [
 	"The array is used up at its end: move the elements to the front of a fresh one (roomFor:)."
-	| newArray size |
+	self makeRoomAtLast: 1
+]
+
+{ #category : #private }
+OrderedCollection >> makeRoomAtLast: count [
+	"The array lacks count free slots at its end: move the elements to the front of a fresh one,
+	of roomFor:'s size, or twice the elements and count when that is too small (an insertion of
+	many at once)."
+	| newArray size var capacity |
 	size := self size.
-	newArray := Array new: (self roomFor: size).
+	capacity := self roomFor: size.
+	capacity < (size + count) ifTrue: [ capacity := size + count * 2 ].
+	newArray := Array new: capacity.
 	newArray replaceFrom: 1 to: size with: array startingAt: firstIndex.
 	array := newArray.
 	firstIndex := 1.
