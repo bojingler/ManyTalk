@@ -3412,10 +3412,17 @@ Three primitives serve selectors the corpus cannot write alone (WS-L1a; D174;
 `docs/library-audit.md`, L1a). They are appended at the end of the table, so that no row's index
 moves.
 
-- **`objectIsOwned`** answers whether the calling process owns an object's region
-  (`AuthorityTables::owns` over the region its tag names; never for a value, the runtime's tag or
-  the image's shared tag). `deepCopy` copies what the caller owns, once each through an
-  `IdentityDictionary`, and answers everything else as itself (D174 (3)). The hashed collections,
+- **`objectIsOwned`** answers whether the calling execution holds an object as its own, by the
+  kind of its authority (`mt_authority::holds_as_own`, since slice WS-K73): a region it owns,
+  suspended by a grant or not; its fresh storage, which a structured child's default allocation
+  lease places in its invoker's region; or a write lease of its context covering the whole
+  object. Never for a value, the runtime's tag, region 0 or a shared region. A hit in the
+  context's write cache answers at once; a miss asks the tables' ADR-019 I.1 rule for a write
+  (`authority_present`), which consults no grant beyond the context's own leases, so the question
+  never waits and records no verdict. Until WS-K73 it was domain ownership
+  (`AuthorityTables::owns`), which a structured child never has over its own allocations.
+  `deepCopy` copies what the caller holds as its own, once each through an `IdentityDictionary`,
+  and answers everything else as itself (D174 (3)). The hashed collections,
   the weak ones included, rebuild from their members' copies, whose hashes are their own.
 - **`exceptionEnclosingSelectors`**, for ANSI's `isNested`, reads the exception selectors of the
   handler frames below the active handler, stopping where the outer search stops (an abort

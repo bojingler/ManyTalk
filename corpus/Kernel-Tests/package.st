@@ -197,6 +197,12 @@ dictionary, collect: with the same keys); CollectionProtocolTest and ValueSequen
 the derived protocol on both branches; StringProtocolTest (asNumber over every numeric literal,
 splitting, matching, formatting); ConcatenationTest (slice WS-K68's , on strings and byte arrays);
 and TextStreamTest (text streams as StringBuilders, D174 (6), and the new stream selectors).
+Slice WS-K73 adds OwnedByCallerTest, with the actor behaviour OwnedByCallerActorFixture and the
+indexed object with a named slot OwnedByCallerNode: isOwnedByCaller and deepCopy in a process,
+an attempt, a TaskScope fork, a parallel collection's callbacks, a transaction's family, an
+actor's turn and its fork, under write and read-only leases, range and subregion leases, for an
+owner whose object is lent, an issuer that lends on and a returned lease, and DeepCopyTest's
+cases under TestRunner isolated.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

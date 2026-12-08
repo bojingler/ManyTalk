@@ -3022,4 +3022,57 @@ mod tests {
         assert!(!w.t.footprint_is_valid(ids[1]));
         assert_eq!(w.t.temporary_footprint_count(), 0);
     }
+
+    #[test]
+    fn fresh_storage_is_its_holders_own_and_stays_its_owners() {
+        // D174 (3), slice WS-K73 (`Object >> isOwnedByCaller`): a structured child holds the
+        // storage of its default allocation lease (A9.1) and of an explicit allocation lease (C.2)
+        // as its own — its allocations live in the invoker's region, which it does not own —;
+        // a sibling does not; the destination's owner keeps holding it as its own while it is
+        // excluded (suspended, ADR-019 I.1), and so does an invoker whose child holds a lease
+        // beneath its own: their reads fault rather than alias. After the return the holder no
+        // longer holds it.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let root = w.root;
+        let c = default_sub(&mut w, 7, root);
+        let g = default_sub(&mut w, 8, c);
+        let (child, grandchild, sibling) = (holder(7, &[]), holder(8, &[]), holder(9, &[]));
+        let own = |w: &World, ctx: &AuthorityContext, sub: SubdivisionId| {
+            w.t.holds_as_own(ctx, sub.tag(), || None)
+        };
+        assert!(own(&w, &child, c) && own(&w, &grandchild, g));
+        assert!(
+            own(&w, &child, g),
+            "the invoker's, suspended while the grandchild's lease lives"
+        );
+        assert!(!own(&w, &grandchild, c) && !own(&w, &sibling, c));
+        assert!(own(&w, &owner, c) && own(&w, &owner, g));
+        assert!(
+            !own(&w, &child, root),
+            "the region's existing members stay the owner's"
+        );
+        let accepted = w
+            .accept(
+                &owner,
+                vec![AllocationGrantRequest::into(Pid(5), w.region)],
+                0,
+            )
+            .unwrap();
+        let (l, fresh) = accepted[0];
+        assert!(own(&w, &holder(5, &[l]), fresh));
+        assert!(
+            !own(&w, &holder(5, &[]), fresh),
+            "the holder's pid without the lease"
+        );
+        assert!(
+            !own(&w, &holder(6, &[l]), fresh),
+            "the lease in another context"
+        );
+        assert!(own(&w, &owner, fresh));
+        w.t.end_default(Pid(8));
+        w.t.end_default(Pid(7));
+        assert!(!own(&w, &child, c) && !own(&w, &grandchild, g));
+        assert!(own(&w, &owner, c));
+    }
 }

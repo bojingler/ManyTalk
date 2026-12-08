@@ -1349,7 +1349,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         objects::behavior_modify_of,
     ),
     // Slice WS-L1a (the library audit's L1a; D174), last so that no row's index moves:
-    // `objectIsOwned`, `deepCopy`'s test of the caller's ownership (D174 (3));
+    // `objectIsOwned`, `deepCopy`'s test of the caller's ownership (D174 (3); since slice WS-K73
+    // what the caller holds as its own: ownership, fresh storage or a write lease);
     // `exceptionEnclosingSelectors`, the selectors of the enclosing handler frames, ANSI's
     // `isNested`; `exceptionResumeEvaluating`, the resumption that evaluates a block in the
     // handler's place, ANSI's `resignalAs:`.
@@ -1705,6 +1706,14 @@ mod tests {
             .find(|e| e.name == "objectId")
             .expect("objectId");
         assert!(object_id.fun_speculative.is_none(), "an explicit deny");
+        // Slice WS-K73 (D174 (3)): `objectIsOwned` answers by the calling process's authority —
+        // its leases, its fresh storage —, which a speculative attempt's shell does not carry, so
+        // a Level 0 attempt stops at it and the send runs inline, in the process.
+        let is_owned = PRIMITIVES
+            .iter()
+            .find(|e| e.name == "objectIsOwned")
+            .expect("objectIsOwned");
+        assert_eq!(L0Class::of_entry(is_owned), L0Class::Guard, "a guard");
         let admitted = [E::Pure, E::ImmutableRead, E::ManagedReadWrite];
         for effect in [
             E::Pure,

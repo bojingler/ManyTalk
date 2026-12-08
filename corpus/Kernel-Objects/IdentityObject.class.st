@@ -39,8 +39,8 @@ IdentityObject >> deepCopy [
 
 { #category : #copying }
 IdentityObject >> deepCopyIn: copies [
-	"My copy in copies; else, when the caller owns me, a new one (deepCopyInto:); else myself,
-	recorded as my own copy so that I am asked once (D174 (3))."
+	"My copy in copies; else, when the caller holds me as its own (isOwnedByCaller), a new one
+	(deepCopyInto:); else myself, recorded as my own copy so that I am asked once (D174 (3))."
 	^ copies at: self ifAbsent: [
 		self isOwnedByCaller
 			ifTrue: [ self deepCopyInto: copies ]

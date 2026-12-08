@@ -2873,6 +2873,47 @@ impl AuthorityTables {
             || Principal::of(ctx).holds(region.domain)
             || permitting().any(|g| self.covers_sub(&g.coverage, sub_id))
     }
+
+    /// Whether `ctx` holds the objects tagged `tag` as its own (D174 (3), `Object >>
+    /// isOwnedByCaller`; slice WS-K73): the identity objects an execution may treat as its own,
+    /// those it may write as ordinary storage, decided by the kind of its authority and never by
+    /// the grants that suspend it — ADR-019 I.1's rule for a write (`authority_present`, which
+    /// classifies a refused access) outside the shared regions:
+    ///
+    /// - ownership of a process or actor region, or the active turn of its actor (§4.2, §14.1),
+    ///   suspended or not: an owner whose storage is lent keeps it, so `deepCopy` reaches it and
+    ///   its read meets the barrier's `AccessSuspended`, never a silent alias;
+    /// - fresh storage the context holds at the subdivision or above it — a structured child's
+    ///   default allocation lease (§4.3; A9.1), an explicit allocation lease (C.2), an issuer's
+    ///   storage a live descendant lease holds for now (C.4);
+    /// - a lease of the context that permits writes and covers the subdivision, or — when the
+    ///   subdivision has live range grants — every slot `probe` names, which for `deepCopy` is
+    ///   the whole object, so a lease of some of its ranges does not make it the context's.
+    ///
+    /// One aliasing case remains, on purpose: one lease must cover every slot, so a temporary
+    /// footprint over named slots (C.7) — a whole-object probe of an object with named slots is
+    /// never range-contained — or a union of ranges that covers every slot only between its
+    /// parts, or between several leases, answers false, and `deepCopy` answers such an object as
+    /// itself, a reference its copy shares. The barrier's bulk read of the whole object (B.4
+    /// step 4) refuses those leases alike, so a copy could not read the object either.
+    ///
+    /// False for a shared region's objects (§4.14.5: open to every execution, owned by none;
+    /// under a lease too), a read-only lease, unknown and retired tags, and escrowed, discarded
+    /// and runtime regions. No grant is consulted beyond the context's own leases, so the answer
+    /// neither waits nor coordinates: an exclusion by another attempt's transaction-local grant
+    /// (`Coordinate`) or by a preceding position's (a candidate's `Turn`) leaves the kind of the
+    /// context's authority as it is, and the access that follows meets it at the barrier. Called
+    /// only after the context's write cache missed, so it may walk the fresh chain.
+    pub fn holds_as_own(
+        &self,
+        ctx: &AuthorityContext,
+        tag: mt_core::Tag,
+        probe: impl FnOnce() -> Option<SlotProbe>,
+    ) -> bool {
+        self.subdivision(tag)
+            .is_some_and(|sub| !self.is_shared_region(sub.region))
+            && self.authority_present(ctx, tag, Access::Write, &mut LazyProbe::new(probe))
+    }
 }
 
 #[cfg(test)]
@@ -5450,5 +5491,81 @@ mod tests {
         );
         assert!(!w.t.grants.names_object(hash, c));
         assert!(w.t.grants.names_object(hash, a) && w.t.grants.names_object(hash, b));
+    }
+
+    #[test]
+    fn holds_as_own_answers_by_the_kind_of_authority_and_never_by_suspension() {
+        // D174 (3), slice WS-K73 (`Object >> isOwnedByCaller`, `deepCopy`'s test): the owner
+        // holds its region as its own whether a grant suspends it or not; a lease holder holds
+        // what its write lease covers, whole; a read-only lease, another process and a shared
+        // region's objects are nobody's own.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let leases = w
+            .install(
+                &owner,
+                vec![
+                    request(&w, LeaseKind::Exclusive, w.a, 7),
+                    request(&w, LeaseKind::ReadOnly, w.b, 8),
+                ],
+                0,
+            )
+            .unwrap();
+        let (writer, reader) = (holder(7, &w, &leases[..1]), holder(8, &w, &leases[1..]));
+        let stranger = holder(9, &w, &[]);
+        let own =
+            |ctx: &AuthorityContext, sub: SubdivisionId| w.t.holds_as_own(ctx, sub.tag(), || None);
+        for sub in [w.root, w.a.0, w.a1.0, w.b.0] {
+            assert!(own(&w.owner, sub), "the owner, suspended or not");
+            assert!(!own(&stranger, sub));
+        }
+        assert_eq!(
+            w.t.verdict(&w.owner, w.a.0.tag(), Access::Write),
+            Err(crate::AccessFault::Suspended),
+            "the owner's write is suspended there all the same"
+        );
+        assert!(
+            own(&writer, w.a.0) && own(&writer, w.a1.0),
+            "an exclusive lease's subtree"
+        );
+        assert!(!own(&writer, w.b.0) && !own(&writer, w.root));
+        assert!(!own(&reader, w.b.0), "a read-only lease writes nothing");
+        // A range lease holds the object it covers whole, never one of which it covers a part.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let array = Oop::small_integer(77).unwrap();
+        let hash = 0xAB;
+        let part = w.t.register_range(1, w.region, hash, 10, 2, 3).unwrap();
+        let r = range_request(
+            &w,
+            LeaseKind::Exclusive,
+            part,
+            (array, hash, 2, 3),
+            w.root,
+            7,
+        );
+        let leases = w.install(&owner, vec![r], 0).unwrap();
+        let child = holder(7, &w, &leases);
+        let tag = w.root.tag();
+        assert!(w.t.holds_as_own(&child, tag, || Some(probe(array, hash, 2, 3))));
+        assert!(!w.t.holds_as_own(&child, tag, || Some(probe(array, hash, 0, 10))));
+        assert!(w.t.holds_as_own(&w.owner, tag, || Some(probe(array, hash, 0, 10))));
+        // A shared region's objects are open to every execution and owned by none: neither its
+        // manager nor an exclusive borrower holds them as its own (§4.14.5).
+        let mut w = shared_world();
+        let manager = w.owner.clone();
+        let leases = w
+            .install(&manager, vec![request(&w, LeaseKind::Exclusive, w.a, 7)], 0)
+            .unwrap();
+        let borrower = holder(7, &w, &leases);
+        assert_eq!(
+            w.t.verdict(&borrower, w.a.0.tag(), Access::Write),
+            Ok(Verdict::Shared { cached: false })
+        );
+        for ctx in [&manager, &borrower] {
+            for sub in [w.root, w.a.0] {
+                assert!(!w.t.holds_as_own(ctx, sub.tag(), || None));
+            }
+        }
     }
 }

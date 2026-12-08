@@ -1688,7 +1688,8 @@ from the table: `SystemEntropy` stays in `Web-Server`, whose lines naming it the
 rewrites, and `Random` binds `entropyBytes` itself (`corpus/PRIMITIVES.md`); `Exception >> tag:`
 keeps the tag in a table of the current process's, not in a new slot (the failure records read the
 exception's slots by position); `isNested` reads the enclosing handlers through a primitive of its
-own (`exceptionEnclosingSelectors`), `deepCopy` the caller's ownership through `objectIsOwned`;
+own (`exceptionEnclosingSelectors`), `deepCopy` the caller's ownership through `objectIsOwned`
+(since slice WS-K73 what the caller holds as its own: ownership, fresh storage, a write lease);
 `resignalAs:` unwinds through a resumption that evaluates a block in the handler's place
 (`exceptionResumeEvaluating`); `tag:` refuses on the three exceptions that answer a tag of their
 own (`TransactionFailure`, `IndependentFailure`, `CodeChangeRefused`); the hashed collections,

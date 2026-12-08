@@ -262,6 +262,26 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   measuring build `level0-stats` counts the evictions in a last column, `evictions`. The
   `level0-bound` census's case (a), a candidate method classified without a record, no longer
   occurs; it reports 0, and `tools/level0_bound.py` no longer counts case (b) as lost.
+- **`deepCopy` copies a structured child's own objects** (slice WS-K73; D174 (3)). `Object >>
+  isOwnedByCaller`, `deepCopy`'s test of a referent, asked whether the caller's process owned the
+  object's region. A structured child allocates under its default allocation lease into its
+  invoker's region (§4.3), so a `TaskScope` fork, a parallel collection's callback and a member of
+  a transaction's family had their own new objects, and the objects they borrowed exclusively,
+  answered as themselves: their deep copies shared mutable objects with the originals.
+  `TestRunner isolated`, which runs each test as such a fork, failed 7 of `DeepCopyTest`'s 9 cases
+  (as the MCP tool `run_tests` reported), while `manytalk test` passed them. D174 (3)'s "each
+  identity object the caller owns" now reads as "each identity object the caller may write", as
+  the integrator approved: the primitive `objectIsOwned` answers by the kind of the caller's
+  authority (`mt_authority::holds_as_own`): a region it owns, its process's or its actor's during
+  a turn, even while a grant suspends it, so that an owner's deep copy of an object it lent
+  faults (`AccessSuspended`) instead of aliasing it; its fresh storage, under a default or an
+  explicit allocation lease; or an object a write lease of its context covers whole. A read-only
+  lease, a shared region and region 0 hold nothing as the caller's own, nor does a lease of a
+  temporary footprint over named slots or of a union of ranges, which the bulk read refuses too:
+  `deepCopy` answers such an object as itself. It never waits nor records a verdict: the read
+  that follows meets the barrier. `OwnedByCallerTest` checks each kind of execution, range and
+  subregion leases, redelegation and a returned lease, and runs `DeepCopyTest` under the isolated
+  runner.
 
 ## [0.8.0] - 2026-12-07
 

@@ -787,6 +787,40 @@ pub fn resolve_object_in<M: AccessMode>(
     })
 }
 
+/// Whether `ctx` holds `oop` as its own (D174 (3), `Object >> isOwnedByCaller`, `deepCopy`'s test;
+/// slice WS-K73): an object of a run-time subdivision that the context owns — suspended by a live
+/// grant or not —, holds as fresh storage, or holds through a write lease covering the whole of
+/// it ([`AuthorityTables::holds_as_own`](crate::AuthorityTables::holds_as_own), which says what
+/// counts). False for an immediate, `Tag::VALUE` (a completed value, a read-only identity
+/// object), `Tag::RUNTIME` and region 0, without a table read; a hit in the context's write cache
+/// — ownership or a default allocation lease's fresh storage, whose verdicts alone it keeps —
+/// answers true without one. Never waits, coordinates, records a verdict or refills a cache: a
+/// question, not an access; the access that follows meets the barrier as every access does.
+///
+/// The probe is the whole object, as [`resolve_object`]'s: one lease must cover every slot. A
+/// temporary footprint over named slots (C.7) or a union of ranges therefore answers false, and
+/// `deepCopy` answers such an object as itself, the one aliasing case left; the bulk read
+/// refuses the same leases.
+pub fn holds_as_own(tables: &SharedTables, ctx: &AuthorityContext, heap: &Heap, oop: Oop) -> bool {
+    if !oop.is_reference() {
+        return false;
+    }
+    let tag = heap.tag(oop);
+    if !is_dynamic(tag) {
+        return false;
+    }
+    if ctx.permits(tag, Access::Write) {
+        return true;
+    }
+    let at = At {
+        heap,
+        oop,
+        index: None,
+        value: None,
+    };
+    tables.holds_as_own(ctx, tag, || Some(at.probe()))
+}
+
 /// Whether the slots of `oop` are **shared locations** (§3.4.1; ADR-019 D.7, J.3): `oop` is an
 /// object of region 0 or of a shared region of ordinary objects, whose every slot, byte and word
 /// is read and written through the mode — `Plain`'s versioned protocol over its orec, an
@@ -3715,6 +3749,182 @@ mod tests {
         );
         assert!(owner.permits(tag, Access::Read));
     }
+
+    #[test]
+    fn holds_as_own_asks_for_the_whole_object_and_the_contexts_live_leases() {
+        // Slice WS-K73 (D174 (3), `deepCopy`'s test) at the barrier's entry point, on real
+        // objects. A write lease of a range of an Array leaves the Array another's, a lease of all
+        // of it makes it the holder's; leases of ranges that cover every slot only between them,
+        // and a lease of every indexed slot of an object with named slots, which no range covers,
+        // do not, and the bulk read a copy makes refuses them alike (B.4 step 4). A subregion's
+        // lease covers named slots too. An issuer whose lease a live sub-lease holds keeps holding
+        // the storage, its access suspended (B.8; ADR-019 I.1); a returned lease, its grant
+        // removed (B.6), holds nothing, though the context still lists it.
+        use crate::grants::{Coverage, Delegation, GrantRequest};
+        use crate::tables::FootprintId;
+        use mt_core::{LeaseIdx, Pid};
+        use mt_heap::ClassRecord;
+        use mt_ledger::{GrantClass, LeaseKind};
+        let (tables, mut owner, mut child) = world();
+        let third = tables.create_region(Domain::Process(3));
+        let mut grandchild =
+            AuthorityContext::new(3, third, SubdivisionId(tables.root_tag(third).0));
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        // Class 0 has two named slots; `object`'s class 1 is not defined, so it has none.
+        let node_class = heap
+            .classes_mut()
+            .define(ClassRecord {
+                name_symbol: Oop::NULL,
+                class_object: Oop::NULL,
+                format: Format::Pointers,
+                branch: Branch::Identity,
+                instance_size: 2,
+                superclass: None,
+                descriptor: None,
+            })
+            .unwrap();
+        let named = |heap: &mut Heap, roots: &mut RootSet, tag: Tag| {
+            let req = AllocRequest::new(node_class, Format::Pointers, 5).with_tag(tag);
+            let oop = heap.alloc(WorkerId(0), roots, req).unwrap();
+            roots.push(oop);
+            oop
+        };
+        let tag = owner.home_tag();
+        let (region, root) = (owner.home.region, owner.home.subdivision);
+        let part = object(&mut heap, &mut roots, tag, Format::Pointers, 4);
+        let whole = object(&mut heap, &mut roots, tag, Format::Pointers, 4);
+        let halves = object(&mut heap, &mut roots, tag, Format::Pointers, 4);
+        let node = named(&mut heap, &mut roots, tag);
+        let lend = |target: Oop, first, len, footprint| GrantRequest {
+            kind: LeaseKind::Exclusive,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::None,
+            footprint,
+            region: Some(region),
+            coverage: Coverage::Range {
+                target,
+                hash: heap.ident_hash(target),
+                first,
+                len,
+                layout: 0,
+                sub: root,
+            },
+            holder: Pid(2),
+            parent: None,
+            manager: false,
+        };
+        let register = |target: Oop, slots, first, len| {
+            tables
+                .register_range(1, region, heap.ident_hash(target), slots, first, len)
+                .unwrap()
+        };
+        let mut requests = vec![
+            lend(part, 0, 2, register(part, 4, 0, 2)),
+            lend(whole, 0, 4, register(whole, 4, 0, 4)),
+            lend(halves, 0, 2, register(halves, 4, 0, 2)),
+            lend(halves, 2, 2, register(halves, 4, 2, 2)),
+            lend(node, 0, 3, register(node, 3, 0, 3)),
+        ];
+        let leases: Vec<LeaseIdx> = (0..5).map(|i| LeaseIdx::new(i, 0)).collect();
+        {
+            let mut t = tables.write();
+            t.reserve_grants(&requests);
+            t.install_grants(&owner, &mut requests, &leases).unwrap();
+        }
+        child.leases.extend(&leases);
+        assert!(!holds_as_own(&tables, &child, &heap, part), "a range of it");
+        assert!(holds_as_own(&tables, &child, &heap, whole), "every slot");
+        assert!(
+            !holds_as_own(&tables, &child, &heap, halves),
+            "every slot, but by two leases"
+        );
+        assert!(
+            !holds_as_own(&tables, &child, &heap, node),
+            "every indexed slot, no named one"
+        );
+        for (oop, refused) in [(part, true), (whole, false), (halves, true), (node, true)] {
+            assert_eq!(
+                resolve_object(&tables, &mut child, &heap, oop, Access::Read).is_err(),
+                refused,
+                "the bulk read decides alike"
+            );
+        }
+        for oop in [part, whole, halves, node] {
+            assert!(
+                holds_as_own(&tables, &owner, &heap, oop),
+                "lent, still the owner's"
+            );
+        }
+        assert_eq!(
+            resolve_object(&tables, &mut owner, &heap, whole, Access::Read),
+            Err(AccessFault::Suspended)
+        );
+        assert!(!holds_as_own(
+            &tables,
+            &child,
+            &heap,
+            Oop::small_integer(1).unwrap()
+        ));
+        // A subregion's lease with partition delegation, and the sub-lease of a subregion inside
+        // it that the holder lends on.
+        let (outer, outer_fp) = tables.register_subregion(1, root).unwrap();
+        let (inner, inner_fp) = tables.register_subregion(1, outer).unwrap();
+        let held = named(&mut heap, &mut roots, inner.tag());
+        let subtree = |sub, footprint: FootprintId, holder, delegation| GrantRequest {
+            kind: LeaseKind::Exclusive,
+            class: GrantClass::Ordinary,
+            delegation,
+            footprint,
+            region: Some(region),
+            coverage: Coverage::Subtree(sub),
+            holder: Pid(holder),
+            parent: None,
+            manager: false,
+        };
+        let (top, under) = (LeaseIdx::new(5, 0), LeaseIdx::new(6, 0));
+        let mut lent = vec![subtree(outer, outer_fp, 2, Delegation::Partition)];
+        {
+            let mut t = tables.write();
+            t.reserve_grants(&lent);
+            t.install_grants(&owner, &mut lent, &[top]).unwrap();
+        }
+        child.leases.push(top);
+        assert!(
+            holds_as_own(&tables, &child, &heap, held),
+            "named slots and all"
+        );
+        let mut on = vec![subtree(inner, inner_fp, 3, Delegation::None)];
+        {
+            let mut t = tables.write();
+            t.reserve_grants(&on);
+            t.install_grants(&child, &mut on, &[under]).unwrap();
+        }
+        assert_eq!(on[0].parent, Some(top), "delegated from the child's lease");
+        grandchild.leases.push(under);
+        child.flush();
+        assert_eq!(
+            resolve_object(&tables, &mut child, &heap, held, Access::Read),
+            Err(AccessFault::Suspended),
+            "the issuer's access is suspended while its sub-lease lives"
+        );
+        assert!(
+            holds_as_own(&tables, &child, &heap, held),
+            "its authority is not gone"
+        );
+        assert!(holds_as_own(&tables, &grandchild, &heap, held));
+        assert!(holds_as_own(&tables, &owner, &heap, held));
+        // The returns, innermost first (B.6): the grant goes, the context's list stays.
+        tables.write().remove_grant(under).unwrap();
+        assert!(grandchild.leases.contains(&under));
+        assert!(!holds_as_own(&tables, &grandchild, &heap, held));
+        assert!(holds_as_own(&tables, &child, &heap, held));
+        tables.write().remove_grant(top).unwrap();
+        assert!(child.leases.contains(&top));
+        assert!(!holds_as_own(&tables, &child, &heap, held));
+        assert!(holds_as_own(&tables, &owner, &heap, held));
+    }
+
     #[test]
     fn region_zero_bindings_bytes_and_words_reach_the_mode() {
         // ADR-019 D.1, D.2, D.7 (WS-T2.2): a `var` binding's VALUE is the shared location

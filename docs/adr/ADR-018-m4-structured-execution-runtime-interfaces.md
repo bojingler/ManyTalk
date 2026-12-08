@@ -4736,3 +4736,40 @@ the executor's quantum (the interpreter's steps), the time to a safepoint and AD
 (attention, cancellation and yields are polled at every send and backward jump whatever the
 budget, and `run_quanta` parks mid-quantum), the run-on bound in steps, and the claim's rule
 (§27.4: no claimed position waits behind an invocation that waits or spins).
+
+## Implementation notes of slice WS-K73 (what an execution holds as its own, 2026-12-08)
+
+`Object >> isOwnedByCaller` (primitive `objectIsOwned`, slice WS-L1a), the test by which
+`deepCopy` copies a referent (D174 (3)), asked `AuthorityTables::owns`: whether the caller's
+principal owns the region of the object's tag. Under A9.1 and C.1–C.2 a structured child's
+allocations carry its default (or explicit) lease's fresh subdivision of the **invoker's** region,
+so a `TaskScope` fork, a parallel collection's callback and a closed child of a transaction's
+family never owned what they allocated, nor what they borrowed exclusively; their deep copies
+answered those objects as themselves (`TestRunner isolated` failed 7 of `DeepCopyTest`'s 9 cases,
+as the MCP tool `run_tests` reported). The question is now `AuthorityTables::holds_as_own`:
+ADR-019 I.1's rule for a write (`authority_present`) outside the shared regions — ownership of a
+process or actor region or the active turn of its actor, whether a live grant suspends it or not;
+fresh storage the context holds at the subdivision or above it (`holds_fresh_in_chain`, an issuer
+whose descendant's lease still lives included); a lease of the context whose mode permits a write
+and that covers the subdivision, or, with live range grants, every slot of the object (B.4 step
+4's probe of the whole object). The barrier's `mt_authority::holds_as_own` answers a hit in the
+context's write cache at once and asks the tables on a miss.
+
+The slice reads D174 (3)'s "each identity object the caller owns" as "each identity object the
+caller may write as ordinary storage", owned or not, as the integrator approved: a structured
+child's new objects and the objects it borrows exclusively are its to copy, though their regions
+are its invoker's. The kind of authority, not the write verdict, decides (the integrator's review
+of the slice's proposal), on two counts: an owner whose object is lent keeps it (its deep copy
+reaches the object and its read faults with `AccessSuspended`, never a silent alias of an object a
+child may be writing), and a predicate never parks. The verdict a family member's access records
+(ADR-020 D.3) and the waits of `Coordinate` and `Turn` therefore stay with the read that follows:
+the context's own authority (its leases, its default lease, its owned regions) changes during a
+run — a lease is accepted or returned, `OwnedRegion create` and a claim add a region — but only
+by the context's own steps, never by another execution's grant, which suspends that authority
+without changing its kind; neither another attempt's transaction-local grant nor a preceding
+position's changes the answer. One aliasing case remains, on purpose: a lease whose footprint
+covers an object only in parts — a temporary footprint over its named slots (C.7), or a union of
+range grants that together cover every slot — answers false, so `deepCopy` answers such an object
+as itself; the barrier's bulk read of the whole object (B.4 step 4's probe) refuses the same
+leases. The row stays an immutable read, transactional, and a guard under Level 0 (no
+`fun_speculative`): a speculative attempt stops at it and the send runs inline.
