@@ -150,16 +150,17 @@ pub fn object_is_owned(
     ret(interp.boolean(owned))
 }
 
-/// `Object >> isShared` (slice WS-K72; the administrator's decision D178): whether another
+/// `Object >> basicIsShared` (slice WS-K72; the administrator's decision D178): whether another
 /// execution may write the receiver's slots — an identity object of region 0 or of a live shared
 /// region of ordinary objects, whose slots are shared locations ([`mt_authority::shares`], the test
-/// `shallowCopy` makes; §3.4.1, §4.14.5; ADR-019 J.3). `copy` and `deepCopy` make such a
-/// receiver's copy inside `Transaction atomic:`, so that its slots and its collection's array are
-/// read in one view. False for an immediate, a value or read-only literal (tag 1),
-/// runtime-protected storage (tag 0: a class, a method, a `SharedReference`) and the caller's or
-/// another execution's own objects. One header load and a constant test for region 0; for any other tag one atomic
-/// load of the shared tags' filter, the authority tables' read lock only on a hit — never the
-/// receiver's contents, never a lock for the caller's own objects while no shared region lives.
+/// `shallowCopy` makes; §3.4.1, §4.14.5; ADR-019 J.3). `copy` and `deepCopy` make such a receiver's
+/// copy inside `Transaction atomic:`, so that its slots and its collection's array are read in one
+/// view. False for an immediate, a value or read-only literal (tag 1), runtime-protected storage
+/// (tag 0: a class, a method, a `SharedReference`) and the caller's or another execution's own
+/// objects. One header load and a constant test for region 0; for any other tag one atomic load of
+/// the shared tags' filter, the authority tables' read lock only on a hit — never the receiver's
+/// contents, and no lock while no shared region lives (the filter's bits alias tags modulo 16384,
+/// so an owned object's tag may share one). A basic method of the corpus, not to be overridden.
 pub fn object_is_shared(
     interp: &mut Interpreter,
     heap: &mut Heap,

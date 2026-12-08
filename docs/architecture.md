@@ -2303,18 +2303,27 @@ slot by slot through the mode, the string builder's slots and in-place appends,
 them: the host primitives' graph reads, `basicResize:`, `transferUnitDefine`.
 
 **Copies** (slice WS-K72; D178). A copy read slot by slot is consistent only inside a transaction,
-so `copy` asks `objectIsShared` (`Object >> isShared`: `mt_authority::shares`, region 0's constant
-tag test and the shared tags' filter, no lock for the caller's own objects) and makes a region-0
-or shared region's object's copy inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): its
-slots and the array `postCopy` copies are one view, a commit between two of the reads retries the
-copy, and inside the caller's transaction the copy is part of it. The copy is the attempt's
-allocation and outlives the commit in the caller's allocation domain (§4.12.2). The caller's own
-and the read-only objects keep the path without a transaction, one primitive send more per `copy`;
-the collections' `postCopy` copies their internal array with `shallowCopy`, an `Array`'s copy, so
-the nested copy costs nothing more. `deepCopy` takes a shared receiver's snapshot the same way, in
-the generic `deepCopyInto:` and the hashed collections' — the snapshot is the caller's own and the
-original maps to the deep copy — and runs the deep part outside the transaction, through
-`deepCopyIn:` for each referent. The `Kernel-Shared` facilities copy as their class comments say:
+so `copy` asks `objectIsShared` (`Object >> basicIsShared`, a basic method not to be overridden:
+`mt_authority::shares`, region 0's constant tag test, then one atomic load of the shared tags'
+filter, which takes the tables' read lock only for a tag it may hold — its bits alias tags modulo
+16384, so while a shared region lives an owned object's tag may share a bit and take the lock) and
+makes a region-0 or shared region's object's copy inside `Transaction atomic:`
+(`IdentityObject >> atomicCopy`): its slots and the array `postCopy` copies are one view, a commit between two of
+the reads retries the copy, and inside the caller's transaction the copy is part of it. The copy
+is the attempt's allocation and outlives the commit in the caller's allocation domain (§4.12.2).
+The caller's own and the read-only objects keep the path without a transaction, one primitive send
+more per `copy`; the collections' `postCopy` copies their internal array with `shallowCopy`, an
+`Array`'s copy, so the nested copy costs nothing more. `IdentityObject >> deepCopy` is a deep
+copy's one test: only its receiver can be another's to write, so a shared receiver's deep copy is
+its `atomicCopy`, `postCopy` included, recorded as the receiver's copy, and what it holds is
+deep-copied in place outside the transaction (`deepCopySnapshotIn:`: the array `postCopy` made is
+adopted, not copied again; a hashed snapshot is rebuilt only when a member's copy is another
+object), `deepCopyIn:` reached for every referent; every other object's `deepCopyInto:` is
+unchanged, and a class with a `deepCopyInto:` of its own (the protocol objects) keeps its answer.
+For a shared receiver a copy may retry without bound (no serial mode, ADR-019 B.9), an exception
+it lets escape arrives reconstructed and not resumable (or as a `TransactionFailure` without an
+escape schema), a `Notification` stays inside its transaction, and without transaction hooks the
+copy of a region-0 object fails. The `Kernel-Shared` facilities copy as their class comments say:
 `SharedDictionary` a `Dictionary` snapshot, the others refuse; `deepCopy` answers each as itself.
 
 - **Inside an attempt** the region's allocations are tentative, owner-only to the attempt until it
@@ -3433,9 +3442,9 @@ index moves.
   the image's shared tag). `deepCopy` copies what the caller owns, once each through an
   `IdentityDictionary`, and answers everything else as itself (D174 (3)). The hashed collections,
   the weak ones included, rebuild from their members' copies, whose hashes are their own.
-- **`objectIsShared`** (WS-K72; D178) answers whether an object is region 0's or a live shared
-  region's (`mt_authority::shares`): `copy` and `deepCopy` take such an object's copy inside
-  `Transaction atomic:`.
+- **`objectIsShared`** (WS-K72; D178), `Object >> basicIsShared`, answers whether an object is
+  region 0's or a live shared region's (`mt_authority::shares`): `copy` and `deepCopy` take such
+  an object's copy inside `Transaction atomic:`.
 - **`exceptionEnclosingSelectors`**, for ANSI's `isNested`, reads the exception selectors of the
   handler frames below the active handler, stopping where the outer search stops (an abort
   boundary; a task scope's for an `Error`).

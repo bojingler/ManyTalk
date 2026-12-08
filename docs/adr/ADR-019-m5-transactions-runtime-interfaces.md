@@ -4344,17 +4344,32 @@ transaction a commit between two of the reads could give the copy a count or ind
 state and an array from another. Since slice WS-K72:
 
 - **J.5**: `IdentityObject >> copy` asks the new kernel primitive `objectIsShared` (`Object >>
-  isShared`, an immutable read, transactional under H.2: `mt_authority::shares`, region 0's
-  constant tag test and the shared tags' filter, the tables' lock only on a filter hit) and makes
-  such a receiver's copy inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): one view,
-  a conflict retrying the copy (B.6), inside the caller's transaction the copy flattened into it
-  (B.2). The copy is the attempt's allocation and outlives the commit in the caller's allocation
-  domain, a selected shared region included (J.2, J.7). `deepCopy` takes a shared receiver's
-  snapshot the same way and runs its deep part over the snapshot outside the transaction.
+  basicIsShared`, a basic method not to be overridden; an immutable read, transactional under H.2:
+  `mt_authority::shares`, region 0's constant tag test, then the shared tags' filter, whose bits
+  alias tags modulo 16384, and the tables' lock only on a filter hit) and makes such a receiver's
+  copy inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): one view, a conflict
+  retrying the copy (B.6), inside the caller's transaction the copy flattened into it (B.2). The
+  copy is the attempt's allocation and outlives the commit in the caller's allocation domain, a
+  selected shared region included (J.2, J.7). `IdentityObject >> deepCopy` is a deep copy's one
+  test: a shared receiver's deep copy is its `atomicCopy`, `postCopy` included, and what it holds
+  is deep-copied in place outside the transaction (`deepCopySnapshotIn:`), `deepCopyIn:` reached
+  for every referent; a class with a `deepCopyInto:` of its own keeps its answer.
+- **For a shared receiver, a copy behaves as a transaction does:**
+  - B.9: a copy of a collection other executions keep committing to retries with no bound — no
+    serial mode after repeated retries (open question 11);
+  - L.1–L.6: an exception `shallowCopy` or `postCopy` lets escape crosses as its reconstruction
+    after the rollback, or as a `TransactionFailure` when its class declares no escape schema, and
+    is not resumable (L.5); a `Notification` or `Warning` with no handler inside stays inside, its
+    default action run there, and no handler of the caller's outside the copy receives it;
+  - without the transaction hooks `Transaction atomic:` fails, and with it the copy of a region-0
+    object (a runtime built without `mt_tx`).
 - **H.1**: no gate changes. The block holds `shallowCopy` and `postCopy` alone; a `postCopy` that
-  reached a forbidden effect for a shared receiver would now be refused with
-  `TransactionEffectError`, which no kernel `postCopy` does. A speculative Level 0 attempt meets
-  `objectIsShared` as a guard, as it met `shallowCopy` (no `Speculative` column); `atomicRun` is a
-  barrier there and closes the chain, resolving first (ADR-022 E.1 row 6, ADR-028 I.4).
-- **J.8**: the boot process allocates in region 0, so the boot phase's copies take the clause too,
-  under the session's transaction hooks.
+  reached a forbidden effect for a shared receiver is now refused with `TransactionEffectError`,
+  which no kernel `postCopy` does. A speculative Level 0 attempt, which admits no region-0 or shared
+  argument (ADR-022 C.3) and so reaches such an object only through one it reads, meets
+  `objectIsShared` as a guard, as it met `shallowCopy` (no `Speculative` column), and the copy runs
+  inline after the attempt (`Level0SharedCopyTest`); `atomicRun` is a barrier there and closes the
+  chain, resolving first (ADR-022 E.1 row 6, ADR-028 I.4).
+- **J.8**: the boot process allocates in region 0, so a boot-phase copy would take the clause too,
+  under the session's hooks; the boot makes none (the interp-stats build counts no `shallowCopy`,
+  `atomicRun` or `objectIsShared` while `manytalk build` boots the image).

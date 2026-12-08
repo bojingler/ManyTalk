@@ -1,32 +1,35 @@
 "Consistent copies of shared objects (slice WS-K72; the administrator's decision D178; §3.2,
 §4.14.5, §16.1, §16.3, §18.1). copy and deepCopy of an object another execution may write — one of
-region 0 or of a shared region, which isShared answers — read it in one transaction
+region 0 or of a shared region, which basicIsShared answers — read it in one transaction
 (IdentityObject >> atomicCopy): the receiver's slots and its collection's array are one view, and
 a commit between two of the reads retries the copy. The caller's own objects and the read-only
 ones keep the path without a transaction.
 
 - The stress: a writer commits moves of a window of four consecutive Integers in a shared
-  OrderedCollection, Set and Dictionary while a reader copies each outside any transaction (copy,
-  then deepCopy); every copy is a window — its size, its elements and a lookup of each agree.
-  Before the slice the copies broke under the parallel executor: a count or indices from one
-  state and an array from another.
+  OrderedCollection and additions of the next Integer to a shared Set and Dictionary, which grow
+  past their capacity and replace their arrays, while a reader copies each outside any transaction
+  (copy, then deepCopy); every copy is one committed state — its size, its elements and a lookup
+  of each agree —, a copy that signals an error counting as a broken one. Before the slice the
+  copies broke under every executor: a count or indices from one state and an array from another.
 - The scripted interleaving: a copier held between its two reads (SharedCopyFixture's postCopy)
   while another execution commits; the copy runs again and answers the collection after the commit,
   where before it answered the removed element's nil beside the old indices. Inside the caller's
   transaction the copy joins it and the whole transaction retries.
 - The cheap path, counted by #atomicEntered arrivals: owned collections, a literal array and an
   owned graph's deep copy enter no transaction; a shared receiver's copy enters one, and none of
-  its own inside the caller's.
+  its own inside the caller's — the inner collections of a Bag and a Stack included.
 - Where copies run: the copy is allocated where copy allocates (the caller's region, or the shared
   region allocateDuring: selects); in an actor's turn, in the members of a parallelCollect: outside
-  and inside a transaction, in an atomicNested: layer and for a region-0 object the boot made.
-- deepCopy over the snapshot: the deep copy of a shared collection is the caller's own, a later
-  commit does not show through it, and the original maps to its copy; a shared Set is rebuilt from
-  one snapshot.
+  and inside a transaction, in an atomicNested: layer and for a region-0 object the boot made
+  (Level 0's guard: Conformance-LevelZero's Level0SharedCopyTest).
+- deepCopy from the snapshot (IdentityObject >> deepCopy, its one test): the deep copy of a shared
+  collection is its snapshot, the caller's own, a later commit does not show through it, and the
+  original maps to it; a shared IdentitySet holding itself is rebuilt by its members' copies; the
+  weak collections' snapshots; a shared object whose class answers its own deep copy keeps it.
 - The Kernel-Shared classes: SharedDictionary copy answers a Dictionary snapshot; SharedCache,
   SharedQueue, AtomicSharedQueue, SharedReference, SharedStorageControl, SharedRegion and WriteOnce
-  refuse copy (shouldNotImplement); SharedStorage, which no application reaches, defines the same
-  refusal. deepCopy answers each as itself (D174 (3))."
+  refuse copy, each by its own shouldNotImplement; SharedStorage, which no application reaches,
+  defines the same refusal. deepCopy answers each as itself (D174 (3))."
 Class {
 	#name : #SharedCopyTest,
 	#superclass : #TestCase,
@@ -36,43 +39,45 @@ Class {
 { #category : #invariants }
 SharedCopyTest class >> isOrderedWindow: aCollection [
 	"Whether aCollection, a copy of the stress's OrderedCollection, holds four consecutive
-	Integers in order and its size says four. An error, which a corrupt copy may signal, is false."
-	^ [ | elements |
-		elements := aCollection asArray.
-		aCollection size = 4
-			and: [ elements size = 4
-			and: [ (elements allSatisfy: [ :each | each isInteger ])
-			and: [ (1 to: 3) allSatisfy: [ :index |
-				(elements at: index) + 1 = (elements at: index + 1) ] ] ] ] ]
-		on: Error
-		do: [ :e | e return: false ]
+	Integers in order and its size says four."
+	| elements |
+	elements := aCollection asArray.
+	^ aCollection size = 4
+		and: [ elements size = 4
+		and: [ (elements allSatisfy: [ :each | each isInteger ])
+		and: [ (1 to: 3) allSatisfy: [ :index |
+			(elements at: index) + 1 = (elements at: index + 1) ] ] ] ]
 ]
 
 { #category : #invariants }
 SharedCopyTest class >> isSetWindow: aSet [
-	"Whether aSet, a copy of the stress's Set, enumerates four elements, its size says four, and it
-	finds each of four consecutive Integers. An error is false."
-	^ [ | elements low |
-		elements := aSet asArray.
-		low := elements inject: elements first into: [ :min :each | min min: each ].
-		aSet size = 4
-			and: [ elements size = 4
-			and: [ (low to: low + 3) allSatisfy: [ :each | aSet includes: each ] ] ] ]
-		on: Error
-		do: [ :e | e return: false ]
+	"Whether aSet, a copy of the stress's Set, is 1 to n for some n of 4 or more: it enumerates n
+	elements, its size says n, and it finds each of 1 to n."
+	| elements |
+	elements := aSet asArray.
+	^ aSet size = elements size
+		and: [ elements size >= 4
+		and: [ (1 to: elements size) allSatisfy: [ :each | aSet includes: each ] ] ]
 ]
 
 { #category : #invariants }
 SharedCopyTest class >> isDictionaryWindow: aDictionary [
-	"Whether aDictionary, a copy of the stress's Dictionary, enumerates four keys, its size says
-	four, and it finds each of four consecutive Integers bound to twice itself. An error is false."
-	^ [ | keys low |
-		keys := aDictionary keys asArray.
-		low := keys inject: keys first into: [ :min :each | min min: each ].
-		aDictionary size = 4
-			and: [ keys size = 4
-			and: [ (low to: low + 3) allSatisfy: [ :each |
-				(aDictionary at: each ifAbsent: [ nil ]) = (each * 2) ] ] ] ]
+	"Whether aDictionary, a copy of the stress's Dictionary, binds each of 1 to n to twice itself
+	for some n of 4 or more: it enumerates n keys, its size says n, and a lookup finds each."
+	| keys |
+	keys := aDictionary keys asArray.
+	^ aDictionary size = keys size
+		and: [ keys size >= 4
+		and: [ (1 to: keys size) allSatisfy: [ :each |
+			(aDictionary at: each ifAbsent: [ nil ]) = (each * 2) ] ] ]
+]
+
+{ #category : #invariants }
+SharedCopyTest class >> copyOf: aCollection by: aSelector satisfies: aCheck [
+	"Whether aCollection's copy by aSelector, #copy or #deepCopy, passes the class-side check
+	aCheck. A copy or a check that signals an Error, as a corrupt copy may, is a broken copy, which
+	the stress counts rather than letting the error end the reader."
+	^ [ self perform: aCheck with: (aCollection perform: aSelector) ]
 		on: Error
 		do: [ :e | e return: false ]
 ]
@@ -100,10 +105,11 @@ SharedCopyTest >> windowsIn: aSharedRegion [
 
 { #category : #support }
 SharedCopyTest >> stressCopiesBy: aSelector rounds: rounds [
-	"A writer moves each window by one, rounds times, in one transaction each — addLast: and
-	removeFirst, add: and remove:, at:put: and removeKey: —, allocating in the windows' shared
-	region; a reader meanwhile makes rounds copies of each window by aSelector, #copy or #deepCopy,
-	outside any transaction. Answers how many copies were no window."
+	"A writer commits rounds transactions, allocating in the windows' shared region, each moving
+	the OrderedCollection's window by one (addLast: and removeFirst) and adding the next Integer to
+	the Set and to the Dictionary, which grow past their capacity — their arrays replaced — on the
+	way from 4 members to 4 + rounds; a reader meanwhile makes rounds copies of each collection by
+	aSelector, #copy or #deepCopy, outside any transaction. Answers how many copies were broken."
 	| region windows ordered set dictionary start writer reader |
 	region := SharedRegion create.
 	windows := self windowsIn: region.
@@ -117,22 +123,23 @@ SharedCopyTest >> stressCopiesBy: aSelector rounds: rounds [
 			5 to: 4 + rounds do: [ :k |
 				Transaction atomic: [
 					ordered addLast: k; removeFirst.
-					set add: k; remove: k - 4.
-					dictionary at: k put: k * 2; removeKey: k - 4 ] ] ].
+					set add: k.
+					dictionary at: k put: k * 2 ] ] ].
 		0 ] future.
 	reader := [ | var broken |
 		broken := 0.
 		[ (start at: 1) = 0 ] whileTrue: [ ].
 		1 to: rounds do: [ :k |
-			(SharedCopyTest isOrderedWindow: (ordered perform: aSelector))
+			(SharedCopyTest copyOf: ordered by: aSelector satisfies: #isOrderedWindow:)
 				ifFalse: [ broken := broken + 1 ].
-			(SharedCopyTest isSetWindow: (set perform: aSelector))
+			(SharedCopyTest copyOf: set by: aSelector satisfies: #isSetWindow:)
 				ifFalse: [ broken := broken + 1 ].
-			(SharedCopyTest isDictionaryWindow: (dictionary perform: aSelector))
+			(SharedCopyTest copyOf: dictionary by: aSelector satisfies: #isDictionaryWindow:)
 				ifFalse: [ broken := broken + 1 ] ].
 		broken ] future.
 	start at: 1 put: 1.
 	writer value.
+	self assert: 4 + rounds equals: set size.
 	^ reader value
 ]
 
@@ -207,24 +214,24 @@ SharedCopyTest >> testACopyInsideATransactionJoinsItAndRetriesWithIt [
 ]
 
 { #category : #tests }
-SharedCopyTest >> testIsSharedAnswersWhetherAnotherExecutionMayWrite [
-	"isShared (objectIsShared): true for an object of a shared region or of region 0, whose slots
-	every execution may write; false for the caller's own objects, read-only literals, values,
+SharedCopyTest >> testBasicIsSharedAnswersWhetherAnotherExecutionMayWrite [
+	"basicIsShared (objectIsShared): true for an object of a shared region or of region 0, whose
+	slots every execution may write; false for the caller's own objects, read-only literals, values,
 	immediates, classes, methods and the runtime-protected capabilities."
 	| region shared |
 	region := SharedRegion create.
 	shared := region allocateDuring: [ Array new: 1 ].
-	self assert: shared isShared.
-	self assert: WeakElementFixture regionZeroArray isShared.
-	self deny: (Array new: 1) isShared.
-	self deny: #(1 2 3) isShared.
-	self deny: 'abc' isShared.
-	self deny: 3 isShared.
-	self deny: nil isShared.
-	self deny: OrderedCollection isShared.
-	self deny: (OrderedCollection compiledMethodAt: #addLast:) isShared.
-	self deny: (SharedStorage size: 1 initial: nil) isShared.
-	self deny: region isShared
+	self assert: shared basicIsShared.
+	self assert: WeakElementFixture regionZeroArray basicIsShared.
+	self deny: (Array new: 1) basicIsShared.
+	self deny: #(1 2 3) basicIsShared.
+	self deny: 'abc' basicIsShared.
+	self deny: 3 basicIsShared.
+	self deny: nil basicIsShared.
+	self deny: OrderedCollection basicIsShared.
+	self deny: (OrderedCollection compiledMethodAt: #addLast:) basicIsShared.
+	self deny: (SharedStorage size: 1 initial: nil) basicIsShared.
+	self deny: region basicIsShared
 ]
 
 { #category : #tests }
@@ -285,10 +292,10 @@ SharedCopyTest >> testTheCopyIsAllocatedWhereCopyAllocates [
 	other := SharedRegion create.
 	own := shared copy.
 	self assert: own isOwnedByCaller.
-	self deny: (own instVarNamed: 'array') isShared.
+	self deny: (own instVarNamed: 'array') basicIsShared.
 	selected := other allocateDuring: [ shared copy ].
-	self assert: selected isShared.
-	self assert: (selected instVarNamed: 'array') isShared.
+	self assert: selected basicIsShared.
+	self assert: (selected instVarNamed: 'array') basicIsShared.
 	self deny: (selected instVarNamed: 'array') == (shared instVarNamed: 'array').
 	self assert: #(1 2 3) equals: selected asArray
 ]
@@ -328,10 +335,10 @@ SharedCopyTest >> testARegionZeroObjectIsCopiedInATransaction [
 	caller's own."
 	| original copy |
 	original := WeakElementFixture regionZeroArray.
-	self assert: original isShared.
+	self assert: original basicIsShared.
 	copy := original copy.
 	self assert: 1 equals: (self arrivalsAt: #atomicEntered).
-	self deny: copy isShared.
+	self deny: copy basicIsShared.
 	self assert: original size equals: copy size
 ]
 
@@ -350,21 +357,119 @@ SharedCopyTest >> testADeepCopyOfASharedCollectionIsTheCallersOwn [
 	Transaction atomic: [ shared at: 1 put: 9 ].
 	self assert: 1 equals: copy first.
 	self assert: copy last == copy.
-	self deny: (copy instVarNamed: 'array') isShared.
+	self deny: (copy instVarNamed: 'array') basicIsShared.
 	self assert: copy isOwnedByCaller
 ]
 
 { #category : #'tests - deepCopy' }
-SharedCopyTest >> testADeepCopyOfASharedSetIsRebuiltFromOneSnapshot [
-	"A shared Set's deep copy is rebuilt from the members of one snapshot, each placed by its own
-	hash, and is the caller's own."
+SharedCopyTest >> testADeepCopyOfASharedSetIsItsSnapshot [
+	"A shared Set's deep copy is its snapshot, taken in one transaction and kept as it is: each of
+	its members, a value, is its own deep copy, so nothing is placed again."
 	| set copy |
 	set := SharedRegion create allocateDuring: [ Set withAll: #(1 2 3) ].
 	copy := set deepCopy.
 	self assert: 1 equals: (self arrivalsAt: #atomicEntered).
-	self deny: copy isShared.
+	self deny: copy basicIsShared.
+	self assert: copy isOwnedByCaller.
 	self assert: 3 equals: copy size.
 	self assert: (#(1 2 3) allSatisfy: [ :each | copy includes: each ])
+]
+
+{ #category : #'tests - deepCopy' }
+SharedCopyTest >> testADeepCopyOfASharedIdentitySetHoldingItselfIsRebuilt [
+	"A shared IdentitySet that holds itself: in its snapshot the original maps to the snapshot, a
+	member whose copy is another object, so the snapshot is rebuilt from its members' copies, each
+	placed by its own identity hash — the copy holds itself and not the original."
+	| set copy |
+	set := SharedRegion create allocateDuring: [ IdentitySet withAll: #(1 2) ].
+	Transaction atomic: [ set add: set ].
+	copy := set deepCopy.
+	self assert: 2 equals: (self arrivalsAt: #atomicEntered).
+	self assert: 3 equals: copy size.
+	self assert: (copy includes: copy).
+	self deny: (copy includes: set).
+	self assert: ((copy includes: 1) and: [ copy includes: 2 ]).
+	self deny: copy basicIsShared
+]
+
+{ #category : #'tests - deepCopy' }
+SharedCopyTest >> testASharedObjectWhoseClassAnswersItsDeepCopyKeepsIt [
+	"deepCopy's one test of basicIsShared takes a snapshot only for a class whose deepCopyInto: is
+	one of the kernel's copying ones (deepCopiesBySnapshot): a SharedDictionary facade made while a
+	shared region is selected is the region's, and its class answers it as its own deep copy (D174
+	(3)), with no transaction, as for a region-0 facade the boot made."
+	| facade |
+	facade := SharedRegion create allocateDuring: [ SharedDictionary new ].
+	self assert: facade basicIsShared.
+	self deny: facade deepCopiesBySnapshot.
+	self assert: facade deepCopy == facade.
+	self assert: 0 equals: (self arrivalsAt: #atomicEntered)
+]
+
+{ #category : #'tests - deepCopy' }
+SharedCopyTest >> testSharedWeakCollectionsAreCopiedFromOneSnapshot [
+	"A shared region's WeakIdentitySet and WeakIdentityKeyDictionary: copy and deepCopy enter one
+	transaction each; the copies are the caller's own, weak like the originals, hold the same
+	members — the region's objects, each its own deep copy — and change independently of them."
+	| region elements set dictionary setCopy dictionaryCopy deepSet deepDictionary |
+	region := SharedRegion create.
+	elements := region allocateDuring: [
+		Array with: (WeakElementFixture number: 1) with: (WeakElementFixture number: 2) ].
+	set := region allocateDuring: [
+		WeakIdentitySet new add: (elements at: 1); add: (elements at: 2); yourself ].
+	dictionary := region allocateDuring: [
+		WeakIdentityKeyDictionary new
+			at: (elements at: 1) put: 1;
+			at: (elements at: 2) put: 2;
+			yourself ].
+	setCopy := set copy.
+	dictionaryCopy := dictionary copy.
+	self assert: 2 equals: (self arrivalsAt: #atomicEntered).
+	self assert: (Behavior classOf: setCopy) == WeakIdentitySet.
+	self assert: setCopy isOwnedByCaller.
+	self assert: 2 equals: setCopy size.
+	self assert: ((setCopy includes: (elements at: 1)) and: [ setCopy includes: (elements at: 2) ]).
+	setCopy remove: (elements at: 1) ifAbsent: [ nil ].
+	self assert: (set includes: (elements at: 1)).
+	self assert: (Behavior classOf: dictionaryCopy) == WeakIdentityKeyDictionary.
+	self assert: dictionaryCopy isOwnedByCaller.
+	self assert: 2 equals: (dictionaryCopy at: (elements at: 2)).
+	deepSet := set deepCopy.
+	deepDictionary := dictionary deepCopy.
+	self assert: 4 equals: (self arrivalsAt: #atomicEntered).
+	self assert: deepSet isOwnedByCaller.
+	self assert: ((deepSet includes: (elements at: 1)) and: [ deepSet includes: (elements at: 2) ]).
+	self assert: deepDictionary isOwnedByCaller.
+	self assert: 1 equals: (deepDictionary at: (elements at: 1))
+]
+
+{ #category : #'tests - contexts' }
+SharedCopyTest >> testSharedBagsAndStacksCopyTheirInnerCollectionInTheSameTransaction [
+	"A shared Bag's counts and a shared Stack's elements are collections of the region: their
+	postCopy copies them with copy, which joins the outer copy's transaction (flattened nesting):
+	one transaction a copy, the inner collections the caller's own and independent of the
+	originals'. Their deep copies too."
+	| region bag stack bagCopy stackCopy deepBag deepStack |
+	region := SharedRegion create.
+	bag := region allocateDuring: [ Bag new add: 3; add: 3; add: 4; yourself ].
+	stack := region allocateDuring: [ Stack new push: 1; push: 2; yourself ].
+	bagCopy := bag copy.
+	stackCopy := stack copy.
+	self assert: 2 equals: (self arrivalsAt: #atomicEntered).
+	self assert: 2 equals: (bagCopy occurrencesOf: 3).
+	self deny: (bagCopy instVarNamed: 'counts') basicIsShared.
+	bagCopy add: 4.
+	self assert: 1 equals: (bag occurrencesOf: 4).
+	self deny: (stackCopy instVarNamed: 'elements') basicIsShared.
+	self assert: 2 equals: stackCopy pop.
+	self assert: 2 equals: stack top.
+	deepBag := bag deepCopy.
+	deepStack := stack deepCopy.
+	self assert: 4 equals: (self arrivalsAt: #atomicEntered).
+	self assert: 2 equals: (deepBag occurrencesOf: 3).
+	self assert: (deepBag instVarNamed: 'counts') isOwnedByCaller.
+	self assert: 2 equals: deepStack top.
+	self assert: (deepStack instVarNamed: 'elements') isOwnedByCaller
 ]
 
 { #category : #'tests - Kernel-Shared' }
@@ -390,9 +495,10 @@ SharedCopyTest >> testASharedDictionarysCopyIsADictionarySnapshot [
 { #category : #'tests - Kernel-Shared' }
 SharedCopyTest >> testTheOtherSharedFacilitiesRefuseCopy [
 	"A cache, a queue of either kind, a reference, a storage's control, a region and a write-once
-	cell refuse copy, a copy having no meaning for them (their class comments say why); deepCopy
-	answers each as itself (D174 (3)). SharedStorage, whose instances no application reaches,
-	defines the same refusal."
+	cell refuse copy, a copy having no meaning for them (their class comments say why): each class
+	of them defines or inherits a Kernel-Shared copy that signals shouldNotImplement's error, the
+	kernel having no class of its own for it. deepCopy answers each as itself (D174 (3)).
+	SharedStorage, whose instances no application reaches, defines the same refusal."
 	| facilities |
 	facilities := OrderedCollection new.
 	facilities
@@ -404,8 +510,26 @@ SharedCopyTest >> testTheOtherSharedFacilitiesRefuseCopy [
 		add: SharedRegion create;
 		add: (WriteOnce rule: [ 3 ]).
 	facilities do: [ :each |
-		self should: [ each copy ] raise: Error.
-		self assert: each deepCopy == each ].
+		| name |
+		name := (Behavior classOf: each) name.
+		self
+			assert: ((Behavior classOf: each) whichClassIncludesSelector: #copy) category
+				= #'Kernel-Shared'
+			description: 'the copy of ' , name , ' is no Kernel-Shared refusal'.
+		self
+			assert: (self refusalOf: [ each copy ])
+				= 'This message is not appropriate for this object'
+			description: name , ' does not refuse copy with shouldNotImplement'.
+		self
+			assert: each deepCopy == each
+			description: 'the deep copy of ' , name , ' is not itself' ].
 	self assert: (SharedStorage includesSelector: #copy).
 	self assert: (SharedStorage includesSelector: #deepCopyInto:)
+]
+
+{ #category : #support }
+SharedCopyTest >> refusalOf: aBlock [
+	"The text of the Error aBlock signals, or nil when it signals none."
+	aBlock on: Error do: [ :e | ^ e messageText ].
+	^ nil
 ]

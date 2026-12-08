@@ -47,9 +47,9 @@ SharedReference of one cell holding WriteOnce unbound, and rule, a SafeCallable 
 nil. A WriteOnce an application allocates itself is owned by the allocating process and crosses
 no boundary; one allocated inside a SharedRegion allocateDuring: is shared like a region-0 one.
 
-Copying (slice WS-K72, D178): copy is refused (shouldNotImplement) — my one binding is what I am
-for, and a second cell could bind another value; read value instead —, and deepCopy answers me, a
-facility of the shared domain (D174 (3))."
+Copying (slice WS-K72, D178): copy is refused (shouldNotImplement) — a shallow copy of me would
+share my cell, a second facade over the same one binding, and copy nothing; read value instead —,
+and deepCopy answers me, a facility of the shared domain (D174 (3))."
 Class {
 	#name : #WriteOnce,
 	#superclass : #IdentityObject,
@@ -169,8 +169,8 @@ WriteOnce >> printOn: aStream [
 
 { #category : #copying }
 WriteOnce >> copy [
-	"Refused (slice WS-K72, D178): a copy of me has no meaning — my one binding is what I am for,
-	and a second cell could bind another value; read value instead."
+	"Refused (slice WS-K72, D178): a copy of me has no meaning — a shallow copy would share my
+	cell, a second facade over the same one binding, and copy nothing; read value instead."
 	^ self shouldNotImplement
 ]
 

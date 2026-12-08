@@ -94,12 +94,6 @@ WeakIdentityKeyDictionary class >> new: capacity [
 	^ self basicNew setCapacity: (capacity max: 4) * 2
 ]
 
-{ #category : #accessing }
-WeakIdentityKeyDictionary >> capacity [
-	"The number of slots of my table."
-	^ slots size
-]
-
 { #category : #initialization }
 WeakIdentityKeyDictionary >> setCapacity: capacity [
 	"A fresh table of capacity empty slots (ADR-023 A.7)."
@@ -352,16 +346,37 @@ WeakIdentityKeyDictionary >> deepCopyInto: copies [
 	copy of each live entry's value at the deep copy of its key, stored afresh (D174 (3); slice
 	WS-L1a): a copied key has an identity hash of its own, so a slot-by-slot copy would leave its
 	entry where a probe for it never looks. The copied keys are held weakly, as mine are; copies
-	holds them until the deep copy is done. When another execution may write me (isShared), the
-	entries are those of my atomicCopy, one snapshot taken in a transaction (slice WS-K72, D178)."
-	| source copy |
-	source := self isShared ifTrue: [ self atomicCopy ] ifFalse: [ self ].
-	copy := source shallowCopy.
+	holds them until the deep copy is done."
+	| copy |
+	copy := self shallowCopy.
 	copies at: self put: copy.
-	copy setCapacity: source capacity.
-	source keysAndValuesDo: [ :key :value |
+	copy setCapacity: slots size.
+	self keysAndValuesDo: [ :key :value |
 		copy at: (key deepCopyIn: copies) put: (value deepCopyIn: copies) ].
 	^ copy
+]
+
+{ #category : #copying }
+WeakIdentityKeyDictionary >> deepCopySnapshotIn: copies [
+	"I am a shared dictionary's snapshot (atomicCopy), my table and its ephemerons my own
+	(postCopy): kept as I am when each live key and value is its own deep copy, else rebuilt from
+	their deep copies, each key placed by its own identity hash (HashedCollection >>
+	deepCopySnapshotIn:; slice WS-K72, D178)."
+	| source |
+	(self keepsEntriesInDeepCopy: copies) ifTrue: [ ^ self ].
+	source := self shallowCopy.
+	self setCapacity: slots size.
+	source keysAndValuesDo: [ :key :value |
+		self at: (key deepCopyIn: copies) put: (value deepCopyIn: copies) ]
+]
+
+{ #category : #copying }
+WeakIdentityKeyDictionary >> keepsEntriesInDeepCopy: copies [
+	"Whether each live key and value of mine is its own deep copy."
+	self keysAndValuesDo: [ :key :value |
+		((key deepCopyIn: copies) == key and: [ (value deepCopyIn: copies) == value ])
+			ifFalse: [ ^ false ] ].
+	^ true
 ]
 
 { #category : #printing }

@@ -86,12 +86,6 @@ WeakIdentitySet class >> new: capacity [
 	^ self basicNew setCapacity: (capacity max: 4) * 2
 ]
 
-{ #category : #accessing }
-WeakIdentitySet >> capacity [
-	"The number of slots of my table."
-	^ slots size
-]
-
 { #category : #initialization }
 WeakIdentitySet >> setCapacity: capacity [
 	"A fresh table of capacity empty slots (ADR-023 A.7)."
@@ -187,16 +181,25 @@ WeakIdentitySet >> deepCopyInto: copies [
 	"A WeakIdentitySet recorded in copies before my elements are visited, holding the deep copy of
 	each live element added afresh (D174 (3); slice WS-L1a): a copied element has an identity hash
 	of its own, so a slot-by-slot copy would leave it where a probe for it never looks. The copied
-	elements are held weakly, as mine are; copies holds them until the deep copy is done. When
-	another execution may write me (isShared), the elements are those of my atomicCopy, one
-	snapshot taken in a transaction (slice WS-K72, D178)."
-	| source copy |
-	source := self isShared ifTrue: [ self atomicCopy ] ifFalse: [ self ].
-	copy := source shallowCopy.
+	elements are held weakly, as mine are; copies holds them until the deep copy is done."
+	| copy |
+	copy := self shallowCopy.
 	copies at: self put: copy.
-	copy setCapacity: source capacity.
-	source do: [ :each | copy add: (each deepCopyIn: copies) ].
+	copy setCapacity: slots size.
+	self do: [ :each | copy add: (each deepCopyIn: copies) ].
 	^ copy
+]
+
+{ #category : #copying }
+WeakIdentitySet >> deepCopySnapshotIn: copies [
+	"I am a shared set's snapshot (atomicCopy), my WeakArray my own (postCopy): kept as I am when
+	each element is its own deep copy, else rebuilt from their deep copies, each placed by its own
+	identity hash (HashedCollection >> deepCopySnapshotIn:; slice WS-K72, D178)."
+	| source |
+	(self allSatisfy: [ :each | (each deepCopyIn: copies) == each ]) ifTrue: [ ^ self ].
+	source := self shallowCopy.
+	self setCapacity: slots size.
+	source do: [ :each | self add: (each deepCopyIn: copies) ]
 ]
 
 { #category : #private }

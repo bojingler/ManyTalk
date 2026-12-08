@@ -332,3 +332,13 @@ Dictionary >> deepCopyMembersInto: aDictionary in: copies [
 	self keysAndValuesDo: [ :key :value |
 		aDictionary at: (key deepCopyIn: copies) put: (value deepCopyIn: copies) ]
 ]
+
+{ #category : #copying }
+Dictionary >> keepsMembersInDeepCopy: copies [
+	"Whether each of my keys and values is its own deep copy (HashedCollection >>
+	deepCopySnapshotIn:)."
+	self keysAndValuesDo: [ :key :value |
+		((key deepCopyIn: copies) == key and: [ (value deepCopyIn: copies) == value ])
+			ifFalse: [ ^ false ] ].
+	^ true
+]

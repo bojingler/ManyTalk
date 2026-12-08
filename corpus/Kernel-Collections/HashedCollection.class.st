@@ -32,11 +32,6 @@ HashedCollection >> size [
 	^ tally
 ]
 
-{ #category : #accessing }
-HashedCollection >> capacity [
-	^ array size
-]
-
 { #category : #private }
 HashedCollection >> hashOf: anObject [
 	^ anObject hash
@@ -126,20 +121,39 @@ HashedCollection >> postCopy [
 { #category : #copying }
 HashedCollection >> deepCopyInto: copies [
 	"A new collection recorded in copies before my members are visited, holding their deep
-	copies, each placed by its own hash (a copied identity object hashes as itself, D174 (3)).
-	When another execution may write me (isShared), the members are those of my atomicCopy, one
-	snapshot taken in a transaction, the caller's own, and the deep copy runs over it outside the
-	transaction (slice WS-K72, D178)."
-	| source copy |
-	source := self isShared ifTrue: [ self atomicCopy ] ifFalse: [ self ].
-	copy := source shallowCopy.
+	copies, each placed by its own hash (a copied identity object hashes as itself, D174 (3))."
+	| copy |
+	copy := self shallowCopy.
 	copies at: self put: copy.
-	copy setCapacity: source capacity.
-	source deepCopyMembersInto: copy in: copies.
+	copy setCapacity: array size.
+	self deepCopyMembersInto: copy in: copies.
 	^ copy
 ]
 
 { #category : #copying }
 HashedCollection >> deepCopyMembersInto: aCollection in: copies [
 	self subclassResponsibility
+]
+
+{ #category : #copying }
+HashedCollection >> deepCopySnapshotIn: copies [
+	"I am a shared collection's snapshot (atomicCopy) or a part of one, my array my own (postCopy).
+	A shared collection holds no object of the caller's but a protocol object, which answers itself
+	(J.4, D174 (3)), so each member is mostly its own deep copy, and I am kept as I am. When one is
+	not — the shared receiver itself, whose copy I am, or what a class of its own answers —, I am
+	rebuilt from my members' deep copies, each placed by its own hash, as deepCopyInto: builds a
+	copy (slice WS-K72, D178)."
+	| source |
+	(self keepsMembersInDeepCopy: copies) ifTrue: [ ^ self ].
+	source := self shallowCopy.
+	self setCapacity: array size.
+	source deepCopyMembersInto: self in: copies
+]
+
+{ #category : #copying }
+HashedCollection >> keepsMembersInDeepCopy: copies [
+	"Whether each of my members is its own deep copy; deepCopyIn: records its answers, so a member
+	asked again is not copied again."
+	self do: [ :each | (each deepCopyIn: copies) == each ifFalse: [ ^ false ] ].
+	^ true
 ]

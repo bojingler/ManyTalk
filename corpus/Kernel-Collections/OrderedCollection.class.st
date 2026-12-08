@@ -285,6 +285,15 @@ OrderedCollection >> postCopy [
 	array := array shallowCopy
 ]
 
+{ #category : #copying }
+OrderedCollection >> deepCopySnapshotIn: copies [
+	"I am a shared collection's snapshot (atomicCopy) or a part of one: my array is my own, my
+	postCopy made it, so it is adopted — its elements replaced in place by their deep copies —
+	rather than copied again; then my other slots (slice WS-K72, D178)."
+	array deepCopyAdoptedIn: copies.
+	super deepCopySnapshotIn: copies
+]
+
 { #category : #converting }
 OrderedCollection >> asOrderedCollection [
 	^ self
