@@ -207,14 +207,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   countdown, then the shorter zero-overlap run. The evicted record's lesson goes to the workers'
   shared table for its method's next placement, its zero-overlap run included, in three new bits
   of the table's word. So three methods whose sends meet in one set still reach their
-  suppression, each after at most 44 zero-overlap attempts. A method that may never be a
-  candidate, a method whose shared lesson lasts and a worker that only observes an outcome take
-  a free way only. A countdown checks that its record is still its method's, and ends its entry's
-  candidacy when the record lasts. A record gone since the classification is placed afresh at the
-  candidacy, from the entry's byte rather than a second walk of the bytecodes. The measuring build
-  `level0-stats` counts the evictions in a last column, `evictions`. The `level0-bound` census's
-  case (a), a candidate method classified without a record, no longer occurs; it reports 0, and
-  `tools/level0_bound.py` no longer counts case (b) as lost.
+  suppression, each after at most 44 zero-overlap attempts on a worker. A method that may never
+  be a candidate, a method whose shared lesson lasts and a worker that only observes an outcome
+  take a free way only. A countdown checks that its record is still its method's, and ends its
+  entry's candidacy when the record lasts. A record gone since the classification is placed
+  afresh at the candidacy, from the entry's byte rather than a second walk of the bytecodes. The
+  measuring build `level0-stats` counts the evictions in a last column, `evictions`. The
+  `level0-bound` census's case (a), a candidate method classified without a record, no longer
+  occurs; it reports 0, and `tools/level0_bound.py` no longer counts case (b) as lost.
 
 ## [0.8.0] - 2026-12-07
 

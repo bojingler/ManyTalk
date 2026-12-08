@@ -7577,10 +7577,16 @@ report.
 - Methods that speculate profitably have no history, so they replace each other in a free way
   without an eviction. Each such placement at a candidacy costs a lookup, a placement and one load
   of the shared table, and walks no bytecodes.
-- The bound holds on one worker and with the shared table's words kept. A word another key
-  overwrites, a publication that gives up, or a reset loses a lesson or a run, which is learnt
-  again. A record placed on another worker takes a run published by this one; the workers learn
-  together, as for the exponent.
+- The bound holds per worker, with the shared table's words kept. A word another key overwrites,
+  a publication that gives up, or a reset loses a lesson or a run, which is learnt again. A record
+  placed on another worker takes a run published by this one; the workers learn together, as for
+  the exponent. Under the parallel executor the newest publication's run can also shrink a run
+  that another worker published longer, since the run is a count of consecutive observations and
+  not merged. That is advice as well: it can delay a suppression, never undo one, since the
+  exponent and the lasting bit are merged, never replaced, and each worker's records keep their
+  own runs.
+- An overlap ends the shared run as well (the re-review): a record without a history gives its
+  way without publishing, so the overlap publishes the run's end when the table holds a run.
 
 **Tests.** The following tests are new:
 
@@ -7598,6 +7604,8 @@ report.
   most the bound (43, 20 and 43 evictions in all), and none evicts afterwards. Without the run in
   the shared table none of them lasts.
 - `a_lasting_shared_lesson_and_an_observation_evict_no_record`, among `level0`'s unit tests.
+- `an_overlap_ends_the_shared_run_so_that_a_placement_does_not_bring_it_back`, among `level0`'s
+  unit tests.
 - `a_method_whose_predictor_set_other_methods_lessons_fill_is_still_a_candidate`, in
   `tests/level0.rs`. This test fills `slowPure:`'s set with two other methods' countdowns before
   its first send, whatever the class count, through the test hook

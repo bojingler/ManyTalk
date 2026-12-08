@@ -2022,7 +2022,8 @@ impl Interpreter {
     /// lesson merged in first (ADR-028 J.4 item 3) — or, for a worker that keeps no record of it
     /// (slice WS-K69), on the shared lesson alone, its zero-overlap run included. Publishes what
     /// changed: a record's exponent, lasting bit or sites' bit (its run reaches the shared table
-    /// at its eviction), or, without a record, the whole lesson. Answers the record's suppression
+    /// at its eviction) and an overlap that ends a run the table holds, or, without a record,
+    /// the whole lesson. Answers the record's suppression
     /// before and after and whether the lesson lengthened the back-off (`level0-stats`).
     fn level0_apply(
         &mut self,
@@ -2061,7 +2062,11 @@ impl Interpreter {
         let publish = match at {
             Some(at) => {
                 predictor.records[at] = record;
+                // An overlap ends the shared run too (the re-review of ff2c0495): a record
+                // without a history gives its way without publishing, and a run left in the
+                // table would come back at the method's next placement.
                 lesson.without_run() != taught.without_run()
+                    || (zero == Some(false) && shared.zero != 0)
             }
             None => lesson != taught,
         };
@@ -2376,6 +2381,7 @@ impl Interpreter {
             };
             if at.is_some() {
                 record.adopt(shared);
+                record.used = true;
             } else {
                 record.adopt_fresh(shared);
             }
@@ -3588,6 +3594,49 @@ mod tests {
             "the three did evict each other"
         );
         assert_eq!(late_evictions, 0, "no eviction once all three last");
+    }
+
+    #[test]
+    fn an_overlap_ends_the_shared_run_so_that_a_placement_does_not_bring_it_back() {
+        // The re-review of ff2c0495, finding 1: a record that adopted a shared run of 3 sees an
+        // overlap, which ends its run on this worker. A record without a history gives its way
+        // without publishing, so the overlap publishes the end of the run too; else the method's
+        // next placement adopted the run of 3 again, and its next zero-overlap observation
+        // backed it off at once.
+        let heap = small_heap();
+        let (mut interp, _) = predictor_bench(&heap);
+        let (class, selector, method) = (3, 41, 100);
+        let generation = interp.level0_predictor().generation;
+        let key = LessonKey::method(class, selector, method);
+        let lessons = |interp: &Interpreter| interp.world.level0_lessons().lesson(key, generation);
+        interp.world.level0_lessons().teach(
+            key,
+            Lesson {
+                zero: 3,
+                ..Lesson::default()
+            },
+            generation,
+        );
+        let summary = level0_summary_of_byte(CANDIDATE_BYTE);
+        let (at, _) = interp.level0_place_keyed(class, selector, method, summary, true);
+        let at = at.expect("an empty set");
+        assert_eq!(records(&mut interp)[at].zero, 3, "the run adopted");
+        let _ = interp.level0_apply(Some(at), class, selector, method, Some(false));
+        assert_eq!(records(&mut interp)[at].zero, 0);
+        assert_eq!(lessons(&interp).zero, 0, "the shared run ended as well");
+        assert!(!records(&mut interp)[at].has_history(), "a free way now");
+        // The way given to another method without a publication, then the method placed again.
+        records(&mut interp)[at] = PredictorRecord::default();
+        let (at, _) = interp.level0_place_keyed(class, selector, method, summary, true);
+        let at = at.expect("an empty way");
+        assert_eq!(records(&mut interp)[at].zero, 0, "no run comes back");
+        let _ = interp.level0_apply(Some(at), class, selector, method, Some(true));
+        let record = records(&mut interp)[at];
+        assert_eq!(
+            (record.k, record.zero),
+            (0, 1),
+            "one observation, no back-off"
+        );
     }
 
     #[test]
