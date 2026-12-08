@@ -4405,8 +4405,14 @@ times kept 72 028 entries; an extension and the commit validated each). Since sl
   did. A Level 0 chain logs with `UndoLog::try_log` (the review of the slice), which reserves the
   entry with `try_reserve` before it records, and the index's room only when that log builds or
   grows it, so a failed reservation records nothing and makes the store a barrier (ADR-028 B.4) and
-  a segment without a collision reserves no index; `UndoLog::try_reserve` reserves entries alone, as
-  before the slice.
+  a segment without a collision reserves no index. A stale or lagging index is built for one entry
+  more, so that the entry the log may add does not build it again at a power of two; debug builds
+  check a chain log's build against the room reserved and hold the build, and the entry's push, to
+  it with a `NoAllocZone`. `UndoLog::try_reserve`, whose one caller was the chain's store, is gone.
+  Tests (`attempt.rs`): two units of one way written in turn 100 000 times keeping two entries, a
+  collection and an append leaving each unit logged once, a chain log reserving the index only when
+  it needs it, also after a collection and an append — leaving out any one reservation fails them
+  —, and the home's spread over one way's keys.
 - Tests (`tm.rs`): WS-K70's forcing tests of a colliding pair for a member past 2^20 reads and for
   an outer attempt — passing now, their pairs searched under the new key —, a scan of N cells P
   times keeping N entries for N = 64, 65, 100 and 1 000 in an outer attempt and a member, the key's
@@ -4427,6 +4433,7 @@ times kept 72 028 entries; an extension and the commit validated each). Since sl
   read no shared location, so they pay no fill. A broader Level 0 chain's owned store
   (`AttemptAccess<true>::write_owned`, the chain kinds of `tools/level0_diff.py`, `--reference
   --level0=broad`): 350, 664 and 637 for the common stores before the slice, 376, 676 and 649 with
-  `UndoLog::try_reserve` reserving the index at every store, 334, 648 and 621 with `try_log` (the
-  review) — the entry's reservation and the log inlined, the index's reserved only when a log needs
-  it; the `InAttempt` column's store over the chain's record likewise, 353 → 379 → 338.
+  the index reserved at every store (`UndoLog::try_reserve`, since gone), 334, 648 and 621 with
+  `try_log` (the review) — the entry's reservation and the log inlined, the index's reserved only
+  when a log needs it; the `InAttempt` column's store over the chain's record likewise, 353 → 379 →
+  338.

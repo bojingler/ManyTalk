@@ -205,6 +205,13 @@ const fn undo_home(key: u64, bits: u32) -> usize {
     ((key << 6) >> (64 - bits)) as usize
 }
 
+/// In debug builds, a `NoAllocZone` while `FALLIBLE`: [`UndoLog::try_log`]'s changes after their
+/// reservations allocate nothing (ADR-028 B.4; the review of slice WS-K71).
+#[cfg(debug_assertions)]
+fn reserved_zone<const FALLIBLE: bool>() -> Option<mt_core::no_alloc::NoAllocZone> {
+    FALLIBLE.then(mt_core::no_alloc::NoAllocZone::enter)
+}
+
 /// The way of the filter that `(identity hash, unit)` maps to: the top six bits of its
 /// [`undo_key`].
 #[cfg(test)]
@@ -361,9 +368,12 @@ impl UndoLog {
 
     /// [`log`](Self::log)'s and [`try_log`](Self::try_log)'s miss outside the common path: the
     /// index asked when it holds the entries — built first when it is stale, the appended
-    /// entries entered first when it lags —, or the unit unlogged and logged, displacing the
-    /// way's location, which builds the index. `FALLIBLE` (`try_log`) reserves every growth with
-    /// `try_reserve` before the first change, so that an error leaves nothing recorded.
+    /// entries entered first when it lags, either sized for one entry more, so that the entry
+    /// this log may add does not build it again at a power of two —, or the unit unlogged and
+    /// logged, displacing the way's location, which builds the index. `FALLIBLE` (`try_log`)
+    /// reserves every growth with `try_reserve` before the change it serves, so that an error
+    /// leaves nothing recorded; debug builds hold the entry's push and every build to that with a
+    /// `NoAllocZone` and the build to its room with a check first (the review of slice WS-K71).
     #[inline(never)]
     fn log_missed<const FALLIBLE: bool>(
         &mut self,
@@ -376,12 +386,12 @@ impl UndoLog {
         let since = self.entries.len() - self.floor;
         match self.dedup {
             UndoDedup::Stale => {
-                self.index_room::<FALLIBLE>(since)?;
-                self.build(hash);
+                self.index_room::<FALLIBLE>(since + 1)?;
+                self.build::<FALLIBLE>(hash, since + 1);
             }
             UndoDedup::Indexed if self.indexed < self.entries.len() => {
-                self.index_room::<FALLIBLE>(since)?;
-                self.catch_up(hash);
+                self.index_room::<FALLIBLE>(since + 1)?;
+                self.catch_up::<FALLIBLE>(hash, since + 1);
             }
             _ => {}
         }
@@ -397,7 +407,11 @@ impl UndoLog {
                 self.index_room::<true>(since + 1)?;
             }
         }
-        self.entries.push(UndoEntry { location, old });
+        {
+            #[cfg(debug_assertions)]
+            let _zone = reserved_zone::<FALLIBLE>();
+            self.entries.push(UndoEntry { location, old });
+        }
         self.filter[way] = Some(location);
         match self.dedup {
             UndoDedup::Filter if !displaces => {}
@@ -405,7 +419,7 @@ impl UndoLog {
                 self.insert(key, n);
                 self.indexed = n + 1;
             }
-            _ => self.build(hash),
+            _ => self.build::<FALLIBLE>(hash, since + 1),
         }
         Ok(true)
     }
@@ -423,17 +437,6 @@ impl UndoLog {
             }
         }
         Ok(())
-    }
-
-    /// Makes room for `additional` more entries, growing with `try_reserve` (ADR-028 B.4, F.1;
-    /// slice WS-L2.4). Nothing when the capacity suffices. The exact index is not reserved here:
-    /// broader Level 0's chain logs with [`try_log`](Self::try_log), which reserves the index only
-    /// when that log needs it (the review of slice WS-K71).
-    pub fn try_reserve(
-        &mut self,
-        additional: usize,
-    ) -> Result<(), std::collections::TryReserveError> {
-        self.entries.try_reserve(additional)
     }
 
     /// Empties the log and its filter, keeping the capacity (a commit, a rollback;
@@ -511,24 +514,33 @@ impl UndoLog {
         }
     }
 
-    /// Builds the index over the entries from the floor on, each keyed by its object's identity
-    /// hash, which `hash` answers, and its unit. Allocates only to grow the index, within what
-    /// [`try_log`](Self::try_log) reserved for a Level 0 chain.
-    fn build(&mut self, hash: &dyn Fn(Oop) -> u32) {
-        let size = undo_index_slots(self.entries.len() - self.floor);
+    /// Builds the index, sized for `count` entries — those from the floor on, or one more —, over
+    /// the entries from the floor on, each keyed by its object's identity hash, which `hash`
+    /// answers, and its unit. Allocates only to grow the index: `FALLIBLE`
+    /// ([`try_log`](Self::try_log)) never, in the room it reserved — checked, and then held to
+    /// it by a `NoAllocZone`, in debug builds.
+    fn build<const FALLIBLE: bool>(&mut self, hash: &dyn Fn(Oop) -> u32, count: usize) {
+        debug_assert!(count >= self.entries.len() - self.floor);
+        let size = undo_index_slots(count);
+        debug_assert!(
+            !FALLIBLE || self.index.capacity() >= size,
+            "try_log reserved the index's room"
+        );
+        #[cfg(debug_assertions)]
+        let _zone = reserved_zone::<FALLIBLE>();
         self.index.clear();
         self.index.resize(size, UNDO_EMPTY);
         self.bits = size.trailing_zeros();
         self.indexed = self.floor;
         self.dedup = UndoDedup::Indexed;
-        self.catch_up(hash);
+        self.catch_up::<FALLIBLE>(hash, count);
     }
 
-    /// Enters the entries from `indexed` on into the index, or builds it afresh when they would
-    /// fill it past half.
-    fn catch_up(&mut self, hash: &dyn Fn(Oop) -> u32) {
-        if 2 * (self.entries.len() - self.floor) > self.index.len() {
-            return self.build(hash);
+    /// Enters the entries from `indexed` on into the index, or builds it afresh, sized for
+    /// `count` entries, when that many would fill it past half.
+    fn catch_up<const FALLIBLE: bool>(&mut self, hash: &dyn Fn(Oop) -> u32, count: usize) {
+        if 2 * count > self.index.len() {
+            return self.build::<FALLIBLE>(hash, count);
         }
         for k in self.indexed..self.entries.len() {
             let location = self.entries[k].location;
@@ -1903,6 +1915,89 @@ mod tests {
         assert_eq!(chain.entries(), plain.entries());
         assert_eq!(chain.len(), 102);
         assert_eq!(chain.index.len(), 256, "grown past 64 entries");
+    }
+
+    #[test]
+    fn a_chain_log_reserves_the_index_after_a_collection_and_an_append() {
+        // The review of slice WS-K71: try_log reserves the index that a stale log builds — after
+        // a collection during a chain (`trace`) — and the room that a lagging one grows into —
+        // after an established member's entries (`append`) —, each before its change. Debug
+        // builds hold every change after its reservation to it, with a NoAllocZone and a check
+        // of the index's capacity, so that a reservation left out fails here.
+        let units = |object: i64, n: usize| {
+            (0..n).map(move |slot| Location::Slot {
+                object: int(object),
+                slot,
+            })
+        };
+        let both = |chain: &mut UndoLog, plain: &mut UndoLog, unit: Location, n: i64| {
+            let old = Undone::Oop(int(n));
+            let logged = chain.try_log(unit, old, hash);
+            assert_eq!(logged, Ok(plain.log(unit, old, hash)), "write {n}");
+        };
+        let (mut chain, mut plain) = (UndoLog::new(), UndoLog::new());
+        for (n, unit) in units(14, 8).enumerate() {
+            both(&mut chain, &mut plain, unit, n as i64);
+        }
+        assert_eq!(
+            (chain.dedup, chain.index.capacity()),
+            (UndoDedup::Filter, 0)
+        );
+        chain.trace(&mut |_| {});
+        plain.trace(&mut |_| {});
+        assert_eq!(chain.dedup, UndoDedup::Stale);
+        let first = units(14, 1).next().unwrap();
+        both(&mut chain, &mut plain, first, 100);
+        assert_eq!(
+            (chain.dedup, chain.index.len()),
+            (UndoDedup::Indexed, 32),
+            "the stale index built in the room reserved"
+        );
+        let mut member = UndoLog::new();
+        for (n, unit) in units(15, 40).enumerate() {
+            assert!(member.log(unit, Undone::Oop(int(n as i64)), hash));
+        }
+        chain.append(member.entries());
+        plain.append(member.entries());
+        assert_eq!((chain.len(), chain.indexed), (48, 8));
+        let last = units(15, 40).next_back().unwrap();
+        both(&mut chain, &mut plain, last, 200);
+        assert_eq!(
+            (chain.index.len(), chain.indexed),
+            (128, 48),
+            "the lagging index grown in the room reserved, for one entry more"
+        );
+        chain.trace(&mut |_| {});
+        plain.trace(&mut |_| {});
+        assert_eq!(chain.dedup, UndoDedup::Indexed, "an index survives");
+        for (n, unit) in units(14, 8).chain(units(16, 30)).enumerate() {
+            both(&mut chain, &mut plain, unit, 300 + n as i64);
+        }
+        assert_eq!(chain.entries(), plain.entries());
+        assert_eq!(chain.len(), 78);
+        assert_eq!(chain.index.len(), 256, "grown past 64 entries");
+    }
+
+    #[test]
+    fn the_undo_index_home_spreads_the_keys_of_one_way() {
+        // The review of slice WS-K71, as the read set's: an undo index slot's home is taken from
+        // the key's bits below the way's six, so keys sharing a way spread over the index. 4 096
+        // slots of one object put about 64 keys in each way; their homes in UNDO_INDEX_MIN's 32
+        // slots and in 64 are many.
+        for bits in [5, 6] {
+            let mut homes = vec![std::collections::BTreeSet::new(); UNDO_FILTER_WAYS];
+            for slot in 0..4096 {
+                let key = undo_key(hash(int(10)), slot);
+                homes[(key >> 58) as usize].insert(undo_home(key, bits));
+            }
+            for (way, homes) in homes.iter().enumerate() {
+                assert!(
+                    homes.len() >= 8,
+                    "way {way}, {} slots: {homes:?}",
+                    1 << bits
+                );
+            }
+        }
     }
 
     #[test]

@@ -1819,9 +1819,11 @@ impl<'a> Tx<'a> {
         self.reads
             .reserve(key, limit)
             .map_err(ModeFault::Conflict)?;
-        // From `rv := s` on nothing allocates (F.6): the record takes the room just reserved, an
-        // index it builds or grows included — debug builds enter a `NoAllocZone` to hold it to
-        // that (the review of slice WS-K71).
+        // `rv := s` and the record allocate nothing (F.6): the record takes the room just
+        // reserved, an index it builds or grows included — debug builds hold it to that with a
+        // `NoAllocZone` that ends with `accept` (the review of slice WS-K71). A candidate's datum
+        // (`witnessed`) then takes its room with `try_reserve`; a failed one leaves the witness
+        // exhausted, the candidate's speculation lost (F.6), never an allocator failure.
         #[cfg(debug_assertions)]
         let _zone = mt_core::no_alloc::NoAllocZone::enter();
         *self.rv = sample;

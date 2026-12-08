@@ -302,7 +302,7 @@ Each is recorded in the documents for the stream that next works there:
 - **The witness datum filter:** a candidate's witness log deduplicates its datums through a 64-way
   direct-mapped filter keyed on the object's address and the datum (`tm::WitnessEntry::way`), the
   pattern WS-K71 replaced in the read set. A candidate that re-scans more than 64 locations takes
-  an entry at most re-reads, fills `WITNESS_ENTRIES` (2^16) after about 65 000 reads and re-runs as
+  a new entry at most of its re-reads, fills `WITNESS_ENTRIES` (2^16) after about 65 000 reads and re-runs as
   the head at its turn: speculation lost, never a failure (ADR-020 F.6 and its amendment of
   WS-K71). The read set's exact index does not carry over directly — the filter keys on addresses,
   which a collection moves, and holds datums, not versions —, so an exact index of its own, keyed
