@@ -669,3 +669,22 @@ WeakIdentityKeyDictionaryTest >> testStrongInsideATransactionAndInASharedRegion 
 	RuntimeDiagnostics collectGarbage.
 	self assert: sharedDictionary size equals: 2
 ]
+
+{ #category : #tests }
+WeakIdentityKeyDictionaryTest >> testTheDerivedOperationsWorkOnTheValues [
+	"Slice WS-L1c: as Dictionary's, flatCollect:, groupedBy:, union: and intersection: work on a
+	strong snapshot of the live values and answer Arrays; asDictionary answers an
+	IdentityDictionary of the live entries."
+	| a b dictionary snapshot |
+	a := WeakElementFixture number: 1.
+	b := WeakElementFixture number: 2.
+	dictionary := WeakIdentityKeyDictionary new.
+	dictionary at: a put: 10; at: b put: 20.
+	self assert: #(10 20 30) equals: (dictionary union: #(30 10)) sorted.
+	self assert: #(20) equals: (dictionary intersection: #(20 40)).
+	self assert: #(10 11 20 21) equals: (dictionary flatCollect: [ :each | Array with: each with: each + 1 ]) sorted.
+	self assert: #(10 20) equals: ((dictionary groupedBy: [ :each | each > 5 ]) at: true) sorted.
+	snapshot := dictionary asDictionary.
+	self assert: IdentityDictionary equals: snapshot class.
+	self assert: 20 equals: (snapshot at: b)
+]

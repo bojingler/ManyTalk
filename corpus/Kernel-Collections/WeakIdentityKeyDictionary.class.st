@@ -273,6 +273,38 @@ WeakIdentityKeyDictionary >> do: aBlock [
 ]
 
 { #category : #enumerating }
+WeakIdentityKeyDictionary >> flatCollect: aBlock [
+	"Dictionary's (slice WS-L1c): over a strong snapshot of the live values, an Array."
+	^ self values flatCollect: aBlock
+]
+
+{ #category : #enumerating }
+WeakIdentityKeyDictionary >> groupedBy: aBlock [
+	"Dictionary's (slice WS-L1c): the live values grouped, each group an Array."
+	^ self values groupedBy: aBlock
+]
+
+{ #category : #'set operations' }
+WeakIdentityKeyDictionary >> union: aCollection [
+	"Dictionary's (slice WS-L1c): the live values and then aCollection's elements, each once, an
+	Array."
+	^ self values union: aCollection
+]
+
+{ #category : #'set operations' }
+WeakIdentityKeyDictionary >> intersection: aCollection [
+	"Dictionary's (slice WS-L1c): the live values aCollection includes, each once, an Array."
+	^ self values intersection: aCollection
+]
+
+{ #category : #converting }
+WeakIdentityKeyDictionary >> asDictionary [
+	"A strong snapshot (ADR-023 A.4 item 4): an IdentityDictionary of the live entries, as
+	collect: answers one."
+	^ self collect: [ :each | each ]
+]
+
+{ #category : #enumerating }
 WeakIdentityKeyDictionary >> collect: aBlock [
 	"A strong snapshot (ADR-023 A.4 item 4): an IdentityDictionary from each live key to aBlock's
 	value for its value."

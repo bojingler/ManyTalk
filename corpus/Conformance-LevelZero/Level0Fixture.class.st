@@ -22,6 +22,9 @@ predictor first admits a method (H.2). Class side — a class receiver, admitted
 - sumTo:thenDatumOf: aFixture, sumTo: and then aFixture's datum — no candidate under H.2's cost
   hint (three sends, no loop), so it runs inline; the guarded candidate of the same name, every
   attempt of it a guard's drop after its loop, is Level0Kernels' (the thrashing workloads');
+- libraryHotPathsOf: anInteger, slice WS-L1c's hot paths by a loop — String >> , through the
+  builder's primitives, SortedCollection >> add: and Bag >> add: on objects of its own —, answered
+  as { text size. sorted residues. occurrences } (Level0LibraryTest);
 - slowPure: anInteger, anInteger itself after a loop of its own over 2000: the callee of broader
   Level 0's tests (ADR-028 D.7's Level0Fixture slowPure: 1), whose attempt runs long enough for
   its segment to run on beside it and answers a value the test can predict.
@@ -51,6 +54,23 @@ Level0Fixture class >> sumTo: anInteger [
 	sum := 0.
 	1 to: anInteger do: [ :i | sum := sum + i ].
 	^ sum
+]
+
+{ #category : #pure }
+Level0Fixture class >> libraryHotPathsOf: anInteger [
+	"Slice WS-L1c's hot paths inside an attempt: anInteger rounds of String >> , through the
+	builder's primitives (WS-K68), SortedCollection >> add:'s binary search and insertion, and
+	Bag >> add:'s count, every object the attempt's own: { the text's size. the sorted residues.
+	how often 1 occurs among the residues modulo 3 }."
+	| var text sorted bag |
+	text := ''.
+	sorted := SortedCollection new.
+	bag := Bag new.
+	1 to: anInteger do: [ :i |
+		text := text , 'ab'.
+		sorted add: i \\ 7.
+		bag add: i \\ 3 ].
+	^ Array with: text size with: sorted asArray with: (bag occurrencesOf: 1)
 ]
 
 { #category : #pure }

@@ -53,6 +53,56 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   refused: seed it first (`Random seedDefault:`).
 - **`Point`** (`Kernel-Values`; D174 (7)): a value class made by `Number >> @` (`3@4`), equal and
   hashed by its coordinates, with `+ - * /`, `dist:` and the printString `3@4`.
+- **`Bag`, `SortedCollection` and `Stack`** (`Kernel-Collections`; slice WS-L1c, D168, compatibility
+  row 19): owned identity collections, whose updates an aborted attempt rolls back. `Bag` is ANSI's
+  `<Bag>` and its factory, counting occurrences by `=` and `hash`, equal elements as occurrences
+  of the first added (`add:withOccurrences:`, `occurrencesOf:`, one occurrence removed at a
+  time, `collect:` a `Bag`). `SortedCollection` is
+  ANSI's, a subclass of `OrderedCollection` kept in its sort block's order (`<=` by default): `add:`
+  inserts by a binary search after the elements the block lets precede it, so equal elements keep
+  their adding order; `sortBlock:` re-sorts; `at:put:`, `addFirst:`, `addLast:` and every
+  positional add are refused; `select:`, `copyFrom:to:`, `,` and the `copyReplace…` refinements
+  answer a `SortedCollection` with the same block, `collect:` and `reverse` an
+  `OrderedCollection`. `Stack` is Pharo's: `push:`, `pop`, `top`, `do:` from the top down.
+- **The everyday collection, string and stream protocol of the library audit's L1c table** (slice
+  WS-L1c; D174). `Collection`, and `ValueSequence` for the values: `ifEmpty:`, `ifNotEmpty:`,
+  `ifEmpty:ifNotEmpty:`, `isNotEmpty`, `includesAll:`, `includesAny:`, `detect:ifFound:(ifNone:)`,
+  `collect:thenSelect:`, `select:thenCollect:`, `flatCollect:`, `flattened`, `groupedBy:`, `fold:`,
+  `reduce:`, `sum`, `sum:`, `detectSum:`, `max`, `min`, `detectMax:`, `detectMin:`, `average`,
+  `difference:`, `intersection:`, `union:`, `asBag`, `asByteArray`, `asSortedCollection(:)`,
+  `asDictionary`, `rehash`, `with:with:with:with:`; on the values also `occurrencesOf:`,
+  `anyOne`, `sorted`, `sorted:` (a sequence of the species: `'hello' sorted` is `'ehllo'`).
+  `SequenceableCollection` and `ValueSequence`: ANSI's `at:ifAbsent:`, `after:`, `before:`,
+  `findFirst:`, `findLast:`, `from:to:do:`, `from:to:keysAndValuesDo:`, `indexOf:ifAbsent:`,
+  `indexOfSubCollection:startingAt:(ifAbsent:)`, `copyReplaceAll:with:`,
+  `copyReplaceFrom:to:with:`, `copyReplaceFrom:to:withObject:`, `copyReplacing:withObject:`,
+  `copyWithout:`, `reverse`, `with:do:`, and Pharo's `withIndexDo:`, `withIndexCollect:`,
+  `collectWithIndex:`, `pairsDo:`, `first:`, `last:`, `allButFirst:`, `allButLast:`, `copyUpTo:`,
+  `copyAfter:`, `copyUpToLast:`, `copyAfterLast:`, `copyReplacing:with:`; on `Array` and
+  `OrderedCollection` `atAll:put:`, `atAllPut:`, `replaceFrom:to:with:`,
+  `replaceFrom:to:withObject:`. `OrderedCollection`: `add:after:`, `add:afterIndex:`,
+  `add:before:`, `addAll:after:`, `addAll:afterIndex:`, `addAll:before:`, `addAll:beforeIndex:`,
+  `addAllFirst:`, `addAllLast:` (each insertion moves the elements after it once),
+  `removeAtIndex:`, `removeFirst:`, `removeLast:`. `Dictionary`: `keyAtValue:`, `removeAllKeys:`,
+  `removeAllKeys:ifAbsent:`, `at:ifPresent:ifAbsent:`, `keysSortedSafely`, `keysAndValuesRemove:`,
+  `newFrom:`; a dictionary's `flatCollect:`, `groupedBy:`, `union:` and `intersection:` work on its
+  values and answer Arrays (`WeakIdentityKeyDictionary`'s too). `String`: `between:and:`, `max:`, `min:`, `subStrings:`, `subStrings`, `lines`,
+  `tokensBasedOn:`, `trimBoth`, `trimSeparators`, `includesSubstring:caseSensitive:`,
+  `startsWith:`, `format:` (`{1}`, `{name}`), `join:`, `capitalized`, `match:` (`*` and `#`,
+  ignoring case), `padLeftTo:`, `writeStream`; `String class >> lf`, `crlf`, `with:with:` to
+  `with:with:with:with:`, `new:withAll:` (also `Array`'s), `streamContents:`; `ByteArray class >>
+  with:` to `with:with:with:with:`. Streams: `Stream >> nextLine`, `nextMatchFor:`, `skipTo:`,
+  `upToAll:`; `PositionableStream >> close`; `WriteStream >> flush`, `lf`, `space:`, `tab:` (and
+  `StringBuilder`'s); `WriteStream class >> with:` and `ReadWriteStream class >> with:` (writing
+  after the sequence's elements); `TranscriptStream >> endEntry`. ASCII case and separators until
+  M10 (D168).
+- **Text write streams over strings answer a `StringBuilder`** (D174 (6); slice WS-L1c):
+  `WriteStream on: String new`, `WriteStream with: 'abc'` (seeded), `String new writeStream` and
+  `String class >> streamContents:` give a builder, whose `contents` is the finished `String`;
+  `WriteStream on:` a builder answers it emptied. `ReadWriteStream on:` and `with:` a `String`
+  answer a `TextReadWriteStream`, an owned stream over the characters that reads back as Pharo's
+  does (the seed kept, `reset` reading from the start, `contents`, `upTo:` and `upToEnd` Strings),
+  and refuse a `StringBuilder`, which does not read back, with `InvalidArgument`.
 - Compatibility rows 42 to 49 (the audit's P3 to P10); rows 10 and 12 now `kernel`.
 - `docs/library-audit.md`, round L's audit (slice WS-L0; D168): the corpus against the public ANSI
   draft's protocols, selector by selector — 522 entries of 93 protocols, 291 present, 20 different
@@ -105,9 +155,28 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **`RuntimeDiagnostics seed` answers a LargeInteger for a `--seed` of 2^62 or more** (slice
   WS-L1a; `schedulerSeed`), where it failed, and with it the seeding of every test.
 
-- `docs/compatibility-plan.md`: row 19 plans `SortedCollection`, `asSortedCollection` and
-  `asSortedCollection:` for the kernel in slice L1c (D168), in-place `sort:` staying the parcel's;
-  the plan links the library audit.
+- **`Dictionary >> collect:` answers a dictionary with the same keys** (D174 (5); slice WS-L1c), as
+  ANSI's and Pharo's; it answered an `OrderedCollection` of the results, which `values collect:`
+  answers now.
+- **`String >> ,` costs a constant number of steps, `ByteArray >> ,` 16 a byte** (slice WS-K68 in
+  WS-L1c). Two strings join through the builder's primitives: 64 interpreter steps for 100 000
+  and 3 characters, where `ValueSequence >> ,` took 10 540 147 (105.4 a character, through an
+  `OrderedCollection` and a second builder). Two byte arrays join through a `ByteBuffer` of the
+  joint size: 1 600 144 steps for 100 003 bytes (16.0 a byte), where they took 11 840 192
+  (118.4); a constant cost waits for TESSERA's ByteBuffer copy primitives. An empty side answers
+  the other (a `String` for a `Symbol`). Step counts of the interpreter's statistics build, not
+  timed.
+- **`SharedDictionary >> collect:` answers an owned dictionary with the same keys** (slice WS-L1c),
+  as `Dictionary >> collect:` does; it answered an `OrderedCollection` of the results.
+- **A project's extension of a kernel collection named like one of L1c's selectors is now an
+  override** (slice WS-L1c): `sum`, `max`, `detectMax:`, `ifEmpty:`, `ifNotEmpty:`,
+  `copyReplaceAll:with:`, `join:`, `format:`, `lines` and the rest of the audit's L1c table are
+  the kernel's, so `save_method` refuses an extension of that name, which the converting skill
+  once suggested writing, as it refuses every override of a kernel method: delete it and use the
+  kernel's.
+- `docs/compatibility-plan.md`: row 19 names `SortedCollection`, `asSortedCollection` and
+  `asSortedCollection:` the kernel's since slice WS-L1c (D168), in-place `sort:` staying the
+  parcel's; rows 1 and 14 follow slice WS-L1c; the plan links the library audit.
 
 ### Fixed
 
@@ -115,6 +184,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   VisualWorks; it answered an `Integer` (slice WS-L1a).
 - `//`, `\\`, `quo:` and `rem:` signal `ZeroDivide` for a float zero divisor, as for an integer
   zero; they raised a plain `Error` (`cannot truncate Infinity`) (slice WS-L1a).
+- `Dictionary >> addAll:` and `Dictionary class >> withAll:` take a dictionary, storing its keys
+  and values (ANSI); they failed, adding the values as Associations (slice WS-L1c).
+- `String >> asNumber` reads every numeric literal through `Number class >> readFrom:`
+  (`'3.14' asNumber` is `3.14`, `'16rFF' asNumber` 255); it read an Integer's digits only and
+  answered 3 (slice WS-L1c). A scaled decimal (`'1.50s2'`) answers nil until slice WS-L1a2.
+- `WriteStream on: StringBuilder new`, `WriteStream on: String new` and
+  `ReadWriteStream on: String new` failed once written to; the first two answer a builder now
+  (D174 (6)), the third a `TextReadWriteStream` (slice WS-L1c).
 
 ## [0.8.0] - 2026-12-07
 

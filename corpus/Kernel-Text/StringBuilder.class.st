@@ -3,7 +3,16 @@ immutable String (spec §1.3, §33.1). I am an owned identity object; contents c
 String value and leaves me usable. I accept the character-sink protocol that printOn: methods
 write to (nextPut:, nextPutAll:, print:, display:, <<, cr, tab, space), so printString is a
 builder round trip. Characters are stored UTF-8 encoded in a ByteBuffer that grows by
-replacement; the primitives keep the encoding in the runtime."
+replacement; the primitives keep the encoding in the runtime.
+
+I am the text write stream (decision 6 of the library audit, D174 (6); slice WS-L1c): a String is
+a value, so String >> writeStream, String class >> streamContents: and WriteStream on: and with:
+a String answer a builder — empty, or holding the String's characters where the form appends to
+it —, and WriteStream on: a builder answers the builder itself, emptied. I have a write stream's
+protocol for it (space:, tab:, lf, flush, close besides the sink's); reset empties me, as a
+classic WriteStream's reset and contents forget what was written. I am no read stream: a
+ReadWriteStream over a String is a TextReadWriteStream, which reads back, and ReadWriteStream
+refuses a builder."
 Class {
 	#name : #StringBuilder,
 	#superclass : #IdentityObject,
@@ -85,6 +94,30 @@ StringBuilder >> tab [
 { #category : #writing }
 StringBuilder >> space [
 	self nextPut: Character space
+]
+
+{ #category : #writing }
+StringBuilder >> space: anInteger [
+	"Append anInteger spaces (a WriteStream's protocol, Pharo's)."
+	anInteger timesRepeat: [ self space ]
+]
+
+{ #category : #writing }
+StringBuilder >> tab: anInteger [
+	"Append anInteger tabs (a WriteStream's protocol, Pharo's)."
+	anInteger timesRepeat: [ self tab ]
+]
+
+{ #category : #writing }
+StringBuilder >> flush [
+	"Nothing to write out: everything written is in me (ANSI's <puttableStream>)."
+	^ self
+]
+
+{ #category : #writing }
+StringBuilder >> close [
+	"Nothing to release (ANSI's <sequencedStream>): I stay usable."
+	^ self
 ]
 
 { #category : #writing }

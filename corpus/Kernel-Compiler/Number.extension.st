@@ -19,6 +19,8 @@ Number class >> readFrom: aStringOrStream [
 	parts := NumberParts scanBytes: text asByteArray from: 0 ifInvalid: [ :message :errorStart :errorEnd |
 		stream position: start.
 		^ InvalidArgument signal: 'no number to read: ' , message ].
+	"A scaled decimal ('1.50s2') is refused here, and so String >> asNumber answers nil for one,
+	until slice WS-L1a2 builds ScaledDecimal; this is the one place to lift (slice WS-L1c)."
 	parts kind == #scaledDecimal ifTrue: [
 		stream position: start.
 		^ InvalidArgument signal: 'no number to read: a scaled decimal' ].

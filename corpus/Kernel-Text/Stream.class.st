@@ -95,6 +95,65 @@ Stream >> contents [
 ]
 
 { #category : #reading }
+Stream >> nextLine [
+	"The elements up to the next line end — a carriage return, a line feed or the two together —,
+	which is consumed and not answered; the rest when no line end follows; nil at the end
+	(Pharo's). A new sequence built by contentsSpecies."
+	| elements var element |
+	self atEnd ifTrue: [ ^ nil ].
+	elements := OrderedCollection new.
+	[ self atEnd ] whileFalse: [
+		element := self next.
+		element = Character lf ifTrue: [ ^ self contentsSpecies withAll: elements ].
+		element = Character cr ifTrue: [
+			self peekFor: Character lf.
+			^ self contentsSpecies withAll: elements ].
+		elements add: element ].
+	^ self contentsSpecies withAll: elements
+]
+
+{ #category : #reading }
+Stream >> nextMatchFor: anObject [
+	"Consume the next element and answer whether it is = anObject (ANSI)."
+	^ self next = anObject
+]
+
+{ #category : #reading }
+Stream >> skipTo: anObject [
+	"Consume the elements up to and including the next one = anObject and answer true, or all of
+	them and answer false when none is (ANSI)."
+	[ self atEnd ] whileFalse: [ self next = anObject ifTrue: [ ^ true ] ].
+	^ false
+]
+
+{ #category : #reading }
+Stream >> upToAll: aSubCollection [
+	"The elements up to but excluding the next occurrence of aSubCollection's elements in a row,
+	which are consumed too; the rest of the stream when they do not occur; none for an empty
+	aSubCollection (Pharo's). A new sequence built by contentsSpecies."
+	| elements |
+	elements := OrderedCollection new.
+	aSubCollection isEmpty ifTrue: [ ^ self contentsSpecies withAll: elements ].
+	[ self atEnd ] whileFalse: [
+		elements addLast: self next.
+		(self buffer: elements endsWith: aSubCollection) ifTrue: [
+			aSubCollection size timesRepeat: [ elements removeLast ].
+			^ self contentsSpecies withAll: elements ] ].
+	^ self contentsSpecies withAll: elements
+]
+
+{ #category : #private }
+Stream >> buffer: elements endsWith: aSubCollection [
+	"Whether the OrderedCollection elements ends with aSubCollection's elements."
+	| offset |
+	offset := elements size - aSubCollection size.
+	offset < 0 ifTrue: [ ^ false ].
+	1 to: aSubCollection size do: [ :index |
+		(elements at: offset + index) = (aSubCollection at: index) ifFalse: [ ^ false ] ].
+	^ true
+]
+
+{ #category : #reading }
 Stream >> skipSeparators [
 	"Consume the leading separator Characters."
 	[ self atEnd not and: [ self peek isSeparator ] ] whileTrue: [ self next ]
