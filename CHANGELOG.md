@@ -7,6 +7,48 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- `docs/library-audit.md`, round L's audit (slice WS-L0; D168): the corpus against the public ANSI
+  draft's protocols, selector by selector — 522 entries of 93 protocols, 291 present, 20 different
+  and 211 missing —, and against 245 everyday selectors of Pharo 12 and VisualWorks 7.x — 97
+  present, 5 different, 143 missing —; the defects met on the way (among them a non-resumable
+  `ZeroDivide`, `//` and `rem:` by a float zero raising a plain `Error`, and
+  `WriteStream on: StringBuilder new` failing); the exact scope of slices L1 (in two parts, L1a
+  then L1c), L1b, L3, L4, L5 and L6; eight decisions for the administrator before L1, each with a
+  recommendation; ten proposed compatibility rows.
+
+### Changed
+
+- **The parallel executor's quantum is longer in steps under the JIT, and about the same in
+  time for code the JIT speeds up** (ADR-036 B.3 as amended, ADR-018 G.4, ADR-011 A.2, ADR-020
+  E.3; slice WS-J6). While a session's JIT is on, the quantum of a process outside a
+  transaction's attempt is 8 times the scheduler's 1 024 steps. Inside an attempt it stays 1 024,
+  because compiled code there is only 2 to 3 times faster, and a transaction's members keep
+  checking for a doomed transaction every 1 024 steps. The reference executor, `--jit off` and
+  Level 0 keep 1 024. The number of steps a process runs on its worker before it returns to the
+  scheduler's loop (timers, a host's deadline) is unchanged. Compiled code counts the
+  interpreter's steps but runs about ten times as many a µs (about 18 on x86-64), so a quantum of
+  1 024 steps lasted a tenth of an interpreted one. A `parallelCollect:` invocation of 10 µs then
+  passed through the scheduler 13 times with the JIT against once without, on shared queues and
+  locks whose cost grows with the workers. That was 0.8.0's known limit: G.5's 10 µs bodies read
+  7.20× with the JIT against 10.19× without. Now such an invocation passes through the scheduler
+  as often in both arms. The same time holds only for code the JIT speeds up about 8 times or
+  more: under `--jit on`, code outside an attempt that runs interpreted (a method not yet
+  compiled, or refused) or is bound by calls into the runtime gets a quantum up to 8 times longer
+  in time, at worst about 58–75 µs against 7.3 µs. Other processes are still served (§27.2
+  promises eventual service only), and the time until a collection or a cancellation reaches a
+  running process is unchanged. The steps a process counts, its answers and every step budget
+  below the quantum are unchanged. Measured: G.5's 10 µs bodies at 15 workers with the JIT on read
+  10.06× and 9.92× on the release machine (two layouts; 0.8.0's code 7.39× and 7.14×) and 10.56×
+  on the administrator's Windows machine (6.10×); with the JIT off nothing moved. The fixed cost of
+  an entry into compiled code and of a call back into the runtime (about 0.1 µs a callback) is
+  unchanged; ADR-036's notes of the slice name its three remaining levers.
+
+- `docs/compatibility-plan.md`: row 19 plans `SortedCollection`, `asSortedCollection` and
+  `asSortedCollection:` for the kernel in slice L1c (D168), in-place `sort:` staying the parcel's;
+  the plan links the library audit.
+
 ## [0.8.0] - 2026-12-07
 
 ManyTalk 0.8, the JIT's release (ADR-036; the administrator's decisions D163, D164 and D167): a

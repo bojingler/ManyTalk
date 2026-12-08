@@ -53101,6 +53101,312 @@ runs, 4 repeated, 4 kept marked; readings 1.3 to 18.8 %; 1280 bytes 30 runs, 10 
 marked; readings 1.4 to 22.2 %; 2560 bytes 30 runs, 3 repeated, 2 kept marked; readings 1.1 to
 17.1 %).
 
+## WS-J6: the parallel quantum under the JIT (ws-j6 1e552074 against main 0df285ad)
+
+ADR-036 B.3 as amended by slice WS-J6: under the JIT the parallel executor's quantum of a process
+outside a transaction's attempt is `JIT_QUANTUM_SCALE` (8) times the scheduler's 1 024 steps; the
+run-on bound counts a scaled quantum as 8; inside an attempt, with the JIT off, under the reference
+executor and Level 0 the quantum is the scheduler's (1e552074, the commit after the review; its
+first form, 14dcd125, scaled the quantum inside attempts too). The cause it removes: compiled code
+charges the interpreter's steps and runs about ten times as many a µs, so a 10 µs body of G.5's
+operation passed the scheduler 13 times with the JIT against once without (ADR-036's notes of the
+slice). NEW is ws-j6 1e552074, OLD main 0df285ad (0.8.0's code), on the release machine at L0 and
+L1; two runs on the administrator's Windows machine follow.
+
+**Fixed before any number** (the slice's design, 2026-12-08 00:24; rule 5 added after the review,
+before the hold):
+- *The arms.* Each a `git archive` built `cargo build --release -p manytalk` at L0 and L1 (L1:
+  `RUSTFLAGS=-C metadata=placement-1`), each tree building its own image; the benches named the arm
+  by `--manytalk` and `--image`; `MANYTALK_JIT=on` or `off`, nothing else of the JIT's set.
+- *The commands.* (1) `family_costs --only scaling` (G.5's 10 µs row outside a transaction, the
+  in-transaction rows beside); (2) `tx_costs --only g5` on both builds (the callback); (3)
+  `sched_costs --only futures-loops` (`Task execute:`); (4) `gc_costs --only burst` (the operation
+  inside one transaction).
+- *The rules.* (1) G.5's 10 µs row at 15 workers with the JIT on, NEW, at least 8× at L0 and L1;
+  (2) else ×16 is the named lever, re-held; (3) every JIT-off row NEW within 1.05 of OLD's; (4)
+  rows 2–4 reported against E.6's 1.05, each with the per-entry cost (ADR-036's notes: the
+  primitive inline cache of A.5, the helper's boundary, A.4's handshake) as its remaining cost, no
+  criterion of the slice; (5) with the JIT on, the in-transaction rows of command 1 NEW within 1.05
+  of OLD's.
+
+**The builds** (SHA-256 of the binary; the image, built by each tree from the same corpus,
+`1cfdc347…` for all four):
+
+| arm | commit | binary |
+|---|---|---|
+| NEW-L0 | 1e552074 | `3f533b57975c37b4514807f7ae7df2011d2078312e2759d420d3bd27bf1f37e2` |
+| NEW-L1 | 1e552074 | `bc4234a75f34ff1b3e555b524832d473ac6cbccbe2e9ff920af9e31689a60fef` |
+| OLD-L0 | 0df285ad | `3868c692d03337c7c016e4783b0d5d4ff411de4c0b3ad15dbb0fcc823c6c9ab9` |
+| OLD-L1 | 0df285ad | `c251f3e6db0ff792605fdc3ee59a126ae5b4ddb5b2549fe8ac4517130859a233` |
+
+The image: `1cfdc3470ea15a278c8c16b423fe935abbf451b423800f68cf599abb2ffa060a`.
+
+**The hold** (2026-12-08, booked in the schedule): D55's floor (5 % total CPU) was not met from
+01:25 to 01:55 (readings 24–36 %); D150's form from 01:55:40 (the floor at 10 %, caveat), the
+measuring lock released at 02:38:27 (2 567 s). `family_costs --only scaling --bodies 10 --runs 3
+--workers 1,8,12,15`, `tx_costs --only g5 --runs 5`, `gc_costs --only burst --runs 3`,
+`sched_costs --only futures-loops --runs 5 --workers 1,15`; NEW first in each JIT-on pair, OLD
+first in each JIT-off pair. Two runs read noisy and were repeated, the repeats used and the first
+runs kept: OLD-L0's and NEW-L0's scaling with the JIT off (CPU 4.6/11.1 % and 8.9/16.3 % before
+and after). Skipped for the slot (each estimate did not fit): the scaling sections at L1 with the
+JIT off (both arms), the burst and futures-loops sections at L1 (all eight), and NEW-L0's
+futures-loops with the JIT off. Within the sections the benches' own marking (5 % before or after
+a run) retried many runs under the D150 form; the brackets stay in the records.
+
+**family_costs scaling, L0, the JIT on** (NEW first in each pair):
+
+| body | workers | operation | L, NEW / OLD | inline, ms | elapsed, ms | speed-up | elapsed, NEW / OLD | per iteration, NEW / OLD |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| 10 µs | 1 | outside | 1042 / 962 | 1012 / 977 | 1087 / 1142 | 0.93× / 0.86× | 0.952 | 0.879 |
+| 10 µs | 1 | inside, window 0 | 1042 / 962 | 1009 / 996 | 1223 / 1150 | 0.83× / 0.87× | 1.063 | 0.982 |
+| 10 µs | 1 | inside, window 16 | 1042 / 962 | 1021 / 999 | 1323 / 1245 | 0.77× / 0.80× | 1.063 | 0.981 |
+| 10 µs | 8 | outside | 1008 / 966 | 986 / 988 | 158 / 194 | 6.24× / 5.09× | 0.814 | 0.780 |
+| 10 µs | 8 | inside, window 0 | 1008 / 966 | 1000 / 999 | 1648 / 1605 | 0.61× / 0.62× | 1.027 | 0.984 |
+| 10 µs | 8 | inside, window 16 | 1008 / 966 | 1015 / 1004 | 352 / 356 | 2.88× / 2.82× | 0.989 | 0.948 |
+| 10 µs | 12 | outside | 992 / 966 | 985 / 993 | 106 / 145 | 9.29× / 6.85× | 0.731 | 0.712 |
+| 10 µs | 12 | inside, window 0 | 992 / 966 | 984 / 1001 | 1619 / 1586 | 0.61× / 0.63× | 1.021 | 0.994 |
+| 10 µs | 12 | inside, window 16 | 992 / 966 | 991 / 1007 | 240 / 241 | 4.13× / 4.18× | 0.996 | 0.970 |
+| 10 µs | 15 | outside | 992 / 947 | 986 / 968 | 98 / 131 | 10.06× / 7.39× | 0.748 | 0.714 |
+| 10 µs | 15 | inside, window 0 | 992 / 947 | 984 / 987 | 1615 / 1546 | 0.61× / 0.64× | 1.045 | 0.997 |
+| 10 µs | 15 | inside, window 16 | 992 / 947 | 987 / 989 | 313 / 300 | 3.15× / 3.30× | 1.043 | 0.996 |
+
+**family_costs scaling, L1, the JIT on:**
+
+| body | workers | operation | L, NEW / OLD | inline, ms | elapsed, ms | speed-up | elapsed, NEW / OLD | per iteration, NEW / OLD |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| 10 µs | 1 | outside | 992 / 962 | 977 / 978 | 1044 / 1137 | 0.94× / 0.86× | 0.918 | 0.890 |
+| 10 µs | 1 | inside, window 0 | 992 / 962 | 966 / 980 | 1190 / 1151 | 0.81× / 0.85× | 1.034 | 1.003 |
+| 10 µs | 1 | inside, window 16 | 992 / 962 | 964 / 988 | 1259 / 1238 | 0.77× / 0.80× | 1.017 | 0.986 |
+| 10 µs | 8 | outside | 1039 / 962 | 1024 / 978 | 160 / 203 | 6.40× / 4.82× | 0.788 | 0.730 |
+| 10 µs | 8 | inside, window 0 | 1039 / 962 | 1025 / 1000 | 1703 / 1596 | 0.60× / 0.63× | 1.067 | 0.988 |
+| 10 µs | 8 | inside, window 16 | 1039 / 962 | 1033 / 993 | 359 / 343 | 2.88× / 2.90× | 1.047 | 0.969 |
+| 10 µs | 12 | outside | 992 / 962 | 983 / 988 | 109 / 141 | 9.02× / 7.01× | 0.773 | 0.750 |
+| 10 µs | 12 | inside, window 0 | 992 / 962 | 984 / 1001 | 1625 / 1579 | 0.61× / 0.63× | 1.029 | 0.998 |
+| 10 µs | 12 | inside, window 16 | 992 / 962 | 977 / 1002 | 236 / 236 | 4.14× / 4.25× | 1.000 | 0.970 |
+| 10 µs | 15 | outside | 988 / 962 | 982 / 985 | 99 / 138 | 9.92× / 7.14× | 0.717 | 0.699 |
+| 10 µs | 15 | inside, window 0 | 988 / 962 | 981 / 1000 | 1618 / 1576 | 0.61× / 0.63× | 1.027 | 1.000 |
+| 10 µs | 15 | inside, window 16 | 988 / 962 | 979 / 994 | 312 / 308 | 3.14× / 3.23× | 1.013 | 0.986 |
+
+**family_costs scaling, L0, the JIT off** (OLD first in each pair; each arm's repeat, its first
+run marked):
+
+| body | workers | operation | L, NEW / OLD | inline, ms | elapsed, ms | speed-up | elapsed, NEW / OLD | per iteration, NEW / OLD |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| 10 µs | 1 | outside | 100 / 96 | 1019 / 999 | 1079 / 1046 | 0.94× / 0.96× | 1.032 | 0.990 |
+| 10 µs | 1 | inside, window 0 | 100 / 96 | 1023 / 995 | 1128 / 1094 | 0.91× / 0.91× | 1.031 | 0.990 |
+| 10 µs | 1 | inside, window 16 | 100 / 96 | 1027 / 983 | 1123 / 1087 | 0.91× / 0.90× | 1.033 | 0.992 |
+| 10 µs | 8 | outside | 96 / 100 | 985 / 1024 | 151 / 157 | 6.52× / 6.52× | 0.962 | 1.002 |
+| 10 µs | 8 | inside, window 0 | 96 / 100 | 988 / 1031 | 1484 / 1516 | 0.67× / 0.68× | 0.979 | 1.020 |
+| 10 µs | 8 | inside, window 16 | 96 / 100 | 981 / 1033 | 240 / 244 | 4.09× / 4.23× | 0.984 | 1.025 |
+| 10 µs | 12 | outside | 96 / 96 | 979 / 992 | 104 / 102 | 9.41× / 9.73× | 1.020 | 1.020 |
+| 10 µs | 12 | inside, window 0 | 96 / 96 | 978 / 991 | 1494 / 1515 | 0.65× / 0.65× | 0.986 | 0.986 |
+| 10 µs | 12 | inside, window 16 | 96 / 96 | 983 / 989 | 187 / 198 | 5.26× / 4.99× | 0.944 | 0.944 |
+| 10 µs | 15 | outside | 100 / 96 | 1019 / 991 | 102 / 97 | 9.99× / 10.22× | 1.052 | 1.009 |
+| 10 µs | 15 | inside, window 0 | 100 / 96 | 1017 / 988 | 1570 / 1493 | 0.65× / 0.66× | 1.052 | 1.010 |
+| 10 µs | 15 | inside, window 16 | 100 / 96 | 1026 / 989 | 304 / 335 | 3.38× / 2.95× | 0.907 | 0.871 |
+
+**The two marked first runs, L0, the JIT off** (kept, not used):
+
+| body | workers | operation | L, NEW / OLD | inline, ms | elapsed, ms | speed-up | elapsed, NEW / OLD | per iteration, NEW / OLD |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| 10 µs | 1 | outside | 96 / 100 | 993 / 1028 | 1050 / 1085 | 0.95× / 0.95× | 0.968 | 1.008 |
+| 10 µs | 1 | inside, window 0 | 96 / 100 | 983 / 1025 | 1102 / 1140 | 0.89× / 0.90× | 0.967 | 1.007 |
+| 10 µs | 1 | inside, window 16 | 96 / 100 | 989 / 1029 | 1094 / 1138 | 0.90× / 0.90× | 0.961 | 1.001 |
+| 10 µs | 8 | outside | 96 / 96 | 995 / 990 | 151 / 151 | 6.59× / 6.56× | 1.000 | 1.000 |
+| 10 µs | 8 | inside, window 0 | 96 / 96 | 993 / 995 | 1484 / 1488 | 0.67× / 0.67× | 0.997 | 0.997 |
+| 10 µs | 8 | inside, window 16 | 96 / 96 | 985 / 987 | 241 / 244 | 4.09× / 4.05× | 0.988 | 0.988 |
+| 10 µs | 12 | outside | 96 / 96 | 988 / 991 | 104 / 104 | 9.50× / 9.53× | 1.000 | 1.000 |
+| 10 µs | 12 | inside, window 0 | 96 / 96 | 987 / 994 | 1524 / 1521 | 0.65× / 0.65× | 1.002 | 1.002 |
+| 10 µs | 12 | inside, window 16 | 96 / 96 | 977 / 984 | 194 / 195 | 5.04× / 5.05× | 0.995 | 0.995 |
+| 10 µs | 15 | outside | 96 / 96 | 986 / 990 | 97 / 98 | 10.16× / 10.10× | 0.990 | 0.990 |
+| 10 µs | 15 | inside, window 0 | 96 / 96 | 993 / 981 | 1491 / 1490 | 0.67× / 0.66× | 1.001 | 1.001 |
+| 10 µs | 15 | inside, window 16 | 96 / 96 | 989 / 990 | 330 / 327 | 3.00× / 3.03× | 1.009 | 1.009 |
+
+**tx_costs g5, L0 and L1** (G.5's program verbatim: K = 100 000 bodies of L = 50 iterations,
+fixed; both builds in one bench, alternating run by run):
+
+| layout | JIT | workers | inline, ms, NEW / OLD | elapsed, ms, NEW / OLD | speed-up, NEW / OLD | µs per invocation on one worker, NEW / OLD |
+|---|---|---:|---:|---:|---:|---:|
+| L0 | on | 1 | 51.0 / 53.0 | 104.0 / 104.0 | 0.49× / 0.51× | 0.53 / 0.51 |
+| L0 | on | 15 | 52.0 / 54.0 | 21.0 / 21.0 | 2.48× / 2.57× | - |
+| L0 | off | 1 | 527.0 / 526.0 | 565.0 / 571.0 | 0.93× / 0.92× | 0.38 / 0.45 |
+| L0 | off | 15 | 521.0 / 526.0 | 55.0 / 56.0 | 9.47× / 9.39× | - |
+| L1 | on | 1 | 50.0 / 53.0 | 105.0 / 104.0 | 0.48× / 0.51× | 0.55 / 0.51 |
+| L1 | on | 15 | 51.0 / 54.0 | 22.0 / 21.0 | 2.32× / 2.57× | - |
+| L1 | off | 1 | 516.0 / 515.0 | 560.0 / 563.0 | 0.92× / 0.91× | 0.44 / 0.48 |
+| L1 | off | 15 | 516.0 / 519.0 | 55.0 / 54.0 | 9.38× / 9.61× | - |
+
+**gc_costs burst, L0** (NEW first in the JIT-on pair, OLD first in the JIT-off pair):
+
+| operation | workers | JIT | operation, ms, NEW / OLD | first collection after it, ms | the next, ms | the burst's residue, ms | roots visited, first |
+|---|---:|---|---:|---:|---:|---:|---:|
+| inside one transaction (window 16) | 15 | on | 129.0 / 123.0 | 0.50 / 0.46 | 0.41 / 0.45 | 0.08 / 0.01 | 26592 / 26592 |
+| outside a transaction | 15 | on | 19.0 / 19.0 | 0.46 / 0.45 | 0.37 / 0.39 | 0.08 / 0.06 | 26591 / 26591 |
+| inside one transaction (window 16) | 1 | on | 142.0 / 140.0 | 0.44 / 0.37 | 0.34 / 0.34 | 0.09 / 0.03 | 26046 / 26046 |
+| outside a transaction | 1 | on | 97.0 / 97.0 | 0.34 / 0.35 | 0.37 / 0.33 | -0.03 / 0.02 | 26045 / 26045 |
+| inside one transaction (window 16) | 15 | off | 111.0 / 110.0 | 0.46 / 0.45 | 0.40 / 0.47 | 0.07 / -0.03 | 26591 / 26591 |
+| outside a transaction | 15 | off | 53.0 / 53.0 | 0.37 / 0.45 | 0.41 / 0.43 | -0.03 / 0.02 | 26590 / 26590 |
+| inside one transaction (window 16) | 1 | off | 607.0 / 613.0 | 0.52 / 0.50 | 0.35 / 0.37 | 0.16 / 0.13 | 26045 / 26045 |
+| outside a transaction | 1 | off | 576.0 / 569.0 | 0.41 / 0.41 | 0.39 / 0.37 | 0.02 / 0.04 | 26044 / 26044 |
+
+**sched_costs futures-loops, L0** (µs per iteration; NEW's JIT-off run skipped):
+
+| round trip | executor | the JIT on, NEW / OLD | the JIT off, OLD |
+|---|---|---:|---:|
+| the bare block, `[ i ] value` | reference | 0.06 / 0.06 | 0.06 |
+| an actor request round trip, `(ref request: #yourself) value` | reference | 3.30 / 3.28 | 3.30 |
+| `(Task execute: [ i ]) value` | reference | 1.94 / 1.98 | 1.98 |
+| `([ i ] future) value` | reference | 1.76 / 1.76 | 1.78 |
+| `TaskScope run:` with one `fork: [ i ]` and its `join` | reference | 4.74 / 4.82 | 4.80 |
+| the forks of one scope, `scope fork: [ i ]`, and one `join` (per fork) | reference | 2.85 / 2.90 | 2.85 |
+| the bare block, `[ i ] value` | 1 worker | 0.00 / 0.00 | 0.06 |
+| an actor request round trip, `(ref request: #yourself) value` | 1 worker | 2.70 / 2.66 | 2.88 |
+| `(Task execute: [ i ]) value` | 1 worker | 1.90 / 1.88 | 1.98 |
+| `([ i ] future) value` | 1 worker | 1.70 / 1.76 | 1.76 |
+| `TaskScope run:` with one `fork: [ i ]` and its `join` | 1 worker | 4.58 / 4.72 | 4.68 |
+| the forks of one scope, `scope fork: [ i ]`, and one `join` (per fork) | 1 worker | 2.65 / 2.60 | 2.75 |
+| the bare block, `[ i ] value` | 15 workers | 0.00 / 0.00 | 0.06 |
+| an actor request round trip, `(ref request: #yourself) value` | 15 workers | 5.34 / 5.44 | 5.30 |
+| `(Task execute: [ i ]) value` | 15 workers | 5.54 / 5.58 | 5.22 |
+| `([ i ] future) value` | 15 workers | 5.42 / 5.44 | 5.42 |
+| `TaskScope run:` with one `fork: [ i ]` and its `join` | 15 workers | 8.38 / 8.28 | 8.20 |
+| the forks of one scope, `scope fork: [ i ]`, and one `join` (per fork) | 15 workers | 3.15 / 3.05 | 3.45 |
+
+**The administrator's Windows machine** (x86-64; one layout, runs 3; the quiet rule, three
+readings at or below 1 % before the timed section). Two runs of `family_costs --only scaling
+--workers 1,8,15`, each arm with the JIT on and then off, the new arm first: 14dcd125 against main
+(2026-12-08 00:58–01:22, all three bodies) and 1e552074 against main (01:25–01:35, `--bodies 10`;
+before it, untimed, 1e552074's `cargo test --release -p mt-interp`, 239 passed, and the image
+suite under `--parallel --jit on`, 2 009 passed, none failed).
+
+**1e552074 against main, the JIT on** (`--bodies 10`):
+
+| body | workers | operation | L, 1e552074 / main | inline, ms | elapsed, ms | speed-up | elapsed, 1e552074 / main | per iteration, 1e552074 / main |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| 10 µs | 1 | outside | 1621 / 1330 | 1019 / 962 | 1127 / 1285 | 0.90× / 0.75× | 0.877 | 0.720 |
+| 10 µs | 1 | inside, window 0 | 1621 / 1330 | 994 / 947 | 1385 / 1203 | 0.72× / 0.79× | 1.151 | 0.945 |
+| 10 µs | 1 | inside, window 16 | 1621 / 1330 | 996 / 947 | 1749 / 1479 | 0.57× / 0.64× | 1.183 | 0.970 |
+| 10 µs | 8 | outside | 1617 / 1302 | 1029 / 949 | 150 / 173 | 6.86× / 5.49× | 0.867 | 0.698 |
+| 10 µs | 8 | inside, window 0 | 1617 / 1302 | 1005 / 942 | 1619 / 1396 | 0.62× / 0.67× | 1.160 | 0.934 |
+| 10 µs | 8 | inside, window 16 | 1617 / 1302 | 1004 / 935 | 335 / 299 | 3.00× / 3.13× | 1.120 | 0.902 |
+| 10 µs | 15 | outside | 1583 / 1302 | 1003 / 951 | 95 / 156 | 10.56× / 6.10× | 0.609 | 0.501 |
+| 10 µs | 15 | inside, window 0 | 1583 / 1302 | 982 / 937 | 1626 / 1510 | 0.60× / 0.62× | 1.077 | 0.886 |
+| 10 µs | 15 | inside, window 16 | 1583 / 1302 | 984 / 938 | 381 / 377 | 2.58× / 2.49× | 1.011 | 0.831 |
+
+**1e552074 against main, the JIT off:**
+
+| body | workers | operation | L, 1e552074 / main | inline, ms | elapsed, ms | speed-up | elapsed, 1e552074 / main | per iteration, 1e552074 / main |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| 10 µs | 1 | outside | 78 / 78 | 992 / 1004 | 1080 / 1081 | 0.92× / 0.93× | 0.999 | 0.999 |
+| 10 µs | 1 | inside, window 0 | 78 / 78 | 987 / 992 | 1207 / 1164 | 0.82× / 0.85× | 1.037 | 1.037 |
+| 10 µs | 1 | inside, window 16 | 78 / 78 | 992 / 987 | 1219 / 1167 | 0.81× / 0.85× | 1.045 | 1.045 |
+| 10 µs | 8 | outside | 76 / 76 | 971 / 1010 | 141 / 142 | 6.89× / 7.11× | 0.993 | 0.993 |
+| 10 µs | 8 | inside, window 0 | 76 / 76 | 1004 / 1020 | 1387 / 1341 | 0.72× / 0.76× | 1.034 | 1.034 |
+| 10 µs | 8 | inside, window 16 | 76 / 76 | 1007 / 983 | 200 / 199 | 5.04× / 4.94× | 1.005 | 1.005 |
+| 10 µs | 15 | outside | 76 / 78 | 972 / 1012 | 89 / 92 | 10.92× / 11.00× | 0.967 | 0.993 |
+| 10 µs | 15 | inside, window 0 | 76 / 78 | 986 / 997 | 1416 / 1439 | 0.70× / 0.69× | 0.984 | 1.010 |
+| 10 µs | 15 | inside, window 16 | 76 / 78 | 973 / 1009 | 318 / 328 | 3.06× / 3.08× | 0.970 | 0.995 |
+
+**14dcd125 (the quantum scaled inside attempts too) against main, the JIT on** (all three bodies):
+
+| body | workers | operation | L, 14dcd125 / main | inline, ms | elapsed, ms | speed-up | elapsed, 14dcd125 / main | per iteration, 14dcd125 / main |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 µs | 1 | outside | 160 / 136 | 204 / 200 | 376 / 437 | 0.54× / 0.46× | 0.860 | 0.731 |
+| 1 µs | 1 | inside, window 0 | 160 / 136 | 198 / 199 | 517 / 708 | 0.38× / 0.28× | 0.730 | 0.621 |
+| 1 µs | 1 | inside, window 16 | 160 / 136 | 199 / 199 | 520 / 662 | 0.38× / 0.30× | 0.785 | 0.668 |
+| 1 µs | 8 | outside | 158 / 133 | 202 / 198 | 58 / 61 | 3.48× / 3.25× | 0.951 | 0.800 |
+| 1 µs | 8 | inside, window 0 | 158 / 133 | 198 / 194 | 528 / 1065 | 0.38× / 0.18× | 0.496 | 0.417 |
+| 1 µs | 8 | inside, window 16 | 158 / 133 | 198 / 194 | 167 / 227 | 1.19× / 0.85× | 0.736 | 0.619 |
+| 1 µs | 15 | outside | 156 / 133 | 200 / 197 | 50 / 61 | 4.00× / 3.23× | 0.820 | 0.699 |
+| 1 µs | 15 | inside, window 0 | 156 / 133 | 195 / 195 | 528 / 1633 | 0.37× / 0.12× | 0.323 | 0.276 |
+| 1 µs | 15 | inside, window 16 | 156 / 133 | 195 / 196 | 486 / 561 | 0.40× / 0.35× | 0.866 | 0.739 |
+| 10 µs | 1 | outside | 1621 / 1302 | 1011 / 938 | 1121 / 1254 | 0.90× / 0.75× | 0.894 | 0.718 |
+| 10 µs | 1 | inside, window 0 | 1621 / 1302 | 989 / 940 | 1247 / 1185 | 0.79× / 0.79× | 1.052 | 0.845 |
+| 10 µs | 1 | inside, window 16 | 1621 / 1302 | 989 / 929 | 1224 / 1463 | 0.81× / 0.63× | 0.837 | 0.672 |
+| 10 µs | 8 | outside | 1621 / 1302 | 1023 / 954 | 150 / 176 | 6.82× / 5.42× | 0.852 | 0.685 |
+| 10 µs | 8 | inside, window 0 | 1621 / 1302 | 1000 / 938 | 1399 / 1392 | 0.71× / 0.67× | 1.005 | 0.807 |
+| 10 µs | 8 | inside, window 16 | 1621 / 1302 | 1001 / 937 | 207 / 298 | 4.84× / 3.14× | 0.695 | 0.558 |
+| 10 µs | 15 | outside | 1524 / 1302 | 964 / 953 | 95 / 154 | 10.15× / 6.19× | 0.617 | 0.527 |
+| 10 µs | 15 | inside, window 0 | 1524 / 1302 | 942 / 941 | 1540 / 1513 | 0.61× / 0.62× | 1.018 | 0.870 |
+| 10 µs | 15 | inside, window 16 | 1524 / 1302 | 943 / 935 | 353 / 367 | 2.67× / 2.55× | 0.962 | 0.822 |
+| 100 µs | 1 | outside | 16026 / 13889 | 998 / 999 | 1040 / 1266 | 0.96× / 0.79× | 0.821 | 0.712 |
+| 100 µs | 1 | inside, window 0 | 16026 / 13889 | 978 / 984 | 1012 / 1028 | 0.97× / 0.96× | 0.984 | 0.853 |
+| 100 µs | 1 | inside, window 16 | 16026 / 13889 | 1005 / 987 | 1067 / 1356 | 0.94× / 0.73× | 0.787 | 0.682 |
+| 100 µs | 8 | outside | 16026 / 13298 | 1012 / 971 | 138 / 167 | 7.33× / 5.81× | 0.826 | 0.686 |
+| 100 µs | 8 | inside, window 0 | 16026 / 13298 | 988 / 954 | 1043 / 1011 | 0.95× / 0.94× | 1.032 | 0.856 |
+| 100 µs | 8 | inside, window 16 | 16026 / 13298 | 988 / 954 | 146 / 189 | 6.77× / 5.05× | 0.772 | 0.641 |
+| 100 µs | 15 | outside | 16026 / 13587 | 1011 / 1000 | 86 / 142 | 11.76× / 7.04× | 0.606 | 0.513 |
+| 100 µs | 15 | inside, window 0 | 16026 / 13587 | 987 / 983 | 1049 / 1031 | 0.94× / 0.95× | 1.017 | 0.863 |
+| 100 µs | 15 | inside, window 16 | 16026 / 13587 | 987 / 977 | 106 / 149 | 9.31× / 6.56× | 0.711 | 0.603 |
+
+**14dcd125 against main, the JIT off:**
+
+| body | workers | operation | L, 14dcd125 / main | inline, ms | elapsed, ms | speed-up | elapsed, 14dcd125 / main | per iteration, 14dcd125 / main |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 µs | 1 | outside | 6 / 6 | 194 / 195 | 330 / 331 | 0.59× / 0.59× | 0.997 | 0.997 |
+| 1 µs | 1 | inside, window 0 | 6 / 6 | 192 / 193 | 471 / 475 | 0.41× / 0.41× | 0.992 | 0.992 |
+| 1 µs | 1 | inside, window 16 | 6 / 6 | 194 / 196 | 477 / 474 | 0.41× / 0.41× | 1.006 | 1.006 |
+| 1 µs | 8 | outside | 6 / 6 | 195 / 195 | 52 / 53 | 3.75× / 3.68× | 0.981 | 0.981 |
+| 1 µs | 8 | inside, window 0 | 6 / 6 | 195 / 196 | 482 / 478 | 0.40× / 0.41× | 1.008 | 1.008 |
+| 1 µs | 8 | inside, window 16 | 6 / 6 | 194 / 201 | 175 / 162 | 1.11× / 1.24× | 1.080 | 1.080 |
+| 1 µs | 15 | outside | 6 / 6 | 195 / 197 | 45 / 45 | 4.33× / 4.38× | 1.000 | 1.000 |
+| 1 µs | 15 | inside, window 0 | 6 / 6 | 195 / 198 | 481 / 485 | 0.41× / 0.41× | 0.992 | 0.992 |
+| 1 µs | 15 | inside, window 16 | 6 / 6 | 194 / 195 | 461 / 486 | 0.42× / 0.40× | 0.949 | 0.949 |
+| 10 µs | 1 | outside | 78 / 78 | 998 / 991 | 1073 / 1082 | 0.93× / 0.92× | 0.992 | 0.992 |
+| 10 µs | 1 | inside, window 0 | 78 / 78 | 983 / 990 | 1166 / 1158 | 0.84× / 0.85× | 1.007 | 1.007 |
+| 10 µs | 1 | inside, window 16 | 78 / 78 | 985 / 1020 | 1171 / 1169 | 0.84× / 0.87× | 1.002 | 1.002 |
+| 10 µs | 8 | outside | 78 / 76 | 998 / 977 | 145 / 141 | 6.88× / 6.93× | 1.028 | 1.002 |
+| 10 µs | 8 | inside, window 0 | 78 / 76 | 998 / 973 | 1395 / 1341 | 0.72× / 0.73× | 1.040 | 1.014 |
+| 10 µs | 8 | inside, window 16 | 78 / 76 | 1016 / 974 | 200 / 195 | 5.08× / 4.99× | 1.026 | 0.999 |
+| 10 µs | 15 | outside | 77 / 76 | 992 / 990 | 91 / 89 | 10.90× / 11.12× | 1.022 | 1.009 |
+| 10 µs | 15 | inside, window 0 | 77 / 76 | 1018 / 971 | 1427 / 1464 | 0.71× / 0.66× | 0.975 | 0.962 |
+| 10 µs | 15 | inside, window 16 | 77 / 76 | 983 / 981 | 330 / 283 | 2.98× / 3.47× | 1.166 | 1.151 |
+| 100 µs | 1 | outside | 806 / 781 | 999 / 985 | 1021 / 998 | 0.98× / 0.99× | 1.023 | 0.991 |
+| 100 µs | 1 | inside, window 0 | 806 / 781 | 998 / 974 | 1026 / 1000 | 0.97× / 0.97× | 1.026 | 0.994 |
+| 100 µs | 1 | inside, window 16 | 806 / 781 | 992 / 965 | 1041 / 1029 | 0.95× / 0.94× | 1.012 | 0.980 |
+| 100 µs | 8 | outside | 806 / 806 | 1014 / 1014 | 135 / 135 | 7.51× / 7.51× | 1.000 | 1.000 |
+| 100 µs | 8 | inside, window 0 | 806 / 806 | 1064 / 1008 | 1075 / 1066 | 0.99× / 0.95× | 1.008 | 1.008 |
+| 100 µs | 8 | inside, window 16 | 806 / 806 | 1018 / 1011 | 144 / 145 | 7.07× / 6.97× | 0.993 | 0.993 |
+| 100 µs | 15 | outside | 781 / 806 | 993 / 1024 | 81 / 83 | 12.26× / 12.34× | 0.976 | 1.007 |
+| 100 µs | 15 | inside, window 0 | 781 / 806 | 982 / 1009 | 1032 / 1068 | 0.95× / 0.94× | 0.966 | 0.997 |
+| 100 µs | 15 | inside, window 16 | 781 / 806 | 981 / 1016 | 97 / 102 | 10.11× / 9.96× | 0.951 | 0.981 |
+
+**The rules read.**
+1. **Met.** G.5's 10 µs row at 15 workers with the JIT on reads 10.06× at L0 and 9.92× at L1
+   (OLD 7.39× and 7.14×), and 10.56× on the administrator's Windows machine (main 6.10×). The
+   operation's time with the JIT on over off, NEW at L0, at 1/8/12/15 workers: 1.01, 1.05, 1.02,
+   0.96 (0.8.0: 1.07, 1.22, 1.34, 1.35) — flat, as the slice meant.
+2. Not needed: ×16 stays the lever, unused.
+3. **No JIT-off row worse beyond the spread.** With the JIT off the quantum is the scheduler's and
+   the executor runs main's path. Two of the release machine's repeats read 1.052 raw (15 workers,
+   outside and inside window 0), where NEW's calibrated L was 100 against OLD's 96: per iteration
+   1.009 and 1.010, and the marked first runs (L 96 in both) read 0.96–1.01. `tx_costs` g5
+   0.98–1.02, the burst 0.99–1.01. On the administrator's Windows machine 1e552074's JIT-off rows
+   read at most 1.045; 14dcd125's two window-16 rows 1.080 (1 µs, 8 workers) and 1.166 (10 µs, 15
+   workers), the rows that spread the most, one layout, runs 3.
+4. **Rows 2–4 unchanged, as expected.** `tx_costs` g5's bodies of 50 iterations settle within one
+   quantum either way: 104/104 ms on one worker (0.53/0.51 µs an invocation at L0, 0.55/0.51 at
+   L1), 21/21 and 22/21 ms on 15. `(Task execute: [ i ]) value` 1.90/1.88 µs on one worker,
+   5.54/5.58 on 15. The burst's operation inside one transaction 129/123 ms on 15 workers (1.049)
+   and 142/140 on one, its bodies fixed at L = 50 in both arms. Their remaining cost is the
+   per-entry cost ADR-036's notes name, not the quantum.
+5. **As written, not met; read per iteration, met.** The rule compared raw elapsed. The
+   in-transaction rows read NEW over OLD 0.99–1.07 on the release machine (L0 1.063 and 1.063 on one
+   worker, L1 1.067 at 8 workers past 1.05) and up to 1.18 on the administrator's Windows machine.
+   But `family_costs` sizes L in the arm being read (D171), from the inline loop, which runs outside
+   any attempt, where NEW's scaled quantum ends a quantum 8 times less often (each end about
+   0.1 µs). So the inline loop runs faster per iteration (the release machine about 10.3 → 9.9 ns, the
+   Windows machine 7.2 → 6.2 ns), and NEW's bodies hold more iterations: 3–8 % more on the release
+   machine, 22–24 % more on the Windows machine. Inside an attempt 1e552074's quantum is main's, so
+   those iterations run at main's speed, and the raw rows compare bodies of different size. Per
+   iteration (elapsed over L) every in-transaction row of 1e552074 reads 0.95–1.003 of main's on the
+   release machine and 0.83–0.97 on the Windows machine. 14dcd125, whose quantum was scaled inside
+   attempts too, read 0.56–0.87 there at 10 µs: the gain inside attempts the next slice, WS-J6b,
+   takes up with the scaled quantum run as sub-quanta that each poll a family member's doom and
+   turn. The integrator merged 1e552074 on these readings. *Lesson*: a hold that compares the
+   in-transaction rows of two arms whose code outside attempts differs reads them per iteration, or
+   at an equal L.
+
 ## Commands
 
 ```

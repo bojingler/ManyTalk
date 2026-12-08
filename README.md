@@ -217,6 +217,8 @@ not trust.
   executable class with its narrative
 - [Compatibility plan](docs/compatibility-plan.md) — classic behaviour the kernel deliberately
   lacks, and the deferred bridges
+- [Library audit](docs/library-audit.md) — the corpus against ANSI's protocols and the everyday
+  Pharo and VisualWorks selectors, and round L's scope
 - [Engine plan](docs/engine-plan.md) — the concurrent collector and the JIT compiler: what is on
   record, what they must honour and in which order they come
 - [Glossary](docs/glossary.md) — the specification's vocabulary and ManyTalk's

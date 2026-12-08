@@ -139,6 +139,16 @@ supported series (D45).
   the reference executor, one worker, and how an entry of one's own gets more workers or the JIT
   (WS-CC4, D170).
 
+**On `main` since 0.8.0** (the CHANGELOG's `[Unreleased]`):
+- **The parallel quantum under the JIT** (WS-J6): outside a transaction's attempt, a quantum is
+  8 times the scheduler's steps while the JIT is on, about as long in time for compiled code. G.5
+  at 15 workers with the JIT on reads 10.06× and 9.92× at the two layouts against 0.8.0's 7.39×
+  and 7.14×, and 10.56× against 6.10× on the administrator's Windows machine; nothing moved with
+  the JIT off (`RESULTS.md`, WS-J6's section).
+- **Round L's audit** (WS-L0): [library-audit.md](library-audit.md), the corpus against ANSI's
+  protocols and the everyday selectors of Pharo and VisualWorks, with the round's scope as the
+  administrator decided it (D174).
+
 The [README](../README.md) gives the status in short, a line per release.
 
 ## What comes next
@@ -147,8 +157,8 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | The JIT's next slice: the entry into compiled code per element of a parallel collection, and a callback's entry and exit (D172) | ADR-036 F, its notes of D172 | after 0.8.0; with round L or before it, the administrator's choice | G.5 at 8× with the JIT on, the checks then bound as shipped |
-| 2 | Round L, the everyday library: an audit against ANSI's protocols, then reflection and basics with `SortedCollection`, `Bag` and `Stack` in the kernel, `allInstances` within what the caller may see, date and time as values, encodings and Markdown; files and a network client after the TESSERA branch's merge | none yet (an ADR for `allInstances`, one for files) | directly after J5 (D168) | the TESSERA branch's merge for files and the network |
+| 1 | The JIT's next slices: the scaled quantum inside attempts with the doom poll kept at 1 024 steps (J6b), then the cost per entry into compiled code and per callback | ADR-036 B.3 and its notes of WS-J6 | J6 done (G.5 at 8× with the JIT on); J6b proposed | whether the §34.4 checks bind the JIT on again (D172), the administrator's decision |
+| 2 | Round L, the everyday library: L1a (objects, reflection, exceptions, numbers, printing, `assert`, `Random`, `ScaledDecimal`, `Point`), then L1c (`Bag`, `SortedCollection`, `Stack`, collections, strings, streams), L1b (`allInstances` within what the caller may see), L3 (date and time), L6 (encodings, Markdown); files and a network client after the TESSERA branch's merge | [library-audit.md](library-audit.md); an ADR for `allInstances`, one for files | L0 done, its scope decided (D174); L1a next | the TESSERA branch's merge for files, the network and moving `SystemClock` |
 | 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
 | 4 | The tuning after the collector and the JIT, D38's 5× again among it (an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
 | 5 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
@@ -171,10 +181,17 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   - nothing ships for Linux.
 - **A release behind the flag** is possible now that J2 is done (D164 (3)'s first part). Whether to
   make one is the administrator's decision.
-- **The next JIT slice (D172):** each element of a parallel collection starts interpreted and
-  enters compiled code through 6 helper sends and 3 entries, about 0.9 µs on one worker and 1.35
-  of the interpreter's operation on 15 workers, so G.5 reads 7.20× with the JIT on; a callback's
-  entry and exit cost about 0.1 µs. Both are to come down before the checks bind the JIT on.
+- **WS-J6, done:** G.5's loss with the JIT on came from the quantum counted in steps, not from
+  the entry into compiled code: a compiled body passed through the scheduler 13 times as often.
+  The quantum outside an attempt is now 8 times the steps under the JIT; G.5 reads at least 8×
+  with the JIT on at both layouts and on x86-64.
+- **J6b, proposed:** the same scaled quantum inside an attempt, run as sub-quanta of 1 024 steps so
+  that a doomed member still notices within 1 024 steps (ADR-020); the window-16 rows are to gain
+  about a quarter. Its hold compares per iteration: the bench sizes each arm's bodies by its own
+  inline loop, which a faster quantum outside attempts lengthens (ADR-036's notes of WS-J6).
+- **The cost per entry, after J6b:** a callback, `Task execute:` and gc-burst inside a transaction
+  still cost more with the JIT; the three levers are the primitive inline cache (A.5), a lighter
+  helper boundary and A.4's handshake.
 - **Levers after J1, each a bounded look (D75):**
   - the frozen region's addresses in code;
   - the method cache kept across collections for the region's entries (ADR-033 H.7: not taken
@@ -189,12 +206,20 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   `allInstVarNames`, `assert` outside tests, `printString:`, `deepCopy`, a process-local `Random`;
   date and time beyond the clocks' milliseconds; files beyond whole ones and a network client;
   Markdown. `Json`, `Base64`, `Hex` and `Sha1` sit in `Web-Server`.
-- **Its slices:**
-  - L0, the audit: ANSI's protocols, selector by selector, and the everyday selectors of the
-    classic dialects, each present, different (with its compatibility row) or missing;
-  - L1, reflection and basics, `SortedCollection`, `Bag` and `Stack` in the kernel;
-  - L1b, `allInstances` within what the caller may see (§28.4), an ADR first;
-  - L3, `Date`, `Time`, `DateAndTime` and `Duration` as values, ISO 8601, fixed offsets;
+- **L0, the audit, is done** ([library-audit.md](library-audit.md)): of ANSI's 522 entries 291
+  are present, 20 different and 211 missing; of 245 everyday selectors 97, 5 and 143. Its
+  section 7 gives each slice's selectors, its section 8 the decisions taken as D174.
+- **Its slices, in order:**
+  - L1a: objects, reflection, exceptions, numbers, printing, `assert`, `Random` (owned and
+    reproducible), `ScaledDecimal` with its literal, `Point`, and the defects the audit found
+    there (a resumable `ZeroDivide`, `//` and `rem:` by a float zero);
+  - L1c: `Bag`, `SortedCollection`, `Stack`, the collection, string and stream selectors, text
+    write streams as `StringBuilder`s, `Dictionary >> collect:` answering a dictionary;
+  - L1b, beside L1c once L1a has landed: `allInstances` within what the caller may see (§28.4),
+    an ADR first;
+  - L3, `Date`, `Time`, `DateAndTime` and `Duration` as values, ISO 8601, fixed offsets, reading the
+    clock's primitives (`SystemClock` moves out of `Web-Server` only after the TESSERA branch's
+    merge, which changes that package);
   - L6, the encodings in a library package, and Markdown;
   - L4, files, and L5, a network client, after the TESSERA branch's merge, on its primitives.
 - **Its rules:** the corpus's (ADR-009 P8 to P11, D9). Everything the round adds sees only what the
@@ -269,14 +294,21 @@ Each is recorded in the documents for the stream that next works there:
   compiled attempt code (WS-J3b3), which catches attempts run interpreted, not a loss of one kind
   of attempt (family members, `atomicNested:` layers) among tens of thousands of entries; a floor
   as a share of the entries, as the exit stress's ratio is, would (WS-J3b3's review, note 1).
+- **WS-K67:** `ToolSessionTest>>testCountsTheWorkersOfAParallelCollect` fails under `--workers 2`
+  on the administrator's Windows machine, on 0.8.0's tree too, with the JIT on and off: its branch
+  for fewer than 4 workers assumes that no member runs while the test asks, which two workers do
+  not keep. A fix of the test.
+- **An MCP reconnect:** after a client's reconnect, an old server's supervisor was seen alive for
+  over a minute; WS-K63's bound starts at the end of its input, which the client may not have
+  closed. To be told apart (the supervisor's standard input) when it is next seen.
 - **The `Float` row:** a `Float`'s boxed result is completed as a value whose hash goes through
   big integers, half the `Float` row's time (WS-J0A). It is a fix of its own, outside the JIT.
 
 ## Open questions for the administrator
 
-- **The next release:** `main` carries unreleased changes since 0.7.0. A release with the JIT
-  behind its flag is possible now that J2 is done (D164 (3)). Otherwise its timing is the
-  administrator's call.
+- **The checks' arm:** with WS-J6, G.5 reads at least 8× with the JIT on; whether the §34.4 checks
+  bind the shipped arm again, as D172 foresaw, is the administrator's decision.
+- **The next release:** its timing is the administrator's call.
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
 - **The decision queue:** no question in it is open. Its thirteen items are decided

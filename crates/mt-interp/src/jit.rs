@@ -55,6 +55,39 @@ use crate::runtime::{rt_bytes, rt_int, rt_slot, special};
 use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
 
+/// The parallel executor's quantum under the JIT, in multiples of the scheduler's (ADR-036 B.3 as
+/// amended by slice WS-J6; ADR-018 G.4; ADR-011 A.2): `Executor::run_quanta` gives a process
+/// outside a transaction's attempt a quantum of [`mt_sched::Scheduler::next_quantum`] times this
+/// many steps while the session's JIT is on ([`crate::World::jit`]: a region exists), outside
+/// Level 0, under the parallel executor (`Executor::quantum_scale_for`); a process inside an
+/// attempt, the reference executor's quanta, a session with the JIT off and Level 0's keep the
+/// scheduler's. The run-on bound counts the scheduler's quanta (`RUN_ON_QUANTA`, a scaled quantum
+/// counting as 8), so it is unchanged in steps.
+///
+/// **The rule**: a power of two below the speed ratio of compiled code to the interpreter on the
+/// loops the §34.4 checks size their bodies with, on both platforms — about 10 on arm64 (the
+/// release machine: L 947–962 against 96 for a 10 µs body, WS-J5b, WS-P14) and about 18 on x86-64
+/// (L 1 330–1 415 against 74–78, WS-JH) —, so that a compiled quantum of such code lasts about as
+/// long in time as an interpreted one (8 192 compiled steps about 5.9 µs there, 1 024 interpreted
+/// 7.3 µs), as the quantum and ADR-018 G.4's one inline quantum of a claimed invocation meant it.
+/// Compiled code charges each instruction it executes as the interpreter counts it (B.3), about
+/// ten times as many a µs, so at the scheduler's 1 024 a 10 µs body spanned 14 quanta where the
+/// interpreter's spans 2, and each quantum's end in a parallel collection was a round trip through
+/// the scheduler — the slot's and the deque's locks, a wake, a steal —, whose cost grows with the
+/// workers (G.5's 7.20× against 10.19× with the JIT off at 0.8.0; ADR-036's notes of slice WS-J6).
+/// Inside an attempt compiled code gains 2 to 3 times only (D.3), below the rule's premise: the
+/// scale there is 1, and a family member's doom poll stays a scheduler's quantum apart.
+///
+/// **Not the same time**: the claim holds for code the JIT speeds up about 8 times or more. Under
+/// `--jit on` a process outside an attempt that runs interpreted — a method not yet compiled or
+/// refused, the bottom return — or compiled code bound by its entries and its helpers' sends gets
+/// a quantum up to 8 times longer in time: at worst about 58–75 µs, against 7.3 µs before. §27.2
+/// promises eventual service only. The steps a process counts are unchanged, and so is every
+/// budget below `run_quanta`: `run_for`'s, `run_jit`'s and a step limit's are steps. The time to a
+/// safepoint and ADR-031's pauses are unchanged too: attention, cancellation and yields are
+/// polled at every send and backward jump whatever the budget, and `run_quanta` parks mid-quantum.
+pub const JIT_QUANTUM_SCALE: u32 = 8;
+
 /// Whether every quantum merges its worker's counts into [`TOTALS`] ([`collect_stats`]).
 static COLLECT: AtomicBool = AtomicBool::new(false);
 /// The counts merged since [`collect_stats`] turned collecting on.
