@@ -140,6 +140,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `WriteStream on: StringBuilder new` failing); the exact scope of slices L1 (in two parts, L1a
   then L1c), L1b, L3, L4, L5 and L6; eight decisions for the administrator before L1, each with a
   recommendation; ten proposed compatibility rows.
+- `docs/size-sensitivity-audit.md`, the size-sensitivity audit (slice WS-K70), after WS-K69's
+  failure at exactly 654 classes: every hashed table, hard limit, size-driven threshold, order and
+  seed read for how the corpus's size and layout change what runs. Twenty findings, among them
+  the read set's dedup filter that exhausts a family member re-reading two colliding locations
+  (F1, the subject of slice WS-K71), the test runner's leftovers failing later tests (F19),
+  today's suite already overflowing the JIT's 64 MiB code budget once, quadratic global walks,
+  Symbol interning and run-time class loading, and the Tonel parser quadratic in a class file's
+  size. Also the headroom of every limit and table at Pharo size (10 000 classes, 150 000
+  methods) and at application size (30 000 classes, 300 000 methods); the forcing tests and runs
+  (`manytalk build --salt 348` brings WS-K69's deadlock back before its fix); proposed fix
+  slices. `tools/size_sweep.py` builds and runs the sweep's images.
 
 ### Changed
 
