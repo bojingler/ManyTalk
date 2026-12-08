@@ -3833,6 +3833,17 @@ they ran on the base, and the poll costs one load of the record's link per quant
 member that accepts a cancellation — its owner's abandonment sets the operation's word — abandons
 at that cancellation point the same way, without its cleanups.
 
+*Under the JIT* (ADR-036 B.3 as amended by slice WS-J6, 2026-12-08): the poll stays at most
+`DEFAULT_QUANTUM` (1 024) steps apart. The parallel executor's quantum is `JIT_QUANTUM_SCALE` (8)
+times the scheduler's under the JIT for a process outside an attempt only
+(`Executor::quantum_scale_for`): compiled `InAttempt` code gains 1.9 to 3.2 times (ADR-036 D.3),
+below the scale's premise of a gain of about 8 or more, and a doomed member polling 8 192 steps
+apart would run about three times as long before it abandons. A member begins in its attempt at
+its materialisation, so the family driver's inline quantum is unscaled too. ADR-030A D.3 (parked)
+takes `run_for`'s entry as the collector's handshake boundary, 1 024 steps apart: outside an
+attempt under the JIT it is 8 192 steps apart, about the same time for code the JIT speeds up,
+and the run-on bound of 64 quanta is unchanged in steps (it counts a scaled quantum as 8).
+
 Departures from C, D, E, H, J and K:
 1. **J.2's readiness is *q* ≤ frontier + W**, W counting the positions past the frontier: J.2's
    "*i* < frontier + W" would ready nothing under a window of 0, which J.2 says is serial. J.2

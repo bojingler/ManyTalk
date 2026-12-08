@@ -382,21 +382,35 @@ compiles every method of its subset at its first activation.
   past where the interpreter would end it, never past a poll; no rule observes that: the
   deterministic quanta are the reference executor's, which stays the interpreter (B.8), and the heap
   rule's clock (ADR-032 E.7) receives the same counts.
-- *Amended by slice WS-J6* (the quantum's length under the JIT; ADR-018 G.4 and ADR-011 A.2
-  amended with it): the steps stay the interpreter's, but the parallel executor's quantum under the
-  JIT is `JIT_QUANTUM_SCALE` (8) times the scheduler's — `Executor::run_quanta` multiplies
-  `Scheduler::next_quantum` by it while the session's JIT is on, outside Level 0, under the
-  parallel executor —, so that a quantum lasts about as long in time as an interpreted one.
-  Compiled code runs about ten times the interpreter's steps a µs on the arithmetic loops the
-  §34.4 checks size their bodies with (about 18 times on x86-64), and at the scheduler's 1 024
-  steps a 10 µs body of G.5's operation spanned 14 quanta where the interpreter's spans 2, each
-  end after a claim's first yield a round trip through the scheduler (the slice's notes). Every
+- *Amended by slice WS-J6* (the quantum's length under the JIT; ADR-018 G.4, ADR-011 A.2 and
+  ADR-020 E.3's note amended with it): the steps stay the interpreter's, but the parallel
+  executor's quantum of a process outside a transaction's attempt is `JIT_QUANTUM_SCALE` (8) times
+  the scheduler's under the JIT — `Executor::run_quanta` multiplies `Scheduler::next_quantum` by
+  it while the session's JIT is on, outside Level 0, under the parallel executor, for a process
+  whose `Process.txn` is unset (`Executor::quantum_scale_for`) —, so that a quantum of code the
+  JIT speeds up about 8 times or more lasts about as long in time as an interpreted one. Compiled
+  code runs about ten times the interpreter's steps a µs on the arithmetic loops the §34.4 checks
+  size their bodies with (about 18 times on x86-64), and at the scheduler's 1 024 steps a 10 µs
+  body of G.5's operation spanned 14 quanta where the interpreter's spans 2, each end after a
+  claim's first yield a round trip through the scheduler (the slice's notes). Inside an attempt
+  the quantum stays the scheduler's: compiled `InAttempt` code gains 1.9 to 3.2 times (D.3),
+  below the rule's premise, and a family member polls its doom and turn once per quantum
+  (ADR-020 E.3's note), which stays at most 1 024 steps apart. The run-on bound
+  (`RUN_ON_QUANTA`, 64) counts the scheduler's quanta, a scaled one as 8, so it is unchanged in
+  steps. **Not the same time** for every process: under `--jit on` code outside an attempt that
+  runs interpreted (a method not yet compiled or refused, the bottom return) or compiled code
+  bound by its entries and its helpers' sends gets a quantum up to 8 times longer in time — at
+  worst about 58–75 µs, against 7.3 µs before; §27.2 promises eventual service only. The time to
+  a safepoint and ADR-031's pauses are unchanged: attention, cancellation and yields are polled at
+  every send and backward jump whatever the budget, and `run_quanta` parks mid-quantum. Every
   budget below `run_quanta` — `run_for`'s, `run_jit`'s, `run_in_attempt`'s and a step limit's
   that clamps it — counts steps as before, and `Process.steps` is unchanged; the reference
   executor's seeded quanta, the JIT off and Level 0 keep the scheduler's quantum. *Test*: the
-  quantum 8 192 under the JIT and the parallel executor, 1 024 otherwise; G.5's operation with
-  bodies of about equal time picked as often an element in both arms; a budget below the executor
-  spent in steps under the JIT (`mt-interp`'s `tests/jit.rs`).
+  quantum 8 192 under the JIT and the parallel executor, 1 024 otherwise, and a compiled loop's
+  quantum ends every 8 192 steps outside an attempt and every 1 024 inside one; a family member's
+  quanta the scheduler's; the run-on bound as many picks with the JIT as without; G.5's operation
+  with bodies of about equal time picked as often an element in both arms; a budget below the
+  executor spent in steps under the JIT (`mt-interp`'s `tests/jit.rs`).
 - *Test* (J1): WS-J0A's poll counts equal with the JIT on and off on the `interp` rows; a compiled
   loop without sends (`[ true ] whileTrue`) cancelled while unmasked and not while masked; a
   collection another worker requests reached by a compiled loop.
@@ -1039,8 +1053,10 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
   ranges joined, so that the hint's range is compiled code's window (slice WS-J3b1).
 - **ADR-020** (J3): A.5, its labels continuing their chunks across a detach (slice WS-J3a).
 - **ADR-022, ADR-028** (J4): D.4's decision.
-- **ADR-011, ADR-018** (WS-J6): A.2's quantum and G.4's one inline quantum of a claimed
-  invocation, `JIT_QUANTUM_SCALE` times the scheduler's steps under the JIT (B.3 as amended).
+- **ADR-011, ADR-018, ADR-020** (WS-J6): A.2's quantum and G.4's one inline quantum of a claimed
+  invocation outside an attempt, `JIT_QUANTUM_SCALE` times the scheduler's steps under the JIT,
+  the run-on bound unchanged in steps; E.3's doom poll a scheduler's quantum apart as before (B.3
+  as amended).
 - **The engine plan and the roadmap** (this slice): J0's row and item 4, J0 under way.
 
 ## Questions for the administrator (item 7; decided on 2026-12-01 by D164)
@@ -3634,8 +3650,29 @@ compiled steps of G.5's loop about 5.9 µs on the release machine, 1 024 interpr
 the quantum and G.4's one inline quantum meant it. Counted: one requeue an element of G.5's
 operation, as without the JIT. The steps, every budget below `run_quanta` and the reference
 executor's quanta are unchanged; compiled code is unchanged, so `compile_x64.rs` is untouched.
-Send-bound compiled code, which gains less than ten times, runs up to some tens of µs a quantum;
-attention, cancellation and yield requests are polled at every poll whatever the budget (B.3).
+
+**The review's findings** (2026-12-08; nothing blocking: determinism, the step budgets and the
+safepoints unaffected), fixed in the slice:
+1. *Inside an attempt the quantum stays the scheduler's* (`Executor::quantum_scale_for`: the
+   scale for a process whose `Process.txn` is unset, 1 otherwise). Compiled `InAttempt` code
+   gains 1.9 to 3.2 times (D.3, WS-J3b3's readings), so the rule gives 1 there; scaled, a family
+   member's doom and turn poll at `run_for`'s entry (ADR-020 E.3's note) ran 8 192 steps apart,
+   about three times the wasted time of a doomed member. A member begins in its attempt at its
+   materialisation (`Interpreter::begin_member`), so the family driver's inline quantum and every
+   later one are 1 024; a process that begins an attempt mid-quantum runs the quantum's rest in
+   it (at most one quantum). ADR-020's poll note amended; ADR-030A D.3 (parked) noted there.
+2. *The run-on bound unchanged in steps*: `run_quanta` counts a scaled quantum as its scale
+   against `RUN_ON_QUANTA`, so a process alone on its worker returns to `run_one` — timers
+   (`fire_timers`), retirement, a host's deadline — every 65 536 steps as without the JIT, not
+   every 524 288 (about 4 ms of interpreted code, against 0.47 ms). Counted: G.5's operation keeps
+   one requeue an element (its 13 800-step body lies far inside the bound).
+3. *The time claims narrowed*: about the same time holds for code the JIT speeds up about 8 times
+   or more. Under `--jit on` a process outside an attempt that runs interpreted (a method not yet
+   compiled or refused, the bottom return) or compiled code bound by its entries and its helpers'
+   sends gets a quantum up to 8 times longer in time — at worst about 58–75 µs, against 7.3 µs;
+   §27.2 promises eventual service only. The time to a safepoint and ADR-031's pauses are
+   unchanged: attention, cancellation and yield requests are polled at every send and backward
+   jump whatever the budget (B.3), and `run_quanta` parks mid-quantum.
 
 - *Not taken*:
   - 16, with which G.5's body (13 800 steps) settles within its first quantum and passes no
@@ -3652,9 +3689,17 @@ attention, cancellation and yield requests are polled at every poll whatever the
     quantum timing-dependent.
 
 **Tests** (`mt-interp`'s `tests/jit.rs`):
-- `the_quantum_is_scaled_under_the_jit_and_the_parallel_executor_alone`: 8 192 under the JIT and
-  its exit stress with the parallel executor; 1 024 under the reference executor (a region made),
-  the JIT off and either Level 0 form.
+- `the_quantum_is_scaled_under_the_jit_outside_an_attempt_alone`: 8 192 under the JIT and its
+  exit stress with the parallel executor; 1 024 under the reference executor (a region made), the
+  JIT off and either Level 0 form; through `run_quanta`, a compiled loop's budget exits every
+  8 192 steps outside an attempt and every 1 024 inside one (with the scale inside attempts too:
+  158 exits for the attempt's 1 301 234 steps, which fails it).
+- `a_family_members_quantum_stays_the_schedulers_under_the_jit`: G.5's operation inside a
+  transaction, bodies of about 11 700 compiled steps, ends its members' quanta every 1 024 steps
+  (at least 6 budget exits a member; with the scale, 40 for 40 members, which fails it).
+- `the_run_on_bound_is_the_same_in_steps_under_the_jit`: a loop of 300 000 iterations alone on
+  its worker takes as many picks with the JIT as without (within 2, at least 16; 60 without the
+  JIT, and 8 with it when a scaled quantum counts as 1, which fails it).
 - `a_compiled_body_passes_as_many_quantum_ends_as_an_interpreted_one_of_its_time`: G.5's
   operation over 160 positions, bodies of about equal time (L 800 compiled, L 80 interpreted):
   2.08 picks an element in both arms (12.08 with the JIT when the scale is set to 1, which fails
@@ -3664,8 +3709,9 @@ attention, cancellation and yield requests are polled at every poll whatever the
   attempt and inside one, the process's steps and answer the JIT off's (fails when `run_jit`'s
   budget is scaled instead).
 - The whole `tests/jit.rs` (17), `manytalk`'s `tests/jit.rs` (5) and `mt-jit`'s tests (34) pass,
-  and so does `mt-interp`'s every test (239).
-- `scripts/check.sh`'s JIT gates, run alone against a fresh reference run: the stress, verify and
+  and so does `mt-interp`'s every test (241 after the review's fixes).
+- `scripts/check.sh`'s JIT gates, run alone against a fresh reference run (again after the
+  review's fixes, with the same counts): the stress, verify and
   differential lanes (the suite 2 009 passed, 0 failed in each; the soak's selection over seeds
   1..20, 925; the Level 0 workloads 150 and 150 runs, the rows 70, every digest the oracle's), the
   pairing 7 472 outcomes, none disagreeing; the suite under `--parallel --jit off`, and

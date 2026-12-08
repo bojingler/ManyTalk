@@ -4066,13 +4066,20 @@ is built for refused its region; where the build makes none (Linux, Windows on a
 runs interpreted without it.
 
 **Since slice WS-J6** (ADR-036 B.3 as amended; 2026-12-08). A.2's quantum under the JIT: while
-the session's JIT is on, outside Level 0, the parallel executor's quantum is
-`mt_interp::jit::JIT_QUANTUM_SCALE` (8) times `Scheduler::next_quantum`'s — 8 192 steps for
-`DEFAULT_QUANTUM`'s 1 024 — (`Executor::run_quanta`, `Executor::quantum_scale`), and so is the
-run-on bound of 64 quanta. Compiled code charges the interpreter's steps and runs about ten times
-as many a µs (about 18 on x86-64), so that a quantum of 1 024 lasted a tenth of an interpreted one
-and every structured invocation that outlived it passed the scheduler (requeue, pick, wake, steal)
-about ten times as often (ADR-018's amendment of the slice; G.5 read 7.20× with the JIT against
-10.19× without at 0.8.0). The scale keeps the quantum's time; the steps a process counts, the
-reference executor's seeded quanta (rule 4 above: the reference executor never compiles), the JIT
-off and Level 0 are unchanged, and every budget below the executor's quantum counts steps.
+the session's JIT is on, outside Level 0, the parallel executor's quantum of a process outside a
+transaction's attempt is `mt_interp::jit::JIT_QUANTUM_SCALE` (8) times `Scheduler::next_quantum`'s
+— 8 192 steps for `DEFAULT_QUANTUM`'s 1 024 — (`Executor::run_quanta`,
+`Executor::quantum_scale_for`); inside an attempt it stays the scheduler's. The run-on bound
+(`RUN_ON_QUANTA`, 64) counts the scheduler's quanta, a scaled one as 8, so a process returns to
+the loop — timers, retirement, a host's deadline — every 65 536 steps as before. Compiled code
+charges the interpreter's steps and runs about ten times as many a µs outside an attempt (about 18
+on x86-64), so that a quantum of 1 024 lasted a tenth of an interpreted one and every structured
+invocation that outlived it passed the scheduler (requeue, pick, wake, steal) about ten times as
+often (ADR-018's amendment of the slice; G.5 read 7.20× with the JIT against 10.19× without at
+0.8.0). The scale keeps the quantum's time for code the JIT speeds up about 8 times or more;
+interpreted code and code bound by entries and helper sends get a quantum up to 8 times longer in
+time (at worst about 58–75 µs against 7.3 µs; §27.2 promises eventual service only), while the
+time to a safepoint is unchanged (attention is polled at every send and backward jump). The steps
+a process counts, the reference executor's seeded quanta (rule 4 above: the reference executor
+never compiles), the JIT off and Level 0 are unchanged, and every budget below the executor's
+quantum counts steps.

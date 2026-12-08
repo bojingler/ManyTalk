@@ -959,12 +959,32 @@ fn plain_code_entered_inside_an_attempt_is_caught() {
     );
 }
 
+/// `source` through the parallel executor on one worker with the JIT `setting`: its answer, the
+/// scheduler's picks the run took and the JIT's counts (slice WS-J6's tests; the caller holds
+/// `SERIAL` and turns `collect_stats` on).
+fn counted(setting: u8, source: &str) -> (String, u64, mt_jit::Stats) {
+    let mut session = open(Mode::Parallel { workers: 1 }, setting);
+    let _ = mt_interp::jit::take_totals();
+    let before = session.sched.picks();
+    let answer = session.eval(source);
+    let picks = session.sched.picks() - before;
+    (answer, picks, mt_interp::jit::take_totals())
+}
+
+/// The quantum ends compiled code took (B.3's budget exits).
+fn budget_exits(t: &mt_jit::Stats) -> u64 {
+    t.exits[mt_jit::EXIT_BUDGET as usize]
+}
+
 /// ADR-036 B.3 as amended by slice WS-J6 (ADR-018 G.4; ADR-011 A.2): under the parallel executor
-/// with the session's JIT on — and under its exit stress — a quantum is `JIT_QUANTUM_SCALE`, 8,
-/// times the scheduler's steps; the reference executor (with a region made too: it never compiles,
-/// B.8), the JIT off and either Level 0 form (D.4 (b)) keep the scheduler's.
+/// with the session's JIT on — and under its exit stress — a quantum outside an attempt is
+/// `JIT_QUANTUM_SCALE`, 8, times the scheduler's steps; the reference executor (with a region made
+/// too: it never compiles, B.8), the JIT off and either Level 0 form (D.4 (b)) keep the
+/// scheduler's. Through `run_quanta`: a compiled loop ends a quantum every 8 192 steps outside an
+/// attempt and every 1 024 inside one (the review's finding 1: compiled `InAttempt` code gains 2
+/// to 3 times only, D.3).
 #[test]
-fn the_quantum_is_scaled_under_the_jit_and_the_parallel_executor_alone() {
+fn the_quantum_is_scaled_under_the_jit_outside_an_attempt_alone() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     if !region_available() {
         return;
@@ -989,6 +1009,81 @@ fn the_quantum_is_scaled_under_the_jit_and_the_parallel_executor_alone() {
     for form in [Level0Form::Restricted, Level0Form::Broad] {
         assert_eq!(quantum(parallel, JIT_ON, form), base, "{form:?}");
     }
+    // The executor's quanta: the budget exits of a compiled loop of `steps` steps.
+    mt_interp::jit::collect_stats(true);
+    let looped = "| var x | x := 0. 1 to: 100000 do: [ :i | x := x + i ]. x";
+    for (doit, quantum) in [
+        (looped.to_string(), u64::from(base) * 8),
+        (format!("Transaction atomic: [ {looped} ]"), u64::from(base)),
+    ] {
+        let (want, steps) = open(parallel, JIT_OFF).steps(&doit, base);
+        let (answer, _, t) = counted(JIT_ON, &doit);
+        assert_eq!(answer, want, "{doit}");
+        let exits = budget_exits(&t);
+        let quanta = steps / quantum;
+        assert!(
+            quanta >= 40 && (quanta * 3 / 4..=quanta * 5 / 4 + 2).contains(&exits),
+            "{steps} steps in quanta of {quantum}: {exits} budget exits, {t:?}: {doit}"
+        );
+    }
+    mt_interp::jit::collect_stats(false);
+}
+
+/// The review of slice WS-J6, finding 1 (ADR-020 E.3's note): a family member's quantum stays the
+/// scheduler's under the JIT — a member begins in its attempt, so the family driver's inline
+/// quantum (`Executor::run_family_driver`) and every later one are 1 024 steps, and its doom and
+/// turn poll at `run_for`'s entry stays that far apart. G.5's operation inside a transaction,
+/// bodies of about 11 700 compiled steps: about 11 quantum ends an element (1 with the scale).
+#[test]
+fn a_family_members_quantum_stays_the_schedulers_under_the_jit() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    const K: u64 = 40;
+    const L: u64 = 800;
+    let doit = format!(
+        "Transaction atomic: [ ((1 to: {K}) asArray parallelCollect: [ :j | | var acc | acc := 0. \
+         1 to: {L} do: [ :i | acc := acc + (i * 2) ]. acc ]) inject: 0 into: [ :a :b | a + b ] ]"
+    );
+    mt_interp::jit::collect_stats(true);
+    let (answer, _, t) = counted(JIT_ON, &doit);
+    mt_interp::jit::collect_stats(false);
+    assert_eq!(answer, (K * L * (L + 1)).to_string());
+    assert!(
+        t.attempt_entries > K,
+        "the members ran compiled InAttempt code: {t:?}"
+    );
+    let exits = budget_exits(&t);
+    assert!(
+        exits >= 6 * K,
+        "a member's quantum is the scheduler's: {exits} budget exits for {K} members of about \
+         11 700 steps, {t:?}"
+    );
+}
+
+/// The review of slice WS-J6, finding 2 (ADR-011 A.2; ADR-030A D.3): the run-on bound counts the
+/// scheduler's quanta, a scaled quantum as 8, so a process alone on its worker returns to the
+/// executor's loop — timers, retirement, a host's deadline — every 64 × 1 024 steps with the JIT
+/// as without it: the run of a long loop takes as many picks in both arms (8 times fewer with 64
+/// scaled quanta).
+#[test]
+fn the_run_on_bound_is_the_same_in_steps_under_the_jit() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let doit = "| var x | x := 0. 1 to: 300000 do: [ :i | x := x + i ]. x";
+    mt_interp::jit::collect_stats(true);
+    let (off_answer, off, _) = counted(JIT_OFF, doit);
+    let (on_answer, on, t) = counted(JIT_ON, doit);
+    mt_interp::jit::collect_stats(false);
+    assert_eq!(on_answer, off_answer);
+    assert!(t.entries > 10, "compiled code ran the loop: {t:?}");
+    assert!(
+        off >= 16 && on.abs_diff(off) <= 2,
+        "picks with the JIT {on} against {off} without: the bound in steps is the same"
+    );
 }
 
 /// The scale's effect (slice WS-J6; ADR-018 G.4): G.5's operation, its bodies of about the same
