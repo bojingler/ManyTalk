@@ -145,9 +145,22 @@ supported series (D45).
   at 15 workers with the JIT on reads 10.06× and 9.92× at the two layouts against 0.8.0's 7.39×
   and 7.14×, and 10.56× against 6.10× on the administrator's Windows machine; nothing moved with
   the JIT off (`RESULTS.md`, WS-J6's section).
+- **The scaled quantum inside attempts** (WS-J6b): a member's 8 × 1 024 steps run as sub-quanta
+  whose entries poll its doom and turn, so a doomed member still notices within 1 024 steps — a
+  member re-executed or restarted outside its attempt too, which ran up to 8 190 steps unpolled
+  since WS-J6. G.5 inside a transaction, window 16, per iteration against main: 0.90 and 0.92 at
+  1 worker, 0.69 and 0.70 at 8 workers at the two layouts; nothing moved with the JIT off
+  (`RESULTS.md`, WS-J6b's section). A litmus test's script race, which the slice made ten times as
+  frequent, is closed.
 - **Round L's audit** (WS-L0): [library-audit.md](library-audit.md), the corpus against ANSI's
   protocols and the everyday selectors of Pharo and VisualWorks, with the round's scope as the
   administrator decided it (D174).
+- **Round L's first library slice** (WS-L1a): the audit's L1a table but `ScaledDecimal` — the
+  object, reflection (class metadata, §28.4), exception, number and printing selectors, `assert:`
+  with `AssertionFailure`, `deepCopy` within the caller's owned objects, an owned and reproducible
+  `Random`, `Point` as a value, and the defects the audit found (a resumable `ZeroDivide`, `//`
+  and `rem:` by a float zero, `description`). Three transactional primitives; the image grows by
+  1.4 %.
 
 The [README](../README.md) gives the status in short, a line per release.
 
@@ -157,8 +170,8 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | The JIT's next slices: the scaled quantum inside attempts with the doom poll kept at 1 024 steps (J6b), then the cost per entry into compiled code and per callback | ADR-036 B.3 and its notes of WS-J6 | J6 done (G.5 at 8× with the JIT on); J6b proposed | whether the §34.4 checks bind the JIT on again (D172), the administrator's decision |
-| 2 | Round L, the everyday library: L1a (objects, reflection, exceptions, numbers, printing, `assert`, `Random`, `ScaledDecimal`, `Point`), then L1c (`Bag`, `SortedCollection`, `Stack`, collections, strings, streams), L1b (`allInstances` within what the caller may see), L3 (date and time), L6 (encodings, Markdown); files and a network client after the TESSERA branch's merge | [library-audit.md](library-audit.md); an ADR for `allInstances`, one for files | L0 done, its scope decided (D174); L1a next | the TESSERA branch's merge for files, the network and moving `SystemClock` |
+| 1 | The JIT's next slices: the cost per entry into compiled code and per callback | ADR-036 B.3 and its notes of WS-J6 and WS-J6b | J6 and J6b done (G.5 at 8× with the JIT on, inside transactions too) | whether the §34.4 checks bind the JIT on again (D172), the administrator's decision |
+| 2 | Round L, the everyday library: L1a (objects, reflection, exceptions, numbers, printing, `assert`, `Random`, `ScaledDecimal`, `Point`), then L1c (`Bag`, `SortedCollection`, `Stack`, collections, strings, streams), L1b (`allInstances` within what the caller may see), L3 (date and time), L6 (encodings, Markdown); files and a network client after the TESSERA branch's merge | [library-audit.md](library-audit.md); an ADR for `allInstances`, one for files | L0 and L1a done (`ScaledDecimal` waits for its equality decision); L1c next, L1b beside it | the TESSERA branch's merge for files, the network and moving `SystemClock` |
 | 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
 | 4 | The tuning after the collector and the JIT, D38's 5× again among it (an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
 | 5 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
@@ -185,11 +198,11 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   the entry into compiled code: a compiled body passed through the scheduler 13 times as often.
   The quantum outside an attempt is now 8 times the steps under the JIT; G.5 reads at least 8×
   with the JIT on at both layouts and on x86-64.
-- **J6b, proposed:** the same scaled quantum inside an attempt, run as sub-quanta of 1 024 steps so
-  that a doomed member still notices within 1 024 steps (ADR-020); the window-16 rows are to gain
-  about a quarter. Its hold compares per iteration: the bench sizes each arm's bodies by its own
-  inline loop, which a faster quantum outside attempts lengthens (ADR-036's notes of WS-J6).
-- **The cost per entry, after J6b:** a callback, `Task execute:` and gc-burst inside a transaction
+- **WS-J6b, done:** the scaled quantum inside an attempt runs as sub-quanta of 1 024 steps, so a
+  doomed member still notices within 1 024 steps (ADR-020), a re-executed one included; window 16
+  gains 6–31 % per iteration, most at 8 workers. Holds compare per iteration: the bench sizes
+  each arm's bodies by its own inline loop (ADR-036's notes of WS-J6).
+- **The cost per entry, next:** a callback, `Task execute:` and gc-burst inside a transaction
   still cost more with the JIT; the three levers are the primitive inline cache (A.5), a lighter
   helper boundary and A.4's handshake.
 - **Levers after J1, each a bounded look (D75):**
@@ -210,9 +223,8 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
   are present, 20 different and 211 missing; of 245 everyday selectors 97, 5 and 143. Its
   section 7 gives each slice's selectors, its section 8 the decisions taken as D174.
 - **Its slices, in order:**
-  - L1a: objects, reflection, exceptions, numbers, printing, `assert`, `Random` (owned and
-    reproducible), `ScaledDecimal` with its literal, `Point`, and the defects the audit found
-    there (a resumable `ZeroDivide`, `//` and `rem:` by a float zero);
+  - L1a, done but for `ScaledDecimal` with its literal, which waits for the administrator's
+    decision on its equality (an open question below);
   - L1c: `Bag`, `SortedCollection`, `Stack`, the collection, string and stream selectors, text
     write streams as `StringBuilder`s, `Dictionary >> collect:` answering a dictionary;
   - L1b, beside L1c once L1a has landed: `allInstances` within what the caller may see (§28.4),
@@ -294,6 +306,12 @@ Each is recorded in the documents for the stream that next works there:
   compiled attempt code (WS-J3b3), which catches attempts run interpreted, not a loss of one kind
   of attempt (family members, `atomicNested:` layers) among tens of thousands of entries; a floor
   as a share of the entries, as the exit stress's ratio is, would (WS-J3b3's review, note 1).
+- **`tag:`'s refusal:** `Exception >> tag:` refuses in a class whose `tag` is its own, found by
+  `whichClassIncludesSelector: #tag`; an application subclass that overrides `tag`, even calling
+  `super tag`, refuses `tag:` too (WS-L1a's review). A marker of its own would be exact.
+- **The member test at scale 1:** `run_quanta` loads a process's bottom frame each quantum outside
+  an attempt to find a family member (WS-J6b), with the JIT off too, where it changes nothing; a
+  guard on the scale would make the JIT-off path exactly 0.8.0's code (WS-J6b's review).
 - **WS-K67:** `ToolSessionTest>>testCountsTheWorkersOfAParallelCollect` fails under `--workers 2`
   on the administrator's Windows machine, on 0.8.0's tree too, with the JIT on and off: its branch
   for fewer than 4 workers assumes that no member runs while the test asks, which two workers do
@@ -308,6 +326,10 @@ Each is recorded in the documents for the stream that next works there:
 
 - **The checks' arm:** with WS-J6, G.5 reads at least 8× with the JIT on; whether the §34.4 checks
   bind the shipped arm again, as D172 foresaw, is the administrator's decision.
+- **`ScaledDecimal`'s equality** (WS-L1a's question): either a nominal domain of its own, so that
+  `0s2 = 0` is false and `<` across kinds refused, or admission to §1.8.4's numeric domain, equal,
+  hashed and ordered by exact value, which needs a §1.8.3 amendment and a runtime change. Until
+  it is decided, `ScaledDecimal` and its literal wait.
 - **The next release:** its timing is the administrator's call.
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
