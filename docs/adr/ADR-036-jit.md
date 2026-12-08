@@ -4015,3 +4015,15 @@ outside their attempts, not a held one, only their timing. Open for the batch's 
 - *Expected*, read rather than required: window 16 at 1 and 8 workers about 0.80–0.95 per
   iteration on the release machine (the Windows machine's estimate 0.70–0.80), window 0 about
   1.00, the conflict rows about 1.00, the JIT off 1.00. About 40–50 minutes under the lock.
+
+**The hold** (2026-12-08, the integrator's; RESULTS.md's "WS-J6b: sub-quanta inside attempts",
+every ratio and bracket there): NEW 35206d3c against OLD 4a774fe9 at L0 and L1, the measuring lock
+06:02:51–06:39:15 under D55's floor (5 %), the 16 commands once each, one noisy run repeated.
+Rules 1, 2, 3, 5 and 6 met: window 16 at 1 worker 0.900 and 0.919 per iteration, at 8 workers 0.690
+and 0.700 (the operation's speed-up 2.78× → 3.98× at L0), at 15 workers 0.943 and 0.927; window 0
+0.964–0.979; the conflict rows 0.909–1.035, the highest at 15 workers with window 16 (1.035 and
+1.023), read with the counts: the same re-executions, 7 more polls an element from the poll gap's
+fix; G.5 outside 0.969–1.042, 9.80× and 10.01× at 15 workers. Rule 4 (the JIT off) not met at
+one layout in 3 of 32 rows, met at the other (1.093, 1.059 and 1.060, each below 1.00 at its other
+layout): read as layout and noise, the integrator's decision (D75), a scale of 1 being main's
+loop in behaviour.
