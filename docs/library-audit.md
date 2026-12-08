@@ -266,7 +266,7 @@ that defines the selector and its package.
 | `asString` | present | `Character` (Kernel-Values) | — |
 | `asUppercase` | present | `Character` (Kernel-Values); ANSI's ASCII tables; other code points unchanged or false, which ANSI allows; Unicode's properties are M10's (D168) | — |
 | `codePoint` | present | `Character` (Kernel-Values) | — |
-| `isAlphaNumeric` | missing | `isLetter or: [ self isDigit ]` | L1a |
+| `isAlphaNumeric` | present (L1a) | `isLetter or: [ self isDigit ]` | L1a |
 | `isDigit` | present | `Character` (Kernel-Values) | — |
 | `isLetter` | present | `Character` (Kernel-Values); ANSI's ASCII tables; other code points unchanged or false, which ANSI allows; Unicode's properties are M10's (D168) | — |
 | `isLowercase` | present | `Character` (Kernel-Values); ANSI's ASCII tables; other code points unchanged or false, which ANSI allows; Unicode's properties are M10's (D168) | — |
@@ -301,7 +301,7 @@ counted in the protocols it conforms to.
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
 | `allSubclasses` | present | `Behavior` (Kernel-Objects); classes live in region 0, which every caller may see (§28.4) | — |
-| `allSuperclasses` | missing | `withAllSuperclasses` exists; answer it without the receiver | L1a |
+| `allSuperclasses` | present (L1a) | `withAllSuperclasses` exists; answer it without the receiver | L1a |
 | `name` | present | `Behavior` (Kernel-Objects) | — |
 | `subclasses` | present | `Behavior` (Kernel-Objects); classes live in region 0, which every caller may see (§28.4) | — |
 | `superclass` | present | `Behavior` (Kernel-Objects) | — |
@@ -326,7 +326,7 @@ counted in the protocols it conforms to.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `argumentCount` | missing | `numArgs` exists under Pharo's and VisualWorks' name | L1a |
+| `argumentCount` | present (L1a) | `numArgs` exists under Pharo's and VisualWorks' name | L1a |
 | `valueWithArguments:` | present | `BlockClosure` (Kernel-Closures) | — |
 
 **5.4.2 `<niladicValuable>`** — 6 messages: 5 present, 0 different, 1 missing. Checked on
@@ -334,7 +334,7 @@ counted in the protocols it conforms to.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `argumentCount` | missing | `numArgs` exists under Pharo's and VisualWorks' name | L1a |
+| `argumentCount` | present (L1a) | `numArgs` exists under Pharo's and VisualWorks' name | L1a |
 | `value` | present | `BlockClosure` (Kernel-Closures) | — |
 | `whileFalse` | present | `BlockClosure` (Kernel-Closures) | — |
 | `whileFalse:` | present | `BlockClosure` (Kernel-Closures) | — |
@@ -355,7 +355,7 @@ counted in the protocols it conforms to.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `argumentCount` | missing | `numArgs` exists under Pharo's and VisualWorks' name | L1a |
+| `argumentCount` | present (L1a) | `numArgs` exists under Pharo's and VisualWorks' name | L1a |
 | `value:` | present | `BlockClosure` (Kernel-Closures) | — |
 
 **5.4.5 `<monadicBlock>`** — 0 messages: 0 present, 0 different, 0 missing. Checked on —.
@@ -368,7 +368,7 @@ counted in the protocols it conforms to.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `argumentCount` | missing | `numArgs` exists under Pharo's and VisualWorks' name | L1a |
+| `argumentCount` | present (L1a) | `numArgs` exists under Pharo's and VisualWorks' name | L1a |
 | `value:value:` | present | `BlockClosure` (Kernel-Closures) | — |
 
 ### Exception protocols (§5.5)
@@ -379,10 +379,10 @@ counted in the protocols it conforms to.
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
 | `defaultAction` | present | `Exception` (Kernel-Exceptions) | — |
-| `description` | different | `Exception` (Kernel-Exceptions); answers the class's name and ignores the signaler's text, which ANSI says it "should" incorporate (a recommendation): L1a reads the text field itself (`messageText` falls back to `description`), no row | L1a |
+| `description` | present (L1a) | `Exception` (Kernel-Exceptions); answers the class's name and ignores the signaler's text, which ANSI says it "should" incorporate (a recommendation): L1a reads the text field itself (`messageText` falls back to `description`), no row | L1a |
 | `isResumable` | present | `Exception` (Kernel-Exceptions) | — |
 | `messageText` | different | `Exception` (Kernel-Exceptions); without a text it answers `description`, as Pharo does; ANSI answers nil (proposed row P5) | — |
-| `tag` | missing | answers the tag, else `messageText` | L1a |
+| `tag` | present (L1a) | answers the tag, else `messageText` | L1a |
 
 **5.5.2 `<exceptionSignaler>`** — 2 messages: 2 present, 0 different, 0 missing. Checked on
 `Exception`.
@@ -404,10 +404,10 @@ counted in the protocols it conforms to.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `isNested` | missing | a handler search above the active handler that does not run it (the primitive `exceptionOuter`'s search) | L1a |
+| `isNested` | present (L1a) | a handler search above the active handler that does not run it (the primitive `exceptionOuter`'s search) | L1a |
 | `outer` | present | `Exception` (Kernel-Exceptions) | — |
 | `pass` | present | `Exception` (Kernel-Exceptions) | — |
-| `resignalAs:` | missing | unwind to the signal environment, then signal the replacement | L1a |
+| `resignalAs:` | present (L1a) | unwind to the signal environment, then signal the replacement | L1a |
 | `resume` | present | `Exception` (Kernel-Exceptions) | — |
 | `resume:` | present | `Exception` (Kernel-Exceptions); a reconstructed exception (across an abort boundary or from a future) refuses first (§18.3, F-34.3-185) | — |
 | `retry` | present | `Exception` (Kernel-Exceptions) | — |
@@ -499,7 +499,7 @@ counted in the protocols it conforms to.
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
 | `dividend` | present | `ZeroDivide` (Kernel-Exceptions) | — |
-| `isResumable` | different | `Error` (Kernel-Exceptions); false, inherited from `Error`; ANSI and Pharo answer true: L1a aligns it once checked against Level 0 (§25.4: resumable signals may be barriers), no row | L1a |
+| `isResumable` | present (L1a) | `Error` (Kernel-Exceptions); false, inherited from `Error`; ANSI and Pharo answer true: L1a aligns it once checked against Level 0 (§25.4: resumable signals may be barriers), no row | L1a |
 
 **5.5.17 `<MessageNotUnderstoodSelector>`** — 1 message: 1 present, 0 different, 0 missing. Checked
 on `MessageNotUnderstood class`.
@@ -548,34 +548,34 @@ on `MessageNotUnderstood class`.
 | `+` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers) | — |
 | `-` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers) | — |
 | `/` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers); a `Float` receiver or argument divided by zero answers an infinity or NaN (`1 / 0.0` is `Infinity`), the continuation value ANSI allows (implementation-defined); integers and fractions signal `ZeroDivide`; Pharo and VisualWorks signal it for floats too | — |
-| `//` | different | `Integer`, `Number` (Kernel-Numbers); a `Float` receiver or argument and a zero divisor raise a plain `Error` (`cannot truncate Infinity`), neither the `ZeroDivide` nor the continuation value ANSI allows (§5.6.2.5, §5.6.2.9, §5.6.2.26, §5.6.2.30); integers and fractions signal `ZeroDivide`: L1a signals it, no row | L1a |
+| `//` | present (L1a) | `Integer`, `Number` (Kernel-Numbers); a `Float` receiver or argument and a zero divisor raise a plain `Error` (`cannot truncate Infinity`), neither the `ZeroDivide` nor the continuation value ANSI allows (§5.6.2.5, §5.6.2.9, §5.6.2.26, §5.6.2.30); integers and fractions signal `ZeroDivide`: L1a signals it, no row | L1a |
 | `<` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers) | — |
 | `=` | present | `Object` (Kernel-Objects); by value across the classes: `1 = 1.0`, `(1/2) = 0.5` | — |
 | `>` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers) | — |
-| `\\` | different | `Integer`, `Number` (Kernel-Numbers); a `Float` receiver or argument and a zero divisor raise a plain `Error` (`cannot truncate Infinity`), neither the `ZeroDivide` nor the continuation value ANSI allows (§5.6.2.5, §5.6.2.9, §5.6.2.26, §5.6.2.30); integers and fractions signal `ZeroDivide`: L1a signals it, no row | L1a |
+| `\\` | present (L1a) | `Integer`, `Number` (Kernel-Numbers); a `Float` receiver or argument and a zero divisor raise a plain `Error` (`cannot truncate Infinity`), neither the `ZeroDivide` nor the continuation value ANSI allows (§5.6.2.5, §5.6.2.9, §5.6.2.26, §5.6.2.30); integers and fractions signal `ZeroDivide`: L1a signals it, no row | L1a |
 | `abs` | present | `Number`, `Float` (Kernel-Numbers) | — |
 | `asFloat` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers) | — |
-| `asFloatD` | missing | one binary64 `Float`: answer `asFloat` (proposed row P7 for the globals) | L1a |
-| `asFloatE` | missing | one binary64 `Float`: answer `asFloat` (proposed row P7 for the globals) | L1a |
-| `asFloatQ` | missing | one binary64 `Float`: answer `asFloat` (proposed row P7 for the globals) | L1a |
-| `asFraction` | missing | exact for a `Float`; an integer answers itself | L1a |
+| `asFloatD` | present (L1a) | one binary64 `Float`: answer `asFloat` (proposed row P7 for the globals) | L1a |
+| `asFloatE` | present (L1a) | one binary64 `Float`: answer `asFloat` (proposed row P7 for the globals) | L1a |
+| `asFloatQ` | present (L1a) | one binary64 `Float`: answer `asFloat` (proposed row P7 for the globals) | L1a |
+| `asFraction` | present (L1a) | exact for a `Float`; an integer answers itself | L1a |
 | `asInteger` | different | `Integer`, `Number` (Kernel-Numbers); truncates, as Pharo and VisualWorks do; ANSI rounds (proposed row P3) | — |
 | `asScaledDecimal:` | missing | with `ScaledDecimal` (decision 1) | L1a |
 | `ceiling` | present | `Integer`, `Number` (Kernel-Numbers) | — |
 | `floor` | present | `Integer`, `Number` (Kernel-Numbers) | — |
 | `fractionPart` | present | `Number`, `Float` (Kernel-Numbers) | — |
-| `integerPart` | different | `Number` (Kernel-Numbers); a `Float` answers an `Integer` (`3.5 integerPart` = 3); ANSI, Pharo and VisualWorks answer 3.0: L1a aligns it, no row | L1a |
+| `integerPart` | present (L1a) | `Number` (Kernel-Numbers); a `Float` answers an `Integer` (`3.5 integerPart` = 3); ANSI, Pharo and VisualWorks answer 3.0: L1a aligns it, no row | L1a |
 | `negated` | present | `Number`, `Float`, `Fraction` (Kernel-Numbers) | — |
 | `negative` | present | `Number` (Kernel-Numbers) | — |
 | `positive` | present | `Number` (Kernel-Numbers) | — |
 | `printString` | present | `Object` (Kernel-Objects); a `Fraction` prints as Pharo does (see `<Fraction>`) | — |
-| `quo:` | different | `Integer`, `Number` (Kernel-Numbers); a `Float` receiver or argument and a zero divisor raise a plain `Error` (`cannot truncate Infinity`), neither the `ZeroDivide` nor the continuation value ANSI allows (§5.6.2.5, §5.6.2.9, §5.6.2.26, §5.6.2.30); integers and fractions signal `ZeroDivide`: L1a signals it, no row | L1a |
+| `quo:` | present (L1a) | `Integer`, `Number` (Kernel-Numbers); a `Float` receiver or argument and a zero divisor raise a plain `Error` (`cannot truncate Infinity`), neither the `ZeroDivide` nor the continuation value ANSI allows (§5.6.2.5, §5.6.2.9, §5.6.2.26, §5.6.2.30); integers and fractions signal `ZeroDivide`: L1a signals it, no row | L1a |
 | `raisedTo:` | present | `Number` (Kernel-Numbers) | — |
-| `raisedToInteger:` | missing | `raisedToPositiveInteger:` exists | L1a |
-| `reciprocal` | missing | on `Fraction` (Kernel-Numbers); not on `SmallInteger`, `LargeInteger`, `Float` | L1a |
-| `rem:` | different | `Integer`, `Number` (Kernel-Numbers); a `Float` receiver or argument and a zero divisor raise a plain `Error` (`cannot truncate Infinity`), neither the `ZeroDivide` nor the continuation value ANSI allows (§5.6.2.5, §5.6.2.9, §5.6.2.26, §5.6.2.30); integers and fractions signal `ZeroDivide`: L1a signals it, no row | L1a |
+| `raisedToInteger:` | present (L1a) | `raisedToPositiveInteger:` exists | L1a |
+| `reciprocal` | present (L1a) | on `Fraction` (Kernel-Numbers); not on `SmallInteger`, `LargeInteger`, `Float` | L1a |
+| `rem:` | present (L1a) | `Integer`, `Number` (Kernel-Numbers); a `Float` receiver or argument and a zero divisor raise a plain `Error` (`cannot truncate Infinity`), neither the `ZeroDivide` nor the continuation value ANSI allows (§5.6.2.5, §5.6.2.9, §5.6.2.26, §5.6.2.30); integers and fractions signal `ZeroDivide`: L1a signals it, no row | L1a |
 | `rounded` | present | `Integer`, `Float`, `Number` (Kernel-Numbers) | — |
-| `roundTo:` | missing | — | L1a |
+| `roundTo:` | present (L1a) | — | L1a |
 | `sign` | present | `Number`, `Float` (Kernel-Numbers) | — |
 | `sqrt` | present | `Number`, `Float` (Kernel-Numbers); a negative receiver answers NaN (ANSI leaves it undefined) | — |
 | `squared` | present | `Number` (Kernel-Numbers) | — |
@@ -585,15 +585,15 @@ on `MessageNotUnderstood class`.
 | `to:by:do:` | present | `Number` (Kernel-Numbers) | — |
 | `to:do:` | present | `Number` (Kernel-Numbers) | — |
 | `truncated` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers) | — |
-| `truncateTo:` | missing | — | L1a |
+| `truncateTo:` | present (L1a) | — | L1a |
 
 **5.6.3 `<rational>`** — 2 messages: 0 present, 0 different, 2 missing. Checked on `SmallInteger`,
 `Fraction`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `denominator` | missing | on `Fraction` (Kernel-Numbers); not on `SmallInteger`; an `Integer` answers itself and 1 | L1a |
-| `numerator` | missing | on `Fraction` (Kernel-Numbers); not on `SmallInteger`; an `Integer` answers itself and 1 | L1a |
+| `denominator` | present (L1a) | on `Fraction` (Kernel-Numbers); not on `SmallInteger`; an `Integer` answers itself and 1 | L1a |
+| `numerator` | present (L1a) | on `Fraction` (Kernel-Numbers); not on `SmallInteger`; an `Integer` answers itself and 1 | L1a |
 
 **5.6.4 `<Fraction>`** — 3 messages: 2 present, 1 different, 0 missing. Checked on `Fraction`.
 
@@ -608,24 +608,24 @@ on `MessageNotUnderstood class`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `allMask:` | missing | — | L1a |
-| `anyMask:` | missing | — | L1a |
+| `allMask:` | present (L1a) | — | L1a |
+| `anyMask:` | present (L1a) | — | L1a |
 | `asScaledDecimal:` | missing | with `ScaledDecimal` (decision 1) | L1a |
 | `bitAnd:` | present | `Integer` (Kernel-Numbers) | — |
 | `bitAt:` | present | `Integer` (Kernel-Numbers) | — |
-| `bitAt:put:` | missing | — | L1a |
+| `bitAt:put:` | present (L1a) | — | L1a |
 | `bitOr:` | present | `Integer` (Kernel-Numbers) | — |
 | `bitShift:` | present | `Integer` (Kernel-Numbers) | — |
 | `bitXor:` | present | `Integer` (Kernel-Numbers) | — |
 | `even` | present | `Integer` (Kernel-Numbers) | — |
 | `factorial` | present | `Integer` (Kernel-Numbers) | — |
 | `gcd:` | present | `Integer` (Kernel-Numbers) | — |
-| `highBit` | missing | — | L1a |
+| `highBit` | present (L1a) | — | L1a |
 | `lcm:` | present | `Integer` (Kernel-Numbers) | — |
-| `noMask:` | missing | — | L1a |
+| `noMask:` | present (L1a) | — | L1a |
 | `odd` | present | `Number` (Kernel-Numbers) | — |
-| `printStringRadix:` | missing | decision 2: ANSI answers the digits alone, Pharo and VisualWorks `'16rFF'` | L1a |
-| `printOn:base:showRadix:` | missing | `printOn:base:` exists | L1a |
+| `printStringRadix:` | present (L1a) | decision 2: ANSI answers the digits alone, Pharo and VisualWorks `'16rFF'` | L1a |
+| `printOn:base:showRadix:` | present (L1a) | `printOn:base:` exists | L1a |
 
 **5.6.6 `<scaledDecimal>`** — 1 message: 0 present, 0 different, 1 missing. Checked on
 `ScaledDecimal`.
@@ -639,37 +639,37 @@ on `MessageNotUnderstood class`.
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
 | `=` | present | `Object` (Kernel-Objects); IEEE equality: NaN equals nothing | — |
-| `arcCos` | missing | — | L1a |
-| `arcSin` | missing | — | L1a |
+| `arcCos` | present (L1a) | — | L1a |
+| `arcSin` | present (L1a) | — | L1a |
 | `arcTan` | present | `Float` (Kernel-Numbers) | — |
 | `cos` | present | `Float` (Kernel-Numbers) | — |
-| `degreesToRadians` | missing | — | L1a |
+| `degreesToRadians` | present (L1a) | — | L1a |
 | `exp` | present | `Float` (Kernel-Numbers) | — |
-| `floorLog:` | missing | — | L1a |
+| `floorLog:` | present (L1a) | — | L1a |
 | `ln` | present | `Float` (Kernel-Numbers) | — |
-| `log:` | missing | — | L1a |
+| `log:` | present (L1a) | — | L1a |
 | `printString` | present | `Object` (Kernel-Objects); the shortest round-trip form (row 10) | — |
-| `radiansToDegrees` | missing | — | L1a |
+| `radiansToDegrees` | present (L1a) | — | L1a |
 | `sin` | present | `Float` (Kernel-Numbers) | — |
-| `tan` | missing | — | L1a |
+| `tan` | present (L1a) | — | L1a |
 
 **5.6.8 `<floatCharacterization>`** — 12 messages: 2 present, 0 different, 10 missing. Checked on
 `Float class`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `denormalized` | missing | on `Float class` (binary64) | L1a |
+| `denormalized` | present (L1a) | on `Float class` (binary64) | L1a |
 | `e` | present | `Float class` (Kernel-Numbers); on `Float class`; ANSI's globals `FloatD`, `FloatE`, `FloatQ` do not exist (proposed row P7) | — |
-| `emax` | missing | on `Float class` (binary64) | L1a |
-| `emin` | missing | on `Float class` (binary64) | L1a |
-| `epsilon` | missing | on `Float class` (binary64) | L1a |
-| `fmax` | missing | on `Float class` (binary64) | L1a |
-| `fmin` | missing | on `Float class` (binary64) | L1a |
-| `fminDenormalized` | missing | on `Float class` (binary64) | L1a |
-| `fminNormalized` | missing | on `Float class` (binary64) | L1a |
+| `emax` | present (L1a) | on `Float class` (binary64) | L1a |
+| `emin` | present (L1a) | on `Float class` (binary64) | L1a |
+| `epsilon` | present (L1a) | on `Float class` (binary64) | L1a |
+| `fmax` | present (L1a) | on `Float class` (binary64) | L1a |
+| `fmin` | present (L1a) | on `Float class` (binary64) | L1a |
+| `fminDenormalized` | present (L1a) | on `Float class` (binary64) | L1a |
+| `fminNormalized` | present (L1a) | on `Float class` (binary64) | L1a |
 | `pi` | present | `Float class` (Kernel-Numbers); on `Float class`; ANSI's globals `FloatD`, `FloatE`, `FloatQ` do not exist (proposed row P7) | — |
-| `precision` | missing | on `Float class` (binary64) | L1a |
-| `radix` | missing | on `Float class` (binary64) | L1a |
+| `precision` | present (L1a) | on `Float class` (binary64) | L1a |
+| `radix` | present (L1a) | on `Float class` (binary64) | L1a |
 
 **5.6.9 `<Fraction factory>`** — 1 message: 0 present, 1 different, 0 missing. Checked on
 `Fraction class`.
@@ -1278,38 +1278,38 @@ VisualWorks).
 
 | Selector | Receiver | Dialects | Answer | Where, or how it differs | Slice |
 |---|---|---|---|---|---|
-| `instVarNamed:` | Object | Pharo | missing | `instVarAt:` and `allInstanceVariableNames` exist; a value refuses the store (row 7) | L1a |
-| `instVarNamed:put:` | Object | Pharo | missing | `instVarAt:` and `allInstanceVariableNames` exist; a value refuses the store (row 7) | L1a |
+| `instVarNamed:` | Object | Pharo | present (L1a) | `instVarAt:` and `allInstanceVariableNames` exist; a value refuses the store (row 7) | L1a |
+| `instVarNamed:put:` | Object | Pharo | present (L1a) | `instVarAt:` and `allInstanceVariableNames` exist; a value refuses the store (row 7) | L1a |
 | `instVarAt:` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
 | `instVarAt:put:` | Object | Pharo VW | present | `Object` (Kernel-Objects); a completed value refuses it with `ImmutableError` (row 7) | — |
 | `isString` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
 | `isSymbol` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
 | `isNumber` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
 | `isInteger` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
-| `isFloat` | SmallInteger, Object | Pharo VW | missing | on `Number` (Kernel-Numbers); `Object` lacks it | L1a |
+| `isFloat` | SmallInteger, Object | Pharo VW | present (L1a) | on `Number` (Kernel-Numbers); `Object` lacks it | L1a |
 | `isCollection` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
 | `isArray` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
 | `isCharacter` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
 | `isClass` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
 | `isBlock` | Object | Pharo | present | `Object` (Kernel-Objects) | — |
-| `isDictionary` | Object | Pharo | missing | — | L1a |
+| `isDictionary` | Object | Pharo | present (L1a) | — | L1a |
 | `ifNil:` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
 | `ifNotNil:` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
 | `ifNil:ifNotNil:` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
-| `ifNotNil:ifNil:` | Object | Pharo VW | missing | — | L1a |
-| `isEmptyOrNil` | Object | Pharo | missing | on `UndefinedObject`, `Collection`, `ValueSequence`; `Object` lacks it | L1a |
+| `ifNotNil:ifNil:` | Object | Pharo VW | present (L1a) | — | L1a |
+| `isEmptyOrNil` | Object | Pharo | present (L1a) | on `UndefinedObject`, `Collection`, `ValueSequence`; `Object` lacks it | L1a |
 | `value` | Object | Pharo | missing | Pharo's `Object >> value` (proposed row P8) | parcel |
 | `->` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
 | `halt` | Object | Pharo VW | missing | tools: the debugger's work (M10, "debugger edit and restart") | — |
 | `inspect` | Object | Pharo VW | missing | tools: the debugger's work (M10, "debugger edit and restart") | — |
 | `name` | Object class | Pharo VW | present | `Behavior` (Kernel-Objects) | — |
-| `instVarNames` | Object class | Pharo VW | missing | `instanceVariableNames` exists | L1a |
-| `allInstVarNames` | Object class | Pharo VW | missing | `allInstanceVariableNames` exists | L1a |
-| `instSize` | Object class | Pharo VW | missing | — | L1a |
+| `instVarNames` | Object class | Pharo VW | present (L1a) | `instanceVariableNames` exists | L1a |
+| `allInstVarNames` | Object class | Pharo VW | present (L1a) | `allInstanceVariableNames` exists | L1a |
+| `instSize` | Object class | Pharo VW | present (L1a) | — | L1a |
 | `withAllSuperclasses` | Object class | Pharo VW | present | `Behavior` (Kernel-Objects) | — |
 | `withAllSubclasses` | Object class | Pharo VW | present | `Behavior` (Kernel-Objects) | — |
 | `selectors` | Object class | Pharo VW | present | `Behavior` (Kernel-Objects) | — |
-| `allSelectors` | Object class | Pharo VW | missing | — | L1a |
+| `allSelectors` | Object class | Pharo VW | present (L1a) | — | L1a |
 | `includesSelector:` | Object class | Pharo VW | present | `Behavior` (Kernel-Objects) | — |
 | `canUnderstand:` | Object class | Pharo VW | present | `Behavior` (Kernel-Objects) | — |
 | `inheritsFrom:` | Object class | Pharo VW | present | `Behavior` (Kernel-Objects) | — |
@@ -1317,15 +1317,15 @@ VisualWorks).
 | `compiledMethodAt:` | Object class | Pharo VW | present | `Behavior` (Kernel-Objects) | — |
 | `>>` | Object class | Pharo | present | `Behavior` (Kernel-Objects) | — |
 | `lookupSelector:` | Object class | Pharo VW | present | `Behavior` (Kernel-Objects) | — |
-| `whichClassIncludesSelector:` | Object class | Pharo VW | missing | — | L1a |
-| `sourceCodeAt:` | Object class | Pharo VW | missing | `CompiledMethod >> sourceCode` exists | L1a |
+| `whichClassIncludesSelector:` | Object class | Pharo VW | present (L1a) | — | L1a |
+| `sourceCodeAt:` | Object class | Pharo VW | present (L1a) | `CompiledMethod >> sourceCode` exists | L1a |
 | `category` | Object class | Pharo VW | present | `ClassDescription` (Kernel-Objects) | — |
 | `comment` | Object class | Pharo VW | present | `ClassDescription` (Kernel-Objects) | — |
-| `classVarNames` | Object class | Pharo VW | missing | `classVariableNames` exists | L1a |
+| `classVarNames` | Object class | Pharo VW | present (L1a) | `classVariableNames` exists | L1a |
 | `isMeta` | Object class | Pharo VW | present | `Class` (Kernel-Objects) | — |
 | `instanceSide` | Object class | Pharo | present | `Class` (Kernel-Objects) | — |
 | `classSide` | Object class | Pharo | present | `ClassDescription` (Kernel-Objects) | — |
-| `theNonMetaClass` | Object class | Pharo | missing | `instanceSide` exists | L1a |
+| `theNonMetaClass` | Object class | Pharo | present (L1a) | `instanceSide` exists | L1a |
 | `package` | Object class | Pharo | present | `ClassDescription` (Kernel-Objects) | — |
 | `allInstances` | Object class | Pharo VW | missing | within what the caller may see (D168, §28.4) | L1b |
 | `allInstancesDo:` | Object class | Pharo VW | missing | within what the caller may see (D168, §28.4) | L1b |
@@ -1347,7 +1347,7 @@ VisualWorks).
 |---|---|---|---|---|---|
 | `shallowCopy` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
 | `postCopy` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
-| `deepCopy` | Object | Pharo VW | missing | decision 3 | L1a |
+| `deepCopy` | Object | Pharo VW | present (L1a) | decision 3 | L1a |
 | `veryDeepCopy` | Object | Pharo | missing | Pharo's; the kernel's `deepCopy` keeps sharing already (decision 3; proposed row P8) | parcel |
 
 ### Printing
@@ -1358,18 +1358,18 @@ VisualWorks).
 |---|---|---|---|---|---|
 | `displayString` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
 | `displayOn:` | Object | Pharo | present | `Object` (Kernel-Objects) | — |
-| `displayNl` | Object | Pharo | missing | — | L1a |
+| `displayNl` | Object | Pharo | present (L1a) | — | L1a |
 | `storeString` | Object | Pharo VW | missing | ANSI leaves them out; the sources are Tonel (proposed row P8) | parcel |
 | `storeOn:` | Object | Pharo VW | missing | ANSI leaves them out; the sources are Tonel (proposed row P8) | parcel |
-| `printStringLimitedTo:` | Object | Pharo | missing | — | L1a |
+| `printStringLimitedTo:` | Object | Pharo | present (L1a) | — | L1a |
 | `asString` | Object | Pharo VW | present | `Object` (Kernel-Objects) | — |
 | `printString:` | SmallInteger | Pharo VW | present | `Number` (Kernel-Numbers); `printString: base`, as both oracles (decision 2) | — |
 | `printStringBase:` | SmallInteger | Pharo | present | `Number` (Kernel-Numbers) | — |
-| `printStringRadix:` | SmallInteger | Pharo VW | missing | decision 2 | L1a |
+| `printStringRadix:` | SmallInteger | Pharo VW | present (L1a) | decision 2 | L1a |
 | `printOn:base:` | SmallInteger | Pharo | present | `Integer` (Kernel-Numbers) | — |
-| `printPaddedWith:to:` | SmallInteger | Pharo VW | missing | — | L1a |
-| `printStringHex` | SmallInteger | Pharo | missing | — | L1a |
-| `printShowingDecimalPlaces:` | Float | Pharo | missing | — | L1a |
+| `printPaddedWith:to:` | SmallInteger | Pharo VW | present (L1a) | — | L1a |
+| `printStringHex` | SmallInteger | Pharo | present (L1a) | — | L1a |
+| `printShowingDecimalPlaces:` | Float | Pharo | present (L1a) | — | L1a |
 | `printString:` | Float | Pharo | different | `Number` (Kernel-Numbers); base 10 only, else an `Error` (row 10) | — |
 
 ### Strings
@@ -1465,8 +1465,8 @@ VisualWorks).
 | `allButFirst` | Array, String | Pharo VW | present | `SequenceableCollection`, `ValueSequence` (Kernel-Collections) | — |
 | `allButLast` | Array, String | Pharo VW | present | `SequenceableCollection`, `ValueSequence` (Kernel-Collections) | — |
 | `allButFirst:` | Array, String | Pharo | missing | — | L1c |
-| `atRandom` | Array, String | Pharo | missing | with `Random` (decision 4) | L1a |
-| `shuffled` | Array, String | Pharo | missing | with `Random` (decision 4) | L1a |
+| `atRandom` | Array, String | Pharo | present (L1a) | with `Random` (decision 4) | L1a |
+| `shuffled` | Array, String | Pharo | present (L1a) | with `Random` (decision 4) | L1a |
 | `doWithIndex:` | Array, String | Pharo VW | present | `SequenceableCollection`, `ValueSequence` (Kernel-Collections) | — |
 | `withIndexDo:` | Array, String | Pharo | missing | on `SequenceableCollection` (Kernel-Collections); not on `String` | L1c |
 | `withIndexCollect:` | Array, String | Pharo | missing | — | L1c |
@@ -1497,13 +1497,13 @@ VisualWorks).
 
 | Selector | Receiver | Dialects | Answer | Where, or how it differs | Slice |
 |---|---|---|---|---|---|
-| `isPrime` | SmallInteger | Pharo | missing | — | L1a |
-| `atRandom` | SmallInteger | Pharo | missing | with `Random` (decision 4) | L1a |
-| `**` | SmallInteger | Pharo | missing | — | L1a |
-| `log` | SmallInteger, Float | Pharo VW | missing | — | L1a |
+| `isPrime` | SmallInteger | Pharo | present (L1a) | — | L1a |
+| `atRandom` | SmallInteger | Pharo | present (L1a) | with `Random` (decision 4) | L1a |
+| `**` | SmallInteger | Pharo | present (L1a) | — | L1a |
+| `log` | SmallInteger, Float | Pharo VW | present (L1a) | — | L1a |
 | `isZero` | SmallInteger | Pharo | present | `Number` (Kernel-Numbers) | — |
-| `<<` | SmallInteger | Pharo | missing | bit shifts | L1a |
-| `>>` | SmallInteger | Pharo | missing | bit shifts | L1a |
+| `<<` | SmallInteger | Pharo | present (L1a) | bit shifts | L1a |
+| `>>` | SmallInteger | Pharo | present (L1a) | bit shifts | L1a |
 | `isPowerOfTwo` | SmallInteger | Pharo | present | `Integer` (Kernel-Numbers) | — |
 | `timesRepeat:` | SmallInteger | Pharo VW | present | `Integer` (Kernel-Numbers) | — |
 | `asCharacter` | SmallInteger | Pharo VW | present | `Integer` (Kernel-Numbers) | — |
@@ -1512,11 +1512,11 @@ VisualWorks).
 | `infinity` | Float class | Pharo VW | present | `Float class` (Kernel-Numbers) | — |
 | `nan` | Float class | Pharo VW | present | `Float class` (Kernel-Numbers) | — |
 | `maxVal` | SmallInteger class | Pharo VW | present | `SmallInteger class` (Kernel-Numbers) | — |
-| `readFrom:` | Number class | Pharo VW | missing | `String >> asNumber` exists but reads integers only | L1a |
-| `readFrom:` | Integer class | Pharo VW | missing | `String >> asNumber` exists | L1a |
-| `@` | SmallInteger | Pharo VW | missing | `Number >> @` refuses (`shouldNotImplement`): no `Point` (decision 7) | L1a |
-| `x` | Point | Pharo VW | missing | no `Point` (decision 7) | L1a |
-| `y` | Point | Pharo VW | missing | no `Point` (decision 7) | L1a |
+| `readFrom:` | Number class | Pharo VW | present (L1a) | `String >> asNumber` exists but reads integers only | L1a |
+| `readFrom:` | Integer class | Pharo VW | present (L1a) | `String >> asNumber` exists | L1a |
+| `@` | SmallInteger | Pharo VW | present (L1a) | `Number >> @` refuses (`shouldNotImplement`): no `Point` (decision 7) | L1a |
+| `x` | Point | Pharo VW | present (L1a) | no `Point` (decision 7) | L1a |
+| `y` | Point | Pharo VW | present (L1a) | no `Point` (decision 7) | L1a |
 
 ### Streams
 
@@ -1547,10 +1547,10 @@ VisualWorks).
 
 | Selector | Receiver | Dialects | Answer | Where, or how it differs | Slice |
 |---|---|---|---|---|---|
-| `assert:` | Object | Pharo VW | missing | on `TestCase` only (SUnit) | L1a |
-| `assert:description:` | Object | Pharo | missing | on `TestCase` only (SUnit) | L1a |
-| `assert` | BlockClosure | list | missing | the administrator's list (D168's survey) | L1a |
-| `signal` | AssertionFailure | Pharo | missing | no `AssertionFailure`; SUnit's `TestFailure` exists | L1a |
+| `assert:` | Object | Pharo VW | present (L1a) | on `TestCase` only (SUnit) | L1a |
+| `assert:description:` | Object | Pharo | present (L1a) | on `TestCase` only (SUnit) | L1a |
+| `assert` | BlockClosure | list | present (L1a) | the administrator's list (D168's survey) | L1a |
+| `signal` | AssertionFailure | Pharo | present (L1a) | no `AssertionFailure`; SUnit's `TestFailure` exists | L1a |
 
 ### Random
 
@@ -1558,11 +1558,11 @@ VisualWorks).
 
 | Selector | Receiver | Dialects | Answer | Where, or how it differs | Slice |
 |---|---|---|---|---|---|
-| `new` | Random class | Pharo VW | missing | row 12, decision 4 | L1a |
-| `seed:` | Random class | Pharo | missing | row 12, decision 4 | L1a |
-| `next` | Random | Pharo VW | missing | row 12, decision 4 | L1a |
-| `nextInt:` | Random | Pharo | missing | row 12, decision 4 | L1a |
-| `next:` | Random | Pharo | missing | row 12, decision 4 | L1a |
+| `new` | Random class | Pharo VW | present (L1a) | row 12, decision 4 | L1a |
+| `seed:` | Random class | Pharo | present (L1a) | row 12, decision 4 | L1a |
+| `next` | Random | Pharo VW | present (L1a) | row 12, decision 4 | L1a |
+| `nextInt:` | Random | Pharo | present (L1a) | row 12, decision 4 | L1a |
+| `next:` | Random | Pharo | present (L1a) | row 12, decision 4 | L1a |
 
 ### Date and time
 
@@ -1680,6 +1680,15 @@ Classes added: **`Random`** (decision 4), **`AssertionFailure`** (an `Error`), *
 (decision 1) and **`Point`** (decision 7). `SystemEntropy` moves from `Web-Server` into the kernel
 package that holds `Random`. L1a also touches `SequenceableCollection` and `ValueSequence`
 (`Kernel-Collections`) for `atRandom` and `shuffled`, which L1c changes too (decision 8).
+
+**Status (slice WS-L1a).** The table below is in, its rows above marked "present (L1a)", except
+`ScaledDecimal`, its literal and `asScaledDecimal:`, deferred to a follow-up slice: the equality of
+a `ScaledDecimal` with the other numbers is the administrator's question. Where the slice differs
+from the table: `SystemEntropy` stays in `Web-Server`, whose lines naming it the TESSERA branch
+rewrites, and `Random` binds `entropyBytes` itself (`corpus/PRIMITIVES.md`); `Exception >> tag:`
+keeps the tag in a table of the current process's, not in a new slot (the failure records read the
+exception's slots by position); `isNested` reads the enclosing handlers through a primitive of its
+own (`exceptionEnclosingSelectors`), `deepCopy` the caller's ownership through `objectIsOwned`.
 
 | Class | Selectors |
 |---|---|
@@ -1870,6 +1879,8 @@ plan's next number when the slice that meets it lands (or when the administrator
 | P8 | Object conveniences | Pharo's `Object >> value`, `veryDeepCopy`, `storeString` and `storeOn:`; VisualWorks' `bindWith:` | absent: a non-block is not a valuable; `deepCopy` keeps sharing (decision 3); ANSI leaves `storeString` out and the sources are Tonel; `format:` (L1c) | the four in the parcel | deferred |
 | P9 | `printStringRadix:` | ANSI: the digits alone | `'16rFF'`, as Pharo and VisualWorks (if decision 2 is taken as recommended) | none | none |
 | P10 | `Random`'s sequences | Pharo's Park–Miller and VisualWorks' generators: `Random seed: 42` gives their numbers | a documented generator of its own: the same numbers on every platform, not the oracles' (decision 4) | none | none |
+
+Slice WS-L1a adopted P3 to P10 as the plan's rows 42 to 49 and updated rows 10 and 12.
 
 Row 19 changes as D168 says (`SortedCollection` into the kernel, beside `Bag` and `Stack`; in-place
 `sort:` stays the parcel's). Rows 1 (decision 6), 11 (L3), 12 (L1a) and 14 (L1c) are met by the

@@ -9,7 +9,10 @@ ieeeLessThan: and ieeeLessOrEqual:, with isNaN, isInfinite and isNegativeZero. T
 arithmetic operations are primitives that fail for a non-Float argument and then coerce through
 adaptToFloat:andSend:.
 The literals 1.5, 1.0e10 and 2r1.1e2 denote Floats; infinity, negativeInfinity and nan are
-class-side constants computed from them."
+class-side constants computed from them. The class side also answers binary64's characterization
+(ANSI's <floatCharacterization>; slice WS-L1a): radix, precision, emax, emin, denormalized,
+epsilon, fmax, fmin, fminNormalized and fminDenormalized, the small ones computed from exact
+powers of two."
 Class {
 	#name : #Float,
 	#superclass : #Number,

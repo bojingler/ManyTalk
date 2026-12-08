@@ -18,6 +18,13 @@ runtime-handled exception-control field (§19.11.1) that escape schemas do not d
 trusted encoder encodes the chain into a FailureDescription under the schema's causalLimit,
 cutting cycles by identity (ADR-011 F.2, F-34.3-183).
 
+Since slice WS-L1a also ANSI's tag (tag: sets it; else messageText), kept in a table of the current
+process's beside the exception rather than in a slot, so that the layout and the escape schemas
+stay as they are and a tag never crosses a boundary; isNested, whether an enclosing handler would
+handle the receiver too, read from the handler frames without running one; and resignalAs:,
+which signals a replacement from the handler and resumes the receiver's signal with its value.
+description answers the signaller's text, read from the field, else the class's name.
+
 Crossing an abort boundary (§18) converts an exception through its escape schema (§19.11),
 declared in the class header as #escapeSchema with a tag, a delivery mode (#typed or
 #descriptive), payload fields with representation kinds (§19.11.4), explicit omissions with

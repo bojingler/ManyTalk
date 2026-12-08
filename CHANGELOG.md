@@ -9,6 +9,38 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **The everyday object, reflection, exception and number protocol of the library audit's L1a
+  table** (slice WS-L1a; D174). `Object`: `assert:`, `assert:description:` (signalling the new
+  `AssertionFailure`, an `Error`), `deepCopy`, `instVarNamed:`, `instVarNamed:put:`, `isFloat`,
+  `isDictionary`, `isEmptyOrNil`, `ifNotNil:ifNil:`, `displayNl`, `printStringLimitedTo:`.
+  `Behavior`: `allSuperclasses`, `instVarNames`, `allInstVarNames`, `instSize`, `allSelectors`,
+  `whichClassIncludesSelector:`, `sourceCodeAt:`, `classVarNames`, `theNonMetaClass` (class
+  metadata, §28.4). `BlockClosure >> argumentCount` and `assert`, `Character >> isAlphaNumeric`.
+  `Exception`: `tag`, `tag:`, `isNested`, `resignalAs:`. `Number`: `asFloatD`, `asFloatE`,
+  `asFloatQ`, `asFraction` (exact for a `Float`), `raisedToInteger:`, `reciprocal`, `roundTo:`,
+  `truncateTo:`, `**`, `log`, `log:`, `floorLog:` (exact), `printShowingDecimalPlaces:`,
+  `degreesToRadians`, `radiansToDegrees`, `readFrom:` (a numeric literal from a string or a read
+  stream). `Integer`: `numerator`, `denominator`, `allMask:`, `anyMask:`, `noMask:`, `bitAt:put:`,
+  `highBit`, `isPrime`, `atRandom`, `<<`, `>>`, `printStringRadix:` (`'16rFF'`, D174 (2)),
+  `printOn:base:showRadix:`, `printPaddedWith:to:`, `printStringHex`. `Float`: `tan`, `arcSin`,
+  `arcCos`, `log`, and on the class side binary64's characterization (`radix`, `precision`,
+  `emax`, `emin`, `denormalized`, `epsilon`, `fmax`, `fmin`, `fminNormalized`,
+  `fminDenormalized`). `deepCopy` (D174 (3)) copies the receiver and each identity object the
+  caller owns that it reaches, once each, keeping sharing and cycles, and answers values,
+  read-only objects, classes, others' objects and the protocol objects as themselves; it asks
+  the new primitive `objectIsOwned`, and `isNested` the new primitive
+  `exceptionEnclosingSelectors` (both transactional).
+- **`Random`** (`Kernel-Numbers`; D174 (4)): xoshiro128** with fmix32 seeding, every step in
+  SmallInteger arithmetic, so that `Random seed: 42` draws the same on every platform and under
+  both executors (a golden test holds its first values); `next`, `nextInt:`, `next:`, `seed:`.
+  A generator is an owned object whose draws an aborted attempt rolls back; `Random new` seeds
+  from the operating system's entropy and is refused inside a transaction.
+  `SequenceableCollection` and `ValueSequence` `atRandom` and `shuffled`, and `Integer >>
+  atRandom`, draw from the process's default generator, which `TestCase` seeds before every test
+  from the run's seed.
+- **`Point`** (`Kernel-Values`; D174 (7)): a value class made by `Number >> @` (`3@4`), equal and
+  hashed by its coordinates, with `+ - * /`, `dist:` and the printString `3@4`.
+- Compatibility rows 42 to 49 (the audit's P3 to P10); rows 10 and 12 now `kernel`.
 - `docs/library-audit.md`, round L's audit (slice WS-L0; D168): the corpus against the public ANSI
   draft's protocols, selector by selector — 522 entries of 93 protocols, 291 present, 20 different
   and 211 missing —, and against 245 everyday selectors of Pharo 12 and VisualWorks 7.x — 97
@@ -19,6 +51,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   recommendation; ten proposed compatibility rows.
 
 ### Changed
+
+- **`ZeroDivide` is resumable** (slice WS-L1a), as ANSI's `<ZeroDivide>` and Pharo's: a handler
+  may `resume:` the division with a value. Level 0 is unchanged: a signal ends a speculative
+  attempt whatever `isResumable` answers (§25.4), and the handler runs outside it.
+- **`Exception >> description` answers the signaller's text** (slice WS-L1a), read from the
+  field, else the class's name; `ZeroDivide`, `KeyNotFound`, `SubscriptOutOfBounds` and
+  `MessageNotUnderstood` answer their own text only when the signaller gave none.
 
 - **The parallel executor's quantum is longer in steps under the JIT, and about the same in
   time for code the JIT speeds up** (ADR-036 B.3 as amended, ADR-018 G.4, ADR-011 A.2, ADR-020
@@ -48,6 +87,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - `docs/compatibility-plan.md`: row 19 plans `SortedCollection`, `asSortedCollection` and
   `asSortedCollection:` for the kernel in slice L1c (D168), in-place `sort:` staying the parcel's;
   the plan links the library audit.
+
+### Fixed
+
+- `Float >> integerPart` answers a `Float` (`-2.5 integerPart` is `-2.0`), as ANSI, Pharo and
+  VisualWorks; it answered an `Integer` (slice WS-L1a).
+- `//`, `\\`, `quo:` and `rem:` signal `ZeroDivide` for a float zero divisor, as for an integer
+  zero; they raised a plain `Error` (`cannot truncate Infinity`) (slice WS-L1a).
 
 ## [0.8.0] - 2026-12-07
 
