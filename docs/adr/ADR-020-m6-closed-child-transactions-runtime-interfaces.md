@@ -4363,8 +4363,8 @@ the read's note, one at the sum's, the transaction in its first attempt); the sa
 run ahead of a held C0 (`testNoCandidateRunsOnAnInconsistentView`, skipped under a window of 0;
 since slice WS-J6b C0 starts only once C1 re-executes, at its second start: a C0 established
 before C1 resumed past the read's note had C1's turn invalidate it there, one arrival fewer —
-0.14 % of seeds under the JIT's sub-quanta, 0.05 % before them under load, never an inconsistent
-view);
+under the JIT alone 0 of 10 000 seeds before WS-J6b's sub-quanta and 14 of 10 000 with them,
+under load 9 of 20 000 and 90 of 20 000, never an inconsistent view);
 and, unscripted for the soak, two writers moving the pair 20 times each by transactions while two
 readers run five transactions of four members that check the sum between reads a yield apart
 (`testMembersNeverSeeAnInconsistentView`). A member that sees another sum notes `#familyZombie`, an
