@@ -212,6 +212,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - `docs/compatibility-plan.md`: row 19 names `SortedCollection`, `asSortedCollection` and
   `asSortedCollection:` the kernel's since slice WS-L1c (D168), in-place `sort:` staying the
   parcel's; rows 1 and 14 follow slice WS-L1c; the plan links the library audit.
+- `copy`, `shallowCopy` and `deepCopy` state when a copy is consistent (the administrator,
+  2026-12-08): the caller's own objects cannot change while they are copied, but a region-0 or
+  shared region's object is read slot by slot, so outside a transaction its copy may mix two
+  states (a collection's count from one, its elements from another); inside `Transaction
+  atomic:` it is one consistent view. `deepCopy` copies only the caller's objects beyond the
+  receiver.
 - `docs/architecture.md` is restructured for reading (slice WS-DOCA): each part opens with what it
   covers and its design records, and long paragraphs became subsections, tables and lists (187
   headings instead of 11, none over 120 words). Measured readings, superseded states and design

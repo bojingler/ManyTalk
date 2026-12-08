@@ -20,6 +20,12 @@ IdentityObject >> isValue [
 
 { #category : #copying }
 IdentityObject >> copy [
+	"A shallow copy of me, then postCopy, which copies what my state owns (a collection's array).
+	Owned by the caller, I cannot change while I am copied. In region 0 or a shared region each of
+	my slots, and then my array's, is read on its own (§3.2, §4.14.2): outside a transaction another
+	execution's commit can land between the reads, so the copy may mix two states — a collection's
+	count from one and its elements from the other. Copy such an object inside Transaction atomic:
+	for one consistent view."
 	^ self shallowCopy postCopy
 ]
 
