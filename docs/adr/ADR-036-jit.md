@@ -386,18 +386,19 @@ compiles every method of its subset at its first activation.
   ADR-020 E.3's note amended with it): the steps stay the interpreter's, but the parallel
   executor's quantum of a process outside a transaction's attempt is `JIT_QUANTUM_SCALE` (8) times
   the scheduler's under the JIT — `Executor::run_quanta` multiplies `Scheduler::next_quantum` by
-  it while the session's JIT is on, outside Level 0, under the parallel executor, for a process
-  whose `Process.txn` is unset (`Executor::quantum_scale_for`) —, so that a quantum of code the
-  JIT speeds up about 8 times or more lasts about as long in time as an interpreted one. Compiled
+  it while the session's JIT is on, outside Level 0, under the parallel executor
+  (`Executor::quantum_scale`; WS-J6 for a process whose `Process.txn` is unset alone, WS-J6b's
+  amendment below inside an attempt too) —, so that a quantum of code the JIT speeds up about 8
+  times or more lasts about as long in time as an interpreted one. Compiled
   code runs about ten times the interpreter's steps a µs on the arithmetic loops the §34.4 checks
   size their bodies with (about 18 times on x86-64), and at the scheduler's 1 024 steps a 10 µs
   body of G.5's operation spanned 14 quanta where the interpreter's spans 2, each end after a
   claim's first yield a round trip through the scheduler (the slice's notes). Inside an attempt
-  the quantum stays the scheduler's: compiled `InAttempt` code gains 1.9 to 3.2 times (D.3),
-  below the rule's premise, and a family member polls its doom and turn once per quantum
-  (ADR-020 E.3's note), which stays at most 1 024 steps apart. The run-on bound
-  (`RUN_ON_QUANTA`, 64) counts the scheduler's quanta, a scaled one as 8, so it is unchanged in
-  steps. **Not the same time** for every process: under `--jit on` code outside an attempt that
+  the quantum stayed the scheduler's (until WS-J6b's amendment below): compiled `InAttempt` code
+  gains 1.9 to 3.2 times (D.3), below the rule's premise, and a family member polls its doom and
+  turn once per quantum (ADR-020 E.3's note), which stays at most 1 024 steps apart. The run-on
+  bound (`RUN_ON_QUANTA`, 64) counts the scheduler's quanta, a scaled one as 8, so it is unchanged
+  in steps. **Not the same time** for every process: under `--jit on` code outside an attempt that
   runs interpreted (a method not yet compiled or refused, the bottom return) or compiled code
   bound by its entries and its helpers' sends gets a quantum up to 8 times longer in time — at
   worst about 58–75 µs, against 7.3 µs before; §27.2 promises eventual service only. The time to
@@ -407,10 +408,38 @@ compiles every method of its subset at its first activation.
   that clamps it — counts steps as before, and `Process.steps` is unchanged; the reference
   executor's seeded quanta, the JIT off and Level 0 keep the scheduler's quantum. *Test*: the
   quantum 8 192 under the JIT and the parallel executor, 1 024 otherwise, and a compiled loop's
-  quantum ends every 8 192 steps outside an attempt and every 1 024 inside one; a family member's
-  quanta the scheduler's; the run-on bound as many picks with the JIT as without; G.5's operation
-  with bodies of about equal time picked as often an element in both arms; a budget below the
-  executor spent in steps under the JIT (`mt-interp`'s `tests/jit.rs`).
+  quantum ends every 8 192 steps outside an attempt and every 1 024 inside one; the run-on bound
+  as many picks with the JIT as without; G.5's operation with bodies of about equal time picked as
+  often an element in both arms; a budget below the executor spent in steps under the JIT
+  (`mt-interp`'s `tests/jit.rs`).
+- *Amended by slice WS-J6b* (the scaled quantum inside an attempt; ADR-020 E.3's note, ADR-018
+  G.4 and ADR-011 A.2 amended with it): inside a transaction's attempt the quantum is the scaled
+  one too, run as `JIT_QUANTUM_SCALE` sub-quanta of the scheduler's steps, each its own `run_for`,
+  whose entry polls a family member's doom and turn (`Interpreter::poll_member`): ADR-020's bound,
+  at most 1 024 steps between polls, holds as written. A sub-quantum that spent its budget goes on
+  to the next without the scheduler while the attention word is clear; only the scaled quantum's
+  end asks `Scheduler::may_run_on` and requeues, as does a `processYield` (it spends fewer steps
+  than its sub-quantum's budget) — a yield on the budget's last step is taken for a spent budget,
+  so the hint waits at most 7 sub-quanta. Leaving an attempt partway through a scaled quantum, the
+  process runs the quantum's rest in one `run_for`; entering one, it runs the rest of that
+  `run_for` in the attempt (a member begins in its attempt, so its polls are never delayed so).
+  The run-on bound counts a sub-quantum as 1, and a run refills its quanta in whole scaled quanta,
+  so it never takes more than `RUN_ON_QUANTA` of the scheduler's (WS-J6's overshoot to 72 704
+  steps is gone); a scale of 1 — the JIT off, the reference executor, Level 0 — is the scheduler's
+  quantum at a time, as before. **Why**: compiled `InAttempt` code gains 1.9 to 3.2 times only
+  (D.3), below the rule's premise, but a quantum's end inside an attempt cost what it costs
+  outside: where another member is runnable (a window of 16) a requeue, a pick and the attempt
+  detached and attached again (ADR-019 B.8), about 0.25–0.5 µs (WS-J6's notes: its first form,
+  scaled inside attempts as one `run_for`, ran window 16 at 8 workers in 207 ms against 335 ms on
+  the administrator's Windows machine at equal L); a sub-quantum's end costs a `run_for`'s entry
+  alone, about 0.07 µs. **Time**: a scheduling quantum inside an attempt becomes 8 192 steps,
+  2.5 to 4 times an interpreted quantum for compiled `InAttempt` code and up to 8 times for
+  interpreted code — the same worst case as outside, §27.2 promising eventual service only —;
+  the poll's latency and the time to a safepoint are unchanged. *Test*: a family member's budget
+  exits every 1 024 steps and as many picks as the JIT off's at bodies of equal time; a doomed
+  member abandoned within 1 024 steps of its doom; an explicit yield inside an attempt passing the
+  scheduler; the run-on bound inside an attempt as many picks with the JIT as without
+  (`mt-interp`'s `tests/jit.rs`; ADR-036's notes of slice WS-J6b).
 - *Test* (J1): WS-J0A's poll counts equal with the JIT on and off on the `interp` rows; a compiled
   loop without sends (`[ true ] whileTrue`) cancelled while unmasked and not while masked; a
   collection another worker requests reached by a compiled loop.
@@ -1057,6 +1086,9 @@ is fixed; J3 after J1c; J4 beside J3; J5 last. A release behind the flag after J
   invocation outside an attempt, `JIT_QUANTUM_SCALE` times the scheduler's steps under the JIT,
   the run-on bound unchanged in steps; E.3's doom poll a scheduler's quantum apart as before (B.3
   as amended).
+- **ADR-011, ADR-018, ADR-020** (WS-J6b): the scaled quantum inside an attempt too, as sub-quanta
+  of the scheduler's steps, each polling a family member's doom and turn at its `run_for`'s
+  entry; the run-on bound counts a sub-quantum as 1 (B.3 as amended).
 - **The engine plan and the roadmap** (this slice): J0's row and item 4, J0 under way.
 
 ## Questions for the administrator (item 7; decided on 2026-12-01 by D164)
@@ -3777,3 +3809,92 @@ per iteration, or at an equal L. 14dcd125, which scaled the quantum inside attem
 WS-J6b takes up, the scaled quantum run as sub-quanta of 1 024 steps, each polling a family
 member's doom and turn (ADR-020's bound kept), only the scaled quantum's end going to the
 scheduler.
+
+## Implementation notes (slice WS-J6b: the scaled quantum inside attempts, as sub-quanta, 2026-12-08)
+
+The roadmap's item 1 after WS-J6: inside a transaction's attempt the quantum had stayed 1 024
+steps under the JIT, so that a family member polls its doom and turn every 1 024 steps (ADR-020
+E.3's note), and every end of it where another member is runnable was a round trip through the
+scheduler — requeue, pick, the attempt detached and attached again — of about 0.25–0.5 µs (WS-J6's
+data; its first form, scaled inside attempts as one `run_for`, ran window 16 at 8 workers in 207 ms
+against 335 ms on the administrator's Windows machine at equal L). Built from 04:03 on 2026-12-08
+on main 4a774fe9, from WS-J6's proposal and its never-compiled draft.
+
+**The design** (B.3 as amended above; ADR-020's poll note, ADR-018's and ADR-011's amendments).
+`Executor::run_quanta` alone: `run_for`, the JIT and the scheduler are unchanged.
+- The scale (`Executor::quantum_scale`: 8 under the JIT, the parallel executor and outside Level 0,
+  1 otherwise) is read once a run. A run counts `ran`, the scheduler's quanta run against its
+  bound, and `part`, what is left of the current scaled quantum, refilled to the scale at 0.
+- Outside an attempt a quantum is the scaled quantum's rest in one `run_for`, as in WS-J6. Inside
+  one it is a sub-quantum of the scheduler's steps, its own `run_for`, whose entry polls a family
+  member's doom and turn (`Interpreter::poll_member`): ADR-020's bound as written.
+- A sub-quantum that spent its budget (`Process.steps` advanced by at least the sub-quantum's
+  steps, safepoints parked in it counted) goes on to the next while the attention word is clear,
+  without `Scheduler::may_run_on`, a requeue or a pick. Only the scaled quantum's end, or a yield
+  before the budget's end (a `processYield`), asks the run-on test; a yield on the budget's last
+  step is taken for a spent budget, so the hint waits at most 7 sub-quanta.
+- `ran + part` is a multiple of the scale whenever `part` is refilled, so a run never takes more
+  than its bound's quanta (`RUN_ON_QUANTA`, 64, in a run of `run_one`; one scaled quantum in a
+  driver's inline run, `quanta` = 1): WS-J6's overshoot to 72 704 steps is gone.
+- With a scale of 1 `part` is 0 after every quantum, and the loop is main's quantum at a time: the
+  JIT off, the reference executor's seeded quanta (one `next_quantum` draw each), Level 0.
+- `Executor::quantum_scale_for` (WS-J6's review, finding 1) is removed.
+
+**The review of the proposal** (before the build; no flaw sent): the draft was built as written.
+Two notes. (1) The proposal's run-on bound "at most 72 704" no longer holds; the bound is exact.
+(2) The split happens in every attempt, also where the poll does nothing — a transaction without a
+family, a family's owner (`attempt.operation`): there a sub-quantum's end costs a `run_for` entry
+(about 0.07 µs, 7 a scaled quantum) where main paid a `may_run_on` round trip each, never more than
+main; a test of the member link would save them, not taken (any duty later added at `run_for`'s
+entry keeps its bound).
+
+**Tests** (`mt-interp`'s `tests/jit.rs`; each with its mutation, run on the slice's tree):
+- `a_family_member_polls_every_1024_steps_and_meets_the_scheduler_every_8192`: G.5's operation
+  inside a transaction on one worker, 40 members, bodies of about the same time in both arms (L
+  800 compiled, about 11 700 steps; L 80 interpreted): 442 budget exits (at least 6 a member
+  required), and 123 picks with the JIT as without it (at most a quarter of a pick a member more
+  required). Main's behaviour — the scheduler asked at every sub-quantum's end, the continuation
+  removed — takes 522 picks, and WS-J6's first form (14dcd125: one `run_for` of 8 192 steps inside
+  the attempt) 40 budget exits: both fail it.
+- `a_doomed_member_is_abandoned_within_1024_steps`: a test registry whose `transactionIsActive`
+  row is a probe — the first family member that sends it dooms its transaction (`TxRoot::doom`,
+  as a conflict on another worker would) without noticing, and every later send of that attempt
+  records `Process.steps` (synchronised at every helper call) —; four members of 3 000 iterations,
+  the doom at step 21 of the family driver's inline quantum, the member's last probe 1 000 steps
+  later, then its poll abandons it, and the retried transaction answers. 14dcd125's behaviour runs
+  8 160 steps past the doom: fails.
+- `an_explicit_yield_inside_an_attempt_goes_to_the_scheduler`: 200 yields inside a transaction
+  beside a future's loop (`may_run_on` false): 451 picks (at least 300 required); a continuation
+  without the spent-budget test takes 123: fails.
+- `the_run_on_bound_inside_an_attempt_is_the_same_in_steps_under_the_jit`: a loop alone in a
+  transaction, 60 picks with the JIT and without; the bound counting a scaled quantum as 1, 8 with
+  the JIT: fails (as WS-J6's outside test, which fails too).
+- `the_quantum_is_scaled_under_the_jit_in_sub_quanta_inside_an_attempt` (WS-J6's test renamed):
+  budget exits every 8 192 steps outside an attempt and every 1 024 inside; 14dcd125's behaviour
+  158 for the attempt's 1 301 234 steps: fails.
+- WS-J6's `a_family_members_quantum_stays_the_schedulers_under_the_jit` is replaced by the first
+  test above; its others are kept and pass.
+
+**The hold's plan** (written before any number, 2026-12-08; the integrator books and runs it).
+- *Arms.* BASE = main 4a774fe9 (WS-J6 merged), NEW = ws-j6b's tip; each a `git archive` built
+  `cargo build --release -p manytalk` at L0 and L1 (`RUSTFLAGS=-C metadata=placement-1`), each tree
+  building its own image; the benches named by `--manytalk` and `--image`; `MANYTALK_JIT=on` or
+  `off`, nothing else of the JIT's set.
+- *Commands*, each arm, layout and JIT setting: (1) `family_costs --only scaling --bodies 10
+  --runs 3 --workers 1,8,15` (G.5's 10 µs rows outside a transaction and inside, windows 0 and
+  16); (2) `family_costs --only conflict --runs 3 --workers 1,15` (real dooms: every candidate
+  re-executes). L0 then L1; the JIT on (NEW first in each pair), then off (BASE first). L1 with the
+  JIT off is cut first if the slot runs short.
+- *The comparison*: every row per iteration, (elapsed / L)_NEW over (elapsed / L)_BASE, L per arm
+  (D171), the raw ratio beside it — WS-J6's lesson: arms whose code differs are compared per
+  iteration.
+- *Rules*: (1) the JIT on, G.5 inside with window 16 at 1, 8 and 15 workers: NEW below BASE per
+  iteration at L0 and L1; (2) the JIT on, every in-transaction row of both commands within 1.05
+  of BASE per iteration; (3) the JIT on, the conflict rows within 1.05 (in rule 2, stated alone);
+  (4) the JIT off, every row within 1.05 (a scale of 1 is main's loop); (5) beside, no criterion:
+  G.5 outside with the JIT on within 1.05 and still at least 8× at 15 workers, the raw ratios, the
+  brackets. A row failing rules 1–3 is reported with its untimed counts and, its bracket marked,
+  run once more; the decision is the integrator's.
+- *Expected*, read rather than required: window 16 at 1 and 8 workers about 0.80–0.95 per
+  iteration on the release machine (the Windows machine's estimate 0.70–0.80), window 0 about
+  1.00, the conflict rows about 1.00, the JIT off 1.00. About 40–50 minutes under the lock.
