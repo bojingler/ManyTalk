@@ -252,7 +252,9 @@ ScaledDecimalTest >> testEqualityIsExactNotPrinted [
 { #category : #tests }
 ScaledDecimalTest >> testTheScaleIsBounded [
 	"No scale exceeds ScaledDecimal maxScale, 1000: the literal, the constructor and so
-	asScaledDecimal: and the arithmetic results, which keep the larger scale, refuse a greater one."
+	asScaledDecimal: and the arithmetic results, which keep the larger scale, and completion refuse
+	a greater one; an object with one, which the runtime takes for no number, prints its fields."
+	| storage |
 	self assert: 1000 equals: ScaledDecimal maxScale.
 	self assert: 1000 equals: (1 asScaledDecimal: 1000) scale.
 	self assert: 1000 equals: (Compiler evaluate: '1.5s1000') scale.
@@ -265,7 +267,14 @@ ScaledDecimalTest >> testTheScaleIsBounded [
 	self should: [ ScaledDecimal numerator: 3 denominator: 2 scale: 1001 ] raise: InvalidArgument.
 	self should: [ Compiler evaluate: '1s1001' ] raise: Error.
 	self should: [ Compiler evaluate: '1s4000000000' ] raise: Error.
-	self should: [ Number readFrom: '1s1001' ] raise: InvalidArgument
+	self should: [ Number readFrom: '1s1001' ] raise: InvalidArgument.
+	storage := ScaledDecimal basicNew.
+	self assert: 'a ScaledDecimal (nil/nil, scale nil)' equals: storage printString.
+	storage setNumerator: 3 denominator: 2 scale: 1001.
+	self should: [ storage complete ] raise: Error.
+	self assert: 'a ScaledDecimal (3/2, scale 1001)' equals: storage printString.
+	self deny: storage = (3 / 2).
+	self assert: storage < 2
 ]
 
 { #category : #tests }

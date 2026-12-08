@@ -31,9 +31,10 @@ gives the value exact at the scale: (1/3 asScaledDecimal: 2) roundTo: 0.01s2 is 
 
 No scale exceeds 1000 (ScaledDecimal maxScale, mt_values::Number::MAX_SCALE): far beyond any
 decimal fixed-point use, and few enough digits that printing at my scale, which computes ten to
-its power, stays cheap. The literal (1s1001 does not compile), every constructor and so
-asScaledDecimal: and every arithmetic result, completion and a loaded image refuse a greater
-one."
+its power, stays cheap (the specification asks for a bound of at least 1000). The literal
+(1s1001 does not compile), every constructor and so asScaledDecimal: and every arithmetic result,
+and completion refuse a greater one. An object a crafted image holds with one is no number to
+the runtime, and printOn:base: prints its fields without computing its digits."
 Class {
 	#name : #ScaledDecimal,
 	#superclass : #Number,
@@ -212,8 +213,18 @@ ScaledDecimal >> adaptToScaledDecimal: aScaledDecimal andSend: aSelector [
 { #category : #printing }
 ScaledDecimal >> printOn: aStream base: base [
 	"My value rounded a half away from zero to my scale, s and the scale: 1.50s2, -3.25s2, 3s0.
-	Base 10 only."
+	Base 10 only. Printing at the scale computes ten to its power, so an object whose scale is
+	no Integer from 0 to maxScale — construction storage, or one a crafted image holds, which the
+	runtime takes for no number — prints its fields instead: a ScaledDecimal (3/2, scale 1001)."
 	base = 10 ifFalse: [ ^ self error: 'ScaledDecimals print in base 10 only' ].
+	(scale isInteger and: [ scale >= 0 and: [ scale <= self class maxScale ] ]) ifFalse: [
+		aStream nextPutAll: 'a ScaledDecimal ('.
+		numerator printOn: aStream.
+		aStream nextPut: $/.
+		denominator printOn: aStream.
+		aStream nextPutAll: ', scale '.
+		scale printOn: aStream.
+		^ aStream nextPut: $) ].
 	aStream nextPutAll: (self printShowingDecimalPlaces: scale).
 	aStream nextPut: $s.
 	scale printOn: aStream base: 10

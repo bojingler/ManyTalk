@@ -128,7 +128,8 @@ impl Values {
     }
 
     /// The number a numeric-domain member denotes; `None` for anything else (including
-    /// uncompleted LargeInteger, Float, Fraction or ScaledDecimal storage).
+    /// uncompleted LargeInteger, Float, Fraction or ScaledDecimal storage, and a ScaledDecimal
+    /// whose scale exceeds [`Number::MAX_SCALE`], which only a crafted image holds).
     pub fn number_of(&self, heap: &Heap, oop: Oop) -> Option<Number> {
         self.ctx().number_of(heap, oop)
     }
@@ -247,10 +248,15 @@ impl Ctx {
                 completed: true,
                 ..
             } => {
-                // Completion checked the three fields (`Ctx::complete_pointers`).
+                // Completion checked the three fields (`Ctx::complete_pointers`). A scale beyond
+                // `Number::MAX_SCALE`, which only a crafted image holds (completion refuses it;
+                // the loader checks no completion rule), makes the object no number: an O(1)
+                // check where the value is used, instead of a walk over every loaded heap.
                 let num = self.integer_of(heap, heap.slot(oop, 0))?;
                 let den = self.integer_of(heap, heap.slot(oop, 1))?;
-                let scale = u64::try_from(heap.slot(oop, 2).small_integer_value()?).ok()?;
+                let scale = u64::try_from(heap.slot(oop, 2).small_integer_value()?)
+                    .ok()
+                    .filter(|&scale| scale <= Number::MAX_SCALE)?;
                 Some(Number::ScaledDecimal(
                     Rational::from_normalized(num, den),
                     scale,

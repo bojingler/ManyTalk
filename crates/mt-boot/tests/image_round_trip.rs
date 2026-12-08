@@ -1195,8 +1195,8 @@ fn lowering_errors_name_the_cause() {
 
 /// D175 (the review of slice WS-L1a2): a loaded image finds `ScaledDecimal` by class, as the
 /// one class besides the other numeric ones whose descriptor declares the numeric domain,
-/// whatever the global `ScaledDecimal` holds; it refuses a class table with a second such class
-/// and a completed ScaledDecimal whose scale exceeds `Number::MAX_SCALE`.
+/// whatever the global `ScaledDecimal` holds; it refuses a class table with a second such class,
+/// and takes a completed ScaledDecimal whose scale exceeds `Number::MAX_SCALE` for no number.
 #[test]
 fn scaled_decimals_are_found_by_class_and_their_scale_is_bounded() {
     let scaled_decimal = "\"Exact decimals.\"\nClass { #name : #ScaledDecimal, #superclass : \
@@ -1237,15 +1237,16 @@ fn scaled_decimals_are_found_by_class_and_their_scale_is_bounded() {
     let values = restore_values(heap, &opened.roots).unwrap();
     assert!(values.number_of(heap, literal).is_some());
 
-    // A completed ScaledDecimal with the scale 1001, which nothing makes: the image is refused.
+    // A completed ScaledDecimal with the scale 1001, which only a crafted image holds: the
+    // image opens (the loader re-checks no completion rule), and the object is no number, so
+    // nothing computes with its scale (`ScaledDecimal >> printOn:base:` prints its fields).
     let scale = view.slot(literal, 2).unwrap();
     heap.set_slot(literal, 2, Oop::small_integer(1001).unwrap());
-    let error = restore_values(heap, &opened.roots).err().unwrap();
-    assert!(
-        error.to_string().contains("scale is not from 0 to 1000"),
-        "{error}"
-    );
+    let values = restore_values(heap, &opened.roots).unwrap();
+    assert!(values.number_of(heap, literal).is_none());
+    assert!(values.semantic_equal(heap, literal, literal));
     heap.set_slot(literal, 2, scale);
+    assert!(values.number_of(heap, literal).is_some());
     assert!(restore_values(heap, &opened.roots).is_ok());
 
     // A second class declaring the numeric domain, which no declaration grants: refused.

@@ -493,8 +493,10 @@ protected descriptor declares the numeric domain, which declaration validation g
 classes alone. Whatever global names it, a rebinding of `ScaledDecimal` demotes no instance; a
 class table with two such classes, or one that is no pointer class of three fields, is refused.
 `Number::ScaledDecimal(value, scale)` is the fourth representation: completion checks Integers in
-lowest terms, a positive denominator and a scale from 0 to 1000 (`Number::MAX_SCALE`), and the
-image loader refuses a completed one beyond it; the exact key, and so equality, the hash and the
+lowest terms, a positive denominator and a scale from 0 to 1000 (`Number::MAX_SCALE`; §1.8.4
+asks for a bound of at least 1000), and `Values::number_of` takes a completed one beyond it, which
+only a crafted image holds, for no number, an O(1) check where the value is used rather than a
+walk of every loaded heap; the exact key, and so equality, the hash and the
 total order, is the value's alone, the scale left out; representation identity (`==`) compares
 every field, the scale too, so `1.5s1 == 1.50s2` is false while the two are equal and hash alike.
 
@@ -502,4 +504,5 @@ every field, the scale too, so `1.5s1 == 1.50s2` is false while the two are equa
 the class through the sealed global `ScaledDecimal`; a boot phase or package that rebound that
 global before the image was written would have demoted every instance at reload (`1.5s1 = (3/2)`
 false). The class is now found by its descriptor in the class table, as above, and the scale is
-bounded.
+bounded. *Amended 2026-12-08 12:51:* the loader's walk over the heap for a scale beyond the bound
+gave way to the check in `Values::number_of`.

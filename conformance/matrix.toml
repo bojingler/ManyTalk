@@ -689,7 +689,7 @@ source = "spec/foundation_specification.md:8379"
 stage = 1
 tests = ["Conformance-Values.ValueEqualityTest>>testScaledDecimalsEqualTheirExactValue"]
 status = "passing"
-notes = "Added by the specification's revision of 2026-12-08 (scaled decimals in the baseline numeric domain, §1.8.4, a compatible revision under §1.8.3), the administrator's decision D175; the value is the exact fraction and the scale governs printing only (D176). A scale is an integer from 0 to 1000 (§1.8.4): the literal, the constructors and completion refuse a greater one, and so does the image loader."
+notes = "Added by the specification's revision of 2026-12-08 (scaled decimals in the baseline numeric domain, §1.8.4, a compatible revision under §1.8.3), the administrator's decision D175; the value is the exact fraction and the scale governs printing only (D176). ManyTalk's bound on the scale, which §1.8.4 leaves implementation-defined but at least 1000, is 1000: the literal, the constructors and completion refuse a greater one, and a completed one a crafted image holds is no number."
 
 [[requirement]]
 id = "F-34.3-232"

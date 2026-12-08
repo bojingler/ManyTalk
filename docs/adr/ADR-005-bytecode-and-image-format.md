@@ -184,9 +184,10 @@ module documentation is the authoritative table. Essentials:
   checked against the class), like any other completed value in the frame: no new literal kind,
   no format change; one written with a radix or with a scale above 1000 is rejected
   (`LowerError::UnsupportedLiteral`; no literal has both a scale and an exponent: `1.5e2s2` is
-  the Float `1.5e2` sent `s2`), an image without the class rejects all of them
-  (`LowerError::MissingClass`), and loading refuses an image with a completed `ScaledDecimal`
-  whose scale exceeds 1000*.
+  the Float `1.5e2` sent `s2`), and an image without the class rejects all of them
+  (`LowerError::MissingClass`). Loading re-checks no completion rule: a completed
+  `ScaledDecimal` whose scale exceeds 1000, which only a crafted image holds, is no number to the
+  runtime (`Values::number_of`) and prints its fields*.
 - `class_object::DESCRIPTOR` holds the value descriptor of a value class *or*, for an exception
   class, its escape-schema descriptor (an `ExceptionEscapeSchema` instance with the corpus slots
   `exceptionClass tagName version delivery fields omissions causalLimit`, tag 1); decided

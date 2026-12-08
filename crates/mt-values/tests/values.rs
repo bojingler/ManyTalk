@@ -1174,6 +1174,13 @@ fn scaled_decimals_join_the_numeric_domain() {
     let made = make(&mut fx, small(-13), small(4), small(2)).unwrap();
     let minus = fx.fraction(-13, 4);
     assert!(fx.eq(made, minus) && fx.hash(made) == fx.hash(minus));
+    // A completed one whose scale exceeds the bound, which only a crafted image holds, is no
+    // number: unequal to its value, still equal to itself, nothing computed from its scale.
+    fx.heap.set_slot(made, 2, beyond_bound);
+    assert!(fx.values.number_of(&fx.heap, made).is_none());
+    assert!(!fx.eq(made, minus) && fx.eq(made, made));
+    fx.heap.set_slot(made, 2, small(2));
+    assert!(fx.eq(made, minus));
     // A ScaledDecimal satisfies the #number constraint.
     let holder = fx.define(Format::Pointers, Branch::Value, 1);
     fx.declare(

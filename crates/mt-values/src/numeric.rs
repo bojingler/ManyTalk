@@ -222,17 +222,19 @@ impl Number {
 
     /// The greatest scale a ScaledDecimal has: 1000 fraction digits, far beyond any decimal
     /// fixed-point use and few enough that printing a value at its scale, which computes ten to
-    /// the power of the scale, stays cheap. The literal, completion (and so every constructor,
-    /// `asScaledDecimal:` and every arithmetic result) and a loaded image refuse a greater one
-    /// (§1.8.4; D175); `ScaledDecimal class >> maxScale` is the image's copy.
+    /// the power of the scale, stays cheap (§1.8.4 asks for a bound of at least 1000; D175). The
+    /// literal and completion (and so every constructor, `asScaledDecimal:` and every arithmetic
+    /// result) refuse a greater one; an object a crafted image holds with one is no number to
+    /// `Values::number_of`, and `ScaledDecimal >> printOn:base:` prints it without its digits.
+    /// `ScaledDecimal class >> maxScale` is the image's copy.
     pub const MAX_SCALE: u64 = 1000;
 
     /// A ScaledDecimal's literal text: its value with the fewest fraction digits that hold it
     /// exactly, then `s` and its scale (`1.5s2`, `-3.25s2`, `3s0`, `0s2`), which the lowering
     /// reads back to the same value and scale (its scale is the greater of the written one and
-    /// the fraction digits, the administrator's decision D176). The digit count is the greater of the
-    /// denominator's exponents of 2 and 5, found by at most a scale's worth of divisions, so no
-    /// power of ten beyond the value's own digits is computed. `None` for any other number, for
+    /// the fraction digits, the administrator's decision D176). The digit count is the greater
+    /// of the denominator's exponents of 2 and 5, found by at most a scale's worth of
+    /// divisions, so no power of ten beyond the value's own digits is computed. `None` for any other number, for
     /// a scale above [`Number::MAX_SCALE`], and for a value no literal of its scale denotes: one
     /// whose denominator has another prime factor (`1s2 / 3`) or that needs more fraction
     /// digits than its scale (`1/8` with the scale 2).

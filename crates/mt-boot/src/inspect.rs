@@ -785,38 +785,6 @@ pub fn scaled_decimal_class(view: &ImageView<'_>) -> Option<ClassIndex> {
     known_classes(view).ok()?.scaled_decimal
 }
 
-/// Refuses a loaded image holding a completed `ScaledDecimal` whose scale exceeds
-/// `mt_values::Number::MAX_SCALE` (1000; D175), which no literal, constructor or completion
-/// makes: printing one would compute ten to the power of its scale. A walk over the heap, only
-/// when the image has the class.
-fn check_scaled_decimals(view: &ImageView<'_>, known: &KnownClasses) -> Result<(), InspectError> {
-    let Some(class) = known.scaled_decimal else {
-        return Ok(());
-    };
-    let max = i64::try_from(mt_values::Number::MAX_SCALE).unwrap_or(i64::MAX);
-    let mut beyond = 0usize;
-    view.each_object(|oop| {
-        if view.heap.class_index(oop) == class
-            && view.heap.is_completed(oop)
-            && view.heap.len(oop) == 3
-            && !view
-                .heap
-                .slot(oop, 2)
-                .small_integer_value()
-                .is_some_and(|scale| (0..=max).contains(&scale))
-        {
-            beyond += 1;
-        }
-    });
-    if beyond == 0 {
-        Ok(())
-    } else {
-        Err(InspectError::Layout(format!(
-            "the image holds {beyond} ScaledDecimals whose scale is not from 0 to {max}"
-        )))
-    }
-}
-
 /// The value-domain state persisted as root 0 of a loaded image.
 pub fn persisted_values_state(
     view: &ImageView<'_>,
@@ -835,7 +803,6 @@ pub fn persisted_values_state(
 pub fn restore_values(heap: &Heap, roots: &[Oop]) -> Result<Values, InspectError> {
     let view = ImageView::new(heap)?;
     let known = known_classes(&view)?;
-    check_scaled_decimals(&view, &known)?;
     let state = persisted_values_state(&view, roots)?;
     Ok(Values::restore(heap, known, state)?)
 }

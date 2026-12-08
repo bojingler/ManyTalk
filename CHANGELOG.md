@@ -62,21 +62,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   printString` is `'1.5s1'`. The literals `1.50s2`, `1s2`, `-3.25s2`, `3s` and `1.25s` compile on
   both compilers and read with `Number readFrom:`; a literal's scale is the greater of the written
   one and its fraction digits, ManyTalk's choice (D176) so that every literal's printString reads
-  back (`1.5s0` has the scale 1, `3.14159s2` the scale 5). A scale is at most 1000: a literal
-  written with a radix or with a greater scale is refused, and so are a constructor's,
-  `asScaledDecimal:`'s and a loaded image's. No literal has both a scale and an exponent: `1.5e2s2`
-  is the Float `1.5e2` sent the unary message `s2`, as in ANSI's grammar and Pharo. The value is the
-  exact fraction and the scale governs printing only (D176): arithmetic is exact and keeps the
-  larger scale; an `Integer` or a `Fraction` takes the scale of the `ScaledDecimal`, a `Float` makes
-  the result a `Float`; `Number >> asScaledDecimal:` keeps the exact value; printing rounds a half
-  away from zero to the scale, in base 10 only. So `(1/3 asScaledDecimal: 2) = 0.33s2` and `(0.1
-  asScaledDecimal: 2) = 0.10s2` are false though each pair prints the same, a hashed collection can
-  hold keys that print alike, the printString of a value finer than its scale does not read back
-  equal, and `roundTo:` gives the value exact at the scale. A `ScaledDecimal` is a `#scalar` in
-  escape schemas and export projections. The disassemblers print a literal with the fewest fraction
-  digits that hold it (`1.5s2`). No runtime layout changed: a loaded image finds the class by class,
-  the one besides the other numeric ones whose descriptor declares `#numeric`, whatever global names
-  it, and refuses an image with two; `mt-values` reads it as `Number::ScaledDecimal`.
+  back (`1.5s0` has the scale 1, `3.14159s2` the scale 5). A scale is at most 1000 (the
+  specification asks for a bound of at least 1000): a literal written with a radix or with a greater
+  scale is refused, and so are a constructor's and `asScaledDecimal:`'s; a completed one a crafted
+  image holds is no number and prints its fields. No literal has both a scale and an exponent:
+  `1.5e2s2` is the Float `1.5e2` sent the unary message `s2`, as in ANSI's grammar and Pharo. The
+  value is the exact fraction and the scale governs printing only (D176): arithmetic is exact and
+  keeps the larger scale; an `Integer` or a `Fraction` takes the scale of the `ScaledDecimal`, a
+  `Float` makes the result a `Float`; `Number >> asScaledDecimal:` keeps the exact value; printing
+  rounds a half away from zero to the scale, in base 10 only. So `(1/3 asScaledDecimal: 2) = 0.33s2`
+  and `(0.1 asScaledDecimal: 2) = 0.10s2` are false though each pair prints the same, a hashed
+  collection can hold keys that print alike, the printString of a value finer than its scale does
+  not read back equal, and `roundTo:` gives the value exact at the scale. A `ScaledDecimal` is a
+  `#scalar` in escape schemas and export projections. The disassemblers print a literal with the
+  fewest fraction digits that hold it (`1.5s2`). No runtime layout changed: a loaded image finds the
+  class by class, the one besides the other numeric ones whose descriptor declares `#numeric`,
+  whatever global names it, and refuses an image with two; `mt-values` reads it as
+  `Number::ScaledDecimal`.
 - Compatibility rows 42 to 49 (the audit's P3 to P10); rows 10 and 12 now `kernel`.
 - `docs/library-audit.md`, round L's audit (slice WS-L0; D168): the corpus against the public ANSI
   draft's protocols, selector by selector — 522 entries of 93 protocols, 291 present, 20 different
@@ -89,13 +91,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
-- **The specification admits scaled decimals to the baseline numeric domain** (§1.8.4, a
-  compatible revision under §1.8.3, made on 2026-12-08; D175): integers, fractions and
-  floating-point values keep their equality, hashes and order, and a scaled decimal compares with
-  each of them by its exact value, its scale, from 0 to 1000, belonging to the representation, so
-  that a number has one scaled-decimal representation for each scale. Three conformance rows,
-  F-34.3-231 to F-34.3-233: equality whatever the scale, equal numbers of all four kinds hashing
-  alike, and the total order across kinds.
+- **The specification admits scaled decimals to the baseline numeric domain** (§1.8.4, a compatible
+  revision under §1.8.3, made on 2026-12-08; D175): integers, fractions and floating-point values
+  keep their equality, hashes and order, and a scaled decimal compares with each of them by its
+  exact value, its scale, from 0 to an implementation-defined bound of at least 1000 (ManyTalk's is
+  1000), belonging to the representation, so that a number has one scaled-decimal representation for
+  each scale. Three conformance rows, F-34.3-231 to F-34.3-233: equality whatever the scale, equal
+  numbers of all four kinds hashing alike, and the total order across kinds.
 - **The parallel executor's quantum is longer in steps under the JIT, and about the same in time for
   code the JIT speeds up** (ADR-036 B.3 as amended, ADR-018 G.4, ADR-011 A.2, ADR-020 E.3; slices
   WS-J6 and WS-J6b). While a session's JIT is on, the quantum is 8 times the scheduler's 1 024
