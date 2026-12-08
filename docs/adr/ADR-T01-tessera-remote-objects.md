@@ -378,30 +378,52 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    the administrator's; D174 (3) as amended). A stand-in's copies are its protocol's and go to its
    class side's `remoteCopyOf: aStandIn mode: aSymbol in: copies` (`RemoteObject class`; by
    default `RemoteRouteMissing`), as its forwards go to `remoteForward:arguments:to:`. The kernel's
-   part is slice tessera-hood-copy; TESSERA's route is its second half.
+   part is slice tessera-hood-copy; TESSERA's route is `TesseraObject class >>
+   remoteCopyOf:mode:in:`, which hands the copy to `TesseraCopier` (`Tessera-Requests`).
    - **`deepCopy`, mode `#deep`** (T53): a local, mutable copy with nothing remote left in it,
-     taken from one snapshot. A strict query at the remote object's home, whose operation is the
-     port's own (no application method runs), walks the graph by `deeplyImmutableCopy`'s reach
-     (§1.1.3) at one revision and answers it encoded as a value, with each class's name and
-     instance-variable names. Nothing is published, keyed or stored; the query is logged as any
-     strict read. Deeply immutable objects of other homes that the graph reaches are fetched
-     afterwards from a supplier of their home and verified as staging verifies: they never change,
-     so the copy stays the state of one revision. A mutable object of another home is refused.
-     Past a query result's bound (64 KiB) the copy is refused; an application that needs more
-     publishes a snapshot in a keyed request and copies that.
+     taken from one snapshot. A strict query of the port's operation `tesseraSnapshot` (R6's send
+     form with that selector; `TesseraHome >> portOutcomeOf:arguments:` answers it, so no method
+     of the object's class runs) reads the graph from the versions the replica applied, at its
+     revision: every object of the home the root reaches through stored references, and the OIDs
+     of other homes they refer to, listed and not followed. Its result is the port's record SNAP
+     (record 90, edition MT-2: revision, root, each class with its instance-variable names, the
+     versions, the outside OIDs), logged as any strict read; nothing is published, keyed or
+     stored. Each outside OID is then fetched from its home as a closure bundle
+     (`TesseraHome >> answerFetch:`, any replica, unlogged): a deeply immutable object's members
+     are checked against the bundle's digests and immutable flags, and so are the objects of
+     further homes the bundle omits. They never change, so the copy stays the state of one
+     revision. A mutable object of another home (the bundle's fact `[2, oid, publishedAt]`) is
+     refused, `mutableRemoteOfOtherHome`. A snapshot whose result passes the result bound
+     (64 KiB) is the application failure `[#snapshotTooLarge, size]`, refused as `tooLarge`, as
+     are fetches past the staged-byte bound (1 MiB a copy); an application that needs more
+     publishes a snapshot in a keyed request and copies that. Everything is decoded into new
+     objects by `TesseraSnapshotDecoder`, keyed by OID only while it decodes.
    - **`level1Copy`, mode `#level1`** (T54): the same snapshot, with every object outside the home
      kept as a stand-in that names it at its own home; never refused for a reference out of the
-     home. A resident's `level1Copy` is its `deepCopy` keeping the stand-ins it meets.
+     home. A stand-in needs its object's class, which only its home knows: one strict query per
+     home of the port's operation `tesseraClassesOf:` (at most 256 OIDs, `classesPerQuery`)
+     answers the class names. A resident's `level1Copy` is its `deepCopy` keeping the stand-ins
+     it meets.
    - **A local deep copy that meets a stand-in, mode `#inGraph`** (T57). The kernel's one pass
      meets the stand-ins of a local graph one by one, so each would be read at its own revision,
      and the copy could combine states that never held together: TESSERA has no consistent read
      across homes (§1.1.2 item 3, "Nothing joins the steps"). So a stand-in of a deeply immutable
      object is copied in, and a stand-in of a mutable object is refused
-     (`mutableRemoteInLocalGraph`), whatever its home. The route records each copy in `copies`
-     before filling it, so sharing and cycles are kept. Inside a turn only what was staged copies.
+     (`mutableRemoteInLocalGraph`), whatever its home: the fetch's answer tells the two apart.
+     The route records each copy in `copies`, and one `TesseraCopier` serves the whole deep copy,
+     kept in `copies` under `copies` itself, so that two stand-ins reaching one object share its
+     copy. Inside a turn — a request's evaluation or a strict query's — a stand-in reaches only
+     what was staged (§1.2 rule 7): the turn answers the staged copy of a declared deeply
+     immutable object, which is deep-copied as a local object, and any other is the turn's
+     rejection, `UndeclaredRead` or `CrossHomeTransaction`, as a send to it is. The copier asks
+     by `TesseraCopyRead`, which a turn handles as any staged read; where none does, the
+     transaction is an application's around the copy, in which no home can be asked (sends to
+     actors are refused before effect), and the copy is refused, `insideTransaction`.
    - **Classes** are matched strictly when a snapshot is decoded (T55): by name, with the
-     instance-variable names in order; a class missing or of another shape refuses the copy. The
-     manifest, computed from the code, is to be compared later instead.
+     instance-variable names in order; a class missing or of another shape refuses the copy. A
+     fetched closure carries no names: its classes are found by class OID (T14) and checked by
+     their field count, as staging decodes. The manifest, computed from the code, is to be
+     compared later instead.
    - **Refusals** (T56): `DeepCopyRefused` (Kernel-Exceptions, a typed escape schema) carries its
      `reason`, its `subject` (a value: a qualified reference, a class name, a size) and
      `isTransient` (a retry may succeed: the home unreachable, the attempt not admitted).

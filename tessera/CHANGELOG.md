@@ -148,6 +148,18 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   parallel runner's 10 s default, so the project's parallel runs name `--timeout 30`
   ([docs/testing.md](docs/testing.md)).
 
+- **Copies of remote objects** (the decisions T53 to T57; ADR-T01 D.11; profile version 4, edition
+  MT-2): a stand-in's `deepCopy` is a local copy with nothing remote left in it, read from one
+  snapshot at the object's home — a strict query of the port's operation `tesseraSnapshot`,
+  answered from the applied versions with the port's record SNAP (90) — with the deeply immutable
+  objects of other homes fetched as closure bundles and a mutable one refused. `level1Copy` keeps
+  the objects of other homes as stand-ins, their classes named by `tesseraClassesOf:`. A local
+  deep copy holding stand-ins copies deeply immutable ones in and refuses a mutable one. Classes
+  match strictly by name and instance variables. Refusals are `DeepCopyRefused` with a reason, a
+  subject and whether a retry may help; `deepCopyIfRefused:` answers a block instead. New:
+  `TesseraCopier`, `TesseraSnapshotDecoder`, `TesseraCopyRead` (a copy inside an application's
+  own transaction is refused, `insideTransaction`), `TesseraCopyTest` (11 tests), SNAP-01; the
+  guide says how an application copies mutable objects of several homes consistently itself.
 ### Under the hood
 
 - **`deepCopy` and remote objects** (slice tessera-hood-deepcopy; D174 (3); ADR-T01 B.1, D.3 as

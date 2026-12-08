@@ -270,3 +270,29 @@ TesseraRecordsTest >> testARetiredRequestObservationRecordsItsAnswerAlone [
 	self assert: (TesseraRecords statusObservationKey: self key revision: 315 answer: #retiredRequest) is: '85181f01860a01074863616c6c65722d411903e942000119013b04' named: 'OBS-01 with answer 4'.
 	#(#retiredWasCommitted #retiredWasRejected) do: [ :each | self assert: (TesseraRecords statusAnswer: each) equals: -1 ]
 ]
+
+{ #category : #tests }
+TesseraRecordsTest >> testTheSnapshotRecordOfThePortsEdition [
+	"SNAP, the port's record 90 (ADR-T01 D.11, the decision T53; tessera/docs/edition.md, vector SNAP-01): a snapshot at revision 7 of an object of two named fields, its class named with its instance variables (T55), no object of another home; checkSnapshot: takes it back and refuses a snapshot without its root or of another tag."
+	| root classOid named version snapshot |
+	root := #[0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 2].
+	classOid := (TesseraSha384 digestOf: (TesseraTce encode: { 4. 'TesseraItemFixture' utf8Encoded })) copyFrom: 1 to: 16.
+	self assert: (TesseraTce hexOf: classOid) = '12f2d1432ae2708333035fc5b452ef28' description: 'the class OID (T14)'.
+	named := Dictionary new.
+	named at: 1 put: (TesseraValues structureOf: 'catalog').
+	named at: 2 put: (TesseraValues structureOf: 3).
+	version := TesseraObjectVersions oid: root classOid: classOid shape: 1 immutable: false format: 0 named: named indexed: nil.
+	snapshot := TesseraRecords
+		snapshotRevision: 7
+		root: root
+		classes: { { classOid. 'TesseraItemFixture' utf8Encoded. { 'label' utf8Encoded. 'count' utf8Encoded } } }
+		versions: { version }
+		outside: #().
+	self
+		assert: snapshot
+		is: '86185a07500000000000000001000000000000000281835012f2d1432ae2708333035fc5b452ef2852546573736572614974656d4669787475726582456c6162656c45636f756e7481880150000000000000000100000000000000025012f2d1432ae2708333035fc5b452ef28010000a201820247636174616c6f670203f680'
+		named: 'SNAP-01'.
+	self assert: (TesseraTce encode: (TesseraRecords checkSnapshot: (TesseraTce decode: (TesseraTce encode: snapshot)))) = (TesseraTce encode: snapshot) description: 'checkSnapshot: takes it back'.
+	self should: [ TesseraRecords checkSnapshot: { 90. 7. root. #(). #(). #() } ] raise: TesseraEncodingError.
+	self should: [ TesseraRecords checkSnapshot: { 91. 7. root. #(). { version }. #() } ] raise: TesseraEncodingError
+]

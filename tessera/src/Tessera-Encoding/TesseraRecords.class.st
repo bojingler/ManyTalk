@@ -287,3 +287,36 @@ TesseraRecords class >> undeclaredRead: aReference [
 TesseraRecords class >> unpublishedForkObject: aReference home: aHome [
 	^ self rejection: 5 detail: { TesseraValues structureOf: aReference. aHome }
 ]
+
+{ #category : #snapshots }
+TesseraRecords class >> snapshotSelector [
+	"The port's snapshot operation (ADR-T01 D.11, the decision T53): a strict query sending it to an object of a home is answered with the snapshot of the object's graph (SNAP, snapshotRevision:root:classes:versions:outside:), read from the home's applied versions; no method of the object's class runs, whatever it defines."
+	^ #tesseraSnapshot
+]
+
+{ #category : #snapshots }
+TesseraRecords class >> snapshotRevision: aRevision root: anOid classes: someClasses versions: someVersions outside: someOids [
+	"SNAP, the port's record 90 (ADR-T01 D.11, the decision T53; tessera/docs/edition.md): [90, revision, rootOid, classes, versions, outside] — the home's revision the snapshot was read at; the root's OID; per class of a version, [classOid, name, [instance-variable name, ...]], names as UTF-8 bytes, a kernel collection's list empty, in ascending order of class OID (T55); every version (OBJ, R3) of the home's objects the root reaches through stored references, the root's among them, in ascending order of OID; the OIDs of other homes those versions refer to, ascending, each once."
+	^ { 90. aRevision. anOid. someClasses asArray. someVersions asArray. someOids asArray }
+]
+
+{ #category : #snapshots }
+TesseraRecords class >> checkSnapshot: aStructure [
+	"aStructure if it is a well-formed SNAP (snapshotRevision:root:classes:versions:outside:), else TesseraEncodingError: its fields of their kinds, each class entry [classOid, name, names], each version an OBJ (TesseraObjectVersions check:), the root's among them."
+	| root |
+	(aStructure isArray and: [ aStructure size = 6 and: [ aStructure first = 90 ] ]) ifFalse: [ ^ self refuse: 'not a snapshot (SNAP, record 90)' ].
+	((aStructure at: 2) isInteger and: [ (aStructure at: 3) class == ByteArray and: [ (aStructure at: 4) isArray and: [ (aStructure at: 5) isArray and: [ (aStructure at: 6) isArray ] ] ] ]) ifFalse: [ ^ self refuse: 'a snapshot with a field of another kind' ].
+	(aStructure at: 4) do: [ :each |
+		(each isArray and: [ each size = 3 and: [ (each at: 1) class == ByteArray and: [ (each at: 2) class == ByteArray and: [ (each at: 3) isArray ] ] ] ]) ifFalse: [ ^ self refuse: 'a snapshot class entry of another form' ] ].
+	(aStructure at: 5) do: [ :each | TesseraObjectVersions check: each ].
+	root := aStructure at: 3.
+	((aStructure at: 5) anySatisfy: [ :each | (TesseraObjectVersions oidOf: each) = root ]) ifFalse: [ ^ self refuse: 'a snapshot without its root' ].
+	((aStructure at: 6) allSatisfy: [ :each | each class == ByteArray ]) ifFalse: [ ^ self refuse: 'a snapshot with an outside OID of another kind' ].
+	^ aStructure
+]
+
+{ #category : #snapshots }
+TesseraRecords class >> classesSelector [
+	"The port's operation that names classes (ADR-T01 D.11, the decision T54): a strict query sending it, with an Array of OIDs, to any object of a home is answered with the names of the classes of the objects those OIDs name there (TesseraHome classesOutcomeOf:), so that a level1 copy makes stand-ins of the right classes for the objects of another home it keeps; no method of the receiver's class runs."
+	^ #tesseraClassesOf:
+]

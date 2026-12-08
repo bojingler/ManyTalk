@@ -100,6 +100,48 @@ browser tools.
   log, naming the revision it read; with a minimum position it waits for nothing and answers
   `NoCachedValue` when the replica has not reached it (T25).
 
+## Copying a remote object
+
+- **`aStandIn deepCopy`** answers a local copy with nothing remote left in it: ordinary objects of
+  their classes, not remote, yours to change. Later requests do not change the copy, and changing
+  the copy changes nothing at the home. It is made from one snapshot: a strict query at the
+  object's home reads its graph at one revision and is logged as any strict read; no method of
+  the object's class runs for it (ADR-T01 D.11, decision T53). A deeply immutable object of
+  another home that the graph reaches is fetched from its home and copied in. It never changes,
+  so the copy is still the state of one revision.
+- **`aStandIn level1Copy`** copies the objects of the home in the same way and keeps every object
+  of another home, mutable or immutable, as a stand-in of its class (T54).
+- **A deep copy of a local object that holds stand-ins** copies a deeply immutable remote object
+  in and refuses a mutable one (T57). Its one pass would read each stand-in at its own revision,
+  and the copy could combine states that never held together.
+- **Classes match strictly** (T55): the copying image needs each class of the graph under the
+  same name, with the same instance variables in the same order.
+- **What is refused** signals `DeepCopyRefused`, with its `reason`, its `subject` and
+  `isTransient` ([answers.md](answers.md)). `deepCopyIfRefused: [:refusal | ...]` answers the
+  block's value instead of the copy.
+
+### When a copy must cover mutable objects of several homes
+
+TESSERA has no consistent read across homes (§1.1.2 item 3, "Nothing joins the steps"), so
+`deepCopy` refuses rather than combine states that may never have held together. An application
+that needs such a copy writes its own:
+
+- **Several objects of one home that must agree:** let one remote object of that home hold them,
+  and deep-copy that object. That is one snapshot at one revision.
+- **Objects of several homes:** keep a version counter in each object, a field that every request
+  changing what the copy covers increases. Deep-copy each object, then read the counters again
+  (each a strict query). If none moved, the copies held together at the moment of the last copy,
+  since each home's strict reads are ordered with its writes. If one moved, copy again:
+
+```smalltalk
+| var first var second |
+[ first := stockA deepCopy.
+  second := stockB deepCopy.
+  stockA version = first version and: [ stockB version = second version ] ] whileFalse.
+```
+
+Bound the retries where the homes are busy; each round costs two snapshots and two queries.
+
 ## Limits
 
 The profile P0-default-22's bounds hold (`TesseraProfile`), and a turn that passes one is

@@ -1,4 +1,8 @@
-# The port's edition of the reproducibility part (edition MT-1)
+# The port's edition of the reproducibility part (edition MT-2)
+
+Edition MT-2 (2026-12-08, the profile's version 4) adds section 4, the snapshot of a copy, and
+changes no byte of MT-1. MT-1 is this document without section 4, under the SHA-384 the
+conformance reports of milestones TM4 and TM5 name for it.
 
 TESSERA's profile has two parts (§1.3). The sizing part sets bounds; the reproducibility part
 fixes what two implementations must agree on byte for byte. The port takes edition 16 as Appendix
@@ -70,7 +74,35 @@ H10), each as UTF-8 bytes, and the block's index among the method's blocks, from
 (`TesseraCode`). A retry's binding matches its key's recorded binding only if this identity is the
 same, so two images running one corpus agree on it.
 
-## 4. Records of the port's own
+## 4. The snapshot of a copy (decisions T53 to T55)
+
+A stand-in's `deepCopy` and `level1Copy` read the object's graph by a strict query of the port's
+own operation `tesseraSnapshot` (the QUERY of R6 with that selector and no argument; no method of
+the object's class runs for it). Its result is a byte string, the canonical encoding of SNAP,
+record 90:
+
+`[90, revision, rootOid, classes, versions, outside]`
+
+- `revision`, the home's revision the snapshot was read at; `rootOid`, the object's OID.
+- `classes`, per class of a version, `[classOid, name, [instance-variable name, ...]]`, the names
+  as UTF-8 bytes, a kernel collection's list empty, in ascending order of class OID (T14, T55).
+- `versions`, every version (`OBJ`, R3) of the home's objects the root reaches through stored
+  references, the root's among them, in ascending order of OID.
+- `outside`, the OIDs of other homes those versions refer to, ascending, each once.
+
+A snapshot whose `RES` would pass the result bound is answered with the application failure
+`[#snapshotTooLarge, size]` (R7 reason 1). A level1 copy names the classes of the objects of
+another home it keeps by a second operation, `tesseraClassesOf:`, whose argument is an array of at
+most 256 OIDs of the receiver's home and whose result is an array of class names (Symbols), nil
+for an OID the home does not hold.
+
+| Vector | Value | Bytes |
+|---|---|---|
+| SNAP-01 | revision 7, root `0000000000000001 0000000000000002`, one class `TesseraItemFixture` (`label`, `count`), its version with `'catalog'` and 3, nothing outside | `86185a07500000000000000001000000000000000281835012f2d1432ae2708333035fc5b452ef2852546573736572614974656d4669787475726582456c6162656c45636f756e7481880150000000000000000100000000000000025012f2d1432ae2708333035fc5b452ef28010000a201820247636174616c6f670203f680` |
+
+(`TesseraRecordsTest >> testTheSnapshotRecordOfThePortsEdition`.)
+
+## 5. Records of the port's own
 
 These are the port's records, decided under decision T17 (edition 16 leaves an entry's framing to
 the implementation, R5.5, R8). Two implementations need not share them: they frame a home's log,

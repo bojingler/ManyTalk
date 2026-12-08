@@ -3005,10 +3005,11 @@ TesseraHome >> perform: aSelector on: aReceiver with: someArguments in: aTurn [
 
 { #category : #evaluating }
 TesseraHome >> leaveFromQuery: aQuery arguments: someArguments staging: aStaging [
-	"Inside the transaction: evaluate the query in a turn of its own (TesseraTurn) on what aStaging staged for its attempt, or on nothing (nil), under the turn's work bound (TesseraProfile turnWork, Transaction stepLimit:key:during:, as a request's evaluation; perform:on:with:in:), refuse it where it stored into a published object or into its copy of a staged object (checkNoMutationIn:; R5.6), and leave with its RES, or with its REJ: the first violation of its declarations the turn met (§1.2 rule 7: UndeclaredRead, CrossHomeQuery — R7 reason 3, as a turn's CrossHomeTransaction —, NotYetPublished, ObjectGone), even where the application caught its signal, as a turn's is recorded, or else the failure it ended with (§1.1.4; §2.3, 'Queries that read across homes'; TM5's slice 5h1)."
+	"Inside the transaction: evaluate the query in a turn of its own (TesseraTurn) on what aStaging staged for its attempt, or on nothing (nil), under the turn's work bound (TesseraProfile turnWork, Transaction stepLimit:key:during:, as a request's evaluation; perform:on:with:in:), refuse it where it stored into a published object or into its copy of a staged object (checkNoMutationIn:; R5.6), and leave with its RES, or with its REJ: the first violation of its declarations the turn met (§1.2 rule 7: UndeclaredRead, CrossHomeQuery — R7 reason 3, as a turn's CrossHomeTransaction —, NotYetPublished, ObjectGone), even where the application caught its signal, as a turn's is recorded, or else the failure it ended with (§1.1.4; §2.3, 'Queries that read across homes'; TM5's slice 5h1). The port's own operations of a copy (ADR-T01 D.11, the decisions T53 and T54; portOutcomeOf:arguments:) run no application code: their answers are read from the applied versions and the table."
 	| receiver turn answer |
 	receiver := table objectAt: ((aQuery at: 2) at: 3).
 	receiver ifNil: [ ^ self leaveWith: (self unpublished: (aQuery at: 2)) ].
+	(self portOutcomeOf: aQuery arguments: someArguments) ifNotNil: [ :outcome | ^ self leaveWith: outcome ].
 	turn := TesseraTurn new.
 	turn staging: aStaging.
 	codec foreign: turn foreign.
@@ -3135,4 +3136,76 @@ TesseraHome >> leaveRejecting: aRejection key: aKey binding: aBinding turn: aTur
 	(TesseraRecords chargeOfBinding: aBinding dependencies: dependencies size objects: #() outcome: aRejection effects: #()) > TesseraProfile transitionBound
 		ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(transitionBytes)' ].
 	^ self leaveWith: (TesseraHomeEntries transitionKey: aKey binding: aBinding outcome: aRejection versions: #() effects: #() nextSerial: table nextSerial nextEffect: nextEffect expected: dependencies)
+]
+
+{ #category : #copying }
+TesseraHome >> snapshotRecordOf: anOid [
+	"The SNAP of the graph of anOid, an object of this home (TesseraRecords snapshotRevision:root:classes:versions:outside:; ADR-T01 D.11, the decision T53), read from the versions this replica applied at its revision: every object of this home the root reaches through stored references, breadth-first, each once; the OIDs of other homes those versions refer to, listed and not followed; per class of the versions its name and instance-variable names (T55)."
+	| waiting seen versions outside classOids byOid |
+	waiting := OrderedCollection with: anOid.
+	seen := Set with: anOid.
+	versions := OrderedCollection new.
+	outside := Set new.
+	classOids := Set new.
+	[ waiting isEmpty ] whileFalse: [ | oid version |
+		oid := waiting removeFirst.
+		version := TesseraTce decode: (versionBytes at: oid).
+		versions add: version.
+		classOids add: (TesseraObjectVersions classOidOf: version).
+		(TesseraObjectVersions referencesOf: version) do: [ :each |
+			(table isOwnOid: each)
+				ifTrue: [
+					(seen includes: each) ifFalse: [
+						seen add: each.
+						waiting add: each ] ]
+				ifFalse: [ outside add: each ] ] ].
+	byOid := [ :a :b | (TesseraRecords isBytes: b before: a) not ].
+	^ TesseraRecords
+		snapshotRevision: revision
+		root: anOid
+		classes: ((classOids asArray sorted: byOid) collect: [ :each | self snapshotClassEntryOf: each ])
+		versions: (versions asArray sorted: [ :a :b | byOid value: (TesseraObjectVersions oidOf: a) value: (TesseraObjectVersions oidOf: b) ])
+		outside: (outside asArray sorted: byOid)
+]
+
+{ #category : #copying }
+TesseraHome >> snapshotClassEntryOf: aClassOid [
+	"[classOid, name, [instance-variable name, ...]] of a class of this home's versions, names as UTF-8 bytes (T55): a remote object's class with its instance variables in order, read without a message to the class (Behavior allInstanceVariableNamesOf:, as the codec reads slots), a kernel collection's with none, since it is encoded by its contents."
+	| class names |
+	class := codec classForOid: aClassOid.
+	names := (TesseraObjectCodec kernelCollectionClasses includes: class)
+		ifTrue: [ #() ]
+		ifFalse: [ ((Behavior allInstanceVariableNamesOf: class) collect: [ :each | each asString utf8Encoded ]) asArray ].
+	^ { aClassOid. class name asString utf8Encoded. names }
+]
+
+{ #category : #copying }
+TesseraHome >> snapshotOutcomeOf: anOid [
+	"The answer of the port's snapshot query of anOid (TesseraRecords snapshotSelector; ADR-T01 D.11, the decision T53): the RES of its SNAP's canonical bytes, a value, logged as any strict read; the REJ of the application failure [#snapshotTooLarge, size] where that RES would pass the result bound (TesseraProfile resultBound), size the RES's length. Nothing is published, keyed or stored."
+	| outcome size |
+	outcome := TesseraRecords result: (TesseraTce encode: (self snapshotRecordOf: anOid)).
+	size := (TesseraRecords encode: outcome) size.
+	size > TesseraProfile resultBound ifTrue: [ ^ TesseraRecords applicationFailure: { #snapshotTooLarge. size } ].
+	^ outcome
+]
+
+{ #category : #copying }
+TesseraHome >> portOutcomeOf: aQuery arguments: someArguments [
+	"The outcome of a strict query of the port's own operations of a copy (ADR-T01 D.11), or nil for any other send: tesseraSnapshot (TesseraRecords snapshotSelector, no argument; the decision T53), the SNAP of the receiver's graph (snapshotOutcomeOf:); tesseraClassesOf: (TesseraRecords classesSelector, an Array of OIDs; T54), the names of their objects' classes (classesOutcomeOf:). Neither runs a method of an application class, whatever the receiver's class defines."
+	| selector |
+	selector := self selectorOf: aQuery.
+	(selector == TesseraRecords snapshotSelector and: [ someArguments isEmpty ]) ifTrue: [ ^ self snapshotOutcomeOf: ((aQuery at: 2) at: 3) ].
+	(selector == TesseraRecords classesSelector and: [ someArguments size = 1 ]) ifTrue: [ ^ self classesOutcomeOf: someArguments first ].
+	^ nil
+]
+
+{ #category : #copying }
+TesseraHome >> classesOutcomeOf: someOids [
+	"The RES of the class names of the objects someOids name, in their order (TesseraRecords classesSelector; ADR-T01 D.11, the decision T54): a Symbol for an object this replica's table holds, nil for any other OID; the REJ of the application failure [#notOids] where someOids is not an Array of OIDs, or more than TesseraProfile classesPerQuery of them. A class is not secret: a stand-in shows it."
+	(someOids isArray and: [ someOids size <= TesseraProfile classesPerQuery and: [ someOids allSatisfy: [ :each | each class == ByteArray and: [ each size = 16 ] ] ] ])
+		ifFalse: [ ^ TesseraRecords applicationFailure: { #notOids } ].
+	^ TesseraRecords result: (someOids collect: [ :each |
+		(table objectAt: each)
+			ifNil: [ nil ]
+			ifNotNil: [ :object | (Behavior classOf: object) name asSymbol ] ]) asArray
 ]

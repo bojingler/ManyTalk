@@ -1,20 +1,29 @@
-# The port's execution profile, MT-P0-1 (version 3)
+# The port's execution profile, MT-P0-1 (version 4)
 
 TESSERA asks an implementation to publish a versioned execution profile before it runs Phase 0
 (§1.3). This is the port's: `P0-default-22`'s sizing (Appendix A) with every difference the port
 makes, and a reproducibility part of edition 16 with the port's own edition beside it. The values
 in force are `TesseraProfile`'s, one method each, named after Appendix A's row. A value changes
 only by a new version of this profile, never in place (§0.5). Version 1 was Phase 0a's; version 2
-is Phase 0b's; version 3 enables the dependency set of TESSERA v1.6, and each says below what it
-changes.
+is Phase 0b's; version 3 enables the dependency set of TESSERA v1.6; version 4 adds the copies of
+remote objects. Each says below what it changes.
 
 | | |
 |---|---|
-| Profile | MT-P0-1, version 3, of 2026-12-06 (the branch TESSERA, TESSERA v1.6's slice 5q); version 2 of 2026-12-05 (milestone TM5) was Phase 0b's, version 1 of 2026-12-03 (milestone TM4) Phase 0a's |
+| Profile | MT-P0-1, version 4, of 2026-12-08 (the copy of remote objects, T53 to T57); version 3 of 2026-12-06 (TESSERA v1.6's slice 5q); version 2 of 2026-12-05 (milestone TM5) was Phase 0b's, version 1 of 2026-12-03 (milestone TM4) Phase 0a's |
 | Sizing part | Appendix A's `P0-default-22`, with the differences below |
-| Reproducibility part | edition 16 (Appendix A.1) without `TIS-1`, and the port's edition MT-1 ([edition.md](edition.md)) |
+| Reproducibility part | edition 16 (Appendix A.1) without `TIS-1`, and the port's edition MT-2 ([edition.md](edition.md); MT-1 until version 3) |
 | Trust suite | TS-0, the open stub suite: it checks structure and identities and signs nothing (differences 18 and 25) |
 | Fault budget | one voter domain of each group of three voters (one group; two in one gate configuration, below); the identity authority's, for an outage longer than the leases a quorum holds (§6.4.3) |
+
+## What version 4 changes
+
+Version 4 adds the copies of remote objects (ADR-T01 D.11, decisions T53 to T57; difference 28):
+two operations of the port's own in a strict query, `tesseraSnapshot` and `tesseraClassesOf:`,
+the snapshot record SNAP (record 90 of the port's edition, [edition.md](edition.md)), and one
+value of the port's, at most 256 OIDs in one query of their classes (`classesPerQuery`). The
+port's edition becomes MT-2, which adds the record and changes no byte of MT-1. No value that
+version 3 published changes.
 
 ## What version 3 changes
 
@@ -44,11 +53,11 @@ TM5's cases and one configuration of two groups (below).
 | Edition 16: `TCE-1`, the encodings, the vectors (`TIS-1` not used) | `spec/TESSERA-A1-edition-16.md` | `2a6cac3a2f210d2c0d003c254cb9565cfb152ac33865c5997cc4bec8c0ef1ab08f4ea9641275c2a33b593e887f10528b` |
 | Edition 16's vectors, for machines | `spec/TESSERA-A1-edition-16-vectors.json` | `69717262a3fb2e3c6aa0f0bc83ede02c49ee6b44dd409da773a5de5e4d3be02b5e4cb7c20a333cec4a41aec02eef52df` |
 | Edition 16's reference program | `spec/tessera_a1_edition16_reference.py` | `a771cfcc90aca88e1c2952d84a4af96bbfa2b17f786ab95e4d36a8c260f43492c2e119757444bb89f947954835394d57` |
-| The port's edition MT-1 | `tessera/docs/edition.md` | named in the conformance report of the run that uses it |
+| The port's edition MT-2 (MT-1 until version 3) | `tessera/docs/edition.md` | named in the conformance report of the run that uses it |
 
 Edition 16's files are the ones Appendix A.1 names, under the same hashes. The port's edition
-carries the float type, a retired request's two dispositions, the code identity of a block and
-the port's own records ([edition.md](edition.md)).
+carries the float type, a retired request's two dispositions, the code identity of a block, the
+snapshot of a copy (MT-2) and the port's own records ([edition.md](edition.md)).
 
 ## The sizing part
 
@@ -81,6 +90,7 @@ IDs it took stay burned (§1.1.1).
 | Attempt queue | 1,024 positions a home | `NotAdmitted(QueueFull)` | `attemptQueuePositions` |
 | Coalescing | 64 members a waiting group (difference 14) | `NotAdmitted(QueueFull)` | `waitingAttemptsPerKey` |
 | Staged bytes, fact charge | 1 MiB a binding (the gate staging scale 256 KiB); 256 bytes an object, which a closure bundle's member counts beside its size (TM5's slice 5b2) | `NotAdmitted(LimitExceeded(stagedBytes))` on a supplier's verified size of an object a read covers, not yet staged, that with the fact charge passes what the bound has left (slice 5b3); never for being slow | `stagedBytes`, `gateStagedBytes`, `factCharge` |
+| OIDs in one query of their classes | 256, the port's (version 4; a level1 copy, ADR-T01 D.11) | the application failure `[#notOids]` | `classesPerQuery` |
 | Staging places | 4 a home, each with room for one staged-byte bound (slice 5b3a) | none: an attempt waits at its position for a place | `stagingPlaces` |
 | Staging cache | 12 MiB of a home's 16 MiB of staging memory, beside its 4 MiB of places (Appendix A, Staging memory), MAY hold the leader's cache of verified objects and facts, counted as staging counts them; off unless a configuration sets it (`cacheBytes`, 0 the default; TM5's slice 5f) | none: the entry used least recently is evicted, and one larger than the cache is not kept | `stagingCacheBytes` |
 | Fetch window | 16 replies of one attempt's staging unanswered or unverified at once, not scaled by a gate run (TM5's slice 5e5c); a fetch for reading names a share of what the bound has left less the limits of the fetches on their way, so that their limits together stay within it | none: a further fetch waits for a reply; a root too large for its share, not for the bound, is fetched again with the room it needs | `fetchWindow` |
@@ -224,6 +234,14 @@ record is ADR-T01 (its section G, and the notes of each milestone).
 27. **A lookup across processes** rides the node's connection to the identity authority's
     process, which holds its lease (TM5's slice 5i2): the authority's answer reaches the stager
     once that connection is up, and is asked again on each new one.
+
+28. **Copies of remote objects** (version 4; ADR-T01 D.11, decisions T53 to T57). TESSERA defines
+   no copy of a remote object outside its home; the port's `deepCopy` reads one snapshot by a
+   strict query of its own operation, logged as any strict read, and fetches the closures of
+   deeply immutable objects of other homes as staging does, unlogged. A mutable object of
+   another home is refused, since no read joins homes (§1.1.2 item 3). In one image the fetched
+   members are checked against their bundle's digests and immutable flags; the caller holds no
+   floor, so no statement is verified (difference 18's stub suite signs none).
 
 ## Gate runs
 

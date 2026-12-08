@@ -1,0 +1,231 @@
+"Copies of remote objects (ADR-T01 D.11; the decisions T53 to T57; TesseraCopier), one image: each test reserves its own timeline and opens shops (TesseraShopFixture roots) at homes the identity authority creates, as TesseraRequestsTest does. A stand-in's deepCopy is a local copy of one snapshot, not remote, unchanged by later requests, with the originals' sharing and cycles; an immutable object of another home is copied in and a mutable one refused; level1Copy keeps the objects of other homes as stand-ins of their classes; a local graph holding stand-ins resolves the deeply immutable ones and refuses a mutable one; a snapshot past the result bound and a home without a route are refused, the second as transient; a class of another shape or missing is refused; inside a turn a stand-in of another home is the turn's UndeclaredRead."
+Class {
+	#name : #TesseraCopyTest,
+	#superclass : #TestCase,
+	#instVars : [ 'timeline', 'authority', 'root', 'session' ],
+	#category : 'Tessera-Requests-Tests'
+}
+
+{ #category : #helpers }
+TesseraCopyTest >> assert: aValue names: aStandIn [
+	"Whether aValue, a refusal's subject, is the qualified reference of aStandIn's object."
+	self assert: (aValue isKindOf: TesseraQualifiedReference).
+	self assert: aValue timeline equals: aStandIn timeline.
+	self assert: aValue oid equals: aStandIn oid
+]
+
+{ #category : #helpers }
+TesseraCopyTest >> on: aShop request: aToken send: aSelector with: someArguments [
+	^ Tessera atomicOn: aShop requestId: (session requestId: aToken) send: aSelector withArguments: someArguments
+]
+
+{ #category : #helpers }
+TesseraCopyTest >> openShop [
+	"A new home with a shop as its root, its route registered; answers the shop's stand-in."
+	| homeId configuration log home reference |
+	homeId := (authority request: #createHome) observation value.
+	configuration := TesseraHomeConfiguration
+		home: homeId
+		timeline: timeline
+		group: 'group-1' utf8Encoded
+		root: #TesseraShopFixture
+		classes: #(#TesseraShopFixture #TesseraItemFixture)
+		serials: (authority request: #reserveOidsFor:incarnation: with: homeId with: 1) observation value
+		manifest: (TesseraSha384 digestOf: 'tessera-copy-test' utf8Encoded)
+		credential: (authority request: #credentialBytes) observation value
+		floor: (authority request: #floorBytes) observation value.
+	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
+	home := TesseraHome spawnWith: configuration log: log.
+	reference := (home request: #open) observation value.
+	TesseraRouter register: home timeline: timeline home: homeId.
+	^ RemoteStandIn for: TesseraShopFixture oid: reference oid timeline: timeline
+]
+
+{ #category : #helpers }
+TesseraCopyTest >> refusalOf: aBlock [
+	"The DeepCopyRefused aBlock signals, or nil."
+	^ [ aBlock value. nil ] on: DeepCopyRefused do: [ :refusal | refusal return: refusal ]
+]
+
+{ #category : #running }
+TesseraCopyTest >> setUp [
+	timeline := TesseraRouter reserveTimeline.
+	authority := (Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | spec name: 'tessera authority'; arguments: 'deployment-copies' utf8Encoded ])) reference.
+	root := self openShop.
+	session := TesseraSession issuedBy: authority to: 'caller-A' utf8Encoded
+]
+
+{ #category : #running }
+TesseraCopyTest >> tearDown [
+	"Drop the routes of this test's timeline, so that its homes' actors can be reclaimed."
+	timeline ifNotNil: [ :each | TesseraRouter unregisterTimeline: each ]
+]
+
+{ #category : #tests }
+TesseraCopyTest >> testAClassOfAnotherShapeOrMissingIsRefused [
+	"T55: a snapshot's class must be this image's, with its instance-variable names in order."
+	| copier classOid reordered missing |
+	copier := TesseraCopier of: IdentityDictionary new.
+	classOid := TesseraObjectCodec classOidOf: TesseraItemFixture.
+	reordered := self refusalOf: [ copier admit: { { classOid. 'TesseraItemFixture' utf8Encoded. { 'count' utf8Encoded. 'label' utf8Encoded } } } ].
+	self assert: reordered reason equals: #shapeDiffers.
+	self assert: reordered subject equals: #TesseraItemFixture.
+	self deny: reordered isTransient.
+	missing := self refusalOf: [ copier admit: { { classOid. 'TesseraNoSuchFixture' utf8Encoded. #() } } ].
+	self assert: missing reason equals: #classMissing.
+	self assert: missing subject equals: #TesseraNoSuchFixture.
+	self assert: (self refusalOf: [ copier admit: { { classOid. 'TesseraItemFixture' utf8Encoded. { 'label' utf8Encoded. 'count' utf8Encoded } } } ]) isNil
+]
+
+{ #category : #tests }
+TesseraCopyTest >> testADeepCopyCopiesAnImmutableObjectOfAnotherHome [
+	"T53: a deeply immutable object of another home that the graph reaches is fetched from its home and copied in."
+	| other item copy |
+	other := self openShop.
+	item := self on: other request: 'o1' send: #publishNew:count: with: { 'catalog'. 3 }.
+	self on: root request: 'r1' send: #keep: with: { item }.
+	copy := root deepCopy.
+	self deny: copy kept isRemote.
+	self assert: (copy kept isKindOf: TesseraItemFixture).
+	self assert: copy kept count equals: 3.
+	self assert: copy kept label equals: 'catalog'
+]
+
+{ #category : #tests }
+TesseraCopyTest >> testADeepCopyIsALocalCopyOfOneSnapshot [
+	"T53: the copy is an ordinary object of the remote object's class, not remote, its graph read at one revision; later requests do not change it, and changing it changes nothing at the home."
+	| copy |
+	self on: root request: 'r1' send: #stock:count: with: { 'widget'. 5 }.
+	self on: root request: 'r2' send: #stock:count: with: { 'gadget'. 2 }.
+	copy := root deepCopy.
+	self assert: (copy isKindOf: TesseraShopFixture).
+	self deny: copy isRemote.
+	self deny: (copy item: 'widget') isRemote.
+	self assert: copy labels equals: #('gadget' 'widget').
+	self assert: (copy countOf: 'widget') equals: 5.
+	self on: root request: 'r3' send: #stock:count: with: { 'widget'. 4 }.
+	self assert: (root countOf: 'widget') equals: 9.
+	self assert: (copy countOf: 'widget') equals: 5.
+	(copy item: 'gadget') restock: 10.
+	self assert: (copy countOf: 'gadget') equals: 12.
+	self assert: (root countOf: 'gadget') equals: 2
+]
+
+{ #category : #tests }
+TesseraCopyTest >> testADeepCopyKeepsSharingAndCycles [
+	"An object reached twice is copied once; a cycle stays a cycle."
+	| copy |
+	self on: root request: 'r1' send: #stock:count: with: { 'widget'. 5 }.
+	self on: root request: 'r2' send: #alias:as: with: { 'widget'. 'gizmo' }.
+	self on: root request: 'r3' send: #keepSelf with: #().
+	copy := root deepCopy.
+	self assert: (copy item: 'widget') == (copy item: 'gizmo').
+	self assert: copy kept == copy
+]
+
+{ #category : #tests }
+TesseraCopyTest >> testADeepCopyRefusesAMutableObjectOfAnotherHome [
+	"T53, T56: a mutable object of another home cannot be read at the snapshot's revision; the refusal names it and is permanent; deepCopyIfRefused: answers its block."
+	| other refusal |
+	other := self openShop.
+	self on: root request: 'r1' send: #keep: with: { other }.
+	refusal := self refusalOf: [ root deepCopy ].
+	self assert: refusal notNil.
+	self assert: refusal reason equals: #mutableRemoteOfOtherHome.
+	self deny: refusal isTransient.
+	self assert: refusal subject names: other.
+	self assert: (root deepCopyIfRefused: [ :each | each reason ]) equals: #mutableRemoteOfOtherHome
+]
+
+{ #category : #tests }
+TesseraCopyTest >> testAHomeWithoutARouteIsATransientRefusal [
+	"T56: no route to the home is #unreachable, and a retry may succeed."
+	| refusal |
+	TesseraRouter unregisterTimeline: timeline.
+	refusal := self refusalOf: [ root deepCopy ].
+	self assert: refusal notNil.
+	self assert: refusal reason equals: #unreachable.
+	self assert: refusal isTransient.
+	self assert: refusal subject names: root
+]
+
+{ #category : #tests }
+TesseraCopyTest >> testALevel1CopyKeepsObjectsOfOtherHomesAsStandIns [
+	"T54: the objects of the home are copied; an object of another home, mutable or immutable, stays a stand-in of its class."
+	| other item mutableKept immutableKept |
+	other := self openShop.
+	item := self on: other request: 'o1' send: #publishNew:count: with: { 'catalog'. 3 }.
+	self on: root request: 'r1' send: #stock:count: with: { 'widget'. 5 }.
+	self on: root request: 'r2' send: #keep: with: { other }.
+	mutableKept := root level1Copy.
+	self deny: mutableKept isRemote.
+	self assert: (mutableKept countOf: 'widget') equals: 5.
+	self assert: mutableKept kept isRemote.
+	self assert: mutableKept kept == other.
+	self assert: mutableKept kept class == TesseraShopFixture.
+	self on: root request: 'r3' send: #keep: with: { item }.
+	immutableKept := root level1Copy.
+	self assert: immutableKept kept == item.
+	self assert: immutableKept kept class == TesseraItemFixture.
+	self assert: immutableKept kept count equals: 3
+]
+
+{ #category : #tests }
+TesseraCopyTest >> testALocalGraphResolvesOnlyDeeplyImmutableObjects [
+	"T57: a local deep copy copies in a stand-in of a deeply immutable object, once however often it holds it, and refuses a stand-in of a mutable one."
+	| other item holder copy refusal |
+	other := self openShop.
+	item := self on: other request: 'o1' send: #publishNew:count: with: { 'catalog'. 3 }.
+	holder := Array with: item with: (Array with: item with: 7).
+	copy := holder deepCopy.
+	self deny: (copy at: 1) isRemote description: 'the immutable object is copied in'.
+	self assert: (copy at: 1) count = 3 description: 'with its state'.
+	self assert: ((copy at: 2) at: 1) == (copy at: 1) description: 'once, however often the graph holds it'.
+	self assert: ((copy at: 2) at: 2) = 7 description: 'the local parts copied'.
+	refusal := self refusalOf: [ (Array with: item with: root) deepCopy ].
+	self assert: refusal notNil description: 'a mutable object is refused'.
+	self assert: refusal reason = #mutableRemoteInLocalGraph description: 'as one in a local graph'.
+	self deny: refusal isTransient description: 'permanently'.
+	self assert: refusal subject names: root.
+	self assert: ((Array with: root) deepCopyIfRefused: [ #refused ]) = #refused description: 'deepCopyIfRefused: answers its block'
+]
+
+{ #category : #tests }
+TesseraCopyTest >> testASnapshotPastTheResultBoundIsRefused [
+	"T53: a snapshot whose result would pass the result bound is refused with its size, permanently."
+	| refusal |
+	self on: root request: 'r1' send: #holdLarge: with: { TesseraProfile resultBound + 1 }.
+	refusal := self refusalOf: [ root deepCopy ].
+	self assert: refusal notNil.
+	self assert: refusal reason equals: #tooLarge.
+	self deny: refusal isTransient.
+	self assert: refusal subject > TesseraProfile resultBound
+]
+
+{ #category : #tests }
+TesseraCopyTest >> testInsideATurnAStandInOfAnotherHomeIsAnUndeclaredRead [
+	"§1.2 rule 7: inside a turn a stand-in reaches only what was staged; deep-copying an undeclared object of another home is Rejected(UndeclaredRead), R7 reason 9, as a send to it is."
+	| shop other reason |
+	shop := root.
+	other := self openShop.
+	reason := [ Tessera atomicOn: shop requestId: (session requestId: 'b1') do: [ other deepCopy ] ] on: TesseraRejected do: [ :e | e return: e reason ].
+	self assert: reason equals: 9
+]
+
+{ #category : #tests }
+TesseraCopyTest >> testInsideAnApplicationsTransactionAStandInIsRefused [
+	"ADR-T01 D.11: in a transaction that is not a TESSERA turn the object's home cannot be asked, so a stand-in's copy and a local deep copy meeting one are refused, #insideTransaction, permanently; the refusal crosses the transaction's boundary."
+	| other item own inGraph |
+	other := self openShop.
+	item := self on: other request: 'o1' send: #publishNew:count: with: { 'catalog'. 3 }.
+	own := self refusalOf: [ Transaction atomic: [ root deepCopy ] ].
+	self assert: own notNil description: 'a stand-in''s own copy is refused'.
+	self assert: own reason = #insideTransaction description: 'as one inside a transaction'.
+	self deny: own isTransient description: 'permanently'.
+	self assert: own subject names: root.
+	inGraph := self refusalOf: [ Transaction atomic: [ (Array with: item) deepCopy ] ].
+	self assert: inGraph notNil description: 'an immutable object in a local graph is refused too'.
+	self assert: inGraph reason = #insideTransaction description: 'for the same reason'.
+	self assert: inGraph subject names: item.
+	self deny: (Array with: item) deepCopy first isRemote description: 'outside the transaction it is copied in'
+]

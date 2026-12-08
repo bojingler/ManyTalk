@@ -527,3 +527,23 @@ TesseraShopFixture >> sumOfKeptItems: aCount [
 	1 to: aCount do: [ :i | sum := sum + (large at: i) count ].
 	^ sum
 ]
+
+{ #category : #operations }
+TesseraShopFixture >> kept [
+	"What the shop keeps (keep:, keepSelf, holdLarge:): a field read by a copy (TesseraCopyTest) or by a query."
+	^ large
+]
+
+{ #category : #operations }
+TesseraShopFixture >> keepSelf [
+	"A cycle: the shop keeps itself (TesseraCopyTest)."
+	large := self.
+	^ true
+]
+
+{ #category : #operations }
+TesseraShopFixture >> alias: aLabel as: anotherLabel [
+	"Sharing: the item of aLabel also under anotherLabel, one object under two keys (TesseraCopyTest)."
+	items at: anotherLabel put: (items at: aLabel).
+	^ true
+]

@@ -366,3 +366,9 @@ TesseraProfile class >> dependencySet [
 	"Appendix A, Dependency set: at most 10,000 objects in a turn's dependency set (TESSERA v1.6 §1.3 L567, A L3268); passing it is NotAdmitted(LimitExceeded(dependencySet)), the port's name for the bound (slice 5q)."
 	^ 10000
 ]
+
+{ #category : #copying }
+TesseraProfile class >> classesPerQuery [
+	"The port's own (MT-P0-1; ADR-T01 D.11, the decision T54): at most 256 OIDs in one query of their classes (TesseraRecords classesSelector), which keeps the QUERY well within the binding bound (bindingBound, 8 KiB; an OID's reference takes 18 bytes); a level1 copy asks again for more."
+	^ 256
+]
