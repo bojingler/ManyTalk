@@ -2087,7 +2087,8 @@ commits through `Tx::commit` in its own step.
   then raise the read version. The read set holds each `(orec, version)` once (slice WS-K71): a
   64-way filter answers a re-read with one compare, and once two entries contend for a way an
   exact index of entry numbers answers a miss, so a family member's bound counts distinct reads
-  and a validation costs O(locations).
+  and a validation costs O(locations). The undo log of owned writes keeps each unit once
+  per segment the same way.
 - **Region-0 reads** are made in the attempt's view: its own redo first, then a read-set entry of
   the binding or of the stripe's index (no oop, so the collector traces nothing of it), then the
   extension.

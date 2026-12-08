@@ -607,7 +607,9 @@ for the attempt: region creation, conversion and transfer are refused inside it 
   vector; replay walks it backwards with trusted stores.
 - A direct-mapped filter of 64 entries keyed by `(identity hash, unit)` skips re-logging a unit;
   a miss logs again, which is harmless because a backward replay restores the oldest value last.
-  The filter holds oops and is cleared at every collection.
+  The filter holds oops and is cleared at every collection. (Harmless for the values, not for the
+  log's size: slice WS-K71's amendment backs the filter with an exact index, so a unit is logged
+  once per segment.)
 - No read-set entry, no orec, no validation, no conflict detection (§3.4.1: "should not").
 - Structural mutations of owned storage are refused rather than logged: `basicResize:` (H.2).
 
@@ -4386,6 +4388,21 @@ times kept 72 028 entries; an extension and the commit validated each). Since sl
 - M is unchanged: the filter and the index name entries by number and key on identity hashes, so a
   collection changes neither. The JIT inlines neither: ADR-036 D.3 sends compiled code's shared
   accesses out of line through the mode's access, `tm::Tx::read`.
+- **C.2's undo log likewise** (WS-K70's finding F2; `mt_process::UndoLog`, the slice's second
+  commit): its filter already mixed the unit in before the product, but two units of one way,
+  written in turn, logged an entry at every write — an outer attempt's log and its rollback grew by
+  every write, and broader Level 0's chain filled `LEVEL0_CHAIN_ENTRIES` early. The filter stays in
+  front, holding its locations and cleared at every collection; while no entry since the floor has
+  lost its way a miss proves the unit unlogged, and the first displaced way — or a miss after a
+  collection cleared an exact filter, or after `append` added an established member's entries
+  (ADR-020 D.4) — builds the same kind of exact index over the entries since the floor, keyed by
+  identity hash and unit, which a collection leaves valid; an index already built enters only the
+  appended entries at the next miss, so a transaction's establishments cost what they append, not
+  the whole log again. `UndoLog::log` takes a function from an object to its identity hash instead
+  of the location's hash, for that build. The floor is ADR-020 B.2's segment: `clear_filter` at a
+  layer's entry and exit, `truncate` and `retain_from` forget what was logged, as the cleared filter
+  did. `UndoLog::try_reserve` reserves the index's room too once the log holds an entry since the
+  floor, so a Level 0 chain's store still allocates nothing after its reservation (ADR-028 B.4).
 - Tests (`tm.rs`): WS-K70's forcing tests of a colliding pair for a member past 2^20 reads and for
   an outer attempt — passing now, their pairs searched under the new key —, a scan of N cells P
   times keeping N entries for N = 64, 65, 100 and 1 000 in an outer attempt and a member, the key's
