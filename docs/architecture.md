@@ -79,12 +79,15 @@ entry and after every call into the runtime — and otherwise through a helper t
 interpreter's store, undo entry included — the same templates on both architectures, x86-64's
 comparing `rax` with the context's words where arm64 loads them into registers.
 Since slice WS-J6 the parallel executor's quantum under the JIT is `JIT_QUANTUM_SCALE` (8) times
-the scheduler's steps for a process outside a transaction's attempt (`Executor::run_quanta`,
-`quantum_scale_for`; ADR-036 B.3 as amended): compiled code counts the interpreter's steps but
-runs about ten times as many a µs there, so that the quantum keeps its time for such code, and a
-structured invocation that outlives it passes the scheduler as often as an interpreted one. Inside
-an attempt, where compiled code gains 2 to 3 times, the quantum stays 1 024 steps (ADR-020's doom
-poll), and the run-on bound counts a scaled quantum as 8, unchanged in steps.
+the scheduler's steps (`Executor::run_quanta`, `quantum_scale`; ADR-036 B.3 as amended): compiled
+code counts the interpreter's steps but runs about ten times as many a µs, so that the quantum
+keeps its time for such code, and a structured invocation that outlives it passes the scheduler as
+often as an interpreted one. Inside a transaction's attempt (since slice WS-J6b) the scaled
+quantum runs as 8 sub-quanta of 1 024 steps, each a `run_for` whose entry polls a family member's
+doom and turn (ADR-020's doom poll, 1 024 steps apart as without the JIT; a family member
+outside its attempt, which may begin a new one, runs sub-quanta too), and only the scaled
+quantum's end goes to the scheduler; the run-on bound counts a scaled quantum as 8 and a
+sub-quantum as 1, unchanged in steps.
 The code lives in one region of `mt-platform`'s (`CodeRegion`: on macOS a `MAP_JIT` mapping, W^X per
 thread; on Windows one section mapped twice, writable for the compiler and executable for the
 workers, slice WS-J2a) with one code table shared by the workers (compiled once, published under the

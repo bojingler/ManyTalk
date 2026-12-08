@@ -3833,16 +3833,31 @@ they ran on the base, and the poll costs one load of the record's link per quant
 member that accepts a cancellation — its owner's abandonment sets the operation's word — abandons
 at that cancellation point the same way, without its cleanups.
 
-*Under the JIT* (ADR-036 B.3 as amended by slice WS-J6, 2026-12-08): the poll stays at most
-`DEFAULT_QUANTUM` (1 024) steps apart. The parallel executor's quantum is `JIT_QUANTUM_SCALE` (8)
-times the scheduler's under the JIT for a process outside an attempt only
-(`Executor::quantum_scale_for`): compiled `InAttempt` code gains 1.9 to 3.2 times (ADR-036 D.3),
-below the scale's premise of a gain of about 8 or more, and a doomed member polling 8 192 steps
-apart would run about three times as long before it abandons. A member begins in its attempt at
-its materialisation, so the family driver's inline quantum is unscaled too. ADR-030A D.3 (parked)
-takes `run_for`'s entry as the collector's handshake boundary, 1 024 steps apart: outside an
-attempt under the JIT it is 8 192 steps apart, about the same time for code the JIT speeds up,
-and the run-on bound of 64 quanta is unchanged in steps (it counts a scaled quantum as 8).
+*Under the JIT* (ADR-036 B.3 as amended by slices WS-J6 and WS-J6b, 2026-12-08): the poll stays
+at most `DEFAULT_QUANTUM` (1 024) steps apart. The parallel executor's quantum is
+`JIT_QUANTUM_SCALE` (8) times the scheduler's under the JIT (`Executor::quantum_scale`). Outside
+an attempt it is one `run_for`; inside one (slice WS-J6b) it runs as 8 sub-quanta of 1 024 steps,
+each its own `run_for`, whose entry is this poll: a sub-quantum that spent its budget goes on to
+the next without the scheduler, and only the scaled quantum's end, or a `Processor yield` before
+its budget's end, asks it. A doomed member so abandons within 1 024 steps of its doom, as without
+the JIT, while a quantum's end — where another member is runnable a requeue, a pick and the
+attempt detached and attached again — comes every 8 192 steps. (Slice WS-J6 had kept the quantum
+the scheduler's inside attempts, compiled `InAttempt` code gaining 1.9 to 3.2 times only, ADR-036
+D.3; its first form ran the scaled quantum there as one `run_for`, the polls 8 192 steps apart,
+about three times as long before a doomed member abandons.) A member begins in its attempt at its
+materialisation, so the family driver's inline quantum runs as sub-quanta too; a member outside its
+attempt — after its hand-in, woken to re-execute, restart or settle — runs them too, since its new
+attempt begins inside a `run_for` that goes on in it (the review of slice WS-J6b, finding 1: a
+re-execution's first poll had come up to 8 192 steps late). Any yield on or after a sub-quantum's
+last step counts as a spent budget, so such a yield waits at most 7 sub-quanta for the scheduler.
+ADR-030A D.3
+(parked) takes `run_for`'s entry as the collector's handshake boundary, 1 024 steps apart: so it
+stays inside an attempt; outside one under the JIT it is 8 192 steps apart, about the same time
+for code the JIT speeds up; the run-on bound of 64 quanta is unchanged in steps (it counts a
+scaled quantum as 8, a sub-quantum as 1). *Test* (`mt-interp`'s `tests/jit.rs`): a member doomed
+near the start of its first sub-quantum runs on until its next poll, at most 1 024 steps later; so
+does one doomed in a later run, on one worker and on four, and a re-executed member doomed early
+in its new attempt.
 
 Departures from C, D, E, H, J and K:
 1. **J.2's readiness is *q* ≤ frontier + W**, W counting the positions past the frontier: J.2's
@@ -4345,7 +4360,11 @@ reads `x` and is held while a commit moves `x` and `y`; released, it reads `y`, 
 exceeds its read version, and its extension finds its own read stale, so it re-executes before
 it could observe `x + y ≠ 0` (`testNoMemberRunsOnAnInconsistentView`, R.4's name; two arrivals at
 the read's note, one at the sum's, the transaction in its first attempt); the same for a candidate
-run ahead of a held C0 (`testNoCandidateRunsOnAnInconsistentView`, skipped under a window of 0);
+run ahead of a held C0 (`testNoCandidateRunsOnAnInconsistentView`, skipped under a window of 0;
+since slice WS-J6b C0 starts only once C1 re-executes, at its second start: a C0 established
+before C1 resumed past the read's note had C1's turn invalidate it there, one arrival fewer —
+under the JIT alone 0 of 10 000 seeds before WS-J6b's sub-quanta and 14 of 10 000 with them,
+under load 9 of 20 000 and 90 of 20 000, never an inconsistent view);
 and, unscripted for the soak, two writers moving the pair 20 times each by transactions while two
 readers run five transactions of four members that check the sum between reads a yield apart
 (`testMembersNeverSeeAnInconsistentView`). A member that sees another sum notes `#familyZombie`, an

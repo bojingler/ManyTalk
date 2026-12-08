@@ -53407,6 +53407,170 @@ suite under `--parallel --jit on`, 2 009 passed, none failed).
    in-transaction rows of two arms whose code outside attempts differs reads them per iteration, or
    at an equal L.
 
+## WS-J6b: sub-quanta inside attempts (ws-j6b 35206d3c against main 4a774fe9)
+
+ADR-036 B.3 as amended by slice WS-J6b: under the JIT the parallel executor's quantum inside a
+transaction's attempt is the scaled one too (`JIT_QUANTUM_SCALE`, 8, times the scheduler's 1 024
+steps), run as 8 sub-quanta of 1 024 steps, each its own `run_for`, whose entry polls a family
+member's doom and turn (ADR-020 E.3's note); a sub-quantum that spent its budget goes on to the
+next without the scheduler, so only the scaled quantum's end requeues; a family member outside its
+attempt runs sub-quanta too (the review's finding 1, in 35206d3c). The cause it removes: inside an
+attempt the quantum had stayed 1 024 steps under the JIT, and each end of it where another member
+is runnable was a requeue, a pick and the attempt detached and attached again (ADR-036's notes of
+slices WS-J6 and WS-J6b). NEW is ws-j6b 35206d3c (the runtime as merged; the commits after it
+change tests and documents only), OLD main 4a774fe9 (WS-J6 merged), on the release machine at L0
+and L1.
+
+**Fixed before any number** (the slice's design, 2026-12-08; the rules amended after the slice's
+review, before the hold):
+- *The arms.* Each a `git archive` built `cargo build --release -p manytalk` at L0 and L1 (L1:
+  `RUSTFLAGS=-C metadata=placement-1`), each tree building its own image; the benches named the arm
+  by `--manytalk` and `--image`; `MANYTALK_JIT=on` or `off`, nothing else of the JIT's set.
+- *The commands*, each arm, layout and JIT setting: (1) `family_costs --only scaling --bodies 10
+  --runs 3 --workers 1,8,15` (G.5's 10 µs rows outside a transaction and inside, windows 0 and
+  16); (2) `family_costs --only conflict --runs 3 --workers 1,15` (every body also increments one
+  shared counter; windows 0 and 16).
+- *The comparison.* Every row per iteration, (elapsed / L)_NEW over (elapsed / L)_OLD, L per arm
+  (D171's calibration in the arm being read), the raw elapsed ratio beside it.
+- *The rules.* (1) The JIT on, G.5 inside with window 16 at 1 and 8 workers: NEW below OLD per
+  iteration (below 1.00) at L0 and L1; at 15 workers within 1.05. (2) The JIT on, every
+  in-transaction row of both commands within 1.05 of OLD per iteration. (3) The JIT on, the
+  conflict rows within 1.05 (in rule 2, stated alone). (4) The JIT off, every row within 1.05 (a
+  scale of 1 is main's loop). (5) The JIT on, G.5 outside a transaction within 1.05 at every
+  worker count (`run_quanta` changed for every process). (6) Beside, no criterion: at least 8×
+  outside at 15 workers, the raw ratios, the brackets. The conflict rows' re-executions an element,
+  untimed, in both arms, recorded beside their timings.
+
+**The builds** (SHA-256 of the binary; the image, built by each tree from the same corpus,
+`1cfdc347…` for all four):
+
+| arm | commit | binary |
+|---|---|---|
+| NEW-L0 | 35206d3c | `1169b48ab725f44dcced5175f1d507b8b904b6e4d8690c643df23f4448527a1a` |
+| NEW-L1 | 35206d3c | `9de342f836430ca94631db1bf2f921511cc2cefd5c48242cc244fc3370d68fd1` |
+| OLD-L0 | 4a774fe9 | `3f533b57975c37b4514807f7ae7df2011d2078312e2759d420d3bd27bf1f37e2` |
+| OLD-L1 | 4a774fe9 | `bc4234a75f34ff1b3e555b524832d473ac6cbccbe2e9ff920af9e31689a60fef` |
+
+The image: `1cfdc3470ea15a278c8c16b423fe935abbf451b423800f68cf599abb2ffa060a`. OLD's binaries are
+WS-J6's NEW binaries byte for byte (its section above: main 4a774fe9 is ws-j6 1e552074 merged).
+
+**The hold** (2026-12-08, the integrator's slot, booked in the schedule): from 05:58 waiting for
+D55's floor, met at 5 % total CPU; the measuring lock from 06:02:51 to 06:39:15 (2 184 s), no
+relaxed reading. The 16 commands ran once each, the pairs alternating which arm ran first (L0
+then L1, the JIT on then off); one run read noisy and was repeated, the repeat used and the first
+run kept: NEW-L1's conflict section with the JIT off (CPU 3.3/14.3 % before and after). Within the
+sections the benches' own marking (5 % before or after a run) retried some runs; every run's
+bracket stays in the hold's records.
+
+**family_costs scaling, the JIT on** (per iteration NEW / OLD, the raw elapsed ratio beside it):
+
+| layout | workers | operation | per iteration, NEW / OLD | elapsed, NEW / OLD | L, NEW / OLD | elapsed / L, µs, NEW / OLD | speed-up, NEW / OLD |
+|---|---:|---|---:|---:|---:|---:|---:|
+| L0 | 1 | outside a transaction | 0.993 | 1.041 | 1025 / 977 | 1053.7 / 1061.4 | 0.93× / 0.92× |
+| L0 | 1 | inside, window 0 | 0.964 | 1.011 | 1025 / 977 | 1157.1 / 1200.6 | 0.84× / 0.82× |
+| L0 | 1 | inside, window 16 | 0.900 | 0.944 | 1025 / 977 | 1158.0 / 1286.6 | 0.84× / 0.76× |
+| L0 | 8 | outside a transaction | 0.994 | 1.045 | 1039 / 988 | 155.9 / 156.9 | 6.36× / 6.35× |
+| L0 | 8 | inside, window 0 | 0.976 | 1.027 | 1039 / 988 | 1589.0 / 1627.5 | 0.62× / 0.61× |
+| L0 | 8 | inside, window 16 | 0.690 | 0.725 | 1039 / 988 | 246.4 / 357.3 | 3.98× / 2.78× |
+| L0 | 15 | outside a transaction | 1.042 | 1.010 | 992 / 1023 | 100.8 / 96.8 | 9.80× / 10.24× |
+| L0 | 15 | inside, window 0 | 0.975 | 0.946 | 992 / 1023 | 1581.7 / 1621.7 | 0.62× / 0.61× |
+| L0 | 15 | inside, window 16 | 0.943 | 0.915 | 992 / 1023 | 291.3 / 308.9 | 3.35× / 3.23× |
+| L1 | 1 | outside a transaction | 1.010 | 0.957 | 992 / 1046 | 1065.5 / 1055.4 | 0.93× / 0.93× |
+| L1 | 1 | inside, window 0 | 0.979 | 0.929 | 992 / 1046 | 1154.2 / 1178.8 | 0.84× / 0.83× |
+| L1 | 1 | inside, window 16 | 0.919 | 0.871 | 992 / 1046 | 1168.3 / 1271.5 | 0.84× / 0.77× |
+| L1 | 8 | outside a transaction | 0.969 | 0.969 | 992 / 992 | 155.2 / 160.3 | 6.42× / 6.19× |
+| L1 | 8 | inside, window 0 | 0.978 | 0.978 | 992 / 992 | 1606.9 / 1643.1 | 0.62× / 0.60× |
+| L1 | 8 | inside, window 16 | 0.700 | 0.700 | 992 / 992 | 256.0 / 365.9 | 3.86× / 2.70× |
+| L1 | 15 | outside a transaction | 1.010 | 1.010 | 992 / 992 | 98.8 / 97.8 | 10.01× / 10.19× |
+| L1 | 15 | inside, window 0 | 0.971 | 0.971 | 992 / 992 | 1582.7 / 1630.0 | 0.62× / 0.61× |
+| L1 | 15 | inside, window 16 | 0.927 | 0.927 | 992 / 992 | 292.3 / 315.5 | 3.35× / 3.13× |
+
+**family_costs conflict, the JIT on** (per iteration NEW / OLD, the raw elapsed ratio beside it):
+
+| layout | workers | operation | per iteration, NEW / OLD | elapsed, NEW / OLD | L, NEW / OLD | elapsed / L, µs, NEW / OLD | speed-up, NEW / OLD |
+|---|---:|---|---:|---:|---:|---:|---:|
+| L0 | 1 | inside, window 0 | 0.972 | 0.928 | 992 / 1039 | 600.8 / 617.9 | 0.81× / 0.79× |
+| L0 | 1 | inside, window 16 | 0.909 | 0.868 | 992 / 1039 | 602.8 / 663.1 | 0.80× / 0.74× |
+| L0 | 15 | inside, window 0 | 0.979 | 0.928 | 992 / 1046 | 819.6 / 837.5 | 0.59× / 0.60× |
+| L0 | 15 | inside, window 16 | 1.035 | 0.981 | 992 / 1046 | 1054.4 / 1019.1 | 0.47× / 0.48× |
+| L1 | 1 | inside, window 0 | 0.978 | 0.964 | 977 / 992 | 597.7 / 610.9 | 0.83× / 0.80× |
+| L1 | 1 | inside, window 16 | 0.918 | 0.904 | 977 / 992 | 598.8 / 652.2 | 0.82× / 0.74× |
+| L1 | 15 | inside, window 0 | 0.976 | 0.960 | 992 / 1008 | 825.6 / 846.2 | 0.59× / 0.58× |
+| L1 | 15 | inside, window 16 | 1.023 | 1.007 | 992 / 1008 | 1066.5 / 1042.7 | 0.46× / 0.47× |
+
+**The untimed counts beside the conflict rows** (ADR-036's notes of the slice: each arm a
+`git archive` with the trace's own counters, uncommitted; K = 10 000 bodies of L = 950, the JIT
+on; per element, OLD / NEW):
+
+| workers | window | picks | requeues | `run_for` entries in the attempt | budget exits | re-executions |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0 | 4.0 / 2.0 | 2.0 / 1.0 | 14.0 / 14.0 | 13.0 / 13.0 | 0 / 0 |
+| 1 | 16 | 14.0 / 2.0 | 13.0 / 1.0 | 14.0 / 14.0 | 13.0 / 13.0 | 0 / 0 |
+| 15 | 0 | 3.3 / 3.0 | 1.3 / 1.0 | 14.0 / 14.0 | 13.0 / 13.0 | 0 / 0 |
+| 15 | 16 | 5.1 / 5.0 | 1.1 / 1.0 | 21.0 / 28.0 | 19.0 / 26.0 | 1.0 / 1.0 |
+
+The conflict section re-executes only at 15 workers with window 16, every element once in both
+arms: the same work. NEW's 7 more `run_for` entries and budget exits an element there are the
+re-execution's polls (the review's finding 1: OLD runs a re-execution's first 8 192 steps, begun
+outside the attempt, as one `run_for` without a poll), about 0.5 µs an element.
+
+**family_costs scaling, the JIT off** (per iteration NEW / OLD, the raw elapsed ratio beside it):
+
+| layout | workers | operation | per iteration, NEW / OLD | elapsed, NEW / OLD | L, NEW / OLD | elapsed / L, µs, NEW / OLD | speed-up, NEW / OLD |
+|---|---:|---|---:|---:|---:|---:|---:|
+| L0 | 1 | outside a transaction | 0.995 | 1.070 | 100 / 93 | 10880.0 / 10935.5 | 0.94× / 0.94× |
+| L0 | 1 | inside, window 0 | 0.988 | 1.063 | 100 / 93 | 11340.0 / 11473.1 | 0.91× / 0.90× |
+| L0 | 1 | inside, window 16 | 0.984 | 1.058 | 100 / 93 | 11250.0 / 11430.1 | 0.92× / 0.90× |
+| L0 | 8 | outside a transaction | 0.978 | 1.019 | 100 / 96 | 1600.0 / 1635.4 | 6.41× / 6.31× |
+| L0 | 8 | inside, window 0 | 1.093 | 1.138 | 100 / 96 | 16870.0 / 15437.5 | 0.61× / 0.67× |
+| L0 | 8 | inside, window 16 | 0.984 | 1.025 | 100 / 96 | 2430.0 / 2468.8 | 4.21× / 4.18× |
+| L0 | 15 | outside a transaction | 1.000 | 1.000 | 96 / 96 | 1031.2 / 1031.2 | 9.98× / 9.92× |
+| L0 | 15 | inside, window 0 | 1.047 | 1.047 | 96 / 96 | 16343.8 / 15604.2 | 0.63× / 0.66× |
+| L0 | 15 | inside, window 16 | 0.997 | 0.997 | 96 / 96 | 3468.8 / 3479.2 | 2.96× / 2.94× |
+| L1 | 1 | outside a transaction | 1.011 | 1.011 | 100 / 100 | 10830.0 / 10710.0 | 0.95× / 0.95× |
+| L1 | 1 | inside, window 0 | 1.008 | 1.008 | 100 / 100 | 11550.0 / 11460.0 | 0.89× / 0.89× |
+| L1 | 1 | inside, window 16 | 1.009 | 1.009 | 100 / 100 | 11710.0 / 11610.0 | 0.87× / 0.88× |
+| L1 | 8 | outside a transaction | 1.015 | 0.975 | 96 / 100 | 1604.2 / 1580.0 | 6.34× / 6.47× |
+| L1 | 8 | inside, window 0 | 0.935 | 0.897 | 96 / 100 | 15645.8 / 16740.0 | 0.65× / 0.61× |
+| L1 | 8 | inside, window 16 | 1.059 | 1.017 | 96 / 100 | 2562.5 / 2420.0 | 4.02× / 4.26× |
+| L1 | 15 | outside a transaction | 1.000 | 1.000 | 100 / 100 | 1010.0 / 1010.0 | 9.97× / 10.04× |
+| L1 | 15 | inside, window 0 | 1.013 | 1.013 | 100 / 100 | 16070.0 / 15870.0 | 0.63× / 0.64× |
+| L1 | 15 | inside, window 16 | 0.968 | 0.968 | 100 / 100 | 3310.0 / 3420.0 | 3.07× / 2.98× |
+
+**family_costs conflict, the JIT off** (per iteration NEW / OLD, the raw elapsed ratio beside it):
+
+| layout | workers | operation | per iteration, NEW / OLD | elapsed, NEW / OLD | L, NEW / OLD | elapsed / L, µs, NEW / OLD | speed-up, NEW / OLD |
+|---|---:|---|---:|---:|---:|---:|---:|
+| L0 | 1 | inside, window 0 | 1.004 | 1.004 | 96 / 96 | 5885.4 / 5864.6 | 0.89× / 0.87× |
+| L0 | 1 | inside, window 16 | 0.993 | 0.993 | 96 / 96 | 5864.6 / 5906.2 | 0.89× / 0.87× |
+| L0 | 15 | inside, window 0 | 1.060 | 1.060 | 96 / 96 | 8708.3 / 8218.8 | 0.59× / 0.63× |
+| L0 | 15 | inside, window 16 | 0.994 | 0.994 | 96 / 96 | 10312.5 / 10375.0 | 0.50× / 0.49× |
+| L1 | 1 | inside, window 0 | 0.997 | 0.997 | 100 / 100 | 6030.0 / 6050.0 | 0.85× / 0.85× |
+| L1 | 1 | inside, window 16 | 1.005 | 1.005 | 100 / 100 | 6040.0 / 6010.0 | 0.84× / 0.86× |
+| L1 | 15 | inside, window 0 | 0.992 | 0.992 | 100 / 100 | 8320.0 / 8390.0 | 0.61× / 0.60× |
+| L1 | 15 | inside, window 16 | 0.996 | 0.996 | 100 / 100 | 10320.0 / 10360.0 | 0.50× / 0.49× |
+
+**The readings** (the integrator's, 2026-12-08):
+- *Rule 1, met.* Window 16 at 1 worker 0.900 (L0) and 0.919 (L1), at 8 workers 0.690 and 0.700;
+  at 15 workers 0.943 and 0.927, within 1.05. At 8 workers the operation's speed-up rose from
+  2.78× to 3.98× (L0) and from 2.70× to 3.86× (L1).
+- *Rule 2, met.* Every in-transaction row with the JIT on within 1.05; window 0 0.964 to 0.979.
+- *Rule 3, met.* The conflict rows with the JIT on: one worker 0.909 to 0.978; 15 workers window 0
+  0.979 and 0.976, window 16 1.035 and 1.023 — above 1.00 at both layouts, within the rule, read
+  with the counts above: the same re-executions, 7 more polls an element from the poll gap's fix,
+  about 0.5 µs an element.
+- *Rule 5, met.* G.5 outside a transaction with the JIT on 0.969 to 1.042.
+- *Rule 6.* At 15 workers outside 9.80× and 10.01× (OLD 10.24× and 10.19×), at least 8×.
+- *Rule 4, not met at one layout in 3 of 32 rows, met at the other; read as layout and noise.*
+  Above 1.05 at one layout and below 1.00 at the other: scaling at 8 workers window 0 (L0 1.093,
+  L1 0.935), scaling at 8 workers window 16 (L1 1.059, L0 0.984), conflict at 15 workers window 0
+  (L0 1.060, L1 0.992). With the JIT off the scale is 1 and `run_quanta` is main's loop in
+  behaviour (the slice's review), its one addition the family member test's load of the bottom
+  frame a quantum outside attempts; no row exceeds the rule at both layouts (the flag rule of the
+  measuring procedure); and the same arm swings about 8 % between its own layouts on the first row
+  (NEW 16 870 against 15 646 µs an iteration, OLD 15 437 against 16 740), more than the rule's
+  5 %. The integrator's decision (D75, a bounded look).
+
 ## Commands
 
 ```

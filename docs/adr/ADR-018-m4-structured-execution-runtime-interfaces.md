@@ -4694,16 +4694,21 @@ check's definition — the inline loop of K = 100 000 bodies against the operati
 least 8× — and its number are unchanged; `tools/baseline_check.py` fails a check from 0.8 on whose
 recorded body lies outside 10 µs ± 10 % (ADR-021's notes of the slice).
 
-## Amendment (ADR-036: the quantum under the JIT, slice WS-J6, 2026-12-08)
+## Amendment (ADR-036: the quantum under the JIT, slices WS-J6 and WS-J6b, 2026-12-08)
 
-ADR-036 B.3 as amended by slice WS-J6 amends this record's driver (A7.3's notes, "A driver runs
-what it claims"; G.4's levers as built): the one quantum for which `Executor::run_claimed` runs a
-claimed invocation inline, like every quantum of the parallel executor for a process outside a
-transaction's attempt, is `mt_interp::jit::JIT_QUANTUM_SCALE` (8) times the scheduler's steps
-while the session's JIT is on — 8 192 —, outside Level 0; the reference executor's driver step,
-the JIT off, Level 0 and a process inside an attempt — a transactional operation's member, which
-`Executor::run_family_driver` runs, begins in its attempt — keep the scheduler's 1 024. The
-run-on bound counts the scheduler's quanta, a scaled quantum as 8, so it is unchanged in steps.
+ADR-036 B.3 as amended by slices WS-J6 and WS-J6b amends this record's driver (A7.3's notes, "A
+driver runs what it claims"; G.4's levers as built): the one quantum for which
+`Executor::run_claimed` runs a claimed invocation inline, like every quantum of the parallel
+executor, is `mt_interp::jit::JIT_QUANTUM_SCALE` (8) times the scheduler's steps while the
+session's JIT is on — 8 192 —, outside Level 0; the reference executor's driver step, the JIT off
+and Level 0 keep the scheduler's 1 024. Inside a transaction's attempt — a transactional
+operation's member, which `Executor::run_family_driver` runs, begins in its attempt — the scaled
+quantum runs as 8 sub-quanta of 1 024 steps (slice WS-J6b), each a `run_for` whose entry polls the
+member's doom and turn (ADR-020 E.3's note), as does a member outside its attempt, whose next
+attempt may begin inside a `run_for` (a re-execution; the slice's review); a sub-quantum that
+spent its budget goes on to the next without the scheduler, so only the scaled quantum's end
+passes it (slice WS-J6 had kept the scheduler's 1 024 there). The run-on bound counts the scheduler's quanta, a scaled quantum as 8
+and a sub-quantum as 1, so it is unchanged in steps.
 **Why**: the quantum is the share of time a process runs before its worker looks at the others,
 counted in steps because a step was the interpreter's unit of time. Compiled code charges the
 interpreter's steps (ADR-036 B.3) and runs about ten times as many a µs outside an attempt (about
@@ -4714,14 +4719,20 @@ element with the JIT against 1 without, on shared lines whose cost grows with th
 read 7.20× with the JIT against 10.19× without at 0.8.0; ADR-036's notes of slice WS-J6). Scaled,
 a compiled quantum of such code lasts about as long in time as an interpreted one, as G.4's one
 inline quantum meant it, and G.5's operation passes one round trip an element in both arms. Inside
-an attempt compiled code gains 2 to 3 times only (ADR-036 D.3), so the scale stays 1 there.
+an attempt compiled code gains 2 to 3 times only (ADR-036 D.3), but a quantum's end costs there
+what it costs outside — where another member is runnable a requeue, a pick and the attempt
+detached and attached again —, so the scaled quantum runs there too, as sub-quanta that keep
+ADR-020's poll 1 024 steps apart (slice WS-J6b; ADR-036's notes of the slice).
 
 **What changes and what does not.** The claim of the same time holds for code the JIT speeds up
-about 8 times or more. Under `--jit on` a process outside an attempt that runs interpreted — a
-method not yet compiled or refused, the bottom return — or compiled code bound by its entries and
-its helpers' sends gets a quantum up to 8 times longer in time: at worst about 58–75 µs, against
-7.3 µs before. §27.2 promises eventual service only. Unchanged: the steps a process counts and
-every budget below the executor's quantum (the interpreter's steps), the time to a safepoint and
-ADR-031's pauses (attention, cancellation and yields are polled at every send and backward jump
-whatever the budget, and `run_quanta` parks mid-quantum), the run-on bound in steps, and the
-claim's rule (§27.4: no claimed position waits behind an invocation that waits or spins).
+about 8 times or more. Under `--jit on` a process that runs interpreted — a method not yet
+compiled or refused, the bottom return —, compiled code bound by its entries and its helpers'
+sends, or compiled `InAttempt` code gets a quantum up to 8 times longer in time: for interpreted
+`Plain` code at worst about 58–75 µs, against 7.3 µs before, and more for interpreted code inside
+an attempt, whose steps cost more (ADR-036 D.3); a member's doom and turn are still polled every
+1 024 steps.
+§27.2 promises eventual service only. Unchanged: the steps a process counts and every budget below
+the executor's quantum (the interpreter's steps), the time to a safepoint and ADR-031's pauses
+(attention, cancellation and yields are polled at every send and backward jump whatever the
+budget, and `run_quanta` parks mid-quantum), the run-on bound in steps, and the claim's rule
+(§27.4: no claimed position waits behind an invocation that waits or spins).

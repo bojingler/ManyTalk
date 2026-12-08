@@ -65,6 +65,36 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **The parallel executor's quantum is longer in steps under the JIT, and about the same in time for
+  code the JIT speeds up** (ADR-036 B.3 as amended, ADR-018 G.4, ADR-011 A.2, ADR-020 E.3; slices
+  WS-J6 and WS-J6b). While a session's JIT is on, the quantum is 8 times the scheduler's 1 024
+  steps. Inside a transaction's attempt it runs as 8 parts of 1 024 steps (slice WS-J6b), so that a
+  transaction's members still check for a doomed transaction, and for their turn, every 1 024 steps,
+  while they pass through the scheduler only every 8 192 (WS-J6 had kept 1 024 there); a member
+  waiting outside its attempt, which may begin a new one, runs those parts too. The reference
+  executor, `--jit off` and Level 0 keep 1 024. The number of steps a process runs on its worker
+  before it returns to the scheduler's loop (timers, a host's deadline) is unchanged. Compiled code
+  counts the interpreter's steps but runs about ten times as many a µs (about 18 on x86-64), so a
+  quantum of 1 024 steps lasted a tenth of an interpreted one. A `parallelCollect:` invocation of
+  10 µs then passed through the scheduler 13 times with the JIT against once without, on shared
+  queues and locks whose cost grows with the workers. That was 0.8.0's known limit: G.5's 10 µs
+  bodies read 7.20× with the JIT against 10.19× without. Now such an invocation passes through the
+  scheduler as often in both arms. The same time holds only for code the JIT speeds up about 8 times
+  or more: under `--jit on`, code that runs interpreted (a method not yet compiled, or refused), is
+  bound by calls into the runtime, or runs compiled inside an attempt (2 to 3 times faster there)
+  gets a quantum up to 8 times longer in time: at worst about 58–75 µs against 7.3 µs for
+  interpreted code outside an attempt, and longer for interpreted code inside one, whose steps cost
+  more. Other processes are still served (§27.2 promises eventual service only), and the time until
+  a collection or a cancellation reaches a running process is unchanged. The steps a process counts,
+  its answers and every step budget below the quantum are unchanged. Measured: G.5's 10 µs bodies at
+  15 workers with the JIT on read 10.06× and 9.92× on the release machine (two layouts; 0.8.0's code
+  7.39× and 7.14×) and 10.56× on the administrator's Windows machine (6.10×); with the JIT off
+  nothing moved. With WS-J6b, G.5's operation inside a transaction (window 16) ran in 0.69 to 0.92
+  of WS-J6's time per iteration at 1 and 8 workers, every other row with the JIT on within 1.05
+  (RESULTS.md). The fixed cost of an entry into compiled code and of a call back into the runtime
+  (about 0.1 µs a callback) is unchanged; ADR-036's notes of the slice name its three remaining
+  levers.
+
 - **`ZeroDivide` is resumable** (slice WS-L1a), as ANSI's `<ZeroDivide>` and Pharo's: a handler
   may `resume:` the division with a value. Level 0 is unchanged: a signal ends a speculative
   attempt whatever `isResumable` answers (§25.4), and the handler runs outside it.
@@ -74,31 +104,6 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   500's body stays the error's class name, never its text, which may tell internal detail.
 - **`RuntimeDiagnostics seed` answers a LargeInteger for a `--seed` of 2^62 or more** (slice
   WS-L1a; `schedulerSeed`), where it failed, and with it the seeding of every test.
-
-- **The parallel executor's quantum is longer in steps under the JIT, and about the same in
-  time for code the JIT speeds up** (ADR-036 B.3 as amended, ADR-018 G.4, ADR-011 A.2, ADR-020
-  E.3; slice WS-J6). While a session's JIT is on, the quantum of a process outside a
-  transaction's attempt is 8 times the scheduler's 1 024 steps. Inside an attempt it stays 1 024,
-  because compiled code there is only 2 to 3 times faster, and a transaction's members keep
-  checking for a doomed transaction every 1 024 steps. The reference executor, `--jit off` and
-  Level 0 keep 1 024. The number of steps a process runs on its worker before it returns to the
-  scheduler's loop (timers, a host's deadline) is unchanged. Compiled code counts the
-  interpreter's steps but runs about ten times as many a µs (about 18 on x86-64), so a quantum of
-  1 024 steps lasted a tenth of an interpreted one. A `parallelCollect:` invocation of 10 µs then
-  passed through the scheduler 13 times with the JIT against once without, on shared queues and
-  locks whose cost grows with the workers. That was 0.8.0's known limit: G.5's 10 µs bodies read
-  7.20× with the JIT against 10.19× without. Now such an invocation passes through the scheduler
-  as often in both arms. The same time holds only for code the JIT speeds up about 8 times or
-  more: under `--jit on`, code outside an attempt that runs interpreted (a method not yet
-  compiled, or refused) or is bound by calls into the runtime gets a quantum up to 8 times longer
-  in time, at worst about 58–75 µs against 7.3 µs. Other processes are still served (§27.2
-  promises eventual service only), and the time until a collection or a cancellation reaches a
-  running process is unchanged. The steps a process counts, its answers and every step budget
-  below the quantum are unchanged. Measured: G.5's 10 µs bodies at 15 workers with the JIT on read
-  10.06× and 9.92× on the release machine (two layouts; 0.8.0's code 7.39× and 7.14×) and 10.56×
-  on the administrator's Windows machine (6.10×); with the JIT off nothing moved. The fixed cost of
-  an entry into compiled code and of a call back into the runtime (about 0.1 µs a callback) is
-  unchanged; ADR-036's notes of the slice name its three remaining levers.
 
 - `docs/compatibility-plan.md`: row 19 plans `SortedCollection`, `asSortedCollection` and
   `asSortedCollection:` for the kernel in slice L1c (D168), in-place `sort:` staying the parcel's;
