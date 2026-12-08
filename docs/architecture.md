@@ -29,10 +29,22 @@ decisions cited by number (D37, D94) are in [decisions.md](decisions.md); terms 
    [Attempt modes](#attempt-modes)
 4. [Processes, scheduler, ledger](#4-processes-scheduler-ledger)
 5. [Transactions](#5-transactions)
-6. [Syntax, sources, image, the in-image compiler](#6-syntax-sources-image-the-in-image-compiler)
+6. [Syntax, sources, image, the in-image compiler](#6-syntax-sources-image-the-in-image-compiler):
+   [Standard Smalltalk first](#standard-smalltalk-first) ·
+   [Immutable temporaries](#immutable-temporaries) ·
+   [Capture and authority plans](#capture-and-authority-plans) ·
+   [Sealed class-side state](#sealed-class-side-state) ·
+   [The class-side forms](#the-class-side-forms) · [Shared facilities](#shared-facilities) ·
+   [Packages, declarations and the image format](#packages-declarations-and-the-image-format) ·
+   [The one writer](#the-one-writer) · [The in-image compiler](#the-in-image-compiler)
 7. [Level 0](#7-level-0)
 8. [Bootstrap phases and the ManyTalk-native
-   corpus](#8-bootstrap-phases-and-the-manytalk-native-corpus)
+   corpus](#8-bootstrap-phases-and-the-manytalk-native-corpus):
+   [The three phases](#the-three-phases) · [The corpus](#the-corpus) ·
+   [The library's everyday protocol](#the-librarys-everyday-protocol) ·
+   [The primitive table and the versions](#the-primitive-table-and-the-versions) ·
+   [Defining classes at run time](#defining-classes-at-run-time) ·
+   [The §34.4 baseline](#the-344-baseline)
 9. [The web tools and the code-modification path](#9-the-web-tools-and-the-code-modification-path)
 
 ## 1. Layers
@@ -512,14 +524,11 @@ Evidence).
 
 What counts as positive identity:
 
-| Object | Taken as such only when |
-|---|---|
-| a behavior | the class table records it (`Interpreter::is_recorded_behavior`) |
-| compiled code, contexts, the runtime's capabilities | runtime-protected, as only the runtime's constructors allocate them |
-| a failure description | the encoder completed it |
-
-The runtime's capabilities are the controls, shared regions, lease, task, cancellation,
-transfer-receiver, scope, shared-reference and actor handles, and safe callables.
+- a behavior, only when the class table records it (`Interpreter::is_recorded_behavior`);
+- compiled code, contexts and the runtime's capabilities (controls, shared regions, lease, task,
+  cancellation, transfer-receiver, scope, shared-reference and actor handles, safe callables),
+  only when runtime-protected, as only the runtime's constructors allocate them;
+- a failure description, only as the encoder completed it.
 
 ### Closures and method installation
 
@@ -2118,189 +2127,282 @@ stamp's compare and the hint's range — and call the test out of line otherwise
 
 ## 6. Syntax, sources, image, the in-image compiler
 
-*Governing ADRs: ADR-004, ADR-005, ADR-012, ADR-013, ADR-014, ADR-021 B, F.* (This part awaits its restructuring.)
+ManyTalk's syntax is standard Smalltalk-80/ANSI first (decision D6): every extension is a shortcut
+defined by its desugaring to a standard form. Temporaries are immutable by default, every
+boundary-crossing operation takes its capture and authority plan as a value, class-side state is
+sealed after its class's initialisation, and every compound code modification of the tools goes
+through one writer. The image carries its own compiler, which reproduces the Rust compiler's output
+byte for byte. ADR-004 (syntax), ADR-005 (bytecode and image), ADR-012, ADR-013, ADR-014 and
+ADR-021 B, C and F govern this part.
 
-Standard Smalltalk-80/ANSI syntax first (decision D6): every extension is a shortcut defined by
-its desugaring to a standard form. Method and block arguments are immutable bindings; an
-immutable local is a binding block `[:x | ...] value: expr` that the compiler inlines like
-`ifTrue:`.
+### Standard Smalltalk first
 
-**Temporaries are immutable by default (ADR-012, implemented 2026-10-17).** `| x |` is an
-assign-once binding (one assignment statement at its declaring level, before any read or
-capture; `[:x | rest] value: expr` at that statement), `| x := expr |` an initialised one, and
-only `| var y |` is a mutable cell. The compiler enforces the rule (`mt_compiler::bindings`),
-records bindings as `#binding` slots written only by `popBindTemporary` and imports them by copy
-(`#immutableBinding` in manifests), so captures of bindings need no snapshot plan; a captured
-binding is never rebound (a re-executed inlined block that would rebind one compiles as a real
-block). Classic code loads under the package policy `#temporaries : #classic` or is converted by
-`manytalk convert`, whose result compiles to the classic bytecode up to the reclassification;
-`manytalk lint` reports plan entries that name bindings or names the block does not capture.
+Method and block arguments are immutable bindings. An immutable local is a binding block
+`[:x | ...] value: expr`, which the compiler inlines like `ifTrue:`.
 
-**Capture and authority plans are values (ADR-013).** Every boundary-crossing operation has a
-plain form and one `under:` form (`futureUnder:`, `Task execute:under:`, `asSafeCallableUnder:`,
-from M4 `fork:under:` and the parallel collection operations). The argument is a `CapturePlan`
-composed with `,` from snapshot names, `BorrowRequest`s and `AllocationRequest`s, or built with a
-cascade (`CapturePlan build:`); a literal Symbol array is the snapshot shorthand, resolved against
-the compiler's capture manifest at compile time. Since slice WS-B8.1 (ADR-022 J row 3) both
-compilers compile such a literal in the `under:` position to a capture-plan literal
-(`mt_bytecode::Literal::CapturePlan`, pushed by `pushLiteral`; no bytecode, verifier or image
-format change): the completed plan its standard form `CapturePlan snapshotting: #(…)` answers,
-built once by the lowering and taken by the façades as it is, so no plan is built at the
-establishment. A plan is inert, validated whole before
-acceptance, determines the ledger reservation, and is never read from a scope or a process.
-In M2 a plan carries snapshot names only: futures, tasks, generators and safe callables reject
-borrow and allocation requests with `InvalidCapture` before acceptance (§4.21.2), and the
-runtime resolves the `CapturePlan` value itself (`mt_interp::capture::resolve_plan`).
+### Immutable temporaries
 
-**Class-side state is sealed (ADR-014, implemented 2026-10-17).** Class variables, class-side
-instance variables and the global bindings are bound during their class's initialisation — the
-boot phase for the corpus — and sealed afterwards (`Smalltalk bootstrapSeal`), so their reads are
-plain loads and need no versioned-cell protocol; a `var` class variable (`'var Armed'`) stays a
-shared versioned cell. The sealed state is an H1 tag: a sealed binding is tag 1, which the access
-barrier already refuses to write (`ImmutableError`), and a class side is sealed when its
-metaclass's declarations record is, which the class-side store path checks before the ADR-011 E.3
-validation; since runtime layout version 8 (slice M7.0, ADR-021 F.1) that record holds `{ name.
-form }` pairs — `var`, `local`, `dynamic` or `once` since slice WS-B7.1; a constant has no entry —
-and a class-side variable is a cell exactly when a pair names it `var`. Every rebinding is code
-modification (§28.3): `Smalltalk at:put:` (it advances
-the code-modification epoch and is refused inside a transaction), and since slice WS-A11.1 the
-class-definition primitives of ADR-021 C.3 — a class defined at run time is answered unbound and
-unsealed, its class-side `initialize` stores into its fresh bindings, `classSeal` seals them and
-`classBind` publishes the subclasses links and the name last; an existing class is never unsealed,
-a header change beyond comment, category, package and added class variables is a new version.
-Mutable system state lives behind services, which are actors from M3 (`Transcript` and
-`SystemChangeNotifier` since WS-E4, `PackageManager` since slice WS-C8.1), reached through sealed
-class variables.
+Temporaries are immutable by default (ADR-012):
 
-*The one-writer path (ADR-021 C.1, C.2, C.6; slice WS-C8.1, 2026-10-24).* Every compound code
-modification the tools make is one request to the `PackageManager` actor — the third system
-service, spawned in the boot phase, bound to its sealed class variable `Service`, idle in the saved
-image —: `PackageManager apply: aCodeChange`, where `CodeChange` is a value hierarchy (`MethodSave`,
-`MethodRemoval`, `PackageDefinition`, `PackageRemoval`; `ClassSave`, `ClassUpdate` and
-`ClassRemoval` declared, applied by WS-C8.2). The manager's turn is ADR-011's structured-op lock:
-one writer, non-reentrant turns in acceptance order, so two tools' changes never interleave — a
-method save compiles through `Compiler compile:in:classified:`, is refused as `stale` when the
-method changed after the epoch the requester read it at (the epoch of its last change, which
-`SystemChangeNotifier lastChangeEpochOf:side:selector:` answers for every announced writer),
-installs through `Behavior >> addSelector:withMethod:` (the protected selectors of a value class
-refused by the primitive) and answers a `CodeChangeResult` (`kind`, `className`, `side`,
-`selector`, `category`, `epoch`, `warnings`); a refusal is a `CodeChangeRefusal` value
-(`compileFailed`, `stale`, `refused` with a `reason` and the `properties` it concerns,
-`unavailable`, `notFound`) signalled as `CodeChangeRefused` by `apply:` or handed to the block of
-`apply:ifRefused:`, and the image is as it was. The browser's `code.save` and `code.removeMethod`
-(`ToolSession`, WS-E8.1) are one `apply:` each. The primitives stay individually atomic (§28.3), so
-a direct `addSelector:withMethod:` outside the manager stays legal; every change the manager applies
-is published to `SystemChangeNotifier` as the direct path publishes it, the package operations as
-`#packageDefined` and `#packageRemoved` (C.7) — and since slice WS-K42 a package's redefinition in
-place (its requirements and comment, ADR-035 K.4 item 3) as `#packageChanged`. Inside a
-transaction the request is refused before effect (ADR-019 H.4). The class changes the manager applies since slice WS-C8.2 — a class defined
-at run time, the classifier, new versions, removal — and the browser that sends every change are
-§9's. Beside the manager, `Kernel-Shared` gained the facilities of D19's forms (ADR-021 F.1,
-F.2): `WriteOnce`, the once form's cell — unbound until a first store that wins by one `Transaction
-atomic:` of read-check-store, the rule evaluated in the reading process inside the attempt when
-there is one, `ImmutableError` on a later store, a private region-0 marker so `nil` is bindable
-(ADR-019 K.1 realised in the facility; the untracked bound read deferred) — and `SharedCache`, a
-cache over buckets of immutable chains with any number of writers, a fill one linearizable write
-that may be lost but never leaves a bucket inconsistent, deferred to the commit inside a
-transaction (K.2).
+- `| x |` is an assign-once binding: one assignment statement at its declaring level, before any
+  read or capture; it is `[:x | rest] value: expr` at that statement.
+- `| x := expr |` is an initialised binding.
+- Only `| var y |` is a mutable cell.
 
-**The class-side forms are shortcuts over facilities (ADR-021 F.1, §4.9.1; slice WS-B7.1,
-2026-10-24).** `local`, `dynamic` and `once` are markers before the name in `#classVars`,
-`#classInstVars` and the classic definition string, with an optional `:= rule` — a block, a literal
-or a parenthesised expression (`'local Cache := [ Dictionary new ]'`, `'dynamic Current := nil'`,
-`'once Default := [ self new ]'`; `mt_syntax::tonel`'s grammar). Each is a constant binding holding
-a facility — a `ProcessLocal`, a `DynamicBinding`, WS-C8.1's `WriteOnce` — and the Rust compiler
-desugars the plain name to the facility's protocol (D6, standard Smalltalk first): a read is the
-binding followed by `value`, a store the binding, the value and `value:`, a store into a `dynamic` a
-compile error (`Current value: x during: [ ... ]` binds an extent and reaches the facility itself);
-the shortcut and the standard form compile to the same bytecode
-(`crates/mt-compiler/tests/forms.rs`, the golden cases). The facilities are bound by a class-side
-method the boot planner generates with its source text from the header, `initializeDeclaredBindings`
-(category `class initialization`; `Cache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable`,
-the block a safe callable because the rule runs in the accessing process), which
-`Smalltalk bootstrapClasses` runs before the class-side `initialize`; a subclass gets one for its
-own slot of an inherited class-side instance variable. It is the one method compiled without the
-desugaring, so the fixpoint recompiles it from its source to the same bytecode. Reflection respects
-the forms: `classVarNamed:` and `classVarNamed:put:` compile in the class's scope, whose forms the
-image's record supplies (`mt_boot::live::class_context`). The image also carries the package records
-(ADR-021 C.1): `Smalltalk packages`, a read-only Array of `Package` values — name, requirements, the
-two policies, the comment — lowered from the manifests and sealed with `SystemDictionary`'s class
-side; `compilerCompile` compiles under the class's package's temporaries policy from them. The boot
-planner refuses a third direct subclass of `Object` (`BootErrorKind::Branch`, F.7) and, since slice
-WS-K10, a second class without a superclass.
+The compiler enforces the rule (`mt_compiler::bindings`). It records bindings as `#binding` slots
+written only by `popBindTemporary` and imports them by copy (`#immutableBinding` in manifests), so
+captures of bindings need no snapshot plan. A captured binding is never rebound: a re-executed
+inlined block that would rebind one compiles as a real block.
 
-ADR-012, ADR-013 and ADR-014 are implemented: the corpus passes every plan with `under:`
-(`manytalk lint` rewrites a keyword-per-facet selector), and the boot phase seals class-side
-state and global bindings.
+**Classic code** loads under the package policy `#temporaries : #classic`, or is converted by
+`manytalk convert`, whose result compiles to the classic bytecode up to the reclassification.
+`manytalk lint` reports plan entries that name bindings, or names the block does not capture.
 
-Declarations (value classes, escape schemas) are data in the Tonel
-class header, loaded through privileged primitives. The image format carries a header (format
-version, hash salt, corpus content hash), a protected-metadata segment (class table,
-region/subdivision tables, `IdTable` and generator state, value descriptors, equality domains,
-escape-schema descriptors, code-modification epoch), the heap and the symbol table.
+### Capture and authority plans
 
-**The in-image compiler (ADR-021 B.1; `corpus/Kernel-Compiler`, WS-B6).** Since slice B6.1 the
-image carries the compiler's front end as kernel code mirroring the Rust crates class by class:
-`Scanner` (the token classes of `mt_syntax::lexer` over the UTF-8 bytes of the source, with
-`NumberParts` converting numeric literals exactly — a decimal float to the same binary64 the Rust
-parser gives it), `Parser` (the permissive grammar of `mt_syntax::parser` into a `ProgramNode`
-tree — `MethodNode`, `DoItNode`, `SequenceNode`, `ReturnNode`, `AssignmentNode`, `SendNode`,
-`CascadeNode`, `BlockNode`, `LiteralNode`, `LiteralArrayNode`, `BraceArrayNode`, `VariableNode`,
-`TemporaryNode` with its ADR-012 form, `PragmaNode` — whose nodes carry Rust-style byte spans and
-are identity objects built once and only read), `PolicyRules` (ADR-004's seven rejections with
-`mt_compiler`'s messages, signalled as `PolicyError`; `ParseError` and `CompileError` beside it),
-the models that are the interface between the front end and the back end — `MethodModel`,
-`BlockModel`, `ManifestModel`, `TempDecl`, `PragmaModel`, `PrimitiveModel`, `BindingReference`,
-values mirroring `mt_bytecode::model` field by field, naming classes and bindings instead of
-holding heap objects, printed in the disassembler's format over the opcode table `Bytecodes` —
-and `ClassDefinitionReader`, which reads a Tonel class header (never a file, B.6) into a
-`ClassDefinition` value with its `VariableDeclaration`s, `EscapeSchemaDefinition` and
-`ExportProjectionDefinition`. Every method of every class in the image parses and passes the policy
-in the image, and every header the browser renders reads back (the headers leg of B.4).
+Capture and authority plans are values (ADR-013). Every boundary-crossing operation has a plain
+form and one `under:` form: `futureUnder:`, `Task execute:under:`, `asSafeCallableUnder:`, and
+from M4 `fork:under:` and the parallel collection operations. The corpus passes every plan with
+`under:`; `manytalk lint` rewrites a keyword-per-facet selector.
 
-Since slice B6.2 the back end follows, mirroring `mt_compiler` and `mt_bytecode::verifier`:
-`ScopeAnalyser` is the class context of a class or metaclass as `mt_boot::live::class_context`
-builds it — the instance variables of the chain root first, behind the sixteen runtime slots of a
-class object for a class side or a class-like receiver, the class variables with their declaring
-classes, Smalltalk's globals, the primitive table's effects —; `BindingRules` decides ADR-012 §2's
-verdicts under `#immutable` and `#classic`; `CodeGenerator` (with `CodeScope` and `ManifestBuilder`)
-emits bytecode version 2 exactly as `mt_compiler::codegen` does — the special selectors, the inlined
-control forms and binding blocks with their loop-capture exclusions, cascades, brace arrays, pragmas
-and primitives, `maxStack`, the capture manifests of §6.8.3 — and enforces ADR-004's policy at the
-generator's points; `BytecodeVerifier` applies the Rust verifier's rules with its messages;
-`BoundaryRules` gives slice A13's warnings. The façade `MethodCompiler` answers a `MethodModel` with
-no effect (`modelFor:in:policy:`), or assembles it into a `CompiledMethod` installed nowhere through
-the privileged primitive `compiledMethodAssemble`, which re-verifies the model with
-`mt_bytecode::verify_method` — the verifier of record — and lowers it through the boot's live
-lowering, Symbols interned and bindings resolved to the image's own binding objects; five immutable
-reads (`methodBytecodes`, `methodLiterals`, `methodHeader`, `methodTemps`, `methodDisassemble`)
-reflect an installed method. `Recompiler fixpointReportFor:` recompiles every method of a package in
-the image and compares each model with the installed method in B.4's order (`manytalk verify
-<corpus> <image> --fixpoint --package P`; `scripts/check.sh` runs it over `Kernel-Objects` with the
-debug binary): `Kernel-Objects`, `Kernel-Collections` and `System` reach the fixpoint with no
-difference.
+- **Building a plan.** The argument is a `CapturePlan` composed with `,` from snapshot names,
+  `BorrowRequest`s and `AllocationRequest`s, or built with a cascade (`CapturePlan build:`).
+- **The snapshot shorthand.** A literal Symbol array is resolved against the compiler's capture
+  manifest at compile time. Both compilers compile such a literal in the `under:` position to a
+  capture-plan literal (`mt_bytecode::Literal::CapturePlan`, pushed by `pushLiteral`; no
+  bytecode, verifier or image format change): the completed plan that its standard form
+  `CapturePlan snapshotting: #(…)` answers, built once by the lowering and taken by the façades
+  as it is. No plan is built at the establishment (ADR-022 J row 3; WS-B8.1).
+- **Properties.** A plan is inert, validated whole before acceptance, determines the ledger
+  reservation, and is never read from a scope or a process.
+- **Independent operations** take snapshot names only (since M2): futures, tasks, generators and
+  safe callables reject borrow and allocation requests with `InvalidCapture` before acceptance
+  (§4.21.2). The runtime resolves the `CapturePlan` value itself
+  (`mt_interp::capture::resolve_plan`).
 
-Slice B6.3 completes the in-image compiler. The class-side forms of ADR-021 F.1 are desugared in
-the image as `mt_compiler` desugars them: `ScopeAnalyser` reads every class-side name's form from
-its declaring class's declarations record (`Class >> classSideDeclarations`, an immutable read of
-the metaclass's `{ name. form }` pairs), and `CodeGenerator` reads and stores a `local`, `dynamic`
-or `once` name through its facility's `value` and `value:`, refuses a store into a `dynamic` one,
-lets `value:during:` reach a `dynamic` facility and compiles the generated
-`initializeDeclaredBindings` plainly. `ClassDefinitionReader` reads the declaration grammar of
-`mt_syntax::tonel` with its refusals and positions. The fixpoint covers the whole corpus — the
-proof of D2 that in-image recompilation yields byte-identical bytecode: `Recompiler fixpointReport`
-walks every package in load order and compiles its methods as the callbacks of one plain
-`parallelCollect:` over `{ class. selector. source }` triples (ADR-021 B.5: the callbacks capture
-nothing owned, lend nothing and answer values — a `MethodModel` and its boundary warnings' texts),
-then compares them serially in B.4's order; every method of the corpus, the generated ones
-included, reaches the fixpoint with no difference, in about 20 s under the parallel executor on 15
-workers and 80 s under the reference executor (`manytalk verify <corpus> <image> --fixpoint
-[--parallel]`, the release gate's step 2). The headers leg reads every class's header as the
-browser renders it — the forms and rules of its class-side declarations and its own export
-projection included — back into a `ClassDefinition` equal to what the class answers reflectively.
-`Compiler compile:in:classified:`, the browser's save, compiles in the image on `MethodCompiler`;
-its Rust twin `primCompile:in:classified:` (`compilerCompile`) remains for the tests that compare
-the two, and doits stay on the Rust path (D37, question 13).
+### Sealed class-side state
+
+Class variables, class-side instance variables and the global bindings are bound during their
+class's initialisation — the boot phase for the corpus — and sealed afterwards (`Smalltalk
+bootstrapSeal`; ADR-014). Their reads are therefore plain loads and need no versioned-cell
+protocol. A `var` class variable (`'var Armed'`) stays a shared versioned cell.
+
+- **The sealed state is an H1 tag.** A sealed binding is tag 1, which the access barrier already
+  refuses to write (`ImmutableError`).
+- **A class side is sealed** when its metaclass's declarations record is, which the class-side
+  store path checks before the ADR-011 E.3 validation.
+- **The declarations record** holds `{ name. form }` pairs, the form `var`, `local`, `dynamic` or
+  `once`; a constant has no entry, and a class-side variable is a cell exactly when a pair names
+  it `var` (runtime layout version 8; M7.0; ADR-021 F.1; the forms WS-B7.1).
+
+**Every rebinding is code modification** (§28.3). `Smalltalk at:put:` advances the
+code-modification epoch and is refused inside a transaction. The class-definition primitives of
+ADR-021 C.3 (WS-A11.1) define a class at run time in four steps:
+
+1. the new class is answered unbound and unsealed;
+2. its class-side `initialize` stores into its fresh bindings;
+3. `classSeal` seals them;
+4. `classBind` publishes the subclasses links and the name, last.
+
+An existing class is never unsealed; a header change beyond comment, category, package and added
+class variables is a new version.
+
+**Mutable system state** lives behind services, which are actors from M3, reached through sealed
+class variables: `Transcript` and `SystemChangeNotifier` (WS-E4), `PackageManager` (WS-C8.1).
+
+### The class-side forms
+
+`local`, `dynamic` and `once` are shortcuts over facilities (ADR-021 F.1, §4.9.1; WS-B7.1). They
+are markers before the name in `#classVars`, `#classInstVars` and the classic definition string,
+with an optional `:= rule`: a block, a literal or a parenthesised expression
+(`'local Cache := [ Dictionary new ]'`, `'dynamic Current := nil'`, `'once Default := [ self new ]'`;
+`mt_syntax::tonel`'s grammar). Each is a constant binding holding a facility:
+
+| Form | Facility |
+|---|---|
+| `local` | `ProcessLocal` |
+| `dynamic` | `DynamicBinding` |
+| `once` | `WriteOnce` (WS-C8.1) |
+
+**Desugaring** (D6, standard Smalltalk first). The Rust compiler desugars the plain name to the
+facility's protocol:
+
+- a read is the binding followed by `value`;
+- a store is the binding, the value and `value:`;
+- a store into a `dynamic` is a compile error; `Current value: x during: [ ... ]` binds an extent
+  and reaches the facility itself.
+
+The shortcut and the standard form compile to the same bytecode
+(`crates/mt-compiler/tests/forms.rs`, the golden cases).
+
+**Binding the facilities.** A class-side method that the boot planner generates with its source
+text from the header, `initializeDeclaredBindings` (category `class initialization`), binds them:
+`Cache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable`, the block a safe callable
+because the rule runs in the accessing process. `Smalltalk bootstrapClasses` runs it before the
+class-side `initialize`. A subclass gets one for its own slot of an inherited class-side instance
+variable. It is the one method compiled without the desugaring, so the fixpoint recompiles it from
+its source to the same bytecode.
+
+**Reflection** respects the forms: `classVarNamed:` and `classVarNamed:put:` compile in the
+class's scope, whose forms the image's record supplies (`mt_boot::live::class_context`).
+
+### Shared facilities
+
+Beside the manager, `Kernel-Shared` holds the facilities of D19's forms (ADR-021 F.1, F.2):
+
+- **`WriteOnce`**, the once form's cell. It is unbound until a first store, which wins by one
+  `Transaction atomic:` of read-check-store; the rule is evaluated in the reading process, inside
+  the attempt when there is one; a later store fails with `ImmutableError`. A private region-0
+  marker makes `nil` bindable (ADR-019 K.1 realised in the facility; the untracked bound read
+  deferred).
+- **`SharedCache`**, a cache over buckets of immutable chains with any number of writers. A fill
+  is one linearizable write that may be lost but never leaves a bucket inconsistent; inside a
+  transaction it is deferred to the commit (K.2).
+
+### Packages, declarations and the image format
+
+- **Package records** (ADR-021 C.1). `Smalltalk packages` is a read-only Array of `Package`
+  values — name, requirements, the two policies, the comment — lowered from the manifests and
+  sealed with `SystemDictionary`'s class side. `compilerCompile` compiles under the class's
+  package's temporaries policy from them.
+- **The boot planner's refusals.** It refuses a third direct subclass of `Object`
+  (`BootErrorKind::Branch`, F.7) and a second class without a superclass (WS-K10).
+- **Declarations** (value classes, escape schemas) are data in the Tonel class header, loaded
+  through privileged primitives.
+
+The image format carries:
+
+- a header: format version, hash salt, corpus content hash;
+- a protected-metadata segment: class table, region/subdivision tables, `IdTable` and generator
+  state, value descriptors, equality domains, escape-schema descriptors, code-modification epoch;
+- the heap;
+- the symbol table.
+
+### The one writer
+
+Every compound code modification the tools make is one request to the `PackageManager` actor
+(ADR-021 C.1, C.2, C.6; WS-C8.1): `PackageManager apply: aCodeChange`. The manager is the third
+system service, spawned in the boot phase, bound to its sealed class variable `Service` and idle in
+the saved image.
+
+- **The requests.** `CodeChange` is a value hierarchy: `MethodSave`, `MethodRemoval`,
+  `PackageDefinition`, `PackageRemoval`, `ClassSave`, `ClassUpdate` and `ClassRemoval` (the class
+  changes WS-C8.2's).
+- **One writer.** The manager's turn is ADR-011's structured-op lock: one writer, non-reentrant
+  turns in acceptance order, so two tools' changes never interleave.
+- **Inside a transaction** the request is refused before effect (ADR-019 H.4).
+
+A method save:
+
+1. compiles through `Compiler compile:in:classified:`;
+2. is refused as `stale` when the method changed after the epoch the requester read it at — the
+   epoch of its last change, which `SystemChangeNotifier lastChangeEpochOf:side:selector:` answers
+   for every announced writer;
+3. installs through `Behavior >> addSelector:withMethod:`, the primitive refusing the protected
+   selectors of a value class;
+4. answers a `CodeChangeResult` (`kind`, `className`, `side`, `selector`, `category`, `epoch`,
+   `warnings`).
+
+**A refusal** is a `CodeChangeRefusal` value — `compileFailed`, `stale`, `refused` (with a
+`reason` and the `properties` it concerns), `unavailable`, `notFound` — signalled as
+`CodeChangeRefused` by `apply:` or handed to the block of `apply:ifRefused:`; the image is as it
+was. The browser's `code.save` and `code.removeMethod` (`ToolSession`, WS-E8.1) are one `apply:`
+each.
+
+**The primitives stay individually atomic** (§28.3), so a direct `addSelector:withMethod:` outside
+the manager stays legal. Every change the manager applies is published to `SystemChangeNotifier`
+as the direct path publishes it: the package operations as `#packageDefined` and
+`#packageRemoved` (C.7), and a package's redefinition in place (its requirements and comment,
+ADR-035 K.4 item 3) as `#packageChanged` (WS-K42).
+
+The class changes the manager applies — a class defined at run time, the classifier, new versions,
+removal — and the browser that sends every change are described in
+[part 9](#9-the-web-tools-and-the-code-modification-path).
+
+### The in-image compiler
+
+The image carries the compiler as kernel code mirroring the Rust crates class by class (ADR-021
+B.1; `corpus/Kernel-Compiler`; WS-B6, slices B6.1 to B6.3). `Compiler compile:in:classified:`, the
+browser's save, compiles in the image on `MethodCompiler`. Its Rust twin `primCompile:in:classified:`
+(`compilerCompile`) remains for the tests that compare the two, and doits stay on the Rust path
+(D37, question 13).
+
+#### The front end
+
+| Class | Role |
+|---|---|
+| `Scanner` | the token classes of `mt_syntax::lexer` over the UTF-8 bytes of the source |
+| `NumberParts` | numeric literals converted exactly: a decimal float to the Rust parser's binary64 |
+| `Parser` | the permissive grammar of `mt_syntax::parser`, into a `ProgramNode` tree |
+| `PolicyRules` | ADR-004's seven rejections with `mt_compiler`'s messages, as `PolicyError` |
+| `ClassDefinitionReader` | a Tonel class header into a `ClassDefinition` value |
+
+- **The tree's nodes** are `MethodNode`, `DoItNode`, `SequenceNode`, `ReturnNode`,
+  `AssignmentNode`, `SendNode`, `CascadeNode`, `BlockNode`, `LiteralNode`, `LiteralArrayNode`,
+  `BraceArrayNode`, `VariableNode`, `TemporaryNode` with its ADR-012 form, and `PragmaNode`. They
+  carry Rust-style byte spans and are identity objects built once and only read.
+- **The errors** are `PolicyError`, with `ParseError` and `CompileError` beside it.
+- **The models** are the interface between the front end and the back end: `MethodModel`,
+  `BlockModel`, `ManifestModel`, `TempDecl`, `PragmaModel`, `PrimitiveModel`, `BindingReference`.
+  They are values mirroring `mt_bytecode::model` field by field, naming classes and bindings
+  instead of holding heap objects, printed in the disassembler's format over the opcode table
+  `Bytecodes`.
+- **`ClassDefinitionReader`** reads a header, never a file (B.6), into a `ClassDefinition` with
+  its `VariableDeclaration`s, `EscapeSchemaDefinition` and `ExportProjectionDefinition`. It reads
+  the declaration grammar of `mt_syntax::tonel` with its refusals and positions.
+
+Every method of every class in the image parses and passes the policy in the image, and every
+header the browser renders reads back (the headers leg of B.4).
+
+#### The back end
+
+The back end mirrors `mt_compiler` and `mt_bytecode::verifier`:
+
+- **`ScopeAnalyser`** is the class context of a class or metaclass as
+  `mt_boot::live::class_context` builds it: the instance variables of the chain root first, behind
+  the sixteen runtime slots of a class object for a class side or a class-like receiver; the class
+  variables with their declaring classes; Smalltalk's globals; the primitive table's effects. It
+  reads every class-side name's form from its declaring class's declarations record
+  (`Class >> classSideDeclarations`, an immutable read of the metaclass's `{ name. form }` pairs).
+- **`BindingRules`** decides ADR-012 §2's verdicts under `#immutable` and `#classic`.
+- **`CodeGenerator`** (with `CodeScope` and `ManifestBuilder`) emits bytecode version 2 exactly as
+  `mt_compiler::codegen` does: the special selectors, the inlined control forms and binding blocks
+  with their loop-capture exclusions, cascades, brace arrays, pragmas and primitives, `maxStack`,
+  the capture manifests of §6.8.3. It enforces ADR-004's policy at the generator's points.
+- **The class-side forms** are desugared in the image as `mt_compiler` desugars them:
+  `CodeGenerator` reads and stores a `local`, `dynamic` or `once` name through its facility's
+  `value` and `value:`, refuses a store into a `dynamic` one, lets `value:during:` reach a
+  `dynamic` facility, and compiles the generated `initializeDeclaredBindings` plainly.
+- **`BytecodeVerifier`** applies the Rust verifier's rules with its messages.
+- **`BoundaryRules`** gives slice A13's warnings.
+
+**Assembly.** The façade `MethodCompiler` answers a `MethodModel` with no effect
+(`modelFor:in:policy:`), or assembles it into a `CompiledMethod` installed nowhere through the
+privileged primitive `compiledMethodAssemble`. That primitive re-verifies the model with
+`mt_bytecode::verify_method`, the verifier of record, and lowers it through the boot's live
+lowering, Symbols interned and bindings resolved to the image's own binding objects. Five
+immutable reads reflect an installed method: `methodBytecodes`, `methodLiterals`, `methodHeader`,
+`methodTemps`, `methodDisassemble`.
+
+#### The fixpoint
+
+The bootstrap fixpoint is the proof of D2 that in-image recompilation yields byte-identical
+bytecode (ADR-021 B.4, B.5):
+
+- **Per package.** `Recompiler fixpointReportFor:` recompiles every method of a package in the
+  image and compares each model with the installed method in B.4's order (`manytalk verify
+  <corpus> <image> --fixpoint --package P`). `scripts/check.sh` runs it over `Kernel-Objects` with
+  the debug binary.
+- **The whole corpus.** `Recompiler fixpointReport` walks every package in load order and compiles
+  its methods as the callbacks of one plain `parallelCollect:` over `{ class. selector. source }`
+  triples, then compares them serially in B.4's order. The callbacks capture nothing owned, lend
+  nothing and answer values: a `MethodModel` and its boundary warnings' texts (B.5).
+- **The result.** Every method of the corpus, the generated ones included, reaches the fixpoint
+  with no difference (`manytalk verify <corpus> <image> --fixpoint [--parallel]`, the release
+  gate's step 2).
+- **The headers leg** reads every class's header as the browser renders it — the forms and rules
+  of its class-side declarations and its own export projection included — back into a
+  `ClassDefinition` equal to what the class answers reflectively.
 
 ## 7. Level 0
 
@@ -2533,163 +2635,150 @@ administrator closed it: none of it is built.
 
 ## 8. Bootstrap phases and the ManyTalk-native corpus
 
-*Governing ADRs: ADR-009, accepted 2026-10-17.* (This part awaits its restructuring.)
+The image is built from the corpus's Tonel sources in three phases: Rust lowering, an in-image boot
+that runs the corpus's own initialisation, and self-hosting, reached as the in-image compiler and
+its fixpoint. Build-time initialisation lives in the corpus, so no run initialises anything at its
+start. The corpus is ManyTalk-native: kernel protocols written for the runtime's facilities, under
+the well-known class and method names. [ADR-009](adr/ADR-009-bootstrap-phases-and-native-corpus.md)
+governs the phases (accepted 2026-10-17); ADR-021 B governs self-hosting and ADR-021 E the
+baseline.
 
-The image is built from the Tonel sources in three phases, each handing a heap to the next:
+### The three phases
 
-1. **Rust lowering** (`mt-boot`): the corpus is read, compiled and lowered into a pre-boot heap
-   (classes, methods, literals, descriptors, escape schemas, globals, special objects). Nothing in
-   this phase runs Smalltalk, so the instances bound to the packages' `#globals` have `nil` fields.
-2. **In-image boot** (`manytalk build`, ADR-009 phase 2): the interpreter starts on that heap and
-   sends `Smalltalk bootstrap` from a privileged shared-region process whose allocations carry
+Each phase hands a heap to the next:
+
+1. **Rust lowering** (`mt-boot`). The corpus is read, compiled and lowered into a pre-boot heap:
+   classes, methods, literals, descriptors, escape schemas, globals, special objects. Nothing in
+   this phase runs Smalltalk, so the instances bound to the packages' `#globals` have `nil`
+   fields.
+2. **In-image boot** (`manytalk build`, ADR-009 phase 2). The interpreter starts on that heap and
+   sends `Smalltalk bootstrap` from a privileged shared-region process, whose allocations carry
    `IMAGE_SHARED_TAG` and are readable by every later process. The corpus method initialises the
-   globals (`bootstrapGlobals`), runs the class-side `initialize` methods (`bootstrapClasses`) and
-   checks the image (`bootstrapCheck`); the boot process is dropped and the image is saved with the
-   `BOOTED` flag. Build-time initialisation therefore lives in the corpus, never in Rust, and never
-   at run start; `run`, `test` and `serve` initialise nothing.
-3. **Self-hosting** (milestone M7; ADR-021 B.3, B.4): reached as a **mechanism and a fixpoint**.
-   The in-image compiler (`Kernel-Compiler`, §6) compiles every method the tools install — the
-   browser's save, a class defined at run time, a new version (§9) — and the bootstrap fixpoint
-   recompiles every method of the corpus in the image, the generated ones included, to the
-   bytecode `build` installed, byte for byte: 0 differences (`manytalk verify <corpus> <image>
-   --fixpoint --parallel`, the release gate's step 2). `manytalk build` keeps the Rust lowering of
-   phase 1 to build the image (the administrator's decision D37, question 14: the fixpoint only in
-   0.1, a self-hosted build deferred, ADR-009's phase 3 amended), and doits stay on the Rust
-   compiler (question 13); parcels (M10) will be the first build-time users of the in-image path.
+   globals (`bootstrapGlobals`), runs the class-side `initialize` methods (`bootstrapClasses`)
+   and checks the image (`bootstrapCheck`). The boot process is dropped and the image is saved
+   with the `BOOTED` flag.
+3. **Self-hosting** (M7; ADR-021 B.3, B.4), reached as a **mechanism and a fixpoint**. The
+   in-image compiler (`Kernel-Compiler`, [part 6](#the-in-image-compiler)) compiles every method
+   the tools install: the browser's save, a class defined at run time, a new version
+   ([part 9](#9-the-web-tools-and-the-code-modification-path)). The bootstrap fixpoint recompiles
+   every method of the corpus in the image, the generated ones included, to the bytecode `build`
+   installed, byte for byte: 0 differences (`manytalk verify <corpus> <image> --fixpoint
+   --parallel`, the release gate's step 2).
 
-*M7's design round (2026-10-23):* ADR-021 (Proposed) proposes how ManyTalk 0.1 reaches phase 3 and
-what else the first outcome adds — the in-image compiler (`Kernel-Compiler`) proven at the fixpoint
-by `manytalk verify --fixpoint` while `manytalk build` keeps Rust lowering as phase 1; code
-modification by tools through one writer, the `PackageManager` actor, with class definition at run
-time and the §28.6.1 classifier; the editing web tools and an inspector; the §34.4 baseline and the
-decisions it makes by rule; the class-side forms of §4.9.1 (runtime layout version 8); the
-staged-conformance statement; packaging and the release gate. Where this document and ADR-021
-differ, ADR-021 is the newer record; it is folded in here as its slices landed — every slice of
-its three rounds by 2026-10-28. The administrator decided its sixteen questions the same day
-(decision D37). M7's streams built it, M7 closed on 2026-10-28 with the release gate passing
-(ADR-021 "Verification at M7's close"), and ADR-021 was accepted as built the same day
-(decision D39).
+Build-time initialisation therefore lives in the corpus, never in Rust, and never at run start:
+`run`, `test` and `serve` initialise nothing.
 
-*Slice M7.0 (2026-10-23)* put ADR-021's vocabulary in the tree, with nothing that behaves
-differently: the workspace is version 0.1.0 and `manytalk version` prints the image format, bytecode
-and runtime layout versions beside it (G.2); runtime layout version 8, the metaclass's declarations
-record as `{ name. form }` pairs, every entry `{ name. #var }` (F.1; `mt-core`'s constant and shape,
-`mt-boot`'s lowering, `mt-interp`'s class-side store and `bindingsSeal` paths reading the pair); the
-sixteen placeholder primitives of B.2, C.3, D.3, E.1 and E.4 (h) registered as always-failing rows
-for WS-B6 and WS-A11 (`corpus/PRIMITIVES.md` marks them; since slice WS-K61 a row says that it is a
-placeholder, `PrimitiveEntry::placeholder`, never its function's address, which a linker may fold
-with another's); the one built primitive, `compilerCompile`
-— `Compiler compile: aString in: aBehavior classified: aSymbol`, the method twin of
-`compilerEvaluate` over `mt_boot::compile_method_into_image`, which compiles a method in a class's
-scope through the boot's own lowering and installs nothing, equal slot by slot to what `build`
-installed (`crates/manytalk/tests/compile.rs`) — so that the browser's save (WS-E8.1) starts from
-here; `SystemChange`'s six new kinds (C.7), published by nothing yet; and `ToolSession`'s eighteen
-new operation names answering `unavailable` until their slices (D.1, D.3, D.5, D.7; `diag.workers`
-and `lifecycle.actors` cut, D37). Round 1 builds the rest (ADR-021 K).
+**Phase 3's limits.** `manytalk build` keeps the Rust lowering of phase 1 to build the image (the
+administrator's decision D37, question 14: the fixpoint only, a self-hosted build deferred,
+ADR-009's phase 3 amended), and doits stay on the Rust compiler (question 13). Parcels (M10) will
+be the first build-time users of the in-image path. ADR-021 was accepted as built (D39), its
+sixteen questions decided by D37.
 
-*Slice WS-A11.1 (2026-10-24)* gave the runtime what the one-writer code-modification path and the
-inspectors need (ADR-021 C.3, C.8, L.12, D.3, D.7, E.1, E.4 e, E.4 h): `mt_boot::define_class`
-generalises `define_value_class` to a class of any kind — identity, value or abstract value —
-validated completely before anything is created, and the `classDefine` primitive
-(`mt-interp/src/primitives/system.rs`) parses an Array of header pairs, refuses `Object` and a
-privileged-domain superclass, publishes the class-table entries under the world stop and answers the
-class unbound and unsealed; the class side gets the generated `initializeDeclaredBindings` the boot
-would generate from the same header (`mt_boot::declared`, B7.1's text), and the `ProcessLocal`,
-`DynamicBinding` and `WriteOnce` facilities that method would bind are built into region 0 from the
-rules — a literal, or a block as the safe callable `asSafeCallable` makes — so it never runs at run
-time; `classSeal` re-uses `bindingsSeal`'s mechanism, `classBind` links and binds in one publication
-(a new version rebinds), `classUpdate` applies the ordinary header changes in place (regenerating
-the method for an added `local`, `dynamic` or `once` class variable), `globalBinding` answers the
-binding objects the literal frames hold and `globalRemove` removes a name under `globalAtPut`'s
-protocol. `AuthorityTables` keeps a sorted index of each region's valid range registrations, so
-§4.13.4's disjointness test costs O(log n) where M4 walked every registration. The snapshot
-primitives `behaviorMethodDictionary` and `behaviorSubclasses` read one published version.
-`objectId` observes ADR-001's lazy ID, `ownerOf` answers an object's domain, `Heap::collect` keeps
-the longest pause, the live words and the roots of the last collection for `collections`,
-`tagBudget` counts the tag space, and a lease record names its region in `RuntimeDiagnostics leases`
-(ADR-021 "Implementation notes of slice A11.1").
+### The corpus
 
-*The §34.4 baseline, slices WS-P1.3 and WS-P1.4 (2026-10-28):* ManyTalk 0.1's performance baseline
-(ADR-021 E) — every §34.4 category measured on the release candidate 554287f, the decisions of E.4
-with their experiments, the release gate's three checks, the tag budget's horizon and the machine —
-is the section "ManyTalk 0.1: the §34.4 baseline (release candidate 554287f)" of
-`crates/mt-conformance/benches/RESULTS.md` in the repository; the section after it, "ManyTalk 0.1:
-the §34.4 baseline, re-checked on the release tree (9b2c121)", measures again on the release tree
-what slices WS-K8 and WS-K9 could move — the checks, the soak's composition and the horizon, the
-collector over the larger image; the binaries are the candidate's byte for byte — and carries every
-other row over with its reason. The release gate's step 5 (`tools/baseline_check.py`) reads the
-last of them: the section names its commit, and a later change to code, corpus or web makes the
-step ask for a re-measure. A third section, "ManyTalk 0.1 on a second machine: §34.4's categories on
-an Apple M3 Ultra (the second Mac, 36770fa)" (slice WS-P1.5), measures every category again on a
-32-core M3 Ultra over the same binary and image; its heading does not name the baseline, which stays
-the release machine's. M8 measures it again: "ManyTalk 0.2: the §34.4 baseline, pass 1 on the M8.0
-base (9e0b819)" re-measures every category with the flag off on M8.0's base (slice WS-P2.1), and the
-sibling section "ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 1, the `idle` row on
-9e0b819)" holds the flag's numbers, its heading not naming the baseline, which stays the flag-off
-one (ADR-022 G.1). The second sibling, "ManyTalk 0.2: restricted Level 0 behind `--level0` (pass 2,
-every row of G.1 on c28a66e)" (slice WS-P2.2), measures every row of G.1 with the flag on against
-the flag off, with the go/no-go table of G.5 and the flag-off rows G.4 needs (section 7). The
-platform study (ADR-025; the administrator's decision D54, measuring only) adds five sections, no
-heading naming the baseline: "The platform study (ADR-025): the release machine", "…: the
-administrator's Linux machine" and "…: the administrator's Windows machine" (slices WS-P3.4,
-WS-P3.2, WS-P3.3), one measurement set run identically on each, and "…: the three machines compared"
-(slice WS-P3.5), which splits each ratio of the Windows machine to the release machine into the
-processor's share and the system's, the memories apart, with its parts and remainders (ADR-025 A.2,
-A.3); then its follow-up's "…: placement" (ADR-025's amendment, slices WS-P3.10, WS-P3.8, WS-P3.9
-and WS-P3.11), each machine's code, data and stack placement and its cores' clock with each row's
-placement range, and the three machines compared, whose update at the end of "…: the three machines
-compared" reads that section's factors again at boost and against placement (ADR-025 H.1, H.8);
-data, not checks. The platform levers (ADR-026; the administrator's decisions D60 and D61) add four:
-"The platform levers (ADR-026): the release machine", "…: the administrator's Windows machine" and
-"…: the verdicts" (slices WS-P4.2, WS-P4.3 and WS-P4.4), each lever against the round's base over
-two code layouts, data, not checks; and "ManyTalk 0.2.1: the §34.4 baseline (release candidate
-997a25b1)" (slice WS-P4.5), every category on 0.2.1's release candidate at both layouts with D39's
-checks (ADR-026 C.2, D (a)). The levers' follow-ups (ADR-027; the administrator's decisions D68 to
-D71) add four more: "The levers' follow-ups (ADR-027): the release machine", "…: the administrator's
-Windows machine" and "…: the verdicts" (slices WS-P5.2, WS-P5.3 and WS-P5.4), each lever against the
-round's base over two code layouts, data, not checks; and "ManyTalk 0.2.2: the §34.4 baseline
-(release candidate 1fdd6443)" (slice WS-P5.5), every category on 0.2.2's release candidate at both
-layouts with D39's checks, the last section naming the baseline until M9's (ADR-027 E (a)). M9's
-measuring passes add six: "M9's pass 1: the flag-off rows on the M9.0 base and `level0_costs`' new
-sections (50e1f07f)" (slice WS-P6.1); on round 2's merged tree (slice WS-P6.2) "ManyTalk 0.3:
-broader Level 0 behind `--level0=broad`" with the go/no-go table of ADR-028 L.5 and "M9's flag-off
-rows on round 2's tree (5dcb45b7)"; "Where M9's flag-off cost came from" (slice WS-P6.4), none of
-them naming the baseline; and on 0.3.0's release candidate after the version's bump (slice WS-P6.3)
-"ManyTalk 0.3: the §34.4 baseline (release candidate 9cf29e97)", every category at both layouts with
-D39's checks, the last section naming the baseline until 0.4.0's (ADR-028 L.3), and "ManyTalk 0.3:
-the go/no-go rows on the release candidate (9cf29e97)", whose heading does not. Since then the Level
-0 levers' study (ADR-029) and the collector's round (ADR-031, ADR-032) have added sections of data,
-not checks, none naming the baseline; on 0.4.0's release candidate (slice WS-P9.3) "ManyTalk 0.4:
-the §34.4 baseline (release candidate 2db0c934)", every category at both layouts with D39's checks,
-the last section naming the baseline until 0.5.0's; the sliding compaction's round (ADR-034) added
-sections of data, none naming it; and on 0.5.0's release candidate (slice WS-P11) "ManyTalk 0.5:
-the §34.4 baseline (release candidate d8f129a0)", every category at both layouts with D39's checks,
-is the last section naming the baseline, which step 5 reads.
+The corpus is ManyTalk-native rather than an import of a standard library:
 
-The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
-adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the
-milestones deliver them (the per-milestone table is in `corpus/README.md`); methods are written to
-be Level 0-friendly (pure or immutable-read wherever possible, barrier-free hot paths, stated
-effects); class concepts are reconsidered under the well-known class and method names so existing
-application code keeps working; and classic behaviour the kernel deliberately lacks is logged in
-`docs/compatibility-plan.md` for a deferred compatibility parcel rather than built into the kernel.
+- kernel protocols adopt shared storage, values, safe callables, structured concurrency, actors
+  and transactions as the milestones deliver them (the per-milestone table is in
+  `corpus/README.md`);
+- methods are written to be Level 0-friendly: pure or immutable-read wherever possible,
+  barrier-free hot paths, stated effects;
+- class concepts are reconsidered under the well-known class and method names, so existing
+  application code keeps working;
+- classic behaviour the kernel deliberately lacks is logged in `docs/compatibility-plan.md` for a
+  deferred compatibility parcel rather than built into the kernel.
 
-**The library's everyday protocol (slice WS-L1a; D174; `docs/library-audit.md`, L1a).** Three
-primitives, appended at the end of the table so that no row's index moves, serve selectors the
-corpus cannot write alone. `objectIsOwned` answers whether the calling process owns an object's
-region (`AuthorityTables::owns` over the region its tag names; never for a value, the runtime's
-tag or the image's shared tag): `deepCopy` copies what the caller owns, once each through an
-`IdentityDictionary`, and answers everything else as itself (D174 (3)); the hashed collections,
-the weak ones included, rebuild from their members' copies, whose hashes are their own.
-`exceptionEnclosingSelectors` reads the exception selectors of the handler frames below the
-active handler, stopping where the outer search stops (an abort boundary; a task scope's for an
-`Error`), for ANSI's `isNested`. `exceptionResumeEvaluating`, ANSI's `resignalAs:`, is
-`exceptionResume`'s unwind with `Pending::Resume { evaluate: true }`: the frames above the
-`HandlerRun` frame are dropped, their cleanups run, then the `HandlerRun` frame is popped
-without a value, its handler armed again by `prune_handlers`, and the replacement's signal block
-is invoked over the waiting `signal`, whose value becomes the block's. `Random` (xoshiro128**,
-SmallInteger arithmetic only) binds `entropyBytes` itself; `schedulerSeed` answers a
-LargeInteger past the SmallIntegers.
+### The library's everyday protocol
+
+Three primitives serve selectors the corpus cannot write alone (WS-L1a; D174;
+`docs/library-audit.md`, L1a). They are appended at the end of the table, so that no row's index
+moves.
+
+- **`objectIsOwned`** answers whether the calling process owns an object's region
+  (`AuthorityTables::owns` over the region its tag names; never for a value, the runtime's tag or
+  the image's shared tag). `deepCopy` copies what the caller owns, once each through an
+  `IdentityDictionary`, and answers everything else as itself (D174 (3)). The hashed collections,
+  the weak ones included, rebuild from their members' copies, whose hashes are their own.
+- **`exceptionEnclosingSelectors`**, for ANSI's `isNested`, reads the exception selectors of the
+  handler frames below the active handler, stopping where the outer search stops (an abort
+  boundary; a task scope's for an `Error`).
+- **`exceptionResumeEvaluating`**, ANSI's `resignalAs:`, is `exceptionResume`'s unwind with
+  `Pending::Resume { evaluate: true }`, in three steps: the frames above the `HandlerRun` frame
+  are dropped and their cleanups run; the `HandlerRun` frame is popped without a value, its
+  handler armed again by `prune_handlers`; the replacement's signal block is invoked over the
+  waiting `signal`, whose value becomes the block's.
+
+`Random` (xoshiro128**, SmallInteger arithmetic only) binds `entropyBytes` itself;
+`schedulerSeed` answers a LargeInteger past the SmallIntegers.
+
+### The primitive table and the versions
+
+- **Versions.** `manytalk version` prints the image format, bytecode and runtime layout versions
+  beside the workspace version (ADR-021 G.2).
+- **Placeholder rows.** A placeholder row always fails. It says that it is a placeholder
+  (`PrimitiveEntry::placeholder`), never its function's address, which a linker may fold with
+  another's (WS-K61); `corpus/PRIMITIVES.md` marks such rows. ADR-021's rows of B.2, C.3, D.3, E.1
+  and E.4 (h) began as sixteen placeholders for WS-B6 and WS-A11 (M7.0; ADR-021 K).
+- **`compilerCompile`** is `Compiler compile: aString in: aBehavior classified: aSymbol`, the
+  method twin of `compilerEvaluate` over `mt_boot::compile_method_into_image`. It compiles a method
+  in a class's scope through the boot's own lowering and installs nothing, equal slot by slot to
+  what `build` installed (`crates/manytalk/tests/compile.rs`); the browser's save (WS-E8.1)
+  started from it.
+- **The declarations record's pairs** (F.1) are read by `mt-core`'s constant and shape,
+  `mt-boot`'s lowering, and `mt-interp`'s class-side store and `bindingsSeal` paths.
+- **Notifications and tool operations.** `SystemChange` has the six kinds of C.7, and
+  `ToolSession` the eighteen operation names of D.1, D.3, D.5 and D.7 (`diag.workers` and
+  `lifecycle.actors` cut, D37).
+
+### Defining classes at run time
+
+The runtime gives the one-writer path and the inspectors what they need (ADR-021 C.3, C.8, L.12,
+D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A11.1"):
+
+- **`mt_boot::define_class`** generalises `define_value_class` to a class of any kind — identity,
+  value or abstract value — validated completely before anything is created.
+- **The `classDefine` primitive** (`mt-interp/src/primitives/system.rs`) parses an Array of header
+  pairs, refuses `Object` and a privileged-domain superclass, publishes the class-table entries
+  under the world stop and answers the class unbound and unsealed.
+- **The class side** gets the generated `initializeDeclaredBindings` that the boot would generate
+  from the same header (`mt_boot::declared`, B7.1's text). The `ProcessLocal`, `DynamicBinding`
+  and `WriteOnce` facilities that method would bind are built into region 0 from the rules — a
+  literal, or a block as the safe callable `asSafeCallable` makes — so it never runs at run time.
+
+| Primitive | What it does |
+|---|---|
+| `classSeal` | seals the bindings, re-using `bindingsSeal`'s mechanism |
+| `classBind` | links and binds in one publication (a new version rebinds) |
+| `classUpdate` | applies the ordinary header changes in place |
+| `globalBinding` | answers the binding objects the literal frames hold |
+| `globalRemove` | removes a name under `globalAtPut`'s protocol |
+| `behaviorMethodDictionary`, `behaviorSubclasses` | snapshots: read one published version |
+| `objectId` | observes ADR-001's lazy ID |
+| `ownerOf` | answers an object's domain |
+| `tagBudget` | counts the tag space |
+
+- `classUpdate` regenerates the method for an added `local`, `dynamic` or `once` class variable.
+- `Heap::collect` keeps the longest pause, the live words and the roots of the last collection
+  for `collections`, and a lease record names its region in `RuntimeDiagnostics leases`.
+- `AuthorityTables` keeps a sorted index of each region's valid range registrations, so that
+  §4.13.4's disjointness test costs O(log n).
+
+### The §34.4 baseline
+
+The performance baseline (ADR-021 E) measures every §34.4 category on a release candidate, at both
+code layouts, with D39's checks. It lives in `crates/mt-conformance/benches/RESULTS.md`:
+
+- **The baseline is the last section naming it.** The release gate's step 5
+  (`tools/baseline_check.py`) reads the last level-2 section whose heading names the §34.4
+  baseline. The section names its commit, and a later change to code, corpus or web makes the
+  step ask for a re-measure.
+- **Sections of data never name it.** Level 0's numbers behind `--level0` and `--level0=broad`,
+  other machines and the studies are data, not checks; their headings do not name the baseline,
+  which stays the flag-off one of the release machine (ADR-022 G.1; G.4 and G.5's go/no-go
+  tables, ADR-028 L.3 and L.5 for broader Level 0's).
+- **The studies** include the platform study (ADR-025; D54, measuring only), the platform levers
+  (ADR-026; D60, D61), the levers' follow-ups (ADR-027; D68 to D71), the Level 0 levers
+  (ADR-029), and the collector's rounds (ADR-031, ADR-032, ADR-034).
 
 ## 9. The web tools and the code-modification path
 
