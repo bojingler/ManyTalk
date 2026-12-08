@@ -7083,4 +7083,164 @@ mod tests {
         assert_eq!(tx.read(&tables, &heap, cell(s, 1)), Ok(int(0)));
         assert_eq!(candidate.witness.datums().len(), 1);
     }
+
+    // WS-K70, the size-sensitivity audit's finding F1 (`docs/size-sensitivity-audit.md`): the
+    // read set's dedup filter is direct-mapped, `READ_FILTER_WAYS` ways chosen by
+    // `mix(identity hash, unit) % 64`, and `mix` adds the unit to the hash's product, so units 64
+    // apart of one object share a way whatever its hash, and two objects' locations share one when
+    // their identity hashes — the allocating worker's stream, so how many objects the image and
+    // the session allocated before — say so. A location re-read after another location of its way
+    // was recorded takes a new entry: two such locations re-read in turn take an entry at every
+    // read. The tests force the collision directly, independent of any image: cells 0 and 64 of
+    // one storage, and two one-cell storages whose hashes collide, found among fresh ones.
+
+    /// The way of the read set's dedup filter `location` takes.
+    fn dedup_way(heap: &SharedHeap, location: Location) -> usize {
+        mix(heap.ident_hash(location.object()), location.unit()) % READ_FILTER_WAYS
+    }
+
+    /// Pairs of locations whose dedup ways collide: cells 0 and 64 of one storage (whatever its
+    /// identity hash), and the cells of two one-cell storages whose identity hashes collide — 65
+    /// fresh storages over 64 ways hold such a pair —, read back after the last allocation.
+    fn colliding_pairs(heap: &mut Heap, roots: &mut RootSet) -> [(Location, Location); 2] {
+        storages(heap, roots, 1, READ_FILTER_WAYS + 1);
+        let narrow = storages(heap, roots, READ_FILTER_WAYS + 1, 1);
+        let wide = roots.oops[roots.oops.len() - narrow.len() - 1];
+        let units = (cell(wide, 0), cell(wide, READ_FILTER_WAYS));
+        let mut seen = [None; READ_FILTER_WAYS];
+        let mut hashes = None;
+        for s in narrow {
+            let way = dedup_way(heap, cell(s, 0));
+            match seen[way] {
+                Some(other) if hashes.is_none() => hashes = Some((cell(other, 0), cell(s, 0))),
+                _ => seen[way] = Some(s),
+            }
+        }
+        let hashes = hashes.expect("65 storages over 64 ways");
+        for (a, b) in [units, hashes] {
+            assert_ne!(a, b);
+            assert_eq!(
+                dedup_way(heap, a),
+                dedup_way(heap, b),
+                "{a:?} and {b:?} share a way"
+            );
+        }
+        [units, hashes]
+    }
+
+    #[test]
+    fn re_reading_locations_of_different_ways_takes_one_entry_each() {
+        // The control of F1's tests: cells 0 and 1 of one storage take neighbouring ways, and
+        // 10 000 re-reads of both leave two entries, in an outer attempt as in a member.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storages(&mut heap, &mut roots, 1, 2)[0];
+        let (a, b) = (cell(s, 0), cell(s, 1));
+        assert_ne!(dedup_way(&heap, a), dedup_way(&heap, b));
+        let family = TestFamily::default();
+        family.rv.store(read_version(), Ordering::SeqCst);
+        let mut member = Record::member(1, &family);
+        let mut outer = Record::new(2);
+        for _ in 0..10_000 {
+            for location in [a, b] {
+                assert_eq!(
+                    member.view(&family, true).read(&tables, &heap, location),
+                    Ok(int(0))
+                );
+                assert_eq!(outer.tx().read(&tables, &heap, location), Ok(int(0)));
+            }
+        }
+        assert_eq!((member.reads.len(), outer.reads.len()), (2, 2));
+    }
+
+    #[test]
+    #[ignore = "expected failure until WS-K71 (WS-K70 finding F1): the member's read 2^20 + 1 \
+                answers Conflict::Exhausted, ResourceExhausted for the operation, after 2^20 \
+                entries for two locations"]
+    fn a_family_member_re_reading_two_locations_of_one_way_is_never_exhausted() {
+        // ADR-020 F.6 bounds a member's read set at RETAINED_READS entries, meant as distinct
+        // reads; with the two locations of one way re-read in turn every read takes an entry, so
+        // a member that re-reads two shared cells 2^19 times each ends its operation with
+        // ResourceExhausted, and one whose two cells take different ways never does.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let mut found = Vec::new();
+        for (a, b) in colliding_pairs(&mut heap, &mut roots) {
+            let family = TestFamily::default();
+            family.rv.store(read_version(), Ordering::SeqCst);
+            let mut member = Record::member(1, &family);
+            let failed = {
+                let mut tx = member.view(&family, true);
+                (0..=RETAINED_READS).find_map(|n| {
+                    let location = if n % 2 == 0 { a } else { b };
+                    let read = tx.read(&tables, &heap, location);
+                    (read != Ok(int(0))).then(|| format!("read {} answered {read:?}", n + 1))
+                })
+            };
+            eprintln!(
+                "F1 member, {a:?} and {b:?}: {failed:?}, {} entries",
+                member.reads.len()
+            );
+            found.push((failed, member.reads.len()));
+        }
+        assert_eq!(
+            found,
+            [(None, 2), (None, 2)],
+            "one entry per location, never exhausted"
+        );
+    }
+
+    #[test]
+    #[ignore = "expected failure until WS-K71 (WS-K70 finding F1): 100 000 re-reads of two \
+                locations of one way leave 100 000 entries in an outer attempt's read set, every \
+                one revalidated by its commit and by each extension"]
+    fn an_outer_attempt_re_reading_two_locations_of_one_way_keeps_two_entries() {
+        // Outside a family the set has no bound but its growth, so the same loop costs memory —
+        // the entries' 24 bytes or more each, doubled by the vector's growth — and validation:
+        // a writing commit and every extension of `rv` revalidate each entry, O(iterations) where
+        // O(locations) is meant. Here another transaction's commit to a third cell makes the
+        // attempt's next read of it extend, and the attempt then commits a write.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let at = roots.oops.len();
+        storages(&mut heap, &mut roots, 1, 1);
+        let pairs = colliding_pairs(&mut heap, &mut roots);
+        let third = cell(roots.oops[at], 0);
+        let mut found = Vec::new();
+        for (version, (a, b)) in (1..).zip(pairs) {
+            let mut outer = Record::new(1);
+            let mut tx = outer.tx();
+            for n in 0..100_000 {
+                let location = if n % 2 == 0 { a } else { b };
+                assert_eq!(tx.read(&tables, &heap, location), Ok(int(0)));
+            }
+            let mut other = Record::new(2);
+            let mut writer = other.tx();
+            writer.write(&heap, third, int(version)).unwrap();
+            writer.commit(&tables, &heap).unwrap();
+            let started = std::time::Instant::now();
+            assert_eq!(tx.read(&tables, &heap, third), Ok(int(version)));
+            let extension = started.elapsed();
+            tx.write(&heap, a, int(1)).unwrap();
+            let entries = tx.reads.len();
+            let bytes = tx.reads.entries.capacity() * std::mem::size_of::<ReadEntry>();
+            let started = std::time::Instant::now();
+            let committed = tx.commit(&tables, &heap);
+            let commit = started.elapsed();
+            eprintln!(
+                "F1 outer attempt, {a:?} and {b:?}: {entries} entries, {bytes} bytes of set \
+                 ({} a ReadEntry), extension {extension:?}, commit {committed:?} in {commit:?}",
+                std::mem::size_of::<ReadEntry>()
+            );
+            assert!(committed.is_ok());
+            found.push(entries);
+        }
+        assert_eq!(found, [3, 3], "one entry per location");
+    }
 }
