@@ -318,6 +318,12 @@ Each is recorded in the documents for the stream that next works there:
   operands of a speculative attempt (`mt-interp`'s `level0.rs`, the operand checks), though since
   WS-K73 `deepCopy` holds them as the child's own. Whether admitting them pays is for the Level 0
   stream.
+- **A shared receiver's deep copy, its fallbacks** (WS-K72's last review): where a subclass's
+  `postCopy` skips super, the inner object is copied in a second transaction, or read with none in
+  the hashed and weak rebuilds, so its contents may be from another moment than the snapshot's;
+  under `allocateDuring:` of a shared region every adopted array counts as not the caller's and
+  costs an extra copy; the override path (`deepCopyOfSnapshot`) has no adoption check; and no test
+  covers a back-pointer to the snapshot on that path. Each only for a broken subclass or a cost.
 - **`deepCopy` under a partial lease:** a child whose write lease is a temporary footprint over
   named slots, or a union of ranges, holds no object whole, so `deepCopy` answers such an object
   as itself — the bulk read refuses those leases too (WS-K73's rustdoc of `holds_as_own`).

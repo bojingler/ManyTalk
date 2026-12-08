@@ -237,9 +237,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   a `deepCopyInto:` of its own, that method's answer over the snapshot, recorded for the receiver by
   the new `SnapshotCopies`. Only the protocol objects and the `Kernel-Shared` facilities opt out,
   each defining `deepCopiesBySnapshot` to answer false. Every other object's `deepCopyInto:` is
-  unchanged, and the one test costs an owned `deepCopy` 5 interpreter steps whatever the graph (an
-  empty `Array`'s takes 1228 where it took 1223; an owned graph of four collections, averaged over
-  40 allocations of it, 8972 where it took 8956). The deep copy used to keep the original's array,
+  unchanged, and the one test costs an owned `deepCopy` 5 interpreter steps (an empty `Array`'s
+  takes 1228 where it took 1223); a graph's count also moves with where its objects hash in the
+  copies' map (an owned graph of four collections, averaged over 40 allocations of it, 8972 where
+  it took 8956). The deep copy used to keep the original's array,
   so a later commit to the original showed through it. For a shared receiver a copy now behaves as a
   transaction does: a copy of a collection that others keep committing to may retry without bound
   (no serial mode), an exception `shallowCopy` or `postCopy` lets escape arrives reconstructed and
