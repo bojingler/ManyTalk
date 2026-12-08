@@ -14,7 +14,9 @@ big-endian unsigned Integer, modulo 2^30, the resident's too), class (the real c
 header, so that isKindOf:, isMemberOf: and respondsTo: answer truthfully), isNil, notNil, ifNil:,
 ifNotNil:, ifNil:ifNotNil:, isValue (false), isRemote (true), yourself, printOn:, printString,
 displayString and displayOn: (local: the class name and 'remote' with the OID in hex, so that the
-tools and the Transcript need no round trip), oid and timeline. Every other message — perform:,
+tools and the Transcript need no round trip), oid and timeline, and deepCopy and deepCopyIn:
+(myself: a deep copy answers a stand-in as itself, as it answers the other protocol objects, D174
+(3)). Every other message — perform:,
 instVarAt:, = and copy among them — goes to the stand-in's class as remoteForward: aSelector
 arguments: anArray to: aStandIn (RemoteObject class), with no Message and no doesNotUnderstand:.
 Inlined control (ifTrue: and its kin with literal blocks) never sends, so a remote Boolean is
@@ -73,6 +75,22 @@ RemoteStandIn >> class [
 
 { #category : #accessing }
 RemoteStandIn >> yourself [
+	^ self
+]
+
+{ #category : #copying }
+RemoteStandIn >> deepCopy [
+	"Myself: a stand-in is a protocol object, as an ActorReference is, and a deep copy answers it
+	as itself (D174 (3)), with no round trip to the home. copy is forwarded: only the home can
+	copy a remote object (ADR-T01 B.1)."
+	^ self
+]
+
+{ #category : #copying }
+RemoteStandIn >> deepCopyIn: copies [
+	"Myself, as a referent of a deep copy (Object >> deepCopy): the copy shares the stand-in,
+	which is immutable and names the same remote object (D174 (3)). Answered here, so that a deep
+	copy of an object holding a stand-in sends nothing to the home."
 	^ self
 ]
 

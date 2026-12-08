@@ -101,7 +101,10 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    warning; `ScopeAnalyser`, `mt_compiler::boundaries`); and kernel code to come will be written
    for identity objects as one region and one image know them. Under `Object` directly,
    `RemoteObject` inherits `Object`'s protocol alone and defines its own `isValue`, `copy` and
-   identity (`oid`, `home`). Its residents are physically identity objects: the class has no
+   identity (`oid`, `home`); *amended 2026-12-08 (D174 (3)):* and its own `deepCopy`, so that a
+   resident is deep-copied inside its home as an identity object is (`deepCopyIn:`,
+   `deepCopyInto:` and `deepCopySlotsIn:` repeat `IdentityObject`'s; a stand-in answers itself,
+   D.3). Its residents are physically identity objects: the class has no
    `#kind`, so its subclasses are of kind identity, and the header's branch bit says identity.
    What the third root changes is what the hierarchy says: a remote object is neither a value nor
    an ordinary identity object. The Foundation's §1 says so since the administrator's revision of
@@ -288,7 +291,12 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    inspector asks, `oid`, `timeline`, `home`, `isRemote`. **Everything else is forwarded**, whatever
    `Object` or `RemoteObject` define or come to define: a stand-in inherits nothing. Inlined
    control (`ifTrue:` and kin with literal blocks) never sends, so a remote Boolean is resolved
-   first.
+   first. *Amended 2026-12-08 (the merge of main 8fba2299, WS-L1a's `deepCopy`; D174 (3), which
+   names `RemoteStandIn` among the protocol objects a deep copy answers as themselves):* the
+   protocol also answers `deepCopy` and `deepCopyIn:` with the stand-in itself, so that a deep copy
+   shares a stand-in, as the receiver and as a referent, and sends nothing to the home (an unrouted
+   one would signal `RemoteRouteMissing`); `copy` stays forwarded, since only the home can copy a
+   remote object (B.1).
 4. **Identity.** Two stand-ins of one OID are `==` (the `identityEqual` primitive compares their
    OIDs when both have the bit; equal words stay true on the fast path), and their identity hash
    is the OID's, as their resident's is (B.4). A stand-in of the home's own resident that arrives

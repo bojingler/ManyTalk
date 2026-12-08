@@ -7,9 +7,12 @@ record { selector. arguments. standIn }; RemoteStandInUnroutedFixture defines no
 check what a stand-in answers itself (class, isKindOf:, respondsTo:, the local printString, oid
 and timeline), what it forwards (an unknown selector with its arguments, perform:, instVarAt:,
 =, also inside Transaction atomic:), its identity by OID and timeline (==, hash, an IdentitySet),
-its crossing of an actor request, a future and a shared cell, the maker's refusals, and that
-basicNew of a remote class makes an ordinary resident while the two kernel classes are abstract.
-They run under both executors and under both Level 0 modes."
+its crossing of an actor request, a future and a shared cell, the maker's refusals, that
+basicNew of a remote class makes an ordinary resident while the two kernel classes are abstract,
+and deepCopy (D174 (3)): a stand-in is answered as itself, as the receiver and as a referent,
+with nothing forwarded (an unrouted stand-in would signal RemoteRouteMissing), while a resident
+is deep-copied as an identity object is, keeping sharing and cycles. They run under both
+executors and under both Level 0 modes."
 Class {
 	#name : #RemoteStandInTest,
 	#superclass : #TestCase,
@@ -218,4 +221,54 @@ RemoteStandInTest >> testBasicNewMakesAnOrdinaryResident [
 	self should: [ RemoteStandIn basicNew ] raise: Error.
 	self assert: RemoteObject superclass == Object.
 	self assert: RemoteStandIn superclass == RemoteObject
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testADeepCopyAnswersAStandInAsItself [
+	"D174 (3): a stand-in is a protocol object; deepCopy and deepCopyIn: are its own protocol's,
+	so an unrouted stand-in, whose forwards signal RemoteRouteMissing, is copied by nothing."
+	| unrouted holder copy |
+	unrouted := RemoteStandIn for: RemoteStandInUnroutedFixture oid: self oid timeline: 7.
+	self assert: unrouted deepCopy == unrouted.
+	self assert: (unrouted deepCopyIn: IdentityDictionary new) == unrouted.
+	holder := Array with: unrouted with: (Array with: unrouted with: 3).
+	copy := holder deepCopy.
+	self deny: copy == holder.
+	self assert: (copy at: 1) == unrouted.
+	self deny: (copy at: 2) == (holder at: 2).
+	self assert: ((copy at: 2) at: 1) == unrouted.
+	self assert: ((copy at: 2) at: 2) equals: 3.
+	self should: [ unrouted copy ] raise: RemoteRouteMissing
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testADeepCopyCopiesAResidentAsAnIdentityObject [
+	"D174 (3): a resident, an identity object of the caller's, is copied with what it owns, each
+	object once; a stand-in it holds is shared."
+	| resident inner copy cyclic cyclicCopy shared sharedCopy unrouted holder |
+	inner := Array with: 1 with: 2.
+	resident := RemoteStandInFixture basicNew.
+	resident balance: inner.
+	copy := resident deepCopy.
+	self assert: copy class == RemoteStandInFixture.
+	self deny: copy == resident.
+	self deny: copy isRemote.
+	self deny: copy balance == inner.
+	self assert: (copy balance at: 1) equals: 1.
+	self assert: (copy balance at: 2) equals: 2.
+	self assert: resident balance == inner.
+	cyclic := RemoteStandInFixture basicNew.
+	cyclic balance: cyclic.
+	cyclicCopy := cyclic deepCopy.
+	self deny: cyclicCopy == cyclic.
+	self assert: cyclicCopy balance == cyclicCopy.
+	shared := Array with: resident with: resident.
+	sharedCopy := shared deepCopy.
+	self deny: (sharedCopy at: 1) == resident.
+	self assert: (sharedCopy at: 1) == (sharedCopy at: 2).
+	self deny: (sharedCopy at: 1) balance == inner.
+	unrouted := RemoteStandIn for: RemoteStandInUnroutedFixture oid: self oid timeline: 7.
+	holder := RemoteStandInFixture basicNew.
+	holder balance: unrouted.
+	self assert: holder deepCopy balance == unrouted
 ]
