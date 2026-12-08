@@ -418,7 +418,12 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
      rejection, `UndeclaredRead` or `CrossHomeTransaction`, as a send to it is. The copier asks
      by `TesseraCopyRead`, which a turn handles as any staged read; where none does, the
      transaction is an application's around the copy, in which no home can be asked (sends to
-     actors are refused before effect), and the copy is refused, `insideTransaction`.
+     actors are refused before effect), and the copy is refused, `insideTransaction`. The deep
+     copy of an object another execution may write (D178, slice WS-K72) takes its snapshot,
+     `shallowCopy` and `postCopy`, in one transaction and deep-copies it outside: a stand-in
+     among its slots reaches the route outside any transaction, and is copied in or refused as in
+     any local graph. The map a class's own `deepCopyInto:` runs over then (`SnapshotCopies`) is
+     an `IdentityDictionary`, so the copier's entry under `copies` is kept in it too.
    - **Classes** are matched strictly when a snapshot is decoded (T55): by name, with the
      instance-variable names in order; a class missing or of another shape refuses the copy. A
      fetched closure carries no names: its classes are found by class OID (T14) and checked by
