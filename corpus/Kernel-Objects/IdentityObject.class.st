@@ -26,8 +26,7 @@ IdentityObject >> copy [
 	(isShared) — each of my slots, and then my array's, is one shared access on its own (§3.2,
 	§4.14.2), so the copy is made inside Transaction atomic: (atomicCopy; slice WS-K72, D178): one
 	consistent view, never a count from one commit and elements from another."
-	self isShared ifTrue: [ ^ self atomicCopy ].
-	^ self shallowCopy postCopy
+	^ self isShared ifTrue: [ self atomicCopy ] ifFalse: [ self shallowCopy postCopy ]
 ]
 
 { #category : #copying }

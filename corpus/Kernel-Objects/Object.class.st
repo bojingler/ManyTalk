@@ -18,12 +18,12 @@ OwnershipError. basicResize: is the one structural mutation of an indexed object
 The copy protocol is consistent with the two branches: IdentityObject copies are shallow copies
 followed by postCopy — made inside Transaction atomic: when the receiver isShared, an object of
 region 0 or of a shared region that another execution may write (slice WS-K72, D178), so that the
-copy is one consistent state —; a ValueObject is its own copy. deepCopy (slice WS-L1a, D174 (3)) copies the
-receiver and each identity object the caller owns that it reaches, once each, through a map that
-keeps sharing and cycles (deepCopyIn:, deepCopyInto:, deepCopySlotsIn:); whatever the caller does
-not own (isOwnedByCaller), values, read-only objects, classes, methods and the protocol objects
-are their own deep copies. instVarNamed: and instVarNamed:put: are instVarAt: and instVarAt:put:
-by name; assert: and assert:description: signal AssertionFailure outside SUnit.
+copy is one consistent state —; a ValueObject is its own copy. deepCopy (slice WS-L1a, D174 (3))
+copies the receiver and each identity object the caller owns that it reaches, once each, through a
+map that keeps sharing and cycles (deepCopyIn:, deepCopyInto:, deepCopySlotsIn:); whatever the
+caller does not own (isOwnedByCaller), values, read-only objects, classes, methods and the protocol
+objects are their own deep copies. instVarNamed: and instVarNamed:put: are instVarAt: and
+instVarAt:put: by name; assert: and assert:description: signal AssertionFailure outside SUnit.
 
 Public become: (§28.5) is an optional facility ManyTalk does not provide: Object >> become:
 is defined and refuses before effect with shouldNotImplement, an Error, so no identity is ever

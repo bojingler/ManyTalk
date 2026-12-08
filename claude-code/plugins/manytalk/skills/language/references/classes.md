@@ -24,10 +24,12 @@ identity, never its contents.
 Header keys: `#name`, `#superclass`, `#instVars`, `#classVars`, `#classInstVars`, `#category`, and
 `#type : #variable` or `#type : #variableByte` for indexed instances. A missing `#kind` means
 identity. `new` is `self basicNew initialize`; `copy` is `self shallowCopy postCopy`, so a class
-that owns a collection overrides `postCopy` to copy it. `=` is identity unless the class defines
-`=` and `hash` (both, consistently), which an identity class may: collections compare by contents
-that way. An identity object belongs to the process or actor that made it; another process
-reaches it only through the constructs of `manytalk:concurrency`.
+that owns a collection overrides `postCopy` to copy it. An object of a shared region, which other
+processes may write, is copied inside `Transaction atomic:`, so `postCopy` may run again and must
+change only the copy. `=` is identity unless the class defines `=` and `hash` (both, consistently),
+which an identity class may: collections compare by contents that way. An identity object belongs to
+the process or actor that made it; another process reaches it only through the constructs of
+`manytalk:concurrency`.
 
 ## Value classes
 

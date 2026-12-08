@@ -42,7 +42,8 @@ SharedCopyTest class >> isOrderedWindow: aCollection [
 		aCollection size = 4
 			and: [ elements size = 4
 			and: [ (elements allSatisfy: [ :each | each isInteger ])
-			and: [ (1 to: 3) allSatisfy: [ :index | (elements at: index) + 1 = (elements at: index + 1) ] ] ] ] ]
+			and: [ (1 to: 3) allSatisfy: [ :index |
+				(elements at: index) + 1 = (elements at: index + 1) ] ] ] ] ]
 		on: Error
 		do: [ :e | e return: false ]
 ]
@@ -70,7 +71,8 @@ SharedCopyTest class >> isDictionaryWindow: aDictionary [
 		low := keys inject: keys first into: [ :min :each | min min: each ].
 		aDictionary size = 4
 			and: [ keys size = 4
-			and: [ (low to: low + 3) allSatisfy: [ :each | (aDictionary at: each ifAbsent: [ nil ]) = (each * 2) ] ] ] ]
+			and: [ (low to: low + 3) allSatisfy: [ :each |
+				(aDictionary at: each ifAbsent: [ nil ]) = (each * 2) ] ] ] ]
 		on: Error
 		do: [ :e | e return: false ]
 ]
@@ -122,9 +124,12 @@ SharedCopyTest >> stressCopiesBy: aSelector rounds: rounds [
 		broken := 0.
 		[ (start at: 1) = 0 ] whileTrue: [ ].
 		1 to: rounds do: [ :k |
-			(SharedCopyTest isOrderedWindow: (ordered perform: aSelector)) ifFalse: [ broken := broken + 1 ].
-			(SharedCopyTest isSetWindow: (set perform: aSelector)) ifFalse: [ broken := broken + 1 ].
-			(SharedCopyTest isDictionaryWindow: (dictionary perform: aSelector)) ifFalse: [ broken := broken + 1 ] ].
+			(SharedCopyTest isOrderedWindow: (ordered perform: aSelector))
+				ifFalse: [ broken := broken + 1 ].
+			(SharedCopyTest isSetWindow: (set perform: aSelector))
+				ifFalse: [ broken := broken + 1 ].
+			(SharedCopyTest isDictionaryWindow: (dictionary perform: aSelector))
+				ifFalse: [ broken := broken + 1 ] ].
 		broken ] future.
 	start at: 1 put: 1.
 	writer value.

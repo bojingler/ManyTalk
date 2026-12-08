@@ -1367,7 +1367,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Slice WS-K72 (D178), last so that no row's index moves: `objectIsShared`, the test of
     // `copy` and `deepCopy` for a receiver another execution may write (region 0, a shared
     // region), whose copy they make inside `Transaction atomic:`.
-    entry("objectIsShared", E::ImmutableRead, objects::object_is_shared),
+    entry(
+        "objectIsShared",
+        E::ImmutableRead,
+        objects::object_is_shared,
+    ),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name

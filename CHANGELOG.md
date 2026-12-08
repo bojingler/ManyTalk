@@ -226,8 +226,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   transaction could take a collection's count or indices from one commit and its array from
   another. The test is the new primitive `objectIsShared` (`Object >> isShared`, transactional),
   a header load and the shared tags' filter: the caller's own and the read-only objects keep the
-  path without a transaction, one primitive send more per `copy` (STEPS), and the collections'
-  `postCopy` copies their array with `shallowCopy`, an `Array`'s copy. `deepCopy` takes a shared
+  path without a transaction, one primitive send more per `copy`, and the collections' `postCopy`
+  copies their array with `shallowCopy`, an `Array`'s copy, one send instead of three. A copy of
+  an owned `OrderedCollection` of 3 or `Set` of 10 takes 13 interpreter steps where it took 16,
+  `#(1 2 3) copy` 10 where it took 7 (step counts, not timed). `deepCopy` takes a shared
   receiver's snapshot the same way and runs the deep part over it outside the transaction; it
   used to keep the original's array, so a later commit to the original showed through the deep
   copy. A `postCopy` may now run more than once for a shared receiver and must touch only the
