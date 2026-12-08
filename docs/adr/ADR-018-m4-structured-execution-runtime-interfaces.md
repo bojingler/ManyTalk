@@ -4704,9 +4704,10 @@ session's JIT is on — 8 192 —, outside Level 0; the reference executor's dri
 and Level 0 keep the scheduler's 1 024. Inside a transaction's attempt — a transactional
 operation's member, which `Executor::run_family_driver` runs, begins in its attempt — the scaled
 quantum runs as 8 sub-quanta of 1 024 steps (slice WS-J6b), each a `run_for` whose entry polls the
-member's doom and turn (ADR-020 E.3's note); a sub-quantum that spent its budget goes on to the
-next without the scheduler, so only the scaled quantum's end passes it (slice WS-J6 had kept the
-scheduler's 1 024 there). The run-on bound counts the scheduler's quanta, a scaled quantum as 8
+member's doom and turn (ADR-020 E.3's note), as does a member outside its attempt, whose next
+attempt may begin inside a `run_for` (a re-execution; the slice's review); a sub-quantum that
+spent its budget goes on to the next without the scheduler, so only the scaled quantum's end
+passes it (slice WS-J6 had kept the scheduler's 1 024 there). The run-on bound counts the scheduler's quanta, a scaled quantum as 8
 and a sub-quantum as 1, so it is unchanged in steps.
 **Why**: the quantum is the share of time a process runs before its worker looks at the others,
 counted in steps because a step was the interpreter's unit of time. Compiled code charges the
@@ -4726,8 +4727,10 @@ ADR-020's poll 1 024 steps apart (slice WS-J6b; ADR-036's notes of the slice).
 **What changes and what does not.** The claim of the same time holds for code the JIT speeds up
 about 8 times or more. Under `--jit on` a process that runs interpreted — a method not yet
 compiled or refused, the bottom return —, compiled code bound by its entries and its helpers'
-sends, or compiled `InAttempt` code gets a quantum up to 8 times longer in time: at worst about
-58–75 µs, against 7.3 µs before; a member's doom and turn are still polled every 1 024 steps.
+sends, or compiled `InAttempt` code gets a quantum up to 8 times longer in time: for interpreted
+`Plain` code at worst about 58–75 µs, against 7.3 µs before, and more for interpreted code inside
+an attempt, whose steps cost more (ADR-036 D.3); a member's doom and turn are still polled every
+1 024 steps.
 §27.2 promises eventual service only. Unchanged: the steps a process counts and every budget below
 the executor's quantum (the interpreter's steps), the time to a safepoint and ADR-031's pauses
 (attention, cancellation and yields are polled at every send and backward jump whatever the

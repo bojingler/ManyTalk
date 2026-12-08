@@ -84,7 +84,8 @@ code counts the interpreter's steps but runs about ten times as many a µs, so t
 keeps its time for such code, and a structured invocation that outlives it passes the scheduler as
 often as an interpreted one. Inside a transaction's attempt (since slice WS-J6b) the scaled
 quantum runs as 8 sub-quanta of 1 024 steps, each a `run_for` whose entry polls a family member's
-doom and turn (ADR-020's doom poll, 1 024 steps apart as without the JIT), and only the scaled
+doom and turn (ADR-020's doom poll, 1 024 steps apart as without the JIT; a family member
+outside its attempt, which may begin a new one, runs sub-quanta too), and only the scaled
 quantum's end goes to the scheduler; the run-on bound counts a scaled quantum as 8 and a
 sub-quantum as 1, unchanged in steps.
 The code lives in one region of `mt-platform`'s (`CodeRegion`: on macOS a `MAP_JIT` mapping, W^X per

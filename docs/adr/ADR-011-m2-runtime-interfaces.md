@@ -4084,9 +4084,11 @@ invocation that outlived it passed the scheduler (requeue, pick, wake, steal) ab
 often (ADR-018's amendment of the slice; G.5 read 7.20× with the JIT against 10.19× without at
 0.8.0). The scale keeps the quantum's time for code the JIT speeds up about 8 times or more;
 interpreted code, code bound by entries and helper sends and compiled `InAttempt` code get a
-quantum up to 8 times longer in time (at worst about 58–75 µs against 7.3 µs; §27.2 promises
-eventual service only), while the time to a safepoint is unchanged (attention is polled at every
-send and backward jump) and a family member's doom poll stays 1 024 steps apart. The steps
+quantum up to 8 times longer in time (at worst about 58–75 µs against 7.3 µs for interpreted
+`Plain` code, more for interpreted code inside an attempt, whose steps cost more, ADR-036 D.3;
+§27.2 promises eventual service only), while the time to a safepoint is unchanged (attention is
+polled at every send and backward jump) and a family member's doom poll stays 1 024 steps apart,
+in its attempt and out of it (slice WS-J6b's review). The steps
 a process counts, the reference executor's seeded quanta (rule 4 above: the reference executor
 never compiles), the JIT off and Level 0 are unchanged, and every budget below the executor's
 quantum counts steps.

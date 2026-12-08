@@ -3845,13 +3845,19 @@ attempt detached and attached again — comes every 8 192 steps. (Slice WS-J6 ha
 the scheduler's inside attempts, compiled `InAttempt` code gaining 1.9 to 3.2 times only, ADR-036
 D.3; its first form ran the scaled quantum there as one `run_for`, the polls 8 192 steps apart,
 about three times as long before a doomed member abandons.) A member begins in its attempt at its
-materialisation, so the family driver's inline quantum runs as sub-quanta too. ADR-030A D.3
+materialisation, so the family driver's inline quantum runs as sub-quanta too; a member outside its
+attempt — after its hand-in, woken to re-execute, restart or settle — runs them too, since its new
+attempt begins inside a `run_for` that goes on in it (the review of slice WS-J6b, finding 1: a
+re-execution's first poll had come up to 8 192 steps late). Any yield on or after a sub-quantum's
+last step counts as a spent budget, so such a yield waits at most 7 sub-quanta for the scheduler.
+ADR-030A D.3
 (parked) takes `run_for`'s entry as the collector's handshake boundary, 1 024 steps apart: so it
 stays inside an attempt; outside one under the JIT it is 8 192 steps apart, about the same time
 for code the JIT speeds up; the run-on bound of 64 quanta is unchanged in steps (it counts a
-scaled quantum as 8, a sub-quantum as 1). *Test*: `a_doomed_member_is_abandoned_within_1024_steps`
-(`mt-interp`'s `tests/jit.rs`): a member doomed near the start of its first sub-quantum runs on
-until its next poll, at most 1 024 steps later.
+scaled quantum as 8, a sub-quantum as 1). *Test* (`mt-interp`'s `tests/jit.rs`): a member doomed
+near the start of its first sub-quantum runs on until its next poll, at most 1 024 steps later; so
+does one doomed in a later run, on one worker and on four, and a re-executed member doomed early
+in its new attempt.
 
 Departures from C, D, E, H, J and K:
 1. **J.2's readiness is *q* ≤ frontier + W**, W counting the positions past the frontier: J.2's

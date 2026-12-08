@@ -88,9 +88,12 @@ use crate::{Interpreter, Step, VmError};
 /// **Not the same time**: the claim holds for code the JIT speeds up about 8 times or more. Under
 /// `--jit on` a process that runs interpreted — a method not yet compiled or refused, the bottom
 /// return —, compiled code bound by its entries and its helpers' sends, or compiled `InAttempt`
-/// code (2.5 to 4 times an interpreted quantum) gets a quantum up to 8 times longer in time: at
-/// worst about 58–75 µs, against 7.3 µs before. §27.2 promises eventual service only; a family
-/// member's doom and turn are still polled every 1 024 steps. The steps a process counts are
+/// code (2.5 to 4 times an interpreted quantum) gets a quantum up to 8 times longer in time: for
+/// interpreted `Plain` code at worst about 58–75 µs, against 7.3 µs before. An interpreted step
+/// inside an attempt costs more (barriers, undo logging: `Plain`'s loop 2.5 % more since slice
+/// WS-J3a, 28 to 29 % before it, ADR-036 D.3), so interpreted code there gets a longer quantum
+/// still, by that factor. §27.2 promises eventual service only; a family member's doom and turn
+/// are still polled every 1 024 steps. The steps a process counts are
 /// unchanged, and so is every budget below `run_quanta`: `run_for`'s, `run_jit`'s and a step
 /// limit's are steps. The time to a safepoint and ADR-031's pauses are unchanged too: attention,
 /// cancellation and yields are polled at every send and backward jump whatever the budget, and

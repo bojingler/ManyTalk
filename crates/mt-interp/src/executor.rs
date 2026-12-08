@@ -220,6 +220,19 @@ const PARALLEL_IDLE_SLICE: Duration = Duration::from_millis(2);
 /// steps as without it.
 const RUN_ON_QUANTA: u32 = 64;
 
+/// Whether `process` is a transactional operation's family member (ADR-020 B.3): its bottom
+/// frame is its `ChildBoundary`, which its materialisation pushes first
+/// (`Interpreter::begin_member`) and which stays until it settles, in or outside its attempt —
+/// one load. `run_quanta` runs such a process outside its attempt in sub-quanta (slice WS-J6b).
+fn is_family_member(process: &Process) -> bool {
+    process.frames.iter().next().is_some_and(|frame| {
+        matches!(
+            frame.kind,
+            FrameKind::Native(NativeKind::ChildBoundary { .. })
+        )
+    })
+}
+
 /// How a run ended for the process a host waits on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Run {
@@ -750,7 +763,11 @@ impl<'vm> Executor<'vm> {
     /// turn — at most 1 024 steps apart (ADR-020 E.3's note) —; a sub-quantum that spent its
     /// budget goes on to the next without the scheduler while the attention word is clear, and
     /// only the scaled quantum's end, or a yield before the budget's end (`processYield`), asks
-    /// `may_run_on`. Outside an attempt the scaled quantum is one `run_for`.
+    /// `may_run_on`. Any yield on or after the budget's last step — a `processYield` there,
+    /// `#atomicRetrying`'s backoff, a send compiled code reaches past its overshoot — counts as a
+    /// spent budget, so it waits at most 7 sub-quanta for the scheduler. A family member outside
+    /// its attempt runs sub-quanta too ([`is_family_member`]: its next attempt may begin inside a
+    /// `run_for`). Outside an attempt the scaled quantum is one `run_for`.
     /// Bounded in steps, so the loop's own checks (a host's budget and deadline, a pool worker's
     /// stop bit, timers, retirement) still come round. The attention word ends
     /// a quantum (ADR-011 A.2): the worker parks at the handshake with the process's caches
@@ -770,9 +787,10 @@ impl<'vm> Executor<'vm> {
         // quantum is `JIT_QUANTUM_SCALE` of the scheduler's. `ran` counts the scheduler's quanta
         // run, against `quanta` (the run-on bound in steps, as without the JIT); `part` what is
         // left of the current scaled quantum. `ran + part` is a multiple of `scale` whenever
-        // `part` is refilled, so a run takes at most `quanta` of the scheduler's quanta. With a
-        // scale of 1 — the JIT off, the reference executor, Level 0 — `part` is 0 after every
-        // quantum, and the loop is the scheduler's quantum at a time.
+        // `part` is refilled, so a run of `run_one` (`quanta` 64, a multiple of the scale) takes
+        // at most `quanta` of the scheduler's quanta, and a driver's inline run (`quanta` 1) one
+        // scaled quantum. With a scale of 1 — the JIT off, the reference executor, Level 0 —
+        // `part` is 0 after every quantum, and the loop is the scheduler's quantum at a time.
         let scale = self.quantum_scale();
         let mut ran = 0u32;
         let mut part = 0u32;
@@ -782,8 +800,16 @@ impl<'vm> Executor<'vm> {
             }
             // Outside an attempt the scaled quantum's rest in one `run_for`; inside one a
             // sub-quantum of the scheduler's steps, whose `run_for` polls a family member's doom
-            // and turn at its entry (ADR-020 E.3's note: at most 1 024 steps apart).
-            let n = if process.txn.is_some() { 1 } else { part };
+            // and turn at its entry (ADR-020 E.3's note: at most 1 024 steps apart). A family
+            // member outside its attempt — after its hand-in, woken to re-execute, restart or
+            // settle — runs sub-quanta too: its new attempt begins inside a `run_for`, which
+            // absorbs the mode switch, so its first poll comes within that sub-quantum's rest
+            // (the review of slice WS-J6b, finding 1).
+            let n = if process.txn.is_some() || is_family_member(process) {
+                1
+            } else {
+                part
+            };
             let quantum = self.sched.next_quantum().saturating_mul(n);
             let start = process.steps;
             let mut budget = quantum;
@@ -814,7 +840,8 @@ impl<'vm> Executor<'vm> {
             if step == Step::Yield && self.heap.attention() == 0 {
                 // Slice WS-J6b: the scaled quantum's next sub-quantum, without the scheduler,
                 // where this one spent its budget — a `processYield` spends fewer steps and goes
-                // to the run-on test below, as does the scaled quantum's end.
+                // to the run-on test below, as does the scaled quantum's end; a yield on or after
+                // the budget's last step is taken for a spent budget (the doc above).
                 if part > 0 && process.steps.saturating_sub(start) >= u64::from(quantum) {
                     continue;
                 }
