@@ -169,10 +169,6 @@ pub struct MethodCache {
     /// The index of each classified slot's record in the worker's predictor (slice WS-L1.2;
     /// allocated with `level0`), meaningful while the slot's byte is known.
     level0_record: Vec<u16>,
-    /// `level0-bound` (ADR-029 K row 6): the slots a candidate method was classified on without
-    /// a predictor record.
-    #[cfg(feature = "level0-bound")]
-    level0_no_record: Vec<bool>,
 }
 
 impl Default for MethodCache {
@@ -192,8 +188,6 @@ impl MethodCache {
             misses: 0,
             level0: Vec::new(),
             level0_record: Vec::new(),
-            #[cfg(feature = "level0-bound")]
-            level0_no_record: Vec::new(),
         }
     }
 
@@ -293,10 +287,6 @@ impl MethodCache {
         if !self.level0.is_empty() {
             self.level0[slot] = crate::level0::SUMMARY_UNKNOWN;
         }
-        #[cfg(feature = "level0-bound")]
-        if let Some(flag) = self.level0_no_record.get_mut(slot) {
-            *flag = false;
-        }
         slot
     }
 
@@ -304,32 +294,12 @@ impl MethodCache {
     pub fn clear(&mut self) {
         self.sets.fill(CacheSet::default());
         self.level0.fill(crate::level0::SUMMARY_UNKNOWN);
-        #[cfg(feature = "level0-bound")]
-        self.level0_no_record.fill(false);
     }
 
     /// Forgets every slot's Level 0 summary byte (ADR-028 R.1, the predictor's reset; slice
     /// WS-L2.3): each entry is classified again at its next `Level0` send, from a fresh record.
     pub(crate) fn level0_forget(&mut self) {
         self.level0.fill(crate::level0::SUMMARY_UNKNOWN);
-        #[cfg(feature = "level0-bound")]
-        self.level0_no_record.fill(false);
-    }
-
-    /// `level0-bound` (ADR-029 K row 6): slot `index` holds a candidate method that was
-    /// classified without a predictor record.
-    #[cfg(feature = "level0-bound")]
-    pub(crate) fn level0_bound_no_record(&mut self, index: usize) {
-        if self.level0_no_record.is_empty() {
-            self.level0_no_record = vec![false; CACHE_SLOTS];
-        }
-        self.level0_no_record[index] = true;
-    }
-
-    /// Whether slot `index` was classified without a predictor record (K row 6).
-    #[cfg(feature = "level0-bound")]
-    pub(crate) fn level0_bound_is_no_record(&self, index: usize) -> bool {
-        self.level0_no_record.get(index).copied().unwrap_or(false)
     }
 
     /// The `Level0` mode's summary byte of slot `index` (ADR-022 B.1), the parallel arrays
@@ -410,6 +380,17 @@ impl MethodCache {
         use crate::level0::{SUMMARY_CANDIDATE, SUMMARY_SUPPRESSED};
         if let Some(byte) = self.level0.get_mut(index) {
             *byte = (*byte & !SUMMARY_SUPPRESSED) | SUMMARY_CANDIDATE;
+        }
+    }
+
+    /// Ends slot `index`'s candidacy until its entry is filled again (slice WS-K69):
+    /// `SUMMARY_CANDIDATE` and `SUMMARY_SUPPRESSED` cleared — the method's suppression lasts
+    /// until it changes, as [`level0_follow`](Self::level0_follow) makes it for `Some(true)`.
+    #[inline]
+    pub(crate) fn level0_last(&mut self, index: usize) {
+        use crate::level0::{SUMMARY_CANDIDATE, SUMMARY_SUPPRESSED};
+        if let Some(byte) = self.level0.get_mut(index) {
+            *byte &= !(SUMMARY_CANDIDATE | SUMMARY_SUPPRESSED);
         }
     }
 }
@@ -712,14 +693,6 @@ impl Interpreter {
                 let mut byte = self.cache.level0_byte(index);
                 if byte == crate::level0::SUMMARY_UNKNOWN {
                     byte = self.level0_classify(heap, method, selector, key, index);
-                }
-                // ADR-029 K row 6 (`level0-bound`): a send of a candidate method left without a
-                // predictor record is a candidacy lost.
-                #[cfg(feature = "level0-bound")]
-                if byte & crate::level0::SUMMARY_CONSIDER == 0
-                    && self.cache.level0_bound_is_no_record(index)
-                {
-                    crate::level0_bound::no_record_send();
                 }
                 if byte & crate::level0::SUMMARY_CONSIDER != 0
                     && let Some(step) = self.level0_candidacy(

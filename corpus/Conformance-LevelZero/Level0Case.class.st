@@ -20,7 +20,10 @@ operation captures the test case — and adds what speculation needs:
   did until then, no longer forgets it. It then waits until every actor is idle
   (waitForIdleActors), so that no turn an earlier operation started — which speculates under the
   flag too — lies among the test's passes (WS-L1.2 and WS-D8.2's gate rehearsal each met the
-  SystemChangeNotifier's turns of the epoch's two changes there).
+  SystemChangeNotifier's turns of the epoch's two changes there). Since slice WS-K69 a method is
+  suppressed by its own lessons alone: until then two lessons of other methods in its predictor
+  set — the harness's own sends teach some after the reset — left it no candidate at some class
+  counts, and seven of this package's scripted tests waited for ever at 654 classes.
 - The counts (N.1): the record RuntimeDiagnostics levelZero is read directly — a Diagnostics
   primitive, a barrier that resolves the reader's live attempts first (E.1 row 12) — around the
   operation a test measures, and delta:from:to: tells a count's growth by its field's name

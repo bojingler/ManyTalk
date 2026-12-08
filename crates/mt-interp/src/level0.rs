@@ -67,9 +67,12 @@
 //!   without their cleanups and records the cause in the boundary's phase; the helper's loop
 //!   (`Executor::run_level0_attempt`) discards the chunks and publishes the drop.
 //! - **The predictor** (H.2): per worker, two-way sets of records keyed by the class index and the
-//!   identity hashes of the selector and the method — stable across collections — and the code
-//!   epoch, a record with a history never giving its way to another method (a method without a
-//!   record is no candidate on that worker); suppression after
+//!   identity hashes of the selector and the method — stable across collections — (and the code
+//!   epoch until slice WS-L2.3); since slice WS-K69 a method that may be a candidate always gets
+//!   a record, a full set giving the way of a record unused since the set's last eviction, else
+//!   of the one that keeps least alone, the evicted lesson published to the workers' shared
+//!   table (until then a record with a history never gave its way, and a method without a
+//!   record was no candidate on that worker); suppression after
 //!   the first drop of any cause or after [`LEVEL0_ZERO_OVERLAP`] consecutive zero-overlap
 //!   observations (the owner helped or waited, or the attempt was shorter than
 //!   [`LEVEL0_FLOOR_NS`]) for the next 2^k candidacies, k from 1 to [`LEVEL0_BACKOFF_MAX`], then
@@ -204,7 +207,7 @@ use mt_process::{
 };
 use mt_sched::{Level0Reach, Reach};
 
-use crate::level0_predictor::{Lesson, LessonKey, SiteKey};
+use crate::level0_predictor::{Lesson, LessonKey, PredictorRecord, SiteKey};
 #[cfg(feature = "level0-stats")]
 use crate::level0_stats::Refusal;
 use crate::primitives::{PrimCall, PrimResult};
@@ -882,6 +885,44 @@ pub(crate) fn level0_guard_cause(entry: &crate::PrimitiveEntry) -> DropCause {
     }
 }
 
+/// Whether a method whose static summary is `summary` may be a candidate (C.1 items 1 and 4, B.3,
+/// H.2): one that may speculate, with a loop or at least [`LEVEL0_ELIGIBLE_SENDS`] sends (a short
+/// straight-line method cannot repay a wake).
+fn level0_eligible(summary: Candidacy) -> bool {
+    summary.may_speculate()
+        && (summary.has(Candidacy::HAS_LOOP) || summary.sends() >= LEVEL0_ELIGIBLE_SENDS)
+}
+
+/// The summary a record placed at a candidacy carries (slice WS-K69): what the method cache
+/// entry's `byte`, which names a candidate, says of the method — eligible, and
+/// [`Candidacy::NO_RECEIVER_READ`] as the byte has it — rather than the full summary, which a
+/// classification walks the method's bytecodes for. Only a classification reads a record's
+/// summary, to make the byte again, and from this one it makes the byte the full summary makes,
+/// so a candidacy whose record has gone places it afresh without a second walk.
+fn level0_summary_of_byte(byte: u8) -> Candidacy {
+    let mut bits = Candidacy::NO_MANAGED_STORE
+        | Candidacy::NO_THIS_CONTEXT
+        | Candidacy::PRIMITIVE_OK
+        | Candidacy::HAS_LOOP;
+    if byte & SUMMARY_NO_RECEIVER_READ != 0 {
+        bits |= Candidacy::NO_RECEIVER_READ;
+    }
+    Candidacy::from_bits(bits)
+}
+
+/// The predictor's say on a candidacy (H.2; slice WS-K69's [`Interpreter::level0_say`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Level0Say {
+    /// No record — its set full — and the method's shared lesson lasts: suppressed until the
+    /// method changes.
+    Lasting,
+    /// Record `at` suppresses the send: until the method changes (`forever`) or for the
+    /// candidacies its countdown has left, now one fewer.
+    Suppressed { at: usize, forever: bool },
+    /// Record `at` lets the send through; `sites`: a site of the method has a lesson.
+    Go { at: usize, sites: bool },
+}
+
 impl Interpreter {
     // -----------------------------------------------------------------------------------------
     // The Level0 mode: candidacy and the issue (C.1, C.3)
@@ -915,36 +956,28 @@ impl Interpreter {
                 .map(|at| (at, predictor.records[at].summary))
         };
         let (summary, at) = match known {
-            Some((at, bits)) => (Candidacy::from_bits(bits), Some(at)),
+            Some((at, bits)) => {
+                // ADR-028 J.4 item 3 (slice WS-L2.3): what the other workers learnt of the
+                // method, merged into this worker's record at its classification — off the
+                // send's path. The record is used (slice WS-K69's second chance).
+                self.level0_adopt(at);
+                self.level0.as_mut().expect("allocated above").records[at].used = true;
+                (Candidacy::from_bits(bits), Some(at))
+            }
             None => {
-                // B.1: the summary computed at the first consideration on this worker.
+                // B.1: the summary computed at the first consideration on this worker; the
+                // placement merges the shared lesson (slice WS-K69: read first).
                 let summary = self.level0_summary(heap, method);
-                let predictor = self.level0.as_mut().expect("allocated above");
-                let placed = predictor.place(class, selector_hash, method_hash, summary.bits());
+                let placed = self.level0_place(heap, method, class, selector_hash, summary);
                 (summary, placed)
             }
         };
-        // ADR-029 K row 6 (`level0-bound`): a candidate method without a record (both ways of
-        // its set keep another method's history): the census's count of what that costs.
-        #[cfg(feature = "level0-bound")]
-        if at.is_none()
-            && summary.may_speculate()
-            && (summary.has(Candidacy::HAS_LOOP) || summary.sends() >= LEVEL0_ELIGIBLE_SENDS)
-        {
-            crate::level0_bound::no_record_classified();
-            self.cache.level0_bound_no_record(index);
-        }
-        // ADR-028 J.4 item 3 (slice WS-L2.3): what the other workers learnt of the method,
-        // merged into this worker's record at its classification — off the send's path.
-        if let Some(at) = at {
-            self.level0_adopt(at);
-        }
-        // C.1 items 1 and 4 (B.3, H.2): the static summary and the cost hint, and a record of
-        // the method's history on this worker (H.2: a method the predictor cannot follow is not
-        // tried) — and what that record's history says (slice WS-L1.2).
-        let candidate = at.is_some()
-            && summary.may_speculate()
-            && (summary.has(Candidacy::HAS_LOOP) || summary.sends() >= LEVEL0_ELIGIBLE_SENDS);
+        // C.1 items 1 and 4 (B.3, H.2): the static summary and the cost hint — a method that
+        // passes them has a record since slice WS-K69 (ADR-029 K row 6's replacement rule; one
+        // the predictor could not follow was never tried before) but where its shared lesson
+        // lasts and its set is full, the byte then showing neither bit as for a lasting record
+        // — and what that record's history says (slice WS-L1.2).
+        let candidate = level0_eligible(summary) && at.is_some();
         let mut byte = SUMMARY_KNOWN;
         if candidate && let Some(at) = at {
             let record = &self.level0.as_ref().expect("allocated above").records[at];
@@ -999,16 +1032,24 @@ impl Interpreter {
                 s.suppressed += 1;
             });
         }
-        self.level0_countdown(process, index);
+        self.level0_countdown(process, index, class, heap.ident_hash(method));
         None
     }
 
     /// One candidacy of a method under the predictor's back-off (H.2; slice WS-L1.2): counted as a
     /// candidacy the predictor suppressed, without the predictor's lookup — the record is the one
-    /// the cache's slot `index` names, which, having a history, keeps its way —, its countdown one
-    /// shorter; at its end the entry is a candidate again ([`SUMMARY_CANDIDATE`]). Inside
-    /// `withoutLevelZeroDo:` nothing is counted (candidacy is off).
-    fn level0_countdown(&mut self, process: &Process, index: usize) {
+    /// the cache's slot `index` names —, its countdown one shorter; at its end the entry is a
+    /// candidate again ([`SUMMARY_CANDIDATE`]). Since slice WS-K69 a record with a history may
+    /// give its way to another method (ADR-022 H.2 as amended,
+    /// [`Predictor::place_evicting`]), so the record is the method's only when it is still the
+    /// one of class index `class` and of the method whose identity hash is `method_hash`
+    /// ([`PredictorRecord::is_for`]): else nothing of the other method's record changes and the
+    /// entry is a candidate again, its countdown gone with its record — its next candidacy
+    /// places it afresh with the workers' shared lesson, from the byte's verdict (no bytecode
+    /// walk). A record found lasting — the method placed again in the same way with a lasting
+    /// lesson — ends the entry's candidacy (neither bit), as `MethodCache::level0_follow`
+    /// does. Inside `withoutLevelZeroDo:` nothing is counted (candidacy is off).
+    fn level0_countdown(&mut self, process: &Process, index: usize, class: u32, method_hash: u32) {
         if process.level0_off != 0 {
             return;
         }
@@ -1020,8 +1061,17 @@ impl Interpreter {
             return;
         };
         let record = &mut predictor.records[at % PREDICTOR_ENTRIES];
+        if !record.is_for(class, method_hash) {
+            self.cache.level0_unsuppress(index);
+            return;
+        }
+        record.used = true;
+        if record.forever {
+            self.cache.level0_last(index);
+            return;
+        }
         record.skip = record.skip.saturating_sub(1);
-        if record.skip == 0 && !record.forever {
+        if record.skip == 0 {
             self.cache.level0_unsuppress(index);
         }
     }
@@ -1055,36 +1105,27 @@ impl Interpreter {
             return None;
         }
         let worker = self.worker;
-        let counters = self.world.level0_counters().worker(worker);
-        bump(&counters.candidates);
+        bump(&self.world.level0_counters().worker(worker).candidates);
         #[cfg(feature = "level0-stats")]
         self.level0_stat(heap, method, |s| s.candidates += 1);
-        // H.2: the predictor's say, from this worker's record of the method — none left (its
-        // way given to another method since the entry was classified) is a no. The byte follows
-        // the record's suppression since slice WS-L1.2; a record found suppressed here (it never
-        // is but through a lesson that found the entry another method's) sets the byte.
+        // H.2: the predictor's say, from this worker's record of the method (`level0_say`). The
+        // byte follows the record's suppression since slice WS-L1.2; a record found suppressed
+        // here (through a lesson that found the entry another method's, or a record placed afresh
+        // with a lasting lesson) sets the byte.
         let epoch = self.code_epoch();
         let selector_hash = heap.ident_hash(selector);
         let method_hash = heap.ident_hash(method);
-        let (at, sites) = {
-            let world = &self.world;
-            let predictor = self.level0.get_or_insert_with(|| {
-                Box::new(Predictor::new(world.level0_lessons().generation()))
-            });
-            let Some(at) = predictor.find(class, selector_hash, method_hash) else {
-                // ADR-029 K row 6 (`level0-bound`): the record has gone since the classification.
-                #[cfg(feature = "level0-bound")]
-                crate::level0_bound::no_record_consider();
-                bump(&counters.suppressed);
-                #[cfg(feature = "level0-stats")]
-                self.level0_stat(heap, method, |s| s.suppressed += 1);
-                return None;
-            };
-            let record = &mut predictor.records[at];
-            if record.forever || record.skip > 0 {
-                record.skip = record.skip.saturating_sub(1);
-                let forever = record.forever;
-                bump(&counters.suppressed);
+        let (say, evicted) = self.level0_say(class, selector_hash, method_hash, byte);
+        #[cfg(feature = "level0-stats")]
+        if evicted {
+            self.level0_stat(heap, method, |s| s.evictions += 1);
+        }
+        #[cfg(not(feature = "level0-stats"))]
+        let _ = evicted;
+        let (at, sites) = match say {
+            Level0Say::Go { at, sites } => (at, sites),
+            Level0Say::Suppressed { at, forever } => {
+                bump(&self.world.level0_counters().worker(worker).suppressed);
                 let set = crate::send::MethodCache::set_of_slot(index);
                 self.cache
                     .level0_follow(set, class, method, epoch, at, Some(forever));
@@ -1092,7 +1133,13 @@ impl Interpreter {
                 self.level0_stat(heap, method, |s| s.suppressed += 1);
                 return None;
             }
-            (at, record.sites)
+            Level0Say::Lasting => {
+                bump(&self.world.level0_counters().worker(worker).suppressed);
+                self.cache.level0_last(index);
+                #[cfg(feature = "level0-stats")]
+                self.level0_stat(heap, method, |s| s.suppressed += 1);
+                return None;
+            }
         };
         let summary = if byte & SUMMARY_NO_RECEIVER_READ != 0 {
             Candidacy::from_bits(Candidacy::NO_RECEIVER_READ)
@@ -1935,7 +1982,10 @@ impl Interpreter {
     /// WS-SC1: the way this worker's cache gave it, which need not be the issuing worker's).
     /// Since slice WS-L2.3 (ADR-028 J.4 item 3) the lesson builds on the workers' shared lesson
     /// of the method, merged in first, and a lesson that changes the record is published to the
-    /// shared table.
+    /// shared table. Since slice WS-K69 an observation evicts no record: a worker that keeps no
+    /// record of the method makes one in a free way only (`level0_observer_record`; an overlap,
+    /// which only ends a run, in none), and else learns on the shared lesson alone
+    /// (`level0_apply`).
     fn level0_learn(&mut self, heap: &Heap, table: &Level0Table, slot: u8, zero: Option<bool>) {
         let (method, class, selector_hash, cache_set) = table.with_issue(slot, |issue| {
             (
@@ -1949,42 +1999,83 @@ impl Interpreter {
             return;
         }
         let epoch = self.code_epoch();
-        let Some(at) = self.level0_record_of(heap, method, class, selector_hash) else {
-            return;
-        };
-        // ADR-028 J.4 item 3 (slice WS-L2.3): the lesson builds on what every worker learnt.
-        self.level0_adopt(at);
-        let predictor = self.level0.as_mut().expect("found or placed above");
-        let record = &mut predictor.records[at];
-        let taught = record.lesson();
-        let before = record.suppression();
-        #[cfg(feature = "level0-stats")]
-        let lesson = (record.k, record.forever);
-        match zero {
-            None => record.back_off(LEVEL0_DROP_BACKOFF_MAX),
-            Some(true) => {
-                record.zero += 1;
-                if record.zero >= LEVEL0_ZERO_OVERLAP {
-                    record.back_off(LEVEL0_BACKOFF_MAX);
-                }
-            }
-            Some(false) => record.zero = 0,
-        }
-        let after = record.suppression();
-        let changed = record.lesson() != taught;
-        #[cfg(feature = "level0-stats")]
-        let lengthened = lesson != (record.k, record.forever);
-        if after != before {
+        let method_hash = heap.ident_hash(method);
+        let at =
+            self.level0_observer_record(heap, method, class, selector_hash, zero != Some(false));
+        let (before, after, _lengthened) =
+            self.level0_apply(at, class, selector_hash, method_hash, zero);
+        if let Some(at) = at
+            && after != before
+        {
             self.cache
                 .level0_follow(cache_set, class, method, epoch, at, after);
         }
-        if changed {
-            self.level0_publish(at);
-        }
         #[cfg(feature = "level0-stats")]
-        if lengthened {
+        if _lengthened {
             self.level0_stat(heap, method, |s| s.backoffs += 1);
         }
+    }
+
+    /// The lesson `zero` (as [`level0_learn`](Self::level0_learn) takes it) of the method whose
+    /// identity hash is `method_hash`, sent as the selector whose identity hash is
+    /// `selector_hash` to class index `class`, learnt on its record `at` — the workers' shared
+    /// lesson merged in first (ADR-028 J.4 item 3) — or, for a worker that keeps no record of it
+    /// (slice WS-K69), on the shared lesson alone, its zero-overlap run included. Publishes what
+    /// changed: a record's exponent, lasting bit or sites' bit (its run reaches the shared table
+    /// at its eviction) and an overlap that ends a run the table holds, or, without a record,
+    /// the whole lesson. Answers the record's suppression
+    /// before and after and whether the lesson lengthened the back-off (`level0-stats`).
+    fn level0_apply(
+        &mut self,
+        at: Option<usize>,
+        class: u32,
+        selector_hash: u32,
+        method_hash: u32,
+        zero: Option<bool>,
+    ) -> (Option<bool>, Option<bool>, bool) {
+        let world = &self.world;
+        let predictor = self
+            .level0
+            .get_or_insert_with(|| Box::new(Predictor::new(world.level0_lessons().generation())));
+        let key = LessonKey::method(class, selector_hash, method_hash);
+        let shared = world.level0_lessons().lesson(key, predictor.generation);
+        let mut record = match at {
+            Some(at) => {
+                let mut record = predictor.records[at];
+                record.adopt(shared);
+                record.used = true;
+                record
+            }
+            None => {
+                let mut record = PredictorRecord::fresh(class, selector_hash, method_hash, 0);
+                record.adopt_fresh(shared);
+                record
+            }
+        };
+        let taught = record.lesson();
+        let before = record.suppression();
+        let back_off = (record.k, record.forever);
+        record.learn(zero);
+        let after = record.suppression();
+        let lengthened = back_off != (record.k, record.forever);
+        let lesson = record.lesson();
+        let publish = match at {
+            Some(at) => {
+                predictor.records[at] = record;
+                // An overlap ends the shared run too (the re-review of ff2c0495): a record
+                // without a history gives its way without publishing, and a run left in the
+                // table would come back at the method's next placement.
+                lesson.without_run() != taught.without_run()
+                    || (zero == Some(false) && shared.zero != 0)
+            }
+            None => lesson != taught,
+        };
+        if publish {
+            world
+                .level0_lessons()
+                .teach(key, lesson, predictor.generation);
+        }
+        (before, after, lengthened)
     }
 
     /// This worker's predictor (ADR-022 H.2), allocated at its first use under the shared
@@ -1995,26 +2086,193 @@ impl Interpreter {
             .get_or_insert_with(|| Box::new(Predictor::new(world.level0_lessons().generation())))
     }
 
-    /// The index of this worker's record of `method` sent as the selector whose identity hash is
-    /// `selector_hash` to an instance of class index `class`: found, or placed fresh with the
-    /// method's summary (B.1); `None` when both ways of its set keep another method's history.
-    fn level0_record_of(
+    /// The index of an observing worker's record of `method` sent as the selector whose identity
+    /// hash is `selector_hash` to an instance of class index `class` (an outcome's lesson, a
+    /// site's lesson): found, or with `place` placed fresh with the method's summary (B.1) in a
+    /// free way of its set, the shared lesson merged in; `None` when its set has none (slice
+    /// WS-K69: an observation evicts no record — the observing worker need not send the method,
+    /// and the lesson reaches the shared table without a record, `level0_apply`). The summary
+    /// is computed only for a way to place it in.
+    fn level0_observer_record(
         &mut self,
         heap: &Heap,
         method: Oop,
         class: u32,
         selector_hash: u32,
+        place: bool,
     ) -> Option<usize> {
         let method_hash = heap.ident_hash(method);
-        if let Some(at) = self
-            .level0_predictor()
-            .find(class, selector_hash, method_hash)
-        {
+        let predictor = self.level0_predictor();
+        if let Some(at) = predictor.find(class, selector_hash, method_hash) {
             return Some(at);
         }
+        if !place
+            || predictor
+                .free_way(class, selector_hash, method_hash)
+                .is_none()
+        {
+            return None;
+        }
         let summary = self.level0_summary(heap, method);
-        self.level0_predictor()
-            .place(class, selector_hash, method_hash, summary.bits())
+        self.level0_place_keyed(class, selector_hash, method_hash, summary, false)
+            .0
+    }
+
+    /// Places a fresh record of `method`, whose static summary is `summary`, at its
+    /// classification ([`level0_place_keyed`](Self::level0_place_keyed), evicting), the
+    /// eviction counted as the placed method's by the measuring build `level0-stats`.
+    fn level0_place(
+        &mut self,
+        heap: &Heap,
+        method: Oop,
+        class: u32,
+        selector_hash: u32,
+        summary: Candidacy,
+    ) -> Option<usize> {
+        let method_hash = heap.ident_hash(method);
+        let (at, evicted) =
+            self.level0_place_keyed(class, selector_hash, method_hash, summary, true);
+        #[cfg(feature = "level0-stats")]
+        if evicted {
+            self.level0_stat(heap, method, |s| s.evictions += 1);
+        }
+        #[cfg(not(feature = "level0-stats"))]
+        let _ = evicted;
+        at
+    }
+
+    /// Places a fresh record of the method whose identity hash is `method_hash` and whose static
+    /// summary is `summary`, sent as the selector whose identity hash is `selector_hash` to
+    /// class index `class` (ADR-022 H.2 as slice WS-K69 amends it; ADR-029 K row 6's replacement
+    /// rule), and merges the workers' shared lesson of it in — read first, its zero-overlap run
+    /// included ([`PredictorRecord::adopt_fresh`]). With `evict`, a method that may be a
+    /// candidate (C.1 items 1 and 4) whose shared lesson does not last is placed always, a full
+    /// set giving the way that comes first in [`PredictorRecord::eviction_order`]
+    /// ([`Predictor::place_evicting`]) and the evicted record's lesson, its run included,
+    /// published for its method's next placement; until the slice a set whose two ways kept
+    /// other methods' histories left the method without a record, no candidate on this worker.
+    /// Any other placement takes a free way only ([`Predictor::place`]): a method that may
+    /// never be a candidate (its record keeps nothing but the summary), one whose shared lesson
+    /// lasts (its byte shows neither bit without a record), and an observing worker's. Answers
+    /// the record's index and whether a record was evicted.
+    fn level0_place_keyed(
+        &mut self,
+        class: u32,
+        selector_hash: u32,
+        method_hash: u32,
+        summary: Candidacy,
+        evict: bool,
+    ) -> (Option<usize>, bool) {
+        let world = &self.world;
+        let predictor = self
+            .level0
+            .get_or_insert_with(|| Box::new(Predictor::new(world.level0_lessons().generation())));
+        let lessons = world.level0_lessons();
+        let generation = predictor.generation;
+        let lesson = lessons.lesson(
+            LessonKey::method(class, selector_hash, method_hash),
+            generation,
+        );
+        let (at, evicted) = if evict && level0_eligible(summary) && !lesson.lasting {
+            let (at, evicted) =
+                predictor.place_evicting(class, selector_hash, method_hash, summary.bits());
+            if let Some(evicted) = evicted {
+                lessons.teach(
+                    LessonKey::method(evicted.class, evicted.selector, evicted.method),
+                    evicted.lesson(),
+                    generation,
+                );
+            }
+            (Some(at), evicted.is_some())
+        } else {
+            (
+                predictor.place(class, selector_hash, method_hash, summary.bits()),
+                false,
+            )
+        };
+        if let Some(at) = at {
+            predictor.records[at].adopt_fresh(lesson);
+        }
+        (at, evicted)
+    }
+
+    /// The predictor's say on a candidacy of the method whose identity hash is `method_hash`,
+    /// sent as the selector whose identity hash is `selector_hash` to class index `class`, its
+    /// method cache entry's byte `byte` naming a candidate (H.2): this worker's record of it,
+    /// used (slice WS-K69's second chance), suppresses the send — its countdown one shorter —
+    /// or lets it through. A record gone since the entry was classified — its way given to
+    /// another method (ADR-029 K row 6's case (b)) — is placed afresh with the workers' shared
+    /// lesson, as a classification does but from the byte's verdict
+    /// ([`level0_summary_of_byte`]: no bytecode walk on the send's path); until slice WS-K69 the
+    /// send ran inline until the entry was filled again. Without a way for it — its shared
+    /// lesson lasting, its set full — the say is [`Level0Say::Lasting`]. Answers the say and
+    /// whether a record was evicted.
+    pub(crate) fn level0_say(
+        &mut self,
+        class: u32,
+        selector_hash: u32,
+        method_hash: u32,
+        byte: u8,
+    ) -> (Level0Say, bool) {
+        let found = self
+            .level0_predictor()
+            .find(class, selector_hash, method_hash);
+        let (at, evicted) = match found {
+            Some(at) => (at, false),
+            None => {
+                // ADR-029 K row 6 (`level0-bound`): the record has gone since the classification.
+                #[cfg(feature = "level0-bound")]
+                crate::level0_bound::no_record_consider();
+                let summary = level0_summary_of_byte(byte);
+                match self.level0_place_keyed(class, selector_hash, method_hash, summary, true) {
+                    (Some(at), evicted) => (at, evicted),
+                    (None, evicted) => return (Level0Say::Lasting, evicted),
+                }
+            }
+        };
+        let record = &mut self.level0.as_mut().expect("found or placed above").records[at];
+        record.used = true;
+        let say = if record.forever || record.skip > 0 {
+            record.skip = record.skip.saturating_sub(1);
+            Level0Say::Suppressed {
+                at,
+                forever: record.forever,
+            }
+        } else {
+            Level0Say::Go {
+                at,
+                sites: record.sites,
+            }
+        };
+        (say, evicted)
+    }
+
+    /// Fills both ways of the predictor set of `selector` sent to an instance of `class`, a class
+    /// object, with records of two made-up methods — other classes' and selectors' keys of the
+    /// same set — that keep a countdown, 2 candidacies after one lesson each, as other methods'
+    /// lessons can (a test's: slice WS-K69's test of ADR-022 H.2's replacement rule, which
+    /// places the method all the same; until the slice a method of a full set got no record and
+    /// was no candidate, which made its candidacy depend on the class table's size). Answers the
+    /// set's first record.
+    #[doc(hidden)]
+    pub fn level0_crowd_predictor_set(
+        &mut self,
+        heap: &Heap,
+        class: Oop,
+        selector: Oop,
+    ) -> Result<usize, VmError> {
+        let class = self.class_index_of_class(heap, class)?.get();
+        let set = Predictor::set(class, heap.ident_hash(selector));
+        let predictor = self.level0_predictor();
+        let mut others = (1..u32::MAX)
+            .map(|other| (class ^ other, other))
+            .filter(|&(c, s)| Predictor::set(c, s) == set);
+        for method in [1, 2] {
+            let (other_class, other_selector) = others.next().expect("keys of the set");
+            let (at, _) = predictor.place_evicting(other_class, other_selector, method, 0);
+            predictor.records[at].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        }
+        Ok(set)
     }
 
     /// Merges the workers' shared lesson of record `at`'s method into it (ADR-028 J.4 item 3;
@@ -2107,12 +2365,34 @@ impl Interpreter {
             code,
             pc,
         };
-        if let Some(at) = self.level0_record_of(heap, method, class, selector_hash) {
-            self.level0_adopt(at);
-            let predictor = self.level0.as_deref_mut().expect("found or placed above");
-            if !predictor.records[at].sites {
-                predictor.records[at].sites = true;
-                self.level0_publish(at);
+        // The method's sites' bit: on its record, found or placed in a free way, or on its
+        // shared lesson alone (slice WS-K69: an observation evicts no record).
+        let at = self.level0_observer_record(heap, method, class, selector_hash, true);
+        {
+            let world = &self.world;
+            let predictor = self.level0.as_deref_mut().expect("allocated above");
+            let lesson_key = LessonKey::method(class, selector_hash, key.method);
+            let shared = world
+                .level0_lessons()
+                .lesson(lesson_key, predictor.generation);
+            let mut record = match at {
+                Some(at) => predictor.records[at],
+                None => PredictorRecord::fresh(class, selector_hash, key.method, 0),
+            };
+            if at.is_some() {
+                record.adopt(shared);
+                record.used = true;
+            } else {
+                record.adopt_fresh(shared);
+            }
+            if !record.sites {
+                record.sites = true;
+                world
+                    .level0_lessons()
+                    .teach(lesson_key, record.lesson(), predictor.generation);
+            }
+            if let Some(at) = at {
+                predictor.records[at] = record;
             }
         }
         let world = &self.world;
@@ -3124,6 +3404,297 @@ mod tests {
             None,
             "the shared table was emptied"
         );
+    }
+
+    /// An interpreter of a small heap and a process for the predictor's unit tests.
+    fn predictor_bench(heap: &Heap) -> (Interpreter, Process) {
+        let interp = Interpreter::new(heap);
+        let process = Process::new(
+            7,
+            Oop::NULL,
+            mt_authority::AuthorityContext::unbound(SHELL_PRINCIPAL),
+        );
+        (interp, process)
+    }
+
+    fn small_heap() -> Heap {
+        Heap::new(mt_heap::HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..mt_heap::HeapConfig::default()
+        })
+    }
+
+    /// Selectors whose sends to class index `class` meet `selector`'s in one predictor set.
+    fn same_set(class: u32, selector: u32, n: usize) -> Vec<u32> {
+        let set = Predictor::set(class, selector);
+        (0..1_000_000)
+            .filter(|&s| s != selector && Predictor::set(class, s) == set)
+            .take(n)
+            .collect()
+    }
+
+    fn records(interp: &mut Interpreter) -> &mut [PredictorRecord] {
+        &mut interp.level0.as_mut().expect("kept").records
+    }
+
+    /// The byte of an eligible method's entry classified a candidate.
+    const CANDIDATE_BYTE: u8 = SUMMARY_KNOWN | SUMMARY_CANDIDATE;
+
+    #[test]
+    fn a_countdown_on_a_slot_whose_record_went_to_another_method_leaves_that_record_alone() {
+        // ADR-022 H.2 as slice WS-K69 amends it: a record with a history may give its way to a
+        // new method (`Predictor::place_evicting`), while the cache slot that counts the evicted
+        // method's back-off down still names the way. A countdown checks the record's class and
+        // method: its own record counts down and, at the end, makes the slot a candidate again;
+        // another method's record is left as it is and the slot is a candidate again at once,
+        // its countdown gone with its record (its next candidacy places it afresh). A record
+        // found lasting ends the slot's candidacy (the review's note 4: the slot stayed
+        // suppressed for good before). Each is a suppressed candidacy.
+        let heap = small_heap();
+        let (mut interp, process) = predictor_bench(&heap);
+        let (class, selector) = (3, 41);
+        let same = same_set(class, selector, 2);
+        let (other, third) = (same[0], same[1]);
+        let at = interp
+            .level0_predictor()
+            .place(class, selector, 100, 7)
+            .expect("a way");
+        let b = interp
+            .level0_predictor()
+            .place(class, other, 200, 7)
+            .expect("the other way");
+        records(&mut interp)[at].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        let index = 7;
+        assert_eq!(interp.cache.level0_byte(index), SUMMARY_UNKNOWN);
+        let suppressed = SUMMARY_KNOWN | SUMMARY_SUPPRESSED;
+        interp.cache.set_level0_byte(index, suppressed, at);
+        interp.level0_countdown(&process, index, class, 100);
+        assert_eq!(records(&mut interp)[at].skip, 1);
+        assert_eq!(interp.cache.level0_byte(index), suppressed);
+        interp.level0_countdown(&process, index, class, 100);
+        assert_eq!(
+            interp.cache.level0_byte(index),
+            CANDIDATE_BYTE,
+            "the countdown over"
+        );
+        // A second lesson (4 candidacies) and b's three (8): then a third method of the set evicts
+        // the shorter countdown, the slot's, and learns a lesson of its own.
+        records(&mut interp)[at].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        for _ in 0..3 {
+            records(&mut interp)[b].back_off(LEVEL0_BACKOFF_MAX);
+        }
+        interp.cache.set_level0_byte(index, suppressed, at);
+        let (c, evicted) = interp
+            .level0_predictor()
+            .place_evicting(class, third, 300, 7);
+        assert_eq!(
+            (c, evicted.is_some()),
+            (at, true),
+            "the slot's way, its countdown the shorter"
+        );
+        records(&mut interp)[c].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        let before = records(&mut interp)[c];
+        interp.level0_countdown(&process, index, class, 100);
+        assert_eq!(
+            records(&mut interp)[c],
+            before,
+            "the other method's record unchanged"
+        );
+        assert_eq!(
+            interp.cache.level0_byte(index),
+            CANDIDATE_BYTE,
+            "a candidate again, its countdown gone"
+        );
+        // The method placed again in that way with a lasting lesson, its slot suppressed still:
+        // the countdown ends the slot's candidacy.
+        let lasting = interp
+            .level0_predictor()
+            .place(class, selector, 100, 7)
+            .map(|_| ());
+        assert_eq!(lasting, None, "no free way: c and b keep histories");
+        records(&mut interp)[c] = PredictorRecord::fresh(class, selector, 100, 7);
+        records(&mut interp)[c].forever = true;
+        interp.cache.set_level0_byte(index, suppressed, c);
+        interp.level0_countdown(&process, index, class, 100);
+        assert_eq!(
+            interp.cache.level0_byte(index),
+            SUMMARY_KNOWN,
+            "neither bit: suppressed until the method changes"
+        );
+        let snapshot = interp.world.level0_counters().snapshot();
+        assert_eq!(
+            (snapshot[0], snapshot[12]),
+            (4, 4),
+            "four suppressed candidacies"
+        );
+    }
+
+    #[test]
+    fn three_zero_overlap_methods_whose_sends_meet_in_one_set_each_reach_a_lasting_suppression() {
+        // The review of 69685983, finding 1b: three live methods whose sends meet in one
+        // two-way set evict each other's records, and an evicted record's zero-overlap run was
+        // lost with it, so none of them ever reached LEVEL0_ZERO_OVERLAP observations in a row:
+        // never suppressed, an eviction at nearly every candidacy. Since slice WS-K69 the run
+        // goes to the shared table with the evicted record's lesson (and with a lesson learnt
+        // without a record), and a placement merges it back, so each method's own observations
+        // add up: each reaches a lasting suppression after at most LEVEL0_ZERO_OVERLAP ×
+        // (LEVEL0_BACKOFF_MAX + 1) = 44 zero-overlap attempts — the bound without evictions; an
+        // eviction loses the countdown alone, so the attempts come sooner, not more of them —,
+        // after which no candidacy of them evicts. Each round issues the three — the say of
+        // `level0_consider` — before observing them, so an observation may find its record gone
+        // (`level0_apply` without a record).
+        let heap = small_heap();
+        let (mut interp, _) = predictor_bench(&heap);
+        let class = 3;
+        let mut selectors = vec![41];
+        selectors.extend(same_set(class, 41, 2));
+        let methods: Vec<(u32, u32)> = selectors.iter().map(|&s| (s, s * 10)).collect();
+        let bound = u32::from(LEVEL0_ZERO_OVERLAP) * (u32::from(LEVEL0_BACKOFF_MAX) + 1);
+        let mut attempts = [0u32; 3];
+        let mut evictions = [0u32; 3];
+        let mut late_evictions = 0;
+        for round in 0..6000 {
+            let mut issued = Vec::new();
+            for (m, &(selector, method)) in methods.iter().enumerate() {
+                let (say, evicted) = interp.level0_say(class, selector, method, CANDIDATE_BYTE);
+                evictions[m] += u32::from(evicted);
+                if round >= 5000 {
+                    late_evictions += u32::from(evicted);
+                }
+                if let Level0Say::Go { .. } = say {
+                    attempts[m] += 1;
+                    issued.push(m);
+                }
+            }
+            for m in issued {
+                let (selector, method) = methods[m];
+                let at = interp.level0_predictor().find(class, selector, method);
+                let _ = interp.level0_apply(at, class, selector, method, Some(true));
+            }
+        }
+        let generation = interp.level0_predictor().generation;
+        for (m, &(selector, method)) in methods.iter().enumerate() {
+            let lesson = interp
+                .world
+                .level0_lessons()
+                .lesson(LessonKey::method(class, selector, method), generation);
+            assert!(
+                lesson.lasting,
+                "method {m}: a lasting suppression ({attempts:?} attempts)"
+            );
+            assert!(
+                attempts[m] <= bound,
+                "method {m}: {} attempts, at most {bound}",
+                attempts[m]
+            );
+        }
+        assert!(
+            evictions.iter().sum::<u32>() > 0,
+            "the three did evict each other"
+        );
+        assert_eq!(late_evictions, 0, "no eviction once all three last");
+    }
+
+    #[test]
+    fn an_overlap_ends_the_shared_run_so_that_a_placement_does_not_bring_it_back() {
+        // The re-review of ff2c0495, finding 1: a record that adopted a shared run of 3 sees an
+        // overlap, which ends its run on this worker. A record without a history gives its way
+        // without publishing, so the overlap publishes the end of the run too; else the method's
+        // next placement adopted the run of 3 again, and its next zero-overlap observation
+        // backed it off at once.
+        let heap = small_heap();
+        let (mut interp, _) = predictor_bench(&heap);
+        let (class, selector, method) = (3, 41, 100);
+        let generation = interp.level0_predictor().generation;
+        let key = LessonKey::method(class, selector, method);
+        let lessons = |interp: &Interpreter| interp.world.level0_lessons().lesson(key, generation);
+        interp.world.level0_lessons().teach(
+            key,
+            Lesson {
+                zero: 3,
+                ..Lesson::default()
+            },
+            generation,
+        );
+        let summary = level0_summary_of_byte(CANDIDATE_BYTE);
+        let (at, _) = interp.level0_place_keyed(class, selector, method, summary, true);
+        let at = at.expect("an empty set");
+        assert_eq!(records(&mut interp)[at].zero, 3, "the run adopted");
+        let _ = interp.level0_apply(Some(at), class, selector, method, Some(false));
+        assert_eq!(records(&mut interp)[at].zero, 0);
+        assert_eq!(lessons(&interp).zero, 0, "the shared run ended as well");
+        assert!(!records(&mut interp)[at].has_history(), "a free way now");
+        // The way given to another method without a publication, then the method placed again.
+        records(&mut interp)[at] = PredictorRecord::default();
+        let (at, _) = interp.level0_place_keyed(class, selector, method, summary, true);
+        let at = at.expect("an empty way");
+        assert_eq!(records(&mut interp)[at].zero, 0, "no run comes back");
+        let _ = interp.level0_apply(Some(at), class, selector, method, Some(true));
+        let record = records(&mut interp)[at];
+        assert_eq!(
+            (record.k, record.zero),
+            (0, 1),
+            "one observation, no back-off"
+        );
+    }
+
+    #[test]
+    fn a_lasting_shared_lesson_and_an_observation_evict_no_record() {
+        // The review of 69685983, finding 2: a placement reads the method's shared lesson first,
+        // and a method whose lesson lasts takes a free way only — its byte shows neither bit
+        // without a record, so an eviction would store nothing (after every collection, which
+        // empties the method cache, it would recur). An observation evicts no record either: a
+        // worker that keeps none of the method learns on the shared lesson alone.
+        let heap = small_heap();
+        let (mut interp, _) = predictor_bench(&heap);
+        let class = 3;
+        let same = same_set(class, 41, 2);
+        let summary = level0_summary_of_byte(CANDIDATE_BYTE);
+        assert!(level0_eligible(summary));
+        for (selector, method) in [(same[0], 1), (same[1], 2)] {
+            let (at, evicted) = interp.level0_place_keyed(class, selector, method, summary, true);
+            assert!(!evicted);
+            records(&mut interp)[at.expect("a free way")].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        }
+        let full = records(&mut interp).to_vec();
+        let generation = interp.level0_predictor().generation;
+        let key = LessonKey::method(class, 41, 100);
+        interp.world.level0_lessons().teach(
+            key,
+            Lesson {
+                k: 3,
+                lasting: true,
+                ..Lesson::default()
+            },
+            generation,
+        );
+        assert_eq!(
+            interp.level0_place_keyed(class, 41, 100, summary, true),
+            (None, false),
+            "no way, no eviction"
+        );
+        assert_eq!(
+            interp.level0_say(class, 41, 100, CANDIDATE_BYTE),
+            (Level0Say::Lasting, false)
+        );
+        // An observation of a method this worker keeps no record of, its set full.
+        let fresh = LessonKey::method(class, 41, 101);
+        let _ = interp.level0_apply(None, class, 41, 101, Some(true));
+        let _ = interp.level0_apply(None, class, 41, 101, Some(true));
+        assert_eq!(
+            interp.world.level0_lessons().lesson(fresh, generation).zero,
+            2,
+            "the run on the shared lesson"
+        );
+        let _ = interp.level0_apply(None, class, 41, 101, None);
+        let lesson = interp.world.level0_lessons().lesson(fresh, generation);
+        assert_eq!(
+            (lesson.k, lesson.zero),
+            (1, 0),
+            "a drop's lesson, the run ended"
+        );
+        assert_eq!(records(&mut interp).to_vec(), full, "no record evicted");
     }
 
     #[test]
