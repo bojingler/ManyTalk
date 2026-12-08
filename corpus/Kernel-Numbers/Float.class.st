@@ -7,12 +7,11 @@ false. The comparisons <, >, <= and >= are the domain's total order against any 
 across representations, NaN above every other number; the IEEE relations are ieeeEquals:,
 ieeeLessThan: and ieeeLessOrEqual:, with isNaN, isInfinite and isNegativeZero. The four
 arithmetic operations are primitives that fail for a non-Float argument and then coerce through
-adaptToFloat:andSend:.
+adaptToFloat:andSend:. The class side answers binary64's characterization (ANSI's
+<floatCharacterization>; slice WS-L1a): radix, precision, emax, emin, denormalized, epsilon,
+fmax, fmin, fminNormalized and fminDenormalized, the small ones computed from exact powers of two.
 The literals 1.5, 1.0e10 and 2r1.1e2 denote Floats; infinity, negativeInfinity and nan are
-class-side constants computed from them. The class side also answers binary64's characterization
-(ANSI's <floatCharacterization>; slice WS-L1a): radix, precision, emax, emin, denormalized,
-epsilon, fmax, fmin, fminNormalized and fminDenormalized, the small ones computed from exact
-powers of two."
+class-side constants computed from them."
 Class {
 	#name : #Float,
 	#superclass : #Number,

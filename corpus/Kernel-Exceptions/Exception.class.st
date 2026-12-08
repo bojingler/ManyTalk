@@ -206,6 +206,14 @@ Exception >> messageText [
 ]
 
 { #category : #accessing }
+Exception >> signalerText [
+	"The text the signaller gave (signal:, messageText:), nil when it gave none: the field that
+	messageText and description read first (slice WS-L1a). Since description answers that text too,
+	whether there is one is asked here, not by comparing messageText with description."
+	^ messageText
+]
+
+{ #category : #accessing }
 Exception >> messageText: aString [
 	messageText := aString
 ]

@@ -1984,7 +1984,9 @@ PackageManager >> refusalFor: anError concerning: aSelectorOrNil [
 	text, and aSelectorOrNil — the method whose install or removal was refused — as the property."
 	| message text |
 	message := anError messageText asString.
-	text := message = anError description asString
+	"Slice WS-L1a: description answers the signaller's text too, so a text of the error's own is
+	asked of signalerText; an exception whose messageText is its own method keeps the comparison."
+	text := (anError signalerText isNil and: [ message = anError description asString ])
 		ifTrue: [ message ]
 		ifFalse: [ (Behavior nameOf: anError class) asString, ': ', message ].
 	(anError isKindOf: KeyNotFound) ifTrue: [ ^ CodeChangeRefusal tag: #notFound text: text ].
