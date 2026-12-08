@@ -7,6 +7,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- `docs/library-audit.md`, round L's audit (slice WS-L0; D168): the corpus against the public ANSI
+  draft's protocols, selector by selector — 522 entries of 93 protocols, 291 present, 20 different
+  and 211 missing —, and against 245 everyday selectors of Pharo 12 and VisualWorks 7.x — 97
+  present, 5 different, 143 missing —; the defects met on the way (among them a non-resumable
+  `ZeroDivide`, `//` and `rem:` by a float zero raising a plain `Error`, and
+  `WriteStream on: StringBuilder new` failing); the exact scope of slices L1 (in two parts, L1a
+  then L1c), L1b, L3, L4, L5 and L6; eight decisions for the administrator before L1, each with a
+  recommendation; ten proposed compatibility rows.
+
 ### Changed
 
 - **The parallel executor's quantum is longer in steps under the JIT, and about the same in
@@ -33,6 +44,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   on the administrator's Windows machine (6.10×); with the JIT off nothing moved. The fixed cost of
   an entry into compiled code and of a call back into the runtime (about 0.1 µs a callback) is
   unchanged; ADR-036's notes of the slice name its three remaining levers.
+
+- `docs/compatibility-plan.md`: row 19 plans `SortedCollection`, `asSortedCollection` and
+  `asSortedCollection:` for the kernel in slice L1c (D168), in-place `sort:` staying the parcel's;
+  the plan links the library audit.
 
 ## [0.8.0] - 2026-12-07
 
