@@ -2396,6 +2396,23 @@ effects); class concepts are reconsidered under the well-known class and method 
 application code keeps working; and classic behaviour the kernel deliberately lacks is logged in
 `docs/compatibility-plan.md` for a deferred compatibility parcel rather than built into the kernel.
 
+**The library's everyday protocol (slice WS-L1a; D174; `docs/library-audit.md`, L1a).** Three
+primitives, appended at the end of the table so that no row's index moves, serve selectors the
+corpus cannot write alone. `objectIsOwned` answers whether the calling process owns an object's
+region (`AuthorityTables::owns` over the region its tag names; never for a value, the runtime's
+tag or the image's shared tag): `deepCopy` copies what the caller owns, once each through an
+`IdentityDictionary`, and answers everything else as itself (D174 (3)); the hashed collections,
+the weak ones included, rebuild from their members' copies, whose hashes are their own.
+`exceptionEnclosingSelectors` reads the exception selectors of the handler frames below the
+active handler, stopping where the outer search stops (an abort boundary; a task scope's for an
+`Error`), for ANSI's `isNested`. `exceptionResumeEvaluating`, ANSI's `resignalAs:`, is
+`exceptionResume`'s unwind with `Pending::Resume { evaluate: true }`: the frames above the
+`HandlerRun` frame are dropped, their cleanups run, then the `HandlerRun` frame is popped
+without a value, its handler armed again by `prune_handlers`, and the replacement's signal block
+is invoked over the waiting `signal`, whose value becomes the block's. `Random` (xoshiro128**,
+SmallInteger arithmetic only) binds `entropyBytes` itself; `schedulerSeed` answers a
+LargeInteger past the SmallIntegers.
+
 ## 9. The web tools and the code-modification path (ADR-008, ADR-021 C, D)
 
 The image serves its own development tools (decision D4). `manytalk serve` drives the in-image

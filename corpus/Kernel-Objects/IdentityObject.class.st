@@ -45,8 +45,10 @@ IdentityObject >> deepCopyIn: copies [
 IdentityObject >> deepCopyInto: copies [
 	"A new shallow copy of me, recorded in copies before my fields are visited — so that a
 	cycle back to me finds it —, whose named and indexed pointer slots then hold the deep copies
-	of what mine hold. Classes whose state is not their slots' sum override this (Set, Dictionary)
-	or answer themselves (the protocol objects)."
+	of what mine hold. Classes whose state is not their slots' sum override this — the hashed
+	collections, which add their members' copies afresh, each placed by its own hash (Set,
+	Dictionary, WeakIdentitySet, WeakIdentityKeyDictionary) — or answer themselves (the protocol
+	objects)."
 	| copy |
 	copy := self shallowCopy.
 	copies at: self put: copy.

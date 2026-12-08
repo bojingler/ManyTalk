@@ -3,7 +3,8 @@ section 7, L1a): Object's tests, ifNotNil:ifNil: and printing; deepCopy (D174 (3
 what the caller owns once each, keeping sharing and cycles, and answers values, read-only objects,
 classes and others' objects as themselves, outside a transaction and inside one; the named
 instance variables; the assertions outside SUnit (AssertionFailure); and the class metadata of
-Behavior and ClassDescription, region 0's, which every caller may read (§28.4)."
+Behavior and ClassDescription, region 0's, which every caller may read (§28.4). DeepCopyTest holds
+deepCopy's further pins: the hashed collections and the referents the caller does not own."
 Class {
 	#name : #ObjectProtocolTest,
 	#superclass : #TestCase,
