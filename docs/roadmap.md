@@ -169,6 +169,12 @@ supported series (D45).
   the audit's L1c selectors, text write streams answering a `StringBuilder` (D174 (6)) and a
   `TextReadWriteStream` that reads back as Pharo's, and `Dictionary >> collect:` answering a
   dictionary.
+- **Level 0's predictor gives every candidate a record** (WS-K69; ADR-029 K row 6's replacement
+  rule): a full two-way set no longer refuses a method, which made candidacy depend on the class
+  count and, at exactly 654 classes, hung seven scripted tests of `--level0=broad`. A record
+  unused since its set's last eviction goes first, and an evicted lesson survives in the shared
+  table, so suppression still converges (at most 44 attempts per worker for three methods of one
+  set). Counters moved by about 1 %.
 - **[architecture.md](architecture.md) restructured for reading** (WS-DOCA): 187 headings instead
   of 11 and no paragraph over 120 words; readings, superseded states and history moved out to
   `RESULTS.md` and the ADRs; three statements corrected against the code.
@@ -286,6 +292,13 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 ### Smaller items
 
 Each is recorded in the documents for the stream that next works there:
+- **Size and layout sensitivity** (the administrator, 2026-12-08: test runs are not to be trusted
+  to find these edge cases, and applications will add many classes and methods): WS-K70 audits
+  every place where the corpus's or an application's size reaches the runtime's behaviour, with
+  forcing tests independent of the size and a size sweep up to about 30 000 classes. Its first
+  correctness finding, a transaction's read set recording a location again on every re-read when
+  two locations share a filter way (a family member then exhausted, an outer attempt's set and
+  validation growing with its reads), is WS-K71's fix.
 - **The Claude Code walkthrough:** parts 5.5 to 6 of the administrator's walkthrough await their
   next session, with WS-MC5's fixes in place (D160). They cover:
   - the take-over's notice to a session attached before the writer ends;
@@ -331,6 +344,11 @@ Each is recorded in the documents for the stream that next works there:
 
 - **The checks' arm:** with WS-J6, G.5 reads at least 8× with the JIT on; whether the §34.4 checks
   bind the shipped arm again, as D172 foresaw, is the administrator's decision.
+- **Copying a shared object:** `copy` and `deepCopy` now say that a region-0 or shared region's
+  object is consistent only when copied inside `Transaction atomic:`. Whether `IdentityObject >>
+  copy` should run that clause itself for a shared receiver, and whether `copy` of the
+  `Kernel-Shared` classes (a second facade over the same storage today) should answer a snapshot,
+  is the administrator's call.
 - **The next release:** its timing is the administrator's call.
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.

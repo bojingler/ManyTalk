@@ -1582,4 +1582,3 @@ parallel runs again moved within their spread. Every digest was the oracle's.
 
 The `thrash` family's method counted exactly as before under both forms and both executors: 110
 candidacies, 30 attempts, 30 guard drops, 30 back-offs and 60 suppressed candidacies, no eviction.
-
