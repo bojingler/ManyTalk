@@ -4437,3 +4437,48 @@ times kept 72 028 entries; an extension and the commit validated each). Since sl
   `try_log` (the review) — the entry's reservation and the log inlined, the index's reserved only
   when a log needs it; the `InAttempt` column's store over the chain's record likewise, 353 → 379 →
   338.
+
+## Amendment (slice WS-K72: copies of shared objects read in one transaction, 2026-12-08)
+
+The administrator's decision D178. J.5 makes a compound update atomic only inside a transaction,
+and a copy is a compound read: `shallowCopy` reads a region-0 or shared region's object slot by
+slot through the mode (J.3, D.2), and `postCopy` then reads the collection's array, so outside a
+transaction a commit between two of the reads could give the copy a count or indices from one
+state and an array from another. Since slice WS-K72:
+
+- **J.5**: `IdentityObject >> copy` asks the new kernel primitive `objectIsShared` (`Object >>
+  basicIsShared`, a basic method not to be overridden; an immutable read, transactional under H.2:
+  `mt_authority::shares`, region 0's constant tag test, then the shared tags' filter, whose bits
+  alias tags modulo 16384, and the tables' lock only on a filter hit) and makes such a receiver's
+  copy inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): one view, a conflict retrying
+  the copy (B.6), inside the caller's transaction the copy flattened into it (B.2). The copy is the
+  attempt's allocation and outlives the commit in the caller's allocation domain, a selected shared
+  region included (J.2, J.7). `IdentityObject >> deepCopy` is a deep copy's one test: a shared
+  receiver's deep copy is made from its `atomicCopy`, `postCopy` included, outside the transaction,
+  `deepCopyIn:` reached for every referent. When the class runs one of the kernel's copying
+  `deepCopyInto:` methods, the snapshot is the deep copy, recorded for the receiver and for itself —
+  a back-pointer a `postCopy` set to the copy finds it — and deep-copied in place
+  (`deepCopySnapshotIn:`; an inner object the caller does not own is copied first); when the class
+  defines its own, that method runs over the snapshot and answers the deep copy, the snapshot's copy
+  recorded for the receiver too (`SnapshotCopies`). Only a class whose instances are their own deep
+  copies opts out, explicitly: the protocol objects and the `Kernel-Shared` facilities define
+  `deepCopiesBySnapshot` to answer false.
+- **For a shared receiver, a copy behaves as a transaction does:**
+  - B.9: a copy of a collection other executions keep committing to retries with no bound — no
+    serial mode after repeated retries (open question 11);
+  - L.1–L.6: an exception `shallowCopy` or `postCopy` lets escape crosses as its reconstruction
+    after the rollback, or as a `TransactionFailure` when its class declares no escape schema, and
+    is not resumable (L.5); a `Notification` or `Warning` with no handler inside stays inside, its
+    default action run there, and no handler of the caller's outside the copy receives it;
+  - without the transaction hooks `Transaction atomic:` fails, and with it the copy of a region-0
+    object (a runtime built without `mt_tx`).
+- **H.1**: no gate changes. The block holds `shallowCopy` and `postCopy` alone; a `postCopy` that
+  reached a forbidden effect for a shared receiver is now refused with `TransactionEffectError`,
+  which no kernel `postCopy` does. A speculative Level 0 attempt, which admits no region-0 or shared
+  argument (ADR-022 C.1 item 2) and so reaches such an object only through one it reads, meets
+  `objectIsShared` as a guard, as it met `shallowCopy` (no `Speculative` column), and the copy runs
+  inline after the attempt (`Level0SharedCopyTest`); `atomicRun` is a barrier there and closes the
+  chain, resolving first (ADR-022 E.1 row 6, ADR-028 I.4).
+- **J.8**: the boot process allocates in region 0, so a boot-phase copy would take the clause too,
+  under the session's hooks; the boot makes none (the interp-stats build counts no `shallowCopy`,
+  `atomicRun` or `objectIsShared` while `manytalk build` boots the image).

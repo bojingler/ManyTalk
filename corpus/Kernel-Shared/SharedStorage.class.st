@@ -19,7 +19,10 @@ atomic: (M5); SharedDictionary (one writer by convention) and SharedQueue (one p
 consumer, by construction) build on me and state their disciplines in their class comments (M2
 corpus stream). Inside a transaction a cell is read in the transaction's consistent view and
 written at its commit, which publishes all of its writes at once (ADR-019 D.3-D.5; slice
-WS-T1.2); creating a storage there is a TransactionEffectError."
+WS-T1.2); creating a storage there is a TransactionEffectError.
+
+Copying (slice WS-K72, D178): no application holds me, and copy is refused (shouldNotImplement)
+should one try; deepCopy answers me (D174 (3))."
 Class {
 	#name : #SharedStorage,
 	#superclass : #IdentityObject,
@@ -49,4 +52,25 @@ SharedStorage class >> size: count initial: initialValue [
 	"A read-write SharedReference to a fresh storage of count cells holding initialValue; the
 	management capability is dropped (§4.14: the minimum protocol)."
 	^ (self managedSize: count initial: initialValue) readWrite
+]
+
+{ #category : #copying }
+SharedStorage >> copy [
+	"Refused (slice WS-K72, D178): a copy of me has no meaning — no application holds me — my cells
+	are reached through a SharedReference alone —, and a second storage is created by SharedStorage
+	size:initial:."
+	^ self shouldNotImplement
+]
+
+{ #category : #copying }
+SharedStorage >> deepCopyInto: copies [
+	"A protocol object: my own deep copy (D174 (3)), where copy is refused."
+	^ self
+]
+
+{ #category : #copying }
+SharedStorage >> deepCopiesBySnapshot [
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy never makes me from a
+	snapshot (IdentityObject >> deepCopiesBySnapshot; slice WS-K72, D178)."
+	^ false
 ]

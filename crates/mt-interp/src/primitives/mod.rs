@@ -1365,6 +1365,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         exceptions::exception_resume_evaluating,
     ),
+    // Slice WS-K72 (D178), last so that no row's index moves: `objectIsShared`, the test of
+    // `copy` and `deepCopy` for a receiver another execution may write (region 0, a shared
+    // region), whose copy they make inside `Transaction atomic:`.
+    entry(
+        "objectIsShared",
+        E::ImmutableRead,
+        objects::object_is_shared,
+    ),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1883,10 +1891,11 @@ mod tests {
         // `behaviorReadOf` and `behaviorModifyOf`, the rest of a class's state read and its code
         // changed without a message to it; slice WS-L1a's `objectIsOwned`, `deepCopy`'s test,
         // `exceptionEnclosingSelectors`, `isNested`'s, and `exceptionResumeEvaluating`,
-        // `resignalAs:`'s.
+        // `resignalAs:`'s; slice WS-K72's `objectIsShared`, the test of `copy` and `deepCopy` for
+        // a receiver another execution may write (D178).
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2 + 3
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2 + 3 + 1
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

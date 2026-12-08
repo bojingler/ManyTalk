@@ -214,10 +214,44 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   parcel's; rows 1 and 14 follow slice WS-L1c; the plan links the library audit.
 - `copy`, `shallowCopy` and `deepCopy` state when a copy is consistent (the administrator,
   2026-12-08): the caller's own objects cannot change while they are copied, but a region-0 or
-  shared region's object is read slot by slot, so outside a transaction its copy may mix two
-  states (a collection's count from one, its elements from another); inside `Transaction
-  atomic:` it is one consistent view. `deepCopy` copies only the caller's objects beyond the
-  receiver.
+  shared region's object is read slot by slot, so outside a transaction `shallowCopy` alone may mix
+  two states (a collection's count from one, its elements from another), and inside `Transaction
+  atomic:` it is one consistent view — where `copy` and `deepCopy` make such an object's copy since
+  slice WS-K72 (the next entry). `deepCopy` copies only the caller's objects beyond the receiver.
+- **`copy` and `deepCopy` of a shared object are consistent** (slice WS-K72; the administrator's
+  decision D178). A region-0 or shared region's object, which another execution may write, is copied
+  inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): its slots and the array its
+  `postCopy` copies are one state, a commit between two of the reads runs the copy again, and inside
+  the caller's transaction the copy is part of it. Before, a copy made outside a transaction could
+  take a collection's count or indices from one commit and its array from another. The test is the
+  new primitive `objectIsShared` (`Object >> basicIsShared`, a basic method not to be overridden;
+  transactional), a header load and the shared tags' filter: the caller's own and the read-only
+  objects keep the path without a transaction, one primitive send more per `copy`, and the
+  collections' `postCopy` copies their array with `shallowCopy`, an `Array`'s copy, one send instead
+  of three. A copy of an owned `OrderedCollection` of 3 or `Set` of 10 takes 13 interpreter steps
+  where it took 16, `#(1 2 3) copy` 10 where it took 7 (step counts, not timed). `IdentityObject >>
+  deepCopy` is the deep copy's one test: a shared receiver's deep copy is made from its snapshot,
+  taken as `copy` takes it, `postCopy` included, outside the transaction — the snapshot itself,
+  recorded for itself too, so that a back-pointer a `postCopy` set to the copy finds it, and
+  deep-copied in place (an inner object the caller does not own copied first), or, for a class with
+  a `deepCopyInto:` of its own, that method's answer over the snapshot, recorded for the receiver by
+  the new `SnapshotCopies`. Only the protocol objects and the `Kernel-Shared` facilities opt out,
+  each defining `deepCopiesBySnapshot` to answer false. Every other object's `deepCopyInto:` is
+  unchanged, and the one test costs an owned `deepCopy` 5 interpreter steps whatever the graph (an
+  empty `Array`'s takes 1228 where it took 1223; an owned graph of four collections, averaged over
+  40 allocations of it, 8972 where it took 8956). The deep copy used to keep the original's array,
+  so a later commit to the original showed through it. For a shared receiver a copy now behaves as a
+  transaction does: a copy of a collection that others keep committing to may retry without bound
+  (no serial mode), an exception `shallowCopy` or `postCopy` lets escape arrives reconstructed and
+  not resumable (or as a `TransactionFailure` when its class declares no escape schema), a
+  `Notification` or `Warning` stays inside the copy's transaction, a `postCopy` may run more than
+  once and must change only the copy (an effect there fails with `TransactionEffectError`), and in a
+  runtime without the transaction hooks a region-0 object's copy fails. The `Kernel-Shared`
+  facilities copy as their class comments say: `SharedDictionary copy` answers a `Dictionary`
+  snapshot of its entries, where it answered a second facade over the same storage; `SharedQueue`,
+  `AtomicSharedQueue`, `SharedCache`, `WriteOnce`, `SharedReference`, `SharedStorage`,
+  `SharedStorageControl` and `SharedRegion` refuse `copy` (`shouldNotImplement`; compatibility row
+  51); `deepCopy` answers each as itself.
 - `docs/architecture.md` is restructured for reading (slice WS-DOCA): each part opens with what it
   covers and its design records, and long paragraphs became subsections, tables and lists (187
   headings instead of 11, none over 120 words). Measured readings, superseded states and design

@@ -286,12 +286,14 @@ mod tests {
         // context, a read of its write cache and the tables that never waits nor records a
         // verdict, transactional still —, `exceptionEnclosingSelectors`, `isNested`'s walk of
         // the handler frames, and `exceptionResumeEvaluating`, `resignalAs:`'s resumption
-        // (transactional).
+        // (transactional). Slice WS-K72 (D178): `objectIsShared`, the test of `copy` and
+        // `deepCopy` for a receiver another execution may write (transactional, as an immutable
+        // read).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 291);
+        assert_eq!(entries.len(), 292);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -301,7 +303,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 42),
                 ("forbidden", 88),
-                ("transactional", 161),
+                ("transactional", 162),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

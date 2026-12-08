@@ -204,6 +204,12 @@ an attempt, a TaskScope fork, a parallel collection's callbacks, a transaction's
 actor's turn and its fork, under write and read-only leases, range and subregion leases, for an
 owner whose object is lent, an issuer that lends on and a returned lease, and DeepCopyTest's
 cases under TestRunner isolated.
+Slice WS-K72 (D178) adds SharedCopyTest with its fixtures SharedCopyFixture,
+SharedCopyActorFixture, SharedCopyNodeFixture, SharedCopyDeepFixture and SharedCopySkippingFixture:
+copies of shared objects read in one transaction — the stress, the scripted commit between a
+copy's reads, the cheap path, the contexts a copy runs in, deepCopy from the snapshot (a
+back-pointer to the copy, a class's own deepCopyInto:, a subclass's postCopy keeping the original's
+array) and the Kernel-Shared facilities' answers.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }
