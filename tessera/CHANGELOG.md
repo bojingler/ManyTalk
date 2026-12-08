@@ -150,6 +150,19 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
 
 ### Under the hood
 
+- **`deepCopy` and remote objects** (slice tessera-hood-deepcopy; D174 (3); ADR-T01 B.1, D.3 as
+  amended): a stand-in answers `deepCopy` and `deepCopyIn:` with itself from the stand-ins'
+  protocol, so that a deep copy shares it, as the receiver and as a referent, and sends nothing
+  to the home; `copy` stays forwarded. A resident is deep-copied inside its home as an identity
+  object is: `RemoteObject` defines `deepCopy`, `deepCopyIn:`, `deepCopyInto:` and
+  `deepCopySlotsIn:` as `IdentityObject` does (before, `Object`'s answered the resident itself).
+  `RemoteStandInTest` pins both.
+- **Main's batch AP merged** (96519eee; WS-J6b, WS-L1a): under the JIT an attempt and a family
+  member outside its attempt run the scaled quantum as sub-quanta that poll every 1 024 steps.
+  Round L's first library slice brings `deepCopy`, `instVarNamed:`, `ifNotNil:ifNil:`,
+  `assert:`, `Random`, `ScaledDecimal` and `Point` to the kernel; its three primitives join the
+  table after main's rows (318 entries, 179 transactional, with the branch's).
+
 - **Main's batch AO merged** (24d6badc; WS-J6, WS-L0): under the JIT the parallel executor's
   quantum outside an attempt is 8 × 1 024 steps; the steps a process counts and every step
   budget are unchanged. Round L's audit (`docs/library-audit.md`) reads the branch at 008bc3f5

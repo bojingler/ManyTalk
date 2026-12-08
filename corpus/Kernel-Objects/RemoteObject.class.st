@@ -10,8 +10,11 @@ remoteForward:arguments:to: (ADR-T01 D.1-D.3).
 I declare no #kind: my subclasses are identity objects, physically, while the hierarchy says that
 a remote object is neither a value nor an ordinary identity object. So I inherit Object's protocol
 alone and define isValue, isRemote (false: a resident is the object itself; a stand-in answers
-true from RemoteStandIn's protocol) and copy myself, none of what IdentityObject adds (objectId: a remote
-object's identity is its OID, not the image's ID). basicNew refuses me, as it refuses the other
+true from RemoteStandIn's protocol), copy and deepCopy myself — a resident is copied and
+deep-copied as an identity object is (D174 (3)), so deepCopyIn:, deepCopyInto: and
+deepCopySlotsIn: repeat IdentityObject's —, none of the rest of what IdentityObject adds
+(objectId: a remote object's identity is its OID, not the image's ID). basicNew refuses me, as it
+refuses the other
 roots; a subclass's basicNew makes an ordinary resident, never a stand-in, which only
 RemoteStandIn class >> for:oid:timeline: makes.
 
@@ -55,4 +58,46 @@ RemoteObject >> copy [
 	"Inside its home a resident is copied as an identity object is; a stand-in forwards copy to
 	the home, which alone can make a copy of a remote object (ADR-T01 B.1)."
 	^ self shallowCopy postCopy
+]
+
+{ #category : #copying }
+RemoteObject >> deepCopy [
+	"Inside its home a resident is deep-copied as an identity object is (IdentityObject >>
+	deepCopy, D174 (3)): the copy, a new resident, holds the deep copies of the objects the caller
+	owns that it reaches, each once; a read-only resident, a deeply immutable one, is its own copy.
+	A stand-in answers itself from the stand-ins' protocol."
+	self isReadOnly ifTrue: [ ^ self ].
+	^ self deepCopyInto: IdentityDictionary new
+]
+
+{ #category : #copying }
+RemoteObject >> deepCopyIn: copies [
+	"As IdentityObject >> deepCopyIn:: my copy in copies; else, when the caller owns me, a new
+	one; else myself, recorded as my own copy (D174 (3))."
+	^ copies at: self ifAbsent: [
+		self isOwnedByCaller
+			ifTrue: [ self deepCopyInto: copies ]
+			ifFalse: [ copies at: self put: self ] ]
+]
+
+{ #category : #copying }
+RemoteObject >> deepCopyInto: copies [
+	"As IdentityObject >> deepCopyInto:: a new shallow copy of me, recorded in copies before my
+	fields are visited, whose slots then hold the deep copies of what mine hold."
+	| copy |
+	copy := self shallowCopy.
+	copies at: self put: copy.
+	copy deepCopySlotsIn: copies.
+	^ copy
+]
+
+{ #category : #copying }
+RemoteObject >> deepCopySlotsIn: copies [
+	"As IdentityObject >> deepCopySlotsIn:: each named slot, and each indexed one when it holds
+	objects, replaced by its deep copy."
+	1 to: self class instSize do: [ :index |
+		self instVarAt: index put: ((self instVarAt: index) deepCopyIn: copies) ].
+	(self class instanceShape == #pointers) ifTrue: [
+		1 to: self basicSize do: [ :index |
+			self basicAt: index put: ((self basicAt: index) deepCopyIn: copies) ] ]
 ]
