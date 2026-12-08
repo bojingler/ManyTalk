@@ -49,8 +49,10 @@ RemoteObject class >> remoteCopyOf: aStandIn mode: aSymbol in: copies [
 	it, from one snapshot at the home), #level1 for its level1Copy (T54: the home's objects copied,
 	every other kept as a stand-in), #inGraph when a local deep copy meets it (T57: a deeply
 	immutable remote object copied in, a mutable one refused with DeepCopyRefused). copies is the
-	deep copy's dictionary, in which the route records the stand-in's copy before filling it. A
-	subclass routes it to the home; here no route serves the class: RemoteRouteMissing."
+	deep copy's dictionary, in which the route records the stand-in's copy; the entry under copies
+	itself is the copy's own, #level1 marking a level1 copy (which never asks a route), else what a
+	route keeps for the rest of the copy. A subclass routes it to the home; here no route serves
+	the class: RemoteRouteMissing."
 	^ RemoteRouteMissing signalFor: self selector: (aSymbol == #level1
 			ifTrue: [ #level1Copy ]
 			ifFalse: [ #deepCopy ])
