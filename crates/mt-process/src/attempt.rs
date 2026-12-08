@@ -3135,7 +3135,7 @@ mod tests {
             },
         ];
         for location in logged {
-            attempt.undo.log(location, Undone::Oop(int(0)), 1);
+            attempt.undo.log(location, Undone::Oop(int(0)), hash);
         }
         for location in [
             slot(shared, 0),
