@@ -29,7 +29,9 @@ equal to its digest inside RuntimeDiagnostics withoutLevelZeroDo:, the flagged r
 attempted) and Level0DiagnosticsTest (§21.6, §31; N.1, N.3: the levelZero record, a Level 0
 attempt listed by attempts, withoutLevelZeroDo:) and, since slice WS-L1c, Level0LibraryTest (the
 library's hot paths — String >> , through the builder's primitives, SortedCollection >> add:,
-Bag >> add: — inside an accepted attempt). Level0Workload is the seeded value of F.3's
+Bag >> add: — inside an accepted attempt) and, since slice WS-K72, Level0SharedCopyTest (a copy of
+a shared region's collection: basicIsShared a guard inside an attempt, the copy made inline inside
+its transaction). Level0Workload is the seeded value of F.3's
 pure workloads, whose digest tools/level0_diff.py also compares between sessions (manytalk run
 under --reference without the flag, the oracle, against --level0 under either executor);
 Level0WorkloadRun the driver of one run, an ordinary object whose methods all run inline, sending

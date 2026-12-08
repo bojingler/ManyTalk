@@ -3,7 +3,10 @@ C.5): answered by SharedStorage class >> managedSize:initial: to the creating pr
 derive the bearer references — readWrite and readOnly (sharedControlReference) — for that
 principal alone and fail with OwnershipError for anyone else. Copying a reference to me does not
 change my principal, and I never cross a boundary (rejected, like RegionControl). My slots — the
-storage and the principal — are runtime-protected (mt_core::layout::shared_storage_control)."
+storage and the principal — are runtime-protected (mt_core::layout::shared_storage_control).
+
+Copying (slice WS-K72, D178): copy is refused (shouldNotImplement) — one control manages its
+storage for one principal —, and deepCopy answers me (D174 (3))."
 Class {
 	#name : #SharedStorageControl,
 	#superclass : #IdentityObject,
@@ -46,4 +49,24 @@ SharedStorageControl >> footprint [
 	OwnershipError — and its return leaves every cell at a higher version."
 	<primitive: #sharedStorageFootprint>
 	^ OwnershipError signal: 'only the manager of a shared storage may lend it'
+]
+
+{ #category : #copying }
+SharedStorageControl >> copy [
+	"Refused (slice WS-K72, D178): a copy of me has no meaning — one control manages its storage
+	for one principal; the principal derives its references from me."
+	^ self shouldNotImplement
+]
+
+{ #category : #copying }
+SharedStorageControl >> deepCopyInto: copies [
+	"A protocol object: my own deep copy (D174 (3)), where copy is refused."
+	^ self
+]
+
+{ #category : #copying }
+SharedStorageControl >> deepCopiesBySnapshot [
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy never makes me from a
+	snapshot (IdentityObject >> deepCopiesBySnapshot; slice WS-K72, D178)."
+	^ false
 ]

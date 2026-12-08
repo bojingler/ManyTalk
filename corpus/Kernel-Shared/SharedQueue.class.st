@@ -39,7 +39,12 @@ inside the attempt: the cell it re-reads is recorded once, and the other side's 
 that read, so the attempt runs again and finds the element or the room (ADR-019 H.3). A
 transaction that puts more elements than the queue holds never commits, since the consumer sees
 none of them before the commit. Effects (§30.1): every read is a managed read and every write a
-managed write of shared storage; nothing here is pure."
+managed write of shared storage; nothing here is pure.
+
+Copying (slice WS-K72, D178): copy is refused (shouldNotImplement), for AtomicSharedQueue too — a
+second facade would be a second producer or consumer racing on a counter, and a snapshot would
+hand out again elements that are taken once; the other side builds its facade with on: reference
+—, and deepCopy answers me, a protocol object (D174 (3))."
 Class {
 	#name : #SharedQueue,
 	#superclass : #IdentityObject,
@@ -215,4 +220,26 @@ SharedQueue >> peek [
 { #category : #printing }
 SharedQueue >> printOn: aStream [
 	aStream nextPutAll: 'a SharedQueue('; print: self size; nextPut: $/; print: capacity; nextPut: $)
+]
+
+{ #category : #copying }
+SharedQueue >> copy [
+	"Refused (slice WS-K72, D178): a copy of me has no meaning — a second facade over my reference
+	would be a second producer or consumer racing on a counter, and a snapshot of my elements would
+	hand out again elements that are taken once; the other side builds its facade with SharedQueue
+	on: reference."
+	^ self shouldNotImplement
+]
+
+{ #category : #copying }
+SharedQueue >> deepCopyInto: copies [
+	"A protocol object: my own deep copy (D174 (3)), where copy is refused."
+	^ self
+]
+
+{ #category : #copying }
+SharedQueue >> deepCopiesBySnapshot [
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy never makes me from a
+	snapshot (IdentityObject >> deepCopiesBySnapshot; slice WS-K72, D178)."
+	^ false
 ]

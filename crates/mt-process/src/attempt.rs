@@ -435,6 +435,12 @@ impl UndoEntry {
 /// The number of entries of the undo log's direct-mapped filter (ADR-019 C.2, open question 13).
 pub const UNDO_FILTER_WAYS: usize = 64;
 
+/// An empty slot of the undo log's exact index.
+const UNDO_EMPTY: u32 = u32::MAX;
+
+/// The smallest exact index of the undo log, in slots (a power of two).
+const UNDO_INDEX_MIN: usize = 32;
+
 /// The unit of a location within its object: the slot (or 64-bit unit) of a slot, the cell of a
 /// cell, a binding's `VALUE`. A storage object's cells are never written as slots, so the two
 /// never meet; a binding is shared storage, never undo-logged (D.4).
@@ -442,23 +448,80 @@ const fn unit_of(location: Location) -> usize {
     location.unit()
 }
 
-/// The way of the filter that `(identity hash, unit)` maps to: the top six bits of a
-/// multiplicative mix, so consecutive slots of one object spread over the ways.
+/// The key of `(identity hash, unit)` in the undo log's filter and exact index: a multiplicative
+/// mix with the unit inside the product, so consecutive slots of one object spread over the ways.
+const fn undo_key(hash: u32, unit: usize) -> u64 {
+    (((hash as u64) << 20) ^ (unit as u64)).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+/// The home slot of `key` in an undo index of `2^bits` slots: the `bits` bits below the filter
+/// way's six, so that keys of one way spread over the index (the review of slice WS-K71).
+#[inline(always)]
+const fn undo_home(key: u64, bits: u32) -> usize {
+    ((key << 6) >> (64 - bits)) as usize
+}
+
+/// In debug builds, a `NoAllocZone` while `FALLIBLE`: [`UndoLog::try_log`]'s changes after their
+/// reservations allocate nothing (ADR-028 B.4; the review of slice WS-K71).
+#[cfg(debug_assertions)]
+fn reserved_zone<const FALLIBLE: bool>() -> Option<mt_core::no_alloc::NoAllocZone> {
+    FALLIBLE.then(mt_core::no_alloc::NoAllocZone::enter)
+}
+
+/// The way of the filter that `(identity hash, unit)` maps to: the top six bits of its
+/// [`undo_key`].
+#[cfg(test)]
 const fn filter_way(hash: u32, unit: usize) -> usize {
-    let key = ((hash as u64) << 20) ^ (unit as u64);
-    (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58) as usize
+    (undo_key(hash, unit) >> 58) as usize
+}
+
+/// What answers a miss of the [`UndoLog`]'s filter (slice WS-K71).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UndoDedup {
+    /// Nothing: no entry since the floor has lost its way, so a miss proves the unit unlogged.
+    Filter,
+    /// The exact index, which holds the entries from the floor up to `indexed` — the rest, an
+    /// established member's appended ones, entered at the next miss.
+    Indexed,
+    /// The index, once built: entries were added past an exact filter ([`UndoLog::append`]), or
+    /// a collection cleared it ([`UndoLog::trace`]).
+    Stale,
 }
 
 /// The undo log of owner-only storage (ADR-019 C.2; §3.4.1's second row, §17.2): eager, in place,
-/// one entry per first write of a unit while the filter remembers it — a miss logs again, which a
-/// backward replay makes harmless. The attempt's own allocations take no entry (a discard takes
-/// them away), and neither does anything of the attempt's frames (C.3). The filter, keyed by
-/// `(identity hash, unit)`, holds the locations it remembers — oops — and is cleared at every
-/// collection rather than relocated ([`UndoLog::trace`]), as the interpreter's method cache is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// one entry per first write of a unit since the floor. The attempt's own allocations take no
+/// entry (a discard takes them away), and neither does anything of the attempt's frames (C.3).
+///
+/// **Each unit once** (slice WS-K71, after WS-K70's finding F2): the filter, 64 direct-mapped ways
+/// keyed by `(identity hash, unit)`, holds the locations it remembers — oops — and is cleared at
+/// every collection rather than relocated ([`UndoLog::trace`]), as the interpreter's method cache
+/// is. Alone it let two units of one way, written in turn, log an entry at every write: an outer
+/// attempt's log, and its rollback, grew by every write. Since the slice, while no entry since the
+/// floor has lost its way to another, a miss proves the unit unlogged, so a small log without a
+/// collision needs nothing more; the first entry that would take a way another holds — or a miss
+/// after a collection cleared the filter or after an [`append`](Self::append) — builds an exact
+/// index of entry numbers keyed by `(identity hash, unit)` over the entries since the floor, which
+/// a collection leaves valid (identity hashes are fixed, ADR-001), and every later miss asks it.
+///
+/// **The floor** (ADR-020 B.2, ADR-028 C.1): [`clear_filter`](Self::clear_filter), at a layer's
+/// entry and exit, and [`truncate`](Self::truncate) and [`retain_from`](Self::retain_from) forget
+/// the entries logged so far, so a layer's segment logs a unit again and its replay restores the
+/// value the unit had at the layer's entry.
+#[derive(Clone, Debug)]
 pub struct UndoLog {
     entries: Vec<UndoEntry>,
     filter: [Option<Location>; UNDO_FILTER_WAYS],
+    /// Entry numbers by an [`undo_key`]'s [`undo_home`], [`UNDO_EMPTY`] where none, for the
+    /// entries from the floor on while `dedup` is `Indexed`: at least twice those entries.
+    index: Vec<u32>,
+    /// The index's slots as a power of two, while it is in use.
+    bits: u32,
+    /// The first entry the filter and the index answer for.
+    floor: usize,
+    /// The end of the entries the index holds, while it is in use.
+    indexed: usize,
+    /// What answers a miss of the filter.
+    dedup: UndoDedup,
 }
 
 impl Default for UndoLog {
@@ -467,12 +530,26 @@ impl Default for UndoLog {
     }
 }
 
+impl PartialEq for UndoLog {
+    /// Two logs are equal when their entries and their filters are; the index is a cache.
+    fn eq(&self, other: &UndoLog) -> bool {
+        self.entries == other.entries && self.filter == other.filter
+    }
+}
+
+impl Eq for UndoLog {}
+
 impl UndoLog {
     /// An empty log.
     pub const fn new() -> UndoLog {
         UndoLog {
             entries: Vec::new(),
             filter: [None; UNDO_FILTER_WAYS],
+            index: Vec::new(),
+            bits: 0,
+            floor: 0,
+            indexed: 0,
+            dedup: UndoDedup::Filter,
         }
     }
 
@@ -491,70 +568,180 @@ impl UndoLog {
         &self.entries
     }
 
-    /// Records that `location` — of an object whose identity hash is `hash` — is about to be
-    /// written and held `old` (ADR-019 C.2), unless the filter remembers that it was logged
-    /// already: answers whether an entry was added. A miss logs again, which the backward replay
-    /// makes harmless (the oldest value is restored last). The caller read `old` just before
+    /// Records that `location` is about to be written and held `old` (ADR-019 C.2), unless it was
+    /// logged already since the floor: answers whether an entry was added. `hash` answers an
+    /// object's identity hash — the location's object's here, and the objects of the entries since
+    /// the floor when the exact index is built (slice WS-K71). The caller read `old` just before
     /// the store, under the authority the store was checked under.
-    pub fn log(&mut self, location: Location, old: Undone, hash: u32) -> bool {
-        let way = filter_way(hash, unit_of(location));
-        if self.filter[way] == Some(location) {
+    #[inline]
+    pub fn log(&mut self, location: Location, old: Undone, hash: impl Fn(Oop) -> u32) -> bool {
+        let key = undo_key(hash(location.object()), unit_of(location));
+        let way = (key >> 58) as usize;
+        let remembered = self.filter[way];
+        if remembered == Some(location) {
             return false;
         }
-        self.entries.push(UndoEntry { location, old });
-        self.filter[way] = Some(location);
-        true
+        if self.dedup == UndoDedup::Filter && remembered.is_none() {
+            // The filter is exact and the way free: the unit is unlogged and takes the way.
+            self.entries.push(UndoEntry { location, old });
+            self.filter[way] = Some(location);
+            return true;
+        }
+        match self.log_missed::<false>(location, old, key, &hash) {
+            Ok(added) => added,
+            Err(_) => unreachable!("a log that may allocate reserves nothing"),
+        }
     }
 
-    /// Makes room for `additional` more entries, growing with `try_reserve` (ADR-028 B.4, F.1;
-    /// slice WS-L2.4): broader Level 0's chain reserves its entry before the store it records, so
-    /// that an entry that cannot be had makes the store a barrier of the chain — speculation
-    /// constrained —, never an allocator failure inside the access. Nothing when the capacity
-    /// suffices.
-    pub fn try_reserve(
+    /// [`log`](Self::log) for broader Level 0's chain (ADR-028 B.4, F.1; slice WS-L2.4, and the
+    /// review of slice WS-K71): the entry, and the exact index this log builds or grows if it
+    /// does, are reserved with `try_reserve` before anything is recorded, so that a reservation
+    /// that fails records nothing and answers the error — the store then a barrier of the chain,
+    /// never an allocator failure inside the access and never a store without its entry. The
+    /// index's room is taken only when this log needs it — a way displaced, an index stale,
+    /// lagging or full —, so a segment's log without a collision reserves no index.
+    #[inline]
+    pub fn try_log(
         &mut self,
-        additional: usize,
+        location: Location,
+        old: Undone,
+        hash: impl Fn(Oop) -> u32,
+    ) -> Result<bool, std::collections::TryReserveError> {
+        let key = undo_key(hash(location.object()), unit_of(location));
+        let way = (key >> 58) as usize;
+        let remembered = self.filter[way];
+        if remembered == Some(location) {
+            return Ok(false);
+        }
+        if self.dedup == UndoDedup::Filter && remembered.is_none() {
+            self.entries.try_reserve(1)?;
+            self.entries.push(UndoEntry { location, old });
+            self.filter[way] = Some(location);
+            return Ok(true);
+        }
+        self.log_missed::<true>(location, old, key, &hash)
+    }
+
+    /// [`log`](Self::log)'s and [`try_log`](Self::try_log)'s miss outside the common path: the
+    /// index asked when it holds the entries — built first when it is stale, the appended
+    /// entries entered first when it lags, either sized for one entry more, so that the entry
+    /// this log may add does not build it again at a power of two —, or the unit unlogged and
+    /// logged, displacing the way's location, which builds the index. `FALLIBLE` (`try_log`)
+    /// reserves every growth with `try_reserve` before the change it serves, so that an error
+    /// leaves nothing recorded; debug builds hold the entry's push and every build to that with a
+    /// `NoAllocZone` and the build to its room with a check first (the review of slice WS-K71).
+    #[inline(never)]
+    fn log_missed<const FALLIBLE: bool>(
+        &mut self,
+        location: Location,
+        old: Undone,
+        key: u64,
+        hash: &dyn Fn(Oop) -> u32,
+    ) -> Result<bool, std::collections::TryReserveError> {
+        let way = (key >> 58) as usize;
+        let since = self.entries.len() - self.floor;
+        match self.dedup {
+            UndoDedup::Stale => {
+                self.index_room::<FALLIBLE>(since + 1)?;
+                self.build::<FALLIBLE>(hash, since + 1);
+            }
+            UndoDedup::Indexed if self.indexed < self.entries.len() => {
+                self.index_room::<FALLIBLE>(since + 1)?;
+                self.catch_up::<FALLIBLE>(hash, since + 1);
+            }
+            _ => {}
+        }
+        if self.dedup == UndoDedup::Indexed && self.find(location, key) {
+            self.filter[way] = Some(location);
+            return Ok(false);
+        }
+        let displaces = self.filter[way].is_some();
+        let n = self.entries.len();
+        if FALLIBLE {
+            self.entries.try_reserve(1)?;
+            if self.dedup != UndoDedup::Filter || displaces {
+                self.index_room::<true>(since + 1)?;
+            }
+        }
+        {
+            #[cfg(debug_assertions)]
+            let _zone = reserved_zone::<FALLIBLE>();
+            self.entries.push(UndoEntry { location, old });
+        }
+        self.filter[way] = Some(location);
+        match self.dedup {
+            UndoDedup::Filter if !displaces => {}
+            UndoDedup::Indexed if 2 * (n + 1 - self.floor) <= self.index.len() => {
+                self.insert(key, n);
+                self.indexed = n + 1;
+            }
+            _ => self.build::<FALLIBLE>(hash, since + 1),
+        }
+        Ok(true)
+    }
+
+    /// Capacity for an exact index of `count` entries ([`undo_index_slots`]), reserved with
+    /// `try_reserve_exact` when `FALLIBLE`; otherwise the build's growth allocates it.
+    fn index_room<const FALLIBLE: bool>(
+        &mut self,
+        count: usize,
     ) -> Result<(), std::collections::TryReserveError> {
-        self.entries.try_reserve(additional)
+        if FALLIBLE {
+            let size = undo_index_slots(count);
+            if self.index.capacity() < size {
+                self.index.try_reserve_exact(size - self.index.len())?;
+            }
+        }
+        Ok(())
     }
 
     /// Empties the log and its filter, keeping the capacity (a commit, a rollback;
     /// allocation-free).
     pub fn clear(&mut self) {
         self.entries.clear();
-        self.filter = [None; UNDO_FILTER_WAYS];
+        self.clear_filter();
     }
 
     /// Appends `entries` — an established family member's undo log (ADR-020 D.4; slice WS-F4.1)
-    /// — after this log's, without consulting or changing the filter: replayed backwards, a
-    /// rollback of the parent undoes the member's writes before the parent's earlier ones. May
-    /// allocate to grow the log (an establishment is no rollback).
+    /// — after this log's, without consulting the filter: replayed backwards, a rollback of the
+    /// parent undoes the member's writes before the parent's earlier ones. The index takes them
+    /// at the next miss (slice WS-K71) — built then over an exact filter's entries, or entering
+    /// only the appended ones —: a later write of a unit any entry since the floor logged finds
+    /// it, whose old contents the backward replay restores last. May allocate to grow the log (an
+    /// establishment is no rollback).
     pub fn append(&mut self, entries: &[UndoEntry]) {
         self.entries.extend_from_slice(entries);
+        if !entries.is_empty() && self.dedup == UndoDedup::Filter {
+            self.dedup = UndoDedup::Stale;
+        }
     }
 
-    /// Forgets every unit the filter remembers, keeping the entries (ADR-020 B.2): at every
+    /// Forgets every unit logged so far, keeping the entries (ADR-020 B.2): at every
     /// `atomicNested:` layer's entry, so a unit an enclosing layer — or the attempt below every
     /// layer — logged is logged again in the layer's segment, whose replay then restores the
-    /// value the unit had at the layer's entry; and at every layer's exit. Allocation-free.
+    /// value the unit had at the layer's entry; and at every layer's exit. The floor moves to the
+    /// end. Allocation-free.
     pub fn clear_filter(&mut self) {
         self.filter = [None; UNDO_FILTER_WAYS];
+        self.floor = self.entries.len();
+        self.dedup = UndoDedup::Filter;
     }
 
     /// A layer's discard (ADR-020 B.2): drops the entries from `len` on — the layer's segment,
-    /// which its caller replayed backwards first — and the filter, which may remember a unit only
-    /// a dropped entry logged: kept, it would let the enclosing layer's next write of that unit go
-    /// unlogged. Allocation-free; a `len` at or past the end drops no entry.
+    /// which its caller replayed backwards first — and forgets the rest, as
+    /// [`clear_filter`](Self::clear_filter) does: a unit only a dropped entry logged, remembered,
+    /// would let the enclosing layer's next write of that unit go unlogged. Allocation-free; a
+    /// `len` at or past the end drops no entry.
     pub fn truncate(&mut self, len: usize) {
         self.entries.truncate(len);
-        self.filter = [None; UNDO_FILTER_WAYS];
+        self.clear_filter();
     }
 
     /// A layer's merge (ADR-020 B.2 as slice WS-K54 amends it): among the entries from `len` on —
     /// the merged layer's segment —, keeps those `keep` answers true for, in their order, and
-    /// drops the others; and clears the filter, which may remember a unit only a dropped entry
-    /// logged, as [`truncate`](Self::truncate) does. Allocation-free; a `len` at or past the end
-    /// drops no entry.
+    /// drops the others; and forgets every unit logged so far, as [`truncate`](Self::truncate)
+    /// does: one only a dropped entry logged may be remembered. Allocation-free; a `len` at or
+    /// past the end drops no entry.
     pub fn retain_from(&mut self, len: usize, mut keep: impl FnMut(&UndoEntry) -> bool) {
         let from = len.min(self.entries.len());
         let mut kept = from;
@@ -566,17 +753,86 @@ impl UndoLog {
             }
         }
         self.entries.truncate(kept);
-        self.filter = [None; UNDO_FILTER_WAYS];
+        self.clear_filter();
     }
 
     /// Visits every oop the entries hold, and clears the filter, whose oops a collection does
-    /// not relocate (ADR-019 C.2).
+    /// not relocate (ADR-019 C.2). An exact index stays valid — it keys on identity hashes and
+    /// names entries by number —; an exact filter's entries since the floor are rebuilt into an
+    /// index at the next miss.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         for entry in &mut self.entries {
             entry.trace(visitor);
         }
         self.filter = [None; UNDO_FILTER_WAYS];
+        if self.dedup == UndoDedup::Filter && self.entries.len() > self.floor {
+            self.dedup = UndoDedup::Stale;
+        }
     }
+
+    /// Builds the index, sized for `count` entries — those from the floor on, or one more —, over
+    /// the entries from the floor on, each keyed by its object's identity hash, which `hash`
+    /// answers, and its unit. Allocates only to grow the index: `FALLIBLE`
+    /// ([`try_log`](Self::try_log)) never, in the room it reserved — checked, and then held to
+    /// it by a `NoAllocZone`, in debug builds.
+    fn build<const FALLIBLE: bool>(&mut self, hash: &dyn Fn(Oop) -> u32, count: usize) {
+        debug_assert!(count >= self.entries.len() - self.floor);
+        let size = undo_index_slots(count);
+        debug_assert!(
+            !FALLIBLE || self.index.capacity() >= size,
+            "try_log reserved the index's room"
+        );
+        #[cfg(debug_assertions)]
+        let _zone = reserved_zone::<FALLIBLE>();
+        self.index.clear();
+        self.index.resize(size, UNDO_EMPTY);
+        self.bits = size.trailing_zeros();
+        self.indexed = self.floor;
+        self.dedup = UndoDedup::Indexed;
+        self.catch_up::<FALLIBLE>(hash, count);
+    }
+
+    /// Enters the entries from `indexed` on into the index, or builds it afresh, sized for
+    /// `count` entries, when that many would fill it past half.
+    fn catch_up<const FALLIBLE: bool>(&mut self, hash: &dyn Fn(Oop) -> u32, count: usize) {
+        if 2 * count > self.index.len() {
+            return self.build::<FALLIBLE>(hash, count);
+        }
+        for k in self.indexed..self.entries.len() {
+            let location = self.entries[k].location;
+            self.insert(undo_key(hash(location.object()), unit_of(location)), k);
+        }
+        self.indexed = self.entries.len();
+    }
+
+    /// Enters entry `k`, keyed `key`, into the index's first free slot from its home.
+    fn insert(&mut self, key: u64, k: usize) {
+        let mask = self.index.len() - 1;
+        let mut slot = undo_home(key, self.bits);
+        while self.index[slot] != UNDO_EMPTY {
+            slot = (slot + 1) & mask;
+        }
+        self.index[slot] = k as u32;
+    }
+
+    /// Whether the index holds an entry of `location`, keyed `key`.
+    fn find(&self, location: Location, key: u64) -> bool {
+        let mask = self.index.len() - 1;
+        let mut slot = undo_home(key, self.bits);
+        loop {
+            match self.index[slot] {
+                UNDO_EMPTY => return false,
+                k if self.entries[k as usize].location == location => return true,
+                _ => slot = (slot + 1) & mask,
+            }
+        }
+    }
+}
+
+/// The slots of an undo log's exact index for `count` entries: a power of two at least twice them
+/// and at least [`UNDO_INDEX_MIN`].
+fn undo_index_slots(count: usize) -> usize {
+    (2 * count).next_power_of_two().max(UNDO_INDEX_MIN)
 }
 
 /// The per-process state copied at an attempt's entry (ADR-019 C.4, B.4; §17.1, §17.3;
@@ -1685,6 +1941,11 @@ impl Attempt {
 mod tests {
     use super::*;
 
+    /// A stand-in identity hash for the tests' locations, whose objects are SmallIntegers.
+    fn hash(object: Oop) -> u32 {
+        object.raw() as u32
+    }
+
     fn int(v: i64) -> Oop {
         Oop::small_integer(v).unwrap()
     }
@@ -1872,7 +2133,7 @@ mod tests {
             slot,
         };
         for (k, object) in [10, 20, 10, 30, 20, 10].into_iter().enumerate() {
-            assert!(log.log(slot(object, k), Undone::Oop(int(k as i64)), object as u32));
+            assert!(log.log(slot(object, k), Undone::Oop(int(k as i64)), hash));
         }
         log.retain_from(2, |entry| entry.location.object() != int(10));
         let kept: Vec<(Oop, usize)> = log
@@ -1885,7 +2146,7 @@ mod tests {
             [(int(10), 0), (int(20), 1), (int(30), 3), (int(20), 4)]
         );
         assert!(
-            log.log(slot(20, 1), Undone::Oop(int(9)), 20),
+            log.log(slot(20, 1), Undone::Oop(int(9)), hash),
             "the filter forgot"
         );
         log.retain_from(99, |_| false);
@@ -1893,18 +2154,21 @@ mod tests {
     }
 
     #[test]
-    fn the_filter_skips_a_unit_logged_already_and_a_miss_logs_again() {
-        // ADR-019 C.2: the first write of a unit logs its old contents; a second write of the
-        // same unit finds it in the filter; a unit that another location evicted logs again,
-        // which the backward replay makes harmless (the oldest value comes back last).
+    fn the_filter_skips_a_unit_logged_already_and_the_index_an_evicted_one() {
+        // ADR-019 C.2 as slice WS-K71 amends it: the first write of a unit logs its old contents;
+        // a second write of the same unit finds it in the filter; a unit that another location
+        // evicted from its way is found by the exact index the eviction built, so each unit keeps
+        // one entry, its oldest contents, which the backward replay restores (until WS-K71 it
+        // logged again at every miss, and two units of one way written in turn grew the log by
+        // every write).
         let mut log = UndoLog::new();
         let a = Location::Slot {
             object: int(10),
             slot: 2,
         };
-        assert!(log.log(a, Undone::Oop(int(1)), 77));
+        assert!(log.log(a, Undone::Oop(int(1)), hash));
         assert!(
-            !log.log(a, Undone::Oop(int(2)), 77),
+            !log.log(a, Undone::Oop(int(2)), hash),
             "the filter remembers it"
         );
         let b = Location::Slot {
@@ -1912,49 +2176,264 @@ mod tests {
             slot: 3,
         };
         assert!(
-            log.log(b, Undone::Oop(int(5)), 77),
+            log.log(b, Undone::Oop(int(5)), hash),
             "another unit of the object"
         );
-        // A location that maps to `a`'s way evicts it: `a` then logs again.
-        let way = filter_way(77, 2);
+        assert_eq!(
+            log.dedup,
+            UndoDedup::Filter,
+            "no index for a log without a collision"
+        );
+        // A location that maps to `a`'s way evicts it: the index answers for `a` from then on.
+        let way = filter_way(hash(int(10)), 2);
         let evictor = (0..10_000usize)
             .map(|slot| Location::Slot {
                 object: int(11),
                 slot,
             })
-            .find(|l| filter_way(99, unit_of(*l)) == way)
+            .find(|l| filter_way(hash(int(11)), unit_of(*l)) == way)
             .expect("some slot maps to the way");
-        assert!(log.log(evictor, Undone::Oop(int(0)), 99));
-        assert!(log.log(a, Undone::Oop(int(3)), 77), "a miss logs again");
+        assert!(log.log(evictor, Undone::Oop(int(0)), hash));
+        assert_eq!(log.dedup, UndoDedup::Indexed);
+        for n in 0..1000 {
+            let (unit, old) = if n % 2 == 0 { (a, 3) } else { (evictor, 7) };
+            assert!(!log.log(unit, Undone::Oop(int(old)), hash), "write {n}");
+        }
         let olds: Vec<Undone> = log.entries().iter().map(|e| e.old).collect();
         assert_eq!(
             olds,
             [
                 Undone::Oop(int(1)),
                 Undone::Oop(int(5)),
-                Undone::Oop(int(0)),
-                Undone::Oop(int(3))
+                Undone::Oop(int(0))
             ]
         );
-        // Replayed backwards, the first entry of `a` is restored last: its oldest contents (1).
-        let restored_last = log
-            .entries()
-            .iter()
-            .find(|e| e.location == a)
-            .map(|e| e.old);
-        assert_eq!(restored_last, Some(Undone::Oop(int(1))));
         let cell = Location::Cell {
             storage: int(12),
             index: 0,
         };
-        assert!(log.log(cell, Undone::Oop(int(4)), 5));
-        assert!(!log.log(cell, Undone::Oop(int(6)), 5));
+        assert!(log.log(cell, Undone::Oop(int(4)), hash));
+        assert!(!log.log(cell, Undone::Oop(int(6)), hash));
         log.clear();
         assert!(log.is_empty());
         assert!(
-            log.log(a, Undone::Oop(int(9)), 77),
+            log.log(a, Undone::Oop(int(9)), hash),
             "a cleared filter forgets"
         );
+    }
+
+    /// Two locations of one undo filter way: slot 2 of the SmallInteger 10 and a slot of 11.
+    fn one_way_pair() -> (Location, Location) {
+        let a = Location::Slot {
+            object: int(10),
+            slot: 2,
+        };
+        let way = filter_way(hash(int(10)), 2);
+        let b = (0..10_000usize)
+            .map(|slot| Location::Slot {
+                object: int(11),
+                slot,
+            })
+            .find(|l| filter_way(hash(int(11)), unit_of(*l)) == way)
+            .expect("some slot maps to the way");
+        (a, b)
+    }
+
+    #[test]
+    fn re_writing_two_units_of_one_way_keeps_two_entries() {
+        // Slice WS-K71 (WS-K70's finding F2): 100 000 writes of two units of one filter way, in
+        // turn, leave two entries, where each write logged again until then — an outer attempt's
+        // log and its rollback grew by every write.
+        let (a, b) = one_way_pair();
+        let mut log = UndoLog::new();
+        for n in 0..100_000 {
+            let unit = if n % 2 == 0 { a } else { b };
+            log.log(unit, Undone::Oop(int(n)), hash);
+        }
+        assert_eq!(log.len(), 2);
+        assert_eq!(
+            log.entries().iter().map(|e| e.old).collect::<Vec<_>>(),
+            [Undone::Oop(int(0)), Undone::Oop(int(1))],
+            "each unit's oldest contents"
+        );
+    }
+
+    #[test]
+    fn a_collection_and_an_append_leave_each_unit_logged_once() {
+        // Slice WS-K71: a collection clears the filter (its oops are not relocated, ADR-019 C.2);
+        // an exact filter's entries are then rebuilt into the index at the next miss, and an index
+        // stays valid, keyed by identity hashes. An established member's appended entries (ADR-020
+        // D.4) are found likewise: a later write of one of their units logs nothing.
+        let (a, b) = one_way_pair();
+        let c = Location::Slot {
+            object: int(12),
+            slot: 0,
+        };
+        let mut log = UndoLog::new();
+        assert!(log.log(a, Undone::Oop(int(1)), hash));
+        log.trace(&mut |_| {});
+        assert_eq!(log.dedup, UndoDedup::Stale);
+        assert!(
+            !log.log(a, Undone::Oop(int(2)), hash),
+            "found after the collection"
+        );
+        assert_eq!(log.dedup, UndoDedup::Indexed);
+        assert!(log.log(b, Undone::Oop(int(3)), hash));
+        log.trace(&mut |_| {});
+        assert_eq!(
+            log.dedup,
+            UndoDedup::Indexed,
+            "an index survives a collection"
+        );
+        assert!(!log.log(a, Undone::Oop(int(4)), hash));
+        assert!(!log.log(b, Undone::Oop(int(5)), hash));
+        let mut member = UndoLog::new();
+        assert!(member.log(c, Undone::Oop(int(6)), hash));
+        log.append(member.entries());
+        assert_eq!(
+            (log.len(), log.dedup, log.indexed),
+            (3, UndoDedup::Indexed, 2),
+            "an index enters only the appended entries, at the next miss"
+        );
+        assert!(
+            !log.log(c, Undone::Oop(int(7)), hash),
+            "the member's unit is logged"
+        );
+        assert!(!log.log(a, Undone::Oop(int(8)), hash));
+        assert_eq!((log.len(), log.indexed), (3, 3));
+        // Appended to an exact filter, the entries build the index at the next miss.
+        let mut fresh = UndoLog::new();
+        assert!(fresh.log(a, Undone::Oop(int(9)), hash));
+        fresh.append(member.entries());
+        assert_eq!(fresh.dedup, UndoDedup::Stale);
+        assert!(!fresh.log(c, Undone::Oop(int(10)), hash));
+        assert!(!fresh.log(a, Undone::Oop(int(11)), hash));
+        assert_eq!((fresh.len(), fresh.dedup), (2, UndoDedup::Indexed));
+    }
+
+    #[test]
+    fn a_chain_log_reserves_the_index_only_when_it_needs_it() {
+        // ADR-028 B.4 with the review of slice WS-K71: broader Level 0's chain logs with try_log,
+        // which reserves the entry before it records, and the exact index only when this log
+        // builds or grows it — a segment's log without a collision reserves none —, and which logs
+        // as `log` does.
+        let mut fresh = UndoLog::new();
+        for slot in 0..8 {
+            let unit = Location::Slot {
+                object: int(14),
+                slot,
+            };
+            assert_eq!(fresh.try_log(unit, Undone::Oop(int(0)), hash), Ok(true));
+            assert_eq!(fresh.try_log(unit, Undone::Oop(int(1)), hash), Ok(false));
+        }
+        assert_eq!(
+            (fresh.len(), fresh.dedup, fresh.index.capacity()),
+            (8, UndoDedup::Filter, 0),
+            "eight neighbouring units take eight ways: no index reserved"
+        );
+        let (a, b) = one_way_pair();
+        let mut chain = UndoLog::new();
+        let mut plain = UndoLog::new();
+        let mut units = vec![a, b, a, b];
+        units.extend((0..100).map(|slot| Location::Slot {
+            object: int(13),
+            slot,
+        }));
+        units.extend([b, a]);
+        for (n, unit) in units.into_iter().enumerate() {
+            let old = Undone::Oop(int(n as i64));
+            let logged = chain.try_log(unit, old, hash);
+            assert_eq!(logged, Ok(plain.log(unit, old, hash)), "write {n}");
+            if n == 1 {
+                assert_eq!((chain.dedup, chain.index.len()), (UndoDedup::Indexed, 32));
+            }
+        }
+        assert_eq!(chain.entries(), plain.entries());
+        assert_eq!(chain.len(), 102);
+        assert_eq!(chain.index.len(), 256, "grown past 64 entries");
+    }
+
+    #[test]
+    fn a_chain_log_reserves_the_index_after_a_collection_and_an_append() {
+        // The review of slice WS-K71: try_log reserves the index that a stale log builds — after
+        // a collection during a chain (`trace`) — and the room that a lagging one grows into —
+        // after an established member's entries (`append`) —, each before its change. Debug
+        // builds hold every change after its reservation to it, with a NoAllocZone and a check
+        // of the index's capacity, so that a reservation left out fails here.
+        let units = |object: i64, n: usize| {
+            (0..n).map(move |slot| Location::Slot {
+                object: int(object),
+                slot,
+            })
+        };
+        let both = |chain: &mut UndoLog, plain: &mut UndoLog, unit: Location, n: i64| {
+            let old = Undone::Oop(int(n));
+            let logged = chain.try_log(unit, old, hash);
+            assert_eq!(logged, Ok(plain.log(unit, old, hash)), "write {n}");
+        };
+        let (mut chain, mut plain) = (UndoLog::new(), UndoLog::new());
+        for (n, unit) in units(14, 8).enumerate() {
+            both(&mut chain, &mut plain, unit, n as i64);
+        }
+        assert_eq!(
+            (chain.dedup, chain.index.capacity()),
+            (UndoDedup::Filter, 0)
+        );
+        chain.trace(&mut |_| {});
+        plain.trace(&mut |_| {});
+        assert_eq!(chain.dedup, UndoDedup::Stale);
+        let first = units(14, 1).next().unwrap();
+        both(&mut chain, &mut plain, first, 100);
+        assert_eq!(
+            (chain.dedup, chain.index.len()),
+            (UndoDedup::Indexed, 32),
+            "the stale index built in the room reserved"
+        );
+        let mut member = UndoLog::new();
+        for (n, unit) in units(15, 40).enumerate() {
+            assert!(member.log(unit, Undone::Oop(int(n as i64)), hash));
+        }
+        chain.append(member.entries());
+        plain.append(member.entries());
+        assert_eq!((chain.len(), chain.indexed), (48, 8));
+        let last = units(15, 40).next_back().unwrap();
+        both(&mut chain, &mut plain, last, 200);
+        assert_eq!(
+            (chain.index.len(), chain.indexed),
+            (128, 48),
+            "the lagging index grown in the room reserved, for one entry more"
+        );
+        chain.trace(&mut |_| {});
+        plain.trace(&mut |_| {});
+        assert_eq!(chain.dedup, UndoDedup::Indexed, "an index survives");
+        for (n, unit) in units(14, 8).chain(units(16, 30)).enumerate() {
+            both(&mut chain, &mut plain, unit, 300 + n as i64);
+        }
+        assert_eq!(chain.entries(), plain.entries());
+        assert_eq!(chain.len(), 78);
+        assert_eq!(chain.index.len(), 256, "grown past 64 entries");
+    }
+
+    #[test]
+    fn the_undo_index_home_spreads_the_keys_of_one_way() {
+        // The review of slice WS-K71, as the read set's: an undo index slot's home is taken from
+        // the key's bits below the way's six, so keys sharing a way spread over the index. 4 096
+        // slots of one object put about 64 keys in each way; their homes in UNDO_INDEX_MIN's 32
+        // slots and in 64 are many.
+        for bits in [5, 6] {
+            let mut homes = vec![std::collections::BTreeSet::new(); UNDO_FILTER_WAYS];
+            for slot in 0..4096 {
+                let key = undo_key(hash(int(10)), slot);
+                homes[(key >> 58) as usize].insert(undo_home(key, bits));
+            }
+            for (way, homes) in homes.iter().enumerate() {
+                assert!(
+                    homes.len() >= 8,
+                    "way {way}, {} slots: {homes:?}",
+                    1 << bits
+                );
+            }
+        }
     }
 
     #[test]
@@ -2478,7 +2957,7 @@ mod tests {
             object: int(10),
             slot: 1,
         };
-        assert!(attempt.undo.log(unit, Undone::Oop(int(1)), 7));
+        assert!(attempt.undo.log(unit, Undone::Oop(int(1)), hash));
         attempt.quota.charge(one, 10);
         attempt.after_commit.push(int(2));
         let marks = attempt.entry_marks();
@@ -2498,7 +2977,7 @@ mod tests {
         attempt.push_layer(layer(AttemptId(31), marks));
         assert_eq!(attempt.marks, marks);
         assert!(
-            attempt.undo.log(unit, Undone::Oop(int(4)), 7),
+            attempt.undo.log(unit, Undone::Oop(int(4)), hash),
             "logged again in the layer's segment"
         );
         attempt.quota.charge(one, 5);
@@ -2524,7 +3003,7 @@ mod tests {
             object: int(11),
             slot: 0,
         };
-        assert!(attempt.undo.log(other, Undone::Oop(int(5)), 9));
+        assert!(attempt.undo.log(other, Undone::Oop(int(5)), hash));
         {
             let _zone = mt_core::no_alloc::NoAllocZone::enter();
             attempt.undo.truncate(inner.undo as usize);
@@ -2533,7 +3012,7 @@ mod tests {
         }
         assert_eq!(attempt.marks, marks, "the enclosing layer's marks again");
         assert!(
-            attempt.undo.log(other, Undone::Oop(int(5)), 9),
+            attempt.undo.log(other, Undone::Oop(int(5)), hash),
             "the dropped entry's unit is logged again"
         );
         attempt.quota.charge(two, 2);

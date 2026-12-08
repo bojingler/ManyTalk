@@ -140,6 +140,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `WriteStream on: StringBuilder new` failing); the exact scope of slices L1 (in two parts, L1a
   then L1c), L1b, L3, L4, L5 and L6; eight decisions for the administrator before L1, each with a
   recommendation; ten proposed compatibility rows.
+- `docs/size-sensitivity-audit.md`, the size-sensitivity audit (slice WS-K70), after WS-K69's
+  failure at exactly 654 classes: every hashed table, hard limit, size-driven threshold, order and
+  seed read for how the corpus's size and layout change what runs. Twenty findings, among them
+  the read set's dedup filter that exhausts a family member re-reading two colliding locations
+  (F1, the subject of slice WS-K71), the test runner's leftovers failing later tests (F19),
+  today's suite already overflowing the JIT's 64 MiB code budget once, quadratic global walks,
+  Symbol interning and run-time class loading, and the Tonel parser quadratic in a class file's
+  size. Also the headroom of every limit and table at Pharo size (10 000 classes, 150 000
+  methods) and at application size (30 000 classes, 300 000 methods); the forcing tests and runs
+  (`manytalk build --salt 348` brings WS-K69's deadlock back before its fix); proposed fix
+  slices. `tools/size_sweep.py` builds and runs the sweep's images.
 
 ### Changed
 
@@ -214,10 +225,45 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   parcel's; rows 1 and 14 follow slice WS-L1c; the plan links the library audit.
 - `copy`, `shallowCopy` and `deepCopy` state when a copy is consistent (the administrator,
   2026-12-08): the caller's own objects cannot change while they are copied, but a region-0 or
-  shared region's object is read slot by slot, so outside a transaction its copy may mix two
-  states (a collection's count from one, its elements from another); inside `Transaction
-  atomic:` it is one consistent view. `deepCopy` copies only the caller's objects beyond the
-  receiver.
+  shared region's object is read slot by slot, so outside a transaction `shallowCopy` alone may mix
+  two states (a collection's count from one, its elements from another), and inside `Transaction
+  atomic:` it is one consistent view — where `copy` and `deepCopy` make such an object's copy since
+  slice WS-K72 (the next entry). `deepCopy` copies only the caller's objects beyond the receiver.
+- **`copy` and `deepCopy` of a shared object are consistent** (slice WS-K72; the administrator's
+  decision D178). A region-0 or shared region's object, which another execution may write, is copied
+  inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): its slots and the array its
+  `postCopy` copies are one state, a commit between two of the reads runs the copy again, and inside
+  the caller's transaction the copy is part of it. Before, a copy made outside a transaction could
+  take a collection's count or indices from one commit and its array from another. The test is the
+  new primitive `objectIsShared` (`Object >> basicIsShared`, a basic method not to be overridden;
+  transactional), a header load and the shared tags' filter: the caller's own and the read-only
+  objects keep the path without a transaction, one primitive send more per `copy`, and the
+  collections' `postCopy` copies their array with `shallowCopy`, an `Array`'s copy, one send instead
+  of three. A copy of an owned `OrderedCollection` of 3 or `Set` of 10 takes 13 interpreter steps
+  where it took 16, `#(1 2 3) copy` 10 where it took 7 (step counts, not timed). `IdentityObject >>
+  deepCopy` is the deep copy's one test: a shared receiver's deep copy is made from its snapshot,
+  taken as `copy` takes it, `postCopy` included, outside the transaction — the snapshot itself,
+  recorded for itself too, so that a back-pointer a `postCopy` set to the copy finds it, and
+  deep-copied in place (an inner object the caller does not own copied first), or, for a class with
+  a `deepCopyInto:` of its own, that method's answer over the snapshot, recorded for the receiver by
+  the new `SnapshotCopies`. Only the protocol objects and the `Kernel-Shared` facilities opt out,
+  each defining `deepCopiesBySnapshot` to answer false. Every other object's `deepCopyInto:` is
+  unchanged, and the one test costs an owned `deepCopy` 5 interpreter steps (an empty `Array`'s
+  takes 1228 where it took 1223); a graph's count also moves with where its objects hash in the
+  copies' map (an owned graph of four collections, averaged over 40 allocations of it, 8972 where
+  it took 8956). The deep copy used to keep the original's array,
+  so a later commit to the original showed through it. For a shared receiver a copy now behaves as a
+  transaction does: a copy of a collection that others keep committing to may retry without bound
+  (no serial mode), an exception `shallowCopy` or `postCopy` lets escape arrives reconstructed and
+  not resumable (or as a `TransactionFailure` when its class declares no escape schema), a
+  `Notification` or `Warning` stays inside the copy's transaction, a `postCopy` may run more than
+  once and must change only the copy (an effect there fails with `TransactionEffectError`), and in a
+  runtime without the transaction hooks a region-0 object's copy fails. The `Kernel-Shared`
+  facilities copy as their class comments say: `SharedDictionary copy` answers a `Dictionary`
+  snapshot of its entries, where it answered a second facade over the same storage; `SharedQueue`,
+  `AtomicSharedQueue`, `SharedCache`, `WriteOnce`, `SharedReference`, `SharedStorage`,
+  `SharedStorageControl` and `SharedRegion` refuse `copy` (`shouldNotImplement`; compatibility row
+  51); `deepCopy` answers each as itself.
 - `docs/architecture.md` is restructured for reading (slice WS-DOCA): each part opens with what it
   covers and its design records, and long paragraphs became subsections, tables and lists (187
   headings instead of 11, none over 120 words). Measured readings, superseded states and design
@@ -262,6 +308,38 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   measuring build `level0-stats` counts the evictions in a last column, `evictions`. The
   `level0-bound` census's case (a), a candidate method classified without a record, no longer
   occurs; it reports 0, and `tools/level0_bound.py` no longer counts case (b) as lost.
+- **`deepCopy` copies a structured child's own objects** (slice WS-K73; D174 (3)). `Object >>
+  isOwnedByCaller`, `deepCopy`'s test of a referent, asked whether the caller's process owned the
+  object's region. A structured child allocates under its default allocation lease into its
+  invoker's region (§4.3), so a `TaskScope` fork, a parallel collection's callback and a member of
+  a transaction's family had their own new objects, and the objects they borrowed exclusively,
+  answered as themselves: their deep copies shared mutable objects with the originals.
+  `TestRunner isolated`, which runs each test as such a fork, failed 7 of `DeepCopyTest`'s 9 cases
+  (as the MCP tool `run_tests` reported), while `manytalk test` passed them. D174 (3)'s "each
+  identity object the caller owns" now reads as "each identity object the caller may write", as
+  the integrator approved: the primitive `objectIsOwned` answers by the kind of the caller's
+  authority (`mt_authority::holds_as_own`): a region it owns, its process's or its actor's during
+  a turn, even while a grant suspends it, so that an owner's deep copy of an object it lent
+  faults (`AccessSuspended`) instead of aliasing it; its fresh storage, under a default or an
+  explicit allocation lease; or an object a write lease of its context covers whole. A read-only
+  lease, a shared region and region 0 hold nothing as the caller's own, nor does a lease of a
+  temporary footprint over named slots or of a union of ranges, which the bulk read refuses too:
+  `deepCopy` answers such an object as itself. It never waits nor records a verdict: the read
+  that follows meets the barrier. `OwnedByCallerTest` checks each kind of execution, range and
+  subregion leases, redelegation and a returned lease, and runs `DeepCopyTest` under the isolated
+  runner.
+- A transaction's read set holds each location once (slice WS-K71; WS-K70's finding F1; ADR-019
+  D.3, ADR-020 F.6). Its 64-way dedup filter alone let two locations of one way, re-read in turn,
+  take an entry at every read — cells 1 and 65 of one `SharedStorage` always, two one-cell
+  storages by hash luck —, so a parallel child inside `Transaction atomic:` that re-read them
+  2^20 times ended with `#applicationExhaustion` (`ResourceExhausted`), and an outer attempt's set,
+  memory and validation grew by every read (a scan of 100 cells 1 000 times kept 72 028 entries).
+  The filter now fronts an exact index, built at the first way two entries contend for; the key
+  mixes the unit in before the product, the orec stripes keep theirs.
+- The undo log of a transaction's owned writes keeps each unit once per segment (slice WS-K71;
+  WS-K70's finding F2; ADR-019 C.2): two units of one filter way, written in turn, logged an entry
+  at every write, so the log and its rollback grew by every write. The same exact index backs its
+  filter.
 
 ## [0.8.0] - 2026-12-07
 

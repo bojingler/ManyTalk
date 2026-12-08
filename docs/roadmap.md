@@ -178,6 +178,26 @@ supported series (D45).
 - **[architecture.md](architecture.md) restructured for reading** (WS-DOCA): 187 headings instead
   of 11 and no paragraph over 120 words; readings, superseded states and history moved out to
   `RESULTS.md` and the ADRs; three statements corrected against the code.
+- **A transaction's read set and undo log hold each location once** (WS-K71; ADR-019's amendment):
+  their 64-way filters alone let two locations of one way take an entry at every re-read or
+  rewrite, so a parallel child re-reading two cells 2^20 times inside `Transaction atomic:` ended
+  with `#applicationExhaustion`, and an outer attempt's set and its validation grew by every read.
+  An exact index now backs each filter, built at the first collision; a re-read costs what it did
+  and a broader Level 0 chain's store is cheaper than before.
+- **Copies of shared objects are consistent** (WS-K72; D178): `copy` of a region-0 or shared
+  region's object is taken inside `Transaction atomic:`, and `deepCopy` of one is made from that
+  snapshot, the deep part outside the transaction. `SharedDictionary copy` answers a `Dictionary`
+  snapshot; the other `Kernel-Shared` facilities refuse `copy`. An owned object's copy is as before.
+- **`deepCopy` copies a structured child's own objects** (WS-K73): its test asks what the caller
+  may write — owned regions, fresh storage, a write lease covering the object whole — instead of
+  domain ownership, which a `TaskScope` fork or a parallel collection's callback never has over
+  its own allocations (D174 (3) read as "may write"). D177 amends D174 (3) for the TESSERA
+  branch's stand-ins.
+- **The size-sensitivity audit** (WS-K70; [size-sensitivity-audit.md](size-sensitivity-audit.md)):
+  every hashed table, hard limit, size-driven threshold, order and seed, with their headroom at
+  Pharo size (10 000 classes) and at application size (30 000 classes, 300 000 methods), forcing
+  tests and a size sweep (`tools/size_sweep.py`). Twenty findings; the one runtime fault, F1, is
+  WS-K71's fix. An image of 30 000 classes builds in 4.5 s and its fixpoint holds.
 
 The [README](../README.md) gives the status in short, a line per release.
 
@@ -292,13 +312,30 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 ### Smaller items
 
 Each is recorded in the documents for the stream that next works there:
-- **Size and layout sensitivity** (the administrator, 2026-12-08: test runs are not to be trusted
-  to find these edge cases, and applications will add many classes and methods): WS-K70 audits
-  every place where the corpus's or an application's size reaches the runtime's behaviour, with
-  forcing tests independent of the size and a size sweep up to about 30 000 classes. Its first
-  correctness finding, a transaction's read set recording a location again on every re-read when
-  two locations share a filter way (a family member then exhausted, an outer attempt's set and
-  validation growing with its reads), is WS-K71's fix.
+- **The size audit's slices** ([size-sensitivity-audit.md](size-sensitivity-audit.md), section
+  9, in its priority order; the administrator, 2026-12-08: test runs are not to be trusted to find
+  size edge cases, and applications will add many classes and methods):
+  - globals, walks and the selector index (F7, F16, F17; M): Find class, the selector index and
+    the package walks quadratic at 30 000 classes (`sendersOf:` 35 s), and inexact answers after
+    `walkAttempts`;
+  - the JIT's budget at size (F9; M or more): today's suite already flushes the 64 MiB once, and
+    past it the JIT runs slower than the interpreter;
+  - the test runner at size (F19, F10; M): a timed-out test's leftover processes run into later
+    tests and fail them, and fixed budgets fail tests whose work grows with the image;
+  - the Tonel parser's line numbers (F18; S), quadratic in a class file's size;
+  - loading code at run time (F20; M): 10 000 classes into an application-size image take 137 s;
+  - Symbol interning (F8; L, image format) and the method cache with hashed method dictionaries
+    (F6; L, object layout and image format), each with its ADR;
+  - Level 0's tables sized from the image (F3 to F5; M);
+  - the suite under varied salts (S), for tests that pass by a lucky identity order.
+- **The witness datum filter:** a candidate's witness log deduplicates its datums through a 64-way
+  direct-mapped filter keyed on the object's address and the datum (`tm::WitnessEntry::way`), the
+  pattern WS-K71 replaced in the read set. A candidate that re-scans more than 64 locations takes
+  a new entry on most of its re-reads, fills `WITNESS_ENTRIES` (2^16) after about 65 000 reads
+  and re-runs as the head at its turn: speculation lost, never a failure (ADR-020 F.6 and its
+  amendment of WS-K71). The read set's exact index does not carry over directly — the filter keys
+  on addresses, which a collection moves, and holds datums, not versions —, so an exact index of
+  its own, keyed by identity hash, unit and datum, is the fix.
 - **The Claude Code walkthrough:** parts 5.5 to 6 of the administrator's walkthrough await their
   next session, with WS-MC5's fixes in place (D160). They cover:
   - the take-over's notice to a session attached before the writer ends;
@@ -344,11 +381,8 @@ Each is recorded in the documents for the stream that next works there:
 
 - **The checks' arm:** with WS-J6, G.5 reads at least 8× with the JIT on; whether the §34.4 checks
   bind the shipped arm again, as D172 foresaw, is the administrator's decision.
-- **Copying a shared object:** `copy` and `deepCopy` now say that a region-0 or shared region's
-  object is consistent only when copied inside `Transaction atomic:`. Whether `IdentityObject >>
-  copy` should run that clause itself for a shared receiver, and whether `copy` of the
-  `Kernel-Shared` classes (a second facade over the same storage today) should answer a snapshot,
-  is the administrator's call.
+- **The size audit's slices:** which of section 9's slices to schedule, and when, is the
+  administrator's call.
 - **The next release:** its timing is the administrator's call.
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.

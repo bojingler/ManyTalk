@@ -23,5 +23,9 @@ storage and while their owner is inside a transaction (ADR-023 B.2); since slice
 Ephemeron is of #type #ephemeron, the heap's format kind 5, and the collector clears it — key and
 value part together, once nothing but ephemerons' value parts reaches its key — and with it the
 entries of WeakIdentityKeyDictionary, under the same strong holds (D.1). WeakArray and Ephemeron
-take no subclass in M8."
+take no subclass in M8.
+
+SnapshotCopies (slice WS-K72, D178) is the IdentityDictionary of a deep copy that a class's own
+deepCopyInto: makes over a shared receiver's snapshot (IdentityObject >> deepCopyOfSnapshot): the
+snapshot's copy is recorded for the receiver too."
 Package { #name : #'Kernel-Collections', #requires : [ #'Kernel-Numbers' ] }

@@ -170,8 +170,10 @@ WeakIdentitySet >> species [
 
 { #category : #copying }
 WeakIdentitySet >> postCopy [
-	"A copy is weak like me and has a WeakArray of its own (ADR-023 A.4 item 4)."
-	slots := slots copy
+	"A copy is weak like me and has a WeakArray of its own (ADR-023 A.4 item 4), a shallow copy —
+	a WeakArray's copy is its shallow copy —, made inside the copy's transaction when I am shared
+	(atomicCopy)."
+	slots := slots shallowCopy
 ]
 
 { #category : #copying }
@@ -186,6 +188,20 @@ WeakIdentitySet >> deepCopyInto: copies [
 	copy setCapacity: slots size.
 	self do: [ :each | copy add: (each deepCopyIn: copies) ].
 	^ copy
+]
+
+{ #category : #copying }
+WeakIdentitySet >> deepCopySnapshotIn: copies [
+	"I am a shared set's snapshot (atomicCopy), my WeakArray my own (postCopy): kept as I am when
+	each element is its own deep copy, else rebuilt from their deep copies, each placed by its own
+	identity hash, and when the caller does not own my WeakArray (HashedCollection >>
+	deepCopySnapshotIn:; slice WS-K72, D178)."
+	| source |
+	(slots isOwnedByCaller and: [ self allSatisfy: [ :each | (each deepCopyIn: copies) == each ] ])
+		ifTrue: [ ^ self ].
+	source := self shallowCopy.
+	self setCapacity: slots size.
+	source do: [ :each | self add: (each deepCopyIn: copies) ]
 ]
 
 { #category : #private }

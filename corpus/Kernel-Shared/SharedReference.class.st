@@ -33,7 +33,11 @@ size:initial:. Each at: and at:put: is one linearizable event; a compound operat
 cells is atomic only inside Transaction atomic: (M5; ADR-019 D.3-D.5: inside one, at: reads the
 transaction's consistent view and at:put: is published by its commit), so protocols over me
 state their discipline (SharedDictionary: one writer; SharedQueue: one producer and one
-consumer)."
+consumer).
+
+Copying (slice WS-K72, D178): copy is refused (shouldNotImplement) — possession is the authority,
+so another reference to my storage is me or readOnly, and a copy of the cells is a new storage
+(SharedStorage size:initial:, outside a transaction) —, and deepCopy answers me (D174 (3))."
 Class {
 	#name : #SharedReference,
 	#superclass : #IdentityObject,
@@ -141,4 +145,19 @@ SharedReference >> printOn: aStream [
 SharedReference >> deepCopyInto: copies [
 	"A shared reference is a protocol object: its own deep copy (D174 (3))."
 	^ self
+]
+
+{ #category : #copying }
+SharedReference >> deepCopiesBySnapshot [
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy never makes me from a
+	snapshot (IdentityObject >> deepCopiesBySnapshot; slice WS-K72, D178)."
+	^ false
+]
+
+{ #category : #copying }
+SharedReference >> copy [
+	"Refused (slice WS-K72, D178): a copy of me has no meaning — possession is the authority, so
+	another reference to my storage is me or my readOnly one, and a copy of my cells is a new
+	storage, which SharedStorage size:initial: creates outside a transaction."
+	^ self shouldNotImplement
 ]

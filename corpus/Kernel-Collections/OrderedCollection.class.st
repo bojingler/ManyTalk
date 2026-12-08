@@ -280,7 +280,22 @@ OrderedCollection >> reversed [
 
 { #category : #copying }
 OrderedCollection >> postCopy [
-	array := array copy
+	"The copy's own array: a shallow copy, an Array's copy being its shallow copy; the receiver's
+	copy already made it inside its transaction when the receiver is shared (atomicCopy)."
+	array := array shallowCopy
+]
+
+{ #category : #copying }
+OrderedCollection >> deepCopySnapshotIn: copies [
+	"I am a shared collection's snapshot (atomicCopy) or a part of one: my array is my own, my
+	postCopy made it, so it is adopted — its elements replaced in place by their deep copies —
+	rather than copied again; then my other slots (slice WS-K72, D178). An array the caller does
+	not own — the original's, kept by a subclass's postCopy that did not send super's, or one
+	allocated into a shared region the caller selected — is copied first, so that nothing is
+	written into another's array."
+	array isOwnedByCaller ifFalse: [ array := array copy ].
+	array deepCopyAdoptedIn: copies.
+	super deepCopySnapshotIn: copies
 ]
 
 { #category : #converting }

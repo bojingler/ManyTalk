@@ -43,7 +43,10 @@ ADR-019 C.11: an exception older than the transaction keeps its signal context a
 reflective reads run in the attempt's mode, and construction storage older than the attempt is
 not completed inside it (a header rewrite no rollback restores). Assertions run after the
 transactions, where the state they check is the committed or the restored one (a failed
-assertion inside one crosses as itself since WS-T1.3)."
+assertion inside one crosses as itself since WS-T1.3). Slice WS-K71 (ADR-019 D.3 as amended)
+adds the read set's one entry per location: a transaction scanning 65 and 100 cells again and
+again keeps as many entries as cells in its own RuntimeDiagnostics attempts record, read inside
+the attempt."
 Class {
 	#name : #TransactionTest,
 	#superclass : #TestCase,
@@ -1348,6 +1351,34 @@ TransactionTest >> isWaitingAtTheRetryPoint: aName [
 	^ (self attemptRowOf: aName)
 		ifNil: [ false ]
 		ifNotNil: [ :row | (row at: 4) == #retrying and: [ (row at: 5) == #checkpoint ] ]
+]
+
+{ #category : #tests }
+TransactionTest >> testReReadsKeepOneReadSetEntryPerCell [
+	"Slice WS-K71 (ADR-019 D.3 as amended; WS-K70's finding F1): a transaction that scans a
+	SharedStorage of 65 or of 100 cells 200 times keeps one read-set entry per cell — the reads
+	count of its own RuntimeDiagnostics attempts record, read inside the attempt after the first
+	pass and after the last — however the cells fall into the read set's filter ways. Until WS-K71
+	cells 1 and 65 shared a way in every storage, and a scan of 100 cells 1 000 times kept 72 028
+	entries. The scans run in a process of their own, which names itself for its record and
+	answers what it counted as a Symbol, a value that crosses back."
+	| counts |
+	counts := [
+		| reads |
+		Processor activeProcess name: 'k71scanner'.
+		reads := [ (RuntimeDiagnostics attempts detect: [ :each | (each at: 2) = 'k71scanner' ]) at: 6 ].
+		(#(65 100) collect: [ :cells |
+			| storage |
+			storage := SharedStorage size: cells initial: 1.
+			Transaction atomic: [ | var sum first |
+				sum := 0.
+				1 to: cells do: [ :c | sum := sum + (storage at: c) ].
+				first := reads value.
+				2 to: 200 do: [ :pass | 1 to: cells do: [ :c | sum := sum + (storage at: c) ] ].
+				{ sum. first. reads value } ] ]) printString asSymbol ] future value.
+	self
+		assert: { { 200 * 65. 65. 65 }. { 200 * 100. 100. 100 } } printString asSymbol
+		equals: counts
 ]
 
 { #category : #tests }

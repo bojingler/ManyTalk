@@ -839,7 +839,9 @@ for the attempt: region creation, conversion and transfer are refused inside it 
   vector; replay walks it backwards with trusted stores.
 - A direct-mapped filter of 64 entries keyed by `(identity hash, unit)` skips re-logging a unit;
   a miss logs again, which is harmless because a backward replay restores the oldest value last.
-  The filter holds oops and is cleared at every collection.
+  The filter holds oops and is cleared at every collection. (Harmless for the values, not for the
+  log's size: slice WS-K71's amendment backs the filter with an exact index, so a unit is logged
+  once per segment.)
 - No read-set entry, no orec, no validation, no conflict detection (§3.4.1: "should not").
 
   *Amended 2026-12-06 (ADR-T01 H14, TESSERA):* still none: owned storage takes no read-set entry
@@ -1110,7 +1112,8 @@ hold for ordinary and transactional accesses alike (Q.4).
    exclusive grant, because the authority verdict comes first, and under an ordinary grant the
    cell is owner-only for it (C.2; under a transaction-local grant it keeps its class, M6);
    `Unlocked(v)` loads the value and rechecks the orec, repeating on a change;
-3. `v ≤ rv`: record `(location, v)` in the read set and answer the value;
+3. `v ≤ rv`: record `(location, v)` in the read set and answer the value — once: the set holds
+   each `(orec, version)` at most once however often it is read (the amendment of slice WS-K71);
 4. `v > rv`, the extension, in this order: **sample** first, `s := max(GVC.fetch_max(v), v)` (a
    SeqCst read-modify-write; the lazy clock, ADR-006's adjustment (i)); then **revalidate** the
    whole read set against the current orecs — each entry still `Unlocked` at its recorded version;
@@ -3097,7 +3100,8 @@ Where D left room:
 - A log longer than 4 096 entries is freed whole when it is cleared, since shrinking it would
   reallocate inside a rollback.
 - The read set skips re-recording a location through a 64-way filter keyed by `(identity hash,
-  unit)`, as C.2's undo filter does.
+  unit)`, as C.2's undo filter does. (Not exactly: two locations of one way, re-read in turn, took
+  an entry at every read; slice WS-K71's amendment backs the filter with an exact index.)
 - The `Binding` and `Stripe` read entries M5.0 declared already revalidate against their orecs,
   for WS-T2.2.
 
@@ -4720,3 +4724,147 @@ and nearly every store went out of line. Since slice WS-J3b1:
   answer stays the linear scan's, exactly; there are fewer ranges to search, and the range of the
   last hit holds a label's adjoining chunks together. The record's equality compares the joined
   ranges, as two records read under one stamp join them alike.
+
+## Amendment (slice WS-K71: the read set holds each `(orec, version)` once, 2026-12-08)
+
+WS-K70's finding F1 (confirmed 2026-12-08 14:09): D.3's read set deduplicated its entries through
+the 64-way direct-mapped filter alone, its way `orecs::mix(identity hash, unit) % 64`. `mix` adds
+the unit after the hash's product, so units 64 apart of one object always shared a way, and two
+objects' locations shared one by identity hash, about 1 in 64 a pair; two locations of one way,
+re-read in turn, took an entry at every read. A family member then ended at ADR-020 F.6's
+`RETAINED_READS` after 2^20 *reads* of two cells — `#applicationExhaustion` for a correct program,
+deterministically for cells 1 and 65 of one `SharedStorage`, by hash luck for one-cell storages —,
+and an outer attempt's set, memory and validation grew by every read (a scan of 100 cells 1 000
+times kept 72 028 entries; an extension and the commit validated each). Since slice WS-K71
+(`tm::ReadSet`):
+
+- **D.3 step 3 records each `(orec, version)` once** — the orec an entry names (a cell, a binding,
+  a stripe) with its version, the whole entry compared, as ADR-020's retained reads already
+  deduplicate —, so each location at most once, however often it is read: a family member's
+  `RETAINED_READS` bounds distinct reads (ADR-020 F.6 as the slice amends it), and an extension's
+  revalidation and the commit's validation (D.3 step 4, D.5 step 3) cost O(locations), not
+  O(reads). **One version per location holds for an attempt that stays valid**: a re-read whose
+  orec carries a version past `rv` extends, and the extension's revalidation fails on the older
+  entry (its orec no longer `Unlocked` at the recorded version) before the newer one could be
+  recorded, so the attempt retries with empty logs instead of holding both; keeping the version in
+  the entry's identity only means that such a doomed attempt never loses a read.
+- **The key** (`tm::read_key`) mixes the unit in **before** the product, as C.2's undo filter does:
+  `((identity hash << 20) ^ unit) · φ2⁶⁴`, a stripe's entry keyed by its index without a header
+  load; the way is the product's top six bits, an index's home slot the bits below them (the
+  review of the slice: the top bits gave every key of a way one home). Neighbouring units and
+  units 64 apart never share a way. `orecs::mix` is unchanged — it keys the stripes (D.1), the
+  redo buffer's index and the retained reads —, so which locations share an orec, and the false
+  conflicts that follow from it, do not move.
+- **The filter stays in front, an exact index behind it.** A re-read whose way names its entry
+  costs one compare, as before. While no entry since the floor has lost its way to another, a miss
+  proves the entry new, so a small set without a collision takes nothing more — no index is
+  allocated — beyond refilling the filter with "empty" at a commit or rollback of a set that held
+  entries (64 words; the filter was never cleared before, and its proof needs it). The first entry
+  whose way another entry holds builds an open-addressing index of entry numbers (linear probing,
+  a power of two at least twice the entries, at least 32 slots) over the entries since the floor,
+  their keys computed again from the fixed identity hashes; from then on a miss probes it and
+  points the way at what it found. Every growth is `try_reserve` (ADR-020 F.6), made before `rv :=
+  s` in an extension, so the record after it allocates nothing; the index's capacity is kept
+  across a clear up to 2 · 4 096 slots, as M keeps a log's.
+- **The floor** (ADR-028 C.2, D.4): `ReadSet::clear_filter` and `truncate` forget the entries
+  recorded so far for deduplication — the filter emptied and the index left for the entries from
+  the floor on —, exactly the segment boundary the cleared filter drew before.
+- **ADR-020's freeze and thaw**: the freeze leaves the set empty with an empty filter; the thaw
+  marks the index stale, rebuilt at the next miss, so the fold's R_est (C.6) joins through the same
+  key without duplicating a location R_P holds.
+- M is unchanged: the filter and the index name entries by number and key on identity hashes, so a
+  collection changes neither. The JIT inlines neither: ADR-036 D.3 sends compiled code's shared
+  accesses out of line through the mode's access, `tm::Tx::read`.
+- **C.2's undo log likewise** (WS-K70's finding F2; `mt_process::UndoLog`, the slice's second
+  commit): its filter already mixed the unit in before the product, but two units of one way,
+  written in turn, logged an entry at every write — an outer attempt's log and its rollback grew by
+  every write, and broader Level 0's chain filled `LEVEL0_CHAIN_ENTRIES` early. The filter stays in
+  front, holding its locations and cleared at every collection; while no entry since the floor has
+  lost its way a miss proves the unit unlogged, and the first displaced way — or a miss after a
+  collection cleared an exact filter, or after `append` added an established member's entries
+  (ADR-020 D.4) — builds the same kind of exact index over the entries since the floor, keyed by
+  identity hash and unit, which a collection leaves valid; an index already built enters only the
+  appended entries at the next miss, so a transaction's establishments cost what they append, not
+  the whole log again. `UndoLog::log` takes a function from an object to its identity hash instead
+  of the location's hash, for that build. The floor is ADR-020 B.2's segment: `clear_filter` at a
+  layer's entry and exit, `truncate` and `retain_from` forget what was logged, as the cleared filter
+  did. A Level 0 chain logs with `UndoLog::try_log` (the review of the slice), which reserves the
+  entry with `try_reserve` before it records, and the index's room only when that log builds or
+  grows it, so a failed reservation records nothing and makes the store a barrier (ADR-028 B.4) and
+  a segment without a collision reserves no index. A stale or lagging index is built for one entry
+  more, so that the entry the log may add does not build it again at a power of two; debug builds
+  check a chain log's build against the room reserved and hold the build, and the entry's push, to
+  it with a `NoAllocZone`. `UndoLog::try_reserve`, whose one caller was the chain's store, is gone.
+  Tests (`attempt.rs`): two units of one way written in turn 100 000 times keeping two entries, a
+  collection and an append leaving each unit logged once, a chain log reserving the index only when
+  it needs it, also after a collection and an append — leaving out any one reservation fails them
+  —, and the home's spread over one way's keys.
+- Tests (`tm.rs`): WS-K70's forcing tests of a colliding pair for a member past 2^20 reads and for
+  an outer attempt — passing now, their pairs searched under the new key —, a scan of N cells P
+  times keeping N entries for N = 64, 65, 100 and 1 000 in an outer attempt and a member, the key's
+  spread of neighbours and units 64 apart, a small set allocating no index, the floor, the fold
+  over a thawed R_P, a version moved between two reads failing the extension and retrying with one
+  entry, and the validation's orec loads counted after many re-reads (101 for 101 locations, an
+  extension's and a commit's).
+- **Costs, untimed** (instructions of one call, stepped in release builds through `manytalk run`,
+  before the slice → after it): `Tx::read` of a cell re-read within the filter 681 → 676 (`read_key`
+  always inlined; a call of its own made it 693); a first read 690 → 677, one that grows the entries
+  1 686 → 1 794; a re-read in a scan of 100 cells, whose ways collide, took an entry at 690 (3 113
+  at a doubling) and now finds it in the index at 732, or in the filter at 676 — the set holds 100
+  entries where it held 72 028 after 1 000 scans, and a validation loads one orec per location.
+  `ReadSet::clear` 11 → 18, and 27 for a set that held entries: the filter fill is new (one `movi`,
+  eight `stp q`); the old clear left the filter as it was. G.5 inside a transaction (`family_costs`'
+  program, 16 bodies): each member's record (`Attempt::new`) 153 → 160, `start_running` 180 both,
+  the outer `Tx::discard` 26 → 33, `FrozenReads::freeze` 64 → 56 and `thaw` 24 → 23; G.5's members
+  read no shared location, so they pay no fill. A broader Level 0 chain's owned store
+  (`AttemptAccess<true>::write_owned`, the chain kinds of `tools/level0_diff.py`, `--reference
+  --level0=broad`): 350, 664 and 637 for the common stores before the slice, 376, 676 and 649 with
+  the index reserved at every store (`UndoLog::try_reserve`, since gone), 334, 648 and 621 with
+  `try_log` (the review) — the entry's reservation and the log inlined, the index's reserved only
+  when a log needs it; the `InAttempt` column's store over the chain's record likewise, 353 → 379 →
+  338.
+
+## Amendment (slice WS-K72: copies of shared objects read in one transaction, 2026-12-08)
+
+The administrator's decision D178. J.5 makes a compound update atomic only inside a transaction,
+and a copy is a compound read: `shallowCopy` reads a region-0 or shared region's object slot by
+slot through the mode (J.3, D.2), and `postCopy` then reads the collection's array, so outside a
+transaction a commit between two of the reads could give the copy a count or indices from one
+state and an array from another. Since slice WS-K72:
+
+- **J.5**: `IdentityObject >> copy` asks the new kernel primitive `objectIsShared` (`Object >>
+  basicIsShared`, a basic method not to be overridden; an immutable read, transactional under H.2:
+  `mt_authority::shares`, region 0's constant tag test, then the shared tags' filter, whose bits
+  alias tags modulo 16384, and the tables' lock only on a filter hit) and makes such a receiver's
+  copy inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): one view, a conflict retrying
+  the copy (B.6), inside the caller's transaction the copy flattened into it (B.2). The copy is the
+  attempt's allocation and outlives the commit in the caller's allocation domain, a selected shared
+  region included (J.2, J.7). `IdentityObject >> deepCopy` is a deep copy's one test: a shared
+  receiver's deep copy is made from its `atomicCopy`, `postCopy` included, outside the transaction,
+  `deepCopyIn:` reached for every referent. When the class runs one of the kernel's copying
+  `deepCopyInto:` methods, the snapshot is the deep copy, recorded for the receiver and for itself —
+  a back-pointer a `postCopy` set to the copy finds it — and deep-copied in place
+  (`deepCopySnapshotIn:`; an inner object the caller does not own is copied first); when the class
+  defines its own, that method runs over the snapshot and answers the deep copy, the snapshot's copy
+  recorded for the receiver too (`SnapshotCopies`). Only a class whose instances are their own deep
+  copies opts out, explicitly: the protocol objects and the `Kernel-Shared` facilities define
+  `deepCopiesBySnapshot` to answer false.
+- **For a shared receiver, a copy behaves as a transaction does:**
+  - B.9: a copy of a collection other executions keep committing to retries with no bound — no
+    serial mode after repeated retries (open question 11);
+  - L.1–L.6: an exception `shallowCopy` or `postCopy` lets escape crosses as its reconstruction
+    after the rollback, or as a `TransactionFailure` when its class declares no escape schema, and
+    is not resumable (L.5); a `Notification` or `Warning` with no handler inside stays inside, its
+    default action run there, and no handler of the caller's outside the copy receives it;
+  - without the transaction hooks `Transaction atomic:` fails, and with it the copy of a region-0
+    object (a runtime built without `mt_tx`).
+- **H.1**: no gate changes. The block holds `shallowCopy` and `postCopy` alone; a `postCopy` that
+  reached a forbidden effect for a shared receiver is now refused with `TransactionEffectError`,
+  which no kernel `postCopy` does. A speculative Level 0 attempt, which admits no region-0 or shared
+  argument (ADR-022 C.1 item 2) and so reaches such an object only through one it reads, meets
+  `objectIsShared` as a guard, as it met `shallowCopy` (no `Speculative` column), and the copy runs
+  inline after the attempt (`Level0SharedCopyTest`); `atomicRun` is a barrier there and closes the
+  chain, resolving first (ADR-022 E.1 row 6, ADR-028 I.4).
+- **J.8**: the boot process allocates in region 0, so a boot-phase copy would take the clause too,
+  under the session's hooks; the boot makes none (the interp-stats build counts no `shallowCopy`,
+  `atomicRun` or `objectIsShared` while `manytalk build` boots the image).

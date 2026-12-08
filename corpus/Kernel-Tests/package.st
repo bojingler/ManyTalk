@@ -62,7 +62,8 @@ skip inside a transaction, outer and pass from below the boundary refused, a hol
 #atomicAbortIntercepted, afterCommit: and isActive, the Transcript's deferral to the commit,
 retries forced by code changes at a send, a backward jump and a rebound constant, and
 RuntimeDiagnostics attempts with the processes' mark (ADR-019 H, L.1, B.10, N), with the fixtures
-TransactionCodeChangeFixture and TransactionSchemalessNotificationFixture.
+TransactionCodeChangeFixture and TransactionSchemalessNotificationFixture; WS-K71 the read set's
+one entry per location over 65 and 100 cells scanned again and again (ADR-019 D.3 as amended).
 WS-A9.1 adds AwaitAccessTest (ADR-019 I.1: authority a live
 grant suspends signals AccessSuspended, missing authority OwnershipError), and WS-A9.2 its tests
 of the waiting forms (I.2, I.4: awaitAt: and awaitAt:put: performed at once without a borrow,
@@ -197,6 +198,18 @@ dictionary, collect: with the same keys); CollectionProtocolTest and ValueSequen
 the derived protocol on both branches; StringProtocolTest (asNumber over every numeric literal,
 splitting, matching, formatting); ConcatenationTest (slice WS-K68's , on strings and byte arrays);
 and TextStreamTest (text streams as StringBuilders, D174 (6), and the new stream selectors).
+Slice WS-K73 adds OwnedByCallerTest, with the actor behaviour OwnedByCallerActorFixture and the
+indexed object with a named slot OwnedByCallerNode: isOwnedByCaller and deepCopy in a process,
+an attempt, a TaskScope fork, a parallel collection's callbacks, a transaction's family, an
+actor's turn and its fork, under write and read-only leases, range and subregion leases, for an
+owner whose object is lent, an issuer that lends on and a returned lease, and DeepCopyTest's
+cases under TestRunner isolated.
+Slice WS-K72 (D178) adds SharedCopyTest with its fixtures SharedCopyFixture,
+SharedCopyActorFixture, SharedCopyNodeFixture, SharedCopyDeepFixture and SharedCopySkippingFixture:
+copies of shared objects read in one transaction — the stress, the scripted commit between a
+copy's reads, the cheap path, the contexts a copy runs in, deepCopy from the snapshot (a
+back-pointer to the copy, a class's own deepCopyInto:, a subclass's postCopy keeping the original's
+array) and the Kernel-Shared facilities' answers.
 On the branch TESSERA, slice tessera-hood-standin (ADR-T01 D.1-D.4, the decision T10) adds
 RemoteStandInTest with the fixtures RemoteStandInFixture and RemoteStandInUnroutedFixture: a
 stand-in's own protocol, its forwards to remoteForward:arguments:to:, its identity by OID and
@@ -204,8 +217,7 @@ timeline, its crossings, the maker's refusals and basicNew's ordinary resident; 
 tessera-hood-deepcopy and tessera-hood-copy (D174 (3); ADR-T01 D.11, the decisions T53 to T57)
 its copies: deepCopy, level1Copy and a local deep copy meeting it routed by its class
 (remoteCopyOf:mode:in:), DeepCopyRefused and deepCopyIfRefused:, a resident's deepCopy and
-level1Copy. Slice
-tessera-hood-bytes (ADR-T01 F row H11) adds ByteCopyTest: ByteBuffer >>
+level1Copy. Slice tessera-hood-bytes (ADR-T01 F row H11) adds ByteCopyTest: ByteBuffer >>
 replaceFrom:to:with:startingAt: and ByteArray >> copyFrom:to: as primitives, each against the
 inherited loop — every range, overlaps both ways, the refusals, a mebibyte, inside transactions
 and a buffer another principal owns (PrimitiveBarrierTestKeeper's). Slice tessera-hood-readset

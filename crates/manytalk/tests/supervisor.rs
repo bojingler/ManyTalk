@@ -853,12 +853,16 @@ fn calls_queued_behind_the_end_of_the_input_all_land() {
 
 /// Slice WS-K63's third review: a signal after the end of the input bounds only the time without
 /// progress, so that a child working through its queue finishes — MCP's shutdown over stdio closes
-/// the server's input and sends `SIGTERM` only later. Thirty saves are queued (the last fifteen
-/// with a fraction in their `_meta`) and the input closed; once the first is answered, `SIGTERM`
+/// the server's input and sends `SIGTERM` only later. Sixty saves are queued (the second half with
+/// a fraction in their `_meta`) and the input closed; once the first is answered, `SIGTERM`
 /// to the command: it says so, every save is answered without error, the command exits 0, and the
 /// next start recovers nothing and finds every method in the sources. The limit `progress` is its
-/// default (15 s in a debug build): each save answers within it, while the thirty take about twice
-/// as long, so a count that no answer restarted would stop the child in the middle of the queue.
+/// default (15 s in a debug build): each save answers within it, while the sixty take about twice
+/// as long even at half a second a save, so a count that no answer restarted would stop the child
+/// in the middle of the queue. Thirty were enough until saves took half a second on the release
+/// machine, alone and under `scripts/check.sh`'s load alike (batch AR, 2026-12-08): the queue left
+/// at the signal then fell short of the limit and its quarter, and the test's own precondition
+/// failed.
 /// Before, the signal stopped the child at once and the saves it had not taken were lost.
 ///
 /// The signal comes [`SIGNAL_AFTER_CLOSE`] after the close (tripled in a debug build, as the
@@ -880,7 +884,7 @@ fn a_signal_after_the_end_of_the_input_lets_a_working_child_finish() {
     let Some(project) = shapes("signal-after-end") else {
         return;
     };
-    let count = 30;
+    let count = 60;
     let lock = project.join("build/mcp.lock");
     let mut mcp = Mcp::start(&project_args(&project));
     mcp.initialize();

@@ -27,7 +27,10 @@ there is room, whatever the other producers do, and Transaction atomic: [ queue 
 ] takes two consecutive elements. Elements must be admissible for repeated sharing, as for
 SharedQueue: a process-owned one fails nextPut: with BoundaryViolation — which reaches a producer
 of many after the rollback, as its typed reconstruction (§18.2, §19.11.8) — and the queue is
-unchanged. Effects (§30.1): managed reads and writes of shared storage, never pure."
+unchanged. Effects (§30.1): managed reads and writes of shared storage, never pure.
+
+Copying (slice WS-K72, D178): copy is refused as SharedQueue refuses it, and deepCopy answers
+me."
 Class {
 	#name : #AtomicSharedQueue,
 	#superclass : #SharedQueue,

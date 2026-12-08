@@ -1433,7 +1433,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         objects::behavior_modify_of,
     ),
     // Slice WS-L1a (the library audit's L1a; D174), last so that no row's index moves:
-    // `objectIsOwned`, `deepCopy`'s test of the caller's ownership (D174 (3));
+    // `objectIsOwned`, `deepCopy`'s test of the caller's ownership (D174 (3); since slice WS-K73
+    // what the caller holds as its own: ownership, fresh storage or a write lease);
     // `exceptionEnclosingSelectors`, the selectors of the enclosing handler frames, ANSI's
     // `isNested`; `exceptionResumeEvaluating`, the resumption that evaluates a block in the
     // handler's place, ANSI's `resignalAs:`.
@@ -1447,6 +1448,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "exceptionResumeEvaluating",
         E::ProcessState,
         exceptions::exception_resume_evaluating,
+    ),
+    // Slice WS-K72 (D178), last so that no row's index moves: `objectIsShared`, the test of
+    // `copy` and `deepCopy` for a receiver another execution may write (region 0, a shared
+    // region), whose copy they make inside `Transaction atomic:`.
+    entry(
+        "objectIsShared",
+        E::ImmutableRead,
+        objects::object_is_shared,
     ),
 ];
 
@@ -1792,6 +1801,14 @@ mod tests {
             .find(|e| e.name == "objectId")
             .expect("objectId");
         assert!(object_id.fun_speculative.is_none(), "an explicit deny");
+        // Slice WS-K73 (D174 (3)): `objectIsOwned` answers by the calling process's authority —
+        // its leases, its fresh storage —, which a speculative attempt's shell does not carry, so
+        // a Level 0 attempt stops at it and the send runs inline, in the process.
+        let is_owned = PRIMITIVES
+            .iter()
+            .find(|e| e.name == "objectIsOwned")
+            .expect("objectIsOwned");
+        assert_eq!(L0Class::of_entry(is_owned), L0Class::Guard, "a guard");
         let admitted = [E::Pure, E::ImmutableRead, E::ManagedReadWrite];
         for effect in [
             E::Pure,
@@ -1961,7 +1978,8 @@ mod tests {
         // `behaviorReadOf` and `behaviorModifyOf`, the rest of a class's state read and its code
         // changed without a message to it; slice WS-L1a's `objectIsOwned`, `deepCopy`'s test,
         // `exceptionEnclosingSelectors`, `isNested`'s, and `exceptionResumeEvaluating`,
-        // `resignalAs:`'s.
+        // `resignalAs:`'s; slice WS-K72's `objectIsShared`, the test of `copy` and `deepCopy` for
+        // a receiver another execution may write (D178).
         // On the branch TESSERA: slice tessera-hood-tx-float's two of a Float's IEEE bytes
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
         // tessera-hood-standin's three of the stand-in (ADR-T01 D.1-D.3), `standInNew`,
@@ -1976,7 +1994,7 @@ mod tests {
         // `dataTruncate`, among them too; slice tessera-hood-clock's one of the clock that counts
         // through sleep (ADR-T01 F row H13), `clockContinuousMicros`, among them too.
         const MAIN_ROWS: usize =
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2 + 3;
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2 + 3 + 1;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const CLEAN_BLOCK_ROWS: usize = 3;

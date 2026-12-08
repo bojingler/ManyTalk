@@ -9,7 +9,9 @@ SharedReference and a Future, the last two also as receivers (protocol objects).
 transaction an object the attempt allocated is the caller's and copied; a deep copy made in an
 aborted attempt leaves no trace. Another process's objects are out of the caller's reach — the
 ownership rules give it only protocol objects that stand for them (a Process, an ActorReference,
-a Future), which deepCopy answers as themselves — so no test holds one."
+a Future), which deepCopy answers as themselves — so no test holds one. OwnedByCallerTest runs
+these cases under TestRunner isolated, each the fork of a TaskScope, whose new objects are its own
+(slice WS-K73)."
 Class {
 	#name : #DeepCopyTest,
 	#superclass : #TestCase,

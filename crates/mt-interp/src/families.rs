@@ -2706,7 +2706,7 @@ impl Interpreter {
                 }
                 if !labels.owns_innermost(heap, object) {
                     let old = crate::transactions::old_contents(heap, entry.location);
-                    undo.log(entry.location, old, heap.ident_hash(object));
+                    undo.log(entry.location, old, |object| heap.ident_hash(object));
                 }
                 true
             },

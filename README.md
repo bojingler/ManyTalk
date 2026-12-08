@@ -219,6 +219,9 @@ not trust.
   lacks, and the deferred bridges
 - [Library audit](docs/library-audit.md) — the corpus against ANSI's protocols and the everyday
   Pharo and VisualWorks selectors, and round L's scope
+- [Size-sensitivity audit](docs/size-sensitivity-audit.md) — where the corpus's size and layout
+  change what runs, the headroom of every limit and table at Pharo size and at application size,
+  and the size sweep
 - [Engine plan](docs/engine-plan.md) — the concurrent collector and the JIT compiler: what is on
   record, what they must honour and in which order they come
 - [Glossary](docs/glossary.md) — the specification's vocabulary and ManyTalk's

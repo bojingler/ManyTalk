@@ -121,3 +121,10 @@ CompiledBlock >> deepCopyInto: copies [
 	"A compiled block is runtime metadata: its own deep copy (D174 (3))."
 	^ self
 ]
+
+{ #category : #copying }
+CompiledBlock >> deepCopiesBySnapshot [
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy never makes me from a
+	snapshot (IdentityObject >> deepCopiesBySnapshot; slice WS-K72, D178)."
+	^ false
+]

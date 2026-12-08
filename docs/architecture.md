@@ -2098,7 +2098,11 @@ commits through `Tx::commit` in its own step.
 
 - **A read** answers the attempt's own write first, records a version within the read version,
   and extends past it in D.3's order: sample the clock with `fetch_max`, revalidate, recheck, only
-  then raise the read version.
+  then raise the read version. The read set holds each `(orec, version)` once (slice WS-K71): a
+  64-way filter answers a re-read with one compare, and once two entries contend for a way an
+  exact index of entry numbers answers a miss, so a family member's bound counts distinct reads
+  and a validation costs O(locations). The undo log of owned writes keeps each unit once
+  per segment the same way.
 - **Region-0 reads** are made in the attempt's view: its own redo first, then a read-set entry of
   the binding or of the stripe's index (no oop, so the collector traces nothing of it), then the
   extension.
@@ -2315,6 +2319,35 @@ the filter may hold. They read and write the region's objects as shared location
 slot by slot through the mode, the string builder's slots and in-place appends,
 `arrayAsReadOnlyCopy`, a String argument's bytes, the encoder's fields and projections — or refuse
 them: the host primitives' graph reads, `basicResize:`, `transferUnitDefine`.
+
+**Copies** (slice WS-K72; D178). A copy read slot by slot is consistent only inside a transaction,
+so `copy` asks `objectIsShared` (`Object >> basicIsShared`, a basic method not to be overridden:
+`mt_authority::shares`, region 0's constant tag test, then one atomic load of the shared tags'
+filter, which takes the tables' read lock only for a tag it may hold — its bits alias tags modulo
+16384, so while a shared region lives an owned object's tag may share a bit and take the lock) and
+makes a region-0 or shared region's object's copy inside `Transaction atomic:` (`IdentityObject >>
+atomicCopy`): its slots and the array `postCopy` copies are one view, a commit between two of the
+reads retries the copy, and inside the caller's transaction the copy is part of it. The copy is the
+attempt's allocation and outlives the commit in the caller's allocation domain (§4.12.2). The
+caller's own and the read-only objects keep the path without a transaction, one primitive send more
+per `copy`; the collections' `postCopy` copies their internal array with `shallowCopy`, an `Array`'s
+copy, so the nested copy costs nothing more. `IdentityObject >> deepCopy` is a deep copy's one test:
+only its receiver can be another's to write, so a shared receiver's deep copy is made from its
+`atomicCopy`, `postCopy` included, outside the transaction, `deepCopyIn:` reached for every
+referent. When the class runs one of the kernel's copying `deepCopyInto:` methods, the snapshot is
+the deep copy, recorded for the receiver and for itself (a back-pointer a `postCopy` set to the copy
+finds it) and deep-copied in place (`deepCopySnapshotIn:`: what `postCopy` made is adopted, not
+copied again, unless the caller does not own it; a hashed snapshot is rebuilt only when a member's
+copy is another object). A class that defines its own `deepCopyInto:` has it run over the snapshot,
+at the cost of one more shallow copy, its answer recorded for the receiver too (`SnapshotCopies`),
+so an override always sees one consistent state; only a class whose instances are their own deep
+copies opts out, explicitly, by answering false to `deepCopiesBySnapshot` (the protocol objects and
+the `Kernel-Shared` facilities). Every other object's `deepCopyInto:` is unchanged. For a shared
+receiver a copy may retry without bound (no serial mode, ADR-019 B.9), an exception it lets escape
+arrives reconstructed and not resumable (or as a `TransactionFailure` without an escape schema), a
+`Notification` stays inside its transaction, and without transaction hooks the copy of a region-0
+object fails. The `Kernel-Shared` facilities copy as their class comments say: `SharedDictionary` a
+`Dictionary` snapshot, the others refuse; `deepCopy` answers each as itself.
 
 - **Inside an attempt** the region's allocations are tentative, owner-only to the attempt until it
   commits, and a write to another of its objects goes through TL2 (J.7).
@@ -3423,14 +3456,26 @@ The corpus is ManyTalk-native rather than an import of a standard library:
 ### The library's everyday protocol
 
 Three primitives serve selectors the corpus cannot write alone (WS-L1a; D174;
-`docs/library-audit.md`, L1a). They are appended at the end of the table, so that no row's index
-moves.
+`docs/library-audit.md`, L1a), and a fourth is `copy`'s test for a shared receiver (WS-K72; D178;
+"Copies" under the shared regions). They are appended at the end of the table, so that no row's
+index moves.
 
-- **`objectIsOwned`** answers whether the calling process owns an object's region
-  (`AuthorityTables::owns` over the region its tag names; never for a value, the runtime's tag or
-  the image's shared tag). `deepCopy` copies what the caller owns, once each through an
-  `IdentityDictionary`, and answers everything else as itself (D174 (3)). The hashed collections,
+- **`objectIsOwned`** answers whether the calling execution holds an object as its own, by the
+  kind of its authority (`mt_authority::holds_as_own`, since slice WS-K73): a region it owns,
+  suspended by a grant or not; its fresh storage, which a structured child's default allocation
+  lease places in its invoker's region; or a write lease of its context covering the whole
+  object. Never for a value, the runtime's tag, region 0 or a shared region. A hit in the
+  context's write cache answers at once; a miss asks the tables' ADR-019 I.1 rule for a write
+  (`authority_present`), which consults no grant beyond the context's own leases, so the question
+  never waits and records no verdict. Until WS-K73 it was domain ownership
+  (`AuthorityTables::owns`), which a structured child never has over its own allocations.
+  `deepCopy` copies what the caller holds as its own, once each through an `IdentityDictionary`,
+  and answers everything else as itself (D174 (3)), but for a region-0 or shared receiver, which
+  it copies from its snapshot (WS-K72; D178). The hashed collections,
   the weak ones included, rebuild from their members' copies, whose hashes are their own.
+- **`objectIsShared`** (WS-K72; D178), `Object >> basicIsShared`, answers whether an object is
+  region 0's or a live shared region's (`mt_authority::shares`): `copy` and `deepCopy` take such
+  an object's copy inside `Transaction atomic:`.
 - **`exceptionEnclosingSelectors`**, for ANSI's `isNested`, reads the exception selectors of the
   handler frames below the active handler, stopping where the outer search stops (an abort
   boundary; a task scope's for an `Error`).
