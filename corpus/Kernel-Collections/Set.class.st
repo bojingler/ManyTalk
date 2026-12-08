@@ -48,3 +48,8 @@ Set >> do: aBlock [
 Set >> asSet [
 	^ self
 ]
+
+{ #category : #copying }
+Set >> deepCopyMembersInto: aSet in: copies [
+	self do: [ :each | aSet add: (each deepCopyIn: copies) ]
+]

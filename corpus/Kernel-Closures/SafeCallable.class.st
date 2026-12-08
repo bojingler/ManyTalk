@@ -82,3 +82,9 @@ SafeCallable >> numArgsError: anInteger [
 SafeCallable >> printOn: aStream [
 	aStream nextPutAll: 'a SafeCallable/'; print: self numArgs
 ]
+
+{ #category : #copying }
+SafeCallable >> deepCopyInto: copies [
+	"A safe callable is a protocol object: its own deep copy (D174 (3))."
+	^ self
+]

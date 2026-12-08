@@ -502,6 +502,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         objects::object_is_read_only,
     )
     .speculative(objects::object_is_read_only),
+    // Slice WS-L1a (D174 (3)): whether the caller owns the receiver, `deepCopy`'s test.
+    entry("objectIsOwned", E::ImmutableRead, objects::object_is_owned),
     entry(
         "performWithArguments",
         E::Unclassified,
@@ -963,6 +965,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         exceptions::exception_outer,
     )
     .in_attempt(exceptions::exception_outer_in_attempt),
+    // Slice WS-L1a: the selectors of the enclosing handler frames, ANSI's `isNested`.
+    entry(
+        "exceptionEnclosingSelectors",
+        E::ProcessState,
+        exceptions::exception_enclosing_selectors,
+    ),
     entry(
         "unhandledException",
         E::External,
@@ -1856,10 +1864,11 @@ mod tests {
         // `behaviorCommentOf`, a class's own state read without a message to it, and
         // `methodsHoldingBindingsNamed`, the code that holds a name's bindings; slice WS-K44's
         // `behaviorReadOf` and `behaviorModifyOf`, the rest of a class's state read and its code
-        // changed without a message to it.
+        // changed without a message to it; slice WS-L1a's `objectIsOwned`, `deepCopy`'s test,
+        // and `exceptionEnclosingSelectors`, `isNested`'s.
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2 + 2
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

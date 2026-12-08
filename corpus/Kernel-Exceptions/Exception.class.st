@@ -30,6 +30,7 @@ Class {
 	#name : #Exception,
 	#superclass : #IdentityObject,
 	#instVars : [ 'messageText', 'signalContext', 'cause' ],
+	#classVars : [ 'local Tags := [ WeakIdentityKeyDictionary new ]' ],
 	#escapeSchema : { #tag : #Exception, #delivery : #descriptive, #fields : { #messageText : #immutableText }, #omitting : { #signalContext : nil }, #causalLimit : 16 },
 	#category : 'Kernel-Exceptions'
 }
@@ -142,6 +143,35 @@ Exception >> outer [
 ]
 
 { #category : #'handler control' }
+Exception >> resignalAs: replacementException [
+	"ANSI's resignalAs: (§5.5.4), sent in a handler of the receiver: signal replacementException in
+	place of the receiver, and answer what its signal answers as the value of the receiver's
+	signal, resumed even when the receiver is not resumable. The replacement is signalled from the
+	handler, so it meets the receiver's handler environment — the handlers between the receiver's
+	signal and the active one, then those below it — but not the active handler itself, which is
+	running (ANSI restores it for the replacement). A reconstruction is refused first, as resume:
+	refuses it."
+	self primRefuseIfReconstructed.
+	^ self primResume: replacementException signal
+]
+
+{ #category : #'handler control' }
+Exception >> isNested [
+	"ANSI's isNested (§5.5.4), asked in a handler of the receiver: whether a handler enclosing the
+	active one would handle the receiver too — whether outer would find a handler. The search
+	stops at an abort boundary (§18.2) and, for an Error, at a task scope's boundary (§10.8)."
+	^ self enclosingHandlerSelectors anySatisfy: [ :each | each handles: self ]
+]
+
+{ #category : #private }
+Exception >> enclosingHandlerSelectors [
+	"The exception selectors of the handler frames below the active handler that an outer search
+	would ask, innermost first."
+	<primitive: #exceptionEnclosingSelectors>
+	^ self error: 'isNested outside a handler of the receiver'
+]
+
+{ #category : #'handler control' }
 Exception >> defaultAction [
 	"What happens when nobody handles the receiver: a plain Exception resumes with nil."
 	^ nil
@@ -175,8 +205,27 @@ Exception >> messageText: aString [
 
 { #category : #accessing }
 Exception >> description [
-	"A default textual description of the receiver's class of failure."
-	^ self class name
+	"A textual description of the receiver (ANSI §5.5.1): the signaller's text when it gave one —
+	read from the field, since messageText answers this description when it is nil (compatibility
+	row P5) —, else the class's name. Subclasses with a text of their own answer it in place of
+	the class's name (ZeroDivide, KeyNotFound, SubscriptOutOfBounds, MessageNotUnderstood)."
+	^ messageText ifNil: [ self class name ]
+]
+
+{ #category : #accessing }
+Exception >> tag [
+	"ANSI's tag (§5.5.1): the object tag: gave the receiver, else its messageText. Subclasses that
+	carry a tag of their own answer it (TransactionFailure, IndependentFailure, CodeChangeRefused)."
+	^ Tags at: self ifAbsent: [ self messageText ]
+]
+
+{ #category : #accessing }
+Exception >> tag: anObject [
+	"Give the receiver anObject as its tag (Pharo's). The tag is kept beside the exception, in a
+	table of the current process's (a local class variable holding a WeakIdentityKeyDictionary,
+	ADR-021 F.1, ADR-023), not in a field: it does not change the exception's layout or its escape
+	schema, and it does not cross a boundary (§19.11) or reach another process."
+	Tags at: self put: anObject
 ]
 
 { #category : #accessing }

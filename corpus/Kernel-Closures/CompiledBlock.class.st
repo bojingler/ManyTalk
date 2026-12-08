@@ -97,3 +97,9 @@ CompiledBlock >> disassembly [
 CompiledBlock >> printOn: aStream [
 	aStream nextPutAll: 'a CompiledBlock in '; print: self method
 ]
+
+{ #category : #copying }
+CompiledBlock >> deepCopyInto: copies [
+	"A compiled block is runtime metadata: its own deep copy (D174 (3))."
+	^ self
+]

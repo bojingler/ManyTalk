@@ -1,0 +1,78 @@
+"The exception selectors slice WS-L1a adds (library audit section 7, L1a; §5.1, §5.4): tag and
+tag:, isNested, resignalAs:, and its two fixes — description answers the signaller's text, read
+from the field (messageText answers description when there is none), and ZeroDivide is resumable
+(ANSI's <ZeroDivide>). Of the eleven description methods, Exception's and the four with a text of
+their own (ZeroDivide, KeyNotFound, SubscriptOutOfBounds, MessageNotUnderstood) answer the
+signaller's text first; CompileError and VerifyError answer it already; TransactionFailure,
+IndependentFailure, ProducerCancelled and CodeChangeRefused answer a description of their own, an
+object, which they keep. AssertionFailure is the Error of Object >> assert:."
+Class {
+	#name : #ExceptionProtocolTest,
+	#superclass : #TestCase,
+	#category : 'Kernel-Tests'
+}
+
+{ #category : #private }
+ExceptionProtocolTest >> descriptionOf: aBlock [
+	^ aBlock on: Error do: [ :e | e description ]
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testDescriptionAnswersTheSignallersText [
+	self assert: 'three' equals: (self descriptionOf: [ Error signal: 'three' ]).
+	self assert: #Error equals: (self descriptionOf: [ Error signal ]).
+	self assert: #Error equals: Error new messageText.
+	self assert: 'mine' equals: (self descriptionOf: [ ZeroDivide new signal: 'mine' ]).
+	self assert: 'division by zero' equals: (self descriptionOf: [ 1 / 0 ]).
+	self assert: 'key not found: #k' equals: (self descriptionOf: [ Dictionary new at: #k ]).
+	self assert: 'mine' equals: (self descriptionOf: [ KeyNotFound new signal: 'mine' ]).
+	self assert: 'subscript out of bounds: 5' equals: (self descriptionOf: [ #(1) at: 5 ]).
+	self assert: 'mine' equals: (self descriptionOf: [ SubscriptOutOfBounds new signal: 'mine' ]).
+	self assert: 'Message not understood: fooBar' equals: (self descriptionOf: [ nil fooBar ]).
+	self assert: 'mine' equals: (self descriptionOf: [ MessageNotUnderstood new signal: 'mine' ])
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testTag [
+	self assert: #x equals: ([ Error new tag: #x; signal: 'm' ] on: Error do: [ :e | e tag ]).
+	self assert: 'm' equals: ([ Error signal: 'm' ] on: Error do: [ :e | e tag ]).
+	self assert: #Error equals: ([ Error signal ] on: Error do: [ :e | e tag ])
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testIsNested [
+	self assert: ([ [ Error signal: 'm' ] on: Error do: [ :e | e isNested ] ] on: Error do: [ :e | 0 ]).
+	self deny: ([ [ Error signal: 'm' ] on: Error do: [ :e | e isNested ] ] on: ZeroDivide do: [ :e | 0 ]).
+	self deny: ([ Error signal: 'm' ] on: Error do: [ :e | e isNested ]).
+	self assert: ([ [ 1 / 0 ] on: ZeroDivide do: [ :e | e isNested ] ] on: MessageNotUnderstood, ZeroDivide do: [ :e | 0 ]).
+	self should: [ Error new isNested ] raise: Error
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testIsNestedStopsAtATransactionsBoundary [
+	"An outer search from inside an attempt stops at its boundary (ADR-019 L.1)."
+	self deny: ([ Transaction atomic: [ [ Error signal ] on: Error do: [ :e | e isNested ] ] ] on: Error do: [ :e | 0 ])
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testResignalAs [
+	self assert: 9 equals: ([ [ 1 / 0 ] on: ZeroDivide do: [ :e | e resignalAs: (Warning new messageText: 'w') ] ]
+		on: Warning do: [ :w | w resume: 9 ]).
+	self assert: 'r' equals: ([ [ 1 / 0 ] on: ZeroDivide do: [ :e | e resignalAs: (Error new messageText: 'r') ] ]
+		on: Error do: [ :e | e messageText ])
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testZeroDivideIsResumable [
+	self assert: ZeroDivide new isResumable.
+	self assert: 7 equals: ([ 1 / 0 ] on: ZeroDivide do: [ :e | e resume: 7 ]).
+	self assert: 0 equals: ([ 10 // 0 ] on: ZeroDivide do: [ :e | e resume: 0 ]).
+	self assert: 3 equals: ([ (10 \\ 0.0) + 3 ] on: ZeroDivide do: [ :e | e resume: 0 ])
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testAssertionFailure [
+	self assert: (AssertionFailure inheritsFrom: Error).
+	self deny: AssertionFailure new isResumable.
+	self assert: 'Assertion failed' equals: ([ 3 assert: false ] on: AssertionFailure do: [ :e | e messageText ])
+]

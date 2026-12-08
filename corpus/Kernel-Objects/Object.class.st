@@ -182,6 +182,27 @@ Object >> isIterable [
 ]
 
 { #category : #testing }
+Object >> isFloat [
+	^ false
+]
+
+{ #category : #testing }
+Object >> isDictionary [
+	^ false
+]
+
+{ #category : #testing }
+Object >> isEmptyOrNil [
+	"Whether the receiver is nil or an empty collection; any other object is neither (Pharo's)."
+	^ false
+]
+
+{ #category : #testing }
+Object >> ifNotNil: notNilBlock ifNil: nilBlock [
+	^ notNilBlock cull: self
+]
+
+{ #category : #testing }
 Object >> isKindOf: aClass [
 	^ self class == aClass or: [ self class inheritsFrom: aClass ]
 ]
@@ -239,6 +260,23 @@ Object >> doesNotUnderstand: aMessage [
 	^ (MessageNotUnderstood new) message: aMessage; receiver: self; signal
 ]
 
+{ #category : #assertions }
+Object >> assert: aBlockOrBoolean [
+	"Signal an AssertionFailure unless aBlockOrBoolean is true or a block answering true
+	(Pharo's and VisualWorks'); TestCase's assert: signals its TestFailure instead."
+	(self assertionHolds: aBlockOrBoolean) ifFalse: [ ^ AssertionFailure signal: 'Assertion failed' ]
+]
+
+{ #category : #assertions }
+Object >> assert: aBlockOrBoolean description: aStringOrBlock [
+	"As assert:, with aStringOrBlock — a String, or a block answering one, evaluated only when the
+	assertion fails — as the failure's text."
+	(self assertionHolds: aBlockOrBoolean) ifFalse: [
+		^ AssertionFailure signal: (aStringOrBlock isBlock
+			ifTrue: [ aStringOrBlock value ]
+			ifFalse: [ aStringOrBlock ]) ]
+]
+
 { #category : #'error handling' }
 Object >> error: aString [
 	^ Error new signal: aString
@@ -277,6 +315,41 @@ Object >> instVarAt: index put: anObject [
 	unfinished construction storage (§1.10) and read-only objects reject the write."
 	<primitive: #instVarAtPut>
 	^ SubscriptOutOfBounds signalFor: index
+]
+
+{ #category : #reflection }
+Object >> instVarNamed: aString [
+	"The named instance variable aString (a String or a Symbol) of the receiver, read as
+	instVarAt: reads it, through the access barrier (§28.1); InvalidArgument when the receiver's
+	class has no instance variable of that name."
+	^ self instVarAt: (self indexOfInstVarNamed: aString)
+]
+
+{ #category : #reflection }
+Object >> instVarNamed: aString put: anObject [
+	"Store anObject into the named instance variable aString as instVarAt:put: does: a completed
+	value and a read-only object refuse with ImmutableError (compatibility row 7)."
+	^ self instVarAt: (self indexOfInstVarNamed: aString) put: anObject
+]
+
+{ #category : #reflection }
+Object >> indexOfInstVarNamed: aString [
+	"The index of the named instance variable aString, a String or a Symbol, compared as a String
+	so that 'key' and #key name the same variable (a String is never = to a Symbol, §1.8)."
+	| names |
+	names := self class allInstanceVariableNames.
+	1 to: names size do: [ :index | (names at: index) asString = aString asString ifTrue: [ ^ index ] ].
+	^ InvalidArgument signal: self class name , ' has no instance variable named ' , aString asString printString
+]
+
+{ #category : #reflection }
+Object >> isOwnedByCaller [
+	"Whether the receiver is an identity object of a region the calling execution owns — its
+	process's, or its actor's during a turn (§4.2, §14.1) — the objects deepCopy copies: false for
+	a value, a read-only identity object, a class or a method, region 0's storage, a shared
+	region's objects (§4.14.5) and another execution's objects (D174 (3))."
+	<primitive: #objectIsOwned>
+	self primitiveFailed
 ]
 
 { #category : #reflection }
@@ -348,6 +421,33 @@ Object >> postCopy [
 	^ self
 ]
 
+{ #category : #copying }
+Object >> deepCopy [
+	"A copy of the receiver and, recursively, of each identity object the caller owns that it
+	reaches, each copied once, so that the copy keeps the original's sharing and cycles (D174 (3);
+	the parcel's veryDeepCopy is this, compatibility row P8). Values, read-only objects, classes and
+	methods, region 0's and the shared regions' objects, another execution's objects and the
+	protocol objects (SharedReference, Future, ActorReference, blocks) are answered as themselves:
+	a value is its own copy, even one that embeds an identity object. The copies are allocated where
+	copy allocates (§4.12.2). A value answers itself."
+	^ self deepCopyIn: IdentityDictionary new
+]
+
+{ #category : #copying }
+Object >> deepCopyIn: copies [
+	"The receiver as a referent of a deep copy: its copy in copies if it has one, a new one made
+	by deepCopyInto: when the caller owns it, else the receiver itself. A value answers itself."
+	^ self
+]
+
+{ #category : #assertions }
+Object >> assertionHolds: aBlockOrBoolean [
+	"Whether the condition of an assertion is true: a Boolean, or a block answering one."
+	aBlockOrBoolean == true ifTrue: [ ^ true ].
+	aBlockOrBoolean == false ifTrue: [ ^ false ].
+	^ aBlockOrBoolean value == true
+]
+
 { #category : #printing }
 Object >> printOn: aStream [
 	| name |
@@ -376,4 +476,21 @@ Object >> asString [
 { #category : #printing }
 Object >> displayOn: aStream [
 	aStream nextPutAll: self displayString
+]
+
+{ #category : #printing }
+Object >> displayNl [
+	"Show the receiver's displayString and a line end on the Transcript (Pharo's); answer the
+	receiver."
+	Transcript show: self displayString; cr
+]
+
+{ #category : #printing }
+Object >> printStringLimitedTo: anInteger [
+	"The receiver's printString cut to anInteger characters, followed by '...' where it was cut
+	(Pharo's). The whole printString is built first."
+	| text |
+	text := self printString.
+	text size <= anInteger ifTrue: [ ^ text ].
+	^ (text copyFrom: 1 to: anInteger) , '...'
 ]

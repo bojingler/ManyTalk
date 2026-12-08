@@ -189,3 +189,9 @@ ActorReference >> privateRequest: aSymbol arguments: anArray transferTo: aTransf
 	<primitive: #actorSend>
 	^ InvalidArgument signal: 'a request names a Symbol selector, an Array of arguments of its arity and a TransferReceiver'
 ]
+
+{ #category : #copying }
+ActorReference >> deepCopyInto: copies [
+	"An actor reference is a protocol object: its own deep copy (D174 (3))."
+	^ self
+]

@@ -190,3 +190,16 @@ Dictionary >> associationsDo: aBlock separatedBy: separatorBlock [
 		first ifTrue: [ first := false ] ifFalse: [ separatorBlock value ].
 		aBlock value: each ]
 ]
+
+{ #category : #testing }
+Dictionary >> isDictionary [
+	^ true
+]
+
+{ #category : #copying }
+Dictionary >> deepCopyMembersInto: aDictionary in: copies [
+	"Each key and value by its deep copy: the associations are values, so the entries are made
+	afresh rather than copied."
+	self keysAndValuesDo: [ :key :value |
+		aDictionary at: (key deepCopyIn: copies) put: (value deepCopyIn: copies) ]
+]

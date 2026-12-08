@@ -4,7 +4,8 @@
 use mt_authority::{AccessFault, read_slot_resolving, write_slot_resolving};
 use mt_bytecode::layout::{block, method};
 use mt_core::layout::{
-    class_object, global_binding, method_dictionary, special_objects, well_known_classes,
+    IMAGE_SHARED_TAG, class_object, global_binding, method_dictionary, special_objects,
+    well_known_classes,
 };
 use mt_core::{Branch, Format, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
@@ -122,6 +123,31 @@ pub fn object_is_read_only(
     let a = call.receiver(process);
     let read_only = a.is_immediate() || (a.is_reference() && heap.tag(a) == Tag::VALUE);
     ret(interp.boolean(read_only))
+}
+
+/// `Object >> isOwnedByCaller` (slice WS-L1a; D174 (3), `deepCopy`'s test): whether the receiver
+/// is an identity object of a region the calling execution owns — its process's, or its actor's
+/// during a turn (§4.2, §14.1; `AuthorityTables::owns`). False for an immediate or a value, a
+/// read-only identity object, runtime-protected metadata (a class, a method), region 0's storage
+/// and a shared region's objects (§4.14.5: open to every execution, owned by none), and another
+/// execution's objects. Reads the header and the tables only, never the receiver's contents.
+pub fn object_is_owned(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let a = call.receiver(process);
+    let owned = a.is_reference() && heap.branch(a) == Branch::Identity && {
+        let tag = heap.tag(a);
+        tag != Tag::RUNTIME && tag != Tag::VALUE && tag != Tag(IMAGE_SHARED_TAG) && {
+            let tables = interp.authority.read();
+            tables
+                .region_of_tag(tag)
+                .is_some_and(|region| tables.owns(&process.authority, region))
+        }
+    };
+    ret(interp.boolean(owned))
 }
 
 /// `Object >> perform:withArguments:`: a flat re-dispatch.

@@ -143,7 +143,10 @@ TestCase >> runCase [
 	a TaskScope the test opens reaches the scope's boundary as the body's failure and leaves
 	TaskScope run: as the cause of a ScopeFailure (spec §10.8; ADR-018 E.6); such a ScopeFailure
 	is reported as the failure or skip it carries (unwrapScopeFailure:), so a test fails or skips
-	alike inside and outside a scope."
+	alike inside and outside a scope. The process's default generator is seeded first from the
+	run's seed (Random seedDefault: RuntimeDiagnostics seed; slice WS-L1a), so that atRandom and
+	shuffled draw the same in every run of the test with the seed."
+	Random seedDefault: RuntimeDiagnostics seed.
 	[ [ self setUp.
 	    self performTest ]
 		on: ScopeFailure

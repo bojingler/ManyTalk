@@ -11,6 +11,32 @@ Class {
 	#category : 'Kernel-Numbers'
 }
 
+{ #category : #'instance creation' }
+Integer class >> readFrom: aStringOrStream [
+	"The Integer written in decimal at the start of aStringOrStream, a String or a ReadStream of
+	Characters read from its position (Pharo's; slice WS-L1a): an optional - and decimal digits,
+	separators before them skipped; a stream is left right after the digits. InvalidArgument when
+	there are no digits, a stream left where it was. Number class >> readFrom: reads every
+	numeric literal."
+	| stream start var negative var value var digits |
+	stream := aStringOrStream isString
+		ifTrue: [ ReadStream on: aStringOrStream ]
+		ifFalse: [ aStringOrStream ].
+	start := stream position.
+	[ stream atEnd not and: [ stream peek isSeparator ] ] whileTrue: [ stream next ].
+	negative := stream atEnd not and: [ stream peek = $- ].
+	negative ifTrue: [ stream next ].
+	value := 0.
+	digits := 0.
+	[ stream atEnd not and: [ stream peek isDigit ] ] whileTrue: [
+		value := value * 10 + stream next digitValue.
+		digits := digits + 1 ].
+	digits = 0 ifTrue: [
+		stream position: start.
+		^ InvalidArgument signal: 'no integer to read' ].
+	^ negative ifTrue: [ value negated ] ifFalse: [ value ]
+]
+
 { #category : #arithmetic }
 Integer >> + aNumber [
 	<primitive: #integerArithmetic>
@@ -40,28 +66,32 @@ Integer >> / aNumber [
 { #category : #arithmetic }
 Integer >> // aNumber [
 	<primitive: #integerArithmetic>
-	aNumber isInteger ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
+	(aNumber isInteger or: [ aNumber isNumber and: [ aNumber isZero ] ])
+		ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
 	^ aNumber adaptToInteger: self andSend: #//
 ]
 
 { #category : #arithmetic }
 Integer >> \\ aNumber [
 	<primitive: #integerArithmetic>
-	aNumber isInteger ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
+	(aNumber isInteger or: [ aNumber isNumber and: [ aNumber isZero ] ])
+		ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
 	^ aNumber adaptToInteger: self andSend: #\\
 ]
 
 { #category : #arithmetic }
 Integer >> quo: aNumber [
 	<primitive: #integerArithmetic>
-	aNumber isInteger ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
+	(aNumber isInteger or: [ aNumber isNumber and: [ aNumber isZero ] ])
+		ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
 	^ aNumber adaptToInteger: self andSend: #quo:
 ]
 
 { #category : #arithmetic }
 Integer >> rem: aNumber [
 	<primitive: #integerArithmetic>
-	aNumber isInteger ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
+	(aNumber isInteger or: [ aNumber isNumber and: [ aNumber isZero ] ])
+		ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
 	^ aNumber adaptToInteger: self andSend: #rem:
 ]
 
@@ -127,6 +157,60 @@ Integer >> bitAt: index [
 	^ (self bitShift: 1 - index) bitAnd: 1
 ]
 
+{ #category : #'bit manipulation' }
+Integer >> bitAt: index put: aBit [
+	"The Integer that is the receiver with its bit index (1 the lowest) set to aBit, 0 or 1, in
+	two's complement (Pharo's); the receiver is a value and stays as it is."
+	| mask |
+	mask := 1 bitShift: index - 1.
+	^ aBit = 0
+		ifTrue: [ self bitAnd: mask bitInvert ]
+		ifFalse: [ self bitOr: mask ]
+]
+
+{ #category : #'bit manipulation' }
+Integer >> allMask: mask [
+	"Whether every bit set in mask is set in the receiver."
+	^ (self bitAnd: mask) = mask
+]
+
+{ #category : #'bit manipulation' }
+Integer >> anyMask: mask [
+	"Whether a bit set in mask is set in the receiver."
+	^ (self bitAnd: mask) ~= 0
+]
+
+{ #category : #'bit manipulation' }
+Integer >> noMask: mask [
+	"Whether no bit set in mask is set in the receiver."
+	^ (self bitAnd: mask) = 0
+]
+
+{ #category : #'bit manipulation' }
+Integer >> highBit [
+	"The index of the receiver's highest set bit, 1 the lowest, 0 for 0 (Pharo's); an error for a
+	negative receiver, whose two's complement has no highest set bit."
+	| var bits var rest |
+	self negative ifTrue: [ ^ self error: 'highBit is not defined for a negative Integer' ].
+	bits := 0.
+	rest := self.
+	[ rest >= 16r10000 ] whileTrue: [ rest := rest bitShift: -16. bits := bits + 16 ].
+	[ rest > 0 ] whileTrue: [ rest := rest bitShift: -1. bits := bits + 1 ].
+	^ bits
+]
+
+{ #category : #'bit manipulation' }
+Integer >> << shift [
+	"The receiver shifted left by shift bits (Pharo's, bitShift:)."
+	^ self bitShift: shift
+]
+
+{ #category : #'bit manipulation' }
+Integer >> >> shift [
+	"The receiver shifted right by shift bits, arithmetically (Pharo's, bitShift: negated)."
+	^ self bitShift: shift negated
+]
+
 { #category : #comparing }
 Integer >> < aNumber [
 	<primitive: #integerCompare>
@@ -149,6 +233,51 @@ Integer >> <= aNumber [
 Integer >> >= aNumber [
 	<primitive: #integerCompare>
 	^ aNumber adaptToInteger: self andSend: #>=
+]
+
+{ #category : #testing }
+Integer >> isPrime [
+	"Whether the receiver is a prime number (Pharo's isPrime): trial division by the primes below
+	100, then the strong-probable-prime test of Miller and Rabin to the thirteen prime bases from 2
+	to 41, which no composite below 3.3 × 10^24 passes (Sorenson and Webster, 2015); above that it
+	is a probable-prime test."
+	self < 2 ifTrue: [ ^ false ].
+	#(2 3 5 7 11 13 17 19 23 29 31 37 41 43 47 53 59 61 67 71 73 79 83 89 97) do: [ :prime |
+		self = prime ifTrue: [ ^ true ].
+		self \\ prime = 0 ifTrue: [ ^ false ] ].
+	self < 10000 ifTrue: [ ^ true ].
+	^ #(2 3 5 7 11 13 17 19 23 29 31 37 41) allSatisfy: [ :base | self isStrongProbablePrimeToBase: base ]
+]
+
+{ #category : #private }
+Integer >> isStrongProbablePrimeToBase: base [
+	"Miller and Rabin's test of the odd receiver to base: with receiver - 1 = d × 2^s, d odd,
+	base^d is 1 or receiver - 1, or squaring it up to s - 1 times reaches receiver - 1."
+	| var d var s var x |
+	d := self - 1.
+	s := 0.
+	[ d even ] whileTrue: [ d := d bitShift: -1. s := s + 1 ].
+	x := base raisedTo: d modulo: self.
+	(x = 1 or: [ x = (self - 1) ]) ifTrue: [ ^ true ].
+	s - 1 timesRepeat: [
+		x := x * x \\ self.
+		x = (self - 1) ifTrue: [ ^ true ] ].
+	^ false
+]
+
+{ #category : #arithmetic }
+Integer >> raisedTo: exponent modulo: modulus [
+	"The receiver raised to the non-negative Integer exponent, modulo the positive Integer modulus,
+	by repeated squaring with every product reduced (Pharo's)."
+	| var result var base var rest |
+	result := 1.
+	base := self \\ modulus.
+	rest := exponent.
+	[ rest > 0 ] whileTrue: [
+		rest odd ifTrue: [ result := result * base \\ modulus ].
+		rest := rest bitShift: -1.
+		rest > 0 ifTrue: [ base := base * base \\ modulus ] ].
+	^ result \\ modulus
 ]
 
 { #category : #testing }
@@ -242,4 +371,66 @@ Integer >> printOn: aStream base: base [
 { #category : #printing }
 Integer >> hex [
 	^ self printString: 16
+]
+
+{ #category : #printing }
+Integer >> printStringHex [
+	"The receiver's digits in base 16, upper case, without a radix (Pharo's): 255 gives 'FF'."
+	^ self printString: 16
+]
+
+{ #category : #printing }
+Integer >> printStringRadix: base [
+	"The receiver as a literal of the base: the sign, the radix, r and the digits (Pharo's;
+	decision 2 of the library audit): 255 printStringRadix: 16 gives '16rFF', -255 '-16rFF'."
+	| builder |
+	builder := StringBuilder new.
+	self printOn: builder base: base showRadix: true.
+	^ builder contents
+]
+
+{ #category : #printing }
+Integer >> printOn: aStream base: base showRadix: aBoolean [
+	"The receiver's digits in base on aStream, after its sign and, when aBoolean, its radix and r."
+	self negative ifTrue: [ aStream nextPut: $- ].
+	aBoolean ifTrue: [ base printOn: aStream base: 10. aStream nextPut: $r ].
+	self abs printOn: aStream base: base
+]
+
+{ #category : #printing }
+Integer >> printPaddedWith: aCharacter to: anInteger [
+	"The receiver's decimal digits padded on the left with aCharacter to anInteger characters,
+	the sign first (Pharo's): 7 printPaddedWith: $0 to: 3 gives '007', -7 '-07'."
+	| builder digits |
+	digits := self abs printString.
+	builder := StringBuilder new.
+	self negative ifTrue: [ builder nextPut: $- ].
+	anInteger - digits size - builder size timesRepeat: [ builder nextPut: aCharacter ].
+	builder nextPutAll: digits.
+	^ builder contents
+]
+
+{ #category : #accessing }
+Integer >> numerator [
+	"An Integer is its own numerator (ANSI §5.6.5.2)."
+	^ self
+]
+
+{ #category : #accessing }
+Integer >> denominator [
+	"An Integer's denominator is 1 (ANSI §5.6.5.1)."
+	^ 1
+]
+
+{ #category : #'random numbers' }
+Integer >> atRandom [
+	"An Integer from 1 to the receiver drawn from the current process's default generator (Random
+	class >> default; Pharo's)."
+	^ Random default nextInt: self
+]
+
+{ #category : #'random numbers' }
+Integer >> atRandom: aRandom [
+	"An Integer from 1 to the receiver drawn from aRandom (Pharo's)."
+	^ aRandom nextInt: self
 ]

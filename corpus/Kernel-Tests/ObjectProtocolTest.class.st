@@ -1,0 +1,167 @@
+"The Object, Behavior, BlockClosure and Character selectors slice WS-L1a adds (library audit
+section 7, L1a): Object's tests, ifNotNil:ifNil: and printing; deepCopy (D174 (3)), which copies
+what the caller owns once each, keeping sharing and cycles, and answers values, read-only objects,
+classes and others' objects as themselves, outside a transaction and inside one; the named
+instance variables; the assertions outside SUnit (AssertionFailure); and the class metadata of
+Behavior and ClassDescription, region 0's, which every caller may read (§28.4)."
+Class {
+	#name : #ObjectProtocolTest,
+	#superclass : #TestCase,
+	#category : 'Kernel-Tests'
+}
+
+{ #category : #tests }
+ObjectProtocolTest >> testTestingSelectors [
+	self deny: 3 isFloat.
+	self assert: 3.0 isFloat.
+	self deny: nil isFloat.
+	self assert: Dictionary new isDictionary.
+	self deny: Set new isDictionary.
+	self assert: nil isEmptyOrNil.
+	self assert: '' isEmptyOrNil.
+	self assert: #() isEmptyOrNil.
+	self assert: OrderedCollection new isEmptyOrNil.
+	self deny: #(1) isEmptyOrNil.
+	self deny: 3 isEmptyOrNil
+]
+
+{ #category : #tests }
+ObjectProtocolTest >> testIfNotNilIfNil [
+	self assert: 4 equals: (3 ifNotNil: [ :x | x + 1 ] ifNil: [ 0 ]).
+	self assert: 0 equals: (nil ifNotNil: [ :x | x + 1 ] ifNil: [ 0 ]).
+	self assert: 5 equals: (3 ifNotNil: [ 5 ] ifNil: [ 0 ])
+]
+
+{ #category : #tests }
+ObjectProtocolTest >> testPrinting [
+	self assert: '3' equals: (3 printStringLimitedTo: 2).
+	self assert: '#(1 2 3 4 5 6 7 8 9 ...' equals: ((1 to: 100) asArray printStringLimitedTo: 20).
+	self assert: 3 equals: 3 displayNl
+]
+
+{ #category : #tests }
+ObjectProtocolTest >> testDeepCopyCopiesWhatTheCallerOwns [
+	| original copy |
+	original := OrderedCollection with: (OrderedCollection with: 1 with: 2) with: (Set with: 3).
+	copy := original deepCopy.
+	self deny: copy == original.
+	self assert: 2 equals: copy size.
+	self deny: copy first == original first.
+	self assert: original first equals: copy first.
+	self deny: copy last == original last.
+	self assert: 1 equals: copy last size.
+	self assert: (copy last includes: 3).
+	copy first add: 9.
+	self assert: 2 equals: original first size
+]
+
+{ #category : #tests }
+ObjectProtocolTest >> testDeepCopyKeepsSharingAndCycles [
+	| shared array set copy |
+	shared := OrderedCollection with: 1.
+	set := IdentitySet new.
+	array := Array new: 4.
+	array at: 1 put: array; at: 2 put: shared; at: 3 put: shared; at: 4 put: set.
+	set add: array.
+	copy := array deepCopy.
+	self assert: (copy at: 1) == copy.
+	self assert: (copy at: 2) == (copy at: 3).
+	self deny: (copy at: 2) == shared.
+	self assert: ((copy at: 4) includes: copy).
+	self deny: ((copy at: 4) includes: array)
+]
+
+{ #category : #tests }
+ObjectProtocolTest >> testDeepCopyCopiesADictionarysKeysAndValues [
+	| original copy |
+	original := Dictionary new.
+	original at: #a put: (OrderedCollection with: 1).
+	copy := original deepCopy.
+	self assert: (copy at: #a) equals: (original at: #a).
+	self deny: (copy at: #a) == (original at: #a)
+]
+
+{ #category : #tests }
+ObjectProtocolTest >> testDeepCopyAnswersWhatTheCallerDoesNotOwnAsItself [
+	| point literal holder copy |
+	point := 3 @ 4.
+	literal := #(1 2).
+	self assert: point deepCopy == point.
+	self assert: literal deepCopy == literal.
+	self assert: OrderedCollection deepCopy == OrderedCollection.
+	self assert: 3 deepCopy == 3.
+	holder := Array with: Object with: literal with: [ 1 ] with: point.
+	copy := holder deepCopy.
+	self deny: copy == holder.
+	self assert: (copy at: 1) == Object.
+	self assert: (copy at: 2) == literal.
+	self assert: (copy at: 3) == (holder at: 3).
+	self assert: (copy at: 4) == point.
+	self deny: OrderedCollection new isOwnedByCaller not.
+	self deny: Object isOwnedByCaller
+]
+
+{ #category : #tests }
+ObjectProtocolTest >> testDeepCopyInsideATransaction [
+	| original copy |
+	original := OrderedCollection with: (OrderedCollection with: 1).
+	copy := Transaction atomic: [ original deepCopy ].
+	self deny: copy == original.
+	self deny: copy first == original first.
+	self assert: 1 equals: copy first first
+]
+
+{ #category : #tests }
+ObjectProtocolTest >> testInstVarNamed [
+	| error |
+	self assert: 3 equals: ((3 -> 4) instVarNamed: 'key').
+	self assert: 4 equals: ((3 -> 4) instVarNamed: #value).
+	error := Error new.
+	error instVarNamed: 'messageText' put: 'set by name'.
+	self assert: 'set by name' equals: error messageText.
+	self should: [ error instVarNamed: 'nonesuch' ] raise: InvalidArgument
+]
+
+{ #category : #tests }
+ObjectProtocolTest >> testAssertionsOutsideSUnit [
+	self assert: 3 equals: (3 assert: true).
+	self assert: 3 equals: (3 assert: [ true ]).
+	self should: [ 3 assert: false ] raise: AssertionFailure.
+	self should: [ 3 assert: [ 1 > 2 ] ] raise: AssertionFailure.
+	self assert: 'boom' equals: ([ 3 assert: false description: 'boom' ] on: AssertionFailure do: [ :e | e messageText ]).
+	self assert: 'lazy' equals: ([ 3 assert: false description: [ 'lazy' ] ] on: AssertionFailure do: [ :e | e messageText ]).
+	[ true ] assert.
+	self should: [ [ false ] assert ] raise: AssertionFailure
+]
+
+{ #category : #tests }
+ObjectProtocolTest >> testBlockArgumentCountAndCharacters [
+	self assert: 0 equals: [ 1 ] argumentCount.
+	self assert: 2 equals: [ :a :b | a ] argumentCount.
+	self assert: $a isAlphaNumeric.
+	self assert: $5 isAlphaNumeric.
+	self deny: $_ isAlphaNumeric.
+	self deny: $  isAlphaNumeric
+]
+
+{ #category : #tests }
+ObjectProtocolTest >> testClassMetadata [
+	"§28.4: class metadata, region 0's, which every caller may read."
+	self assert: #(#array #firstIndex #lastIndex) equals: OrderedCollection instVarNames asArray.
+	self assert: OrderedCollection instVarNames asArray equals: OrderedCollection allInstVarNames asArray.
+	self assert: #(#messageText #signalContext #cause) equals: Exception allInstVarNames asArray.
+	self assert: 3 equals: Exception instSize.
+	self assert: 2 equals: Association instSize.
+	self assert: Object equals: OrderedCollection allSuperclasses last.
+	self assert: (OrderedCollection allSuperclasses includes: Collection).
+	self deny: (OrderedCollection allSuperclasses includes: OrderedCollection).
+	self assert: (Set allSelectors includes: #add:).
+	self assert: (Set allSelectors includes: #printString).
+	self assert: Collection equals: (OrderedCollection whichClassIncludesSelector: #isEmptyOrNil).
+	self assert: nil equals: (OrderedCollection whichClassIncludesSelector: #nonesuchSelector).
+	self assert: ((Object sourceCodeAt: #isNil) includesSubstring: 'isNil').
+	self assert: (Exception classVarNames includes: #Tags).
+	self assert: Exception classVarNames equals: Exception class classVarNames.
+	self assert: Object equals: Object class theNonMetaClass.
+	self assert: Object equals: Object theNonMetaClass
+]

@@ -62,3 +62,9 @@ Process >> isActiveProcess [
 Process >> printOn: aStream [
 	aStream nextPutAll: 'a Process('; nextPutAll: self name; nextPut: $)
 ]
+
+{ #category : #copying }
+Process >> deepCopyInto: copies [
+	"A process is a protocol object: its own deep copy (D174 (3))."
+	^ self
+]

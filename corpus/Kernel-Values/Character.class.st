@@ -92,6 +92,12 @@ Character >> isDigit [
 ]
 
 { #category : #testing }
+Character >> isAlphaNumeric [
+	"A letter or a digit, by ANSI's ASCII tables until M10's Unicode properties (D168)."
+	^ self isLetter or: [ self isDigit ]
+]
+
+{ #category : #testing }
 Character >> isVowel [
 	^ 'aeiouAEIOU' includes: self
 ]

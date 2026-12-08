@@ -77,6 +77,24 @@ BlockClosure >> numArgs [
 ]
 
 { #category : #accessing }
+BlockClosure >> argumentCount [
+	"ANSI's name for numArgs (§5.4.1)."
+	^ self numArgs
+]
+
+{ #category : #assertions }
+BlockClosure >> assert [
+	"Signal an AssertionFailure unless the receiver answers true."
+	self assert: self
+]
+
+{ #category : #copying }
+BlockClosure >> deepCopyInto: copies [
+	"A block is code with its captured environment: its own deep copy (D174 (3))."
+	^ self
+]
+
+{ #category : #accessing }
 BlockClosure >> compiledBlock [
 	"The CompiledBlock whose code I run."
 	<primitive: #blockCompiledBlock>

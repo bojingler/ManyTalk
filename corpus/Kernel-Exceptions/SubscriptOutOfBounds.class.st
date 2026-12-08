@@ -24,5 +24,5 @@ SubscriptOutOfBounds >> index [
 
 { #category : #accessing }
 SubscriptOutOfBounds >> description [
-	^ 'subscript out of bounds: ', index printString
+	^ messageText ifNil: [ 'subscript out of bounds: ', index printString ]
 ]

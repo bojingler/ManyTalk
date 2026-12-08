@@ -216,3 +216,35 @@ SequenceableCollection >> mergeSorted: left with: right using: sortBlock [
 SequenceableCollection >> readStream [
 	^ ReadStream on: self
 ]
+
+{ #category : #'random numbers' }
+SequenceableCollection >> atRandom [
+	"An element drawn from the current process's default generator (Random class >> default;
+	Pharo's); an error for an empty collection."
+	^ self atRandom: Random default
+]
+
+{ #category : #'random numbers' }
+SequenceableCollection >> atRandom: aRandom [
+	"An element drawn from aRandom."
+	self isEmpty ifTrue: [ ^ self error: 'atRandom of an empty collection' ].
+	^ self at: (aRandom nextInt: self size)
+]
+
+{ #category : #'random numbers' }
+SequenceableCollection >> shuffled [
+	"A copy with the elements in an order drawn from the current process's default generator
+	(Pharo's)."
+	^ self shuffledBy: Random default
+]
+
+{ #category : #'random numbers' }
+SequenceableCollection >> shuffledBy: aRandom [
+	"A copy with the elements in an order drawn from aRandom: Durstenfeld's Fisher-Yates shuffle,
+	from the last index down to 2, each swapped with one drawn from 1 to it. A read-only receiver,
+	a literal array, is its own copy: its elements are shuffled in a writable copyFrom:to:."
+	| copy |
+	copy := self isReadOnly ifTrue: [ self copyFrom: 1 to: self size ] ifFalse: [ self copy ].
+	copy size to: 2 by: -1 do: [ :index | copy swap: index with: (aRandom nextInt: index) ].
+	^ copy
+]

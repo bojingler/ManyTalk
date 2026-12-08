@@ -24,5 +24,5 @@ KeyNotFound >> key [
 
 { #category : #accessing }
 KeyNotFound >> description [
-	^ 'key not found: ', key printString
+	^ messageText ifNil: [ 'key not found: ', key printString ]
 ]

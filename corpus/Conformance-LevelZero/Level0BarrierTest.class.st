@@ -13,7 +13,9 @@ the turn running under its actor's name). These are the stage-7 gate's checks be
 (K.3), no rows. Written by WS-D8.1 as skeletons with their assertions sketched; each skips until
 WS-L1.1 has merged (the barriers' enforcement points, E.1), row 13 until WS-L1.2 too (a hold on a
 helper's checkpoint), and WS-D8.2 completes them. Since slice WS-K21 row 10's order under
---level0=broad is read after the region's first issue (Level0Case >> passesAfterTheIssueIn:)."
+--level0=broad is read after the region's first issue (Level0Case >> passesAfterTheIssueIn:).
+Since slice WS-L1a row 9 is also run with a ZeroDivide that its handler resumes, ZeroDivide being
+resumable now (ANSI's <ZeroDivide>): a resumable signal is a barrier as any signal (§25.4)."
 Class {
 	#name : #Level0BarrierTest,
 	#superclass : #Level0Case,
@@ -117,6 +119,18 @@ Level0BarrierTest class >> signalAs: aRole [
 	ending := self begin: aRole.
 	sum := Level0Fixture sumTo: 1000.
 	answer := [ ZeroDivide new signal: 'row 9' ] on: ZeroDivide do: [ :e | e return: 9 ].
+	self end: ending.
+	^ sum + answer
+]
+
+{ #category : #bodies }
+Level0BarrierTest class >> resumedSignalAs: aRole [
+	"Row 9 with a resumable signal (§25.4; slice WS-L1a): a division by zero whose handler resumes
+	it with 9, the value of the division."
+	| ending sum answer |
+	ending := self begin: aRole.
+	sum := Level0Fixture sumTo: 1000.
+	answer := [ 1 / 0 ] on: ZeroDivide do: [ :e | e resume: 9 ].
 	self end: ending.
 	^ sum + answer
 ]
@@ -259,6 +273,14 @@ Level0BarrierTest >> testASignalResolvesFirst [
 	"E.1 row 9, signals (§25.4): no handler runs while an attempt of the frame lives; the signal
 	resolves first and the issuing frame's handler answers 9."
 	self passesOfBody: #signalAs: as: 'barrier09' answering: 500509
+]
+
+{ #category : #tests }
+Level0BarrierTest >> testAResumedSignalResolvesFirst [
+	"E.1 row 9 with a resumable signal (§25.4; slice WS-L1a): a ZeroDivide, resumable since the
+	slice, resolves the attempt first as any signal does, and its handler's resume: 9 is the
+	division's value."
+	self passesOfBody: #resumedSignalAs: as: 'barrier09r' answering: 500509
 ]
 
 { #category : #tests }

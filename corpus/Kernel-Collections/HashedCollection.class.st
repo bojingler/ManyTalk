@@ -113,3 +113,20 @@ HashedCollection >> removeAll [
 HashedCollection >> postCopy [
 	array := array copy
 ]
+
+{ #category : #copying }
+HashedCollection >> deepCopyInto: copies [
+	"A new collection recorded in copies before my members are visited, holding their deep
+	copies, each placed by its own hash (a copied identity object hashes as itself, D174 (3))."
+	| copy |
+	copy := self shallowCopy.
+	copies at: self put: copy.
+	copy setCapacity: array size.
+	self deepCopyMembersInto: copy in: copies.
+	^ copy
+]
+
+{ #category : #copying }
+HashedCollection >> deepCopyMembersInto: aCollection in: copies [
+	self subclassResponsibility
+]

@@ -39,3 +39,9 @@ ClassDescription >> instanceSide [
 ClassDescription >> classSide [
 	^ self instanceSide class
 ]
+
+{ #category : #accessing }
+ClassDescription >> theNonMetaClass [
+	"Pharo's name for instanceSide."
+	^ self instanceSide
+]
