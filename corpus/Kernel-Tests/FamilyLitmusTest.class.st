@@ -173,8 +173,12 @@ FamilyLitmusTest >> testNoCandidateRunsOnAnInconsistentView [
 	version, so its extension finds its own read of x stale and it re-executes before it could
 	observe x + y = 1 — its first execution never arrives at 'sawY 1' —, and both members read the
 	moved pair: the answer is #(0 0), no member noted #familyZombie, and the transaction commits
-	in its first attempt. Skipped under a speculation window of 0 (M6a's serial readiness), where
-	C1 cannot start before C0's establishment."
+	in its first attempt. C0 starts only once C1 re-executes, at C1's second 'start 1' (slice
+	WS-J6b): released together, C0 could establish before C1 resumed past 'readX 1', and C1's turn
+	would find its read of x stale and re-execute it before it passed the note (E.2) — the same
+	opacity, one arrival fewer to count; ordering C0 after 'readX 1' alone is not enough, a held
+	note counting as passed at its release. Skipped under a speculation window of 0 (M6a's serial
+	readiness), where C1 cannot start before C0's establishment."
 	| cells log script |
 	RuntimeDiagnostics speculationWindow = 0 ifTrue: [
 		^ self skip: 'needs a speculation window of at least 1 (ADR-020 J.2)' ].
@@ -186,6 +190,8 @@ FamilyLitmusTest >> testNoCandidateRunsOnAnInconsistentView [
 	script checkpoint: #pairMovedFL2.
 	script order: #pairMovedFL2 before: #'start 0'.
 	script order: #pairMovedFL2 before: #'readX 1'.
+	script checkpoint: #'start 1' for: 'C1' occurrence: 2.
+	script order: #'start 1' before: #'start 0'.
 	self runSchedule: script during: [
 		| task |
 		task := Task execute: [ FamilyLitmusTest transactionIn: 'ownerFL2' over: #(0 1) cells: cells log: log ].
