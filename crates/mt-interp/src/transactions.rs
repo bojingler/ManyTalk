@@ -816,20 +816,32 @@ fn chain_full(attempt: &Attempt) -> bool {
         >= crate::level0::LEVEL0_CHAIN_ENTRIES
 }
 
-/// Whether the chain's undo log can take the entry of the store about to be made (ADR-028 B.4,
-/// F.1; slice WS-L2.4): the three logs below [`crate::level0::LEVEL0_CHAIN_ENTRIES`] and the entry
-/// reserved (`try_reserve`) before the store, so that an entry that cannot be had makes the store
-/// a barrier — the chain resolved, the store made in the `Level0` mode as ordinary execution —,
-/// never an allocator failure inside the access and never a store without its entry. A store the
-/// innermost segment's own allocation takes no entry, and its reservation is kept for the next.
+/// Whether the chain's undo log took the entry of the owned store about to be made, or needs none
+/// (ADR-028 B.4, F.1; slice WS-L2.4): the three logs below [`crate::level0::LEVEL0_CHAIN_ENTRIES`],
+/// and the entry logged by `UndoLog::try_log`, which reserves it with `try_reserve` before it
+/// records — with the exact index the log builds or grows, only when it does (the review of
+/// slice WS-K71) —, so that an entry that cannot be had makes the store a barrier — the chain
+/// resolved, the store made in the `Level0` mode as ordinary execution —, never an allocator
+/// failure inside the access and never a store without its entry. A store into the innermost
+/// segment's own allocation takes no entry.
 #[inline]
-fn chain_room_undo(attempt: &mut Attempt) -> bool {
-    !chain_full(attempt) && attempt.undo.try_reserve(1).is_ok()
+fn chain_log_owned(attempt: &mut Attempt, heap: &Heap, location: Location) -> bool {
+    if chain_full(attempt) {
+        return false;
+    }
+    match owned_old(attempt, heap, location) {
+        None => true,
+        Some(old) => attempt
+            .undo
+            .try_log(location, old, |object| heap.ident_hash(object))
+            .is_ok(),
+    }
 }
 
 /// Whether the chain's redo buffer can take the entry of the shared write about to be buffered
-/// (ADR-028 B.4, F.1; slice WS-L2.4): as [`chain_room_undo`], the entry and the index it needs
-/// reserved before [`Tx::write`] or [`Tx::write_unit`] buffers it (`RedoBuffer::try_reserve`).
+/// (ADR-028 B.4, F.1; slice WS-L2.4): as [`chain_log_owned`] for the undo log, the entry and the
+/// index it needs reserved before [`Tx::write`] or [`Tx::write_unit`] buffers it
+/// (`RedoBuffer::try_reserve`).
 #[inline]
 fn chain_room_redo(attempt: &mut Attempt) -> bool {
     !chain_full(attempt) && attempt.redo.try_reserve(1).is_ok()
@@ -942,6 +954,17 @@ pub(crate) fn old_contents(heap: &Heap, location: Location) -> Undone {
 /// (`Attempt::owns_innermost`), whose filter its entry cleared, so the layer's discard restores
 /// the value the unit had at its entry. The caller checked the location's bounds.
 pub(crate) fn log_owned(attempt: &mut Attempt, heap: &Heap, location: Location) {
+    if let Some(old) = owned_old(attempt, heap, location) {
+        attempt
+            .undo
+            .log(location, old, |object| heap.ident_hash(object));
+    }
+}
+
+/// The old contents of `location` the undo log takes ([`log_owned`]), or `None` when the innermost
+/// open label allocated its object, whose store takes no entry.
+#[inline]
+fn owned_old(attempt: &mut Attempt, heap: &Heap, location: Location) -> Option<Undone> {
     let object = location.object();
     // Without a layer the attempt's own label is the innermost one: M5's predicate, as before.
     let innermost = if attempt.layers.is_empty() {
@@ -949,13 +972,7 @@ pub(crate) fn log_owned(attempt: &mut Attempt, heap: &Heap, location: Location) 
     } else {
         attempt.owns_innermost(heap, object)
     };
-    if innermost {
-        return;
-    }
-    let old = old_contents(heap, location);
-    attempt
-        .undo
-        .log(location, old, |object| heap.ident_hash(object));
+    (!innermost).then(|| old_contents(heap, location))
 }
 
 impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
@@ -991,12 +1008,13 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
             )));
         }
         // ADR-028 B.4, F.1: a chain whose logs are full, or whose entry cannot be reserved, makes
-        // the store a barrier.
+        // the store a barrier, nothing logged.
         if chain {
-            if !chain_room_undo(attempt) {
+            if !chain_log_owned(attempt, heap, location) {
                 return Err(chain_refuse(attempt));
             }
             chain_stored(attempt);
+            return Ok(());
         }
         log_owned(attempt, heap, location);
         Ok(())

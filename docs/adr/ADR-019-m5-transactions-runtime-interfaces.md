@@ -4364,7 +4364,8 @@ times kept 72 028 entries; an extension and the commit validated each). Since sl
   the entry's identity only means that such a doomed attempt never loses a read.
 - **The key** (`tm::read_key`) mixes the unit in **before** the product, as C.2's undo filter does:
   `((identity hash << 20) ^ unit) · φ2⁶⁴`, a stripe's entry keyed by its index without a header
-  load; the way is the product's top six bits, an index slot its top bits. Neighbouring units and
+  load; the way is the product's top six bits, an index's home slot the bits below them (the
+  review of the slice: the top bits gave every key of a way one home). Neighbouring units and
   units 64 apart never share a way. `orecs::mix` is unchanged — it keys the stripes (D.1), the
   redo buffer's index and the retained reads —, so which locations share an orec, and the false
   conflicts that follow from it, do not move.
@@ -4401,8 +4402,11 @@ times kept 72 028 entries; an extension and the commit validated each). Since sl
   the whole log again. `UndoLog::log` takes a function from an object to its identity hash instead
   of the location's hash, for that build. The floor is ADR-020 B.2's segment: `clear_filter` at a
   layer's entry and exit, `truncate` and `retain_from` forget what was logged, as the cleared filter
-  did. `UndoLog::try_reserve` reserves the index's room too once the log holds an entry since the
-  floor, so a Level 0 chain's store still allocates nothing after its reservation (ADR-028 B.4).
+  did. A Level 0 chain logs with `UndoLog::try_log` (the review of the slice), which reserves the
+  entry with `try_reserve` before it records, and the index's room only when that log builds or
+  grows it, so a failed reservation records nothing and makes the store a barrier (ADR-028 B.4) and
+  a segment without a collision reserves no index; `UndoLog::try_reserve` reserves entries alone, as
+  before the slice.
 - Tests (`tm.rs`): WS-K70's forcing tests of a colliding pair for a member past 2^20 reads and for
   an outer attempt — passing now, their pairs searched under the new key —, a scan of N cells P
   times keeping N entries for N = 64, 65, 100 and 1 000 in an outer attempt and a member, the key's
@@ -4414,10 +4418,15 @@ times kept 72 028 entries; an extension and the commit validated each). Since sl
   before the slice → after it): `Tx::read` of a cell re-read within the filter 681 → 676 (`read_key`
   always inlined; a call of its own made it 693); a first read 690 → 677, one that grows the entries
   1 686 → 1 794; a re-read in a scan of 100 cells, whose ways collide, took an entry at 690 (3 113
-  at a doubling) and now finds it in the index at 731, or in the filter at 676 — the set holds 100
+  at a doubling) and now finds it in the index at 732, or in the filter at 676 — the set holds 100
   entries where it held 72 028 after 1 000 scans, and a validation loads one orec per location.
   `ReadSet::clear` 11 → 18, and 27 for a set that held entries: the filter fill is new (one `movi`,
   eight `stp q`); the old clear left the filter as it was. G.5 inside a transaction (`family_costs`'
   program, 16 bodies): each member's record (`Attempt::new`) 153 → 160, `start_running` 180 both,
   the outer `Tx::discard` 26 → 33, `FrozenReads::freeze` 64 → 56 and `thaw` 24 → 23; G.5's members
-  read no shared location, so they pay no fill.
+  read no shared location, so they pay no fill. A broader Level 0 chain's owned store
+  (`AttemptAccess<true>::write_owned`, the chain kinds of `tools/level0_diff.py`, `--reference
+  --level0=broad`): 350, 664 and 637 for the common stores before the slice, 376, 676 and 649 with
+  `UndoLog::try_reserve` reserving the index at every store, 334, 648 and 621 with `try_log` (the
+  review) — the entry's reservation and the log inlined, the index's reserved only when a log needs
+  it; the `InAttempt` column's store over the chain's record likewise, 353 → 379 → 338.

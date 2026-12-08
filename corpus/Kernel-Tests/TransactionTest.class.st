@@ -1360,18 +1360,25 @@ TransactionTest >> testReReadsKeepOneReadSetEntryPerCell [
 	count of its own RuntimeDiagnostics attempts record, read inside the attempt after the first
 	pass and after the last — however the cells fall into the read set's filter ways. Until WS-K71
 	cells 1 and 65 shared a way in every storage, and a scan of 100 cells 1 000 times kept 72 028
-	entries."
-	Processor activeProcess name: 'k71scanner'.
-	#(65 100) do: [ :cells |
-		| storage counts |
-		storage := SharedStorage size: cells initial: 1.
-		counts := Transaction atomic: [ | var sum first |
-			sum := 0.
-			1 to: cells do: [ :c | sum := sum + (storage at: c) ].
-			first := (self attemptRowOf: 'k71scanner') at: 6.
-			2 to: 200 do: [ :pass | 1 to: cells do: [ :c | sum := sum + (storage at: c) ] ].
-			{ sum. first. (self attemptRowOf: 'k71scanner') at: 6 } ].
-		self assert: { 200 * cells. cells. cells } equals: counts ]
+	entries. The scans run in a process of their own, which names itself for its record and
+	answers what it counted as a Symbol, a value that crosses back."
+	| counts |
+	counts := [
+		| reads |
+		Processor activeProcess name: 'k71scanner'.
+		reads := [ (RuntimeDiagnostics attempts detect: [ :each | (each at: 2) = 'k71scanner' ]) at: 6 ].
+		(#(65 100) collect: [ :cells |
+			| storage |
+			storage := SharedStorage size: cells initial: 1.
+			Transaction atomic: [ | var sum first |
+				sum := 0.
+				1 to: cells do: [ :c | sum := sum + (storage at: c) ].
+				first := reads value.
+				2 to: 200 do: [ :pass | 1 to: cells do: [ :c | sum := sum + (storage at: c) ] ].
+				{ sum. first. reads value } ] ]) printString asSymbol ] future value.
+	self
+		assert: { { 200 * 65. 65. 65 }. { 200 * 100. 100. 100 } } printString asSymbol
+		equals: counts
 ]
 
 { #category : #tests }

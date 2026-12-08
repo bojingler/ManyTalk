@@ -4666,4 +4666,9 @@ the first buffered write, is recorded again in the later range, where the releas
 exactly as the cleared filter recorded it. A segment's own re-reads now take one entry each however
 their ways fall, so B.4's `LEVEL0_CHAIN_ENTRIES` (4 096, the three logs together) fills with
 distinct reads only — a barrier later than before for a chain that re-read locations of one way,
-never sooner. The undo log's filter, a segment's own as before, is slice WS-K71's second part.
+never sooner. The undo log's filter, a segment's own as before, is slice WS-K71's second part. Since
+the slice's review an owned store of the chain logs through `UndoLog::try_log` instead of
+`UndoLog::try_reserve` and `log`: it reserves the entry with `try_reserve` before it records, and
+the exact index only when that log builds or grows it, so B.4's rule holds — the reservation before
+the effect, a failed one a barrier with nothing logged — and a segment without a collision reserves
+no index; a store into the segment's own allocation reserves nothing.

@@ -4935,4 +4935,5 @@ both read keeps one entry in the parent's set; the thaw marks the set's index st
 next miss. A witness log's datum and verdict filters (D.3) stay direct-mapped: a duplicate there
 counts against `WITNESS_ENTRIES` (2^16), and a candidate whose log fills early stops and re-executes
 as the head at its turn (F.6's first bullet) — speculation lost, never a failure —, a head's
-unrecorded verdicts holding by construction; that is listed for later, not changed.
+unrecorded verdicts holding by construction; that is listed for later (`docs/roadmap.md`'s
+smaller items), not changed.
