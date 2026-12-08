@@ -4339,7 +4339,7 @@ and nearly every store went out of line. Since slice WS-J3b1:
 
 The administrator's decision D178. J.5 makes a compound update atomic only inside a transaction,
 and a copy is a compound read: `shallowCopy` reads a region-0 or shared region's object slot by
-slot through the mode (J.3, C.11), and `postCopy` then reads the collection's array, so outside a
+slot through the mode (J.3, D.2), and `postCopy` then reads the collection's array, so outside a
 transaction a commit between two of the reads could give the copy a count or indices from one
 state and an array from another. Since slice WS-K72:
 
@@ -4355,6 +4355,6 @@ state and an array from another. Since slice WS-K72:
   reached a forbidden effect for a shared receiver would now be refused with
   `TransactionEffectError`, which no kernel `postCopy` does. A speculative Level 0 attempt meets
   `objectIsShared` as a guard, as it met `shallowCopy` (no `Speculative` column); `atomicRun` is a
-  barrier there and in the chain, resolving first (ADR-022 E.1, ADR-028 B.5).
+  barrier there and closes the chain, resolving first (ADR-022 E.1 row 6, ADR-028 I.4).
 - **J.8**: the boot process allocates in region 0, so the boot phase's copies take the clause too,
   under the session's transaction hooks.
