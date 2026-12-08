@@ -294,7 +294,7 @@ Windows' process heap would charge a heap's whole reservation at once (ADR-011 A
 
 #### The JIT on Windows
 
-The Windows arms of the JIT (ADR-036 C.3, B.7; WS-J2a):
+See: ADR-036 C.3, B.7; WS-J2a.
 
 - The code region is one section backed by the paging file and mapped twice, writable and
   executable, after the test of the process's Arbitrary Code Guard.
@@ -664,9 +664,10 @@ instantiation — is compiled once per mode.
 
 - **Guarded access.** The barrier's `dispatch` tests the access mode's constant
   `AccessMode::GUARDED` first. It is false for `Plain` and `InAttempt`, whose instantiations the
-  compiler keeps as they were, and true for the `Speculative` mode's access (WS-L1.1). That
-  access reaches only what any process reads plainly — completed values, read-only identity
-  objects, sealed bindings (ADR-015 §1) — and the attempt's own allocations, tracking nothing.
+  compiler compiles without the guarded branch, and true for the `Speculative` mode's access
+  (WS-L1.1). That access reaches only what any process reads plainly — completed values, read-only
+  identity objects, sealed bindings (ADR-015 §1) — and the attempt's own allocations, tracking
+  nothing.
 - **The chain's mode** (`Mode::CHAIN`) is the one `run_level0` dispatches to. Its access is the
   transactions' `AttemptAccess` over the chain's record: an owned store logged and a shared one
   buffered ([part 7](#7-level-0)).
@@ -728,21 +729,19 @@ deterministic seedable worker and named checkpoints (ADR-011 A.2 and its impleme
 
 #### The levers for short futures
 
-The parallel scheduler's levers for short futures (ADR-011, "Implementation notes (M2 exit)"):
+See: ADR-011, "Implementation notes (M2 exit)".
 
-| Lever | What it does |
-|---|---|
-| batch stealing | a thief takes the front half of a victim's deque in one steal |
-| spawning into idle workers | into a polling idle worker's deque, or the pool's injection queue |
-| idle workers | an idle worker polls for a few tens of µs, then sleeps until a push wakes it |
-| global locks | the slot table is sharded; no shared lock remains on the allocation fast path |
-| base priority | `Task priority:` changes a child's band wherever the child is (§6.2, §8.11.6) |
-| pools | `--secondary-pool N` adds a second pool with workers of its own (§6.6) |
-
-- A push wakes one sleeping worker.
-- The ledger's child records live in 16 shards with atomic admission.
-- Children inherit their creator's band.
-- A task reaches the second pool by `Task execute:on: #secondary`.
+- **Batch stealing.** A thief takes the front half of a victim's deque in one steal.
+- **Spawning into idle workers.** A spawn goes into a polling idle worker's deque, or into the
+  pool's injection queue.
+- **Idle workers.** An idle worker polls for a few tens of µs, then sleeps on its own thread until
+  a push wakes it, one worker per push.
+- **Global locks.** The slot table is sharded, the ledger's child records live in 16 shards with
+  atomic admission, and no shared lock remains on the allocation fast path.
+- **Base priority.** `Task priority:` changes a child's band wherever the child is, and children
+  inherit their creator's band (§6.2, §8.11.6).
+- **Pools.** `--secondary-pool N` adds a second pool with workers of its own, which a task reaches
+  by `Task execute:on: #secondary` (§6.6).
 
 #### Clocks, deadlocks and parked targets
 
@@ -870,11 +869,16 @@ seats — k − 1 for k copying threads, chosen per collection by the count-up
   a collection falls at the same word of a program at any thread count (C.3).
 
 **One-thread copies.** An image's save and its load copy at one thread, the same code with no
-helper, so a heap and its restored image lay their objects out alike. So does every collection
-under the reference executor with a Level 0 form, whose candidacy reads the method cache (ADR-032
-question 2's scope as amended on 2026-11-12). The method cache chooses a set by the selector's
-identity hash, two ways a set, so which entries it holds does not follow where objects lie (ADR-026
-B.5 as amended, D153; since 0.7.0).
+helper, so a heap and its restored image lay their objects out alike.
+
+**Serial copies under Level 0.** Under the reference executor with a Level 0 form every copy runs at
+one thread, so that a seed repeats: a copy's layout reaches Level 0's decisions
+(`HeapConfig::serial_copies`; ADR-032 question 2's scope as amended on 2026-11-12). A run-time
+change of the copy threads is refused there (`SettingRefused::SerialCopies`), while a compaction
+takes the collection's threads, its layout being its one-thread layout at any count (ADR-034 A.8,
+question 7). The method cache, which Level 0's candidacy reads, chooses a set by the selector's
+identity hash, two ways a set, so which entries it holds does not depend on where objects lie
+(ADR-026 B.5 as amended, D153).
 
 **Oracles and verifiers:**
 
@@ -920,14 +924,14 @@ made at the first compaction. An image's save copies.
   back and returns the buffer. A shadow whose waits end first slides in place.
 - **Bounds.** The cap bounds the plan's chains; the pool's buffer a thread bounds the run's, about
   n ÷ T + 256 regions for n regions slid at T threads, where too few buffers would leave about
-  n ÷ (B + 1). A heap that slides nearly whole no longer waits in one chain, and the layout is
+  n ÷ (B + 1). A heap that slides nearly whole does not wait in one chain, and the layout is
   unchanged. Regions of objects larger than two regions are never shadowed and still chain.
 
 #### When the heap compacts
 
-`--gc-compact` decides when the heap compacts (ADR-034 B, C; WS-RC2):
+See: ADR-034 B, C; WS-RC2.
 
-| Setting | Behaviour |
+| `--gc-compact` | Behaviour |
 |---|---|
 | `auto` (the default) | compacts the full collections whose copy would not fit under the ceiling |
 | `never` | keeps the copy under half the ceiling |
@@ -1199,9 +1203,9 @@ The weak pass then clears the weak slots whose referents did not survive.
   table full collects once before it refuses.
 
 Nothing is finalized (Companion §1.4). An image's load holds every weak object but tag 0's, and
-every ephemeron, strongly (D.6). A heap without weak objects collects as before; the costs of weak
-arrays, ephemerons and the symbol table's pass are in ADR-023's notes of slices W2.1, W2.2 and
-W2.3.
+every ephemeron, strongly (D.6). A heap without weak objects pays no measurable cost for them; the
+costs of weak arrays, ephemerons and the symbol table's pass are in ADR-023's notes of slices W2.1,
+W2.2 and W2.3.
 
 ### The admission ledger
 
@@ -1248,7 +1252,7 @@ interfaces of milestone M2; this document does not restate it:
 
 #### Outcomes, cancellation and escrow
 
-ADR-011 C.3–C.4 (WS-F2):
+See: ADR-011 C.3–C.4; WS-F2.
 
 - **Failures.** A child's unhandled exception is encoded by the trusted encoder at result assembly,
   reached from the executor through `Interpreter::set_failure_encoder`, since the encoder lives
@@ -1426,7 +1430,7 @@ collections it allows.
 
 #### The vocabulary
 
-Every M4 stream compiles against slice M4.0's vocabulary (ADR-018 A):
+See: ADR-018 A (slice M4.0).
 
 - **`mt-core`**: 48-bit pids, `LeaseIdx`, `ScopeIdx`.
 - **Runtime layout version 5**: the structured layouts, and an `ORIGIN` slot beside every outcome
@@ -1571,8 +1575,8 @@ A7.1):
 regions — only the owner could unseal them — and every managed discard; escrowed and shared regions
 stay. A retired tag keeps two bits for its region's kind (process, actor, discard) and one for
 whether it was sealed, a retired region id one bit (sealed), so the boundary engine, the barrier,
-`is_sealed` and `RegionDescriptor >> isSealed` answer as before (`AuthorityTables::retire`,
-`retirement_candidates`, `region_is_sealed`).
+`is_sealed` and `RegionDescriptor >> isSealed` answer for a retired region as for the live one
+(`AuthorityTables::retire`, `retirement_candidates`, `region_is_sealed`).
 
 #### Drivers
 
@@ -1926,13 +1930,12 @@ a parked member.
   the member's sorted chunk list into the parent's (`space::merge_sorted_run`), at a cost of the
   member's chunks and the predecessors' chunks opened beside it, never the parent's whole list,
   which grows with every establishment until a collection (ADR-020 Q, A.5; WS-F4.3).
-- **One establisher.** A family is bounded by one process establishing in order: the
-  establishment's own TM work (`tm::validate_contribution`, `Delta::establish`) is small beside the
-  role holder's time per member, where its locks — the chunk table's, the ledger's, the family's
-  slots, the scheduler's — are the members' too.
-- **Drivers and turns.** Beyond the role's holder, the bound is the operation's supply of drivers
-  and the cost of members waiting for their turn; more drivers or a wider window add members that
-  finish early only to spin or park (ADR-021's notes of slice A11.4).
+- **The bound** is the operation's supply of drivers and the cost of members waiting for their
+  turn; more drivers or a wider window add members that finish early only to spin or park
+  (ADR-021's notes of slice A11.4).
+- **Shared locks.** An establishment's own TM work is `tm::validate_contribution` and
+  `Delta::establish`; the role holder's locks — the chunk table's, the ledger's, the family's slots,
+  the scheduler's — are the members' too.
 - **Runs of establishments.** Taking each shared lock once per run of establishments instead of once
   per position was built in two forms and kept in neither: the holder catches up with the
   frontier's member, still running, at the end of nearly every tenure (D38; ADR-020's amendment,
@@ -2049,7 +2052,7 @@ answers whether the attempt allocated an object; every owned write inside an att
 
 ### The attempt record and its vocabulary
 
-ADR-019 A's vocabulary (M5.0; ADR-019's "Implementation notes (M5.0)"), crate by crate:
+See: ADR-019 A and its "Implementation notes (M5.0)".
 
 - **`mt-core`:** the attempt ids, runtime layout version 7 with the inline `OREC` of every global
   binding, the `transaction_failure` and `shared_region` layouts, the well-known classes 73–75 and
@@ -2174,7 +2177,8 @@ in-attempt waiting forms install (`RetryWaitHook`).
 #### Suspended or missing authority
 
 The authority tables tell suspended authority from missing authority (ADR-019 I.1; WS-A9.1). The
-slow path decides as before and classifies a refusal of the grant table:
+slow path decides admission as [part 3](#the-access-barrier) describes, and classifies a refusal
+of the grant table:
 
 - `AccessFault::Suspended`, signalled as `AccessSuspended`, when the context's authority (its
   ownership, a lease of its context, a fresh-storage lease it holds) is present and only the live
@@ -2266,7 +2270,7 @@ kept until the last has performed). External waiters are counted per footprint
 
 ### Shared regions of ordinary objects
 
-Shared regions of ordinary objects (§4.5, §4.14.5; ADR-019 J; WS-A9.4):
+See: §4.5, §4.14.5; ADR-019 J; WS-A9.4.
 
 - **Creation.** `SharedRegion create` makes an empty region of `Domain::Shared` whose record names
   its manager — the creating process, or the actor its turn runs for — after the fault hook
@@ -2432,7 +2436,7 @@ WS-F4.1, WS-F4.2).
 
 #### The family's vocabulary
 
-ADR-020 A's vocabulary (M6.0):
+See: ADR-020 A (M6.0).
 
 - the attempt record's layers, member link, operation, root and witness log
   (`mt_process::attempt`);
@@ -3024,7 +3028,7 @@ are the [glossary](glossary.md)'s.
 
 #### The flag and the modes
 
-The flag and the modes (ADR-022 A.1–A.2, C.4; M8.0):
+See: ADR-022 A.1–A.2, C.4; M8.0.
 
 - **Commands.** `--level0` (`--level0=restricted`) is accepted by `run`, `test`, `serve` (every
   connection's doit) and `verify --fixpoint`, and refused by `build`, whose boot phase never
@@ -3123,7 +3127,7 @@ The encoding dates from M8.0, its use from WS-L1.1 (ADR-022 D):
 
 #### Acceptance and the rewind
 
-Acceptance and the rewind (ADR-022 C.5–C.8; WS-L1.1):
+See: ADR-022 C.5–C.8; WS-L1.1.
 
 - **Acceptance.** A completed attempt is accepted after one validation, the code epoch's; there is
   no read set to check. Its chunks join the committed state, an identity result keeping the hash it
@@ -3232,12 +3236,12 @@ WS-K11 (8336b21f)".
 
 ### Broader Level 0: the chain
 
-ADR-028 was accepted as built (D77). Under `--level0=broad`, beside `restricted` and off by
-default (A.2), the speculative callee stays restricted Level 0's: the guards, the summary, the
-predictor, deferred references on the issuing frame alone. The continuation no longer stops at a
-store: while its process has live attempts it runs on as a **chain** of **segments**, one per
-attempt, each from its attempt's issue to the next (B.1). The chain is `mt_interp::level0_chain`
-(WS-L2.1).
+ADR-028 was accepted as built (D77). Under `--level0=broad`, beside `restricted` and off by default
+(A.2), the speculative callee stays restricted Level 0's: the guards, the summary, the predictor,
+deferred references on the issuing frame alone. Unlike restricted Level 0's, the continuation does
+not stop at a store: while its process has live attempts it runs on as a **chain** of **segments**,
+one per attempt, each from its attempt's issue to the next (B.1). The chain is
+`mt_interp::level0_chain` (WS-L2.1).
 
 #### The chain's record and mode
 
@@ -3608,11 +3612,11 @@ never the kernel's), the Tonel header text, the comment, the methods and `newVer
 A class-side `initialize` that stores a fresh identity object meets ADR-011 E.3 and abandons the
 definition, refused with C.8's text.
 
-- **The classifier.** `PackageManager classify:against:`, a request that changes nothing, compares
-  a header with the class's reflective state row by row (C.4; the comparison B.4's headers leg
-  makes, the type through WS-E8.4's `Behavior >> instanceShape`). It answers a `Classification`:
-  `#noChange`, `#ordinary`, `#descriptorChanging` or `#refused`, the properties that decide it,
-  `newVersionPossible`, and the subclasses that prevent one.
+- **The classifier.** `PackageManager classify:against:`, a request that changes nothing, compares a
+  header with the class's reflective state row by row (§28.6.1; ADR-021 C.4; the comparison B.4's
+  headers leg makes, the type through WS-E8.4's `Behavior >> instanceShape`). It answers a
+  `Classification`: `#noChange`, `#ordinary`, `#descriptorChanging` or `#refused`, the properties
+  that decide it, `newVersionPossible`, and the subclasses that prevent one.
 - **`ClassUpdate`** applies an ordinary header change in place through `Class >> primUpdate:`
   (`#classChanged`) and refuses any other with its classification.
 - **A new version.** A `ClassSave` with `newVersion` recompiles every method of the class bound to
@@ -3660,9 +3664,15 @@ The tools reach the manager's class changes through `ToolSession`, one `apply:` 
 ### The inspector
 
 `eval.evaluate` answers a handle for a result with state, which the session keeps in its table of
-inspected objects (ADR-021 D.3; WS-E8.3): at most 64, a root of the connection's task, the least
-recently handed out released beyond the bound, a handle never reused. The inspected objects are the
-session's evaluator actor's, and every read runs in its turns (WS-E9.0).
+inspected objects (ADR-021 D.3; WS-E8.3): at most 64, the least recently handed out released beyond
+the bound, a handle never reused.
+
+**Who holds them.** Under `serve` a session is durable, and its evaluator actor, a `ToolEvaluator`,
+holds the inspector's handles and objects (WS-E9.0). `ToolSession class >> evaluatorOperations`
+forwards `eval.evaluate`, the `inspect.*` operations and `diag.owner` to it, and each is answered in
+one of its turns. Only a session built without `serveAs:token:queue:control:` — one the tests or
+another package build over a connection of their own — keeps them as a root of its connection's
+task and reads them in its own process.
 
 | Operation | Answers |
 |---|---|
@@ -3677,9 +3687,10 @@ session's evaluator actor's, and every read runs in its turns (WS-E9.0).
   primitive `objectId`).
 - **Elements.** `inspect.elements` paging was one of the administrator's cuts from 0.1 (D37
   question 6); WS-E9.2 built it, under the same authority.
-- **Authority.** Every read is an ordinary read under the task's authority, through the access
-  barrier, so an object another principal owns, or one a live grant suspends, answers
-  `notReadable` and nothing of its contents (§28.2).
+- **Authority.** Every read is an ordinary read under the authority of the evaluator's turn (of the
+  session's own process without `serveAs:token:queue:control:`), through the access barrier, so an
+  object another principal owns, or one a live grant suspends, answers `notReadable` and nothing of
+  its contents (§28.2).
 
 ### Where a debugger would be
 
@@ -3698,7 +3709,7 @@ place:
 
 ### Diagnostics in the tools
 
-The Workers column and restricted Level 0 in the tools (ADR-022 J row 9, N.3; D43; WS-E9.2):
+See: ADR-022 J row 9, N.3; D43; WS-E9.2.
 
 - **Publication.** Each worker publishes the pid it runs in a word of its own (`Scheduler.runs`,
   two relaxed stores per run in `run_quanta`, the parked object and steps only at a world stop).
@@ -3900,7 +3911,7 @@ Snapshots and the change journal recover a session (ADR-035 J; D122; WS-RJ1):
 
 #### The stream and the registry
 
-The stream and the dependency registry (ADR-035 K.2, K.3; D140; WS-MV1):
+See: ADR-035 K.2, K.3; D140; WS-MV1.
 
 - **The stream.** `SystemChangeNotifier` numbers what it publishes (`seq`, in acceptance order),
   names each record's package and writer, keeps the latest 1 024 for replay, and counts the
@@ -3939,7 +3950,7 @@ The page's browser is a view of the code (ADR-035 K.3; WS-MV2):
 
 #### Notices, the gate and the user's approval
 
-Notices, the gate and the user's approval (ADR-035 K.4; D140; WS-MV3):
+See: ADR-035 K.4; D140; WS-MV3.
 
 - **Notices.** Each MCP workspace is a `CodeDependent` whose queue the endpoint drains into its
   pending notices. A read naming the workspace registers what it read from the stream's `seq`
@@ -3994,7 +4005,7 @@ model's repeated call find the page's answer, and `--approve-in browser` makes i
 
 #### Files on disk and a second process
 
-Files on disk and a second process (ADR-035 K.7, K.8; D140, K6 (b), K7 (a); WS-MV5):
+See: ADR-035 K.7, K.8; D140, K6 (b), K7 (a); WS-MV5.
 
 - **Bases on disk.** The host keeps the base of every Tonel file of a granted sources root — what
   the image last read, wrote or took in (`crates/manytalk/src/sources.rs`) — and compares the file
