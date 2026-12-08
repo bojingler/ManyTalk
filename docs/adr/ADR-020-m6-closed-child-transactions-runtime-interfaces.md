@@ -1005,7 +1005,8 @@ constrain execution, or establish a valid resource failure through the appropria
 domain"). Every read set and witness vector of an attempt grows with `try_reserve` —
 `ReadSet::record` and every append, the fold's included — so no failed growth aborts the VM, and a
 family's vectors are bounded too: R_est, deduplicated by (orec, version) as reads join it (C.6), and
-each member's own read set hold at most `RETAINED_READS` entries (2^20), a member's witness log — a
+each member's own read set — deduplicated alike since slice WS-K71, so the bound counts distinct
+reads, never re-reads — hold at most `RETAINED_READS` entries (2^20), a member's witness log — a
 candidate's datums and every member's verdict entries — at most `WITNESS_ENTRIES` (2^16; stream
 default 16). Passing a bound or failing a growth is a **witness exhaustion**, recovered where it
 happens:
@@ -4917,3 +4918,21 @@ workers, at least 7×) were L = 500 iterations, which the first hold on 0.8's ca
 being read (L near 1 000 without the JIT, 10 000 with it, on the release machine; ADR-018's notes
 of the slice), the `conflict` section's 10 µs bodies with them, and `tools/baseline_check.py` fails
 a recorded Q.2 from 0.8 on whose body lies outside 100 µs ± 10 %. Q.2's number, 7×, is unchanged.
+
+## Amendment (slice WS-K71: a member's read set bounds distinct reads, 2026-12-08)
+
+F.6 bounds a member's read set at `RETAINED_READS` (2^20) entries, meant as distinct reads — the
+witness R_est and the fold must carry. ADR-019 D.3's read set deduplicated through a 64-way
+direct-mapped filter alone, so two locations of one way re-read in turn took an entry at every read
+(WS-K70's finding F1): `#(1) parallelCollect: [ :x | 1 to: 600000 do: [ :k | s := s + (ref at: 1)
++ (ref at: 65) ] ]` inside `Transaction atomic:` over a 65-cell `SharedStorage` ended with a
+`CollectionFailure` of `#applicationExhaustion`, cells 1 and 2 answering `#(0)`. Since slice WS-K71
+the member's read set holds each `(orec, version)` once, as R_est does (ADR-019's amendment of the
+slice): the bound counts distinct reads, a member re-reading two cells of one way 2^20 + 10 times
+keeps two entries, and its extensions (C.4) validate O(locations). The fold (C.6) records R_est
+after the thawed R_P through the same exact deduplication, so a location the parent and a member
+both read keeps one entry in the parent's set; the thaw marks the set's index stale, rebuilt at its
+next miss. A witness log's datum and verdict filters (D.3) stay direct-mapped: a duplicate there
+counts against `WITNESS_ENTRIES` (2^16), and a candidate whose log fills early stops and re-executes
+as the head at its turn (F.6's first bullet) — speculation lost, never a failure —, a head's
+unrecorded verdicts holding by construction; that is listed for later, not changed.

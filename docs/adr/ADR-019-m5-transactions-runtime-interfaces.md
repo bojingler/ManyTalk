@@ -797,7 +797,8 @@ hold for ordinary and transactional accesses alike (Q.4).
    exclusive grant, because the authority verdict comes first, and under an ordinary grant the
    cell is owner-only for it (C.2; under a transaction-local grant it keeps its class, M6);
    `Unlocked(v)` loads the value and rechecks the orec, repeating on a change;
-3. `v ≤ rv`: record `(location, v)` in the read set and answer the value;
+3. `v ≤ rv`: record `(location, v)` in the read set and answer the value — once: the set holds
+   each `(orec, version)` at most once however often it is read (the amendment of slice WS-K71);
 4. `v > rv`, the extension, in this order: **sample** first, `s := max(GVC.fetch_max(v), v)` (a
    SeqCst read-modify-write; the lazy clock, ADR-006's adjustment (i)); then **revalidate** the
    whole read set against the current orecs — each entry still `Unlocked` at its recorded version;
@@ -2728,7 +2729,8 @@ Where D left room:
 - A log longer than 4 096 entries is freed whole when it is cleared, since shrinking it would
   reallocate inside a rollback.
 - The read set skips re-recording a location through a 64-way filter keyed by `(identity hash,
-  unit)`, as C.2's undo filter does.
+  unit)`, as C.2's undo filter does. (Not exactly: two locations of one way, re-read in turn, took
+  an entry at every read; slice WS-K71's amendment backs the filter with an exact index.)
 - The `Binding` and `Stripe` read entries M5.0 declared already revalidate against their orecs,
   for WS-T2.2.
 
@@ -4334,3 +4336,60 @@ and nearly every store went out of line. Since slice WS-J3b1:
   answer stays the linear scan's, exactly; there are fewer ranges to search, and the range of the
   last hit holds a label's adjoining chunks together. The record's equality compares the joined
   ranges, as two records read under one stamp join them alike.
+
+## Amendment (slice WS-K71: the read set holds each `(orec, version)` once, 2026-12-08)
+
+WS-K70's finding F1 (confirmed 2026-12-08 14:09): D.3's read set deduplicated its entries through
+the 64-way direct-mapped filter alone, its way `orecs::mix(identity hash, unit) % 64`. `mix` adds
+the unit after the hash's product, so units 64 apart of one object always shared a way, and two
+objects' locations shared one by identity hash, about 1 in 64 a pair; two locations of one way,
+re-read in turn, took an entry at every read. A family member then ended at ADR-020 F.6's
+`RETAINED_READS` after 2^20 *reads* of two cells — `#applicationExhaustion` for a correct program,
+deterministically for cells 1 and 65 of one `SharedStorage`, by hash luck for one-cell storages —,
+and an outer attempt's set, memory and validation grew by every read (a scan of 100 cells 1 000
+times kept 72 028 entries; an extension and the commit validated each). Since slice WS-K71
+(`tm::ReadSet`):
+
+- **D.3 step 3 records each `(orec, version)` once** — the orec an entry names (a cell, a binding,
+  a stripe) with its version, the whole entry compared, as ADR-020's retained reads already
+  deduplicate —, so each location at most once, however often it is read: a family member's
+  `RETAINED_READS` bounds distinct reads (ADR-020 F.6 as the slice amends it), and an extension's
+  revalidation and the commit's validation (D.3 step 4, D.5 step 3) cost O(locations), not
+  O(reads). **One version per location holds for an attempt that stays valid**: a re-read whose
+  orec carries a version past `rv` extends, and the extension's revalidation fails on the older
+  entry (its orec no longer `Unlocked` at the recorded version) before the newer one could be
+  recorded, so the attempt retries with empty logs instead of holding both; keeping the version in
+  the entry's identity only means that such a doomed attempt never loses a read.
+- **The key** (`tm::read_key`) mixes the unit in **before** the product, as C.2's undo filter does:
+  `((identity hash << 20) ^ unit) · φ2⁶⁴`, a stripe's entry keyed by its index without a header
+  load; the way is the product's top six bits, an index slot its top bits. Neighbouring units and
+  units 64 apart never share a way. `orecs::mix` is unchanged — it keys the stripes (D.1), the
+  redo buffer's index and the retained reads —, so which locations share an orec, and the false
+  conflicts that follow from it, do not move.
+- **The filter stays in front, an exact index behind it.** A re-read whose way names its entry
+  costs one compare, as before. While no entry since the floor has lost its way to another, a miss
+  proves the entry new, so a small set without a collision takes nothing more — no index is
+  allocated — beyond refilling the filter with "empty" at a commit or rollback of a set that held
+  entries (64 words; the filter was never cleared before, and its proof needs it). The first entry
+  whose way another entry holds builds an open-addressing index of entry numbers (linear probing,
+  a power of two at least twice the entries, at least 32 slots) over the entries since the floor,
+  their keys computed again from the fixed identity hashes; from then on a miss probes it and
+  points the way at what it found. Every growth is `try_reserve` (ADR-020 F.6), made before `rv :=
+  s` in an extension, so the record after it allocates nothing; the index's capacity is kept
+  across a clear up to 2 · 4 096 slots, as M keeps a log's.
+- **The floor** (ADR-028 C.2, D.4): `ReadSet::clear_filter` and `truncate` forget the entries
+  recorded so far for deduplication — the filter emptied and the index left for the entries from
+  the floor on —, exactly the segment boundary the cleared filter drew before.
+- **ADR-020's freeze and thaw**: the freeze leaves the set empty with an empty filter; the thaw
+  marks the index stale, rebuilt at the next miss, so the fold's R_est (C.6) joins through the same
+  key without duplicating a location R_P holds.
+- M is unchanged: the filter and the index name entries by number and key on identity hashes, so a
+  collection changes neither. The JIT inlines neither: ADR-036 D.3 sends compiled code's shared
+  accesses out of line through the mode's access, `tm::Tx::read`.
+- Tests (`tm.rs`): WS-K70's forcing tests of a colliding pair for a member past 2^20 reads and for
+  an outer attempt — passing now, their pairs searched under the new key —, a scan of N cells P
+  times keeping N entries for N = 64, 65, 100 and 1 000 in an outer attempt and a member, the key's
+  spread of neighbours and units 64 apart, a small set allocating no index, the floor, the fold
+  over a thawed R_P, a version moved between two reads failing the extension and retrying with one
+  entry, and the validation's orec loads counted after many re-reads (101 for 101 locations, an
+  extension's and a commit's).

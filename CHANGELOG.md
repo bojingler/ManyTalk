@@ -239,6 +239,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - `WriteStream on: StringBuilder new`, `WriteStream on: String new` and
   `ReadWriteStream on: String new` failed once written to; the first two answer a builder now
   (D174 (6)), the third a `TextReadWriteStream` (slice WS-L1c).
+- A transaction's read set holds each location once (slice WS-K71; WS-K70's finding F1; ADR-019
+  D.3, ADR-020 F.6). Its 64-way dedup filter alone let two locations of one way, re-read in turn,
+  take an entry at every read — cells 1 and 65 of one `SharedStorage` always, two one-cell
+  storages by hash luck —, so a parallel child inside `Transaction atomic:` that re-read them
+  2^20 times ended with `#applicationExhaustion` (`ResourceExhausted`), and an outer attempt's set,
+  memory and validation grew by every read (a scan of 100 cells 1 000 times kept 72 028 entries).
+  The filter now fronts an exact index, built at the first way two entries contend for; the key
+  mixes the unit in before the product, the orec stripes keep theirs.
 
 ## [0.8.0] - 2026-12-07
 

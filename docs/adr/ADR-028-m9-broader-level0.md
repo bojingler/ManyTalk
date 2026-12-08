@@ -440,7 +440,9 @@ sharing (`BoundaryViolation`) at the store's logical position, exactly as inside
 rules keep every segment's dependencies in its own range, which its release validates: **the read
 set's deduplication stops at a segment's boundary** — its 64-way filter (`ReadSet`, `tm.rs:449–466`)
 is cleared at every issue, as the undo log's is at a layer's entry (ADR-020 B.2), so a location an
-earlier segment read is recorded again in the later segment's range —, and it is cleared again at
+earlier segment read is recorded again in the later segment's range; since slice WS-K71 the filter
+and the exact index behind it answer from a floor that `clear_filter` moves to the end —, and it is
+cleared again at
 the chain's first buffered shared write (the re-check's finding 15), so a location read before that
 write and read again after it is recorded again above `first_write`, where the release validates it
 (D.3 step 2): `ReadSet::record` skips an entry the filter shows recorded at the same version
@@ -4611,3 +4613,16 @@ way into compiled code. The tests `mt-interp`'s `jit::a_level0_session_runs_no_c
 `manytalk`'s `jit::a_level0_session_with_the_jit_on_runs_no_compiled_code` read the JIT's own counts
 at zero, the first while Level 0 issues attempts (ADR-036's notes of slice WS-J4). ADR-036 D.4 (a),
 the `Level0` continuation compiled, stays open for later.
+
+## Note (slice WS-K71: the read set's floor, 2026-12-08)
+
+ADR-019's amendment of slice WS-K71 backs the read set's 64-way filter with an exact index, so that
+it holds each `(orec, version)` once. C.2's segment boundary is kept as a **floor**:
+`ReadSet::clear_filter` — at every issue and at the chain's first buffered shared write — and
+`ReadSet::truncate` (D.4 step 2) move it to the end of the entries, empty the filter and leave the
+index for the entries from the floor on, so a location an earlier segment read, or one read before
+the first buffered write, is recorded again in the later range, where the release validates it,
+exactly as the cleared filter recorded it. A segment's own re-reads now take one entry each however
+their ways fall, so B.4's `LEVEL0_CHAIN_ENTRIES` (4 096, the three logs together) fills with
+distinct reads only — a barrier later than before for a chain that re-read locations of one way,
+never sooner. The undo log's filter, a segment's own as before, is slice WS-K71's second part.
