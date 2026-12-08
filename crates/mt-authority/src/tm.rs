@@ -291,8 +291,9 @@ const READ_WAY_SHIFT: u32 = 64 - READ_FILTER_WAYS.trailing_zeros();
 /// apart and every binding's `VALUE` spread (`orecs::mix`, which adds the unit after the product
 /// and keys the stripes, put units 64 apart in one way whatever the hash; WS-K70's finding F1).
 /// Address-free: a collection changes no key (M). The version is no part of the key; every hit
-/// compares the whole entry.
-#[inline]
+/// compares the whole entry. Always inlined: a call of its own cost a re-read 12 instructions in
+/// the slice's untimed counts, inlined it costs none over the filter before the slice.
+#[inline(always)]
 fn read_key(heap: &SharedHeap, entry: ReadEntry) -> u64 {
     let x = match entry {
         ReadEntry::Cell { storage, index, .. } => {
