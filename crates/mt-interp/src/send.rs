@@ -382,6 +382,17 @@ impl MethodCache {
             *byte = (*byte & !SUMMARY_SUPPRESSED) | SUMMARY_CANDIDATE;
         }
     }
+
+    /// Ends slot `index`'s candidacy until its entry is filled again (slice WS-K69):
+    /// `SUMMARY_CANDIDATE` and `SUMMARY_SUPPRESSED` cleared — the method's suppression lasts
+    /// until it changes, as [`level0_follow`](Self::level0_follow) makes it for `Some(true)`.
+    #[inline]
+    pub(crate) fn level0_last(&mut self, index: usize) {
+        use crate::level0::{SUMMARY_CANDIDATE, SUMMARY_SUPPRESSED};
+        if let Some(byte) = self.level0.get_mut(index) {
+            *byte &= !(SUMMARY_CANDIDATE | SUMMARY_SUPPRESSED);
+        }
+    }
 }
 
 /// Pushes the activation of `method` (a `CompiledMethod`) over the receiver and `arity`

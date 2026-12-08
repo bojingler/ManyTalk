@@ -2151,9 +2151,11 @@ record when it classifies the method — advice that a race may lose or delay, n
 `RuntimeDiagnostics resetLevelZeroPredictor` starts the predictor afresh on every worker, as
 `manytalk test` does before each test's seed under the flag. Since slice WS-K69 (ADR-029 K row 6's
 replacement rule) every method that may be a candidate gets a record. A full two-way set, chosen
-by the class index and the selector, gives it the way whose record keeps least that nothing else
-keeps: a lasting suppression first, then the shorter countdown. Until then such a method was never
-a candidate on that worker, so its candidacy depended on the class count; at 654 classes that hung
+by the class index and the selector, gives it the way of a record no send has used since the set's
+last eviction, else of the record that keeps least that nothing else keeps: a lasting suppression
+first, then the shorter countdown. The evicted record's lesson, its zero-overlap run included, goes
+to the shared table for its method's next placement. Until then such a method was never a
+candidate on that worker, so its candidacy depended on the class count; at 654 classes that hung
 seven scripted tests of `Conformance-LevelZero`. No attempt exists inside a transaction
 — `Transaction atomic:` resolves the live ones first (§22.5) —, so transaction-heavy code gains
 nothing in M8, nor do loops and collections whose

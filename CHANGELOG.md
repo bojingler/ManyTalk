@@ -202,14 +202,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   under the parallel executor) then waited forever for `#level0Validated` or
   `#level0Published`. Such a wait is possible only in a schedule script. Programs ran the send
   inline and answered the same, but lost the speculation. A full set now gives a method that may
-  be a candidate the way whose record keeps least that nothing else keeps: a lasting suppression
-  first, then the shorter countdown, then the shorter zero-overlap run. A method that may never
-  be a candidate still takes a free way only. The evicted method's exponent and lasting bit stay
-  in the workers' shared table for its next classification. A countdown checks that its record
-  is still its method's, and a record gone since the classification is placed afresh at the
-  candidacy. The measuring build `level0-stats` counts the evictions in a last column,
-  `evictions`. The `level0-bound` census's case (a), a candidate method classified without a
-  record, no longer occurs; it reports 0.
+  be a candidate the way of a record no send has used since the set's last eviction, else of the
+  record that keeps least that nothing else keeps: a lasting suppression first, then the shorter
+  countdown, then the shorter zero-overlap run. The evicted record's lesson goes to the workers'
+  shared table for its method's next placement, its zero-overlap run included, in three new bits
+  of the table's word. So three methods whose sends meet in one set still reach their
+  suppression, each after at most 44 zero-overlap attempts. A method that may never be a
+  candidate, a method whose shared lesson lasts and a worker that only observes an outcome take
+  a free way only. A countdown checks that its record is still its method's, and ends its entry's
+  candidacy when the record lasts. A record gone since the classification is placed afresh at the
+  candidacy, from the entry's byte rather than a second walk of the bytecodes. The measuring build
+  `level0-stats` counts the evictions in a last column, `evictions`. The `level0-bound` census's
+  case (a), a candidate method classified without a record, no longer occurs; it reports 0, and
+  `tools/level0_bound.py` no longer counts case (b) as lost.
 
 ## [0.8.0] - 2026-12-07
 

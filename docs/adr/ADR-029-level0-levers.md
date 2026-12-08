@@ -1542,3 +1542,44 @@ sumTo:thenDatumOf:` counted the same before and after, seeds 1 to 10, under both
 executors: 110 candidacies, 30 attempts, 30 guard drops, 30 back-offs (three lessons a seed, the
 last lasting) and 60 suppressed candidacies, with no eviction.
 
+**The review round** (2026-12-08, 13:44). The independent review of the slice's first commit,
+69685983, found nothing blocking, and the integrator asked for these changes, which ADR-022's
+amendment describes:
+
+- A record not used since its set's last eviction goes first (a second chance), so a record whose
+  method is no longer sent cannot pin its way.
+- The evicted record's zero-overlap run goes to the shared table, so three live methods in one set
+  still reach their suppression, each after at most 44 zero-overlap attempts.
+- A placement reads the shared lesson first, and a method whose lesson lasts evicts nothing; an
+  observation evicts nothing either.
+- A candidacy whose record has gone places it from the entry's byte, with no second walk of the
+  bytecodes.
+- A countdown that finds its record lasting ends the entry's candidacy, and it computes one
+  identity hash, not two.
+- `tools/level0_bound.py` no longer counts case (b) as lost.
+
+The counts of the round, untimed, `level0-stats` totals as above (69685983 → the round). The
+outcomes did not change: every leg passed on every image under both executors.
+
+| Image, form, executor | Candidacies | Attempts | Suppressed | Evictions |
+|---|---|---|---|---|
+| 654, `--level0`, reference | 7 142 → 7 110 | 2 569 → 2 538 | 3 084 → 3 082 | 27 → 21 |
+| 654, `--level0=broad`, reference | 12 282 → 12 292 | 3 667 → 3 683 | 6 357 → 6 350 | 42 → 36 |
+| 655, `--level0`, reference | 7 129 → 7 128 | 2 554 → 2 574 | 3 085 → 3 062 | 31 → 20 |
+| 655, `--level0=broad`, reference | 12 280 → 12 272 | 3 668 → 3 663 | 6 353 → 6 349 | 31 → 25 |
+| base corpus, `--level0`, reference | 7 120 → 7 118 | 2 563 → 2 559 | 3 068 → 3 069 | 27 → 21 |
+| base corpus, `--level0=broad`, reference | 12 272 → 12 270 | 3 660 → 3 663 | 6 354 → 6 348 | 42 → 36 |
+| 654, `--level0=broad`, parallel | 11 555 → 11 168 | 4 166 → 4 118 | 4 798 → 4 488 | 27 → 20 |
+| 655, `--level0=broad`, parallel | 10 752 → 11 081 | 4 140 → 4 043 | 4 032 → 4 498 | 29 → 8 |
+| base corpus, `--level0=broad`, parallel | 10 981 → 10 992 | 4 065 → 4 045 | 4 373 → 4 365 | 21 → 17 |
+
+Under the reference executor, candidacies, attempts and suppressions moved by about 1 % or less,
+and evictions fell by 14 to 35 %: the second chance gives the way of a stale record first, which
+has nothing left to lose. The parallel runs moved by what two runs of one binary differ by.
+On `tools/level0_diff.py`'s workloads, seeds 1 to 10, the round changed no count under the
+reference executor, the evictions included (14 for the families, 10 for the chain kinds), and the
+parallel runs again moved within their spread. Every digest was the oracle's.
+
+The `thrash` family's method counted exactly as before under both forms and both executors: 110
+candidacies, 30 attempts, 30 guard drops, 30 back-offs and 60 suppressed candidacies, no eviction.
+

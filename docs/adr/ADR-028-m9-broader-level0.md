@@ -967,10 +967,11 @@ Fallback preserves ordinary nontransactional semantics because it is ordinary ex
 
 Cluster-aware helpers (ADR-022 H.5) are not built: no row and no measurement asks for them (M row
 1f). The predictor's say stays one byte's test on the eligible path. (Slice WS-K69's amendment at
-the end: since item 3's shared table keeps every lesson's exponent and lasting bit, a full set of
-method records gives a way to a new method that may be a candidate. Until then a method whose set
-held two other methods' lessons was never a candidate. That made candidacy depend on the class
-count and hung seven of `Conformance-LevelZero`'s scripted tests at 654 classes.)
+the end: since item 3's shared table keeps every lesson's exponent and lasting bit, and since the
+slice an evicted record's zero-overlap run as well, a full set of method records gives a way to a
+new method that may be a candidate. Until then a method whose set held two other methods' lessons
+was never a candidate. That made candidacy depend on the class count and hung seven of
+`Conformance-LevelZero`'s scripted tests at 654 classes.)
 
 **J.5 Limits** (§26.4) hold as the specification states them; no Level 0 policy manufactures a
 deadlock, a non-termination, an absent event or a transaction failure: the chain never holds an orec
@@ -4619,11 +4620,23 @@ the `Level0` continuation compiled, stays open for later.
 ## Amendment (slice WS-K69: J.4's method records place every candidate method, 2026-12-08)
 
 ADR-022's amendment of the same slice changes H.2's placement, and so J.4's method records: a
-full two-way set gives a new method that may be a candidate the way whose record keeps least that
-nothing else keeps. The mechanism, the rule and its tests are there. Item 3 is what makes the
-change safe. The evicted method's exponent, lasting bit and sites' bit live on in the shared table
-and are merged back at its next classification, so an eviction costs its countdown and
-zero-overlap run at most.
+full two-way set gives a new method that may be a candidate the way of a record unused since the
+set's last eviction, else of the one that keeps least that nothing else keeps. The mechanism, the
+rule, what remains and the tests are there. Item 3 is what makes the change safe. The evicted
+record's lesson is published to the shared table and merged back at its method's next placement,
+so an eviction costs its countdown at most.
+
+Item 3's shared word gains the zero-overlap run (the review round of the slice). The lesson's
+sixteen bits held the exponent (bits 0–3), the lasting bit (4) and the sites' bit (5). Bits 6–8
+now hold the run, below `LEVEL0_ZERO_OVERLAP`, and bits 9–15 stay free. Three methods whose sends
+meet in one set would otherwise evict each other's runs before any reached `LEVEL0_ZERO_OVERLAP`,
+and none would ever be suppressed. The run is published with an evicted record's lesson, with a
+lesson learnt by a worker that keeps no record of the method, and with every lesson a record
+publishes anyway. It is not published at each observation, so the send's and the lesson's costs
+stay as they were. A publication's run replaces the word's, since an overlap ends a run, and an
+empty lesson ends the key's run without being written over another key's word. Only a placement
+merges the run, into its fresh record (`PredictorRecord::adopt_fresh`); a record that is found keeps
+its own. The word stays advice, lossy as before.
 
 The trigger was N.5's broad leg in `scripts/check.sh`. With 654 classes it failed seven tests on
 the reference executor and five on the parallel one, all of them waits for `#level0Validated` or
