@@ -2194,6 +2194,12 @@ impl Interpreter {
         &self.pinned
     }
 
+    /// The image's privileged value classes (`runtime::known_classes`), `None` when one is
+    /// missing; `scaled_decimal` is the `ScaledDecimal` the class table declares (D175).
+    pub fn known_classes(&self) -> Option<&KnownClasses> {
+        self.known.as_ref()
+    }
+
     /// A `mt_values::Values` view over the image's privileged value classes, for conversions
     /// and allocation of Floats and LargeIntegers (none of which touches the domain generator,
     /// so a fresh view is equivalent to the embedder's instance). `None` when the image lacks a

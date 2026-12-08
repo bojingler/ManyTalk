@@ -8,8 +8,9 @@ Number class >> readFrom: aStringOrStream [
 	a radix, a fraction part, an exponent, a scale — 42, -1.5, 16rFF, 2r1e4, 1.0e10, 1.50s2 (a
 	ScaledDecimal, slice WS-L1a2). Separators before it are skipped, and a stream is left right
 	after the number. InvalidArgument when no number is there, a stream left where it was; a
-	scaled decimal written with a radix or an exponent, which no literal can denote, is refused
-	too."
+	scaled decimal written with a radix or with a scale above ScaledDecimal maxScale, which no
+	literal can denote, is refused too. 1.5e2s2 reads as 1.5e2, leaving s2: a scale never
+	follows an exponent."
 	| stream start numberStart text parts |
 	stream := aStringOrStream isString
 		ifTrue: [ ReadStream on: aStringOrStream ]
@@ -25,7 +26,7 @@ Number class >> readFrom: aStringOrStream [
 		scaled := parts scaledDecimalValue.
 		scaled isNil ifTrue: [
 			stream position: start.
-			^ InvalidArgument signal: 'no number to read: a scaled decimal with a radix or an exponent' ].
+			^ InvalidArgument signal: 'no number to read: a scaled decimal with a radix or a scale above ' , ScaledDecimal maxScale printString ].
 		stream position: numberStart + parts end.
 		^ scaled ].
 	stream position: numberStart + parts end.

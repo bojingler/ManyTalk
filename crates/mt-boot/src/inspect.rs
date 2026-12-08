@@ -753,15 +753,17 @@ pub fn class_index_of(view: &ImageView<'_>, class: Oop) -> Option<ClassIndex> {
 }
 
 /// The known classes of `mt-values` as the image names them (globals lookup by class name);
-/// `ScaledDecimal`, which has no well-known position, only when its descriptor is in the
-/// numeric domain (`KnownClasses::admit_scaled_decimal`; the administrator's decision D175).
+/// `ScaledDecimal`, which has no well-known position, by class: the one class besides the four
+/// other numeric ones whose descriptor declares the numeric domain
+/// (`KnownClasses::with_scaled_decimal_of`; the administrator's decision D175), whatever global
+/// names it. An image with two such classes, or one of another shape, is refused.
 pub fn known_classes(view: &ImageView<'_>) -> Result<KnownClasses, InspectError> {
     let index = |name: &str| {
         view.class_named(name)
             .and_then(|class| class_index_of(view, class))
             .ok_or_else(|| InspectError::Layout(format!("the image has no class {name}")))
     };
-    Ok(KnownClasses {
+    KnownClasses {
         value_descriptor: index("ValueDescriptor")?,
         array: index("Array")?,
         symbol: index("Symbol")?,
@@ -774,12 +776,45 @@ pub fn known_classes(view: &ImageView<'_>) -> Result<KnownClasses, InspectError>
         character: index("Character")?,
         scaled_decimal: None,
     }
-    .admit_scaled_decimal(view.heap, index("ScaledDecimal").ok()))
+    .with_scaled_decimal_of(view.heap)
+    .map_err(|e| InspectError::Layout(e.to_string()))
 }
 
-/// The class index of the image's `ScaledDecimal` as [`known_classes`] admits it, if any.
+/// The class index of the image's `ScaledDecimal` as [`known_classes`] finds it, if any.
 pub fn scaled_decimal_class(view: &ImageView<'_>) -> Option<ClassIndex> {
     known_classes(view).ok()?.scaled_decimal
+}
+
+/// Refuses a loaded image holding a completed `ScaledDecimal` whose scale exceeds
+/// `mt_values::Number::MAX_SCALE` (1000; D175), which no literal, constructor or completion
+/// makes: printing one would compute ten to the power of its scale. A walk over the heap, only
+/// when the image has the class.
+fn check_scaled_decimals(view: &ImageView<'_>, known: &KnownClasses) -> Result<(), InspectError> {
+    let Some(class) = known.scaled_decimal else {
+        return Ok(());
+    };
+    let max = i64::try_from(mt_values::Number::MAX_SCALE).unwrap_or(i64::MAX);
+    let mut beyond = 0usize;
+    view.each_object(|oop| {
+        if view.heap.class_index(oop) == class
+            && view.heap.is_completed(oop)
+            && view.heap.len(oop) == 3
+            && !view
+                .heap
+                .slot(oop, 2)
+                .small_integer_value()
+                .is_some_and(|scale| (0..=max).contains(&scale))
+        {
+            beyond += 1;
+        }
+    });
+    if beyond == 0 {
+        Ok(())
+    } else {
+        Err(InspectError::Layout(format!(
+            "the image holds {beyond} ScaledDecimals whose scale is not from 0 to {max}"
+        )))
+    }
 }
 
 /// The value-domain state persisted as root 0 of a loaded image.
@@ -800,6 +835,7 @@ pub fn persisted_values_state(
 pub fn restore_values(heap: &Heap, roots: &[Oop]) -> Result<Values, InspectError> {
     let view = ImageView::new(heap)?;
     let known = known_classes(&view)?;
+    check_scaled_decimals(&view, &known)?;
     let state = persisted_values_state(&view, roots)?;
     Ok(Values::restore(heap, known, state)?)
 }

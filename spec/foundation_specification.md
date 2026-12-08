@@ -373,7 +373,7 @@ An implementation need not expose exceptional-domain installation to application
 
 The baseline provides one exceptional domain for numbers. It admits integers, fractions, scaled decimals, and IEEE 754 binary64 floating-point values, and it treats signed zero, NaNs, and exactness as follows.
 
-**Representations.** Each number has one representation of each admitted kind. An integer has one integer representation, whatever its magnitude. A fraction is in lowest terms with a positive denominator. Integer division answers an integer when the division is exact, while `Fraction numerator:denominator:` may construct a fraction with denominator 1, a representation of its own (§1.5). A scaled decimal is an exact rational in lowest terms with a positive denominator together with its scale, a non-negative integer counting the fraction digits it prints: `1.50s2` has the value `3/2` and the scale 2. The scale belongs to the representation, not to the value. A floating-point value is its binary64 datum, and every NaN has one canonical NaN representation.
+**Representations.** Each number has at most one representation of each admitted kind, except that a scaled decimal has one for each scale. An integer has one integer representation, whatever its magnitude. A fraction is in lowest terms with a positive denominator. Integer division answers an integer when the division is exact, while `Fraction numerator:denominator:` may construct a fraction with denominator 1, a representation of its own (§1.5). A scaled decimal is an exact rational in lowest terms with a positive denominator together with its scale, an integer from 0 to 1000 counting the fraction digits it prints: `1.50s2` has the value `3/2` and the scale 2, and `3/2` has one scaled-decimal representation for each scale. The scale belongs to the representation, not to the value. A floating-point value is its binary64 datum, and every NaN has one canonical NaN representation.
 
 **Equality.**
 
@@ -401,7 +401,7 @@ For any two numbers, exactly one of `a < b`, `a = b`, and `b < a` holds. `-0.0 <
 
 IEEE 754 comparison remains available through the protocol of §1.5.
 
-**Admission of scaled decimals.** Scaled decimals joined the domain by a compatible revision (§1.8.3; revision of 2026-12-08): integers, fractions, and floating-point values keep the equality, hashes, and order they had, and a scaled decimal compares with each of them by the rules above.
+The admission of scaled decimals is a compatible revision of the domain (§1.8.3): integers, fractions, and floating-point values keep the equality, hashes, and order they had, and a scaled decimal compares with each of them by the rules above.
 
 ### 1.9 Construction and completion
 

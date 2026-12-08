@@ -182,9 +182,11 @@ module documentation is the authoritative table. Essentials:
   administrator's decision D175) a scaled decimal becomes a completed `ScaledDecimal`, a pointer
   value of the corpus's three fields `numerator denominator scale` (`lower::SCALED_DECIMAL_SLOTS`,
   checked against the class), like any other completed value in the frame: no new literal kind,
-  no format change; one written with a radix or an exponent is still rejected
-  (`LowerError::UnsupportedLiteral`), and an image without the class rejects all of them
-  (`LowerError::MissingClass`)*.
+  no format change; one written with a radix or with a scale above 1000 is rejected
+  (`LowerError::UnsupportedLiteral`; no literal has both a scale and an exponent: `1.5e2s2` is
+  the Float `1.5e2` sent `s2`), an image without the class rejects all of them
+  (`LowerError::MissingClass`), and loading refuses an image with a completed `ScaledDecimal`
+  whose scale exceeds 1000*.
 - `class_object::DESCRIPTOR` holds the value descriptor of a value class *or*, for an exception
   class, its escape-schema descriptor (an `ExceptionEscapeSchema` instance with the corpus slots
   `exceptionClass tagName version delivery fields omissions causalLimit`, tag 1); decided

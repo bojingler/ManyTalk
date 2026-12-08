@@ -574,10 +574,12 @@ fn literal_from_heap(
 }
 
 /// A completed `ScaledDecimal` of a literal frame or a model as `Literal::ScaledDecimal` (slice
-/// WS-L1a2; the administrator's decision D175): its text the digits at its scale, as the image
-/// prints it (`Number::scaled_decimal_text`, `1.50s2`), which the lowering reads back to the same
-/// value and scale. One whose value has more fraction digits than its scale has no literal text
-/// and is refused. `None` for anything that is no `ScaledDecimal`.
+/// WS-L1a2; the administrator's decisions D175 and D176): its text the value with the fewest
+/// fraction digits that hold it, then `s` and the scale (`Number::scaled_decimal_text`,
+/// `1.5s2`), which the lowering reads back to the same value and scale, computed without any
+/// power of ten beyond those digits. One whose scale exceeds `Number::MAX_SCALE`, which
+/// completion refuses, or whose value needs more fraction digits than its scale (`1s2 / 3`)
+/// has no literal text and is refused. `None` for anything that is no `ScaledDecimal`.
 fn scaled_decimal_literal(
     interp: &Interpreter,
     heap: &Heap,
@@ -587,6 +589,12 @@ fn scaled_decimal_literal(
     let mt_values::Number::ScaledDecimal(_, scale) = &number else {
         return None;
     };
+    if *scale > mt_values::Number::MAX_SCALE {
+        return Some(Err(format!(
+            "a scaled-decimal literal with the scale {scale}, above {}",
+            mt_values::Number::MAX_SCALE
+        )));
+    }
     Some(
         match (number.scaled_decimal_text(), u32::try_from(*scale)) {
             (Some(text), Ok(scale)) => Ok(Literal::ScaledDecimal { text, scale }),

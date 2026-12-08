@@ -14,7 +14,10 @@ when it does not fit a SmallInteger; nil for a float or scaled decimal); floatVa
 Rust compiler gives the same text: in radix 10 the nearest double, computed exactly with Integers
 (what str::parse::<f64> answers), in another radix the digit-by-digit floating accumulation of
 NumberParts::float_value, reproduced operation by operation, powi included; scaledDecimalValue the
-ScaledDecimal the Rust lowering builds (nil for one written with a radix or an exponent). The Scanner scans
+ScaledDecimal the Rust lowering builds (nil for one written with a radix or with a scale above
+ScaledDecimal maxScale, 1000). No literal has both a scale and an exponent: an s after an exponent
+is not scanned, so 1.5e2s2 is the Float 1.5e2 followed by the identifier s2, as in ANSI's grammar
+and Pharo. The Scanner scans
 numbers through scanBytes:from:ifInvalid: with the lexer's errors ('digit expected', 'invalid radix
 '1' (2 to 36 allowed)', 'digit in base 16 expected after 'r'', 'exponent too large', 'scale too
 large'); parse: reads a whole text, as NumberParts::parse does, answering nil when the text is not
@@ -308,14 +311,17 @@ NumberParts >> integerValue [
 
 { #category : #converting }
 NumberParts >> scaledDecimalValue [
-	"The ScaledDecimal the literal denotes, as mt_boot's scaled_decimal_value builds it (ANSI
-	§3.4.6.1; the administrator's decision D175): the mantissa's exact value with the greater of
-	the written scale and the number of fraction digits, 1.50s2 being 3/2 with the scale 2 and
-	1.234s2 keeping its three digits with the scale 3. nil when the literal is no scaled decimal
-	or is written with a radix or an exponent, which the lowering refuses."
+	"The ScaledDecimal the literal denotes, as mt_boot's scaled_decimal_value builds it (the
+	administrator's decisions D175 and D176): the mantissa's exact value with the greater of the
+	written scale and the number of fraction digits, ManyTalk's choice so that every literal's
+	printString reads back, 1.50s2 being 3/2 with the scale 2 and 1.234s2 keeping its three digits
+	with the scale 3. nil when the literal is no scaled decimal,
+	is written with a radix or has a scale above ScaledDecimal maxScale, which the lowering
+	refuses, the scale checked before any power of ten is computed."
 	| fraction digits |
-	(self kind == #scaledDecimal and: [ radix = 10 and: [ exponent isNil ] ]) ifFalse: [ ^ nil ].
+	(self kind == #scaledDecimal and: [ radix = 10 ]) ifFalse: [ ^ nil ].
 	fraction := fractionDigits isNil ifTrue: [ '' ] ifFalse: [ fractionDigits ].
+	(scale max: fraction size) > ScaledDecimal maxScale ifTrue: [ ^ nil ].
 	digits := (integerDigits , fraction) inject: 0 into: [ :accumulator :each | accumulator * 10 + each digitValue ].
 	^ ScaledDecimal
 		numerator: (negative ifTrue: [ digits negated ] ifFalse: [ digits ])

@@ -388,8 +388,9 @@ Number >> asFraction [
 
 { #category : #converting }
 Number >> asScaledDecimal: scale [
-	"The ScaledDecimal of the receiver's exact value with the fractional precision scale, a
-	non-negative SmallInteger (ANSI §5.6.2.4; D175): 3 asScaledDecimal: 2 prints '3.00s2'. The
+	"The ScaledDecimal of the receiver's exact value with the fractional precision scale, an
+	Integer from 0 to ScaledDecimal maxScale (ANSI §5.6.2.4; D175): 3 asScaledDecimal: 2 prints
+	'3.00s2'. The
 	value is kept, not rounded, as Pharo's and VisualWorks' do: (1/3) asScaledDecimal: 2 prints
 	'0.33s2' and is still one third, and a Float gives the dyadic rational it holds. ANSI's
 	answer minimizes the difference at the scale instead; (x roundTo: 1/100) asScaledDecimal: 2

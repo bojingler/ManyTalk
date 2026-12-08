@@ -76,7 +76,10 @@ pub use bigint::Integer;
 pub use descriptor::{Declaration, DeclaredDomain, Descriptor};
 pub use domain::{Constraint, DomainGenerator, DomainId, DomainsExhausted, PrivilegedDomain};
 pub use equality::representation_identical;
-pub use error::{ByteValueError, CompletionError, DeclarationError, DeclarationPart, StateError};
+pub use error::{
+    ByteValueError, CompletionError, DeclarationError, DeclarationPart, NumericClassError,
+    StateError,
+};
 pub use numeric::{
     ArithmeticError, Exact, IntegerOp, Number, Rational, canonical_float_bits, float_exact,
     float_print_string, float_truncated, ieee_equal, integer_arithmetic, integer_as_float,
@@ -92,10 +95,10 @@ use mt_heap::{Heap, Roots, Visit};
 /// confers none, §1.7.2).
 ///
 /// `ScaledDecimal` has no well-known position (D175 changed no runtime layout): the builder
-/// names it from the corpus by name, as it names every class, and a loaded image's runtime finds
-/// it as the global `ScaledDecimal` — a binding the boot phase seals (ADR-014) — and keeps it
-/// only when its descriptor is in the numeric domain ([`KnownClasses::admit_scaled_decimal`]),
-/// which the declaration's validation grants no other class.
+/// names it from the corpus by name, as it names every class, and a loaded image is searched for
+/// it by class, as the one class besides the four other numeric ones whose descriptor declares
+/// the numeric domain ([`KnownClasses::with_scaled_decimal_of`]), which the declaration's
+/// validation grants no other class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KnownClasses {
     /// `ValueDescriptor`: the class of descriptor objects.
@@ -149,35 +152,50 @@ impl KnownClasses {
         }
     }
 
-    /// These known classes with `candidate` as `ScaledDecimal` when the loaded `heap` declares it
-    /// a member of the numeric domain: its descriptor's domain is `#numeric` and it is none of
-    /// the other numeric classes. Declaring a class into a privileged domain is refused for
-    /// every class but the known one (§1.8.1), so a class passing this test is the one the image
-    /// was built with, whatever global names it; any other candidate, or none, leaves
-    /// `scaled_decimal` unset.
-    pub fn admit_scaled_decimal(mut self, heap: &Heap, candidate: Option<ClassIndex>) -> Self {
-        self.scaled_decimal = candidate.filter(|&class| {
-            ![
-                self.small_integer,
-                self.large_integer,
-                self.float,
-                self.fraction,
-            ]
-            .contains(&class)
-                && heap
-                    .classes()
-                    .get(class)
-                    .and_then(|r| r.descriptor)
-                    .is_some_and(|d| {
-                        Ctx {
-                            known: self,
-                            salt: 0,
-                        }
-                        .descriptor_domain(heap, d)
-                            == Some(DomainId::NUMERIC)
-                    })
-        });
-        self
+    /// These known classes with `scaled_decimal` found in `heap`'s class table: the one class,
+    /// none of the four other numeric classes, whose descriptor declares the numeric domain
+    /// (`ScaledDecimal`, which has no well-known position: the administrator's decision D175
+    /// changed no runtime layout). Declaring a class into a privileged domain is refused for
+    /// every class but the known one (§1.8.1), so a built image holds at most the class it was
+    /// built with, found by class whatever global names it — a boot phase or a package that
+    /// rebinds the global `ScaledDecimal` demotes no instance. None leaves `scaled_decimal`
+    /// unset.
+    ///
+    /// # Errors
+    ///
+    /// [`NumericClassError`] for a class table no build or declaration makes: two such
+    /// classes, or one that is not a pointer class of three fields (`numerator`,
+    /// `denominator`, `scale`).
+    pub fn with_scaled_decimal_of(mut self, heap: &Heap) -> Result<Self, NumericClassError> {
+        let ctx = Ctx {
+            known: self,
+            salt: 0,
+        };
+        let numeric = [
+            self.small_integer,
+            self.large_integer,
+            self.float,
+            self.fraction,
+        ];
+        let mut found = None;
+        for (class, record) in heap.classes().iter() {
+            let declares_numeric = !numeric.contains(&class)
+                && record
+                    .descriptor
+                    .is_some_and(|d| ctx.descriptor_domain(heap, d) == Some(DomainId::NUMERIC));
+            if !declares_numeric {
+                continue;
+            }
+            if let Some(first) = found {
+                return Err(NumericClassError::Ambiguous(first, class));
+            }
+            if record.format != Format::Pointers || record.instance_size != 3 {
+                return Err(NumericClassError::Shape(class));
+            }
+            found = Some(class);
+        }
+        self.scaled_decimal = found;
+        Ok(self)
     }
 
     /// The heap format a known privileged class's instances must have.

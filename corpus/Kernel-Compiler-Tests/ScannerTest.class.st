@@ -77,6 +77,9 @@ ScannerTest >> testNumbers [
 	self assert: (self kindsOf: '1.0d2 1.0q-2 1d 1e') equals: {
 		{ #float. '1.0d2' }. { #float. '1.0q-2' }.
 		{ #integer. '1' }. { #identifier. 'd' }. { #integer. '1' }. { #identifier. 'e' }. { #eof. '' } }.
+	"No literal has both an exponent and a scale (D175): 1.5e2s2 is the Float 1.5e2 sent s2."
+	self assert: (self kindsOf: '1.5e2s2 1e2s') equals: {
+		{ #float. '1.5e2' }. { #identifier. 's2' }. { #integer. '1e2' }. { #identifier. 's' }. { #eof. '' } }.
 	self assertError: '16r' contains: 'digit in base 16'.
 	self assertError: '1r0' contains: 'invalid radix'.
 	self assertError: '37r1' contains: 'invalid radix'.

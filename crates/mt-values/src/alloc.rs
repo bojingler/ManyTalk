@@ -122,7 +122,7 @@ impl Values {
     /// # Panics
     ///
     /// Panics when the known classes name no ScaledDecimal, when it has no descriptor yet, or
-    /// when `scale` exceeds the SmallInteger range: like [`Values::alloc_fraction`]'s, a caller's
+    /// when `scale` exceeds [`Number::MAX_SCALE`]: like [`Values::alloc_fraction`]'s, a caller's
     /// error, not a runtime condition.
     pub fn alloc_scaled_decimal(
         &self,
@@ -136,10 +136,11 @@ impl Values {
             .known()
             .scaled_decimal
             .expect("the known classes name a ScaledDecimal");
-        let scale = i64::try_from(scale)
-            .ok()
+        let scale = Some(scale)
+            .filter(|&s| s <= Number::MAX_SCALE)
+            .and_then(|s| i64::try_from(s).ok())
             .and_then(Oop::small_integer)
-            .expect("a scale within the SmallInteger range");
+            .expect("a scale of at most Number::MAX_SCALE");
         let mut parts = vec![Oop::NULL; 2];
         parts[0] = self.alloc_integer(
             heap,

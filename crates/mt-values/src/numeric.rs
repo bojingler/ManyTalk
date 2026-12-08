@@ -220,30 +220,57 @@ impl Number {
         Ok(Number::ScaledDecimal(value, scale))
     }
 
-    /// A ScaledDecimal's literal text, as `ScaledDecimal >> printOn:` prints it: its value in
-    /// decimal digits with `scale` of them after the point, then `s` and the scale (`1.50s2`,
-    /// `-3.25s2`, `3s0`), which reads back to the same value and scale (ANSI §3.4.6.1; D175).
-    /// `None` for any other number and for a value with more fraction digits than its scale
-    /// (`1s2 / 3`), which no literal denotes.
+    /// The greatest scale a ScaledDecimal has: 1000 fraction digits, far beyond any decimal
+    /// fixed-point use and few enough that printing a value at its scale, which computes ten to
+    /// the power of the scale, stays cheap. The literal, completion (and so every constructor,
+    /// `asScaledDecimal:` and every arithmetic result) and a loaded image refuse a greater one
+    /// (§1.8.4; D175); `ScaledDecimal class >> maxScale` is the image's copy.
+    pub const MAX_SCALE: u64 = 1000;
+
+    /// A ScaledDecimal's literal text: its value with the fewest fraction digits that hold it
+    /// exactly, then `s` and its scale (`1.5s2`, `-3.25s2`, `3s0`, `0s2`), which the lowering
+    /// reads back to the same value and scale (its scale is the greater of the written one and
+    /// the fraction digits, the administrator's decision D176). The digit count is the greater of the
+    /// denominator's exponents of 2 and 5, found by at most a scale's worth of divisions, so no
+    /// power of ten beyond the value's own digits is computed. `None` for any other number, for
+    /// a scale above [`Number::MAX_SCALE`], and for a value no literal of its scale denotes: one
+    /// whose denominator has another prime factor (`1s2 / 3`) or that needs more fraction
+    /// digits than its scale (`1/8` with the scale 2).
     pub fn scaled_decimal_text(&self) -> Option<String> {
         let Number::ScaledDecimal(value, scale) = self else {
             return None;
         };
-        let scale_digits = usize::try_from(*scale).ok()?;
-        let mut power = Integer::one();
-        let ten = Integer::from_u64(10);
-        for _ in 0..scale_digits {
-            power = &power * &ten;
-        }
-        let (units, rest) = (&value.num * &power).div_rem_trunc(&value.den)?;
-        if !rest.is_zero() {
+        let scale = *scale;
+        if scale > Number::MAX_SCALE {
             return None;
         }
-        let digits = units.abs().to_string();
-        let digits = format!("{digits:0>width$}", width = scale_digits + 1);
-        let (whole, fraction) = digits.split_at(digits.len() - scale_digits);
+        let twos = value.den.trailing_zeros()?;
+        if twos > scale {
+            return None;
+        }
+        let five = Integer::from_u64(5);
+        let mut rest = value.den.bit_shift(-i64::try_from(twos).ok()?);
+        let mut fives = 0;
+        while rest != Integer::one() {
+            let (quotient, remainder) = rest.div_rem_trunc(&five)?;
+            if !remainder.is_zero() || fives == scale {
+                return None;
+            }
+            rest = quotient;
+            fives += 1;
+        }
+        let digits = twos.max(fives);
+        // num * 10^digits / den = num * 2^(digits - twos) * 5^(digits - fives).
+        let mut units = value.num.bit_shift(i64::try_from(digits - twos).ok()?);
+        for _ in fives..digits {
+            units = &units * &five;
+        }
+        let digits = usize::try_from(digits).ok()?;
+        let text = units.abs().to_string();
+        let text = format!("{text:0>width$}", width = digits + 1);
+        let (whole, fraction) = text.split_at(text.len() - digits);
         let sign = if units.is_negative() { "-" } else { "" };
-        let point = if scale_digits == 0 { "" } else { "." };
+        let point = if digits == 0 { "" } else { "." };
         Some(format!("{sign}{whole}{point}{fraction}s{scale}"))
     }
 
@@ -764,16 +791,37 @@ mod tests {
                 }
             }
         }
-        // The literal text reads back: digits at the scale, nothing for a value finer than it.
+        // The literal text reads back: the fewest fraction digits, then the scale; nothing for
+        // a value finer than its scale or with a scale beyond the bound.
         let text = |n: i64, d: i64, scale| sd(n, d, scale).scaled_decimal_text();
-        assert_eq!(text(3, 2, 2).as_deref(), Some("1.50s2"));
+        assert_eq!(text(3, 2, 2).as_deref(), Some("1.5s2"));
         assert_eq!(text(3, 2, 1).as_deref(), Some("1.5s1"));
         assert_eq!(text(-13, 4, 2).as_deref(), Some("-3.25s2"));
         assert_eq!(text(3, 1, 0).as_deref(), Some("3s0"));
-        assert_eq!(text(0, 1, 2).as_deref(), Some("0.00s2"));
-        assert_eq!(text(-1, 100, 3).as_deref(), Some("-0.010s3"));
+        assert_eq!(text(0, 1, 2).as_deref(), Some("0s2"));
+        assert_eq!(text(-1, 100, 3).as_deref(), Some("-0.01s3"));
+        assert_eq!(text(1, 80, 4).as_deref(), Some("0.0125s4"));
+        assert_eq!(text(7, 5, 1000).as_deref(), Some("1.4s1000"));
         assert_eq!(text(1, 3, 2), None, "one third has no literal");
         assert_eq!(text(1, 8, 2), None, "0.125 needs three digits");
+        assert_eq!(text(1, 25, 1), None, "0.04 needs two digits");
+        assert_eq!(text(3, 2, Number::MAX_SCALE + 1), None, "beyond the bound");
+        assert_eq!(
+            huge_scale.scaled_decimal_text(),
+            None,
+            "beyond the bound, not computed"
+        );
+        let finest = Number::scaled_decimal(Integer::one(), Integer::pow2(1000), 1000).unwrap();
+        let finest = finest
+            .scaled_decimal_text()
+            .expect("1000 digits at the scale 1000");
+        assert!(
+            finest.starts_with("0.000") && finest.ends_with("5s1000"),
+            "{finest}"
+        );
+        assert_eq!(finest.len(), "0.".len() + 1000 + "s1000".len());
+        let coarser = Number::scaled_decimal(Integer::one(), Integer::pow2(1000), 999).unwrap();
+        assert_eq!(coarser.scaled_decimal_text(), None);
         assert_eq!(
             Number::Fraction(Rational::from_normalized(
                 Integer::one(),

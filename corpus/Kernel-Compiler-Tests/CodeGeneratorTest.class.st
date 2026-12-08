@@ -209,9 +209,11 @@ CodeGeneratorTest >> testScaledDecimalLiterals [
 	"A scaled decimal is a literal of its own (the administrator's decision D175): the literal
 	frame holds the ScaledDecimal the Rust lowering builds, and two spellings of one value, equal
 	but of different scales, keep two slots (the key is the source text), as in a literal array.
-	One written with a radix, which the lowering cannot build, is refused with the lowering's words
-	(LowerError::UnsupportedLiteral)."
-	| model literals error |
+	One written with a radix or with a scale above 1000, which the lowering cannot build, is
+	refused with the lowering's words (LowerError::UnsupportedLiteral); the scale 1000 compiles.
+	MethodModel prints each as its literal with the fewest fraction digits, as the disassembler
+	does (Number::scaled_decimal_text)."
+	| model literals error bound beyond |
 	model := (CodeGenerator context: (self goldenContext: #instance forms: true) policy: #classic)
 		compileMethod: (Parser parseMethod: 'literals ^ { 1.5s2. 1.50s2. 3s. -3.25s2. #(1.5s1 2s) }').
 	literals := model literals select: [ :each | each isNumber or: [ each isArray ] ].
@@ -227,8 +229,22 @@ CodeGeneratorTest >> testScaledDecimalLiterals [
 	self assert: (error isKindOf: CompileError).
 	self assert: error kind equals: #unsupportedLiteral.
 	self assert: error messageText
-		equals: '1:17: the scaled decimal 16r1Fs2 is not decimal digits with a scale within the SmallInteger range'.
-	self assert: (error excerptIn: 'literals ^ { 1. 16r1Fs2. 3s }') equals: '16r1Fs2'
+		equals: '1:17: the scaled decimal 16r1Fs2 is not decimal digits with a scale of at most 1000'.
+	self assert: (error excerptIn: 'literals ^ { 1. 16r1Fs2. 3s }') equals: '16r1Fs2'.
+	bound := (CodeGenerator context: (self goldenContext: #instance forms: true) policy: #classic)
+		compileMethod: (Parser parseMethod: 'literals ^ 1.5s1000').
+	self assert: (bound literals detect: [ :each | each isNumber ]) scale equals: 1000.
+	beyond := [ (CodeGenerator context: (self goldenContext: #instance forms: true) policy: #classic)
+			compileMethod: (Parser parseMethod: 'literals ^ #(1s1001)') ]
+		on: CompileError do: [ :e | e return: e ].
+	self assert: beyond kind equals: #unsupportedLiteral.
+	self assert: beyond messageText
+		equals: '1:14: the scaled decimal 1s1001 is not decimal digits with a scale of at most 1000'.
+	self assert: ((literals copyFrom: 1 to: 4) collect: [ :each |
+			[ :builder | MethodModel printLiteral: each on: builder. builder contents ] value: StringBuilder new ]) asArray
+		equals: #('1.5s2' '1.5s2' '3s0' '-3.25s2').
+	self assert: ([ :builder | MethodModel printLiteral: 1s2 / 3 on: builder. builder contents ] value: StringBuilder new)
+		equals: '0.33s2'
 ]
 
 { #category : #tests }
@@ -826,7 +842,7 @@ CodeGeneratorTest >> golden6 [
     16 7
     17 6.0
     18 8
-    19 1.50s2
+    19 1.5s2
     20 9
     21 3s0
     22 10
@@ -889,7 +905,7 @@ CodeGeneratorTest >> golden6 [
        69 pop
        70 dup
        71 pushLiteral 18                      ; 8
-       73 pushLiteral 19                      ; 1.50s2
+       73 pushLiteral 19                      ; 1.5s2
        75 send 5 2                            ; #at:put:
        78 pop
        79 dup

@@ -1,8 +1,11 @@
 "I am an exact decimal number with a scale (ANSI's <scaledDecimal>, which conforms to
 <number>): an exact rational in lowest terms with a positive denominator, held as my numerator
-and denominator, together with my scale, a non-negative SmallInteger counting the fraction
-digits I print. The literal 1.50s2 is the value 3/2 with the scale 2; 3s is 3 with the scale 0;
-1.234s2 keeps its three digits and has the scale 3 (ANSI §3.4.6.1: the greater of the two).
+and denominator, together with my scale, an Integer from 0 to ScaledDecimal maxScale (1000)
+counting the fraction digits I print. The literal 1.50s2 is the value 3/2 with the scale 2; 3s
+is 3 with the scale 0. A literal's scale is the greater of the written one and its fraction
+digits, ManyTalk's choice (the administrator's decision D176) so that every literal's printString
+reads back: 1.234s2 keeps its three digits and has the scale 3, 1.5s0 has the scale 1 and
+3.14159s2 the scale 5.
 
 I belong to the baseline numeric domain #numeric (spec §1.8.4; the administrator's decision
 D175): equality, hashing and the order are those of my exact value, whatever my scale. 0s2 = 0,
@@ -18,8 +21,19 @@ an Integer or a Fraction takes my scale (1.5s1 + 1 is 2.5s1, (1/3) + 1s2 is 4/3 
 2); a Float makes the result a Float. Division by an exact zero signals ZeroDivide. truncated,
 rounded, floor and ceiling answer Integers; roundTo: and truncateTo: a multiple of the argument.
 asScaledDecimal: keeps the exact value of its receiver and gives it a scale. Printing shows my
-value rounded a half away from zero to my scale, then s and the scale, in base 10 only: a value
-with more digits than its scale, such as 1s2 / 3, does not read back from its printString."
+value rounded a half away from zero to my scale, then s and the scale, in base 10 only.
+
+My value is the exact fraction and my scale governs printing only (D176), with these
+consequences. (1/3 asScaledDecimal: 2) = 0.33s2 and (0.1 asScaledDecimal: 2) = 0.10s2 are false,
+though each pair prints the same, so a hashed collection can hold keys that print alike. The
+printString of a value finer than its scale, such as 1s2 / 3, does not read back equal. roundTo:
+gives the value exact at the scale: (1/3 asScaledDecimal: 2) roundTo: 0.01s2 is 0.33s2.
+
+No scale exceeds 1000 (ScaledDecimal maxScale, mt_values::Number::MAX_SCALE): far beyond any
+decimal fixed-point use, and few enough digits that printing at my scale, which computes ten to
+its power, stays cheap. The literal (1s1001 does not compile), every constructor and so
+asScaledDecimal: and every arithmetic result, completion and a loaded image refuse a greater
+one."
 Class {
 	#name : #ScaledDecimal,
 	#superclass : #Number,
@@ -29,13 +43,19 @@ Class {
 	#category : 'Kernel-Numbers'
 }
 
+{ #category : #constants }
+ScaledDecimal class >> maxScale [
+	"The greatest scale, 1000 (mt_values::Number::MAX_SCALE; the class comment says why)."
+	^ 1000
+]
+
 { #category : #'instance creation' }
 ScaledDecimal class >> numerator: n denominator: d scale: s [
 	"The ScaledDecimal n/d, reduced to lowest terms with a positive denominator, with the scale
-	s, a non-negative SmallInteger."
+	s, an Integer from 0 to maxScale."
 	| gcd var num var den |
-	(s isInteger and: [ s >= 0 and: [ s <= SmallInteger maxVal ] ])
-		ifFalse: [ ^ InvalidArgument signal: 'a scale is a non-negative SmallInteger' ].
+	(s isInteger and: [ s >= 0 and: [ s <= self maxScale ] ])
+		ifFalse: [ ^ InvalidArgument signal: 'a scale is an Integer from 0 to ' , self maxScale printString ].
 	(n isInteger and: [ d isInteger ])
 		ifFalse: [ ^ InvalidArgument signal: 'a ScaledDecimal has an Integer numerator and denominator' ].
 	d isZero ifTrue: [ ^ (ZeroDivide dividend: n) signal ].
@@ -109,27 +129,40 @@ ScaledDecimal >> raisedTo: aNumber [
 
 { #category : #comparing }
 ScaledDecimal >> < aNumber [
-	"The total order of the numeric domain against any number (§1.8.4)."
+	"The total order of the numeric domain against any number (§1.8.4). The primitive fails for
+	an argument outside the domain; then my exact value, an Integer or a Fraction, compares
+	instead (comparandFor:), so the fallback never comes back to a ScaledDecimal's comparison
+	and cannot recurse without end, even for an instance the runtime does not take for a
+	number."
 	<primitive: #numberCompare>
-	^ aNumber adaptToScaledDecimal: self andSend: #<
+	^ self asFraction < (self comparandFor: aNumber)
 ]
 
 { #category : #comparing }
 ScaledDecimal >> > aNumber [
 	<primitive: #numberCompare>
-	^ aNumber adaptToScaledDecimal: self andSend: #>
+	^ self asFraction > (self comparandFor: aNumber)
 ]
 
 { #category : #comparing }
 ScaledDecimal >> <= aNumber [
 	<primitive: #numberCompare>
-	^ aNumber adaptToScaledDecimal: self andSend: #<=
+	^ self asFraction <= (self comparandFor: aNumber)
 ]
 
 { #category : #comparing }
 ScaledDecimal >> >= aNumber [
 	<primitive: #numberCompare>
-	^ aNumber adaptToScaledDecimal: self andSend: #>=
+	^ self asFraction >= (self comparandFor: aNumber)
+]
+
+{ #category : #comparing }
+ScaledDecimal >> comparandFor: anObject [
+	"What my exact value compares with when the primitive failed: a ScaledDecimal's exact value,
+	anything else itself, which the Integer's or Fraction's comparison then adapts or refuses."
+	^ (anObject isNumber and: [ anObject isScaledDecimal ])
+		ifTrue: [ anObject asFraction ]
+		ifFalse: [ anObject ]
 ]
 
 { #category : #testing }

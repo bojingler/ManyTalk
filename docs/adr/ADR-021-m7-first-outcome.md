@@ -9241,17 +9241,31 @@ ManyTalk 0.8 and 5× to any other (ADR-036's notes of the slice).
 the corpus's `ScaledDecimal` (`Kernel-Numbers`; ADR-001's note of the day), so the refusals the
 notes above record for them are lifted. The Rust lowering builds a completed `ScaledDecimal` for
 `1.50s2`, `1s2`, `-3.25s2`, `3s` (`mt_boot::lower::scaled_decimal_value`: the mantissa's exact
-value, the scale the greater of the written one and the fraction digits, ANSI §3.4.6.1), and
+value, the scale the greater of the written one and the fraction digits, ManyTalk's choice that
+makes every literal's printString read back, D176), and
 `live::code_classes` hands the class to the run-time paths (`compilerCompile`, doits).
 `NumberParts >> scaledDecimalValue` builds the same value in the image, `Parser` puts it in the
 `LiteralNode`, `CodeGenerator` carries it in the literal frame — two spellings of one value, equal
 but of different scales, keep two slots, the key being the source text — and `Number class >>
 readFrom:` reads it. The kind `#unsupportedLiteral` stays for a scaled decimal written with a radix
-or an exponent (`16r1Fs2`), which the lowering refuses with the words `the scaled decimal 16r1Fs2
-is not decimal digits with a scale within the SmallInteger range`; `MethodCompiler` still names
-the method for it, as `LiveError::Lower` does. `Recompiler` compares a `ScaledDecimal` literal by
-representation identity, its scale too. `golden.rs` drops its case "literals of every kind without
-the scaled decimals", and `to_smalltalk.py` prints `1.5s2` as `1.50s2` and `3s` as `3s0`, so
-`CodeGeneratorTest` reproduces every golden case (58) and `CodeGeneratorFixture >> literals` holds
-the two scaled decimals; `testScaledDecimalsAreRefused` became `testScaledDecimalLiterals`.
+(`16r1Fs2`) or with a scale above 1000 (`1s1001`; `ScaledDecimal class >> maxScale`,
+`mt_values::Number::MAX_SCALE`), which the lowering refuses with the words `the scaled decimal
+16r1Fs2 is not decimal digits with a scale of at most 1000`, checking the scale before it computes
+any power of ten; `MethodCompiler` still names the method for it, as `LiveError::Lower` does. No
+literal has both a scale and an exponent: both lexers read an `s` only after a mantissa without
+one, so `1.5e2s2` is the Float `1.5e2` sent the unary message `s2` (a `MessageNotUnderstood` at
+run time), as ANSI's grammar and Pharo read it. `Recompiler` compares a `ScaledDecimal` literal by
+representation identity, its scale too. The disassemblers print a `ScaledDecimal` literal with the
+fewest fraction digits that hold its value, then `s` and its scale (`1.5s2`, `0s2`;
+`Number::scaled_decimal_text`, `MethodModel class >> printScaledDecimal:on:`), from the
+denominator's exponents of 2 and 5, not from ten to the power of the scale. `golden.rs` drops its
+case "literals of every kind without the scaled decimals", and `to_smalltalk.py` prints `1.50s2`
+as `1.5s2` and `3s` as `3s0`, so `CodeGeneratorTest` reproduces every golden case (58) and
+`CodeGeneratorFixture >> literals` holds the two scaled decimals; `testScaledDecimalsAreRefused`
+became `testScaledDecimalLiterals`.
+
+*Amended 2026-12-08 11:43 (the review of slice WS-L1a2).* The first version printed a literal at
+its full scale (`1.50s2`), computing ten to the power of the scale, so that disassembling a
+literal such as `1 asScaledDecimal: SmallInteger maxVal` could hang inside the primitive, and it
+named an exponent among the refused forms, which no literal can have.
 

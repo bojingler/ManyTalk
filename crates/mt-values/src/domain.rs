@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub struct DomainId(u64);
 
 impl DomainId {
-    /// The privileged numeric domain (`#numeric`: SmallInteger, LargeInteger, Fraction, Float).
+    /// The privileged numeric domain (`#numeric`: SmallInteger, LargeInteger, Fraction,
+    /// ScaledDecimal, Float).
     pub const NUMERIC: DomainId = DomainId(1);
     /// The privileged text domain (`#text`: String).
     pub const TEXT: DomainId = DomainId(2);

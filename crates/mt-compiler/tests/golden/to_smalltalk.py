@@ -12,7 +12,8 @@ goldenCaseCount answers how many there are; the rest of the class is written by 
 is. One adaptation where the image's model differs from the Rust compiler's by construction: a
 numeric literal prints its value, as a heap method holds it (16rFF is 255, 1e3 is 1000, 1.5e-3 is
 0.0015, 2r1.1e2 is 6.0, and since slice WS-L1a2, which gave scaled decimals a heap representation,
-1.5s2 is 1.50s2 and 3s is 3s0). Since slice WS-B6.3 the in-image compiler desugars the forms, so
+a scaled decimal prints as its literal with the fewest fraction digits, MethodModel's
+printScaledDecimal:on: and Number::scaled_decimal_text: 1.50s2 is 1.5s2 and 3s is 3s0). Since slice WS-B6.3 the in-image compiler desugars the forms, so
 the shortcut cases are reproduced beside their standard forms.
 
 Run it after MANYTALK_UPDATE_GOLDEN=1 rewrote the golden file:
@@ -87,14 +88,16 @@ def disassemblies():
 
 
 def scaled_text(m):
-    """The image's printString of a scaled decimal literal (ScaledDecimal >> printOn:): the exact
-    value at the greater of the written scale and the fraction digits (ANSI §3.4.6.1)."""
+    """A scaled decimal literal as the disassembler prints it (MethodModel's printScaledDecimal:on:,
+    Number::scaled_decimal_text): the exact value with the fewest fraction digits that hold it,
+    then s and the scale, the greater of the written one and the fraction digits (D176)."""
     sign, whole, fraction, written = m.groups()
     fraction = fraction or ''
     scale = max(int(written) if written else len(fraction), len(fraction))
-    units = int(whole + fraction) * 10 ** (scale - len(fraction))
-    digits = str(units).rjust(scale + 1, '0')
-    printed = digits if scale == 0 else digits[:-scale] + '.' + digits[-scale:]
+    fraction = fraction.rstrip('0')
+    units = int(whole + fraction)
+    digits = str(units).rjust(len(fraction) + 1, '0')
+    printed = digits[:len(digits) - len(fraction)] + ('.' + fraction if fraction else '')
     return ('-' if sign and units else '') + printed + 's' + str(scale)
 
 

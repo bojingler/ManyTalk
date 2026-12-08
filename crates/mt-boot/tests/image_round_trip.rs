@@ -8,7 +8,8 @@ use mt_boot::inspect::INSPECT_BASE;
 use mt_boot::{
     BootOptions, BootPlan, CompleterError, HeapBuildError, HeapImageBuilder, ImageView, LowerError,
     ValuesCompleter, build_image_bytes, class_index_of, image_flags, image_meta, inspect_image,
-    lower_plan, open_image_bytes, persisted_values_state, plan_corpus,
+    known_classes, lower_plan, open_image_bytes, persisted_values_state, plan_corpus,
+    restore_values,
 };
 use mt_bytecode::layout::{block, method};
 use mt_bytecode::{Instruction, SpecialSelector};
@@ -1190,6 +1191,87 @@ fn lowering_errors_name_the_cause() {
     assert!(!report.has_smalltalk);
     assert!(report.well_known.contains(&("Context", false)));
     assert_eq!(report.methods, plan.methods.len());
+}
+
+/// D175 (the review of slice WS-L1a2): a loaded image finds `ScaledDecimal` by class, as the
+/// one class besides the other numeric ones whose descriptor declares the numeric domain,
+/// whatever the global `ScaledDecimal` holds; it refuses a class table with a second such class
+/// and a completed ScaledDecimal whose scale exceeds `Number::MAX_SCALE`.
+#[test]
+fn scaled_decimals_are_found_by_class_and_their_scale_is_bounded() {
+    let scaled_decimal = "\"Exact decimals.\"\nClass { #name : #ScaledDecimal, #superclass : \
+         #ValueObject, #kind : #value, #domain : #numeric, #fields : [ #numerator, #denominator, \
+         #scale ], #category : 'Kernel' }";
+    let holder =
+        "Class { #name : #Scaled, #superclass : #IdentityObject }\nScaled >> x [ ^ 1.5s2 ]";
+    let plan = plan_kernel(
+        "scaled-class",
+        &[("ScaledDecimal", scaled_decimal), ("Scaled", holder)],
+        GLOBALS,
+    );
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let (bytes, report) = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(ValuesCompleter::new()),
+    )
+    .unwrap();
+    assert_eq!(report.stats.scaled_decimals, 1);
+    let opened = open_image_bytes(&bytes, 0x5000_0000).unwrap();
+    let heap = &opened.heap;
+    let view = opened.view().unwrap();
+    let class = class_index_of(&view, view.class_named("ScaledDecimal").unwrap()).unwrap();
+    assert_eq!(opened.values.known().scaled_decimal, Some(class));
+    let method = view
+        .method_at(view.class_named("Scaled").unwrap(), "x")
+        .unwrap();
+    let literal = view.slot(method, method::LITERALS_START).unwrap();
+    assert_eq!(heap.class_index_of(literal), Some(class));
+    let number = opened.values.number_of(heap, literal).unwrap();
+    assert_eq!(number.scaled_decimal_text().as_deref(), Some("1.5s2"));
+
+    // The global rebound (to nil here): the class is still found, its instances still numbers.
+    let binding = view.global_binding("ScaledDecimal").unwrap();
+    heap.set_slot(binding, global_binding::VALUE, view.nil());
+    assert_eq!(known_classes(&view).unwrap().scaled_decimal, Some(class));
+    let values = restore_values(heap, &opened.roots).unwrap();
+    assert!(values.number_of(heap, literal).is_some());
+
+    // A completed ScaledDecimal with the scale 1001, which nothing makes: the image is refused.
+    let scale = view.slot(literal, 2).unwrap();
+    heap.set_slot(literal, 2, Oop::small_integer(1001).unwrap());
+    let error = restore_values(heap, &opened.roots).err().unwrap();
+    assert!(
+        error.to_string().contains("scale is not from 0 to 1000"),
+        "{error}"
+    );
+    heap.set_slot(literal, 2, scale);
+    assert!(restore_values(heap, &opened.roots).is_ok());
+
+    // A second class declaring the numeric domain, which no declaration grants: refused.
+    let other = class_index_of(&view, view.class_named("Scaled").unwrap()).unwrap();
+    let record = heap.classes().get(other).unwrap();
+    let descriptor = heap.classes().get(class).unwrap().descriptor;
+    heap.classes()
+        .set(
+            other,
+            mt_heap::ClassRecord {
+                descriptor,
+                instance_size: 3,
+                ..record
+            },
+        )
+        .unwrap();
+    let error = known_classes(&view).err().unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("both declare the numeric domain"),
+        "{error}"
+    );
+    assert!(restore_values(heap, &opened.roots).is_err());
+    heap.classes().set(other, record).unwrap();
+    assert!(restore_values(heap, &opened.roots).is_ok());
 }
 
 #[test]

@@ -763,6 +763,18 @@ mod tests {
                 (Eof, ""),
             ]
         );
+        // No literal has both an exponent and a scale (D175): `1.5e2s2` is the Float `1.5e2`
+        // followed by the identifier `s2`, a unary send, as ANSI's grammar and Pharo read it.
+        assert_eq!(
+            kinds("1.5e2s2 1e2s"),
+            vec![
+                (Float, "1.5e2"),
+                (Identifier, "s2"),
+                (Integer, "1e2"),
+                (Identifier, "s"),
+                (Eof, ""),
+            ]
+        );
         assert!(lex_error("16r").message.contains("digit in base 16"));
         assert!(lex_error("1r0").message.contains("invalid radix"));
         assert!(lex_error("37r1").message.contains("invalid radix"));

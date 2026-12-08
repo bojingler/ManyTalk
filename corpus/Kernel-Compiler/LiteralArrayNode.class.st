@@ -5,7 +5,7 @@ identifier form one symbol (#(at:put: a:b)), a binary selector not fused with a 
 symbol, and the punctuation . ; ^ : := [ ] { } becomes a symbol too. The compiled code carries a
 read-only identity Array (ADR-004), which the back end builds from the elements' values
 (literalValue); a scaled decimal among the elements that the Rust lowering refuses (one written
-with a radix or an exponent) is refused there too."
+with a radix or with a scale above 1000) is refused there too."
 Class {
 	#name : #LiteralArrayNode,
 	#superclass : #ProgramNode,

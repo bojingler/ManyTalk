@@ -1,9 +1,11 @@
 "ScaledDecimal in the baseline numeric domain (spec §1.8.4; the administrator's decision D175;
-slice WS-L1a2): the literal forms and their values and scales (ANSI §3.4.6.1), equality, hashing
+slice WS-L1a2): the literal forms and their values and scales (D176), equality, hashing
 and the order by exact value whatever the scale and across the four kinds, hashed collections
 mixing the kinds, representation identity and printing, which round-trips through the literal
 both on the Rust path (Compiler evaluate:) and in the image (Number readFrom:), the scale rules of
-the arithmetic, the conversions, rounding and truncation, and the errors."
+the arithmetic, the conversions, rounding and truncation, the errors, the bound on the scale
+(1000) and the comparisons' fallback. The value is exact and the scale governs printing only (the
+administrator's decision D176), so values that print alike can differ: testEqualityIsExactNotPrinted."
 Class {
 	#name : #ScaledDecimalTest,
 	#superclass : #TestCase,
@@ -24,8 +26,11 @@ ScaledDecimalTest >> testLiteralsDenoteTheirExactValueAndScale [
 	self assert: 4 equals: -3.25s2 denominator.
 	self assert: 0 equals: 3s scale.
 	self assert: 1 equals: 1.5s scale.
-	self assert: 3 equals: 1.234s2 scale. "the greater of the written scale and the fraction digits"
+	self assert: 3 equals: 1.234s2 scale. "the greater of the written scale and the fraction digits (D176)"
 	self assert: 617 / 500 equals: 1.234s2.
+	self assert: 1 equals: 1.5s0 scale.
+	self assert: 5 equals: 3.14159s2 scale.
+	self assert: '3.14159s5' equals: 3.14159s2 printString.
 	self assert: 0 equals: -0.00s2 numerator.
 	self assert: (2 raisedTo: 100) + (1 / 2) equals: 1267650600228229401496703205376.5s1.
 	self assert: #(1.5s1 2s) first class equals: ScaledDecimal.
@@ -220,6 +225,65 @@ ScaledDecimalTest >> testConversions [
 	self should: [ ScaledDecimal numerator: 1 denominator: 0 scale: 2 ] raise: ZeroDivide.
 	self should: [ ScaledDecimal numerator: 1.5 denominator: 1 scale: 2 ] raise: InvalidArgument.
 	self should: [ ScaledDecimal new ] raise: Error
+]
+
+{ #category : #tests }
+ScaledDecimalTest >> testEqualityIsExactNotPrinted [
+	"D176: the value is the exact fraction and the scale governs printing only. Values that print
+	alike are unequal when their exact values differ, a hashed collection keeps both, the
+	printString of a value finer than its scale reads back as another value, and roundTo: gives
+	the value exact at the scale."
+	| third tenth set |
+	third := 1 / 3 asScaledDecimal: 2.
+	tenth := 0.1 asScaledDecimal: 2.
+	self assert: third printString equals: 0.33s2 printString.
+	self deny: third = 0.33s2.
+	self assert: tenth printString equals: 0.10s2 printString.
+	self deny: tenth = 0.10s2.
+	set := Set new.
+	set add: third; add: 0.33s2; add: tenth; add: 0.10s2.
+	self assert: 4 equals: set size.
+	self deny: (Number readFrom: third printString) = third.
+	self assert: 0.33s2 == (third roundTo: 0.01s2).
+	self assert: 0.10s2 == (tenth roundTo: 0.01s2).
+	self assert: (third roundTo: 0.01s2) printString equals: third printString
+]
+
+{ #category : #tests }
+ScaledDecimalTest >> testTheScaleIsBounded [
+	"No scale exceeds ScaledDecimal maxScale, 1000: the literal, the constructor and so
+	asScaledDecimal: and the arithmetic results, which keep the larger scale, refuse a greater one."
+	self assert: 1000 equals: ScaledDecimal maxScale.
+	self assert: 1000 equals: (1 asScaledDecimal: 1000) scale.
+	self assert: 1000 equals: (Compiler evaluate: '1.5s1000') scale.
+	self assert: 1000 equals: (Number readFrom: '1.5s1000') scale.
+	self assert: 1000 equals: ((1 asScaledDecimal: 1000) * 1.5s1) scale.
+	self assert: ((1 / 3 asScaledDecimal: 1000) printString endsWith: '3333s1000').
+	self should: [ 1 asScaledDecimal: 1001 ] raise: InvalidArgument.
+	self should: [ 1 asScaledDecimal: SmallInteger maxVal ] raise: InvalidArgument.
+	self should: [ 1.5s1 asScaledDecimal: 1001 ] raise: InvalidArgument.
+	self should: [ ScaledDecimal numerator: 3 denominator: 2 scale: 1001 ] raise: InvalidArgument.
+	self should: [ Compiler evaluate: '1s1001' ] raise: Error.
+	self should: [ Compiler evaluate: '1s4000000000' ] raise: Error.
+	self should: [ Number readFrom: '1s1001' ] raise: InvalidArgument
+]
+
+{ #category : #tests }
+ScaledDecimalTest >> testComparisonFallbackTerminates [
+	"When the comparison primitive fails, my exact value compares instead, so the fallback never
+	comes back to a ScaledDecimal's comparison: an instance the runtime does not take for a
+	number (here construction storage, not completed) still compares by its value, both ways,
+	and an argument that is no number is refused."
+	| storage |
+	storage := ScaledDecimal basicNew.
+	storage setNumerator: 3 denominator: 2 scale: 1.
+	self assert: storage < 2.
+	self assert: storage > 1.
+	self assert: storage <= 1.5s1.
+	self assert: storage >= (3 / 2).
+	self assert: 2 > storage.
+	self assert: 1.5s1 >= storage.
+	self should: [ storage < 'text' ] raise: MessageNotUnderstood
 ]
 
 { #category : #tests }

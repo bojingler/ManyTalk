@@ -1698,13 +1698,22 @@ the weak ones included, deep-copy by adding their members' copies afresh.
 marked "present (L1a2)", after the administrator's decision D175: a fourth representation of the
 baseline numeric domain, equal, hashed and ordered by its exact value whatever its scale (spec
 §1.8.4, revised; F-34.3-231 to F-34.3-233). Where the slice differs from the table and the
-oracles (compatibility row 50): every arithmetic operation keeps the larger scale, `*` too
-(Pharo's sums the scales); the literal `1.234s2` has the scale 3, ANSI's greater of the two
-(Pharo's keeps 2); a `Fraction` operand gives a `ScaledDecimal`, as Pharo's (ANSI's table gives a
-`<Fraction>`); `asScaledDecimal:` keeps the exact value, as Pharo's and VisualWorks' (ANSI rounds
-to the scale). A literal written with a radix or an exponent (`16r1Fs2`) is refused by both
-compilers. No runtime layout changed: the class has no well-known position, the runtime finds it
-by its sealed global and admits it only with its `#numeric` descriptor.
+oracles (compatibility row 50): the value is the exact fraction and the scale governs printing
+only (the administrator's decision D176); every arithmetic operation keeps the larger scale, `*`
+too (Pharo's sums the scales); a literal's scale is the greater of the written one and its
+fraction digits, ManyTalk's choice (D176) so that every literal's printString reads back (`1.234s2`
+has the scale 3, `1.5s0` the scale 1, `3.14159s2` the scale 5; Pharo's keeps the written one); a
+`Fraction` operand gives a `ScaledDecimal`, as Pharo's (ANSI's table gives a `<Fraction>`);
+`asScaledDecimal:` keeps the exact value, as Pharo's and VisualWorks' (ANSI rounds to the scale).
+So `(1/3 asScaledDecimal: 2) = 0.33s2` and `(0.1 asScaledDecimal: 2) = 0.10s2` are false though
+each pair prints the same, a hashed collection can hold keys that print alike, the printString of a
+value finer than its scale does not read back equal, and `roundTo:` gives the value exact at the
+scale. A scale is at most 1000 (`ScaledDecimal maxScale`). A literal written with a radix
+(`16r1Fs2`) or with a greater scale (`1s1001`) is refused by both compilers; no literal has both a
+scale and an exponent, so `1.5e2s2` is the Float `1.5e2` sent `s2`, as in ANSI's grammar and Pharo.
+No runtime layout changed: the class has no well-known position; a loaded image finds it by class,
+the one class besides the other numeric ones whose descriptor declares `#numeric`, and refuses an
+image with two.
 
 | Class | Selectors |
 |---|---|

@@ -263,22 +263,27 @@ pub const SHARED: Tag = Tag(IMAGE_SHARED_TAG);
 /// administrator's decision D175 revised it).
 pub const SCALED_DECIMAL_SLOTS: [&str; 3] = ["numerator", "denominator", "scale"];
 
-/// The exact value and the scale of a scaled-decimal literal (ANSI §3.4.6.1; D175): the decimal
-/// mantissa's value as `numerator / denominator` in lowest terms (denominator 1 for an integral
-/// value) and, as the standard says, the greater of the digits after `s` (`scale`, the parser's)
-/// and the mantissa's fraction digits, so that `1.5s2` is `3/2` at scale 2, `3s` `3` at scale 0
-/// and `1.234s2` `617/500` at scale 3. `None` for a literal with a radix or an exponent, which a
-/// scaled decimal does not take.
+/// The exact value and the scale of a scaled-decimal literal (the administrator's decisions D175
+/// and D176): the decimal mantissa's value as `numerator / denominator` in lowest terms
+/// (denominator 1 for an integral value) and the greater of the digits after `s` (`scale`, the
+/// parser's) and the mantissa's fraction digits, ManyTalk's choice so that every literal's
+/// printString reads back: `1.5s2` is `3/2` at scale 2, `3s` `3` at scale 0, `1.234s2` `617/500`
+/// at scale 3, `1.5s0` `3/2` at scale 1 and `3.14159s2` at scale 5. `None` for a literal with a radix, which a scaled decimal
+/// does not take, and for one whose scale exceeds `mt_values::Number::MAX_SCALE` (1000), checked
+/// before any power of ten is computed. No literal has both a scale and an exponent: the lexer
+/// reads a scale only after a mantissa without one, so `1.5e2s2` is the Float `1.5e2` sent the
+/// unary message `s2`, as ANSI's grammar and Pharo read it.
 pub fn scaled_decimal_value(
     text: &str,
     scale: u32,
 ) -> Option<(mt_values::Integer, mt_values::Integer, u64)> {
     use mt_values::{Integer, Number};
     let parts = mt_syntax::lexer::NumberParts::parse(text)?;
-    if parts.radix != 10 || parts.exponent.is_some() {
+    let fraction = parts.fraction_digits.unwrap_or("");
+    let scale = u64::from(scale).max(fraction.len() as u64);
+    if parts.radix != 10 || scale > Number::MAX_SCALE {
         return None;
     }
-    let fraction = parts.fraction_digits.unwrap_or("");
     let ten = Integer::from_i64(10);
     let mut num = Integer::zero();
     for digit in parts.integer_digits.bytes().chain(fraction.bytes()) {
@@ -291,7 +296,6 @@ pub fn scaled_decimal_value(
     for _ in 0..fraction.len() {
         den = &den * &ten;
     }
-    let scale = u64::from(scale).max(fraction.len() as u64);
     match Number::scaled_decimal(num, den, scale).ok()? {
         Number::ScaledDecimal(value, scale) => Some((
             value.numerator().clone(),
@@ -411,8 +415,8 @@ pub enum LowerError<E> {
         /// What it was needed for.
         needed_for: String,
     },
-    /// A scaled-decimal literal the lowering cannot represent: one with a radix or an exponent,
-    /// or a scale beyond the SmallInteger range (D175).
+    /// A scaled-decimal literal the lowering cannot represent: one with a radix, or with a scale
+    /// above `mt_values::Number::MAX_SCALE` (1000; D175).
     UnsupportedLiteral {
         /// `Class>>selector`.
         method: String,
@@ -492,8 +496,8 @@ impl<E: fmt::Display> fmt::Display for LowerError<E> {
             }
             LowerError::UnsupportedLiteral { method, literal } => write!(
                 f,
-                "{method}: the scaled decimal {literal} is not decimal digits with a scale within \
-                 the SmallInteger range"
+                "{method}: the scaled decimal {literal} is not decimal digits with a scale of at \
+                 most 1000"
             ),
             LowerError::MissingSlot { class, slot } => {
                 write!(f, "{class} has no instance variable {slot}")
@@ -2229,12 +2233,7 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
                     literal: text.clone(),
                 };
                 let (num, den, scale) = scaled_decimal_value(text, *scale)
-                    .and_then(|(n, d, s)| {
-                        i64::try_from(s)
-                            .ok()
-                            .filter(|s| Oop::fits_small_integer(*s))
-                            .map(|s| (n, d, s))
-                    })
+                    .and_then(|(n, d, s)| i64::try_from(s).ok().map(|s| (n, d, s)))
                     .ok_or_else(unsupported)?;
                 let num = self.integer_handle(&num)?;
                 let den = self.integer_handle(&den)?;
@@ -2299,8 +2298,8 @@ mod tests {
         assert_eq!(CAPTURE_MANIFEST_SLOTS.len(), 6);
     }
 
-    /// ANSI §3.4.6.1 (D175): the mantissa's exact value, the greater of the two scales; no
-    /// radix, no exponent.
+    /// D175, D176: the mantissa's exact value, the greater of the two scales; no
+    /// radix, no scale above 1000, and no exponent, which the lexer never puts with a scale.
     #[test]
     fn scaled_decimal_literals_read_exactly() {
         let read = |text: &str, scale: u32| {
@@ -2316,8 +2315,42 @@ mod tests {
         assert_eq!(read("0s2", 2), Some((0, 1, 2)));
         assert_eq!(read("-0.00s2", 2), Some((0, 1, 2)));
         assert_eq!(read("1.234s2", 2), Some((617, 500, 3)), "the greater scale");
+        assert_eq!(read("1.5s0", 0), Some((3, 2, 1)), "the greater scale");
+        assert_eq!(
+            read("3.14159s2", 2),
+            Some((314159, 100000, 5)),
+            "the greater scale"
+        );
         assert_eq!(read("16r1Fs2", 2), None, "a radix");
         assert_eq!(read("2r1.1s2", 2), None, "a radix");
+        assert_eq!(
+            read("1s1000", 1000),
+            Some((1, 1, 1000)),
+            "the greatest scale"
+        );
+        assert_eq!(read("1s1001", 1001), None, "a scale beyond the bound");
+        assert_eq!(
+            read("1s4000000000", 4_000_000_000),
+            None,
+            "nothing is computed"
+        );
+        let digits = format!("0.{}1s", "0".repeat(999));
+        let (n, _, s) = scaled_decimal_value(&digits, 1000).unwrap();
+        assert_eq!(
+            (n.to_i64(), s),
+            (Some(1), 1000),
+            "a thousand fraction digits"
+        );
+        let digits = format!("0.{}1s", "0".repeat(1000));
+        assert!(
+            scaled_decimal_value(&digits, 1001).is_none(),
+            "fraction digits beyond the bound"
+        );
+        assert_eq!(
+            read("1.5e2s2", 2),
+            None,
+            "not one literal: the Float 1.5e2, then s2"
+        );
         let (n, d, s) = scaled_decimal_value("123456789012345678901234567890.5s1", 1).unwrap();
         assert_eq!(d.to_i64(), Some(2));
         assert!(n.to_i64().is_none() && s == 1, "a LargeInteger numerator");
@@ -2343,8 +2376,7 @@ mod tests {
         };
         assert_eq!(
             e.to_string(),
-            "A>>b: the scaled decimal 16r1Fs2 is not decimal digits with a scale within the \
-             SmallInteger range"
+            "A>>b: the scaled decimal 16r1Fs2 is not decimal digits with a scale of at most 1000"
         );
         let e: LowerError<String> = LowerError::ScaledDecimalLayout {
             found: "fraction scale".into(),

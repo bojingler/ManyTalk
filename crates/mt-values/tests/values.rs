@@ -13,8 +13,8 @@ use mt_heap::{
 use mt_values::layout::value_descriptor as vd;
 use mt_values::{
     ByteValueError, CompletionError, Constraint, Declaration, DeclarationError, DeclarationPart,
-    DeclaredDomain, DomainId, Integer, KnownClasses, Number, PrivilegedDomain, StateError, Values,
-    ValuesState, ieee_equal, numeric_compare,
+    DeclaredDomain, DomainId, Integer, KnownClasses, Number, NumericClassError, PrivilegedDomain,
+    StateError, Values, ValuesState, ieee_equal, numeric_compare,
 };
 
 const W: WorkerId = WorkerId(0);
@@ -1106,7 +1106,7 @@ fn scaled_decimals_join_the_numeric_domain() {
     let one_five = fx.float(1.5);
     let neg_zero = fx.float(-0.0);
     let nan = fx.float(f64::NAN);
-    let huge_scale = fx.scaled(3, 2, Oop::SMALL_INTEGER_MAX as u64);
+    let huge_scale = fx.scaled(3, 2, Number::MAX_SCALE);
     let beyond = {
         let n = Number::scaled_decimal(Integer::pow2(2000), Integer::one(), 2).unwrap();
         fx.number(&n)
@@ -1147,13 +1147,21 @@ fn scaled_decimals_join_the_numeric_domain() {
         matches!(number(&fx, one_five_s2), Number::ScaledDecimal(r, 2)
             if r.numerator() == &Integer::from_i64(3) && r.denominator() == &Integer::from_i64(2))
     );
-    // Completion: lowest terms, a positive denominator, a non-negative SmallInteger scale.
+    // Completion: lowest terms, a positive denominator, a scale from 0 to Number::MAX_SCALE.
     let make = |fx: &mut Fx, n: Oop, d: Oop, s: Oop| fx.make(sd_class, &[n, d, s]);
+    let beyond_bound = small(Number::MAX_SCALE as i64 + 1);
     for (n, d, s, why) in [
         (small(2), small(4), small(1), "not reduced"),
         (small(1), small(-2), small(1), "negative denominator"),
         (small(1), small(0), small(1), "zero denominator"),
         (small(1), small(2), small(-1), "negative scale"),
+        (small(1), small(2), beyond_bound, "a scale beyond the bound"),
+        (
+            small(1),
+            small(2),
+            small(Oop::SMALL_INTEGER_MAX),
+            "the greatest SmallInteger scale",
+        ),
         (small(1), small(2), one_five, "a Float scale"),
         (one_five, small(2), small(1), "a Float numerator"),
     ] {
@@ -1178,34 +1186,18 @@ fn scaled_decimals_join_the_numeric_domain() {
     .unwrap();
     fx.make(holder, &[one_five_s1])
         .expect("a ScaledDecimal is a #number");
-    // A loaded image admits the class only through its numeric descriptor (no well-known slot).
+    // A loaded image finds the class by its numeric descriptor in the class table, whatever
+    // global names it (no well-known slot); a nominal value class does not count.
     let unknown = KnownClasses {
         scaled_decimal: None,
         ..k
     };
     assert_eq!(
         unknown
-            .admit_scaled_decimal(&fx.heap, Some(sd_class))
+            .with_scaled_decimal_of(&fx.heap)
+            .unwrap()
             .scaled_decimal,
         Some(sd_class)
-    );
-    assert_eq!(
-        unknown.admit_scaled_decimal(&fx.heap, None).scaled_decimal,
-        None
-    );
-    assert_eq!(
-        unknown
-            .admit_scaled_decimal(&fx.heap, Some(holder))
-            .scaled_decimal,
-        None,
-        "a nominal value class"
-    );
-    assert_eq!(
-        unknown
-            .admit_scaled_decimal(&fx.heap, Some(k.fraction))
-            .scaled_decimal,
-        None,
-        "another numeric class"
     );
     // No other class can join the numeric domain by declaration (§1.8.1).
     let pretender = fx.define(Format::Pointers, Branch::Value, 3);
@@ -1220,6 +1212,48 @@ fn scaled_decimals_join_the_numeric_domain() {
         Err(DeclarationError::PrivilegedDomainNotAllowed(
             PrivilegedDomain::Numeric
         ))
+    );
+    // A class table that holds a second numeric class, or one of another shape, no declaration
+    // made: the image is refused rather than one of them guessed.
+    let classes = fx.heap.classes();
+    let descriptor = classes.get(sd_class).unwrap().descriptor;
+    let original = classes.get(pretender).unwrap();
+    let forged = ClassRecord {
+        descriptor,
+        ..original
+    };
+    classes.set(pretender, forged).unwrap();
+    assert_eq!(
+        unknown.with_scaled_decimal_of(&fx.heap),
+        Err(NumericClassError::Ambiguous(sd_class, pretender))
+    );
+    let sd_record = classes.get(sd_class).unwrap();
+    classes
+        .set(
+            sd_class,
+            ClassRecord {
+                descriptor: None,
+                ..sd_record
+            },
+        )
+        .unwrap();
+    let two_fields = ClassRecord {
+        instance_size: 2,
+        ..forged
+    };
+    classes.set(pretender, two_fields).unwrap();
+    assert_eq!(
+        unknown.with_scaled_decimal_of(&fx.heap),
+        Err(NumericClassError::Shape(pretender))
+    );
+    classes.set(pretender, original).unwrap();
+    assert_eq!(
+        unknown
+            .with_scaled_decimal_of(&fx.heap)
+            .unwrap()
+            .scaled_decimal,
+        None,
+        "no class declares it"
     );
 }
 

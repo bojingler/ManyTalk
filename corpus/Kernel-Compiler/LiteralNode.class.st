@@ -3,8 +3,8 @@
 will carry — #integer (an Integer, a LargeInteger beyond the SmallInteger range; text keeps the
 spelling, 16rFF or 1e3, with a leading - for a negative literal), #float (a Float, the binary64
 NumberParts gives the text), #scaledDecimal (a ScaledDecimal, NumberParts scaledDecimalValue, the
-administrator's decision D175; nil for one written with a radix or an exponent, which the back end
-refuses as the Rust lowering does; text keeps the spelling and scale answers the written or
+administrator's decision D175; nil for one written with a radix or with a scale above 1000, which
+the back end refuses as the Rust lowering does; text keeps the spelling and scale answers the written or
 implied scale), #string (a String with '' resolved), #symbol (a Symbol, from #foo,
 #at:put:, #+, #'quoted' or ##foo), #character (a Character), #byteArray (a ByteArray from #[1 2]),
 #nil, #true and #false (the constants). Inside a primitive: pragma a bare identifier argument is a
