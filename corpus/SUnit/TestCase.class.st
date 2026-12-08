@@ -144,10 +144,13 @@ TestCase >> runCase [
 	TaskScope run: as the cause of a ScopeFailure (spec §10.8; ADR-018 E.6); such a ScopeFailure
 	is reported as the failure or skip it carries (unwrapScopeFailure:), so a test fails or skips
 	alike inside and outside a scope. The process's default generator is seeded first from the
-	run's seed (Random seedDefault: RuntimeDiagnostics seed; slice WS-L1a), so that atRandom and
-	shuffled draw the same in every run of the test with the seed."
-	Random seedDefault: RuntimeDiagnostics seed.
-	[ [ self setUp.
+	run's seed (Random seedDefault: RuntimeDiagnostics seed; slice WS-L1a), inside the handlers so
+	that a failure of the seeding is this test's error, so that atRandom and shuffled draw the same
+	in every run of the test with the seed. Any --seed is an Integer (a LargeInteger beyond the
+	SmallIntegers), of which Random seed: takes the low 64 bits. A process the test forks seeds
+	its own default from entropy at its first use, which a transaction refuses (Random's comment)."
+	[ [ Random seedDefault: RuntimeDiagnostics seed.
+	    self setUp.
 	    self performTest ]
 		on: ScopeFailure
 		do: [ :failure | self unwrapScopeFailure: failure ] ]

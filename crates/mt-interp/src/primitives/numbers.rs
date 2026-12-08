@@ -245,7 +245,7 @@ pub(super) fn alloc_float(
 }
 
 /// Allocates an Integer (a SmallInteger when it fits).
-fn alloc_integer(
+pub(super) fn alloc_integer(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,

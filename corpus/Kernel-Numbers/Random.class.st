@@ -19,8 +19,12 @@ aborted attempt that drew from me rolls my state back with its other writes (§1
 process reaches me only as any owned object (§4.1). Random default is the current process's own
 generator (a local class variable, ADR-021 F.1), made at its first use from Random new — outside a
 transaction, for the entropy —; under manytalk test TestCase seeds it before every test from the
-run's seed (RuntimeDiagnostics seed, --seed), so that a test's atRandom and shuffled repeat with
-it. Integer >> atRandom, SequenceableCollection >> atRandom and shuffled draw from it."
+run's seed (RuntimeDiagnostics seed, --seed, a LargeInteger from 2^62 on, of which seed: takes
+the low 64 bits), so that a test's atRandom and shuffled repeat with it. A process the test forks
+has a default of its own, made at its first use from Random new, from entropy: inside a
+transaction its first atRandom is refused with Random new, so such a process seeds one first
+(Random seedDefault:) or draws from a generator made outside the transaction. Integer >> atRandom,
+SequenceableCollection >> atRandom and shuffled draw from it."
 Class {
 	#name : #Random,
 	#superclass : #IdentityObject,

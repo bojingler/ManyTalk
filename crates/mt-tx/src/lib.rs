@@ -281,13 +281,14 @@ mod tests {
         // Slice WS-MV6 (ADR-017's amendment "an actor's protocol"):
         // `actorMessageSelector`, the turn's selector read before its method runs (transactional,
         // as an immutable read; a turn never begins inside an attempt). Slice WS-L1a (D174 (3)):
-        // `objectIsOwned`, `deepCopy`'s test of the caller's ownership, and
-        // `exceptionEnclosingSelectors`, `isNested`'s walk of the handler frames (transactional).
+        // `objectIsOwned`, `deepCopy`'s test of the caller's ownership,
+        // `exceptionEnclosingSelectors`, `isNested`'s walk of the handler frames, and
+        // `exceptionResumeEvaluating`, `resignalAs:`'s resumption (transactional).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 290);
+        assert_eq!(entries.len(), 291);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -297,7 +298,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 42),
                 ("forbidden", 88),
-                ("transactional", 160),
+                ("transactional", 161),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

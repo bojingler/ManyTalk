@@ -127,12 +127,17 @@ pub enum Pending {
         block: Oop,
     },
     /// `exceptionResume`: discard everything above the `HandlerRun` frame `run` and make
-    /// `value` the value of the waiting `signal` / `outer`.
+    /// `value` the value of the waiting `signal` / `outer`. With `evaluate`
+    /// (`exceptionResumeEvaluating`, slice WS-L1a: ANSI's `resignalAs:`), `value` is a block
+    /// of no argument that runs in place of the `HandlerRun` frame, once it and the handler are
+    /// gone, so that what the block answers is the waiting send's value.
     Resume {
         /// The `HandlerRun` native frame.
         run: FrameRef,
-        /// The resumption value.
+        /// The resumption value, or with `evaluate` the block to run in the frame's place.
         value: Oop,
+        /// Whether `value` is a block to evaluate in the signal environment.
+        evaluate: bool,
     },
     /// Unwind everything and terminate the process.
     Terminate(Termination),

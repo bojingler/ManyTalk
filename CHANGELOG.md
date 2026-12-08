@@ -29,15 +29,28 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   caller owns that it reaches, once each, keeping sharing and cycles, and answers values,
   read-only objects, classes, others' objects and the protocol objects as themselves; it asks
   the new primitive `objectIsOwned`, and `isNested` the new primitive
-  `exceptionEnclosingSelectors` (both transactional).
+  `exceptionEnclosingSelectors` (both transactional). The hashed collections, `WeakIdentitySet`
+  and `WeakIdentityKeyDictionary` among them, deep-copy by adding the copies of their members
+  afresh, so that a lookup finds a copied key, whose hash is its own. `resignalAs:` unwinds to
+  the signal environment, running the `ensure:` blocks between, and signals the replacement
+  there, where the handler that was active is armed again (the new primitive
+  `exceptionResumeEvaluating`). `tag:` is undone by an abort and refused (`InvalidArgument`) by
+  `TransactionFailure`, `IndependentFailure` and `CodeChangeRefused`, which answer a tag of
+  their own. `Exception >> signalerText` answers the text the signaller gave, or nil: the
+  package manager's refusals and the tool session's failure texts read it, so that their texts
+  stay as they were when `description` changed (`CompileError` and `VerifyError` answer nil).
 - **`Random`** (`Kernel-Numbers`; D174 (4)): xoshiro128** with fmix32 seeding, every step in
   SmallInteger arithmetic, so that `Random seed: 42` draws the same on every platform and under
   both executors (a golden test holds its first values); `next`, `nextInt:`, `next:`, `seed:`.
   A generator is an owned object whose draws an aborted attempt rolls back; `Random new` seeds
-  from the operating system's entropy and is refused inside a transaction.
+  from the operating system's entropy through the `entropyBytes` primitive, which `Random`
+  binds itself (`Random class >> entropyBytes:`, a row of `corpus/PRIMITIVES.md`), and is
+  refused inside a transaction.
   `SequenceableCollection` and `ValueSequence` `atRandom` and `shuffled`, and `Integer >>
   atRandom`, draw from the process's default generator, which `TestCase` seeds before every test
-  from the run's seed.
+  from the run's seed, inside the test's handlers. A process the test forks seeds its own
+  default from entropy at its first use, so that its first `atRandom` inside a transaction is
+  refused: seed it first (`Random seedDefault:`).
 - **`Point`** (`Kernel-Values`; D174 (7)): a value class made by `Number >> @` (`3@4`), equal and
   hashed by its coordinates, with `+ - * /`, `dist:` and the printString `3@4`.
 - Compatibility rows 42 to 49 (the audit's P3 to P10); rows 10 and 12 now `kernel`.
@@ -57,7 +70,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   attempt whatever `isResumable` answers (§25.4), and the handler runs outside it.
 - **`Exception >> description` answers the signaller's text** (slice WS-L1a), read from the
   field, else the class's name; `ZeroDivide`, `KeyNotFound`, `SubscriptOutOfBounds` and
-  `MessageNotUnderstood` answer their own text only when the signaller gave none.
+  `MessageNotUnderstood` answer their own text only when the signaller gave none. An HTTP
+  500's body stays the error's class name, never its text, which may tell internal detail.
+- **`RuntimeDiagnostics seed` answers a LargeInteger for a `--seed` of 2^62 or more** (slice
+  WS-L1a; `schedulerSeed`), where it failed, and with it the seeding of every test.
 
 - **The parallel executor's quantum is longer in steps under the JIT, and about the same in
   time for code the JIT speeds up** (ADR-036 B.3 as amended, ADR-018 G.4, ADR-011 A.2, ADR-020

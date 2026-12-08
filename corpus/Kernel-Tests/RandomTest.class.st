@@ -31,7 +31,11 @@ RandomTest >> testSeedsBeyond32BitsAndNegativeSeeds [
 	random := Random seed: -1.
 	self assert: #(73361142 3757388958) equals: { random nextWord. random nextWord }.
 	random := Random seed: ((1 bitShift: 70) bitOr: 5).
-	self assert: #(3616982058 3568987857) equals: { random nextWord. random nextWord }
+	self assert: #(3616982058 3568987857) equals: { random nextWord. random nextWord }.
+	"A --seed of 2^62 or more is a LargeInteger (schedulerSeed; the review of slice WS-L1a), whose
+	low 64 bits TestCase's seeding takes as any seed's."
+	self assert: ((Random seed: (1 bitShift: 64) + 7) next: 3) equals: ((Random seed: 7) next: 3).
+	self assert: ((Random seedDefault: (1 bitShift: 63) + 1) next between: 0.0 and: 1.0)
 ]
 
 { #category : #tests }

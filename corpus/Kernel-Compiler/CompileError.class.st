@@ -110,6 +110,14 @@ CompileError >> description [
 	^ messageText
 ]
 
+{ #category : #accessing }
+CompileError >> signalerText [
+	"None beside the description: my messageText is my whole description, which a report shows
+	without my class's name (PackageManager's refusals, ToolSession's failure texts; slice
+	WS-L1a)."
+	^ nil
+]
+
 { #category : #printing }
 CompileError >> printOn: aStream [
 	aStream nextPutAll: self class name; nextPut: $(; nextPutAll: messageText; nextPut: $)

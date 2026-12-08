@@ -63,6 +63,68 @@ ExceptionProtocolTest >> testResignalAs [
 ]
 
 { #category : #tests }
+ExceptionProtocolTest >> testResignalAsUnwindsToTheSignalEnvironment [
+	"ANSI's resignalAs: (§5.5.4; the library audit's row): the handler's activations are unwound
+	first, their ensure: blocks run, and the replacement is signalled from the signal environment,
+	where the handler that was active is armed again and catches it; what it resumes with is the
+	value of the original signal."
+	| log result |
+	log := OrderedCollection new.
+	result := [ (1 / 0) + 1 ]
+		on: ZeroDivide, Warning
+		do: [ :e |
+			(e isKindOf: ZeroDivide)
+				ifTrue: [
+					[ log add: #original. e resignalAs: (Warning new messageText: 'w'). log add: #notReached ]
+						ensure: [ log add: #ensure ] ]
+				ifFalse: [ log add: e messageText. e resume: 6 ] ].
+	self assert: result equals: 7.
+	self assert: log asArray equals: #(#original #ensure 'w')
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testResignalAsOfANonResumableError [
+	"resignalAs: applies to any exception: the replacement's resumption value is the value of the
+	original Error's signal, and a reconstruction is refused first."
+	self assert: 5 equals: ([ (Error signal: 'e') + 1 ] on: Error, Warning do: [ :e |
+		(e isKindOf: Warning) ifTrue: [ e resume: 4 ] ifFalse: [ e resignalAs: Warning new ] ]).
+	self should: [ Error new resignalAs: Warning new ] raise: Error
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testTagIsUndoneByAnAbort [
+	"tag: inside an attempt is a store into the process's table, undone when the attempt aborts."
+	| kept fresh |
+	kept := Error new.
+	kept tag: #before.
+	fresh := Error new messageText: 'text'.
+	[ Transaction atomic: [ kept tag: #inside. fresh tag: #inside. Error signal: 'abort' ] ]
+		on: Error
+		do: [ :e | nil ].
+	self assert: kept tag equals: #before.
+	self assert: fresh tag equals: 'text'
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testTagIsRefusedWhereTheClassAnswersItsOwn [
+	"TransactionFailure, IndependentFailure and CodeChangeRefused answer the failure's tag; tag:
+	refuses rather than keep one they would never answer."
+	self should: [ TransactionFailure new tag: #x ] raise: InvalidArgument.
+	self should: [ IndependentFailure new tag: #x ] raise: InvalidArgument.
+	self should: [ CodeChangeRefused new tag: #x ] raise: InvalidArgument
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testIsNestedStopsAtATaskScopesBoundaryForAnError [
+	"An Error's outer search stops at a task scope's boundary (ADR-018 E.6), so a handler outside
+	the scope does not make it nested; a Warning's search crosses the boundary."
+	self deny: ([ TaskScope run: [ :scope | [ Error signal: 'm' ] on: Error do: [ :e | e isNested ] ] ]
+		on: Error do: [ :e | #outside ]).
+	self assert: ([ TaskScope run: [ :scope | [ Warning signal: 'w' ] on: Warning do: [ :e | e isNested ] ] ]
+		on: Warning do: [ :e | #outside ])
+]
+
+{ #category : #tests }
 ExceptionProtocolTest >> testZeroDivideIsResumable [
 	self assert: ZeroDivide new isResumable.
 	self assert: 7 equals: ([ 1 / 0 ] on: ZeroDivide do: [ :e | e resume: 7 ]).

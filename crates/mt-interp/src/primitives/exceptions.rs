@@ -103,6 +103,33 @@ pub fn exception_resume(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    resume(interp, heap, process, call, false)
+}
+
+/// `Exception >> primResumeEvaluating: aBlock` (slice WS-L1a; ANSI's `resignalAs:`, §5.5.4): the
+/// unwind of `exceptionResume` to the receiver's signal environment — the frames above its
+/// `HandlerRun` frame dropped, their `ensure:` and `ifCurtailed:` blocks run —, then the
+/// `HandlerRun` frame dropped too, its handler re-armed, and `aBlock` evaluated in its place, so
+/// that the block's value is the value of the waiting `signal` (or `outer`). Refuses a
+/// reconstruction as `exceptionResume` does; does not ask `isResumable` (ANSI's `resignalAs:`
+/// applies to any exception). Fails outside an active handler of the receiver.
+pub fn exception_resume_evaluating(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    resume(interp, heap, process, call, true)
+}
+
+/// `exceptionResume` and `exceptionResumeEvaluating`.
+fn resume(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    evaluate: bool,
+) -> Out {
     let receiver = call.receiver(process);
     let kind = interp.non_resumable_kind(receiver).or_else(|| {
         interp
@@ -151,6 +178,7 @@ pub fn exception_resume(
         Pending::Resume {
             run: activation.run,
             value,
+            evaluate,
         },
     )))
 }

@@ -20,9 +20,12 @@ cutting cycles by identity (ADR-011 F.2, F-34.3-183).
 
 Since slice WS-L1a also ANSI's tag (tag: sets it; else messageText), kept in a table of the current
 process's beside the exception rather than in a slot, so that the layout and the escape schemas
-stay as they are and a tag never crosses a boundary; isNested, whether an enclosing handler would
+stay as they are and a tag never crosses a boundary (an abort undoes a tag: inside the attempt;
+TransactionFailure, IndependentFailure and CodeChangeRefused, which answer a tag of their own,
+refuse tag:); isNested, whether an enclosing handler would
 handle the receiver too, read from the handler frames without running one; and resignalAs:,
-which signals a replacement from the handler and resumes the receiver's signal with its value.
+which unwinds to the signal environment and signals a replacement there, the active handler
+armed again.
 description answers the signaller's text, read from the field, else the class's name.
 
 Crossing an abort boundary (§18) converts an exception through its escape schema (§19.11),
@@ -151,15 +154,22 @@ Exception >> outer [
 
 { #category : #'handler control' }
 Exception >> resignalAs: replacementException [
-	"ANSI's resignalAs: (§5.5.4), sent in a handler of the receiver: signal replacementException in
-	place of the receiver, and answer what its signal answers as the value of the receiver's
-	signal, resumed even when the receiver is not resumable. The replacement is signalled from the
-	handler, so it meets the receiver's handler environment — the handlers between the receiver's
-	signal and the active one, then those below it — but not the active handler itself, which is
-	running (ANSI restores it for the replacement). A reconstruction is refused first, as resume:
-	refuses it."
+	"ANSI's resignalAs: (§5.5.4; the library audit's row), sent in a handler of the receiver:
+	unwind to the receiver's signal environment — the handler's activations dropped, the ensure:
+	and ifCurtailed: blocks among them run, the active handler armed again — and signal
+	replacementException there, in place of the receiver: every handler of that environment sees
+	it, the one that was active included, and what its signal answers is the value of the
+	receiver's signal (or outer), whether or not the receiver is resumable. A reconstruction,
+	whose signal point is gone, is refused first, as resume: refuses it."
 	self primRefuseIfReconstructed.
-	^ self primResume: replacementException signal
+	^ self primResumeEvaluating: [ replacementException signal ]
+]
+
+{ #category : #private }
+Exception >> primResumeEvaluating: aBlock [
+	"Unwind to the signal environment and evaluate aBlock there, its value the signal's."
+	<primitive: #exceptionResumeEvaluating>
+	^ self error: 'resignalAs: outside an active handler'
 ]
 
 { #category : #'handler control' }
@@ -239,7 +249,13 @@ Exception >> tag: anObject [
 	"Give the receiver anObject as its tag (Pharo's). The tag is kept beside the exception, in a
 	table of the current process's (a local class variable holding a WeakIdentityKeyDictionary,
 	ADR-021 F.1, ADR-023), not in a field: it does not change the exception's layout or its escape
-	schema, and it does not cross a boundary (§19.11) or reach another process."
+	schema, and it does not cross a boundary (§19.11) or reach another process. A store inside a
+	transaction attempt is undone with the attempt. An exception whose class answers a tag of its
+	own — TransactionFailure, IndependentFailure and CodeChangeRefused, the failure's tag that
+	handlers dispatch on — refuses tag: with InvalidArgument, rather than keep a tag it would never
+	answer."
+	(self class whichClassIncludesSelector: #tag) == Exception ifFalse: [
+		^ InvalidArgument signal: self class name , ' answers a tag of its own: tag: cannot set it' ].
 	Tags at: self put: anObject
 ]
 

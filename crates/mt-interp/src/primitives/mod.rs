@@ -503,7 +503,6 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     )
     .speculative(objects::object_is_read_only),
     // Slice WS-L1a (D174 (3)): whether the caller owns the receiver, `deepCopy`'s test.
-    entry("objectIsOwned", E::ImmutableRead, objects::object_is_owned),
     entry(
         "performWithArguments",
         E::Unclassified,
@@ -965,12 +964,6 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         exceptions::exception_outer,
     )
     .in_attempt(exceptions::exception_outer_in_attempt),
-    // Slice WS-L1a: the selectors of the enclosing handler frames, ANSI's `isNested`.
-    entry(
-        "exceptionEnclosingSelectors",
-        E::ProcessState,
-        exceptions::exception_enclosing_selectors,
-    ),
     entry(
         "unhandledException",
         E::External,
@@ -1355,6 +1348,22 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "behaviorModifyOf",
         E::ReflectiveModification,
         objects::behavior_modify_of,
+    ),
+    // Slice WS-L1a (the library audit's L1a; D174), last so that no row's index moves:
+    // `objectIsOwned`, `deepCopy`'s test of the caller's ownership (D174 (3));
+    // `exceptionEnclosingSelectors`, the selectors of the enclosing handler frames, ANSI's
+    // `isNested`; `exceptionResumeEvaluating`, the resumption that evaluates a block in the
+    // handler's place, ANSI's `resignalAs:`.
+    entry("objectIsOwned", E::ImmutableRead, objects::object_is_owned),
+    entry(
+        "exceptionEnclosingSelectors",
+        E::ProcessState,
+        exceptions::exception_enclosing_selectors,
+    ),
+    entry(
+        "exceptionResumeEvaluating",
+        E::ProcessState,
+        exceptions::exception_resume_evaluating,
     ),
 ];
 
@@ -1865,10 +1874,11 @@ mod tests {
         // `methodsHoldingBindingsNamed`, the code that holds a name's bindings; slice WS-K44's
         // `behaviorReadOf` and `behaviorModifyOf`, the rest of a class's state read and its code
         // changed without a message to it; slice WS-L1a's `objectIsOwned`, `deepCopy`'s test,
-        // and `exceptionEnclosingSelectors`, `isNested`'s.
+        // `exceptionEnclosingSelectors`, `isNested`'s, and `exceptionResumeEvaluating`,
+        // `resignalAs:`'s.
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2 + 2
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2 + 3
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

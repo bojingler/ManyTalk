@@ -60,7 +60,7 @@ NumberProtocolTest >> testPowersAndReciprocals [
 	self assert: 8.0 equals: (2.0 raisedToInteger: 3).
 	self should: [ 2 raisedToInteger: 0.5 ] raise: InvalidArgument.
 	self assert: 8 equals: 2 ** 3.
-	self assert: 2.0 equals: 4 ** (1/2).
+	self assert: ((4 ** (1/2)) - 2.0) abs < 1.0e-15.
 	self assert: (1/4) equals: 4 reciprocal.
 	self assert: (3/2) equals: (2/3) reciprocal.
 	self assert: 2.0 equals: 0.5 reciprocal.
@@ -78,9 +78,10 @@ NumberProtocolTest >> testRoundingToAMultiple [
 
 { #category : #tests }
 NumberProtocolTest >> testLogarithms [
-	self assert: 2.0 equals: 100 log.
-	self assert: 3.0 equals: (1000 log: 10).
-	self assert: 3.0 equals: (8 log: 2).
+	"libm's results, within an ulp on every platform; floorLog: is exact."
+	self assert: (100 log - 2.0) abs < 1.0e-15.
+	self assert: ((1000 log: 10) - 3.0) abs < 1.0e-15.
+	self assert: ((8 log: 2) - 3.0) abs < 1.0e-15.
 	self assert: 0.0 equals: 1.0 log.
 	self assert: 3 equals: (1000 floorLog: 10).
 	self assert: 2 equals: (999 floorLog: 10).

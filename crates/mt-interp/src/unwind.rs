@@ -242,12 +242,27 @@ impl Interpreter {
                 process.prune_handlers();
                 Step::Continue
             }
-            Pending::Resume { run, value } => {
+            Pending::Resume {
+                run,
+                value,
+                evaluate,
+            } => {
                 let Some(i) = process.live_index(run) else {
                     return Step::Error(VmError::Layout("handler continuation vanished"));
                 };
                 process.drop_frames_above(i);
-                self.return_from_top(heap, process, value)
+                if !evaluate {
+                    return self.return_from_top(heap, process, value);
+                }
+                // Slice WS-L1a (ANSI's `resignalAs:`): the `HandlerRun` frame leaves without a
+                // value, its handler re-armed, and the block runs in its place over the waiting
+                // send, which receives what the block answers: the signal environment restored.
+                let Some(f) = process.pop_frame() else {
+                    return Step::Error(VmError::NotRunnable);
+                };
+                process.stack.truncate(f.receiver_slot());
+                process.prune_handlers();
+                self.invoke_block(heap, process, value, &[])
             }
             Pending::Terminate(termination) => {
                 process.drop_all_frames();
