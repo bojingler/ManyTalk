@@ -12,170 +12,267 @@ decisions cited by number (D37, D94) are in [decisions.md](decisions.md); terms 
 
 ## Contents
 
-1. [Layers](#1-layers)
+1. [Layers](#1-layers):
+   [The crates](#the-crates) · [The JIT](#the-jit) · [The platform layer](#the-platform-layer)
 2. [Object header](#2-object-header):
-   [header words](#the-two-header-words) · [immediates](#immediates) · [formats](#formats) ·
-   [strings](#strings) · [hashes and IDs](#identity-hashes-and-object-ids)
+   [The two header words](#the-two-header-words) · [Immediates](#immediates) · [Formats](#formats) ·
+   [Strings](#strings) · [Identity hashes and object IDs](#identity-hashes-and-object-ids)
 3. [Ownership and authority](#3-ownership-and-authority):
-   [structures](#the-authority-structures) ·
-   [tables and tag budget](#the-authority-tables-and-the-tag-budget) ·
-   [access barrier](#the-access-barrier) ·
-   [primitives](#what-primitives-may-read-and-write) ·
-   [closures](#closures-and-method-installation) ·
-   [future writers](#the-rule-for-future-writers) · [quiescence](#the-quiescence-handshake) ·
-   [transaction-local grants](#transaction-local-grants) · [memory model](#the-memory-model) ·
-   [attempt modes](#attempt-modes)
+   [The authority structures](#the-authority-structures) ·
+   [The authority tables and the tag budget](#the-authority-tables-and-the-tag-budget) ·
+   [The access barrier](#the-access-barrier) ·
+   [What primitives may read and write](#what-primitives-may-read-and-write) ·
+   [Closures and method installation](#closures-and-method-installation) ·
+   [The rule for future writers](#the-rule-for-future-writers) ·
+   [The quiescence handshake](#the-quiescence-handshake) ·
+   [Transaction-local grants](#transaction-local-grants) · [The memory model](#the-memory-model) ·
+   [Attempt modes](#attempt-modes)
 4. [Processes, scheduler, ledger](#4-processes-scheduler-ledger)
 5. [Transactions](#5-transactions)
 6. [Syntax, sources, image, the in-image compiler](#6-syntax-sources-image-the-in-image-compiler)
 7. [Level 0](#7-level-0)
 8. [Bootstrap phases and the ManyTalk-native
    corpus](#8-bootstrap-phases-and-the-manytalk-native-corpus)
-9. [The web tools and the code-modification
-   path](#9-the-web-tools-and-the-code-modification-path)
+9. [The web tools and the code-modification path](#9-the-web-tools-and-the-code-modification-path)
 
 ## 1. Layers
 
-The implementation principle is the specification's own foundational principle: ordinary code is
-logical sequential execution, concurrency is exposed through explicit facilities, and provisional
-parallel work is permitted only when its accepted behaviour remains justified by the reference
-language.
+ManyTalk is a stack of Rust crates under the `manytalk` command, its dependencies pointing
+downward, with the kernel written in ManyTalk carried by the image above them. The implementation
+principle is the specification's own foundational principle: ordinary code is logical sequential
+execution, concurrency is exposed through explicit facilities, and provisional parallel work is
+permitted only when its accepted behaviour remains justified by the reference language. The JIT
+compiles onto the interpreter's own frames ([ADR-036](adr/ADR-036-jit.md)), and one crate holds
+every foreign call of the platforms ([ADR-024](adr/ADR-024-windows-version.md)).
+
+### The crates
 
 ```
-manytalk (CLI)         build | inspect | verify | run | test | serve | lint    --reference | --parallel
-                       | --level0 | --level0=broad (Level 0, off by default; section 7)
-mt-boot                corpus → image, verify; doits, methods and classes lowered into a running image
-mt-tx                  transactions, closed children, failure export       (stages 5–6)
-mt-facilities          futures, tasks, scopes, collections, reductions, actors
-mt-interp              interpreter loop, method cache, closures, primitives; run_jit (--jit on)
-mt-jit                 the JIT: arm64 and x86-64 templates on the interpreter's frames (ADR-036)
-mt-sched               workers, pools, waits, helping, schedule injection   (implements Quiescer)
-mt-process             Process, frames (#[repr(C)], ADR-036 B.10), cancellation, checkpoints
-mt-authority           domains, regions, footprints, leases, escrow, access barrier (consumes Quiescer)
-mt-ledger              admission records (children, endpoints, actors; lease and scope types from M4.0),
-                       minimal failure representation, settlement walkers
-mt-values              descriptors, equality domains, completion, semantic =/hash,
-                       == as representation identity, the numeric domain's total order
-mt-heap                shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake, IdTable, image I/O
-                       the parallel copy and its copy threads, the heap rule, the count-up (ADR-032);
-                       the tag census; the weak policy, the ephemeron fixpoint and the ephemeron
-                       roots' interface, the weak symbol table (ADR-022 J row 5, ADR-023)
-mt-core                Oop tagging, header layout, IDs, error categories; the stacks' type
+manytalk (CLI)    build | inspect | verify | run | test | serve | lint    --reference | --parallel
+                  | --level0 | --level0=broad (Level 0, off by default; part 7)
+mt-boot           corpus → image, verify; doits, methods and classes lowered into a running image
+mt-tx             transactions, closed children, failure export       (stages 5–6)
+mt-facilities     futures, tasks, scopes, collections, reductions, actors
+mt-interp         interpreter loop, method cache, closures, primitives; run_jit (--jit on)
+mt-jit            the JIT: arm64 and x86-64 templates on the interpreter's frames (ADR-036)
+mt-sched          workers, pools, waits, helping, schedule injection   (implements Quiescer)
+mt-process        Process, frames (#[repr(C)], ADR-036 B.10), cancellation, checkpoints
+mt-authority      domains, regions, footprints, leases, escrow, access barrier
+                  (consumes Quiescer)
+mt-ledger         admission records (children, endpoints, actors; lease and scope types
+                  from M4.0), minimal failure representation, settlement walkers
+mt-values         descriptors, equality domains, completion, semantic =/hash,
+                  == as representation identity, the numeric domain's total order
+mt-heap           shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake,
+                  IdTable, image I/O; the parallel copy and its copy threads, the heap rule,
+                  the count-up (ADR-032); the tag census; the weak policy, the ephemeron
+                  fixpoint and the ephemeron roots' interface, the weak symbol table
+                  (ADR-022 J row 5, ADR-023)
+mt-core           Oop tagging, header layout, IDs, error categories; the stacks' type
 mt-syntax → mt-compiler → mt-bytecode      (compiler side; mt-bytecode is shared with the runtime)
-mt-net                 external effects: sockets, files, clock, entropy
-mt-platform            the platforms' foreign calls behind safe wrappers (ADR-024; ADR-032 D.8)
+mt-net            external effects: sockets, files, clock, entropy
+mt-platform       the platforms' foreign calls behind safe wrappers (ADR-024; ADR-032 D.8)
 ```
 
 Dependencies point downward. Three traits break the cycles the runtime would otherwise have:
-`Quiescer` (authority asks the scheduler for a safepoint handshake), `TxPolicy` (the interpreter
-and authority ask the transaction layer how to treat a store or conflict), and `Roots` (the heap
-asks every holder of references to enumerate them for GC, told which visit of the collection's
-stop it is: once in a copy, twice in a sliding compaction's — to mark, then to rewrite —, the
-same oops in the same order each time; ADR-034 A.5, slice WS-RC0). Above the crates, the image
-carries the kernel written in ManyTalk, built from `corpus/` (§8): among it the in-image compiler
-(`Kernel-Compiler`, §6), `PackageManager`, the one writer of code modification (§6, §9), and the
-web tools with their server (§9).
 
-The JIT (ADR-036; slices WS-J1a, WS-J1b, WS-J1c, WS-J2a, WS-J3b1, WS-J3b2, WS-J3b3 and WS-J5a;
-`--jit on|off`, on by default under the parallel executor since slice WS-J5a, `session::DEFAULT_JIT`
-— the reference executor, every command's default executor, never compiles, so a plain `manytalk
-run` stays interpreted; where this build makes no region, `mt_platform::JIT_BUILT` false, the
-default runs interpreted without C.1's notice, which only a session that asked for the JIT
-gets; a session under either Level 0 form makes no region, `RuntimeOptions::jit` false). `mt-jit`
-compiles a method's or block's bytecodes into arm64 code on macOS and x86-64 code on Windows by
-templates that run on the interpreter's own frame records and value stack, so that every exit leaves
-an interpreter frame at a `pc` and the interpreter takes over there (B.1); `mt-interp`'s `run_jit`,
-which `run_for` chooses for a `Plain` quantum while the session's JIT is on, enters compiled code at
-the frame's entry point and steps the interpreter between, under the invariants of ADR-036 B: no oop
-in machine code, ADR-002's check inline with its misses re-executed by the interpreter, every
-reference store through the store site's helper, the interpreter's polls and step counts, `locate`'s
-checks. Since slice J1b sends and returns are compiled: a send tries its worker's inline cache — the
-receiver's class index and the code-modification epoch it was filled under, held as data, no oop —
-and pushes the callee's frame record and jumps into its code; on a miss it calls the interpreter's
-own send (`send_prelude`, the one function the interpreter's send and the caches' fill go through),
-entering the code of a frame the send pushed; a return pops its frame and jumps to its caller's
-continuation, which the worker finds in its own table by the send site the caller's record names.
-Since slices J3b1 (arm64) and J3b2 (x86-64) code inside a transaction's attempt is compiled too
-(D.3): the mode is a compile-time parameter of the templates (`Plain`, `InAttempt`) as `M` is of
-`step::<M>`, a method compiled once per mode it runs in, each a code-table entry of its own, and bit
-31 of a frame's code field marks `InAttempt` code, so that no stamp a send writes or a return trusts
-joins code of two modes; `run_for`'s attempts' arm (`run_in_attempt`) runs `run_jit::<InAttempt>`,
-which compares the attempt's code epoch inline at a cache's hit, a backward jump and a sealed
-binding's read, and makes an owned store inline into an object the attempt's innermost label
-allocated — a window, the label's range of its last hit, which the worker's context copies at the
-entry and after every call into the runtime — and otherwise through a helper that makes the
-interpreter's store, undo entry included — the same templates on both architectures, x86-64's
-comparing `rax` with the context's words where arm64 loads them into registers.
-Since slice WS-J6 the parallel executor's quantum under the JIT is `JIT_QUANTUM_SCALE` (8) times
-the scheduler's steps (`Executor::run_quanta`, `quantum_scale`; ADR-036 B.3 as amended): compiled
-code counts the interpreter's steps but runs about ten times as many a µs, so that the quantum
-keeps its time for such code, and a structured invocation that outlives it passes the scheduler as
-often as an interpreted one. Inside a transaction's attempt (since slice WS-J6b) the scaled
-quantum runs as 8 sub-quanta of 1 024 steps, each a `run_for` whose entry polls a family member's
-doom and turn (ADR-020's doom poll, 1 024 steps apart as without the JIT; a family member
-outside its attempt, which may begin a new one, runs sub-quanta too), and only the scaled
-quantum's end goes to the scheduler; the run-on bound counts a scaled quantum as 8 and a
-sub-quantum as 1, unchanged in steps.
-The code lives in one region of `mt-platform`'s (`CodeRegion`: on macOS a `MAP_JIT` mapping, W^X per
-thread; on Windows one section mapped twice, writable for the compiler and executable for the
-workers, slice WS-J2a) with one code table shared by the workers (compiled once, published under the
-table's lock, an `isb` — `cpuid` on x86-64 — before a worker's first jump into code of a newer
-generation: ADR-015's H11); the table holds its methods weakly (the world's weak array), and once
-the code budget (`MANYTALK_JIT_CODE_BUDGET`) or the table is full the region is flushed whole in a
-world stop. The process's two stacks are `mt_core::Stack`s with `#[repr(C)]` headers and the frame
-record `#[repr(C)]` with a code field (ADR-003's amendments), for every build. Level 0 stays
-interpreted (D.4 (b), slice WS-J4): `run_for` gives a `--level0` session's quanta to Level 0's modes
-before it tests the JIT, `run_jit` being the only way into compiled code, and the tests that say so
-read the JIT's own counts at zero. The reference executor never compiles (B.8): it is the JIT's
-oracle, and since slice J1c `scripts/check.sh` pairs
-every outcome of the image suite, the stage-6 soak's selection, the Level 0 workloads and E.5's rows
-under `--parallel --jit on` with its own through `tools/level0_diff.py`, beside the exit stress with
-the flush and moving collections and the verifying binary with the JIT on (B.11); since slice J3b3
-the rows include five inside an attempt (three loops, stores into older objects, an aborted
-attempt's restored state), and each of the four suites' runs must have entered `InAttempt` code
-(`MANYTALK_JIT_STATS`' `attempt_entries`), so that attempts run interpreted fail the gate.
+- `Quiescer`: authority asks the scheduler for a safepoint handshake.
+- `TxPolicy`: the interpreter and authority ask the transaction layer how to treat a store or
+  conflict.
+- `Roots`: the heap asks every holder of references to enumerate them for GC, told which visit of
+  the collection's stop it is — once in a copy, twice in a sliding compaction's (to mark, then to
+  rewrite) — and given the same oops in the same order each time (ADR-034 A.5; WS-RC0).
 
-The platform layer (ADR-024 B). ManyTalk runs on macOS and, from 0.2.0 on, Windows 11; every
-difference between them is an item or an arm under `cfg(windows)` beside the macOS code, so macOS
-compiles and runs what it did. Windows' foreign calls live in one crate, `mt-platform`, behind five
-safe wrappers — the entropy (`ProcessPrng`), a handle's file type (`GetFileType`), a socket's
-readability (`WSAPoll`), a reservation of address space (`VirtualAlloc`, `VirtualFree`) and a
-high-resolution timer (`HighResolutionTimer`, a waitable timer and an event; ADR-026 B.4) —, so
-`mt-net`, `mt-heap`, `mt-sched` and the CLI hold no Windows `unsafe` (ADR-007, D52). The arms:
-`serve` watches standard input when it is a console, a pipe or a socket, and `--open` runs `cmd`'s
-`start` on the corpus's URL alone; the host turns the image's `/` paths into `\` under its canonical
-roots, and the sources writer refuses Windows' device names; the blocking-service pool waits for a
-read with `WSAPoll` and never lets a receive time out, and a write takes one timeout of at most
-30 s, failing the connection when a send times out (Windows does not say how many of its bytes
-left); the heap's semispaces are reserved and committed ahead of use, since Windows' process heap
-would charge a heap's whole reservation at once (ADR-011 A.2's note): the reservation carves,
-committing up to a carve's end and beyond before it moves its own bump pointer, and every heap
-operation borrows the words carved below that pointer once, through a view that is `&Space` off
-Windows, so that no word access calls into `mt-platform` (ADR-024 B.6's note, ADR-027 B.1) — the
-collector's copy keeps a view per copying thread, taken again whenever an index another thread
-carved reaches it, and commits its to-space ahead by a chunk's tail a thread and a label (ADR-032
-F item 4; slice WS-R1P.2) —; the
-Windows build's run-time option `--zeroed-semispaces`, off by default, gives a process zeroed
-semispaces instead, half the ceiling each, the ceiling's commit from the heap's creation (ADR-027
-B.2; ADR-034 C.6, the administrator's decision D125); on the reservation's arm the heap's commit
-charge is held within its ceiling, a pause past it giving back the excess alone and a copy
-committing ahead only within the room left (ADR-034 C.6, D124; slice WS-RC4); a sleep's
-deadline on the monotonic clock ends through a timer thread of the scheduler's own, which waits on
-that timer for the earliest pending deadline and fires the due ones, so that a 1 ms sleep lasts
-about 2 ms in place of the system's 15.6 ms tick, without `timeBeginPeriod` and without waking the
-idle workers more often (ADR-024 B.8's note); the JIT's code region is one section backed by the
-paging file and mapped twice, writable and executable, after the test of the process's Arbitrary
-Code Guard, and its compiled code reaches a space's words below the reservation's own bump pointer,
-as the views do (ADR-036 C.3, B.7; slice WS-J2a); the region registers its unwind data — the
-trampolines' frames, compiled code at the entry's depth from an `int3` just before it — so that
-Windows' stack walks pass through compiled code (`RtlAddFunctionTable`; ADR-036's notes of slices
-WS-J2b and WS-J2c, whose test unwinds from every instruction of the trampolines and of two golden
-methods, each compiled as a fresh region's first code). ARM64 is kept
-compiling by `scripts/check.sh` and pinned to the ARMv8.1 atomics the macOS suites run (ADR-024
-A.4, D.4). Since the administrator's decision D94 `mt-platform` serves macOS and Linux too (ADR-032
-D.8; slice WS-R1P.4): the machine's memory for the heap's ceiling, its cores by L3 slice for the
-copy threads' count-up, the copy threads' placement and the pages a heap gives back, each foreign
-function behind a safe wrapper with its `std`-only fallback (ADR-007's note of 2026-11-12).
+Above the crates, the image carries the kernel written in ManyTalk, built from `corpus/`
+([part 8](#8-bootstrap-phases-and-the-manytalk-native-corpus)). Among it are the in-image compiler
+(`Kernel-Compiler`, [part 6](#6-syntax-sources-image-the-in-image-compiler)), `PackageManager`,
+the one writer of code modification (parts [6](#6-syntax-sources-image-the-in-image-compiler) and
+[9](#9-the-web-tools-and-the-code-modification-path)), and the web tools with their server
+([part 9](#9-the-web-tools-and-the-code-modification-path)).
+
+### The JIT
+
+`mt-jit` compiles a method's or block's bytecodes into arm64 code on macOS and x86-64 code on
+Windows, by templates that run on the interpreter's own frame records and value stack. Every exit
+therefore leaves an interpreter frame at a `pc`, and the interpreter takes over there (ADR-036
+B.1; WS-J1a, WS-J1b, WS-J1c, WS-J2a, WS-J3b1, WS-J3b2, WS-J3b3, WS-J5a).
+
+#### When it runs
+
+- **The switch.** `--jit on|off`, on by default under the parallel executor
+  (`session::DEFAULT_JIT`; WS-J5a).
+- **The reference executor**, every command's default executor, never compiles, so a plain
+  `manytalk run` stays interpreted. It is the JIT's oracle (B.8; see
+  [the oracle](#the-oracle-and-the-gates) below).
+- **No region.** Where this build makes no region (`mt_platform::JIT_BUILT` false), the default
+  runs interpreted without C.1's notice, which only a session that asked for the JIT gets. A
+  session under either Level 0 form makes no region (`RuntimeOptions::jit` false).
+- **Level 0 stays interpreted** (D.4 (b); WS-J4). `run_for` gives a `--level0` session's quanta
+  to Level 0's modes before it tests the JIT, `run_jit` being the only way into compiled code; the
+  tests that say so read the JIT's own counts at zero.
+
+#### Running compiled code
+
+`mt-interp`'s `run_jit`, which `run_for` chooses for a `Plain` quantum while the session's JIT is
+on, enters compiled code at the frame's entry point and steps the interpreter between. It keeps
+the invariants of ADR-036 B:
+
+- no oop in machine code;
+- ADR-002's check inline, its misses re-executed by the interpreter;
+- every reference store through the store site's helper;
+- the interpreter's polls and step counts;
+- `locate`'s checks.
+
+**Sends and returns** are compiled (WS-J1b):
+
+1. A send tries its worker's inline cache: the receiver's class index and the code-modification
+   epoch it was filled under, held as data, no oop.
+2. On a hit it pushes the callee's frame record and jumps into its code.
+3. On a miss it calls the interpreter's own send (`send_prelude`, the one function the
+   interpreter's send and the caches' fill go through), entering the code of a frame the send
+   pushed.
+4. A return pops its frame and jumps to its caller's continuation, which the worker finds in its
+   own table by the send site the caller's record names.
+
+The process's two stacks are `mt_core::Stack`s with `#[repr(C)]` headers, and the frame record is
+`#[repr(C)]` with a code field (ADR-003's amendments), for every build.
+
+#### Inside a transaction's attempt
+
+Code inside a transaction's attempt is compiled too (D.3; WS-J3b1 on arm64, WS-J3b2 on x86-64):
+
+- **Modes.** The mode is a compile-time parameter of the templates (`Plain`, `InAttempt`), as `M`
+  is of `step::<M>`. A method is compiled once per mode it runs in, each a code-table entry of its
+  own. Bit 31 of a frame's code field marks `InAttempt` code, so that no stamp a send writes or a
+  return trusts joins code of two modes.
+- **Entry.** `run_for`'s attempts' arm (`run_in_attempt`) runs `run_jit::<InAttempt>`, which
+  compares the attempt's code epoch inline at a cache's hit, a backward jump and a sealed
+  binding's read.
+- **Stores.** An owned store into an object the attempt's innermost label allocated is made
+  inline. The label's range of its last hit is a window, which the worker's context copies at the
+  entry and after every call into the runtime. Any other store goes through a helper that makes
+  the interpreter's store, undo entry included.
+- **Both architectures** use the same templates; x86-64's compares `rax` with the context's words
+  where arm64 loads them into registers.
+
+#### The quantum
+
+The parallel executor's quantum under the JIT is `JIT_QUANTUM_SCALE` (8) times the scheduler's
+steps (`Executor::run_quanta`, `quantum_scale`; ADR-036 B.3 as amended; WS-J6). Compiled code
+counts the interpreter's steps but runs about ten times as many a µs; scaling keeps the quantum's
+time for such code, and a structured invocation that outlives it passes the scheduler as often as
+an interpreted one.
+
+Inside a transaction's attempt, the scaled quantum runs as 8 sub-quanta of 1 024 steps (WS-J6b):
+
+- each sub-quantum is a `run_for` whose entry polls a family member's doom and turn (ADR-020's
+  doom poll, 1 024 steps apart as without the JIT);
+- a family member outside its attempt, which may begin a new one, runs sub-quanta too;
+- only the scaled quantum's end goes to the scheduler;
+- the run-on bound counts a scaled quantum as 8 and a sub-quantum as 1, unchanged in steps.
+
+#### The code region and the code table
+
+- **The region** is one of `mt-platform`'s (`CodeRegion`): on macOS a `MAP_JIT` mapping, W^X per
+  thread; on Windows one section mapped twice, writable for the compiler and executable for the
+  workers (WS-J2a).
+- **The code table** is shared by the workers. A method is compiled once and published under the
+  table's lock, with an `isb` (`cpuid` on x86-64) before a worker's first jump into code of a
+  newer generation (ADR-015's H11).
+- **Weakness and flush.** The table holds its methods weakly (the world's weak array). Once the
+  code budget (`MANYTALK_JIT_CODE_BUDGET`) or the table is full, the region is flushed whole in a
+  world stop.
+
+#### The oracle and the gates
+
+The reference executor never compiles (B.8), so it is the JIT's oracle (B.11; WS-J1c, WS-J3b3):
+
+- `scripts/check.sh` pairs every outcome of the image suite, the stage-6 soak's selection, the
+  Level 0 workloads and E.5's rows under `--parallel --jit on` with its own, through
+  `tools/level0_diff.py`;
+- beside them run the exit stress with the flush and moving collections, and the verifying binary
+  with the JIT on;
+- the rows include five inside an attempt (three loops, stores into older objects, an aborted
+  attempt's restored state);
+- each of the four suites' runs must have entered `InAttempt` code (`MANYTALK_JIT_STATS`'
+  `attempt_entries`), so that attempts run interpreted fail the gate.
+
+### The platform layer
+
+ManyTalk runs on macOS and, from 0.2.0 on, Windows 11 (ADR-024 B). Every difference between them
+is an item or an arm under `cfg(windows)` beside the macOS code, so macOS compiles and runs what
+it did.
+
+#### Foreign calls
+
+Windows' foreign calls live in one crate, `mt-platform`, behind five safe
+wrappers, so that `mt-net`, `mt-heap`, `mt-sched` and the CLI hold no Windows `unsafe` (ADR-007,
+D52):
+
+| Wrapper for | Windows call |
+|---|---|
+| the entropy | `ProcessPrng` |
+| a handle's file type | `GetFileType` |
+| a socket's readability | `WSAPoll` |
+| a reservation of address space | `VirtualAlloc`, `VirtualFree` |
+| a high-resolution timer | `HighResolutionTimer`, a waitable timer and an event (ADR-026 B.4) |
+
+#### The Windows arms
+
+- **Serving.** `serve` watches standard input when it is a console, a pipe or a socket, and
+  `--open` runs `cmd`'s `start` on the corpus's URL alone.
+- **Paths.** The host turns the image's `/` paths into `\` under its canonical roots, and the
+  sources writer refuses Windows' device names.
+- **Sockets.** The blocking-service pool waits for a read with `WSAPoll` and never lets a receive
+  time out. A write takes one timeout of at most 30 s, failing the connection when a send times
+  out (Windows does not say how many of its bytes left).
+- **Sleeping.** A sleep's deadline on the monotonic clock ends through a timer thread of the
+  scheduler's own, which waits on that timer for the earliest pending deadline and fires the due
+  ones. A 1 ms sleep lasts about 2 ms in place of the system's 15.6 ms tick, without
+  `timeBeginPeriod` and without waking the idle workers more often (ADR-024 B.8's note).
+
+#### The heap on Windows
+
+The heap's semispaces are reserved and committed ahead of use, since
+Windows' process heap would charge a heap's whole reservation at once (ADR-011 A.2's note):
+
+- The reservation carves, committing up to a carve's end and beyond before it moves its own bump
+  pointer. Every heap operation borrows the words carved below that pointer once, through a view
+  that is `&Space` off Windows, so that no word access calls into `mt-platform` (ADR-024 B.6's
+  note, ADR-027 B.1).
+- The collector's copy keeps a view per copying thread, taken again whenever an index another
+  thread carved reaches it, and commits its to-space ahead by a chunk's tail a thread and a label
+  (ADR-032 F item 4; WS-R1P.2).
+- On the reservation's arm the heap's commit charge is held within its ceiling: a pause past it
+  gives back the excess alone, and a copy commits ahead only within the room left (ADR-034 C.6,
+  D124; WS-RC4).
+- The Windows build's run-time option `--zeroed-semispaces`, off by default, gives a process
+  zeroed semispaces instead, half the ceiling each, the ceiling's commit from the heap's creation
+  (ADR-027 B.2; ADR-034 C.6, D125).
+
+#### The JIT on Windows
+
+The Windows arms of the JIT (ADR-036 C.3, B.7; WS-J2a):
+
+- The code region is one section backed by the paging file and mapped twice, writable and
+  executable, after the test of the process's Arbitrary Code Guard.
+- Compiled code reaches a space's words below the reservation's own bump pointer, as the views
+  do.
+- The region registers its unwind data — the trampolines' frames, compiled code at the entry's
+  depth from an `int3` just before it — so that Windows' stack walks pass through compiled code
+  (`RtlAddFunctionTable`). The test of ADR-036's notes of WS-J2b and WS-J2c unwinds from every
+  instruction of the trampolines and of two golden methods, each compiled as a fresh region's
+  first code.
+
+#### ARM64, macOS and Linux
+
+Windows on ARM64 is kept compiling by `scripts/check.sh` and pinned to the ARMv8.1
+atomics the macOS suites run (ADR-024 A.4, D.4).
+
+`mt-platform` serves macOS and Linux too (D94; ADR-032 D.8; WS-R1P.4): the
+machine's memory for the heap's ceiling, its cores by L3 slice for the copy threads' count-up,
+the copy threads' placement and the pages a heap gives back. Each foreign function sits behind a
+safe wrapper with its `std`-only fallback (ADR-007's note of 2026-11-12).
 
 ## 2. Object header
 
