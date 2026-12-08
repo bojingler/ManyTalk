@@ -1436,7 +1436,8 @@ fn a_re_executed_member_doomed_in_its_new_attempt_is_abandoned_within_1024_steps
 
 /// The review of slice WS-J6b, finding 3 (ADR-011 A.2): the attention word ends a run between
 /// sub-quanta — the next sub-quantum, and the run-on, only while the word is clear —, as it ends a
-/// run between quanta. Two futures, each a transaction's long loop, on two workers (a pool thread
+/// run between quanta. Two futures, each a transaction's loop of 200 000 iterations (long enough
+/// that the pool thread claims one under check.sh's load too), on two workers (a pool thread
 /// beside the test thread); the probe sets the stop bit of the pool worker it first runs on (the
 /// executor's shutdown; a world stop's bit parks inside the sub-quantum and resumes it, and a
 /// cancellation is no attention bit: `run_for` delivers it at a safepoint, §8.2–8.3). The
@@ -1455,8 +1456,8 @@ fn the_attention_word_ends_a_run_between_sub_quanta() {
     STOP_AT.store(0, Ordering::Relaxed);
     STOP_LAST.store(0, Ordering::Relaxed);
     let doit = "| fs | fs := (1 to: 2) collect: [ :j | [ Transaction atomic: [ | var acc | acc := \
-                0. 1 to: 20000 do: [ :i | Transaction isActive ifTrue: [ acc := acc + 1 ] ]. acc ] \
-                ] future ]. fs inject: 0 into: [ :a :f | a + f value ]";
+                0. 1 to: 200000 do: [ :i | Transaction isActive ifTrue: [ acc := acc + 1 ] ]. \
+                acc ] ] future ]. fs inject: 0 into: [ :a :f | a + f value ]";
     let (mut session, pool) = open_pool(2, JIT_ON, probed_registry(stop_probe));
     mt_interp::jit::collect_stats(true);
     let _ = mt_interp::jit::take_totals();
@@ -1464,7 +1465,7 @@ fn the_attention_word_ends_a_run_between_sub_quanta() {
     drop(pool);
     let t = mt_interp::jit::take_totals();
     mt_interp::jit::collect_stats(false);
-    assert_eq!(answer, "40000");
+    assert_eq!(answer, "400000");
     assert!(
         STOPPED.load(Ordering::Relaxed) != u64::MAX,
         "a transaction ran on the pool worker"
