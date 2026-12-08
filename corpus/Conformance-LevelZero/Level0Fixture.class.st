@@ -59,12 +59,12 @@ Level0Fixture class >> sumTo: anInteger [
 { #category : #guards }
 Level0Fixture class >> sumTo: anInteger thenCopyOfValueOf: anAssociation noting: aSymbol [
 	"sumTo:'s loop, its own, then a copy of anAssociation's value and a note aSymbol, which only an
-	inline run reaches: { sum. copy }. An attempt admits no shared argument (ADR-022 C.3: a region-0
-	or shared object is refused), but an Association is a value and may hold one: when its value is
-	a shared region's collection, copy asks basicIsShared, whose primitive has no speculative
-	column — a guard inside an attempt (B.2) —, so the attempt is dropped and the send runs again
-	inline, where the copy is made inside its transaction (Level0SharedCopyTest; slice WS-K72,
-	D178)."
+	inline run reaches: { sum. copy }. An attempt admits no shared argument (ADR-022 C.1 item 2: a
+	region-0 or shared object is refused), but an Association is a value and may hold one: when its
+	value is a shared region's collection, copy asks basicIsShared, whose primitive has no
+	speculative column — a guard inside an attempt (B.2) —, so the attempt is dropped and the send
+	runs again inline, where the copy is made inside its transaction (Level0SharedCopyTest; slice
+	WS-K72, D178)."
 	| var sum copy |
 	sum := 0.
 	1 to: anInteger do: [ :i | sum := sum + i ].

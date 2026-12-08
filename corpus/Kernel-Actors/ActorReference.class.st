@@ -195,3 +195,10 @@ ActorReference >> deepCopyInto: copies [
 	"An actor reference is a protocol object: its own deep copy (D174 (3))."
 	^ self
 ]
+
+{ #category : #copying }
+ActorReference >> deepCopiesBySnapshot [
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy never makes me from a
+	snapshot (IdentityObject >> deepCopiesBySnapshot; slice WS-K72, D178)."
+	^ false
+]

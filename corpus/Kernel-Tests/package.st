@@ -197,10 +197,12 @@ dictionary, collect: with the same keys); CollectionProtocolTest and ValueSequen
 the derived protocol on both branches; StringProtocolTest (asNumber over every numeric literal,
 splitting, matching, formatting); ConcatenationTest (slice WS-K68's , on strings and byte arrays);
 and TextStreamTest (text streams as StringBuilders, D174 (6), and the new stream selectors).
-Slice WS-K72 (D178) adds SharedCopyTest with its fixtures SharedCopyFixture and
-SharedCopyActorFixture: copies of shared objects read in one transaction — the stress, the scripted
-commit between a copy's reads, the cheap path, the contexts a copy runs in, deepCopy over the
-snapshot and the Kernel-Shared facilities' answers.
+Slice WS-K72 (D178) adds SharedCopyTest with its fixtures SharedCopyFixture,
+SharedCopyActorFixture, SharedCopyNodeFixture, SharedCopyDeepFixture and SharedCopySkippingFixture:
+copies of shared objects read in one transaction — the stress, the scripted commit between a
+copy's reads, the cheap path, the contexts a copy runs in, deepCopy from the snapshot (a
+back-pointer to the copy, a class's own deepCopyInto:, a subclass's postCopy keeping the original's
+array) and the Kernel-Shared facilities' answers.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

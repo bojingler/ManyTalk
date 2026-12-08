@@ -16,14 +16,15 @@ OwnershipError. basicResize: is the one structural mutation of an indexed object
 (§4.13.4) and passes the same barrier.
 
 The copy protocol is consistent with the two branches: IdentityObject copies are shallow copies
-followed by postCopy — made inside Transaction atomic: when the receiver basicIsShared, an object of
-region 0 or of a shared region that another execution may write (slice WS-K72, D178), so that the
-copy is one consistent state —; a ValueObject is its own copy. deepCopy (slice WS-L1a, D174 (3))
-copies the receiver and each identity object the caller owns that it reaches, once each, through a
-map that keeps sharing and cycles (deepCopyIn:, deepCopyInto:, deepCopySlotsIn:); whatever the
-caller does not own (isOwnedByCaller), values, read-only objects, classes, methods and the protocol
-objects are their own deep copies. instVarNamed: and instVarNamed:put: are instVarAt: and
-instVarAt:put: by name; assert: and assert:description: signal AssertionFailure outside SUnit.
+followed by postCopy — made inside Transaction atomic: for a receiver of region 0 or of a shared
+region, which another execution may write and for which basicIsShared answers true (slice WS-K72,
+D178), so that the copy is one consistent state —; a ValueObject is its own copy. deepCopy (slice
+WS-L1a, D174 (3)) copies the receiver and each identity object the caller owns that it reaches, once
+each, through a map that keeps sharing and cycles (deepCopyIn:, deepCopyInto:, deepCopySlotsIn:);
+whatever the caller does not own (isOwnedByCaller), values, read-only objects, classes, methods and
+the protocol objects are their own deep copies, but for a shared receiver, deep-copied from its
+snapshot (slice WS-K72). instVarNamed: and instVarNamed:put: are instVarAt: and instVarAt:put: by
+name; assert: and assert:description: signal AssertionFailure outside SUnit.
 
 Public become: (§28.5) is an optional facility ManyTalk does not provide: Object >> become:
 is defined and refuses before effect with shouldNotImplement, an Error, so no identity is ever
@@ -459,9 +460,10 @@ Object >> deepCopy [
 	Nothing it copies can change under it: the caller's own objects are written by no other
 	execution, and while they are lent the barrier refuses the caller's reads. Only the receiver
 	itself may be another's to write, a region-0 or shared region's object (basicIsShared): its
-	deep copy is its snapshot, taken as copy takes it in one transaction, postCopy included, and
-	what the snapshot holds is deep-copied in place outside the transaction (IdentityObject >>
-	deepCopy, the one test; slice WS-K72, D178)."
+	deep copy is made from its snapshot, taken as copy takes it in one transaction, postCopy
+	included, outside the transaction — the snapshot itself deep-copied in place, or a class's own
+	deepCopyInto: run over it —, unless its class answers it as its own deep copy
+	(IdentityObject >> deepCopy, the one test, and deepCopyOfSnapshot; slice WS-K72, D178)."
 	^ self deepCopyIn: IdentityDictionary new
 ]
 

@@ -1870,9 +1870,10 @@ Each with a recommendation (marked **Recommended**).
    objects and the protocol objects (`SharedReference`, `Future`, actor references and, on TESSERA,
    `RemoteStandIn`) are answered as themselves. The copy is allocated where `copy` allocates.
    `veryDeepCopy` is the parcel's alias (P8). Since slice WS-K72 (D178) a region-0 or shared
-   region's receiver's deep copy is its snapshot, taken in one transaction as `copy` takes it, what
-   the snapshot holds deep-copied in place outside the transaction (`IdentityObject >> deepCopy`,
-   the one test); the `Kernel-Shared` facilities answer themselves.
+   region's receiver's deep copy is made from its snapshot, taken in one transaction as `copy`
+   takes it, outside the transaction: the snapshot deep-copied in place, or a class's own
+   `deepCopyInto:` run over it (`IdentityObject >> deepCopy`, the one test); the protocol objects
+   and the `Kernel-Shared` facilities opt out and answer themselves.
 4. **`Random`'s seeding.** §30.4: a process-local pseudorandom generator is ordinary transactional
    state, external entropy an external-effect interface, distinct protocols (row 12).
    **Recommended:**

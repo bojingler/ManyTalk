@@ -351,3 +351,10 @@ SharedDictionary >> deepCopyInto: copies [
 	answers a snapshot."
 	^ self
 ]
+
+{ #category : #copying }
+SharedDictionary >> deepCopiesBySnapshot [
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy never makes me from a
+	snapshot (IdentityObject >> deepCopiesBySnapshot; slice WS-K72, D178)."
+	^ false
+]

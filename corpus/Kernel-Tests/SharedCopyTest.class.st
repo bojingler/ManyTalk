@@ -6,11 +6,12 @@ a commit between two of the reads retries the copy. The caller's own objects and
 ones keep the path without a transaction.
 
 - The stress: a writer commits moves of a window of four consecutive Integers in a shared
-  OrderedCollection and additions of the next Integer to a shared Set and Dictionary, which grow
-  past their capacity and replace their arrays, while a reader copies each outside any transaction
-  (copy, then deepCopy); every copy is one committed state — its size, its elements and a lookup
-  of each agree —, a copy that signals an error counting as a broken one. Before the slice the
-  copies broke under every executor: a count or indices from one state and an array from another.
+  OrderedCollection and a SharedCopyDeepFixture and additions of the next Integer to a shared Set
+  and Dictionary, which grow past their capacity and replace their arrays, while a reader copies
+  each outside any transaction (copy, then deepCopy); every copy is one committed state — its size,
+  its elements and a lookup of each agree —, a copy that signals an error counting as a broken one.
+  Before the slice the copies broke under every executor: a count or indices from one state and an
+  array from another.
 - The scripted interleaving: a copier held between its two reads (SharedCopyFixture's postCopy)
   while another execution commits; the copy runs again and answers the collection after the commit,
   where before it answered the removed element's nil beside the old indices. Inside the caller's
@@ -24,8 +25,12 @@ ones keep the path without a transaction.
   (Level 0's guard: Conformance-LevelZero's Level0SharedCopyTest).
 - deepCopy from the snapshot (IdentityObject >> deepCopy, its one test): the deep copy of a shared
   collection is its snapshot, the caller's own, a later commit does not show through it, and the
-  original maps to it; a shared IdentitySet holding itself is rebuilt by its members' copies; the
-  weak collections' snapshots; a shared object whose class answers its own deep copy keeps it.
+  original maps to it; a shared IdentitySet or Dictionary holding itself is rebuilt by its
+  members' copies; a back-pointer a postCopy set to the copy finds the deep copy
+  (SharedCopyNodeFixture); the weak collections' snapshots; a class with a deepCopyInto: of its
+  own has it run over the snapshot, under the stress too (SharedCopyDeepFixture); a snapshot's
+  array the caller does not own is copied before it is visited (SharedCopySkippingFixture); a
+  shared object whose class answers its own deep copy keeps it, by an explicit opt-out.
 - The Kernel-Shared classes: SharedDictionary copy answers a Dictionary snapshot; SharedCache,
   SharedQueue, AtomicSharedQueue, SharedReference, SharedStorageControl, SharedRegion and WriteOnce
   refuse copy, each by its own shouldNotImplement; SharedStorage, which no application reaches,
@@ -91,7 +96,8 @@ SharedCopyTest >> arrivalsAt: aSymbol [
 
 { #category : #support }
 SharedCopyTest >> windowsIn: aSharedRegion [
-	"An OrderedCollection, a Set and a Dictionary of aSharedRegion, each the window 1 to 4 (the
+	"An OrderedCollection, a Set, a Dictionary and a SharedCopyDeepFixture, an OrderedCollection
+	whose class defines its own deepCopyInto:, of aSharedRegion, each the window 1 to 4 (the
 	Dictionary binding each to twice itself)."
 	^ aSharedRegion allocateDuring: [
 		| dictionary |
@@ -100,22 +106,27 @@ SharedCopyTest >> windowsIn: aSharedRegion [
 		Array
 			with: (OrderedCollection withAll: #(1 2 3 4))
 			with: (Set withAll: #(1 2 3 4))
-			with: dictionary ]
+			with: dictionary
+			with: (SharedCopyDeepFixture withAll: #(1 2 3 4)) ]
 ]
 
 { #category : #support }
 SharedCopyTest >> stressCopiesBy: aSelector rounds: rounds [
 	"A writer commits rounds transactions, allocating in the windows' shared region, each moving
-	the OrderedCollection's window by one (addLast: and removeFirst) and adding the next Integer to
-	the Set and to the Dictionary, which grow past their capacity — their arrays replaced — on the
-	way from 4 members to 4 + rounds; a reader meanwhile makes rounds copies of each collection by
-	aSelector, #copy or #deepCopy, outside any transaction. Answers how many copies were broken."
-	| region windows ordered set dictionary start writer reader |
+	the OrderedCollection's window and SharedCopyDeepFixture's by one (addLast: and removeFirst)
+	and adding the next Integer to the Set and to the Dictionary, which grow past their capacity —
+	their arrays replaced — on the way from 4 members to 4 + rounds; a reader meanwhile makes
+	rounds copies of each collection by aSelector, #copy or #deepCopy, outside any transaction.
+	Answers how many copies were broken. Which of the copies overlap a commit, and whether one
+	overlaps a growth, depends on the executions' timing: the stress makes them likely, and the
+	scripted test below forces one overlap."
+	| region windows ordered set dictionary own start writer reader |
 	region := SharedRegion create.
 	windows := self windowsIn: region.
 	ordered := windows at: 1.
 	set := windows at: 2.
 	dictionary := windows at: 3.
+	own := windows at: 4.
 	start := SharedStorage size: 1 initial: 0.
 	writer := [
 		[ (start at: 1) = 0 ] whileTrue: [ ].
@@ -123,6 +134,7 @@ SharedCopyTest >> stressCopiesBy: aSelector rounds: rounds [
 			5 to: 4 + rounds do: [ :k |
 				Transaction atomic: [
 					ordered addLast: k; removeFirst.
+					own addLast: k; removeFirst.
 					set add: k.
 					dictionary at: k put: k * 2 ] ] ].
 		0 ] future.
@@ -135,6 +147,8 @@ SharedCopyTest >> stressCopiesBy: aSelector rounds: rounds [
 			(SharedCopyTest copyOf: set by: aSelector satisfies: #isSetWindow:)
 				ifFalse: [ broken := broken + 1 ].
 			(SharedCopyTest copyOf: dictionary by: aSelector satisfies: #isDictionaryWindow:)
+				ifFalse: [ broken := broken + 1 ].
+			(SharedCopyTest copyOf: own by: aSelector satisfies: #isOrderedWindow:)
 				ifFalse: [ broken := broken + 1 ] ].
 		broken ] future.
 	start at: 1 put: 1.
@@ -394,16 +408,107 @@ SharedCopyTest >> testADeepCopyOfASharedIdentitySetHoldingItselfIsRebuilt [
 
 { #category : #'tests - deepCopy' }
 SharedCopyTest >> testASharedObjectWhoseClassAnswersItsDeepCopyKeepsIt [
-	"deepCopy's one test of basicIsShared takes a snapshot only for a class whose deepCopyInto: is
-	one of the kernel's copying ones (deepCopiesBySnapshot): a SharedDictionary facade made while a
-	shared region is selected is the region's, and its class answers it as its own deep copy (D174
-	(3)), with no transaction, as for a region-0 facade the boot made."
+	"Only a class whose instances are their own deep copies opts out of deepCopy's snapshot, and
+	explicitly: it defines deepCopiesBySnapshot to answer false itself. A SharedDictionary facade
+	made while a shared region is selected is the region's, and its class answers it as its own
+	deep copy (D174 (3)), with no transaction, as for a region-0 facade the boot made."
 	| facade |
 	facade := SharedRegion create allocateDuring: [ SharedDictionary new ].
 	self assert: facade basicIsShared.
 	self deny: facade deepCopiesBySnapshot.
+	self assert: (SharedDictionary includesSelector: #deepCopiesBySnapshot).
 	self assert: facade deepCopy == facade.
 	self assert: 0 equals: (self arrivalsAt: #atomicEntered)
+]
+
+{ #category : #'tests - deepCopy' }
+SharedCopyTest >> testADeepCopyOfASharedDictionaryHoldingItselfIsRebuilt [
+	"A shared Dictionary that holds itself as a value: in its snapshot the original maps to the
+	snapshot, a value whose copy is another object, so the snapshot is rebuilt from its keys' and
+	values' copies (HashedCollection >> deepCopySnapshotIn:) — the copy holds itself and not the
+	original."
+	| region dictionary copy |
+	region := SharedRegion create.
+	dictionary := region allocateDuring: [ Dictionary new at: 1 put: #one; yourself ].
+	region allocateDuring: [ Transaction atomic: [ dictionary at: 2 put: dictionary ] ].
+	copy := dictionary deepCopy.
+	self assert: 2 equals: (self arrivalsAt: #atomicEntered).
+	self assert: 2 equals: copy size.
+	self assert: #one equals: (copy at: 1).
+	self assert: (copy at: 2) == copy.
+	self assert: (dictionary at: 2) == dictionary.
+	self assert: copy isOwnedByCaller.
+	self assert: (copy instVarNamed: 'array') isOwnedByCaller
+]
+
+{ #category : #'tests - deepCopy' }
+SharedCopyTest >> testABackPointerToTheCopyFindsTheDeepCopy [
+	"A postCopy may point an object it made back at the copy — SharedCopyNodeFixture's points its
+	child's copy at the copy, its parent —: a shared node's deep copy is its snapshot, recorded for
+	itself as for the original, so the child's deep copy points at the deep copy, not at a second
+	copy of the snapshot. The child's nested copy joins the snapshot's transaction."
+	| region node copy |
+	region := SharedRegion create.
+	node := region allocateDuring: [
+		| root kid |
+		root := SharedCopyNodeFixture new.
+		kid := SharedCopyNodeFixture new.
+		root child: kid.
+		kid parent: root.
+		root ].
+	copy := node deepCopy.
+	self assert: 1 equals: (self arrivalsAt: #atomicEntered).
+	self assert: copy isOwnedByCaller.
+	self assert: copy child isOwnedByCaller.
+	self assert: copy child parent == copy.
+	self deny: copy child == node child.
+	self assert: node child parent == node
+]
+
+{ #category : #'tests - deepCopy' }
+SharedCopyTest >> testAClassWithItsOwnDeepCopyIsCopiedFromTheSnapshot [
+	"A class that defines a deepCopyInto: of its own, sending super's (SharedCopyDeepFixture), does
+	not opt out of the snapshot (deepCopiesBySnapshot): its method runs over the snapshot a shared
+	receiver's deep copy takes in one transaction and answers the deep copy — the caller's own,
+	marked by the method, with an array of its own, which a later commit to the original does not
+	reach —, and a cycle back to the receiver finds that copy (SnapshotCopies)."
+	| region fixture copy |
+	region := SharedRegion create.
+	fixture := region allocateDuring: [ SharedCopyDeepFixture withAll: #(1 2 3) ].
+	region allocateDuring: [ Transaction atomic: [ fixture addLast: fixture ] ].
+	self assert: fixture deepCopiesBySnapshot.
+	self deny: fixture deepCopiesSnapshotInPlace.
+	copy := fixture deepCopy.
+	self assert: 2 equals: (self arrivalsAt: #atomicEntered).
+	self assert: (Behavior classOf: copy) == SharedCopyDeepFixture.
+	self assert: copy isDeepCopied.
+	self deny: fixture isDeepCopied.
+	self assert: copy isOwnedByCaller.
+	self assert: (copy instVarNamed: 'array') isOwnedByCaller.
+	self assert: 4 equals: copy size.
+	self assert: copy last == copy.
+	self assert: fixture last == fixture.
+	region allocateDuring: [ Transaction atomic: [ fixture removeFirst ] ].
+	self assert: 1 equals: copy first.
+	self assert: 2 equals: (copy at: 2)
+]
+
+{ #category : #'tests - deepCopy' }
+SharedCopyTest >> testASnapshotsArrayTheCallerDoesNotOwnIsCopiedBeforeItIsVisited [
+	"A subclass's postCopy that does not send super's (SharedCopySkippingFixture) leaves the
+	snapshot with the original's array: the deep copy copies it before replacing its elements, so
+	the original's array is not written — it still holds the original, the copy itself — and the
+	copy's array is the caller's own (OrderedCollection >> deepCopySnapshotIn:)."
+	| region fixture copy |
+	region := SharedRegion create.
+	fixture := region allocateDuring: [ SharedCopySkippingFixture withAll: #(1 2) ].
+	region allocateDuring: [ Transaction atomic: [ fixture addLast: fixture ] ].
+	copy := fixture deepCopy.
+	self assert: 3 equals: copy size.
+	self assert: copy last == copy.
+	self assert: fixture last == fixture.
+	self assert: (copy instVarNamed: 'array') isOwnedByCaller.
+	self deny: (copy instVarNamed: 'array') == (fixture instVarNamed: 'array')
 ]
 
 { #category : #'tests - deepCopy' }
@@ -522,7 +627,10 @@ SharedCopyTest >> testTheOtherSharedFacilitiesRefuseCopy [
 			description: name , ' does not refuse copy with shouldNotImplement'.
 		self
 			assert: each deepCopy == each
-			description: 'the deep copy of ' , name , ' is not itself' ].
+			description: 'the deep copy of ' , name , ' is not itself'.
+		self
+			deny: each deepCopiesBySnapshot
+			description: name , ' does not opt out of the snapshot' ].
 	self assert: (SharedStorage includesSelector: #copy).
 	self assert: (SharedStorage includesSelector: #deepCopyInto:)
 ]

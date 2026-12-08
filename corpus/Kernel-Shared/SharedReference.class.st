@@ -148,6 +148,13 @@ SharedReference >> deepCopyInto: copies [
 ]
 
 { #category : #copying }
+SharedReference >> deepCopiesBySnapshot [
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy never makes me from a
+	snapshot (IdentityObject >> deepCopiesBySnapshot; slice WS-K72, D178)."
+	^ false
+]
+
+{ #category : #copying }
 SharedReference >> copy [
 	"Refused (slice WS-K72, D178): a copy of me has no meaning — possession is the authority, so
 	another reference to my storage is me or my readOnly one, and a copy of my cells is a new

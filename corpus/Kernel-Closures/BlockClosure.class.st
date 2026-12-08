@@ -94,6 +94,13 @@ BlockClosure >> deepCopyInto: copies [
 	^ self
 ]
 
+{ #category : #copying }
+BlockClosure >> deepCopiesBySnapshot [
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy never makes me from a
+	snapshot (IdentityObject >> deepCopiesBySnapshot; slice WS-K72, D178)."
+	^ false
+]
+
 { #category : #accessing }
 BlockClosure >> compiledBlock [
 	"The CompiledBlock whose code I run."

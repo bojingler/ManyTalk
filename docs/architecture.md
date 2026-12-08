@@ -2307,24 +2307,29 @@ so `copy` asks `objectIsShared` (`Object >> basicIsShared`, a basic method not t
 `mt_authority::shares`, region 0's constant tag test, then one atomic load of the shared tags'
 filter, which takes the tables' read lock only for a tag it may hold — its bits alias tags modulo
 16384, so while a shared region lives an owned object's tag may share a bit and take the lock) and
-makes a region-0 or shared region's object's copy inside `Transaction atomic:`
-(`IdentityObject >> atomicCopy`): its slots and the array `postCopy` copies are one view, a commit between two of
-the reads retries the copy, and inside the caller's transaction the copy is part of it. The copy
-is the attempt's allocation and outlives the commit in the caller's allocation domain (§4.12.2).
-The caller's own and the read-only objects keep the path without a transaction, one primitive send
-more per `copy`; the collections' `postCopy` copies their internal array with `shallowCopy`, an
-`Array`'s copy, so the nested copy costs nothing more. `IdentityObject >> deepCopy` is a deep
-copy's one test: only its receiver can be another's to write, so a shared receiver's deep copy is
-its `atomicCopy`, `postCopy` included, recorded as the receiver's copy, and what it holds is
-deep-copied in place outside the transaction (`deepCopySnapshotIn:`: the array `postCopy` made is
-adopted, not copied again; a hashed snapshot is rebuilt only when a member's copy is another
-object), `deepCopyIn:` reached for every referent; every other object's `deepCopyInto:` is
-unchanged, and a class with a `deepCopyInto:` of its own (the protocol objects) keeps its answer.
-For a shared receiver a copy may retry without bound (no serial mode, ADR-019 B.9), an exception
-it lets escape arrives reconstructed and not resumable (or as a `TransactionFailure` without an
-escape schema), a `Notification` stays inside its transaction, and without transaction hooks the
-copy of a region-0 object fails. The `Kernel-Shared` facilities copy as their class comments say:
-`SharedDictionary` a `Dictionary` snapshot, the others refuse; `deepCopy` answers each as itself.
+makes a region-0 or shared region's object's copy inside `Transaction atomic:` (`IdentityObject >>
+atomicCopy`): its slots and the array `postCopy` copies are one view, a commit between two of the
+reads retries the copy, and inside the caller's transaction the copy is part of it. The copy is the
+attempt's allocation and outlives the commit in the caller's allocation domain (§4.12.2). The
+caller's own and the read-only objects keep the path without a transaction, one primitive send more
+per `copy`; the collections' `postCopy` copies their internal array with `shallowCopy`, an `Array`'s
+copy, so the nested copy costs nothing more. `IdentityObject >> deepCopy` is a deep copy's one test:
+only its receiver can be another's to write, so a shared receiver's deep copy is made from its
+`atomicCopy`, `postCopy` included, outside the transaction, `deepCopyIn:` reached for every
+referent. When the class runs one of the kernel's copying `deepCopyInto:` methods, the snapshot is
+the deep copy, recorded for the receiver and for itself (a back-pointer a `postCopy` set to the copy
+finds it) and deep-copied in place (`deepCopySnapshotIn:`: what `postCopy` made is adopted, not
+copied again, unless the caller does not own it; a hashed snapshot is rebuilt only when a member's
+copy is another object). A class that defines its own `deepCopyInto:` has it run over the snapshot,
+at the cost of one more shallow copy, its answer recorded for the receiver too (`SnapshotCopies`),
+so an override always sees one consistent state; only a class whose instances are their own deep
+copies opts out, explicitly, by answering false to `deepCopiesBySnapshot` (the protocol objects and
+the `Kernel-Shared` facilities). Every other object's `deepCopyInto:` is unchanged. For a shared
+receiver a copy may retry without bound (no serial mode, ADR-019 B.9), an exception it lets escape
+arrives reconstructed and not resumable (or as a `TransactionFailure` without an escape schema), a
+`Notification` stays inside its transaction, and without transaction hooks the copy of a region-0
+object fails. The `Kernel-Shared` facilities copy as their class comments say: `SharedDictionary` a
+`Dictionary` snapshot, the others refuse; `deepCopy` answers each as itself.
 
 - **Inside an attempt** the region's allocations are tentative, owner-only to the attempt until it
   commits, and a write to another of its objects goes through TL2 (J.7).
@@ -3440,7 +3445,8 @@ index moves.
 - **`objectIsOwned`** answers whether the calling process owns an object's region
   (`AuthorityTables::owns` over the region its tag names; never for a value, the runtime's tag or
   the image's shared tag). `deepCopy` copies what the caller owns, once each through an
-  `IdentityDictionary`, and answers everything else as itself (D174 (3)). The hashed collections,
+  `IdentityDictionary`, and answers everything else as itself (D174 (3)), but for a region-0 or
+  shared receiver, which it copies from its snapshot (WS-K72; D178). The hashed collections,
   the weak ones included, rebuild from their members' copies, whose hashes are their own.
 - **`objectIsShared`** (WS-K72; D178), `Object >> basicIsShared`, answers whether an object is
   region 0's or a live shared region's (`mt_authority::shares`): `copy` and `deepCopy` take such

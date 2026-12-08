@@ -58,51 +58,68 @@ IdentityObject >> deepCopy [
 	read-only receiver, a literal array, is its own copy, as copy answers it. This is a deep copy's
 	one test of basicIsShared (slice WS-K72, D178): only its receiver may be another's to write,
 	deepCopyIn: answering every other referent that is not the caller's as itself. Such a
-	receiver's deep copy is its atomicCopy, its shallowCopy and postCopy in one transaction — so
-	postCopy runs as part of taking the snapshot, again whenever the transaction retries, and must
-	change only the copy —, recorded in copies as my copy; what the snapshot holds is then
-	deep-copied in place, outside the transaction (deepCopySnapshotInto:). A class with a
-	deepCopyInto: of its own after the kernel's copying ones — a protocol object, which answers
-	itself — keeps its answer (deepCopiesBySnapshot)."
-	| copies |
+	receiver, unless its class answers it as its own deep copy (deepCopiesBySnapshot), is
+	deep-copied from its atomicCopy, its shallowCopy and postCopy in one transaction — so postCopy
+	runs as part of taking the snapshot, again whenever the transaction retries, and must change
+	only the copy —, outside the transaction (deepCopyOfSnapshot)."
 	self isReadOnly ifTrue: [ ^ self ].
-	copies := IdentityDictionary new.
 	^ (self basicIsShared and: [ self deepCopiesBySnapshot ])
-		ifTrue: [ self deepCopySnapshotInto: copies ]
-		ifFalse: [ self deepCopyInto: copies ]
+		ifTrue: [ self deepCopyOfSnapshot ]
+		ifFalse: [ self deepCopyInto: IdentityDictionary new ]
 ]
 
 { #category : #copying }
 IdentityObject >> deepCopiesBySnapshot [
-	"Whether my deep copy, when another execution may write me, is my snapshot: true when the
-	deepCopyInto: my class runs is one of the kernel's copying ones, each defined beside a
-	deepCopySnapshotIn: (IdentityObject's, the hashed collections', the weak ones'); false when a
-	class of mine defines its own after them — a protocol object answering itself (D174 (3)), or a
-	class copying in a way of its own —, whose answer deepCopy then keeps. Asked only for a shared
-	receiver."
-	^ (self class whichClassIncludesSelector: #deepCopyInto:) includesSelector: #deepCopySnapshotIn:
+	"Whether my deep copy, when another execution may write me (basicIsShared), is made from my
+	snapshot: true. A class whose instances are their own deep copies — a protocol object, a
+	Kernel-Shared facility (D174 (3)) — answers false itself, beside its deepCopyInto: answering
+	self, and only such a class opts out: one that defines a deepCopyInto: of its own still copies
+	one consistent state, its method run over the snapshot (deepCopyOfSnapshot; slice WS-K72,
+	D178)."
+	^ true
 ]
 
 { #category : #copying }
-IdentityObject >> deepCopySnapshotInto: copies [
-	"My atomicCopy, recorded in copies as my deep copy before what it holds is visited — so that a
-	cycle back to me finds it —, then deep-copied in place outside the transaction
-	(deepCopySnapshotIn:): no second copy of the snapshot, nor of the array its postCopy made."
-	| snapshot |
+IdentityObject >> deepCopyOfSnapshot [
+	"My deep copy, made from my atomicCopy — the caller's own and one consistent state — outside
+	the transaction. When the deepCopyInto: my class runs is one of the kernel's copying ones
+	(deepCopiesSnapshotInPlace), the snapshot is my deep copy: recorded in copies for me and for
+	itself before what it holds is visited — so that a cycle back to me, or a back-pointer its
+	postCopy set to the copy, finds it —, then deep-copied in place (deepCopySnapshotIn:): no
+	second copy of the snapshot, nor of what its postCopy made. When a class of mine defines a
+	deepCopyInto: of its own, that method runs over the snapshot, at the cost of one more shallow
+	copy, and answers my deep copy; the copy it records for the snapshot is recorded for me too
+	(SnapshotCopies), so that a cycle back to me finds that copy (slice WS-K72, D178)."
+	| snapshot copies |
 	snapshot := self atomicCopy.
+	self deepCopiesSnapshotInPlace ifFalse: [
+		^ snapshot deepCopyInto: (SnapshotCopies of: self snapshot: snapshot) ].
+	copies := IdentityDictionary new.
 	copies at: self put: snapshot.
+	copies at: snapshot put: snapshot.
 	snapshot deepCopySnapshotIn: copies.
 	^ snapshot
 ]
 
 { #category : #copying }
+IdentityObject >> deepCopiesSnapshotInPlace [
+	"Whether the deepCopyInto: my class runs is one of the kernel's copying ones, each defined
+	beside a deepCopySnapshotIn: (IdentityObject's, the hashed collections', the weak ones'), so
+	that my snapshot can be deep-copied in place; false when a class of mine defines its own after
+	them. Asked only for a shared receiver (deepCopyOfSnapshot)."
+	^ (self class whichClassIncludesSelector: #deepCopyInto:) includesSelector: #deepCopySnapshotIn:
+]
+
+{ #category : #copying }
 IdentityObject >> deepCopySnapshotIn: copies [
 	"I am a copy already — a snapshot atomicCopy took, or an object its postCopy made —, the
-	caller's own and reachable from nothing else: my slots are replaced by their deep copies in
-	place (deepCopySlotsIn:). A class whose postCopy gives the copy objects of its own adopts them
-	first (deepCopyAdoptedIn:: OrderedCollection's array, Stack's elements, Bag's counts), so that
-	they are visited in place rather than copied again; the hashed collections keep their array
-	unless a member's copy is another object."
+	caller's own, which only copies and the objects of the same snapshot reach (a postCopy may
+	point one back at the copy: copies maps the snapshot to itself): my slots are replaced by their
+	deep copies in place (deepCopySlotsIn:). A class whose postCopy gives the copy objects of its
+	own adopts them first (deepCopyAdoptedIn:: OrderedCollection's array, Stack's elements, Bag's
+	counts), so that they are visited in place rather than copied again — copied first when one is
+	not the caller's, a subclass's postCopy having kept the original's —; the hashed collections
+	keep their array unless a member's copy is another object."
 	self deepCopySlotsIn: copies
 ]
 
@@ -131,7 +148,10 @@ IdentityObject >> deepCopyInto: copies [
 	of what mine hold. Classes whose state is not their slots' sum override this — the hashed
 	collections, which add their members' copies afresh, each placed by its own hash (Set,
 	Dictionary, WeakIdentitySet, WeakIdentityKeyDictionary) — or answer themselves (the protocol
-	objects)."
+	objects, which then answer false to deepCopiesBySnapshot too). An override's receiver, when
+	another execution may write it, is the snapshot deepCopy takes in one transaction, not the
+	shared object (deepCopyOfSnapshot; slice WS-K72, D178): an override sees one consistent state
+	and must answer, and record in copies, a copy of its receiver."
 	| copy |
 	copy := self shallowCopy.
 	copies at: self put: copy.

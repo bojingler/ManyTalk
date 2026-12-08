@@ -4347,13 +4347,19 @@ state and an array from another. Since slice WS-K72:
   basicIsShared`, a basic method not to be overridden; an immutable read, transactional under H.2:
   `mt_authority::shares`, region 0's constant tag test, then the shared tags' filter, whose bits
   alias tags modulo 16384, and the tables' lock only on a filter hit) and makes such a receiver's
-  copy inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): one view, a conflict
-  retrying the copy (B.6), inside the caller's transaction the copy flattened into it (B.2). The
-  copy is the attempt's allocation and outlives the commit in the caller's allocation domain, a
-  selected shared region included (J.2, J.7). `IdentityObject >> deepCopy` is a deep copy's one
-  test: a shared receiver's deep copy is its `atomicCopy`, `postCopy` included, and what it holds
-  is deep-copied in place outside the transaction (`deepCopySnapshotIn:`), `deepCopyIn:` reached
-  for every referent; a class with a `deepCopyInto:` of its own keeps its answer.
+  copy inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): one view, a conflict retrying
+  the copy (B.6), inside the caller's transaction the copy flattened into it (B.2). The copy is the
+  attempt's allocation and outlives the commit in the caller's allocation domain, a selected shared
+  region included (J.2, J.7). `IdentityObject >> deepCopy` is a deep copy's one test: a shared
+  receiver's deep copy is made from its `atomicCopy`, `postCopy` included, outside the transaction,
+  `deepCopyIn:` reached for every referent. When the class runs one of the kernel's copying
+  `deepCopyInto:` methods, the snapshot is the deep copy, recorded for the receiver and for itself —
+  a back-pointer a `postCopy` set to the copy finds it — and deep-copied in place
+  (`deepCopySnapshotIn:`; an inner object the caller does not own is copied first); when the class
+  defines its own, that method runs over the snapshot and answers the deep copy, the snapshot's copy
+  recorded for the receiver too (`SnapshotCopies`). Only a class whose instances are their own deep
+  copies opts out, explicitly: the protocol objects and the `Kernel-Shared` facilities define
+  `deepCopiesBySnapshot` to answer false.
 - **For a shared receiver, a copy behaves as a transaction does:**
   - B.9: a copy of a collection other executions keep committing to retries with no bound — no
     serial mode after repeated retries (open question 11);
@@ -4366,7 +4372,7 @@ state and an array from another. Since slice WS-K72:
 - **H.1**: no gate changes. The block holds `shallowCopy` and `postCopy` alone; a `postCopy` that
   reached a forbidden effect for a shared receiver is now refused with `TransactionEffectError`,
   which no kernel `postCopy` does. A speculative Level 0 attempt, which admits no region-0 or shared
-  argument (ADR-022 C.3) and so reaches such an object only through one it reads, meets
+  argument (ADR-022 C.1 item 2) and so reaches such an object only through one it reads, meets
   `objectIsShared` as a guard, as it met `shallowCopy` (no `Speculative` column), and the copy runs
   inline after the attempt (`Level0SharedCopyTest`); `atomicRun` is a barrier there and closes the
   chain, resolving first (ADR-022 E.1 row 6, ADR-028 I.4).

@@ -289,7 +289,11 @@ OrderedCollection >> postCopy [
 OrderedCollection >> deepCopySnapshotIn: copies [
 	"I am a shared collection's snapshot (atomicCopy) or a part of one: my array is my own, my
 	postCopy made it, so it is adopted — its elements replaced in place by their deep copies —
-	rather than copied again; then my other slots (slice WS-K72, D178)."
+	rather than copied again; then my other slots (slice WS-K72, D178). An array the caller does
+	not own — the original's, kept by a subclass's postCopy that did not send super's, or one
+	allocated into a shared region the caller selected — is copied first, so that nothing is
+	written into another's array."
+	array isOwnedByCaller ifFalse: [ array := array copy ].
 	array deepCopyAdoptedIn: copies.
 	super deepCopySnapshotIn: copies
 ]

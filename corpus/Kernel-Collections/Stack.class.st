@@ -76,7 +76,9 @@ Stack >> postCopy [
 { #category : #copying }
 Stack >> deepCopySnapshotIn: copies [
 	"My elements are my own, my postCopy copied them: adopted, deep-copied in place (slice WS-K72,
-	D178)."
+	D178); copied first when the caller does not own them (OrderedCollection >>
+	deepCopySnapshotIn:)."
+	elements isOwnedByCaller ifFalse: [ elements := elements copy ].
 	elements deepCopyAdoptedIn: copies.
 	super deepCopySnapshotIn: copies
 ]

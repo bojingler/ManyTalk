@@ -142,9 +142,11 @@ HashedCollection >> deepCopySnapshotIn: copies [
 	(J.4, D174 (3)), so each member is mostly its own deep copy, and I am kept as I am. When one is
 	not — the shared receiver itself, whose copy I am, or what a class of its own answers —, I am
 	rebuilt from my members' deep copies, each placed by its own hash, as deepCopyInto: builds a
-	copy (slice WS-K72, D178)."
+	copy (slice WS-K72, D178) — and so I am when the caller does not own my array, the original's
+	kept by a subclass's postCopy that did not send super's (OrderedCollection >>
+	deepCopySnapshotIn:): the rebuilt one is a new array, nothing is written into the old one."
 	| source |
-	(self keepsMembersInDeepCopy: copies) ifTrue: [ ^ self ].
+	(array isOwnedByCaller and: [ self keepsMembersInDeepCopy: copies ]) ifTrue: [ ^ self ].
 	source := self shallowCopy.
 	self setCapacity: array size.
 	source deepCopyMembersInto: self in: copies

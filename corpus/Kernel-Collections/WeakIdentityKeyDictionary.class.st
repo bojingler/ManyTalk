@@ -360,10 +360,10 @@ WeakIdentityKeyDictionary >> deepCopyInto: copies [
 WeakIdentityKeyDictionary >> deepCopySnapshotIn: copies [
 	"I am a shared dictionary's snapshot (atomicCopy), my table and its ephemerons my own
 	(postCopy): kept as I am when each live key and value is its own deep copy, else rebuilt from
-	their deep copies, each key placed by its own identity hash (HashedCollection >>
-	deepCopySnapshotIn:; slice WS-K72, D178)."
+	their deep copies, each key placed by its own identity hash, and when the caller does not own
+	my table (HashedCollection >> deepCopySnapshotIn:; slice WS-K72, D178)."
 	| source |
-	(self keepsEntriesInDeepCopy: copies) ifTrue: [ ^ self ].
+	(slots isOwnedByCaller and: [ self keepsEntriesInDeepCopy: copies ]) ifTrue: [ ^ self ].
 	source := self shallowCopy.
 	self setCapacity: slots size.
 	source keysAndValuesDo: [ :key :value |

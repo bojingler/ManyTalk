@@ -141,3 +141,10 @@ SharedRegion >> deepCopyInto: copies [
 	"A protocol object: my own deep copy (D174 (3)), where copy is refused."
 	^ self
 ]
+
+{ #category : #copying }
+SharedRegion >> deepCopiesBySnapshot [
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy never makes me from a
+	snapshot (IdentityObject >> deepCopiesBySnapshot; slice WS-K72, D178)."
+	^ false
+]
