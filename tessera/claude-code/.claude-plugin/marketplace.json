@@ -4,7 +4,7 @@
     "name": "ManyTalk"
   },
   "description": "TESSERA's own marketplace, read in place from tessera/claude-code: the plugin tessera, which needs the manytalk plugin of ManyTalk's marketplace.",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "plugins": [
     {
       "name": "tessera",
