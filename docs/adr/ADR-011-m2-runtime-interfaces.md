@@ -4071,7 +4071,8 @@ transaction's attempt is `mt_interp::jit::JIT_QUANTUM_SCALE` (8) times `Schedule
 — 8 192 steps for `DEFAULT_QUANTUM`'s 1 024 — (`Executor::run_quanta`,
 `Executor::quantum_scale_for`); inside an attempt it stays the scheduler's. The run-on bound
 (`RUN_ON_QUANTA`, 64) counts the scheduler's quanta, a scaled one as 8, so a process returns to
-the loop — timers, retirement, a host's deadline — every 65 536 steps as before. Compiled code
+the loop — timers, retirement, a host's deadline — every 65 536 steps as before (at most 72 704,
+63 + 8 quanta, for a process that leaves an attempt near its run's end). Compiled code
 charges the interpreter's steps and runs about ten times as many a µs outside an attempt (about 18
 on x86-64), so that a quantum of 1 024 lasted a tenth of an interpreted one and every structured
 invocation that outlived it passed the scheduler (requeue, pick, wake, steal) about ten times as

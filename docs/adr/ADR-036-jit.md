@@ -3640,16 +3640,17 @@ interpreter's):
   (`may_run_on`, an empty deque) without the scheduler.
 
 **The fix** (B.3 as amended above; ADR-018 G.4's and ADR-011 A.2's amendments).
-`mt_interp::jit::JIT_QUANTUM_SCALE` = 8: `Executor::run_quanta` gives a quantum of
-`Scheduler::next_quantum` × 8 steps while the session's JIT is on (`World::jit`, a region made),
-outside Level 0, under the parallel executor (`Executor::quantum_scale`; one relaxed load a
-quantum with the JIT off, beside `run_for`'s own test). The rule is a power of two below the
-measured speed ratio on both platforms (about 10 on arm64, about 18 on x86-64; WS-J5b's and WS-JH's
-calibrations), so that a compiled quantum lasts about as long in time as an interpreted one — 8 192
-compiled steps of G.5's loop about 5.9 µs on the release machine, 1 024 interpreted 7.3 µs —, as
-the quantum and G.4's one inline quantum meant it. Counted: one requeue an element of G.5's
-operation, as without the JIT. The steps, every budget below `run_quanta` and the reference
-executor's quanta are unchanged; compiled code is unchanged, so `compile_x64.rs` is untouched.
+`mt_interp::jit::JIT_QUANTUM_SCALE` = 8: `Executor::run_quanta` gives a process outside an attempt a
+quantum of `Scheduler::next_quantum` × 8 steps while the session's JIT is on (`World::jit`, a region
+made), outside Level 0, under the parallel executor (`Executor::quantum_scale`; one relaxed load a
+quantum with the JIT off, beside `run_for`'s own test; inside an attempt the scheduler's, the
+review's finding 1 below). The rule is a power of two below the measured speed ratio on both
+platforms (about 10 on arm64, about 18 on x86-64; WS-J5b's and WS-JH's calibrations), so that a
+compiled quantum lasts about as long in time as an interpreted one — 8 192 compiled steps of G.5's
+loop about 5.9 µs on the release machine, 1 024 interpreted 7.3 µs —, as the quantum and G.4's one
+inline quantum meant it. Counted: one requeue an element of G.5's operation, as without the JIT. The
+steps, every budget below `run_quanta` and the reference executor's quanta are unchanged; compiled
+code is unchanged, so `compile_x64.rs` is untouched.
 
 **The review's findings** (2026-12-08; nothing blocking: determinism, the step budgets and the
 safepoints unaffected), fixed in the slice:
@@ -3665,7 +3666,9 @@ safepoints unaffected), fixed in the slice:
    against `RUN_ON_QUANTA`, so a process alone on its worker returns to `run_one` — timers
    (`fire_timers`), retirement, a host's deadline — every 65 536 steps as without the JIT, not
    every 524 288 (about 4 ms of interpreted code, against 0.47 ms). Counted: G.5's operation keeps
-   one requeue an element (its 13 800-step body lies far inside the bound).
+   one requeue an element (its 13 800-step body lies far inside the bound). The bound can overshoot
+   to 72 704 steps, 63 + 8 quanta: a process that ran 63 of the scheduler's quanta inside an
+   attempt and leaves it near its run's end has one scaled quantum left to run.
 3. *The time claims narrowed*: about the same time holds for code the JIT speeds up about 8 times
    or more. Under `--jit on` a process outside an attempt that runs interpreted (a method not yet
    compiled or refused, the bottom return) or compiled code bound by its entries and its helpers'
@@ -3750,3 +3753,27 @@ gone), `tx_costs g5`, `sched_costs`' futures-loops (`Task execute`) and `gc_cost
 transaction, each against E.6's 1.05 of the JIT off with the remaining cost above; every JIT-off
 row within 1.05 of main's. The brief's untimed direction runs were refused by the permission check
 as timed readings; the counts above stand in for the direction.
+
+**The hold's outcome** (2026-12-08, `crates/mt-conformance/benches/RESULTS.md`'s section "WS-J6:
+the parallel quantum under the JIT"; D150's form from 01:55, the 5 % floor not met before). G.5's
+10 µs bodies at 15 workers with the JIT on read 10.06× at L0 and 9.92× at L1 on 1e552074, against
+7.39× and 7.14× on main 0df285ad, and 10.56× against 6.10× on the administrator's Windows machine;
+the operation's time with the JIT on over off at 1/8/12/15 workers 1.01, 1.05, 1.02, 0.96 (0.8.0:
+1.07 to 1.35, growing with the workers): the growth is gone. With the JIT off no row moved beyond
+the spread. `tx_costs` g5, `Task execute` and the burst read as main's: their bodies end within a
+quantum either way, and their remaining cost is the per-entry cost above. The integrator merged
+1e552074 on these readings.
+
+*A lesson for later holds* (the rule written for the in-transaction rows read raw elapsed).
+`family_costs` sizes each body by its duration in the arm being read (D171), from the inline loop,
+which runs outside any attempt. The scale makes that loop faster per iteration (fewer quantum
+ends, each about 0.1 µs: the release machine about 10.3 → 9.9 ns, the Windows machine 7.2 → 6.2 ns),
+so 1e552074's bodies held 3–8 % (release machine) and 22–24 % (Windows machine) more iterations
+than main's, and inside attempts, where its quantum is main's, they ran them at main's speed: raw,
+the in-transaction rows read up to 1.07 and 1.18 of main's; per iteration (elapsed over L)
+0.95–1.003 and 0.83–0.97. Two arms whose code outside attempts differs are compared inside attempts
+per iteration, or at an equal L. 14dcd125, which scaled the quantum inside attempts too, read
+0.56–0.87 per iteration at 10 µs on the Windows machine: the gain inside attempts that slice
+WS-J6b takes up, the scaled quantum run as sub-quanta of 1 024 steps, each polling a family
+member's doom and turn (ADR-020's bound kept), only the scaled quantum's end going to the
+scheduler.

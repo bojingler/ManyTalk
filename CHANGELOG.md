@@ -28,7 +28,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   in time, at worst about 58–75 µs against 7.3 µs. Other processes are still served (§27.2
   promises eventual service only), and the time until a collection or a cancellation reaches a
   running process is unchanged. The steps a process counts, its answers and every step budget
-  below the quantum are unchanged. The release machine's reading is to come. The fixed cost of
+  below the quantum are unchanged. Measured: G.5's 10 µs bodies at 15 workers with the JIT on read
+  10.06× and 9.92× on the release machine (two layouts; 0.8.0's code 7.39× and 7.14×) and 10.56×
+  on the administrator's Windows machine (6.10×); with the JIT off nothing moved. The fixed cost of
   an entry into compiled code and of a call back into the runtime (about 0.1 µs a callback) is
   unchanged; ADR-036's notes of the slice name its three remaining levers.
 
