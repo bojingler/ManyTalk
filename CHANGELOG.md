@@ -22,11 +22,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 - **The parallel executor's quantum is longer in steps under the JIT, and about the same in
   time for code the JIT speeds up** (ADR-036 B.3 as amended, ADR-018 G.4, ADR-011 A.2, ADR-020
-  E.3; slice WS-J6). While a session's JIT is on, the quantum of a process outside a
-  transaction's attempt is 8 times the scheduler's 1 024 steps. Inside an attempt it stays 1 024,
-  because compiled code there is only 2 to 3 times faster, and a transaction's members keep
-  checking for a doomed transaction every 1 024 steps. The reference executor, `--jit off` and
-  Level 0 keep 1 024. The number of steps a process runs on its worker before it returns to the
+  E.3; slices WS-J6 and WS-J6b). While a session's JIT is on, the quantum is 8 times the
+  scheduler's 1 024 steps. Inside a transaction's attempt it runs as 8 parts of 1 024 steps
+  (slice WS-J6b), so that a transaction's members still check for a doomed transaction, and for
+  their turn, every 1 024 steps, while they pass through the scheduler only every 8 192 (WS-J6
+  had kept 1 024 there). The reference executor, `--jit off` and Level 0 keep 1 024. The number of steps a process runs on its worker before it returns to the
   scheduler's loop (timers, a host's deadline) is unchanged. Compiled code counts the
   interpreter's steps but runs about ten times as many a µs (about 18 on x86-64), so a quantum of
   1 024 steps lasted a tenth of an interpreted one. A `parallelCollect:` invocation of 10 µs then
@@ -34,9 +34,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   locks whose cost grows with the workers. That was 0.8.0's known limit: G.5's 10 µs bodies read
   7.20× with the JIT against 10.19× without. Now such an invocation passes through the scheduler
   as often in both arms. The same time holds only for code the JIT speeds up about 8 times or
-  more: under `--jit on`, code outside an attempt that runs interpreted (a method not yet
-  compiled, or refused) or is bound by calls into the runtime gets a quantum up to 8 times longer
-  in time, at worst about 58–75 µs against 7.3 µs. Other processes are still served (§27.2
+  more: under `--jit on`, code that runs interpreted (a method not yet compiled, or refused), is
+  bound by calls into the runtime, or runs compiled inside an attempt (2 to 3 times faster there)
+  gets a quantum up to 8 times longer in time, at worst about 58–75 µs against 7.3 µs. Other processes are still served (§27.2
   promises eventual service only), and the time until a collection or a cancellation reaches a
   running process is unchanged. The steps a process counts, its answers and every step budget
   below the quantum are unchanged. Measured: G.5's 10 µs bodies at 15 workers with the JIT on read

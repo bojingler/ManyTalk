@@ -12,6 +12,7 @@
 //! once per test binary.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use mt_boot::{
@@ -20,9 +21,10 @@ use mt_boot::{
 };
 use mt_core::Oop;
 use mt_heap::{Heap, HeapConfig};
+use mt_interp::primitives::{PrimCall, PrimResult, PrimitiveEntry};
 use mt_interp::{
     CompletionFailure, Executor, Interpreter, JIT_OFF, JIT_ON, JIT_STRESS, Level0Form,
-    PrimitiveRegistry, Run, Step, ValueSemantics,
+    PrimitiveRegistry, Run, Step, ValueSemantics, VmError,
 };
 use mt_process::{Process, Termination};
 use mt_sched::{Mode, Scheduler};
@@ -98,6 +100,17 @@ fn open(mode: Mode, setting: u8) -> Session {
 
 /// [`open`] with the region's code budget (A.4).
 fn open_with_budget(mode: Mode, setting: u8, budget: usize) -> Session {
+    open_with_registry(mode, setting, budget, registry())
+}
+
+/// [`open_with_budget`] with the primitive registry `registry`, whose rows are [`registry`]'s by
+/// name, effect and order (the image's primitives are bound by them).
+fn open_with_registry(
+    mode: Mode,
+    setting: u8,
+    budget: usize,
+    registry: PrimitiveRegistry,
+) -> Session {
     let opened =
         open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
     let persisted = opened.roots.clone();
@@ -105,7 +118,7 @@ fn open_with_budget(mode: Mode, setting: u8, budget: usize) -> Session {
     let values = Arc::new(opened.values);
     let sched = Arc::new(Scheduler::new(mode));
     let mut interp = Interpreter::new(&heap);
-    interp.set_registry(registry());
+    interp.set_registry(registry);
     mt_facilities::install(&mut interp);
     mt_tx::install(&mut interp);
     interp.set_scheduler(Arc::clone(&sched));
@@ -976,15 +989,15 @@ fn budget_exits(t: &mt_jit::Stats) -> u64 {
     t.exits[mt_jit::EXIT_BUDGET as usize]
 }
 
-/// ADR-036 B.3 as amended by slice WS-J6 (ADR-018 G.4; ADR-011 A.2): under the parallel executor
-/// with the session's JIT on — and under its exit stress — a quantum outside an attempt is
+/// ADR-036 B.3 as amended by slices WS-J6 and WS-J6b (ADR-018 G.4; ADR-011 A.2): under the
+/// parallel executor with the session's JIT on — and under its exit stress — a quantum is
 /// `JIT_QUANTUM_SCALE`, 8, times the scheduler's steps; the reference executor (with a region made
 /// too: it never compiles, B.8), the JIT off and either Level 0 form (D.4 (b)) keep the
-/// scheduler's. Through `run_quanta`: a compiled loop ends a quantum every 8 192 steps outside an
-/// attempt and every 1 024 inside one (the review's finding 1: compiled `InAttempt` code gains 2
-/// to 3 times only, D.3).
+/// scheduler's. Through `run_quanta`: a compiled loop's `run_for` ends every 8 192 steps outside an
+/// attempt, and every 1 024 inside one, where the scaled quantum runs as sub-quanta whose entries
+/// poll a family member's doom and turn (ADR-020 E.3's note).
 #[test]
-fn the_quantum_is_scaled_under_the_jit_outside_an_attempt_alone() {
+fn the_quantum_is_scaled_under_the_jit_in_sub_quanta_inside_an_attempt() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     if !region_available() {
         return;
@@ -1029,36 +1042,201 @@ fn the_quantum_is_scaled_under_the_jit_outside_an_attempt_alone() {
     mt_interp::jit::collect_stats(false);
 }
 
-/// The review of slice WS-J6, finding 1 (ADR-020 E.3's note): a family member's quantum stays the
-/// scheduler's under the JIT — a member begins in its attempt, so the family driver's inline
-/// quantum (`Executor::run_family_driver`) and every later one are 1 024 steps, and its doom and
-/// turn poll at `run_for`'s entry stays that far apart. G.5's operation inside a transaction,
-/// bodies of about 11 700 compiled steps: about 11 quantum ends an element (1 with the scale).
+/// Slice WS-J6b (ADR-020 E.3's note; ADR-018 G.4): a family member polls its doom and turn every
+/// 1 024 steps and passes the scheduler every 8 192 under the JIT — a member begins in its
+/// attempt, and its scaled quantum, the family driver's inline one (`Executor::run_family_driver`)
+/// as every later one, runs as sub-quanta of 1 024 steps, each a `run_for` whose entry polls,
+/// only the scaled quantum's end requeueing it. G.5's operation inside a transaction on one
+/// worker, its bodies of about the same time in both arms (L 800 compiled, about 11 700 steps; L
+/// 80 interpreted, about 1 170): at least 6 budget exits a member (442 for 40), and as many picks
+/// with the JIT as without it (123 for 40 in both arms). With the scheduler asked at every
+/// sub-quantum's end, as before slice WS-J6b, 522 picks; with one `run_for` of 8 192 steps inside
+/// the attempt, as WS-J6's first form had it, 40 budget exits.
 #[test]
-fn a_family_members_quantum_stays_the_schedulers_under_the_jit() {
+fn a_family_member_polls_every_1024_steps_and_meets_the_scheduler_every_8192() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     if !region_available() {
         return;
     }
     const K: u64 = 40;
-    const L: u64 = 800;
-    let doit = format!(
-        "Transaction atomic: [ ((1 to: {K}) asArray parallelCollect: [ :j | | var acc | acc := 0. \
-         1 to: {L} do: [ :i | acc := acc + (i * 2) ]. acc ]) inject: 0 into: [ :a :b | a + b ] ]"
-    );
+    let doit = |l: u64| {
+        format!(
+            "Transaction atomic: [ ((1 to: {K}) asArray parallelCollect: [ :j | | var acc | acc := \
+             0. 1 to: {l} do: [ :i | acc := acc + (i * 2) ]. acc ]) inject: 0 into: [ :a :b | a + \
+             b ] ]"
+        )
+    };
     mt_interp::jit::collect_stats(true);
-    let (answer, _, t) = counted(JIT_ON, &doit);
+    let (off_answer, off, _) = counted(JIT_OFF, &doit(80));
+    let (answer, on, t) = counted(JIT_ON, &doit(800));
     mt_interp::jit::collect_stats(false);
-    assert_eq!(answer, (K * L * (L + 1)).to_string());
+    assert_eq!(off_answer, (K * 80 * 81).to_string());
+    assert_eq!(answer, (K * 800 * 801).to_string());
     assert!(
         t.attempt_entries > K,
         "the members ran compiled InAttempt code: {t:?}"
     );
     let exits = budget_exits(&t);
     assert!(
-        exits >= 6 * K,
-        "a member's quantum is the scheduler's: {exits} budget exits for {K} members of about \
-         11 700 steps, {t:?}"
+        exits >= 6 * K && on <= off + K / 4,
+        "a member's run_for every 1 024 steps, the scheduler every 8 192: {exits} budget exits and \
+         {on} picks with the JIT ({off} without) for {K} members, {t:?}"
+    );
+}
+
+/// Slice WS-J6b (ADR-011 A.2; ADR-030A D.3): inside an attempt too the run-on bound counts the
+/// scheduler's quanta, each sub-quantum as 1, so a transaction alone on its worker returns to the
+/// executor's loop every 64 × 1 024 steps with the JIT as without it: as many picks in both arms
+/// (60; 8 with the JIT when a scaled quantum counts as 1).
+#[test]
+fn the_run_on_bound_inside_an_attempt_is_the_same_in_steps_under_the_jit() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let doit = "Transaction atomic: [ | var x | x := 0. 1 to: 300000 do: [ :i | x := x + 1 ]. x ]";
+    mt_interp::jit::collect_stats(true);
+    let (off_answer, off, _) = counted(JIT_OFF, doit);
+    let (on_answer, on, t) = counted(JIT_ON, doit);
+    mt_interp::jit::collect_stats(false);
+    assert_eq!(on_answer, off_answer);
+    assert!(
+        t.attempt_entries > 10,
+        "compiled InAttempt code ran the loop: {t:?}"
+    );
+    assert!(
+        off >= 16 && on.abs_diff(off) <= 2,
+        "picks with the JIT {on} against {off} without: the bound in steps is the same"
+    );
+}
+
+/// Slice WS-J6b: an explicit `Processor yield` inside an attempt spends fewer steps than its
+/// sub-quantum's budget, so it ends the scaled quantum and goes to the scheduler as without the
+/// JIT — a sub-quantum goes on without it only where it spent its budget. A transaction yields 200
+/// times beside a future whose loop keeps it runnable (`Scheduler::may_run_on` false): each yield
+/// is a pick of the other process, 451 picks in all (123 when a sub-quantum goes on after a yield
+/// too).
+#[test]
+fn an_explicit_yield_inside_an_attempt_goes_to_the_scheduler() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let doit = "| b var n | n := 0. b := [ | var x | x := 0. 1 to: 400000 do: [ :i | x := x + 1 ]. \
+                x ] future. Transaction atomic: [ 1 to: 200 do: [ :i | n := n + 1. Processor \
+                yield ] ]. n + b value";
+    mt_interp::jit::collect_stats(true);
+    let (answer, picks, t) = counted(JIT_ON, doit);
+    mt_interp::jit::collect_stats(false);
+    assert_eq!(answer, "400200");
+    assert!(t.attempt_entries > 0, "compiled InAttempt code ran: {t:?}");
+    assert!(
+        picks >= 300,
+        "{picks} picks: each of the attempt's 200 yields goes to the scheduler"
+    );
+}
+
+/// The doom probe's record (slice WS-J6b's test): the steps of the member whose probe doomed its
+/// transaction, at the doom and at its last probe since, and its attempt's epoch.
+static DOOMED_AT: AtomicU64 = AtomicU64::new(u64::MAX);
+static DOOMED_EPOCH: AtomicU64 = AtomicU64::new(u64::MAX);
+static LAST_PROBE: AtomicU64 = AtomicU64::new(0);
+
+/// `Transaction class >> isActive` with a probe: the first family member that sends it dooms its
+/// transaction, as a conflict on another worker would (ADR-020 E.3), without noticing — its
+/// steps recorded —, and every later send of that member's attempt records its steps.
+fn doom_probe(
+    interp: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    if let Some(link) = process.attempt.as_deref().and_then(|a| a.member.as_ref()) {
+        if DOOMED_AT.load(Ordering::Relaxed) == u64::MAX {
+            assert!(link.family.root.doom(None), "the probe dooms first");
+            DOOMED_AT.store(process.steps, Ordering::Relaxed);
+            DOOMED_EPOCH.store(process.epoch, Ordering::Relaxed);
+        } else if process.epoch == DOOMED_EPOCH.load(Ordering::Relaxed) {
+            LAST_PROBE.store(process.steps, Ordering::Relaxed);
+        }
+    }
+    Ok(PrimResult::Return(interp.boolean(process.txn.is_some())))
+}
+
+/// [`registry`] with `transactionIsActive` probed ([`doom_probe`]), its rows in the same order.
+fn probed_registry() -> PrimitiveRegistry {
+    let tx: Vec<PrimitiveEntry> = mt_tx::PRIMITIVES
+        .iter()
+        .map(|e| PrimitiveEntry {
+            name: e.name,
+            effect: e.effect,
+            tx: e.tx,
+            fun: if e.name == "transactionIsActive" {
+                doom_probe
+            } else {
+                e.fun
+            },
+            fun_in_attempt: e.fun_in_attempt,
+            fun_speculative: e.fun_speculative,
+            implemented: e.implemented,
+        })
+        .collect();
+    let tx: &'static [PrimitiveEntry] = Box::leak(tx.into_boxed_slice());
+    PrimitiveRegistry::with(&[
+        mt_interp::primitives::PRIMITIVES,
+        mt_facilities::PRIMITIVES,
+        tx,
+    ])
+}
+
+/// Slice WS-J6b (ADR-020 E.3 and its note): a family member whose transaction is doomed while it
+/// runs abandons within 1 024 steps of the doom — at the next sub-quantum's entry, its poll —,
+/// although the scaled quantum it runs in is 8 192 steps. The doom comes from the member's own
+/// send of a probed primitive ([`doom_probe`]), at a step the test knows, near the start of the
+/// family driver's inline quantum (step 21); the member runs on, its sends and loops never looking
+/// at the doom, until its poll (1 000 steps later; 8 160 with one `run_for` of 8 192 steps inside
+/// the attempt, as WS-J6's first form had it). The transaction then retries, undoomed, and
+/// answers.
+#[test]
+fn a_doomed_member_is_abandoned_within_1024_steps() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    const K: u64 = 4;
+    const L: u64 = 3000;
+    DOOMED_AT.store(u64::MAX, Ordering::Relaxed);
+    DOOMED_EPOCH.store(u64::MAX, Ordering::Relaxed);
+    LAST_PROBE.store(0, Ordering::Relaxed);
+    let doit = format!(
+        "Transaction atomic: [ ((1 to: {K}) asArray parallelCollect: [ :j | | var acc | acc := 0. \
+         1 to: {L} do: [ :i | Transaction isActive ifTrue: [ acc := acc + (i * 2) ] ]. acc ]) \
+         inject: 0 into: [ :a :b | a + b ] ]"
+    );
+    let mut session = open_with_registry(
+        Mode::Parallel { workers: 1 },
+        JIT_ON,
+        mt_jit::REGION_BYTES,
+        probed_registry(),
+    );
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let answer = session.eval(&doit);
+    let t = mt_interp::jit::take_totals();
+    mt_interp::jit::collect_stats(false);
+    assert_eq!(answer, (K * L * (L + 1)).to_string());
+    assert!(
+        t.attempt_entries > K,
+        "the members ran compiled InAttempt code: {t:?}"
+    );
+    let doomed = DOOMED_AT.load(Ordering::Relaxed);
+    let last = LAST_PROBE.load(Ordering::Relaxed);
+    assert!(doomed != u64::MAX, "a member sent the probe");
+    let after = last.saturating_sub(doomed);
+    assert!(
+        (512..=1024 + 64).contains(&after),
+        "the doomed member ran {after} steps after its doom (at step {doomed}): its poll comes at \
+         most 1 024 steps after it, and nothing before it noticed"
     );
 }
 

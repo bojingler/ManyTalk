@@ -214,9 +214,10 @@ const PARALLEL_IDLE_SLICE: Duration = Duration::from_millis(2);
 
 /// Parallel mode: most consecutive quanta a process runs on without returning to the loop
 /// (`Scheduler::may_run_on`), counted in the scheduler's quanta: a quantum the JIT scales counts
-/// as its scale (`run_quanta`; ADR-036 B.3 as amended by slice WS-J6), so that the bound in steps,
-/// 64 times 1 024, is the same with the JIT on — the loop's timers, retirement and a host's
-/// deadline come round as often in steps as without it.
+/// as its scale, and each of its sub-quanta inside an attempt as 1 (`run_quanta`; ADR-036 B.3 as
+/// amended by slices WS-J6 and WS-J6b), so that the bound in steps, 64 times 1 024, is the same
+/// with the JIT on — the loop's timers, retirement and a host's deadline come round as often in
+/// steps as without it.
 const RUN_ON_QUANTA: u32 = 64;
 
 /// How a run ended for the process a host waits on.
@@ -742,8 +743,14 @@ impl<'vm> Executor<'vm> {
 
     /// Runs `process` for a quantum and — in parallel mode, while nothing else waits for this
     /// worker (`Scheduler::may_run_on`) — for up to `quanta` of the scheduler's quanta in all, a
-    /// quantum the JIT scales counting as its scale ([`quantum_scale_for`]; ADR-036 B.3 as
-    /// amended by slice WS-J6): requeueing it would only expose it to a thief (ADR-011 A.2).
+    /// quantum the JIT scales counting as its scale ([`quantum_scale`]; ADR-036 B.3 as amended by
+    /// slices WS-J6 and WS-J6b): requeueing it would only expose it to a thief (ADR-011 A.2).
+    /// Under the JIT a quantum inside a transaction's attempt runs as sub-quanta of the
+    /// scheduler's steps, each its own `run_for`, whose entry polls a family member's doom and
+    /// turn — at most 1 024 steps apart (ADR-020 E.3's note) —; a sub-quantum that spent its
+    /// budget goes on to the next without the scheduler while the attention word is clear, and
+    /// only the scaled quantum's end, or a yield before the budget's end (`processYield`), asks
+    /// `may_run_on`. Outside an attempt the scaled quantum is one `run_for`.
     /// Bounded in steps, so the loop's own checks (a host's budget and deadline, a pool worker's
     /// stop bit, timers, retirement) still come round. The attention word ends
     /// a quantum (ADR-011 A.2): the worker parks at the handshake with the process's caches
@@ -755,17 +762,29 @@ impl<'vm> Executor<'vm> {
     /// every run of a process passes here, a driver's inline invocations and a helper's or a
     /// helping owner's shells included.
     ///
-    /// [`quantum_scale_for`]: Self::quantum_scale_for
+    /// [`quantum_scale`]: Self::quantum_scale
     fn run_quanta(&mut self, process: &mut Box<Process>, quanta: u32) -> Step {
         let shell = process.kind.is_shell();
         self.sched.publish_run(self.worker, process.pid, shell);
+        // ADR-036 B.3 as amended by slices WS-J6 and WS-J6b (ADR-018 G.4): under the JIT a
+        // quantum is `JIT_QUANTUM_SCALE` of the scheduler's. `ran` counts the scheduler's quanta
+        // run, against `quanta` (the run-on bound in steps, as without the JIT); `part` what is
+        // left of the current scaled quantum. `ran + part` is a multiple of `scale` whenever
+        // `part` is refilled, so a run takes at most `quanta` of the scheduler's quanta. With a
+        // scale of 1 — the JIT off, the reference executor, Level 0 — `part` is 0 after every
+        // quantum, and the loop is the scheduler's quantum at a time.
+        let scale = self.quantum_scale();
         let mut ran = 0u32;
+        let mut part = 0u32;
         loop {
-            // ADR-036 B.3 as amended by slice WS-J6 (ADR-018 G.4): under the JIT a quantum
-            // outside an attempt is `JIT_QUANTUM_SCALE` times the scheduler's steps; inside one,
-            // where compiled code gains 2 to 3 times only, the scheduler's (ADR-020 E.3's poll).
-            let scale = self.quantum_scale_for(process);
-            let quantum = self.sched.next_quantum().saturating_mul(scale);
+            if part == 0 {
+                part = scale;
+            }
+            // Outside an attempt the scaled quantum's rest in one `run_for`; inside one a
+            // sub-quantum of the scheduler's steps, whose `run_for` polls a family member's doom
+            // and turn at its entry (ADR-020 E.3's note: at most 1 024 steps apart).
+            let n = if process.txn.is_some() { 1 } else { part };
+            let quantum = self.sched.next_quantum().saturating_mul(n);
             let start = process.steps;
             let mut budget = quantum;
             let step = loop {
@@ -786,17 +805,22 @@ impl<'vm> Executor<'vm> {
                 }
                 break step;
             };
-            ran = ran.saturating_add(scale);
+            ran = ran.saturating_add(n);
+            part -= n;
             // ADR-032 E.7 (slice WS-R1P.3): the quantum's steps to the heap rule's clock, one
             // addition per quantum — counted where the heap's clock is steps, the reference
             // executor's (`HeapConfig::clock`); nothing otherwise.
             self.heap.add_steps(process.steps.saturating_sub(start));
-            if step == Step::Yield
-                && ran < quanta
-                && self.heap.attention() == 0
-                && self.sched.may_run_on(self.worker)
-            {
-                continue;
+            if step == Step::Yield && self.heap.attention() == 0 {
+                // Slice WS-J6b: the scaled quantum's next sub-quantum, without the scheduler,
+                // where this one spent its budget — a `processYield` spends fewer steps and goes
+                // to the run-on test below, as does the scaled quantum's end.
+                if part > 0 && process.steps.saturating_sub(start) >= u64::from(quantum) {
+                    continue;
+                }
+                if ran < quanta && self.sched.may_run_on(self.worker) {
+                    continue;
+                }
             }
             // ADR-028 B.7 (slice WS-L2.1; the re-check's finding 17): where the pick would end in a
             // yield, a chain of broader Level 0 holding a buffered write is resolved first — the
@@ -2141,36 +2165,20 @@ impl<'vm> Executor<'vm> {
         !matches!(self.sched.mode(), mt_sched::Mode::Reference { .. })
     }
 
-    /// The factor `run_quanta` gives the scheduler's quantum of a process outside a transaction's
-    /// attempt (ADR-036 B.3 as amended by slice WS-J6; ADR-018 G.4):
-    /// [`crate::jit::JIT_QUANTUM_SCALE`] while the session's JIT is on ([`crate::World::jit`], a
-    /// region made), outside Level 0 (which runs no compiled code, ADR-036 D.4 (b)), under the
-    /// parallel executor; 1 otherwise — the reference executor's seeded quanta, the JIT off and
-    /// Level 0 keep the scheduler's. One relaxed load per quantum with the JIT off, beside
-    /// `run_for`'s own test of the flag. [`quantum_scale_for`](Self::quantum_scale_for) is the
-    /// factor of a given process.
+    /// The scheduler's quanta `run_quanta` makes one quantum of (ADR-036 B.3 as amended by slices
+    /// WS-J6 and WS-J6b; ADR-018 G.4): [`crate::jit::JIT_QUANTUM_SCALE`] while the session's JIT
+    /// is on ([`crate::World::jit`], a region made), outside Level 0 (which runs no compiled code,
+    /// ADR-036 D.4 (b)), under the parallel executor; 1 otherwise — the reference executor's
+    /// seeded quanta, the JIT off and Level 0 keep the scheduler's. Outside a transaction's
+    /// attempt the scaled quantum is one `run_for`; inside one it is as many sub-quanta of the
+    /// scheduler's steps, each a `run_for` whose entry polls a family member's doom and turn
+    /// (`Interpreter::poll_member`; ADR-020 E.3's note: at most 1 024 steps apart), and only the
+    /// scaled quantum's end goes to the scheduler. Read once a run: one relaxed load with the JIT
+    /// off, beside `run_for`'s own test of the flag.
     #[inline]
     pub fn quantum_scale(&self) -> u32 {
         if self.interp.world.jit() && !self.interp.world.level0() && self.is_parallel() {
             crate::jit::JIT_QUANTUM_SCALE
-        } else {
-            1
-        }
-    }
-
-    /// The factor `run_quanta` gives the scheduler's quantum of `process` (slice WS-J6, the
-    /// review's finding 1): [`quantum_scale`](Self::quantum_scale) while it runs outside a
-    /// transaction's attempt (`Process.txn` unset), 1 inside one. Compiled `InAttempt` code gains
-    /// about 2 to 3 times only (ADR-036 D.3, WS-J3b3's readings), below the scale's premise, and
-    /// a family member polls its doom and its turn once per quantum (ADR-020 E.3's note,
-    /// `Interpreter::poll_member`): its polls stay at most the scheduler's quantum apart under
-    /// the JIT. A member begins in its attempt (`Interpreter::begin_member`, at its
-    /// materialisation), so the family driver's inline quantum is the scheduler's too; a process
-    /// that begins an attempt mid-quantum runs that quantum's rest in it.
-    #[inline]
-    pub fn quantum_scale_for(&self, process: &Process) -> u32 {
-        if process.txn.is_none() {
-            self.quantum_scale()
         } else {
             1
         }
