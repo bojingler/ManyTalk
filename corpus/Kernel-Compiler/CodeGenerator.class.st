@@ -42,8 +42,8 @@ the generator's own errors: an undeclared variable (#undeclaredVariable), a dupl
 argument, an unknown effect category, two primitives, a category that contradicts the primitive
 table's — ScopeAnalyser primitiveEffectOf:, the VM's registry, which is also where a declaration
 without effect: gets its category), a resource limit (#limit: 65535 slots or literals, a jump beyond 65535 bytes), a
-literal without a heap representation (#unsupportedLiteral: a scaled decimal, which the Rust lowering
-refuses with the same words), and the verifier's rejection of the generated code (#verifier, a defect
+literal the Rust lowering refuses (#unsupportedLiteral: a scaled decimal written with a radix or an
+exponent, refused with the lowering's words), and the verifier's rejection of the generated code (#verifier, a defect
 of mine). After a method compiled, the first binding violation of ADR-012 §2 is reported (BindingRules
 firstViolation), as Compiler::compile_method reports it, so the earlier errors come first. PolicyRules
 remains the standalone oracle of the same rules for the front end's tests.
@@ -173,8 +173,9 @@ CodeGenerator >> policy: aRule problem: aString at: aNode [
 
 { #category : #errors }
 CodeGenerator >> unsupportedLiteral: aLiteralNode [
-	"A scaled decimal has no heap representation: the lowering's words (LowerError::UnsupportedLiteral)."
-	^ self compileError: #unsupportedLiteral problem: 'the literal ' , aLiteralNode text , ' has no heap representation yet' at: aLiteralNode
+	"A scaled decimal the lowering cannot build, one written with a radix or an exponent: the
+	lowering's words (LowerError::UnsupportedLiteral)."
+	^ self compileError: #unsupportedLiteral problem: 'the scaled decimal ' , aLiteralNode text , ' is not decimal digits with a scale within the SmallInteger range' at: aLiteralNode
 ]
 
 { #category : #'entry points' }
@@ -358,11 +359,12 @@ CodeGenerator >> debugTextOf: aNode [
 { #category : #literals }
 CodeGenerator >> literalValueOf: aNode [
 	"The value a literal node puts in a literal frame (codegen::convert_literal): a read-only
-	Array for a literal array, else the node's value; a scaled decimal is refused."
+	Array for a literal array, else the node's value; a scaled decimal the lowering refuses is
+	refused."
 	aNode isLiteralArrayNode ifTrue: [
 		self checkArrayLiteral: aNode.
 		^ aNode literalValue ].
-	aNode kind == #scaledDecimal ifTrue: [ ^ self unsupportedLiteral: aNode ].
+	(aNode kind == #scaledDecimal and: [ aNode value isNil ]) ifTrue: [ ^ self unsupportedLiteral: aNode ].
 	^ aNode value
 ]
 
@@ -371,7 +373,7 @@ CodeGenerator >> checkArrayLiteral: aLiteralArrayNode [
 	aLiteralArrayNode elements do: [ :each |
 		each isLiteralArrayNode
 			ifTrue: [ self checkArrayLiteral: each ]
-			ifFalse: [ each kind == #scaledDecimal ifTrue: [ self unsupportedLiteral: each ] ] ]
+			ifFalse: [ (each kind == #scaledDecimal and: [ each value isNil ]) ifTrue: [ self unsupportedLiteral: each ] ] ]
 ]
 
 { #category : #literals }
@@ -951,7 +953,7 @@ CodeGenerator >> literal: aLiteralNode [
 	kind == #nil ifTrue: [ self emit: #pushNil. ^ #value ].
 	kind == #true ifTrue: [ self emit: #pushTrue. ^ #value ].
 	kind == #false ifTrue: [ self emit: #pushFalse. ^ #value ].
-	kind == #scaledDecimal ifTrue: [ ^ self unsupportedLiteral: aLiteralNode ].
+	(kind == #scaledDecimal and: [ aLiteralNode value isNil ]) ifTrue: [ ^ self unsupportedLiteral: aLiteralNode ].
 	self emit: #pushLiteral a: (self literalIndexOf: aLiteralNode value key: (self keyOfLiteralNode: aLiteralNode) at: aLiteralNode).
 	^ #value
 ]

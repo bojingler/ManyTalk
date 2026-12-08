@@ -371,34 +371,37 @@ An implementation need not expose exceptional-domain installation to application
 
 #### 1.8.4 The baseline numeric domain
 
-The baseline provides one exceptional domain for numbers. It admits integers, fractions, and IEEE 754 binary64 floating-point values, and it treats signed zero, NaNs, and exactness as follows.
+The baseline provides one exceptional domain for numbers. It admits integers, fractions, scaled decimals, and IEEE 754 binary64 floating-point values, and it treats signed zero, NaNs, and exactness as follows.
 
-**Representations.** Each number has one representation of each admitted kind. An integer has one integer representation, whatever its magnitude. A fraction is in lowest terms with a positive denominator. Integer division answers an integer when the division is exact, while `Fraction numerator:denominator:` may construct a fraction with denominator 1, a representation of its own (§1.5). A floating-point value is its binary64 datum, and every NaN has one canonical NaN representation.
+**Representations.** Each number has one representation of each admitted kind. An integer has one integer representation, whatever its magnitude. A fraction is in lowest terms with a positive denominator. Integer division answers an integer when the division is exact, while `Fraction numerator:denominator:` may construct a fraction with denominator 1, a representation of its own (§1.5). A scaled decimal is an exact rational in lowest terms with a positive denominator together with its scale, a non-negative integer counting the fraction digits it prints: `1.50s2` has the value `3/2` and the scale 2. The scale belongs to the representation, not to the value. A floating-point value is its binary64 datum, and every NaN has one canonical NaN representation.
 
 **Equality.**
 
 | Values | Rule |
 |---|---|
 | Finite numbers | `=` when their exact rational values are equal: `1 = 1.0`, `(1/2) = 0.5`, and `1 = (Fraction numerator: 1 denominator: 1)` are true; `(1/3) = 0.3333333333333333` is false |
+| Scaled decimals | `=` by exact rational value, whatever the scale: `0s2 = 0`, `1.5s1 = (3/2)`, `1.5s1 = 1.5`, and `1.5s1 = 1.50s2` are true |
 | Zero | `-0.0 = 0.0` and `0.0 = 0` |
 | Infinities | each infinity is `=` to itself and to no other number |
 | NaN | every NaN is `=` to every NaN and to no other number |
 
 These rules make `=` reflexive, symmetric, and transitive across all admitted representations.
 
-**Hashing.** `hash` is derived from the exact rational value of a finite number, and from the kind of a special value (positive infinity, negative infinity, or NaN), so that `=` numbers have equal hashes: `1 hash = 1.0 hash`, `(1/2) hash = 0.5 hash`, and `0 hash = -0.0 hash`.
+**Hashing.** `hash` is derived from the exact rational value of a finite number, and from the kind of a special value (positive infinity, negative infinity, or NaN), so that `=` numbers have equal hashes: `1 hash = 1.0 hash`, `(1/2) hash = 0.5 hash`, `0 hash = -0.0 hash`, and `1.5s1 hash = (3/2) hash`. A scaled decimal's scale does not contribute.
 
-**Representation identity** (§1.1) keeps apart what equality identifies across kinds and signs: `1 == 1.0`, `1 == (Fraction numerator: 1 denominator: 1)`, and `0.0 == -0.0` are false; `1 == 1`, `(1/2) == (1/2)`, and `Float nan == Float nan` are true.
+**Representation identity** (§1.1) keeps apart what equality identifies across kinds, scales, and signs: `1 == 1.0`, `1 == (Fraction numerator: 1 denominator: 1)`, `1.5s1 == (3/2)`, `1.5s1 == 1.50s2`, and `0.0 == -0.0` are false; `1 == 1`, `(1/2) == (1/2)`, `1.5s1 == 1.5s1`, and `Float nan == Float nan` are true. A scaled decimal keeps its class and scale under the class-sensitive operations of §1.5: `1.5s1 printString` is `'1.5s1'`.
 
 **Ordering.** `<`, `<=`, `>`, `>=`, `max:`, and `min:` follow one total order of the domain that is consistent with `=`:
 
-- finite numbers are ordered by their exact rational values, so `(1/3) > 0.3333333333333333`;
+- finite numbers are ordered by their exact rational values, so `(1/3) > 0.3333333333333333` and `1.5s1 < 2`;
 - negative infinity is below every finite number, and positive infinity above every finite number;
 - every NaN is above every other number and equal to every NaN.
 
 For any two numbers, exactly one of `a < b`, `a = b`, and `b < a` holds. `-0.0 < 0.0` is false because the two are equal.
 
 IEEE 754 comparison remains available through the protocol of §1.5.
+
+**Admission of scaled decimals.** Scaled decimals joined the domain by a compatible revision (§1.8.3; revision of 2026-12-08): integers, fractions, and floating-point values keep the equality, hashes, and order they had, and a scaled decimal compares with each of them by the rules above.
 
 ### 1.9 Construction and completion
 
@@ -8373,6 +8376,9 @@ Conformance testing must cover combinations, including:
 - NaN reflexivity of `=` and hash consistency for `-0.0`/`0.0`;
 - representation identity of values: `1 == 1.0` and `0.0 == -0.0` false, separately constructed values with identical representations `==`, and a value `==` to its transferred or reconstructed copy;
 - the total numeric order: exact comparison of fractions and floating-point values, infinities against integers beyond the floating-point range, NaN above every number, and `max:` and `min:` consistent with it;
+- scaled decimals equal to the integers, fractions, and floating-point values of the same exact value whatever their scale (`0s2 = 0`, `1.5s1 = (3/2)`, `1.5s1 = 1.5`, `1.5s1 = 1.50s2`), while `1.5s1 == (3/2)` is false and `1.5s1 printString` is `'1.5s1'`;
+- equal numbers of all four kinds hashing alike, so that a hashed collection given `0`, `0s2`, and `0.0` holds one member;
+- scaled decimals in the total numeric order against integers, fractions, floating-point values, the infinities, and NaN, exactly one of `a < b`, `a = b`, and `b < a` holding across kinds;
 - identity hash observed inside a speculative attempt, then validated at acceptance;
 - borrow revocation racing an in-flight speculative access;
 - observing a cancelled future; observing a scope handle before `join`;

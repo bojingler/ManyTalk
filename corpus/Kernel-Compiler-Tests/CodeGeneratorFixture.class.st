@@ -7,8 +7,8 @@ instanceCount — behind the sixteen runtime slots of a class object, so the cla
 receiver variable 16 where the harness's synthetic class reads 0. The sources are the golden
 sources but where the corpus differs from the harness: the package compiles under #immutable, so
 the classic cases that reassign a temporary declare it var (the bytecode of a var cell is the
-classic cell's); the fixture's own name replaces the global Point; the literals method leaves out
-the two scaled decimals, which have no heap representation; the ADR-012 cases whose selectors
+classic cell's); the fixture's own name replaces the global Point (the literals method holds the
+two scaled decimals since slice WS-L1a2); the ADR-012 cases whose selectors
 repeat earlier ones are renamed (sumSquaresTo:), and four are left out: the three whose binding a
 closure captures in a re-executed inlined block (compiled as ordinary sends) and the one with an
 initialised binding in an inlined block (reset on every entry) — the corpus is a fixed point of
@@ -71,7 +71,7 @@ CodeGeneratorFixture >> chain [
 
 { #category : #golden }
 CodeGeneratorFixture >> literals [
-	^ { 42. -7. 16rFF. 1e3. 3.14. 1.5e-3. 2r1.1e2. 'str''ing'. #sym. #at:put:. #+. #'with space'. $a. $ . #(1 $b 'c' #d #(e f) #[1 2] nil true false foo:bar: +). #[1 2 255]. nil. true. false }
+	^ { 42. -7. 16rFF. 1e3. 3.14. 1.5e-3. 2r1.1e2. 1.5s2. 3s. 'str''ing'. #sym. #at:put:. #+. #'with space'. $a. $ . #(1 $b 'c' #d #(e f) #[1 2] nil true false foo:bar: +). #[1 2 255]. nil. true. false }
 ]
 
 { #category : #golden }

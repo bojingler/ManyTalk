@@ -401,10 +401,12 @@ fn search_symbols(
 }
 
 /// The privileged value classes for `mt_values`, from the well-known classes; `None` when any
-/// is missing.
-pub fn known_classes(interp: &Interpreter) -> Option<mt_values::KnownClasses> {
+/// is missing. `ScaledDecimal`, which has no well-known position (the administrator's decision
+/// D175 changed no runtime layout), is the global `ScaledDecimal`, kept only when its descriptor
+/// is in the numeric domain (`KnownClasses::admit_scaled_decimal`).
+pub fn known_classes(heap: &Heap, interp: &Interpreter) -> Option<mt_values::KnownClasses> {
     use well_known_classes as w;
-    Some(mt_values::KnownClasses {
+    let known = mt_values::KnownClasses {
         value_descriptor: interp.well_known_class(w::VALUE_DESCRIPTOR)?,
         array: interp.well_known_class(w::ARRAY)?,
         symbol: interp.well_known_class(w::SYMBOL)?,
@@ -415,7 +417,9 @@ pub fn known_classes(interp: &Interpreter) -> Option<mt_values::KnownClasses> {
         float: interp.well_known_class(w::FLOAT)?,
         fraction: interp.well_known_class(w::FRACTION)?,
         character: interp.well_known_class(w::CHARACTER)?,
-    })
+        scaled_decimal: None,
+    };
+    Some(known.admit_scaled_decimal(heap, interp.global_class(heap, "ScaledDecimal")))
 }
 
 /// Resolves the class indices of the well-known classes from the special-objects array (each

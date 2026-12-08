@@ -9234,3 +9234,24 @@ about 100 iterations where 0.7.0's took 50, and the operation follows L on both 
 own binary reads 4.28× at 100 iterations (5.92× at 50). 5× stays the target of the tuning round.
 `tools/baseline_check.py`'s contract item 7 applies 2.5× to a section whose heading opens with
 ManyTalk 0.8 and 5× to any other (ADR-036's notes of the slice).
+
+## Implementation notes of slice WS-L1a2 (scaled-decimal literals in both compilers, 2026-12-08)
+
+*2026-12-08 10:37.* The administrator's decision D175 gave scaled decimals a heap representation,
+the corpus's `ScaledDecimal` (`Kernel-Numbers`; ADR-001's note of the day), so the refusals the
+notes above record for them are lifted. The Rust lowering builds a completed `ScaledDecimal` for
+`1.50s2`, `1s2`, `-3.25s2`, `3s` (`mt_boot::lower::scaled_decimal_value`: the mantissa's exact
+value, the scale the greater of the written one and the fraction digits, ANSI §3.4.6.1), and
+`live::code_classes` hands the class to the run-time paths (`compilerCompile`, doits).
+`NumberParts >> scaledDecimalValue` builds the same value in the image, `Parser` puts it in the
+`LiteralNode`, `CodeGenerator` carries it in the literal frame — two spellings of one value, equal
+but of different scales, keep two slots, the key being the source text — and `Number class >>
+readFrom:` reads it. The kind `#unsupportedLiteral` stays for a scaled decimal written with a radix
+or an exponent (`16r1Fs2`), which the lowering refuses with the words `the scaled decimal 16r1Fs2
+is not decimal digits with a scale within the SmallInteger range`; `MethodCompiler` still names
+the method for it, as `LiveError::Lower` does. `Recompiler` compares a `ScaledDecimal` literal by
+representation identity, its scale too. `golden.rs` drops its case "literals of every kind without
+the scaled decimals", and `to_smalltalk.py` prints `1.5s2` as `1.50s2` and `3s` as `3s0`, so
+`CodeGeneratorTest` reproduces every golden case (58) and `CodeGeneratorFixture >> literals` holds
+the two scaled decimals; `testScaledDecimalsAreRefused` became `testScaledDecimalLiterals`.
+

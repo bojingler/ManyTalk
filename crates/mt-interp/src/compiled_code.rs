@@ -564,10 +564,37 @@ fn literal_from_heap(
     {
         return plan_literal(interp, heap, &plan, oop);
     }
+    if let Some(literal) = scaled_decimal_literal(interp, heap, oop) {
+        return literal;
+    }
     Err(format!(
         "an unexpected literal: a {}",
         interp.class_name_of(heap, oop)
     ))
+}
+
+/// A completed `ScaledDecimal` of a literal frame or a model as `Literal::ScaledDecimal` (slice
+/// WS-L1a2; the administrator's decision D175): its text the digits at its scale, as the image
+/// prints it (`Number::scaled_decimal_text`, `1.50s2`), which the lowering reads back to the same
+/// value and scale. One whose value has more fraction digits than its scale has no literal text
+/// and is refused. `None` for anything that is no `ScaledDecimal`.
+fn scaled_decimal_literal(
+    interp: &Interpreter,
+    heap: &Heap,
+    oop: Oop,
+) -> Option<Converted<Literal>> {
+    let number = interp.numeric_values(heap)?.number_of(heap, oop)?;
+    let mt_values::Number::ScaledDecimal(_, scale) = &number else {
+        return None;
+    };
+    Some(
+        match (number.scaled_decimal_text(), u32::try_from(*scale)) {
+            (Some(text), Ok(scale)) => Ok(Literal::ScaledDecimal { text, scale }),
+            _ => {
+                Err("a scaled-decimal literal with more fraction digits than its scale".to_string())
+            }
+        },
+    )
 }
 
 /// A `CapturePlan` value of a literal frame as `Literal::CapturePlan` (ADR-022 J row 3; slice
@@ -1142,6 +1169,9 @@ fn literal_from_model(
         && plan.is(interp, heap, oop)
     {
         return plan_literal(interp, heap, plan, oop);
+    }
+    if let Some(literal) = scaled_decimal_literal(interp, heap, oop) {
+        return literal;
     }
     Err(format!(
         "an unexpected literal in the model: a {}",

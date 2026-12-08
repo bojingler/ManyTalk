@@ -180,6 +180,12 @@ Fraction >> adaptToFraction: aFraction andSend: aSelector [
 	^ self error: 'fraction coercion failed for ', aSelector printString
 ]
 
+{ #category : #coercing }
+Fraction >> adaptToScaledDecimal: aScaledDecimal andSend: aSelector [
+	"aScaledDecimal aSelector self: the receiver takes the ScaledDecimal's scale (D175)."
+	^ aScaledDecimal perform: aSelector with: (self asScaledDecimal: aScaledDecimal scale)
+]
+
 { #category : #printing }
 Fraction >> printOn: aStream base: base [
 	aStream nextPut: $(.

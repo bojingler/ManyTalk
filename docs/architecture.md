@@ -28,6 +28,7 @@ mt-ledger              admission records (children, endpoints, actors; lease and
                        minimal failure representation, settlement walkers
 mt-values              descriptors, equality domains, completion, semantic =/hash,
                        == as representation identity, the numeric domain's total order
+                       (integers, fractions, scaled decimals, floats; §1.8.4)
 mt-heap                shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake, IdTable, image I/O
                        the parallel copy and its copy threads, the heap rule, the count-up (ADR-032);
                        the tag census; the weak policy, the ephemeron fixpoint and the ephemeron
@@ -1972,7 +1973,7 @@ escape-schema descriptors, code-modification epoch), the heap and the symbol tab
 image carries the compiler's front end as kernel code mirroring the Rust crates class by class:
 `Scanner` (the token classes of `mt_syntax::lexer` over the UTF-8 bytes of the source, with
 `NumberParts` converting numeric literals exactly — a decimal float to the same binary64 the Rust
-parser gives it), `Parser` (the permissive grammar of `mt_syntax::parser` into a `ProgramNode`
+parser gives it, a scaled decimal to the same `ScaledDecimal` the lowering builds), `Parser` (the permissive grammar of `mt_syntax::parser` into a `ProgramNode`
 tree — `MethodNode`, `DoItNode`, `SequenceNode`, `ReturnNode`, `AssignmentNode`, `SendNode`,
 `CascadeNode`, `BlockNode`, `LiteralNode`, `LiteralArrayNode`, `BraceArrayNode`, `VariableNode`,
 `TemporaryNode` with its ADR-012 form, `PragmaNode` — whose nodes carry Rust-style byte spans and

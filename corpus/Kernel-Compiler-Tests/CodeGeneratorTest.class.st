@@ -10,10 +10,9 @@ whose context declares the forms has LocalCache local, DynamicCurrent dynamic, O
 localTally local, a standard-form case the same names as constants), the model's printString
 compared line for line with tests/golden/methods.txt. The expected texts are the golden file's but
 where a model differs from the Rust compiler's by construction: a numeric literal prints its value,
-as a heap method holds it (16rFF is 255, 1e3 is 1000, 1.5e-3 is 0.0015, 2r1.1e2 is 6.0 — literal
-sharing still follows the source text), and the case with scaled decimals, which have no heap
-representation (the generator refuses them with the lowering's words, testScaledDecimalsAreRefused),
-is replaced by golden.rs's case without them. The four F.1 shortcuts — a local class variable read
+as a heap method holds it (16rFF is 255, 1e3 is 1000, 1.5e-3 is 0.0015, 2r1.1e2 is 6.0, and since
+slice WS-L1a2 the scaled decimal 1.5s2 is 1.50s2 and 3s is 3s0 — literal sharing still follows the
+source text; testScaledDecimalLiterals). The four F.1 shortcuts — a local class variable read
 and stored, a dynamic one read, a once one read and stored in value position, a local class-side
 instance variable — print character for character as the Rust compiler's desugaring, each beside
 its standard form, and initializeDeclaredBindings compiles its stores plain (slice WS-B6.3); the
@@ -28,8 +27,8 @@ exclusions, the reset of inlined cells, slot kinds, doits and class sides, primi
 literal sharing, the capture-plan literals of ADR-022 J row 3, maxStack, odd inputs) to the same
 synthetic contexts. The installed leg compiles every method of
 CodeGeneratorFixture — the golden methods as the corpus can hold them: under the package's #immutable
-policy, with var where the classic cases reassign, the fixture's own class in place of Point, the
-scaled decimals left out — and compares each model with the method manytalk build installed through
+policy, with var where the classic cases reassign, the fixture's own class in place of Point — and
+compares each model with the method manytalk build installed through
 the reflection primitives: the header, the bytecodes, the temps, the literals entry by entry and the
 blocks with their manifests (Recompiler compare:with:), and the two disassemblies character for
 character."
@@ -206,17 +205,30 @@ CodeGeneratorTest >> testGoldenDoIts [
 ]
 
 { #category : #tests }
-CodeGeneratorTest >> testScaledDecimalsAreRefused [
-	"A scaled decimal has no heap representation: the generator refuses it with the words of the
-	lowering that refuses it after the Rust compiler (LowerError::UnsupportedLiteral)."
-	| error |
+CodeGeneratorTest >> testScaledDecimalLiterals [
+	"A scaled decimal is a literal of its own (the administrator's decision D175): the literal
+	frame holds the ScaledDecimal the Rust lowering builds, and two spellings of one value, equal
+	but of different scales, keep two slots (the key is the source text), as in a literal array.
+	One written with a radix, which the lowering cannot build, is refused with the lowering's words
+	(LowerError::UnsupportedLiteral)."
+	| model literals error |
+	model := (CodeGenerator context: (self goldenContext: #instance forms: true) policy: #classic)
+		compileMethod: (Parser parseMethod: 'literals ^ { 1.5s2. 1.50s2. 3s. -3.25s2. #(1.5s1 2s) }').
+	literals := model literals select: [ :each | each isNumber or: [ each isArray ] ].
+	self assert: 5 equals: literals size.
+	self assert: (literals copyFrom: 1 to: 4) asArray equals: { 3 / 2. 3 / 2. 3. -13 / 4 }.
+	self assert: ((literals copyFrom: 1 to: 4) collect: [ :each | each printString ]) asArray
+		equals: #('1.50s2' '1.50s2' '3s0' '-3.25s2').
+	self assert: ((literals copyFrom: 1 to: 4) allSatisfy: [ :each | each class == ScaledDecimal ]).
+	self assert: ((literals at: 5) collect: [ :each | each printString ]) asArray equals: #('1.5s1' '2s0').
 	error := [ (CodeGenerator context: (self goldenContext: #instance forms: true) policy: #classic)
-			compileMethod: (Parser parseMethod: 'literals ^ { 1. 1.5s2. 3s }') ]
+			compileMethod: (Parser parseMethod: 'literals ^ { 1. 16r1Fs2. 3s }') ]
 		on: CompileError do: [ :e | e return: e ].
 	self assert: (error isKindOf: CompileError).
 	self assert: error kind equals: #unsupportedLiteral.
-	self assert: error messageText equals: '1:17: the literal 1.5s2 has no heap representation yet'.
-	self assert: (error excerptIn: 'literals ^ { 1. 1.5s2. 3s }') equals: '1.5s2'
+	self assert: error messageText
+		equals: '1:17: the scaled decimal 16r1Fs2 is not decimal digits with a scale within the SmallInteger range'.
+	self assert: (error excerptIn: 'literals ^ { 1. 16r1Fs2. 3s }') equals: '16r1Fs2'
 ]
 
 { #category : #tests }
@@ -546,8 +558,7 @@ CodeGeneratorTest >> testMaxStackIsTight [
 
 { #category : #tests }
 CodeGeneratorTest >> testOddButLegalInputsCompileAndVerify [
-	"semantics.rs odd_but_legal_inputs_compile_and_verify, but for its scaled decimal 1.5s2, which
-	the in-image generator refuses as the lowering does (testScaledDecimalsAreRefused)."
+	"semantics.rs odd_but_legal_inputs_compile_and_verify."
 	#('foo ^ [ ] value' 'foo ^ [ :a | ] value: 1' 'foo [ ] repeat' 'foo [ ^ 1 ] repeat' 'foo [ ^ 1 ] whileTrue'
 		'foo [ ^ 1 ] whileTrue: [ 2 ]' 'foo [ true ] whileTrue: [ ^ 2 ]' 'foo ^ true ifTrue: [ ^ 1 ] ifFalse: [ 2 ]'
 		'foo ^ true ifTrue: [ 1 ] ifFalse: [ ^ 2 ]' 'foo true ifTrue: [ ^ 1 ] ifFalse: [ ^ 2 ]. self bar'
@@ -557,7 +568,7 @@ CodeGeneratorTest >> testOddButLegalInputsCompileAndVerify [
 		'foo ^ (true ifTrue: [ ^ 3 ]) to: 4 do: [ :i | i ]' 'foo ^ true and: [ ^ 1 ]' 'foo ^ true or: [ ^ 1 ]'
 		'foo ^ [ [ [ ^ 1 ] ] ]' 'foo ^ [ :a | [ :b | [ :c | a + b + c ] ] ]' 'foo | var a | ^ [ a := [ a ] ]'
 		'foo ^ #(1 2 3) , #[1 2] , ''x'' , #x' 'foo ^ thisContext yourself; printString' 'foo ^ super yourself; printString'
-		'foo ^ self foo; bar; baz: [ :e | e ]' 'foo ^ 1e100 + 2r1010 + 16rFF + -3' 'foo ^ 100000000000000000000000'
+		'foo ^ self foo; bar; baz: [ :e | e ]' 'foo ^ 1e100 + 2r1010 + 16rFF + 1.5s2 + -3' 'foo ^ 100000000000000000000000'
 		'foo | var a var b var c var d var e var f var g var h | ^ { a. b. c. d. e. f. g. h }'
 		'foo | a := 1 b := (a + 1) c := [ :x | x + b ] d := { a. b } | ^ c value: d size') do: [ :source |
 			self deny: (self compile: source) bytecodes isEmpty description: source ]
@@ -791,6 +802,168 @@ CodeGeneratorTest >> golden5 [
 
 { #category : #'golden cases' }
 CodeGeneratorTest >> golden6 [
+	^ { 'literals of every kind in a large brace array'. #classic. #instance.
+		'literals ^ { 42. -7. 16rFF. 1e3. 3.14. 1.5e-3. 2r1.1e2. 1.5s2. 3s. ''str''''ing''. #sym. #at:put:. #+. #''with space''. $a. $ . #(1 $b ''c'' #d #(e f) #[1 2] nil true false foo:bar: +). #[1 2 255]. nil. true. false }'.
+		'method Point>>literals
+  arguments 0 temporaries 0 max-stack 4
+  literals
+    0 Array (global)
+    1 21
+    2 #new:
+    3 1
+    4 42
+    5 #at:put:
+    6 2
+    7 -7
+    8 3
+    9 255
+    10 4
+    11 1000
+    12 5
+    13 3.14
+    14 6
+    15 0.0015
+    16 7
+    17 6.0
+    18 8
+    19 1.50s2
+    20 9
+    21 3s0
+    22 10
+    23 ''str''''ing''
+    24 11
+    25 #sym
+    26 12
+    27 13
+    28 #+
+    29 14
+    30 #''with space''
+    31 15
+    32 $a
+    33 16
+    34 Character space
+    35 17
+    36 #(1 $b ''c'' #d #(#e #f) #[1 2] nil true false #foo:bar: #+)
+    37 18
+    38 #[1 2 255]
+    39 19
+    40 20
+  code
+        0 pushGlobal 0                        ; Array (global)
+        2 pushLiteral 1                       ; 21
+        4 send 2 1                            ; #new:
+        7 dup
+        8 pushLiteral 3                       ; 1
+       10 pushLiteral 4                       ; 42
+       12 send 5 2                            ; #at:put:
+       15 pop
+       16 dup
+       17 pushLiteral 6                       ; 2
+       19 pushLiteral 7                       ; -7
+       21 send 5 2                            ; #at:put:
+       24 pop
+       25 dup
+       26 pushLiteral 8                       ; 3
+       28 pushLiteral 9                       ; 255
+       30 send 5 2                            ; #at:put:
+       33 pop
+       34 dup
+       35 pushLiteral 10                      ; 4
+       37 pushLiteral 11                      ; 1000
+       39 send 5 2                            ; #at:put:
+       42 pop
+       43 dup
+       44 pushLiteral 12                      ; 5
+       46 pushLiteral 13                      ; 3.14
+       48 send 5 2                            ; #at:put:
+       51 pop
+       52 dup
+       53 pushLiteral 14                      ; 6
+       55 pushLiteral 15                      ; 0.0015
+       57 send 5 2                            ; #at:put:
+       60 pop
+       61 dup
+       62 pushLiteral 16                      ; 7
+       64 pushLiteral 17                      ; 6.0
+       66 send 5 2                            ; #at:put:
+       69 pop
+       70 dup
+       71 pushLiteral 18                      ; 8
+       73 pushLiteral 19                      ; 1.50s2
+       75 send 5 2                            ; #at:put:
+       78 pop
+       79 dup
+       80 pushLiteral 20                      ; 9
+       82 pushLiteral 21                      ; 3s0
+       84 send 5 2                            ; #at:put:
+       87 pop
+       88 dup
+       89 pushLiteral 22                      ; 10
+       91 pushLiteral 23                      ; ''str''''ing''
+       93 send 5 2                            ; #at:put:
+       96 pop
+       97 dup
+       98 pushLiteral 24                      ; 11
+      100 pushLiteral 25                      ; #sym
+      102 send 5 2                            ; #at:put:
+      105 pop
+      106 dup
+      107 pushLiteral 26                      ; 12
+      109 pushLiteral 5                       ; #at:put:
+      111 send 5 2                            ; #at:put:
+      114 pop
+      115 dup
+      116 pushLiteral 27                      ; 13
+      118 pushLiteral 28                      ; #+
+      120 send 5 2                            ; #at:put:
+      123 pop
+      124 dup
+      125 pushLiteral 29                      ; 14
+      127 pushLiteral 30                      ; #''with space''
+      129 send 5 2                            ; #at:put:
+      132 pop
+      133 dup
+      134 pushLiteral 31                      ; 15
+      136 pushLiteral 32                      ; $a
+      138 send 5 2                            ; #at:put:
+      141 pop
+      142 dup
+      143 pushLiteral 33                      ; 16
+      145 pushLiteral 34                      ; Character space
+      147 send 5 2                            ; #at:put:
+      150 pop
+      151 dup
+      152 pushLiteral 35                      ; 17
+      154 pushLiteral 36                      ; #(1 $b ''c'' #d #(#e #f) #[1 2] nil true false #foo:bar: #+)
+      156 send 5 2                            ; #at:put:
+      159 pop
+      160 dup
+      161 pushLiteral 37                      ; 18
+      163 pushLiteral 38                      ; #[1 2 255]
+      165 send 5 2                            ; #at:put:
+      168 pop
+      169 dup
+      170 pushLiteral 39                      ; 19
+      172 pushNil
+      173 send 5 2                            ; #at:put:
+      176 pop
+      177 dup
+      178 pushLiteral 40                      ; 20
+      180 pushTrue
+      181 send 5 2                            ; #at:put:
+      184 pop
+      185 dup
+      186 pushLiteral 1                       ; 21
+      188 pushFalse
+      189 send 5 2                            ; #at:put:
+      192 pop
+      193 returnMethod
+'.
+		true }
+]
+
+{ #category : #'golden cases' }
+CodeGeneratorTest >> golden7 [
 	^ { 'brace arrays up to six elements'. #classic. #instance.
 		'braces ^ { {}. { 1 }. { 1. 2. 3. 4. 5. 6 } }'.
 		'method Point>>braces
@@ -829,7 +1002,7 @@ CodeGeneratorTest >> golden6 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden7 [
+CodeGeneratorTest >> golden8 [
 	^ { 'cascade'. #classic. #instance.
 		'cascade Transcript show: ''a''; cr; show: ''b''. ^ self'.
 		'method Point>>cascade
@@ -859,7 +1032,7 @@ CodeGeneratorTest >> golden7 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden8 [
+CodeGeneratorTest >> golden9 [
 	^ { 'cascade to super'. #classic. #instance.
 		'superCascade super foo; bar: 1. ^ self'.
 		'method Point>>superCascade
@@ -883,7 +1056,7 @@ CodeGeneratorTest >> golden8 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden9 [
+CodeGeneratorTest >> golden10 [
 	^ { 'super send'. #classic. #instance.
 		'printOn: aStream super printOn: aStream. aStream nextPutAll: '' point'''.
 		'method Point>>printOn:
@@ -909,7 +1082,7 @@ CodeGeneratorTest >> golden9 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden10 [
+CodeGeneratorTest >> golden11 [
 	^ { 'ifTrue: statements with returns'. #classic. #instance.
 		'sign x > 0 ifTrue: [ ^ 1 ]. x < 0 ifTrue: [ ^ -1 ]. ^ 0'.
 		'method Point>>sign
@@ -942,7 +1115,7 @@ CodeGeneratorTest >> golden10 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden11 [
+CodeGeneratorTest >> golden12 [
 	^ { 'conditional forms as values'. #classic. #instance.
 		'logic: a with: b | r | r := a ifTrue: [ 1 ] ifFalse: [ 2 ]. r := a ifFalse: [ 3 ] ifTrue: [ 4 ]. r := a ifFalse: [ 5 ]. r := a and: [ b ]. r := a or: [ b ]. ^ r'.
 		'method Point>>logic:with:
@@ -992,7 +1165,7 @@ CodeGeneratorTest >> golden11 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden12 [
+CodeGeneratorTest >> golden13 [
 	^ { 'both arms return'. #classic. #instance.
 		'diverge: a a ifTrue: [ ^ 1 ] ifFalse: [ ^ 2 ]'.
 		'method Point>>diverge:
@@ -1015,7 +1188,7 @@ CodeGeneratorTest >> golden12 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden13 [
+CodeGeneratorTest >> golden14 [
 	^ { 'inlined block temporaries and a closure inside inlined code'. #classic. #instance.
 		'nested: a ^ a ifTrue: [ | t | t := 1. t ifNil: [ 2 ] ] ifFalse: [ 3 ]'.
 		'method Point>>nested:
@@ -1052,7 +1225,7 @@ CodeGeneratorTest >> golden13 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden14 [
+CodeGeneratorTest >> golden15 [
 	^ { 'while loops and repeat'. #classic. #instance.
 		'loops | i | i := 0. [ i < 10 ] whileTrue: [ i := i + 1 ]. [ i = 0 ] whileFalse: [ i := i - 1 ]. [ i := i + 1. i < 5 ] whileTrue. [ i := i - 1. i = 0 ] whileFalse. [ i := i + 1. i > 100 ifTrue: [ ^ i ] ] repeat'.
 		'method Point>>loops
@@ -1131,7 +1304,7 @@ CodeGeneratorTest >> golden14 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden15 [
+CodeGeneratorTest >> golden16 [
 	^ { 'to:do: with expression and literal limits'. #classic. #instance.
 		'sumTo: n | sum | sum := 0. 1 to: n do: [ :i | sum := sum + i ]. 1 to: 10 do: [ :i | | t | t := i. sum := sum - t ]. ^ sum'.
 		'method Point>>sumTo:
@@ -1191,7 +1364,7 @@ CodeGeneratorTest >> golden15 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden16 [
+CodeGeneratorTest >> golden17 [
 	^ { 'to:do: whose loop variable is captured is a real send'. #classic. #instance.
 		'collectBlocks | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | blocks add: [ i ] ]. ^ blocks'.
 		'method Point>>collectBlocks
@@ -1239,7 +1412,7 @@ CodeGeneratorTest >> golden16 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden17 [
+CodeGeneratorTest >> golden18 [
 	^ { 'binding blocks of every arity'. #classic. #instance.
 		'bindings | r | r := [ :a | a + 1 ] value: 2. r := [ :a :b | a + b ] value: r value: 3. r := [ :a :b :c | a + b + c ] value: 1 value: 2 value: 3. r := [ :a :b :c :d | a + b + c + d ] value: 1 value: 2 value: 3 value: 4. r := [ 42 ] value. r := [ :a :b | a - b ] valueWithArguments: #(10 3). ^ r'.
 		'method Point>>bindings
@@ -1312,7 +1485,7 @@ CodeGeneratorTest >> golden17 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden18 [
+CodeGeneratorTest >> golden19 [
 	^ { 'binding blocks inside a loop: captured parameter is a real send'. #classic. #instance.
 		'bindingInLoop | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | [ :j | blocks add: [ j ] ] value: i. [ :k | blocks add: k ] value: i ]. ^ blocks'.
 		'method Point>>bindingInLoop
@@ -1379,7 +1552,7 @@ CodeGeneratorTest >> golden18 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden19 [
+CodeGeneratorTest >> golden20 [
 	^ { 'binding block parameter captured by a closure outside a loop'. #classic. #instance.
 		'bindingCaptured ^ [ :input | [ Point evaluate: input ] ] value: self computeInput'.
 		'method Point>>bindingCaptured
@@ -1410,7 +1583,7 @@ CodeGeneratorTest >> golden19 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden20 [
+CodeGeneratorTest >> golden21 [
 	^ { 'control messages that are not inlined'. #classic. #instance.
 		'notInlined: aBlock | r | r := aBlock value. r := x ifTrue: aBlock. r := aBlock whileTrue: [ 1 ]. r := [ :a | a ] value. r := [ 1 ] value: 2. r := x ifTrue: [ :a | a ]. r := [ :a | a ] valueWithArguments: { 1 }. ^ r'.
 		'method Point>>notInlined:
@@ -1507,7 +1680,7 @@ CodeGeneratorTest >> golden20 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden21 [
+CodeGeneratorTest >> golden22 [
 	^ { 'nested closures with outer access two levels out and a non-local return'. #classic. #instance.
 		'search: aCollection | found | found := nil. aCollection do: [ :each | each isNil ifFalse: [ aCollection do: [ :inner | inner = each ifTrue: [ found := inner. ^ found ] ] ] ]. ^ found'.
 		'method Point>>search:
@@ -1564,7 +1737,7 @@ CodeGeneratorTest >> golden21 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden22 [
+CodeGeneratorTest >> golden23 [
 	^ { 'thisContext'. #classic. #instance.
 		'context ^ thisContext'.
 		'method Point>>context
@@ -1578,7 +1751,7 @@ CodeGeneratorTest >> golden22 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden23 [
+CodeGeneratorTest >> golden24 [
 	^ { 'thisContext inside an inlined block is the method frame'. #classic. #instance.
 		'contextInlined ^ true ifTrue: [ thisContext ] ifFalse: [ nil ]'.
 		'method Point>>contextInlined
@@ -1596,7 +1769,7 @@ CodeGeneratorTest >> golden23 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden24 [
+CodeGeneratorTest >> golden25 [
 	^ { 'class variables and globals'. #classic. #instance.
 		'registry Registry isNil ifTrue: [ Registry := Smalltalk new ]. Default := Registry. ^ Registry'.
 		'method Point>>registry
@@ -1626,7 +1799,7 @@ CodeGeneratorTest >> golden24 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden25 [
+CodeGeneratorTest >> golden26 [
 	^ { 'empty block'. #classic. #instance.
 		'emptyBlock ^ [ ]'.
 		'method Point>>emptyBlock
@@ -1648,7 +1821,7 @@ CodeGeneratorTest >> golden25 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden26 [
+CodeGeneratorTest >> golden27 [
 	^ { 'block with arguments and temporaries using self'. #classic. #instance.
 		'adder ^ [ :a :b | | sum | sum := a + b. self note: sum. sum ]'.
 		'method Point>>adder
@@ -1680,7 +1853,7 @@ CodeGeneratorTest >> golden26 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden27 [
+CodeGeneratorTest >> golden28 [
 	^ { 'repeat as the last statement'. #classic. #instance.
 		'forever [ self step ] repeat'.
 		'method Point>>forever
@@ -1699,7 +1872,7 @@ CodeGeneratorTest >> golden27 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden28 [
+CodeGeneratorTest >> golden29 [
 	^ { 'class-side constructor'. #classic. #class.
 		'x: ax y: ay ^ self basicNew setX: ax y: ay'.
 		'method Point class>>x:y:
@@ -1720,7 +1893,7 @@ CodeGeneratorTest >> golden28 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden29 [
+CodeGeneratorTest >> golden30 [
 	^ { 'class-side instance variable'. #classic. #class.
 		'count instanceCount := (instanceCount ifNil: [ 0 ]) + 1. ^ instanceCount'.
 		'method Point class>>count
@@ -1751,7 +1924,7 @@ CodeGeneratorTest >> golden29 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden30 [
+CodeGeneratorTest >> golden31 [
 	^ { 'primitive with effect from the table'. #classic. #instance.
 		'basicAt: index <primitive: #basicAt module: #Kernel> ^ self primitiveFailed'.
 		'method Point>>basicAt:
@@ -1769,7 +1942,7 @@ CodeGeneratorTest >> golden30 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden31 [
+CodeGeneratorTest >> golden32 [
 	^ { 'primitive with declared effect, error variable and another pragma'. #classic. #instance.
 		'foo <primitive: #foo effect: #external error: ec> <conforms: ''F-1.2-003''> ec ifNotNil: [ ^ self error: ec ]. ^ nil'.
 		'method Point>>foo
@@ -1802,7 +1975,7 @@ CodeGeneratorTest >> golden31 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden32 [
+CodeGeneratorTest >> golden33 [
 	^ { 'unclassified primitive'. #classic. #instance.
 		'bar <primitive: ''bar'' module: ''Mod''> ^ nil'.
 		'method Point>>bar
@@ -1817,7 +1990,7 @@ CodeGeneratorTest >> golden32 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden33 [
+CodeGeneratorTest >> golden34 [
 	^ { 'doit answering its last expression'. #classic. #doit.
 		'| a | a := 3 + 4. a * 2'.
 		'method Point>>DoIt
@@ -1841,7 +2014,7 @@ CodeGeneratorTest >> golden33 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden34 [
+CodeGeneratorTest >> golden35 [
 	^ { 'doit with explicit return'. #classic. #doit.
 		'^ Transcript'.
 		'method Point>>DoIt
@@ -1856,7 +2029,7 @@ CodeGeneratorTest >> golden34 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden35 [
+CodeGeneratorTest >> golden36 [
 	^ { 'empty doit'. #classic. #doit.
 		''.
 		'method Point>>DoIt
@@ -1870,7 +2043,7 @@ CodeGeneratorTest >> golden35 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden36 [
+CodeGeneratorTest >> golden37 [
 	^ { 'ADR-012 assign-once temporary bound by its statement'. #immutable. #instance.
 		'setX: ax y: ay | old | old := x. x := ax. y := ay. ^ old'.
 		'method Point>>setX:y:
@@ -1891,7 +2064,7 @@ CodeGeneratorTest >> golden36 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden37 [
+CodeGeneratorTest >> golden38 [
 	^ { 'ADR-012 initialised binding and a var cell'. #immutable. #instance.
 		'count: n | total := 0 var sum | sum := total. 1 to: n do: [ :i | sum := sum + i ]. ^ sum'.
 		'method Point>>count:
@@ -1931,7 +2104,7 @@ CodeGeneratorTest >> golden37 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden38 [
+CodeGeneratorTest >> golden39 [
 	^ { 'ADR-012 captured temporary is an immutable binding'. #immutable. #instance.
 		'adder: n | k | k := n * 2. ^ [ :a | a + k ]'.
 		'method Point>>adder:
@@ -1962,7 +2135,7 @@ CodeGeneratorTest >> golden38 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden39 [
+CodeGeneratorTest >> golden40 [
 	^ { 'ADR-012 captured var cell is a mutable cell'. #immutable. #instance.
 		'counter | var n | n := 0. ^ [ n := n + 1 ]'.
 		'method Point>>counter
@@ -1992,7 +2165,7 @@ CodeGeneratorTest >> golden39 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden40 [
+CodeGeneratorTest >> golden41 [
 	^ { 'ADR-012 binding statement as the value of a block'. #immutable. #instance.
 		'last ^ [ :a | | t | t := a + 1 ]'.
 		'method Point>>last
@@ -2020,7 +2193,7 @@ CodeGeneratorTest >> golden40 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden41 [
+CodeGeneratorTest >> golden42 [
 	^ { 'ADR-012 inlined block bindings are reset and bound by popBindTemporary'. #immutable. #instance.
 		'nested: a ^ a ifTrue: [ | t | t := 1. t + 1 ] ifFalse: [ | u := 2 | u ]'.
 		'method Point>>nested:
@@ -2049,7 +2222,7 @@ CodeGeneratorTest >> golden41 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden42 [
+CodeGeneratorTest >> golden43 [
 	^ { 'ADR-012 to:do: body binding captured by a closure is a real send'. #immutable. #instance.
 		'collectBlocks | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | | t | t := i * 2. blocks add: [ t ] ]. ^ blocks'.
 		'method Point>>collectBlocks
@@ -2102,7 +2275,7 @@ CodeGeneratorTest >> golden42 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden43 [
+CodeGeneratorTest >> golden44 [
 	^ { 'ADR-012 while body binding captured by a closure is a real send'. #immutable. #instance.
 		'drain: q | out | out := OrderedCollection new. [ q isEmpty ] whileFalse: [ | e | e := q next. out add: [ e ] ]. ^ out'.
 		'method Point>>drain:
@@ -2161,7 +2334,7 @@ CodeGeneratorTest >> golden43 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden44 [
+CodeGeneratorTest >> golden45 [
 	^ { 'ADR-012 conditional inside a loop with a captured binding is a real send'. #immutable. #instance.
 		'keep: q | out | out := OrderedCollection new. [ q isEmpty ] whileFalse: [ q next > 0 ifTrue: [ | e | e := q next. out add: [ e ] ] ]. ^ out'.
 		'method Point>>keep:
@@ -2222,7 +2395,7 @@ CodeGeneratorTest >> golden44 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden45 [
+CodeGeneratorTest >> golden46 [
 	^ { 'ADR-012 loop body binding not captured stays inlined'. #immutable. #instance.
 		'sumTo: n | var sum | sum := 0. 1 to: n do: [ :i | | t | t := i * i. sum := sum + t ]. ^ sum'.
 		'method Point>>sumTo:
@@ -2266,7 +2439,7 @@ CodeGeneratorTest >> golden45 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden46 [
+CodeGeneratorTest >> golden47 [
 	^ { 'ADR-012 doit with a binding and a cell'. #immutable. #doit.
 		'| a var b | a := 3. b := a. b := b + 1. b'.
 		'method Point>>DoIt
@@ -2291,7 +2464,7 @@ CodeGeneratorTest >> golden46 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden47 [
+CodeGeneratorTest >> golden48 [
 	^ { 'ADR-021 F.1 local class variable read and store (shortcut)'. #immutable. #instance.
 		'fillAt: k put: v LocalCache at: k put: v. LocalCache := Dictionary new. ^ LocalCache'.
 		'method Point>>fillAt:put:
@@ -2324,7 +2497,7 @@ CodeGeneratorTest >> golden47 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden48 [
+CodeGeneratorTest >> golden49 [
 	^ { 'ADR-021 F.1 local class variable read and store (standard form)'. #immutable. #instance.
 		'fillAt: k put: v LocalCache value at: k put: v. LocalCache value: Dictionary new. ^ LocalCache value'.
 		'method Point>>fillAt:put:
@@ -2357,7 +2530,7 @@ CodeGeneratorTest >> golden48 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden49 [
+CodeGeneratorTest >> golden50 [
 	^ { 'ADR-021 F.1 dynamic class variable read (shortcut)'. #immutable. #instance.
 		'current ^ DynamicCurrent ifNil: [ 0 ]'.
 		'method Point>>current
@@ -2386,7 +2559,7 @@ CodeGeneratorTest >> golden49 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden50 [
+CodeGeneratorTest >> golden51 [
 	^ { 'ADR-021 F.1 dynamic class variable read (standard form)'. #immutable. #instance.
 		'current ^ DynamicCurrent value ifNil: [ 0 ]'.
 		'method Point>>current
@@ -2415,7 +2588,7 @@ CodeGeneratorTest >> golden50 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden51 [
+CodeGeneratorTest >> golden52 [
 	^ { 'ADR-021 F.1 once class variable read and store in value position (shortcut)'. #immutable. #instance.
 		'default ^ OnceDefault ifNil: [ OnceDefault := self ]'.
 		'method Point>>default
@@ -2447,7 +2620,7 @@ CodeGeneratorTest >> golden51 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden52 [
+CodeGeneratorTest >> golden53 [
 	^ { 'ADR-021 F.1 once class variable read and store in value position (standard form)'. #immutable. #instance.
 		'default ^ OnceDefault value ifNil: [ OnceDefault value: self ]'.
 		'method Point>>default
@@ -2479,7 +2652,7 @@ CodeGeneratorTest >> golden52 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden53 [
+CodeGeneratorTest >> golden54 [
 	^ { 'ADR-021 F.1 local class-side instance variable (shortcut)'. #classic. #class.
 		'bump localTally := (localTally ifNil: [ 0 ]) + 1. ^ localTally'.
 		'method Point class>>bump
@@ -2516,7 +2689,7 @@ CodeGeneratorTest >> golden53 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden54 [
+CodeGeneratorTest >> golden55 [
 	^ { 'ADR-021 F.1 local class-side instance variable (standard form)'. #classic. #class.
 		'bump localTally value: (localTally value ifNil: [ 0 ]) + 1. ^ localTally value'.
 		'method Point class>>bump
@@ -2553,7 +2726,7 @@ CodeGeneratorTest >> golden54 [
 ]
 
 { #category : #'golden cases' }
-CodeGeneratorTest >> golden55 [
+CodeGeneratorTest >> golden56 [
 	^ { 'ADR-021 F.1 initializeDeclaredBindings binds the facilities themselves'. #classic. #class.
 		'initializeDeclaredBindings LocalCache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable. DynamicCurrent := DynamicBinding default: nil. OnceDefault := WriteOnce rule: [ self new ] asSafeCallable. localTally := ProcessLocal default: nil'.
 		'method Point class>>initializeDeclaredBindings
@@ -2611,154 +2784,6 @@ CodeGeneratorTest >> golden55 [
           0 pushSelf
           1 send 0 0                            ; #new
           4 returnBlock
-'.
-		true }
-]
-
-{ #category : #'golden cases' }
-CodeGeneratorTest >> golden56 [
-	^ { 'literals of every kind without the scaled decimals'. #classic. #instance.
-		'literals ^ { 42. -7. 16rFF. 1e3. 3.14. 1.5e-3. 2r1.1e2. ''str''''ing''. #sym. #at:put:. #+. #''with space''. $a. $ . #(1 $b ''c'' #d #(e f) #[1 2] nil true false foo:bar: +). #[1 2 255]. nil. true. false }'.
-		'method Point>>literals
-  arguments 0 temporaries 0 max-stack 4
-  literals
-    0 Array (global)
-    1 19
-    2 #new:
-    3 1
-    4 42
-    5 #at:put:
-    6 2
-    7 -7
-    8 3
-    9 255
-    10 4
-    11 1000
-    12 5
-    13 3.14
-    14 6
-    15 0.0015
-    16 7
-    17 6.0
-    18 8
-    19 ''str''''ing''
-    20 9
-    21 #sym
-    22 10
-    23 11
-    24 #+
-    25 12
-    26 #''with space''
-    27 13
-    28 $a
-    29 14
-    30 Character space
-    31 15
-    32 #(1 $b ''c'' #d #(#e #f) #[1 2] nil true false #foo:bar: #+)
-    33 16
-    34 #[1 2 255]
-    35 17
-    36 18
-  code
-        0 pushGlobal 0                        ; Array (global)
-        2 pushLiteral 1                       ; 19
-        4 send 2 1                            ; #new:
-        7 dup
-        8 pushLiteral 3                       ; 1
-       10 pushLiteral 4                       ; 42
-       12 send 5 2                            ; #at:put:
-       15 pop
-       16 dup
-       17 pushLiteral 6                       ; 2
-       19 pushLiteral 7                       ; -7
-       21 send 5 2                            ; #at:put:
-       24 pop
-       25 dup
-       26 pushLiteral 8                       ; 3
-       28 pushLiteral 9                       ; 255
-       30 send 5 2                            ; #at:put:
-       33 pop
-       34 dup
-       35 pushLiteral 10                      ; 4
-       37 pushLiteral 11                      ; 1000
-       39 send 5 2                            ; #at:put:
-       42 pop
-       43 dup
-       44 pushLiteral 12                      ; 5
-       46 pushLiteral 13                      ; 3.14
-       48 send 5 2                            ; #at:put:
-       51 pop
-       52 dup
-       53 pushLiteral 14                      ; 6
-       55 pushLiteral 15                      ; 0.0015
-       57 send 5 2                            ; #at:put:
-       60 pop
-       61 dup
-       62 pushLiteral 16                      ; 7
-       64 pushLiteral 17                      ; 6.0
-       66 send 5 2                            ; #at:put:
-       69 pop
-       70 dup
-       71 pushLiteral 18                      ; 8
-       73 pushLiteral 19                      ; ''str''''ing''
-       75 send 5 2                            ; #at:put:
-       78 pop
-       79 dup
-       80 pushLiteral 20                      ; 9
-       82 pushLiteral 21                      ; #sym
-       84 send 5 2                            ; #at:put:
-       87 pop
-       88 dup
-       89 pushLiteral 22                      ; 10
-       91 pushLiteral 5                       ; #at:put:
-       93 send 5 2                            ; #at:put:
-       96 pop
-       97 dup
-       98 pushLiteral 23                      ; 11
-      100 pushLiteral 24                      ; #+
-      102 send 5 2                            ; #at:put:
-      105 pop
-      106 dup
-      107 pushLiteral 25                      ; 12
-      109 pushLiteral 26                      ; #''with space''
-      111 send 5 2                            ; #at:put:
-      114 pop
-      115 dup
-      116 pushLiteral 27                      ; 13
-      118 pushLiteral 28                      ; $a
-      120 send 5 2                            ; #at:put:
-      123 pop
-      124 dup
-      125 pushLiteral 29                      ; 14
-      127 pushLiteral 30                      ; Character space
-      129 send 5 2                            ; #at:put:
-      132 pop
-      133 dup
-      134 pushLiteral 31                      ; 15
-      136 pushLiteral 32                      ; #(1 $b ''c'' #d #(#e #f) #[1 2] nil true false #foo:bar: #+)
-      138 send 5 2                            ; #at:put:
-      141 pop
-      142 dup
-      143 pushLiteral 33                      ; 16
-      145 pushLiteral 34                      ; #[1 2 255]
-      147 send 5 2                            ; #at:put:
-      150 pop
-      151 dup
-      152 pushLiteral 35                      ; 17
-      154 pushNil
-      155 send 5 2                            ; #at:put:
-      158 pop
-      159 dup
-      160 pushLiteral 36                      ; 18
-      162 pushTrue
-      163 send 5 2                            ; #at:put:
-      166 pop
-      167 dup
-      168 pushLiteral 1                       ; 19
-      170 pushFalse
-      171 send 5 2                            ; #at:put:
-      174 pop
-      175 returnMethod
 '.
 		true }
 ]

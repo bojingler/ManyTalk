@@ -18,7 +18,7 @@ BindingRulesTest (every case of bindings.rs's tests under #immutable and #classi
 ManifestBuilderTest (semantics.rs's manifests, self references, non-local returns and slot kinds),
 BoundaryRulesTest (boundaries.rs's cases and manytalk lint's fixture, the same texts at the same
 places), CodeGeneratorTest (52 of golden.rs's 57 cases character for character — 56 since
-WS-B6.3, all but the scaled decimals' —, the
+WS-B6.3, all but the scaled decimals', and every one since WS-L1a2 —, the
 semantics suite's generator cases, and CodeGeneratorFixture's methods — the golden methods as the
 corpus holds them, on CodeGeneratorFixtureBase — recompiled and compared with the installed ones
 through the reflection primitives), BytecodeVerifierTest (mt_bytecode's verifier fixtures, each

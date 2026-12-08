@@ -371,6 +371,12 @@ Float >> adaptToFraction: aFraction andSend: aSelector [
 ]
 
 { #category : #coercing }
+Float >> adaptToScaledDecimal: aScaledDecimal andSend: aSelector [
+	"aScaledDecimal aSelector self: a Float makes the result a Float (D175)."
+	^ aScaledDecimal asFloat perform: aSelector with: self
+]
+
+{ #category : #coercing }
 Float >> adaptToFloat: aFloat andSend: aSelector [
 	^ self error: 'float coercion failed for ', aSelector printString
 ]

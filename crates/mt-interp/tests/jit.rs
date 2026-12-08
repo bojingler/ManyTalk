@@ -331,6 +331,20 @@ const DOITS: &[&str] = &[
     "(1 to: 20) inject: 0 into: [ :a :b | (a == b) | (a ~~ nil) ifTrue: [ a + b ] \
      ifFalse: [ a ] ]",
     "$a < $b and: [ ($a == $a) and: [ $a ~~ $b ] ]",
+    // ScaledDecimal in the numeric domain (D175, slice WS-L1a2): compiled code's special sends
+    // with a scaled-decimal operand leave the SmallInteger fast path for the helper's send and
+    // the method's `numberCompare`, `semanticEqual` and `semanticHash` primitives, and answer as
+    // the interpreter: the order, equality and hashing by exact value across the four kinds.
+    "| var n | n := 0. 1 to: 3000 do: [ :i | (i / 1000 asScaledDecimal: 2) < 1.5s1 ifTrue: [ n \
+     := n + 1 ] ]. n",
+    "| var n | n := 0. 1 to: 3000 do: [ :i | ((i \\\\ 7) asScaledDecimal: 2) = (i \\\\ 7) & \
+     (1.5s1 <= (i / 1000)) ifTrue: [ n := n + 1 ] ]. n",
+    "| s | s := Set new. 1 to: 3000 do: [ :i | s add: i \\\\ 5; add: (i \\\\ 5 \
+     asScaledDecimal: 2); add: (i \\\\ 5) asFloat ]. s size",
+    "| var x | x := 0s2. 1 to: 3000 do: [ :i | x := x + 0.01s2 ]. { x printString. x = 30. x \
+     == 30.00s2 }",
+    "{ 1.5s1 < 2. 2 > 1.5s1. 1.5 <= 1.5s1. (1 / 3) > 0.33s2. 1.5s1 < Float nan. 1.5s1 = (3 / \
+     2). 1.5s1 == (3 / 2). 1.5s1 printString }",
     // Inside attempts (ADR-036 D.3; slice WS-J3b1): the paths above in `InAttempt` code; the
     // attempt begun (`atomic:`, a mode switch) from compiled `Plain` code and committed; stores
     // into outer temporaries and older objects, undone by a rollback; `atomicNested:` layers; a

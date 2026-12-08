@@ -160,6 +160,9 @@ pub struct CoreClasses {
     pub fraction: Option<ClassIndex>,
     /// `Character` (`#character`, immediate).
     pub character: Option<ClassIndex>,
+    /// `ScaledDecimal` (`#numeric`; the administrator's decision D175), named by the corpus; no
+    /// well-known position.
+    pub scaled_decimal: Option<ClassIndex>,
 }
 
 impl CoreClasses {
@@ -176,6 +179,7 @@ impl CoreClasses {
             float: self.float.ok_or("Float")?,
             fraction: self.fraction.ok_or("Fraction")?,
             character: self.character.ok_or("Character")?,
+            scaled_decimal: self.scaled_decimal,
         })
     }
 }

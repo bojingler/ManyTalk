@@ -225,6 +225,8 @@ pub enum CompletionError {
     InvalidFloat,
     /// A Fraction is not a ratio of Integers in lowest terms with a positive denominator.
     InvalidFraction,
+    /// A ScaledDecimal is not such a ratio followed by a non-negative SmallInteger scale (D175).
+    InvalidScaledDecimal,
 }
 
 impl From<mt_heap::CompletionError> for CompletionError {
@@ -275,6 +277,10 @@ impl fmt::Display for CompletionError {
             CompletionError::InvalidFloat => f.write_str("a Float is exactly one word"),
             CompletionError::InvalidFraction => f.write_str(
                 "not a Fraction of Integers in lowest terms with a positive denominator",
+            ),
+            CompletionError::InvalidScaledDecimal => f.write_str(
+                "not a ScaledDecimal of Integers in lowest terms with a positive denominator \
+                 and a non-negative SmallInteger scale",
             ),
         }
     }

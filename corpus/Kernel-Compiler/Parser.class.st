@@ -672,15 +672,15 @@ Parser >> literal [
 
 { #category : #literals }
 Parser >> numberLiteral: aString start: aStart end: anEnd [
-	"The LiteralNode of a numeric literal's text (NumberParts::parse): an Integer, a Float, or a
-	scaled decimal kept as its text."
+	"The LiteralNode of a numeric literal's text (NumberParts::parse): an Integer, a Float or a
+	ScaledDecimal (nil for a scaled decimal the back end refuses)."
 	| parts literalKind |
 	parts := NumberParts parse: aString.
 	parts isNil ifTrue: [ ^ self parseError: 'invalid number ''' , aString , '''' from: aStart to: anEnd ].
 	literalKind := parts kind.
 	literalKind == #integer ifTrue: [ ^ LiteralNode kind: #integer value: parts integerValue text: aString start: aStart end: anEnd ].
 	literalKind == #float ifTrue: [ ^ LiteralNode kind: #float value: parts floatValue text: aString start: aStart end: anEnd ].
-	^ LiteralNode kind: #scaledDecimal value: nil text: aString start: aStart end: anEnd
+	^ LiteralNode kind: #scaledDecimal value: parts scaledDecimalValue text: aString start: aStart end: anEnd
 ]
 
 { #category : #literals }

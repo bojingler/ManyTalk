@@ -1408,7 +1408,7 @@ impl Interpreter {
         };
         interp.selectors = KnownSelectors::resolve(heap, &interp);
         interp.well_known = runtime::resolve_well_known(heap, &interp);
-        interp.known = runtime::known_classes(&interp);
+        interp.known = runtime::known_classes(heap, &interp);
         interp.resolve_outcome_symbols(heap);
         let mut actor_symbols = interp.actor_symbols;
         actor_symbols.resolve(heap, &interp);

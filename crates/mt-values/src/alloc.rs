@@ -117,8 +117,62 @@ impl Values {
         Ok(oop)
     }
 
-    /// The oop of any number: SmallInteger immediate, LargeInteger, Fraction or Float (see
-    /// [`Values::alloc_fraction`] for the Fraction precondition).
+    /// A completed ScaledDecimal holding the reduced `value` and `scale` (D175).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the known classes name no ScaledDecimal, when it has no descriptor yet, or
+    /// when `scale` exceeds the SmallInteger range: like [`Values::alloc_fraction`]'s, a caller's
+    /// error, not a runtime condition.
+    pub fn alloc_scaled_decimal(
+        &self,
+        heap: &mut Heap,
+        worker: WorkerId,
+        roots: &mut dyn Roots,
+        value: &Rational,
+        scale: u64,
+    ) -> Result<Oop, AllocError> {
+        let class = self
+            .known()
+            .scaled_decimal
+            .expect("the known classes name a ScaledDecimal");
+        let scale = i64::try_from(scale)
+            .ok()
+            .and_then(Oop::small_integer)
+            .expect("a scale within the SmallInteger range");
+        let mut parts = vec![Oop::NULL; 2];
+        parts[0] = self.alloc_integer(
+            heap,
+            worker,
+            &mut Pair(roots, &mut parts),
+            value.numerator(),
+        )?;
+        parts[1] = self.alloc_integer(
+            heap,
+            worker,
+            &mut Pair(roots, &mut parts),
+            value.denominator(),
+        )?;
+        let oop = heap.alloc(
+            worker,
+            &mut Pair(roots, &mut parts),
+            AllocRequest::pointers(class, 3)
+                .in_branch(Branch::Value)
+                .with_tag(CONSTRUCTION_TAG)
+                .in_class(AllocationClass::Application),
+        )?;
+        heap.set_slot(oop, 0, parts[0]);
+        heap.set_slot(oop, 1, parts[1]);
+        heap.set_slot(oop, 2, scale);
+        self.ctx()
+            .complete(heap, oop)
+            .expect("a reduced ScaledDecimal of completed Integers completes");
+        Ok(oop)
+    }
+
+    /// The oop of any number: SmallInteger immediate, LargeInteger, Fraction, ScaledDecimal or
+    /// Float (see [`Values::alloc_fraction`] and [`Values::alloc_scaled_decimal`] for their
+    /// preconditions).
     pub fn alloc_number(
         &self,
         heap: &mut Heap,
@@ -129,6 +183,9 @@ impl Values {
         match value {
             Number::Integer(i) => self.alloc_integer(heap, worker, roots, i),
             Number::Fraction(r) => self.alloc_fraction(heap, worker, roots, r),
+            Number::ScaledDecimal(r, scale) => {
+                self.alloc_scaled_decimal(heap, worker, roots, r, *scale)
+            }
             Number::Float(f) => self.alloc_float(heap, worker, roots, *f),
         }
     }

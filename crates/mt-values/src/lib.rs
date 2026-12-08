@@ -39,13 +39,15 @@
 //!   and the key contributions, all of which survive relocation and save/restore; it is cached
 //!   in the header at completion and never recomputed for a completed value (§1.7.5).
 //! - **The numeric domain is a canonical-key construction** ([`Number::exact`]): equality and
-//!   hashing of SmallInteger, LargeInteger, Fraction and Float go through the exact rational
-//!   (or the NaN / infinity kind), which makes the value laws hold across all four
-//!   representations at once (§1.8.2).
+//!   hashing of SmallInteger, LargeInteger, Fraction, ScaledDecimal and Float go through the
+//!   exact rational (or the NaN / infinity kind), which makes the value laws hold across every
+//!   representation at once (§1.8.2); a ScaledDecimal's scale is not part of the key (§1.8.4 as
+//!   the administrator's decision D175 revised it, a compatible revision under §1.8.3).
 //!
 //! The crate never allocates on the equality or hashing paths and performs no `unsafe`
-//! operation. Allocation (descriptors, large integers, floats, fractions, text) always goes
-//! through `Heap::allocator` with every oop the operation still needs registered as a root.
+//! operation. Allocation (descriptors, large integers, floats, fractions, scaled decimals,
+//! text) always goes through `Heap::allocator` with every oop the operation still needs
+//! registered as a root.
 //!
 //! # How the pieces fit
 //!
@@ -88,6 +90,12 @@ use mt_heap::{Heap, Roots, Visit};
 /// builder fills it from `mt_core::layout::well_known_classes`; tests from the classes they
 /// define. Membership in a privileged domain is decided by exact class index (subclassing
 /// confers none, §1.7.2).
+///
+/// `ScaledDecimal` has no well-known position (D175 changed no runtime layout): the builder
+/// names it from the corpus by name, as it names every class, and a loaded image's runtime finds
+/// it as the global `ScaledDecimal` — a binding the boot phase seals (ADR-014) — and keeps it
+/// only when its descriptor is in the numeric domain ([`KnownClasses::admit_scaled_decimal`]),
+/// which the declaration's validation grants no other class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KnownClasses {
     /// `ValueDescriptor`: the class of descriptor objects.
@@ -108,6 +116,9 @@ pub struct KnownClasses {
     pub float: ClassIndex,
     /// `Fraction` (`#numeric`, two pointer fields `numerator`, `denominator`).
     pub fraction: ClassIndex,
+    /// `ScaledDecimal` (`#numeric`, three pointer fields `numerator`, `denominator`, `scale`;
+    /// D175), when the corpus has it.
+    pub scaled_decimal: Option<ClassIndex>,
     /// `Character` (`#character`, immediate).
     pub character: ClassIndex,
 }
@@ -122,6 +133,7 @@ impl KnownClasses {
             self.fraction,
         ]
         .contains(&class)
+            || self.scaled_decimal == Some(class)
         {
             Some(PrivilegedDomain::Numeric)
         } else if class == self.string {
@@ -135,6 +147,37 @@ impl KnownClasses {
         } else {
             None
         }
+    }
+
+    /// These known classes with `candidate` as `ScaledDecimal` when the loaded `heap` declares it
+    /// a member of the numeric domain: its descriptor's domain is `#numeric` and it is none of
+    /// the other numeric classes. Declaring a class into a privileged domain is refused for
+    /// every class but the known one (§1.8.1), so a class passing this test is the one the image
+    /// was built with, whatever global names it; any other candidate, or none, leaves
+    /// `scaled_decimal` unset.
+    pub fn admit_scaled_decimal(mut self, heap: &Heap, candidate: Option<ClassIndex>) -> Self {
+        self.scaled_decimal = candidate.filter(|&class| {
+            ![
+                self.small_integer,
+                self.large_integer,
+                self.float,
+                self.fraction,
+            ]
+            .contains(&class)
+                && heap
+                    .classes()
+                    .get(class)
+                    .and_then(|r| r.descriptor)
+                    .is_some_and(|d| {
+                        Ctx {
+                            known: self,
+                            salt: 0,
+                        }
+                        .descriptor_domain(heap, d)
+                            == Some(DomainId::NUMERIC)
+                    })
+        });
+        self
     }
 
     /// The heap format a known privileged class's instances must have.

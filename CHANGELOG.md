@@ -53,6 +53,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   refused: seed it first (`Random seedDefault:`).
 - **`Point`** (`Kernel-Values`; D174 (7)): a value class made by `Number >> @` (`3@4`), equal and
   hashed by its coordinates, with `+ - * /`, `dist:` and the printString `3@4`.
+- **`ScaledDecimal` and its literal** (`Kernel-Numbers`; slice WS-L1a2; the administrator's
+  decision D175): ANSI's `<scaledDecimal>`, an exact rational in lowest terms with a scale, the
+  number of fraction digits it prints, and a fourth representation of the baseline numeric domain
+  (§1.8.4): equal, hashed and ordered by its exact value whatever its scale, so `0s2 = 0`,
+  `1.5s1 = (3/2)`, `1.5s1 = 1.5` and `1.5s1 = 1.50s2` with equal hashes, a `Set` given `0`, `0s2`
+  and `0.0` holds one member, and `1.5s1 < 2`; `1.5s1 == (3/2)` is false and `1.5s1 printString`
+  is `'1.5s1'`. The literals `1.50s2`, `1s2`, `-3.25s2`, `3s` and `1.25s` (ANSI §3.4.6.1: the scale
+  the greater of the written one and the fraction digits) compile on both compilers and read with
+  `Number readFrom:`; one written with a radix or an exponent is refused. Arithmetic is exact and
+  keeps the larger scale; an `Integer` or a `Fraction` takes the scale of the `ScaledDecimal`, a
+  `Float` makes the result a `Float`; `Number >> asScaledDecimal:` keeps the exact value;
+  printing rounds a half away from zero to the scale, in base 10 only. No runtime layout changed:
+  the runtime finds the class by its sealed global and admits it only with its `#numeric`
+  descriptor, and `mt-values` reads it as `Number::ScaledDecimal`.
 - Compatibility rows 42 to 49 (the audit's P3 to P10); rows 10 and 12 now `kernel`.
 - `docs/library-audit.md`, round L's audit (slice WS-L0; D168): the corpus against the public ANSI
   draft's protocols, selector by selector — 522 entries of 93 protocols, 291 present, 20 different
@@ -65,6 +79,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **The specification admits scaled decimals to the baseline numeric domain** (§1.8.4, a
+  compatible revision under §1.8.3; D175): integers, fractions and floating-point values keep
+  their equality, hashes and order, and a scaled decimal compares with each of them by its exact
+  value, its scale belonging to the representation. Three conformance rows, F-34.3-231 to
+  F-34.3-233: equality whatever the scale, equal numbers of all four kinds hashing alike, and the
+  total order across kinds.
 - **The parallel executor's quantum is longer in steps under the JIT, and about the same in time for
   code the JIT speeds up** (ADR-036 B.3 as amended, ADR-018 G.4, ADR-011 A.2, ADR-020 E.3; slices
   WS-J6 and WS-J6b). While a session's JIT is on, the quantum is 8 times the scheduler's 1 024

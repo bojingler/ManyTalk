@@ -560,7 +560,7 @@ on `MessageNotUnderstood class`.
 | `asFloatQ` | present (L1a) | one binary64 `Float`: answer `asFloat` (proposed row P7 for the globals) | L1a |
 | `asFraction` | present (L1a) | exact for a `Float`; an integer answers itself | L1a |
 | `asInteger` | different | `Integer`, `Number` (Kernel-Numbers); truncates, as Pharo and VisualWorks do; ANSI rounds (proposed row P3) | — |
-| `asScaledDecimal:` | missing | with `ScaledDecimal` (decision 1) | L1a |
+| `asScaledDecimal:` | present (L1a2) | `Number` (Kernel-Numbers); keeps the receiver's exact value, as Pharo and VisualWorks, where ANSI minimizes the difference at the scale (compatibility row 50) | L1a2 |
 | `ceiling` | present | `Integer`, `Number` (Kernel-Numbers) | — |
 | `floor` | present | `Integer`, `Number` (Kernel-Numbers) | — |
 | `fractionPart` | present | `Number`, `Float` (Kernel-Numbers) | — |
@@ -610,7 +610,7 @@ on `MessageNotUnderstood class`.
 |---|---|---|---|
 | `allMask:` | present (L1a) | — | L1a |
 | `anyMask:` | present (L1a) | — | L1a |
-| `asScaledDecimal:` | missing | with `ScaledDecimal` (decision 1) | L1a |
+| `asScaledDecimal:` | present (L1a2) | `Number` (Kernel-Numbers); the argument's scale, `3 asScaledDecimal: 2` printing `3.00s2`, as Pharo and VisualWorks, where ANSI's refinement gives the scale 0 (compatibility row 50) | L1a2 |
 | `bitAnd:` | present | `Integer` (Kernel-Numbers) | — |
 | `bitAt:` | present | `Integer` (Kernel-Numbers) | — |
 | `bitAt:put:` | present (L1a) | — | L1a |
@@ -632,7 +632,7 @@ on `MessageNotUnderstood class`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `scale` | missing | no `ScaledDecimal`; the scanner reads `1.5s2`, the lowering refuses it (decision 1) | L1a |
+| `scale` | present (L1a2) | `ScaledDecimal` (Kernel-Numbers; decision 1, D175), with ANSI's `<number>` and the literal `1.50s2` | L1a2 |
 
 **5.6.7 `<Float>`** — 14 messages: 7 present, 0 different, 7 missing. Checked on `Float`.
 
@@ -1694,6 +1694,18 @@ own (`exceptionEnclosingSelectors`), `deepCopy` the caller's ownership through `
 own (`TransactionFailure`, `IndependentFailure`, `CodeChangeRefused`); the hashed collections,
 the weak ones included, deep-copy by adding their members' copies afresh.
 
+**Status (slice WS-L1a2).** `ScaledDecimal`, its literal and `asScaledDecimal:` are in, rows
+marked "present (L1a2)", after the administrator's decision D175: a fourth representation of the
+baseline numeric domain, equal, hashed and ordered by its exact value whatever its scale (spec
+§1.8.4, revised; F-34.3-231 to F-34.3-233). Where the slice differs from the table and the
+oracles (compatibility row 50): every arithmetic operation keeps the larger scale, `*` too
+(Pharo's sums the scales); the literal `1.234s2` has the scale 3, ANSI's greater of the two
+(Pharo's keeps 2); a `Fraction` operand gives a `ScaledDecimal`, as Pharo's (ANSI's table gives a
+`<Fraction>`); `asScaledDecimal:` keeps the exact value, as Pharo's and VisualWorks' (ANSI rounds
+to the scale). A literal written with a radix or an exponent (`16r1Fs2`) is refused by both
+compilers. No runtime layout changed: the class has no well-known position, the runtime finds it
+by its sealed global and admits it only with its `#numeric` descriptor.
+
 | Class | Selectors |
 |---|---|
 | `Object` | `assert:`, `assert:description:`, `deepCopy` (decision 3), `instVarNamed:`, `instVarNamed:put:`, `isFloat`, `isDictionary`, `isEmptyOrNil`, `ifNotNil:ifNil:`, `displayNl`, `printStringLimitedTo:` |
@@ -1706,7 +1718,7 @@ the weak ones included, deep-copy by adding their members' copies afresh.
 | `Float` | `arcCos`, `arcSin`, `tan`, `degreesToRadians`, `radiansToDegrees`, `floorLog:` |
 | `Float class` | `denormalized`, `emax`, `emin`, `epsilon`, `fmax`, `fmin`, `fminDenormalized`, `fminNormalized`, `precision`, `radix` (binary64's; `e` and `pi` exist) |
 | `Number class`, `Integer class` | `readFrom:` (a string or a read stream) |
-| `ScaledDecimal` | ANSI's `<scaledDecimal>` (`scale`) and `<number>`, its literal `1.50s2` (decision 1) |
+| `ScaledDecimal` | ANSI's `<scaledDecimal>` (`scale`) and `<number>`, its literal `1.50s2` (decision 1; slice WS-L1a2, D175) |
 | `Random` | `Random class >> new`, `seed:`; `next`, `nextInt:`, `next:`; `SequenceableCollection` and `ValueSequence` `atRandom`, `shuffled` (decision 4) |
 | `Point` | `x`, `y`, `+`, `-`, `*`, `/`, `=`, `hash`, `printOn:` (`3@4`), `dist:` (decision 7) |
 

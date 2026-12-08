@@ -1153,7 +1153,7 @@ fn lowering_errors_name_the_cause() {
         }
     );
 
-    // Scaled decimals have no lowering yet.
+    // A scaled-decimal literal needs the corpus's ScaledDecimal (D175), which this kernel lacks.
     let plan = plan_kernel(
         "scaled",
         &[(
@@ -1171,9 +1171,9 @@ fn lowering_errors_name_the_cause() {
     .unwrap();
     assert_eq!(
         error,
-        LowerError::UnsupportedLiteral {
-            method: "Scaled>>x".into(),
-            literal: "1.5s2".into(),
+        LowerError::MissingClass {
+            name: "ScaledDecimal".into(),
+            needed_for: "scaled-decimal literals".into(),
         }
     );
 

@@ -170,15 +170,6 @@ impl GeneratedBindings {
     }
 }
 
-/// Whether `literal` (or an element of it) is a scaled decimal, which no image can lower.
-fn has_scaled_decimal(literal: &ast::Literal) -> bool {
-    match literal {
-        ast::Literal::ScaledDecimal { .. } => true,
-        ast::Literal::Array(items) => items.iter().any(has_scaled_decimal),
-        _ => false,
-    }
-}
-
 /// The argument of a generated statement `name := Facility selector: argument`.
 fn facility_argument(statement: &Statement) -> Option<&Expression> {
     let Statement::Expression(Expression::Assignment { value, .. }) = statement else {
@@ -298,12 +289,6 @@ pub(crate) fn generate(
                     ast::Literal::Nil => RuleValue::Nil,
                     ast::Literal::True => RuleValue::True,
                     ast::Literal::False => RuleValue::False,
-                    literal if has_scaled_decimal(literal) => {
-                        return Err(invalid(format!(
-                            "the rule {} of {} is a scaled decimal, which an image cannot hold yet",
-                            rule.source, binding.name
-                        )));
-                    }
                     literal => {
                         let wanted = literal_of(literal);
                         let index = method

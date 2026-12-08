@@ -1,23 +1,25 @@
 "I am the abstract superclass of the numeric representations SmallInteger, LargeInteger,
-Fraction and Float. They form the baseline numeric domain, #numeric (spec §1.8.4), whose
-contract is:
+Fraction, ScaledDecimal and Float. They form the baseline numeric domain, #numeric (spec §1.8.4),
+whose contract is:
 
 - Representations: an Integer has one representation; a Fraction is in lowest terms with a
   positive denominator, and Fraction numerator: 1 denominator: 1 is a Fraction of its own while
-  arithmetic and Integer >> / answer an Integer when exact (§1.5); a Float is its binary64
-  datum, every NaN the one canonical NaN.
+  arithmetic and Integer >> / answer an Integer when exact (§1.5); a ScaledDecimal is an exact
+  rational in lowest terms with its scale, which is no part of its value (the administrator's
+  decision D175); a Float is its binary64 datum, every NaN the one canonical NaN.
 - Equality is equality of exact mathematical value across representations: 1 = 1.0, (1/2) = 0.5,
   1 = (Fraction numerator: 1 denominator: 1), (2 raisedTo: 64) = (2 raisedTo: 64) asFloat, but
   (1/3) ~= (1/3) asFloat because the Float does not denote one third exactly, and 0.1 ~= (1/10).
-  A Float denotes the dyadic rational it holds.
+  A Float denotes the dyadic rational it holds. A ScaledDecimal is equal to every number of its
+  exact value whatever its scale: 0s2 = 0, 1.5s1 = (3/2) = 1.5 = 1.50s2.
 - Signed zero: 0.0 = -0.0 = 0 (same mathematical value); the sign is observable through ==,
   isNegativeZero and printing but not through equality, hashing or the order.
 - NaN: every NaN is equal to every NaN and to nothing else, so = is reflexive (§1.5). Infinities
   are equal to the infinity of the same sign.
 - Hashing: derived from the canonical exact value, so equal numbers of different
   representations hash alike; NaN and the two infinities hash from their kind.
-- Representation identity (==, §1.1): 1 == 1.0 and 0.0 == -0.0 are false; 1 == 1, (1/2) ==
-  (1/2) and Float nan == Float nan are true.
+- Representation identity (==, §1.1): 1 == 1.0, 0.0 == -0.0, 1.5s1 == (3/2) and 1.5s1 ==
+  1.50s2 are false; 1 == 1, (1/2) == (1/2), 1.5s1 == 1.5s1 and Float nan == Float nan are true.
 - Ordering (<, >, <=, >=, min:, max:) is one total order consistent with =: finite numbers by
   exact value, the infinities around them, every NaN above every other number. The IEEE relations
   — a comparison involving NaN false — are ieeeEquals:, ieeeLessThan: and ieeeLessOrEqual:, with
@@ -25,9 +27,10 @@ contract is:
 
 Admission of a representation to the domain is a privileged runtime operation; the corpus
 cannot add one. Arithmetic, printing and conversion are ordinary replaceable methods. Mixed
-arithmetic coerces through adaptToInteger:andSend:, adaptToFraction:andSend: and
-adaptToFloat:andSend: (double dispatch from the failing primitive): Integer < Fraction < Float.
-Mixed comparison does not coerce: the primitives compare exactly across representations."
+arithmetic coerces through adaptToInteger:andSend:, adaptToFraction:andSend:,
+adaptToScaledDecimal:andSend: and adaptToFloat:andSend: (double dispatch from the failing
+primitive): Integer < Fraction < ScaledDecimal < Float. Mixed comparison does not coerce: the
+primitives compare exactly across representations."
 Class {
 	#name : #Number,
 	#superclass : #Magnitude,
@@ -268,6 +271,11 @@ Number >> isFraction [
 ]
 
 { #category : #testing }
+Number >> isScaledDecimal [
+	^ false
+]
+
+{ #category : #testing }
 Number >> isNaN [
 	^ false
 ]
@@ -379,6 +387,19 @@ Number >> asFraction [
 ]
 
 { #category : #converting }
+Number >> asScaledDecimal: scale [
+	"The ScaledDecimal of the receiver's exact value with the fractional precision scale, a
+	non-negative SmallInteger (ANSI §5.6.2.4; D175): 3 asScaledDecimal: 2 prints '3.00s2'. The
+	value is kept, not rounded, as Pharo's and VisualWorks' do: (1/3) asScaledDecimal: 2 prints
+	'0.33s2' and is still one third, and a Float gives the dyadic rational it holds. ANSI's
+	answer minimizes the difference at the scale instead; (x roundTo: 1/100) asScaledDecimal: 2
+	is that."
+	| exact |
+	exact := self asFraction.
+	^ ScaledDecimal numerator: exact numerator denominator: exact denominator scale: scale
+]
+
+{ #category : #converting }
 Number >> @ aNumber [
 	"The Point with the receiver as x and aNumber as y (Pharo's, decision 7 of the library audit)."
 	^ Point x: self y: aNumber
@@ -398,6 +419,12 @@ Number >> adaptToInteger: anInteger andSend: aSelector [
 
 { #category : #coercing }
 Number >> adaptToFraction: aFraction andSend: aSelector [
+	self subclassResponsibility
+]
+
+{ #category : #coercing }
+Number >> adaptToScaledDecimal: aScaledDecimal andSend: aSelector [
+	"aScaledDecimal aSelector self failed because the receiver is no ScaledDecimal; coerce."
 	self subclassResponsibility
 ]
 

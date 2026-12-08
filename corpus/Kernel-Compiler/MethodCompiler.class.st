@@ -84,9 +84,9 @@ MethodCompiler class >> compile: aString in: aBehavior classified: aSymbolOrNil 
 { #category : #compiling }
 MethodCompiler class >> compilationErrorTextOf: aCompileError source: aString in: aBehavior [
 	"The text of the CompilationError Compiler compile:in:classified: signals for the same source:
-	the compiler's line:column: problem — but for a literal without a heap representation, which
-	the Rust path refuses in the lowering after its compiler, naming the method instead of a
-	position (live::LiveError::Lower)."
+	the compiler's line:column: problem — but for a scaled decimal the lowering cannot build (one
+	written with a radix or an exponent), which the Rust path refuses in the lowering after its
+	compiler, naming the method instead of a position (live::LiveError::Lower)."
 	aCompileError kind == #unsupportedLiteral ifFalse: [ ^ aCompileError messageText ].
 	^ (ScopeAnalyser for: aBehavior) methodClassName asString , '>>' , (Parser parseMethod: aString) selector asString , ': ' , aCompileError problem
 ]

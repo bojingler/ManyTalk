@@ -319,13 +319,6 @@ const CASES: &[Case] = &[
         "ADR-021 F.1 initializeDeclaredBindings binds the facilities themselves",
         "initializeDeclaredBindings LocalCache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable. DynamicCurrent := DynamicBinding default: nil. OnceDefault := WriteOnce rule: [ self new ] asSafeCallable. localTally := ProcessLocal default: nil",
     ),
-    // The literals case as the in-image compiler compiles it (ADR-021 B.1, slice WS-B6.2): a
-    // scaled decimal has no heap representation, so Kernel-Compiler-Tests' CodeGeneratorTest
-    // reproduces this case instead of the one above (tests/golden/to_smalltalk.py).
-    case(
-        "literals of every kind without the scaled decimals",
-        "literals ^ { 42. -7. 16rFF. 1e3. 3.14. 1.5e-3. 2r1.1e2. 'str''ing'. #sym. #at:put:. #+. #'with space'. $a. $ . #(1 $b 'c' #d #(e f) #[1 2] nil true false foo:bar: +). #[1 2 255]. nil. true. false }",
-    ),
     // ADR-022 J row 3 (slice WS-B8.1): a literal array of Symbols as the plan argument of an
     // `under:` form is a capture-plan literal — equal plans share a slot, a repeated name merges,
     // `#()` is the empty plan, a cascade's messages are messages —, while a literal array

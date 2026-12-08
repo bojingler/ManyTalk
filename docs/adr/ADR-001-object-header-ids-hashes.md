@@ -479,3 +479,19 @@ else. A selector that is no reference, which has no header, keys by its bits. 0.
 WS-A13.1 took the same key (its note of 2026-11-04 is in that release's tag; the lever was not
 kept). No header change: H1's layout, the hash streams and H0's bits are untouched, and the runtime
 layout version stays 10.
+
+## Note (the Foundation's revision of 2026-12-08, D175: scaled decimals, slice WS-L1a2)
+
+*2026-12-08 10:33.* The administrator's decision D175 admits scaled decimals to the baseline
+numeric domain (§1.8.4, a compatible revision under §1.8.3; F-34.3-231 to F-34.3-233). **No header
+word, bit, format kind, tag or well-known position changes**, and the runtime layout version stays
+10. `ScaledDecimal` is a corpus value class (`Kernel-Numbers`) declared `#domain : #numeric` with
+the fields `numerator denominator scale`; `mt_values::KnownClasses` gains `scaled_decimal`, an
+`Option`, which the builder sets from the plan by name and a loaded image from the sealed global
+`ScaledDecimal` (`KnownClasses::admit_scaled_decimal`: only when that class's protected
+descriptor is in the numeric domain, which declaration validation grants to the known classes
+alone, so a class of that name elsewhere is no number). `Number::ScaledDecimal(value, scale)` is
+the fourth representation: completion checks Integers in lowest terms, a positive denominator and a
+non-negative SmallInteger scale; the exact key, and so equality, the hash and the total order, is
+the value's alone, the scale left out; representation identity (`==`) compares every field, the
+scale too, so `1.5s1 == 1.50s2` is false while the two are equal and hash alike.

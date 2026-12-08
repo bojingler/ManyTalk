@@ -752,7 +752,9 @@ pub fn class_index_of(view: &ImageView<'_>, class: Oop) -> Option<ClassIndex> {
     ClassIndex::new(u32::try_from(index).ok()?)
 }
 
-/// The known classes of `mt-values` as the image names them (globals lookup by class name).
+/// The known classes of `mt-values` as the image names them (globals lookup by class name);
+/// `ScaledDecimal`, which has no well-known position, only when its descriptor is in the
+/// numeric domain (`KnownClasses::admit_scaled_decimal`; the administrator's decision D175).
 pub fn known_classes(view: &ImageView<'_>) -> Result<KnownClasses, InspectError> {
     let index = |name: &str| {
         view.class_named(name)
@@ -770,7 +772,14 @@ pub fn known_classes(view: &ImageView<'_>) -> Result<KnownClasses, InspectError>
         float: index("Float")?,
         fraction: index("Fraction")?,
         character: index("Character")?,
-    })
+        scaled_decimal: None,
+    }
+    .admit_scaled_decimal(view.heap, index("ScaledDecimal").ok()))
+}
+
+/// The class index of the image's `ScaledDecimal` as [`known_classes`] admits it, if any.
+pub fn scaled_decimal_class(view: &ImageView<'_>) -> Option<ClassIndex> {
+    known_classes(view).ok()?.scaled_decimal
 }
 
 /// The value-domain state persisted as root 0 of a loaded image.

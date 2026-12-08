@@ -1,6 +1,6 @@
 //! The baseline numeric domain (§1.5, §1.8.4; `Number` class comment; `corpus/PRIMITIVES.md`
-//! "Numbers"): one domain-wide equality relation, hash and total order over the four admitted
-//! representations, plus the pure arithmetic the interpreter's `integerArithmetic`,
+//! "Numbers"): one domain-wide equality relation, hash and total order over the five admitted
+//! representations (SmallInteger and LargeInteger, Fraction, ScaledDecimal, Float), plus the pure arithmetic the interpreter's `integerArithmetic`,
 //! `integerCompare`, `numberCompare`, `integerAsFloat`, `floatTruncated` and `floatPrintString`
 //! primitives call.
 //!
@@ -9,10 +9,15 @@
 //! - **Representations.** An Integer has one representation; a Fraction is `p/q` in lowest
 //!   terms with `q >= 1` — `Fraction numerator: 1 denominator: 1` is a Fraction of its own
 //!   (§1.5), while arithmetic answers an Integer when it is exact ([`Number::rational`]); a
-//!   Float is its binary64 datum, every NaN the one canonical NaN ([`canonical_float_bits`]).
+//!   ScaledDecimal is an exact rational in lowest terms and its scale, the fraction digits it
+//!   prints, which belongs to the representation and not to the value (the administrator's
+//!   decision D175, §1.8.4 as revised by it); a Float is its binary64 datum, every NaN the one
+//!   canonical NaN ([`canonical_float_bits`]).
 //! - **Exactness.** Every finite number denotes an exact rational: an Integer is `n/1`, a
-//!   Fraction `p/q`, and a Float the dyadic rational its bits hold. Equality is equality of that
-//!   rational, so `1 = 1.0`, `(1/2) = 0.5`, `1 = (Fraction numerator: 1 denominator: 1)`,
+//!   Fraction `p/q`, a ScaledDecimal its rational whatever its scale, and a Float the dyadic
+//!   rational its bits hold. Equality is equality of that rational, so `1 = 1.0`,
+//!   `(1/2) = 0.5`, `1 = (Fraction numerator: 1 denominator: 1)`, `0s2 = 0`, `1.5s1 = (3/2)`,
+//!   `1.5s1 = 1.5`, `1.5s1 = 1.50s2`,
 //!   `(2 raisedTo: 64) = (2 raisedTo: 64) asFloat`, but `(1/3) ~= (1/3) asFloat` and
 //!   `0.1 ~= (1/10)`.
 //! - **Signed zero.** `0.0` and `-0.0` denote the same rational: equal, same hash.
@@ -70,6 +75,11 @@ pub enum Number {
     Integer(Integer),
     /// A Fraction in lowest terms.
     Fraction(Rational),
+    /// A ScaledDecimal (§1.8.4 as the administrator's decision D175 revises it): its exact value,
+    /// in lowest terms with denominator 1 for an integral value, and its scale, the number of
+    /// fraction digits it prints. The scale takes no part in equality, hashing or order
+    /// ([`Number::exact`] drops it); [`Number::scaled_decimal`] builds one.
+    ScaledDecimal(Rational, u64),
     /// A Float (IEEE 754 binary64).
     Float(f64),
 }
@@ -192,11 +202,58 @@ impl Number {
         })
     }
 
-    /// The canonical exact value.
+    /// The ScaledDecimal of the rational `num / den` and `scale` (`num / den` reduced, its
+    /// denominator made positive; a denominator of 1 for an integral value).
+    pub fn scaled_decimal(
+        num: Integer,
+        den: Integer,
+        scale: u64,
+    ) -> Result<Number, ArithmeticError> {
+        let value = match Number::rational(num, den)? {
+            Number::Integer(n) => Rational {
+                num: n,
+                den: Integer::one(),
+            },
+            Number::Fraction(r) => r,
+            _ => unreachable!("Number::rational answers an Integer or a Fraction"),
+        };
+        Ok(Number::ScaledDecimal(value, scale))
+    }
+
+    /// A ScaledDecimal's literal text, as `ScaledDecimal >> printOn:` prints it: its value in
+    /// decimal digits with `scale` of them after the point, then `s` and the scale (`1.50s2`,
+    /// `-3.25s2`, `3s0`), which reads back to the same value and scale (ANSI §3.4.6.1; D175).
+    /// `None` for any other number and for a value with more fraction digits than its scale
+    /// (`1s2 / 3`), which no literal denotes.
+    pub fn scaled_decimal_text(&self) -> Option<String> {
+        let Number::ScaledDecimal(value, scale) = self else {
+            return None;
+        };
+        let scale_digits = usize::try_from(*scale).ok()?;
+        let mut power = Integer::one();
+        let ten = Integer::from_u64(10);
+        for _ in 0..scale_digits {
+            power = &power * &ten;
+        }
+        let (units, rest) = (&value.num * &power).div_rem_trunc(&value.den)?;
+        if !rest.is_zero() {
+            return None;
+        }
+        let digits = units.abs().to_string();
+        let digits = format!("{digits:0>width$}", width = scale_digits + 1);
+        let (whole, fraction) = digits.split_at(digits.len() - scale_digits);
+        let sign = if units.is_negative() { "-" } else { "" };
+        let point = if scale_digits == 0 { "" } else { "." };
+        Some(format!("{sign}{whole}{point}{fraction}s{scale}"))
+    }
+
+    /// The canonical exact value: a ScaledDecimal's without its scale.
     pub fn exact(&self) -> Exact {
         match self {
             Number::Integer(i) => Exact::Rational(i.clone(), Integer::one()),
-            Number::Fraction(r) => Exact::Rational(r.num.clone(), r.den.clone()),
+            Number::Fraction(r) | Number::ScaledDecimal(r, _) => {
+                Exact::Rational(r.num.clone(), r.den.clone())
+            }
             Number::Float(f) => float_exact(*f),
         }
     }
@@ -205,7 +262,7 @@ impl Number {
     pub fn to_f64(&self) -> f64 {
         match self {
             Number::Integer(i) => i.to_f64(),
-            Number::Fraction(r) => rational_to_f64(&r.num, &r.den),
+            Number::Fraction(r) | Number::ScaledDecimal(r, _) => rational_to_f64(&r.num, &r.den),
             Number::Float(f) => *f,
         }
     }
@@ -248,12 +305,16 @@ pub fn numeric_equal(a: &Number, b: &Number) -> bool {
     match (a, b) {
         (Number::Integer(x), Number::Integer(y)) => x == y,
         (Number::Float(x), Number::Float(y)) => (x.is_nan() && y.is_nan()) || x == y,
-        (Number::Fraction(x), Number::Fraction(y)) => x == y,
+        (Number::Fraction(x), Number::Fraction(y))
+        | (Number::Fraction(x), Number::ScaledDecimal(y, _))
+        | (Number::ScaledDecimal(x, _), Number::Fraction(y))
+        | (Number::ScaledDecimal(x, _), Number::ScaledDecimal(y, _)) => x == y,
         (Number::Integer(i), Number::Float(f)) | (Number::Float(f), Number::Integer(i)) => {
             f.is_finite() && f.fract() == 0.0 && Integer::from_f64_trunc(*f).as_ref() == Some(i)
         }
-        // A Fraction against an Integer or a Float: by exact value, a denominator-1 Fraction
-        // equal to its Integer and to an integral Float (§1.5, §1.8.4).
+        // A Fraction or a ScaledDecimal against an Integer or a Float: by exact value, a
+        // denominator-1 Fraction or an integral ScaledDecimal equal to its Integer and to an
+        // integral Float, a ScaledDecimal whatever its scale (§1.5, §1.8.4).
         _ => a.exact() == b.exact(),
     }
 }
@@ -599,6 +660,128 @@ mod tests {
                 assert_eq!(order.reverse(), numeric_compare(b, a), "{a:?} vs {b:?}");
             }
         }
+    }
+
+    fn sd(n: i64, d: i64, scale: u64) -> Number {
+        Number::scaled_decimal(Integer::from_i64(n), Integer::from_i64(d), scale).unwrap()
+    }
+
+    /// D175 (§1.8.4 as revised): a ScaledDecimal is its exact value to equality, hashing and
+    /// order, whatever its scale (F-34.3-231, F-34.3-232, F-34.3-233).
+    #[test]
+    fn a_scaled_decimal_is_its_exact_value_whatever_its_scale() {
+        use Ordering::{Equal, Greater, Less};
+        let salt = 0x5EED;
+        // 0s2 = 0, 1.5s1 = (3/2), 1.5s1 = 1.5, 1.5s1 = 1.50s2, 0s2 = -0.0, 1s2 = (1/1).
+        let pairs = [
+            (sd(0, 1, 2), int(0)),
+            (sd(15, 10, 1), frac(3, 2)),
+            (sd(15, 10, 1), fl(1.5)),
+            (sd(15, 10, 1), sd(150, 100, 2)),
+            (sd(0, 1, 2), fl(-0.0)),
+            (sd(1, 1, 2), unreduced(1, 1)),
+            (sd(-325, 100, 2), frac(-13, 4)),
+        ];
+        for (a, b) in &pairs {
+            assert!(numeric_equal(a, b) && numeric_equal(b, a), "{a:?} = {b:?}");
+            assert_eq!(
+                numeric_hash(a, salt),
+                numeric_hash(b, salt),
+                "{a:?} hash {b:?}"
+            );
+            assert_eq!(numeric_compare(a, b), Equal, "{a:?} vs {b:?}");
+        }
+        assert!(!numeric_equal(&sd(1, 3, 2), &fl(1.0 / 3.0)));
+        assert!(!numeric_equal(&sd(1, 10, 1), &fl(0.1)));
+        assert_eq!(numeric_compare(&sd(15, 10, 1), &int(2)), Less);
+        assert_eq!(numeric_compare(&int(2), &sd(15, 10, 1)), Greater);
+        assert_eq!(numeric_compare(&sd(1, 10, 1), &fl(0.1)), Less);
+        assert_eq!(numeric_compare(&sd(1, 3, 2), &frac(1, 3)), Equal);
+        // The scale is the representation's alone, however large: no digits are computed.
+        let huge_scale = sd(15, 10, u64::MAX >> 4);
+        assert!(numeric_equal(&huge_scale, &sd(3, 2, 0)));
+        assert_eq!(
+            numeric_hash(&huge_scale, salt),
+            numeric_hash(&fl(1.5), salt)
+        );
+        assert_eq!(huge_scale.to_f64(), 1.5);
+        // Huge values: beyond the floating-point range, still between the infinities.
+        let beyond = Number::scaled_decimal(Integer::pow2(2000), Integer::one(), 2).unwrap();
+        assert_eq!(numeric_compare(&beyond, &fl(f64::INFINITY)), Less);
+        assert_eq!(numeric_compare(&fl(f64::NEG_INFINITY), &beyond), Less);
+        assert_eq!(
+            numeric_compare(&beyond, &Number::Integer(Integer::pow2(2000))),
+            Equal
+        );
+        // NaN against a ScaledDecimal: unequal, above it, hashed apart.
+        assert!(!numeric_equal(&fl(f64::NAN), &sd(0, 1, 2)));
+        assert_eq!(numeric_compare(&fl(f64::NAN), &sd(15, 10, 1)), Greater);
+        assert_eq!(numeric_compare(&sd(15, 10, 1), &fl(f64::NAN)), Less);
+        assert_ne!(
+            numeric_hash(&fl(f64::NAN), salt),
+            numeric_hash(&sd(0, 1, 2), salt)
+        );
+        // Normalised on construction: lowest terms, a positive denominator, 1 for an integer.
+        assert!(matches!(sd(150, -100, 2), Number::ScaledDecimal(r, 2)
+            if r.numerator() == &Integer::from_i64(-3) && r.denominator() == &Integer::from_i64(2)));
+        assert!(matches!(sd(300, 100, 2), Number::ScaledDecimal(r, 2)
+            if r.numerator() == &Integer::from_i64(3) && r.denominator() == &Integer::one()));
+        assert_eq!(
+            Number::scaled_decimal(Integer::one(), Integer::zero(), 2).err(),
+            Some(ArithmeticError::ZeroDivide)
+        );
+        assert!(!sd(1, 2, 1).is_nan());
+        // The trichotomy across all five representations.
+        let numbers = [
+            int(0),
+            int(2),
+            frac(3, 2),
+            fl(1.5),
+            fl(-0.0),
+            fl(f64::NAN),
+            fl(f64::INFINITY),
+            fl(f64::NEG_INFINITY),
+            unreduced(2, 1),
+            sd(0, 1, 2),
+            sd(15, 10, 1),
+            sd(150, 100, 2),
+            sd(2, 1, 3),
+            sd(1, 3, 2),
+            huge_scale.clone(),
+            beyond,
+        ];
+        for a in &numbers {
+            for b in &numbers {
+                let order = numeric_compare(a, b);
+                assert_eq!(order == Equal, numeric_equal(a, b), "{a:?} vs {b:?}");
+                assert_eq!(order.reverse(), numeric_compare(b, a), "{a:?} vs {b:?}");
+                if numeric_equal(a, b) {
+                    assert_eq!(
+                        numeric_hash(a, salt),
+                        numeric_hash(b, salt),
+                        "{a:?} vs {b:?}"
+                    );
+                }
+            }
+        }
+        // The literal text reads back: digits at the scale, nothing for a value finer than it.
+        let text = |n: i64, d: i64, scale| sd(n, d, scale).scaled_decimal_text();
+        assert_eq!(text(3, 2, 2).as_deref(), Some("1.50s2"));
+        assert_eq!(text(3, 2, 1).as_deref(), Some("1.5s1"));
+        assert_eq!(text(-13, 4, 2).as_deref(), Some("-3.25s2"));
+        assert_eq!(text(3, 1, 0).as_deref(), Some("3s0"));
+        assert_eq!(text(0, 1, 2).as_deref(), Some("0.00s2"));
+        assert_eq!(text(-1, 100, 3).as_deref(), Some("-0.010s3"));
+        assert_eq!(text(1, 3, 2), None, "one third has no literal");
+        assert_eq!(text(1, 8, 2), None, "0.125 needs three digits");
+        assert_eq!(
+            Number::Fraction(Rational::from_normalized(
+                Integer::one(),
+                Integer::from_u64(2)
+            ))
+            .scaled_decimal_text(),
+            None
+        );
     }
 
     #[test]
