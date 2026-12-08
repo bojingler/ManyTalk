@@ -9268,4 +9268,3 @@ became `testScaledDecimalLiterals`.
 its full scale (`1.50s2`), computing ten to the power of the scale, so that disassembling a
 literal such as `1 asScaledDecimal: SmallInteger maxVal` could hang inside the primitive, and it
 named an exponent among the refused forms, which no literal can have.
-
