@@ -3933,29 +3933,36 @@ exit path, the continue test right), fixed in the slice:
 - WS-J6's `a_family_members_quantum_stays_the_schedulers_under_the_jit` is replaced by the first
   test above; its others are kept and pass.
 
-**The counts** (untimed, 2026-12-08 04:38; each arm a `git archive` with counters of the trace's
-own, uncommitted — picks, requeues in `Executor::end_run`, `run_for` entries inside an attempt —
-and `MANYTALK_JIT_STATS`; BASE main 4a774fe9, NEW ws-j6b; K = 10 000 bodies of L = 950, the
+**The counts** (untimed, 2026-12-08 05:17, after the review's fixes; each arm a `git archive`
+with counters of the trace's own, uncommitted — picks, requeues in `Executor::end_run`, `run_for`
+entries inside an attempt, re-executions beside ADR-020 N.1's `note_reexecution` — and
+`MANYTALK_JIT_STATS`; BASE main 4a774fe9, NEW ws-j6b 35206d3c; K = 10 000 bodies of L = 950, the
 release machine's 10 µs with the JIT; every answer checked). Per element:
 
-| operation | workers | window | picks, BASE / NEW | requeues, BASE / NEW | polls (`run_for` entries in the attempt), BASE / NEW | budget exits, both |
-|---|---:|---:|---:|---:|---:|---:|
-| G.5 inside | 1 | 0 | 4.0 / 2.0 | 2.0 / 1.0 | 14.0 / 14.0 | 13.0 |
-| G.5 inside | 1 | 16 | 14.0 / 2.0 | 13.0 / 1.0 | 14.0 / 14.0 | 13.0 |
-| G.5 inside | 8 | 0 | 3.3 / 2.8 | 1.3 / 1.0 | 14.0 / 14.0 | 13.0 |
-| G.5 inside | 8 | 16 | 9.4 / 2.6 | 7.2 / 1.0 | 14.0 / 14.0 | 13.0 |
-| G.5 inside | 15 | 0 | 3.3 / 2.9 | 1.3 / 1.0 | 14.0 / 14.0 | 13.0 |
-| G.5 inside | 15 | 16 | 4.5 / 3.0 | 2.2 / 1.0 | 14.0 / 14.0 | 13.0 |
-| conflict | 1 | 0 | 4.0 / 2.0 | 2.0 / 1.0 | 14.0 / 14.0 | 13.0 |
-| conflict | 1 | 16 | 14.0 / 2.0 | 13.0 / 1.0 | 14.0 / 14.0 | 13.0 |
-| conflict | 15 | 0 | 3.3 / 3.0 | 1.3 / 1.0 | 14.0 / 14.0 | 13.0 |
-| conflict | 15 | 16 | 5.1 / 5.0 | 1.1 / 1.0 | 21.0 / 21.0 | 19.0 |
+| operation | workers | window | picks, BASE / NEW | requeues, BASE / NEW | polls (`run_for` entries in the attempt), BASE / NEW | budget exits, BASE / NEW | re-executions, BASE / NEW |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| G.5 inside | 1 | 0 | 4.0 / 2.0 | 2.0 / 1.0 | 14.0 / 14.0 | 13.0 / 13.0 | 0 / 0 |
+| G.5 inside | 1 | 16 | 14.0 / 2.0 | 13.0 / 1.0 | 14.0 / 14.0 | 13.0 / 13.0 | 0 / 0 |
+| G.5 inside | 8 | 0 | 3.3 / 2.8 | 1.3 / 1.0 | 14.0 / 14.0 | 13.0 / 13.0 | 0 / 0 |
+| G.5 inside | 8 | 16 | 9.5 / 2.7 | 7.3 / 1.0 | 14.0 / 14.0 | 13.0 / 13.0 | 0 / 0 |
+| G.5 inside | 15 | 0 | 3.3 / 2.9 | 1.3 / 1.0 | 14.0 / 14.0 | 13.0 / 13.0 | 0 / 0 |
+| G.5 inside | 15 | 16 | 4.4 / 3.0 | 2.1 / 1.0 | 14.0 / 14.0 | 13.0 / 13.0 | 0 / 0 |
+| conflict | 1 | 0 | 4.0 / 2.0 | 2.0 / 1.0 | 14.0 / 14.0 | 13.0 / 13.0 | 0 / 0 |
+| conflict | 1 | 16 | 14.0 / 2.0 | 13.0 / 1.0 | 14.0 / 14.0 | 13.0 / 13.0 | 0 / 0 |
+| conflict | 15 | 0 | 3.3 / 3.0 | 1.3 / 1.0 | 14.0 / 14.0 | 13.0 / 13.0 | 0 / 0 |
+| conflict | 15 | 16 | 5.1 / 5.0 | 1.1 / 1.0 | 21.0 / 28.0 | 19.0 / 26.0 | 1.0 / 1.0 |
 
-- A member's polls are the same in both arms, one every 1 024 steps of its body (about 13 800
-  steps, 14 `run_for` entries); NEW requeues an element once, BASE up to 13 times where another
-  member is runnable (window 16 on one worker; 7.2 at 8 workers).
-- The conflict section at 15 workers with window 16 re-executes (21 polls an element: about 1.4
-  executions); its counts are equal in both arms.
+- A member's polls are the same in both arms where nothing re-executes, one every 1 024 steps of
+  its body (about 13 800 steps, 14 `run_for` entries); NEW requeues an element once, BASE up to
+  13 times where another member is runnable (window 16 on one worker; 7.3 at 8 workers).
+- The conflict section re-executes only at 15 workers with window 16 (window 0 runs every member
+  as the head; on one worker each candidate reads the counter after its predecessor established
+  it): every element once in both arms (9 999 and 9 997 of 10 000; four repeats each, at 8
+  workers too, 9 996 to 9 999), so both arms do the same work. NEW's 28 polls and 26 budget exits
+  an element against BASE's 21 and 19 are the review's finding 1: BASE runs a re-execution's
+  first 8 192 steps, begun outside the attempt, as one `run_for` without a poll and with one
+  budget exit, NEW as 8 sub-quanta — the same steps, 7 more `run_for` entries an element (about
+  0.5 µs at 0.07 µs each). (Before the fix, at 04:38, NEW read 21 and 19 too.)
 
 **Checks** (2026-12-08 04:22–04:37, on the slice's tree): `mt-interp`'s every test (244, its
 12 binaries side by side); clippy on the host and for `x86_64-pc-windows-msvc`, rustdoc of
@@ -3967,6 +3974,19 @@ pairing 7 472 outcomes, none disagreeing, every count it asks for met (`attempt_
 of the four); the suite under `--parallel --jit off` (2 009 passed), Conformance-LevelZero under
 `--level0` (48 passed, 34 skipped) and under `--level0=broad` with Example 20 (84 passed). The full
 check.sh is the batch's.
+After the review's fixes (2026-12-08 05:06–05:35, the runtime code 35206d3c's): `mt-interp`'s
+every test (247); clippy on the host and for Windows, rustdoc, `tools/docs_check.py` and
+`tools/cli_doc_check.py`; the JIT gates as above against a fresh reference run: the stress, verify
+and parallel lanes 2 009 passed each, the Level 0 workloads 150 and 150 runs and the rows 70, none
+disagreeing; the suite under `--jit off` 2 009, `--level0` 48 (34 skipped), `--level0=broad` 84.
+**One failure, not reproduced**: in the soak's selection (seeds 1..20, beside the other two lanes)
+`FamilyLitmusTest>>testNoCandidateRunsOnAnInconsistentView` failed at seed 8 — two arrivals at
+`'readX 1'` expected, one counted (its trace: C1's first execution, held there, re-executed
+without passing it, after C0's establishment) —, so the pairing reported 1 disagreement of 7 472.
+Not reproduced: three more runs of the soak's selection beside the stress lane, 923 passed each,
+BASE's binary once too, and the test alone over seeds 1..200 with the JIT on and off. A race of
+the script's release with the member's invalidation is the reading; the change touches members
+outside their attempts, not a held one, only their timing. Open for the batch's check.sh.
 
 **The hold's plan** (written before any number, 2026-12-08; the integrator books and runs it).
 - *Arms.* BASE = main 4a774fe9 (WS-J6 merged), NEW = ws-j6b's tip; each a `git archive` built
