@@ -4437,6 +4437,14 @@ times kept 72 028 entries; an extension and the commit validated each). Since sl
   `try_log` (the review) — the entry's reservation and the log inlined, the index's reserved only
   when a log needs it; the `InAttempt` column's store over the chain's record likewise, 353 → 379 →
   338.
+- **Costs, timed** (the hold of 2026-12-08, `RESULTS.md` "WS-K71: one read-set entry per
+  location", 6d34f605 against a2b53ed7 at L0 and L1): 200 000 small transactions reading 8 cells
+  twice and one transaction re-reading 16 cells unchanged (NEW / OLD 1.004 and 0.993, 1.000 and
+  0.996); a transaction past the filter's 64 ways pays for the index: about 6 ns a first access of
+  each of 1 000 distinct cells or owned slots (`tx_costs`' shared read and first owned write, above
+  1.02 at both layouts, flagged to the integrator), and re-reading 100 cells about 13 ns a read
+  (1.082 and 1.075) against OLD's set that grew by every read. G.5 inside a transaction (R1) was
+  not timed: one command took 518 s; the untimed counts above bound it at about 2 ns a member.
 
 ## Amendment (slice WS-K72: copies of shared objects read in one transaction, 2026-12-08)
 

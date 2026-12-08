@@ -53571,6 +53571,135 @@ outside the attempt, as one `run_for` without a poll), about 0.5 µs an element.
   (NEW 16 870 against 15 646 µs an iteration, OLD 15 437 against 16 740), more than the rule's
   5 %. The integrator's decision (D75, a bounded look).
 
+## WS-K71: one read-set entry per location (ws-k71 6d34f605 against main a2b53ed7)
+
+ADR-019 D.3 and C.2 as amended by slice WS-K71 (ADR-020 F.6): a transaction's read set and its undo
+log keep each location once. The 64-way dedup filter alone let two locations of one way, re-read
+or re-written in turn, take an entry at every access; the filter now fronts an exact index,
+built at the first way two entries contend for (in the read set, an open-addressing index of
+entry numbers keyed by identity hash and unit; in the undo log, the same over the entries since
+the segment's floor), and the key mixes the unit in before the product. NEW is ws-k71 6d34f605
+(merged into main as 3c1bf8b0), OLD main a2b53ed7, on the release machine at L0 and L1.
+
+**Fixed before any number** (the slice's rule, sent to the integrator and accepted on 2026-12-08
+at 14:21; amended at 17:57, before the hold):
+- *The arms.* Each a `git archive` built `cargo build --release -p manytalk` and `cargo bench -p
+  mt-conformance --bench family_costs --bench tx_costs --no-run` in a target directory of its
+  own, at L0 and L1 (L1: `RUSTFLAGS=-C metadata=placement-1`), each tree building its own image;
+  every command with the `MANYTALK_*` variables cleared, so the JIT ran its default.
+- *The form.* A warm-up of every arm, then 5 rounds, 7 when the budget allowed, the four arms
+  rotated each round and reversed every other; the CPU read before and after each run, a run read
+  at 5 % or more repeated once and the repeat used. A budget of 40 minutes; what did not fit
+  recorded as not run.
+- *The rows.* R1: `family_costs --only scaling --workers 1,8 --runs 1` per arm per round, G.5
+  inside a transaction (1, 10 and 100 µs bodies, windows 0 and 16). R2: `tx_costs --only
+  detection,rollback --runs 5` over the four builds (`--build`): the added ns per operation of
+  the cell, binding and class-side reads and writes and the owned-write rows. R3: three doits
+  timed by `SystemClock` inside: (a) 200 000 transactions, each reading 8 cells of one storage
+  twice — the first-read path, filter hits and the clear per attempt; (b) one transaction
+  re-reading 16 cells 100 000 times — filter hits; (c) one transaction re-reading 100 cells
+  10 000 times — the index path, where OLD's set grows by every read.
+- *The decision.* NEW / OLD of the medians per row and layout; R1, R2, R3a and R3b above 1.02 at
+  both layouts flagged as a regression; above it at one layout only a layout swing (D75), no
+  hunt; R3c, and rows where OLD's set grows, reported, not decided.
+- *The amendment (17:57, the integrator).* R1 not run: one full R1 command took 518 s (untimed,
+  results discarded), so R1 as fixed, 24 commands, would take about 3.5 h against the 40 minutes.
+  It is bounded by the untimed counts of ADR-019's WS-K71 note instead (D75): per member,
+  `Attempt::new` +7, the outer `Tx::discard` +7, `FrozenReads::freeze` −8 and `thaw` −1
+  instructions, about 2 ns, where R1's limit on a 1 µs body is 20 ns.
+
+**The builds** (SHA-256 of the binary; each tree built its own image, byte-equal at L0 and L1):
+
+| arm | commit | binary |
+|---|---|---|
+| NEW-L0 | 6d34f605 | `92c2fa2ead31743855a5690dc53a89aba66d7a639767cd61a992ae247210cd66` |
+| NEW-L1 | 6d34f605 | `9cc38bba88edb421fb26bcf8ded8bdde1a7ebc12356caca3015abbe590ac80a7` |
+| OLD-L0 | a2b53ed7 | `4c726f6eb1843344157acb5df503e8fda8bd1c7c5a5bb88e8a79f9cad0098dba` |
+| OLD-L1 | a2b53ed7 | `4ea2809768b251a76d34b855e40835a828d6863101486b9b72c6bca021b98fd3` |
+
+The images: NEW `c6fb07fbbeef2ef32c0e7b6c56382964a47403b1cf66fb5e22cefd64118f2886`, OLD
+`7e7833f293f13996958ea5be04e3104daddd449cdb03b93275d93247bbbfb2b4` (the corpus differs by
+WS-K71's `TransactionTest` method). The `tx_costs` that drove R2 was NEW-L0's
+(`546230b9375b7c88600346ed506bc9661f9e9f5f8fe6a3a7c9f8bee44b2e5a5d`); it runs every build's doits
+through that build's binary and image.
+
+**The hold** (2026-12-08, the integrator's slot from 22:00, before WS-P15's holds, booked in the
+schedule): the quiet request from 22:00:00, D55's floor met at 22:04:06 at 5 % total CPU after
+246 s of waiting, the measuring lock from 22:04:06 to 22:13:47 (581 s; the floor's ten readings
+median 3.4 %), no relaxed reading. R2 ran first, as one command (244 s; CPU 3.2 % before, 3.5 %
+after); within it the bench's own bracket read 5.2 % before the rollback section and marked it,
+which the bench reports and does not repeat. R3 then ran its warm-ups and all 7 rounds; 6 of its
+84 timed runs and one warm-up read noisy and were repeated once, the repeat used and the first
+kept, 2 repeats still above 5 % after the run (NEW-L1's R3a in round 3, 4.6/5.7 %; OLD-L0's R3a in round 4,
+3.5/5.3 %). The load through the hold, every 10 s: median 6.0 % (4–15 %), the hold's own
+`manytalk` runs in 87 % of the samples (median 4.7 %), the machine's power monitors `macmon` and
+`powermetrics` at 1.9 % and 3.8 %.
+
+**R3** (the doits' own milliseconds; medians of 7 rounds, NEW / OLD):
+
+| doit | layout | OLD, ms | NEW, ms | NEW / OLD | OLD's runs | NEW's runs |
+|---|---|---:|---:|---:|---|---|
+| (a) 200 000 transactions × 8 cells read twice | L0 | 729 | 732 | 1.004 | 725–743 | 725–746 |
+| (a) | L1 | 734 | 729 | 0.993 | 723–747 | 721–735 |
+| (b) 16 cells re-read 100 000 times in one transaction | L0 | 264 | 264 | 1.000 | 263–274 | 263–276 |
+| (b) | L1 | 267 | 266 | 0.996 | 263–273 | 263–277 |
+| (c) 100 cells re-read 10 000 times in one transaction | L0 | 159 | 172 | 1.082 | 159–162 | 167–174 |
+| (c) | L1 | 160 | 172 | 1.075 | 159–162 | 168–177 |
+
+**R2** (`tx_costs`' medians of 5 runs per build; the added cost subtracts the outside twin and the
+empty transaction's share per operation; NEW / OLD of the added cost):
+
+| row | layout | added, ns per operation, OLD / NEW | NEW / OLD | inside, ms, OLD / NEW | outside, ms, OLD / NEW |
+|---|---|---:|---:|---:|---:|
+| an empty transaction (ns per attempt) | L0 | 735.00 / 770.00 | 1.048 | 321 / 335 | 27 / 27 |
+| an empty transaction (ns per attempt) | L1 | 742.50 / 740.00 | 0.997 | 324 / 323 | 27 / 27 |
+| owned write, first in the attempt (1 000 slots) | L0 | 30.93 / 35.56 | 1.150 | 673 / 690 | 578 / 581 |
+| owned write, first in the attempt (1 000 slots) | L1 | 30.92 / 37.93 | 1.227 | 670 / 693 | 575 / 577 |
+| owned write, repeated (one slot 1 000 times) | L0 | 23.93 / 19.90 | 0.832 | 660 / 655 | 586 / 593 |
+| owned write, repeated (one slot 1 000 times) | L1 | 21.26 / 22.93 | 1.079 | 659 / 661 | 593 / 590 |
+| owned read | L0 | 9.27 / 8.23 | 0.888 | 587 / 570 | 557 / 543 |
+| owned read | L1 | 12.59 / 12.59 | 1.000 | 589 / 580 | 549 / 540 |
+| `SharedStorage` read (1 000 cells) | L0 | 16.77 / 20.23 | 1.206 | 294 / 306 | 259 / 264 |
+| `SharedStorage` read (1 000 cells) | L1 | 12.76 / 22.26 | 1.745 | 294 / 306 | 267 / 260 |
+| `SharedStorage` write (1 000 cells) | L0 | 28.77 / 24.73 | 0.860 | 514 / 514 | 455 / 463 |
+| `SharedStorage` write (1 000 cells) | L1 | 27.26 / 30.76 | 1.128 | 515 / 518 | 459 / 455 |
+| `var` class variable read | L0 | 17.27 / 13.73 | 0.795 | 406 / 399 | 370 / 370 |
+| `var` class variable read | L1 | 18.26 / 17.76 | 0.973 | 408 / 407 | 370 / 370 |
+| `var` class variable write | L0 | 7.76 / 9.73 | 1.254 | 417 / 419 | 400 / 398 |
+| `var` class variable write | L1 | 8.76 / 9.26 | 1.057 | 415 / 417 | 396 / 397 |
+| class-side `var` slot read | L0 | 10.77 / 13.73 | 1.275 | 414 / 410 | 391 / 381 |
+| class-side `var` slot read | L1 | 12.76 / 14.76 | 1.157 | 415 / 412 | 388 / 381 |
+| class-side `var` slot write | L0 | 8.77 / 8.23 | 0.938 | 519 / 523 | 500 / 505 |
+| class-side `var` slot write | L1 | 9.26 / 10.26 | 1.108 | 522 / 526 | 502 / 504 |
+
+**The readings** (the slice's, for the integrator's decision):
+- *R3a and R3b, no regression.* 1.004 and 0.993, 1.000 and 0.996: within 1.02 at both layouts.
+  The first read, the filter hit and the clear's filter fill per attempt cost nothing a doit
+  shows.
+- *R3c, reported (not decided by the rule).* NEW 7.5 to 8.2 % slower at both layouts, 13 ms over
+  a million re-reads, about 13 ns each. The untimed counts foresaw the direction: a re-read that
+  finds its entry in the index costs 732 instructions where OLD's push of another entry cost 690.
+  OLD's set held about 720 000 entries at the end against NEW's 100, its memory and any
+  validation growing with them; a family member re-reading so ran into RETAINED_READS (ADR-020
+  F.6) and `#applicationExhaustion`, which the index removes.
+- *R2, flagged by the rule: four rows above 1.02 at both layouts.*
+  - The owned write first in the attempt (1.150, 1.227) and the `SharedStorage` read (1.206,
+    1.745): each attempt touches 1 000 distinct locations, past the filter's 64 ways, so NEW
+    enters each entry into the exact index and rebuilds it at every doubling up to 2 048 slots,
+    where OLD pushed the entry unchecked. The inside times rose at both layouts — 673 to 690 and
+    670 to 693 ms over 3 million writes (6 to 8 ns a write), 294 to 306 ms over 2 million reads
+    (6 ns a read) — the price of one entry per location for a transaction past 64 locations.
+  - The `var` class variable write (1.254, 1.057): 2 ms on 417 ms inside, 1 ns a write, at the
+    millisecond clock's resolution (each of the four times read to ±0.5 ms, about ±1 ns a write
+    in the added cost).
+  - The class-side `var` slot read (1.275, 1.157): NEW's inside time is lower at both layouts
+    (410 against 414 ms, 412 against 415); the added cost rose because NEW's outside twin, which
+    runs no transaction code, ran 7 to 10 ms faster: the subtraction's artifact.
+- *R2, layout swings (one layout above 1.02, the other below):* the repeated owned write (0.832,
+  1.079), the `SharedStorage` write (0.860, 1.128), the class-side `var` slot write (0.938,
+  1.108); the empty transaction per attempt, not a decided row, 1.048 at L0 and 0.997 at L1.
+- *R1, not run* (the amendment above).
+
 ## Commands
 
 ```
