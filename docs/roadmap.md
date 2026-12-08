@@ -161,6 +161,17 @@ supported series (D45).
   `Random`, `Point` as a value, and the defects the audit found (a resumable `ZeroDivide`, `//`
   and `rem:` by a float zero, `description`). Three transactional primitives; the image grows by
   1.4 %.
+- **`ScaledDecimal`** (WS-L1a2; D175, D176): ANSI's scaled decimal and its literal `1.50s2`, a
+  representation of §1.8.4's numeric domain, equal, hashed and ordered by its exact value; the
+  value an exact fraction, the scale governing printing only, as in Pharo; a scale bound of 1000.
+  No runtime layout changed.
+- **Round L's collections, strings and streams** (WS-L1c): `Bag`, `SortedCollection` and `Stack`,
+  the audit's L1c selectors, text write streams answering a `StringBuilder` (D174 (6)) and a
+  `TextReadWriteStream` that reads back as Pharo's, and `Dictionary >> collect:` answering a
+  dictionary.
+- **[architecture.md](architecture.md) restructured for reading** (WS-DOCA): 187 headings instead
+  of 11 and no paragraph over 120 words; readings, superseded states and history moved out to
+  `RESULTS.md` and the ADRs; three statements corrected against the code.
 
 The [README](../README.md) gives the status in short, a line per release.
 
@@ -171,7 +182,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
 | 1 | The JIT's next slices: the cost per entry into compiled code and per callback | ADR-036 B.3 and its notes of WS-J6 and WS-J6b | J6 and J6b done (G.5 at 8× with the JIT on, inside transactions too) | whether the §34.4 checks bind the JIT on again (D172), the administrator's decision |
-| 2 | Round L, the everyday library: L1a (objects, reflection, exceptions, numbers, printing, `assert`, `Random`, `ScaledDecimal`, `Point`), then L1c (`Bag`, `SortedCollection`, `Stack`, collections, strings, streams), L1b (`allInstances` within what the caller may see), L3 (date and time), L6 (encodings, Markdown); files and a network client after the TESSERA branch's merge | [library-audit.md](library-audit.md); an ADR for `allInstances`, one for files | L0 and L1a done (`ScaledDecimal` waits for its equality decision); L1c next, L1b beside it | the TESSERA branch's merge for files, the network and moving `SystemClock` |
+| 2 | Round L, the everyday library: L1a (objects, reflection, exceptions, numbers, printing, `assert`, `Random`, `ScaledDecimal`, `Point`), then L1c (`Bag`, `SortedCollection`, `Stack`, collections, strings, streams), L1b (`allInstances` within what the caller may see), L3 (date and time), L6 (encodings, Markdown); files and a network client after the TESSERA branch's merge | [library-audit.md](library-audit.md); an ADR for `allInstances`, one for files | L0, L1a (with `ScaledDecimal`) and L1c done; L1b next, an ADR first | the TESSERA branch's merge for files, the network and moving `SystemClock` |
 | 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
 | 4 | The tuning after the collector and the JIT, D38's 5× again among it (an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
 | 5 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
@@ -214,21 +225,15 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 ### Round L, the everyday library (item 2; D168)
 
-- **What the corpus lacks today:** no audit against ANSI's protocols; ANSI's `Bag`,
-  `SortedCollection`, `ScaledDecimal`, `DateAndTime`, `Duration` and file streams; `allInstances`,
-  `allInstVarNames`, `assert` outside tests, `printString:`, `deepCopy`, a process-local `Random`;
-  date and time beyond the clocks' milliseconds; files beyond whole ones and a network client;
-  Markdown. `Json`, `Base64`, `Hex` and `Sha1` sit in `Web-Server`.
+- **What the corpus still lacks:** ANSI's `DateAndTime`, `Duration` and file streams;
+  `allInstances`; date and time beyond the clocks' milliseconds; files beyond whole ones and a
+  network client; Markdown. `Json`, `Base64`, `Hex` and `Sha1` sit in `Web-Server`.
 - **L0, the audit, is done** ([library-audit.md](library-audit.md)): of ANSI's 522 entries 291
   are present, 20 different and 211 missing; of 245 everyday selectors 97, 5 and 143. Its
   section 7 gives each slice's selectors, its section 8 the decisions taken as D174.
 - **Its slices, in order:**
-  - L1a, done but for `ScaledDecimal` with its literal, which waits for the administrator's
-    decision on its equality (an open question below);
-  - L1c: `Bag`, `SortedCollection`, `Stack`, the collection, string and stream selectors, text
-    write streams as `StringBuilder`s, `Dictionary >> collect:` answering a dictionary;
-  - L1b, beside L1c once L1a has landed: `allInstances` within what the caller may see (§28.4),
-    an ADR first;
+  - L1a and L1c are done, `ScaledDecimal` with them (D175, D176);
+  - L1b, next: `allInstances` within what the caller may see (§28.4), an ADR first;
   - L3, `Date`, `Time`, `DateAndTime` and `Duration` as values, ISO 8601, fixed offsets, reading the
     clock's primitives (`SystemClock` moves out of `Web-Server` only after the TESSERA branch's
     merge, which changes that package);
@@ -326,10 +331,6 @@ Each is recorded in the documents for the stream that next works there:
 
 - **The checks' arm:** with WS-J6, G.5 reads at least 8× with the JIT on; whether the §34.4 checks
   bind the shipped arm again, as D172 foresaw, is the administrator's decision.
-- **`ScaledDecimal`'s equality** (WS-L1a's question): either a nominal domain of its own, so that
-  `0s2 = 0` is false and `<` across kinds refused, or admission to §1.8.4's numeric domain, equal,
-  hashed and ordered by exact value, which needs a §1.8.3 amendment and a runtime change. Until
-  it is decided, `ScaledDecimal` and its literal wait.
 - **The next release:** its timing is the administrator's call.
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.

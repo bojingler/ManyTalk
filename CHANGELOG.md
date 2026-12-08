@@ -212,6 +212,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - `docs/compatibility-plan.md`: row 19 names `SortedCollection`, `asSortedCollection` and
   `asSortedCollection:` the kernel's since slice WS-L1c (D168), in-place `sort:` staying the
   parcel's; rows 1 and 14 follow slice WS-L1c; the plan links the library audit.
+- `docs/architecture.md` is restructured for reading (slice WS-DOCA): each part opens with what it
+  covers and its design records, and long paragraphs became subsections, tables and lists (187
+  headings instead of 11, none over 120 words). Measured readings, superseded states and design
+  history moved out, pointing to `RESULTS.md` and the ADRs. Three statements were corrected
+  against the code: no `TxPolicy` trait exists (only `Quiescer` and `Roots`), the 0.8 baseline is
+  the current one, and class-level changes are checked (ADR-035).
 
 ### Fixed
 
