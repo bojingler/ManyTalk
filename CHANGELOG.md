@@ -85,8 +85,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `addAllFirst:`, `addAllLast:` (each insertion moves the elements after it once),
   `removeAtIndex:`, `removeFirst:`, `removeLast:`. `Dictionary`: `keyAtValue:`, `removeAllKeys:`,
   `removeAllKeys:ifAbsent:`, `at:ifPresent:ifAbsent:`, `keysSortedSafely`, `keysAndValuesRemove:`,
-  `newFrom:`; a dictionary's `flatCollect:`, `groupedBy:`, `union:` and `intersection:` work on its
-  values and answer Arrays (`WeakIdentityKeyDictionary`'s too). `String`: `between:and:`, `max:`, `min:`, `subStrings:`, `subStrings`, `lines`,
+  `newFrom:`; a dictionary's `flatCollect:`, `groupedBy:` and `union:` work on its values and
+  answer Arrays, while `intersection:` and `difference:` filter its entries by their values and
+  answer dictionaries, as `select:` and `reject:` do (`WeakIdentityKeyDictionary`'s too).
+  `String`: `between:and:`, `max:`, `min:`, `subStrings:`, `subStrings`, `lines`,
   `tokensBasedOn:`, `trimBoth`, `trimSeparators`, `includesSubstring:caseSensitive:`,
   `startsWith:`, `format:` (`{1}`, `{name}`), `join:`, `capitalized`, `match:` (`*` and `#`,
   ignoring case), `padLeftTo:`, `writeStream`; `String class >> lf`, `crlf`, `with:with:` to

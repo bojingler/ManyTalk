@@ -2,8 +2,8 @@
 fixes and selectors (slice WS-L1c) — addAll: and withAll: of a dictionary (section 6, item 5),
 collect: answering a dictionary with the same keys (D174 (5)), keyAtValue:, removeAllKeys:,
 at:ifPresent:ifAbsent:, keysSortedSafely, keysAndValuesRemove:, newFrom: and asDictionary, and
-the derived operations that work on the values (flatCollect:, groupedBy:, union:,
-intersection:)."
+the derived operations that work on the values (flatCollect:, groupedBy:, union:) or filter
+the entries by them (intersection:, difference:)."
 Class {
 	#name : #DictionaryTest,
 	#superclass : #TestCase,
@@ -115,14 +115,18 @@ DictionaryTest >> testAsDictionaryAndGrouping [
 
 { #category : #tests }
 DictionaryTest >> testSetOperationsWorkOnTheValues [
-	"As flatCollect: and groupedBy:, union: and intersection: answer Arrays of values (a
-	dictionary of them would have no keys); difference: keeps the entries, as reject: does."
-	| union |
+	"As flatCollect: and groupedBy:, union: answers an Array of values (a dictionary of them would
+	have no keys for the argument's elements); intersection: and difference: filter the entries by
+	their values, keeping their keys, as select: and reject: do."
+	| union common |
 	union := self abc union: #(3 4).
 	self assert: Array equals: union class.
 	self assert: #(1 2 3 4) equals: union sorted.
-	self assert: #(2 3) equals: (self abc intersection: #(3 2 9)) sorted.
-	self assert: Array equals: (self abc intersection: #()) class.
+	common := self abc intersection: #(3 2 9).
+	self assert: Dictionary equals: common class.
+	self assert: #(#b #c) equals: common keys asArray sorted.
+	self assert: 3 equals: (common at: #c).
+	self assert: (self abc intersection: #()) isEmpty.
 	self assert: #(#a) equals: (self abc difference: #(2 3)) keys asArray.
 	self assert: #(1 2 3 9) equals: ((IdentityDictionary new at: #x put: 9; yourself) union: self abc values) sorted
 ]

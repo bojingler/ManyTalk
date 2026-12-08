@@ -3,9 +3,10 @@
 writeStream and String class >> streamContents: answer or use a builder — seeded with the String
 where the form appends — and WriteStream on: a builder answers it emptied, where each of these
 failed once written to (section 6, item 7); ReadWriteStream on: and with: a String answer a
-TextReadWriteStream, which reads back as Pharo's does, and refuse a builder, which would not;
-with: on an identity sequence writes after its elements (ANSI); nextLine, nextMatchFor:, skipTo:, upToAll:, close,
-flush, lf, space: and tab:."
+TextReadWriteStream, which reads back as Pharo's does and whose writes an aborted attempt rolls
+back (§17.4), and refuse a builder, which would not; with: on an identity sequence writes after
+its elements (ANSI); nextLine, nextMatchFor:, skipTo:, upToAll:, close, flush, lf, space: and
+tab:."
 Class {
 	#name : #TextStreamTest,
 	#superclass : #TestCase,
@@ -95,6 +96,26 @@ TextStreamTest >> testReadWriteTextRefusesWhatWouldLoseData [
 	stream nextPut: $a.
 	self should: [ stream nextPut: 7 ] raise: InvalidArgument.
 	self assert: 'a' equals: stream contents
+]
+
+{ #category : #tests }
+TextStreamTest >> testAnAbortedAttemptRollsBackATextReadWriteStream [
+	"§17.4: a TextReadWriteStream is owned storage, so what an aborted attempt writes on it — the
+	characters, the larger Array a long write needs, the moved position and read limit — is undone
+	with the attempt's other writes, and the stream goes on from its seed."
+	| stream |
+	stream := ReadWriteStream with: 'ab'.
+	[ Transaction atomic: [
+		stream nextPutAll: 'cdefghijklmnopqrstuvwxyz'.
+		stream reset.
+		stream next.
+		1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ].
+	self assert: 'ab' equals: stream contents.
+	self assert: 2 equals: stream position.
+	stream nextPut: $c.
+	self assert: 'abc' equals: stream contents.
+	stream reset.
+	self assert: 'abc' equals: stream upToEnd
 ]
 
 { #category : #tests }

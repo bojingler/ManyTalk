@@ -272,9 +272,7 @@ Run the tests; what fails at run time is mostly classic protocol the kernel does
 differently. The common ones:
 
 ```smalltalk refused
-| text |
-text := String new: 3.
-text at: 1 put: $a
+'abc' at: 1 put: $z
 "=> MessageNotUnderstood"
 ```
 

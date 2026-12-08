@@ -4,8 +4,9 @@ associations handed out by associationsDo: therefore stay valid snapshots. Enume
 visits the values. at: signals KeyNotFound for a missing key. collect: answers a dictionary
 with my keys, each at the block's value for its value (ANSI and Pharo; D174 (5)); addAll: and
 withAll: take a dictionary, whose keys and values they store, or a collection of Associations.
-flatCollect:, groupedBy:, union: and intersection: work on the values, answering Arrays where a
-dictionary of the results would have no keys."
+flatCollect:, groupedBy: and union: work on the values, answering Arrays where a dictionary of
+the results would have no keys; intersection: and difference: filter my entries by their values,
+answering dictionaries, as select: and reject: do."
 Class {
 	#name : #Dictionary,
 	#superclass : #HashedCollection,
@@ -265,17 +266,17 @@ Dictionary >> groupedBy: aBlock [
 { #category : #'set operations' }
 Dictionary >> union: aCollection [
 	"My values and then aCollection's elements, each once, as an Array: as flatCollect: and
-	groupedBy:, the set operations of a dictionary are its values' (Pharo answers a Set of them), a
-	dictionary of them having no keys. difference: answers a dictionary of my entries whose values
-	aCollection lacks, as reject: does."
+	groupedBy:, a union of values (Pharo answers a Set of them), a dictionary of them having no keys
+	for aCollection's elements. intersection: and difference: filter my entries instead."
 	^ self values union: aCollection
 ]
 
 { #category : #'set operations' }
 Dictionary >> intersection: aCollection [
-	"My values that aCollection includes, each once, in the order do: supplies them, as an Array
-	(Pharo answers a Set of them)."
-	^ self values intersection: aCollection
+	"A dictionary of my entries whose values aCollection includes, as select: answers them: a
+	filter, as difference: is one through reject:, so that every entry keeps its key (slice
+	WS-L1c)."
+	^ self select: [ :each | aCollection includes: each ]
 ]
 
 { #category : #enumerating }

@@ -1725,8 +1725,9 @@ table or adds to it: `Stack >> add:` puts an element at the bottom (Pharo's `Sta
 block too, and `with:collect:`, `withIndexCollect:`, `flatCollect:` and `shuffled` answer an
 `OrderedCollection`, as `collect:` does; `intersection:` and `union:` answer each element once, in
 the receiver's order and then the argument's, in a collection of the receiver's species;
-`flattened` answers an `Array`; `Dictionary >> flatCollect:`, `groupedBy:`, `union:` and
-`intersection:` work on the values, answering Arrays, and so do `WeakIdentityKeyDictionary`'s;
+`flattened` answers an `Array`; `Dictionary >> flatCollect:`, `groupedBy:` and `union:` work on
+the values, answering Arrays, while `intersection:` and `difference:` filter the entries,
+answering dictionaries, and so do `WeakIdentityKeyDictionary`'s;
 `SharedDictionary >> collect:` answers an owned dictionary with the same keys, as `Dictionary`'s;
 equal elements of a `Bag` are occurrences of the first added. Decision 6 holds for the plain write
 streams; `ReadWriteStream on:` and `with:` a `String` answer a `TextReadWriteStream`, an owned

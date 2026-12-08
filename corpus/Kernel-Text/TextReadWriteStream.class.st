@@ -21,17 +21,30 @@ TextReadWriteStream >> nextPut: aCharacter [
 { #category : #accessing }
 TextReadWriteStream >> contents [
 	"Everything written, up to the read limit, as a String; the position does not move."
-	^ String withAll: super contents
+	^ self stringFrom: 1 to: readLimit
 ]
 
 { #category : #reading }
 TextReadWriteStream >> upToEnd [
 	"The characters from the position to the read limit, consumed, as a String."
-	^ String withAll: super upToEnd
+	| start |
+	start := position + 1.
+	position := readLimit.
+	^ self stringFrom: start to: readLimit
 ]
 
 { #category : #accessing }
 TextReadWriteStream >> contentsSpecies [
 	"String: upTo:, next: and nextLine answer Strings."
 	^ String
+]
+
+{ #category : #private }
+TextReadWriteStream >> stringFrom: start to: stop [
+	"The characters at start to stop as a String, written from the collection straight into a
+	builder: one copy, no intermediate Array."
+	| builder |
+	builder := StringBuilder new.
+	start to: stop do: [ :index | builder nextPut: (collection at: index) ].
+	^ builder contents
 ]
