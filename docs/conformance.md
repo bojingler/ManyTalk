@@ -25,7 +25,9 @@ ID with status `withdrawn`; new bullets get new numbers. `tools/spec_matrix.py` 
 and a generated bullet then keeps the ID of the matrix row that carries its text, while a bullet
 the matrix does not know yet takes its family's next free number. The specification's revision of
 2026-10-19 inserted eleven bullets in the middle of §34.3; they are F-34.3-189 to F-34.3-199, in
-document order between F-34.3-066 and F-34.3-067, and no other row moved.
+document order between F-34.3-066 and F-34.3-067, and no other row moved. The revision of
+2026-12-08 (scaled decimals in the baseline numeric domain, §1.8.4; D175) inserted three after
+F-34.3-201: F-34.3-231 to F-34.3-233, stage 1, in `ValueEqualityTest`.
 
 ## The matrix
 

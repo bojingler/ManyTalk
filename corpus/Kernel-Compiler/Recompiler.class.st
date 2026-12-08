@@ -4,7 +4,8 @@ and the model compared with the installed method, in B.4's order and stopping at
 difference per method — the header (numArgs, numTemps, maxStack, the primitive name;
 the model carries no category, the assembly gives it), the bytecodes byte for byte, the temps'
 kinds and names slot by slot, the literal frame entry by entry (SmallIntegers, LargeIntegers,
-Characters and Booleans by =, Floats by IEEE bit pattern with the sign of zero, Strings, Symbols
+Characters and Booleans by =, Floats by IEEE bit pattern with the sign of zero, ScaledDecimals by
+representation identity (==: the class, the value and the scale; slice WS-L1a2), Strings, Symbols
 and ByteArrays by = — Strings and ByteArrays with their format kind, the ASCII kind of ADR-021
 E.4 b that both compilers' completions give literals of ASCII bytes (sameKind:as:, slice
 WS-A11.3) —, read-only literal Arrays structurally and recursively, the CapturePlans of literal
@@ -364,7 +365,8 @@ Recompiler >> compareLiteral: imageLiteral with: modelLiteral prefix: aPrefix [
 { #category : #comparing }
 Recompiler >> literal: imageLiteral equals: modelLiteral [
 	"B.4's equalities for a plain literal: numbers by value (Floats by IEEE bit pattern with the
-	sign of zero), Characters, Booleans and nil by identity, Strings, Symbols and ByteArrays by =
+	sign of zero, ScaledDecimals by representation identity, their scales too), Characters,
+	Booleans and nil by identity, Strings, Symbols and ByteArrays by =
 	— Strings and ByteArrays with the same format kind as well, the ASCII kind of ADR-021 E.4 b
 	that completion gives both compilers' literals of ASCII bytes (slice WS-A11.3; a Symbol is
 	the image's one by identity) —, read-only Arrays structurally and recursively."
@@ -374,6 +376,7 @@ Recompiler >> literal: imageLiteral equals: modelLiteral [
 		^ (imageLiteral isNumber and: [ imageLiteral isFloat ])
 			and: [ (imageLiteral ieeeEquals: modelLiteral) and: [ imageLiteral isNegativeZero = modelLiteral isNegativeZero ] ] ].
 	modelLiteral isInteger ifTrue: [ ^ imageLiteral isInteger and: [ imageLiteral = modelLiteral ] ].
+	(modelLiteral isNumber and: [ modelLiteral isScaledDecimal ]) ifTrue: [ ^ imageLiteral == modelLiteral ].
 	modelLiteral isCharacter ifTrue: [ ^ imageLiteral == modelLiteral ].
 	modelLiteral isSymbol ifTrue: [ ^ imageLiteral isSymbol and: [ imageLiteral == modelLiteral ] ].
 	modelLiteral isString ifTrue: [ ^ imageLiteral isString and: [ imageLiteral isSymbol not and: [ imageLiteral = modelLiteral and: [ self sameKind: imageLiteral as: modelLiteral ] ] ] ].

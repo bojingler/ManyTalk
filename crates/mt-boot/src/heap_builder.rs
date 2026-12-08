@@ -665,6 +665,7 @@ mod tests {
                 float: Some(float),
                 fraction: None,
                 character: None,
+                scaled_decimal: None,
             })
             .unwrap();
         let nil = b.oop(known.nil).unwrap();

@@ -335,7 +335,8 @@ class CommittedStage7PlanTests(unittest.TestCase):
         # Since slice WS-D9.1 the package holds stage 8's skeletons too (ADR-028 N.2, N.3), which
         # CommittedStage8PlanTests checks: the 47 here are stage 7's. Slice WS-L1a added
         # Level0BarrierTest's row-9 variant with a resumed signal (testAResumedSignalResolvesFirst):
-        # 48, every one running.
+        # 48, every one running. Slice WS-L1c added Level0LibraryTest's test of the library's hot
+        # paths inside an accepted attempt: 49.
         package = REPO / "corpus" / "Conformance-LevelZero"
         stage8 = set(stage8_tests())
         tests = 0
@@ -364,8 +365,8 @@ class CommittedStage7PlanTests(unittest.TestCase):
                                 "self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.")
                 self.assertNotIn(statements[0], merged_alone,
                                  f"{path.name}: {header} waits for merged slices alone")
-        self.assertEqual(tests, 48)
-        self.assertEqual(running, 48)
+        self.assertEqual(tests, 49)
+        self.assertEqual(running, 49)
 
     def test_the_stage7_vocabulary(self):
         # K.1: seven facilities, the new package beside the statement's and the Rust package, the

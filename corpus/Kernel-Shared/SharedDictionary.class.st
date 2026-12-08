@@ -60,8 +60,8 @@ it, so a callback block runs once per entry as ordinary local block input of the
 process (§6.9.11), never inside a transaction of mine. keys, values, select: and collect: are such
 snapshots; size and isEmpty read the count cell, one linearizable read. Inside one transaction
 size and keys size always agree; outside one they are two reads, each consistent, possibly of two
-moments. select: answers an owned Dictionary and collect: an owned OrderedCollection of the
-enumerating process, as Dictionary does; isCollection is false (I am not an owned collection).
+moments. select: and collect: answer an owned Dictionary of the enumerating process, as
+Dictionary's do (collect: with my keys, each at the block's value; D174 (5)); isCollection is false (I am not an owned collection).
 §33.2 contract: enumeration is unordered; mutation only through at:put:, at:ifAbsentPut: and
 removeKey:; results are owned by the caller; a failed or cancelled update leaves the dictionary
 unchanged; inside Transaction atomic: my reads are the transaction's consistent view and my writes
@@ -304,11 +304,12 @@ SharedDictionary >> associationsDo: aBlock [
 
 { #category : #enumerating }
 SharedDictionary >> collect: aBlock [
-	"An owned OrderedCollection of the caller holding aBlock's result for each value, as
-	Dictionary >> collect: does."
+	"An owned Dictionary of the caller with my keys, each at aBlock's result for its value, as
+	Dictionary >> collect: answers since slice WS-L1c (D174 (5)); one snapshot of the entries, the
+	block evaluated outside my transaction."
 	| result |
-	result := OrderedCollection new.
-	self do: [ :each | result add: (aBlock value: each) ].
+	result := Dictionary new.
+	self keysAndValuesDo: [ :key :value | result at: key put: (aBlock value: value) ].
 	^ result
 ]
 

@@ -564,10 +564,40 @@ fn literal_from_heap(
     {
         return plan_literal(interp, heap, &plan, oop);
     }
+    if let Some(literal) = scaled_decimal_literal(interp, heap, oop) {
+        return literal;
+    }
     Err(format!(
         "an unexpected literal: a {}",
         interp.class_name_of(heap, oop)
     ))
+}
+
+/// A completed `ScaledDecimal` of a literal frame or a model as `Literal::ScaledDecimal` (slice
+/// WS-L1a2; the administrator's decisions D175 and D176): its text the value with the fewest
+/// fraction digits that hold it, then `s` and the scale (`Number::scaled_decimal_text`,
+/// `1.5s2`), which the lowering reads back to the same value and scale, computed without any
+/// power of ten beyond those digits. One whose value needs more fraction digits than its scale
+/// (`1s2 / 3`) has no literal text and is refused. `None` for anything that is no number,
+/// among them a crafted `ScaledDecimal` whose scale exceeds `Number::MAX_SCALE`
+/// (`Values::number_of`), which the caller refuses as an unexpected literal.
+fn scaled_decimal_literal(
+    interp: &Interpreter,
+    heap: &Heap,
+    oop: Oop,
+) -> Option<Converted<Literal>> {
+    let number = interp.numeric_values(heap)?.number_of(heap, oop)?;
+    let mt_values::Number::ScaledDecimal(_, scale) = &number else {
+        return None;
+    };
+    Some(
+        match (number.scaled_decimal_text(), u32::try_from(*scale)) {
+            (Some(text), Ok(scale)) => Ok(Literal::ScaledDecimal { text, scale }),
+            _ => {
+                Err("a scaled-decimal literal with more fraction digits than its scale".to_string())
+            }
+        },
+    )
 }
 
 /// A `CapturePlan` value of a literal frame as `Literal::CapturePlan` (ADR-022 J row 3; slice
@@ -1142,6 +1172,9 @@ fn literal_from_model(
         && plan.is(interp, heap, oop)
     {
         return plan_literal(interp, heap, plan, oop);
+    }
+    if let Some(literal) = scaled_decimal_literal(interp, heap, oop) {
+        return literal;
     }
     Err(format!(
         "an unexpected literal in the model: a {}",

@@ -117,6 +117,21 @@ ConformanceSchemasTest >> testTypedReconstructionIsCaughtByClassWithPayload [
 ]
 
 { #category : #tests }
+ConformanceSchemasTest >> testNumbersOfEveryKindAreScalarPayloads [
+	"#scalar admits every representation of the numeric domain (§1.8.4): a ScaledDecimal code
+	crosses as itself, its scale kept, as a SmallInteger, a LargeInteger, a Fraction and a Float
+	do, rather than being dropped as inadmissible (the administrator's decision D175)."
+	{ 42. SmallInteger maxVal + 1. 3 / 4. 1.5. 1.50s2 } do: [ :each |
+		| d caught |
+		d := FailureDescription of: (ConformanceValidationFailure new setCode: each; messageText: 'bad'; yourself).
+		caught := [ d reconstruct signal ] on: ConformanceValidationFailure do: [ :e | e code ].
+		self assert: (d fieldAt: #code ifAbsent: [ nil ]) = each description: each printString.
+		self assert: caught = each description: each printString.
+		self assert: caught class == each class description: each printString.
+		self assert: caught printString equals: each printString ]
+]
+
+{ #category : #tests }
 ConformanceSchemasTest >> testOmittedFieldIsReconstructedAsDefault [
 	<conforms: 'F-34.3-178'>
 	| owned ex d r |

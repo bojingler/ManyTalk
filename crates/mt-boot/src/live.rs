@@ -833,6 +833,7 @@ pub fn code_classes(view: &ImageView<'_>) -> Result<CodeClasses, LiveError> {
         string: index("String"),
         large_integer: index("LargeInteger"),
         float: index("Float"),
+        scaled_decimal: crate::inspect::scaled_decimal_class(view),
         compiled_method: index("CompiledMethod"),
         compiled_block: index("CompiledBlock"),
         capture_manifest: index("CaptureManifest"),

@@ -9,7 +9,13 @@ a subclass has something faster. collect: and select: answer collections of my s
 the contract leaves out lives here: size, isEmpty, notEmpty, anyOne, add:/remove:, the
 conversions, readStream and sorted:. Element equality in includes:, remove:ifAbsent: and
 friends is = (the hashed collections use hash and =; the identity variants identityHash and
-==).
+==). Since slice WS-L1c (the library audit's L1c table, D174) the everyday derived protocol is
+here too, each method written in terms of do:, add: and the species' withAll: — the tests
+ifEmpty:, ifNotEmpty:, isNotEmpty, includesAll:, includesAny:; detect:ifFound:ifNone:, fold:,
+reduce:, sum, sum:, detectSum:, max, min, detectMax:, detectMin:, average; collect:thenSelect:,
+select:thenCollect:, flatCollect:, flattened, groupedBy:; difference:, intersection:, union:;
+asBag, asByteArray, asSortedCollection, asSortedCollection:, asDictionary; rehash — and
+ValueSequence repeats it for the values. Bag, SortedCollection and Stack are mine too.
 
 The parallel protocol — parallelCollect:, parallelDo:, parallelCollectTransfer:,
 parallelReduceFixed:initial: and parallelReduce:initial:, each with an under: form taking one
@@ -61,6 +67,11 @@ Collection class >> with: firstObject with: secondObject [
 { #category : #'instance creation' }
 Collection class >> with: firstObject with: secondObject with: thirdObject [
 	^ self new add: firstObject; add: secondObject; add: thirdObject; yourself
+]
+
+{ #category : #'instance creation' }
+Collection class >> with: firstObject with: secondObject with: thirdObject with: fourthObject [
+	^ self new add: firstObject; add: secondObject; add: thirdObject; add: fourthObject; yourself
 ]
 
 { #category : #'instance creation' }
@@ -175,8 +186,8 @@ Collection >> copyWith: anObject [
 Collection >> sorted: sortBlock [
 	"A new Array of my elements ordered by the two-argument sortBlock, which answers true when
 	its first argument may precede its second; a stable merge sort. Pure with respect to the
-	receiver: nothing is sorted in place (SortedCollection and sort: are compatibility-parcel
-	candidates, docs/compatibility-plan.md)."
+	receiver: nothing is sorted in place (in-place sort: is a compatibility-parcel candidate,
+	docs/compatibility-plan.md row 19; SortedCollection keeps its elements in order)."
 	^ self asArray sorted: sortBlock
 ]
 
@@ -221,4 +232,302 @@ Collection >> printElementsOn: aStream [
 	aStream nextPut: $(.
 	self do: [ :each | aStream print: each ] separatedBy: [ aStream space ].
 	aStream nextPut: $)
+]
+
+{ #category : #testing }
+Collection >> isNotEmpty [
+	"Pharo's name for notEmpty."
+	^ self notEmpty
+]
+
+{ #category : #testing }
+Collection >> ifEmpty: emptyBlock [
+	"The value of emptyBlock when I am empty, else myself (Pharo's)."
+	^ self isEmpty ifTrue: [ emptyBlock value ] ifFalse: [ self ]
+]
+
+{ #category : #testing }
+Collection >> ifNotEmpty: notEmptyBlock [
+	"The value of notEmptyBlock, given me when it takes an argument, unless I am empty; else
+	myself (Pharo's)."
+	^ self isEmpty ifTrue: [ self ] ifFalse: [ notEmptyBlock cull: self ]
+]
+
+{ #category : #testing }
+Collection >> ifEmpty: emptyBlock ifNotEmpty: notEmptyBlock [
+	"The value of emptyBlock when I am empty, else that of notEmptyBlock, given me when it takes an
+	argument (Pharo's)."
+	^ self isEmpty ifTrue: [ emptyBlock value ] ifFalse: [ notEmptyBlock cull: self ]
+]
+
+{ #category : #testing }
+Collection >> includesAll: aCollection [
+	"Whether I include every element of aCollection (vacuously when it is empty)."
+	aCollection do: [ :each | (self includes: each) ifFalse: [ ^ false ] ].
+	^ true
+]
+
+{ #category : #testing }
+Collection >> includesAny: aCollection [
+	"Whether I include at least one element of aCollection."
+	aCollection do: [ :each | (self includes: each) ifTrue: [ ^ true ] ].
+	^ false
+]
+
+{ #category : #enumerating }
+Collection >> detect: aBlock ifFound: foundBlock [
+	"The value of foundBlock with the first element for which aBlock answers true, or nil when
+	there is none (Pharo's)."
+	^ self detect: aBlock ifFound: foundBlock ifNone: [ nil ]
+]
+
+{ #category : #enumerating }
+Collection >> detect: aBlock ifFound: foundBlock ifNone: exceptionBlock [
+	"The value of foundBlock with the first element for which aBlock answers true, else the value
+	of exceptionBlock (Pharo's)."
+	self do: [ :each | (aBlock value: each) ifTrue: [ ^ foundBlock cull: each ] ].
+	^ exceptionBlock value
+]
+
+{ #category : #enumerating }
+Collection >> collect: collectBlock thenSelect: selectBlock [
+	"The values of collectBlock for my elements that selectBlock accepts: collect:, then select:
+	on its answer (Pharo's)."
+	^ (self collect: collectBlock) select: selectBlock
+]
+
+{ #category : #enumerating }
+Collection >> select: selectBlock thenCollect: collectBlock [
+	"The values of collectBlock for my elements that selectBlock accepts: select:, then collect:
+	on its answer (Pharo's)."
+	^ (self select: selectBlock) collect: collectBlock
+]
+
+{ #category : #enumerating }
+Collection >> flatCollect: aBlock [
+	"The elements of the collections aBlock answers for my elements, one level flattened, in a
+	collection of my species (Pharo's)."
+	| flat |
+	flat := OrderedCollection new.
+	self do: [ :each | flat addAll: (aBlock value: each) ].
+	^ self speciesWithAll: flat
+]
+
+{ #category : #enumerating }
+Collection >> flattened [
+	"My elements as an Array with every collection among them replaced by its own elements,
+	flattened, however deep they nest; Strings and Symbols are elements, not collections
+	(Pharo's)."
+	| flat |
+	flat := OrderedCollection new.
+	self flattenInto: flat.
+	^ flat asArray
+]
+
+{ #category : #private }
+Collection >> flattenInto: anOrderedCollection [
+	self do: [ :each |
+		(each isCollection and: [ each isString not ])
+			ifTrue: [ each flattenInto: anOrderedCollection ]
+			ifFalse: [ anOrderedCollection add: each ] ]
+]
+
+{ #category : #enumerating }
+Collection >> groupedBy: aBlock [
+	"A Dictionary from each value aBlock answers for my elements to the collection, of my species,
+	of the elements it answered it for, in the order do: supplies them (Pharo's)."
+	| groups result |
+	groups := Dictionary new.
+	self do: [ :each | (groups at: (aBlock value: each) ifAbsentPut: [ OrderedCollection new ]) add: each ].
+	result := Dictionary new.
+	groups keysAndValuesDo: [ :key :group | result at: key put: (self speciesWithAll: group) ].
+	^ result
+]
+
+{ #category : #'set operations' }
+Collection >> difference: aCollection [
+	"My elements that aCollection does not include, as reject: answers them (Pharo's)."
+	^ self reject: [ :each | aCollection includes: each ]
+]
+
+{ #category : #'set operations' }
+Collection >> intersection: aCollection [
+	"My elements that aCollection includes, each once, in the order do: supplies them, in a
+	collection of my species (Pharo's, in a defined order). A nil element is refused, as a Set
+	refuses it."
+	| seen kept |
+	seen := Set new.
+	kept := OrderedCollection new.
+	self do: [ :each |
+		((seen includes: each) not and: [ aCollection includes: each ]) ifTrue: [
+			seen add: each.
+			kept add: each ] ].
+	^ self speciesWithAll: kept
+]
+
+{ #category : #'set operations' }
+Collection >> union: aCollection [
+	"My elements and then aCollection's, each once, in a collection of my species (Pharo's, in a
+	defined order). A nil element is refused, as a Set refuses it."
+	| seen kept |
+	seen := Set new.
+	kept := OrderedCollection new.
+	self do: [ :each | (seen includes: each) ifFalse: [ seen add: each. kept add: each ] ].
+	aCollection do: [ :each | (seen includes: each) ifFalse: [ seen add: each. kept add: each ] ].
+	^ self speciesWithAll: kept
+]
+
+{ #category : #private }
+Collection >> speciesWithAll: aCollection [
+	"A new collection of my species holding aCollection's elements: what the derived collections
+	of flatCollect:, groupedBy:, intersection: and union: are built with. SortedCollection keeps
+	its sort block; Stack its order."
+	^ self species withAll: aCollection
+]
+
+{ #category : #arithmetic }
+Collection >> detectSum: aBlock [
+	"The sum of aBlock's values for my elements, 0 when I am empty (Pharo's)."
+	^ self inject: 0 into: [ :sum :each | sum + (aBlock value: each) ]
+]
+
+{ #category : #arithmetic }
+Collection >> sum: aBlock [
+	"The sum of aBlock's values for my elements, the first value the start, so that values
+	without a zero of their own (Points) sum too; 0 when I am empty."
+	| var sum var first |
+	sum := 0.
+	first := true.
+	self do: [ :each |
+		first
+			ifTrue: [
+				first := false.
+				sum := aBlock value: each ]
+			ifFalse: [ sum := sum + (aBlock value: each) ] ].
+	^ sum
+]
+
+{ #category : #arithmetic }
+Collection >> sum [
+	"The sum of my elements, 0 when I am empty (Pharo's)."
+	^ self sum: [ :each | each ]
+]
+
+{ #category : #arithmetic }
+Collection >> max [
+	"My largest element by max: (Pharo's); an Error when I am empty."
+	^ self fold: [ :a :b | a max: b ]
+]
+
+{ #category : #arithmetic }
+Collection >> min [
+	"My smallest element by min: (Pharo's); an Error when I am empty."
+	^ self fold: [ :a :b | a min: b ]
+]
+
+{ #category : #arithmetic }
+Collection >> detectMax: aBlock [
+	"The element for which aBlock answers the largest value, the first of them on a tie; nil when
+	I am empty (Pharo's)."
+	| var best var bestValue var first |
+	best := nil.
+	bestValue := nil.
+	first := true.
+	self do: [ :each |
+		| value |
+		value := aBlock value: each.
+		(first or: [ value > bestValue ]) ifTrue: [
+			first := false.
+			best := each.
+			bestValue := value ] ].
+	^ best
+]
+
+{ #category : #arithmetic }
+Collection >> detectMin: aBlock [
+	"The element for which aBlock answers the smallest value, the first of them on a tie; nil
+	when I am empty (Pharo's)."
+	| var best var bestValue var first |
+	best := nil.
+	bestValue := nil.
+	first := true.
+	self do: [ :each |
+		| value |
+		value := aBlock value: each.
+		(first or: [ value < bestValue ]) ifTrue: [
+			first := false.
+			best := each.
+			bestValue := value ] ].
+	^ best
+]
+
+{ #category : #arithmetic }
+Collection >> average [
+	"The arithmetic mean of my elements, their sum divided by their number (Pharo's): exact for
+	integers, a Fraction where the division is not; an Error when I am empty."
+	self isEmpty ifTrue: [ ^ self error: 'Collection is empty' ].
+	^ self sum / self size
+]
+
+{ #category : #enumerating }
+Collection >> fold: binaryBlock [
+	"The fold of my elements without a start value: binaryBlock with the first two, then with
+	its value and the next element, and so on (Pharo's and VisualWorks'); my only element when
+	there is one, an Error when I am empty."
+	| var result var first |
+	result := nil.
+	first := true.
+	self do: [ :each |
+		first
+			ifTrue: [
+				first := false.
+				result := each ]
+			ifFalse: [ result := binaryBlock value: result value: each ] ].
+	first ifTrue: [ ^ self error: 'Collection is empty' ].
+	^ result
+]
+
+{ #category : #enumerating }
+Collection >> reduce: binaryBlock [
+	"Pharo's name for fold:."
+	^ self fold: binaryBlock
+]
+
+{ #category : #converting }
+Collection >> asBag [
+	^ Bag withAll: self
+]
+
+{ #category : #converting }
+Collection >> asByteArray [
+	"A ByteArray of my elements, which are Integers from 0 to 255."
+	^ ByteArray withAll: self
+]
+
+{ #category : #converting }
+Collection >> asSortedCollection [
+	"A SortedCollection of my elements in ascending order of <=."
+	^ SortedCollection withAll: self
+]
+
+{ #category : #converting }
+Collection >> asSortedCollection: aSortBlock [
+	"A SortedCollection of my elements ordered by aSortBlock."
+	^ (SortedCollection sortBlock: aSortBlock) addAll: self; yourself
+]
+
+{ #category : #converting }
+Collection >> asDictionary [
+	"A Dictionary of my elements, which are Associations (Pharo's)."
+	| result |
+	result := Dictionary new.
+	self do: [ :each | result add: each ].
+	^ result
+]
+
+{ #category : #hashing }
+Collection >> rehash [
+	"Re-establish the hashing invariants (ANSI): nothing to do where nothing is hashed; the hashed
+	collections place their members again."
+	^ self
 ]

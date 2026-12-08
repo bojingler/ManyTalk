@@ -278,7 +278,11 @@ struct Recorder {
     collections_seen: u64,
     methods: HashMap<u64, MethodRow>,
     names: HashMap<u64, String>,
-    // K row 6 (the flagged runs): candidacies without a predictor record.
+    // K row 6 (the flagged runs): candidacies without a predictor record. Since slice WS-K69
+    // the predictor places every candidate method (ADR-022 H.2 as amended), so case (a) —
+    // `no_record_sends` and `no_record_classified`, a candidate method classified without a
+    // record and its sends — stays 0, reported for the report's shape; `no_record_consider`
+    // counts case (b), a record gone since the classification, placed afresh at the candidacy.
     no_record_sends: u64,
     no_record_consider: u64,
     no_record_classified: u64,
@@ -731,30 +735,8 @@ pub(crate) fn note_class_side(sealed: bool) {
     }
 }
 
-/// `level0_classify`'s hook (K row 6): a method the predictor could not place a record for.
-pub(crate) fn no_record_classified() {
-    if config().census.is_none() {
-        return;
-    }
-    let mut guard = lock();
-    if let Some(recorder) = guard.as_mut() {
-        recorder.no_record_classified += 1;
-    }
-}
-
-/// A send of a method classified without a predictor record (K row 6): a candidacy lost.
-pub(crate) fn no_record_send() {
-    if config().census.is_none() {
-        return;
-    }
-    let mut guard = lock();
-    if let Some(recorder) = guard.as_mut() {
-        recorder.no_record_sends += 1;
-    }
-}
-
 /// `level0_consider`'s hook (K row 6): a candidacy whose record has gone since the entry was
-/// classified.
+/// classified — since slice WS-K69 placed afresh there, until then a candidacy lost.
 pub(crate) fn no_record_consider() {
     if config().census.is_none() {
         return;

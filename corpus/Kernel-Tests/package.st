@@ -190,6 +190,13 @@ its replay, packages and writers —, the primitives' own selectors announcing a
 gap, and CodeRegistryTest: the aspects a change touches, the deliveries to a queue and an actor
 dependent (ServiceSubscriberFixture's update:with:from:), the owner's own change, a change between
 a read and its registration, the bounds, a full queue's gap mark, the registrations' end.
+Slice WS-L1c (the library audit's L1c table) adds BagTest, SortedCollectionTest and StackTest
+with their contract fixtures (BagIterableTest, SortedCollectionIterableTest, StackIterableTest),
+each new collection's updates rolled back by an aborted attempt; DictionaryTest (addAll: of a
+dictionary, collect: with the same keys); CollectionProtocolTest and ValueSequenceProtocolTest,
+the derived protocol on both branches; StringProtocolTest (asNumber over every numeric literal,
+splitting, matching, formatting); ConcatenationTest (slice WS-K68's , on strings and byte arrays);
+and TextStreamTest (text streams as StringBuilders, D174 (6), and the new stream selectors).
 On the branch TESSERA, slice tessera-hood-standin (ADR-T01 D.1-D.4, the decision T10) adds
 RemoteStandInTest with the fixtures RemoteStandInFixture and RemoteStandInUnroutedFixture: a
 stand-in's own protocol, its forwards to remoteForward:arguments:to:, its identity by OID and

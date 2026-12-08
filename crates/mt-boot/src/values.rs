@@ -610,6 +610,7 @@ mod tests {
             float: Some(float),
             fraction: None,
             character: Some(character),
+            scaled_decimal: None,
         };
         let error = completer.install(&heap, &core).unwrap_err();
         assert!(

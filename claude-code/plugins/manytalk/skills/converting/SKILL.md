@@ -39,7 +39,7 @@ rewritten with `manytalk:concurrency`; tests are `manytalk:testing`.
 | lazy initialisation, mutable defaults, caches, registries in class variables | a constant, `once`, `local`, `dynamic`, or an actor | you |
 | a class-side `initialize` that stores a fresh collection | shareable data, or a form | you; the build refuses it |
 | an immutable class with `=` and `hash` | a value class | you (optional, see step 5) |
-| strings built in place, literal arrays mutated, `asSortedCollection`, `Semaphore` | the kernel's forms | you |
+| strings built in place, literal arrays mutated, in-place `sort:`, `Semaphore` | the kernel's forms | you |
 | `futureSnapshotting:` and other plan selectors, redundant snapshot names | one `under:` plan | `manytalk lint --fix` |
 
 Nothing re-creates classic behaviour for you: a compatibility parcel with classic protocols is
@@ -263,7 +263,8 @@ Basket >> describe [
 ```
 
 `manytalk convert` marked `var sum`, `var Created` and `var Default`. By hand: the root,
-`'local Default := [ self new ]'` in place of `var Default`, `^ Default`, and `StringBuilder`.
+`'local Default := [ self new ]'` in place of `var Default`, and `^ Default`. `WriteStream on:
+String new` could stay, since it answers a `StringBuilder`; `StringBuilder new` says so directly.
 
 ### 5. Behaviour the kernel lacks, and values
 
@@ -271,10 +272,7 @@ Run the tests; what fails at run time is mostly classic protocol the kernel does
 differently. The common ones:
 
 ```smalltalk refused
-| stream |
-stream := WriteStream on: String new.
-stream nextPutAll: 'abc'.
-stream contents
+'abc' at: 1 put: $z
 "=> MessageNotUnderstood"
 ```
 
@@ -299,7 +297,8 @@ numbers at: 1 put: 9.
 "=> #(#(9 1 2) #(1 2 3) false)"
 ```
 
-Strings are values (build text with `StringBuilder`), literal arrays are read-only (and so are
+Strings are values (build text with `StringBuilder`, which `WriteStream on: String new` and
+`String new writeStream` answer), literal arrays are read-only (and so are
 their copies: build a mutable Array with `Array withAll:` or a brace array), nothing sorts in place
 (`sorted`, `sorted:` answer a new Array), a Symbol never equals a String. The full list, with
 processes, time, streams and conveniences:

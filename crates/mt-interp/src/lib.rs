@@ -1408,7 +1408,7 @@ impl Interpreter {
         };
         interp.selectors = KnownSelectors::resolve(heap, &interp);
         interp.well_known = runtime::resolve_well_known(heap, &interp);
-        interp.known = runtime::known_classes(&interp);
+        interp.known = runtime::known_classes(heap, &interp);
         interp.resolve_outcome_symbols(heap);
         let mut actor_symbols = interp.actor_symbols;
         actor_symbols.resolve(heap, &interp);
@@ -2270,6 +2270,12 @@ impl Interpreter {
     /// The pinned oops, read-only.
     pub fn pinned_roots(&self) -> &[Oop] {
         &self.pinned
+    }
+
+    /// The image's privileged value classes (`runtime::known_classes`), `None` when one is
+    /// missing; `scaled_decimal` is the `ScaledDecimal` the class table declares (D175).
+    pub fn known_classes(&self) -> Option<&KnownClasses> {
+        self.known.as_ref()
     }
 
     /// A `mt_values::Values` view over the image's privileged value classes, for conversions

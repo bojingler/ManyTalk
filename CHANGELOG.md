@@ -53,6 +53,84 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   refused: seed it first (`Random seedDefault:`).
 - **`Point`** (`Kernel-Values`; D174 (7)): a value class made by `Number >> @` (`3@4`), equal and
   hashed by its coordinates, with `+ - * /`, `dist:` and the printString `3@4`.
+- **`ScaledDecimal` and its literal** (`Kernel-Numbers`; slice WS-L1a2; the administrator's
+  decisions D175 and D176): ANSI's `<scaledDecimal>`, an exact rational in lowest terms with a
+  scale, the number of fraction digits it prints, and a fourth representation of the baseline
+  numeric domain (§1.8.4): equal, hashed and ordered by its exact value whatever its scale, so `0s2
+  = 0`, `1.5s1 = (3/2)`, `1.5s1 = 1.5` and `1.5s1 = 1.50s2` with equal hashes, a `Set` given `0`,
+  `0s2` and `0.0` holds one member, and `1.5s1 < 2`; `1.5s1 == (3/2)` is false and `1.5s1
+  printString` is `'1.5s1'`. The literals `1.50s2`, `1s2`, `-3.25s2`, `3s` and `1.25s` compile on
+  both compilers and read with `Number readFrom:`; a literal's scale is the greater of the written
+  one and its fraction digits, ManyTalk's choice (D176) so that every literal's printString reads
+  back (`1.5s0` has the scale 1, `3.14159s2` the scale 5). A scale is at most 1000 (the
+  specification asks for a bound of at least 1000): a literal written with a radix or with a greater
+  scale is refused, and so are a constructor's and `asScaledDecimal:`'s; a completed one a crafted
+  image holds is no number and prints its fields. No literal has both a scale and an exponent:
+  `1.5e2s2` is the Float `1.5e2` sent the unary message `s2`, as in ANSI's grammar and Pharo. The
+  value is the exact fraction and the scale governs printing only (D176): arithmetic is exact and
+  keeps the larger scale; an `Integer` or a `Fraction` takes the scale of the `ScaledDecimal`, a
+  `Float` makes the result a `Float`; `Number >> asScaledDecimal:` keeps the exact value; printing
+  rounds a half away from zero to the scale, in base 10 only. So `(1/3 asScaledDecimal: 2) = 0.33s2`
+  and `(0.1 asScaledDecimal: 2) = 0.10s2` are false though each pair prints the same, a hashed
+  collection can hold keys that print alike, the printString of a value finer than its scale does
+  not read back equal, and `roundTo:` gives the value exact at the scale. A `ScaledDecimal` is a
+  `#scalar` in escape schemas and export projections. The disassemblers print a literal with the
+  fewest fraction digits that hold it (`1.5s2`). No runtime layout changed: a loaded image finds the
+  class by class, the one besides the other numeric ones whose descriptor declares `#numeric`,
+  whatever global names it, and refuses an image with two; `mt-values` reads it as
+  `Number::ScaledDecimal`.
+- **`Bag`, `SortedCollection` and `Stack`** (`Kernel-Collections`; slice WS-L1c, D168, compatibility
+  row 19): owned identity collections, whose updates an aborted attempt rolls back. `Bag` is ANSI's
+  `<Bag>` and its factory, counting occurrences by `=` and `hash`, equal elements as occurrences
+  of the first added (`add:withOccurrences:`, `occurrencesOf:`, one occurrence removed at a
+  time, `collect:` a `Bag`). `SortedCollection` is
+  ANSI's, a subclass of `OrderedCollection` kept in its sort block's order (`<=` by default): `add:`
+  inserts by a binary search after the elements the block lets precede it, so equal elements keep
+  their adding order; `sortBlock:` re-sorts; `at:put:`, `addFirst:`, `addLast:` and every
+  positional add are refused; `select:`, `copyFrom:to:`, `,` and the `copyReplace…` refinements
+  answer a `SortedCollection` with the same block, `collect:` and `reverse` an
+  `OrderedCollection`. `Stack` is Pharo's: `push:`, `pop`, `top`, `do:` from the top down.
+- **The everyday collection, string and stream protocol of the library audit's L1c table** (slice
+  WS-L1c; D174). `Collection`, and `ValueSequence` for the values: `ifEmpty:`, `ifNotEmpty:`,
+  `ifEmpty:ifNotEmpty:`, `isNotEmpty`, `includesAll:`, `includesAny:`, `detect:ifFound:(ifNone:)`,
+  `collect:thenSelect:`, `select:thenCollect:`, `flatCollect:`, `flattened`, `groupedBy:`, `fold:`,
+  `reduce:`, `sum`, `sum:`, `detectSum:`, `max`, `min`, `detectMax:`, `detectMin:`, `average`,
+  `difference:`, `intersection:`, `union:`, `asBag`, `asByteArray`, `asSortedCollection(:)`,
+  `asDictionary`, `rehash`, `with:with:with:with:`; on the values also `occurrencesOf:`,
+  `anyOne`, `sorted`, `sorted:` (a sequence of the species: `'hello' sorted` is `'ehllo'`).
+  `SequenceableCollection` and `ValueSequence`: ANSI's `at:ifAbsent:`, `after:`, `before:`,
+  `findFirst:`, `findLast:`, `from:to:do:`, `from:to:keysAndValuesDo:`, `indexOf:ifAbsent:`,
+  `indexOfSubCollection:startingAt:(ifAbsent:)`, `copyReplaceAll:with:`,
+  `copyReplaceFrom:to:with:`, `copyReplaceFrom:to:withObject:`, `copyReplacing:withObject:`,
+  `copyWithout:`, `reverse`, `with:do:`, and Pharo's `withIndexDo:`, `withIndexCollect:`,
+  `collectWithIndex:`, `pairsDo:`, `first:`, `last:`, `allButFirst:`, `allButLast:`, `copyUpTo:`,
+  `copyAfter:`, `copyUpToLast:`, `copyAfterLast:`, `copyReplacing:with:`; on `Array` and
+  `OrderedCollection` `atAll:put:`, `atAllPut:`, `replaceFrom:to:with:`,
+  `replaceFrom:to:withObject:`. `OrderedCollection`: `add:after:`, `add:afterIndex:`,
+  `add:before:`, `addAll:after:`, `addAll:afterIndex:`, `addAll:before:`, `addAll:beforeIndex:`,
+  `addAllFirst:`, `addAllLast:` (each insertion moves the elements after it once),
+  `removeAtIndex:`, `removeFirst:`, `removeLast:`. `Dictionary`: `keyAtValue:`, `removeAllKeys:`,
+  `removeAllKeys:ifAbsent:`, `at:ifPresent:ifAbsent:`, `keysSortedSafely`, `keysAndValuesRemove:`,
+  `newFrom:`; a dictionary's `flatCollect:`, `groupedBy:` and `union:` work on its values and
+  answer Arrays, while `intersection:` and `difference:` filter its entries by their values and
+  answer dictionaries, as `select:` and `reject:` do (`WeakIdentityKeyDictionary`'s too).
+  `String`: `between:and:`, `max:`, `min:`, `subStrings:`, `subStrings`, `lines`,
+  `tokensBasedOn:`, `trimBoth`, `trimSeparators`, `includesSubstring:caseSensitive:`,
+  `startsWith:`, `format:` (`{1}`, `{name}`), `join:`, `capitalized`, `match:` (`*` and `#`,
+  ignoring case), `padLeftTo:`, `writeStream`; `String class >> lf`, `crlf`, `with:with:` to
+  `with:with:with:with:`, `new:withAll:` (also `Array`'s), `streamContents:`; `ByteArray class >>
+  with:` to `with:with:with:with:`. Streams: `Stream >> nextLine`, `nextMatchFor:`, `skipTo:`,
+  `upToAll:`; `PositionableStream >> close`; `WriteStream >> flush`, `lf`, `space:`, `tab:` (and
+  `StringBuilder`'s); `WriteStream class >> with:` and `ReadWriteStream class >> with:` (writing
+  after the sequence's elements); `TranscriptStream >> endEntry`. ASCII case and separators until
+  M10 (D168).
+- **Text write streams over strings answer a `StringBuilder`** (D174 (6); slice WS-L1c):
+  `WriteStream on: String new`, `WriteStream with: 'abc'` (seeded), `String new writeStream` and
+  `String class >> streamContents:` give a builder, whose `contents` is the finished `String`;
+  `WriteStream on:` a builder answers it emptied. `ReadWriteStream on:` and `with:` a `String`
+  answer a `TextReadWriteStream`, an owned stream over the characters that reads back as Pharo's
+  does (the seed kept, `reset` reading from the start, `contents`, `upTo:` and `upToEnd` Strings),
+  and refuse a `StringBuilder`, which does not read back, with `InvalidArgument`.
 - Compatibility rows 42 to 49 (the audit's P3 to P10); rows 10 and 12 now `kernel`.
 - `docs/library-audit.md`, round L's audit (slice WS-L0; D168): the corpus against the public ANSI
   draft's protocols, selector by selector — 522 entries of 93 protocols, 291 present, 20 different
@@ -65,6 +143,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **The specification admits scaled decimals to the baseline numeric domain** (§1.8.4, a compatible
+  revision under §1.8.3, made on 2026-12-08; D175): integers, fractions and floating-point values
+  keep their equality, hashes and order, and a scaled decimal compares with each of them by its
+  exact value, its scale, from 0 to an implementation-defined bound of at least 1000 (ManyTalk's is
+  1000), belonging to the representation, so that a number has one scaled-decimal representation for
+  each scale. Three conformance rows, F-34.3-231 to F-34.3-233: equality whatever the scale, equal
+  numbers of all four kinds hashing alike, and the total order across kinds.
 - **The parallel executor's quantum is longer in steps under the JIT, and about the same in time for
   code the JIT speeds up** (ADR-036 B.3 as amended, ADR-018 G.4, ADR-011 A.2, ADR-020 E.3; slices
   WS-J6 and WS-J6b). While a session's JIT is on, the quantum is 8 times the scheduler's 1 024
@@ -105,9 +190,40 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **`RuntimeDiagnostics seed` answers a LargeInteger for a `--seed` of 2^62 or more** (slice
   WS-L1a; `schedulerSeed`), where it failed, and with it the seeding of every test.
 
-- `docs/compatibility-plan.md`: row 19 plans `SortedCollection`, `asSortedCollection` and
-  `asSortedCollection:` for the kernel in slice L1c (D168), in-place `sort:` staying the parcel's;
-  the plan links the library audit.
+- **`Dictionary >> collect:` answers a dictionary with the same keys** (D174 (5); slice WS-L1c), as
+  ANSI's and Pharo's; it answered an `OrderedCollection` of the results, which `values collect:`
+  answers now.
+- **`String >> ,` costs a constant number of steps, `ByteArray >> ,` 16 a byte** (slice WS-K68 in
+  WS-L1c). Two strings join through the builder's primitives: 64 interpreter steps for 100 000
+  and 3 characters, where `ValueSequence >> ,` took 10 540 147 (105.4 a character, through an
+  `OrderedCollection` and a second builder). Two byte arrays join through a `ByteBuffer` of the
+  joint size: 1 600 144 steps for 100 003 bytes (16.0 a byte), where they took 11 840 192
+  (118.4); a constant cost waits for TESSERA's ByteBuffer copy primitives. An empty side answers
+  the other (a `String` for a `Symbol`). Step counts of the interpreter's statistics build, not
+  timed.
+- **`SharedDictionary >> collect:` answers an owned dictionary with the same keys** (slice WS-L1c),
+  as `Dictionary >> collect:` does; it answered an `OrderedCollection` of the results.
+- **A project's extension of a kernel collection named like one of L1c's selectors is now an
+  override** (slice WS-L1c): `sum`, `max`, `detectMax:`, `ifEmpty:`, `ifNotEmpty:`,
+  `copyReplaceAll:with:`, `join:`, `format:`, `lines` and the rest of the audit's L1c table are
+  the kernel's, so `save_method` refuses an extension of that name, which the converting skill
+  once suggested writing, as it refuses every override of a kernel method: delete it and use the
+  kernel's.
+- `docs/compatibility-plan.md`: row 19 names `SortedCollection`, `asSortedCollection` and
+  `asSortedCollection:` the kernel's since slice WS-L1c (D168), in-place `sort:` staying the
+  parcel's; rows 1 and 14 follow slice WS-L1c; the plan links the library audit.
+- `copy`, `shallowCopy` and `deepCopy` state when a copy is consistent (the administrator,
+  2026-12-08): the caller's own objects cannot change while they are copied, but a region-0 or
+  shared region's object is read slot by slot, so outside a transaction its copy may mix two
+  states (a collection's count from one, its elements from another); inside `Transaction
+  atomic:` it is one consistent view. `deepCopy` copies only the caller's objects beyond the
+  receiver.
+- `docs/architecture.md` is restructured for reading (slice WS-DOCA): each part opens with what it
+  covers and its design records, and long paragraphs became subsections, tables and lists (187
+  headings instead of 11, none over 120 words). Measured readings, superseded states and design
+  history moved out, pointing to `RESULTS.md` and the ADRs. Three statements were corrected
+  against the code: no `TxPolicy` trait exists (only `Quiescer` and `Roots`), the 0.8 baseline is
+  the current one, and class-level changes are checked (ADR-035).
 
 ### Fixed
 
@@ -115,6 +231,37 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   VisualWorks; it answered an `Integer` (slice WS-L1a).
 - `//`, `\\`, `quo:` and `rem:` signal `ZeroDivide` for a float zero divisor, as for an integer
   zero; they raised a plain `Error` (`cannot truncate Infinity`) (slice WS-L1a).
+- `Dictionary >> addAll:` and `Dictionary class >> withAll:` take a dictionary, storing its keys
+  and values (ANSI); they failed, adding the values as Associations (slice WS-L1c).
+- `String >> asNumber` reads every numeric literal through `Number class >> readFrom:`
+  (`'3.14' asNumber` is `3.14`, `'16rFF' asNumber` 255); it read an Integer's digits only and
+  answered 3 (slice WS-L1c); `'1.50s2' asNumber` is the `ScaledDecimal` `1.50s2`.
+- `WriteStream on: StringBuilder new`, `WriteStream on: String new` and
+  `ReadWriteStream on: String new` failed once written to; the first two answer a builder now
+  (D174 (6)), the third a `TextReadWriteStream` (slice WS-L1c).
+- **Level 0's predictor places every candidate method** (slice WS-K69; ADR-022 H.2, ADR-028
+  J.4, ADR-029 K row 6's replacement rule). A method record's two-way set is chosen by a hash of
+  the class index and the selector, and a method whose set held two other methods' lessons got no
+  record and was never a candidate on that worker. Candidacy therefore depended on the size of
+  the class table, a metaclass's index being the class count plus its class's. With 654 classes
+  `Level0Fixture class >> slowPure:` shared its set with two lessons the `Conformance-LevelZero`
+  harness teaches, so its chain never opened. Seven scripted tests under `--level0=broad` (five
+  under the parallel executor) then waited forever for `#level0Validated` or
+  `#level0Published`. Such a wait is possible only in a schedule script. Programs ran the send
+  inline and answered the same, but lost the speculation. A full set now gives a method that may
+  be a candidate the way of a record no send has used since the set's last eviction, else of the
+  record that keeps least that nothing else keeps: a lasting suppression first, then the shorter
+  countdown, then the shorter zero-overlap run. The evicted record's lesson goes to the workers'
+  shared table for its method's next placement, its zero-overlap run included, in three new bits
+  of the table's word. So three methods whose sends meet in one set still reach their
+  suppression, each after at most 44 zero-overlap attempts on a worker. A method that may never
+  be a candidate, a method whose shared lesson lasts and a worker that only observes an outcome
+  take a free way only. A countdown checks that its record is still its method's, and ends its
+  entry's candidacy when the record lasts. A record gone since the classification is placed
+  afresh at the candidacy, from the entry's byte rather than a second walk of the bytecodes. The
+  measuring build `level0-stats` counts the evictions in a last column, `evictions`. The
+  `level0-bound` census's case (a), a candidate method classified without a record, no longer
+  occurs; it reports 0, and `tools/level0_bound.py` no longer counts case (b) as lost.
 
 ## [0.8.0] - 2026-12-07
 

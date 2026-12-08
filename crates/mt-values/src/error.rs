@@ -225,6 +225,9 @@ pub enum CompletionError {
     InvalidFloat,
     /// A Fraction is not a ratio of Integers in lowest terms with a positive denominator.
     InvalidFraction,
+    /// A ScaledDecimal is not such a ratio followed by a scale from 0 to `Number::MAX_SCALE`
+    /// (D175).
+    InvalidScaledDecimal,
 }
 
 impl From<mt_heap::CompletionError> for CompletionError {
@@ -275,6 +278,10 @@ impl fmt::Display for CompletionError {
             CompletionError::InvalidFloat => f.write_str("a Float is exactly one word"),
             CompletionError::InvalidFraction => f.write_str(
                 "not a Fraction of Integers in lowest terms with a positive denominator",
+            ),
+            CompletionError::InvalidScaledDecimal => f.write_str(
+                "not a ScaledDecimal of Integers in lowest terms with a positive denominator \
+                 and a scale from 0 to 1000",
             ),
         }
     }
@@ -335,3 +342,33 @@ impl fmt::Display for StateError {
 }
 
 impl std::error::Error for StateError {}
+
+/// Why a loaded class table has no single `ScaledDecimal`
+/// ([`crate::KnownClasses::with_scaled_decimal_of`]; the administrator's decision D175).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumericClassError {
+    /// Two classes besides the four other numeric ones declare the numeric domain.
+    Ambiguous(ClassIndex, ClassIndex),
+    /// The class that does is not a pointer class of three fields.
+    Shape(ClassIndex),
+}
+
+impl fmt::Display for NumericClassError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NumericClassError::Ambiguous(a, b) => write!(
+                f,
+                "the classes {} and {} both declare the numeric domain; only ScaledDecimal may",
+                a.get(),
+                b.get()
+            ),
+            NumericClassError::Shape(c) => write!(
+                f,
+                "the class {} declares the numeric domain but is no ScaledDecimal of three fields",
+                c.get()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for NumericClassError {}

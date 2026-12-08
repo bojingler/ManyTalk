@@ -16,7 +16,8 @@ impl Values {
     /// For a pointer-shaped value every field must be initialised (not the null word), hold no
     /// deferred reference, not refer to the value itself and, when it is a value-branch
     /// reference, be completed already; every declared constraint must hold; a Fraction must be
-    /// a reduced ratio of Integers with denominator above one. Byte and word values go through
+    /// a reduced ratio of Integers with a positive denominator, and a ScaledDecimal (D175) such
+    /// a ratio followed by its scale, a non-negative SmallInteger. Byte and word values go through
     /// [`Values::complete_bytes`]. Then the semantic hash is computed from the descriptor's
     /// domain and key (or the privileged domain's canonical key) and `Heap::complete_value`
     /// sets COMPLETED with the reference-free mark of ADR-016 §2 (FORMAT bit 14, computed from
@@ -106,6 +107,27 @@ impl Ctx {
             }
             numeric_hash(
                 &Number::Fraction(Rational::from_normalized(num, den)),
+                self.salt,
+            )
+        } else if self.known.scaled_decimal == Some(class) {
+            // §1.8.4 as D175 revised it: the exact value in lowest terms with a positive
+            // denominator (1 for an integral value, one representation per value and scale),
+            // then the scale, at most `Number::MAX_SCALE`; the hash is the value's, so the scale
+            // does not contribute.
+            let invalid = CompletionError::InvalidScaledDecimal;
+            let num = self.integer_of(heap, heap.slot(oop, 0)).ok_or(invalid)?;
+            let den = self.integer_of(heap, heap.slot(oop, 1)).ok_or(invalid)?;
+            let scale = heap
+                .slot(oop, 2)
+                .small_integer_value()
+                .and_then(|s| u64::try_from(s).ok())
+                .filter(|&s| s <= Number::MAX_SCALE)
+                .ok_or(invalid)?;
+            if den < Integer::one() || num.gcd(&den) != Integer::one() {
+                return Err(invalid);
+            }
+            numeric_hash(
+                &Number::ScaledDecimal(Rational::from_normalized(num, den), scale),
                 self.salt,
             )
         } else {
@@ -219,6 +241,7 @@ impl Ctx {
                     self.known.fraction,
                 ]
                 .contains(&c)
+                    || self.known.scaled_decimal == Some(c)
             })
         };
         match constraint {

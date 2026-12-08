@@ -815,6 +815,46 @@ fn an_accepted_slot_is_freed_at_its_acceptance() {
     }
 }
 
+#[test]
+fn a_method_whose_predictor_set_other_methods_lessons_fill_is_still_a_candidate() {
+    // ADR-022 H.2 as slice WS-K69 amends it (ADR-029 K row 6's replacement rule), under both
+    // forms. The predictor's two-way sets are chosen by a hash of the class index and the
+    // selector, so a method shares its set with methods it has nothing to do with; with 654
+    // classes `Level0Fixture class` (index 654 + its class's) put `slowPure:` in the set that two
+    // lessons of `Conformance-LevelZero`'s harness held (`SequenceableCollection >> do:` refused,
+    // `ArrayedCollection class >> with:with:with:with:` four times zero overlap), the method got
+    // no record, was never a candidate, and seven of the suite's scripted tests waited for ever
+    // for a checkpoint of its chain. The same condition forced, whatever the class count: both
+    // ways of the set hold other methods' countdowns before the method's first send; the method
+    // is placed all the same — the way with the shorter countdown given —, and its sends issue
+    // attempts (restricted) and open segments (broad). The answer is the inline one either way.
+    for form in [Level0Form::Restricted, Level0Form::Broad] {
+        let mut s = Session::in_form(1, form);
+        let nil = s.interp.nil();
+        let meta = s.compile("Level0Fixture class");
+        let meta = s.run_method(meta, nil, &[]);
+        let selector = mt_interp::runtime::find_symbol(&s.heap, &s.interp, "slowPure:")
+            .expect("Level0Fixture class >> slowPure: is in the image");
+        s.interp
+            .level0_crowd_predictor_set(&s.heap, meta, selector)
+            .expect("the set crowded");
+        let (attempts, segments) = (s.counts().attempts, s.count("segments"));
+        assert_eq!(s.eval_integer(ELSEWHERE), 30, "{form:?}");
+        let counts = s.counts();
+        assert!(
+            counts.attempts > attempts,
+            "{form:?}: slowPure: issued no attempt: {counts:?}"
+        );
+        if form == Level0Form::Broad {
+            assert!(
+                s.count("segments") > segments,
+                "{form:?}: slowPure: opened no segment"
+            );
+        }
+        assert_eq!(counts.live, 0, "{form:?}");
+    }
+}
+
 #[cfg(feature = "level0-stats")]
 #[test]
 fn the_per_method_attribution_sums_to_the_session_counters() {

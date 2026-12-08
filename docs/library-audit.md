@@ -535,9 +535,9 @@ on `MessageNotUnderstood class`.
 | `<=` | present | `Magnitude` (Kernel-Values); `Integer` (Kernel-Numbers); `String` (Kernel-Text) | — |
 | `>` | present | `Magnitude` (Kernel-Values); `Integer` (Kernel-Numbers); `String` (Kernel-Text) | — |
 | `>=` | present | `Magnitude` (Kernel-Values); `Integer` (Kernel-Numbers); `String` (Kernel-Text) | — |
-| `between:and:` | missing | on `Magnitude` (Kernel-Values), so numbers and characters have it; `String` lacks it, though ANSI's strings conform to `<magnitude>` | L1c |
-| `max:` | missing | on `Magnitude` (Kernel-Values), so numbers and characters have it; `String` lacks it, though ANSI's strings conform to `<magnitude>` | L1c |
-| `min:` | missing | on `Magnitude` (Kernel-Values), so numbers and characters have it; `String` lacks it, though ANSI's strings conform to `<magnitude>` | L1c |
+| `between:and:` | present (L1c) | on `Magnitude` (Kernel-Values), so numbers and characters have it; `String` lacks it, though ANSI's strings conform to `<magnitude>` | L1c |
+| `max:` | present (L1c) | on `Magnitude` (Kernel-Values), so numbers and characters have it; `String` lacks it, though ANSI's strings conform to `<magnitude>` | L1c |
+| `min:` | present (L1c) | on `Magnitude` (Kernel-Values), so numbers and characters have it; `String` lacks it, though ANSI's strings conform to `<magnitude>` | L1c |
 
 **5.6.2 `<number>`** — 42 messages: 27 present, 6 different, 9 missing. Checked on `SmallInteger`,
 `LargeInteger`, `Float`, `Fraction`.
@@ -560,7 +560,7 @@ on `MessageNotUnderstood class`.
 | `asFloatQ` | present (L1a) | one binary64 `Float`: answer `asFloat` (proposed row P7 for the globals) | L1a |
 | `asFraction` | present (L1a) | exact for a `Float`; an integer answers itself | L1a |
 | `asInteger` | different | `Integer`, `Number` (Kernel-Numbers); truncates, as Pharo and VisualWorks do; ANSI rounds (proposed row P3) | — |
-| `asScaledDecimal:` | missing | with `ScaledDecimal` (decision 1) | L1a |
+| `asScaledDecimal:` | present (L1a2) | `Number` (Kernel-Numbers); keeps the receiver's exact value, as Pharo and VisualWorks, where ANSI minimizes the difference at the scale (compatibility row 50) | L1a2 |
 | `ceiling` | present | `Integer`, `Number` (Kernel-Numbers) | — |
 | `floor` | present | `Integer`, `Number` (Kernel-Numbers) | — |
 | `fractionPart` | present | `Number`, `Float` (Kernel-Numbers) | — |
@@ -610,7 +610,7 @@ on `MessageNotUnderstood class`.
 |---|---|---|---|
 | `allMask:` | present (L1a) | — | L1a |
 | `anyMask:` | present (L1a) | — | L1a |
-| `asScaledDecimal:` | missing | with `ScaledDecimal` (decision 1) | L1a |
+| `asScaledDecimal:` | present (L1a2) | `Number` (Kernel-Numbers); the argument's scale, `3 asScaledDecimal: 2` printing `3.00s2`, as Pharo and VisualWorks, where ANSI's refinement gives the scale 0 (compatibility row 50) | L1a2 |
 | `bitAnd:` | present | `Integer` (Kernel-Numbers) | — |
 | `bitAt:` | present | `Integer` (Kernel-Numbers) | — |
 | `bitAt:put:` | present (L1a) | — | L1a |
@@ -632,7 +632,7 @@ on `MessageNotUnderstood class`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `scale` | missing | no `ScaledDecimal`; the scanner reads `1.5s2`, the lowering refuses it (decision 1) | L1a |
+| `scale` | present (L1a2) | `ScaledDecimal` (Kernel-Numbers; decision 1, D175), with ANSI's `<number>` and the literal `1.50s2` | L1a2 |
 
 **5.6.7 `<Float>`** — 14 messages: 7 present, 0 different, 7 missing. Checked on `Float`.
 
@@ -688,13 +688,13 @@ on `MessageNotUnderstood class`.
 | `allSatisfy:` | present | `Iterable`, `ValueSequence` (Kernel-Collections) | — |
 | `anySatisfy:` | present | `Iterable`, `ValueSequence` (Kernel-Collections) | — |
 | `asArray` | present | `Array`, `Collection`, `ValueSequence` (Kernel-Collections) | — |
-| `asBag` | missing | with `Bag` | L1c |
-| `asByteArray` | missing | on `String` and `ByteArray` only (Kernel-Text) | L1c |
+| `asBag` | present (L1c) | with `Bag` | L1c |
+| `asByteArray` | present (L1c) | on `String` and `ByteArray` only (Kernel-Text) | L1c |
 | `asOrderedCollection` | present | `Collection`, `OrderedCollection`, `ValueSequence` (Kernel-Collections) | — |
 | `asSet` | present | `Collection`, `Set`, `ValueSequence` (Kernel-Collections) | — |
-| `asSortedCollection` | missing | with `SortedCollection` (D168, row 19) | L1c |
-| `asSortedCollection:` | missing | with `SortedCollection` (D168, row 19) | L1c |
-| `collect:` | present | `SequenceableCollection`, `OrderedCollection`, `Collection`, `Dictionary`, `ValueSequence` (Kernel-Collections); `String` (Kernel-Text); a `Dictionary` answers an `OrderedCollection` (see `<abstractDictionary>`) | — |
+| `asSortedCollection` | present (L1c) | with `SortedCollection` (D168, row 19) | L1c |
+| `asSortedCollection:` | present (L1c) | with `SortedCollection` (D168, row 19) | L1c |
+| `collect:` | present | `SequenceableCollection`, `OrderedCollection`, `Collection`, `Dictionary`, `ValueSequence` (Kernel-Collections); `String` (Kernel-Text); a `Dictionary` answered an `OrderedCollection` until slice WS-L1c, a dictionary with the same keys since (see `<abstractDictionary>`, decision 5) | — |
 | `detect:` | present | `Iterable`, `ValueSequence` (Kernel-Collections); no match signals an `Error` | — |
 | `detect:ifNone:` | present | `Iterable`, `ValueSequence` (Kernel-Collections) | — |
 | `do:` | present | `SequenceableCollection`, `OrderedCollection`, `Set`, `Dictionary`, `ValueSequence`, `Interval` (Kernel-Collections) | — |
@@ -703,8 +703,8 @@ on `MessageNotUnderstood class`.
 | `inject:into:` | present | `Iterable`, `ValueSequence` (Kernel-Collections) | — |
 | `isEmpty` | present | `Collection`, `ValueSequence` (Kernel-Collections) | — |
 | `notEmpty` | present | `Collection`, `ValueSequence` (Kernel-Collections) | — |
-| `occurrencesOf:` | missing | on `Collection` (Kernel-Collections); not on `String`, `Interval`, `ByteArray` | L1c |
-| `rehash` | missing | a no-op but on the hashed collections | L1c |
+| `occurrencesOf:` | present (L1c) | on `Collection` (Kernel-Collections); not on `String`, `Interval`, `ByteArray` | L1c |
+| `rehash` | present (L1c) | a no-op but on the hashed collections | L1c |
 | `reject:` | present | `Iterable`, `ValueSequence` (Kernel-Collections) | — |
 | `select:` | present | `SequenceableCollection`, `Collection`, `Dictionary`, `ValueSequence` (Kernel-Collections) | — |
 | `size` | present | `ArrayedCollection`, `OrderedCollection`, `HashedCollection`, `Interval` (Kernel-Collections); `String`, `ByteArray` (Kernel-Text) | — |
@@ -714,21 +714,21 @@ on `MessageNotUnderstood class`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `addAll:` | different | `Collection` (Kernel-Collections); inherited `Collection >> addAll:` adds the argument's elements, a dictionary's values, so a dictionary argument fails; L1c's `Dictionary >> addAll:` stores its keys and values | L1c |
+| `addAll:` | present (L1c) | `Collection` (Kernel-Collections); inherited `Collection >> addAll:` adds the argument's elements, a dictionary's values, so a dictionary argument fails; L1c's `Dictionary >> addAll:` stores its keys and values | L1c |
 | `at:` | present | `Dictionary` (Kernel-Collections) | — |
 | `at:ifAbsent:` | present | `Dictionary` (Kernel-Collections) | — |
 | `at:ifAbsentPut:` | present | `Dictionary` (Kernel-Collections) | — |
 | `at:put:` | present | `Dictionary` (Kernel-Collections) | — |
-| `collect:` | different | `Dictionary` (Kernel-Collections); answers an `OrderedCollection` of the results; ANSI and Pharo answer a dictionary with the same keys, VisualWorks a `Bag` (decision 5) | L1c |
+| `collect:` | present (L1c) | `Dictionary` (Kernel-Collections); answers an `OrderedCollection` of the results; ANSI and Pharo answer a dictionary with the same keys, VisualWorks a `Bag` (decision 5) | L1c |
 | `includesKey:` | present | `Dictionary` (Kernel-Collections) | — |
-| `keyAtValue:` | missing | — | L1c |
+| `keyAtValue:` | present (L1c) | — | L1c |
 | `keyAtValue:ifAbsent:` | present | `Dictionary` (Kernel-Collections) | — |
 | `keys` | present | `Dictionary` (Kernel-Collections); an `Array`, as Pharo | — |
 | `keysAndValuesDo:` | present | `Dictionary` (Kernel-Collections) | — |
 | `keysDo:` | present | `Dictionary` (Kernel-Collections) | — |
 | `reject:` | present | `Iterable` (Kernel-Collections) | — |
-| `removeAllKeys:` | missing | — | L1c |
-| `removeAllKeys:ifAbsent:` | missing | — | L1c |
+| `removeAllKeys:` | present (L1c) | — | L1c |
+| `removeAllKeys:ifAbsent:` | present (L1c) | — | L1c |
 | `removeKey:` | present | `Dictionary` (Kernel-Collections) | — |
 | `removeKey:ifAbsent:` | present | `Dictionary` (Kernel-Collections) | — |
 | `select:` | present | `Dictionary` (Kernel-Collections) | — |
@@ -759,10 +759,10 @@ counted in the protocols it conforms to.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `add:` | missing | no `Bag` (D168: the kernel) | L1c |
-| `add:withOccurrences:` | missing | no `Bag` (D168: the kernel) | L1c |
-| `addAll:` | missing | no `Bag` (D168: the kernel) | L1c |
-| `collect:` | missing | no `Bag` (D168: the kernel) | L1c |
+| `add:` | present (L1c) | no `Bag` (D168: the kernel) | L1c |
+| `add:withOccurrences:` | present (L1c) | no `Bag` (D168: the kernel) | L1c |
+| `addAll:` | present (L1c) | no `Bag` (D168: the kernel) | L1c |
+| `collect:` | present (L1c) | no `Bag` (D168: the kernel) | L1c |
 
 **5.7.7 `<Set>`** — 3 messages: 3 present, 0 different, 0 missing. Checked on `Set`.
 
@@ -779,32 +779,32 @@ Checked on `Array`, `OrderedCollection`, `String`, `Interval`, `ByteArray`.
 |---|---|---|---|
 | `,` | present | `SequenceableCollection`, `OrderedCollection`, `ValueSequence` (Kernel-Collections) | — |
 | `=` | present | `SequenceableCollection` (Kernel-Collections); `Object` (Kernel-Objects); same class and equal elements; `(1 to: 3) = #(1 2 3)` is false | — |
-| `after:` | missing | — | L1c |
+| `after:` | present (L1c) | — | L1c |
 | `at:` | present | `Array`, `OrderedCollection`, `Interval` (Kernel-Collections); `String`, `ByteArray` (Kernel-Text) | — |
-| `at:ifAbsent:` | missing | — | L1c |
-| `before:` | missing | — | L1c |
+| `at:ifAbsent:` | present (L1c) | — | L1c |
+| `before:` | present (L1c) | — | L1c |
 | `copyFrom:to:` | present | `SequenceableCollection`, `OrderedCollection`, `ValueSequence` (Kernel-Collections) | — |
-| `copyReplaceAll:with:` | missing | — | L1c |
-| `copyReplaceFrom:to:with:` | missing | — | L1c |
-| `copyReplaceFrom:to:withObject:` | missing | — | L1c |
-| `copyReplacing:withObject:` | missing | — | L1c |
+| `copyReplaceAll:with:` | present (L1c) | — | L1c |
+| `copyReplaceFrom:to:with:` | present (L1c) | — | L1c |
+| `copyReplaceFrom:to:withObject:` | present (L1c) | — | L1c |
+| `copyReplacing:withObject:` | present (L1c) | — | L1c |
 | `copyWith:` | present | `SequenceableCollection`, `ValueSequence` (Kernel-Collections) | — |
-| `copyWithout:` | missing | — | L1c |
+| `copyWithout:` | present (L1c) | — | L1c |
 | `do:` | present | `SequenceableCollection`, `OrderedCollection`, `ValueSequence`, `Interval` (Kernel-Collections) | — |
-| `findFirst:` | missing | — | L1c |
-| `findLast:` | missing | — | L1c |
+| `findFirst:` | present (L1c) | — | L1c |
+| `findLast:` | present (L1c) | — | L1c |
 | `first` | present | `SequenceableCollection`, `ValueSequence`, `Interval` (Kernel-Collections) | — |
-| `from:to:do:` | missing | — | L1c |
-| `from:to:keysAndValuesDo:` | missing | — | L1c |
+| `from:to:do:` | present (L1c) | — | L1c |
+| `from:to:keysAndValuesDo:` | present (L1c) | — | L1c |
 | `indexOf:` | present | `SequenceableCollection`, `ValueSequence` (Kernel-Collections) | — |
-| `indexOf:ifAbsent:` | missing | on `SequenceableCollection` (Kernel-Collections); not on `String`, `Interval`, `ByteArray` | L1c |
-| `indexOfSubCollection:startingAt:` | missing | `String >> indexOfSubstring:` exists | L1c |
-| `indexOfSubCollection:startingAt:ifAbsent:` | missing | `String >> indexOfSubstring:` exists | L1c |
+| `indexOf:ifAbsent:` | present (L1c) | on `SequenceableCollection` (Kernel-Collections); not on `String`, `Interval`, `ByteArray` | L1c |
+| `indexOfSubCollection:startingAt:` | present (L1c) | `String >> indexOfSubstring:` exists | L1c |
+| `indexOfSubCollection:startingAt:ifAbsent:` | present (L1c) | `String >> indexOfSubstring:` exists | L1c |
 | `keysAndValuesDo:` | present | `SequenceableCollection`, `ValueSequence` (Kernel-Collections) | — |
 | `last` | present | `SequenceableCollection`, `ValueSequence`, `Interval` (Kernel-Collections) | — |
-| `reverse` | missing | `reversed` exists under Pharo's name | L1c |
+| `reverse` | present (L1c) | `reversed` exists under Pharo's name | L1c |
 | `reverseDo:` | present | `SequenceableCollection`, `ValueSequence` (Kernel-Collections) | — |
-| `with:do:` | missing | on `SequenceableCollection` (Kernel-Collections); not on `String`, `Interval`, `ByteArray` | L1c |
+| `with:do:` | present (L1c) | on `SequenceableCollection` (Kernel-Collections); not on `String`, `Interval`, `ByteArray` | L1c |
 
 **5.7.9 `<Interval>`** — 12 messages: 6 present, 0 different, 6 missing. Checked on `Interval`.
 
@@ -813,14 +813,14 @@ Checked on `Array`, `OrderedCollection`, `String`, `Interval`, `ByteArray`.
 | `,` | present | `ValueSequence` (Kernel-Collections) | — |
 | `collect:` | present | `ValueSequence` (Kernel-Collections) | — |
 | `copyFrom:to:` | present | `ValueSequence` (Kernel-Collections) | — |
-| `copyReplaceAll:with:` | missing | — | L1c |
-| `copyReplaceFrom:to:with:` | missing | — | L1c |
-| `copyReplaceFrom:to:withObject:` | missing | — | L1c |
-| `copyReplacing:withObject:` | missing | — | L1c |
+| `copyReplaceAll:with:` | present (L1c) | — | L1c |
+| `copyReplaceFrom:to:with:` | present (L1c) | — | L1c |
+| `copyReplaceFrom:to:withObject:` | present (L1c) | — | L1c |
+| `copyReplacing:withObject:` | present (L1c) | — | L1c |
 | `copyWith:` | present | `ValueSequence` (Kernel-Collections) | — |
-| `copyWithout:` | missing | — | L1c |
+| `copyWithout:` | present (L1c) | — | L1c |
 | `reject:` | present | `ValueSequence` (Kernel-Collections) | — |
-| `reverse` | missing | `reversed` exists | L1c |
+| `reverse` | present (L1c) | `reversed` exists | L1c |
 | `select:` | present | `ValueSequence` (Kernel-Collections) | — |
 
 **5.7.10 `<readableString>`** — 15 messages: 11 present, 0 different, 4 missing. Checked on
@@ -837,12 +837,12 @@ Checked on `Array`, `OrderedCollection`, `String`, `Interval`, `ByteArray`.
 | `asString` | present | `String`, `Symbol` (Kernel-Text) | — |
 | `asSymbol` | present | `String`, `Symbol` (Kernel-Text) | — |
 | `asUppercase` | present | `String` (Kernel-Text); ASCII case; other code points unchanged (M10, D168) | — |
-| `copyReplaceAll:with:` | missing | — | L1c |
-| `copyReplaceFrom:to:with:` | missing | — | L1c |
-| `copyReplacing:withObject:` | missing | — | L1c |
+| `copyReplaceAll:with:` | present (L1c) | — | L1c |
+| `copyReplaceFrom:to:with:` | present (L1c) | — | L1c |
+| `copyReplacing:withObject:` | present (L1c) | — | L1c |
 | `copyWith:` | present | `ValueSequence` (Kernel-Collections) | — |
 | `sameAs:` | present | `String` (Kernel-Text); ASCII case; other code points unchanged (M10, D168) | — |
-| `subStrings:` | missing | `substrings:` exists under Pharo's other spelling | L1c |
+| `subStrings:` | present (L1c) | `substrings:` exists under Pharo's other spelling | L1c |
 
 **5.7.11 `<symbol>`** — 2 messages: 2 present, 0 different, 0 missing. Checked on `Symbol`.
 
@@ -857,11 +857,11 @@ Checked on `Array`, `OrderedCollection`, `String`, `Interval`, `ByteArray`.
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
 | `at:put:` | different | `Array`, `OrderedCollection` (Kernel-Collections), `ByteBuffer` (Kernel-Text); a `String` is a value (row 1), and so is a `ByteArray` (proposed row P1) | — |
-| `atAll:put:` | missing | for `Array` and `OrderedCollection`; the values refuse it (row 1, proposed row P1) | L1c |
-| `atAllPut:` | missing | for `Array` and `OrderedCollection`; the values refuse it (row 1, proposed row P1) | L1c |
-| `replaceFrom:to:with:` | missing | for `Array` and `OrderedCollection`; the values refuse it (row 1, proposed row P1) | L1c |
+| `atAll:put:` | present (L1c) | for `Array` and `OrderedCollection`; the values refuse it (row 1, proposed row P1) | L1c |
+| `atAllPut:` | present (L1c) | for `Array` and `OrderedCollection`; the values refuse it (row 1, proposed row P1) | L1c |
+| `replaceFrom:to:with:` | present (L1c) | for `Array` and `OrderedCollection`; the values refuse it (row 1, proposed row P1) | L1c |
 | `replaceFrom:to:with:startingAt:` | different | `SequenceableCollection` (Kernel-Collections) for `Array` and `OrderedCollection`; not on the values `String` (row 1) and `ByteArray` (proposed row P1); `ByteBuffer`'s is a primitive on TESSERA | — |
-| `replaceFrom:to:withObject:` | missing | for `Array` and `OrderedCollection`; the values refuse it (row 1, proposed row P1) | L1c |
+| `replaceFrom:to:withObject:` | present (L1c) | for `Array` and `OrderedCollection`; the values refuse it (row 1, proposed row P1) | L1c |
 
 **5.7.13 `<String>`** — 1 message: 1 present, 0 different, 0 missing. Checked on `String`.
 
@@ -884,7 +884,7 @@ Checked on `OrderedCollection`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `removeAtIndex:` | missing | `removeIndex:` exists | L1c |
+| `removeAtIndex:` | present (L1c) | `removeIndex:` exists | L1c |
 | `removeFirst` | present | `OrderedCollection` (Kernel-Collections); an empty collection signals an `Error` | — |
 | `removeLast` | present | `OrderedCollection` (Kernel-Collections); an empty collection signals an `Error` | — |
 
@@ -893,17 +893,17 @@ Checked on `OrderedCollection`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `,` | missing | no `SortedCollection` (D168: the kernel; row 19) | L1c |
-| `add:` | missing | no `SortedCollection` (D168: the kernel; row 19) | L1c |
-| `asSortedCollection` | missing | no `SortedCollection` (D168: the kernel; row 19) | L1c |
-| `collect:` | missing | no `SortedCollection` (D168: the kernel; row 19) | L1c |
-| `copyReplaceAll:with:` | missing | no `SortedCollection` (D168: the kernel; row 19) | L1c |
-| `copyReplaceFrom:to:with:` | missing | no `SortedCollection` (D168: the kernel; row 19) | L1c |
-| `copyReplaceFrom:to:withObject:` | missing | no `SortedCollection` (D168: the kernel; row 19) | L1c |
-| `copyReplacing:withObject:` | missing | no `SortedCollection` (D168: the kernel; row 19) | L1c |
-| `reverse` | missing | no `SortedCollection` (D168: the kernel; row 19) | L1c |
-| `sortBlock` | missing | no `SortedCollection` (D168: the kernel; row 19) | L1c |
-| `sortBlock:` | missing | no `SortedCollection` (D168: the kernel; row 19) | L1c |
+| `,` | present (L1c) | no `SortedCollection` (D168: the kernel; row 19) | L1c |
+| `add:` | present (L1c) | no `SortedCollection` (D168: the kernel; row 19) | L1c |
+| `asSortedCollection` | present (L1c) | no `SortedCollection` (D168: the kernel; row 19) | L1c |
+| `collect:` | present (L1c) | no `SortedCollection` (D168: the kernel; row 19) | L1c |
+| `copyReplaceAll:with:` | present (L1c) | no `SortedCollection` (D168: the kernel; row 19) | L1c |
+| `copyReplaceFrom:to:with:` | present (L1c) | no `SortedCollection` (D168: the kernel; row 19) | L1c |
+| `copyReplaceFrom:to:withObject:` | present (L1c) | no `SortedCollection` (D168: the kernel; row 19) | L1c |
+| `copyReplacing:withObject:` | present (L1c) | no `SortedCollection` (D168: the kernel; row 19) | L1c |
+| `reverse` | present (L1c) | no `SortedCollection` (D168: the kernel; row 19) | L1c |
+| `sortBlock` | present (L1c) | no `SortedCollection` (D168: the kernel; row 19) | L1c |
+| `sortBlock:` | present (L1c) | no `SortedCollection` (D168: the kernel; row 19) | L1c |
 
 **5.7.18 `<OrderedCollection>`** — 13 messages: 4 present, 0 different, 9 missing. Checked on
 `OrderedCollection`.
@@ -911,16 +911,16 @@ Checked on `OrderedCollection`.
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
 | `add:` | present | `OrderedCollection` (Kernel-Collections) | — |
-| `add:after:` | missing | — | L1c |
-| `add:afterIndex:` | missing | — | L1c |
-| `add:before:` | missing | — | L1c |
+| `add:after:` | present (L1c) | — | L1c |
+| `add:afterIndex:` | present (L1c) | — | L1c |
+| `add:before:` | present (L1c) | — | L1c |
 | `add:beforeIndex:` | present | `OrderedCollection` (Kernel-Collections) | — |
-| `addAll:after:` | missing | — | L1c |
-| `addAll:afterIndex:` | missing | — | L1c |
-| `addAll:before:` | missing | — | L1c |
-| `addAll:beforeIndex:` | missing | — | L1c |
-| `addAllFirst:` | missing | — | L1c |
-| `addAllLast:` | missing | — | L1c |
+| `addAll:after:` | present (L1c) | — | L1c |
+| `addAll:afterIndex:` | present (L1c) | — | L1c |
+| `addAll:before:` | present (L1c) | — | L1c |
+| `addAll:beforeIndex:` | present (L1c) | — | L1c |
+| `addAllFirst:` | present (L1c) | — | L1c |
+| `addAllLast:` | present (L1c) | — | L1c |
 | `addFirst:` | present | `OrderedCollection` (Kernel-Collections) | — |
 | `addLast:` | present | `OrderedCollection` (Kernel-Collections) | — |
 
@@ -947,7 +947,7 @@ Checked on `OrderedCollection`.
 |---|---|---|---|
 | `new` | present | `HashedCollection class` (Kernel-Collections) | — |
 | `new:` | present | `HashedCollection class` (Kernel-Collections) | — |
-| `withAll:` | different | `Collection class` (Kernel-Collections); `Collection class >> withAll:` adds elements, so a dictionary argument fails (as `addAll:`) | L1c |
+| `withAll:` | present (L1c) | `Collection class` (Kernel-Collections); `Collection class >> withAll:` adds elements, so a dictionary argument fails (as `addAll:`) | L1c |
 
 **5.7.22 `<IdentityDictionary factory>`** — 3 messages: 2 present, 1 different, 0 missing. Checked
 on `IdentityDictionary class`.
@@ -956,7 +956,7 @@ on `IdentityDictionary class`.
 |---|---|---|---|
 | `new` | present | `HashedCollection class` (Kernel-Collections) | — |
 | `new:` | present | `HashedCollection class` (Kernel-Collections) | — |
-| `withAll:` | different | `Collection class` (Kernel-Collections); as `Dictionary`'s | L1c |
+| `withAll:` | present (L1c) | `Collection class` (Kernel-Collections); as `Dictionary`'s | L1c |
 
 **5.7.23 `<initializableCollection factory>`** — 5 messages: 4 present, 0 different, 1 missing.
 Checked on `Array class`, `OrderedCollection class`.
@@ -966,7 +966,7 @@ Checked on `Array class`, `OrderedCollection class`.
 | `with:` | present | `ArrayedCollection class`, `Collection class` (Kernel-Collections) | — |
 | `with:with:` | present | `ArrayedCollection class`, `Collection class` (Kernel-Collections) | — |
 | `with:with:with:` | present | `ArrayedCollection class`, `Collection class` (Kernel-Collections) | — |
-| `with:with:with:with:` | missing | on `ArrayedCollection class` (Kernel-Collections); not on `OrderedCollection class` | L1c |
+| `with:with:with:with:` | present (L1c) | on `ArrayedCollection class` (Kernel-Collections); not on `OrderedCollection class` | L1c |
 | `withAll:` | present | `ArrayedCollection class`, `Collection class` (Kernel-Collections) | — |
 
 **5.7.24 `<Array factory>`** — 7 messages: 7 present, 0 different, 0 missing. Checked on
@@ -986,13 +986,13 @@ Checked on `Array class`, `OrderedCollection class`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `new` | missing | no `Bag` (D168) | L1c |
-| `new:` | missing | no `Bag` (D168) | L1c |
-| `with:` | missing | no `Bag` (D168) | L1c |
-| `with:with:` | missing | no `Bag` (D168) | L1c |
-| `with:with:with:` | missing | no `Bag` (D168) | L1c |
-| `with:with:with:with:` | missing | no `Bag` (D168) | L1c |
-| `withAll:` | missing | no `Bag` (D168) | L1c |
+| `new` | present (L1c) | no `Bag` (D168) | L1c |
+| `new:` | present (L1c) | no `Bag` (D168) | L1c |
+| `with:` | present (L1c) | no `Bag` (D168) | L1c |
+| `with:with:` | present (L1c) | no `Bag` (D168) | L1c |
+| `with:with:with:` | present (L1c) | no `Bag` (D168) | L1c |
+| `with:with:with:with:` | present (L1c) | no `Bag` (D168) | L1c |
+| `withAll:` | present (L1c) | no `Bag` (D168) | L1c |
 
 **5.7.26 `<ByteArray factory>`** — 7 messages: 3 present, 0 different, 4 missing. Checked on
 `ByteArray class`.
@@ -1001,10 +1001,10 @@ Checked on `Array class`, `OrderedCollection class`.
 |---|---|---|---|
 | `new` | present | `ByteArray class` (Kernel-Text) | — |
 | `new:` | present | `ByteArray class` (Kernel-Text); zero bytes, a value; `ByteBuffer new:` for writing (proposed row P1) | — |
-| `with:` | missing | — | L1c |
-| `with:with:` | missing | — | L1c |
-| `with:with:with:` | missing | — | L1c |
-| `with:with:with:with:` | missing | — | L1c |
+| `with:` | present (L1c) | — | L1c |
+| `with:with:` | present (L1c) | — | L1c |
+| `with:with:with:` | present (L1c) | — | L1c |
+| `with:with:with:with:` | present (L1c) | — | L1c |
 | `withAll:` | present | `ByteArray class` (Kernel-Text) | — |
 
 **5.7.27 `<OrderedCollection factory>`** — 7 messages: 6 present, 0 different, 1 missing. Checked on
@@ -1017,7 +1017,7 @@ Checked on `Array class`, `OrderedCollection class`.
 | `with:` | present | `Collection class` (Kernel-Collections) | — |
 | `with:with:` | present | `Collection class` (Kernel-Collections) | — |
 | `with:with:with:` | present | `Collection class` (Kernel-Collections) | — |
-| `with:with:with:with:` | missing | — | L1c |
+| `with:with:with:with:` | present (L1c) | — | L1c |
 | `withAll:` | present | `Collection class` (Kernel-Collections) | — |
 
 **5.7.28 `<Set factory>`** — 7 messages: 6 present, 0 different, 1 missing. Checked on `Set class`.
@@ -1029,7 +1029,7 @@ Checked on `Array class`, `OrderedCollection class`.
 | `with:` | present | `Collection class` (Kernel-Collections) | — |
 | `with:with:` | present | `Collection class` (Kernel-Collections) | — |
 | `with:with:with:` | present | `Collection class` (Kernel-Collections) | — |
-| `with:with:with:with:` | missing | — | L1c |
+| `with:with:with:with:` | present (L1c) | — | L1c |
 | `withAll:` | present | `Collection class` (Kernel-Collections) | — |
 
 **5.7.29 `<SortedCollection factory>`** — 8 messages: 0 present, 0 different, 8 missing. Checked on
@@ -1037,14 +1037,14 @@ Checked on `Array class`, `OrderedCollection class`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `new` | missing | no `SortedCollection` (D168) | L1c |
-| `new:` | missing | no `SortedCollection` (D168) | L1c |
-| `sortBlock:` | missing | no `SortedCollection` (D168) | L1c |
-| `with:` | missing | no `SortedCollection` (D168) | L1c |
-| `with:with:` | missing | no `SortedCollection` (D168) | L1c |
-| `with:with:with:` | missing | no `SortedCollection` (D168) | L1c |
-| `with:with:with:with:` | missing | no `SortedCollection` (D168) | L1c |
-| `withAll:` | missing | no `SortedCollection` (D168) | L1c |
+| `new` | present (L1c) | no `SortedCollection` (D168) | L1c |
+| `new:` | present (L1c) | no `SortedCollection` (D168) | L1c |
+| `sortBlock:` | present (L1c) | no `SortedCollection` (D168) | L1c |
+| `with:` | present (L1c) | no `SortedCollection` (D168) | L1c |
+| `with:with:` | present (L1c) | no `SortedCollection` (D168) | L1c |
+| `with:with:with:` | present (L1c) | no `SortedCollection` (D168) | L1c |
+| `with:with:with:with:` | present (L1c) | no `SortedCollection` (D168) | L1c |
+| `withAll:` | present (L1c) | no `SortedCollection` (D168) | L1c |
 
 **5.7.30 `<String factory>`** — 7 messages: 3 present, 1 different, 3 missing. Checked on
 `String class`.
@@ -1054,9 +1054,9 @@ Checked on `Array class`, `OrderedCollection class`.
 | `new` | present | `String class` (Kernel-Text) | — |
 | `new:` | different | `Behavior` (Kernel-Objects); `String new: 3` answers `''`: a `String` is a value, built with a `StringBuilder` (row 1) | — |
 | `with:` | present | `String class` (Kernel-Text) | — |
-| `with:with:` | missing | — | L1c |
-| `with:with:with:` | missing | — | L1c |
-| `with:with:with:with:` | missing | — | L1c |
+| `with:with:` | present (L1c) | — | L1c |
+| `with:with:with:` | present (L1c) | — | L1c |
+| `with:with:with:with:` | present (L1c) | — | L1c |
 | `withAll:` | present | `String class` (Kernel-Text) | — |
 
 ### Date and time protocols (§5.8)
@@ -1145,7 +1145,7 @@ Checked on `Array class`, `OrderedCollection class`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `close` | missing | a no-op on the collection streams | L1c |
+| `close` | present (L1c) | a no-op on the collection streams | L1c |
 | `contents` | present | `PositionableStream`, `WriteStream` (Kernel-Text) | — |
 | `isEmpty` | present | `PositionableStream` (Kernel-Text) | — |
 | `position` | present | `PositionableStream` (Kernel-Text); zero-based, as ANSI | — |
@@ -1162,12 +1162,12 @@ Checked on `Array class`, `OrderedCollection class`.
 | `do:` | present | `Stream` (Kernel-Text); `ReadStream`; a `WriteStream` refuses it (row 23) | — |
 | `next` | present | `ReadStream` (Kernel-Text); answers nil at the end (ANSI: undefined), as Pharo | — |
 | `next:` | present | `ReadStream` (Kernel-Text) | — |
-| `nextLine` | missing | — | L1c |
-| `nextMatchFor:` | missing | — | L1c |
+| `nextLine` | present (L1c) | — | L1c |
+| `nextMatchFor:` | present (L1c) | — | L1c |
 | `peek` | present | `ReadStream` (Kernel-Text) | — |
 | `peekFor:` | present | `Stream` (Kernel-Text) | — |
 | `skip:` | present | `PositionableStream` (Kernel-Text) | — |
-| `skipTo:` | missing | — | L1c |
+| `skipTo:` | present (L1c) | — | L1c |
 | `upTo:` | present | `ReadStream` (Kernel-Text) | — |
 
 **5.9.3 `<collectionStream>`** — 1 message: 1 present, 0 different, 0 missing. Checked on
@@ -1183,7 +1183,7 @@ Checked on `Array class`, `OrderedCollection class`.
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
 | `cr` | present | `WriteStream` (Kernel-Text); `TranscriptStream` (System); over identity sequences and `Transcript`; text goes to a `StringBuilder` (row 1, decision 6) | — |
-| `flush` | missing | on `TranscriptStream` (System); a `WriteStream` lacks it (a no-op there) | L1c |
+| `flush` | present (L1c) | on `TranscriptStream` (System); a `WriteStream` lacks it (a no-op there) | L1c |
 | `nextPut:` | present | `WriteStream` (Kernel-Text); `TranscriptStream` (System); over identity sequences and `Transcript`; text goes to a `StringBuilder` (row 1, decision 6) | — |
 | `nextPutAll:` | present | `WriteStream` (Kernel-Text); `TranscriptStream` (System); over identity sequences and `Transcript`; text goes to a `StringBuilder` (row 1, decision 6) | — |
 | `space` | present | `WriteStream` (Kernel-Text); `TranscriptStream` (System); over identity sequences and `Transcript`; text goes to a `StringBuilder` (row 1, decision 6) | — |
@@ -1223,14 +1223,14 @@ counted in the protocols it conforms to.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `with:` | missing | for identity sequences; over a `String` decision 6 | L1c |
+| `with:` | present (L1c) | for identity sequences; over a `String` decision 6 | L1c |
 
 **5.9.11 `<WriteStream factory>`** — 1 message: 0 present, 0 different, 1 missing. Checked on
 `WriteStream class`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `with:` | missing | for identity sequences; over a `String` decision 6 | L1c |
+| `with:` | present (L1c) | for identity sequences; over a `String` decision 6 | L1c |
 
 ### File stream protocols (§5.10)
 
@@ -1378,43 +1378,43 @@ VisualWorks).
 
 | Selector | Receiver | Dialects | Answer | Where, or how it differs | Slice |
 |---|---|---|---|---|---|
-| `lines` | String | Pharo | missing | — | L1c |
+| `lines` | String | Pharo | present (L1c) | — | L1c |
 | `substrings` | String | Pharo | present | `String` (Kernel-Text) | — |
 | `substrings:` | String | Pharo | present | `String` (Kernel-Text) | — |
-| `subStrings` | String | Pharo | missing | — | L1c |
-| `tokensBasedOn:` | String | Pharo VW | missing | — | L1c |
+| `subStrings` | String | Pharo | present (L1c) | — | L1c |
+| `tokensBasedOn:` | String | Pharo VW | present (L1c) | — | L1c |
 | `trimmed` | String | Pharo | present | `String` (Kernel-Text) | — |
-| `trimBoth` | String | Pharo | missing | — | L1c |
-| `trimSeparators` | String | VW | missing | `trimmed` exists; ASCII separators until M10 | L1c |
+| `trimBoth` | String | Pharo | present (L1c) | — | L1c |
+| `trimSeparators` | String | VW | present (L1c) | `trimmed` exists; ASCII separators until M10 | L1c |
 | `includesSubstring:` | String | Pharo | present | `String` (Kernel-Text) | — |
-| `includesSubstring:caseSensitive:` | String | Pharo | missing | — | L1c |
+| `includesSubstring:caseSensitive:` | String | Pharo | present (L1c) | — | L1c |
 | `beginsWith:` | String | Pharo | present | `ValueSequence` (Kernel-Collections) | — |
 | `endsWith:` | String | Pharo | present | `ValueSequence` (Kernel-Collections) | — |
-| `startsWith:` | String | VW | missing | `beginsWith:` exists | L1c |
-| `copyReplacing:with:` | String | Pharo | missing | — | L1c |
-| `format:` | String | Pharo | missing | row 14 names it | L1c |
+| `startsWith:` | String | VW | present (L1c) | `beginsWith:` exists | L1c |
+| `copyReplacing:with:` | String | Pharo | present (L1c) | — | L1c |
+| `format:` | String | Pharo | present (L1c) | row 14 names it | L1c |
 | `bindWith:` | String | VW | missing | VisualWorks' `<1p>` macros (proposed row P8) | parcel |
-| `join:` | String | Pharo | missing | — | L1c |
-| `capitalized` | String | Pharo | missing | — | L1c |
-| `asNumber` | String | Pharo VW | different | `String` (Kernel-Text); `self asInteger`: `'3.14' asNumber` answers 3 where both oracles answer 3.14; L1c reads every number literal (with L1a's `Number readFrom:`) | L1c |
+| `join:` | String | Pharo | present (L1c) | — | L1c |
+| `capitalized` | String | Pharo | present (L1c) | — | L1c |
+| `asNumber` | String | Pharo VW | present (L1c) | `String` (Kernel-Text); `self asInteger`: `'3.14' asNumber` answers 3 where both oracles answer 3.14; L1c reads every number literal (with L1a's `Number readFrom:`) | L1c |
 | `asInteger` | String | Pharo VW | present | `String` (Kernel-Text); `'12ab' asInteger` answers 12; `'ab12' asInteger` answers nil where Pharo, which skips to the first digit, answers 12 | — |
 | `utf8Encoded` | String | Pharo | present | `String` (Kernel-Text) | — |
 | `utf8Decoded` | ByteArray | Pharo | present | `ByteArray` (Kernel-Text) | — |
-| `match:` | String | Pharo VW | missing | — | L1c |
-| `copyUpTo:` | String | Pharo VW | missing | — | L1c |
-| `copyAfter:` | String | Pharo | missing | — | L1c |
-| `copyUpToLast:` | String | Pharo | missing | — | L1c |
-| `copyAfterLast:` | String | Pharo | missing | — | L1c |
-| `padLeftTo:` | String | Pharo | missing | — | L1c |
+| `match:` | String | Pharo VW | present (L1c) | — | L1c |
+| `copyUpTo:` | String | Pharo VW | present (L1c) | — | L1c |
+| `copyAfter:` | String | Pharo | present (L1c) | — | L1c |
+| `copyUpToLast:` | String | Pharo | present (L1c) | — | L1c |
+| `copyAfterLast:` | String | Pharo | present (L1c) | — | L1c |
+| `padLeftTo:` | String | Pharo | present (L1c) | — | L1c |
 | `compare:` | String | Pharo | different | `String` (Kernel-Text); answers -1, 0 or 1 by code point, case-sensitive; Pharo answers 1, 2 or 3 ignoring case (proposed row P2) | — |
-| `new:withAll:` | String class | Pharo VW | missing | answers a value | L1c |
+| `new:withAll:` | String class | Pharo VW | present (L1c) | answers a value | L1c |
 | `cr` | String class | Pharo VW | present | `String class` (Kernel-Text) | — |
-| `lf` | String class | Pharo | missing | — | L1c |
-| `crlf` | String class | Pharo | missing | — | L1c |
+| `lf` | String class | Pharo | present (L1c) | — | L1c |
+| `crlf` | String class | Pharo | present (L1c) | — | L1c |
 | `tab` | String class | Pharo VW | present | `String class` (Kernel-Text) | — |
 | `space` | String class | Pharo VW | present | `String class` (Kernel-Text) | — |
-| `streamContents:` | String class | Pharo | missing | decision 6 | L1c |
-| `writeStream` | String | Pharo VW | missing | decision 6 | L1c |
+| `streamContents:` | String class | Pharo | present (L1c) | decision 6 | L1c |
+| `writeStream` | String | Pharo VW | present (L1c) | decision 6 | L1c |
 | `isVowel` | Character | Pharo VW | present | `Character` (Kernel-Values) | — |
 | `isSeparator` | Character | Pharo VW | present | `Character` (Kernel-Values) | — |
 | `digitValue` | Character | Pharo VW | present | `Character` (Kernel-Values) | — |
@@ -1426,70 +1426,70 @@ VisualWorks).
 
 | Selector | Receiver | Dialects | Answer | Where, or how it differs | Slice |
 |---|---|---|---|---|---|
-| `ifEmpty:` | OrderedCollection, String | Pharo | missing | row 14 names it | L1c |
-| `ifNotEmpty:` | OrderedCollection, String | Pharo | missing | row 14 names it | L1c |
-| `ifEmpty:ifNotEmpty:` | OrderedCollection, String | Pharo | missing | row 14 names it | L1c |
-| `isNotEmpty` | OrderedCollection, String | Pharo | missing | — | L1c |
-| `anyOne` | OrderedCollection, String | Pharo | missing | on `Collection` (Kernel-Collections); not on `String` | L1c |
-| `sum` | OrderedCollection, Interval | Pharo | missing | row 14 names it | L1c |
-| `sum:` | OrderedCollection, Interval | Pharo | missing | — | L1c |
-| `detectSum:` | OrderedCollection, Interval | Pharo | missing | row 14 names it | L1c |
-| `max` | OrderedCollection, Interval | Pharo | missing | row 14 names it | L1c |
-| `min` | OrderedCollection, Interval | Pharo | missing | — | L1c |
-| `detectMax:` | OrderedCollection, Interval | Pharo | missing | — | L1c |
-| `detectMin:` | OrderedCollection, Interval | Pharo | missing | — | L1c |
-| `average` | OrderedCollection, Interval | Pharo | missing | — | L1c |
-| `fold:` | OrderedCollection, Interval | Pharo VW | missing | — | L1c |
-| `reduce:` | OrderedCollection, Interval | Pharo | missing | — | L1c |
+| `ifEmpty:` | OrderedCollection, String | Pharo | present (L1c) | row 14 names it | L1c |
+| `ifNotEmpty:` | OrderedCollection, String | Pharo | present (L1c) | row 14 names it | L1c |
+| `ifEmpty:ifNotEmpty:` | OrderedCollection, String | Pharo | present (L1c) | row 14 names it | L1c |
+| `isNotEmpty` | OrderedCollection, String | Pharo | present (L1c) | — | L1c |
+| `anyOne` | OrderedCollection, String | Pharo | present (L1c) | on `Collection` (Kernel-Collections); not on `String` | L1c |
+| `sum` | OrderedCollection, Interval | Pharo | present (L1c) | row 14 names it | L1c |
+| `sum:` | OrderedCollection, Interval | Pharo | present (L1c) | — | L1c |
+| `detectSum:` | OrderedCollection, Interval | Pharo | present (L1c) | row 14 names it | L1c |
+| `max` | OrderedCollection, Interval | Pharo | present (L1c) | row 14 names it | L1c |
+| `min` | OrderedCollection, Interval | Pharo | present (L1c) | — | L1c |
+| `detectMax:` | OrderedCollection, Interval | Pharo | present (L1c) | — | L1c |
+| `detectMin:` | OrderedCollection, Interval | Pharo | present (L1c) | — | L1c |
+| `average` | OrderedCollection, Interval | Pharo | present (L1c) | — | L1c |
+| `fold:` | OrderedCollection, Interval | Pharo VW | present (L1c) | — | L1c |
+| `reduce:` | OrderedCollection, Interval | Pharo | present (L1c) | — | L1c |
 | `count:` | OrderedCollection, String | Pharo | present | `Iterable`, `ValueSequence` (Kernel-Collections) | — |
 | `noneSatisfy:` | OrderedCollection, String | Pharo | present | `Iterable`, `ValueSequence` (Kernel-Collections) | — |
-| `collect:thenSelect:` | OrderedCollection, String | Pharo | missing | — | L1c |
-| `select:thenCollect:` | OrderedCollection, String | Pharo | missing | — | L1c |
-| `detect:ifFound:ifNone:` | OrderedCollection, String | Pharo | missing | — | L1c |
-| `detect:ifFound:` | OrderedCollection, String | Pharo | missing | — | L1c |
-| `flatCollect:` | OrderedCollection, Array | Pharo | missing | — | L1c |
-| `flattened` | OrderedCollection, Array | Pharo | missing | — | L1c |
-| `groupedBy:` | OrderedCollection, Array | Pharo | missing | — | L1c |
-| `asDictionary` | OrderedCollection, Array | Pharo | missing | — | L1c |
-| `sorted` | OrderedCollection, String | Pharo | missing | on `Collection` (Kernel-Collections); not on `String` | L1c |
-| `sorted:` | OrderedCollection, String | Pharo | missing | on `SequenceableCollection` (Kernel-Collections); not on `String` | L1c |
+| `collect:thenSelect:` | OrderedCollection, String | Pharo | present (L1c) | — | L1c |
+| `select:thenCollect:` | OrderedCollection, String | Pharo | present (L1c) | — | L1c |
+| `detect:ifFound:ifNone:` | OrderedCollection, String | Pharo | present (L1c) | — | L1c |
+| `detect:ifFound:` | OrderedCollection, String | Pharo | present (L1c) | — | L1c |
+| `flatCollect:` | OrderedCollection, Array | Pharo | present (L1c) | — | L1c |
+| `flattened` | OrderedCollection, Array | Pharo | present (L1c) | — | L1c |
+| `groupedBy:` | OrderedCollection, Array | Pharo | present (L1c) | — | L1c |
+| `asDictionary` | OrderedCollection, Array | Pharo | present (L1c) | — | L1c |
+| `sorted` | OrderedCollection, String | Pharo | present (L1c) | on `Collection` (Kernel-Collections); not on `String` | L1c |
+| `sorted:` | OrderedCollection, String | Pharo | present (L1c) | on `SequenceableCollection` (Kernel-Collections); not on `String` | L1c |
 | `sort` | Array, OrderedCollection | Pharo VW | different | nothing sorts in place: `sorted:` answers a new Array (row 19, the parcel's) | — |
 | `sort:` | Array, OrderedCollection | Pharo VW | different | nothing sorts in place: `sorted:` answers a new Array (row 19, the parcel's) | — |
-| `includesAll:` | OrderedCollection, String | Pharo | missing | — | L1c |
-| `includesAny:` | OrderedCollection, String | Pharo | missing | — | L1c |
-| `difference:` | Set, Array | Pharo | missing | — | L1c |
-| `intersection:` | Set, Array | Pharo | missing | — | L1c |
-| `union:` | Set, Array | Pharo | missing | — | L1c |
-| `first:` | Array, String | Pharo VW | missing | — | L1c |
-| `last:` | Array, String | Pharo VW | missing | — | L1c |
+| `includesAll:` | OrderedCollection, String | Pharo | present (L1c) | — | L1c |
+| `includesAny:` | OrderedCollection, String | Pharo | present (L1c) | — | L1c |
+| `difference:` | Set, Array | Pharo | present (L1c) | — | L1c |
+| `intersection:` | Set, Array | Pharo | present (L1c) | — | L1c |
+| `union:` | Set, Array | Pharo | present (L1c) | — | L1c |
+| `first:` | Array, String | Pharo VW | present (L1c) | — | L1c |
+| `last:` | Array, String | Pharo VW | present (L1c) | — | L1c |
 | `allButFirst` | Array, String | Pharo VW | present | `SequenceableCollection`, `ValueSequence` (Kernel-Collections) | — |
 | `allButLast` | Array, String | Pharo VW | present | `SequenceableCollection`, `ValueSequence` (Kernel-Collections) | — |
-| `allButFirst:` | Array, String | Pharo | missing | — | L1c |
+| `allButFirst:` | Array, String | Pharo | present (L1c) | — | L1c |
 | `atRandom` | Array, String | Pharo | present (L1a) | with `Random` (decision 4) | L1a |
 | `shuffled` | Array, String | Pharo | present (L1a) | with `Random` (decision 4) | L1a |
 | `doWithIndex:` | Array, String | Pharo VW | present | `SequenceableCollection`, `ValueSequence` (Kernel-Collections) | — |
-| `withIndexDo:` | Array, String | Pharo | missing | on `SequenceableCollection` (Kernel-Collections); not on `String` | L1c |
-| `withIndexCollect:` | Array, String | Pharo | missing | — | L1c |
-| `collectWithIndex:` | Array, String | Pharo | missing | — | L1c |
+| `withIndexDo:` | Array, String | Pharo | present (L1c) | on `SequenceableCollection` (Kernel-Collections); not on `String` | L1c |
+| `withIndexCollect:` | Array, String | Pharo | present (L1c) | — | L1c |
+| `collectWithIndex:` | Array, String | Pharo | present (L1c) | — | L1c |
 | `with:collect:` | Array, String | Pharo VW | present | `SequenceableCollection`, `ValueSequence` (Kernel-Collections) | — |
-| `pairsDo:` | Array, String | Pharo | missing | — | L1c |
+| `pairsDo:` | Array, String | Pharo | present (L1c) | — | L1c |
 | `reversed` | Array, String | Pharo | present | `SequenceableCollection`, `ValueSequence` (Kernel-Collections) | — |
 | `swap:with:` | Array, OrderedCollection | Pharo | present | `SequenceableCollection` (Kernel-Collections) | — |
-| `removeFirst:` | OrderedCollection | Pharo VW | missing | — | L1c |
-| `removeLast:` | OrderedCollection | Pharo VW | missing | — | L1c |
+| `removeFirst:` | OrderedCollection | Pharo VW | present (L1c) | — | L1c |
+| `removeLast:` | OrderedCollection | Pharo VW | present (L1c) | — | L1c |
 | `removeAll` | OrderedCollection | Pharo | present | `OrderedCollection` (Kernel-Collections) | — |
 | `at:ifPresent:` | Dictionary | Pharo VW | present | `Dictionary` (Kernel-Collections) | — |
-| `at:ifPresent:ifAbsent:` | Dictionary | Pharo | missing | — | L1c |
-| `keysSortedSafely` | Dictionary | Pharo | missing | — | L1c |
+| `at:ifPresent:ifAbsent:` | Dictionary | Pharo | present (L1c) | — | L1c |
+| `keysSortedSafely` | Dictionary | Pharo | present (L1c) | — | L1c |
 | `associations` | Dictionary | Pharo VW | present | `Dictionary` (Kernel-Collections) | — |
 | `associationsDo:` | Dictionary | Pharo VW | present | `Dictionary` (Kernel-Collections) | — |
 | `valuesDo:` | Dictionary | Pharo | present | `Dictionary` (Kernel-Collections) | — |
-| `keysAndValuesRemove:` | Dictionary | Pharo | missing | — | L1c |
-| `newFrom:` | Dictionary class | Pharo | missing | — | L1c |
-| `new:withAll:` | Array class | Pharo VW | missing | — | L1c |
-| `push:` | Stack | Pharo | missing | no `Stack` (D168: the kernel) | L1c |
-| `pop` | Stack | Pharo | missing | no `Stack` (D168: the kernel) | L1c |
-| `top` | Stack | Pharo | missing | no `Stack` (D168: the kernel) | L1c |
+| `keysAndValuesRemove:` | Dictionary | Pharo | present (L1c) | — | L1c |
+| `newFrom:` | Dictionary class | Pharo | present (L1c) | — | L1c |
+| `new:withAll:` | Array class | Pharo VW | present (L1c) | — | L1c |
+| `push:` | Stack | Pharo | present (L1c) | no `Stack` (D168: the kernel) | L1c |
+| `pop` | Stack | Pharo | present (L1c) | no `Stack` (D168: the kernel) | L1c |
+| `top` | Stack | Pharo | present (L1c) | no `Stack` (D168: the kernel) | L1c |
 
 ### Numbers
 
@@ -1527,18 +1527,18 @@ VisualWorks).
 | `readStream` | OrderedCollection, String | Pharo VW | present | `SequenceableCollection`, `ValueSequence` (Kernel-Collections) | — |
 | `print:` | WriteStream | Pharo VW | present | `WriteStream` (Kernel-Text) | — |
 | `<<` | WriteStream | Pharo | present | `WriteStream` (Kernel-Text) | — |
-| `lf` | WriteStream | Pharo | missing | `StringBuilder >> lf` exists | L1c |
-| `space:` | WriteStream | Pharo | missing | — | L1c |
-| `tab:` | WriteStream | Pharo | missing | — | L1c |
+| `lf` | WriteStream | Pharo | present (L1c) | `StringBuilder >> lf` exists | L1c |
+| `space:` | WriteStream | Pharo | present (L1c) | — | L1c |
+| `tab:` | WriteStream | Pharo | present (L1c) | — | L1c |
 | `upToEnd` | ReadStream | Pharo VW | present | `ReadStream` (Kernel-Text) | — |
-| `upToAll:` | ReadStream | Pharo | missing | — | L1c |
+| `upToAll:` | ReadStream | Pharo | present (L1c) | — | L1c |
 | `skipSeparators` | ReadStream | Pharo VW | present | `Stream` (Kernel-Text) | — |
 | `skip:` | ReadStream | Pharo VW | present | `PositionableStream` (Kernel-Text) | — |
-| `on:` | ReadWriteStream class | Pharo VW | present | `PositionableStream class` (Kernel-Text); over an identity sequence; `ReadWriteStream on: String new` fails (decision 6) | — |
+| `on:` | ReadWriteStream class | Pharo VW | present | `ReadWriteStream class` (Kernel-Text); over an identity sequence; `ReadWriteStream on: String new` failed once written to until slice WS-L1c, and answers a `TextReadWriteStream` since, which reads back as Pharo's (decision 6 keeps the plain write streams' `StringBuilder`) | — |
 | `show:` | TranscriptStream | Pharo VW | present | `TranscriptStream` (System) | — |
 | `display:` | TranscriptStream | Pharo | present | `TranscriptStream` (System) | — |
 | `print:` | TranscriptStream | Pharo VW | present | `TranscriptStream` (System) | — |
-| `endEntry` | TranscriptStream | Pharo VW | missing | — | L1c |
+| `endEntry` | TranscriptStream | Pharo VW | present (L1c) | — | L1c |
 | `contents` | StringBuilder | Pharo | present | `StringBuilder` (Kernel-Text); the text builder of row 1 | — |
 
 ### Assert
@@ -1694,6 +1694,27 @@ own (`exceptionEnclosingSelectors`), `deepCopy` the caller's ownership through `
 own (`TransactionFailure`, `IndependentFailure`, `CodeChangeRefused`); the hashed collections,
 the weak ones included, deep-copy by adding their members' copies afresh.
 
+**Status (slice WS-L1a2).** `ScaledDecimal`, its literal and `asScaledDecimal:` are in, rows
+marked "present (L1a2)", after the administrator's decision D175: a fourth representation of the
+baseline numeric domain, equal, hashed and ordered by its exact value whatever its scale (spec
+§1.8.4, revised; F-34.3-231 to F-34.3-233). Where the slice differs from the table and the
+oracles (compatibility row 50): the value is the exact fraction and the scale governs printing
+only (the administrator's decision D176); every arithmetic operation keeps the larger scale, `*`
+too (Pharo's sums the scales); a literal's scale is the greater of the written one and its
+fraction digits, ManyTalk's choice (D176) so that every literal's printString reads back (`1.234s2`
+has the scale 3, `1.5s0` the scale 1, `3.14159s2` the scale 5; Pharo's keeps the written one); a
+`Fraction` operand gives a `ScaledDecimal`, as Pharo's (ANSI's table gives a `<Fraction>`);
+`asScaledDecimal:` keeps the exact value, as Pharo's and VisualWorks' (ANSI rounds to the scale).
+So `(1/3 asScaledDecimal: 2) = 0.33s2` and `(0.1 asScaledDecimal: 2) = 0.10s2` are false though
+each pair prints the same, a hashed collection can hold keys that print alike, the printString of a
+value finer than its scale does not read back equal, and `roundTo:` gives the value exact at the
+scale. A scale is at most 1000 (`ScaledDecimal maxScale`). A literal written with a radix
+(`16r1Fs2`) or with a greater scale (`1s1001`) is refused by both compilers; no literal has both a
+scale and an exponent, so `1.5e2s2` is the Float `1.5e2` sent `s2`, as in ANSI's grammar and Pharo.
+No runtime layout changed: the class has no well-known position; a loaded image finds it by class,
+the one class besides the other numeric ones whose descriptor declares `#numeric`, and refuses an
+image with two.
+
 | Class | Selectors |
 |---|---|
 | `Object` | `assert:`, `assert:description:`, `deepCopy` (decision 3), `instVarNamed:`, `instVarNamed:put:`, `isFloat`, `isDictionary`, `isEmptyOrNil`, `ifNotNil:ifNil:`, `displayNl`, `printStringLimitedTo:` |
@@ -1706,7 +1727,7 @@ the weak ones included, deep-copy by adding their members' copies afresh.
 | `Float` | `arcCos`, `arcSin`, `tan`, `degreesToRadians`, `radiansToDegrees`, `floorLog:` |
 | `Float class` | `denormalized`, `emax`, `emin`, `epsilon`, `fmax`, `fmin`, `fminDenormalized`, `fminNormalized`, `precision`, `radix` (binary64's; `e` and `pi` exist) |
 | `Number class`, `Integer class` | `readFrom:` (a string or a read stream) |
-| `ScaledDecimal` | ANSI's `<scaledDecimal>` (`scale`) and `<number>`, its literal `1.50s2` (decision 1) |
+| `ScaledDecimal` | ANSI's `<scaledDecimal>` (`scale`) and `<number>`, its literal `1.50s2` (decision 1; slice WS-L1a2, D175) |
 | `Random` | `Random class >> new`, `seed:`; `next`, `nextInt:`, `next:`; `SequenceableCollection` and `ValueSequence` `atRandom`, `shuffled` (decision 4) |
 | `Point` | `x`, `y`, `+`, `-`, `*`, `/`, `=`, `hash`, `printOn:` (`3@4`), `dist:` (decision 7) |
 
@@ -1714,6 +1735,26 @@ the weak ones included, deep-copy by adding their members' copies afresh.
 
 Classes added: **`Bag`**, **`SortedCollection`** and **`Stack`**, owned identity collections in
 `Kernel-Collections` (D168; row 19 changes).
+
+**Status (slice WS-L1c).** The table below is in, its rows above marked "present (L1c)", with the
+fixes of section 6 (items 5, 6, 7 and 10) and decisions 5 and 6, and slice WS-K68 (`String >> ,`
+through the builder's primitives in a constant number of steps, `ByteArray >> ,` through a
+`ByteBuffer`, 16 steps a byte until TESSERA's copy primitives). Where the slice differs from the
+table or adds to it: `Stack >> add:` puts an element at the bottom (Pharo's `Stack` is a
+`LinkedList`), so that `withAll:` and `collect:` keep the order `do:` supplies, top first;
+`SortedCollection >> select:`, `copyFrom:to:`, `copyWith:`, `first:` and the like keep the sort
+block too, and `with:collect:`, `withIndexCollect:`, `flatCollect:` and `shuffled` answer an
+`OrderedCollection`, as `collect:` does; `intersection:` and `union:` answer each element once, in
+the receiver's order and then the argument's, in a collection of the receiver's species;
+`flattened` answers an `Array`; `Dictionary >> flatCollect:`, `groupedBy:` and `union:` work on
+the values, answering Arrays, while `intersection:` and `difference:` filter the entries,
+answering dictionaries, and so do `WeakIdentityKeyDictionary`'s;
+`SharedDictionary >> collect:` answers an owned dictionary with the same keys, as `Dictionary`'s;
+equal elements of a `Bag` are occurrences of the first added. Decision 6 holds for the plain write
+streams; `ReadWriteStream on:` and `with:` a `String` answer a `TextReadWriteStream`, an owned
+stream over the characters that reads back as Pharo's does (the seed kept, `reset` reading from
+the start, `contents` a `String`), and refuse a `StringBuilder`, which cannot. `'1.50s2' asNumber`
+answers the `ScaledDecimal` `1.50s2` since slice WS-L1a2 (`Number class >> readFrom:`).
 
 | Class | Selectors |
 |---|---|

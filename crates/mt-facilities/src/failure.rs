@@ -13,7 +13,7 @@
 //!
 //! | Kind | Accepted | Encoded as |
 //! |---|---|---|
-//! | `#scalar` | an immediate, `nil`/`true`/`false`, a `Float`, `LargeInteger` or `Fraction` | itself |
+//! | `#scalar` | an immediate, `nil`/`true`/`false`, a `Float`, `LargeInteger`, `Fraction` or `ScaledDecimal` | itself |
 //! | `#immutableText` | a completed `String` or `Symbol` | itself, or a copy cut to `text_bytes` with `TRUNCATED` |
 //! | `#immutableBytes` | a completed `ByteArray` | itself |
 //! | `#completedValue` | a completed value whose embedded identity references pass the boundary engine for the recipient; a reference-free one (ADR-016 §2, FORMAT bit 14) at once, in O(1) | itself (F-34.3-179) |
@@ -830,10 +830,16 @@ impl Encoder<'_> {
         {
             return true;
         }
+        // Every heap representation of the numeric domain (§1.8.4), the ScaledDecimal of the
+        // administrator's decision D175 included, which has no well-known position.
         heap.is_completed(value)
-            && [w::FLOAT, w::LARGE_INTEGER, w::FRACTION]
+            && ([w::FLOAT, w::LARGE_INTEGER, w::FRACTION]
                 .iter()
                 .any(|&p| is_well_known(interp, heap, value, p))
+                || interp
+                    .known_classes()
+                    .and_then(|known| known.scaled_decimal)
+                    == Some(heap.class_index(value)))
     }
 
     pub(crate) fn is_text(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {

@@ -419,7 +419,10 @@ Object >> copy [
 { #category : #copying }
 Object >> shallowCopy [
 	"A new object of the receiver's class whose slots refer to the same objects, allocated in
-	the current allocation domain. A value answers itself."
+	the current allocation domain. A value answers itself. The slots of a receiver in region 0 or
+	a shared region are read one at a time, each read atomic on its own (§3.2, §4.14.2): outside a
+	transaction another execution's commit can land between two of them, so the copy may mix two
+	states; inside Transaction atomic: it is one consistent view, a conflict running it again."
 	<primitive: #shallowCopy>
 	self primitiveFailed
 ]
@@ -437,7 +440,12 @@ Object >> deepCopy [
 	methods, region 0's and the shared regions' objects, another execution's objects and the
 	protocol objects (SharedReference, Future, ActorReference, blocks) are answered as themselves:
 	a value is its own copy, even one that embeds an identity object. The copies are allocated where
-	copy allocates (§4.12.2). A value answers itself."
+	copy allocates (§4.12.2). A value answers itself.
+	Nothing it copies can change under it: the caller's own objects are written by no other
+	execution, and while they are lent the barrier refuses the caller's reads. Only the receiver
+	itself may be another's to write, a region-0 or shared region's object, which is copied as copy
+	copies it: consistent inside Transaction atomic:, possibly mixing two states outside one (see
+	shallowCopy)."
 	^ self deepCopyIn: IdentityDictionary new
 ]
 

@@ -107,7 +107,7 @@ MethodCompilerTest >> testCompileErrorsAreTheRustPathsCompilationErrors [
 	"The same CompilationError with the same text as the Rust path, Compiler
 	primCompile:in:classified: (compilerCompile); Compiler compile:in:classified: answers mine
 	since slice WS-B6.3."
-	#('broken ^ ' 'broken ^ undeclaredName' 'foo ^ self true' 'foo | x | x := 1. x := 2. ^ x' 'foo: a a := 1' 'foo <primitive: 7> ^ 1' 'foo | a a | ^ 1' 'foo ^ 1s2') do: [ :source |
+	#('broken ^ ' 'broken ^ undeclaredName' 'foo ^ self true' 'foo | x | x := 1. x := 2. ^ x' 'foo: a a := 1' 'foo <primitive: 7> ^ 1' 'foo | a a | ^ 1' 'foo ^ 16r1Fs2') do: [ :source |
 		| rust mine |
 		rust := self errorTextOf: [ Compiler primCompile: source in: Object classified: #broken ].
 		mine := self errorTextOf: [ MethodCompiler compile: source in: Object classified: #broken ].

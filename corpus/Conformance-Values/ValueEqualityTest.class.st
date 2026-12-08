@@ -3,8 +3,9 @@ F-34.3-189, F-34.3-190, F-34.3-200 and F-34.3-201 from the specification's revis
 2026-10-19): nominal domains, derived hashing, identity-bearing values, replaceable behaviour
 versus the protected semantic core, descriptor immutability, completion validation, the
 baseline numeric domain (§1.8.4) — whose equal values of different classes stay
-distinguishable and whose order is total and exact — and representation identity (§1.1-1.2).
-Each test names its rows with <conforms: 'ID'> pragmas."
+distinguishable and whose order is total and exact, with scaled decimals since the revision of
+2026-12-08 (F-34.3-231 to F-34.3-233; the administrator's decision D175) — and representation
+identity (§1.1-1.2). Each test names its rows with <conforms: 'ID'> pragmas."
 Class {
 	#name : #ValueEqualityTest,
 	#superclass : #TestCase,
@@ -281,3 +282,69 @@ ValueEqualityTest >> testTheNumericOrderIsTotalAndExact [
 			self assert: (a min: b) = (b min: a) ] ]
 ]
 
+{ #category : #tests }
+ValueEqualityTest >> testScaledDecimalsEqualTheirExactValue [
+	<conforms: 'F-34.3-231'>
+	"§34.3 'scaled decimals equal to the integers, fractions, and floating-point values of the
+	same exact value whatever their scale ..., while 1.5s1 == (3/2) is false and 1.5s1
+	printString is '1.5s1'' (§1.8.4, D175): the scale is no part of the value; class, ==
+	and printing still tell the representations apart."
+	self assert: 0s2 = 0.
+	self assert: 1.5s1 = (3 / 2).
+	self assert: 1.5s1 = 1.5.
+	self assert: 1.5s1 = 1.50s2.
+	self assert: (3 / 2) = 1.5s1.
+	self assert: 1.5 = 1.5s1.
+	self deny: 1.5s1 = 1.6s1.
+	self deny: 0.1s1 = 0.1.
+	self deny: 1.5s1 == (3 / 2).
+	self deny: 1.5s1 == 1.50s2.
+	self assert: 1.5s1 == 1.5s1.
+	self assert: ScaledDecimal equals: 1.5s1 class.
+	self assert: '1.5s1' equals: 1.5s1 printString.
+	self assert: '1.50s2' equals: 1.50s2 printString
+]
+
+{ #category : #tests }
+ValueEqualityTest >> testEqualNumbersOfAllFourKindsHashAlike [
+	<conforms: 'F-34.3-232'>
+	"§34.3 'equal numbers of all four kinds hashing alike, so that a hashed collection given 0,
+	0s2, and 0.0 holds one member' (§1.8.4, D175)."
+	| zeros groups set |
+	zeros := Set new.
+	zeros add: 0; add: 0s2; add: 0.0.
+	self assert: 1 equals: zeros size.
+	groups := { { 0. 0s2. 0.0. -0.0. 0s0 }. { 3 / 2. 1.5s1. 1.50s2. 1.5 }. { 2. 2s3. 2.0 }.
+		{ 2 raisedTo: 70. (2 raisedTo: 70) asScaledDecimal: 2. (2 raisedTo: 70) asFloat } }.
+	groups do: [ :group |
+		group do: [ :a |
+			group do: [ :b |
+				self assert: a = b.
+				self assert: a hash equals: b hash ] ] ].
+	set := Set new.
+	groups do: [ :group | set addAll: group ].
+	self assert: groups size equals: set size
+]
+
+{ #category : #tests }
+ValueEqualityTest >> testScaledDecimalsInTheTotalOrder [
+	<conforms: 'F-34.3-233'>
+	"§34.3 'scaled decimals in the total numeric order against integers, fractions,
+	floating-point values, the infinities, and NaN, exactly one of a < b, a = b, and b < a
+	holding across kinds' (§1.8.4, D175)."
+	| numbers |
+	self assert: 1.5s1 < 2.
+	self assert: (1 / 3) > 0.33s2.
+	self assert: 0.1s1 < 0.1.
+	self assert: 1.5s1 < Float infinity.
+	self assert: Float infinity negated < -1.5s1.
+	self assert: 1.5s1 < Float nan.
+	numbers := { 0. 0s2. -0.0. 1. 1s2. 1.5s1. 1.50s2. 3 / 2. 1.5. 0.1s1. 0.1. 1 / 10. 1 / 3.
+		0.33s2. -1.5s1. 2 raisedTo: 2000. Float nan. Float infinity. Float infinity negated }.
+	numbers do: [ :a |
+		numbers do: [ :b | | holding |
+			holding := (Array with: a < b with: a = b with: b < a) select: [ :each | each ].
+			self assert: 1 equals: holding size.
+			self assert: (a <= b) equals: (b < a) not.
+			self assert: (a max: b) = (b max: a) ] ]
+]

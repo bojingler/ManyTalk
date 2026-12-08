@@ -18,6 +18,13 @@ ArrayedCollection class >> new: anInteger [
 ]
 
 { #category : #'instance creation' }
+ArrayedCollection class >> new: anInteger withAll: anObject [
+	"A new instance of size anInteger holding anObject at every index (Pharo's and
+	VisualWorks')."
+	^ (self new: anInteger) atAllPut: anObject; yourself
+]
+
+{ #category : #'instance creation' }
 ArrayedCollection class >> with: anObject [
 	^ (self new: 1) at: 1 put: anObject; yourself
 ]

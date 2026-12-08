@@ -752,14 +752,18 @@ pub fn class_index_of(view: &ImageView<'_>, class: Oop) -> Option<ClassIndex> {
     ClassIndex::new(u32::try_from(index).ok()?)
 }
 
-/// The known classes of `mt-values` as the image names them (globals lookup by class name).
+/// The known classes of `mt-values` as the image names them (globals lookup by class name);
+/// `ScaledDecimal`, which has no well-known position, by class: the one class besides the four
+/// other numeric ones whose descriptor declares the numeric domain
+/// (`KnownClasses::with_scaled_decimal_of`; the administrator's decision D175), whatever global
+/// names it. An image with two such classes, or one of another shape, is refused.
 pub fn known_classes(view: &ImageView<'_>) -> Result<KnownClasses, InspectError> {
     let index = |name: &str| {
         view.class_named(name)
             .and_then(|class| class_index_of(view, class))
             .ok_or_else(|| InspectError::Layout(format!("the image has no class {name}")))
     };
-    Ok(KnownClasses {
+    KnownClasses {
         value_descriptor: index("ValueDescriptor")?,
         array: index("Array")?,
         symbol: index("Symbol")?,
@@ -770,7 +774,15 @@ pub fn known_classes(view: &ImageView<'_>) -> Result<KnownClasses, InspectError>
         float: index("Float")?,
         fraction: index("Fraction")?,
         character: index("Character")?,
-    })
+        scaled_decimal: None,
+    }
+    .with_scaled_decimal_of(view.heap)
+    .map_err(|e| InspectError::Layout(e.to_string()))
+}
+
+/// The class index of the image's `ScaledDecimal` as [`known_classes`] finds it, if any.
+pub fn scaled_decimal_class(view: &ImageView<'_>) -> Option<ClassIndex> {
+    known_classes(view).ok()?.scaled_decimal
 }
 
 /// The value-domain state persisted as root 0 of a loaded image.

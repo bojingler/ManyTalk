@@ -5,8 +5,8 @@ className (the class the method is compiled for, as a Symbol: #Foo, or #'Foo cla
 side), numArgs (the arguments occupy temporary slots 0..numArgs - 1), numTemps (every slot,
 arguments included: temps size), maxStack (the operand stack's deepest point), temps (TempDecls,
 one per slot, a read-only Array), literals (the literal frame, a read-only Array of values —
-Integers, Floats, Characters, Strings, Symbols, ByteArrays, true, false, nil, read-only literal
-Arrays, and since slice WS-B8.1 the CapturePlans of literal under: plans (ADR-022 J row 3:
+Integers, Floats, ScaledDecimals (slice WS-L1a2), Characters, Strings, Symbols, ByteArrays, true,
+false, nil, read-only literal Arrays, and since slice WS-B8.1 the CapturePlans of literal under: plans (ADR-022 J row 3:
 mt_bytecode's Literal::CapturePlan, CapturePlan snapshotting: of the literal's Symbols built when
 the method is compiled) —, BindingReferences for globals and class variables, and nested
 BlockModels), bytecodes (a
@@ -204,13 +204,14 @@ MethodModel class >> printLiteral: anObject on: aStream [
 	Character tab, Character cr, Character lf and Character value: n for the others that are not
 	printable), #( ... ) and #[ ... ] literal arrays, CapturePlan(#a #b) for a capture-plan
 	literal, nil, true, false, <block> for a nested BlockModel, and a BindingReference's own form;
-	numbers print their value."
+	numbers print their value, a ScaledDecimal as its literal (printScaledDecimal:on:)."
 	anObject isNil ifTrue: [ ^ aStream nextPutAll: 'nil' ].
 	anObject == true ifTrue: [ ^ aStream nextPutAll: 'true' ].
 	anObject == false ifTrue: [ ^ aStream nextPutAll: 'false' ].
 	anObject isSymbol ifTrue: [ ^ self printSymbol: anObject on: aStream ].
 	anObject isString ifTrue: [ ^ anObject printOn: aStream ].
 	anObject isCharacter ifTrue: [ ^ self printCharacter: anObject on: aStream ].
+	(anObject isNumber and: [ anObject isScaledDecimal ]) ifTrue: [ ^ self printScaledDecimal: anObject on: aStream ].
 	anObject isNumber ifTrue: [ ^ anObject printOn: aStream ].
 	(anObject isKindOf: BlockModel) ifTrue: [ ^ aStream nextPutAll: '<block>' ].
 	(anObject isKindOf: BindingReference) ifTrue: [ ^ anObject printOn: aStream ].
@@ -229,6 +230,22 @@ MethodModel class >> printLiteral: anObject on: aStream [
 		anObject snapshotting do: [ :each | self printSymbol: each on: aStream ] separatedBy: [ aStream space ].
 		^ aStream nextPut: $) ].
 	anObject printOn: aStream
+]
+
+{ #category : #printing }
+MethodModel class >> printScaledDecimal: aScaledDecimal on: aStream [
+	"A ScaledDecimal literal as the disassembler prints it (Number::scaled_decimal_text): its value
+	with the fewest fraction digits that hold it exactly, then s and its scale — 1.5s2, -3.25s2,
+	3s0, 0s2 —, which the lowering reads back to the same value and scale. A value no literal of
+	its scale denotes (1s2 / 3, or 1/8 with the scale 2), which methodDisassemble refuses, prints
+	its printString."
+	| digits |
+	digits := (0 to: aScaledDecimal scale)
+		detect: [ :each | (10 raisedTo: each) \\ aScaledDecimal denominator = 0 ]
+		ifNone: [ ^ aScaledDecimal printOn: aStream ].
+	aStream nextPutAll: (aScaledDecimal asFraction printShowingDecimalPlaces: digits).
+	aStream nextPut: $s.
+	aScaledDecimal scale printOn: aStream base: 10
 ]
 
 { #category : #printing }

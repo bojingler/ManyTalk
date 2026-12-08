@@ -744,7 +744,7 @@ bump (ADR-028 L.3), both layouts, WS-P6.3's method, by WS-P7.5.
 | 3 | Cluster-aware helpers | M row 1f; ADR-022 H.5 | **deferred** to the platform round (E.2): no control on the release machine |
 | 4 | What would open the corpus (with G.4, C.3) | M row 1h; C9.1's "what would open the corpus" | **this record** (A, B); G.4 **undesigned, a design amendment and a question for the administrator on a confirm (D.1)**, C.3 **not built (E.1)** |
 | 5 | D75 item 2: the two snapshot observations | ADR-028 D75, WS-L2.1 departure 8, WS-H5.2 note 1 | **folded into WS-L3.0 on "confirm"** (the first lever slice needs a chain's state in the processes view); on the stop path **deferred** with D75's reason unchanged |
-| 6 | The predictor record of a method never sent | "Verification at the release", follow-up 1 (`Level0Fixture sumTo:`) | **slice WS-P7.1** counts it (A.3); a fix only if it costs ≥ 1 % of candidacies on any corpus program or kernel (a second way or a replacement rule; the fix then a separate small slice after WS-P7.1) |
+| 6 | The predictor record of a method never sent | "Verification at the release", follow-up 1 (`Level0Fixture sumTo:`) | **slice WS-P7.1** counts it (A.3); a fix only if it costs ≥ 1 % of candidacies on any corpus program or kernel (a second way or a replacement rule; the fix then a separate small slice after WS-P7.1). **Met on 2026-12-08, fixed by slice WS-K69** (the replacement rule; the notes at the end) |
 | 7 | A plan test pinning `planned` for rows its gate records | "Verification at the release", follow-up 2; 36c8d8e2, 700b76a8 | **slice WS-K13**: `test_stage_plan.py` reads a row's status from the matrix (`planned` or `passing`), the third time a gate is failing on the pin |
 | 8 | The browser legs before the gates | "Verification at the release", follow-up 3 | **slice WS-K13** (a line in `docs/conformance.md`'s "The release gate"; the integrator's rule, no new code) |
 | 9 | D76 item 4: the flag-off rows beyond their spread | D76 item 4; "Rows beyond 0.2.2's range" (RESULTS) | **recorded**: re-read by the next release's baseline (J.5) and named; no fix slice (D75); the `Plain` rows' reading now 0.978–1.014 of 0.2.2's |
@@ -1472,3 +1472,113 @@ JIT (the plan's section 4). This replaces
 D81's bullet on the idle costs, M.1's clause that the idle-cost decision binds the next release and
 L.6's off-ramp 6. WS-P7.2's reverted fix (746afeff, b366171a) stays in the history as a candidate for
 those steps.
+
+## Implementation notes of slice WS-K69 (K row 6's replacement rule, 2026-12-08)
+
+**K row 6's condition was met.** At 654 classes the record of `Level0Fixture class >> slowPure:`
+cost all of its candidacies in `Conformance-LevelZero` under `--level0=broad`. The record's set
+comes from a hash of the class index and the selector, and a metaclass's index is the class count
+plus its class's. At that count the set was the one where two lessons the suite's harness teaches
+after `forgetPredictions` sat: `SequenceableCollection >> do:` refused, and `ArrayedCollection
+class >> with:with:with:with:` with four zero-overlap acceptances. The method got no record and
+was never a candidate. Seven scripted tests waited forever for a checkpoint of its chain, so
+`scripts/check.sh` failed on a class count. The integrator chose the replacement rule over a
+change to the tests.
+
+**The rule** is in ADR-022's amendment of the same slice. A full set gives a new method that may
+be a candidate the way whose record keeps least that nothing else keeps: a lasting suppression
+first, then the shorter countdown, then the shorter zero-overlap run. The evicted lesson's
+exponent and lasting bit stay in ADR-028 J.4 item 3's shared table. Two consequences for the
+census:
+
+- Case (a), a candidate method classified without a record, cannot happen any more. The census's
+  `no_record_classified` and `no_record_sends` stay 0, and they remain in the report only to keep
+  its shape.
+- Case (b), a record gone since the classification, is placed afresh at the candidacy instead of
+  running the send inline. `no_record_consider` counts it as before.
+
+The measuring build `level0-stats` counts the evictions per placed method in its last column,
+`evictions`.
+
+**The counts before and after** (untimed, the integrator's request). The figures are the
+`level0-stats` totals of release builds of the slice's base (313ea6f1) and of the slice. Under the
+reference executor they repeat run after run. Under the parallel executor they move with timing,
+and those runs agreed in outcome and differed in counts by about as much as two runs of one binary
+do. First `Conformance-LevelZero` with Example 20, 86 tests. The 654- and 655-class images come
+from the bisection of the WS-L1c review: an earlier state of that slice's corpus with one and two
+empty classes added. The slice's base corpus has 654 classes as well:
+
+| Image, form (reference) | Outcome before → after | Candidacies | Attempts | Suppressed | Evictions |
+|---|---|---|---|---|---|
+| 654, `--level0` | 51 passed, 35 skipped → the same | 7 226 → 7 142 | 2 537 → 2 569 | 3 216 → 3 084 | 27 |
+| 654, `--level0=broad` | 7 errors → 86 passed | 11 963 → 12 282 | 3 527 → 3 667 | 6 292 → 6 357 | 42 |
+| 655, `--level0` | 51 passed, 35 skipped → the same | 7 213 → 7 129 | 2 527 → 2 554 | 3 206 → 3 085 | 31 |
+| 655, `--level0=broad` | 86 passed → 86 passed | 12 184 → 12 280 | 3 598 → 3 668 | 6 337 → 6 353 | 31 |
+| base corpus, `--level0` | 51 passed, 35 skipped → the same | 7 226 → 7 120 | 2 549 → 2 563 | 3 201 → 3 068 | 27 |
+| base corpus, `--level0=broad` | 7 errors → 86 passed | 11 970 → 12 272 | 3 537 → 3 660 | 6 285 → 6 354 | 42 |
+
+Under the parallel executor `--level0=broad` went from 5 errors (654), 0 (655) and 3 (base corpus)
+to none; `--level0` passed before and after.
+
+Then `tools/level0_diff.py`'s workloads on the base corpus, seeds 1 to 10 summed. Every run
+answered, and `tools/level0_diff.py workloads` found the slice's digests equal to the oracle's
+(below):
+
+| Workload, form (reference) | Candidacies | Attempts | Suppressed | Evictions |
+|---|---|---|---|---|
+| the families (default), `--level0` | 2 283 → 2 381 | 743 → 745 | 1 048 → 1 114 | 14 |
+| the families, `--level0=broad` | 2 283 → 2 381 | 743 → 745 | 1 048 → 1 114 | 14 |
+| the chain kinds, `--level0` | 1 000 → 1 030 | 329 → 360 | 491 → 490 | 10 |
+| the chain kinds, `--level0=broad` | 1 010 → 1 040 | 337 → 367 | 493 → 493 | 10 |
+
+Candidacies, attempts and suppressions moved by a few per cent. Methods that other methods'
+lessons had shut out now speculate, and the chain kinds' extra attempts (31 and 30) were all
+accepted. The fewer candidacies under `--level0` fit case (b): a record replaced after its
+classification used to count a suppressed candidacy at every send until its entry was filled
+again, while it is now placed afresh, learns, and a lasting lesson stops the counting.
+
+**The suppression still works.** The `thrash` family's `Level0Kernels class >>
+sumTo:thenDatumOf:` counted the same before and after, seeds 1 to 10, under both forms and both
+executors: 110 candidacies, 30 attempts, 30 guard drops, 30 back-offs (three lessons a seed, the
+last lasting) and 60 suppressed candidacies, with no eviction.
+
+**The review round** (2026-12-08, 13:44). The independent review of the slice's first commit,
+69685983, found nothing blocking, and the integrator asked for these changes, which ADR-022's
+amendment describes:
+
+- A record not used since its set's last eviction goes first (a second chance), so a record whose
+  method is no longer sent cannot pin its way.
+- The evicted record's zero-overlap run goes to the shared table, so three live methods in one set
+  still reach their suppression, each after at most 44 zero-overlap attempts.
+- A placement reads the shared lesson first, and a method whose lesson lasts evicts nothing; an
+  observation evicts nothing either.
+- A candidacy whose record has gone places it from the entry's byte, with no second walk of the
+  bytecodes.
+- A countdown that finds its record lasting ends the entry's candidacy, and it computes one
+  identity hash, not two.
+- `tools/level0_bound.py` no longer counts case (b) as lost.
+
+The counts of the round, untimed, `level0-stats` totals as above (69685983 → the round). The
+outcomes did not change: every leg passed on every image under both executors.
+
+| Image, form, executor | Candidacies | Attempts | Suppressed | Evictions |
+|---|---|---|---|---|
+| 654, `--level0`, reference | 7 142 → 7 110 | 2 569 → 2 538 | 3 084 → 3 082 | 27 → 21 |
+| 654, `--level0=broad`, reference | 12 282 → 12 292 | 3 667 → 3 683 | 6 357 → 6 350 | 42 → 36 |
+| 655, `--level0`, reference | 7 129 → 7 128 | 2 554 → 2 574 | 3 085 → 3 062 | 31 → 20 |
+| 655, `--level0=broad`, reference | 12 280 → 12 272 | 3 668 → 3 663 | 6 353 → 6 349 | 31 → 25 |
+| base corpus, `--level0`, reference | 7 120 → 7 118 | 2 563 → 2 559 | 3 068 → 3 069 | 27 → 21 |
+| base corpus, `--level0=broad`, reference | 12 272 → 12 270 | 3 660 → 3 663 | 6 354 → 6 348 | 42 → 36 |
+| 654, `--level0=broad`, parallel | 11 555 → 11 168 | 4 166 → 4 118 | 4 798 → 4 488 | 27 → 20 |
+| 655, `--level0=broad`, parallel | 10 752 → 11 081 | 4 140 → 4 043 | 4 032 → 4 498 | 29 → 8 |
+| base corpus, `--level0=broad`, parallel | 10 981 → 10 992 | 4 065 → 4 045 | 4 373 → 4 365 | 21 → 17 |
+
+Under the reference executor, candidacies, attempts and suppressions moved by about 1 % or less,
+and evictions fell by 14 to 35 %: the second chance gives the way of a stale record first, which
+has nothing left to lose. The parallel runs moved by what two runs of one binary differ by.
+On `tools/level0_diff.py`'s workloads, seeds 1 to 10, the round changed no count under the
+reference executor, the evictions included (14 for the families, 10 for the chain kinds), and the
+parallel runs again moved within their spread. Every digest was the oracle's.
+
+The `thrash` family's method counted exactly as before under both forms and both executors: 110
+candidacies, 30 attempts, 30 guard drops, 30 back-offs and 60 suppressed candidacies, no eviction.

@@ -11,8 +11,9 @@
 
 `tools/level0_bound.py report --dir DIR`
     reads the reports back into A.3's table per lever and program (W, f, C, pi, the close rule's
-    value, the distribution of admitted D, the N shares, the effect bits), the no-record count
-    against K row 6's bar of 1 % of candidacies, and the verdict by A.3's rule, lever by lever.
+    value, the distribution of admitted D, the N shares, the effect bits), the no-record counts
+    of K row 6 (whose bar of 1 % of candidacies slice WS-K69 found met, and whose replacement rule
+    it built), and the verdict by A.3's rule, lever by lever.
     The tables go to standard output, in Markdown, for `RESULTS.md`'s section; exit status 0.
 
 A note on the numbers (A.1): every number is a ceiling in interpreter steps over a program's
@@ -316,12 +317,15 @@ def attribution_lines(report, program, lever, limit=8):
 
 def no_record_table(no_records):
     """K row 6, per program and form, its two cases apart: (a) a candidate method classified
-    without a predictor record, whose sends are never considered; (b) a record replaced after its
-    method was classified, which `level0_consider` no longer finds. Shares of all candidacies."""
+    without a predictor record, whose sends are never considered — a lost candidacy each; (b) a
+    record replaced after its method was classified, which `level0_consider` no longer finds.
+    Shares of all candidacies. Since slice WS-K69 the predictor places every candidate method, so
+    (a) reads 0, and (b)'s candidacies are placed afresh rather than run inline: a placement
+    each, no loss, so the lost share is (a)'s alone."""
     lines = [
-        "| program | form | candidacies | (a) no record at classification | (a) share "
-        "| (b) record replaced later | (b) share | (a) + (b) |",
-        "|---|---|---:|---:|---:|---:|---:|---:|",
+        "| program | form | candidacies | (a) no record at classification | (a) share, lost "
+        "| (b) record replaced, placed afresh | (b) share |",
+        "|---|---|---:|---:|---:|---:|---:|",
     ]
     for key in sorted(no_records):
         program, form = key
@@ -332,7 +336,7 @@ def no_record_table(no_records):
         share = (lambda n: n / candidates if candidates else 0.0)
         lines.append(
             f"| {program} | {form} | {candidates:,} | {sends:,} | {share(sends):.2%} "
-            f"| {gone:,} | {share(gone):.2%} | {share(sends + gone):.2%} |"
+            f"| {gone:,} | {share(gone):.2%} |"
         )
     return "\n".join(lines)
 

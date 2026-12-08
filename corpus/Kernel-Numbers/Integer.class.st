@@ -346,6 +346,12 @@ Integer >> adaptToFraction: aFraction andSend: aSelector [
 	^ aFraction performWithInteger: aSelector with: self
 ]
 
+{ #category : #coercing }
+Integer >> adaptToScaledDecimal: aScaledDecimal andSend: aSelector [
+	"aScaledDecimal aSelector self: the receiver takes the ScaledDecimal's scale (D175)."
+	^ aScaledDecimal perform: aSelector with: (self asScaledDecimal: aScaledDecimal scale)
+]
+
 { #category : #enumerating }
 Integer >> timesRepeat: aBlock [
 	| var count |

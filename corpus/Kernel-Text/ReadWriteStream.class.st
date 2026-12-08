@@ -2,12 +2,42 @@
 limit can be read back after reset. Writing past the end grows the sequence as WriteStream does.
 Unlike my put-only superclass I am iterable (ADR-010): do: supplies the elements from the
 position to the read limit and consumes them, and collect: and select: answer lazy streams, so
-I restate the four methods WriteStream refuses (next, do:, collect:, select:)."
+I restate the four methods WriteStream refuses (next, do:, collect:, select:). on: and with: a
+String answer a TextReadWriteStream, my subclass over an Array of the characters, which reads back
+and answers Strings (Pharo's ReadWriteStream on: String new; slice WS-L1c): unlike WriteStream's,
+whose text goes to a StringBuilder (D174 (6)), my text must read back. A StringBuilder, which
+cannot, is refused with InvalidArgument."
 Class {
 	#name : #ReadWriteStream,
 	#superclass : #WriteStream,
 	#category : 'Kernel-Text'
 }
+
+{ #category : #'instance creation' }
+ReadWriteStream class >> on: aSequence [
+	"A stream writing on aSequence from its start, which reads back what was written. A String, a
+	value that cannot be written, answers an empty TextReadWriteStream (Pharo's ReadWriteStream on:
+	String new: contents, upToEnd and upTo: answer Strings); a StringBuilder, which does not read
+	back, is refused before any effect."
+	aSequence isString ifTrue: [ ^ TextReadWriteStream basicNew on: (Array new: 8) ].
+	aSequence class == StringBuilder ifTrue: [ ^ self refuseBuilder ].
+	^ self basicNew on: aSequence
+]
+
+{ #category : #'instance creation' }
+ReadWriteStream class >> with: aSequence [
+	"A stream writing on aSequence after its elements, which it keeps and reads back after reset
+	(ANSI). A String answers a TextReadWriteStream holding its characters; a StringBuilder is
+	refused before any effect."
+	aSequence isString ifTrue: [ ^ TextReadWriteStream basicNew with: (Array withAll: aSequence) ].
+	aSequence class == StringBuilder ifTrue: [ ^ self refuseBuilder ].
+	^ self basicNew with: aSequence
+]
+
+{ #category : #private }
+ReadWriteStream class >> refuseBuilder [
+	^ InvalidArgument signal: 'a StringBuilder does not read back: write on the builder itself, or read back through ReadWriteStream on: String new'
+]
 
 { #category : #reading }
 ReadWriteStream >> next [

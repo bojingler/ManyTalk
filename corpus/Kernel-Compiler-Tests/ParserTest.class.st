@@ -343,8 +343,13 @@ ParserTest >> testLiterals [
 	self assert: ((self literal: '1e-3') value ieeeEquals: 1e-3).
 	self assert: ((self literal: '2r1.1e2') value ieeeEquals: 6.0).
 	self assert: (self literal: '1.5s2') kind equals: #scaledDecimal.
-	self assert: (self literal: '1.5s2') value isNil.
+	self assert: (self literal: '1.5s2') value class equals: ScaledDecimal.
+	self assert: (self literal: '1.5s2') value printString equals: '1.50s2'.
+	self assert: (self literal: '-3.25s2') value equals: -13 / 4.
+	self assert: (self literal: '1.234s2') value scale equals: 3.
+	self assert: (self literal: '16r1Fs2') value isNil.
 	self assert: (self literal: '3s') scale equals: 0.
+	self assert: (self literal: '3s') value printString equals: '3s0'.
 	self assert: (self literal: '''it''''s''') value equals: 'it''s'.
 	self assert: (self literal: '''''') value equals: ''.
 	self assert: (self literal: '#foo') value equals: #foo.

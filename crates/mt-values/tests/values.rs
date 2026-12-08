@@ -13,8 +13,8 @@ use mt_heap::{
 use mt_values::layout::value_descriptor as vd;
 use mt_values::{
     ByteValueError, CompletionError, Constraint, Declaration, DeclarationError, DeclarationPart,
-    DeclaredDomain, DomainId, Integer, KnownClasses, Number, PrivilegedDomain, StateError, Values,
-    ValuesState, ieee_equal, numeric_compare,
+    DeclaredDomain, DomainId, Integer, KnownClasses, Number, NumericClassError, PrivilegedDomain,
+    StateError, Values, ValuesState, ieee_equal, numeric_compare,
 };
 
 const W: WorkerId = WorkerId(0);
@@ -104,6 +104,7 @@ impl Fx {
             float: define(float_format, Branch::Value, 0),
             fraction: define(Format::Pointers, Branch::Value, 2),
             character: define(Format::Pointers, Branch::Value, 0),
+            scaled_decimal: Some(define(Format::Pointers, Branch::Value, 3)),
         };
         let undefined = define(Format::Pointers, Branch::Value, 0);
         heap.classes_mut().set_immediates(ImmediateClasses {
@@ -126,11 +127,19 @@ impl Fx {
         fx.values.complete(&mut fx.heap, nil).unwrap();
         fx.heap.set_nil(nil);
         fx.roots.push(nil);
-        // The image builder declares every privileged class; Fraction is the one the
-        // allocation helpers need, the others are left to the tests.
+        // The image builder declares every privileged class; Fraction and ScaledDecimal are the
+        // ones the allocation helpers need, the others are left to the tests.
         fx.declare(
             known.fraction,
             &["numerator", "denominator"],
+            None,
+            &[],
+            DeclaredDomain::Privileged(PrivilegedDomain::Numeric),
+        )
+        .unwrap();
+        fx.declare(
+            known.scaled_decimal.unwrap(),
+            &["numerator", "denominator", "scale"],
             None,
             &[],
             DeclaredDomain::Privileged(PrivilegedDomain::Numeric),
@@ -218,6 +227,11 @@ impl Fx {
 
     fn fraction(&mut self, n: i64, d: i64) -> Oop {
         let n = Number::rational(Integer::from_i64(n), Integer::from_i64(d)).unwrap();
+        self.number(&n)
+    }
+
+    fn scaled(&mut self, n: i64, d: i64, scale: u64) -> Oop {
+        let n = Number::scaled_decimal(Integer::from_i64(n), Integer::from_i64(d), scale).unwrap();
         self.number(&n)
     }
 
@@ -1071,6 +1085,182 @@ fn numeric_representations_agree() {
     assert_eq!(
         fx.hash(Oop::small_integer(4).unwrap()),
         fx.heap.ident_hash(reps[1])
+    );
+}
+
+/// D175 (§1.8.4 as revised; F-34.3-231, F-34.3-232, F-34.3-233): a ScaledDecimal is a member of
+/// the numeric domain by its exact value whatever its scale — equal and hashed alike to the
+/// Integers, Fractions and Floats of that value, ordered among them —, while representation
+/// identity keeps its class and scale apart; completion validates its three fields, and a
+/// loaded image admits the class only through its numeric descriptor.
+#[test]
+fn scaled_decimals_join_the_numeric_domain() {
+    let mut fx = Fx::new(11);
+    let k = fx.known;
+    let sd_class = k.scaled_decimal.unwrap();
+    let small = |v: i64| Oop::small_integer(v).unwrap();
+    let zero_s2 = fx.scaled(0, 1, 2);
+    let one_five_s1 = fx.scaled(15, 10, 1);
+    let one_five_s2 = fx.scaled(150, 100, 2);
+    let three_halves = fx.fraction(3, 2);
+    let one_five = fx.float(1.5);
+    let neg_zero = fx.float(-0.0);
+    let nan = fx.float(f64::NAN);
+    let huge_scale = fx.scaled(3, 2, Number::MAX_SCALE);
+    let beyond = {
+        let n = Number::scaled_decimal(Integer::pow2(2000), Integer::one(), 2).unwrap();
+        fx.number(&n)
+    };
+    let beyond_int = fx.integer(&Integer::pow2(2000));
+    assert_eq!(fx.heap.class_index(one_five_s1), sd_class);
+    assert_eq!(
+        fx.values.domain_of(&fx.heap, one_five_s1),
+        Some(DomainId::NUMERIC)
+    );
+    // 0s2 = 0, 1.5s1 = (3/2), 1.5s1 = 1.5, 1.5s1 = 1.50s2, 0s2 = -0.0, hashes equal.
+    for (a, b) in [
+        (zero_s2, small(0)),
+        (one_five_s1, three_halves),
+        (one_five_s1, one_five),
+        (one_five_s1, one_five_s2),
+        (zero_s2, neg_zero),
+        (huge_scale, one_five),
+        (beyond, beyond_int),
+    ] {
+        assert!(fx.eq(a, b) && fx.eq(b, a), "{a:?} = {b:?}");
+        assert_eq!(fx.hash(a), fx.hash(b), "{a:?} hash {b:?}");
+    }
+    // Representation identity keeps kinds and scales apart (§1.1), and separately made equal
+    // representations are identical.
+    let identical = |fx: &Fx, a, b| mt_values::representation_identical(&fx.heap, a, b);
+    assert!(!identical(&fx, one_five_s1, three_halves));
+    assert!(!identical(&fx, one_five_s1, one_five_s2));
+    assert!(!identical(&fx, zero_s2, small(0)));
+    let again = fx.scaled(3, 2, 1);
+    assert!(identical(&fx, one_five_s1, again));
+    // NaN equals no ScaledDecimal and sits above every one; 1.5s1 < 2.
+    assert!(!fx.eq(nan, zero_s2) && !fx.eq(zero_s2, nan));
+    let number = |fx: &Fx, o: Oop| fx.values.number_of(&fx.heap, o).unwrap();
+    assert!(numeric_compare(&number(&fx, nan), &number(&fx, beyond)).is_gt());
+    assert!(numeric_compare(&number(&fx, one_five_s1), &number(&fx, small(2))).is_lt());
+    assert!(
+        matches!(number(&fx, one_five_s2), Number::ScaledDecimal(r, 2)
+            if r.numerator() == &Integer::from_i64(3) && r.denominator() == &Integer::from_i64(2))
+    );
+    // Completion: lowest terms, a positive denominator, a scale from 0 to Number::MAX_SCALE.
+    let make = |fx: &mut Fx, n: Oop, d: Oop, s: Oop| fx.make(sd_class, &[n, d, s]);
+    let beyond_bound = small(Number::MAX_SCALE as i64 + 1);
+    for (n, d, s, why) in [
+        (small(2), small(4), small(1), "not reduced"),
+        (small(1), small(-2), small(1), "negative denominator"),
+        (small(1), small(0), small(1), "zero denominator"),
+        (small(1), small(2), small(-1), "negative scale"),
+        (small(1), small(2), beyond_bound, "a scale beyond the bound"),
+        (
+            small(1),
+            small(2),
+            small(Oop::SMALL_INTEGER_MAX),
+            "the greatest SmallInteger scale",
+        ),
+        (small(1), small(2), one_five, "a Float scale"),
+        (one_five, small(2), small(1), "a Float numerator"),
+    ] {
+        assert_eq!(
+            make(&mut fx, n, d, s),
+            Err(CompletionError::InvalidScaledDecimal),
+            "{why}"
+        );
+    }
+    let made = make(&mut fx, small(-13), small(4), small(2)).unwrap();
+    let minus = fx.fraction(-13, 4);
+    assert!(fx.eq(made, minus) && fx.hash(made) == fx.hash(minus));
+    // A completed one whose scale exceeds the bound, which only a crafted image holds, is no
+    // number: unequal to its value, still equal to itself, nothing computed from its scale.
+    fx.heap.set_slot(made, 2, beyond_bound);
+    assert!(fx.values.number_of(&fx.heap, made).is_none());
+    assert!(!fx.eq(made, minus) && fx.eq(made, made));
+    fx.heap.set_slot(made, 2, small(2));
+    assert!(fx.eq(made, minus));
+    // A ScaledDecimal satisfies the #number constraint.
+    let holder = fx.define(Format::Pointers, Branch::Value, 1);
+    fx.declare(
+        holder,
+        &["n"],
+        None,
+        &[("n", "number")],
+        DeclaredDomain::Nominal,
+    )
+    .unwrap();
+    fx.make(holder, &[one_five_s1])
+        .expect("a ScaledDecimal is a #number");
+    // A loaded image finds the class by its numeric descriptor in the class table, whatever
+    // global names it (no well-known slot); a nominal value class does not count.
+    let unknown = KnownClasses {
+        scaled_decimal: None,
+        ..k
+    };
+    assert_eq!(
+        unknown
+            .with_scaled_decimal_of(&fx.heap)
+            .unwrap()
+            .scaled_decimal,
+        Some(sd_class)
+    );
+    // No other class can join the numeric domain by declaration (§1.8.1).
+    let pretender = fx.define(Format::Pointers, Branch::Value, 3);
+    assert_eq!(
+        fx.declare(
+            pretender,
+            &["numerator", "denominator", "scale"],
+            None,
+            &[],
+            DeclaredDomain::Privileged(PrivilegedDomain::Numeric),
+        ),
+        Err(DeclarationError::PrivilegedDomainNotAllowed(
+            PrivilegedDomain::Numeric
+        ))
+    );
+    // A class table that holds a second numeric class, or one of another shape, no declaration
+    // made: the image is refused rather than one of them guessed.
+    let classes = fx.heap.classes();
+    let descriptor = classes.get(sd_class).unwrap().descriptor;
+    let original = classes.get(pretender).unwrap();
+    let forged = ClassRecord {
+        descriptor,
+        ..original
+    };
+    classes.set(pretender, forged).unwrap();
+    assert_eq!(
+        unknown.with_scaled_decimal_of(&fx.heap),
+        Err(NumericClassError::Ambiguous(sd_class, pretender))
+    );
+    let sd_record = classes.get(sd_class).unwrap();
+    classes
+        .set(
+            sd_class,
+            ClassRecord {
+                descriptor: None,
+                ..sd_record
+            },
+        )
+        .unwrap();
+    let two_fields = ClassRecord {
+        instance_size: 2,
+        ..forged
+    };
+    classes.set(pretender, two_fields).unwrap();
+    assert_eq!(
+        unknown.with_scaled_decimal_of(&fx.heap),
+        Err(NumericClassError::Shape(pretender))
+    );
+    classes.set(pretender, original).unwrap();
+    assert_eq!(
+        unknown
+            .with_scaled_decimal_of(&fx.heap)
+            .unwrap()
+            .scaled_decimal,
+        None,
+        "no class declares it"
     );
 }
 

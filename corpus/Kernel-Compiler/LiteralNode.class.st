@@ -2,9 +2,10 @@
 (LiteralArrayNode): kind names the class of literal and value holds the object the compiled code
 will carry — #integer (an Integer, a LargeInteger beyond the SmallInteger range; text keeps the
 spelling, 16rFF or 1e3, with a leading - for a negative literal), #float (a Float, the binary64
-NumberParts gives the text), #scaledDecimal (value nil and text the spelling: the kernel has no
-ScaledDecimal class and the lowering refuses the literal as the Rust lowering does; scale answers
-the declared or implied scale), #string (a String with '' resolved), #symbol (a Symbol, from #foo,
+NumberParts gives the text), #scaledDecimal (a ScaledDecimal, NumberParts scaledDecimalValue, the
+administrator's decision D175; nil for one written with a radix or with a scale above 1000, which
+the back end refuses as the Rust lowering does; text keeps the spelling and scale answers the written or
+implied scale), #string (a String with '' resolved), #symbol (a Symbol, from #foo,
 #at:put:, #+, #'quoted' or ##foo), #character (a Character), #byteArray (a ByteArray from #[1 2]),
 #nil, #true and #false (the constants). Inside a primitive: pragma a bare identifier argument is a
 #symbol literal (error: ec). My span is the literal's, including a leading -."
@@ -41,7 +42,7 @@ LiteralNode >> kind [
 
 { #category : #accessing }
 LiteralNode >> value [
-	"The literal object; nil for a scaled decimal and for the literal nil."
+	"The literal object; nil for the literal nil and for a scaled decimal the back end refuses."
 	^ value
 ]
 

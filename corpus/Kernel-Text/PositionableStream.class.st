@@ -54,6 +54,12 @@ PositionableStream >> skip: anInteger [
 	self position: ((position + anInteger max: 0) min: readLimit)
 ]
 
+{ #category : #accessing }
+PositionableStream >> close [
+	"Nothing to release: the sequence is my own working storage (ANSI's <sequencedStream>)."
+	^ self
+]
+
 { #category : #testing }
 PositionableStream >> atEnd [
 	^ position >= readLimit

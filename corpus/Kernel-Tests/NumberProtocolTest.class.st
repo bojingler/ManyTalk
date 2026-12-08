@@ -193,5 +193,12 @@ NumberProtocolTest >> testReadFrom [
 	self should: [ Number readFrom: stream ] raise: InvalidArgument.
 	self assert: 0 equals: stream position.
 	self should: [ Integer readFrom: 'x' ] raise: InvalidArgument.
-	self should: [ Number readFrom: '1.50s2' ] raise: InvalidArgument
+	self assert: 1.50s2 equals: (Number readFrom: '1.50s2').
+	self assert: 2 equals: (Number readFrom: ' 1.50s2 rest') scale.
+	stream := ReadStream on: '-3.25s2 rest'.
+	self assert: '-3.25s2' equals: (Number readFrom: stream) printString.
+	self assert: ' rest' equals: stream upToEnd.
+	stream := ReadStream on: '16r1Fs2'.
+	self should: [ Number readFrom: stream ] raise: InvalidArgument.
+	self assert: 0 equals: stream position
 ]

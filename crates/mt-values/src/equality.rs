@@ -39,6 +39,8 @@ pub(crate) enum Repr {
     LargeInteger,
     Float,
     Fraction,
+    /// A ScaledDecimal (D175): numeric by its exact value, whatever its scale.
+    ScaledDecimal,
     String,
     Symbol,
     ByteArray,
@@ -138,7 +140,9 @@ impl Values {
             Member::SmallInteger => Some(DomainId::NUMERIC),
             Member::Character => Some(DomainId::CHARACTER),
             Member::Value { repr, .. } => match repr {
-                Repr::LargeInteger | Repr::Float | Repr::Fraction => Some(DomainId::NUMERIC),
+                Repr::LargeInteger | Repr::Float | Repr::Fraction | Repr::ScaledDecimal => {
+                    Some(DomainId::NUMERIC)
+                }
                 Repr::String => Some(DomainId::TEXT),
                 Repr::Symbol => Some(DomainId::SYMBOL),
                 Repr::ByteArray => Some(DomainId::BYTES),
@@ -150,7 +154,8 @@ impl Values {
     }
 
     /// The number a numeric-domain member denotes; `None` for anything else (including
-    /// uncompleted LargeInteger, Float or Fraction storage).
+    /// uncompleted LargeInteger, Float, Fraction or ScaledDecimal storage, and a ScaledDecimal
+    /// whose scale exceeds [`Number::MAX_SCALE`], which only a crafted image holds).
     pub fn number_of(&self, heap: &Heap, oop: Oop) -> Option<Number> {
         self.ctx().number_of(heap, oop)
     }
@@ -184,6 +189,8 @@ impl Ctx {
                     Repr::Float
                 } else if class == k.fraction {
                     Repr::Fraction
+                } else if k.scaled_decimal == Some(class) {
+                    Repr::ScaledDecimal
                 } else if class == k.string {
                     Repr::String
                 } else if class == k.symbol {
@@ -211,7 +218,7 @@ impl Ctx {
             m,
             Member::SmallInteger
                 | Member::Value {
-                    repr: Repr::LargeInteger | Repr::Float | Repr::Fraction,
+                    repr: Repr::LargeInteger | Repr::Float | Repr::Fraction | Repr::ScaledDecimal,
                     completed: true,
                     ..
                 }
@@ -261,6 +268,25 @@ impl Ctx {
                 let num = self.integer_of(heap, heap.slot(oop, 0))?;
                 let den = self.integer_of(heap, heap.slot(oop, 1))?;
                 Some(Number::Fraction(Rational::from_normalized(num, den)))
+            }
+            Member::Value {
+                repr: Repr::ScaledDecimal,
+                completed: true,
+                ..
+            } => {
+                // Completion checked the three fields (`Ctx::complete_pointers`). A scale beyond
+                // `Number::MAX_SCALE`, which only a crafted image holds (completion refuses it;
+                // the loader checks no completion rule), makes the object no number: an O(1)
+                // check where the value is used, instead of a walk over every loaded heap.
+                let num = self.integer_of(heap, heap.slot(oop, 0))?;
+                let den = self.integer_of(heap, heap.slot(oop, 1))?;
+                let scale = u64::try_from(heap.slot(oop, 2).small_integer_value()?)
+                    .ok()
+                    .filter(|&scale| scale <= Number::MAX_SCALE)?;
+                Some(Number::ScaledDecimal(
+                    Rational::from_normalized(num, den),
+                    scale,
+                ))
             }
             _ => None,
         }

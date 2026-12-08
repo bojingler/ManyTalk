@@ -4,8 +4,8 @@ Pharo's tolerances read them — bare words are symbols, adjacent keyword parts 
 identifier form one symbol (#(at:put: a:b)), a binary selector not fused with a number is a
 symbol, and the punctuation . ; ^ : := [ ] { } becomes a symbol too. The compiled code carries a
 read-only identity Array (ADR-004), which the back end builds from the elements' values
-(literalValue); a scaled decimal among the elements is refused there, as the Rust lowering refuses
-it."
+(literalValue); a scaled decimal among the elements that the Rust lowering refuses (one written
+with a radix or with a scale above 1000) is refused there too."
 Class {
 	#name : #LiteralArrayNode,
 	#superclass : #ProgramNode,
@@ -32,7 +32,7 @@ LiteralArrayNode >> elements [
 { #category : #accessing }
 LiteralArrayNode >> literalValue [
 	"The read-only Array of the elements' values, nested arrays recursively; nil for a scaled
-	decimal element, which the back end refuses."
+	decimal element the back end refuses."
 	^ (elements collect: [ :each | each isLiteralArrayNode ifTrue: [ each literalValue ] ifFalse: [ each value ] ]) asReadOnlyCopy
 ]
 

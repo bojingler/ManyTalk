@@ -258,6 +258,54 @@ use crate::values::ValueClassDecl;
 /// boot-created shared region (`mt_core::layout::IMAGE_SHARED_TAG`).
 pub const SHARED: Tag = Tag(IMAGE_SHARED_TAG);
 
+/// The instance variables of the corpus class `ScaledDecimal`, exactly and in this order: the
+/// exact value in lowest terms and the scale, which `mt-values` reads by position (§1.8.4 as the
+/// administrator's decision D175 revised it).
+pub const SCALED_DECIMAL_SLOTS: [&str; 3] = ["numerator", "denominator", "scale"];
+
+/// The exact value and the scale of a scaled-decimal literal (the administrator's decisions D175
+/// and D176): the decimal mantissa's value as `numerator / denominator` in lowest terms
+/// (denominator 1 for an integral value) and the greater of the digits after `s` (`scale`, the
+/// parser's) and the mantissa's fraction digits, ManyTalk's choice so that every literal's
+/// printString reads back: `1.5s2` is `3/2` at scale 2, `3s` `3` at scale 0, `1.234s2` `617/500`
+/// at scale 3, `1.5s0` `3/2` at scale 1 and `3.14159s2` at scale 5. `None` for a literal with a radix, which a scaled decimal
+/// does not take, and for one whose scale exceeds `mt_values::Number::MAX_SCALE` (1000), checked
+/// before any power of ten is computed. No literal has both a scale and an exponent: the lexer
+/// reads a scale only after a mantissa without one, so `1.5e2s2` is the Float `1.5e2` sent the
+/// unary message `s2`, as ANSI's grammar and Pharo read it.
+pub fn scaled_decimal_value(
+    text: &str,
+    scale: u32,
+) -> Option<(mt_values::Integer, mt_values::Integer, u64)> {
+    use mt_values::{Integer, Number};
+    let parts = mt_syntax::lexer::NumberParts::parse(text)?;
+    let fraction = parts.fraction_digits.unwrap_or("");
+    let scale = u64::from(scale).max(fraction.len() as u64);
+    if parts.radix != 10 || scale > Number::MAX_SCALE {
+        return None;
+    }
+    let ten = Integer::from_i64(10);
+    let mut num = Integer::zero();
+    for digit in parts.integer_digits.bytes().chain(fraction.bytes()) {
+        num = &(&num * &ten) + &Integer::from_i64(i64::from(digit - b'0'));
+    }
+    if parts.negative {
+        num = -&num;
+    }
+    let mut den = Integer::one();
+    for _ in 0..fraction.len() {
+        den = &den * &ten;
+    }
+    match Number::scaled_decimal(num, den, scale).ok()? {
+        Number::ScaledDecimal(value, scale) => Some((
+            value.numerator().clone(),
+            value.denominator().clone(),
+            scale,
+        )),
+        _ => None,
+    }
+}
+
 /// The instance variables of the corpus class `CaptureManifest` whose slots a MANIFEST fills.
 pub const CAPTURE_MANIFEST_SLOTS: [&str; 6] = [
     "immutableBindings",
@@ -367,7 +415,8 @@ pub enum LowerError<E> {
         /// What it was needed for.
         needed_for: String,
     },
-    /// A literal kind without a lowering (scaled decimals).
+    /// A scaled-decimal literal the lowering cannot represent: one with a radix, or with a scale
+    /// above `mt_values::Number::MAX_SCALE` (1000; D175).
     UnsupportedLiteral {
         /// `Class>>selector`.
         method: String,
@@ -420,6 +469,12 @@ pub enum LowerError<E> {
         /// The literal text.
         text: String,
     },
+    /// The corpus's `ScaledDecimal` has other instance variables than
+    /// [`SCALED_DECIMAL_SLOTS`], which `mt-values` reads by position (D175).
+    ScaledDecimalLayout {
+        /// Its instance variables, space-separated.
+        found: String,
+    },
 }
 
 impl<E> From<E> for LowerError<E> {
@@ -439,12 +494,11 @@ impl<E: fmt::Display> fmt::Display for LowerError<E> {
                     "the corpus defines no class {name}, needed for {needed_for}"
                 )
             }
-            LowerError::UnsupportedLiteral { method, literal } => {
-                write!(
-                    f,
-                    "{method}: the literal {literal} has no heap representation yet"
-                )
-            }
+            LowerError::UnsupportedLiteral { method, literal } => write!(
+                f,
+                "{method}: the scaled decimal {literal} is not decimal digits with a scale of at \
+                 most 1000"
+            ),
             LowerError::MissingSlot { class, slot } => {
                 write!(f, "{class} has no instance variable {slot}")
             }
@@ -467,6 +521,11 @@ impl<E: fmt::Display> fmt::Display for LowerError<E> {
             LowerError::IntegerLiteral { method, text } => {
                 write!(f, "{method}: cannot read the integer literal {text}")
             }
+            LowerError::ScaledDecimalLayout { found } => write!(
+                f,
+                "ScaledDecimal has the instance variables {found}; the runtime reads exactly {}",
+                SCALED_DECIMAL_SLOTS.join(" ")
+            ),
         }
     }
 }
@@ -503,19 +562,22 @@ pub struct LowerStats {
     pub large_integers: usize,
     /// Float literals.
     pub floats: usize,
+    /// ScaledDecimal literals (D175).
+    pub scaled_decimals: usize,
     /// String literals, comments and sources.
     pub strings: usize,
 }
 
 impl LowerStats {
     /// Adds the per-code counts (blocks, literal arrays, capture plans, large integers, floats,
-    /// strings) of a [`CodeLowerer`].
+    /// scaled decimals, strings) of a [`CodeLowerer`].
     pub fn add_code(&mut self, code: &LowerStats) {
         self.blocks += code.blocks;
         self.literal_arrays += code.literal_arrays;
         self.capture_plans += code.capture_plans;
         self.large_integers += code.large_integers;
         self.floats += code.floats;
+        self.scaled_decimals += code.scaled_decimals;
         self.strings += code.strings;
     }
 }
@@ -524,7 +586,7 @@ impl fmt::Display for LowerStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} classes ({} value classes declared, {} escape schemas, {} export projections), {} methods, {} blocks, {} symbols, {} globals, {} literal arrays, {} capture plans, {} large integers, {} floats, {} strings",
+            "{} classes ({} value classes declared, {} escape schemas, {} export projections), {} methods, {} blocks, {} symbols, {} globals, {} literal arrays, {} capture plans, {} large integers, {} floats, {} scaled decimals, {} strings",
             self.classes,
             self.value_classes,
             self.escape_schemas,
@@ -537,6 +599,7 @@ impl fmt::Display for LowerStats {
             self.capture_plans,
             self.large_integers,
             self.floats,
+            self.scaled_decimals,
             self.strings
         )
     }
@@ -581,6 +644,7 @@ pub fn lower_plan<B: ImageBuilder>(
         float: core.float,
         fraction: core.fraction,
         character: core.character,
+        scaled_decimal: core.scaled_decimal,
     })?;
     Lowering {
         plan,
@@ -676,6 +740,9 @@ struct Core {
     float: Option<ClassIndex>,
     fraction: Option<ClassIndex>,
     character: Option<ClassIndex>,
+    /// `ScaledDecimal` (D175), whose instance layout must be exactly
+    /// [`SCALED_DECIMAL_SLOTS`] (`mt-values` reads it by position).
+    scaled_decimal: Option<ClassIndex>,
     compiled_method: Option<ClassIndex>,
     compiled_block: Option<ClassIndex>,
     capture_manifest: Option<ClassIndex>,
@@ -740,6 +807,13 @@ impl Core {
             ),
             None => None,
         };
+        if let Some(class) = plan.class("ScaledDecimal")
+            && class.layout.instance != SCALED_DECIMAL_SLOTS
+        {
+            return Err(LowerError::ScaledDecimalLayout {
+                found: class.layout.instance.join(" "),
+            });
+        }
         if let Some(class) = plan.class("ExportProjection") {
             let expected = crate::projection::EXPORT_PROJECTION_SLOTS;
             if let Some(k) = (0..expected.len())
@@ -768,6 +842,7 @@ impl Core {
             float: optional("Float"),
             fraction: optional("Fraction"),
             character: optional("Character"),
+            scaled_decimal: optional("ScaledDecimal"),
             compiled_method: optional("CompiledMethod"),
             compiled_block: optional("CompiledBlock"),
             capture_manifest: optional("CaptureManifest"),
@@ -788,6 +863,7 @@ impl Core {
             string: self.string,
             large_integer: self.large_integer,
             float: self.float,
+            scaled_decimal: self.scaled_decimal,
             compiled_method: self.compiled_method,
             compiled_block: self.compiled_block,
             capture_manifest: self.capture_manifest,
@@ -913,6 +989,8 @@ pub struct CodeClasses {
     pub large_integer: Option<ClassIndex>,
     /// `Float`.
     pub float: Option<ClassIndex>,
+    /// `ScaledDecimal` (D175): scaled-decimal literals.
+    pub scaled_decimal: Option<ClassIndex>,
     /// `CompiledMethod`.
     pub compiled_method: Option<ClassIndex>,
     /// `CompiledBlock`.
@@ -1763,7 +1841,7 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
     }
 
     /// The counts of everything lowered so far (blocks, literal arrays, large integers,
-    /// floats, strings).
+    /// floats, scaled decimals, strings).
     pub fn stats(&self) -> LowerStats {
         self.stats
     }
@@ -1795,6 +1873,21 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
 
     fn set(&mut self, object: B::Handle, index: usize, value: B::Handle) -> Res<(), B> {
         Ok(self.b.set_slot(object, index, value)?)
+    }
+
+    /// The Integer `value` as a SmallInteger or a LargeInteger value (a part of a
+    /// scaled-decimal literal).
+    fn integer_handle(&mut self, value: &mt_values::Integer) -> Res<B::Handle, B> {
+        if let Some(v) = value.to_i64().filter(|v| Oop::fits_small_integer(*v)) {
+            return self.int(v);
+        }
+        let class = required(
+            self.classes.large_integer,
+            "LargeInteger",
+            "scaled-decimal literals beyond the SmallInteger range",
+        )?;
+        self.stats.large_integers += 1;
+        Ok(self.b.value_bytes(class, &value.to_le_twos_complement())?)
     }
 
     fn array(&mut self, len: usize, tag: Tag) -> Res<B::Handle, B> {
@@ -2128,10 +2221,31 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
                     .b
                     .value_words(class, &[mt_values::canonical_float_bits(*value)])?)
             }
-            Literal::ScaledDecimal { text, .. } => Err(LowerError::UnsupportedLiteral {
-                method: reference.to_string(),
-                literal: text.clone(),
-            }),
+            Literal::ScaledDecimal { text, scale } => {
+                // §1.8.4 as D175 revised it: the literal's exact value and scale.
+                let class = required(
+                    self.classes.scaled_decimal,
+                    "ScaledDecimal",
+                    "scaled-decimal literals",
+                )?;
+                let unsupported = || LowerError::UnsupportedLiteral {
+                    method: reference.to_string(),
+                    literal: text.clone(),
+                };
+                let (num, den, scale) = scaled_decimal_value(text, *scale)
+                    .and_then(|(n, d, s)| i64::try_from(s).ok().map(|s| (n, d, s)))
+                    .ok_or_else(unsupported)?;
+                let num = self.integer_handle(&num)?;
+                let den = self.integer_handle(&den)?;
+                let value = self.b.allocate_value(class, SCALED_DECIMAL_SLOTS.len())?;
+                self.set(value, 0, num)?;
+                self.set(value, 1, den)?;
+                let scale = self.int(scale)?;
+                self.set(value, 2, scale)?;
+                self.b.complete_pointer_value(value)?;
+                self.stats.scaled_decimals += 1;
+                Ok(value)
+            }
             Literal::String(text) => self.string(text, "string literals"),
             Literal::Symbol(name) => self.sym(name),
             Literal::Character(c) => Ok(self.b.character(*c)?),
@@ -2184,6 +2298,64 @@ mod tests {
         assert_eq!(CAPTURE_MANIFEST_SLOTS.len(), 6);
     }
 
+    /// D175, D176: the mantissa's exact value, the greater of the two scales; no
+    /// radix, no scale above 1000, and no exponent, which the lexer never puts with a scale.
+    #[test]
+    fn scaled_decimal_literals_read_exactly() {
+        let read = |text: &str, scale: u32| {
+            scaled_decimal_value(text, scale)
+                .map(|(n, d, s)| (n.to_i64().unwrap(), d.to_i64().unwrap(), s))
+        };
+        assert_eq!(read("1.50s2", 2), Some((3, 2, 2)));
+        assert_eq!(read("1.5s2", 2), Some((3, 2, 2)));
+        assert_eq!(read("1s2", 2), Some((1, 1, 2)));
+        assert_eq!(read("3s", 0), Some((3, 1, 0)));
+        assert_eq!(read("1.5s", 1), Some((3, 2, 1)));
+        assert_eq!(read("-3.25s2", 2), Some((-13, 4, 2)));
+        assert_eq!(read("0s2", 2), Some((0, 1, 2)));
+        assert_eq!(read("-0.00s2", 2), Some((0, 1, 2)));
+        assert_eq!(read("1.234s2", 2), Some((617, 500, 3)), "the greater scale");
+        assert_eq!(read("1.5s0", 0), Some((3, 2, 1)), "the greater scale");
+        assert_eq!(
+            read("3.14159s2", 2),
+            Some((314159, 100000, 5)),
+            "the greater scale"
+        );
+        assert_eq!(read("16r1Fs2", 2), None, "a radix");
+        assert_eq!(read("2r1.1s2", 2), None, "a radix");
+        assert_eq!(
+            read("1s1000", 1000),
+            Some((1, 1, 1000)),
+            "the greatest scale"
+        );
+        assert_eq!(read("1s1001", 1001), None, "a scale beyond the bound");
+        assert_eq!(
+            read("1s4000000000", 4_000_000_000),
+            None,
+            "nothing is computed"
+        );
+        let digits = format!("0.{}1s", "0".repeat(999));
+        let (n, _, s) = scaled_decimal_value(&digits, 1000).unwrap();
+        assert_eq!(
+            (n.to_i64(), s),
+            (Some(1), 1000),
+            "a thousand fraction digits"
+        );
+        let digits = format!("0.{}1s", "0".repeat(1000));
+        assert!(
+            scaled_decimal_value(&digits, 1001).is_none(),
+            "fraction digits beyond the bound"
+        );
+        assert_eq!(
+            read("1.5e2s2", 2),
+            None,
+            "not one literal: the Float 1.5e2, then s2"
+        );
+        let (n, d, s) = scaled_decimal_value("123456789012345678901234567890.5s1", 1).unwrap();
+        assert_eq!(d.to_i64(), Some(2));
+        assert!(n.to_i64().is_none() && s == 1, "a LargeInteger numerator");
+    }
+
     #[test]
     fn errors_display() {
         let e: LowerError<String> = LowerError::PlanErrors(3);
@@ -2200,11 +2372,19 @@ mod tests {
         );
         let e: LowerError<String> = LowerError::UnsupportedLiteral {
             method: "A>>b".into(),
-            literal: "1.5s2".into(),
+            literal: "16r1Fs2".into(),
         };
         assert_eq!(
             e.to_string(),
-            "A>>b: the literal 1.5s2 has no heap representation yet"
+            "A>>b: the scaled decimal 16r1Fs2 is not decimal digits with a scale of at most 1000"
+        );
+        let e: LowerError<String> = LowerError::ScaledDecimalLayout {
+            found: "fraction scale".into(),
+        };
+        assert_eq!(
+            e.to_string(),
+            "ScaledDecimal has the instance variables fraction scale; the runtime reads exactly \
+             numerator denominator scale"
         );
         let e: LowerError<String> = LowerError::MissingSlot {
             class: "CaptureManifest".into(),

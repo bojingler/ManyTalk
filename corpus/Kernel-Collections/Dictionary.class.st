@@ -1,12 +1,40 @@
 "I map keys to values; keys are distinct by = and hash. Each slot holds an Association, which is
 a value (Kernel-Values), so updating a key replaces its association rather than mutating it; the
 associations handed out by associationsDo: therefore stay valid snapshots. Enumeration with do:
-visits the values. at: signals KeyNotFound for a missing key."
+visits the values. at: signals KeyNotFound for a missing key. collect: answers a dictionary
+with my keys, each at the block's value for its value (ANSI and Pharo; D174 (5)); addAll: and
+withAll: take a dictionary, whose keys and values they store, or a collection of Associations.
+flatCollect:, groupedBy: and union: work on the values, answering Arrays where a dictionary of
+the results would have no keys; intersection: and difference: filter my entries by their values,
+answering dictionaries, as select: and reject: do."
 Class {
 	#name : #Dictionary,
 	#superclass : #HashedCollection,
 	#category : 'Kernel-Collections'
 }
+
+{ #category : #'instance creation' }
+Dictionary class >> withAll: aCollection [
+	"A dictionary of aCollection's entries: a dictionary's at its keys (ANSI), or each Association
+	of another collection at its key."
+	^ (self new: aCollection size) addAll: aCollection; yourself
+]
+
+{ #category : #'instance creation' }
+Dictionary class >> newFrom: aCollection [
+	"A dictionary of aCollection's entries: a dictionary's, or its Associations (Pharo's)."
+	^ self withAll: aCollection
+]
+
+{ #category : #private }
+Dictionary >> storedKeyFor: key ifAbsent: aBlock [
+	"The key I hold that is equal to key — which may be another object, 1 for 1.0 —, or the value of
+	aBlock: Bag stores a count at the key it holds, so that an element keeps the form it was first
+	added in."
+	| slot |
+	slot := array at: (self scanFor: key).
+	^ slot isNil ifTrue: [ aBlock value ] ifFalse: [ slot key ]
+]
 
 { #category : #private }
 Dictionary >> keyOfSlot: anAssociation [
@@ -72,6 +100,35 @@ Dictionary >> associations [
 ]
 
 { #category : #accessing }
+Dictionary >> at: key ifPresent: presentBlock ifAbsent: absentBlock [
+	"The value of presentBlock with the value at key, or of absentBlock when key is absent
+	(Pharo's)."
+	| slot |
+	slot := array at: (self scanFor: key).
+	^ slot isNil ifTrue: [ absentBlock value ] ifFalse: [ presentBlock value: slot value ]
+]
+
+{ #category : #accessing }
+Dictionary >> keyAtValue: value [
+	"A key whose value is = value, or nil when there is none (ANSI)."
+	^ self keyAtValue: value ifAbsent: [ nil ]
+]
+
+{ #category : #accessing }
+Dictionary >> keysSortedSafely [
+	"My keys as a sorted Array, whatever their kinds (Pharo's): strings and symbols by <=, numbers
+	by <=, two keys of one other class by their printStrings, keys of different classes by their
+	classes' names."
+	^ self keys sorted: [ :x :y |
+		((x isString and: [ y isString ]) or: [ x isNumber and: [ y isNumber ] ])
+			ifTrue: [ x <= y ]
+			ifFalse: [
+				x class == y class
+					ifTrue: [ x printString <= y printString ]
+					ifFalse: [ x class name <= y class name ] ] ]
+]
+
+{ #category : #accessing }
 Dictionary >> keyAtValue: value ifAbsent: aBlock [
 	self keysAndValuesDo: [ :key :each | each = value ifTrue: [ ^ key ] ].
 	^ aBlock value
@@ -81,6 +138,17 @@ Dictionary >> keyAtValue: value ifAbsent: aBlock [
 Dictionary >> add: anAssociation [
 	self at: anAssociation key put: anAssociation value.
 	^ anAssociation
+]
+
+{ #category : #adding }
+Dictionary >> addAll: aCollection [
+	"Store aCollection's entries, a dictionary's at its keys (ANSI), or each Association of
+	another collection at its key; answer aCollection. A dictionary argument failed until slice
+	WS-L1c: the inherited addAll: added its values, which are no Associations."
+	aCollection isDictionary ifFalse: [ ^ super addAll: aCollection ].
+	aCollection == self ifFalse: [
+		aCollection keysAndValuesDo: [ :key :value | self at: key put: value ] ].
+	^ aCollection
 ]
 
 { #category : #removing }
@@ -96,6 +164,19 @@ Dictionary >> removeKey: key ifAbsent: aBlock [
 	slot isNil ifTrue: [ ^ aBlock value ].
 	self removeSlotAt: index.
 	^ slot value
+]
+
+{ #category : #removing }
+Dictionary >> removeAllKeys: keys [
+	"Remove the entry of every key in keys (ANSI); KeyNotFound at the first absent one, the
+	entries of the keys before it removed."
+	keys do: [ :key | self removeKey: key ]
+]
+
+{ #category : #removing }
+Dictionary >> removeAllKeys: keys ifAbsent: aBlock [
+	"Remove the entry of every key in keys, evaluating aBlock for each absent one (ANSI)."
+	keys do: [ :key | self removeKey: key ifAbsent: aBlock ]
 ]
 
 { #category : #removing }
@@ -159,11 +240,52 @@ Dictionary >> keysAndValuesDo: aBlock [
 
 { #category : #enumerating }
 Dictionary >> collect: aBlock [
-	"An OrderedCollection of the results for the values."
+	"A dictionary of my species with my keys, each at aBlock's value for its value (ANSI and
+	Pharo; D174 (5): it answered an OrderedCollection of the values, which values collect:
+	answers now)."
 	| result |
-	result := OrderedCollection new.
-	self do: [ :each | result add: (aBlock value: each) ].
+	result := self species new: self size.
+	self keysAndValuesDo: [ :key :value | result at: key put: (aBlock value: value) ].
 	^ result
+]
+
+{ #category : #enumerating }
+Dictionary >> flatCollect: aBlock [
+	"The elements of the collections aBlock answers for my values, one level flattened, as an
+	Array: a dictionary of them would have no keys."
+	^ self values flatCollect: aBlock
+]
+
+{ #category : #enumerating }
+Dictionary >> groupedBy: aBlock [
+	"A Dictionary from each value aBlock answers for my values to the Array of the values it
+	answered it for."
+	^ self values groupedBy: aBlock
+]
+
+{ #category : #'set operations' }
+Dictionary >> union: aCollection [
+	"My values and then aCollection's elements, each once, as an Array: as flatCollect: and
+	groupedBy:, a union of values (Pharo answers a Set of them), a dictionary of them having no keys
+	for aCollection's elements. intersection: and difference: filter my entries instead."
+	^ self values union: aCollection
+]
+
+{ #category : #'set operations' }
+Dictionary >> intersection: aCollection [
+	"A dictionary of my entries whose values aCollection includes, as select: answers them: a
+	filter, as difference: is one through reject:, so that every entry keeps its key (slice
+	WS-L1c)."
+	^ self select: [ :each | aCollection includes: each ]
+]
+
+{ #category : #enumerating }
+Dictionary >> keysAndValuesRemove: aBlock [
+	"Remove every entry for whose key and value aBlock answers true (Pharo's)."
+	| doomed |
+	doomed := OrderedCollection new.
+	self keysAndValuesDo: [ :key :value | (aBlock value: key value: value) ifTrue: [ doomed add: key ] ].
+	doomed do: [ :key | self removeKey: key ]
 ]
 
 { #category : #enumerating }
@@ -194,6 +316,13 @@ Dictionary >> associationsDo: aBlock separatedBy: separatorBlock [
 { #category : #testing }
 Dictionary >> isDictionary [
 	^ true
+]
+
+{ #category : #converting }
+Dictionary >> asDictionary [
+	"Myself when I am a Dictionary, else a Dictionary of my entries."
+	self class == Dictionary ifTrue: [ ^ self ].
+	^ Dictionary new addAll: self; yourself
 ]
 
 { #category : #copying }

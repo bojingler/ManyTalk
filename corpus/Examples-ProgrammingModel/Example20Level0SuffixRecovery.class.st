@@ -16,11 +16,11 @@ standard Smalltalk and says nothing of Level 0 — no selector, pragma or annota
 	deposits := depositsCell at: 1.
 	statementCell at: 1 put: balance + deposits + interest - fee.
 
-Under manytalk --level0=broad the two computations are candidate sends — where the bookkeeper's
-worker keeps a predictor record of each (the known limit below) —: each runs ahead as a
-speculative attempt and the bookkeeper runs on past it as a segment of its continuation (ADR-028
-B.1), so the publication of the balance and the reading of the deposits are provisional until the
-chain is resolved — at the statement, whose sum is the first use of the interest. At the
+Under manytalk --level0=broad the two computations are candidate sends — the bookkeeper's worker
+keeps a predictor record of each, always since slice WS-K69 (the known limit below) —: each runs
+ahead as a speculative attempt and the bookkeeper runs on past it as a segment of its continuation
+(ADR-028 B.1), so the publication of the balance and the reading of the deposits are provisional
+until the chain is resolved — at the statement, whose sum is the first use of the interest. At the
 resolution the first segment is released — the balance, 1200, published and irrevocable — and, in
 the order this example scripts, the teller deposits 250 before the second segment is released. The
 second segment's read of the deposits (0) is no longer justified: its release fails, the segment
@@ -31,13 +31,15 @@ statement 1200 + 250 + 50 - 10 = 1490. The answer is the reference execution's f
 example's second test shows without Level 0; the counters of RuntimeDiagnostics levelZero and the
 script's order show the release, the interference and the recovery.
 
-A known limit (slice WS-K50): a method is tried only where its worker's predictor holds a record
-of it, in one of 512 sets of two ways chosen by its class index and selector (ADR-022 H.2, H.3); a
-lesson lasts until its method changes, so a set holding two other methods' lessons leaves the method
-inline until one of them changes or RuntimeDiagnostics resetLevelZeroPredictor runs, and which
-methods that hits follows the image's layout. The answers are unchanged; only the speed-up and the
-diagnostic counts differ — and the Level 0 test's script, which needs both computations tried,
-which is why forgetLedgerPredictions resets the predictor.
+A known limit until slice WS-K69 (found by slice WS-K50): a method was tried only where its
+worker's predictor held a record of it, in one of 512 sets of two ways chosen by its class index
+and selector (ADR-022 H.2, H.3), and a set holding two other methods' lessons left the method
+inline, so which methods that hit followed the image's layout. Since slice WS-K69 a method that
+may be a candidate always gets a record — a full set gives it the way of a record unused since the
+set's last eviction, else of the one that keeps least alone — and only its own lessons suppress
+it. The answers were never affected; only the speed-up, the diagnostic counts and the Level 0
+test's script, which needs both computations tried and so forgets what earlier tests taught of
+them (forgetLedgerPredictions).
 
 The tests: testTheSuffixIsRecoveredAfterThePublishedBalance (order depositAfterPublishedBalance,
 under --level0=broad only, both executors) and testTheReferenceExecutionAnswersTheSame (the same
@@ -135,9 +137,10 @@ Example20Level0SuffixRecovery >> forgetLedgerPredictions [
 	earlier seed or test taught the predictor of them — a method whose attempts the owner always
 	helps is suppressed after a few zero-overlap observations (ADR-022 H.2) — and no record left by
 	what ran before keeps them from a record of their own (the records made after the reset, some
-	18, are the class comment's known limit). A method finds its record in a set of two
-	ways chosen by its class index and selector, and is no candidate on a worker whose set holds two
-	other methods' histories (H.2: a method the predictor cannot follow is not tried). Until slice
+	18, were the class comment's known limit). A method finds its record in a set of two ways
+	chosen by its class index and selector; until slice WS-K69 it was no candidate on a worker whose
+	set held two other methods' histories (H.2: a method the predictor cannot follow is not tried),
+	and since then such a set gives it a way (ADR-022 H.2 as amended). Until slice
 	WS-K50 this method installed the two computations again from their sources instead: the in-image
 	compiler ran under Level 0 right before the program and left some 160 records with a history,
 	so that at some layouts of the image — three classes more in a package loaded before this one

@@ -14,6 +14,15 @@
 //!   hash, not by the code epoch (J.4 item 3): a recompiled method is a new object and starts
 //!   afresh, while an unchanged one keeps its lesson across other methods' modifications. A way
 //!   whose class and selector name another method holds a method that changed, and is free.
+//!   Since slice WS-K69 every method that may be a candidate gets a record at its classification
+//!   or candidacy (ADR-029 K row 6's replacement rule): a full set gives it the way of a record
+//!   not used since the set's last eviction, else of the record that keeps least that nothing
+//!   else keeps (`PredictorRecord::eviction_order`), and the evicted record's lesson goes to the
+//!   shared table, so that a method is suppressed by its own lessons alone, never by other
+//!   methods' lessons that share its set — until then it was no candidate on the worker, which
+//!   made candidacy depend on the class table's size (the class index is half of the set's
+//!   hash). A method that may never be a candidate, a method whose shared lesson lasts and a
+//!   worker that only observes an outcome take a free way only.
 //! - **The site records** (`SiteRecord`, [`PREDICTOR_SITES`], two-way sets indexed by the site
 //!   as well: the callee, the issuing code's identity hash and the send's `pc`; J.4 item 1): the
 //!   lessons of one issuing site — since slice WS-L2.3 the recovery lessons of broader Level 0
@@ -24,11 +33,14 @@
 //!   cost per send. The site records are allocated at the worker's first site lesson.
 //! - **The shared table** ([`SharedLessons`], in the session's `World`; J.4 item 3, C9.1's
 //!   `prd2`): one word per key — a hash of the method record's key or of the site's — holding the
-//!   back-off exponent, whether the suppression lasts, and for a method whether a site of it has
-//!   a lesson. A worker publishes a record's lesson when a lesson changes it, and merges the
-//!   word into its own record when it classifies the method (the method cache's fill, off the
-//!   send's path) and before each lesson, so the workers learn together: a lesson taught on one
-//!   worker reaches the others at their next classification.
+//!   back-off exponent, whether the suppression lasts, for a method whether a site of it has a
+//!   lesson and, since slice WS-K69, the zero-overlap run its record had where it was published
+//!   last. A worker publishes a record's lesson when a lesson changes its exponent, lasting bit
+//!   or sites' bit, when the record is evicted, and when it learns of a method it keeps no
+//!   record of; it merges the word into its own record when it classifies the method (the
+//!   method cache's fill, off the send's path) and before each lesson, so the workers learn
+//!   together: a lesson taught on one worker reaches the others at their next classification.
+//!   The run is merged into a record just placed only: a record found keeps its own.
 //!
 //! # The predictor is advice (the integrator's ruling 4 on slice WS-L2.3)
 //!
@@ -92,9 +104,37 @@ pub(crate) struct PredictorRecord {
     /// One of the method's sites has a lesson, on this worker or in the shared table (ADR-028
     /// J.4 item 1): a candidacy of it looks its site up.
     pub(crate) sites: bool,
+    /// Used since its set's last eviction (slice WS-K69's second chance): placed, or found by a
+    /// classification, a candidacy, a countdown or a lesson. An eviction clears it on the set's
+    /// other way, so that a record no send has used since — a method no longer sent, its
+    /// countdown frozen — goes before a live one ([`Predictor::place_evicting`]).
+    pub(crate) used: bool,
 }
 
 impl PredictorRecord {
+    /// A fresh record of `method` sent as `selector` to class index `class`, with its `summary`
+    /// and no history, used.
+    pub(crate) fn fresh(class: u32, selector: u32, method: u32, summary: u16) -> PredictorRecord {
+        PredictorRecord {
+            valid: true,
+            class,
+            selector,
+            method,
+            summary,
+            used: true,
+            ..PredictorRecord::default()
+        }
+    }
+
+    /// Whether the record is the one of the method whose identity hash is `method`, sent to class
+    /// index `class` (slice WS-K69: a countdown's check that its slot's record is still its
+    /// method's). The selector is not compared, so that the suppressed send computes one identity
+    /// hash: two methods of one class whose identity hashes are equal and whose sends meet in
+    /// one set are taken for each other — a countdown of the wrong record, advice that errs.
+    pub(crate) fn is_for(&self, class: u32, method: u32) -> bool {
+        self.valid && self.class == class && self.method == method
+    }
+
     /// Whether the record has a history the predictor must keep (H.2): a suppression — counting
     /// down or for ever —, a back-off exponent or zero-overlap run that the next lesson builds
     /// on, or a site's lesson its bit points to. A record without one may give its way to
@@ -131,21 +171,75 @@ impl PredictorRecord {
         self.zero = 0;
     }
 
-    /// The record's lesson as the shared table keeps it.
+    /// The record's lesson as the shared table keeps it, its zero-overlap run included (slice
+    /// WS-K69).
     pub(crate) fn lesson(&self) -> Lesson {
         Lesson {
             k: self.k,
             lasting: self.forever,
             sites: self.sites,
+            zero: self.zero,
         }
     }
 
+    /// The record's lesson of `zero` (H.2): `None` — a drop, which backs off to
+    /// [`LEVEL0_DROP_BACKOFF_MAX`] —, `Some(true)` — a zero-overlap observation,
+    /// [`crate::level0::LEVEL0_ZERO_OVERLAP`] of which in a row back off to
+    /// [`crate::level0::LEVEL0_BACKOFF_MAX`] —, `Some(false)` — an overlap, which ends the run.
+    pub(crate) fn learn(&mut self, zero: Option<bool>) {
+        match zero {
+            None => self.back_off(LEVEL0_DROP_BACKOFF_MAX),
+            Some(true) => {
+                self.zero += 1;
+                if self.zero >= crate::level0::LEVEL0_ZERO_OVERLAP {
+                    self.back_off(crate::level0::LEVEL0_BACKOFF_MAX);
+                }
+            }
+            Some(false) => self.zero = 0,
+        }
+    }
+
+    /// What of the record's history this worker keeps nowhere else (ADR-022 H.2 as slice WS-K69
+    /// amends it): the countdown, then the zero-overlap run. A lasting suppression counts as
+    /// none: the method cache entry's byte shows neither bit then and never asks for the record
+    /// again, and the shared table holds the lesson for the method's next classification — as
+    /// advice, lossy as all of it, so that a lasting lesson lost there is learnt again —, as it
+    /// holds the exponent, the sites' bit and, at the eviction, the run.
+    pub(crate) fn kept_alone(&self) -> (u16, u8) {
+        if self.forever {
+            (0, 0)
+        } else {
+            (self.skip, self.zero)
+        }
+    }
+
+    /// The order in which a full set gives its ways to a new method (slice WS-K69), the least
+    /// first: a record not used since the set's last eviction before a used one (the second
+    /// chance), then [`kept_alone`](Self::kept_alone); of two equal ways the first.
+    pub(crate) fn eviction_order(&self) -> (bool, u16, u8) {
+        let (skip, zero) = self.kept_alone();
+        (self.used, skip, zero)
+    }
+
     /// Merges the shared table's `lesson` in (J.4 item 3): the larger exponent, a lasting
-    /// suppression, the sites' bit. The countdown stays this worker's.
+    /// suppression, the sites' bit. The countdown and the zero-overlap run stay this worker's.
     pub(crate) fn adopt(&mut self, lesson: Lesson) {
         self.k = self.k.max(lesson.k);
         self.forever |= lesson.lasting;
         self.sites |= lesson.sites;
+    }
+
+    /// Merges the shared table's `lesson` into a record just placed (slice WS-K69): as
+    /// [`adopt`](Self::adopt) does, and the zero-overlap run the lesson carries — the run of the
+    /// method's record where it was published last, at its eviction or by a worker that kept no
+    /// record —, so that an eviction does not end a run (three methods whose sends meet in one
+    /// set would otherwise never reach [`crate::level0::LEVEL0_ZERO_OVERLAP`]).
+    pub(crate) fn adopt_fresh(&mut self, lesson: Lesson) {
+        self.adopt(lesson);
+        self.zero = self
+            .zero
+            .max(lesson.zero)
+            .min(crate::level0::LEVEL0_ZERO_OVERLAP - 1);
     }
 }
 
@@ -203,6 +297,7 @@ impl SiteRecord {
             k: self.k,
             lasting: self.forever,
             sites: false,
+            zero: 0,
         }
     }
 }
@@ -214,10 +309,15 @@ impl SiteRecord {
 /// since slice WS-L2.3 the site records and the generation of the shared table it was last
 /// synchronised with. A method finds its record in its set or is placed in a way that holds no
 /// history, or another method of the same class and selector; when both ways hold a history,
-/// the method is no candidate on this worker until its cache entry is filled again — a record
-/// with a history never yields, so a suppression is never forgotten by a collision (an evicted
-/// suppression let a method that always drops be issued at every send). Allocated at the
-/// worker's first consideration.
+/// a method that may be a candidate is placed since slice WS-K69 in the way a record not used
+/// since the set's last eviction holds, else in the way whose record keeps least that nothing
+/// else keeps (`Predictor::place_evicting`). Until then a record with a history never yielded
+/// and the method was no candidate on this worker (an evicted suppression let a method that
+/// always drops be issued at every send while lessons lived in the records alone); since slice
+/// WS-L2.3 the shared table keeps each lesson's exponent and lasting bit, and since slice WS-K69
+/// the evicted record's zero-overlap run, which the evicted method's next placement merges, so
+/// an eviction costs the evicted method's countdown at most. Allocated at the worker's first
+/// consideration.
 #[derive(Debug)]
 pub struct Predictor {
     pub(crate) records: Vec<PredictorRecord>,
@@ -264,21 +364,14 @@ impl Predictor {
         })
     }
 
-    /// Places a fresh record of `method` with `summary` in its set: a way that is empty, holds
-    /// another method of the same class and selector (the method changed since: J.4 item 3's
-    /// "a recompiled method starts afresh", its predecessor's lesson moot), or holds no history;
-    /// `None` when both ways keep one of live methods.
-    pub(crate) fn place(
-        &mut self,
-        class: u32,
-        selector: u32,
-        method: u32,
-        summary: u16,
-    ) -> Option<usize> {
+    /// The free way of `method`'s set, sent as `selector` to class index `class`: a way that is
+    /// empty, holds another method of the same class and selector (the method changed since:
+    /// J.4 item 3's "a recompiled method starts afresh", its predecessor's lesson moot), or holds
+    /// no history; `None` when both ways keep one of live methods.
+    pub(crate) fn free_way(&self, class: u32, selector: u32, method: u32) -> Option<usize> {
         let set = Predictor::set(class, selector);
         let ways = set..set + PREDICTOR_WAYS;
-        let at = ways
-            .clone()
+        ways.clone()
             .find(|&at| !self.records[at].valid)
             .or_else(|| {
                 ways.clone().find(|&at| {
@@ -286,16 +379,55 @@ impl Predictor {
                     r.class == class && r.selector == selector && r.method != method
                 })
             })
-            .or_else(|| ways.clone().find(|&at| !self.records[at].has_history()))?;
-        self.records[at] = PredictorRecord {
-            valid: true,
-            class,
-            selector,
-            method,
-            summary,
-            ..PredictorRecord::default()
-        };
+            .or_else(|| ways.clone().find(|&at| !self.records[at].has_history()))
+    }
+
+    /// Places a fresh record of `method` with `summary` in the free way of its set
+    /// ([`free_way`](Self::free_way)); `None` when there is none. A method that may never be a
+    /// candidate is placed so (its record only keeps its summary), and since slice WS-K69 a
+    /// method whose shared lesson lasts and the record of an observing worker; any other method
+    /// that may be a candidate is placed by [`place_evicting`](Self::place_evicting).
+    pub(crate) fn place(
+        &mut self,
+        class: u32,
+        selector: u32,
+        method: u32,
+        summary: u16,
+    ) -> Option<usize> {
+        let at = self.free_way(class, selector, method)?;
+        self.records[at] = PredictorRecord::fresh(class, selector, method, summary);
         Some(at)
+    }
+
+    /// Places a fresh record of `method` with `summary` in its set, always (ADR-022 H.2 as slice
+    /// WS-K69 amends it; ADR-029 K row 6's replacement rule): a free way as
+    /// [`place`](Self::place) takes one, else the way that comes first in
+    /// [`PredictorRecord::eviction_order`] — a record not used since the set's last eviction,
+    /// else the one that keeps least alone, the first of two equal ones —, whose `used` bit the
+    /// set's other way then loses. Answers the record's index and the record evicted, if the way
+    /// held another live method's lesson: the caller publishes it to the shared table — its
+    /// exponent, lasting bit, sites' bit and zero-overlap run — for the evicted method's next
+    /// placement to merge, so that the eviction costs its countdown on this worker at most.
+    pub(crate) fn place_evicting(
+        &mut self,
+        class: u32,
+        selector: u32,
+        method: u32,
+        summary: u16,
+    ) -> (usize, Option<PredictorRecord>) {
+        if let Some(at) = self.place(class, selector, method, summary) {
+            return (at, None);
+        }
+        let set = Predictor::set(class, selector);
+        let at = (set..set + PREDICTOR_WAYS)
+            .min_by_key(|&at| self.records[at].eviction_order())
+            .expect("PREDICTOR_WAYS ways");
+        let evicted = self.records[at];
+        self.records[at] = PredictorRecord::fresh(class, selector, method, summary);
+        for other in (set..set + PREDICTOR_WAYS).filter(|&other| other != at) {
+            self.records[other].used = false;
+        }
+        (at, Some(evicted))
     }
 
     /// The first record of the set of site `key`.
@@ -345,19 +477,27 @@ impl Predictor {
 }
 
 /// A lesson as the shared table keeps it (ADR-028 J.4 item 3): the back-off exponent, whether the
-/// suppression lasts until the method changes, and for a method's key whether one of its sites
-/// has a lesson.
+/// suppression lasts until the method changes, for a method's key whether one of its sites has a
+/// lesson and, since slice WS-K69, the zero-overlap run of the method's record where it was
+/// published last.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Lesson {
     pub(crate) k: u8,
     pub(crate) lasting: bool,
     pub(crate) sites: bool,
+    /// The zero-overlap run (slice WS-K69), below [`crate::level0::LEVEL0_ZERO_OVERLAP`]: a
+    /// count of consecutive observations, which an overlap ends, so a publication's run replaces
+    /// the word's ([`Lesson::merge`]).
+    pub(crate) zero: u8,
 }
 
-/// The lesson's bits of a shared word: the exponent (four bits), lasting, sites.
+/// The lesson's bits of a shared word: the exponent (four bits), lasting, sites, and since slice
+/// WS-K69 the zero-overlap run (three bits).
 const K_BITS: u64 = 0xF;
 const LASTING: u64 = 1 << 4;
 const SITES: u64 = 1 << 5;
+const ZERO_SHIFT: u32 = 6;
+const ZERO_BITS: u64 = 0x7;
 /// A word's parts: the key's tag (bits 24–63), the generation it was written under (16–23) and
 /// the lesson (0–15). An empty word is 0, whose tag no key has (a tag's top bit is set).
 const LESSON_MASK: u64 = 0xFFFF;
@@ -370,6 +510,7 @@ impl Lesson {
         u64::from(self.k).min(K_BITS)
             | if self.lasting { LASTING } else { 0 }
             | if self.sites { SITES } else { 0 }
+            | u64::from(self.zero).min(ZERO_BITS) << ZERO_SHIFT
     }
 
     fn from_bits(bits: u64) -> Lesson {
@@ -377,16 +518,26 @@ impl Lesson {
             k: (bits & K_BITS) as u8,
             lasting: bits & LASTING != 0,
             sites: bits & SITES != 0,
+            zero: ((bits >> ZERO_SHIFT) & ZERO_BITS) as u8,
         }
     }
 
-    /// The two lessons together: the larger exponent, either lasting, either's sites.
+    /// The two lessons together, `other` the newer: the larger exponent, either lasting, either's
+    /// sites, and the newer's zero-overlap run (slice WS-K69: a run that an overlap ended is 0,
+    /// not the older run).
     pub(crate) fn merge(self, other: Lesson) -> Lesson {
         Lesson {
             k: self.k.max(other.k),
             lasting: self.lasting | other.lasting,
             sites: self.sites | other.sites,
+            zero: other.zero,
         }
+    }
+
+    /// The lesson without its zero-overlap run: what a record publishes a change of (a run grows
+    /// on its worker and reaches the table at the record's eviction).
+    pub(crate) fn without_run(self) -> Lesson {
+        Lesson { zero: 0, ..self }
     }
 
     /// Whether the lesson says nothing.
@@ -496,12 +647,10 @@ impl SharedLessons {
 
     /// Publishes `lesson` of `key`, learnt under `generation`: merged into the word when it holds
     /// the key's lesson of that generation, else written over it (another key's lesson lost to
-    /// the collision). A bounded compare-and-swap: a publication that loses [`TEACH_TRIES`] races
-    /// gives up, the lesson to be learnt again.
+    /// the collision) — but an empty lesson, which only ends the key's zero-overlap run, is
+    /// written over nothing else. A bounded compare-and-swap: a publication that loses
+    /// [`TEACH_TRIES`] races gives up, the lesson to be learnt again.
     pub(crate) fn teach(&self, key: LessonKey, lesson: Lesson, generation: u64) {
-        if lesson.is_empty() {
-            return;
-        }
         let (index, tag) = key.slot();
         let word = &self.words[index];
         let mut current = word.load(Ordering::Relaxed);
@@ -509,6 +658,8 @@ impl SharedLessons {
             let stamped = tag | stamp(generation);
             let merged = if current & !LESSON_MASK == stamped {
                 Lesson::from_bits(current).merge(lesson)
+            } else if lesson.is_empty() {
+                return;
             } else {
                 lesson
             };
@@ -655,6 +806,147 @@ mod tests {
     }
 
     #[test]
+    fn a_full_set_gives_a_new_method_the_way_that_keeps_least_alone() {
+        // ADR-022 H.2 as slice WS-K69 amends it (ADR-029 K row 6's replacement rule): a method
+        // that may be a candidate is placed whatever its set holds. Two placed; a lesson gives
+        // the first a history; the third takes the second's way, which has none. A fourth, both
+        // ways keeping a history, is placed all the same (an eviction): `place` finds it no way,
+        // and until slice WS-K69 it was then no candidate, so other methods' lessons decided its
+        // candidacy. Of two used records the way given is the one whose record keeps least that
+        // nothing else keeps (`kept_alone`): a lasting suppression before a countdown (the byte
+        // and the shared table keep a lasting lesson), the shorter countdown before the longer,
+        // the shorter zero-overlap run before the longer. The evicted record is answered, for
+        // its lesson's publication. Another method of the same class and selector — the method
+        // changed — takes its predecessor's way, whose lesson is moot (no eviction).
+        let (class, selector) = (3, 41);
+        // Selectors of the same set, found by search: the set is a hash of both keys.
+        let set = Predictor::set(class, selector);
+        let same: Vec<u32> = (0..100_000)
+            .filter(|&s| s != selector && Predictor::set(class, s) == set)
+            .take(5)
+            .collect();
+        let (other, third, fourth, fifth, sixth) = (same[0], same[1], same[2], same[3], same[4]);
+        let mut predictor = Predictor::new(0);
+        let (a, evicted) = predictor.place_evicting(class, selector, 100, 7);
+        assert!(evicted.is_none(), "an empty way");
+        let (b, evicted) = predictor.place_evicting(class, other, 200, 7);
+        assert!(evicted.is_none() && a != b, "the other way");
+        assert_eq!(predictor.find(class, selector, 100), Some(a));
+        predictor.records[a].back_off(LEVEL0_BACKOFF_MAX);
+        let (c, evicted) = predictor.place_evicting(class, third, 300, 7);
+        assert_eq!((c, evicted), (b, None), "b had no history");
+        assert_eq!(predictor.find(class, other, 200), None, "b's way is c's");
+        // Both ways keep a countdown, a's of 2 candidacies and c's of 4.
+        predictor.records[c].back_off(LEVEL0_BACKOFF_MAX);
+        predictor.records[c].back_off(LEVEL0_BACKOFF_MAX);
+        assert_eq!(
+            (predictor.records[a].skip, predictor.records[c].skip),
+            (2, 4)
+        );
+        assert_eq!(predictor.place(class, fourth, 400, 7), None, "no free way");
+        let gone = predictor.records[a];
+        let (d, evicted) = predictor.place_evicting(class, fourth, 400, 7);
+        assert_eq!(
+            (d, evicted),
+            (a, Some(gone)),
+            "the shorter countdown yields"
+        );
+        assert_eq!(predictor.find(class, selector, 100), None, "a's way is d's");
+        assert_eq!(predictor.records[d].suppression(), None, "d starts afresh");
+        assert_eq!(
+            predictor.find(class, third, 300),
+            Some(c),
+            "c keeps its way"
+        );
+        assert!(
+            predictor.records[d].used && !predictor.records[c].used,
+            "the eviction took c's second chance"
+        );
+        // A lasting suppression yields before a countdown: d lasts, c counts down, both used.
+        predictor.records[d].forever = true;
+        predictor.records[c].used = true;
+        let (e, evicted) = predictor.place_evicting(class, fifth, 500, 7);
+        assert_eq!((e, evicted.is_some()), (d, true), "the lasting one yields");
+        assert_eq!(predictor.find(class, third, 300), Some(c));
+        // Two zero-overlap runs, without a countdown: the shorter yields.
+        predictor.records[e].zero = 3;
+        let record = &mut predictor.records[c];
+        (record.k, record.skip, record.zero, record.used) = (0, 0, 1, true);
+        let (f, evicted) = predictor.place_evicting(class, sixth, 600, 7);
+        assert_eq!((f, evicted.is_some()), (c, true), "the shorter run yields");
+        assert_eq!(predictor.find(class, fifth, 500), Some(e));
+        // `class >> fifth` recompiled: the new method takes the old one's way, afresh, and the
+        // predecessor's lesson is no eviction.
+        predictor.records[e].back_off(LEVEL0_BACKOFF_MAX);
+        let (e2, evicted) = predictor.place_evicting(class, fifth, 501, 7);
+        assert_eq!((e2, evicted), (e, None), "the changed method's way");
+        assert_eq!(predictor.records[e2].suppression(), None, "afresh");
+        assert_eq!(predictor.find(class, fifth, 500), None);
+        // A countdown's check: a record is its class's and method's alone.
+        assert!(predictor.records[e2].is_for(class, 501));
+        assert!(!predictor.records[e2].is_for(class, 500));
+        assert!(!predictor.records[e2].is_for(class + 1, 501));
+        assert!(!predictor.records[f].is_for(class, 501));
+    }
+
+    #[test]
+    fn a_record_unused_since_the_sets_last_eviction_goes_first_and_ties_go_to_the_first_way() {
+        // Slice WS-K69's second chance (the review of 69685983, finding 1a): a record whose
+        // method is no longer sent keeps its countdown frozen, and a countdown always outranks a
+        // live method's zero-overlap run, so by `kept_alone` alone it would pin its way and leave
+        // the set one way for every live method. The `used` bit — set by a placement and by
+        // every classification, candidacy, countdown and lesson that finds the record, cleared on
+        // the set's other way at an eviction — makes a record unused since the set's last
+        // eviction go first. Of two equal ways the first goes (`min_by_key`).
+        let (class, selector) = (3, 41);
+        let set = Predictor::set(class, selector);
+        let same: Vec<u32> = (0..100_000)
+            .filter(|&s| s != selector && Predictor::set(class, s) == set)
+            .take(4)
+            .collect();
+        let mut predictor = Predictor::new(0);
+        // Two records with equal histories, both used: the first way yields.
+        let x = predictor.place(class, same[0], 10, 7).expect("a way");
+        let y = predictor
+            .place(class, same[1], 20, 7)
+            .expect("the other way");
+        predictor.records[x].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        predictor.records[y].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        assert_eq!(
+            predictor.records[x].eviction_order(),
+            predictor.records[y].eviction_order()
+        );
+        let (live, evicted) = predictor.place_evicting(class, selector, 100, 7);
+        assert_eq!(
+            (live, evicted.is_some()),
+            (set, true),
+            "the first of two equal ways"
+        );
+        let stale = if live == x { y } else { x };
+        assert!(!predictor.records[stale].used, "its second chance gone");
+        // The stale record's countdown is frozen at 2; the live method, whose candidacies use
+        // its record, has a zero-overlap run of 2 — by `kept_alone` alone it would yield.
+        predictor.records[live].zero = 2;
+        predictor.records[live].used = true;
+        assert!(predictor.records[stale].kept_alone() > predictor.records[live].kept_alone());
+        let (newcomer, _) = predictor.place_evicting(class, same[2], 300, 7);
+        assert_eq!(newcomer, stale, "the stale record goes first");
+        assert_eq!(
+            predictor.find(class, selector, 100),
+            Some(live),
+            "the live method keeps its way"
+        );
+        // The live record, unused since this eviction, would go next — unless used again.
+        assert!(!predictor.records[live].used);
+        predictor.records[live].used = true;
+        predictor.records[newcomer].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        predictor.records[newcomer].used = false;
+        let (fourth, _) = predictor.place_evicting(class, same[3], 400, 7);
+        assert_eq!(fourth, newcomer, "an unused countdown before a used run");
+        assert_eq!(predictor.find(class, selector, 100), Some(live));
+    }
+
+    #[test]
     fn a_sites_record_is_kept_apart_from_the_methods_other_sites() {
         // ADR-028 J.4 item 1 (slice WS-L2.3): two sites of one callee have records of their own;
         // a lesson at one suppresses it and leaves the other a candidate; a site whose ways both
@@ -685,7 +977,7 @@ mod tests {
         let lasting = Lesson {
             k: 2,
             lasting: true,
-            sites: false,
+            ..Lesson::default()
         };
         let there_at = predictor.place_site(there, lasting).expect("a way");
         assert!(predictor.sites[there_at].forever);
@@ -731,8 +1023,7 @@ mod tests {
         assert!(table.lesson(key, g).is_empty());
         let one = Lesson {
             k: 1,
-            lasting: false,
-            sites: false,
+            ..Lesson::default()
         };
         table.teach(key, one, g);
         assert_eq!(table.lesson(key, g), one);
@@ -740,9 +1031,9 @@ mod tests {
         table.teach(
             key,
             Lesson {
-                k: 0,
-                lasting: false,
                 sites: true,
+                zero: 2,
+                ..Lesson::default()
             },
             g,
         );
@@ -751,10 +1042,26 @@ mod tests {
             Lesson {
                 k: 1,
                 lasting: false,
-                sites: true
+                sites: true,
+                zero: 2,
             },
             "merged"
         );
+        // Slice WS-K69: the zero-overlap run is the newest publication's — an empty lesson ends
+        // it — and an empty lesson is written over no other key's word.
+        table.teach(key, Lesson::default(), g);
+        assert_eq!(
+            table.lesson(key, g),
+            Lesson {
+                k: 1,
+                sites: true,
+                ..Lesson::default()
+            },
+            "the run ended, the rest kept"
+        );
+        let other = LessonKey::method(3, 41, 101);
+        table.teach(other, Lesson::default(), g);
+        assert!(table.lesson(other, g).is_empty());
         let next = table.forget();
         assert_eq!(next, g + 1);
         assert!(table.lesson(key, next).is_empty(), "forgotten");
@@ -783,6 +1090,7 @@ mod tests {
                     k: (i % 3) as u8,
                     lasting: i.is_multiple_of(5),
                     sites: i.is_multiple_of(2),
+                    zero: (i % 4) as u8,
                 }
             }
         };
@@ -822,6 +1130,10 @@ mod tests {
             assert!(
                 !read.sites || full.sites,
                 "key {i}: a sites bit never taught"
+            );
+            assert!(
+                read.zero == 0 || read.zero == full.zero,
+                "key {i}: a run never taught"
             );
             kept += usize::from(!read.is_empty());
         }
