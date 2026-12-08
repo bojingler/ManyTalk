@@ -299,6 +299,14 @@ Each is recorded in the documents for the stream that next works there:
   correctness finding, a transaction's read set recording a location again on every re-read when
   two locations share a filter way (a family member then exhausted, an outer attempt's set and
   validation growing with its reads), is WS-K71's fix.
+- **The witness datum filter:** a candidate's witness log deduplicates its datums through a 64-way
+  direct-mapped filter keyed on the object's address and the datum (`tm::WitnessEntry::way`), the
+  pattern WS-K71 replaced in the read set. A candidate that re-scans more than 64 locations takes
+  a new entry at most of its re-reads, fills `WITNESS_ENTRIES` (2^16) after about 65 000 reads and re-runs as
+  the head at its turn: speculation lost, never a failure (ADR-020 F.6 and its amendment of
+  WS-K71). The read set's exact index does not carry over directly — the filter keys on addresses,
+  which a collection moves, and holds datums, not versions —, so an exact index of its own, keyed
+  by identity hash, unit and datum, is the fix.
 - **The Claude Code walkthrough:** parts 5.5 to 6 of the administrator's walkthrough await their
   next session, with WS-MC5's fixes in place (D160). They cover:
   - the take-over's notice to a session attached before the writer ends;

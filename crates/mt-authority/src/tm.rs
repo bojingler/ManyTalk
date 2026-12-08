@@ -224,9 +224,16 @@
 //!
 //! Every type here is plain data the collector reaches through its holder: an entry that names a
 //! heap object holds its oop, traced with the attempt (ADR-019 M), and an entry of a stripe holds
-//! the stripe's index, no oop (D.1). The redo buffer's index and the read set's dedup filter key
-//! on `(identity hash, unit)`, never on an address, and every hit compares the entry's relocated
-//! location, so a collection rehashes nothing (M).
+//! the stripe's index, no oop (D.1). The redo buffer's index and the read set's dedup filter and
+//! exact index key on `(identity hash, unit)` — a stripe's read entry on its index —, never on an
+//! address, and every hit compares the entry's relocated location, so a collection rehashes
+//! nothing (M).
+//!
+//! **Slice WS-K71 makes the read set exact** (WS-K70's finding F1): it holds each `(orec,
+//! version)` once ([`ReadSet`]: the 64-way filter in front, an exact index behind it from the
+//! first displaced way), so a family member's [`RETAINED_READS`] bounds distinct reads and a
+//! validation costs O(locations), where two locations of one way re-read in turn took an entry at
+//! every read.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -262,14 +269,57 @@ pub const WITNESS_ENTRIES: usize = 1 << 16;
 /// Up to this many entries the redo buffer is searched linearly; beyond it the index answers.
 const LINEAR_REDO: usize = 8;
 
-/// The smallest index of the redo buffer, in slots (a power of two).
+/// The smallest index of the redo buffer, the read set and the retained reads, in slots (a power
+/// of two).
 const INDEX_MIN: usize = 32;
 
-/// An empty slot of the redo buffer's index.
+/// An empty slot of the redo buffer's index, the read set's filter and index.
 const EMPTY: u32 = u32::MAX;
 
-/// The ways of the read set's direct-mapped dedup filter.
+/// The ways of the read set's direct-mapped dedup filter, the front of its exact index (WS-K71).
 const READ_FILTER_WAYS: usize = 64;
+
+/// The shift that leaves a read key's top six bits, its way of the filter
+/// (`READ_FILTER_WAYS` = 2⁶).
+const READ_WAY_SHIFT: u32 = 64 - READ_FILTER_WAYS.trailing_zeros();
+
+/// The key of read entry `entry` in the read set's filter and exact index (ADR-019 D.3 as slice
+/// WS-K71 amends it): the orec the entry names — a cell's storage or a binding by identity hash
+/// with the unit, a stripe by its index, with no header load — multiplied by φ · 2⁶⁴, the unit
+/// mixed in **before** the product, as `mt_process`'s undo filter mixes. The way is the product's
+/// top six bits and an index's home slot the bits below them, so that consecutive units, units 64
+/// apart and every binding's `VALUE` spread (`orecs::mix`, which adds the unit after the product
+/// and keys the stripes, put units 64 apart in one way whatever the hash; WS-K70's finding F1).
+/// Address-free: a collection changes no key (M). The version is no part of the key; every hit
+/// compares the whole entry. Always inlined: a call of its own cost a re-read 12 instructions in
+/// the slice's untimed counts, inlined it costs none over the filter before the slice.
+#[inline(always)]
+fn read_key(heap: &SharedHeap, entry: ReadEntry) -> u64 {
+    let x = match entry {
+        ReadEntry::Cell { storage, index, .. } => {
+            (u64::from(heap.ident_hash(storage)) << 20) ^ u64::from(index)
+        }
+        ReadEntry::Binding { binding, .. } => {
+            (u64::from(heap.ident_hash(binding)) << 20) ^ global_binding::VALUE as u64
+        }
+        ReadEntry::Stripe { stripe, .. } => (1 << 63) | u64::from(stripe),
+    };
+    x.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+/// The filter's way of read key `key`.
+#[inline(always)]
+const fn read_way(key: u64) -> usize {
+    (key >> READ_WAY_SHIFT) as usize
+}
+
+/// The home slot of read key `key` in an index of `2^bits` slots: the `bits` bits below the way's
+/// six, so that keys of one way spread over the index (the review of slice WS-K71) — the top bits
+/// would give every key of a way one home, the way's own displacements one probe run.
+#[inline(always)]
+const fn index_home(key: u64, bits: u32) -> usize {
+    ((key << READ_FILTER_WAYS.trailing_zeros()) >> (64 - bits)) as usize
+}
 
 /// The value field of a unit's redo entry (D.1): the SmallInteger 0, never a reference, so the
 /// collector passes it by; the unit's contents are the entry's own.
@@ -412,6 +462,8 @@ impl ReadEntry {
     /// installs before anything runs (`SharedTables::set_stripes`), so the load allocates
     /// nothing inside a commit.
     fn current(self, tables: &SharedTables, heap: &SharedHeap) -> Option<Orec> {
+        #[cfg(test)]
+        tests::OREC_LOADS.with(|loads| loads.set(loads.get() + 1));
         match self {
             ReadEntry::Cell { storage, index, .. } => {
                 Orec::from_oop(heap.slot_seqcst(storage, so::orec_slot(index as usize)))
@@ -452,21 +504,62 @@ pub struct ReadCounts {
 /// revalidates them at an extension; [`Tx::commit`] validates them; a commit and a rollback empty
 /// the set (M: "proportional to live obligations").
 ///
-/// A location read again at the version it was recorded at takes no second entry while the
-/// direct-mapped dedup filter (64 ways, keyed by `(identity hash, unit)`) remembers it, so a
+/// **Each orec once** (slice WS-K71, WS-K70's finding F1). An entry names the orec it was
+/// validated against — a cell, a binding, a stripe — and its version, and the set holds each
+/// `(orec, version)` at most once, so each location at most once, however often it is read: a
 /// polling loop inside an attempt does not grow the set (H.3: a polling `SharedQueue >> next`
-/// re-reads). A successful re-read always finds the recorded version: a newer one is above `rv`
-/// and its extension's revalidation fails on the older entry. A way names an entry by its index
-/// and every hit is compared with the entry itself, so a stale way costs a duplicate, never a lost
-/// read, and the filter needs nothing at a collection.
+/// re-reads), a family member's [`RETAINED_READS`] bounds distinct reads (ADR-020 F.6), and an
+/// extension or a commit validates O(locations), not O(reads). One version per location holds
+/// for an attempt that stays valid: a re-read finding a version past `rv` extends, and the
+/// extension's revalidation fails on the older entry before the newer one could be recorded.
 ///
-/// The set grows with `try_reserve` (ADR-020 F.6): a growth that fails, or a family member's set
-/// that would pass [`RETAINED_READS`], records nothing and answers [`Conflict::Exhausted`], a
-/// witness exhaustion, instead of aborting the VM.
+/// Two structures find a recorded entry, both keyed by `read_key` — the orec by identity hash
+/// and unit, or the stripe's index — and both naming entries by their number, so a collection
+/// changes nothing in them (M):
+///
+/// - **the filter**, 64 direct-mapped ways, each naming the entry last recorded or found there.
+///   A re-read whose way names its entry is answered by one compare, the common path. While no
+///   entry since the floor has lost its way to another (`Dedup::Filter`), a miss proves the entry
+///   new, so a small set without a collision never needs more;
+/// - **the exact index**, an open-addressing table of entry numbers (linear probing, at least
+///   twice the entries), built at the first entry that would take a way another entry holds and
+///   kept from then on: a miss of the filter probes it and points the way at what it found.
+///
+/// **The floor** (ADR-028 C.2, D.4): [`clear_filter`](Self::clear_filter) and
+/// [`truncate`](Self::truncate) forget every entry recorded so far, so broader Level 0's later
+/// segment records a location again in its own range; the filter and the index answer only for
+/// the entries from the floor on.
+///
+/// The set grows with `try_reserve` (ADR-020 F.6), the index too: a growth that fails, or a family
+/// member's set that would pass [`RETAINED_READS`], records nothing and answers
+/// [`Conflict::Exhausted`], a witness exhaustion, instead of aborting the VM.
 #[derive(Clone, Debug)]
 pub struct ReadSet {
     entries: Vec<ReadEntry>,
+    /// Entry numbers by [`read_way`], [`EMPTY`] where none. While `dedup` is `Filter`, every way
+    /// that is not empty names an entry from the floor on whose own way it is.
     filter: [u32; READ_FILTER_WAYS],
+    /// Entry numbers by a read key's [`index_home`], [`EMPTY`] where none, for the entries from
+    /// the floor on while `dedup` is `Indexed`: `2^bits` slots, at least twice those entries.
+    /// Its capacity is kept across [`clear`](Self::clear) up to `2 ·` [`KEPT_ENTRIES`] slots.
+    index: Vec<u32>,
+    /// The index's slots as a power of two, while it is in use.
+    bits: u32,
+    /// The first entry the filter and the index answer for (ADR-028 C.2).
+    floor: usize,
+    /// What answers a miss of the filter.
+    dedup: Dedup,
+}
+
+/// What answers a miss of a [`ReadSet`]'s filter (slice WS-K71).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Dedup {
+    /// Nothing: no entry since the floor has lost its way, so a miss proves the entry new.
+    Filter,
+    /// The exact index, which holds every entry since the floor.
+    Indexed,
+    /// The index, once rebuilt: entries were added past both ([`FrozenReads::thaw`]).
+    Stale,
 }
 
 impl Default for ReadSet {
@@ -476,7 +569,7 @@ impl Default for ReadSet {
 }
 
 impl PartialEq for ReadSet {
-    /// Two read sets are equal when their entries are; the filter is a cache.
+    /// Two read sets are equal when their entries are; the filter and the index are caches.
     fn eq(&self, other: &ReadSet) -> bool {
         self.entries == other.entries
     }
@@ -489,7 +582,11 @@ impl ReadSet {
     pub const fn new() -> ReadSet {
         ReadSet {
             entries: Vec::new(),
-            filter: [0; READ_FILTER_WAYS],
+            filter: [EMPTY; READ_FILTER_WAYS],
+            index: Vec::new(),
+            bits: 0,
+            floor: 0,
+            dedup: Dedup::Filter,
         }
     }
 
@@ -522,64 +619,205 @@ impl ReadSet {
     }
 
     /// Empties the set (a commit, a rollback) without allocating: the capacity is kept up to
-    /// [`KEPT_ENTRIES`] entries, and a larger buffer is freed.
+    /// [`KEPT_ENTRIES`] entries, and a larger buffer is freed, the index's likewise; the filter is
+    /// emptied when the set held entries (64 words), the price of `Dedup::Filter`'s proof.
     pub fn clear(&mut self) {
+        if !self.entries.is_empty() {
+            self.filter = [EMPTY; READ_FILTER_WAYS];
+        }
         if self.entries.capacity() > KEPT_ENTRIES {
             self.entries = Vec::new();
         } else {
             self.entries.clear();
         }
+        if self.index.capacity() > 2 * KEPT_ENTRIES {
+            self.index = Vec::new();
+        }
+        self.floor = 0;
+        self.dedup = Dedup::Filter;
     }
 
-    /// Visits every oop the entries hold.
+    /// Visits every oop the entries hold; the filter and the index name entries by number.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         for entry in &mut self.entries {
             entry.trace(visitor);
         }
     }
 
-    /// Records `entry`, whose location keys the filter by `key` (`mix(identity hash, unit)`),
-    /// unless the filter shows it recorded already at the same version; within `limit` entries
-    /// ([`RETAINED_READS`] for a family member, `usize::MAX` otherwise), growing with
-    /// `try_reserve` (ADR-020 F.6). Past the limit or on a failed growth it records nothing and
-    /// answers [`Conflict::Exhausted`].
-    fn record(&mut self, entry: ReadEntry, key: usize, limit: usize) -> Result<(), Conflict> {
-        let way = key % READ_FILTER_WAYS;
-        if self.entries.get(self.filter[way] as usize) == Some(&entry) {
+    /// Records `entry`, whose [`read_key`] is `key`, unless it is recorded already since the floor;
+    /// within `limit` entries ([`RETAINED_READS`] for a family member, `usize::MAX` otherwise),
+    /// growing with `try_reserve` (ADR-020 F.6). Past the limit or on a failed growth it records
+    /// nothing and answers [`Conflict::Exhausted`]. After [`reserve`](Self::reserve) with the
+    /// same key it allocates nothing and cannot fail.
+    #[inline]
+    fn record(
+        &mut self,
+        heap: &SharedHeap,
+        entry: ReadEntry,
+        key: u64,
+        limit: usize,
+    ) -> Result<(), Conflict> {
+        let way = read_way(key);
+        let named = self.filter[way];
+        if self.entries.get(named as usize) == Some(&entry) {
             return Ok(());
         }
-        self.reserve(limit)?;
-        self.filter[way] = u32::try_from(self.entries.len()).unwrap_or(EMPTY);
-        self.entries.push(entry);
+        if self.dedup == Dedup::Filter && named == EMPTY {
+            // The filter is exact and the way free: the entry is new and takes the way.
+            self.reserve_entry(limit)?;
+            self.filter[way] = self.entries.len() as u32;
+            self.entries.push(entry);
+            return Ok(());
+        }
+        self.record_missed(heap, entry, key, limit)
+    }
+
+    /// [`record`](Self::record)'s miss outside the common path: the index asked when it holds the
+    /// entries — rebuilt first when it is stale —, or the entry new and recorded, displacing the
+    /// way's entry, which builds the index.
+    #[inline(never)]
+    fn record_missed(
+        &mut self,
+        heap: &SharedHeap,
+        entry: ReadEntry,
+        key: u64,
+        limit: usize,
+    ) -> Result<(), Conflict> {
+        if self.dedup == Dedup::Stale {
+            self.reserve_index(self.entries.len() - self.floor)?;
+            self.build(heap);
+        }
+        if self.dedup == Dedup::Indexed
+            && let Some(k) = self.find(entry, key)
+        {
+            self.filter[read_way(key)] = k;
+            return Ok(());
+        }
+        self.reserve(key, limit)?;
+        self.push(heap, entry, key);
         Ok(())
     }
 
-    /// Forgets every location the dedup filter remembers, keeping the entries (ADR-028 C.2; slice
-    /// WS-L2.1): at every issue of broader Level 0's chain, so that a location an earlier segment
-    /// read is recorded again in the later segment's range, and at the chain's first buffered
-    /// shared write, so that a location read before that write and read again after it is
-    /// recorded again above the write's mark, where the release validates it (the re-check's
-    /// finding 15). Allocation-free.
-    pub fn clear_filter(&mut self) {
-        self.filter = [EMPTY; READ_FILTER_WAYS];
+    /// Appends `entry`, new since the floor, into the room [`reserve`](Self::reserve) made: it
+    /// takes its way, and the index takes it — built or rebuilt when the way named another entry
+    /// of the exact filter, when it is stale, or when it must grow.
+    fn push(&mut self, heap: &SharedHeap, entry: ReadEntry, key: u64) {
+        let n = self.entries.len();
+        let way = read_way(key);
+        let displaces = self.filter[way] != EMPTY;
+        self.entries.push(entry);
+        self.filter[way] = n as u32;
+        match self.dedup {
+            Dedup::Filter if !displaces => {}
+            Dedup::Indexed if 2 * (n + 1 - self.floor) <= self.index.len() => self.insert(key, n),
+            _ => self.build(heap),
+        }
     }
 
-    /// Drops the entries from `len` on, and the filter (ADR-028 D.4 step 2; slice WS-L2.1): a
-    /// recovered segment's reads go with it. Allocation-free; a `len` at or past the end drops no
-    /// entry.
+    /// Forgets every entry recorded so far for deduplication, keeping the entries (ADR-028 C.2;
+    /// slice WS-L2.1): at every issue of broader Level 0's chain, so that a location an earlier
+    /// segment read is recorded again in the later segment's range, and at the chain's first
+    /// buffered shared write, so that a location read before that write and read again after it
+    /// is recorded again above the write's mark, where the release validates it (the re-check's
+    /// finding 15). The floor moves to the end; the filter is emptied. Allocation-free.
+    pub fn clear_filter(&mut self) {
+        self.filter = [EMPTY; READ_FILTER_WAYS];
+        self.floor = self.entries.len();
+        self.dedup = Dedup::Filter;
+    }
+
+    /// Drops the entries from `len` on, and forgets the rest for deduplication as
+    /// [`clear_filter`](Self::clear_filter) does (ADR-028 D.4 step 2; slice WS-L2.1): a recovered
+    /// segment's reads go with it. Allocation-free; a `len` at or past the end drops no entry.
     pub fn truncate(&mut self, len: usize) {
         self.entries.truncate(len);
         self.clear_filter();
     }
 
     /// Makes room for one more entry within `limit` entries, growing with `try_reserve`
-    /// (ADR-020 F.6), or answers [`Conflict::Exhausted`].
-    fn reserve(&mut self, limit: usize) -> Result<(), Conflict> {
-        if self.entries.len() >= limit || self.entries.try_reserve(1).is_err() {
+    /// (ADR-020 F.6), and for the index the entry keyed `key` would need — the filter's way
+    /// taken, or the index stale or grown —, or answers [`Conflict::Exhausted`]: the extension
+    /// reserves before `rv := s`, so that its record allocates nothing.
+    fn reserve(&mut self, key: u64, limit: usize) -> Result<(), Conflict> {
+        self.reserve_entry(limit)?;
+        if self.dedup != Dedup::Filter || self.filter[read_way(key)] != EMPTY {
+            self.reserve_index(self.entries.len() + 1 - self.floor)?;
+        }
+        Ok(())
+    }
+
+    /// Room for one more entry within `limit` entries, or [`Conflict::Exhausted`].
+    #[inline]
+    fn reserve_entry(&mut self, limit: usize) -> Result<(), Conflict> {
+        let n = self.entries.len();
+        if n >= limit || n >= EMPTY as usize || self.entries.try_reserve(1).is_err() {
             return Err(Conflict::Exhausted);
         }
         Ok(())
     }
+
+    /// Capacity for an index of `count` entries ([`index_slots`]), growing with
+    /// `try_reserve_exact`, or [`Conflict::Exhausted`].
+    fn reserve_index(&mut self, count: usize) -> Result<(), Conflict> {
+        let size = index_slots(count);
+        if self.index.capacity() < size
+            && self
+                .index
+                .try_reserve_exact(size - self.index.len())
+                .is_err()
+        {
+            return Err(Conflict::Exhausted);
+        }
+        Ok(())
+    }
+
+    /// Builds the index over the entries from the floor on, in the capacity
+    /// [`reserve_index`](Self::reserve_index) made (allocation-free): each entry's key computed
+    /// again from its orec — identity hashes are fixed (ADR-001) — and entered.
+    fn build(&mut self, heap: &SharedHeap) {
+        let size = index_slots(self.entries.len() - self.floor);
+        debug_assert!(
+            self.index.capacity() >= size,
+            "the index's room is reserved"
+        );
+        self.index.clear();
+        self.index.resize(size, EMPTY);
+        self.bits = size.trailing_zeros();
+        for k in self.floor..self.entries.len() {
+            self.insert(read_key(heap, self.entries[k]), k);
+        }
+        self.dedup = Dedup::Indexed;
+    }
+
+    /// Enters entry `k`, keyed `key`, into the index's first free slot from its home
+    /// ([`index_home`]).
+    fn insert(&mut self, key: u64, k: usize) {
+        let mask = self.index.len() - 1;
+        let mut slot = index_home(key, self.bits);
+        while self.index[slot] != EMPTY {
+            slot = (slot + 1) & mask;
+        }
+        self.index[slot] = k as u32;
+    }
+
+    /// The number of `entry`, keyed `key`, if the index holds it.
+    fn find(&self, entry: ReadEntry, key: u64) -> Option<u32> {
+        let mask = self.index.len() - 1;
+        let mut slot = index_home(key, self.bits);
+        loop {
+            match self.index[slot] {
+                EMPTY => return None,
+                k if self.entries[k as usize] == entry => return Some(k),
+                _ => slot = (slot + 1) & mask,
+            }
+        }
+    }
+}
+
+/// The slots of a read set's index for `count` entries: a power of two at least twice them and at
+/// least [`INDEX_MIN`].
+fn index_slots(count: usize) -> usize {
+    (2 * count).next_power_of_two().max(INDEX_MIN)
 }
 
 /// One buffered shared write of an attempt (ADR-019 D.4): the location and the value its commit
@@ -1444,8 +1682,7 @@ impl<'a> Tx<'a> {
         let (bits, version, stripe) =
             shared::load_unit(tables, heap, location).map_err(ModeFault::Cell)?;
         let entry = ReadEntry::Stripe { stripe, version };
-        let key = mix(heap.ident_hash(location.object()), location.unit());
-        self.accept(tables, heap, entry, key, |_| {})?;
+        self.accept(tables, heap, entry, |_| {})?;
         self.witnessed(location, UNIT_VALUE, Some(bits))?;
         Ok(bits)
     }
@@ -1489,8 +1726,7 @@ impl<'a> Tx<'a> {
             (Location::Slot { .. }, Some(stripe)) => ReadEntry::Stripe { stripe, version },
             (Location::Slot { .. }, None) => return Err(ModeFault::Cell(CellError::Corrupt)),
         };
-        let key = mix(heap.ident_hash(location.object()), location.unit());
-        self.accept(tables, heap, entry, key, window)?;
+        self.accept(tables, heap, entry, window)?;
         self.witnessed(location, read.value, None)?;
         Ok(read.value)
     }
@@ -1543,13 +1779,12 @@ impl<'a> Tx<'a> {
     /// A family member's extension (ADR-020 C.4) revalidates the retained reads of its view
     /// first — R_P and the chain's, R_est for the head —, whose failure dooms the transaction,
     /// and then its own reads; the head raises the family's `rv` after `rv := s`. Its read set
-    /// holds at most [`RETAINED_READS`] entries (F.6).
+    /// holds at most [`RETAINED_READS`] entries (F.6), each `(orec, version)` once (WS-K71).
     fn accept(
         &mut self,
         tables: &SharedTables,
         heap: &SharedHeap,
         entry: ReadEntry,
-        key: usize,
         mut window: impl FnMut(Window),
     ) -> Result<(), ModeFault> {
         let limit = if self.view.is_some() {
@@ -1557,11 +1792,12 @@ impl<'a> Tx<'a> {
         } else {
             usize::MAX
         };
+        let key = read_key(heap, entry);
         let version = entry.version();
         if version <= *self.rv {
             return self
                 .reads
-                .record(entry, key, limit)
+                .record(heap, entry, key, limit)
                 .map_err(ModeFault::Conflict);
         }
         // The extension (D.3 step 4): sample, revalidate, recheck, and only then `rv := s`.
@@ -1580,7 +1816,16 @@ impl<'a> Tx<'a> {
             return Err(ModeFault::Conflict(Conflict::ReadInvalidated));
         }
         window(Window::BeforeRvUpdate);
-        self.reads.reserve(limit).map_err(ModeFault::Conflict)?;
+        self.reads
+            .reserve(key, limit)
+            .map_err(ModeFault::Conflict)?;
+        // `rv := s` and the record allocate nothing (F.6): the record takes the room just
+        // reserved, an index it builds or grows included — debug builds hold it to that with a
+        // `NoAllocZone` that ends with `accept` (the review of slice WS-K71). A candidate's datum
+        // (`witnessed`) then takes its room with `try_reserve`; a failed one leaves the witness
+        // exhausted, the candidate's speculation lost (F.6), never an allocator failure.
+        #[cfg(debug_assertions)]
+        let _zone = mt_core::no_alloc::NoAllocZone::enter();
         *self.rv = sample;
         if let Some(view) = self.view
             && view.head
@@ -1588,7 +1833,7 @@ impl<'a> Tx<'a> {
             view.family.rv().fetch_max(sample, Ordering::SeqCst);
         }
         self.reads
-            .record(entry, key, limit)
+            .record(heap, entry, key, limit)
             .map_err(ModeFault::Conflict)
     }
 
@@ -2740,9 +2985,9 @@ impl FrozenReads {
     }
 
     /// Freezes the parent's read set at the admission of its operation (ADR-020 H.2, C.1): moves
-    /// every entry into the frozen form and leaves `reads` empty, its capacity kept for the thaw.
-    /// Allocates with `try_reserve_exact` (F.6): a failure answers [`Conflict::Exhausted`] and
-    /// leaves `reads` as it was.
+    /// every entry into the frozen form and leaves `reads` empty, its capacity kept for the thaw,
+    /// its filter empty and its floor at 0 (WS-K71). Allocates with `try_reserve_exact` (F.6): a
+    /// failure answers [`Conflict::Exhausted`] and leaves `reads` as it was.
     pub fn freeze(reads: &mut ReadSet) -> Result<FrozenReads, Conflict> {
         let n = reads.entries.len();
         let mut oops = room_for(n)?;
@@ -2761,6 +3006,7 @@ impl FrozenReads {
             });
         }
         reads.entries.clear();
+        reads.clear_filter();
         Ok(FrozenReads {
             oops: oops.into_boxed_slice(),
             entries: entries.into_boxed_slice(),
@@ -2770,13 +3016,17 @@ impl FrozenReads {
     /// Gives the frozen entries back to the parent's read set when the operation ends (C.6), in
     /// their order, growing with `try_reserve` within `limit` entries (F.6:
     /// [`RETAINED_READS`] when the parent is itself a family member, `usize::MAX` otherwise) or
-    /// answering [`Conflict::Exhausted`].
+    /// answering [`Conflict::Exhausted`]. The set's index is rebuilt over them at its next miss
+    /// (WS-K71), so that the fold's R_est joins without duplicating a location R_P holds.
     pub fn thaw(&self, reads: &mut ReadSet, limit: usize) -> Result<(), Conflict> {
         let n = self.entries.len();
         if reads.entries.len() + n > limit || reads.entries.try_reserve(n).is_err() {
             return Err(Conflict::Exhausted);
         }
         reads.entries.extend((0..n).map(|k| self.entry(k)));
+        if n > 0 {
+            reads.dedup = Dedup::Stale;
+        }
         Ok(())
     }
 
@@ -3284,9 +3534,9 @@ impl Tx<'_> {
         let (redo, reads) = frozen;
         reads.thaw(self.reads, limit).map_err(ModeFault::Conflict)?;
         for &entry in delta.reads.entries() {
-            let key = retained_key(heap, entry);
+            let key = read_key(heap, entry);
             self.reads
-                .record(entry, key, limit)
+                .record(heap, entry, key, limit)
                 .map_err(ModeFault::Conflict)?;
         }
         redo.thaw(self.redo);
@@ -3404,6 +3654,19 @@ mod tests {
     use mt_core::{ClassIndex, Format, Tag, WorkerId};
     use mt_heap::{AllocRequest, Heap, HeapConfig, RootSet, Roots};
     use std::sync::Arc;
+
+    thread_local! {
+        /// The orecs this thread's validations loaded (`ReadEntry::current`; slice WS-K71): an
+        /// untimed count of a validation's work.
+        pub(super) static OREC_LOADS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The orecs `f` loads on this thread, and its answer.
+    fn orec_loads<T>(f: impl FnOnce() -> T) -> (u64, T) {
+        let before = OREC_LOADS.with(std::cell::Cell::get);
+        let answer = f();
+        (OREC_LOADS.with(std::cell::Cell::get) - before, answer)
+    }
 
     fn int(v: i64) -> Oop {
         Oop::small_integer(v).unwrap()
@@ -4409,11 +4672,11 @@ mod tests {
 
     #[test]
     fn the_logs_key_on_identity_hashes_so_a_collection_rehashes_nothing() {
-        // ADR-019 M: the redo buffer's index and the read set's filter key on (identity hash,
-        // unit); a collection moves every storage object, and every lookup still finds its
-        // entry by comparing the relocated location. The filter is direct-mapped, so keys that
-        // share a way cost duplicates — as many after the collection as before it, where keys
-        // on addresses would miss everything.
+        // ADR-019 M: the redo buffer's index and the read set's filter and index key on
+        // (identity hash, unit); a collection moves every storage object, and every lookup still
+        // finds its entry by comparing the relocated location: no duplicate before the
+        // collection or after it (WS-K71: until then the direct-mapped filter alone kept a
+        // duplicate for keys that shared a way), where keys on addresses would miss everything.
         let _clock = shared::clock_lock();
         let mut heap = heap_with(1);
         let mut roots = RootSet::new();
@@ -4436,7 +4699,7 @@ mod tests {
             assert!(tx.redo.len() > LINEAR_REDO, "the index is in use");
             reread(&mut tx, &heap, &storages)
         };
-        assert!(duplicates < storages.len(), "the filter merges re-reads");
+        assert_eq!(duplicates, 0, "the filter and the index merge re-reads");
         let before: Vec<u64> = roots.oops.iter().map(|o| o.raw()).collect();
         heap.collect(&mut [&mut roots, &mut Logs(&mut a.reads, &mut a.redo)]);
         assert!(
@@ -4446,8 +4709,8 @@ mod tests {
         let mut tx = a.tx();
         assert_eq!(
             reread(&mut tx, &heap, &roots.oops),
-            duplicates,
-            "the filter finds after the collection what it found before"
+            0,
+            "the filter and the index find after the collection what they found before"
         );
         for (k, &s) in roots.oops.iter().enumerate() {
             assert_eq!(
@@ -4489,18 +4752,15 @@ mod tests {
             }
             let t = s;
             for i in 0..n {
-                // Distinct versions keep the filter from merging the entries.
+                // Distinct cells keep the set from merging the entries.
                 set_orec(&heap, t, i, Orec::Unlocked(0));
+                let entry = ReadEntry::Cell {
+                    storage: t,
+                    index: i as u32,
+                    version: 0,
+                };
                 tx.reads
-                    .record(
-                        ReadEntry::Cell {
-                            storage: t,
-                            index: i as u32,
-                            version: 0,
-                        },
-                        i,
-                        usize::MAX,
-                    )
+                    .record(&heap, entry, read_key(&heap, entry), usize::MAX)
                     .unwrap();
             }
             assert_eq!((tx.reads.len(), tx.redo.len()), (n, n));
@@ -4545,7 +4805,9 @@ mod tests {
             .orec(7)
             .store(Orec::Unlocked(6).to_word(), Ordering::SeqCst);
         let mut reads = ReadSet::new();
-        let record = |reads: &mut ReadSet, entry, key| reads.record(entry, key, usize::MAX);
+        let record = |reads: &mut ReadSet, entry, _| {
+            reads.record(&heap, entry, read_key(&heap, entry), usize::MAX)
+        };
         record(
             &mut reads,
             ReadEntry::Binding {
@@ -6656,7 +6918,9 @@ mod tests {
         family.rv.store(read_version(), Ordering::SeqCst);
         let mut member = Record::member(1, &family);
         for i in 0..RETAINED_READS {
-            member.reads.record(stripe(i, 0), i, usize::MAX).unwrap();
+            let entry = stripe(i, 0);
+            let key = read_key(&heap, entry);
+            member.reads.record(&heap, entry, key, usize::MAX).unwrap();
         }
         assert_eq!(
             member.view(&family, true).read(&tables, &heap, cell(s, 0)),
@@ -7082,5 +7346,581 @@ mod tests {
         let mut tx = candidate.view(&family, false);
         assert_eq!(tx.read(&tables, &heap, cell(s, 1)), Ok(int(0)));
         assert_eq!(candidate.witness.datums().len(), 1);
+    }
+
+    // WS-K70, the size-sensitivity audit's finding F1 (`docs/size-sensitivity-audit.md`): the
+    // read set's dedup filter is direct-mapped, `READ_FILTER_WAYS` ways chosen by
+    // `mix(identity hash, unit) % 64`, and `mix` adds the unit to the hash's product, so units 64
+    // apart of one object share a way whatever its hash, and two objects' locations share one when
+    // their identity hashes — the allocating worker's stream, so how many objects the image and
+    // the session allocated before — say so. A location re-read after another location of its way
+    // was recorded takes a new entry: two such locations re-read in turn take an entry at every
+    // read. The tests force the collision directly, independent of any image: cells 0 and 64 of
+    // one storage, and two one-cell storages whose hashes collide, found among fresh ones.
+
+    /// The way of the read set's dedup filter the cell `location` takes (WS-K71: the way of its
+    /// [`read_key`], which no longer is `mix(identity hash, unit) % 64`).
+    fn dedup_way(heap: &SharedHeap, location: Location) -> usize {
+        let Location::Cell { storage, index } = location else {
+            unreachable!("a cell")
+        };
+        let entry = ReadEntry::Cell {
+            storage,
+            index: index as u32,
+            version: 0,
+        };
+        read_way(read_key(heap, entry))
+    }
+
+    /// Pairs of locations whose dedup ways collide: two cells of one storage — 65 cells over 64
+    /// ways hold such a pair; until WS-K71 cells 0 and 64 always did —, and the cells of two
+    /// one-cell storages whose identity hashes collide — 65 fresh storages over 64 ways hold such
+    /// a pair —, read back after the last allocation.
+    fn colliding_pairs(heap: &mut Heap, roots: &mut RootSet) -> [(Location, Location); 2] {
+        storages(heap, roots, 1, READ_FILTER_WAYS + 1);
+        let narrow = storages(heap, roots, READ_FILTER_WAYS + 1, 1);
+        let wide = roots.oops[roots.oops.len() - narrow.len() - 1];
+        let mut units = None;
+        let mut seen = [None; READ_FILTER_WAYS];
+        for i in 0..=READ_FILTER_WAYS {
+            let way = dedup_way(heap, cell(wide, i));
+            match seen[way] {
+                Some(other) if units.is_none() => units = Some((cell(wide, other), cell(wide, i))),
+                _ => seen[way] = Some(i),
+            }
+        }
+        let units = units.expect("65 cells over 64 ways");
+        let mut seen = [None; READ_FILTER_WAYS];
+        let mut hashes = None;
+        for s in narrow {
+            let way = dedup_way(heap, cell(s, 0));
+            match seen[way] {
+                Some(other) if hashes.is_none() => hashes = Some((cell(other, 0), cell(s, 0))),
+                _ => seen[way] = Some(s),
+            }
+        }
+        let hashes = hashes.expect("65 storages over 64 ways");
+        for (a, b) in [units, hashes] {
+            assert_ne!(a, b);
+            assert_eq!(
+                dedup_way(heap, a),
+                dedup_way(heap, b),
+                "{a:?} and {b:?} share a way"
+            );
+        }
+        [units, hashes]
+    }
+
+    #[test]
+    fn re_reading_locations_of_different_ways_takes_one_entry_each() {
+        // The control of F1's tests: cells 0 and 1 of one storage take neighbouring ways, and
+        // 10 000 re-reads of both leave two entries, in an outer attempt as in a member.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storages(&mut heap, &mut roots, 1, 2)[0];
+        let (a, b) = (cell(s, 0), cell(s, 1));
+        assert_ne!(dedup_way(&heap, a), dedup_way(&heap, b));
+        let family = TestFamily::default();
+        family.rv.store(read_version(), Ordering::SeqCst);
+        let mut member = Record::member(1, &family);
+        let mut outer = Record::new(2);
+        for _ in 0..10_000 {
+            for location in [a, b] {
+                assert_eq!(
+                    member.view(&family, true).read(&tables, &heap, location),
+                    Ok(int(0))
+                );
+                assert_eq!(outer.tx().read(&tables, &heap, location), Ok(int(0)));
+            }
+        }
+        assert_eq!((member.reads.len(), outer.reads.len()), (2, 2));
+    }
+
+    #[test]
+    fn a_family_member_re_reading_two_locations_of_one_way_is_never_exhausted() {
+        // ADR-020 F.6 bounds a member's read set at RETAINED_READS entries, meant as distinct
+        // reads; with the two locations of one way re-read in turn every read takes an entry, so
+        // a member that re-reads two shared cells 2^19 times each ends its operation with
+        // ResourceExhausted, and one whose two cells take different ways never does.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let mut found = Vec::new();
+        for (a, b) in colliding_pairs(&mut heap, &mut roots) {
+            let family = TestFamily::default();
+            family.rv.store(read_version(), Ordering::SeqCst);
+            let mut member = Record::member(1, &family);
+            let failed = {
+                let mut tx = member.view(&family, true);
+                (0..=RETAINED_READS).find_map(|n| {
+                    let location = if n % 2 == 0 { a } else { b };
+                    let read = tx.read(&tables, &heap, location);
+                    (read != Ok(int(0))).then(|| format!("read {} answered {read:?}", n + 1))
+                })
+            };
+            eprintln!(
+                "F1 member, {a:?} and {b:?}: {failed:?}, {} entries",
+                member.reads.len()
+            );
+            found.push((failed, member.reads.len()));
+        }
+        assert_eq!(
+            found,
+            [(None, 2), (None, 2)],
+            "one entry per location, never exhausted"
+        );
+    }
+
+    #[test]
+    fn an_outer_attempt_re_reading_two_locations_of_one_way_keeps_two_entries() {
+        // Outside a family the set has no bound but its growth, so the same loop costs memory —
+        // the entries' 24 bytes or more each, doubled by the vector's growth — and validation:
+        // a writing commit and every extension of `rv` revalidate each entry, O(iterations) where
+        // O(locations) is meant. Here another transaction's commit to a third cell makes the
+        // attempt's next read of it extend, and the attempt then commits a write.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let at = roots.oops.len();
+        storages(&mut heap, &mut roots, 1, 1);
+        let pairs = colliding_pairs(&mut heap, &mut roots);
+        let third = cell(roots.oops[at], 0);
+        let mut found = Vec::new();
+        for (version, (a, b)) in (1..).zip(pairs) {
+            let mut outer = Record::new(1);
+            let mut tx = outer.tx();
+            for n in 0..100_000 {
+                let location = if n % 2 == 0 { a } else { b };
+                assert_eq!(tx.read(&tables, &heap, location), Ok(int(0)));
+            }
+            let mut other = Record::new(2);
+            let mut writer = other.tx();
+            writer.write(&heap, third, int(version)).unwrap();
+            writer.commit(&tables, &heap).unwrap();
+            let started = std::time::Instant::now();
+            assert_eq!(tx.read(&tables, &heap, third), Ok(int(version)));
+            let extension = started.elapsed();
+            tx.write(&heap, a, int(1)).unwrap();
+            let entries = tx.reads.len();
+            let bytes = tx.reads.entries.capacity() * std::mem::size_of::<ReadEntry>();
+            let started = std::time::Instant::now();
+            let committed = tx.commit(&tables, &heap);
+            let commit = started.elapsed();
+            eprintln!(
+                "F1 outer attempt, {a:?} and {b:?}: {entries} entries, {bytes} bytes of set \
+                 ({} a ReadEntry), extension {extension:?}, commit {committed:?} in {commit:?}",
+                std::mem::size_of::<ReadEntry>()
+            );
+            assert!(committed.is_ok());
+            found.push(entries);
+        }
+        assert_eq!(found, [3, 3], "one entry per location");
+    }
+
+    // WS-K71: the read set holds each (orec, version) once — the filter in front, the exact index
+    // behind it from the first displaced way, the floor for broader Level 0's segments (ADR-019
+    // D.3 and ADR-020 F.6 as the slice amends them).
+
+    /// `passes` scans of cells `0..cells` of `s`, every read answering 0.
+    fn scan(
+        tx: &mut Tx<'_>,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        s: Oop,
+        cells: usize,
+        passes: usize,
+    ) {
+        for _ in 0..passes {
+            for i in 0..cells {
+                assert_eq!(tx.read(tables, heap, cell(s, i)), Ok(int(0)), "cell {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_read_key_spreads_units_64_apart_and_neighbours() {
+        // F1's systematic collision: `mix` adds the unit after the product, so units 64 apart of
+        // one object took one way whatever its hash. The read key mixes the unit in before the
+        // product: a difference d of the unit moves the way by d · φ's top bits, 39 or 40 ways for
+        // a neighbour and 35 or 36 for d = 64, never 0.
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        for s in storages(&mut heap, &mut roots, 8, 1) {
+            let way = |i| dedup_way(&heap, cell(s, i));
+            for i in 0..4096 {
+                assert_ne!(way(i), way(i + 64), "cells {i} and {} of {s:?}", i + 64);
+                assert_ne!(way(i), way(i + 1), "cells {i} and {} of {s:?}", i + 1);
+            }
+        }
+    }
+
+    #[test]
+    fn the_index_home_spreads_the_keys_of_one_way() {
+        // The review of WS-K71: an index slot's home is taken from the key's bits below the way's
+        // six, so keys sharing a way spread over the index. The top bits gave every key of a way
+        // one home in INDEX_MIN's 32 slots and in 64 — the common indexes —, so that a way's
+        // displacements made one probe run. 4 096 cells put about 64 keys in each way; their
+        // homes in 32 and in 64 slots are many.
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let s = storage(&mut heap, &mut roots, 4096);
+        for bits in [5, 6] {
+            let mut homes = vec![std::collections::BTreeSet::new(); READ_FILTER_WAYS];
+            for i in 0..4096 {
+                let key = read_key(
+                    &heap,
+                    ReadEntry::Cell {
+                        storage: s,
+                        index: i,
+                        version: 0,
+                    },
+                );
+                homes[read_way(key)].insert(index_home(key, bits));
+            }
+            for (way, homes) in homes.iter().enumerate() {
+                assert!(
+                    homes.len() >= 8,
+                    "way {way}, {} slots: {homes:?}",
+                    1 << bits
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_small_set_without_a_collision_builds_no_index() {
+        // The common path: eight neighbouring cells take eight ways (their points i · φ lie at
+        // least 0.09 apart, more than a way's 1/64), so the filter stays exact, no index is
+        // allocated and each re-read is one compare; a discard empties the filter it used.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 8);
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        scan(&mut tx, &tables, &heap, s, 8, 100);
+        assert_eq!(tx.reads.len(), 8);
+        assert_eq!(tx.reads.dedup, Dedup::Filter);
+        assert_eq!(tx.reads.index.capacity(), 0, "no index allocated");
+        tx.discard();
+        assert_eq!(tx.reads.filter, [EMPTY; READ_FILTER_WAYS]);
+        assert_eq!((tx.reads.floor, tx.reads.dedup), (0, Dedup::Filter));
+    }
+
+    #[test]
+    fn a_displaced_way_builds_the_index_and_every_re_read_finds_its_entry() {
+        // The first entry whose way another entry holds builds the exact index over the entries
+        // since the floor; from then on the ways may thrash, every re-read is found. Forty more
+        // cells of the same storage keep the index growing past INDEX_MIN's 16 entries.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let at = roots.oops.len();
+        storages(&mut heap, &mut roots, 1, 40);
+        let pairs = colliding_pairs(&mut heap, &mut roots);
+        let wide = roots.oops[at];
+        for (a, b) in pairs {
+            let mut record = Record::new(1);
+            let mut tx = record.tx();
+            assert_eq!(tx.read(&tables, &heap, a), Ok(int(0)));
+            assert_eq!(tx.reads.dedup, Dedup::Filter);
+            assert_eq!(tx.read(&tables, &heap, b), Ok(int(0)));
+            assert_eq!(tx.reads.dedup, Dedup::Indexed, "{b:?} displaced {a:?}");
+            for _ in 0..1000 {
+                for location in [a, b, a, a, b] {
+                    assert_eq!(tx.read(&tables, &heap, location), Ok(int(0)));
+                }
+            }
+            assert_eq!(tx.reads.len(), 2);
+            let (a, b) = (record.reads.entries[0], record.reads.entries[1]);
+            let mut tx = record.tx();
+            scan(&mut tx, &tables, &heap, wide, 40, 3);
+            assert_eq!(tx.reads.len(), 42);
+            assert!(tx.reads.index.len() >= 84, "grown to twice the entries");
+            assert_eq!(tx.reads.entries[..2], [a, b], "kept in recording order");
+        }
+    }
+
+    #[test]
+    fn a_scan_keeps_one_entry_per_cell_in_an_outer_attempt_and_a_member() {
+        // The brief's table: a transaction scanning N cells P times kept 64, 2 063, 72 028 and
+        // 100 000 entries for N = 64, 65, 100 and 1 000 until WS-K71; now N each, in an outer
+        // attempt and in a family member alike.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        for (cells, passes) in [(64, 1000), (65, 1000), (100, 1000), (1000, 100)] {
+            let s = storages(&mut heap, &mut roots, 1, cells)[0];
+            let mut outer = Record::new(1);
+            scan(&mut outer.tx(), &tables, &heap, s, cells, passes);
+            let family = TestFamily::default();
+            family.rv.store(read_version(), Ordering::SeqCst);
+            let mut member = Record::member(2, &family);
+            let mut tx = member.view(&family, true);
+            scan(&mut tx, &tables, &heap, s, cells, passes);
+            assert_eq!(
+                (outer.reads.len(), member.reads.len()),
+                (cells, cells),
+                "{cells} cells, {passes} passes"
+            );
+            if cells > READ_FILTER_WAYS {
+                assert_eq!(outer.reads.dedup, Dedup::Indexed, "more cells than ways");
+            }
+        }
+    }
+
+    #[test]
+    fn a_member_re_reading_a_colliding_pair_past_the_bound_is_never_exhausted() {
+        // ADR-020 F.6 as WS-K71 amends it: RETAINED_READS bounds a member's distinct reads, so
+        // 2^20 + 10 reads of two cells of one way leave two entries and no exhaustion.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let [(a, b), _] = colliding_pairs(&mut heap, &mut roots);
+        let family = TestFamily::default();
+        family.rv.store(read_version(), Ordering::SeqCst);
+        let mut member = Record::member(1, &family);
+        let mut tx = member.view(&family, true);
+        for n in 0..RETAINED_READS + 10 {
+            let location = if n % 2 == 0 { a } else { b };
+            assert_eq!(tx.read(&tables, &heap, location), Ok(int(0)), "read {n}");
+        }
+        assert_eq!(member.reads.len(), 2);
+    }
+
+    #[test]
+    fn a_location_whose_version_moved_fails_the_extension_and_retries_with_one_entry() {
+        // One version per location (D.3's note of WS-K71): cell 0 read at its version, then
+        // another transaction's commit moves it; the re-read finds a version past rv, and the
+        // extension's revalidation fails on the older entry, so the newer one is never recorded
+        // beside it. The retry begins with empty logs and records the cell once, at its new
+        // version, and commits.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 2);
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        assert_eq!(tx.read(&tables, &heap, cell(s, 0)), Ok(int(0)));
+        let old = tx.reads.entries()[0];
+        let mut b = Record::new(2);
+        let mut writer = b.tx();
+        writer.write(&heap, cell(s, 0), int(5)).unwrap();
+        writer.commit(&tables, &heap).unwrap();
+        assert_eq!(tx.read(&tables, &heap, cell(s, 0)), RETRY_READ);
+        assert_eq!(
+            tx.reads.entries(),
+            [old],
+            "the newer version is not recorded"
+        );
+        tx.begin();
+        for _ in 0..3 {
+            assert_eq!(tx.read(&tables, &heap, cell(s, 0)), Ok(int(5)));
+        }
+        assert_eq!(tx.reads.len(), 1);
+        assert!(
+            tx.reads.entries()[0].version() > old.version(),
+            "the new version"
+        );
+        tx.write(&heap, cell(s, 1), int(6)).unwrap();
+        assert!(matches!(
+            tx.commit(&tables, &heap),
+            Ok(Committed::Written { .. })
+        ));
+    }
+
+    #[test]
+    fn an_extension_and_a_commit_after_many_re_reads_validate_each_location_once() {
+        // The validation's cost, counted (OREC_LOADS): 100 passes over 100 cells, then another
+        // transaction's commit to cell 100 makes the next read extend. The extension loads the
+        // 100 entries' orecs and the read's own once more (the recheck); the writing commit loads
+        // its 101 entries' orecs. Until WS-K71 this scan kept 72 028 entries, each loaded by both.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 101);
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        scan(&mut tx, &tables, &heap, s, 100, 100);
+        assert_eq!(tx.reads.len(), 100);
+        let mut b = Record::new(2);
+        let mut writer = b.tx();
+        writer.write(&heap, cell(s, 100), int(7)).unwrap();
+        writer.commit(&tables, &heap).unwrap();
+        let (loads, read) = orec_loads(|| tx.read(&tables, &heap, cell(s, 100)));
+        assert_eq!((read, loads), (Ok(int(7)), 101), "the extension");
+        tx.write(&heap, cell(s, 0), int(8)).unwrap();
+        let entries = tx.reads.len() as u64;
+        let (loads, committed) = orec_loads(|| tx.commit(&tables, &heap));
+        assert!(matches!(committed, Ok(Committed::Written { .. })));
+        assert_eq!((entries, loads), (101, 101), "the commit's validation");
+    }
+
+    #[test]
+    fn an_extension_records_without_allocating_at_a_build_a_thaw_and_a_doubling() {
+        // ADR-020 F.6 with the review of WS-K71: an extension reserves the entry and the index
+        // its record may need (`ReadSet::reserve`) before `rv := s`, and records after it inside
+        // a debug build's `NoAllocZone` (`Tx::accept`), which aborts at an allocation. Three
+        // extensions whose record needs the index: one displacing a way (the index built), one at
+        // a doubling (the index grown from 32 slots to 64), one after a thaw (the stale index
+        // built). Each reservation allocates; without it the zone aborts the record.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let at = roots.oops.len();
+        storages(&mut heap, &mut roots, 1, 40);
+        let [(a, b), _] = colliding_pairs(&mut heap, &mut roots);
+        let wide = roots.oops[at];
+        let heap = &heap;
+        // Another transaction's commit to `location`, so that the next read of it extends.
+        let moved = |location: Location, value: i64| {
+            let mut other = Record::new(99);
+            let mut writer = other.tx();
+            writer.write(heap, location, int(value)).unwrap();
+            writer.commit(&tables, heap).unwrap();
+        };
+        let mut record = Record::new(1);
+        let mut tx = record.tx();
+        assert_eq!(tx.read(&tables, heap, a), Ok(int(0)));
+        moved(b, 1);
+        let rv = *tx.rv;
+        assert_eq!(
+            tx.read(&tables, heap, b),
+            Ok(int(1)),
+            "{b:?} displaced {a:?}"
+        );
+        assert!(*tx.rv > rv, "an extension");
+        assert_eq!((tx.reads.len(), tx.reads.dedup), (2, Dedup::Indexed));
+        assert_eq!(tx.reads.index.len(), INDEX_MIN);
+        scan(&mut tx, &tables, heap, wide, 14, 1);
+        assert_eq!(
+            (tx.reads.len(), tx.reads.index.len()),
+            (16, INDEX_MIN),
+            "full to half"
+        );
+        moved(cell(wide, 14), 2);
+        let rv = *tx.rv;
+        assert_eq!(tx.read(&tables, heap, cell(wide, 14)), Ok(int(2)));
+        assert!(*tx.rv > rv, "an extension");
+        assert_eq!(
+            (tx.reads.len(), tx.reads.index.len()),
+            (17, 2 * INDEX_MIN),
+            "doubled"
+        );
+        for location in [a, b, cell(wide, 0), cell(wide, 14)] {
+            assert!(tx.read(&tables, heap, location).is_ok());
+        }
+        assert_eq!(tx.reads.len(), 17, "each found again");
+        // A set of four neighbouring cells, an exact filter and no index, frozen and thawed: the
+        // extension's reservation allocates the index the record then builds.
+        let mut record = Record::new(2);
+        let mut tx = record.tx();
+        for i in 16..20 {
+            assert_eq!(tx.read(&tables, heap, cell(wide, i)), Ok(int(0)));
+        }
+        assert_eq!(
+            (tx.reads.dedup, tx.reads.index.capacity()),
+            (Dedup::Filter, 0)
+        );
+        let frozen = FrozenReads::freeze(tx.reads).unwrap();
+        frozen.thaw(tx.reads, usize::MAX).unwrap();
+        assert_eq!((tx.reads.len(), tx.reads.dedup), (4, Dedup::Stale));
+        moved(cell(wide, 20), 3);
+        let rv = *tx.rv;
+        assert_eq!(tx.read(&tables, heap, cell(wide, 20)), Ok(int(3)));
+        assert!(*tx.rv > rv, "an extension");
+        assert_eq!((tx.reads.len(), tx.reads.dedup), (5, Dedup::Indexed));
+        for i in 16..21 {
+            assert!(tx.read(&tables, heap, cell(wide, i)).is_ok());
+        }
+        assert_eq!(tx.reads.len(), 5, "each found again");
+    }
+
+    #[test]
+    fn the_floor_records_a_location_again_after_clear_filter_and_truncate() {
+        // ADR-028 C.2, D.4: broader Level 0's later segment records a location again in its own
+        // range; the filter and the index answer only from the floor on, an exact filter's set as
+        // an indexed one's.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 70);
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        scan(&mut tx, &tables, &heap, s, 2, 2);
+        assert_eq!((tx.reads.len(), tx.reads.dedup), (2, Dedup::Filter));
+        tx.reads.clear_filter();
+        scan(&mut tx, &tables, &heap, s, 2, 2);
+        assert_eq!(tx.reads.len(), 4, "recorded again above the floor, once");
+        scan(&mut tx, &tables, &heap, s, 70, 2);
+        assert_eq!((tx.reads.len(), tx.reads.dedup), (72, Dedup::Indexed));
+        tx.reads.clear_filter();
+        scan(&mut tx, &tables, &heap, s, 70, 3);
+        assert_eq!(
+            tx.reads.len(),
+            142,
+            "every cell again above the floor, once"
+        );
+        tx.reads.truncate(100);
+        assert_eq!((tx.reads.floor, tx.reads.dedup), (100, Dedup::Filter));
+        scan(&mut tx, &tables, &heap, s, 70, 2);
+        assert_eq!(
+            tx.reads.len(),
+            170,
+            "recorded again above the truncated floor"
+        );
+        let entries = tx.reads.entries();
+        assert_eq!(
+            entries[2..72],
+            entries[100..],
+            "the second segment's cells, in its order"
+        );
+    }
+
+    #[test]
+    fn a_fold_joins_retained_reads_without_duplicating_the_thawed_ones() {
+        // ADR-020 C.6 with WS-K71: R_P is thawed back — the index stale until the next miss — and
+        // R_est recorded after it through the same key, so a cell the parent and a member both
+        // read keeps one entry, and a re-read after the fold finds it.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storages(&mut heap, &mut roots, 1, 4)[0];
+        let mut parent = Record::new(1);
+        scan(&mut parent.tx(), &tables, &heap, s, 3, 1);
+        let family = TestFamily::admitted(&mut parent);
+        assert!(parent.reads.is_empty());
+        assert_eq!(parent.reads.filter, [EMPTY; READ_FILTER_WAYS]);
+        let mut member = Record::member(2, &family);
+        let mut tx = member.view(&family, true);
+        for i in 1..4 {
+            assert_eq!(tx.read(&tables, &heap, cell(s, i)), Ok(int(0)));
+        }
+        family.establish(&heap, &member);
+        let rv = family.rv_now();
+        let mut delta = family.delta.lock().unwrap();
+        parent
+            .tx()
+            .fold(&heap, (&family.redo, &family.reads), &mut delta, rv, |_| {
+                false
+            })
+            .unwrap();
+        assert_eq!(parent.reads.len(), 4, "cells 0 to 3 once each");
+        assert_eq!(parent.reads.dedup, Dedup::Indexed);
+        scan(&mut parent.tx(), &tables, &heap, s, 4, 2);
+        assert_eq!(parent.reads.len(), 4, "re-reads find their entries");
     }
 }

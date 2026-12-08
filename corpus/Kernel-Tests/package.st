@@ -62,7 +62,8 @@ skip inside a transaction, outer and pass from below the boundary refused, a hol
 #atomicAbortIntercepted, afterCommit: and isActive, the Transcript's deferral to the commit,
 retries forced by code changes at a send, a backward jump and a rebound constant, and
 RuntimeDiagnostics attempts with the processes' mark (ADR-019 H, L.1, B.10, N), with the fixtures
-TransactionCodeChangeFixture and TransactionSchemalessNotificationFixture.
+TransactionCodeChangeFixture and TransactionSchemalessNotificationFixture; WS-K71 the read set's
+one entry per location over 65 and 100 cells scanned again and again (ADR-019 D.3 as amended).
 WS-A9.1 adds AwaitAccessTest (ADR-019 I.1: authority a live
 grant suspends signals AccessSuspended, missing authority OwnershipError), and WS-A9.2 its tests
 of the waiting forms (I.2, I.4: awaitAt: and awaitAt:put: performed at once without a borrow,

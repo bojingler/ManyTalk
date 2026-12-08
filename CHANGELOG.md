@@ -282,6 +282,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   that follows meets the barrier. `OwnedByCallerTest` checks each kind of execution, range and
   subregion leases, redelegation and a returned lease, and runs `DeepCopyTest` under the isolated
   runner.
+- A transaction's read set holds each location once (slice WS-K71; WS-K70's finding F1; ADR-019
+  D.3, ADR-020 F.6). Its 64-way dedup filter alone let two locations of one way, re-read in turn,
+  take an entry at every read — cells 1 and 65 of one `SharedStorage` always, two one-cell
+  storages by hash luck —, so a parallel child inside `Transaction atomic:` that re-read them
+  2^20 times ended with `#applicationExhaustion` (`ResourceExhausted`), and an outer attempt's set,
+  memory and validation grew by every read (a scan of 100 cells 1 000 times kept 72 028 entries).
+  The filter now fronts an exact index, built at the first way two entries contend for; the key
+  mixes the unit in before the product, the orec stripes keep theirs.
+- The undo log of a transaction's owned writes keeps each unit once per segment (slice WS-K71;
+  WS-K70's finding F2; ADR-019 C.2): two units of one filter way, written in turn, logged an entry
+  at every write, so the log and its rollback grew by every write. The same exact index backs its
+  filter.
 
 ## [0.8.0] - 2026-12-07
 
