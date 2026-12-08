@@ -317,7 +317,9 @@ def attribution_lines(report, program, lever, limit=8):
 def no_record_table(no_records):
     """K row 6, per program and form, its two cases apart: (a) a candidate method classified
     without a predictor record, whose sends are never considered; (b) a record replaced after its
-    method was classified, which `level0_consider` no longer finds. Shares of all candidacies."""
+    method was classified, which `level0_consider` no longer finds. Shares of all candidacies.
+    Since slice WS-K69 the predictor places every candidate method, so (a) reads 0, and (b)'s
+    candidacies are placed afresh rather than run inline."""
     lines = [
         "| program | form | candidacies | (a) no record at classification | (a) share "
         "| (b) record replaced later | (b) share | (a) + (b) |",

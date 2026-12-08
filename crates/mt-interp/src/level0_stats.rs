@@ -38,7 +38,12 @@
 //!   inline —, and `steps_rewound`, the continuation's own steps from the issue to a rewind
 //!   (C.7, C.8), thrown away with the prefix and replayed. A drop's cost is
 //!   `steps_dropped + steps_rewound` steps beside its fixed costs; ADR-022's notes of slice C9.1
-//!   rank the corpus's methods by them.
+//!   rank the corpus's methods by them;
+//! - since slice WS-K69, `evictions`: the placements of the method's record that took a way
+//!   another live method's lesson held (ADR-022 H.2 as the slice amends it: a full two-way set
+//!   gives a method that may be a candidate the way whose record keeps least alone, where until
+//!   then the method got no record and was no candidate), the method that lost its record not
+//!   named (its record holds hashes, not the method).
 //!
 //! # The report
 //!
@@ -130,6 +135,9 @@ pub struct MethodStats {
     /// The continuation's steps from an issue to the rewind to its send: thrown away and replayed
     /// (slice WS-C9.1).
     pub steps_rewound: u64,
+    /// Placements of the method's record that took a way another live method's lesson held
+    /// (slice WS-K69: ADR-022 H.2's replacement rule, `Predictor::place`).
+    pub evictions: u64,
 }
 
 impl MethodStats {
@@ -153,6 +161,7 @@ impl MethodStats {
         self.steps_preempted += other.steps_preempted;
         self.steps_dropped += other.steps_dropped;
         self.steps_rewound += other.steps_rewound;
+        self.evictions += other.evictions;
     }
 
     /// Counts a refusal of `cause`.
@@ -337,14 +346,15 @@ fn columns(s: &MethodStats) -> String {
         out.push_str(&format!("\t{n}"));
     }
     out.push_str(&format!(
-        "\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         s.rewinds,
         s.backoffs,
         s.attempt_ns / 1_000,
         s.steps_done,
         s.steps_preempted,
         s.steps_dropped,
-        s.steps_rewound
+        s.steps_rewound,
+        s.evictions
     ));
     out
 }
@@ -359,9 +369,8 @@ pub fn table() -> String {
     for cause in DROPS {
         out.push_str(&format!("\tdropped_{cause}"));
     }
-    out.push_str(
-        "\trewinds\tbackoffs\tattempt_us\tsteps_done\tsteps_preempted\tsteps_dropped\tsteps_rewound\n",
-    );
+    out.push_str("\trewinds\tbackoffs\tattempt_us");
+    out.push_str("\tsteps_done\tsteps_preempted\tsteps_dropped\tsteps_rewound\tevictions\n");
     let mut sums = MethodStats::default();
     for (name, stats) in totals() {
         sums.add(&stats);
@@ -437,7 +446,7 @@ mod tests {
         let text = table();
         let header = text.lines().next().expect("a header");
         let width = header.split('\t').count();
-        assert_eq!(width, 1 + 3 + 7 + 1 + 4 + 5 + 3 + 4);
+        assert_eq!(width, 1 + 3 + 7 + 1 + 4 + 5 + 3 + 4 + 1);
         assert!(
             text.lines()
                 .all(|l| l.starts_with('#') || l.split('\t').count() == width)
@@ -462,7 +471,8 @@ mod tests {
 
     #[test]
     fn the_steps_of_attempts_and_rewinds_are_counted_by_how_they_ended() {
-        // Slice WS-C9.1: the four step columns end every row, in the header's order.
+        // Slice WS-C9.1: the four step columns, in the header's order, which since slice WS-K69
+        // the predictor's evictions follow.
         let local = Local::default();
         local.record(
             11,
@@ -472,6 +482,7 @@ mod tests {
                 s.steps_preempted += 3;
                 s.steps_dropped += 25;
                 s.steps_rewound += 6;
+                s.evictions += 1;
             },
         );
         local.record(12, || "C91Foo>>steps".to_string(), |s| s.steps_done += 2);
@@ -488,6 +499,8 @@ mod tests {
         assert_eq!(column("steps_preempted"), "3");
         assert_eq!(column("steps_dropped"), "25");
         assert_eq!(column("steps_rewound"), "6");
+        assert_eq!(column("evictions"), "1");
+        assert_eq!(header.last(), Some(&"evictions"));
         // The issue's step count is kept per process and slot until the next issue of the slot.
         note_issue(9_001, 3, 120);
         assert_eq!(issued_at(9_001, 3), Some(120));

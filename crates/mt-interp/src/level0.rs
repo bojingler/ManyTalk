@@ -204,7 +204,7 @@ use mt_process::{
 };
 use mt_sched::{Level0Reach, Reach};
 
-use crate::level0_predictor::{Lesson, LessonKey, SiteKey};
+use crate::level0_predictor::{Lesson, LessonKey, PredictorKey, SiteKey};
 #[cfg(feature = "level0-stats")]
 use crate::level0_stats::Refusal;
 use crate::primitives::{PrimCall, PrimResult};
@@ -882,6 +882,14 @@ pub(crate) fn level0_guard_cause(entry: &crate::PrimitiveEntry) -> DropCause {
     }
 }
 
+/// Whether a method whose static summary is `summary` may be a candidate (C.1 items 1 and 4, B.3,
+/// H.2): one that may speculate, with a loop or at least [`LEVEL0_ELIGIBLE_SENDS`] sends (a short
+/// straight-line method cannot repay a wake).
+fn level0_eligible(summary: Candidacy) -> bool {
+    summary.may_speculate()
+        && (summary.has(Candidacy::HAS_LOOP) || summary.sends() >= LEVEL0_ELIGIBLE_SENDS)
+}
+
 impl Interpreter {
     // -----------------------------------------------------------------------------------------
     // The Level0 mode: candidacy and the issue (C.1, C.3)
@@ -919,32 +927,20 @@ impl Interpreter {
             None => {
                 // B.1: the summary computed at the first consideration on this worker.
                 let summary = self.level0_summary(heap, method);
-                let predictor = self.level0.as_mut().expect("allocated above");
-                let placed = predictor.place(class, selector_hash, method_hash, summary.bits());
+                let placed = self.level0_place(heap, method, class, selector_hash, summary);
                 (summary, placed)
             }
         };
-        // ADR-029 K row 6 (`level0-bound`): a candidate method without a record (both ways of
-        // its set keep another method's history): the census's count of what that costs.
-        #[cfg(feature = "level0-bound")]
-        if at.is_none()
-            && summary.may_speculate()
-            && (summary.has(Candidacy::HAS_LOOP) || summary.sends() >= LEVEL0_ELIGIBLE_SENDS)
-        {
-            crate::level0_bound::no_record_classified();
-            self.cache.level0_bound_no_record(index);
-        }
         // ADR-028 J.4 item 3 (slice WS-L2.3): what the other workers learnt of the method,
         // merged into this worker's record at its classification — off the send's path.
         if let Some(at) = at {
             self.level0_adopt(at);
         }
-        // C.1 items 1 and 4 (B.3, H.2): the static summary and the cost hint, and a record of
-        // the method's history on this worker (H.2: a method the predictor cannot follow is not
-        // tried) — and what that record's history says (slice WS-L1.2).
-        let candidate = at.is_some()
-            && summary.may_speculate()
-            && (summary.has(Candidacy::HAS_LOOP) || summary.sends() >= LEVEL0_ELIGIBLE_SENDS);
+        // C.1 items 1 and 4 (B.3, H.2): the static summary and the cost hint — a method that
+        // passes them has a record since slice WS-K69 (ADR-029 K row 6's replacement rule; one
+        // the predictor could not follow was never tried before) — and what that record's
+        // history says (slice WS-L1.2).
+        let candidate = level0_eligible(summary) && at.is_some();
         let mut byte = SUMMARY_KNOWN;
         if candidate && let Some(at) = at {
             let record = &self.level0.as_ref().expect("allocated above").records[at];
@@ -999,16 +995,26 @@ impl Interpreter {
                 s.suppressed += 1;
             });
         }
-        self.level0_countdown(process, index);
+        let key = PredictorKey {
+            class,
+            selector: heap.ident_hash(selector),
+            method: heap.ident_hash(method),
+        };
+        self.level0_countdown(process, index, key);
         None
     }
 
     /// One candidacy of a method under the predictor's back-off (H.2; slice WS-L1.2): counted as a
     /// candidacy the predictor suppressed, without the predictor's lookup — the record is the one
-    /// the cache's slot `index` names, which, having a history, keeps its way —, its countdown one
-    /// shorter; at its end the entry is a candidate again ([`SUMMARY_CANDIDATE`]). Inside
-    /// `withoutLevelZeroDo:` nothing is counted (candidacy is off).
-    fn level0_countdown(&mut self, process: &Process, index: usize) {
+    /// the cache's slot `index` names —, its countdown one shorter; at its end the entry is a
+    /// candidate again ([`SUMMARY_CANDIDATE`]). Since slice WS-K69 a record with a history may
+    /// give its way to another method (ADR-022 H.2 as amended,
+    /// [`Predictor::place_evicting`]), so the record is the method's only when it still carries
+    /// `key`, the method's class index and identity hashes: else nothing of the other method's
+    /// record changes and the entry is classified again at its next send
+    /// ([`SUMMARY_UNKNOWN`]), its record found or placed afresh with the workers' shared lesson.
+    /// Inside `withoutLevelZeroDo:` nothing is counted (candidacy is off).
+    fn level0_countdown(&mut self, process: &Process, index: usize, key: PredictorKey) {
         if process.level0_off != 0 {
             return;
         }
@@ -1020,6 +1026,10 @@ impl Interpreter {
             return;
         };
         let record = &mut predictor.records[at % PREDICTOR_ENTRIES];
+        if !record.is_of(key) {
+            self.cache.set_level0_byte(index, SUMMARY_UNKNOWN, 0);
+            return;
+        }
         record.skip = record.skip.saturating_sub(1);
         if record.skip == 0 && !record.forever {
             self.cache.level0_unsuppress(index);
@@ -1055,36 +1065,46 @@ impl Interpreter {
             return None;
         }
         let worker = self.worker;
-        let counters = self.world.level0_counters().worker(worker);
-        bump(&counters.candidates);
+        bump(&self.world.level0_counters().worker(worker).candidates);
         #[cfg(feature = "level0-stats")]
         self.level0_stat(heap, method, |s| s.candidates += 1);
-        // H.2: the predictor's say, from this worker's record of the method — none left (its
-        // way given to another method since the entry was classified) is a no. The byte follows
-        // the record's suppression since slice WS-L1.2; a record found suppressed here (it never
-        // is but through a lesson that found the entry another method's) sets the byte.
+        // H.2: the predictor's say, from this worker's record of the method. A record gone since
+        // the entry was classified — its way given to another method (ADR-029 K row 6's case
+        // (b)) — is placed afresh with the workers' shared lesson, as a classification does
+        // (since slice WS-K69; until then the send ran inline until the entry was filled again).
+        // The byte follows the record's suppression since slice WS-L1.2; a record found
+        // suppressed here (through a lesson that found the entry another method's, or a record
+        // placed afresh with a lasting lesson) sets the byte.
         let epoch = self.code_epoch();
         let selector_hash = heap.ident_hash(selector);
         let method_hash = heap.ident_hash(method);
-        let (at, sites) = {
-            let world = &self.world;
-            let predictor = self.level0.get_or_insert_with(|| {
-                Box::new(Predictor::new(world.level0_lessons().generation()))
-            });
-            let Some(at) = predictor.find(class, selector_hash, method_hash) else {
+        let found = self
+            .level0_predictor()
+            .find(class, selector_hash, method_hash);
+        let at = match found {
+            Some(at) => at,
+            None => {
                 // ADR-029 K row 6 (`level0-bound`): the record has gone since the classification.
                 #[cfg(feature = "level0-bound")]
                 crate::level0_bound::no_record_consider();
-                bump(&counters.suppressed);
-                #[cfg(feature = "level0-stats")]
-                self.level0_stat(heap, method, |s| s.suppressed += 1);
-                return None;
-            };
+                let Some(at) = self.level0_record_of(heap, method, class, selector_hash) else {
+                    // Never for a method whose entry says candidate: such a method is placed.
+                    bump(&self.world.level0_counters().worker(worker).suppressed);
+                    #[cfg(feature = "level0-stats")]
+                    self.level0_stat(heap, method, |s| s.suppressed += 1);
+                    return None;
+                };
+                self.level0_adopt(at);
+                at
+            }
+        };
+        let sites = {
+            let predictor = self.level0.as_mut().expect("placed above");
             let record = &mut predictor.records[at];
             if record.forever || record.skip > 0 {
                 record.skip = record.skip.saturating_sub(1);
                 let forever = record.forever;
-                bump(&counters.suppressed);
+                bump(&self.world.level0_counters().worker(worker).suppressed);
                 let set = crate::send::MethodCache::set_of_slot(index);
                 self.cache
                     .level0_follow(set, class, method, epoch, at, Some(forever));
@@ -1092,7 +1112,7 @@ impl Interpreter {
                 self.level0_stat(heap, method, |s| s.suppressed += 1);
                 return None;
             }
-            (at, record.sites)
+            record.sites
         };
         let summary = if byte & SUMMARY_NO_RECEIVER_READ != 0 {
             Candidacy::from_bits(Candidacy::NO_RECEIVER_READ)
@@ -1997,7 +2017,10 @@ impl Interpreter {
 
     /// The index of this worker's record of `method` sent as the selector whose identity hash is
     /// `selector_hash` to an instance of class index `class`: found, or placed fresh with the
-    /// method's summary (B.1); `None` when both ways of its set keep another method's history.
+    /// method's summary (B.1, [`level0_place`](Self::level0_place)) — always for a method that
+    /// may be a candidate since slice WS-K69; `None` for one that may never be, when both ways of
+    /// its set keep another method's history. The caller merges the shared lesson
+    /// ([`level0_adopt`](Self::level0_adopt)).
     fn level0_record_of(
         &mut self,
         heap: &Heap,
@@ -2013,8 +2036,68 @@ impl Interpreter {
             return Some(at);
         }
         let summary = self.level0_summary(heap, method);
-        self.level0_predictor()
-            .place(class, selector_hash, method_hash, summary.bits())
+        self.level0_place(heap, method, class, selector_hash, summary)
+    }
+
+    /// Places a fresh record of `method`, whose static summary is `summary`, sent as the selector
+    /// whose identity hash is `selector_hash` to class index `class` (ADR-022 H.2 as slice WS-K69
+    /// amends it; ADR-029 K row 6's replacement rule): a method that may be a candidate (C.1
+    /// items 1 and 4) always, a full set giving the way whose record keeps least alone
+    /// ([`Predictor::place_evicting`]) — an eviction the measuring build `level0-stats` counts as
+    /// the placed method's —, so that only the method's own lessons suppress it; until the slice
+    /// a set whose two ways kept other methods' histories left it without a record, no candidate
+    /// on this worker. A method that may never be one takes a free way only
+    /// ([`Predictor::place`]): its record keeps nothing but the summary, so it evicts no lesson.
+    fn level0_place(
+        &mut self,
+        heap: &Heap,
+        method: Oop,
+        class: u32,
+        selector_hash: u32,
+        summary: Candidacy,
+    ) -> Option<usize> {
+        let method_hash = heap.ident_hash(method);
+        let predictor = self.level0_predictor();
+        if !level0_eligible(summary) {
+            return predictor.place(class, selector_hash, method_hash, summary.bits());
+        }
+        let (at, evicted) =
+            predictor.place_evicting(class, selector_hash, method_hash, summary.bits());
+        #[cfg(feature = "level0-stats")]
+        if evicted {
+            self.level0_stat(heap, method, |s| s.evictions += 1);
+        }
+        #[cfg(not(feature = "level0-stats"))]
+        let _ = evicted;
+        Some(at)
+    }
+
+    /// Fills both ways of the predictor set of `selector` sent to an instance of `class`, a class
+    /// object, with records of two made-up methods — other classes' and selectors' keys of the
+    /// same set — that keep a countdown, 2 candidacies after one lesson each, as other methods'
+    /// lessons can (a test's: slice WS-K69's test of ADR-022 H.2's replacement rule, which
+    /// places the method all the same; until the slice a method of a full set got no record and
+    /// was no candidate, which made its candidacy depend on the class table's size). Answers the
+    /// set's first record.
+    #[doc(hidden)]
+    pub fn level0_crowd_predictor_set(
+        &mut self,
+        heap: &Heap,
+        class: Oop,
+        selector: Oop,
+    ) -> Result<usize, VmError> {
+        let class = self.class_index_of_class(heap, class)?.get();
+        let set = Predictor::set(class, heap.ident_hash(selector));
+        let predictor = self.level0_predictor();
+        let mut others = (1..u32::MAX)
+            .map(|other| (class ^ other, other))
+            .filter(|&(c, s)| Predictor::set(c, s) == set);
+        for method in [1, 2] {
+            let (other_class, other_selector) = others.next().expect("keys of the set");
+            let (at, _) = predictor.place_evicting(other_class, other_selector, method, 0);
+            predictor.records[at].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        }
+        Ok(set)
     }
 
     /// Merges the workers' shared lesson of record `at`'s method into it (ADR-028 J.4 item 3;
@@ -3123,6 +3206,102 @@ mod tests {
             two.level0.as_ref().expect("allocated").records[theirs].suppression(),
             None,
             "the shared table was emptied"
+        );
+    }
+
+    #[test]
+    fn a_countdown_on_a_slot_whose_record_went_to_another_method_leaves_that_record_alone() {
+        // ADR-022 H.2 as slice WS-K69 amends it: a record with a history may give its way to a
+        // new method (`Predictor::place_evicting`), while the cache slot that counts the evicted
+        // method's back-off down still names the way. A countdown checks the record's key: its
+        // own record counts down and, at the end, makes the slot a candidate again; another
+        // method's record is left as it is and the slot is classified again at its next send
+        // (unknown), its record found or placed afresh with the shared lesson. Each is a
+        // suppressed candidacy.
+        let heap = Heap::new(mt_heap::HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..mt_heap::HeapConfig::default()
+        });
+        let mut interp = Interpreter::new(&heap);
+        let process = Process::new(
+            7,
+            Oop::NULL,
+            mt_authority::AuthorityContext::unbound(SHELL_PRINCIPAL),
+        );
+        let (class, selector) = (3, 41);
+        let set = Predictor::set(class, selector);
+        let mut same = (0..100_000).filter(|&s| s != selector && Predictor::set(class, s) == set);
+        let (other, third) = (same.next().expect("one"), same.next().expect("two"));
+        let mine = PredictorKey {
+            class,
+            selector,
+            method: 100,
+        };
+        let at = interp
+            .level0_predictor()
+            .place(class, selector, 100, 7)
+            .expect("a way");
+        let b = interp
+            .level0_predictor()
+            .place(class, other, 200, 7)
+            .expect("the other way");
+        fn records(interp: &mut Interpreter) -> &mut [crate::level0_predictor::PredictorRecord] {
+            &mut interp.level0.as_mut().expect("kept").records
+        }
+        records(&mut interp)[at].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        let index = 7;
+        assert_eq!(interp.cache.level0_byte(index), SUMMARY_UNKNOWN);
+        interp
+            .cache
+            .set_level0_byte(index, SUMMARY_KNOWN | SUMMARY_SUPPRESSED, at);
+        interp.level0_countdown(&process, index, mine);
+        assert_eq!(records(&mut interp)[at].skip, 1);
+        assert_eq!(
+            interp.cache.level0_byte(index),
+            SUMMARY_KNOWN | SUMMARY_SUPPRESSED
+        );
+        interp.level0_countdown(&process, index, mine);
+        assert_eq!(
+            interp.cache.level0_byte(index),
+            SUMMARY_KNOWN | SUMMARY_CANDIDATE,
+            "the countdown over"
+        );
+        // A second lesson (4 candidacies) and b's three (8): then a third method of the set evicts
+        // the shorter countdown, the slot's, and learns a lesson of its own.
+        records(&mut interp)[at].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        records(&mut interp)[b].back_off(LEVEL0_BACKOFF_MAX);
+        records(&mut interp)[b].back_off(LEVEL0_BACKOFF_MAX);
+        records(&mut interp)[b].back_off(LEVEL0_BACKOFF_MAX);
+        interp
+            .cache
+            .set_level0_byte(index, SUMMARY_KNOWN | SUMMARY_SUPPRESSED, at);
+        let (c, evicted) = interp
+            .level0_predictor()
+            .place_evicting(class, third, 300, 7);
+        assert_eq!(
+            (c, evicted),
+            (at, true),
+            "the slot's way, its countdown the shorter"
+        );
+        records(&mut interp)[c].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        let before = records(&mut interp)[c];
+        interp.level0_countdown(&process, index, mine);
+        assert_eq!(
+            records(&mut interp)[c],
+            before,
+            "the other method's record unchanged"
+        );
+        assert_eq!(
+            interp.cache.level0_byte(index),
+            SUMMARY_UNKNOWN,
+            "classified again"
+        );
+        let snapshot = interp.world.level0_counters().snapshot();
+        assert_eq!(
+            (snapshot[0], snapshot[12]),
+            (3, 3),
+            "three suppressed candidacies"
         );
     }
 

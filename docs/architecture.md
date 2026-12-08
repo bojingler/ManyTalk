@@ -2149,7 +2149,12 @@ keyed by the callee's identity rather than the code epoch, so a modification els
 workers share their lessons through a lock-free, lossy table in the `World`, merged into a worker's
 record when it classifies the method — advice that a race may lose or delay, never an outcome —; and
 `RuntimeDiagnostics resetLevelZeroPredictor` starts the predictor afresh on every worker, as
-`manytalk test` does before each test's seed under the flag. No attempt exists inside a transaction
+`manytalk test` does before each test's seed under the flag. Since slice WS-K69 (ADR-029 K row 6's
+replacement rule) every method that may be a candidate gets a record. A full two-way set, chosen
+by the class index and the selector, gives it the way whose record keeps least that nothing else
+keeps: a lasting suppression first, then the shorter countdown. Until then such a method was never
+a candidate on that worker, so its candidacy depended on the class count; at 654 classes that hung
+seven scripted tests of `Conformance-LevelZero`. No attempt exists inside a transaction
 — `Transaction atomic:` resolves the live ones first (§22.5) —, so transaction-heavy code gains
 nothing in M8, nor do loops and collections whose
 block frame returns the deferred reference at once (D.5); an accepted slot is freed at its

@@ -966,7 +966,11 @@ Fallback preserves ordinary nontransactional semantics because it is ordinary ex
    one's lesson (C9.1's row 3 found 40 failing tests without it).
 
 Cluster-aware helpers (ADR-022 H.5) are not built: no row and no measurement asks for them (M row
-1f). The predictor's say stays one byte's test on the eligible path.
+1f). The predictor's say stays one byte's test on the eligible path. (Slice WS-K69's amendment at
+the end: since item 3's shared table keeps every lesson's exponent and lasting bit, a full set of
+method records gives a way to a new method that may be a candidate. Until then a method whose set
+held two other methods' lessons was never a candidate. That made candidacy depend on the class
+count and hung seven of `Conformance-LevelZero`'s scripted tests at 654 classes.)
 
 **J.5 Limits** (§26.4) hold as the specification states them; no Level 0 policy manufactures a
 deadlock, a non-termination, an absent event or a transaction failure: the chain never holds an orec
@@ -4611,3 +4615,27 @@ way into compiled code. The tests `mt-interp`'s `jit::a_level0_session_runs_no_c
 `manytalk`'s `jit::a_level0_session_with_the_jit_on_runs_no_compiled_code` read the JIT's own counts
 at zero, the first while Level 0 issues attempts (ADR-036's notes of slice WS-J4). ADR-036 D.4 (a),
 the `Level0` continuation compiled, stays open for later.
+
+## Amendment (slice WS-K69: J.4's method records place every candidate method, 2026-12-08)
+
+ADR-022's amendment of the same slice changes H.2's placement, and so J.4's method records: a
+full two-way set gives a new method that may be a candidate the way whose record keeps least that
+nothing else keeps. The mechanism, the rule and its tests are there. Item 3 is what makes the
+change safe. The evicted method's exponent, lasting bit and sites' bit live on in the shared table
+and are merged back at its next classification, so an eviction costs its countdown and
+zero-overlap run at most.
+
+The trigger was N.5's broad leg in `scripts/check.sh`. With 654 classes it failed seven tests on
+the reference executor and five on the parallel one, all of them waits for `#level0Validated` or
+`#level0Published`: `Level0SegmentTest >> testASegmentNeverBypassesAuthority` and six
+`LevelZeroPrefixTest` tests. Every one of them issues `Level0Fixture slowPure:`. That method got no
+record because two lessons the harness taught after `forgetPredictions` held its set. With 653 or
+655 classes the leg passed. Since the slice both pass on both executors, as do the restricted leg
+and Example 20.
+
+J.5's sentence stands. No Level 0 policy makes a program wait. The waits were the scripts' own:
+each ordered a checkpoint of a chain that a send left without candidacy never opened. A script
+that waits for a Level 0 checkpoint still relies on its send being a candidate. Since the slice
+only the send's own lessons can stop that, and `forgetPredictions` forgets them. Site records
+(item 1) were already placed as `place_site` does. Their lasting lessons never yield, and a site
+left without a record speculates, so they can only err towards an attempt.

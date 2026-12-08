@@ -1193,7 +1193,11 @@ default (A11.6's 7–13 µs) — counts as zero overlap. Per-site records (metho
 should a method's sites behave differently. The predictor's say costs the eligible path one byte's
 test. (Slice L1.5's notes: a refusal of the operands is a lesson too; drops and refusals back off
 to 2, zero-overlap runs to 10; the floor measures an attempt's own run against 5 µs, and from its
-issue against `LEVEL0_FLOOR_NS` only when no start was recorded.)
+issue against `LEVEL0_FLOOR_NS` only when no start was recorded.) (Slice WS-K69's amendment at
+the end: a method that may be a candidate and whose two-way set holds two other methods'
+histories is placed all the same, in the way whose record keeps least that nothing else keeps;
+until then it got no record and was no candidate, "a method the predictor cannot follow is not
+tried".)
 
 **H.3 Fallback is inline execution, never displaced** (§26.3). A dropped send is re-executed inline
 after the rewind (C.7), a suppressed method runs inline, a full table runs inline (C.2), and
@@ -7481,3 +7485,73 @@ way into compiled code. The tests `mt-interp`'s `jit::a_level0_session_runs_no_c
 `manytalk`'s `jit::a_level0_session_with_the_jit_on_runs_no_compiled_code` read the JIT's own counts
 at zero, the first while Level 0 issues attempts (ADR-036's notes of slice WS-J4). ADR-036 D.4 (a),
 the `Level0` continuation compiled, stays open for later.
+
+## Amendment (slice WS-K69: the predictor places every candidate method, 2026-12-08)
+
+H.2's method records are two-way sets, and the set is chosen by a hash of the class index and the
+selector's identity hash. Since slice L1.1 a record with a history never yielded its way. A method
+whose set held two other methods' histories got no record, and it was no candidate on that worker
+until its cache entry was filled again. The method's candidacy therefore depended on which methods
+shared its set. Those depend on the class table's size, since a metaclass's index is the class
+count plus its class's index. The L1.6 notes saw it once (`CorpusParseTest >> classGroup:`) and the
+release at 0.3.0 once (`Level0Fixture sumTo:`). Slice WS-K50 saw Example 20 fail under the flag on
+one machine. At 654 classes it hung seven scripted tests of `Conformance-LevelZero` under
+`--level0=broad`:
+
+- `Level0Fixture class` had index 1186, and with `#slowPure:` that is set 108.
+- After `forgetPredictions`, the harness's own sends taught two lessons in that set:
+  `SequenceableCollection >> do:` sent to an `Array` was refused for its receiver, and
+  `ArrayedCollection class >> with:with:with:with:` sent to `Array class` was accepted four times
+  with zero overlap.
+- So `slowPure:` was never a candidate, its chain never opened, and the script held the other
+  process for a `#level0Validated` or `#level0Published` that never came.
+
+No answer changed, since the send ran inline. A program loses the speculation; it cannot wait as
+the scripts did.
+
+**The rule since the slice** (`Predictor::place_evicting`, `Interpreter::level0_place`): a
+method that may be a candidate — C.1 items 1 and 4, its summary admitting speculation with a loop
+or at least four sends — finds its record, or it is placed in the first of these ways:
+
+1. a way that is empty;
+2. a way of another method of its class and selector (the method changed);
+3. a way without a history;
+4. else the way whose record keeps least that nothing else keeps (`PredictorRecord::kept_alone`).
+
+For rule 4 the ways compare as follows:
+
+- A lasting suppression keeps nothing alone. The method cache entry's byte, which shows neither
+  bit, never asks for the record again, and the shared table holds the lesson (ADR-028 J.4 item 3).
+- Otherwise the countdown compares first and then the zero-overlap run. The first of two equal
+  ways is given.
+
+A method that may never be a candidate takes ways 1 to 3 only (`Predictor::place`, as before): its
+record keeps nothing but its summary, which is computed again without one, so it evicts no lesson.
+
+The evicted method loses its countdown and its zero-overlap run on this worker. Its exponent, its
+lasting bit and its sites' bit stay in the shared table, which is lossy, so a lesson lost there is
+learnt again. Its next classification merges them back. The slot of the evicted method still names
+the way. So a countdown checks that its record still carries its method's key, the class index and
+the two identity hashes. If not, it leaves the other method's record alone and marks the entry
+unknown, so that the next send classifies it again. A candidacy whose record has gone since the
+classification places it afresh with the shared lesson; until the slice that candidacy ran inline.
+A method is now suppressed by its own lessons alone, never by other methods' lessons in its set. The
+measuring build `level0-stats` counts the evictions per placed method (`evictions`, the table's last
+column). The `level0-bound` census's case (a), a candidate method classified without a record,
+cannot happen; its count stays 0 in the report.
+
+**Tests.** The following tests are new:
+
+- `level0_predictor::tests::a_full_set_gives_a_new_method_the_way_that_keeps_least_alone`, beside
+  `a_record_with_a_history_keeps_its_way_and_a_changed_method_frees_it`, which still holds for
+  `place`.
+- `a_countdown_on_a_slot_whose_record_went_to_another_method_leaves_that_record_alone`, among
+  `level0`'s unit tests.
+- `a_method_whose_predictor_set_other_methods_lessons_fill_is_still_a_candidate`, in
+  `tests/level0.rs`. This test fills `slowPure:`'s set with two other methods' countdowns before
+  its first send, whatever the class count, through the test hook
+  `Interpreter::level0_crowd_predictor_set`. It then sees attempts under `--level0` and segments
+  under `--level0=broad`. On the earlier rule it sees none: its candidacies read 0.
+
+The counts before and after, on `Conformance-LevelZero` and the workloads, are in ADR-029's notes
+of the slice.
