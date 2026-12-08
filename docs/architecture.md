@@ -28,7 +28,19 @@ decisions cited by number (D37, D94) are in [decisions.md](decisions.md); terms 
    [Transaction-local grants](#transaction-local-grants) · [The memory model](#the-memory-model) ·
    [Attempt modes](#attempt-modes)
 4. [Processes, scheduler, ledger](#4-processes-scheduler-ledger)
-5. [Transactions](#5-transactions)
+5. [Transactions](#5-transactions):
+   [What needs conflict detection](#what-needs-conflict-detection) ·
+   [Shared locations](#shared-locations) ·
+   [Private storage and the attempt's chunks](#private-storage-and-the-attempts-chunks) ·
+   [The attempt record and its vocabulary](#the-attempt-record-and-its-vocabulary) ·
+   [Inside an attempt](#inside-an-attempt) ·
+   [Grants, suspension and waiting](#grants-suspension-and-waiting) ·
+   [Shared regions of ordinary objects](#shared-regions-of-ordinary-objects) ·
+   [Failure export](#failure-export) · [Closed children](#closed-children) ·
+   [The corpus's transactions](#the-corpuss-transactions) ·
+   [The provisional-attempts view](#the-provisional-attempts-view) ·
+   [Broader Level 0's release](#broader-level-0s-release) ·
+   [The stage-5 and stage-6 gates](#the-stage-5-and-stage-6-gates)
 6. [Syntax, sources, image, the in-image compiler](#6-syntax-sources-image-the-in-image-compiler):
    [Standard Smalltalk first](#standard-smalltalk-first) ·
    [Immutable temporaries](#immutable-temporaries) ·
@@ -97,14 +109,16 @@ mt-net            external effects: sockets, files, clock, entropy
 mt-platform       the platforms' foreign calls behind safe wrappers (ADR-024; ADR-032 D.8)
 ```
 
-Dependencies point downward. Three traits break the cycles the runtime would otherwise have:
+Dependencies point downward. Two traits break the cycles the runtime would otherwise have:
 
 - `Quiescer`: authority asks the scheduler for a safepoint handshake.
-- `TxPolicy`: the interpreter and authority ask the transaction layer how to treat a store or
-  conflict.
 - `Roots`: the heap asks every holder of references to enumerate them for GC, told which visit of
   the collection's stop it is — once in a copy, twice in a sliding compaction's (to mark, then to
   rewrite) — and given the same oops in the same order each time (ADR-034 A.5; WS-RC0).
+
+How the interpreter and authority treat a store or a conflict inside a transaction is decided by
+mode-specialised dispatch ([part 3](#attempt-modes)), not by a trait: the `TxPolicy` trait an
+earlier layer map named was never built (ADR-019).
 
 Above the crates, the image carries the kernel written in ManyTalk, built from `corpus/`
 ([part 8](#8-bootstrap-phases-and-the-manytalk-native-corpus)). Among it are the in-image compiler
@@ -1562,579 +1576,774 @@ early only to spin or park. Those levers are M8's (ADR-021's notes of slice A11.
 
 ## 5. Transactions
 
-*Governing ADRs: ADR-006.* (This part awaits its restructuring.)
+`Transaction atomic:` runs a block as an attempt of its process. Only storage that two executions
+can hold authority over at once needs conflict detection: those shared locations run a TL2-hybrid
+protocol of versioned cells, orecs and a global clock, while private writes are made in place
+under an undo log and allocations go into per-attempt chunks. A failure crosses the abort boundary
+as an exported description, never as a live object, and closed children nest as layers and
+families inside the attempt. ADR-006 reserved the hooks;
+[ADR-019](adr/ADR-019-m5-transactions-runtime-interfaces.md) governs transactions (its questions
+decided by D32 and D33, accepted as built by D34) and
+[ADR-020](adr/ADR-020-m6-closed-child-transactions-runtime-interfaces.md) closed children (D35,
+accepted as built by D36).
 
-*M5's design round (2026-10-20):* ADR-019 (Proposed, revised after an independent review; the
-administrator decided all nine of its questions the same day, decisions D32 and D33) proposes how to
-complete this design and M5's runtime interfaces — `Transaction atomic:`, the attempt record and its
-abort boundary, mode-specialised dispatch (`Plain` and `InAttempt`) instead of the `TxPolicy` trait
-named in §1, which was never built, an undo log for owner-only storage and TL2 for shared storage,
-the effect gate, failure export with `TransactionFailure`, `AccessSuspended` and `awaitAt:`, shared
-regions of ordinary objects, and the stage-5 gate. Decided: one TM in both executors; an inline orec
-in `var` bindings and a striped orec table for every other shared location but `SharedStorage`
-cells, as the stripe measurement before the first slice decided; and, through a revision of the
-Foundation's §18.1 (D33), which exceptions cross the abort boundary: every exception that no handler
-inside accepts but a `Warning` or `Notification`, which stays inside unless a handler there forwards
-it. Where the paragraphs below differ from it, ADR-019 is the newer proposal. M5's streams built it,
-and M5 closed on 2026-10-21 with every stage-5 row passing under both executors (ADR-019
-"Verification at M5's close"), and ADR-019 was accepted as built the same day (decision D34).
+### What needs conflict detection
 
-**Slice M5.0 (ADR-019 A, built 2026-10-20; "Implementation notes (M5.0)").** The vocabulary every
-M5 stream compiles against, behaviour unchanged: the attempt ids, runtime layout version 7 with
-the inline `OREC` of every global binding (`Unlocked(0)`), the `transaction_failure` and
-`shared_region` layouts, the well-known classes 73–75 and three fault operations (`mt-core`);
-`AllocRequest::outside_attempt`, built (`mt-heap`); the access modes — `mt_authority::mode`'s
-`AccessMode` with `Plain`, the barrier's slot, byte and word functions generic over it —, the
-`tm` types (`Location`, `ReadSet`, `RedoBuffer`, `Conflict`), the session's striped orec table
-(`orecs::StripeTable` in `SharedTables`, sized by `--orec-stripes`), `AccessFault::Suspended`,
-`Resolution::Shared`, the third cache set `cache_sh` and `Recipient::AbortBoundary`
-(`mt-authority`); the attempt record (`mt_process::attempt`), `Process.attempt` and
-`reserved_failure`, the `AtomicBoundary` and `AccessWait` frames and `WaitReason::Access`
-(`mt-process`); `Step::ModeSwitch`, which `run_for` absorbs by re-dispatching on the mode,
-`PrimitiveEntry.tx` with ADR-019 H.2's classification and the empty `fun_in_attempt` slot,
-`TxHooks`, the `transactions` stubs and `retry_attempt`'s signature, `sharedAt` and `sharedAtPut`
-through the mode (`mt-interp`, `mt-facilities`); `mt_tx::PRIMITIVES` and `mt_tx::install`; the
-`Kernel-Transactions` package, `AccessSuspended`, `SharedRegion` and `awaitAt:` as skeletons whose
-primitives fail into their bodies. No attempt exists before WS-T1.1. The stage-5 rows are planned
-in `conformance/stage5-plan.toml`, and the conformance packages `Conformance-Transactions` and
-`Conformance-SharedAccess`, additions to five earlier ones and the Rust row
-`mt-conformance/tests/tx_rows.rs` hold their tests, which skipped until the slices of ADR-019 R
-landed — every one runs since WS-A9.4 — (docs/conformance.md "Stage 5 plan"); the stage-5 gate is
-one command, `scripts/stage5-gate.sh` (WS-D5's round 2).
+Instrumentation follows authority (Foundation §3.4.1, as revised on 2026-10-19; decision D29):
 
-**Slice WS-T2.1 (ADR-019 D.2–D.6, B.9; built 2026-10-20).** TL2 over `SharedStorage` cells in
-`mt_authority::tm`: a `Tx` borrows an attempt record's age, read version, read set and redo buffer
-for one access or one commit. A read answers the attempt's own write first, records a version
-within the read version, and extends past it in D.3's order — sample the clock with
-`fetch_max`, revalidate, recheck, only then raise the read version —; a write is buffered, keyed by
-identity hash and unit; a commit locks with the transaction's age (older wins), ticks the clock,
-validates, writes back and releases at `max(wv, v + 1)`, and a read-only one takes no lock and no
-tick. Readers and writers wait for a commit's hold as for an ordinary writer's, which the reference
-executor's single worker never meets, and an exclusive grant returns its cells above the clock.
-Region 0 and `var` bindings followed with WS-T2.2 (below).
+- **Needs it:** storage that two executions can hold authority over at once — shared regions,
+  `var` class variables, live-shared lexical cells.
+- **Needs none:** process-owned, actor-owned and borrowed storage, which is single-writer for an
+  attempt; and sealed class-side and global bindings (ADR-014), which are immutable.
 
-**WS-A9.1 (ADR-019 I.1, built 2026-10-20).** The authority tables tell suspended authority from
-missing authority: the slow path decides as before and classifies a refusal of the grant table
-— `AccessFault::Suspended`, signalled as `AccessSuspended`, when the context's authority (its
-ownership, a lease of its context, a fresh-storage lease it holds) is present and only the live
-grants that exclude it refuse the access; `AccessFault::Ownership` otherwise —, and every refusal
-of a `SharedStorage`'s grants is a suspension, the reference being the authority.
+There is one TM in both executors (ADR-019). Mode-specialised dispatch (`Plain` and `InAttempt`;
+[part 3](#attempt-modes)) decides how a store or a conflict is treated; there is no `TxPolicy` trait
+(ADR-019).
 
-**WS-A9.2 (ADR-019 I.2, I.4, built 2026-10-20).** The waiting forms queue where the grants live:
-`mt_authority::AccessQueues`, a generation-checked slot table of FIFO queues keyed by the
-storage, sits behind the authority tables' lock, so the decision to wait (under the write lock,
-with the grant check) and a return's wake (`Interpreter::return_lease` reads the head under the
-same lock, wakes it after the marks are restored) cannot interleave into a lost wake. The at-once
-rule compares the suspending grants with the waiter's structured ancestry
-(`Ledger::structured_ancestry`: scope memberships climbed to their owners), asked before the
-tables' lock is taken. A queued access is a `NativeKind::AccessWait` frame beneath the `Resend`
-frame of its park; whatever ends the access pops it — the access performed, a failed
-revalidation, a cancellation's unwind, the fatal end (`Process::leave_access_waits` in
-`Executor::settle`) — and its `RuntimeCleanup` hook (`mt_process::AccessExit`, installed by the
-primitive, allocation-free) removes the ticket and wakes the next head. `mt-process` knows neither
-the tables nor the scheduler; the hook object does. The diagnostics follow an `#access` edge to
-the grants' holders (`AuthorityTables::access_dependency`).
+### Shared locations
 
-**WS-T1.2 (ADR-019 B.6, B.9, D.3–D.5, built 2026-10-20).** The attempt's mode drives WS-T2.1's TL2:
-`AttemptAccess` reads and writes `SharedStorage` cells through a `tm::Tx` over the record's age,
-read version, read set and redo buffer, and the boundary commits through `Tx::commit` in its own
-step. The shared primitives are generic over the interpreter's `Mode`, so that the mode's access
-over `Process.attempt` is built at the access while the rest of the primitive keeps the record in
-place. A conflict never re-executes an access: the shared primitives and `raise_fault` (for the
-barrier's `AccessFault::Conflict`) call `Interpreter::retry_attempt`, which drops the frames above
-the boundary without their cleanups, rolls back and leaves the boundary frame in its `Retry` phase
-outside any attempt — the phase carries the transaction's age and retry count, the record being
-gone —; the frame's later steps arrive at `#atomicRetrying`, deliver a pending cancellation, back
-off with yields and begin the next attempt. A conflict met while a delivered cancellation unwinds
-the attempt's cleanups ends the attempt as a cancellation instead, which a retry would erase.
-`RetryWait::Grants`'s wait is a hook the in-attempt waiting forms install (`RetryWaitHook`).
+#### Versioned cells and the clock
 
-**WS-A9.2b (ADR-019 I.3, built 2026-10-20).** Inside an attempt the waiting forms never queue: a
-suspended access retries the attempt with `RetryWait::Grants { storage, op }`, and the boundary
-frame's retry point calls `mt_facilities::shared::retry_wait`, which checks the grants and
-registers the process among the storage's retry waiters (`mt_authority::RetryWaiters`, beside the
-FIFO in the same `AccessQueues` entry, no ticket) under the tables' write lock; the return takes
-them whole under the lock that removes the grant and reads the FIFO's head, and wakes them after
-the marks are restored, so the decision and the wake cannot interleave into a lost wake and the
-return allocates nothing. The registration lives in the tables rather than on the leases'
-`waiters`, which a return wakes later under the ledger's lock — the two locks never nest. The
-boundary frame's drop hook (`AccessExit::leave_retry`) removes a registration on every other exit.
-The return restores the storage's marks (`return_exclusive`, `return_read_only`) in the same
-step, under the tables' lock, that removes the grant: every access is admitted under that lock,
-so none sees the grant gone while the marks still record it — which would send its write down the
-holder's in-place path, without the orec's version.
+Shared-domain locations are `VersionedCell { value, orec }` with `orec ∈ { Unlocked(v) |
+TxLocked(attempt) | Granted(lease) }` and a global clock (TL2-hybrid):
 
-**WS-X1.1 (ADR-019 L.3–L.7, built 2026-10-20).** The abort boundary's export is three pieces. The
-boundary engine's `Recipient::AbortBoundary` arm (`mt_authority::boundary`) first asks the chunk
-table (`Heap::attempt_of`): an identity object of the aborted attempt fails whatever its class
-(`Violation::DiscardedAllocation`), a completed value of it is descended into; outside the chunks
-the receiving domain's own storage passes as `Recipient::Owner`'s does, without marking an escape.
-The trusted encoder (`mt_facilities::failure`) runs unchanged otherwise, with a `Placement` —
-outside the attempt's chunks with the runtime tag, never charged to a lease — and copies out every
-value of the attempt it would hold (`Encoder::out`: the value's class, slots copied recursively,
-completed again; bounded by the payload budget and `MAX_DEPTH`); an exception living in region 0
-is read through the attempt's mode, so TL2 reaches the export when it reaches such locations.
-`mt_tx::export` holds the hooks: the entry's reservation, reused per receiving domain; the export,
-which first arms the reservation with the tag and the origin — so that a delivery under
-exhaustion only adds the reason and the packed record, inside a `NoAllocZone`, whatever phase
-failed —; the reconstruction, typed through `failure::reconstruct_in` or a fresh
-`TransactionFailure`. The non-resumable record keeps two weak tables, one per `NonResumable` kind;
-a typed reconstruction at a boundary takes an entry of the boundary kind, while a
-`TransactionFailure` is of that kind by its class, so the reservations take none and the
-delivery under exhaustion allocates nothing. `exceptionResume` dispatches on the kind
+- **Transactional access.** Reads validate against the entry cut; writes go to a redo buffer keyed
+  by identity hash; the commit locks, validates and writes back.
+- **Ordinary access** uses the same orec, so partial publication is never observed (§3.4) and
+  every shared access is one linearizable event (§3.3).
+- **No tick per write.** Ordinary writes release with `Unlocked(max(GVC, old) + 1)` and do not
+  advance the global clock, because a per-write clock tick serialises all shared writes
+  machine-wide (ADR-006 Evidence). Transactional reads raise the clock lazily when they meet a
+  newer version.
+- **Grants.** An ordinary exclusive grant over shared storage sets `Granted(lease)`. A
+  transaction-local one leaves the orecs `Unlocked` and marks the storage exclusively lent, its
+  holder's writes staying in the redo buffer (ADR-020 I.3). External conflicting access waits on
+  the lease's return (a cancellation point) and revalidates (§4.16.6).
+
+#### Where each orec lives
+
+Region 0 is under its orecs, for ordinary and transactional accesses alike, so globals and
+class-side state are fully transactional (§3.4.1, §4.9.1; ADR-019 D.1, D.2, D.7; WS-T2.2).
+`mt_authority::shared`'s `OrecAt` puts the orec where D.1 does:
+
+| Location | Its orec |
+|---|---|
+| a `SharedStorage` cell | inline |
+| a `var` binding's `VALUE` | the binding's own `OREC` slot (`tm::Location::Binding`) |
+| every other region-0 location | the session's stripe at `mix(identity hash, unit)` |
+
+- **Stripes.** The other region-0 locations are a slot of a `#globals` instance or of an object the
+  boot process allocated, a class-side `var` slot of a class object, and the 64-bit unit of a byte
+  or word object. Their stripes are the session's `orecs::StripeTable` in `SharedTables`, sized by
+  `--orec-stripes`.
+- **Bindings.** Runtime layout version 7 gave every global binding an inline `OREC`
+  (`Unlocked(0)`). A binding is an `Array` like other region-0 objects, so the callers that know
+  they hold one name it: `pushGlobal` and `storeGlobal` (`mt_authority::read_binding`,
+  `write_binding`), and `Smalltalk at:` with the runtime's reads of globals by name
+  (`read_binding_trusted`). No other path reaches a binding, so its `VALUE` has one orec.
+- **Units.** The barrier's byte and word accessors send a region-0 object's units to the mode
+  (`AccessMode::read_shared_unit`, `write_shared_unit`; `Heap::unit_seqcst`,
+  `update_unit_seqcst`).
+- **Sealed state.** Sealed bindings stay plain loads, while a sealed class-side slot read inside an
+  attempt takes a stripe's entry like a `var` one, since telling them apart costs a metaclass walk.
+  The kernel image keeps no region-0 byte object after the boot phase.
+
+#### Ordinary shared accesses
+
+Every shared location runs one protocol over its orec:
+
+- **read:** the orec, a wait while it is held, the value, the orec again;
+- **write:** CAS `Unlocked(v)` to `TxLocked(0)`, store, release `Unlocked(max(GVC, v) + 1)` without
+  a tick.
+
+An access locates its object once (`SharedHeap::pointer_body`) and loads the orec, the value and
+the orec again from its words. Readers and writers wait for a commit's hold as for an ordinary
+writer's, which the reference executor's single worker never meets.
+
+### Private storage and the attempt's chunks
+
+Private writes are made in place with an eager undo log. Frames and cells carry an attempt epoch,
+and a store into anything older than the current attempt logs the old value (§17.2). Allocation
+uses per-attempt chunks.
+
+**The ownership test** (ADR-036 D.3; ADR-019 B.8 and C.2 as amended; WS-J3a). `Attempt::owns`
+answers whether the attempt allocated an object; every owned write inside an attempt asks it.
+
+- **Few chunks.** A worker keeps the allocation frames of the four live labels it detached last; a
+  label committed or discarded gives its frame up. A label attached again there before a
+  collection continues in the chunk it left (`Heap::end_attempt`, the chunk checked under the
+  chunk table's lock), so an attempt holds few chunks even under the reference executor, which
+  detaches an attempt at every quantum's end.
+- **A hint.** The record's check tries the range of its last hit before it halves the ranges,
+  which the heap answers in address order (`ChunkRanges::contains`).
+- **Compiled code** inlines the common path — the stamp's compare and the hint's range — and calls
+  the test out of line otherwise ([part 1](#inside-a-transactions-attempt)).
+
+### The attempt record and its vocabulary
+
+ADR-019 A's vocabulary (M5.0; ADR-019's "Implementation notes (M5.0)"), crate by crate:
+
+- **`mt-core`:** the attempt ids, runtime layout version 7 with the inline `OREC` of every global
+  binding, the `transaction_failure` and `shared_region` layouts, the well-known classes 73–75 and
+  three fault operations.
+- **`mt-heap`:** `AllocRequest::outside_attempt`.
+- **`mt-authority`:** the access modes (`mt_authority::mode`'s `AccessMode` with `Plain`, the
+  barrier's slot, byte and word functions generic over it); the `tm` types (`Location`,
+  `ReadSet`, `RedoBuffer`, `Conflict`); the session's striped orec table; `AccessFault::Suspended`,
+  `Resolution::Shared`, the third cache set `cache_sh` and `Recipient::AbortBoundary`.
+- **`mt-process`:** the attempt record (`mt_process::attempt`), `Process.attempt` and
+  `reserved_failure`, the `AtomicBoundary` and `AccessWait` frames, and `WaitReason::Access`.
+- **`mt-interp`, `mt-facilities`:** `Step::ModeSwitch`, which `run_for` absorbs by re-dispatching
+  on the mode; `PrimitiveEntry.tx` with ADR-019 H.2's classification and the `fun_in_attempt` slot;
+  `TxHooks`, the `transactions` module and `retry_attempt`; `sharedAt` and `sharedAtPut` through
+  the mode.
+- **`mt-tx`:** `mt_tx::PRIMITIVES` and `mt_tx::install`.
+- **The corpus:** the `Kernel-Transactions` package, `AccessSuspended`, `SharedRegion` and
+  `awaitAt:`.
+
+### Inside an attempt
+
+#### Reads, writes and the commit
+
+TL2 lives in `mt_authority::tm` (ADR-019 D.2–D.6, B.9; WS-T2.1, WS-T1.2). A `Tx` borrows an
+attempt record's age, read version, read set and redo buffer for one access or one commit.
+`AttemptAccess` reads and writes `SharedStorage` cells through a `tm::Tx`, and the boundary
+commits through `Tx::commit` in its own step.
+
+- **A read** answers the attempt's own write first, records a version within the read version,
+  and extends past it in D.3's order: sample the clock with `fetch_max`, revalidate, recheck, only
+  then raise the read version.
+- **Region-0 reads** are made in the attempt's view: its own redo first, then a read-set entry of
+  the binding or of the stripe's index (no oop, so the collector traces nothing of it), then the
+  extension.
+- **A write** is buffered, keyed by identity hash and unit; a unit is read first, then buffered
+  whole.
+- **The shared primitives** are generic over the interpreter's `Mode`, so the mode's access over
+  `Process.attempt` is built at the access while the rest of the primitive keeps the record in
+  place.
+
+**The commit:**
+
+1. locks with the transaction's age (older wins), each distinct orec once — two locations of one
+   stripe are one lock, the commit's sorted scratch of held stripes answering a read-set entry's
+   validation;
+2. ticks the clock;
+3. validates the read set;
+4. writes back the values and units;
+5. releases every orec at `max(wv, v + 1)`.
+
+The scratch and the table are reached before the commit's allocation-free step
+(`Tx::prepare_commit`). A read-only commit takes no lock and no tick. An exclusive grant returns
+its cells above the clock. The attempt's own allocations stay owner-only wherever they live (J.7),
+and a region-0 exception's `signalContext` is written through the shared write.
+
+**`afterCommit:`** registrations live in the record. At the commit they move onto the boundary
+frame's operand stack, where the frame's `Committed` phase runs them one at a time as ordinary code
+after the commit point; no native frame waits across them. The `Transcript` defers through it.
+
+#### Trusted accessors
+
+The runtime's trusted accessors bypass the mode as well as the authority, so they follow one rule
+(ADR-019 C.11; WS-T1.4):
+
+- **Trusted stores.** Inside an attempt a trusted store writes only an object the attempt
+  allocated, or runtime bookkeeping that §16.7.2 keeps out of snapshot data. Bookkeeping says so
+  with `rt_set_bookkeeping_slot` (`mt_authority::write_bookkeeping_slot_trusted`) and its reason:
+  the symbol table, an older frame's `Context`, the export's allocations outside the chunks (C.6),
+  the process's own name, a live context's sender link.
+- **Stores on the program's behalf** into storage the program could write itself go through the
+  mode (`rt_set_owned_slot`, `rt_set_owned_byte`: `write_owned` first): `StoreOuterTemporary`,
+  `contextTempAt:put:`, an exception's `signalContext` (so that an abort restores it, §17.4) and
+  the string builder's in-place appends.
+- **Shared reads** go through the mode in every mode (`rt_shared_slot`,
+  `mt_authority::read_shared_slot_trusted`; for a binding's `VALUE` `rt_binding_value` and
+  `read_binding_trusted`; the class-side path of `exec`). They include `Smalltalk at:` of a `var`
+  binding, the encoder's region-0 fields, reflective reads (`instVarAt:`, `basicAt:`,
+  mode-instantiated) and the argument Arrays a primitive spreads. Outside an attempt that is
+  `Plain`'s ordinary protocol; inside one, the attempt's view, its own redo first.
+- **Bulk reads** behind `resolve_object` (`shallowCopy`, the builder, `arrayAsReadOnlyCopy`, the
+  encoder's projections) read shared locations as such (WS-A9.4's audit, J.3;
+  [below](#shared-regions-of-ordinary-objects)); the projections read in the attempt's view
+  (WS-X1.2).
+- **Checks.** Debug builds panic on a trusted store, inside an attempt attached to the worker, into
+  an object outside its chunks (`Heap::current_attempt`, `Heap::attempt_of`); both suites, the
+  fault-injection build's and the Rust tests run with it silent. Completing construction storage
+  older than the attempt — a header rewrite no undo entry restores — is refused inside an attempt.
+
+#### What an attempt may not do
+
+Everything an attempt may not do is decided at its send, which is the attempt's mode's own
+instantiation, so ordinary execution pays nothing (ADR-019 H, L.1, B.10, N; WS-T1.3):
+
+- `send_in::<InAttempt>` compares the attempt's code epoch before the lookup and refuses a
+  `Forbidden` or `Staged` primitive (`PrimitiveEntry::tx`) before its function runs.
+- The rows whose answer depends on the receiver refuse in their `fun_in_attempt`: another
+  process's name, priority, termination; `outer` of an exception handled below the boundary.
+- The code epoch is also compared where code metadata is read without a send — `InAttempt`'s
+  backward jump, its reads of sealed bindings and class-side slots — and at the commit and at the
+  export, each a retry.
+- The diagnostics read the records and retry points of the processes in their scheduler slots.
+
+#### Conflicts and retry
+
+A conflict never re-executes an access (ADR-019 B.6, B.9, D.3–D.5; WS-T1.2). The shared primitives
+and `raise_fault` (for the barrier's `AccessFault::Conflict`) call `Interpreter::retry_attempt`,
+which drops the frames above the boundary without their cleanups, rolls back, and leaves the
+boundary frame in its `Retry` phase outside any attempt. The phase carries the transaction's age
+and retry count, the record being gone. The frame's later steps then:
+
+1. arrive at `#atomicRetrying`;
+2. deliver a pending cancellation;
+3. back off with yields;
+4. begin the next attempt.
+
+A conflict met while a delivered cancellation unwinds the attempt's cleanups ends the attempt as a
+cancellation instead, which a retry would erase. `RetryWait::Grants`'s wait is a hook the
+in-attempt waiting forms install (`RetryWaitHook`).
+
+### Grants, suspension and waiting
+
+#### Suspended or missing authority
+
+The authority tables tell suspended authority from missing authority (ADR-019 I.1; WS-A9.1). The
+slow path decides as before and classifies a refusal of the grant table:
+
+- `AccessFault::Suspended`, signalled as `AccessSuspended`, when the context's authority (its
+  ownership, a lease of its context, a fresh-storage lease it holds) is present and only the live
+  grants that exclude it refuse the access;
+- `AccessFault::Ownership` otherwise.
+
+Every refusal of a `SharedStorage`'s grants is a suspension, the reference being the authority.
+
+#### The waiting forms
+
+The waiting forms queue where the grants live (ADR-019 I.2, I.4; WS-A9.2):
+
+- **Queues.** `mt_authority::AccessQueues`, a generation-checked slot table of FIFO queues keyed
+  by the storage, sits behind the authority tables' lock. The decision to wait (under the write
+  lock, with the grant check) and a return's wake (`Interpreter::return_lease` reads the head under
+  the same lock and wakes it after the marks are restored) cannot interleave into a lost wake.
+- **The at-once rule** compares the suspending grants with the waiter's structured ancestry
+  (`Ledger::structured_ancestry`: scope memberships climbed to their owners), asked before the
+  tables' lock is taken.
+- **Frames.** A queued access is a `NativeKind::AccessWait` frame beneath the `Resend` frame of its
+  park. Whatever ends the access pops it — the access performed, a failed revalidation, a
+  cancellation's unwind, the fatal end (`Process::leave_access_waits` in `Executor::settle`) — and
+  its `RuntimeCleanup` hook (`mt_process::AccessExit`, installed by the primitive, allocation-free)
+  removes the ticket and wakes the next head.
+- **Layering.** `mt-process` knows neither the tables nor the scheduler; the hook object does. The
+  diagnostics follow an `#access` edge to the grants' holders
+  (`AuthorityTables::access_dependency`).
+
+#### Waiting inside an attempt
+
+Inside an attempt the waiting forms never queue (ADR-019 I.3; WS-A9.2b):
+
+1. a suspended access retries the attempt with `RetryWait::Grants { storage, op }`;
+2. the boundary frame's retry point calls `mt_facilities::shared::retry_wait`, which checks the
+   grants and registers the process among the storage's retry waiters
+   (`mt_authority::RetryWaiters`, beside the FIFO in the same `AccessQueues` entry, no ticket)
+   under the tables' write lock;
+3. the return takes them whole under the lock that removes the grant and reads the FIFO's head,
+   and wakes them after the marks are restored.
+
+The decision and the wake cannot interleave into a lost wake, and the return allocates nothing.
+The registration lives in the tables rather than on the leases' `waiters`, which a return wakes
+later under the ledger's lock; the two locks never nest. The boundary frame's drop hook
+(`AccessExit::leave_retry`) removes a registration on every other exit.
+
+**Marks.** The return restores the storage's marks (`return_exclusive`, `return_read_only`) in the
+same step, under the tables' lock, that removes the grant. Every access is admitted under that
+lock, so none sees the grant gone while the marks still record it, which would send its write down
+the holder's in-place path, without the orec's version.
+
+#### Meeting a transaction-local grant
+
+What an execution does when it meets another attempt's transaction-local grant (§4.16.6; ADR-019
+F.3, A.5; WS-A9.3; ADR-020 I.5; [part 3](#transaction-local-grants)):
+
+- **Giving one.** The grant API (`Interpreter::establish_local_grant`: B.3 for one request,
+  accepted inside a world stop that flushes every cache in the same round) gives a grant held by
+  the attempt (`mt_ledger::Holder::Attempt`), listed in `Attempt::local_grants`; the Rust harness
+  uses it, while closed children establish theirs through their plans
+  ([below](#transaction-local-grants-in-families)).
+- **Classification.** The authority tables classify before they refuse. An access that only the
+  transaction-local grants of other attempts refuse is *otherwise authorized* and answers
+  `AccessFault::Coordinate(lease)` (`verdict_at`, `shared_verdict`, `GrantRefusal::local`,
+  `Lent::Local`); an independent reason — missing authority, an ordinary grant — refuses first.
+- **Nothing coordinating is ever signalled.** A bytecode gets `Denied::Wait(lease)`, its `pc` left
+  at the instruction, and parks under a `NativeKind::ReExecute` frame in the grant's lease queue
+  (`WaitReason::Access`), whose step runs the safepoint and lets the instruction execute again.
+
+**Other waiters:**
+
+- a primitive (through `primitives::fault`), a borrow establishment (`plans::signal_refusal`) and a
+  structural operation (`lent_storage_conflict`, `unregister:`) park through their `Resend` frame,
+  before any effect;
+- a `SharedStorage` access — `at:` and `at:put:` too — queues in the storage's FIFO as a local
+  ticket, with the waiting forms' frame and baton rule;
+- another attempt that meets such a grant retries and waits at its retry point
+  (`RetryWait::Lease`).
+
+**No lost wake.** Every wait registers under the tables' write lock only while the grant lives, and
+the return takes the registrations under the lock that removes it (`take_local_waiters`). The
+commit returns an attempt's grants before it locks anything, and every rollback returns them
+(`return_local_grants`).
+
+**Fairness.** A storage's local tickets make it pending external (`PENDING_EXTERNAL` in `STATE`,
+kept until the last has performed). External waiters are counted per footprint
+([below](#transaction-local-grants-in-families)). The diagnostics follow such a wait as an
+`#access` edge to the granting attempt's process, and the ordinary inspection omits the grants
+(§4.16.7). `mt-conformance/tests/tx_grants.rs` and `mt-interp/tests/local_grants.rs` drive it.
+
+### Shared regions of ordinary objects
+
+Shared regions of ordinary objects (§4.5, §4.14.5; ADR-019 J; WS-A9.4):
+
+- **Creation.** `SharedRegion create` makes an empty region of `Domain::Shared` whose record names
+  its manager — the creating process, or the actor its turn runs for — after the fault hook
+  `(BeforeCompoundAcceptance, Admission, SharedRegionCreate)` and outside any transaction.
+- **Management.** Nobody owns its objects. `AuthorityTables::manages` stands for ownership wherever
+  the owned region's control rows ask: registrations, the whole-region footprint, grants and their
+  inspection.
+- **Allocation.** Any holder allocates into it through `allocateDuring:`
+  (`AllocationDomain select:during:`). The selecting execution's allocations take the region's tag
+  from allocation on, while an exception, a value's construction storage and a structured child's
+  allocations stay in the process's own domain. Existing objects are never converted.
+
+**Access through the barrier:**
+
+- the grant table answers a shared region's tag `Verdict::Shared`, cached in the third set
+  `cache_sh` while no grant covers the region, decided per access and never cached while one does;
+- the barrier's dispatch probes the third set on a miss (region 0 keeps its constant-tag test
+  first) and answers `Admit::Shared`;
+- the slot, byte and word accessors route such an access to the mode's `read_shared`/`write_shared`
+  (and the unit forms) as they route region 0's: `Plain`'s versioned protocol under the object's
+  stripes, an attempt's TL2;
+- every store is validated with `Recipient::Shared` before the slot changes (J.4).
+
+**Access outside the barrier.** `resolve_object` answers `Resolution::Shared`. Its callers tell a
+shared region's tag by a lock-free filter of those tags, taking the tables' lock only for a tag
+the filter may hold. They read and write the region's objects as shared locations — `shallowCopy`
+slot by slot through the mode, the string builder's slots and in-place appends,
+`arrayAsReadOnlyCopy`, a String argument's bytes, the encoder's fields and projections — or refuse
+them: the host primitives' graph reads, `basicResize:`, `transferUnitDefine`.
+
+- **Inside an attempt** the region's allocations are tentative, owner-only to the attempt until it
+  commits, and a write to another of its objects goes through TL2 (J.7).
+- **Lending** (J.6). A registration's retagging and every grant over a shared region —
+  `install_borrows`, a plan's `install_requests`, a sequential regrant — are installed inside one
+  world stop that flushes every parked process's caches and advances a shared epoch
+  (`Interpreter::install_in_round`), the caller flushing its own after it.
+- **Late flushes.** A context empties `cache_sh` when its epoch is older, which reaches a process
+  whose worker parked through the round inside an allocation's collection request and so flushed
+  nothing. No execution keeps a cached shared verdict across the install.
+- **Commits.** A borrower's writes stay versioned, and a commit checks that every shared-region
+  location it writes is still open to it before it locks (`shared_writes_admitted`).
+- **Images.** A save refuses while a shared region is live (J.8: an image keeps region 0 as its
+  only shared region).
+
+`SharedRegionTest`, the shared-region legs of the litmus tests (`TransactionLitmusTest`,
+`SharedCellLitmusTest`, `shared_cells.rs`) and of `tx_stress.rs`, and the rows F-34.3-224 to
+F-34.3-228 and R-3.4.1-01 exercise it.
+
+### Failure export
+
+Failure export (§18–19) intercepts handler search at the abort-boundary frame, unwinds tentatively,
+settles children, encodes payloads through the immutable schema descriptor with raw slot reads,
+rolls back, establishes the receiving continuation and reconstructs a fresh exception. Every process
+reserves a receiving-domain `TransactionFailure` per outstanding boundary, so reporting never needs
+allocation. A reservation is armed only when it is delivered.
+
+#### Crossing the abort boundary
+
+**Which exceptions cross** (Foundation §18.1 as revised by D33). The handler search decides at the
+boundary marker by class tests and the handler bookkeeping alone: a `Warning` or `Notification`
+with no handler activation above the boundary stays inside; anything else crosses through
+`#atomicAbortIntercepted`.
+
+The export is three pieces (ADR-019 L.3–L.7; WS-X1.1):
+
+- **The boundary engine's** `Recipient::AbortBoundary` arm (`mt_authority::boundary`) first asks
+  the chunk table (`Heap::attempt_of`). An identity object of the aborted attempt fails whatever
+  its class (`Violation::DiscardedAllocation`); a completed value of it is descended into. Outside
+  the chunks the receiving domain's own storage passes as `Recipient::Owner`'s does, without
+  marking an escape.
+- **The trusted encoder** (`mt_facilities::failure`) runs with a `Placement`: outside the
+  attempt's chunks with the runtime tag, never charged to a lease. It copies out every value of the
+  attempt it would hold (`Encoder::out`: the value's class, slots copied recursively, completed
+  again; bounded by the payload budget and `MAX_DEPTH`).
+- **`mt_tx::export`** holds the hooks: the entry's reservation, reused per receiving domain; the
+  export, which first arms the reservation with the tag and the origin, so that a delivery under
+  exhaustion only adds the reason and the packed record, inside a `NoAllocZone`, whatever phase
+  failed; the reconstruction, typed through `failure::reconstruct_in` or a fresh
+  `TransactionFailure`.
+
+**Non-resumable records.** The non-resumable record keeps two weak tables, one per `NonResumable`
+kind. A typed reconstruction at a boundary takes an entry of the boundary kind, while a
+`TransactionFailure` is of that kind by its class, so the reservations take none and the delivery
+under exhaustion allocates nothing. `exceptionResume` dispatches on the kind
 (`TransactionBoundaryError` or `ProtectedSemanticsError`) and, by arity, serves
 `Exception >> resume:`'s check before `isResumable`.
 
-**WS-T1.3 (ADR-019 H, L.1, B.10, N, built 2026-10-20).** Everything an attempt may not do is
-decided at its send, which is the attempt's mode's own instantiation, so ordinary execution pays
-nothing: `send_in::<InAttempt>` compares the attempt's code epoch before the lookup and refuses a
-`Forbidden` or `Staged` primitive (`PrimitiveEntry::tx`) before its function runs; the rows whose
-answer depends on the receiver (another process's name, priority, termination; `outer` of an
-exception handled below the boundary) refuse in their `fun_in_attempt`. The code epoch is also
-compared where code metadata is read without a send — `InAttempt`'s backward jump, its reads of
-sealed bindings and class-side slots —, at the commit and at the export, each a retry. The handler
-search decides at the boundary marker by class tests and the handler bookkeeping alone: a
-`Warning` or `Notification` with no handler activation above the boundary stays inside; anything
-else crosses through `#atomicAbortIntercepted`. `afterCommit:` registrations live in the record and
-move, at the commit, onto the boundary frame's operand stack, where the frame's `Committed` phase
-runs them one at a time as ordinary code after the commit point — no native frame waits across
-them —, and the `Transcript` defers through it. The diagnostics read the records and retry points
-of the processes in their scheduler slots.
+#### Reading what the failing execution sees
 
-**The provisional-attempts view (WS-E6.1; ADR-019 N, ADR-008).** The web tools show a
-transaction in progress only as diagnostics (§4.16.7): `diag.attempts` reads one snapshot of
-`RuntimeDiagnostics attempts` and answers its records generically, through the readers of
-`diag.grants`, so the fields M6 appends need no change of the tools; the Processes view lists
-them under *Provisional attempts*, marks the processes of `diag.processes` that run one, and
-words a waiting shared-storage access in the wait chains with the processes' names, highlighting
-a cycle through it. No `lifecycle.*` operation shows an attempt.
+The failure export reads what the execution that fails sees (§19.2; ADR-019 L.3; WS-X1.2):
 
-**Families in the provisional-attempts view (WS-E7.1; ADR-020 N, ADR-008).** `RuntimeDiagnostics
-attempts` lists the members of a closed-child family beside the transactions: a member that runs,
-one whose candidate outcome is handed in and waits on `#turn` (read from its family's slot), and
-one that re-executes or abandons. A member names its parent's pid, its position, mode, state,
-candidate outcome and re-executions. The record of a family's parent carries the family's entry,
-counted under the family's slot lock and from its atomics; `TxFamily` keeps the invalidations and
-each position's re-executions for it, off every hot path. Every record also counts its process's
-transaction-local grants, by holder, from the ledger's live leases, and its open layers.
-`diag.attempts` answers the records as a tree, which the Processes view draws, a candidate
-outcome marked provisional until established (§20.12.1). Both selectors answer a process's
-`String` name as a copy, so that no snapshot reaches into a discarded attempt's chunks.
+- **Shared reads.** `Encoder::field` and `Encoder::bytes_of` — through which the exception's
+  fields, a cause's and every slot, 64-bit unit and table entry a projection describes are read —
+  ask `mt_authority::shares`. They read a shared location, region 0's or a shared region's, through
+  the process's mode built over `Process.attempt` (`rt_shared_slot`, `rt_shared_bytes`, which
+  answer the mode's refusal as the mode gave it), and owner-only storage plainly. An exception
+  living in region 0 is thus read through the attempt's mode.
+- **Which view.** The abort boundary exports before the rollback with the attempt's record in
+  place, and a `FailureDescription of:` inside an attempt runs in it, so both read in the attempt's
+  view: its own redo first, every other read a read-set entry, an extension past `rv` revalidating
+  the rest. A settlement exports after B.7 rolled the attempt back, and ordinary execution has no
+  record, so both read `Plain`'s committed values.
+- **Retry.** A read that cannot be made consistent — a failed extension, or inside an attempt a
+  hold that outlasted the wait budget (D.6) — marks the export a retry (`failure::refused`). The
+  encoder reads and builds nothing more, `encode` answers `Encoded::Retry` and `mt_tx::export`
+  `Export::Retry`, the boundary retries the attempt, and the next attempt's export delivers.
+- **References.** A reference read out of a shared location, possibly out of the redo buffer,
+  meets the boundary engine's verdicts like any other. One into the aborted attempt's chunks makes
+  a `#survivingReference` field a violation, so the delivery is descriptive and is described by a
+  projection; one from before the attempt keeps its identity.
 
-**WS-C6.1 (ADR-019 H.3, Q.1, built 2026-10-21).** The corpus adopts transactions where a kernel
-structure updates several cells, with no runtime change. `SharedDictionary` runs each update — the
-bucket's new chain and the count — as one `Transaction atomic:`, and takes its enumerations from
-one read-only attempt that copies the bucket chains (immutable values) into an Array, whose commit
-takes no lock (D.5), before it runs any callback outside. `SharedQueue` keeps its one-producer,
-one-consumer protocol byte for byte and gains `AtomicSharedQueue`, a facade that runs the
-operations of a side of many inside `Transaction atomic:`; the mode is a Symbol in a cell after the
-two counters, which `on:` reads once, so every process builds the matching facade. A many-consumer
-`next` on an empty queue polls inside its attempt: the read set records the write counter once
-(the dedup filter), and the producer's write makes the next re-read's extension fail (D.3), which
-retries the attempt (B.6). The examples 16–19 run the failure export of WS-X1.1 on domain classes.
+`ExportProjectionTest`, `TransactionFailureTest`, `abort_export.rs` (an attempt record installed by
+hand: read-set entries, redo first, extension, retry, units) and `transaction_export.rs` (the retry
+under both executors and collector stress, an exception object of a shared region) exercise it.
 
-**WS-T1.4 (ADR-019 C.11, built 2026-10-21).** The runtime's trusted accessors bypass the mode as
-well as the authority, so they follow one rule: inside an attempt a trusted store writes only an
-object the attempt allocated, or runtime bookkeeping that §16.7.2 keeps out of snapshot data, which
-says so with `rt_set_bookkeeping_slot` (`mt_authority::write_bookkeeping_slot_trusted`) and its
-reason — the symbol table, an older frame's `Context` and the export's allocations outside the
-chunks (C.6), the process's own name and a live context's sender link. A store the runtime makes
-on the program's behalf into storage the program could write itself goes through the mode
-(`rt_set_owned_slot`, `rt_set_owned_byte`: `write_owned` first): `StoreOuterTemporary`,
-`contextTempAt:put:`, an exception's `signalContext` — so an abort restores it (§17.4) — and the
-string builder's in-place appends. A read of a shared location goes through the mode in every mode
-(`rt_shared_slot`, `mt_authority::read_shared_slot_trusted`, for a binding's `VALUE`
-`rt_binding_value` and `read_binding_trusted` since WS-T2.2, and the class-side path of `exec`):
-`Smalltalk at:` of a `var` binding, the encoder's region-0 fields, reflective reads (`instVarAt:`,
-`basicAt:`, now mode-instantiated) and the argument Arrays a primitive spreads; outside an attempt
-that is `Plain`'s ordinary protocol, inside one the attempt's view, its own redo first. In round 1
-the mode read region 0 with one sequentially consistent load, which the attempt's census counted
-as untracked; WS-T2.2 brought it under its orecs in the mode's bodies (below). Debug builds panic
-on a trusted store, inside an attempt attached to the worker, into an object outside its chunks
-(`Heap::current_attempt`, `Heap::attempt_of`); both suites, the fault-injection build's and the
-Rust tests run with it silent. Completing construction storage older than the attempt — a header rewrite no undo entry
-restores — is refused inside an attempt. The bulk reads behind `resolve_object` (`shallowCopy`,
-the builder, `arrayAsReadOnlyCopy`, the encoder's projections) stayed plain loads, owner-only
-storage's read, until WS-A9.4's audit (J.3, below); the projections in the attempt's view are
-WS-X1.2's.
-
-**WS-T2.2 (ADR-019 D.1, D.2, D.7, built 2026-10-21).** Region 0 is under its orecs, for ordinary and
-transactional accesses alike, so globals and class-side state are fully transactional (§3.4.1,
-§4.9.1). Every shared location runs one protocol over its orec — read: the orec, a wait while it is
-held, the value, the orec again; write: CAS `Unlocked(v)` to `TxLocked(0)`, store, release
-`Unlocked(max(GVC, v) + 1)` without a tick — and `mt_authority::shared`'s `OrecAt` puts the orec
-where D.1 does: a cell's inline, a `var` binding's `VALUE` under the binding's own `OREC` slot
-(`tm::Location::Binding`), and every other region-0 location — a slot of a `#globals` instance or of
-an object the boot process allocated, a class-side `var` slot of a class object, the 64-bit unit of
-a byte or word object — under the session's stripe at `mix(identity hash, unit)`
-(`orecs::StripeTable`, one per session in `SharedTables`); an access locates its object once
-(`SharedHeap::pointer_body`) and loads the orec, the value and the orec again from its words. A
-binding is an `Array` like other region-0 objects, so the callers that know they hold one name it:
-`pushGlobal` and `storeGlobal` (`mt_authority::read_binding`, `write_binding`) and `Smalltalk at:`
-with the runtime's reads of globals by name (`read_binding_trusted`); no other path reaches a
-binding, so its `VALUE` has one orec. The barrier's byte and word accessors send a region-0 object's
-units to the mode (`AccessMode::read_shared_unit`, `write_shared_unit`; `Heap::unit_seqcst`,
-`update_unit_seqcst`). Inside an attempt `tm::Tx` reads these locations in the attempt's view — its
-own redo first, a read-set entry of the binding or of the stripe's index (no oop, so the collector
-traces nothing of it), the extension —, buffers their writes (a unit read first, then buffered
-whole) and commits them under their orecs with the cells: each distinct orec locked once — two
-locations of one stripe are one lock, the commit's sorted scratch of held stripes answering a
-read-set entry's validation —, the clock ticked, the read set validated, the values and units
-written back, every orec released at `max(wv, v + 1)`. The scratch and the table are reached before
-the commit's allocation-free step (`Tx::prepare_commit`). The attempt's own allocations stay
-owner-only wherever they live (J.7), and a region-0 exception's `signalContext` is written through
-the shared write. Round 1's refusal of region-0 writes inside an attempt is gone, and with it the
-census's count of untracked reads; sealed bindings stay plain loads, while a sealed class-side slot
-read inside an attempt takes a stripe's entry like a `var` one, since telling them apart costs a
-metaclass walk. The bulk byte reads of a region-0 object stayed plain loads until WS-A9.4's audit
-(below); the kernel image keeps no region-0 byte object after the boot phase.
-
-**WS-A9.3 (ADR-019 F.3, A.5, built 2026-10-21).** What an execution does when it meets another
-attempt's transaction-local grant (§4.16.6). Such a grant — class `TransactionLocal(attempt)`, held
-by the attempt (`mt_ledger::Holder::Attempt`), listed in `Attempt::local_grants` — is given through
-the grant API (`Interpreter::establish_local_grant`: B.3 for one request, accepted inside a world
-stop that flushes every cache in the same round), for M5's Rust harness, until M6's closed children
-establish them; their rows are stage 6. The authority tables classify before they refuse: an access
-that only the transaction-local grants of other attempts refuse is *otherwise authorized* and
-answers `AccessFault::Coordinate(lease)` (`verdict_at`, `shared_verdict`, `GrantRefusal::local`,
-`Lent::Local`), an independent reason — missing authority, an ordinary grant — refusing first.
-Nothing coordinating is ever signalled: a bytecode gets `Denied::Wait(lease)`, its `pc` left at the
-instruction, and parks under a `NativeKind::ReExecute` frame in the grant's lease queue
-(`WaitReason::Access`), whose step runs the safepoint and lets the instruction execute again; a
-primitive (through `primitives::fault`), a borrow establishment (`plans::signal_refusal`) and a
-structural operation (`lent_storage_conflict`, `unregister:`) park through their `Resend` frame,
-before any effect; a `SharedStorage` access — `at:` and `at:put:` too — queues in the storage's FIFO
-as a local ticket, with the waiting forms' frame and baton rule. Another attempt that meets such a
-grant retries and waits at its retry point (`RetryWait::Lease`). Every wait registers under the
-tables' write lock only while the grant lives, and the return takes the registrations under the
-lock that removes it (`take_local_waiters`), so no wake is lost; the commit returns an attempt's
-grants before it locks anything and every rollback returns them (`return_local_grants`). Fairness:
-an external waiter flagged the grant's entry and a storage's local tickets made it pending external
-(`PENDING_EXTERNAL` in `STATE`, kept until the last had performed); either refused another
-transaction-local grant over the footprint inside the establishing attempt, which retried and
-waited until the flag cleared — since WS-A10.1 the pending counts of ADR-020 I.5 (below). The
-diagnostics follow such a wait as an `#access` edge to the granting attempt's
-process; the ordinary inspection omits the grants (§4.16.7). `mt-conformance/tests/tx_grants.rs`
-and `mt-interp/tests/local_grants.rs` drive it.
-
-**WS-A9.4 (ADR-019 J, built 2026-10-21).** Shared regions of ordinary objects (§4.5, §4.14.5).
-`SharedRegion create` makes an empty region of `Domain::Shared` whose record names its manager —
-the creating process, or the actor its turn runs for —, after the fault hook `(BeforeCompoundAcceptance,
-Admission, SharedRegionCreate)` and outside any transaction; nobody owns its objects, and
-`AuthorityTables::manages` stands for ownership wherever the owned region's control rows ask
-(registrations, the whole-region footprint, grants and their inspection). Any holder allocates into
-it through `allocateDuring:` (`AllocationDomain select:during:`): the selecting execution's
-allocations take the region's tag from allocation on, while an exception, a value's construction
-storage and a structured child's allocations stay in the process's own domain; existing objects are
-never converted. Access: the grant table answers a shared region's tag `Verdict::Shared` — cached in
-the third set `cache_sh` while no grant covers the region, decided per access and never cached
-while one does —, the barrier's dispatch probes the third set on a miss (region 0 keeps its
-constant-tag test first) and answers `Admit::Shared`, and the slot, byte and word accessors route
-such an access to the mode's `read_shared`/`write_shared` (and the unit forms) as they route region
-0's: `Plain`'s versioned protocol under the object's stripes, an attempt's TL2, every store validated
-with `Recipient::Shared` before the slot changes (J.4). `resolve_object` answers
-`Resolution::Shared`, and its callers outside the barrier — which tell a shared region's tag by a
-lock-free filter of those tags, taking the tables' lock only for a tag the filter may hold — read
-and write the region's objects as shared locations — `shallowCopy` slot by slot through the mode,
-the string builder's slots and in-place appends, `arrayAsReadOnlyCopy`, a String argument's
-bytes, the encoder's fields and projections — or refuse them: the host primitives' graph reads,
-`basicResize:`, `transferUnitDefine`. Inside an attempt the region's allocations are tentative,
-owner-only to the attempt until it commits, and a write to another of its objects goes through TL2
-(J.7). Lending (J.6): a registration's retagging and every grant over a shared region —
-`install_borrows`, a plan's `install_requests`, a sequential regrant — are installed inside one
-world stop that flushes every parked process's caches and advances a shared epoch
-(`Interpreter::install_in_round`), the caller flushing its own after it; a context empties
-`cache_sh` when its epoch is older, which reaches a process whose worker parked through the round
-inside an allocation's collection request and so flushed nothing. No execution keeps a cached
-shared verdict across the install; a borrower's writes stay versioned, and a commit checks that
-every shared-region location it writes is still open to it before it locks
-(`shared_writes_admitted`). A save refuses while a shared region is live (J.8: an image keeps
-region 0 as its only shared region). `SharedRegionTest`, the shared-region legs of the litmus tests
-(`TransactionLitmusTest`, `SharedCellLitmusTest`, `shared_cells.rs`) and of `tx_stress.rs`, and the
-rows F-34.3-224 to F-34.3-228 and R-3.4.1-01 exercise it.
-
-**WS-X1.2 (ADR-019 L.3, built 2026-10-21).** The failure export reads what the execution that fails
-sees (§19.2). `Encoder::field` and `Encoder::bytes_of` — through which the exception's fields, a
-cause's and every slot, 64-bit unit and table entry a projection describes are read — ask
-`mt_authority::shares` and read a shared location, region 0's or a shared region's, through the
-process's mode built over `Process.attempt` (`rt_shared_slot`, `rt_shared_bytes`, which answer the
-mode's refusal as the mode gave it), owner-only storage plainly. The abort boundary exports before
-the rollback with the attempt's record in place, and a `FailureDescription of:` inside an attempt
-runs in it, so both read in the attempt's view — its own redo first, every other read a read-set
-entry, an extension past `rv` revalidating the rest —; a settlement exports after B.7 rolled the
-attempt back and ordinary execution has no record, so both read `Plain`'s committed values. A read
-that cannot be made consistent — a failed extension, or inside an attempt a hold that outlasted the
-wait budget (D.6) — marks the export a retry (`failure::refused`): the encoder reads and builds
-nothing more, `encode` answers `Encoded::Retry` and `mt_tx::export` `Export::Retry`, the boundary
-retries the attempt through WS-T1.2's transition, and the next attempt's export delivers. A
-reference read out of a shared location, possibly out of the redo buffer, meets the boundary
-engine's verdicts like any other: one into the aborted attempt's chunks makes a `#survivingReference`
-field a violation, so the delivery is descriptive, and is described by a projection; one from
-before the attempt keeps its identity. `ExportProjectionTest`, `TransactionFailureTest`,
-`abort_export.rs` (an attempt record installed by hand: read-set entries, redo first, extension,
-retry, units) and `transaction_export.rs` (the retry under both executors and collector stress, an
-exception object of a shared region) exercise it.
-
-Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; decision
-D29): only storage that two executions can hold authority over at
-once — shared regions, `var` class variables, live-shared lexical cells — needs conflict
-detection. Process-owned, actor-owned and borrowed storage is single-writer for an attempt, and
-sealed class-side and global bindings (ADR-014) are immutable, so they need none.
-
-Shared-domain locations are `VersionedCell { value, orec }` with `orec ∈ { Unlocked(v) |
-TxLocked(attempt) | Granted(lease) }` and a global clock (TL2-hybrid): transactional reads
-validate against the entry cut, writes go to a redo buffer keyed by identity hash, commit locks,
-validates and writes back; ordinary shared accesses use the same orec, so partial publication is
-never observed (§3.4) and every shared access is one linearizable event (§3.3). Ordinary writes
-release with `Unlocked(max(GVC, old) + 1)` and do not advance the global clock — a per-write
-clock tick serialises all shared writes machine-wide (ADR-006 Evidence) — so transactional reads
-raise the clock lazily when they meet a newer version. Private writes
-are in place with an eager undo log; frames and cells carry an attempt epoch, and a store into
-anything older than the current attempt logs the old value (§17.2). Allocation uses per-attempt
-chunks. An ordinary exclusive grant over shared storage sets `Granted(lease)`; a transaction-local
-one leaves the orecs `Unlocked` and marks the storage exclusively lent (ADR-020 I.3, since
-WS-A10.1), its holder's writes staying in the redo buffer; external conflicting access waits on
-the lease's return (a cancellation point) and revalidates (§4.16.6).
-
-*M6's design round (2026-10-21):* ADR-020 (Proposed; its questions decided by the administrator,
-D35) proposes how to complete the closed-children paragraph below and M6's runtime interfaces:
-`Transaction atomicNested:` as a layer of the invoking process's attempt record,
-transaction-compatible collections and reductions whose invocations are members with records of
-their own, a family view (the parent's frozen tentative state, the established members' delta, one
-base view, an `rv` per member under an invariant the model check states — and, since slice
-WS-T4.0, checks with the protocol's other properties in `mt-conformance/tests/family_model.rs`),
-the acceptor in the owner's join, whole-outer-attempt retry for an established outcome that loses
-its justification, transaction-local grants that know their family, and a witness that records each
-authority verdict a child's evaluation depends on, validated against its actual entry state at its
-establishment (D35) instead of the authority-plan epoch below. Where this section differs from it —
-the closed-children paragraph below; the paragraph above's `Granted(lease)` for transaction-local
-grants, which ADR-020 I.3 drops for shared storage, follows it since WS-A10.1 — ADR-020 is the
-newer proposal. M6's streams built it, and M6 closed on 2026-10-23 with every stage-6 row passing
-under both executors (ADR-020 "Verification at M6's close"); ADR-020 was accepted as built the same
-day (decision D36).
-
-*Slice M6.0 (2026-10-22)* put ADR-020 A's vocabulary in the tree, and nothing behaves differently:
-the attempt record's layers, member link, operation, root and witness log (`mt_process::attempt`);
-the family's types (`mt_process::family`: `TxFamily`, `TxRoot`, `FrozenView`, `Delta`, `Slot`,
-`Contribution`); the layers' and members' boundary frames and the turn wait (`WaitReason::Turn`,
-`#turn`); `tm`'s layered-redo and view signatures, `Conflict::Doomed`, and the verdicts' deciders
-(`Decided`, `Decider`, `VerdictEntry`), computed and never consulted; `AuthorityContext.family`,
-`None` everywhere; the scope record's transactional fields; `#nestedEntry`; the `families` stubs;
-`--speculation-window`; and `Transaction atomicNested:`, which answers `atomic:` outside a
-transaction and still fails inside one. `mt-heap`'s part (A.5) is built: a chunk list per label, so
-a commit, a discard or a label's ranges walk the label's own chunks — since WS-F4.3 a relabel into a
-parent label merges the child's sorted list into the parent's instead of sorting the parent's whole
-list —; a relabel stamp; a 128-word first chunk for a nested label; and a debug assertion that a
-label is open on one worker at a time.
-Round 1 builds the rest (ADR-020 S).
-
-*Slice WS-T4.1 (2026-10-22)* built the TM of closed children in `mt_authority::tm`: the layered
-redo of an `atomicNested:` layer, whose writes shadow the enclosing layers' entries, whose discard
-drops its entries and whose merge folds them into the enclosing layer (`fold_above` takes that
-layer's mark beside its own); the parent's view frozen into its family with atomic oop words; a
-member's reads through the family view — its own redo, the established members' delta for the
-head, the parent's frozen redo, the parent's chain, the base at its own `rv` — with extensions that
-revalidate the family's retained reads before its own (a stale retained read dooms the transaction)
-and a head that raises the family's `rv`; the acceptor's family extension and validation; the
-establishment into the delta and the retained reads, deduplicated and bounded (ADR-020 F.6); and the
-fold, which writes the delta in place where the parent owns the object and into its innermost
-layer elsewhere. `mt-conformance/tests/tx_families.rs` holds it to WS-T4.0's model on threads and
-over seeded interleavings.
-
-*Slice WS-A10.1 (2026-10-22)* makes transaction-local grants know their family (ADR-020 I.1, I.3,
-I.5, I.7, D.3). A grant is of class `TransactionLocal(age)`, its transaction's; an attempt's start
-puts its context in that family (`AuthorityContext::enter_transaction`), its commit and rollback
-take it out. Every verdict path — the barrier's slow path, `shared_verdict`, a plan's validation,
-a structural operation's `Lent` — tells the grant's locality for the executing context: the holder
-and its delegates are admitted, another execution of the same transaction meets `OwnershipError`,
-an external one coordinates and waits; and each answers its decider in D.3's order — an independent
-reason, then external authority, then the family's own grants (the position the grant is held for,
-or the parent). A closed child's record records every verdict its evaluation takes in its witness:
-the barrier's slow path and a primitive's resolution through the attempt's mode
-(`AccessMode::record_verdict`, which `Plain` inlines away, the cache-hit path untouched),
-`SharedStorage` verdicts, the plan checks of an establishment, a store's boundary check under a
-lease. A transaction-local exclusive grant over a storage takes the local form (`EXCLUSIVE_ACTIVE`,
-orecs left `Unlocked`, returned without a version change), so its holder reads and writes through
-TL2. Fairness is a pending count per footprint in the access queues (`QueueKey::Count(PendingKey)`):
-an ordinary waiter's registration holds back every transaction-local establishment over the
-footprint until its re-executed access has its verdict — the `ReExecute` step runs the instruction
-itself, a re-issued `Resend` primitive releases it after —, a doomed transaction's, registered with
-its age, every younger one's until the transaction ends, and an establishment held back retries
-and waits for the count (`RetryWait::Pending`); `pending_regrant` is the sequential regrant rule
-WS-F4.1 calls. Over a shared region's footprint `establish_local_grant` advances the shared epoch
-(I.7). `tx_grants.rs` drives it under both executors, the harness standing in for the members.
-
-*Slice WS-T3.1 (2026-10-22)* built `Transaction atomicNested:`'s layers (ADR-020 B.2, G, F.5;
-§20.14): a layer is a segment of the invoking process's own attempt record — marks in its logs, a
-fresh label whose chunks lie above the enclosing label's on the worker, its entry checkpoint and
-its own reservation — under a `NestedBoundary` frame that the unwinder and the handler search stop
-at as at the attempt's boundary. Ownership splits in two inside layers: an object of any label of
-the record bypasses the TM, and only the innermost label's objects skip the undo log, so a layer's
-store into an older object is logged in its segment; the undo filter is cleared at every layer's
-entry and exit, the layer's shared writes shadow the enclosing ones in the redo buffer (WS-T4.1's
-`put_layered`), and quota charges coalesce above its mark only. A merge relabels the layer's
-chunks into the enclosing label and folds its redo layer; a discard replays and truncates its
-segments allocation-free, keeps its reads as its failure witness, and reconstructs its failure in
-the enclosing attempt; a retry or a fatal end drops open layers with the attempt.
-
-*Slice WS-F4.1 (2026-10-22)* built the members and their acceptor (ADR-020 B.3–B.5, C.6, D, E,
-F.1, F.3, H, K.3–K.5): `parallelCollect:`, `parallelDo:` and the reductions inside a transaction,
-serial (M6a), described with the structured operations in section 4. With it the closed-children
-paragraph below is built, except for one later part, the speculation window (WS-F4.2); the
-member export's report label and arming are WS-X2.1's and the plans' transaction-local grants
-WS-A10.2's (below).
-
-*Slice WS-X2.1 (2026-10-22)* places the failures of closed children (ADR-020 F.2, F.5, F.6, G.4;
-§19.9: "after a child abort, they belong to the parent transaction"). A layer's reservation is
-allocated at its entry in the enclosing label's chunks, and at its boundary the layer's own label
-is detached before the export, so the description, the reconstruction built after the discard and
-the reservation delivered under exhaustion all lie in the enclosing attempt — an outer abort
-refuses them as surviving references, a retry discards them with the rest. A member encodes its
-failure in its view, for the invoker's domain, under a report label of its own (opened above its
-label for the encoding, kept in its record until the hand-in, then in its contribution), which the
-establishment of the failure relabels into the parent's label and an invalidation or abandonment
-discards. The reservation is armed only when it is delivered: the export answers the tag and the
-origin in its `Export`, the boundary frame keeps them across a hold, and `deliver_reserved` writes
-them with the reason and the record, so an export that retries leaves the reservation unarmed.
-`outer` and `pass` of an exception whose handler lies below a layer's boundary are refused inside
-the layer, as below a transaction's (ADR-019 L.1, D33), and an export's read that cannot join the
-read set takes F.6's path at every boundary.
-
-*Slice WS-A10.2 (2026-10-22)* gives the members' plans their grants (ADR-020 H.2, H.3, H.5, H.7,
-I.5, I.6, I.8). Inside an attempt `admit_positions` installs a plan's requests as M4 does —
-`plans::install_requests`, in the round that advances the shared epoch for a shared region —, but
-as transaction-local grants of the transaction's age held by the invocations, each per-position
-grant recording its position for D.3's decider (`set_grant_position`), a closed child's validation
-recorded in its witness (`validate_borrows_recorded`); a request that meets a pending count the
-transaction does not outrank retries the admitting attempt, which waits for the count (I.5). A
-member's default allocation lease, created inside its attempt, is marked transaction-local in the
-fresh-storage table (`set_default_class`), so its fresh storage excludes as an explicit lease's
-does, with no lease record. A member holds its position's leases from its materialisation and again
-from each re-execution; its grants return by the owner at its establishment (`return_member_grants`),
-the operation's at its end, an abandoned operation's after every discard
-(`return_operation_grants`), each return passing `#leaseReturned` in the owner's name. A
-sequential lending's member installs its grant at its start, doomed by an older transaction's
-pending registration or waiting out an ordinary waiter's. `leaseReturn` and
-`leaseTemporaryFootprints` became transactional with attempt functions: a member's return of its
-own transaction-local lease is deferred (`Attempt::deferred_returns`, its handle written under the
-undo log; completed at the establishment, undone by a re-execution or a discarded layer);
-temporary footprints over a lease of the transaction are recorded in the attempt
-(`Attempt::temporaries`) and die with the execution or layer that made them; over an ordinary
-lease both refuse with `TransactionEffectError`. `RuntimeDiagnostics leases` answers the class
-`#transactionLocal` and the transaction's age as a seventh field.
-
-*Slice WS-C7.1 (2026-10-22)* is corpus and documentation only: the programming-model examples 4,
-15 and 26 run these paths as application code would (ADR-020 R.1, S). Example 4's plan lends a
-slot of the owner's node to each callback with an allocation lease into its region, and a failed
-callback's insertion and node go with its discard while its siblings' commit; example 15 runs
-`TreeBuilder`'s nested families under default leases and under a one-position collection's
-explicit root lease, a descendant's unhandled failure discarding each level's contribution on the
-way out; example 26 runs §20.13.2's all-at-once disjoint plan, a returned grant and a sequential
-lending inside a transaction. No runtime change was needed. `Transaction`'s class comment is the
-corpus's account of nesting, `atomicNested:` and the transaction-compatible collections, and
-`Collection`'s states §20.12.3's latency consequence.
-
-*Slice WS-T4.2 (2026-10-22)* built the family-coherent view of a member run ahead, M6b's TM half
-(ADR-020 C.3, D.2–D.3, J.3, F.6; §16.7.5–16.7.9). Every execution sees one frontier: a head the
-frontier at its start, D included; a **candidate** none. A candidate runs under the implicit summary
-of its unestablished predecessors, "success, empty delta", so its reads skip D and answer from its
-own redo, the parent's frozen view, the parent's chain or the base. Each read that one of the last
-three answers is recorded in its witness log as a datum `(location, word)`: an oop's bits for a
-pointer-valued location, a unit's contents for a byte or word object. `Tx::with_view` takes the
-member's witness log for that. A read its own redo answers records nothing (§16.7.9), and a re-read
-takes no second datum. Its extensions revalidate its own view only and keep its `rv` private, so a
-candidate's observations are explained by one state S_rv ⊕ P. At its establishment the acceptor
-compares every datum with D by the exact word (`tm::witness_holds`, D.2 item 2; §16.7.6's
-observational agreement: an equal value held as another object compares unequal, a conservative
-invalidation); a location D does not hold was predicted correctly. When the frontier reaches a
-candidate that still runs, it validates at its turn (`tm::validate_promotion`, J.3): the family
-extension when its `rv` exceeds the family's, then its datums against D, now stable, and its base
-reads. Valid, it continues as the head and reads D from its next access on; invalid, it re-executes
-as the head. The verdicts it recorded as a candidate meet D.2's item 3 at its establishment, which
-is what invalidates a candidate that ran on past a preceding position's grant with J.3's parking
-rule off. Datums count against the witness's bound with the verdicts, and a candidate whose log is
-full answers `Conflict::Exhausted`; at its turn it re-executes as the head, which keeps no datums.
-`tx_families.rs` drives candidates through the view, the datum validation and the promotion beside
-other transactions and ordinary writers, and checks every establishment against its entry state;
-`family_model.rs` holds `tm::witness_holds` to the model's. The interpreter's window, which makes
-members candidates, is WS-F4.2's.
-
-*Slice WS-C7.2 (2026-10-22)* is corpus and documentation only: the programming-model examples 24
-and 25 run members ahead of their turn as application code would (ADR-020 R.1, S; §20.12), each
-order forced by a schedule script and skipping under a window too small for it. Example 24 holds
-a long-running first invocation halfway while the second fails at once: a watcher task reads the
-candidate failure in `RuntimeDiagnostics attempts` — complete, `#failed`, nothing established —,
-and the failure is established, the third invocation cancelled and the aggregate delivered only
-after the first invocation's establishment, where the same invocations outside a transaction are
-cancelled at once. Example 25 runs one batch under two schedules that establish two different
-sets of failures, reported in one position order. No runtime change was needed.
-
-*WS-D6's round 2 (WS-D6.2, 2026-10-23)* changed no runtime file: every stage-6 row passes under
-both executors, under `MANYTALK_GC_STRESS` and over reference seeds 1..300, the stage-6 gate is
-one command, `scripts/stage6-gate.sh` (ADR-020 R.6; docs/conformance.md "The stage-6 gate"), and
-`FamilyLitmusTest` holds the family's opacity in the image (R.4): a member, head or candidate, that
-read `x` before a commit moved `x` and `y` re-executes at its next read of `y`, before it could act
-on the pair. The gate over 100 seeds recorded all 277 rows of stages 1 to 6 passing.
-
-Closed children (§20) are nested attempts sharing the family's entry cut. A parent-local acceptor
-loop establishes outcomes in logical order by validating each child's reads against accepted
-predecessors; invalid candidates are discarded and re-executed with the same `Process`; failures
-are encoded before discard; derived sibling cancellation is raised only after establishment.
-The witness is a member's base reads with their versions, a candidate's datums for the reads its
-view answered, the authority verdicts its evaluation depended on and the code epoch (ADR-020 D.3,
-built since WS-A10.1 and WS-T4.2; it replaced the authority-plan epoch). Invalidation of an
-established outcome retries the whole outer attempt.
-
-Failure export (§18–19) intercepts handler search at the abort-boundary frame, unwinds
-tentatively, settles children, encodes payloads through the immutable schema descriptor with raw
-slot reads, rolls back, establishes the receiving continuation and reconstructs a fresh exception;
-every process reserves a receiving-domain `TransactionFailure` per outstanding boundary so
-reporting never needs allocation. A closed child's failure lands where its receiving domain lives
-after the child's abort: an `atomicNested:` layer's reservation, description and reconstruction in
-the enclosing layer's chunks, a family member's description under a report label that its
-establishment relabels into the parent's; a member has no reservation of its own, its aggregate
-entry falling back to the minimal record. A reservation is armed only when it is delivered.
+#### Declarative descriptions
 
 Beyond the fixed vocabulary of §19.11 (ADR-016), the baseline stays strictly declarative: the
-encoder never runs application code. A reference-free completed value crosses every boundary
-without a walk, whatever its size. A class may declare an export projection, which the encoder
-turns into a fresh `ProjectedDescription` — a bounded description with explicit truncation, cycle
-and unreadable marks that never preserves identity or aliasing — so identity graphs such as parse
-trees and reports can cross as data. Application describers are an optional, off-by-default
-extension outside conformance that runs in the failing execution, contained, before the encoder.
+encoder never runs application code.
 
-§2–3 are implemented (2026-10-18, runtime layout version 3). Completion (`mt_heap::SharedHeap::
-complete_value`) writes the reference-free mark from the slots' marks; the boundary engine admits
-a marked value before taking the authority tables' lock and never walks into one, and the image
-loader refuses a mark the slots do not support. `#exportProjection : { #fields : { … }, #limits :
-{ … } }` is validated completely when the class is established — by the boot plan, or by
-`ValueClass named:fields:equalityKey:constraints:exportProjection:` at run time — into a
-read-only `ExportProjection` in the class object's sixteenth slot; the kernel collections and
-streams have built-in ones (`mt_boot::KERNEL_PROJECTIONS`). The encoder's projection module
-(`mt-facilities`) reads with the producer's authority, describes recursively within the
-projection's limits capped by the export's, allocates only `Reporting` storage after the fault
-hook and falls back to the minimal failure on exhaustion.
+- **Reference-free values.** A reference-free completed value crosses every boundary without a
+  walk, whatever its size. Completion (`mt_heap::SharedHeap::complete_value`) writes the
+  reference-free mark from the slots' marks; the boundary engine admits a marked value before
+  taking the authority tables' lock and never walks into one; the image loader refuses a mark the
+  slots do not support (§2–3 of ADR-016; runtime layout version 3).
+- **Export projections.** A class may declare an export projection, which the encoder turns into a
+  fresh `ProjectedDescription`: a bounded description with explicit truncation, cycle and
+  unreadable marks that never preserves identity or aliasing, so that identity graphs such as parse
+  trees and reports can cross as data.
+- **Describers.** Application describers are an optional, off-by-default extension outside
+  conformance that runs in the failing execution, contained, before the encoder.
 
-**Broader Level 0's release (ADR-028 D.3, ADR-019 as amended; slice WS-L2.1).** Beside `Tx::commit`
-and `Tx::commit_with`, `Tx::release_level0` publishes one segment of a chain (section 7) as ordinary
-writes: it locks each orec the segment wrote with the chain's age, validates the segment's reads
-made after the chain's first buffered shared write, writes back and releases every orec at an
-ordinary version, without a tick of the commit clock — `NoTick`'s rule and ADR-006 hook 1's —; a
-failed step releases what it locked and answers the conflict, and the segment is recovered. It
-neither allocates nor reaches a safepoint, as a commit does (ADR-019 D.6), and the code epoch is
-compared by its caller in the same step.
+**Projections in the runtime.** `#exportProjection : { #fields : { … }, #limits : { … } }` is
+validated completely when the class is established — by the boot plan, or at run time by
+`ValueClass named:fields:equalityKey:constraints:exportProjection:` — into a read-only
+`ExportProjection` in the class object's sixteenth slot. The kernel collections and streams have
+built-in ones (`mt_boot::KERNEL_PROJECTIONS`). The encoder's projection module (`mt-facilities`)
+reads with the producer's authority, describes recursively within the projection's limits capped
+by the export's, allocates only `Reporting` storage after the fault hook, and falls back to the
+minimal failure on exhaustion.
 
-**The ownership test made cheap (ADR-036 D.3; ADR-019 B.8 and C.2 as amended; slice WS-J3a).**
-`Attempt::owns`, which every owned write inside an attempt asks — did the attempt allocate this
-object? —, took 19.7 of the 20.7 points of an attempt's own cost on `Plain` (WS-J0A). Its ranges
-were many because the reference executor detaches an attempt at every quantum's end and the next
-attach opened a fresh chunk. Since slice WS-J3a a worker keeps the allocation frames of the four
-live labels it detached last (a label committed or discarded gives its frame up), and a label
-attached again there before a collection continues in the chunk it left (`Heap::end_attempt`, the
-chunk checked under the chunk table's lock), so an attempt holds few chunks; and the record's check
-tries the range of its last hit before it halves the ranges, which the heap answers in address order
-(`ChunkRanges::contains`). J3b's compiled `InAttempt` mode is to inline the common path — the
-stamp's compare and the hint's range — and call the test out of line otherwise.
+### Closed children
+
+Closed children (§20) are nested attempts sharing the family's entry cut (ADR-020):
+
+- **The acceptor.** A parent-local acceptor loop, in the owner's join, establishes outcomes in
+  logical order by validating each child's reads against accepted predecessors. Invalid candidates
+  are discarded and re-executed with the same `Process`; failures are encoded before discard;
+  derived sibling cancellation is raised only after establishment.
+- **The witness** is a member's base reads with their versions, a candidate's datums for the reads
+  its view answered, the authority verdicts its evaluation depended on and the code epoch (ADR-020
+  D.3; WS-A10.1, WS-T4.2). It is validated against the member's actual entry state at its
+  establishment (D35).
+- **Invalidation** of an established outcome retries the whole outer attempt.
+- **The family view** is the parent's frozen tentative state, the established members' delta, one
+  base view, and an `rv` per member under an invariant that the model check
+  `mt-conformance/tests/family_model.rs` checks with the protocol's other properties (WS-T4.0).
+
+The members themselves — `parallelCollect:`, `parallelDo:` and the reductions inside a
+transaction, and their window — are described with the structured operations in
+[part 4](#4-processes-scheduler-ledger) (ADR-020 B.3–B.5, C.6, D, E, F.1, F.3, H, K.3–K.5;
+WS-F4.1, WS-F4.2).
+
+#### The family's vocabulary
+
+ADR-020 A's vocabulary (M6.0):
+
+- the attempt record's layers, member link, operation, root and witness log
+  (`mt_process::attempt`);
+- the family's types (`mt_process::family`: `TxFamily`, `TxRoot`, `FrozenView`, `Delta`, `Slot`,
+  `Contribution`);
+- the layers' and members' boundary frames and the turn wait (`WaitReason::Turn`, `#turn`);
+- `tm`'s layered-redo and view signatures, `Conflict::Doomed`, and the verdicts' deciders
+  (`Decided`, `Decider`, `VerdictEntry`);
+- `AuthorityContext.family`, the scope record's transactional fields, `#nestedEntry`, the
+  `families` module and `--speculation-window`.
+
+**The heap's part** (A.5): a chunk list per label, so that a commit, a discard or a label's ranges
+walk the label's own chunks; a relabel into a parent label merges the child's sorted list into the
+parent's (WS-F4.3); a relabel stamp; a 128-word first chunk for a nested label; and a debug
+assertion that a label is open on one worker at a time.
+
+#### Layers: `atomicNested:`
+
+`Transaction atomicNested:` answers `atomic:` outside a transaction. Inside one, it is a layer of
+the invoking process's own attempt record (ADR-020 B.2, G, F.5; §20.14; WS-T3.1):
+
+- **A layer** is marks in the record's logs, a fresh label whose chunks lie above the enclosing
+  label's on the worker, its entry checkpoint and its own reservation, under a `NestedBoundary`
+  frame that the unwinder and the handler search stop at as at the attempt's boundary.
+- **Ownership splits in two** inside layers: an object of any label of the record bypasses the
+  TM, and only the innermost label's objects skip the undo log, so a layer's store into an older
+  object is logged in its log range ([glossary](glossary.md), *Log range*).
+- **Bookkeeping.** The undo filter is cleared at every layer's entry and exit, the layer's shared
+  writes shadow the enclosing ones in the redo buffer (`put_layered`), and quota charges coalesce
+  above its mark only.
+- **Merge** relabels the layer's chunks into the enclosing label and folds its redo layer.
+- **Discard** replays and truncates its log ranges allocation-free, keeps its reads as its failure
+  witness, and reconstructs its failure in the enclosing attempt.
+- **A retry or a fatal end** drops open layers with the attempt.
+
+#### The family's TM
+
+The TM of closed children is in `mt_authority::tm` (WS-T4.1):
+
+- **Layered redo.** An `atomicNested:` layer's writes shadow the enclosing layers' entries; its
+  discard drops its entries, and its merge folds them into the enclosing layer (`fold_above` takes
+  that layer's mark beside its own).
+- **The frozen view.** The parent's view is frozen into its family with atomic oop words.
+- **A member's reads** go through the family view: its own redo, the established members' delta
+  for the head, the parent's frozen redo, the parent's chain, the base at its own `rv`. Extensions
+  revalidate the family's retained reads before its own (a stale retained read dooms the
+  transaction), and a head raises the family's `rv`.
+- **Establishment.** The acceptor's family extension and validation; the establishment into the
+  delta and the retained reads, deduplicated and bounded (ADR-020 F.6); and the fold, which writes
+  the delta in place where the parent owns the object and into its innermost layer elsewhere.
+
+`mt-conformance/tests/tx_families.rs` holds it to WS-T4.0's model on threads and over seeded
+interleavings.
+
+#### Candidates and their witness
+
+A member run ahead of its turn sees a family-coherent view (ADR-020 C.3, D.2–D.3, J.3, F.6;
+§16.7.5–16.7.9; WS-T4.2). Every execution sees one frontier: a head the frontier at its start, D
+included; a **candidate** none.
+
+- **The implicit summary.** A candidate runs under the implicit summary of its unestablished
+  predecessors, "success, empty delta", so its reads skip D and answer from its own redo, the
+  parent's frozen view, the parent's chain or the base.
+- **Datums.** Each read that one of the last three answers is recorded in its witness log as a
+  datum `(location, word)`: an oop's bits for a pointer-valued location, a unit's contents for a
+  byte or word object (`Tx::with_view` takes the member's witness log). A read its own redo answers
+  records nothing (§16.7.9), and a re-read takes no second datum.
+- **A private `rv`.** Its extensions revalidate its own view only and keep its `rv` private, so a
+  candidate's observations are explained by one state S_rv ⊕ P.
+
+**At its establishment** the acceptor compares every datum with D by the exact word
+(`tm::witness_holds`, D.2 item 2; §16.7.6's observational agreement). An equal value held as
+another object compares unequal, a conservative invalidation; a location D does not hold was
+predicted correctly.
+
+**At its turn**, when the frontier reaches a candidate that still runs, it validates
+(`tm::validate_promotion`, J.3):
+
+1. the family extension, when its `rv` exceeds the family's;
+2. its datums against D, now stable;
+3. its base reads.
+
+Valid, it continues as the head and reads D from its next access on; invalid, it re-executes as the
+head. The verdicts it recorded as a candidate meet D.2's item 3 at its establishment, which is what
+invalidates a candidate that ran on past a preceding position's grant with J.3's parking rule off.
+Datums count against the witness's bound with the verdicts; a candidate whose log is full answers
+`Conflict::Exhausted` and at its turn re-executes as the head, which keeps no datums.
+`tx_families.rs` drives candidates through the view, the datum validation and the promotion, and
+`family_model.rs` holds `tm::witness_holds` to the model's.
+
+#### Transaction-local grants in families
+
+Transaction-local grants know their family (ADR-020 I.1, I.3, I.5, I.7, D.3; WS-A10.1):
+
+- **The family.** A grant is of class `TransactionLocal(age)`, its transaction's. An attempt's
+  start puts its context in that family (`AuthorityContext::enter_transaction`); its commit and
+  rollback take it out.
+- **Verdicts.** Every verdict path — the barrier's slow path, `shared_verdict`, a plan's
+  validation, a structural operation's `Lent` — tells the grant's locality for the executing
+  context. The holder and its delegates are admitted, another execution of the same transaction
+  meets `OwnershipError`, an external one coordinates and waits. Each answers its decider in D.3's
+  order: an independent reason, then external authority, then the family's own grants (the
+  position the grant is held for, or the parent).
+- **The witness.** A closed child's record records every verdict its evaluation takes: the
+  barrier's slow path and a primitive's resolution through the attempt's mode
+  (`AccessMode::record_verdict`, which `Plain` inlines away, the cache-hit path untouched),
+  `SharedStorage` verdicts, the plan checks of an establishment, a store's boundary check under a
+  lease.
+- **Shared storage.** A transaction-local exclusive grant over a storage takes the local form
+  (`EXCLUSIVE_ACTIVE`, orecs left `Unlocked`, returned without a version change), so its holder
+  reads and writes through TL2. Over a shared region's footprint `establish_local_grant` advances
+  the shared epoch (I.7).
+
+**Fairness** is a pending count per footprint in the access queues
+(`QueueKey::Count(PendingKey)`):
+
+- an ordinary waiter's registration holds back every transaction-local establishment over the
+  footprint until its re-executed access has its verdict (the `ReExecute` step runs the
+  instruction itself; a re-issued `Resend` primitive releases it after);
+- a doomed transaction's registration, made with its age, holds back every younger one's until the
+  transaction ends;
+- an establishment held back retries and waits for the count (`RetryWait::Pending`);
+- `pending_regrant` is the sequential regrant rule WS-F4.1 calls.
+
+`tx_grants.rs` drives it under both executors, the harness standing in for the members.
+
+#### The members' plans and their grants
+
+The members' plans get their grants (ADR-020 H.2, H.3, H.5, H.7, I.5, I.6, I.8; WS-A10.2).
+Inside an attempt
+`admit_positions` installs a plan's requests as outside one (`plans::install_requests`, in the
+round that advances the shared epoch for a shared region), but as transaction-local grants of the
+transaction's age held by the invocations:
+
+- each per-position grant records its position for D.3's decider (`set_grant_position`), and a
+  closed child's validation is recorded in its witness (`validate_borrows_recorded`);
+- a request that meets a pending count the transaction does not outrank retries the admitting
+  attempt, which waits for the count (I.5);
+- a member's default allocation lease, created inside its attempt, is marked transaction-local in
+  the fresh-storage table (`set_default_class`), so its fresh storage excludes as an explicit
+  lease's does, with no lease record.
+
+**Holding and returning.** A member holds its position's leases from its materialisation and again
+from each re-execution. Its grants return by the owner at its establishment
+(`return_member_grants`), the operation's at its end, an abandoned operation's after every discard
+(`return_operation_grants`), each return passing `#leaseReturned` in the owner's name. A sequential
+lending's member installs its grant at its start, doomed by an older transaction's pending
+registration or waiting out an ordinary waiter's.
+
+**Returns and temporaries inside an attempt.** `leaseReturn` and `leaseTemporaryFootprints` are
+transactional, with attempt functions:
+
+- a member's return of its own transaction-local lease is deferred (`Attempt::deferred_returns`,
+  its handle written under the undo log), completed at the establishment, undone by a
+  re-execution or a discarded layer;
+- temporary footprints over a lease of the transaction are recorded in the attempt
+  (`Attempt::temporaries`) and die with the execution or layer that made them;
+- over an ordinary lease both refuse with `TransactionEffectError`.
+
+`RuntimeDiagnostics leases` answers the class `#transactionLocal` and the transaction's age as a
+seventh field.
+
+#### Failures of closed children
+
+A closed child's failure lands where its receiving domain lives after the child's abort (ADR-020
+F.2, F.5, F.6, G.4; §19.9: "after a child abort, they belong to the parent transaction"; WS-X2.1):
+
+- **A layer's.** A layer's reservation is allocated at its entry in the enclosing label's chunks,
+  and at its boundary the layer's own label is detached before the export. The description, the
+  reconstruction built after the discard and the reservation delivered under exhaustion thus all
+  lie in the enclosing attempt: an outer abort refuses them as surviving references, and a retry
+  discards them with the rest.
+- **A member's.** A member encodes its failure in its view, for the invoker's domain, under a
+  report label of its own (opened above its label for the encoding, kept in its record until the
+  hand-in, then in its contribution). The establishment of the failure relabels it into the
+  parent's label, and an invalidation or abandonment discards it. A member has no reservation of
+  its own, its aggregate entry falling back to the minimal record.
+- **Arming.** The reservation is armed only when it is delivered: the export answers the tag and
+  the origin in its `Export`, the boundary frame keeps them across a hold, and `deliver_reserved`
+  writes them with the reason and the record, so an export that retries leaves the reservation
+  unarmed.
+- **Forwarding.** `outer` and `pass` of an exception whose handler lies below a layer's boundary
+  are refused inside the layer, as below a transaction's (ADR-019 L.1, D33), and an export's read
+  that cannot join the read set takes F.6's path at every boundary.
+
+### The corpus's transactions
+
+The corpus adopts transactions where a kernel structure updates several cells, with no runtime
+change (ADR-019 H.3, Q.1; WS-C6.1):
+
+- **`SharedDictionary`** runs each update — the bucket's new chain and the count — as one
+  `Transaction atomic:`. It takes its enumerations from one read-only attempt that copies the
+  bucket chains (immutable values) into an Array, whose commit takes no lock (D.5), before it runs
+  any callback outside.
+- **`SharedQueue`** keeps its one-producer, one-consumer protocol byte for byte and gains
+  `AtomicSharedQueue`, a facade that runs the operations of a side of many inside
+  `Transaction atomic:`. The mode is a Symbol in a cell after the two counters, which `on:` reads
+  once, so every process builds the matching facade.
+- **Polling.** A many-consumer `next` on an empty queue polls inside its attempt: the read set
+  records the write counter once (the dedup filter), and the producer's write makes the next
+  re-read's extension fail (D.3), which retries the attempt (B.6).
+- **Nesting.** `Transaction`'s class comment is the corpus's account of nesting, `atomicNested:`
+  and the transaction-compatible collections, and `Collection`'s states §20.12.3's latency
+  consequence.
+
+**The programming-model examples** run these paths as application code would (ADR-020 R.1, S;
+WS-C7.1, WS-C7.2):
+
+- **16–19** run the failure export on domain classes.
+- **4**: a plan lends a slot of the owner's node to each callback, with an allocation lease into
+  its region; a failed callback's insertion and node go with its discard while its siblings'
+  commit.
+- **15** runs `TreeBuilder`'s nested families under default leases and under a one-position
+  collection's explicit root lease; a descendant's unhandled failure discards each level's
+  contribution on the way out.
+- **26** runs §20.13.2's all-at-once disjoint plan, a returned grant and a sequential lending
+  inside a transaction.
+- **24** runs members ahead of their turn: a long-running first invocation is held halfway while
+  the second fails at once.
+- **25** runs one batch under two schedules that establish two different sets of failures,
+  reported in one position order.
+
+In example 24, a watcher task reads the candidate failure in `RuntimeDiagnostics attempts` —
+complete, `#failed`, nothing established — and the failure is established, the third invocation
+cancelled and the aggregate delivered only after the first invocation's establishment, where the
+same invocations outside a transaction are cancelled at once. Examples 24 and 25 force each order
+by a schedule script and skip under a window too small for it (§20.12).
+
+### The provisional-attempts view
+
+The web tools show a transaction in progress only as diagnostics (§4.16.7; ADR-019 N, ADR-020 N,
+ADR-008; WS-E6.1, WS-E7.1):
+
+- **The snapshot.** `diag.attempts` reads one snapshot of `RuntimeDiagnostics attempts` and
+  answers its records generically, through the readers of `diag.grants`, so fields appended later
+  need no change of the tools. No `lifecycle.*` operation shows an attempt.
+- **The Processes view** lists them under *Provisional attempts*, marks the processes of
+  `diag.processes` that run one, and words a waiting shared-storage access in the wait chains with
+  the processes' names, highlighting a cycle through it.
+- **Families.** `RuntimeDiagnostics attempts` lists the members of a closed-child family beside
+  the transactions: a member that runs, one whose candidate outcome is handed in and waits on
+  `#turn` (read from its family's slot), and one that re-executes or abandons. A member names its
+  parent's pid, its position, mode, state, candidate outcome and re-executions.
+- **Counts.** The record of a family's parent carries the family's entry, counted under the
+  family's slot lock and from its atomics; `TxFamily` keeps the invalidations and each position's
+  re-executions for it, off every hot path. Every record also counts its process's
+  transaction-local grants, by holder, from the ledger's live leases, and its open layers.
+- **The tree.** `diag.attempts` answers the records as a tree, which the Processes view draws, a
+  candidate outcome marked provisional until established (§20.12.1). Both selectors answer a
+  process's `String` name as a copy, so that no snapshot reaches into a discarded attempt's chunks.
+
+### Broader Level 0's release
+
+Beside `Tx::commit` and `Tx::commit_with`, `Tx::release_level0` publishes one segment of a chain
+([part 7](#resolution-release-and-recovery)) as ordinary writes (ADR-028 D.3, ADR-019 as amended;
+WS-L2.1):
+
+1. it locks each orec the segment wrote, with the chain's age;
+2. it validates the segment's reads made after the chain's first buffered shared write;
+3. it writes back and releases every orec at an ordinary version, without a tick of the commit
+   clock (`NoTick`'s rule and ADR-006 hook 1's).
+
+A failed step releases what it locked and answers the conflict, and the segment is recovered. The
+release neither allocates nor reaches a safepoint, as a commit does (ADR-019 D.6), and its caller
+compares the code epoch in the same step.
+
+### The stage-5 and stage-6 gates
+
+- **Stage 5.** The stage-5 rows are planned in `conformance/stage5-plan.toml` (docs/conformance.md
+  "Stage 5 plan"). The conformance packages `Conformance-Transactions` and
+  `Conformance-SharedAccess`, additions to five earlier ones, and the Rust row
+  `mt-conformance/tests/tx_rows.rs` hold their tests, every one running (WS-A9.4). The stage-5 gate
+  is one command, `scripts/stage5-gate.sh` (WS-D5's round 2).
+- **Stage 6.** Every stage-6 row passes under both executors, under `MANYTALK_GC_STRESS` and over
+  reference seeds 1..300. The stage-6 gate is one command, `scripts/stage6-gate.sh` (ADR-020 R.6;
+  docs/conformance.md "The stage-6 gate"; WS-D6.2).
+- **Opacity.** `FamilyLitmusTest` holds the family's opacity in the image (R.4): a member, head or
+  candidate, that read `x` before a commit moved `x` and `y` re-executes at its next read of `y`,
+  before it could act on the pair.
 
 ## 6. Syntax, sources, image, the in-image compiler
 
