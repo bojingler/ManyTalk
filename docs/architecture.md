@@ -27,7 +27,12 @@ decisions cited by number (D37, D94) are in [decisions.md](decisions.md); terms 
    [The quiescence handshake](#the-quiescence-handshake) ·
    [Transaction-local grants](#transaction-local-grants) · [The memory model](#the-memory-model) ·
    [Attempt modes](#attempt-modes)
-4. [Processes, scheduler, ledger](#4-processes-scheduler-ledger)
+4. [Processes, scheduler, ledger](#4-processes-scheduler-ledger):
+   [Processes](#processes) · [The scheduler](#the-scheduler) · [The shared heap](#the-shared-heap) ·
+   [Weak references](#weak-references) · [The admission ledger](#the-admission-ledger) ·
+   [Futures, tasks and transfers](#futures-tasks-and-transfers) · [Actors](#actors) ·
+   [Structured execution](#structured-execution) ·
+   [Families inside a transaction](#families-inside-a-transaction)
 5. [Transactions](#5-transactions):
    [What needs conflict detection](#what-needs-conflict-detection) ·
    [Shared locations](#shared-locations) ·
@@ -382,8 +387,7 @@ format:
 | 33 | `variableByteAscii` | the bytes kind with bit 13 set (runtime layout version 9; WS-A11.3) |
 
 - **The weak format** means what the collector's weak policy decides (ADR-023 D.2; WS-W2.1; see
-  [part 4](#4-processes-scheduler-ledger), "Weak references"). An ephemeron is never a value's
-  and never reference-free.
+  [part 4](#weak-references)). An ephemeron is never a value's and never reference-free.
 - **The ASCII kind** marks a completed byte value whose bytes are all ASCII (ADR-021 E.4 b).
   Only completion writes it, in one pass over the bytes (`SharedHeap::complete_value`; ADR-015
   §5.1). Every reader of the format reads it as `Bytes` — the collector, the image, the barrier,
@@ -585,9 +589,8 @@ A trusted writer refuses an object of tag 1, and an object of tag 0 unless the l
 building it. So nothing writes a compiled method or block, its inner objects, a Symbol or a
 read-only literal once the method exists for anyone else (ADR-033 G.4, H.3; WS-FC1).
 
-- The frozen code region (`--gc-frozen-code on`; [part 4](#4-processes-scheduler-ledger), "The
-  shared heap") rests on this rule: it has no store barrier, and a store into it would leave a
-  slot outside its outward list.
+- The frozen code region (`--gc-frozen-code on`; [part 4](#the-frozen-code-region)) rests on this
+  rule: it has no store barrier, and a store into it would leave a slot outside its outward list.
 - Every new writer keeps the rule: a primitive, the in-image compiler's install (which writes the
   method dictionary, never the method), M10's `become:` and save, the JIT's compiled stores.
 - The region verifier's write guard (`frozen-verify`) fails a writer that breaks it; it is a gate
@@ -670,909 +673,1274 @@ instantiation — is compiled once per mode.
 
 ## 4. Processes, scheduler, ledger
 
-*Governing ADRs: ADR-003.* (This part awaits its restructuring.)
+A `Process` is a logical process with a heap-allocated continuation; workers run processes in
+quanta, stop at safepoints for collections and quiescence, and hand processes over only through
+synchronizing hand-overs. One shared heap with a stop-the-world, parallel, moving collector serves
+every worker. The admission ledger reserves every record before acceptance, so settlement never
+allocates. On these rest the facilities: futures and tasks, actors, structured operations with
+their leases, and families of closed children inside transactions.
+[ADR-003](adr/ADR-003-process-scheduler-ledger.md) governs processes, the scheduler and the
+ledger, with ADR-011 (M2's interfaces), ADR-017 (actors), ADR-018 (structured execution), ADR-020
+(families), ADR-023 (weak references) and ADR-032, ADR-033 and ADR-034 (the collector).
 
-A `Process` is a runtime-protected identity object with state, continuation, dynamic bindings,
-process-local storage, cancellation state (`requested`, `reason`, `mask_depth`), pool, base
-priority, trace, authority context, ledger link and transaction slot. Its continuation is a
-heap-allocated segmented logical stack of frames `{method, pc, receiver, temps, operands, home,
-epoch, marker}`; the interpreter is a flat loop and no native frame lives across a logical
-suspension point. A step reads its frame's bytecodes at the place its worker last located them,
-valid until the next round of the handshake, and decodes the instruction inline (slice WS-T0;
-ADR-005's amendment). Migration hands the `Process` to another worker; helping runs another
-process's continuation with that process's authority. `thisContext` is a lazy `ContextRef`.
+### Processes
 
-Cancellation requests are set by capability holders and delivered only at `park()`, explicit
-checks and safepoint polls when `mask_depth == 0`; only the runtime masks, during continuation
+A `Process` is a runtime-protected identity object with:
+
+- state, continuation, dynamic bindings, process-local storage;
+- cancellation state (`requested`, `reason`, `mask_depth`);
+- pool, base priority, trace;
+- authority context, ledger link and transaction slot.
+
+**The continuation** is a heap-allocated segmented logical stack of frames `{method, pc, receiver,
+temps, operands, home, epoch, marker}`. The interpreter is a flat loop, and no native frame lives
+across a logical suspension point. A step reads its frame's bytecodes at the place its worker last
+located them, valid until the next round of the handshake, and decodes the instruction inline
+(WS-T0; ADR-005's amendment). `thisContext` is a lazy `ContextRef`.
+
+**Migration** hands the `Process` to another worker; **helping** runs another process's
+continuation with that process's authority.
+
+**Cancellation** requests are set by capability holders and delivered only at `park()`, explicit
+checks and safepoint polls when `mask_depth == 0`. Only the runtime masks, during continuation
 establishment, publication, authority return and settlement.
+
+### The scheduler
 
 The scheduler runs N workers (default cores − 1) over per-worker deques and a global injection
 queue, with stealing filtered by pool eligibility and three priority bands under weighted
-round-robin. A per-worker `attention` word polled at sends and backward branches stops the
-worker at a safepoint for a collection, a quiescence or a stop. `--reference` replaces this with
-one deterministic seedable worker and named checkpoints. As built in M2 slice 2 (ADR-011 A.2 and
-its implementation notes):
+round-robin. A per-worker `attention` word, polled at sends and backward branches, stops the worker
+at a safepoint for a collection, a quiescence or a stop. `--reference` replaces this with one
+deterministic seedable worker and named checkpoints (ADR-011 A.2 and its implementation notes).
 
-- The deques are mutex-protected band queues; Chase–Lev waits for a measurement that shows the
-  lock (at M2's exit the queue locks took about 1 % of the samples, so it is not adopted).
-- Cancellation reaches a parked target by a wake, not through the attention word. A target parked
-  at a checkpoint — held there under a script, or in `Checkpoint await:` — leaves the hold list or
-  the awaiters where the cancellation is delivered, before its `ensure:` blocks run
-  (`Scheduler::withdraw_checkpoint_waits`; ADR-011's fix notes "WS-K29"); its arrival stays
-  recorded. A join held at `#scopeJoinParked` whose step goes on without arriving there again —
-  the owner's cancellation accepted, the scope settled — leaves the list too; a scope's join that
-  any other wake reaches parks at the hold again.
-- `--reference` stays the default.
-- `--parallel`/`--workers N` select the parallel executor, and with it the JIT, on by default
-  since slice WS-J5a (ADR-036 F; `--jit off` the opt-out). On Windows the default is one processor
-  group's processors less one, and Windows places the workers at every count: the administrator's
-  decision D123 (`session::WORKER_DEFAULT`; ADR-024's section "Windows' processor groups for the
-  workers", slice WS-N5). Only the measuring build `worker-groups` gives each worker a whole group,
-  the groups' shares proportional to their processors (`mt_platform::WorkerPlacement`).
-- Sleeps end on the scheduler's clock (`mt_sched::Clock`, ADR-011 notes "WS-K3"). The parallel
+#### Executors and workers
+
+- **`--reference`** stays the default.
+- **`--parallel`/`--workers N`** select the parallel executor, and with it the JIT, on by default
+  (ADR-036 F; WS-J5a; `--jit off` the opt-out).
+- **On Windows** the default is one processor group's processors less one, and Windows places the
+  workers at every count (D123; `session::WORKER_DEFAULT`; ADR-024's section "Windows' processor
+  groups for the workers"; WS-N5). Only the measuring build `worker-groups` gives each worker a
+  whole group, the groups' shares proportional to their processors
+  (`mt_platform::WorkerPlacement`).
+- **The deques** are mutex-protected band queues. Chase–Lev waits for a measurement that shows the
+  lock: at M2's exit the queue locks took about 1 % of the samples.
+
+#### The levers for short futures
+
+The parallel scheduler's levers for short futures (ADR-011, "Implementation notes (M2 exit)"):
+
+| Lever | What it does |
+|---|---|
+| batch stealing | a thief takes the front half of a victim's deque in one steal |
+| spawning into idle workers | into a polling idle worker's deque, or the pool's injection queue |
+| idle workers | an idle worker polls for a few tens of µs, then sleeps until a push wakes it |
+| global locks | the slot table is sharded; no shared lock remains on the allocation fast path |
+| base priority | `Task priority:` changes a child's band wherever the child is (§6.2, §8.11.6) |
+| pools | `--secondary-pool N` adds a second pool with workers of its own (§6.6) |
+
+- A push wakes one sleeping worker.
+- The ledger's child records live in 16 shards with atomic admission.
+- Children inherit their creator's band.
+- A task reaches the second pool by `Task execute:on: #secondary`.
+
+#### Clocks, deadlocks and parked targets
+
+- **Sleeps** end on the scheduler's clock (`mt_sched::Clock`; ADR-011 notes "WS-K3"). The parallel
   executor's clock is the monotonic one. The reference executor's is a virtual clock under
-  `manytalk test` and the boot phase: it jumps to the earliest deadline once nothing is runnable
-  and no service operation is pending, so a test's sleeps replay with its seed. Under `manytalk
-  run` and `manytalk serve` it is the monotonic clock, and its idle wait ends at the earliest
-  deadline.
-- A deadlock is reported only while no service operation is pending, and an operation stays
-  pending until its completion, handed over on a thread of the blocking-service pool (§27.1), has
-  queued its process (`Scheduler::service_completed`; ADR-011 notes "WS-K4"). Only the operations
-  a process parks on are handed over: a synchronous one, which its worker waits for itself,
-  bypasses the pool's waker (ADR-011 notes "WS-K6").
+  `manytalk test` and the boot phase: it jumps to the earliest deadline once nothing is runnable and
+  no service operation is pending, so a test's sleeps replay with its seed. Under `manytalk run` and
+  `manytalk serve` it is the monotonic clock, and its idle wait ends at the earliest deadline.
+- **Deadlocks** are reported only while no service operation is pending. An operation stays pending
+  until its completion, handed over on a thread of the blocking-service pool (§27.1), has queued
+  its process (`Scheduler::service_completed`; ADR-011 notes "WS-K4"). Only the operations a
+  process parks on are handed over: a synchronous one, which its worker waits for itself, bypasses
+  the pool's waker (ADR-011 notes "WS-K6").
+- **Cancelling a parked target** is a wake, not the attention word. A target parked at a
+  checkpoint — held there under a script, or in `Checkpoint await:` — leaves the hold list or the
+  awaiters where the cancellation is delivered, before its `ensure:` blocks run
+  (`Scheduler::withdraw_checkpoint_waits`; ADR-011's fix notes "WS-K29"); its arrival stays
+  recorded.
+- **A held join.** A join held at `#scopeJoinParked` whose step goes on without arriving there again
+  — the owner's cancellation accepted, the scope settled — leaves the list too; a scope's join that
+  any other wake reaches parks at the hold again.
 
-At M2's exit (ADR-011, "Implementation notes (M2 exit)") the parallel scheduler gained the
-levers that short futures need:
+#### Hand-overs, shared state and code modification
 
-- *Batch stealing.* A thief takes the front half of a victim's deque in one steal.
-- *Spawning into idle workers.* A spawn goes into the deque of a polling idle worker, or into the
-  pool's injection queue.
-- *Idle workers.* An idle worker polls for a few tens of microseconds, then sleeps on its own
-  thread until a push wakes it — one worker per push.
-- *Global locks.* The slot table is sharded, the ledger's child records live in 16 shards
-  with atomic admission, and no shared lock remains on the allocation fast path.
-- *Base priority.* `Task priority:` changes a child's band wherever the child is, and children
-  inherit their creator's band (§6.2, §8.11.6).
-- *Pools.* `--secondary-pool N` adds a second pool with workers of its own (`Task execute:on:
-  #secondary`, §6.6).
+- **Hand-overs.** Owned words are plain relaxed atomics with no fence (ADR-015). Every movement of a
+  process or of authority between workers is a synchronizing hand-over: the scheduler's slot and
+  queue mutexes, the round's acknowledge and release, the ledger's locks, the service queue.
+  ADR-011's slice-2 notes list each with its ordering.
+- **Shared state.** State every worker must see lives in the session's `World` (code epoch,
+  outcomes, fault scope) and in `SharedTables` (`RwLock<AuthorityTables>`). Facility handles are
+  published with release/acquire ordering: settlement writes `STATE` last, and observers read it
+  first.
+- **The symbol table** is read and changed under the heap's symbol lock
+  (`SharedHeap::symbols_lock`), which the interpreter's interning and the live compiler's share; a
+  full table grows by a copy made and installed in one critical section. It is weak: every copy, a
+  collection's and an image load's, drops a Symbol nothing else reaches and compacts the table in
+  its order (ADR-023 D.3; WS-W2.3).
+- **Code modification.** The code-modification world stop (ADR-015 H7) covers method installation
+  and removal, `Smalltalk at:put:`, the publication of a value class declared at run time (its
+  superclass's `SUBCLASSES` and the class table) and the sealing of bindings.
 
-*A concurrent collector was designed (ADR-030, parked by D84 beside an alternative, ADR-030A,
-parked by D93; the collector work stream R, not built): beside the stop-the-world collector
-described below, a non-moving one with a level one in an execution context and a global, partial
-level two, recycling garbage in place, the forced collection the only stop. The administrator chose
-parallel copying alone instead (D93; ADR-032, decided by D94): one stop-the-world collector whose
-copy the stopped workers and the heap's copy threads run together, built since slice WS-R1P.1
-("Rounds" below), under ADR-032 E's heap rule and ceiling since slice WS-R1P.3, released as
-ManyTalk 0.4. Zoning by age and by provenance (ADR-033) is designed, Proposed, its prototypes read
-on a branch that never merges, and not built; its stage C, the frozen code region, is built (the
-administrator's decisions D135 and D136; slices WS-FC1 onwards, "The frozen code region" below) and
-released as ManyTalk 0.6 (H.3), on by default; sliding compaction (ADR-034) is built by slices
-WS-RC0 to WS-RC4, `--gc-compact auto` the default since WS-RC2, and released as ManyTalk 0.5
-(F.3); both come before the JIT's design round (the administrator's decisions D99 and D102; the
-engine plan's rows RZ and RC).*
+### The shared heap
 
-**The shared heap (M2 slice 2).** One `SharedHeap` serves every worker:
+One `SharedHeap` serves every worker. Its collector is one stop-the-world collector whose copy the
+stopped workers and the heap's copy threads run together (D93; ADR-032, decided by D94; WS-R1P.1;
+ManyTalk 0.4), under ADR-032 E's heap rule and ceiling (WS-R1P.3). Sliding compaction (ADR-034;
+WS-RC0 to WS-RC4; ManyTalk 0.5, F.3) and the frozen code region (ADR-033 stage C; D135, D136;
+WS-FC1 onwards; ManyTalk 0.6, H.3) are built and on by default; both came before the JIT's design
+round (D99, D102; the engine plan's rows RZ and RC).
 
-- *Semispaces.* Two semispaces of atomic words are reserved at their maximum size, so a word
-  never moves and every access is a single-word atomic (§3.2); their virtual bases lie
-  `SPACE_STRIDE`, 4 TiB, apart since slice WS-R1P.3 (ADR-032 E.9), and a session's heap reserves
-  its ceiling per semispace (below), a refused reservation answered, never an abort. On macOS and
-  Linux each semispace is a fresh anonymous mapping (`mt_platform::Mapping`: `mmap` and `munmap`,
-  the administrator's decision D130; slice WS-K30), backed as its pages are touched and returned
-  whole when the heap is dropped, so that a heap made after another pays the first touch of what
-  it touches alone (the allocator's zeroed allocation before it, whose freed block macOS's
-  allocator cleared whole for the next heap); the loader's from-space, which the image is decoded
-  into and copied from once, is one too, and the heap's other blocks (the class table among them)
-  stay the allocator's. On Windows the semispaces are the reservation described above; shared
-  cells and region 0 (`var` class variables, class-side cells, region-0 objects) run the versioned
-  protocol over their orecs, every access of it SeqCst (§3.3; ADR-019 D.2, since WS-T2.2 for
-  region 0).
-- *Worker handles.* Each worker holds a `Heap` handle with its own TLAB, attempt chunks,
+**Designed, not built** (the collector work stream R): a concurrent collector (ADR-030, parked by
+D84) — a non-moving one with a level one in an execution context and a global, partial level two,
+recycling garbage in place, the forced collection the only stop — and its alternative, concurrent
+marking (ADR-030A, parked by D93). Zoning by age and by provenance (ADR-033) is Proposed, its
+prototypes read on a branch that never merges; only its stage C, the frozen code region, is built.
+
+#### Semispaces, handles and the store site
+
+- **Semispaces.** Two semispaces of atomic words are reserved at their maximum size, so a word never
+  moves and every access is a single-word atomic (§3.2). Their virtual bases lie `SPACE_STRIDE`,
+  4 TiB, apart (ADR-032 E.9; WS-R1P.3), and a session's heap reserves its ceiling per semispace
+  ([below](#the-heap-rule-and-the-ceiling)); a refused reservation is answered, never an abort.
+- **Mappings on macOS and Linux.** Each semispace is a fresh anonymous mapping
+  (`mt_platform::Mapping`: `mmap` and `munmap`; D130; WS-K30), backed as its pages are touched and
+  returned whole when the heap is dropped, so that a heap made after another pays the first touch
+  of what it touches alone. The loader's from-space, which the image is decoded into and copied from
+  once, is one too; the heap's other blocks (the class table among them) stay the allocator's.
+- **On Windows** the semispaces are the reservation of [part 1](#the-heap-on-windows).
+- **Shared cells and region 0** (`var` class variables, class-side cells, region-0 objects) run the
+  versioned protocol over their orecs, every access of it SeqCst (§3.3; ADR-019 D.2; WS-T2.2 for
+  region 0; [part 5](#shared-locations)).
+- **Worker handles.** Each worker holds a `Heap` handle with its own TLAB, attempt chunks,
   identity-hash stream and ID block.
-- *The store site* (ADR-033 B; the administrator's decision D101; slice WS-Z0). Every store of an
-  oop slot passes one function, `SharedHeap::store_site`, which the three physical stores call —
-  `set_slot`, `set_slot_seqcst` and a `compare_exchange_slot` that takes —, and through them the
-  interpreter's, the primitives', the shared protocol's, a commit's and a rollback's stores. It is
-  the contract a young zone's check and a concurrent marker's half would fill and the JIT takes
-  (B.9), shipped as a no-op: its body is behind features no shipped build enables (the census's
-  store hook, and `barrier-verify`, the test in `scripts/check.sh` that no store bypasses it), so
-  the shipped machine code is the same as before it.
-- *Rounds.* An allocation that finds the space above the threshold leads a round of the
-  safepoint handshake (`mt_heap::handshake`). The leader sets every other worker's attention
-  word and waits until each slot is `PARKED` (or takes an `IDLE` slot to `HELD`). It then copies
-  the live graph, tracing the roots the parked workers *lent* in place, and releases the round;
-  since slice WS-A12.3 the copy also takes the **tag census** the heap's collection hooks ask for
+
+**The store site** (ADR-033 B; D101; WS-Z0). Every store of an oop slot passes one function,
+`SharedHeap::store_site`, which the three physical stores call — `set_slot`, `set_slot_seqcst` and
+a `compare_exchange_slot` that takes — and through them the interpreter's, the primitives', the
+shared protocol's, a commit's and a rollback's stores. It is the contract that a young zone's check
+and a concurrent marker's half would fill and that the JIT takes (B.9). It ships as a no-op: its
+body is behind features no shipped build enables (the census's store hook, and `barrier-verify`,
+the test in `scripts/check.sh` that no store bypasses it), so the shipped machine code is the same
+as without it.
+
+#### Collection rounds
+
+An allocation that finds the space above the threshold leads a round of the safepoint handshake
+(`mt_heap::handshake`):
+
+1. the leader sets every other worker's attention word;
+2. it waits until each slot is `PARKED`, or takes an `IDLE` slot to `HELD`;
+3. it copies the live graph, tracing the roots the parked workers *lent* in place;
+4. it releases the round.
+
+- **The tag census.** The copy also takes the tag census the heap's collection hooks ask for
   (`mt_heap::CollectionHooks`: every survivor's tag noted where the copy reads its header, the
-  authority tables reading the bitmap before the release; ADR-022 J row 5, section 3).
-  Every wait of a round spins 256 looks and then yields its thread between looks, never sleeping,
-  so a worker the system has descheduled gets a core back (ADR-011 amendment at M4's close).
-  Authority quiescence is the same round without a copy. A code modification
-  (§28.3) rewrites its method dictionary or the globals table inside such a round (a *world
-  stop*, ADR-015 H7).
-- *The copy, parallel* (ADR-032 A to C; slice WS-R1P.1, the administrator's decision D94). Since
-  slice WS-R1P.1 the copy is `mt_heap`'s `gc_par`: the leader offers a collection's seats — k − 1
-  for k copying threads, chosen per collection since slice WS-R1P.4 (the count-up, below) —
-  through the heap's job slot.
-  The stopped workers take them first, a parked one from its safepoint's spin and a held idle one
-  from its managed wait, whose thread the leader unparks; then the heap's **copy threads**,
-  parked between collections — made by the count-up at the session's start (below), or under
-  `--gc-threads` after the round of the first collection past 32 MiB live — and woken by the
-  leader before it waits for the workers to park. The copy never waits for a
-  seat, so under the reference executor, whose only worker leads, the copy threads are its
-  helpers. Threads claim objects by a compare-and-swap of their header, scan from private
-  stacks, hand work to idle threads through donation deques, and end each scan phase on one
-  busy count; an attempt label's open chunk is shared by the threads, so its ranges stay as few
-  as the serial copy's. Only the stops change: allocation, stores and the safepoint poll are as
-  they were (A.1). The threshold, the TLAB size and `RuntimeDiagnostics collections`'
-  `lastLiveWords` read the words the copy counted, not the to-space's top with its chunk
-  tails, so a collection falls at the same word of a program at any thread count (C.3). An
-  image's save and its load copy at one thread, the same code with no helper, so a heap and its
-  restored image lay their objects out alike; so does every collection under the reference
-  executor with a Level 0 form, whose candidacy reads the method cache, direct-mapped by the
-  selector's address until 0.6.0, so that only one layout makes a seed repeat (ADR-032 question 2's
-  scope as amended on 2026-11-12); since 0.7.0 the cache chooses a set by the selector's identity
-  hash, two ways a set, so which entries it holds no longer follows where objects lie (ADR-026 B.5
-  as amended, D153). The serial copy that came before, `Copier`, stays
-  in the tests as the oracle the copy is checked against and is no longer shipped: since slice
-  WS-R1P.2 Windows' reservation arm runs the same parallel copy, each copying thread reading the
-  to-space through a view of its own (ADR-032 F item 4). Since slice WS-RC0 the tests and the
-  never-shipped build `heap-verify` run a heap verifier after every collection, and hold the
-  layout oracle of sliding compaction (ADR-034 E.4; `mt_heap::slide_oracle`): a serial compaction
-  in place, the roots visited twice in its stop and the two visits' records compared, the
-  survivors slid down in address order, whose heap ADR-034's parallel compaction must equal.
-- *Sliding compaction* (ADR-034 A, B.1; slice WS-RC1; `mt_heap::compact`). Under `--gc-compact
-  always` every full and requested collection compacts the active semispace in place, in the
-  copy's round and on its job, its stopped workers and copy threads helping: a parallel mark into a
-  bitmap of live words (an object claimed by an atomic or of its first word's bit, a deferred
-  ephemeron key's header settled at its claim, bounded marking stacks with a rescan after an
-  overflow), a summary that gives each region of 2 048 words its destination by a prefix sum and
-  each block of 64 its offset, so that new(A) is three loads and a popcount with no forwarding
-  word, the roots visited twice in the stop — to mark, then to rewrite, their records compared in
-  every build —, and the regions slid in the order their waits allow, each object's references
-  rewritten as it moves; the dense prefix below the first dead word moves nothing. **Shadow
-  slides** (ADR-034 A.4 as amended; the administrator's decision D132; slice WS-RC6) bound the
-  chains of those waits: the plan, one sweep, makes a region whose chain would pass 256 regions a
-  shadow where its write range fits two regions; a thread with no other work takes it, lowest
-  first, with a buffer of the shadow pool — a buffer of two regions for each copy thread the heap
-  may run with (the start's count or the machine's most for a run-time setting, whichever is
-  more), at most a 128th of its memory, made and counted with the side tables —, slides it
-  into the buffer, waiting for none, and once its own waits are done copies it back and returns
-  the buffer; a shadow whose waits end first slides in place. The cap bounds the plan's chains;
-  the pool's buffer a thread bounds the run's, about n ÷ T + 256 regions for n regions slid at T
-  threads, where too few buffers would leave about n ÷ (B + 1). So a heap that slides nearly
-  whole no longer waits in one chain, and the layout is unchanged; regions of objects larger than
-  two regions are never shadowed and still chain. The survivors
-  lie from the base in address order with no gap, the layout oracle's at any thread count, and the
-  collections fall where the copy's fall; the side tables, 2.2 % of the semispace, are made at the
-  first compaction. An image's save copies. **When it runs** (ADR-034 B, C; slice WS-RC2):
-  `--gc-compact auto`, the default, compacts the full collections whose copy would not fit under the
-  ceiling — B.2's test at the collection's start in touched pages: the active semispace's, the
-  larger of the idle one's and the carved words with the copy's tails, and the side tables' —, under
-  a threshold bounded from the start by C′, the ceiling less the side tables, about 0.978 of it
-  (the administrator's decision D116; slice WS-RC2d), so that a heap whose live words pass about a
-  quarter of the ceiling compacts at E's floor of twice them instead of collecting more often. A
-  heap copies while its threshold stays within the copying bound (half the ceiling less the
-  chunks' tails, an open label's chunk among them), its pages ADR-032's; the pause that places
-  E's threshold, or the live words and the leading request, past it **switches** the heap's pages
-  — the idle semispace's given back in every pause while the heap compacts, the side tables kept —
-  and a full collection that copies with E's threshold and its request back within the copying
-  bound **returns**; the side tables are given back on the return and whenever a collection leaves
-  the heap copying, and where they are refused the collection copies within its reservation, its
-  round at the copying bound. `never` keeps the copy under half the ceiling, `always` compacts
-  every full collection under C′; `RuntimeDiagnostics collectGarbageCompacting` compacts on
-  request and gives the idle semispace's pages, the active one's above the threshold and the side
-  tables' back, and `RuntimeDiagnostics compactions` reports the compactions (B.4). Since slice
-  WS-E10.2 the setting, and the copy threads' count, change while the session runs
-  (`RuntimeDiagnostics compactionSetting:` and `copyThreads:`, the web tools' System reporter):
-  each is kept in force beside the heap rule, changed inside a world stop and read by the next
-  collection from its start (`mt_heap::WorldStop::set_compaction`, `set_copy_threads`; ADR-034
-  B.1 and ADR-032 B, D.4 as amended).
-- *The frozen code region* (ADR-033 stage C, G.1 to G.8, H; the administrator's decisions D133,
-  D135, D136; slice WS-FC1; `mt_heap::frozen`). Under `--gc-frozen-code on` (or
-  `MANYTALK_GC_FROZEN_CODE=on`; on by default since slice WS-FC4) a session's load runs G.1's
-  rule over the saved words — every compiled method and block, their inner objects and read-only
-  literals that are no binding, every Symbol, `nil`, `true`, `false` and every completed value:
-  about 13 MiB of the kernel image's 13.9, 94.8 % — and lays the selection out at `base +
-  2·SPACE_STRIDE`, a mapping of exactly its words (`mt_platform::Mapping`) filled once, each
-  selected object's from-space header forwarding there so that the load's copy answers it at its
-  region address. No collection copies, marks or traces the region, requested ones and compactions
-  included: wherever the collector meets a reference it first asks whether it lies in the region's
-  stride (`space::in_region_range`, a precise range) and leaves it as it is — found by masking a
-  semispace's base down to `2·SPACE_STRIDE`, so a heap that forms the region has its base aligned
-  so, as the default base is, and no heap's semispace reaches past that boundary (both asserted; the
-  review of slice WS-FC1, m1). The region's slots that refer out of it — the methods' `CLASS` slots
-  and the bindings, about 19 500 on the kernel image — form the **outward list**, made at the load
-  and roots of every collection: the copy forwards them and stores the new address back (the
-  collector's own store, inside the stop), the compaction marks and rewrites them. A referent or key
-  in the region counts as reached, a Symbol in it is kept, its objects' `IdTable` entries are
-  carried over unchanged. Nothing else stores into it (G.4: "The rule for future writers" above), so
-  it needs no barrier and the list changes only at a re-form. `locate` masks four spaces
-  (`SharedHeap` declared `repr(C)` so that `active` stays within an acquire load's reach) and the
-  count-up's scratch heap lies four strides up, whether a session forms the region or not. The heap
-  rule's floor counts the region's words with the live ones, so that collections fall where they
-  fall without it; a ceiling and a fixed heap count them once, B.2's test and `never`'s twice-live
-  check on the ceiling less them, as they stand (G.2). Code compiled after the load lives in the
-  ordinary heap until a re-form folds it in. A replaced method stays in the region as floating
-  garbage, bounded by the region's words (G.6); **what only dead region code names** — a removed
-  global's value, a class no table names — stays reached through the outward list (the review's m3;
-  read as none on G.6's workloads) until a re-form or the next load. **The re-form** (G.7, H.9; the
-  administrator's decision D136; slice WS-FC3; `mt_heap::reform`), asked by `RuntimeDiagnostics
-  collectCodeGarbage` or tried under a ceiling where an estimate of the region's garbage — the words
-  of the region's methods replaced or removed at an install since — covers the copy's shortfall in
-  B.2's test, runs in one stop before the collection's copy: a full mark from the roots at the
-  collection's threads (the leader and the helpers that take the seats of the heap's job slot), the
-  region traced and the outward list no root, every object that holds oops traced strongly but the
-  symbol table's array (so the mark is a superset of what the copy reaches); the fold-in's
-  selection, G.1's rule run from the methods the class table's method dictionaries hold over the
-  marked semispace (never a binding, an object of a tag above 1 or an open attempt's), what fits the
-  reservation; the region's slide by ADR-034 A.3's formula over its range (64-word blocks, a dense
-  prefix) in A.4's one-thread order; the selection copied above the slid top, its semispace headers
-  forwarding there; then the copy, its `fwd`, batched claims, weak pass and symbol table mapping
-  every reference into the region through the slide (`Region::map`, held for that copy alone), its
-  roots the new region's slots that refer out of it. After it the `IdTable`'s region entries at
-  their new keys, the outward list remade, the floor and the bounds on the region's new words, the
-  pages above its new top given back. Under a ceiling the copy must pass B.2's test with the
-  region's garbage counted, else the re-form is declined and the collection runs as it would have.
-  The region is reserved at four times its load's words, at least 64 MiB of address space; a fold-in
-  past it folds what fits. A heap with the region does not save (`ImageError::FrozenRegion`, G.5):
-  only `manytalk build` saves, from a heap no load gave a region, and a running image's save, which
-  would thaw it, is M10's. `RuntimeDiagnostics frozenCode` reads the region (`{ setting. words.
-  objects. outwardSlots. formMillis. loadMillis. reforms. declined. reclaimedWords. foldedWords.
-  lastReform }`: the region's own cost at the load, the whole load's time, the re-forms);
-  `collections`, `heap` and `compactions` count the semispaces alone. On Windows since slice WS-FC2
-  the region is a reservation of its own on the reservation arm, committed up to its words as the
-  load and each re-form's fold fill it and given back above a re-form's new top, its commit counted
-  once in the heap's commit charge under the ceiling (ADR-024 B.6, ADR-034 C.6; D124, D125).
-  The measuring build `frozen-knobs` reports the region (`MANYTALK_FROZEN_REPORT`; the floor's
+  authority tables reading the bitmap before the release; ADR-022 J row 5; WS-A12.3;
+  [part 3](#the-authority-tables-and-the-tag-budget)).
+- **Waiting.** Every wait of a round spins 256 looks and then yields its thread between looks,
+  never sleeping, so a worker the system has descheduled gets a core back (ADR-011 amendment at
+  M4's close).
+- **Other rounds.** Authority quiescence is the same round without a copy. A code modification
+  (§28.3) rewrites its method dictionary or the globals table inside such a round, a *world stop*
+  (ADR-015 H7).
+
+#### The parallel copy
+
+The copy is `mt_heap`'s `gc_par` (ADR-032 A to C; D94; WS-R1P.1). The leader offers a collection's
+seats — k − 1 for k copying threads, chosen per collection by the count-up
+([below](#the-count-up); WS-R1P.4) — through the heap's job slot:
+
+- **Seats.** The stopped workers take them first, a parked one from its safepoint's spin and a held
+  idle one from its managed wait, whose thread the leader unparks. Then come the heap's **copy
+  threads**, parked between collections and woken by the leader before it waits for the workers to
+  park. The count-up makes them at the session's start, or `--gc-threads` after the round of the
+  first collection past 32 MiB live.
+- **No waiting for seats.** The copy never waits for a seat, so under the reference executor, whose
+  only worker leads, the copy threads are its helpers.
+- **Work.** Threads claim objects by a compare-and-swap of their header, scan from private stacks,
+  hand work to idle threads through donation deques, and end each scan phase on one busy count. An
+  attempt label's open chunk is shared by the threads, so its ranges stay as few as the serial
+  copy's.
+- **Only the stops change.** Allocation, stores and the safepoint poll are as without it (A.1).
+- **Where collections fall.** The threshold, the TLAB size and `RuntimeDiagnostics collections`'
+  `lastLiveWords` read the words the copy counted, not the to-space's top with its chunk tails, so
+  a collection falls at the same word of a program at any thread count (C.3).
+
+**One-thread copies.** An image's save and its load copy at one thread, the same code with no
+helper, so a heap and its restored image lay their objects out alike. So does every collection
+under the reference executor with a Level 0 form, whose candidacy reads the method cache (ADR-032
+question 2's scope as amended on 2026-11-12). The method cache chooses a set by the selector's
+identity hash, two ways a set, so which entries it holds does not follow where objects lie (ADR-026
+B.5 as amended, D153; since 0.7.0).
+
+**Oracles and verifiers:**
+
+- the serial copy, `Copier`, stays in the tests as the oracle the copy is checked against and is
+  not shipped; Windows' reservation arm runs the same parallel copy, each copying thread reading the
+  to-space through a view of its own (ADR-032 F item 4; WS-R1P.2);
+- the tests and the never-shipped build `heap-verify` run a heap verifier after every collection
+  (WS-RC0);
+- they hold the layout oracle of sliding compaction (ADR-034 E.4; `mt_heap::slide_oracle`): a
+  serial compaction in place, the roots visited twice in its stop and the two visits' records
+  compared, the survivors slid down in address order, whose heap ADR-034's parallel compaction must
+  equal.
+
+#### Sliding compaction
+
+Under `--gc-compact always` every full and requested collection compacts the active semispace in
+place, in the copy's round and on its job, its stopped workers and copy threads helping (ADR-034 A,
+B.1; WS-RC1; `mt_heap::compact`):
+
+1. **a parallel mark** into a bitmap of live words: an object claimed by an atomic or of its first
+   word's bit, a deferred ephemeron key's header settled at its claim, bounded marking stacks with
+   a rescan after an overflow;
+2. **a summary** that gives each region of 2 048 words its destination by a prefix sum and each
+   block of 64 its offset, so that new(A) is three loads and a popcount, with no forwarding word;
+3. **the roots visited twice** in the stop — to mark, then to rewrite — their records compared in
+   every build;
+4. **the slide**: the regions slid in the order their waits allow, each object's references
+   rewritten as it moves; the dense prefix below the first dead word moves nothing.
+
+The survivors lie from the base in address order with no gap, the layout oracle's at any thread
+count, and the collections fall where the copy's fall. The side tables, 2.2 % of the semispace, are
+made at the first compaction. An image's save copies.
+
+**Shadow slides** bound the chains of those waits (ADR-034 A.4 as amended; D132; WS-RC6):
+
+- **The plan**, one sweep, makes a region whose chain would pass 256 regions a shadow where its
+  write range fits two regions.
+- **The shadow pool** holds a buffer of two regions for each copy thread the heap may run with (the
+  start's count or the machine's most for a run-time setting, whichever is more), at most a 128th
+  of its memory, made and counted with the side tables.
+- **Sliding a shadow.** A thread with no other work takes a shadow, lowest first, with a buffer of
+  the pool, slides it into the buffer waiting for none, and once its own waits are done copies it
+  back and returns the buffer. A shadow whose waits end first slides in place.
+- **Bounds.** The cap bounds the plan's chains; the pool's buffer a thread bounds the run's, about
+  n ÷ T + 256 regions for n regions slid at T threads, where too few buffers would leave about
+  n ÷ (B + 1). A heap that slides nearly whole no longer waits in one chain, and the layout is
+  unchanged. Regions of objects larger than two regions are never shadowed and still chain.
+
+#### When the heap compacts
+
+`--gc-compact` decides when the heap compacts (ADR-034 B, C; WS-RC2):
+
+| Setting | Behaviour |
+|---|---|
+| `auto` (the default) | compacts the full collections whose copy would not fit under the ceiling |
+| `never` | keeps the copy under half the ceiling |
+| `always` | compacts every full collection under C′ |
+
+- **`--gc-compact auto`'s test** is B.2's, at the collection's start, in touched pages: the active
+  semispace's, the larger of the idle one's and the carved words with the copy's tails, and the side
+  tables'.
+- **C′** is the ceiling less the side tables, about 0.978 of it. The threshold under `auto` is
+  bounded by C′ from the start (D116; WS-RC2d), so that a heap whose live words pass about a
+  quarter of the ceiling compacts at E's floor of twice them instead of collecting more often.
+- **Copying, switching, returning.** A heap copies while its threshold stays within the copying
+  bound (half the ceiling less the chunks' tails, an open label's chunk among them), its pages
+  ADR-032's. The pause that places E's threshold, or the live words and the leading request, past
+  it **switches** the heap's pages: the idle semispace's are given back in every pause while the
+  heap compacts, the side tables kept. A full collection that copies with E's threshold and its
+  request back within the copying bound **returns**.
+- **Side tables.** They are given back on the return and whenever a collection leaves the heap
+  copying. Where they are refused, the collection copies within its reservation, its round at the
+  copying bound.
+
+**On request and at run time:**
+
+- `RuntimeDiagnostics collectGarbageCompacting` compacts on request and gives the idle semispace's
+  pages, the active one's above the threshold and the side tables' back;
+  `RuntimeDiagnostics compactions` reports the compactions (B.4).
+- The setting and the copy threads' count change while the session runs
+  (`RuntimeDiagnostics compactionSetting:` and `copyThreads:`, the web tools' System reporter;
+  WS-E10.2). Each is kept in force beside the heap rule, changed inside a world stop and read by
+  the next collection from its start (`mt_heap::WorldStop::set_compaction`, `set_copy_threads`;
+  ADR-034 B.1 and ADR-032 B, D.4 as amended).
+
+#### The frozen code region
+
+Under `--gc-frozen-code on` (or `MANYTALK_GC_FROZEN_CODE=on`; on by default since WS-FC4) a
+session's load lays the code out in a region no collection touches (ADR-033 stage C, G.1 to G.8, H;
+D133, D135, D136; WS-FC1; `mt_heap::frozen`):
+
+- **Selection.** The load runs G.1's rule over the saved words: every compiled method and block,
+  their inner objects and read-only literals that are no binding, every Symbol, `nil`, `true`,
+  `false` and every completed value — about 13 MiB of the kernel image's 13.9, 94.8 %.
+- **Placement.** It lays the selection out at `base + 2·SPACE_STRIDE`, a mapping of exactly its
+  words (`mt_platform::Mapping`) filled once, each selected object's from-space header forwarding
+  there, so that the load's copy answers it at its region address.
+- **Untouched.** No collection copies, marks or traces the region, requested ones and compactions
+  included. Wherever the collector meets a reference it first asks whether it lies in the region's
+  stride (`space::in_region_range`, a precise range) and leaves it as it is.
+- **Alignment.** The stride is found by masking a semispace's base down to `2·SPACE_STRIDE`, so a
+  heap that forms the region has its base aligned so, as the default base is, and no heap's
+  semispace reaches past that boundary (both asserted; the review of WS-FC1, m1).
+
+**The outward list.** The region's slots that refer out of it — the methods' `CLASS` slots and the
+bindings, about 19 500 on the kernel image — form the outward list, made at the load and roots of
+every collection. The copy forwards them and stores the new address back (the collector's own
+store, inside the stop); the compaction marks and rewrites them.
+
+- **Reachability.** A referent or key in the region counts as reached, a Symbol in it is kept, and
+  its objects' `IdTable` entries are carried over unchanged.
+- **No barrier.** Nothing else stores into it (G.4; [part 3](#the-rule-for-future-writers)), so
+  it needs no barrier and the list changes only at a re-form.
+- **`locate`** masks four spaces (`SharedHeap` declared `repr(C)` so that `active` stays within an
+  acquire load's reach), and the count-up's scratch heap lies four strides up, whether a session
+  forms the region or not.
+- **The heap rule's floor** counts the region's words with the live ones, so that collections fall
+  where they fall without it. A ceiling and a fixed heap count them once, B.2's test and `never`'s
+  twice-live check on the ceiling less them, as they stand (G.2).
+
+**Garbage in the region.** Code compiled after the load lives in the ordinary heap until a re-form
+folds it in. A replaced method stays in the region as floating garbage, bounded by the region's
+words (G.6). **What only dead region code names** — a removed global's value, a class no table
+names — stays reached through the outward list until a re-form or the next load (the review's m3;
+read as none on G.6's workloads).
+
+#### The re-form
+
+`RuntimeDiagnostics collectCodeGarbage` asks for a re-form, and a collection under a ceiling tries
+one where an estimate of the region's garbage — the words of the region's methods replaced or
+removed at an install since — covers the copy's shortfall in B.2's test (G.7, H.9; D136; WS-FC3;
+`mt_heap::reform`). It runs in one stop before the collection's copy:
+
+1. **a full mark** from the roots at the collection's threads (the leader and the helpers that take
+   the seats of the heap's job slot), the region traced and the outward list no root, every object
+   that holds oops traced strongly but the symbol table's array, so that the mark is a superset of
+   what the copy reaches;
+2. **the fold-in's selection**: G.1's rule run from the methods the class table's method
+   dictionaries hold over the marked semispace (never a binding, an object of a tag above 1 or an
+   open attempt's), what fits the reservation;
+3. **the region's slide** by ADR-034 A.3's formula over its range (64-word blocks, a dense prefix)
+   in A.4's one-thread order;
+4. **the selection copied** above the slid top, its semispace headers forwarding there;
+5. **the copy**, its `fwd`, batched claims, weak pass and symbol table mapping every reference into
+   the region through the slide (`Region::map`, held for that copy alone), its roots the new
+   region's slots that refer out of it;
+6. **after it**: the `IdTable`'s region entries at their new keys, the outward list remade, the
+   floor and the bounds on the region's new words, the pages above its new top given back.
+
+- **Declining.** Under a ceiling the copy must pass B.2's test with the region's garbage counted,
+  else the re-form is declined and the collection runs as it would have.
+- **Size.** The region is reserved at four times its load's words, at least 64 MiB of address
+  space; a fold-in past it folds what fits.
+- **Saving.** A heap with the region does not save (`ImageError::FrozenRegion`, G.5): only
+  `manytalk build` saves, from a heap no load gave a region, and a running image's save, which
+  would thaw it, is M10's.
+- **Diagnostics.** `RuntimeDiagnostics frozenCode` reads the region (`{ setting. words. objects.
+  outwardSlots. formMillis. loadMillis. reforms. declined. reclaimedWords. foldedWords. lastReform
+  }`: the region's own cost at the load, the whole load's time, the re-forms); `collections`, `heap`
+  and `compactions` count the semispaces alone.
+- **On Windows** the region is a reservation of its own on the reservation arm, committed up to its
+  words as the load and each re-form's fold fill it and given back above a re-form's new top, its
+  commit counted once in the heap's commit charge under the ceiling (ADR-024 B.6, ADR-034 C.6;
+  D124, D125; WS-FC2).
+
+**Builds and gates** (G.8, H.9):
+
+- the measuring build `frozen-knobs` reports the region (`MANYTALK_FROZEN_REPORT`; the floor's
   alternative read on the semispace's own L retired by D138) and re-forms every n-th collection for
-  the checks (`MANYTALK_FROZEN_REFORM`), the test build `frozen-verify` its verifier (a write guard in
-  every physical store, the region against its load's or its last re-form's snapshot, the outward
-  list's exactness, the symbol table's count) and seeded defects of the region and of the re-form
-  (G.8, H.9), since slice WS-FC4 a gate: `scripts/check.sh`'s verifying binary runs the image suite
-  under GC stress with the region formed, and the release gate's step 1d at the machine's counts.
-  The serial oracles know the region since WS-FC4 — `Copier` (`copier-oracle`) and the layout oracle
+  the checks (`MANYTALK_FROZEN_REFORM`);
+- the test build `frozen-verify` runs its verifier — a write guard in every physical store, the
+  region against its load's or its last re-form's snapshot, the outward list's exactness, the
+  symbol table's count — and seeded defects of the region and of the re-form;
+- as a gate (WS-FC4), `scripts/check.sh`'s verifying binary runs the image suite under GC stress
+  with the region formed, and the release gate's step 1d at the machine's counts;
+- the serial oracles know the region: `Copier` (`copier-oracle`) and the layout oracle
   (`MANYTALK_SLIDE_ORACLE`) leave it in place and take its outward list among the roots, and after a
-  re-form `Copier` maps its references through the slide as the parallel copy does —, so the release
+  re-form `Copier` maps its references through the slide as the parallel copy does, so the release
   gate's aligned comparisons and determinism tests run at both settings.
-- *The heap rule and its ceiling* (ADR-032 E, F item 3; slice WS-R1P.3, the administrator's
-  decisions D92 and D94; `mt_heap::rule`). Each collection places the next as a budget B above the
-  copy's top, read from its own readings, nothing counted on the allocation path: the full
-  collections' allocation rate (the words carved over the mutators' time, the mean of three
-  intervals) and every collection's pause per live word (the median of three) give the budget that
-  keeps the pauses at 2.5 % of the time, at least the floor of twice the live words and the initial
-  threshold, at most the threshold's bound; a smaller budget waits for four quiet intervals and
-  halves at most. Requested collections never grow it. Under the reference executor time is
-  counts — the steps the executor adds once a quantum, κ = 0.11 steps per copied word for the
-  pause —, so its collection points repeat per seed at any copy-thread count; the parallel
-  executor's rule reads the wall clock. The **ceiling** is the heap's memory over both semispaces,
-  a quarter of physical memory by default (`--heap-limit` sets it, above the quarter or below):
-  each semispace reserves the ceiling, and the threshold's bound is half of it under
-  `--gc-compact never` and C′ under `auto` and `always` (ADR-034 B.1, B.3, C.1; D116), the pause
-  per live word read per method (C.2); at
-  the bound a request that still does not fit after a collection is out of memory, counted from
-  the copy's top. `--heap-fixed` holds the heap at a size instead, the rule inert, for runs whose
-  collection points must not depend on it. Between rounds copy thread 0 touches the idle
-  semispace ahead of the copy that will fill it — up to the live words, their growth since the
-  last collection and the copy's tails, no growth expected after a requested collection (F item 3
-  as amended by D138; slice WS-FC6) —, and gives its pages back after a shrink
-  (`madvise`, Windows' decommit); a collection's leader cancels and joins that work before it
-  opens the round. While the heap compacts nothing is touched ahead of the idle semispace, the
-  side tables are touched ahead instead, and a shrink's give-back runs inside the pause, as it does
-  in every pause of a switched heap whose threshold lies within the copying bound, for the return
-  (ADR-034 C.5; D113). On the return, after a requested compaction and after any collection that
-  leaves the heap copying, the side tables' pages are given back and the tables kept,
-  so that the next compaction pays the first touch of its share alone (slice WS-RC2c; on macOS and
-  Linux, and on Windows' reservation arm, whose tables are reservations of their own committed
-  ahead of the mark and decommitted, slice WS-RC3; elsewhere they are freed). The rule replaced
-  the threshold's doubling when the survivors filled half of it, and its doubling by time under
-  several workers.
-- *The count-up* (ADR-032 D.3 to D.6; the administrator's decision D95; slice WS-R1P.4). At every
-  start of `run`, `test`, `serve` and `verify --fixpoint`, before the image loads, the session
-  counts its copy threads up on a scratch heap of its own (`mt_heap::count_up`), copied by the
-  shipped copy: first a doubling sweep from 64 KiB to 4 MiB at one and at two threads finds V₀, the
-  smallest copy two threads do faster than one; then a copy beyond the largest cache the machine
-  reports (`Topology::cache_bytes` and a quarter more, at least V₀), so that the knee reflects
-  memory rather than cache, runs at 2, 4, 8 threads and on to the cores less one, stopping at the
-  first step that gains less than 5 % — the knee —, within a budget of 100 ms looked at before each
-  step (D97; the start waits for it, D96). On Linux the scratch heap alone is advised for huge pages
+
+#### The heap rule and the ceiling
+
+Each collection places the next as a budget B above the copy's top, read from its own readings,
+nothing counted on the allocation path (ADR-032 E, F item 3; D92, D94; WS-R1P.3; `mt_heap::rule`):
+
+- **The budget.** The full collections' allocation rate (the words carved over the mutators' time,
+  the mean of three intervals) and every collection's pause per live word (the median of three)
+  give the budget that keeps the pauses at 2.5 % of the time. It is at least the floor of twice the
+  live words and the initial threshold, and at most the threshold's bound. A smaller budget waits
+  for four quiet intervals and halves at most. Requested collections never grow it.
+- **Time.** Under the reference executor time is counts — the steps the executor adds once a
+  quantum, κ = 0.11 steps per copied word for the pause — so its collection points repeat per seed
+  at any copy-thread count. The parallel executor's rule reads the wall clock.
+- **The ceiling** is the heap's memory over both semispaces, a quarter of physical memory by
+  default (`--heap-limit` sets it, above the quarter or below). Each semispace reserves the
+  ceiling. The threshold's bound is half of it under `--gc-compact never` and C′ under `auto` and
+  `always` (ADR-034 B.1, B.3, C.1; D116), the pause per live word read per method (C.2).
+- **Out of memory.** At the bound, a request that still does not fit after a collection is out of
+  memory, counted from the copy's top.
+- **A fixed heap.** `--heap-fixed` holds the heap at a size instead, the rule inert, for runs whose
+  collection points must not depend on it.
+
+**Touching ahead and giving back:**
+
+- Between rounds copy thread 0 touches the idle semispace ahead of the copy that will fill it — up
+  to the live words, their growth since the last collection and the copy's tails, no growth
+  expected after a requested collection (F item 3 as amended by D138; WS-FC6) — and gives its
+  pages back after a shrink (`madvise`, Windows' decommit). A collection's leader cancels and joins
+  that work before it opens the round.
+- While the heap compacts nothing is touched ahead of the idle semispace; the side tables are
+  touched ahead instead. A shrink's give-back runs inside the pause, as it does in every pause of a
+  switched heap whose threshold lies within the copying bound, for the return (ADR-034 C.5; D113).
+- On the return, after a requested compaction and after any collection that leaves the heap
+  copying, the side tables' pages are given back and the tables kept, so that the next compaction
+  pays the first touch of its share alone (WS-RC2c). That holds on macOS and Linux, and on Windows'
+  reservation arm, whose tables are reservations of their own committed ahead of the mark and
+  decommitted (WS-RC3); elsewhere they are freed.
+
+#### The count-up
+
+At every start of `run`, `test`, `serve` and `verify --fixpoint`, before the image loads, the
+session counts its copy threads up on a scratch heap of its own (`mt_heap::count_up`), copied by the
+shipped copy (ADR-032 D.3 to D.6; D95; WS-R1P.4):
+
+1. a doubling sweep from 64 KiB to 4 MiB at one and at two threads finds V₀, the smallest copy two
+   threads do faster than one;
+2. a copy beyond the largest cache the machine reports (`Topology::cache_bytes` and a quarter more,
+   at least V₀), so that the knee reflects memory rather than cache, runs at 2, 4, 8 threads and on
+   to the cores less one;
+3. it stops at the first step that gains less than 5 %, the knee, within a budget of 100 ms looked
+   at before each step (D97; the start waits for it, D96).
+
+- **Footprint.** On Linux the scratch heap alone is advised for huge pages
   (`madvise(MADV_HUGEPAGE)`), which cuts its first touches. Its footprint stays under the session's
-  own heap ceiling and its copy at most 256 MiB; where the copy beyond the cache does not fit, or
-  the count-up cannot count (one core, a refused scratch heap, the budget spent before the knee's
-  first step), the knee is D.6's count, placed `spread`. Each step creates its copy threads, placed
-  as `--gc-placement` says (`compact` with the count-up: a slice's cores, then the next slice's, by
-  affinity on Linux and Windows, by the QoS class on macOS; on both around the start thread's
-  processor, whose core no copy thread takes); those of the knee stay and are lent to the session's
-  heap (`CopyPool`). Each collection then copies with one thread below V₀ of the last live words L
-  and min(knee, ⌊L ÷ V₀⌋) above it: L is an exact count, so the count follows the program and moves
-  no collection point. Nothing is kept between starts; `--gc-threads` replaces the count-up, and the
-  reference executor with a Level 0 form copies at one thread without one. **A start on a busy
-  machine** counts up as it finds the machine, and nothing counts again later (the administrator's
-  decision D107: "a busy machine results in a different tune-in as the machine can well also stay
-  busy. So a CLI override would be a better idea to handle this."): there `--gc-threads <n>` (or
-  `MANYTALK_GC_THREADS`) sets the count and skips the count-up. **Large live heaps** are the
-  override's other case (the administrator's decisions D108 and D109): the knee is read on a copy of
-  some tens of MiB, and on the three machines read it stopped mostly at 8 on the release machine, at
-  8 or 16 on the administrator's Windows machine and at 8, 16 or 32 on the administrator's Linux
-  machine, while rung 10's churn over 1 GiB live paused 74.52, 96.43 and 84.29 ms there under the
-  default and 18 to 44 ms at the cores less one (15, and 63 on the 64-core machines), the count at
-  which every counted sample passed D92's 50 ms and 5 % on all three (slices WS-P9.1 and WS-P9.2).
-  So the documents advise `--gc-threads` with the cores less one from about half a GiB live, a
-  reading of three machines, not a default. A probe that tried the next count up on a session's own
-  full collections (D108; slice WS-R1P.9) stays in the measuring build `count-up-knobs`
-  (`MANYTALK_GC_PROBE=1`) and is not shipped (D109): its one-collection comparison was flattered
-  by a heap's growth and deflated by a collection's place in a loop. The scratch graph is trees of
-  small objects with pages of 1 000 slots among their leaves and, since slice WS-R1P.7 (D105), a
+  own heap ceiling and its copy at most 256 MiB.
+- **Fallback.** Where the copy beyond the cache does not fit, or the count-up cannot count (one
+  core, a refused scratch heap, the budget spent before the knee's first step), the knee is D.6's
+  count, placed `spread`.
+- **Placement.** Each step creates its copy threads, placed as `--gc-placement` says: `compact`
+  with the count-up, a slice's cores, then the next slice's, by affinity on Linux and Windows and by
+  the QoS class on macOS; on both around the start thread's processor, whose core no copy thread
+  takes. Those of the knee stay and are lent to the session's heap (`CopyPool`).
+- **Per collection.** Each collection copies with one thread below V₀ of the last live words L and
+  with min(knee, ⌊L ÷ V₀⌋) above it. L is an exact count, so the count follows the program and
+  moves no collection point.
+- **No memory.** Nothing is kept between starts. `--gc-threads` replaces the count-up, and the
+  reference executor with a Level 0 form copies at one thread without one. Windows' reservation arm
+  counts up and places alike (WS-R1P.2).
+
+**When to override it.** `--gc-threads <n>` (or `MANYTALK_GC_THREADS`) sets the count and skips the
+count-up:
+
+- **A start on a busy machine** counts up as it finds the machine, and nothing counts again later
+  (D107: "a busy machine results in a different tune-in as the machine can well also stay busy. So
+  a CLI override would be a better idea to handle this.").
+- **Large live heaps** (D108, D109). The knee is read on a copy of some tens of MiB and stopped
+  mostly at 8 to 32 on the three machines read, while a churn over 1 GiB live (rung 10) paused far
+  less at the cores less one than under the default (WS-P9.1, WS-P9.2; RESULTS.md's sections on the
+  collector's build on each machine). So the documents advise `--gc-threads` with the cores less
+  one from about half a GiB live: a reading of three machines, not a default.
+
+**The scratch graph and the measuring builds:**
+
+- The scratch graph is trees of small objects with pages of 1 000 slots among their leaves, and a
   share of its words in salt, very small objects of 0 to 3 slots scattered among the pages and
-  leaves (`count_up::SALT_PERMILLE`, 0 as shipped: on none of the three machines did a share or
-  one of slice WS-R1P.8's variants of the knee's copy make the grid's best count the usual knee,
-  and the count-up is left as it stands, D108; the measuring build sets the share at run time with
-  `MANYTALK_COUNT_UP_SALT`). An observer
-  compares every full collection over 64 MiB live with the count-up's rate and reports a mismatch
-  when 4 of the last 8 read past 2.5 times the count-up's prediction (`count_up::OBSERVER_FACTOR`,
-  set from slice WS-P9.1's readings; `RuntimeDiagnostics copyThreads`, `gc-log`); it changes
-  nothing during a run, and a count chosen too low reads as on time to it. Windows' reservation arm
-  counts up and places alike since slice WS-R1P.2.
-- *Hand-overs.* Owned words are plain relaxed atomics with no fence (ADR-015). Every movement of
-  a process or of authority between workers is a synchronizing hand-over: the scheduler's slot
-  and queue mutexes, the round's acknowledge and release, the ledger's locks, the service
-  queue. ADR-011's slice-2 notes list each with its ordering.
-- *Shared state.* State every worker must see lives in the session's `World` (code epoch,
-  outcomes, fault scope) and in `SharedTables` (`RwLock<AuthorityTables>`). The symbol table is
-  read and changed under the heap's symbol lock (`SharedHeap::symbols_lock`), which the
-  interpreter's interning and the live compiler's share, a full table growing by a copy made and
-  installed in one critical section; since slice WS-W2.3 it is weak: every copy, a collection's
-  and an image load's, drops a Symbol nothing else reaches and compacts the table in its order
-  (ADR-023 D.3). Facility handles are published with release/acquire ordering: settlement writes
-  `STATE` last, and observers read it first.
-- *Code modification.* The code-modification world stop (ADR-015 H7) covers method
-  installation and removal, `Smalltalk at:put:`, the publication of a value class declared at
-  run time (its superclass's `SUBCLASSES` and the class table) and the sealing of bindings.
+  leaves (`count_up::SALT_PERMILLE`, 0 as shipped; D105, D108; WS-R1P.7, WS-R1P.8). The measuring
+  build sets the share at run time with `MANYTALK_COUNT_UP_SALT`.
+- A probe that tries the next count up on a session's own full collections stays in the measuring
+  build `count-up-knobs` (`MANYTALK_GC_PROBE=1`) and is not shipped (D108, D109; WS-R1P.9): its
+  one-collection comparison was flattered by a heap's growth and deflated by a collection's place
+  in a loop.
 
-**Weak references (ADR-023; slices WS-W1.1, WS-W2.1, WS-W2.2 and WS-W2.3, runtime layout version
-10).** The corpus's weak structures — `WeakArray` (`#type : #weak`, the weak format, kind 4) with
-the `WeakIdentitySet` over it, and `Ephemeron` (`#type : #ephemeron`, kind 5) with the
-`WeakIdentityKeyDictionary` over it — are cleared by the copy itself. The copier records every weak
-object and ephemeron it moves and leaves their slots; once the roots are traced and the scan has
-drained, it asks the collection's **weak policy** for the treatment of each one's own H1 tag
-(ADR-023 B.2; `mt_heap::weak`, the tables' `AuthorityTables::weak_treatment` behind the hooks'
-`weak_policy`): the runtime's own tables (tag 0) allocation-weak; region 0 and every shared region
-strong; a process's or an actor's region strong while a grant or a structured operation's default
-allocation lease lends it, or while its domain is inside a transaction attempt — the processes the
-collection traces report it themselves —, and otherwise application-weak, an identity referent
-nothing else reaches cleared to `nil`, a value never (a store refuses one, decided by the
-referent's header branch: the administrator's decision D47). A strong one's slots are forwarded as a
-pointer object's, so its referents live exactly as they would; the policy is computed afresh at
-every collection, and no access path, barrier or cache changes. An ephemeron whose key the copy has
-not reached waits — the first deferral on a key sets the GC mark of its from-space header and
-threads the waiters through its H1 —, and is released when the copy reaches the key, each at most
-once; those still waiting when the scan drains are cleared, key and value part together, so a value
-that reaches its own key keeps nothing alive (D.1). The weak pass then clears the weak slots whose
-referents did not survive. The runtime's own structures are weak too (slice WS-W2.3): the symbol
-table (above; D.3), and the actor table, whose idle, unheld records the ledger names to the copy as
-**ephemeron roots** — each record's reference the key, its behaviour, name, reporter and environment
-the value part (`mt_heap::EphemeronRoots`, settled after the fixpoint) —, so the collection that
-finds an idle actor unreached passes it to `#terminated` and reclaims its record (D.4), and a spawn
-that finds the table full collects once before it refuses. Nothing is finalized (Companion §1.4).
-An image's load holds every weak object but tag 0's, and every ephemeron, strongly (D.6). What it
-costs on the release machine: a heap without weak objects collects as before, 100 000 four-slot
-`WeakArray`s add about 0.19 ms to a 10 ms pause, a collection over 10⁵ ephemerons in a chain
-pauses 1.48 times as long as over the same pairs held strongly, linear in the pairs, and the symbol
-table's pass adds 0.03 to 0.3 ms to a collection of a small heap (ADR-023's notes of slices W2.1,
-W2.2 and W2.3).
+**The observer** compares every full collection over 64 MiB live with the count-up's rate and
+reports a mismatch when 4 of the last 8 read past 2.5 times the count-up's prediction
+(`count_up::OBSERVER_FACTOR`, set from WS-P9.1's readings; `RuntimeDiagnostics copyThreads`,
+`gc-log`). It changes nothing during a run, and a count chosen too low reads as on time to it.
 
-The **admission ledger** (§27.6) holds slabs of `ChildRecord` (in sixteen shards),
-`EndpointRecord`, `LeaseRecord` and `ScopeRecord` (each with its bounded aggregate inline), which
-grow at reservation time, never at acceptance, up to the published capacities; a live bitmap per
-slab keeps every walk of a slab's records — the collector's root trace among them — to one step
-per live record and one word read per 64 slots of the slab's peak (slices A15–A16, Foundation
-§29.1). The actor table's trace and the authority and scheduler tables' maps still follow their
-peaks (ADR-011's note on §29.1).
-`ledger.reserve(plan)` precedes every compound acceptance; acceptance flips the reserved records;
-settlement walks their intrusive links without allocating. Every allocation carries an
-`AllocationClass` (Application, Admission, Settlement, Reporting) for fault injection.
+### Weak references
 
-**M2 interfaces (ADR-011, Accepted 2026-10-18).** The design round of milestone M2 fixes, in one record, the
-interfaces the implementation streams consume: the reference executor and its arrive-and-hold
-checkpoints (A), the wait protocol — `WaitReason`, `wait_edge`, park as a re-executed send (B) —,
-the facility objects as runtime-protected heap layouts plus ledger records that die at settlement
-(C), boundary invocation and validation (D), shared storage as versioned cells (E), failure
-publication through the trusted encoder and `Exception cause` (F), the ledger skeleton and the
-fault hook with its operation discriminator (G), and the corpus classes of `Kernel-Concurrency`,
-`Kernel-Shared` and `Kernel-Transfer` (H). It is long and detailed, so this document does not restate it;
-slice 0 (the shared vocabulary in `mt-core`, `mt-process`, `mt-ledger`, `mt-conformance`, the
-corpus skeletons and runtime layout version 2) landed on 2026-10-17, and slice 1 (WS-A: the
-reference executor in `mt-sched` and `mt_interp::executor`, the ledger records, the wait protocol
-— `Step::Parked`, the `Resend` frame, `run_for` —, the checkpoint and schedule primitives, the
-`childCreate` skeleton with `Future`/`Task`, `--seed`/`--seeds`) the same day; its deviations are
-listed in ADR-011 "Implementation notes". Round 2 of the facilities (WS-F2, the same day) completed
-C.3–C.4: a child's unhandled exception is encoded by the trusted encoder at result assembly —
-reached from the executor through `Interpreter::set_failure_encoder`, since the encoder lives
-above `mt-interp` — and delivered typed or as `IndependentFailure` by `futureValue`, which moved to
-`mt-facilities` with `futureException` and `futureAwaitOutcome`; a cancelled child publishes a
-`CancellationDescription`; a transfer-mode child's `TransferResult` is published into escrow by a
-resumable settlement that parks at `#escrowPublishBeforeAcceptance`/`#escrowPublished` — and,
-since slice WS-K28, parks there again when any wake but the release picks it —, claimed through
-`TransferReceiver` (`claim_escrow`), abandoned into managed discard (`discard`), and
-abandoned with its unit discarded when the recipient terminates; the cancellation capability is
-a bearer handle over the child record. Settlement proper still allocates nothing. The corpus protocol of H landed with WS-C the same day: `SharedQueue`, `SharedDictionary`, `Generator` over a producer task, `TestRunner isolated`, `TransferResult build:` and `Context >> tempNames`.
+The corpus's weak structures are cleared by the copy itself (ADR-023; WS-W1.1, WS-W2.1, WS-W2.2,
+WS-W2.3; runtime layout version 10):
 
-**M3 interfaces (ADR-017, accepted 2026-10-18).** The design round of milestone M3 fixes the actor
-runtime: an actor is a ledger record (the actor table) with a home region in `Domain::Actor`, one
-shareable `ActorReference` object (its identity) and an owner-bound `ActorControl`; turn authority
-is an `actor` field of the turn's `AuthorityContext`, admitted by the slow path of the barrier;
-every accepted message is a child record whose turn process materialises when the turn starts, so a
-queued message has no process and no scheduling decision can start it early (§13.1); acceptance
-follows §15.2 under the actor's lock, inside a world stop when transfer envelopes move regions into
-the actor; mailboxes reject (`MailboxFull`) or let senders wait with a FIFO hand-off (Companion §3);
-requests answer a `Task`; closing runs the seven steps of §15.7; `RuntimeDiagnostics actors` and
-`waitChains` present known wait edges and cycles (§31.1); idle actors travel in the image as a
-persisted root under their original region tags. `Transcript`, `SystemChangeNotifier` and the web
-listener become actors (ADR-014 §5), the listener with a clean stop. WS-A4 builds the actor core
-slice by slice: the vocabulary (A4.0) is `mt_ledger::actors` (the actor table beside the child
-records), `AuthorityContext.actor` with `Principal` in `mt-authority`, `Process.turn`, the actor
-layouts of runtime layout version 3 and the corpus package `Kernel-Actors`. Turns (A4.1) live in
-`mt_interp::actors`: a message accepted while its actor is idle starts at once in its sender's
-primitive (`start_turn`), a turn's settlement ends with `finish_turn` on the settling worker, which
-reports a failed one-way turn and starts the next queued message there; the actor primitives are
-implemented beside that machinery and registered by `mt-facilities`. The diagnostics of §31.1 (A4.5)
-are `mt_interp::actor_diagnostics`: the wait chains are computed from `Scheduler::wait_edges` and
-the ledger without allocating — inside a world stop for `RuntimeDiagnostics waitChains`, inside the
-executor's quiescence for the deadlock report, which names actor cycles. Idle actors travel in the
-image (A4.6, `mt_interp::actor_persistence`): the build drains the boot phase, saves the actor table
-and the authority marks as persisted roots 1 and 2, and opening the image retires every saved region
-id and tag except the actor regions' tags, which are restored.
+| Structure | Over | Format |
+|---|---|---|
+| `WeakIdentitySet` | `WeakArray` (`#type : #weak`) | the weak format, kind 4 |
+| `WeakIdentityKeyDictionary` | `Ephemeron` (`#type : #ephemeron`) | kind 5 |
 
-**System services and the web listener as actors (ADR-017 J, WS-E4).** The boot phase spawns the
-`Transcript` service (`TranscriptService`) and the `SystemChangeNotifier`, binds their references
-to sealed class variables (`TranscriptStream`'s and `SystemChangeNotifier`'s `Service`) and the
-build saves them idle. `Transcript show:` is a one-way message: the service's turns write the
-host device (`transcriptWrite`) and offer each piece to their subscribers — actor references and
-`SharedQueue`s, never blocks (`ServiceSubscribers`) —, so output is asynchronous and ordered per
-sender, `Transcript flush` is a request, and the CLI drains the service before it reads the
-device (`Session::drain_transcript`: `run` before the result, `test` after every test). The
-service keeps a bounded buffer of recent output (`contents`, `TranscriptService bufferLimit`
-characters) in an `OrderedCollection` used as a queue, whose Array stays within four times its
-largest size (WS-K2). The service is the default reporter of actor failures (`Actor
-defaultReporter`). The code-modification
-methods announce immutable `SystemChange` values to the notifier after their primitive succeeded.
-The web server's `HttpServer` is the behaviour of a listener actor: each turn is one serving slice
-ending with a message to itself (§15.9.4), so `#stop` — from `manytalk serve`, which drives the
-executor in slices (`Executor::run_all_until`) and sends it with `Executor::send_to_actor` on a
-`stop` line or the end of a watched standard input, or from the `server.stop` operation — is
-served between slices; connection tasks stay `Task`s, kept across turns by their observation and
-cancellation capability, through which `#cancelConnection:` (the `server.cancelConnection`
-control, ADR-021 D.5, slice WS-E8.4) cancels one of them by the pid it recorded in its control
-cell. The processes tool shows `RuntimeDiagnostics actors` and `waitChains`
-(`diag.actors`, `diag.waitChains`) with cycles highlighted. Under `serve`, the host's
-`report_unhandled` queues each report and `serve` hands the queue to the `Transcript` service
-between two slices, in a doit of its own (D.5); `run` and `test` print it on standard error. With
-`--sources-dir`, a `SourcesWriter` actor, whose turns are the one writer of the granted directory's
-Tonel files, rewrites a class's file in place after each browser save — and since slice WS-E8.2
-after each class definition, header change and new version, and a package's `package.st` after its
-definition — through `mt-net`'s `fileWrite`, which the host confines to the package directories'
-Tonel files (`mt_net::sources`; D.6); a removal is a warning naming what to delete by hand.
+The copier records every weak object and ephemeron it moves and leaves their slots. Once the roots
+are traced and the scan has drained, it asks the collection's **weak policy** for the treatment of
+each one's own H1 tag (ADR-023 B.2; `mt_heap::weak`, the tables' `AuthorityTables::weak_treatment`
+behind the hooks' `weak_policy`):
 
-**Freeing actor records (M4 slice 0; ADR-017 amendment, D17).** An actor's record counts its
-holds — every accepted message until its child record has settled and its turn's process is gone,
-every endpoint naming the actor — and the release of the last hold of a terminated actor reclaims
-the record (`Ledger::release_actor`: the executor after a turn, the paths that settle a message
-without a turn, the closer of an actor that terminated at once). The actor table is a vector of
-slots with generations; a reclaimed slot is reused under the next generation, and an `ActorId` is
-a slot and a generation, carried whole by references and controls (packed like a child index),
-`Domain::Actor`, turn contexts and principals. A stale id therefore names nobody: every lookup
-compares the generation, a reclaimed actor's reference reads as terminated, and its regions keep
-its id, which no later turn holds. `--ledger-actors` bounds the actors that exist at once;
-`RuntimeDiagnostics actors` lists them and `actorCounts` counts the reclaimed ones. An image
-(runtime layout version 4) carries the idle accepting actors at their ids and, per slot, the
-generation its next actor takes, so a saved reference to a terminated or reclaimed actor restores
-terminated. An idle actor nobody can reach is reclaimed by the collection that finds it so — its
-record traced as an ephemeron root, its reference the key (ADR-023 D.4; slice WS-W2.3, "Weak
-references" above) —, which ended the test runner's close of idle actors (the administrator's
-decision D47).
+| H1 tag | Treatment |
+|---|---|
+| the runtime's own tables (tag 0) | allocation-weak |
+| region 0, every shared region | strong |
+| a process's or an actor's region, while lent or inside an attempt | strong |
+| any other process's or actor's region | application-weak |
 
-**M4 interfaces (ADR-018, accepted 2026-10-19).** The design round of milestone M4 fixes structured
-execution. Borrow and allocation requests are values in the one `under:` plan of a fork or a
-collection; an accepted request is a lease record in the ledger and a grant in the authority tables,
-which the barrier's slow path consults (subtree grants are cached like ownership, range grants are
-checked per access, writes under a lease are boundary validated against the target's domain),
-accepted under the tables' lock with the issuer's caches flushed and returned without a world stop
-or an allocation. An allocation lease owns a fresh subdivision of its destination region, parented
-under its issuing lease, so a return consolidates by ending. `TaskScope` forks are child records of
-a scope record whose inline aggregate keeps K = 16 failures in aggregation order; parallel
-collections and reductions are compact operations whose invocations materialise lazily on the
-workers that run them, started by scheduler drivers. Every structured child polls its scope's sticky
-cancellation word, settles its leases before its outcome, and every join accepts the owner's
-cancellation without abandoning settlement (§8.9, §10.7). No structured obligation ends abruptly: an
-owner that ends in a fatal error settles its structured children before it settles, and exhaustion
-under a lease is a catchable `ResourceExhausted`. Primitive fills of storage under a lease validate
-what they store, and a child's result is judged by the invoker's authority, fresh storage by lease
-ancestry. The regions of forgotten processes and reclaimed actors are retired, one kind bit per tag
-keeping every verdict unchanged. Tags stay 32-bit, so the tag space bounds a long-running image:
-admission secures a tag credit for every child, so exhausting it is a `ResourceExhausted`, and
-reissuing retired tags that a full collection proves absent was left to M7 — which measured the
-tag budget's horizon and published it as a known limit of 0.1 —, the census and the reissue going
-to M8 (the administrator's decision D37, question 10; ADR-021 E.4 h), where slice WS-A12.3 built
-them (ADR-022 J row 5; section 3): since then the space bounds the tags held at once, not every tag
-ever issued, and the horizon is the longest interval between two full collections it allows.
+- **Lent or inside an attempt** means while a grant or a structured operation's default allocation
+  lease lends the region, or while its domain is inside a transaction attempt; the processes the
+  collection traces report it themselves.
+- **Application-weak** clears an identity referent nothing else reaches to `nil`, a value never (a
+  store refuses one, decided by the referent's header branch: D47).
+- **Strong** forwards the slots as a pointer object's, so the referents live exactly as they would.
+- **No access cost.** The policy is computed afresh at every collection, and no access path,
+  barrier or cache changes.
 
-**Slice M4.0 (ADR-018 A, built 2026-10-18).** The vocabulary every M4 stream compiles against:
-48-bit pids, `LeaseIdx` and `ScopeIdx` (`mt-core`); runtime layout version 5 with the structured
-layouts and an `ORIGIN` slot beside every outcome slot that can hold a packed minimal failure —
-settlement writes the origin there, because the packed SmallInteger keeps category, reason and
-flags only; `WaitReason::Scope`, `Process.invocation`, sticky cancellation words,
-`Marker::ScopeBoundary` and the `ScopeExit` and `StructuredJoin` native frames (`mt-process`); the
-lease and scope record types with the inline aggregate and their capacities (`mt-ledger`); the
-tables' map storage with retired tags and the tag budget, `Recipient::Owner`, `validate_result`
-and `validate_structured` (`mt-authority`); the fallible allocation path
-`Interpreter::alloc_tag` with its `home_tag` hook and lease branch, and `Interpreter::return_all`,
-which settlement calls, as a stub (`mt-interp`); the structured primitive rows registered failing
-(`mt_interp::structured`, `mt_facilities::structured`); the `Kernel-Structured` skeleton.
+**Ephemerons** (D.1). An ephemeron whose key the copy has not reached waits — the first deferral on
+a key sets the GC mark of its from-space header and threads the waiters through its H1 — and is
+released when the copy reaches the key, each at most once. Those still waiting when the scan drains
+are cleared, key and value part together, so a value that reaches its own key keeps nothing alive.
+The weak pass then clears the weak slots whose referents did not survive.
 
-**Grants and borrows (WS-A6, ADR-018 B).** A lease is two records under one `LeaseIdx`: its
-bookkeeping in the ledger's lease slab — holder chain by pid, lease tree, waiters, handle — and its
-authority in the tables' grant table (`mt_authority::grants`): coverage (a subtree, a range of one
-identity-confirmed object, a union, fresh storage, a shared storage's cells), mode, delegation,
-holder, parent. A compound acceptance validates the plan under the tables' read lock, reserves
-the ledger's records (whose indices the reservation pre-assigns) and the table's capacity, then
-installs every grant under the write lock — the acceptance point — before the records are filled;
-the issuer flushes its caches. The slow path admits an owner unless a covering grant suspends it
-and a non-owner through a lease of its context; owners' and lease reads' verdicts are cached, a
-write under a lease never is and has its stored reference validated against the target's domain.
-A return removes the grant and frees the record without allocating, descendant-first, and
-`Interpreter::return_all` runs it for every settling holder. A lent range takes its object's
-subdivision off the cached path: every access to it is decided per object and slot (the barrier
-probes the slots on a miss), primitives resolve whole objects (`resolve_object`), and structural
-operations on lent storage answer `BorrowConflict` (ADR-018 C.8). A grant over a shared
-storage is accepted inside a world stop, which marks the storage's `STATE` and orecs (B.5); the
-shared primitives consult the grant table only while `STATE` records a grant. A plan's borrow
-requests are resolved for the operation that carries them (`Interpreter::resolve_borrows`, B.7's
-assignments) and validated whole; a sequential lending reuses one ledger record; a borrowing
-entry that names a lexical cell is `InvalidCapture` (B.9).
+**The runtime's own weak structures** (WS-W2.3):
 
-**Allocation leases (WS-A8, ADR-018 C).** An allocation lease is a fresh subdivision of its
-destination region, created at acceptance under the destination's root — or under the issuing
-lease's fresh subdivision for a redelegation — from a tag credit its reservation secured, with a
-record (`mt_authority::fresh`: holder, whether it is delegable — a depth until slice A9 —, quota
-lease) beside its grant
-(`Coverage::Fresh`) in the grant table; one `install_plan` accepts a plan's borrows and leases
-under one write lock. Selected with `allocateDuring:`, the lease makes every allocation the
-program asks for carry the fresh tag, while the objects the runtime creates for the execution
-(closures, exceptions, reflective messages, templates, descriptors, completed values) stay in the
-process's default domain (`Interpreter::runtime_tag`: its home region, or since slice A9 its default
-allocation lease). The slow path's first rule for such a tag is the nearest
-live fresh subdivision: its holder alone is admitted, with every write validated for the
-destination's domain, as is every reference a primitive copies into storage it allocated there.
-A lease ends by removal: its subdivision then names a dead lease, so the walk passes on to the
-issuing lease's, or to the region and its owner — consolidation without relabelling an object.
-A tree's quota is one counter in its root lease, charged in `Interpreter::alloc`; exhaustion under
-a lease is `ResourceExhausted` in the allocating process. Temporary footprints are range records
-over slots of a lease's fresh storage — named slots numbered from `NAMED_SLOTS` — that its holder
-lends through the borrow plans and that end with the lease; a borrow of a dead one is
-`InvalidFootprint` for every issuer, checked before the issuer's authority (one bit per footprint
-id ever issued as a temporary).
+- the symbol table ([above](#hand-overs-shared-state-and-code-modification); D.3);
+- the actor table, whose idle, unheld records the ledger names to the copy as **ephemeron roots**:
+  each record's reference the key, its behaviour, name, reporter and environment the value part
+  (`mt_heap::EphemeronRoots`, settled after the fixpoint). The collection that finds an idle actor
+  unreached passes it to `#terminated` and reclaims its record (D.4), and a spawn that finds the
+  table full collects once before it refuses.
 
-**The stage-4 harness (WS-D4; ADR-018 I and M).** A schedule script binds a checkpoint to a role
-and, since M4, to the role's *n*-th arrival there (`checkpoint:for:occurrence:`): the scheduler
-asks the installed `ScheduleProgress` to count the arrivals of the matching processes per name and
-constrains only the bound one, so the turns of one actor, which share its name, and the unnamed
-invocations of a collection can be ordered one by one. `ActorControl >> close` arrives at
-`#actorClosing` before the closing transition and at `#actorClosed` after it, before it answers.
-The stage-4 rows are planned in `conformance/stage4-plan.toml`, and the conformance packages
-`Conformance-Borrowing`, `Conformance-Allocation` and `Conformance-Structured` hold their tests as
-skeletons that skip until the streams of ADR-018 N land (docs/conformance.md "Stage 4 plan").
+Nothing is finalized (Companion §1.4). An image's load holds every weak object but tag 0's, and
+every ephemeron, strongly (D.6). A heap without weak objects collects as before; the costs of weak
+arrays, ephemerons and the symbol table's pass are in ADR-023's notes of slices W2.1, W2.2 and
+W2.3.
 
-**Cheaper children, slice A7.1 (ADR-018 G.2–G.3, built 2026-10-18).** Every `Process` object is
-runtime-protected, so a child needs no region to exist: its `AuthorityContext` starts unbound and
-`Interpreter::home_tag`, the allocation path's default branch, creates its region at its first
-allocation from the tag credit its admission secured (`Process::tag_credit`; settlement hands an
-unspent one back). A child that only computes never takes the tables' write lock. Run-time
-creation is counted against the tag budget —
-`OwnedRegion create`, a subregion's registration, a host's process, a child's or an actor's
-admission refuse a spent budget with `ResourceExhausted` before any effect; an actor's home tag is
-reserved with its record. Retirement is batched: `Scheduler::forget_settled` records the pid in its
-slot shard, the ledger counts reclaimed actors, and `Interpreter::retire_settled` — asked at every
-scheduling decision, forced when a host forgets a process — scans the live regions once and retires
-those of forgotten processes and of actors whose record is gone, freeing their footprint records in
-one pass (`mt_interp::retirement`). One batch runs at a time, and one more per threshold the
-pending pids pass beyond the first, so a batch whose worker the system deschedules holds the next
-back by a threshold at most (G.3 as amended at M4's close); a forced batch runs alone.
+### The admission ledger
 
-**Drivers, slice A7.2 (ADR-018 G.1, built 2026-10-18).** A collection's or reduction's invocations
-are started by drivers: scheduler entries of kind `SlotKind::Driver(scope)` without a process, whose
-ids lie beyond the pid space, so no reflection lists them, runnable in the bands like processes —
-picked, requeued, stolen. An operation starts with as many as its pool has workers (one under the
-reference executor) and a settlement that makes a position ready requests one if none is live
-(`Interpreter::materialise_ready`, `Scheduler::request_drivers`). A driver step
-(`Executor::run_driver`) claims up to 16 ready positions — one under the reference executor, so a
-seed decides every interleaving — materialises them at once as runnable processes and requeues
-itself behind them, so it never holds a claimed position unstarted; a step that finds nothing
-ready retires the driver unless a position became ready meanwhile. An owner joining its operation
-helps one of its drivers (`helper_hint` for `WaitReason::Scope`).
+The admission ledger (§27.6) holds slabs of `ChildRecord` (in sixteen shards), `EndpointRecord`,
+`LeaseRecord` and `ScopeRecord`, each with its bounded aggregate inline:
 
-**The per-invocation path, slice A7.3 (ADR-018 G.4–G.5, built 2026-10-18).** Each worker's
-interpreter caches the operations it serves (`mt_interp::invocations`): their `OperationView` —
-kind, owner, band, pool, cancellation word, pid block, the per-position operands, consumers,
-endpoints and plan leases the record shares as `Arc` slices, the operation's oops — read once under
-the scope slab's lock and emptied at every collection, the entry selectors interned once, and up to
-32 settled invocations' native processes, re-armed for the next ones. A collection's successful
-invocation settles by one compare-and-swap of its position and one decrement of the unsettled count
-(`MemberStates`, `Ledger::settle_succeeded`); the last one takes the lock to record the outcome.
-Under the parallel executor a driver runs the positions it claims on its own worker, each for one
-quantum (under the JIT eight times the steps outside an attempt, slice WS-J6) in a slot `Running`
-from the start (`Executor::run_claimed`, `Scheduler::install_running`); one that yields or parks
-becomes an ordinary scheduled process and the rest of the claim is spawned on the driver's worker
-(`Scheduler::spawn_local`). The admission enumerates an `Interval` of small integers itself. The
-scheduler keeps per-invocation state per worker: re-used slots, local spawns,
-the forgotten count published in steps, one retirement batch at a time while the backlog allows,
-padded counters, and unscripted checkpoint passes that touch no shared reference count; the lease
-table answers a pid that holds no lease without its lock (`HolderFilter`).
+- **Growth.** The slabs grow at reservation time, never at acceptance, up to the published
+  capacities.
+- **Walks.** A live bitmap per slab keeps every walk of a slab's records — the collector's root
+  trace among them — to one step per live record and one word read per 64 slots of the slab's peak
+  (A15–A16; Foundation §29.1). The actor table's trace and the authority and scheduler tables' maps
+  still follow their peaks (ADR-011's note on §29.1).
+- **The protocol.** `ledger.reserve(plan)` precedes every compound acceptance; acceptance flips the
+  reserved records; settlement walks their intrusive links without allocating.
+- **Fault injection.** Every allocation carries an `AllocationClass` (Application, Admission,
+  Settlement, Reporting).
 
-**Retirement of what a soak kept, slice A7.4 (ADR-018 G.3 as amended, built 2026-10-18).** A
-retirement batch also takes a forgotten owner's sealed regions — only the owner could unseal
-them — and every managed discard; escrowed and shared regions stay. A retired tag keeps two bits
-for its region's kind (process, actor, discard) and one for whether it was sealed, a retired
-region id one bit (sealed), so the boundary engine, the barrier, `is_sealed` and
-`RegionDescriptor >> isSealed` answer as before (`AuthorityTables::retire`,
-`retirement_candidates`, `region_is_sealed`).
+### Futures, tasks and transfers
 
-**Structured execution (WS-F3, round 1, built 2026-10-18).** A structured operation is a scope
-record in the ledger (`mt_ledger::scopes`): its owner, the cancellation word every member polls
-as its own, sticky (`Cancellation::sticky`), its members by position, the unsettled count, the
-inline aggregate — the earliest 16 failures by position whatever their arrival order, the rest
-counted, operation-level failures apart —, the recorded outcome of §8.9 and the owner's waiters;
-a delivered failure names them by 1-based position and presents a minimal record as a `#minimal`
-`FailureDescription`.
-A task scope's forks are child records that name the scope and their position; each fork's
-settlement (`Executor::settle_from`, D.3) returns its leases, hands back an unspent tag credit,
-publishes its outcome into its `ScopedResult` and then records it in the scope, a failure or a
-cancellation setting the word, which wakes the running members. The owner joins in a
-`StructuredJoin` native frame, masked from its push to its pop, that accepts the owner's own
-cancellation as C (`Cancellation::accept_in_join`) and parks on `WaitReason::Scope` until the
-scope has settled. `TaskScope run:` runs its block above a `ScopeExit` frame: the unwinder stops
-there as at an `ensure:` (`structured::innermost_boundary`), handler search for an `Error` stops at
-its `ScopeBoundary` marker, and the frame's exit protocol settles the children and completes,
-replaces or delivers the transfer by §10.8 (`mt_interp::structured`). A process that ends in
-`Step::Error` while it owns structured operations parks its settlement until their members have
-settled (D.6).
-A parallel collection is one scope record admitted at once (Companion §4.4): a runtime-protected
-input snapshot, a result Array, a pid block and per position a state byte and the operands its
-invocation takes (`mt_ledger::Topology`). An invocation has no child record: its process is
-materialised when its position is claimed (`Ledger::claim_positions`,
-`Interpreter::materialise_invocation`, by the operation's drivers), carries
-`Process.invocation`, enters at `SafeCallable >> privateCallback:` and settles into its position:
-its result judged for the invoker and written into the result Array, its failure into the
-aggregate. The invoker joins in the same `StructuredJoin` frame as a task scope's owner.
-A reduction is the same operation with readiness: a fixed tree's node takes its two operands'
-results (leaves from the input snapshot, `initial` first), and the settlement that brings a node its last operand pushes it onto the record's ready stack
-and requests a driver when none is live.
-A transfer collection gives each position a private endpoint received by the invoking domain;
-its callbacks publish into escrow at their settlement, and the join hands every unit to the
-invoker in one world stop, all or none, or discards every escrowed unit before it delivers a
-failure or a cancellation (§11.9).
-**Plans (WS-F3.6, round 2).** An operation's `under:` argument is resolved before any effect
-(`mt_interp::plans`): its borrows by WS-A6's resolver with the operation's assignment, its
-allocation requests one lease per child or position by WS-A8's; captures and inputs are judged with
-the footprints the plan grants. The children's or positions' leases are reserved with the
-operation and installed with it under one write lock (`install_plan`; inside a world stop when a
-grant covers shared storage, whose marks it sets), and the ledger records name the children
-(`Holder::Child`) or positions (`Holder::Invocation`). A read-only footprint lent to a whole
-collection is one grant held by the operation's pid block (`Grant::span`), returned when the
-operation ends; a sequential lending reuses one record, granted to each invocation as it starts
-(the record's `Topology` is chained). A child's `ChildAuthority` holds its `BorrowLease` and named
-`AllocationLease` handles. The mandatory return passes `#leaseReturned` (`Scheduler::pass`, which
-never holds) before the holder's outcome is visible.
+[ADR-011](adr/ADR-011-m2-runtime-interfaces.md) (Accepted 2026-10-18) fixes, in one record, the
+interfaces of milestone M2; this document does not restate it:
 
-**The corpus side (WS-C5, round 2).** A plan is runtime input, never data of a lease's
-destination: the kernel makes every `CapturePlan` — its constructors, `,`, `build:`, a request's
-`asCapturePlan` — in the creating process's own region whatever allocation domain is selected, as
-the requests are, with read-only facets (`Array >> asReadOnlyCopy`, a tag-1 copy that crosses
-boundaries with its elements validated), so a builder composes its descendants' plans while it
-allocates under its lease. A container the program allocates under the lease is fresh storage, and
-a request stored into it is refused by the store validation of ADR-018 B.4 step 5 with
-`Violation::PlanUnderLease`, whose text says to assemble the plan outside the lease selection. The
-kernel uses the structured facilities itself: `parallelSort:` sorts read-only slices in
-`parallelCollect:` callbacks under the sort block as a safe callable and merges them in the
-invoker, and `TestRunner isolated` runs each test as the single fork of a `TaskScope` that a `Task`
-owns, so a test's cancellation reaches the runner as data. The §33.6 examples of stage 4 and the
-patterns of §4.22.11 (`TreeBuilder`) and §4.23.9 live in `Examples-ProgrammingModel`, and since
-WS-C7.1 and WS-C7.2 the stage-6 examples 4, 15, 24, 25 and 26 that run them inside transactions.
+| Section | Interface |
+|---|---|
+| A | the reference executor and its arrive-and-hold checkpoints |
+| B | the wait protocol: `WaitReason`, `wait_edge`, park as a re-executed send |
+| C | facility objects: runtime-protected heap layouts, ledger records that die at settlement |
+| D | boundary invocation and validation |
+| E | shared storage as versioned cells |
+| F | failure publication through the trusted encoder and `Exception cause` |
+| G | the ledger skeleton and the fault hook with its operation discriminator |
+| H | the corpus classes of `Kernel-Concurrency`, `Kernel-Shared` and `Kernel-Transfer` |
 
-**The region and lease inspector (WS-E5; ADR-018 K, ADR-008).** The web tools' Regions view
-(`<mt-regions>`) has a logical part and a diagnostic one, as the namespaces of ADR-008 separate
-them. `lifecycle.regions` is ordinary authority state: the connection's `ToolSession` keeps the
-`OwnedRegion`s its evaluations answered — its task created them and owns them — and describes
-them through the owner-only protocol (`registeredFootprints`, `OwnedRegion >> grants`, §4.16.7's
-second treatment). `diag.grants` reads `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts`
-across the image: counts, kinds, states and pids, with the holders' and owners' process names,
-bounded like `diag.actors`. Both read the runtime's records by position and pass any element
-they do not know on generically (`field<n>`, a value shown by its class name only), and the page
-renders unknown fields as columns, so a record the runtime extends — WS-A8's allocation leases —
-needs no change of the tools.
-Since M5 (WS-E6.2, ADR-019 J.9) the session keeps the `SharedRegion`s its evaluations answer in the
-same bound and describes each with its kind, as its manager through the management capability
-(`control`, `SharedRegion >> grants`) or, for one another process created, as any holder may know
-it; a lease over a shared region is one more lease record in `diag.grants`.
+#### Where the interfaces live
 
-**Default allocation leases, slice A9 (ADR-018 amendment A9 after the Foundation revision of
-2026-10-19; built 2026-10-19).** A structured child allocates, without a plan element, as fresh
-storage of the allocation domain its invoker had selected when the operation was accepted: the
-innermost explicit selection, the invoker's own default lease, or its home region (§4.3). Beneath a
-delegable explicit lease the child's default lease is a descendant, charged to its quota; a
-nondelegable lease, and a plan's `AllocationRequest private`, give the children private
-allocation, a lazy home region as before. A default lease has neither a ledger record nor a grant:
-the destination is recorded with the child (`AuthorityContext.default`; once per operation for a
-collection's positions), its storage is a `Default(pid)` subdivision created at the child's first
-allocation from the tag credit its admission secured — since slice WS-A11.5 its record taken from
-the worker's batch of reserved subdivision records, without the tables' write lock (ADR-021 E.4 f)
-—, and the destination region — and an explicit parent lease, whose return waits for them — counts
-the live ones. The barrier's fresh arm admits the
-holder alone, as an owner (cached; its stores are not validated, since a child keeps its handles,
-blocks and exceptions there), and refuses everyone else; settlement ends the lease allocation-free,
-and its storage then answers as its parent does, so the invoker reads what the child installed or
-answered without a transfer or a copy. The runtime's objects for the child (closures, exceptions,
-messages, descriptors) are default storage too; a closure that another process evaluates signals
-`OwnershipError` before its body when its environment names a mutable cell, and so do `tempAt:` and
-`tempAt:put:` on another process's context. The boundary engine marks a default subdivision escaped
-when it admits an object of it for a target outside it, and the retirement batch retires the default
-subdivisions that never escaped, so a long-lived destination keeps only the storage that joined its
-graph. Redelegation has no depth: an owner restricts a lease with `AllocationRequest >>
+- **The shared vocabulary** is in `mt-core`, `mt-process`, `mt-ledger`, `mt-conformance` and the
+  corpus skeletons (runtime layout version 2; M2 slice 0).
+- **The reference executor** is in `mt-sched` and `mt_interp::executor`, with the ledger records,
+  the wait protocol (`Step::Parked`, the `Resend` frame, `run_for`), the checkpoint and schedule
+  primitives, the `childCreate` primitive with `Future`/`Task`, and `--seed`/`--seeds` (WS-A). Its
+  deviations are listed in ADR-011 "Implementation notes".
+- **The corpus protocol of H** (WS-C): `SharedQueue`, `SharedDictionary`, `Generator` over a
+  producer task, `TestRunner isolated`, `TransferResult build:` and `Context >> tempNames`.
+
+#### Outcomes, cancellation and escrow
+
+ADR-011 C.3–C.4 (WS-F2):
+
+- **Failures.** A child's unhandled exception is encoded by the trusted encoder at result assembly,
+  reached from the executor through `Interpreter::set_failure_encoder`, since the encoder lives
+  above `mt-interp`. `futureValue` delivers it typed or as `IndependentFailure`; it lives in
+  `mt-facilities` with `futureException` and `futureAwaitOutcome`.
+- **Cancellation.** A cancelled child publishes a `CancellationDescription`. The cancellation
+  capability is a bearer handle over the child record.
+- **Escrow.** A transfer-mode child's `TransferResult` is published into escrow by a resumable
+  settlement that parks at `#escrowPublishBeforeAcceptance`/`#escrowPublished`, and parks there
+  again when any wake but the release picks it (WS-K28). It is claimed through `TransferReceiver`
+  (`claim_escrow`), abandoned into managed discard (`discard`), or abandoned with its unit
+  discarded when the recipient terminates.
+- **No allocation.** Settlement proper allocates nothing.
+
+#### Observing a cancelled producer
+
+A process's own cancellation — a request against it, or its enclosing structure's propagation — is
+a non-resumable control transfer; observing that some other, independent activity was cancelled is
+not (ADR-011 amendment; Foundation §8.8, §9.3 as revised on 2026-10-19; A11):
+
+- `value`, `join` and `claim` on a cancelled producer signal `ProducerCancelled`, an ordinary
+  failure carrying the producer's cancellation description, unless the observer's own cancellation
+  is pending, which wins.
+- Structured joins and cancellation-only settlement keep delivering cancellation as control: a
+  structured child is cancelled only through its operation's propagation, so that cancellation is
+  the invoker's own.
+
+### Actors
+
+[ADR-017](adr/ADR-017-m3-actors-runtime-interfaces.md) (accepted 2026-10-18) fixes the actor runtime
+of milestone M3; WS-A4 built its core.
+
+#### The actor runtime
+
+- **An actor** is a ledger record (the actor table) with a home region in `Domain::Actor`, one
+  shareable `ActorReference` object (its identity) and an owner-bound `ActorControl`.
+- **Turn authority** is an `actor` field of the turn's `AuthorityContext`, admitted by the slow path
+  of the barrier.
+- **Messages.** Every accepted message is a child record whose turn process materialises when the
+  turn starts, so a queued message has no process and no scheduling decision can start it early
+  (§13.1).
+- **Acceptance** follows §15.2 under the actor's lock, inside a world stop when transfer envelopes
+  move regions into the actor.
+- **Mailboxes** reject (`MailboxFull`) or let senders wait with a FIFO hand-off (Companion §3).
+- **Requests** answer a `Task`. **Closing** runs the seven steps of §15.7.
+- **Diagnostics.** `RuntimeDiagnostics actors` and `waitChains` present known wait edges and cycles
+  (§31.1).
+- **Persistence.** Idle actors travel in the image as a persisted root under their original region
+  tags.
+
+#### Where the actor core lives
+
+- **The vocabulary** (A4.0): `mt_ledger::actors` (the actor table beside the child records),
+  `AuthorityContext.actor` with `Principal` in `mt-authority`, `Process.turn`, the actor layouts
+  (runtime layout version 3) and the corpus package `Kernel-Actors`.
+- **Turns** (A4.1): `mt_interp::actors`, with the actor primitives beside it, registered by
+  `mt-facilities`.
+- **Diagnostics** (A4.5): `mt_interp::actor_diagnostics`.
+- **Persistence** (A4.6): `mt_interp::actor_persistence`.
+
+**How they work:**
+
+- **Turns.** A message accepted while its actor is idle starts at once in its sender's primitive
+  (`start_turn`). A turn's settlement ends with `finish_turn` on the settling worker, which reports
+  a failed one-way turn and starts the next queued message there.
+- **Wait chains** are computed from `Scheduler::wait_edges` and the ledger without allocating:
+  inside a world stop for `RuntimeDiagnostics waitChains`, inside the executor's quiescence for the
+  deadlock report, which names actor cycles.
+- **Persistence.** The build drains the boot phase and saves the actor table and the authority marks
+  as persisted roots 1 and 2. Opening the image retires every saved region id and tag except the
+  actor regions' tags, which are restored.
+
+#### Freeing actor records
+
+An actor's record counts its holds: every accepted message until its child record has settled and
+its turn's process is gone, and every endpoint naming the actor (ADR-017 amendment, D17; M4 slice
+0).
+
+- **Reclaiming.** The release of the last hold of a terminated actor reclaims the record
+  (`Ledger::release_actor`: the executor after a turn, the paths that settle a message without a
+  turn, the closer of an actor that terminated at once).
+- **Generations.** The actor table is a vector of slots with generations; a reclaimed slot is reused
+  under the next generation. An `ActorId` is a slot and a generation, carried whole by references
+  and controls (packed like a child index), `Domain::Actor`, turn contexts and principals.
+- **Stale ids** name nobody: every lookup compares the generation, a reclaimed actor's reference
+  reads as terminated, and its regions keep its id, which no later turn holds.
+- **Bounds and counts.** `--ledger-actors` bounds the actors that exist at once;
+  `RuntimeDiagnostics actors` lists them and `actorCounts` counts the reclaimed ones.
+- **Images** (runtime layout version 4) carry the idle accepting actors at their ids and, per slot,
+  the generation its next actor takes, so a saved reference to a terminated or reclaimed actor
+  restores terminated.
+- **Unreachable idle actors** are reclaimed by the collection that finds them so, the record traced
+  as an ephemeron root with its reference the key ([Weak references](#weak-references); ADR-023 D.4;
+  WS-W2.3). The test runner therefore does not close idle actors (D47).
+
+#### System services and the web listener as actors
+
+The boot phase spawns the `Transcript` service (`TranscriptService`) and the
+`SystemChangeNotifier`, binds their references to sealed class variables (`TranscriptStream`'s and
+`SystemChangeNotifier`'s `Service`), and the build saves them idle (ADR-017 J, ADR-014 §5; WS-E4).
+
+**The Transcript service:**
+
+- `Transcript show:` is a one-way message. The service's turns write the host device
+  (`transcriptWrite`) and offer each piece to their subscribers — actor references and
+  `SharedQueue`s, never blocks (`ServiceSubscribers`) — so output is asynchronous and ordered per
+  sender.
+- `Transcript flush` is a request. The CLI drains the service before it reads the device
+  (`Session::drain_transcript`: `run` before the result, `test` after every test).
+- The service keeps a bounded buffer of recent output (`contents`, `TranscriptService bufferLimit`
+  characters) in an `OrderedCollection` used as a queue, whose Array stays within four times its
+  largest size (WS-K2).
+- It is the default reporter of actor failures (`Actor defaultReporter`).
+- Under `serve`, the host's `report_unhandled` queues each report and `serve` hands the queue to the
+  `Transcript` service between two slices, in a doit of its own (ADR-021 D.5); `run` and `test`
+  print it on standard error.
+
+**The notifier.** The code-modification methods announce immutable `SystemChange` values to the
+notifier after their primitive succeeded.
+
+**The web listener.** The web server's `HttpServer` is the behaviour of a listener actor; each turn
+is one serving slice ending with a message to itself (§15.9.4), and the listener has a clean stop:
+
+- `#stop` is served between slices. It comes from `manytalk serve`, which drives the executor in
+  slices (`Executor::run_all_until`) and sends it with `Executor::send_to_actor` on a `stop` line or
+  the end of a watched standard input, or from the `server.stop` operation.
+- Connection tasks stay `Task`s, kept across turns by their observation and cancellation
+  capability. Through it `#cancelConnection:` (the `server.cancelConnection` control, ADR-021 D.5;
+  WS-E8.4) cancels one of them by the pid it recorded in its control cell.
+- The processes tool shows `RuntimeDiagnostics actors` and `waitChains` (`diag.actors`,
+  `diag.waitChains`) with cycles highlighted.
+
+**The sources writer.** With `--sources-dir`, a `SourcesWriter` actor, whose turns are the one
+writer of the granted directory's Tonel files, rewrites a class's file in place after each browser
+save, class definition, header change and new version, and a package's `package.st` after its
+definition (WS-E8.2). It writes through `mt-net`'s `fileWrite`, which the host confines to the
+package directories' Tonel files (`mt_net::sources`; ADR-021 D.6). A removal is a warning naming
+what to delete by hand.
+
+### Structured execution
+
+[ADR-018](adr/ADR-018-m4-structured-execution-runtime-interfaces.md) (accepted 2026-10-19) fixes
+structured execution, the design of milestone M4. Borrow and allocation requests are values in the
+one `under:` plan of a fork or a collection. An accepted request is a lease record in the ledger and
+a grant in the authority tables, which the barrier's slow path consults.
+
+#### The design
+
+- **Grants.** Subtree grants are cached like ownership, range grants are checked per access, and
+  writes under a lease are boundary validated against the target's domain. A grant is accepted
+  under the tables' lock with the issuer's caches flushed, and returned without a world stop or an
+  allocation.
+- **Allocation leases.** An allocation lease owns a fresh subdivision of its destination region,
+  parented under its issuing lease, so a return consolidates by ending.
+- **Scopes.** `TaskScope` forks are child records of a scope record whose inline aggregate keeps
+  K = 16 failures in aggregation order.
+- **Collections.** Parallel collections and reductions are compact operations whose invocations
+  materialise lazily on the workers that run them, started by scheduler drivers.
+- **Cancellation and settlement.** Every structured child polls its scope's sticky cancellation
+  word and settles its leases before its outcome. Every join accepts the owner's cancellation
+  without abandoning settlement (§8.9, §10.7).
+- **No abrupt ends.** An owner that ends in a fatal error settles its structured children before it
+  settles, and exhaustion under a lease is a catchable `ResourceExhausted`.
+- **Validation.** Primitive fills of storage under a lease validate what they store; a child's
+  result is judged by the invoker's authority, fresh storage by lease ancestry.
+- **Retired regions.** The regions of forgotten processes and reclaimed actors are retired, one kind
+  bit per tag keeping every verdict unchanged.
+
+**The tag space.** Tags stay 32-bit, so the tag space bounds a long-running image. Admission secures
+a tag credit for every child, so exhausting it is a `ResourceExhausted`. Retired tags that a full
+collection proves absent are reissued (D37, question 10; ADR-021 E.4 h; ADR-022 J row 5;
+WS-A12.3; [part 3](#the-authority-tables-and-the-tag-budget)): the space bounds the tags held at
+once, not every tag ever issued, and the horizon is the longest interval between two full
+collections it allows.
+
+#### The vocabulary
+
+Every M4 stream compiles against slice M4.0's vocabulary (ADR-018 A):
+
+- **`mt-core`**: 48-bit pids, `LeaseIdx`, `ScopeIdx`.
+- **Runtime layout version 5**: the structured layouts, and an `ORIGIN` slot beside every outcome
+  slot that can hold a packed minimal failure.
+- **`mt-process`**: `WaitReason::Scope`, `Process.invocation`, sticky cancellation words,
+  `Marker::ScopeBoundary`, the `ScopeExit` and `StructuredJoin` native frames.
+- **`mt-ledger`**: the lease and scope record types with the inline aggregate and their capacities.
+- **`mt-authority`**: the tables' map storage with retired tags and the tag budget,
+  `Recipient::Owner`, `validate_result` and `validate_structured`.
+- **`mt-interp`**: the fallible allocation path `Interpreter::alloc_tag` with its `home_tag` hook
+  and lease branch, and `Interpreter::return_all`, which settlement calls.
+- **The primitives and the corpus**: the structured primitive rows (`mt_interp::structured`,
+  `mt_facilities::structured`) and the `Kernel-Structured` package.
+
+Settlement writes the origin into the `ORIGIN` slot, because the packed SmallInteger keeps category,
+reason and flags only.
+
+#### Grants and borrows
+
+A lease is two records under one `LeaseIdx` (ADR-018 B; WS-A6):
+
+- its bookkeeping in the ledger's lease slab: holder chain by pid, lease tree, waiters, handle;
+- its authority in the tables' grant table (`mt_authority::grants`): coverage (a subtree, a range
+  of one identity-confirmed object, a union, fresh storage, a shared storage's cells), mode,
+  delegation, holder, parent.
+
+**Acceptance.** A compound acceptance:
+
+1. validates the plan under the tables' read lock;
+2. reserves the ledger's records (whose indices the reservation pre-assigns) and the table's
+   capacity;
+3. installs every grant under the write lock, the acceptance point, before the records are filled;
+4. has the issuer flush its caches.
+
+**Access.** The slow path admits an owner unless a covering grant suspends it, and a non-owner
+through a lease of its context. Owners' and lease reads' verdicts are cached; a write under a lease
+never is, and has its stored reference validated against the target's domain.
+
+**Return.** A return removes the grant and frees the record without allocating, descendant-first;
+`Interpreter::return_all` runs it for every settling holder.
+
+**Special cases:**
+
+- **Lent ranges.** A lent range takes its object's subdivision off the cached path: every access to
+  it is decided per object and slot (the barrier probes the slots on a miss), primitives resolve
+  whole objects (`resolve_object`), and structural operations on lent storage answer
+  `BorrowConflict` (ADR-018 C.8).
+- **Shared storage.** A grant over a shared storage is accepted inside a world stop, which marks the
+  storage's `STATE` and orecs (B.5); the shared primitives consult the grant table only while
+  `STATE` records a grant.
+- **Resolution.** A plan's borrow requests are resolved for the operation that carries them
+  (`Interpreter::resolve_borrows`, B.7's assignments) and validated whole. A sequential lending
+  reuses one ledger record. A borrowing entry that names a lexical cell is `InvalidCapture` (B.9).
+
+#### Allocation leases
+
+An allocation lease is a fresh subdivision of its destination region (ADR-018 C; WS-A8):
+
+- **Creation.** It is created at acceptance under the destination's root, or under the issuing
+  lease's fresh subdivision for a redelegation, from a tag credit its reservation secured.
+- **Records.** A record (`mt_authority::fresh`: holder, whether it is delegable, quota lease) sits
+  beside its grant (`Coverage::Fresh`) in the grant table. One `install_plan` accepts a plan's
+  borrows and leases under one write lock.
+- **Selection.** Selected with `allocateDuring:`, the lease makes every allocation the program asks
+  for carry the fresh tag. The objects the runtime creates for the execution (closures, exceptions,
+  reflective messages, templates, descriptors, completed values) stay in the process's default
+  domain (`Interpreter::runtime_tag`: its home region, or its default allocation lease).
+- **Access.** The slow path's first rule for such a tag is the nearest live fresh subdivision: its
+  holder alone is admitted, with every write validated for the destination's domain, as is every
+  reference a primitive copies into storage it allocated there.
+- **Ending.** A lease ends by removal: its subdivision then names a dead lease, so the walk passes
+  on to the issuing lease's, or to the region and its owner — consolidation without relabelling an
+  object.
+- **Quota.** A tree's quota is one counter in its root lease, charged in `Interpreter::alloc`;
+  exhaustion under a lease is `ResourceExhausted` in the allocating process.
+
+**Temporary footprints** are range records over slots of a lease's fresh storage — named slots
+numbered from `NAMED_SLOTS` — that its holder lends through the borrow plans and that end with the
+lease. A borrow of a dead one is `InvalidFootprint` for every issuer, checked before the issuer's
+authority (one bit per footprint id ever issued as a temporary).
+
+#### Default allocation leases
+
+A structured child allocates, without a plan element, as fresh storage of the allocation domain its
+invoker had selected when the operation was accepted: the innermost explicit selection, the
+invoker's own default lease, or its home region (§4.3; ADR-018 amendment A9 after the Foundation
+revision of 2026-10-19; A9).
+
+- **Delegation.** Beneath a delegable explicit lease the child's default lease is a descendant,
+  charged to its quota. A nondelegable lease, and a plan's `AllocationRequest private`, give the
+  children private allocation, a lazy home region.
+- **No records.** A default lease has neither a ledger record nor a grant. The destination is
+  recorded with the child (`AuthorityContext.default`; once per operation for a collection's
+  positions).
+- **Its storage** is a `Default(pid)` subdivision created at the child's first allocation from the
+  tag credit its admission secured, its record taken from the worker's batch of reserved
+  subdivision records, without the tables' write lock (ADR-021 E.4 f; WS-A11.5). The destination
+  region — and an explicit parent lease, whose return waits for them — counts the live ones.
+- **Access.** The barrier's fresh arm admits the holder alone, as an owner (cached; its stores are
+  not validated, since a child keeps its handles, blocks and exceptions there), and refuses
+  everyone else.
+- **Ending.** Settlement ends the lease allocation-free, and its storage then answers as its parent
+  does, so the invoker reads what the child installed or answered without a transfer or a copy.
+
+**The runtime's objects** for the child (closures, exceptions, messages, descriptors) are default
+storage too. A closure that another process evaluates signals `OwnershipError` before its body when
+its environment names a mutable cell, and so do `tempAt:` and `tempAt:put:` on another process's
+context.
+
+**Escape and retirement.** The boundary engine marks a default subdivision escaped when it admits an
+object of it for a target outside it, and the retirement batch retires the default subdivisions that
+never escaped, so a long-lived destination keeps only the storage that joined its graph.
+
+**Redelegation** has no depth limit: an owner restricts a lease with `AllocationRequest >>
 nondelegable`, through which a descendant request is `OwnershipError`.
 
-**Scoped results observed per fork, slice A10 (ADR-018 E.7 as amended; Foundation §10.3 as
-revised on 2026-10-19).** A fork's `ScopedResult` answers once that fork has settled, before or
-after its scope settles: before, `value` and `outcome` park the owner on the fork's record as a
-future's observer parks (the handle's first four slots are a future's), and the fork's
-settlement — authority returned first — wakes it. The scope stays open meanwhile, its
-arbitration unchanged, so an owner consumes results while siblings run and forks more children
-with them; `state` and `isSettled` answer without waiting.
+#### Cheaper children and retirement
 
-**Observing a cancelled producer, slice A11 (ADR-011 amendment; Foundation §8.8, §9.3 as
-revised on 2026-10-19).** A process's own cancellation — a request against it, or its enclosing
-structure's propagation — is a non-resumable control transfer; observing that some other,
-independent activity was cancelled is not. `value`, `join` and `claim` on a cancelled producer
-signal `ProducerCancelled`, an ordinary failure carrying the producer's cancellation description,
-unless the observer's own cancellation is pending, which wins. Structured joins and
-cancellation-only settlement keep delivering cancellation as control: a structured child is
-cancelled only through its operation's propagation, so that cancellation is the invoker's own.
+Every `Process` object is runtime-protected, so a child needs no region to exist (ADR-018 G.2–G.3;
+A7.1):
 
-**Boundary-capture warnings, slice A13 (ADR-013 amendment).** Admissibility of a capture is
-decided at boundary setup (§6.8.5, §6.8.7), but the compiler already holds the capture manifest
-the runtime will resolve. The corpus declares its boundary operations with
-`<boundaryBlock: position kind: #independent | #structured>`; `mt_compiler::boundaries` checks
-every block literal sent to one of them and warns — never rejects, since whether `self` crosses
-depends on the receiver — about a `var` cell no literal plan snapshots and about `self` of an
-identity class (independent operations always, structured ones without an `under:` plan). The boot
-planner records the warnings in `BootPlan::warnings` (`manytalk build` prints them, `manytalk lint`
-reports them as `boundary-capture`, a gate of `scripts/check.sh`); live doits take the table from
-the image's method pragmas (`mt_boot::doit_warnings_in_image`, `Compiler warningsFor:`, the
-workspace). The capture engine's refusals carry the refused capture
-(`capture::TemplateError::Boundary(violation, captured)`), so the run-time `BoundaryViolation` and
-`InvalidCapture` name the binding or `self`, its class and the fix.
+- **Lazy regions.** A child's `AuthorityContext` starts unbound, and `Interpreter::home_tag`, the
+  allocation path's default branch, creates its region at its first allocation from the tag credit
+  its admission secured (`Process::tag_credit`; settlement hands an unspent one back). A child that
+  only computes never takes the tables' write lock.
+- **The tag budget.** Run-time creation is counted against it: `OwnedRegion create`, a subregion's
+  registration, a host's process, a child's or an actor's admission refuse a spent budget with
+  `ResourceExhausted` before any effect. An actor's home tag is reserved with its record.
 
-**No parallel sequential fold, slice A12 (ADR-018 amendment; Foundation §12.2 as revised on
-2026-10-19).** A fold whose every step depends on its predecessor's result has no parallelism:
-run as a reduction, it made one logical process per element and ran them one at a time. The
-baseline's reductions are the fixed tree and the associative contract, whose nodes combine
-independent operands; a sequential fold is `inject:into:` in the invoking process, a shape Level 0
-may speculate on (Part VI) — not restricted Level 0, whose deferred references never leave the
-frame that issued them, so a fold's block gains nothing in M8 (ADR-022 D.5; section 7).
+**Batched retirement** (`mt_interp::retirement`):
 
-**Inside a transaction: families of closed children, slice WS-F4.1 (ADR-020 B.3–B.5, C.6, D, E,
-F.1, F.3, H, K.3–K.5; M6a, built 2026-10-22).** `parallelCollect:`, `parallelDo:` and the two
-reductions are transaction-compatible: inside an attempt `collectionRun`'s and `reductionRun`'s
-second functions admit the operation as a **family** (`mt_interp::families`). The admission is the
-same compound acceptance, but the owner also allocates one `Process` object per position, in its
-attempt's chunks beside the input snapshot, the result Array and the minimal failure. It freezes its
-redo buffer and read set into the family (P, R_P) and starts the family's read version at its own. The
-transaction's `TxRoot` is created at its first family. The scope record becomes transactional with
-**serial readiness**: position *i* is ready once *i* − 1 is established (window 0, J.1) — since
-WS-F4.2 the window's, below.
+- `Scheduler::forget_settled` records the pid in its slot shard, and the ledger counts reclaimed
+  actors.
+- `Interpreter::retire_settled` — asked at every scheduling decision, forced when a host forgets a
+  process — scans the live regions once and retires those of forgotten processes and of actors whose
+  record is gone, freeing their footprint records in one pass.
+- One batch runs at a time, and one more per threshold the pending pids pass beyond the first, so a
+  batch whose worker the system deschedules holds the next back by a threshold at most (G.3 as
+  amended at M4's close). A forced batch runs alone.
+
+**What a batch takes** (ADR-018 G.3 as amended; A7.4). A batch also takes a forgotten owner's sealed
+regions — only the owner could unseal them — and every managed discard; escrowed and shared regions
+stay. A retired tag keeps two bits for its region's kind (process, actor, discard) and one for
+whether it was sealed, a retired region id one bit (sealed), so the boundary engine, the barrier,
+`is_sealed` and `RegionDescriptor >> isSealed` answer as before (`AuthorityTables::retire`,
+`retirement_candidates`, `region_is_sealed`).
+
+#### Drivers
+
+A collection's or reduction's invocations are started by drivers (ADR-018 G.1; A7.2):
+
+- **What a driver is.** A scheduler entry of kind `SlotKind::Driver(scope)` without a process, whose
+  id lies beyond the pid space, so no reflection lists it. It is runnable in the bands like a
+  process: picked, requeued, stolen.
+- **How many.** An operation starts with as many as its pool has workers (one under the reference
+  executor), and a settlement that makes a position ready requests one if none is live
+  (`Interpreter::materialise_ready`, `Scheduler::request_drivers`).
+- **A driver step** (`Executor::run_driver`) claims up to 16 ready positions — one under the
+  reference executor, so a seed decides every interleaving — materialises them at once as runnable
+  processes and requeues itself behind them, so it never holds a claimed position unstarted. A step
+  that finds nothing ready retires the driver unless a position became ready meanwhile.
+- **Helping.** An owner joining its operation helps one of its drivers (`helper_hint` for
+  `WaitReason::Scope`).
+
+#### The per-invocation path
+
+Each worker's interpreter caches the operations it serves (`mt_interp::invocations`; ADR-018
+G.4–G.5; A7.3):
+
+- **The view.** Their `OperationView` — kind, owner, band, pool, cancellation word, pid block, the
+  per-position operands, consumers, endpoints and plan leases the record shares as `Arc` slices, the
+  operation's oops — is read once under the scope slab's lock and emptied at every collection.
+- **Reuse.** The entry selectors are interned once, and up to 32 settled invocations' native
+  processes are re-armed for the next ones.
+- **Settling.** A collection's successful invocation settles by one compare-and-swap of its position
+  and one decrement of the unsettled count (`MemberStates`, `Ledger::settle_succeeded`); the last
+  one takes the lock to record the outcome.
+- **Running claimed positions.** Under the parallel executor a driver runs the positions it claims
+  on its own worker, each for one quantum (under the JIT eight times the steps outside an attempt;
+  WS-J6), in a slot `Running` from the start (`Executor::run_claimed`,
+  `Scheduler::install_running`). One that yields or parks becomes an ordinary scheduled process, and
+  the rest of the claim is spawned on the driver's worker (`Scheduler::spawn_local`).
+- **Intervals.** The admission enumerates an `Interval` of small integers itself.
+
+**Per-worker scheduler state:** re-used slots, local spawns, the forgotten count published in steps,
+one retirement batch at a time while the backlog allows, padded counters, and unscripted checkpoint
+passes that touch no shared reference count. The lease table answers a pid that holds no lease
+without its lock (`HolderFilter`).
+
+#### Task scopes
+
+A structured operation is a scope record in the ledger (`mt_ledger::scopes`; WS-F3) holding:
+
+- its owner and the cancellation word every member polls as its own, sticky
+  (`Cancellation::sticky`);
+- its members by position and the unsettled count;
+- the inline aggregate: the earliest 16 failures by position whatever their arrival order, the rest
+  counted, operation-level failures apart;
+- the recorded outcome of §8.9 and the owner's waiters.
+
+A delivered failure names the members by 1-based position and presents a minimal record as a
+`#minimal` `FailureDescription`.
+
+**A fork's settlement.** A task scope's forks are child records that name the scope and their
+position. Each fork's settlement (`Executor::settle_from`, D.3) returns its leases, hands back an
+unspent tag credit, publishes its outcome into its `ScopedResult` and then records it in the scope;
+a failure or a cancellation sets the word, which wakes the running members.
+
+**The owner's join.** The owner joins in a `StructuredJoin` native frame, masked from its push to
+its pop, that accepts the owner's own cancellation as C (`Cancellation::accept_in_join`) and parks
+on `WaitReason::Scope` until the scope has settled.
+
+**The scope's exit.** `TaskScope run:` runs its block above a `ScopeExit` frame
+(`mt_interp::structured`):
+
+- the unwinder stops there as at an `ensure:` (`structured::innermost_boundary`);
+- handler search for an `Error` stops at its `ScopeBoundary` marker;
+- the frame's exit protocol settles the children and completes, replaces or delivers the transfer
+  by §10.8.
+
+A process that ends in `Step::Error` while it owns structured operations parks its settlement until
+their members have settled (D.6).
+
+**Scoped results** (ADR-018 E.7 as amended; Foundation §10.3 as revised on 2026-10-19; A10). A
+fork's `ScopedResult` answers once that fork has settled, before or after its scope settles. Before,
+`value` and `outcome` park the owner on the fork's record as a future's observer parks (the handle's
+first four slots are a future's), and the fork's settlement — authority returned first — wakes it.
+The scope stays open meanwhile, its arbitration unchanged, so an owner consumes results while
+siblings run and forks more children with them; `state` and `isSettled` answer without waiting.
+
+#### Parallel collections and reductions
+
+A parallel collection is one scope record admitted at once (Companion §4.4): a runtime-protected
+input snapshot, a result Array, a pid block and, per position, a state byte and the operands its
+invocation takes (`mt_ledger::Topology`).
+
+- **Invocations** have no child record. An invocation's process is materialised when its position is
+  claimed (`Ledger::claim_positions`, `Interpreter::materialise_invocation`, by the operation's
+  drivers), carries `Process.invocation`, enters at `SafeCallable >> privateCallback:` and settles
+  into its position: its result judged for the invoker and written into the result Array, its
+  failure into the aggregate.
+- **The join.** The invoker joins in the same `StructuredJoin` frame as a task scope's owner.
+- **Reductions** are the same operation with readiness. A fixed tree's node takes its two operands'
+  results (leaves from the input snapshot, `initial` first), and the settlement that brings a node
+  its last operand pushes it onto the record's ready stack and requests a driver when none is live.
+- **Transfer collections** give each position a private endpoint received by the invoking domain.
+  Its callbacks publish into escrow at their settlement, and the join hands every unit to the
+  invoker in one world stop, all or none, or discards every escrowed unit before it delivers a
+  failure or a cancellation (§11.9).
+
+**No parallel sequential fold** (ADR-018 amendment; Foundation §12.2 as revised on 2026-10-19; A12).
+A fold whose every step depends on its predecessor's result has no parallelism. The baseline's
+reductions are the fixed tree and the associative contract, whose nodes combine independent
+operands. A sequential fold is `inject:into:` in the invoking process, a shape Level 0 may speculate
+on (Part VI) — not restricted Level 0, whose deferred references never leave the frame that issued
+them, so a fold's block gains nothing there (ADR-022 D.5; [part 7](#7-level-0)).
+
+#### Plans
+
+An operation's `under:` argument is resolved before any effect (`mt_interp::plans`; WS-F3.6):
+
+- **Resolution.** Its borrows are resolved by WS-A6's resolver with the operation's assignment, its
+  allocation requests one lease per child or position by WS-A8's. Captures and inputs are judged
+  with the footprints the plan grants.
+- **Installation.** The children's or positions' leases are reserved with the operation and
+  installed with it under one write lock (`install_plan`; inside a world stop when a grant covers
+  shared storage, whose marks it sets). The ledger records name the children (`Holder::Child`) or
+  positions (`Holder::Invocation`).
+- **Spans.** A read-only footprint lent to a whole collection is one grant held by the operation's
+  pid block (`Grant::span`), returned when the operation ends. A sequential lending reuses one
+  record, granted to each invocation as it starts (the record's `Topology` is chained).
+- **Handles.** A child's `ChildAuthority` holds its `BorrowLease` and named `AllocationLease`
+  handles.
+- **Return.** The mandatory return passes `#leaseReturned` (`Scheduler::pass`, which never holds)
+  before the holder's outcome is visible.
+
+#### The corpus side
+
+A plan is runtime input, never data of a lease's destination (WS-C5):
+
+- **Where plans live.** The kernel makes every `CapturePlan` — its constructors, `,`, `build:`, a
+  request's `asCapturePlan` — in the creating process's own region whatever allocation domain is
+  selected, as the requests are, with read-only facets (`Array >> asReadOnlyCopy`, a tag-1 copy
+  that crosses boundaries with its elements validated). So a builder composes its descendants' plans
+  while it allocates under its lease.
+- **The refusal.** A container the program allocates under the lease is fresh storage, and a request
+  stored into it is refused by the store validation of ADR-018 B.4 step 5 with
+  `Violation::PlanUnderLease`, whose text says to assemble the plan outside the lease selection.
+- **The kernel's own use.** `parallelSort:` sorts read-only slices in `parallelCollect:` callbacks
+  under the sort block as a safe callable and merges them in the invoker. `TestRunner isolated` runs
+  each test as the single fork of a `TaskScope` that a `Task` owns, so a test's cancellation reaches
+  the runner as data.
+- **Examples.** The §33.6 examples of stage 4 and the patterns of §4.22.11 (`TreeBuilder`) and
+  §4.23.9 live in `Examples-ProgrammingModel`, with the stage-6 examples 4, 15, 24, 25 and 26 that
+  run them inside transactions (WS-C7.1, WS-C7.2).
+
+#### Boundary-capture warnings
+
+Admissibility of a capture is decided at boundary setup (§6.8.5, §6.8.7), but the compiler already
+holds the capture manifest the runtime will resolve (ADR-013 amendment; A13):
+
+- **Declaration.** The corpus declares its boundary operations with
+  `<boundaryBlock: position kind: #independent | #structured>`.
+- **The check.** `mt_compiler::boundaries` checks every block literal sent to one of them and warns
+  — never rejects, since whether `self` crosses depends on the receiver — about a `var` cell no
+  literal plan snapshots and about `self` of an identity class (independent operations always,
+  structured ones without an `under:` plan).
+- **Reporting.** The boot planner records the warnings in `BootPlan::warnings`: `manytalk build`
+  prints them, and `manytalk lint` reports them as `boundary-capture`, a gate of
+  `scripts/check.sh`. Live doits take the table from the image's method pragmas
+  (`mt_boot::doit_warnings_in_image`, `Compiler warningsFor:`, the workspace).
+- **Run-time messages.** The capture engine's refusals carry the refused capture
+  (`capture::TemplateError::Boundary(violation, captured)`), so the run-time `BoundaryViolation` and
+  `InvalidCapture` name the binding or `self`, its class and the fix.
+
+#### The stage-4 harness
+
+A schedule script binds a checkpoint to a role and to the role's *n*-th arrival there
+(`checkpoint:for:occurrence:`; ADR-018 I and M; WS-D4):
+
+- The scheduler asks the installed `ScheduleProgress` to count the arrivals of the matching
+  processes per name and constrains only the bound one, so the turns of one actor, which share its
+  name, and the unnamed invocations of a collection can be ordered one by one.
+- `ActorControl >> close` arrives at `#actorClosing` before the closing transition and at
+  `#actorClosed` after it, before it answers.
+- The stage-4 rows are planned in `conformance/stage4-plan.toml`, and the conformance packages
+  `Conformance-Borrowing`, `Conformance-Allocation` and `Conformance-Structured` hold their tests
+  (docs/conformance.md "Stage 4 plan").
+
+#### The region and lease inspector
+
+The web tools' Regions view (`<mt-regions>`) has a logical part and a diagnostic one, as the
+namespaces of ADR-008 separate them (ADR-018 K; WS-E5):
+
+- **`lifecycle.regions`** is ordinary authority state. The connection's `ToolSession` keeps the
+  `OwnedRegion`s its evaluations answered — its task created them and owns them — and describes them
+  through the owner-only protocol (`registeredFootprints`, `OwnedRegion >> grants`, §4.16.7's second
+  treatment).
+- **Shared regions.** The session keeps the `SharedRegion`s its evaluations answer in the same bound
+  and describes each with its kind: as its manager through the management capability (`control`,
+  `SharedRegion >> grants`), or, for one another process created, as any holder may know it
+  (ADR-019 J.9; WS-E6.2). A lease over a shared region is one more lease record in `diag.grants`.
+- **`diag.grants`** reads `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` across the image:
+  counts, kinds, states and pids, with the holders' and owners' process names, bounded like
+  `diag.actors`.
+- **Unknown fields.** Both read the runtime's records by position and pass any element they do not
+  know on generically (`field<n>`, a value shown by its class name only), and the page renders
+  unknown fields as columns, so a record the runtime extends needs no change of the tools.
+
+### Families inside a transaction
+
+`parallelCollect:`, `parallelDo:` and the two reductions are transaction-compatible: inside an
+attempt `collectionRun`'s and `reductionRun`'s second functions admit the operation as a **family**
+(`mt_interp::families`; [ADR-020](adr/ADR-020-m6-closed-child-transactions-runtime-interfaces.md)
+B.3–B.5, C.6, D, E, F.1, F.3, H, K.3–K.5; M6a; WS-F4.1). The transactional side — the family's TM,
+its view and its grants — is [part 5](#closed-children)'s.
+
+#### Admission and serial readiness
+
+- **The admission** is the same compound acceptance, but the owner also allocates one `Process`
+  object per position, in its attempt's chunks beside the input snapshot, the result Array and the
+  minimal failure.
+- **Freezing.** The owner freezes its redo buffer and read set into the family (P, R_P) and starts
+  the family's read version at its own. The transaction's `TxRoot` is created at its first family.
+- **Readiness.** The scope record becomes transactional. With a window of 0 it has **serial
+  readiness**: position *i* is ready once *i* − 1 is established (J.1); otherwise readiness is the
+  window's ([below](#ahead-of-their-turn-candidates)).
+
+#### Members
 
 A driver materialises a ready position with its preallocated `Process`, under a `ChildBoundary`
-frame below `SafeCallable >> privateCallback:`, and begins the member's own attempt record: a
-fresh label, the transaction's age, the family's read version and its own entry checkpoint. The
-member reads through the family's view and completes: its value validated for its recipient, an
-escaping exception exported in its view, or a cancellation. It then arrives at `#childCompleted`,
-hands its record in and waits on `#turn`.
+frame below `SafeCallable >> privateCallback:`, and begins the member's own attempt record: a fresh
+label, the transaction's age, the family's read version and its own entry checkpoint.
+
+1. The member reads through the family's view.
+2. It completes: its value validated for its recipient, an escaping exception exported in its view,
+   or a cancellation.
+3. It arrives at `#childCompleted`, hands its record in and waits on `#turn`.
+
+A member that admits an operation is the parent of a nested family.
+
+#### The acceptor
 
 The owner's `StructuredJoin` step is the **acceptor**, in logical order. It extends and validates
-the frontier's contribution: base reads current, verdicts holding, code epoch unchanged. A valid
-success merges into the family's delta and the parent's logs, its chunks relabelled into the
-parent's label and its result stored in the result Array. A failure or a cancellation is
-discarded, its reads kept as its witness, and derives the operation's cancellation (E.4). Either
-way the owner arrives at `#childEstablished`. An invalid member re-executes with the same
-`Process` (`#childInvalidated`). At the end the family folds into the parent's record and the
-outcome is delivered as M4 delivers it.
+the frontier's contribution: base reads current, verdicts holding, code epoch unchanged.
 
-A doom (`#familyDoomed`, first writer wins) stops every member: in M6a the member that runs
-detects it itself, and the others meet it when they hand in, wake or re-execute. The owner then
-abandons the operation, discarding the contributions allocation-free, and retries the whole outer
-attempt. A member that admits an operation is the parent of a nested family.
+- **A valid success** merges into the family's delta and the parent's logs, its chunks relabelled
+  into the parent's label and its result stored in the result Array.
+- **A failure or a cancellation** is discarded, its reads kept as its witness, and derives the
+  operation's cancellation (E.4).
+- Either way the owner arrives at `#childEstablished`.
+- **An invalid member** re-executes with the same `Process` (`#childInvalidated`).
+- **At the end** the family folds into the parent's record and the outcome is delivered as for any
+  structured operation.
 
-**Ahead of their turn: candidates, slice WS-F4.2 (ADR-020 J.2–J.5, C.3, D.2, E.3, H.6, K; M6b,
-built 2026-10-22).** The ledger's readiness is the **window's**: position *q* is ready once *q* ≤
-frontier + W and its operands are established results (a reduction keeps its readiness by
-operands), W the session's `--speculation-window` (`World::speculation_window`, default 16, the
-drivers' claim chunk; 0 is M6a's serial readiness, and an operation a sequential lending chains
-keeps it, its members always heads). The ready positions are claimed lowest first, and an
-establishment that brings positions into the window requests drivers for them. A member started
-while a predecessor is unestablished runs as a **candidate**: its mode is decided and published
-in its slot under the slot lock; its reads skip the delta and record their datums (WS-T4.2's view);
-its contribution is validated with D.2's item 2 beside the others at its establishment, a
-contradicted one discarded and re-executed as the head. After each establishment the owner sets
-the turn flag of the frontier's running candidate and wakes it; the candidate validates at its
-next quantum's poll — `tm::validate_promotion` — and continues as the head (`#childPromoted`),
-re-executes as the head, or dooms the transaction, so a candidate spinning on its predecessor's
-write is restarted at its turn; one whose witness log passes its bound (F.6) is discarded at once
-and waits for its turn to re-execute as the head (`ChildPhase::Restart`), which records no datum.
-A candidate's nested admission parks on `#turn`, and so does an
-access whose verdict a preceding position's grant decides: the access mode's `awaits_turn` turns
-that verdict into `AccessFault::Turn` before it reaches the evaluation or the witness, a bytecode
-parks under a `ReExecute { Turn }` frame and a primitive under its `Resend` frame, and the access
-runs again after the promotion under the authority then applicable (J.3). The same quantum poll is
-every member's **doom poll** (E.3's note): a member checks its transaction's doom once per
-quantum, at the start of `Interpreter::run_for`, so the sends and backward jumps of every loop pay
-nothing for it; a doomed member that accepts a cancellation — the owner's abandonment sets the
-operation's word — abandons at that cancellation point instead of unwinding, so none of its cleanups
-runs (`Interpreter::unwind`). A frontier position the derived decision settled before it was claimed
-is passed, so that a later candidate's contribution never waits behind it.
-`parallelCollectTransfer:` and the task scopes stay refused, naming §11.9.6 and §10.6. A plan's
-borrows and allocation leases are transaction-local grants of the transaction, held by the
-invocations and returned by the owner at each member's establishment (WS-A10.2; section 3 and
-section 5).
+**Dooms.** A doom (`#familyDoomed`, first writer wins) stops every member: the member that runs
+meets it at its doom poll ([below](#the-doom-poll)), and the others meet it when they hand in, wake
+or re-execute. The owner then abandons the operation, discarding the contributions allocation-free,
+and retries the whole outer attempt.
 
-**What a family costs, slice WS-F4.3 (ADR-020 Q, A.5; 2026-10-22).** An establishment relabels the
-member's chunks into the parent's label by merging the member's sorted chunk list into the
-parent's (`space::merge_sorted_run`), at a cost of the member's chunks and the predecessors' chunks
-opened beside it, never the parent's whole list, which grows with every establishment until a
-collection. A family is bounded by its owner, one process establishing in order: the
-establishment's own TM work is tens to hundreds of nanoseconds (`tm::validate_contribution`,
-`Delta::establish`), the owner's time per member 1.5 µs on 4 workers and 4 µs on 15 (1 µs bodies),
-where its
-locks — the chunk table's, the ledger's, the family's slots, the scheduler's — are the members'
-too. `mt-conformance/benches/family_costs.rs` measures it, its numbers in ADR-020's Evidence and
-`benches/RESULTS.md`.
+#### Ahead of their turn: candidates
 
-**A family's establishment, slice WS-A11.2 (ADR-020 D.1, C.2, J.3, K.4 as amended by ADR-021;
-2026-10-27).** Under the parallel executor with no script installed the establishments are no longer
-the owner's alone: the family's **acceptor's role** (`TxFamily::acceptor`, one atomic flag) is taken
-by a compare-and-swap, by the owner for its join step or by a member for its hand-in, so
-establishments stay one at a time and in logical order. A member that hands in marks its position
-complete in the operation's shared states (no ledger lock), takes the role when it is free and
-establishes its own contribution at the frontier and the complete successes after it
-(`accept_as_member`); a success that would touch the parent's record or a grant (undo entries,
-`afterCommit:` blocks, quota charges, deferred returns, temporaries, local grants, layers, a report
-label, a lease its member holds), an invalid contribution, a failure, a cancellation, an exhaustion
-and a doom stay the owner's, which the member wakes; when the frontier's member has not completed
-the holder leaves the role and looks at the frontier once more, so a hand-in that found the role
-taken is never left waiting. The owner, woken only for what is its own, the last settlement or a
-frontier to pass, sleeps in its join otherwise; under the reference executor and under a script it
-establishes everything, as M6 built it, so schedules and traces are unchanged. A member whose
-hand-in found the role taken — its contribution one a member may establish, its pool at least half
-the window's size, its body short — waits up to 30 µs for its establishment while it is at most 8
-establishments away (`await_establishment`) and then settles unwoken; one that parks marks its slot
-parked under the slot's lock, and an establishment wakes only a parked member. The slots are striped
-over up to 32 cache-line-padded leaf locks (`mt_process::family::Slots`), a member's mode is decided
-from the frontier under its own slot's lock — under a window of 0 it is always the head, since a
-position is ready there only once its predecessor's success is established (slice WS-K23) —, and
-the hot shared locks — the scope slab's, the chunk table's, the open labels' and the slots' — try a
-few times before they block
-(`mt_core::sync::lock`): macOS's mutex otherwise convoys under fifteen workers. `family_model.rs`
-checks the role, the owner's sleep and its wakes at full bound. G.5's 10 µs bodies inside one
-transaction reach 6.02× the inline loop on 15 workers (1.90× before); the bound left is the role's
-holder, one member establishing at about 1.5 µs per position, and the members' own path through the
-scheduler and the heap (ADR-021's notes of slice A11.2).
+Readiness is the **window's** (ADR-020 J.2–J.5, C.3, D.2, E.3, H.6, K; M6b; WS-F4.2): position *q*
+is ready once *q* ≤ frontier + W and its operands are established results (a reduction keeps its
+readiness by operands).
 
-**The role holder's runs, slice WS-A11.4 (D38; ADR-020's amendment, "As built by slice A11.4";
-2026-10-27).** The one more lever the administrator allowed — the role's holder taking each shared
-lock once per run of establishments instead of once per position — was built in two forms and kept
-in neither: the runs measured 1.7 to 2.7 positions on average, since the holder catches up with the
-frontier's member, still running, at the end of nearly every tenure, and G.5's 10 µs bodies inside
-one transaction stay at 6.04× the inline loop on 15 workers, below the administrator's 8×. The bound
-is no longer the holder but the operation's supply of drivers and the cost of members waiting for
-their turn: about 11 live drivers for 15 workers while about 8 ready positions wait some 15 µs for
-one, the row flat from 11 to 15 workers; more drivers or a wider window add members that finish
-early only to spin or park. Those levers are M8's (ADR-021's notes of slice A11.4).
+- **W** is the session's `--speculation-window` (`World::speculation_window`, default 16, the
+  drivers' claim chunk). 0 is serial readiness, and an operation a sequential lending chains keeps
+  serial readiness, its members always heads.
+- **Claiming.** The ready positions are claimed lowest first, and an establishment that brings
+  positions into the window requests drivers for them.
+
+**Candidates.** A member started while a predecessor is unestablished runs as a **candidate**:
+
+- its mode is decided and published in its slot under the slot lock;
+- its reads skip the delta and record their datums (WS-T4.2's view;
+  [part 5](#candidates-and-their-witness));
+- its contribution is validated with D.2's item 2 beside the others at its establishment, a
+  contradicted one discarded and re-executed as the head.
+
+**Promotion.** After each establishment the owner sets the turn flag of the frontier's running
+candidate and wakes it. The candidate validates at its next quantum's poll
+(`tm::validate_promotion`) and then:
+
+- continues as the head (`#childPromoted`);
+- re-executes as the head; or
+- dooms the transaction.
+
+So a candidate spinning on its predecessor's write is restarted at its turn. One whose witness log
+passes its bound (F.6) is discarded at once and waits for its turn to re-execute as the head
+(`ChildPhase::Restart`), which records no datum.
+
+**Waiting for the turn.** A candidate's nested admission parks on `#turn`, and so does an access
+whose verdict a preceding position's grant decides. The access mode's `awaits_turn` turns that
+verdict into `AccessFault::Turn` before it reaches the evaluation or the witness; a bytecode parks
+under a `ReExecute { Turn }` frame and a primitive under its `Resend` frame, and the access runs
+again after the promotion under the authority then applicable (J.3).
+
+#### The doom poll
+
+The same quantum poll is every member's **doom poll** (E.3's note):
+
+- A member checks its transaction's doom once per quantum, at the start of `Interpreter::run_for`,
+  so the sends and backward jumps of every loop pay nothing for it.
+- A doomed member that accepts a cancellation — the owner's abandonment sets the operation's word —
+  abandons at that cancellation point instead of unwinding, so none of its cleanups runs
+  (`Interpreter::unwind`).
+- A frontier position the derived decision settled before it was claimed is passed, so that a later
+  candidate's contribution never waits behind it.
+
+**Refused inside an attempt:** `parallelCollectTransfer:` and the task scopes, naming §11.9.6 and
+§10.6. A plan's borrows and allocation leases are transaction-local grants of the transaction, held
+by the invocations and returned by the owner at each member's establishment (WS-A10.2;
+[part 3](#transaction-local-grants), [part 5](#transaction-local-grants-in-families)).
+
+#### Establishment by the acceptor's role
+
+Under the parallel executor with no script installed, the family's **acceptor's role**
+(`TxFamily::acceptor`, one atomic flag) is taken by a compare-and-swap, by the owner for its join
+step or by a member for its hand-in, so establishments stay one at a time and in logical order
+(ADR-020 D.1, C.2, J.3, K.4 as amended by ADR-021; WS-A11.2).
+
+- **A member's hand-in** marks its position complete in the operation's shared states (no ledger
+  lock), takes the role when it is free, and establishes its own contribution at the frontier and
+  the complete successes after it (`accept_as_member`).
+- **What stays the owner's**, which the member wakes: a success that would touch the parent's record
+  or a grant (undo entries, `afterCommit:` blocks, quota charges, deferred returns, temporaries,
+  local grants, layers, a report label, a lease its member holds), an invalid contribution, a
+  failure, a cancellation, an exhaustion and a doom.
+- **Leaving the role.** When the frontier's member has not completed, the holder leaves the role and
+  looks at the frontier once more, so a hand-in that found the role taken is never left waiting.
+- **The owner** is woken only for what is its own, the last settlement or a frontier to pass, and
+  sleeps in its join otherwise. Under the reference executor and under a script it establishes
+  everything, so schedules and traces are the same as without the role.
+
+**Waiting members.** A member whose hand-in found the role taken — its contribution one a member may
+establish, its pool at least half the window's size, its body short — waits up to 30 µs for its
+establishment while it is at most 8 establishments away (`await_establishment`), and then settles
+unwoken. One that parks marks its slot parked under the slot's lock, and an establishment wakes only
+a parked member.
+
+**Locks:**
+
+- the slots are striped over up to 32 cache-line-padded leaf locks (`mt_process::family::Slots`);
+- a member's mode is decided from the frontier under its own slot's lock; under a window of 0 it is
+  always the head, since a position is ready there only once its predecessor's success is
+  established (WS-K23);
+- the hot shared locks — the scope slab's, the chunk table's, the open labels' and the slots' — try
+  a few times before they block (`mt_core::sync::lock`): macOS's mutex otherwise convoys under
+  fifteen workers.
+
+`family_model.rs` checks the role, the owner's sleep and its wakes at full bound.
+
+#### What bounds a family
+
+- **Relabelling.** An establishment relabels the member's chunks into the parent's label by merging
+  the member's sorted chunk list into the parent's (`space::merge_sorted_run`), at a cost of the
+  member's chunks and the predecessors' chunks opened beside it, never the parent's whole list,
+  which grows with every establishment until a collection (ADR-020 Q, A.5; WS-F4.3).
+- **One establisher.** A family is bounded by one process establishing in order: the
+  establishment's own TM work (`tm::validate_contribution`, `Delta::establish`) is small beside the
+  role holder's time per member, where its locks — the chunk table's, the ledger's, the family's
+  slots, the scheduler's — are the members' too.
+- **Drivers and turns.** Beyond the role's holder, the bound is the operation's supply of drivers
+  and the cost of members waiting for their turn; more drivers or a wider window add members that
+  finish early only to spin or park (ADR-021's notes of slice A11.4).
+- **Runs of establishments.** Taking each shared lock once per run of establishments instead of once
+  per position was built in two forms and kept in neither: the holder catches up with the
+  frontier's member, still running, at the end of nearly every tenure (D38; ADR-020's amendment,
+  "As built by slice A11.4"; WS-A11.4).
+
+`mt-conformance/benches/family_costs.rs` measures a family; the readings are in ADR-020's Evidence,
+ADR-021's notes of slices A11.2 and A11.4, and
+[RESULTS.md](../crates/mt-conformance/benches/RESULTS.md).
 
 ## 5. Transactions
 
@@ -2059,7 +2427,7 @@ Closed children (§20) are nested attempts sharing the family's entry cut (ADR-0
 
 The members themselves — `parallelCollect:`, `parallelDo:` and the reductions inside a
 transaction, and their window — are described with the structured operations in
-[part 4](#4-processes-scheduler-ledger) (ADR-020 B.3–B.5, C.6, D, E, F.1, F.3, H, K.3–K.5;
+[part 4](#families-inside-a-transaction) (ADR-020 B.3–B.5, C.6, D, E, F.1, F.3, H, K.3–K.5;
 WS-F4.1, WS-F4.2).
 
 #### The family's vocabulary
@@ -2646,7 +3014,7 @@ are the [glossary](glossary.md)'s.
 - **Broader Level 0** is stage 8 — segments, conditional views, the irrevocable prefix, fallback
   beyond suppression — behind `--level0=broad` (M9; [below](#broader-level-0-the-chain)).
 - **Words of its own.** Level 0 never uses the closed children's *candidate*, *window* or
-  *promotion* ([part 4](#4-processes-scheduler-ledger), "Ahead of their turn"; ADR-022 A.5), and
+  *promotion* ([part 4](#ahead-of-their-turn-candidates); ADR-022 A.5), and
   its *segment* is §23.1's, never a layer's log range (ADR-028 A.6).
 - **Where it was built.** Slice M8.0 built the vocabulary, nothing of which speculates, and slice
   WS-L1.1 the mechanism (ADR-022 "Implementation notes of slice L1.1"). Each subsection below
@@ -3131,7 +3499,7 @@ governs the protocol and its security, ADR-021 C and D code modification and the
 
 `manytalk serve` drives the in-image HTTP and WebSocket server of `corpus/Web-Server`. Its listener
 is an actor, and every connection is a task of its own
-([part 4](#4-processes-scheduler-ledger), "System services and the web listener as actors").
+([part 4](#system-services-and-the-web-listener-as-actors)).
 
 - **The page** — `web/`, embedded in the image as `WebAssets` by `web/embed.py` — is plain HTML,
   CSS and ES modules, one custom element per tool. It speaks JSON over one WebSocket to its
@@ -3354,8 +3722,8 @@ from (ADR-021 D.6; WS-E8.4, WS-E8.2; D37, question 9):
   `package.st` after its definition. A class or package removal deletes nothing: a warning names
   the file to delete.
 - **Confinement.** It writes through `fileWrite`, which the host confines to the Tonel files of the
-  directory's packages (`mt_net::sources`; [part 4](#4-processes-scheduler-ledger), "System
-  services and the web listener as actors").
+  directory's packages (`mt_net::sources`; [part
+  4](#system-services-and-the-web-listener-as-actors)).
 - **The loop closes.** `manytalk build` and `manytalk verify` from the directory then see the
   change, and the bootstrap fixpoint
   ([part 8](#8-bootstrap-phases-and-the-manytalk-native-corpus)) proves that the in-image compiler,
