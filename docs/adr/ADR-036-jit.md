@@ -3875,6 +3875,41 @@ entry keeps its bound).
 - WS-J6's `a_family_members_quantum_stays_the_schedulers_under_the_jit` is replaced by the first
   test above; its others are kept and pass.
 
+**The counts** (untimed, 2026-12-08 04:38; each arm a `git archive` with counters of the trace's
+own, uncommitted — picks, requeues in `Executor::end_run`, `run_for` entries inside an attempt —
+and `MANYTALK_JIT_STATS`; BASE main 4a774fe9, NEW ws-j6b; K = 10 000 bodies of L = 950, the
+release machine's 10 µs with the JIT; every answer checked). Per element:
+
+| operation | workers | window | picks, BASE / NEW | requeues, BASE / NEW | polls (`run_for` entries in the attempt), BASE / NEW | budget exits, both |
+|---|---:|---:|---:|---:|---:|---:|
+| G.5 inside | 1 | 0 | 4.0 / 2.0 | 2.0 / 1.0 | 14.0 / 14.0 | 13.0 |
+| G.5 inside | 1 | 16 | 14.0 / 2.0 | 13.0 / 1.0 | 14.0 / 14.0 | 13.0 |
+| G.5 inside | 8 | 0 | 3.3 / 2.8 | 1.3 / 1.0 | 14.0 / 14.0 | 13.0 |
+| G.5 inside | 8 | 16 | 9.4 / 2.6 | 7.2 / 1.0 | 14.0 / 14.0 | 13.0 |
+| G.5 inside | 15 | 0 | 3.3 / 2.9 | 1.3 / 1.0 | 14.0 / 14.0 | 13.0 |
+| G.5 inside | 15 | 16 | 4.5 / 3.0 | 2.2 / 1.0 | 14.0 / 14.0 | 13.0 |
+| conflict | 1 | 0 | 4.0 / 2.0 | 2.0 / 1.0 | 14.0 / 14.0 | 13.0 |
+| conflict | 1 | 16 | 14.0 / 2.0 | 13.0 / 1.0 | 14.0 / 14.0 | 13.0 |
+| conflict | 15 | 0 | 3.3 / 3.0 | 1.3 / 1.0 | 14.0 / 14.0 | 13.0 |
+| conflict | 15 | 16 | 5.1 / 5.0 | 1.1 / 1.0 | 21.0 / 21.0 | 19.0 |
+
+- A member's polls are the same in both arms, one every 1 024 steps of its body (about 13 800
+  steps, 14 `run_for` entries); NEW requeues an element once, BASE up to 13 times where another
+  member is runnable (window 16 on one worker; 7.2 at 8 workers).
+- The conflict section at 15 workers with window 16 re-executes (21 polls an element: about 1.4
+  executions); its counts are equal in both arms.
+
+**Checks** (2026-12-08 04:22–04:37, on the slice's tree): `mt-interp`'s every test (244, its
+12 binaries side by side); clippy on the host and for `x86_64-pc-windows-msvc`, rustdoc of
+`mt-interp` and `mt-jit`; `tools/docs_check.py` and `tools/cli_doc_check.py`; check.sh's JIT gates
+verbatim against a fresh reference run (the suite 2 009 passed, 130 skipped): the stress, verify
+and differential lanes (the suite 2 009 passed, 0 failed in each; the soak's selection over seeds
+1..20, 925; the Level 0 workloads 150 and 150 runs, the rows 70, every digest the oracle's), the
+pairing 7 472 outcomes, none disagreeing, every count it asks for met (`attempt_entries` in each
+of the four); the suite under `--parallel --jit off` (2 009 passed), Conformance-LevelZero under
+`--level0` (48 passed, 34 skipped) and under `--level0=broad` with Example 20 (84 passed). The full
+check.sh is the batch's.
+
 **The hold's plan** (written before any number, 2026-12-08; the integrator books and runs it).
 - *Arms.* BASE = main 4a774fe9 (WS-J6 merged), NEW = ws-j6b's tip; each a `git archive` built
   `cargo build --release -p manytalk` at L0 and L1 (`RUSTFLAGS=-C metadata=placement-1`), each tree
