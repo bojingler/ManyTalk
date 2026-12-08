@@ -4410,3 +4410,14 @@ times kept 72 028 entries; an extension and the commit validated each). Since sl
   over a thawed R_P, a version moved between two reads failing the extension and retrying with one
   entry, and the validation's orec loads counted after many re-reads (101 for 101 locations, an
   extension's and a commit's).
+- **Costs, untimed** (instructions of one call, stepped in release builds through `manytalk run`,
+  before the slice → after it): `Tx::read` of a cell re-read within the filter 681 → 676 (`read_key`
+  always inlined; a call of its own made it 693); a first read 690 → 677, one that grows the entries
+  1 686 → 1 794; a re-read in a scan of 100 cells, whose ways collide, took an entry at 690 (3 113
+  at a doubling) and now finds it in the index at 731, or in the filter at 676 — the set holds 100
+  entries where it held 72 028 after 1 000 scans, and a validation loads one orec per location.
+  `ReadSet::clear` 11 → 18, and 27 for a set that held entries: the filter fill is new (one `movi`,
+  eight `stp q`); the old clear left the filter as it was. G.5 inside a transaction (`family_costs`'
+  program, 16 bodies): each member's record (`Attempt::new`) 153 → 160, `start_running` 180 both,
+  the outer `Tx::discard` 26 → 33, `FrozenReads::freeze` 64 → 56 and `thaw` 24 → 23; G.5's members
+  read no shared location, so they pay no fill.
