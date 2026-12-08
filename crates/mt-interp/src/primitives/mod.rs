@@ -502,7 +502,6 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         objects::object_is_read_only,
     )
     .speculative(objects::object_is_read_only),
-    // Slice WS-L1a (D174 (3)): whether the caller owns the receiver, `deepCopy`'s test.
     entry(
         "performWithArguments",
         E::Unclassified,
