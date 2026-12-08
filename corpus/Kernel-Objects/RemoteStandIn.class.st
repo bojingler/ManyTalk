@@ -14,9 +14,14 @@ big-endian unsigned Integer, modulo 2^30, the resident's too), class (the real c
 header, so that isKindOf:, isMemberOf: and respondsTo: answer truthfully), isNil, notNil, ifNil:,
 ifNotNil:, ifNil:ifNotNil:, isValue (false), isRemote (true), yourself, printOn:, printString,
 displayString and displayOn: (local: the class name and 'remote' with the OID in hex, so that the
-tools and the Transcript need no round trip), oid and timeline, and deepCopy and deepCopyIn:
-(myself: a deep copy answers a stand-in as itself, as it answers the other protocol objects, D174
-(3)). Every other message — perform:,
+tools and the Transcript need no round trip), oid and timeline, and the copies of ADR-T01 D.11
+(the decisions T53 to T57): deepCopy, level1Copy, deepCopyIn: and deepCopyIfRefused:, which go to
+the stand-in's class as remoteCopyOf: aStandIn mode: aSymbol in: copies (RemoteObject class).
+deepCopy is a local copy with nothing remote left in it, made from one snapshot at the home;
+level1Copy copies the objects of the home and keeps every object outside it as a stand-in; a local
+deep copy that meets a stand-in (deepCopyIn:) copies a deeply immutable remote object in and is
+refused for a mutable one (DeepCopyRefused), since its one pass would read each stand-in at its
+own revision. Every other message — perform:,
 instVarAt:, = and copy among them — goes to the stand-in's class as remoteForward: aSelector
 arguments: anArray to: aStandIn (RemoteObject class), with no Message and no doesNotUnderstand:.
 Inlined control (ifTrue: and its kin with literal blocks) never sends, so a remote Boolean is
@@ -80,18 +85,43 @@ RemoteStandIn >> yourself [
 
 { #category : #copying }
 RemoteStandIn >> deepCopy [
-	"Myself: a stand-in is a protocol object, as an ActorReference is, and a deep copy answers it
-	as itself (D174 (3)), with no round trip to the home. copy is forwarded: only the home can
+	"A local copy with nothing remote left in it (ADR-T01 D.11, the decision T53; D174 (3) as
+	amended): my class's route makes it, mode #deep — TESSERA's from one snapshot of the remote
+	object's graph taken at its home at one revision. Unrouted, RemoteRouteMissing; where the copy
+	cannot be made so, DeepCopyRefused (deepCopyIfRefused:). copy is forwarded: only the home can
 	copy a remote object (ADR-T01 B.1)."
-	^ self
+	^ self class remoteCopyOf: self mode: #deep in: IdentityDictionary new
+]
+
+{ #category : #copying }
+RemoteStandIn >> level1Copy [
+	"A local copy of the objects of my home that the remote object reaches, every object outside
+	the home, mutable or immutable, kept as a stand-in that names it at its own home (ADR-T01 D.11,
+	the decision T54): my class's route, mode #level1. It is never refused for a reference out of
+	the home."
+	^ self class remoteCopyOf: self mode: #level1 in: IdentityDictionary new
 ]
 
 { #category : #copying }
 RemoteStandIn >> deepCopyIn: copies [
-	"Myself, as a referent of a deep copy (Object >> deepCopy): the copy shares the stand-in,
-	which is immutable and names the same remote object (D174 (3)). Answered here, so that a deep
-	copy of an object holding a stand-in sends nothing to the home."
-	^ self
+	"Myself as a referent of a local deep copy (Object >> deepCopy): my copy in copies if I have
+	one; inside a level1 copy (RemoteObject >> level1Copy, which marks copies by holding it as its
+	own key) myself, kept as a stand-in; else what my class's route makes of me, mode #inGraph
+	(ADR-T01 D.11, the decision T57): TESSERA's copies a deeply immutable remote object in and
+	refuses a mutable one with DeepCopyRefused, since the one pass would read each stand-in at its
+	own revision. The route records my copy in copies before filling it, so that sharing and cycles
+	are kept."
+	^ copies at: self ifAbsent: [
+		(copies at: copies ifAbsent: [ nil ]) == #level1
+			ifTrue: [ copies at: self put: self ]
+			ifFalse: [ self class remoteCopyOf: self mode: #inGraph in: copies ] ]
+]
+
+{ #category : #copying }
+RemoteStandIn >> deepCopyIfRefused: aBlock [
+	"As Object >> deepCopyIfRefused:, repeated here since a stand-in inherits nothing: my deep
+	copy, or, when it is refused, the value of aBlock given the DeepCopyRefused."
+	^ [ self deepCopy ] on: DeepCopyRefused do: [ :refusal | refusal return: (aBlock cull: refusal) ]
 ]
 
 { #category : #accessing }

@@ -157,6 +157,14 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   object is: `RemoteObject` defines `deepCopy`, `deepCopyIn:`, `deepCopyInto:` and
   `deepCopySlotsIn:` as `IdentityObject` does (before, `Object`'s answered the resident itself).
   `RemoteStandInTest` pins both.
+- **Copies of remote objects go to their class's route** (slice tessera-hood-copy; T53 to T57;
+  ADR-T01 D.11, B.1 and D.3 amended again): a stand-in's `deepCopy`, `level1Copy` and a local
+  deep copy meeting it (`deepCopyIn:`) go to `RemoteObject class >> remoteCopyOf:mode:in:`, in
+  modes `#deep`, `#level1` and `#inGraph`; by default `RemoteRouteMissing`. New in the kernel:
+  `DeepCopyRefused` (reason, subject, `isTransient`; a typed escape schema) and
+  `Object >> deepCopyIfRefused:`, repeated in the stand-ins' protocol; a resident's `level1Copy`
+  keeps the stand-ins it meets. This replaces the stand-in answering itself of the slice above.
+  `RemoteStandInTest` has four new tests.
 - **Main's batch AP merged** (96519eee; WS-J6b, WS-L1a): under the JIT an attempt and a family
   member outside its attempt run the scaled quantum as sub-quanta that poll every 1 024 steps.
   Round L's first library slice brings `deepCopy`, `instVarNamed:`, `ifNotNil:ifNil:`,

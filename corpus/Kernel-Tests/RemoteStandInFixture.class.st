@@ -1,7 +1,10 @@
 "Fixture of RemoteStandInTest (ADR-T01 D.1-D.3, the decision T10; slice tessera-hood-standin): a
 remote object's class under the third root, RemoteObject. Its class side answers every message
 a stand-in of it forwards with the read-only record { aSelector. anArray. aStandIn }, so that a
-test reads what arrived at remoteForward:arguments:to: and what did not; its instance side, a
+test reads what arrived at remoteForward:arguments:to: and what did not, and every copy of a
+stand-in (remoteCopyOf:mode:in:, ADR-T01 D.11) with the read-only record { #copied. aSymbol.
+aStandIn }, recorded in the deep copy's dictionary, except a stand-in on timeline 0, whose copy it
+refuses with DeepCopyRefused (reason #fixtureRefusal, subject 0, transient); its instance side, a
 balance, is what a resident made by basicNew answers itself, an ordinary identity object without
 the stand-in's bit. The class variable Persisted holds a stand-in the boot phase makes, so that
 the image carries one through the build's save and every load (ADR-T01 D.1: the collector and the
@@ -29,6 +32,22 @@ RemoteStandInFixture class >> persisted [
 RemoteStandInFixture class >> remoteForward: aSelector arguments: anArray to: aStandIn [
 	"The fixture's route: the forward itself, as a read-only record."
 	^ { aSelector. anArray. aStandIn } asReadOnlyCopy
+]
+
+{ #category : #forwarding }
+RemoteStandInFixture class >> remoteCopyOf: aStandIn mode: aSymbol in: copies [
+	"The fixture's copy route: the call itself as a read-only record, the stand-in's copy in
+	copies; a stand-in on timeline 0 is refused, transient."
+	| record |
+	aStandIn timeline = 0 ifTrue: [
+		^ DeepCopyRefused
+			signalReason: #fixtureRefusal
+			subject: 0
+			transient: true
+			text: 'the fixture refuses to copy a stand-in on timeline 0' ].
+	record := { #copied. aSymbol. aStandIn } asReadOnlyCopy.
+	copies at: aStandIn put: record.
+	^ record
 ]
 
 { #category : #accessing }
