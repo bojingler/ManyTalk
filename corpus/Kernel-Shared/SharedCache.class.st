@@ -29,7 +29,11 @@ reader's view whose fills fail with OwnershipError), like SharedDictionary and S
 is no count cell and no enumeration: a cache answers what it holds at the moment it is asked. A
 fill passes the checkpoint #sharedCacheFilling between its read of the bucket and its write, so a
 test can script the lost fill. Effects (§30.1): managed reads and managed writes of shared
-storage, never pure."
+storage, never pure.
+
+Copying (slice WS-K72, D178): copy is refused (shouldNotImplement) — a cache promises no contents
+and has no enumeration, and a second facade would share my pending fills; on: reference builds
+another facade over the same storage —, and deepCopy answers me, a protocol object (D174 (3))."
 Class {
 	#name : #SharedCache,
 	#superclass : #IdentityObject,
@@ -198,4 +202,18 @@ SharedCache >> deferFill: aKey with: aValue [
 { #category : #printing }
 SharedCache >> printOn: aStream [
 	aStream nextPutAll: 'a SharedCache('; print: bucketCount; nextPutAll: ' buckets '; nextPutAll: reference mode; nextPut: $)
+]
+
+{ #category : #copying }
+SharedCache >> copy [
+	"Refused (slice WS-K72, D178): a copy of me has no meaning — a cache promises no contents and
+	has no enumeration, and a second facade over my reference would share my pending fills;
+	SharedCache on: reference builds another facade over the same storage."
+	^ self shouldNotImplement
+]
+
+{ #category : #copying }
+SharedCache >> deepCopyInto: copies [
+	"A protocol object: my own deep copy (D174 (3)), where copy is refused."
+	^ self
 ]

@@ -66,7 +66,12 @@ Dictionary's do (collect: with my keys, each at the block's value; D174 (5)); is
 removeKey:; results are owned by the caller; a failed or cancelled update leaves the dictionary
 unchanged; inside Transaction atomic: my reads are the transaction's consistent view and my writes
 are published by its commit, all at once (ADR-019 D.3-D.5). Effects (§30.1): managed reads and
-managed writes of shared storage, never pure."
+managed writes of shared storage, never pure.
+
+Copying (slice WS-K72, D178): copy answers a snapshot, an owned Dictionary of the caller holding
+my entries, read in one transaction as collect: and select: read them — not a second facade over
+my reference, through which a change would show in both; deepCopy answers me, a facade over shared
+storage being a protocol object (D174 (3))."
 Class {
 	#name : #SharedDictionary,
 	#superclass : #Iterable,
@@ -326,4 +331,23 @@ SharedDictionary >> select: aBlock [
 { #category : #printing }
 SharedDictionary >> printOn: aStream [
 	aStream nextPutAll: 'a SharedDictionary('; print: self size; space; nextPutAll: reference mode; nextPut: $)
+]
+
+{ #category : #copying }
+SharedDictionary >> copy [
+	"A snapshot of my entries: an owned Dictionary of the caller, read in one transaction as
+	collect: and select: read it (chains; slice WS-K72, D178). Not another SharedDictionary: a
+	second facade over my reference would share my storage, a change through one showing through
+	the other, and a new storage cannot be created inside a transaction (§4.14.1)."
+	| result |
+	result := Dictionary new.
+	self keysAndValuesDo: [ :key :value | result at: key put: value ].
+	^ result
+]
+
+{ #category : #copying }
+SharedDictionary >> deepCopyInto: copies [
+	"A facade over shared storage is a protocol object: its own deep copy (D174 (3)), where copy
+	answers a snapshot."
+	^ self
 ]

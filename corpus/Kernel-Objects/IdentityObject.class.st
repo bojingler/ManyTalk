@@ -21,18 +21,33 @@ IdentityObject >> isValue [
 { #category : #copying }
 IdentityObject >> copy [
 	"A shallow copy of me, then postCopy, which copies what my state owns (a collection's array).
-	Owned by the caller, I cannot change while I am copied. In region 0 or a shared region each of
-	my slots, and then my array's, is read on its own (§3.2, §4.14.2): outside a transaction another
-	execution's commit can land between the reads, so the copy may mix two states — a collection's
-	count from one and its elements from the other. Copy such an object inside Transaction atomic:
-	for one consistent view."
+	Owned by the caller, or read-only, I cannot change while I am copied, and the copy is made as it
+	is. When another execution may write me — I am an object of region 0 or of a shared region
+	(isShared) — each of my slots, and then my array's, is one shared access on its own (§3.2,
+	§4.14.2), so the copy is made inside Transaction atomic: (atomicCopy; slice WS-K72, D178): one
+	consistent view, never a count from one commit and elements from another."
+	self isShared ifTrue: [ ^ self atomicCopy ].
 	^ self shallowCopy postCopy
 ]
 
 { #category : #copying }
+IdentityObject >> atomicCopy [
+	"My shallow copy and its postCopy in one transaction (§16.1, §16.3): my slots and what postCopy
+	reads are one view; a commit between two of the reads runs the copy again, so postCopy may run
+	more than once and must have no effect but on the copy — every postCopy of the kernel copies an
+	array or a collection of the copy's own. Inside the caller's transaction the copy is part of it
+	(flattened nesting, §18.1). The copy is the transaction's allocation and outlives its commit in
+	the caller's allocation domain, as copy allocates (§4.12.2). An exception postCopy lets escape
+	reaches the caller as its reconstruction (§18.2). copy and the deep copies' deepCopyInto: send
+	me for a shared receiver (D178)."
+	^ Transaction atomic: [ self shallowCopy postCopy ]
+]
+
+{ #category : #copying }
 IdentityObject >> deepCopy [
-	"See Object >> deepCopy: the receiver is copied as copy would allocate it, whoever owns it; a
-	read-only receiver, a literal array, is its own copy, as copy answers it."
+	"See Object >> deepCopy: the receiver is copied as copy would allocate it, whoever owns it — a
+	shared one from its snapshot, taken in one transaction (deepCopyInto:) —; a read-only receiver,
+	a literal array, is its own copy, as copy answers it."
 	self isReadOnly ifTrue: [ ^ self ].
 	^ self deepCopyInto: IdentityDictionary new
 ]
@@ -54,9 +69,12 @@ IdentityObject >> deepCopyInto: copies [
 	of what mine hold. Classes whose state is not their slots' sum override this — the hashed
 	collections, which add their members' copies afresh, each placed by its own hash (Set,
 	Dictionary, WeakIdentitySet, WeakIdentityKeyDictionary) — or answer themselves (the protocol
-	objects)."
+	objects). Only a deep copy's own receiver may be shared (deepCopyIn: answers every other
+	referent that is not the caller's as itself): its copy is then its atomicCopy, a snapshot of my
+	slots and my array taken in one transaction, the caller's own, whose fields the deep copy then
+	visits outside the transaction (slice WS-K72, D178)."
 	| copy |
-	copy := self shallowCopy.
+	copy := self isShared ifTrue: [ self atomicCopy ] ifFalse: [ self shallowCopy ].
 	copies at: self put: copy.
 	copy deepCopySlotsIn: copies.
 	^ copy

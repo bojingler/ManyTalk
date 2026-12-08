@@ -43,7 +43,12 @@ its own until it commits, and an abort takes them away —; lending me inside on
 transaction-compatible collection's plan, whose grants are transaction-local and have all returned
 when the operation answers (ADR-020 H.2, I.6; since WS-A10.2). I am runtime-protected
 (mt_core::layout::shared_region: the region, its descriptor, the manager's pid and the control),
-a protocol object every boundary admits; control and grants are corpus choices."
+a protocol object every boundary admits; control and grants are corpus choices.
+
+Copying (slice WS-K72, D178): copy is refused (shouldNotImplement) — I am the capability to
+allocate into one region, and no object is ever converted, so a region of copies is what
+allocateDuring: a new region builds —, and deepCopy answers me (D174 (3)). copy of one of my
+objects is consistent: it is made inside Transaction atomic: (IdentityObject >> copy)."
 Class {
 	#name : #SharedRegion,
 	#superclass : #IdentityObject,
@@ -121,4 +126,18 @@ SharedRegion >> grants [
 { #category : #printing }
 SharedRegion >> printOn: aStream [
 	aStream nextPutAll: 'a SharedRegion'
+]
+
+{ #category : #copying }
+SharedRegion >> copy [
+	"Refused (slice WS-K72, D178): a copy of me has no meaning — I am the capability to allocate
+	into one region and no object is ever converted (§4.5): a region of copies is what
+	allocateDuring: a new region builds."
+	^ self shouldNotImplement
+]
+
+{ #category : #copying }
+SharedRegion >> deepCopyInto: copies [
+	"A protocol object: my own deep copy (D174 (3)), where copy is refused."
+	^ self
 ]

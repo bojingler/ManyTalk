@@ -4334,3 +4334,27 @@ and nearly every store went out of line. Since slice WS-J3b1:
   answer stays the linear scan's, exactly; there are fewer ranges to search, and the range of the
   last hit holds a label's adjoining chunks together. The record's equality compares the joined
   ranges, as two records read under one stamp join them alike.
+
+## Amendment (slice WS-K72: copies of shared objects read in one transaction, 2026-12-08)
+
+The administrator's decision D178. J.5 makes a compound update atomic only inside a transaction,
+and a copy is a compound read: `shallowCopy` reads a region-0 or shared region's object slot by
+slot through the mode (J.3, C.11), and `postCopy` then reads the collection's array, so outside a
+transaction a commit between two of the reads could give the copy a count or indices from one
+state and an array from another. Since slice WS-K72:
+
+- **J.5**: `IdentityObject >> copy` asks the new kernel primitive `objectIsShared` (`Object >>
+  isShared`, an immutable read, transactional under H.2: `mt_authority::shares`, region 0's
+  constant tag test and the shared tags' filter, the tables' lock only on a filter hit) and makes
+  such a receiver's copy inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): one view,
+  a conflict retrying the copy (B.6), inside the caller's transaction the copy flattened into it
+  (B.2). The copy is the attempt's allocation and outlives the commit in the caller's allocation
+  domain, a selected shared region included (J.2, J.7). `deepCopy` takes a shared receiver's
+  snapshot the same way and runs its deep part over the snapshot outside the transaction.
+- **H.1**: no gate changes. The block holds `shallowCopy` and `postCopy` alone; a `postCopy` that
+  reached a forbidden effect for a shared receiver would now be refused with
+  `TransactionEffectError`, which no kernel `postCopy` does. A speculative Level 0 attempt meets
+  `objectIsShared` as a guard, as it met `shallowCopy` (no `Speculative` column); `atomicRun` is a
+  barrier there and in the chain, resolving first (ADR-022 E.1, ADR-028 B.5).
+- **J.8**: the boot process allocates in region 0, so the boot phase's copies take the clause too,
+  under the session's transaction hooks.

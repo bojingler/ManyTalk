@@ -86,6 +86,12 @@ WeakIdentitySet class >> new: capacity [
 	^ self basicNew setCapacity: (capacity max: 4) * 2
 ]
 
+{ #category : #accessing }
+WeakIdentitySet >> capacity [
+	"The number of slots of my table."
+	^ slots size
+]
+
 { #category : #initialization }
 WeakIdentitySet >> setCapacity: capacity [
 	"A fresh table of capacity empty slots (ADR-023 A.7)."
@@ -170,8 +176,10 @@ WeakIdentitySet >> species [
 
 { #category : #copying }
 WeakIdentitySet >> postCopy [
-	"A copy is weak like me and has a WeakArray of its own (ADR-023 A.4 item 4)."
-	slots := slots copy
+	"A copy is weak like me and has a WeakArray of its own (ADR-023 A.4 item 4), a shallow copy —
+	a WeakArray's copy is its shallow copy —, made inside the copy's transaction when I am shared
+	(atomicCopy)."
+	slots := slots shallowCopy
 ]
 
 { #category : #copying }
@@ -179,12 +187,15 @@ WeakIdentitySet >> deepCopyInto: copies [
 	"A WeakIdentitySet recorded in copies before my elements are visited, holding the deep copy of
 	each live element added afresh (D174 (3); slice WS-L1a): a copied element has an identity hash
 	of its own, so a slot-by-slot copy would leave it where a probe for it never looks. The copied
-	elements are held weakly, as mine are; copies holds them until the deep copy is done."
-	| copy |
-	copy := self shallowCopy.
+	elements are held weakly, as mine are; copies holds them until the deep copy is done. When
+	another execution may write me (isShared), the elements are those of my atomicCopy, one
+	snapshot taken in a transaction (slice WS-K72, D178)."
+	| source copy |
+	source := self isShared ifTrue: [ self atomicCopy ] ifFalse: [ self ].
+	copy := source shallowCopy.
 	copies at: self put: copy.
-	copy setCapacity: slots size.
-	self do: [ :each | copy add: (each deepCopyIn: copies) ].
+	copy setCapacity: source capacity.
+	source do: [ :each | copy add: (each deepCopyIn: copies) ].
 	^ copy
 ]
 

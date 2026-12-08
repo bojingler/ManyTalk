@@ -215,7 +215,7 @@ that defines the selector and its package.
 | `~=` | present | `Object` (Kernel-Objects) | — |
 | `~~` | present | `Object` (Kernel-Objects) | — |
 | `class` | present | `Object` (Kernel-Objects) | — |
-| `copy` | different | `Object`, `ValueObject`, `IdentityObject` (Kernel-Objects); a value answers itself, as ANSI's identity objects do; a read-only literal array answers itself too, still read-only (row 2) | — |
+| `copy` | different | `Object`, `ValueObject`, `IdentityObject` (Kernel-Objects); a value answers itself, as ANSI's identity objects do; a read-only literal array answers itself too, still read-only (row 2); a region-0 or shared region's object is copied inside `Transaction atomic:`, one consistent state (slice WS-K72, D178), and the `Kernel-Shared` facilities answer a snapshot (`SharedDictionary`, a `Dictionary`) or refuse (compatibility row 51) | — |
 | `doesNotUnderstand:` | present | `Object` (Kernel-Objects) | — |
 | `error:` | present | `Object` (Kernel-Objects) | — |
 | `hash` | present | `Object` (Kernel-Objects); `SequenceableCollection` (Kernel-Collections); a value compares by its fields, an identity object by identity (§1.7.4) | — |
@@ -1869,7 +1869,10 @@ Each with a recommendation (marked **Recommended**).
    and cycles); values, read-only objects, classes and methods, region 0's and the shared regions'
    objects and the protocol objects (`SharedReference`, `Future`, actor references and, on TESSERA,
    `RemoteStandIn`) are answered as themselves. The copy is allocated where `copy` allocates.
-   `veryDeepCopy` is the parcel's alias (P8).
+   `veryDeepCopy` is the parcel's alias (P8). Since slice WS-K72 (D178) a region-0 or shared
+   region's receiver is deep-copied from its snapshot, taken in one transaction as `copy` takes it,
+   the deep part running over the snapshot outside the transaction; the `Kernel-Shared` facilities
+   answer themselves.
 4. **`Random`'s seeding.** §30.4: a process-local pseudorandom generator is ordinary transactional
    state, external entropy an external-effect interface, distinct protocols (row 12).
    **Recommended:**

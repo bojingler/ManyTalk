@@ -16,7 +16,9 @@ OwnershipError. basicResize: is the one structural mutation of an indexed object
 (§4.13.4) and passes the same barrier.
 
 The copy protocol is consistent with the two branches: IdentityObject copies are shallow copies
-followed by postCopy; a ValueObject is its own copy. deepCopy (slice WS-L1a, D174 (3)) copies the
+followed by postCopy — made inside Transaction atomic: when the receiver isShared, an object of
+region 0 or of a shared region that another execution may write (slice WS-K72, D178), so that the
+copy is one consistent state —; a ValueObject is its own copy. deepCopy (slice WS-L1a, D174 (3)) copies the
 receiver and each identity object the caller owns that it reaches, once each, through a map that
 keeps sharing and cycles (deepCopyIn:, deepCopyInto:, deepCopySlotsIn:); whatever the caller does
 not own (isOwnedByCaller), values, read-only objects, classes, methods and the protocol objects
@@ -358,6 +360,19 @@ Object >> isOwnedByCaller [
 ]
 
 { #category : #reflection }
+Object >> isShared [
+	"Whether another execution may write the receiver's slots: an identity object of region 0 or of
+	a shared region (§3.4.1, §4.14.5), each of whose slots is one shared access, linearizable on its
+	own (slice WS-K72, D178). copy and deepCopy make such a receiver's copy inside Transaction
+	atomic:. False for an immediate, a value, a read-only identity object, a class or a method, a
+	runtime-protected capability (a SharedReference, a SharedRegion) and an object a process or an
+	actor owns. Reads the header only — and, for a tag a shared region may hold, the tables — never
+	the receiver's contents."
+	<primitive: #objectIsShared>
+	self primitiveFailed
+]
+
+{ #category : #reflection }
 Object >> basicAt: index [
 	"Read an indexed slot (pointer, byte or word format) through the access barrier."
 	<primitive: #basicAt>
@@ -417,9 +432,11 @@ Object >> copy [
 Object >> shallowCopy [
 	"A new object of the receiver's class whose slots refer to the same objects, allocated in
 	the current allocation domain. A value answers itself. The slots of a receiver in region 0 or
-	a shared region are read one at a time, each read atomic on its own (§3.2, §4.14.2): outside a
-	transaction another execution's commit can land between two of them, so the copy may mix two
-	states; inside Transaction atomic: it is one consistent view, a conflict running it again."
+	a shared region (isShared) are read one at a time, each read atomic on its own (§3.2,
+	§4.14.2): outside a transaction another execution's commit can land between two of them, so
+	the copy may mix two states; inside Transaction atomic: it is one consistent view, a conflict
+	running it again. copy and deepCopy make such a receiver's copy inside one (slice WS-K72,
+	D178); shallowCopy alone does not."
 	<primitive: #shallowCopy>
 	self primitiveFailed
 ]
@@ -440,9 +457,10 @@ Object >> deepCopy [
 	copy allocates (§4.12.2). A value answers itself.
 	Nothing it copies can change under it: the caller's own objects are written by no other
 	execution, and while they are lent the barrier refuses the caller's reads. Only the receiver
-	itself may be another's to write, a region-0 or shared region's object, which is copied as copy
-	copies it: consistent inside Transaction atomic:, possibly mixing two states outside one (see
-	shallowCopy)."
+	itself may be another's to write, a region-0 or shared region's object (isShared): its snapshot
+	is taken as copy takes it, in one transaction, and the rest of the deep copy runs over that
+	snapshot, the caller's own, outside the transaction (IdentityObject >> deepCopyInto:; slice
+	WS-K72, D178)."
 	^ self deepCopyIn: IdentityDictionary new
 ]
 

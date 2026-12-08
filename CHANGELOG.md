@@ -218,6 +218,25 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   states (a collection's count from one, its elements from another); inside `Transaction
   atomic:` it is one consistent view. `deepCopy` copies only the caller's objects beyond the
   receiver.
+- **`copy` and `deepCopy` of a shared object are consistent** (slice WS-K72; the administrator's
+  decision D178). A region-0 or shared region's object, which another execution may write, is
+  copied inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): its slots and the array its
+  `postCopy` copies are one state, a commit between two of the reads runs the copy again, and
+  inside the caller's transaction the copy is part of it. Before, a copy made outside a
+  transaction could take a collection's count or indices from one commit and its array from
+  another. The test is the new primitive `objectIsShared` (`Object >> isShared`, transactional),
+  a header load and the shared tags' filter: the caller's own and the read-only objects keep the
+  path without a transaction, one primitive send more per `copy` (STEPS), and the collections'
+  `postCopy` copies their array with `shallowCopy`, an `Array`'s copy. `deepCopy` takes a shared
+  receiver's snapshot the same way and runs the deep part over it outside the transaction; it
+  used to keep the original's array, so a later commit to the original showed through the deep
+  copy. A `postCopy` may now run more than once for a shared receiver and must touch only the
+  copy, as every kernel `postCopy` does. The `Kernel-Shared` facilities copy as their class
+  comments say: `SharedDictionary copy` answers a `Dictionary` snapshot of its entries, where it
+  answered a second facade over the same storage; `SharedQueue`, `AtomicSharedQueue`,
+  `SharedCache`, `WriteOnce`, `SharedReference`, `SharedStorage`, `SharedStorageControl` and
+  `SharedRegion` refuse `copy` (`shouldNotImplement`; compatibility row 51); `deepCopy` answers
+  each as itself.
 - `docs/architecture.md` is restructured for reading (slice WS-DOCA): each part opens with what it
   covers and its design records, and long paragraphs became subsections, tables and lists (187
   headings instead of 11, none over 120 words). Measured readings, superseded states and design

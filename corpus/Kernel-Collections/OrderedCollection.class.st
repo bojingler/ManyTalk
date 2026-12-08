@@ -280,7 +280,9 @@ OrderedCollection >> reversed [
 
 { #category : #copying }
 OrderedCollection >> postCopy [
-	array := array copy
+	"The copy's own array: a shallow copy, an Array's copy being its shallow copy; the receiver's
+	copy already made it inside its transaction when the receiver is shared (atomicCopy)."
+	array := array shallowCopy
 ]
 
 { #category : #converting }

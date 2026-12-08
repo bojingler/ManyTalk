@@ -118,18 +118,24 @@ HashedCollection >> removeAll [
 
 { #category : #copying }
 HashedCollection >> postCopy [
-	array := array copy
+	"The copy's own array: a shallow copy, an Array's copy being its shallow copy; the receiver's
+	copy already made it inside its transaction when the receiver is shared (atomicCopy)."
+	array := array shallowCopy
 ]
 
 { #category : #copying }
 HashedCollection >> deepCopyInto: copies [
 	"A new collection recorded in copies before my members are visited, holding their deep
-	copies, each placed by its own hash (a copied identity object hashes as itself, D174 (3))."
-	| copy |
-	copy := self shallowCopy.
+	copies, each placed by its own hash (a copied identity object hashes as itself, D174 (3)).
+	When another execution may write me (isShared), the members are those of my atomicCopy, one
+	snapshot taken in a transaction, the caller's own, and the deep copy runs over it outside the
+	transaction (slice WS-K72, D178)."
+	| source copy |
+	source := self isShared ifTrue: [ self atomicCopy ] ifFalse: [ self ].
+	copy := source shallowCopy.
 	copies at: self put: copy.
-	copy setCapacity: array size.
-	self deepCopyMembersInto: copy in: copies.
+	copy setCapacity: source capacity.
+	source deepCopyMembersInto: copy in: copies.
 	^ copy
 ]
 

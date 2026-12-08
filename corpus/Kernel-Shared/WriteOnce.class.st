@@ -45,7 +45,11 @@ declaration path, allocated into region 0 and stored into the fresh bindings bef
 initializeDeclaredBindings runs — the instance layout that path builds is mine: cell, a read-write
 SharedReference of one cell holding WriteOnce unbound, and rule, a SafeCallable of no argument or
 nil. A WriteOnce an application allocates itself is owned by the allocating process and crosses
-no boundary; one allocated inside a SharedRegion allocateDuring: is shared like a region-0 one."
+no boundary; one allocated inside a SharedRegion allocateDuring: is shared like a region-0 one.
+
+Copying (slice WS-K72, D178): copy is refused (shouldNotImplement) — my one binding is what I am
+for, and a second cell could bind another value; read value instead —, and deepCopy answers me, a
+facility of the shared domain (D174 (3))."
 Class {
 	#name : #WriteOnce,
 	#superclass : #IdentityObject,
@@ -161,4 +165,17 @@ WriteOnce >> publish: anObject [
 { #category : #printing }
 WriteOnce >> printOn: aStream [
 	aStream nextPutAll: 'a WriteOnce('; nextPutAll: (self isBound ifTrue: [ 'bound' ] ifFalse: [ 'unbound' ]); nextPut: $)
+]
+
+{ #category : #copying }
+WriteOnce >> copy [
+	"Refused (slice WS-K72, D178): a copy of me has no meaning — my one binding is what I am for,
+	and a second cell could bind another value; read value instead."
+	^ self shouldNotImplement
+]
+
+{ #category : #copying }
+WriteOnce >> deepCopyInto: copies [
+	"A protocol object: my own deep copy (D174 (3)), where copy is refused."
+	^ self
 ]

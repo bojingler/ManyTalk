@@ -2302,6 +2302,21 @@ slot by slot through the mode, the string builder's slots and in-place appends,
 `arrayAsReadOnlyCopy`, a String argument's bytes, the encoder's fields and projections — or refuse
 them: the host primitives' graph reads, `basicResize:`, `transferUnitDefine`.
 
+**Copies** (slice WS-K72; D178). A copy read slot by slot is consistent only inside a transaction,
+so `copy` asks `objectIsShared` (`Object >> isShared`: `mt_authority::shares`, region 0's constant
+tag test and the shared tags' filter, no lock for the caller's own objects) and makes a region-0
+or shared region's object's copy inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): its
+slots and the array `postCopy` copies are one view, a commit between two of the reads retries the
+copy, and inside the caller's transaction the copy is part of it. The copy is the attempt's
+allocation and outlives the commit in the caller's allocation domain (§4.12.2). The caller's own
+and the read-only objects keep the path without a transaction, one primitive send more per `copy`;
+the collections' `postCopy` copies their internal array with `shallowCopy`, an `Array`'s copy, so
+the nested copy costs nothing more. `deepCopy` takes a shared receiver's snapshot the same way, in
+the generic `deepCopyInto:` and the hashed collections' — the snapshot is the caller's own and the
+original maps to the deep copy — and runs the deep part outside the transaction, through
+`deepCopyIn:` for each referent. The `Kernel-Shared` facilities copy as their class comments say:
+`SharedDictionary` a `Dictionary` snapshot, the others refuse; `deepCopy` answers each as itself.
+
 - **Inside an attempt** the region's allocations are tentative, owner-only to the attempt until it
   commits, and a write to another of its objects goes through TL2 (J.7).
 - **Lending** (J.6). A registration's retagging and every grant over a shared region —
@@ -3409,14 +3424,18 @@ The corpus is ManyTalk-native rather than an import of a standard library:
 ### The library's everyday protocol
 
 Three primitives serve selectors the corpus cannot write alone (WS-L1a; D174;
-`docs/library-audit.md`, L1a). They are appended at the end of the table, so that no row's index
-moves.
+`docs/library-audit.md`, L1a), and a fourth is `copy`'s test for a shared receiver (WS-K72; D178;
+"Copies" under the shared regions). They are appended at the end of the table, so that no row's
+index moves.
 
 - **`objectIsOwned`** answers whether the calling process owns an object's region
   (`AuthorityTables::owns` over the region its tag names; never for a value, the runtime's tag or
   the image's shared tag). `deepCopy` copies what the caller owns, once each through an
   `IdentityDictionary`, and answers everything else as itself (D174 (3)). The hashed collections,
   the weak ones included, rebuild from their members' copies, whose hashes are their own.
+- **`objectIsShared`** (WS-K72; D178) answers whether an object is region 0's or a live shared
+  region's (`mt_authority::shares`): `copy` and `deepCopy` take such an object's copy inside
+  `Transaction atomic:`.
 - **`exceptionEnclosingSelectors`**, for ANSI's `isNested`, reads the exception selectors of the
   handler frames below the active handler, stopping where the outer search stops (an abort
   boundary; a task scope's for an `Error`).

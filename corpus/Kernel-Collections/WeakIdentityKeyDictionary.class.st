@@ -94,6 +94,12 @@ WeakIdentityKeyDictionary class >> new: capacity [
 	^ self basicNew setCapacity: (capacity max: 4) * 2
 ]
 
+{ #category : #accessing }
+WeakIdentityKeyDictionary >> capacity [
+	"The number of slots of my table."
+	^ slots size
+]
+
 { #category : #initialization }
 WeakIdentityKeyDictionary >> setCapacity: capacity [
 	"A fresh table of capacity empty slots (ADR-023 A.7)."
@@ -346,12 +352,14 @@ WeakIdentityKeyDictionary >> deepCopyInto: copies [
 	copy of each live entry's value at the deep copy of its key, stored afresh (D174 (3); slice
 	WS-L1a): a copied key has an identity hash of its own, so a slot-by-slot copy would leave its
 	entry where a probe for it never looks. The copied keys are held weakly, as mine are; copies
-	holds them until the deep copy is done."
-	| copy |
-	copy := self shallowCopy.
+	holds them until the deep copy is done. When another execution may write me (isShared), the
+	entries are those of my atomicCopy, one snapshot taken in a transaction (slice WS-K72, D178)."
+	| source copy |
+	source := self isShared ifTrue: [ self atomicCopy ] ifFalse: [ self ].
+	copy := source shallowCopy.
 	copies at: self put: copy.
-	copy setCapacity: slots size.
-	self keysAndValuesDo: [ :key :value |
+	copy setCapacity: source capacity.
+	source keysAndValuesDo: [ :key :value |
 		copy at: (key deepCopyIn: copies) put: (value deepCopyIn: copies) ].
 	^ copy
 ]
