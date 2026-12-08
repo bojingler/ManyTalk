@@ -23,8 +23,9 @@ keeps sharing and cycles (deepCopyIn:, deepCopyInto:, deepCopySlotsIn:); whateve
 not own (isOwnedByCaller), values, read-only objects, classes, methods and the protocol objects
 are their own deep copies. A stand-in of a remote object it meets goes to its class's route
 (branch TESSERA, ADR-T01 D.11): a deeply immutable remote object is copied in, a mutable one
-refused with DeepCopyRefused, which deepCopyIfRefused: answers with its block. instVarNamed: and instVarNamed:put: are instVarAt: and instVarAt:put:
-by name; assert: and assert:description: signal AssertionFailure outside SUnit.
+refused with DeepCopyRefused, which deepCopyIfRefused: answers with its block. instVarNamed:
+and instVarNamed:put: are instVarAt: and instVarAt:put: by name; assert: and assert:description:
+signal AssertionFailure outside SUnit.
 
 Public become: (§28.5) is an optional facility ManyTalk does not provide: Object >> become:
 is defined and refuses before effect with shouldNotImplement, an Error, so no identity is ever
