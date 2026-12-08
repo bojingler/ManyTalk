@@ -25,7 +25,9 @@ The contract (A.4), final whatever the runtime does:
    and an element counted may vanish at any later collection.
 4. Derived collections are strong snapshots: collect:, select: and reject: answer IdentitySets (my
    species), asArray an Array and asIdentitySet an IdentitySet; only copy answers a WeakIdentitySet,
-   weak like me.
+   weak like me — and deepCopy, rebuilt by adding the deep copies of my elements (D174 (3); slice
+   WS-L1a), each placed by its own identity hash: a copied element is held weakly there too, so one
+   that nothing else reaches, the rest of the copied graph included, may vanish at any collection.
 5. Nothing is finalized: no message is sent to or about an element when it vanishes (Companion
    §1.4).
 6. Effects (§30.1): add:, remove:ifAbsent: and removeAll are managed writes, includes:, do:, size
@@ -170,6 +172,20 @@ WeakIdentitySet >> species [
 WeakIdentitySet >> postCopy [
 	"A copy is weak like me and has a WeakArray of its own (ADR-023 A.4 item 4)."
 	slots := slots copy
+]
+
+{ #category : #copying }
+WeakIdentitySet >> deepCopyInto: copies [
+	"A WeakIdentitySet recorded in copies before my elements are visited, holding the deep copy of
+	each live element added afresh (D174 (3); slice WS-L1a): a copied element has an identity hash
+	of its own, so a slot-by-slot copy would leave it where a probe for it never looks. The copied
+	elements are held weakly, as mine are; copies holds them until the deep copy is done."
+	| copy |
+	copy := self shallowCopy.
+	copies at: self put: copy.
+	copy setCapacity: slots size.
+	self do: [ :each | copy add: (each deepCopyIn: copies) ].
+	^ copy
 ]
 
 { #category : #private }

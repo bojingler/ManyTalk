@@ -107,3 +107,9 @@ Context >> isBlockContext [
 Context >> printOn: aStream [
 	aStream print: self receiver class; nextPutAll: '>>'; nextPutAll: self selector
 ]
+
+{ #category : #copying }
+Context >> deepCopyInto: copies [
+	"A context is an activation: its own deep copy (D174 (3))."
+	^ self
+]

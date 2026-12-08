@@ -62,26 +62,56 @@ Number >> / aNumber [
 
 { #category : #arithmetic }
 Number >> // aNumber [
-	"Integer quotient, rounded toward negative infinity."
+	"Integer quotient, rounded toward negative infinity. A zero divisor signals ZeroDivide, a
+	float zero too (ANSI §5.6.2.5; slice WS-L1a): the quotient of a Float by 0.0 is no integer."
+	aNumber isZero ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
 	^ (self / aNumber) floor
 ]
 
 { #category : #arithmetic }
 Number >> \\ aNumber [
-	"Modulo with the sign of the divisor: self - (self // aNumber * aNumber)."
+	"Modulo with the sign of the divisor: self - (self // aNumber * aNumber). ZeroDivide for a
+	zero divisor, a float zero too (ANSI §5.6.2.9)."
+	aNumber isZero ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
 	^ self - (self // aNumber * aNumber)
 ]
 
 { #category : #arithmetic }
 Number >> quo: aNumber [
-	"Integer quotient, rounded toward zero."
+	"Integer quotient, rounded toward zero. ZeroDivide for a zero divisor, a float zero too (ANSI
+	§5.6.2.26)."
+	aNumber isZero ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
 	^ (self / aNumber) truncated
 ]
 
 { #category : #arithmetic }
 Number >> rem: aNumber [
-	"Remainder with the sign of the receiver: self - ((self quo: aNumber) * aNumber)."
+	"Remainder with the sign of the receiver: self - ((self quo: aNumber) * aNumber). ZeroDivide
+	for a zero divisor, a float zero too (ANSI §5.6.2.30)."
+	aNumber isZero ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
 	^ self - ((self quo: aNumber) * aNumber)
+]
+
+{ #category : #arithmetic }
+Number >> reciprocal [
+	"1 divided by the receiver (ANSI §5.6.2.27): exact for an exact number, ZeroDivide for an
+	exact zero; a Float's follows IEEE division, an infinity for a float zero."
+	^ 1 / self
+]
+
+{ #category : #arithmetic }
+Number >> ** aNumber [
+	"The receiver raised to aNumber (Pharo's, raisedTo:)."
+	^ self raisedTo: aNumber
+]
+
+{ #category : #arithmetic }
+Number >> raisedToInteger: anInteger [
+	"The receiver raised to the Integer anInteger (ANSI §5.6.2.24), exactly for an exact receiver,
+	by repeated squaring; a negative exponent takes the reciprocal last."
+	anInteger isInteger ifFalse: [ ^ InvalidArgument signal: 'raisedToInteger: needs an Integer' ].
+	anInteger negative ifTrue: [ ^ 1 / (self raisedToPositiveInteger: anInteger negated) ].
+	^ self raisedToPositiveInteger: anInteger
 ]
 
 { #category : #arithmetic }
@@ -134,6 +164,47 @@ Number >> ln [
 { #category : #'mathematical functions' }
 Number >> exp [
 	^ self asFloat exp
+]
+
+{ #category : #'mathematical functions' }
+Number >> log [
+	"The decimal logarithm, as a Float (ANSI's log: 10, Pharo's log)."
+	^ self asFloat log
+]
+
+{ #category : #'mathematical functions' }
+Number >> log: aNumber [
+	"The logarithm to the base aNumber, as a Float (ANSI §5.6.2.16): the natural logarithms'
+	quotient, the decimal logarithm itself for the base 10."
+	aNumber = 10 ifTrue: [ ^ self log ].
+	^ self ln / aNumber ln
+]
+
+{ #category : #'mathematical functions' }
+Number >> floorLog: radix [
+	"The largest Integer n with radix ** n <= self (ANSI §5.6.2.14), exactly for an Integer radix
+	above 1 and a positive receiver, a Float taken at the exact value it denotes: an estimate from
+	the bit lengths, corrected against exact powers. Otherwise (log: radix) floor."
+	| var n exact |
+	(radix isInteger and: [ radix > 1 and: [ self > 0 and: [ self isNaN not and: [ self isInfinite not ] ] ] ])
+		ifFalse: [ ^ (self log: radix) floor ].
+	exact := self asFraction.
+	n := ((exact numerator highBit - exact denominator highBit) * (2 ln / radix ln)) floor.
+	[ (radix raisedTo: n) > exact ] whileTrue: [ n := n - 1 ].
+	[ (radix raisedTo: n + 1) <= exact ] whileTrue: [ n := n + 1 ].
+	^ n
+]
+
+{ #category : #'mathematical functions' }
+Number >> degreesToRadians [
+	"The receiver, an angle in degrees, in radians, as a Float."
+	^ self asFloat degreesToRadians
+]
+
+{ #category : #'mathematical functions' }
+Number >> radiansToDegrees [
+	"The receiver, an angle in radians, in degrees, as a Float."
+	^ self asFloat radiansToDegrees
 ]
 
 { #category : #comparing }
@@ -189,11 +260,6 @@ Number >> even [
 { #category : #testing }
 Number >> odd [
 	^ self even not
-]
-
-{ #category : #testing }
-Number >> isFloat [
-	^ false
 ]
 
 { #category : #testing }
@@ -255,7 +321,21 @@ Number >> fractionPart [
 
 { #category : #truncation }
 Number >> integerPart [
+	"The receiver truncated toward zero, of the receiver's kind (ANSI §5.6.2.15): an Integer for
+	an exact number, a Float for a Float (Float >> integerPart)."
 	^ self truncated
+]
+
+{ #category : #truncation }
+Number >> roundTo: aNumber [
+	"The multiple of aNumber nearest to the receiver, a half away from zero (ANSI §5.6.2.28)."
+	^ (self / aNumber) rounded * aNumber
+]
+
+{ #category : #truncation }
+Number >> truncateTo: aNumber [
+	"The multiple of aNumber nearest to the receiver toward zero (ANSI §5.6.2.33)."
+	^ (self quo: aNumber) * aNumber
 ]
 
 { #category : #converting }
@@ -274,8 +354,40 @@ Number >> asNumber [
 ]
 
 { #category : #converting }
+Number >> asFloatD [
+	"ANSI's double precision (§5.6.2.4): binary64, the one Float."
+	^ self asFloat
+]
+
+{ #category : #converting }
+Number >> asFloatE [
+	"ANSI's single precision (§5.6.2.4): binary64 too, which has at least its precision."
+	^ self asFloat
+]
+
+{ #category : #converting }
+Number >> asFloatQ [
+	"ANSI's extended precision (§5.6.2.4): binary64, the widest Float there is."
+	^ self asFloat
+]
+
+{ #category : #converting }
+Number >> asFraction [
+	"The exact number the receiver denotes as a Fraction or an Integer (ANSI §5.6.2.4): an exact
+	number answers itself, a Float the dyadic rational it holds (Float >> asFraction)."
+	^ self
+]
+
+{ #category : #converting }
 Number >> @ aNumber [
-	^ self shouldNotImplement
+	"The Point with the receiver as x and aNumber as y (Pharo's, decision 7 of the library audit)."
+	^ Point x: self y: aNumber
+]
+
+{ #category : #converting }
+Number >> asPoint [
+	"The Point with the receiver as both coordinates: what Point's arithmetic combines a scalar as."
+	^ Point x: self y: self
 ]
 
 { #category : #coercing }
@@ -346,4 +458,28 @@ Number >> printString: base [
 { #category : #printing }
 Number >> printStringBase: base [
 	^ self printString: base
+]
+
+{ #category : #printing }
+Number >> printShowingDecimalPlaces: placesDesired [
+	"The receiver in decimal with exactly placesDesired digits after the point, rounded a half
+	away from zero from the exact value (a Float's the dyadic rational it holds): 3.14159 gives
+	'3.14', 2 gives '2.00', 2.5 printShowingDecimalPlaces: 0 '3' (Pharo's). A Float's infinities
+	and NaN print as printString does."
+	| builder digits scaled |
+	(self isNaN or: [ self isInfinite ]) ifTrue: [ ^ self printString ].
+	scaled := (self asFraction * (10 raisedTo: placesDesired)) rounded.
+	builder := StringBuilder new.
+	scaled negative ifTrue: [ builder nextPut: $- ].
+	digits := scaled abs printString.
+	placesDesired > 0 ifFalse: [ ^ (builder nextPutAll: digits; yourself) contents ].
+	digits size <= placesDesired ifTrue: [
+		builder nextPut: $0.
+		builder nextPut: $..
+		placesDesired - digits size timesRepeat: [ builder nextPut: $0 ].
+		^ (builder nextPutAll: digits; yourself) contents ].
+	builder nextPutAll: (digits copyFrom: 1 to: digits size - placesDesired).
+	builder nextPut: $..
+	builder nextPutAll: (digits copyFrom: digits size - placesDesired + 1 to: digits size).
+	^ builder contents
 ]

@@ -99,12 +99,12 @@ HttpRequestHandler >> presentedSession [
 
 { #category : #serving }
 HttpRequestHandler >> handleConnection: aSocket [
-	"Serve one request on aSocket to completion: answer it and close the socket, answering nil, or upgrade it and answer the session the session class created, leaving the socket open. A failure concerns this connection only: a non-network error is answered with status 500 when the socket still works."
+	"Serve one request on aSocket to completion: answer it and close the socket, answering nil, or upgrade it and answer the session the session class created, leaving the socket open. A failure concerns this connection only: a non-network error is answered with status 500 when the socket still works, its body the error's class name alone — never its text, which may tell internal detail (since slice WS-L1a description carries the signaller's text) —, the class read without a message to the error."
 	| var session |
 	session := nil.
 	[ [ session := self serve: aSocket ]
 		on: Error
-		do: [:ex | (ex isKindOf: NetError) ifFalse: [ self respondSafely: (HttpResponse internalError: ex description) on: aSocket ] ] ]
+		do: [:ex | (ex isKindOf: NetError) ifFalse: [ self respondSafely: (HttpResponse internalError: (Behavior nameOf: (Behavior classOf: ex)) asString) on: aSocket ] ] ]
 		ensure: [ session isNil ifTrue: [ aSocket close ] ].
 	^ session
 ]

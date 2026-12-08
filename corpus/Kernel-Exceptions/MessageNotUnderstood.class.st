@@ -48,6 +48,7 @@ MessageNotUnderstood >> selector [
 MessageNotUnderstood >> description [
 	"Computed from the selector, which a reconstruction keeps: computed from the message, which
 	it omits, messageText failed there with a MessageNotUnderstood of its own (slice WS-K39)."
+	messageText ifNotNil: [ :text | ^ text ].
 	^ selector isNil
 		ifTrue: [ 'Message not understood' ]
 		ifFalse: [ 'Message not understood: ' , selector ]

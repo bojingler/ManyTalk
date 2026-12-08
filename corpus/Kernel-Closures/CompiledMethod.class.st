@@ -226,3 +226,9 @@ CompiledMethod >> addBlocksOf: aCompiledCode to: anOrderedCollection [
 CompiledMethod >> printOn: aStream [
 	aStream print: self methodClass; nextPutAll: '>>'; nextPutAll: self selector
 ]
+
+{ #category : #copying }
+CompiledMethod >> deepCopyInto: copies [
+	"A method is runtime metadata: its own deep copy (D174 (3))."
+	^ self
+]

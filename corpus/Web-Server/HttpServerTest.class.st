@@ -1,4 +1,4 @@
-"The server of ADR-008: the routing of HttpRequestHandler through HttpServer (the token-gated page, public assets, errors, the token check on /ws), whole connections over MemorySockets (a request answered and closed, bad requests, a complete upgrade whose EchoSession runs to the close frame, a declined upgrade), the ConnectionTask over a MemorySocket (a request served, a session run with the control cell written, a silent peer dropped after the head wait), the connection table over a real Task spawned for a handle no socket answers to (the task ends on the network failure, is forgotten by pruneFinished, is cancelled by shutDown — through the observation and the cancellation capability the table keeps, ADR-017 J), and the listener actor of M3 (ADR-017 J), bound to a free loopback port — port 0, the system's choice, since slice WS-J5a: a fixed port met another run of the suite binding it at the same moment (the release gate's runs side by side) or a throw-away server of the same range —: it serves in turns under its name and terminates after #stop, its last slice closing it; and since slice WS-E9.0 (the administrator's decision D42) the table of durable sessions — a connection presenting no id or an unknown one made a new session under the next number, one presenting a live session's id handed to that session as a SessionRequest #attach on its queue and answered #attached, a full queue #busy, a retired or cancelled session's id attaching nothing —, the hand-over of a cancel of an evaluation to the session whose control cell names its pid, the session id presented as the upgrade's session parameter only after the token (a wrong token is 403 whatever id is presented), and SessionRequest a value; since slice WS-MC3b (the re-check of slice WS-MC3) a body refused before a byte of it is read on every route that takes none, and on /mcp a malformed Content-Length 400 and an oversize one 413, each message the error's own text. Everything but the listener actor runs without a network."
+"The server of ADR-008: the routing of HttpRequestHandler through HttpServer (the token-gated page, public assets, errors, the token check on /ws), whole connections over MemorySockets (a request answered and closed, bad requests, a complete upgrade whose EchoSession runs to the close frame, a declined upgrade), the ConnectionTask over a MemorySocket (a request served, a session run with the control cell written, a silent peer dropped after the head wait), the connection table over a real Task spawned for a handle no socket answers to (the task ends on the network failure, is forgotten by pruneFinished, is cancelled by shutDown — through the observation and the cancellation capability the table keeps, ADR-017 J), and the listener actor of M3 (ADR-017 J), bound to a free loopback port — port 0, the system's choice, since slice WS-J5a: a fixed port met another run of the suite binding it at the same moment (the release gate's runs side by side) or a throw-away server of the same range —: it serves in turns under its name and terminates after #stop, its last slice closing it; and since slice WS-E9.0 (the administrator's decision D42) the table of durable sessions — a connection presenting no id or an unknown one made a new session under the next number, one presenting a live session's id handed to that session as a SessionRequest #attach on its queue and answered #attached, a full queue #busy, a retired or cancelled session's id attaching nothing —, the hand-over of a cancel of an evaluation to the session whose control cell names its pid, the session id presented as the upgrade's session parameter only after the token (a wrong token is 403 whatever id is presented), and SessionRequest a value; since slice WS-MC3b (the re-check of slice WS-MC3) a body refused before a byte of it is read on every route that takes none, and on /mcp a malformed Content-Length 400 and an oversize one 413, each message the error's own text. Since slice WS-L1a's review a failure's 500 carries the error's class name alone, never its text. Everything but the listener actor runs without a network."
 Class {
 	#name : #HttpServerTest,
 	#superclass : #TestCase,
@@ -284,6 +284,23 @@ HttpServerTest >> testUpgradesAndRunsTheSession [
 	self assert: session received asArray equals: #('ping me').
 	self deny: socket isOpen.
 	self assertEchoedOn: socket
+]
+
+{ #category : #tests }
+HttpServerTest >> testAFailureIsAnsweredWithItsClassNameAlone [
+	"A non-network error while serving is answered with status 500, its body the error's class name
+	alone, never its text, which may tell internal detail (the review of slice WS-L1a): here the
+	MessageNotUnderstood of a session class that does not understand on:."
+	| handler socket written |
+	handler := self handler.
+	handler sessionClass: Object.
+	socket := MemorySocket on: self upgradeBytes.
+	self assert: (handler handleConnection: socket) isNil.
+	written := socket written utf8Decoded.
+	self assert: (written includesSubstring: 'HTTP/1.1 500 Internal Server Error').
+	self assert: (written endsWith: 'MessageNotUnderstood').
+	self deny: (written includesSubstring: 'not understood').
+	self deny: socket isOpen
 ]
 
 { #category : #tests }

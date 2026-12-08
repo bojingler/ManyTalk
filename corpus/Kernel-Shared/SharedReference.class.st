@@ -136,3 +136,9 @@ SharedReference >> isReadWrite [
 SharedReference >> printOn: aStream [
 	aStream nextPutAll: 'a SharedReference('; print: self size; space; nextPutAll: self mode; nextPut: $)
 ]
+
+{ #category : #copying }
+SharedReference >> deepCopyInto: copies [
+	"A shared reference is a protocol object: its own deep copy (D174 (3))."
+	^ self
+]

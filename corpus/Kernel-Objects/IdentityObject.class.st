@@ -23,6 +23,50 @@ IdentityObject >> copy [
 	^ self shallowCopy postCopy
 ]
 
+{ #category : #copying }
+IdentityObject >> deepCopy [
+	"See Object >> deepCopy: the receiver is copied as copy would allocate it, whoever owns it; a
+	read-only receiver, a literal array, is its own copy, as copy answers it."
+	self isReadOnly ifTrue: [ ^ self ].
+	^ self deepCopyInto: IdentityDictionary new
+]
+
+{ #category : #copying }
+IdentityObject >> deepCopyIn: copies [
+	"My copy in copies; else, when the caller owns me, a new one (deepCopyInto:); else myself,
+	recorded as my own copy so that I am asked once (D174 (3))."
+	^ copies at: self ifAbsent: [
+		self isOwnedByCaller
+			ifTrue: [ self deepCopyInto: copies ]
+			ifFalse: [ copies at: self put: self ] ]
+]
+
+{ #category : #copying }
+IdentityObject >> deepCopyInto: copies [
+	"A new shallow copy of me, recorded in copies before my fields are visited — so that a
+	cycle back to me finds it —, whose named and indexed pointer slots then hold the deep copies
+	of what mine hold. Classes whose state is not their slots' sum override this — the hashed
+	collections, which add their members' copies afresh, each placed by its own hash (Set,
+	Dictionary, WeakIdentitySet, WeakIdentityKeyDictionary) — or answer themselves (the protocol
+	objects)."
+	| copy |
+	copy := self shallowCopy.
+	copies at: self put: copy.
+	copy deepCopySlotsIn: copies.
+	^ copy
+]
+
+{ #category : #copying }
+IdentityObject >> deepCopySlotsIn: copies [
+	"Replace each of my named slots, and my indexed slots when they hold objects, by its deep
+	copy."
+	1 to: self class instSize do: [ :index |
+		self instVarAt: index put: ((self instVarAt: index) deepCopyIn: copies) ].
+	(self class instanceShape == #pointers) ifTrue: [
+		1 to: self basicSize do: [ :index |
+			self basicAt: index put: ((self basicAt: index) deepCopyIn: copies) ] ]
+]
+
 { #category : #accessing }
 IdentityObject >> objectId [
 	"My stable numeric object ID (spec §2.1; ADR-001; ADR-021 D.3): a 48-bit Integer unique

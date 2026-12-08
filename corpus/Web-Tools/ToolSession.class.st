@@ -1255,7 +1255,9 @@ ToolSession >> failureText: anException [
 	description := SystemChange plainText: anException description what: 'the exception''s description'.
 	raw := anException messageText.
 	text := raw == nil ifTrue: [ description ] ifFalse: [ SystemChange plainText: raw what: 'the exception''s messageText' ].
-	^ text = description
+	"Slice WS-L1a: description answers the signaller's text too, so a text of the exception's own
+	is asked of signalerText."
+	^ (anException signalerText isNil and: [ text = description ])
 		ifTrue: [ text ]
 		ifFalse: [ (Behavior nameOf: (Behavior classOf: anException)) asString , ': ' , text ]
 ]

@@ -1432,6 +1432,22 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ReflectiveModification,
         objects::behavior_modify_of,
     ),
+    // Slice WS-L1a (the library audit's L1a; D174), last so that no row's index moves:
+    // `objectIsOwned`, `deepCopy`'s test of the caller's ownership (D174 (3));
+    // `exceptionEnclosingSelectors`, the selectors of the enclosing handler frames, ANSI's
+    // `isNested`; `exceptionResumeEvaluating`, the resumption that evaluates a block in the
+    // handler's place, ANSI's `resignalAs:`.
+    entry("objectIsOwned", E::ImmutableRead, objects::object_is_owned),
+    entry(
+        "exceptionEnclosingSelectors",
+        E::ProcessState,
+        exceptions::exception_enclosing_selectors,
+    ),
+    entry(
+        "exceptionResumeEvaluating",
+        E::ProcessState,
+        exceptions::exception_resume_evaluating,
+    ),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1943,7 +1959,9 @@ mod tests {
         // `behaviorCommentOf`, a class's own state read without a message to it, and
         // `methodsHoldingBindingsNamed`, the code that holds a name's bindings; slice WS-K44's
         // `behaviorReadOf` and `behaviorModifyOf`, the rest of a class's state read and its code
-        // changed without a message to it.
+        // changed without a message to it; slice WS-L1a's `objectIsOwned`, `deepCopy`'s test,
+        // `exceptionEnclosingSelectors`, `isNested`'s, and `exceptionResumeEvaluating`,
+        // `resignalAs:`'s.
         // On the branch TESSERA: slice tessera-hood-tx-float's two of a Float's IEEE bytes
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
         // tessera-hood-standin's three of the stand-in (ADR-T01 D.1-D.3), `standInNew`,
@@ -1958,7 +1976,7 @@ mod tests {
         // `dataTruncate`, among them too; slice tessera-hood-clock's one of the clock that counts
         // through sleep (ADR-T01 F row H13), `clockContinuousMicros`, among them too.
         const MAIN_ROWS: usize =
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2;
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2 + 3;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const CLEAN_BLOCK_ROWS: usize = 3;

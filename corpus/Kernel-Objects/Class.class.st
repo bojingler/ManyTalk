@@ -81,6 +81,12 @@ Class >> classVariableNames [
 ]
 
 { #category : #accessing }
+Class >> classVarNames [
+	"Pharo's and VisualWorks' name for classVariableNames."
+	^ self classVariableNames
+]
+
+{ #category : #accessing }
 Class >> classSideDeclarations [
 	"The forms the class header gives its class-side variables (ADR-014 §2; ADR-021 F.1): one
 	fresh { name. form } Array per class variable or class-side instance variable the class

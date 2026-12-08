@@ -3,7 +3,7 @@
 
 use mt_core::Oop;
 use mt_heap::Heap;
-use mt_process::{Pending, Process};
+use mt_process::{Marker, Pending, Process};
 
 use super::{PrimCall, PrimResult};
 use crate::transactions::Mode;
@@ -103,6 +103,33 @@ pub fn exception_resume(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    resume(interp, heap, process, call, false)
+}
+
+/// `Exception >> primResumeEvaluating: aBlock` (slice WS-L1a; ANSI's `resignalAs:`, §5.5.4): the
+/// unwind of `exceptionResume` to the receiver's signal environment — the frames above its
+/// `HandlerRun` frame dropped, their `ensure:` and `ifCurtailed:` blocks run —, then the
+/// `HandlerRun` frame dropped too, its handler re-armed, and `aBlock` evaluated in its place, so
+/// that the block's value is the value of the waiting `signal` (or `outer`). Refuses a
+/// reconstruction as `exceptionResume` does; does not ask `isResumable` (ANSI's `resignalAs:`
+/// applies to any exception). Fails outside an active handler of the receiver.
+pub fn exception_resume_evaluating(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    resume(interp, heap, process, call, true)
+}
+
+/// `exceptionResume` and `exceptionResumeEvaluating`.
+fn resume(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    evaluate: bool,
+) -> Out {
     let receiver = call.receiver(process);
     let kind = interp.non_resumable_kind(receiver).or_else(|| {
         interp
@@ -151,8 +178,45 @@ pub fn exception_resume(
         Pending::Resume {
             run: activation.run,
             value,
+            evaluate,
         },
     )))
+}
+
+/// `Exception >> enclosingHandlerSelectors` (slice WS-L1a; ANSI's `isNested`, §5.5.4): the
+/// exception selectors of the handler frames below the receiver's active handler that its `outer`
+/// search would ask, innermost first, as a read-only Array — the walk of the search itself
+/// (`Interpreter::step_handler_search`), stopping where the search stops for this exception: at
+/// a transaction's or a layer's abort boundary, and at a task scope's boundary for an `Error`
+/// (ADR-019 L.1, ADR-018 E.6). Fails when the receiver has no active handler. Reads the frames
+/// only: no `handles:` runs here, the corpus asks each selector.
+pub fn exception_enclosing_selectors(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let exception = call.receiver(process);
+    let Some(handler) = process
+        .find_handler(exception)
+        .and_then(|activation| process.live_index(activation.handler))
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    let is_error = interp.is_error(heap, exception);
+    let mut selectors = Vec::new();
+    for i in (0..handler).rev() {
+        match process.frames[i].marker {
+            Marker::Handler { active: false } => {
+                selectors.push(interp.read_temp(heap, process, i, 0)?);
+            }
+            Marker::AbortBoundary => break,
+            Marker::ScopeBoundary if is_error => break,
+            _ => {}
+        }
+    }
+    let record = super::ownership::read_only_record(interp, heap, process, &selectors)?;
+    Ok(PrimResult::Return(record))
 }
 
 /// `Exception >> outer`.

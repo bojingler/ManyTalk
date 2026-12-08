@@ -282,3 +282,31 @@ ValueSequence >> printElementsOn: aStream [
 	self do: [ :each | aStream print: each ] separatedBy: [ aStream space ].
 	aStream nextPut: $)
 ]
+
+{ #category : #'random numbers' }
+ValueSequence >> atRandom [
+	"An element drawn from the current process's default generator (Random class >> default;
+	Pharo's); an error for an empty sequence."
+	^ self atRandom: Random default
+]
+
+{ #category : #'random numbers' }
+ValueSequence >> atRandom: aRandom [
+	"An element drawn from aRandom."
+	self isEmpty ifTrue: [ ^ self error: 'atRandom of an empty sequence' ].
+	^ self at: (aRandom nextInt: self size)
+]
+
+{ #category : #'random numbers' }
+ValueSequence >> shuffled [
+	"A sequence of the species with the elements in an order drawn from the current process's
+	default generator (Pharo's)."
+	^ self shuffledBy: Random default
+]
+
+{ #category : #'random numbers' }
+ValueSequence >> shuffledBy: aRandom [
+	"A sequence of the species with the elements in an order drawn from aRandom, as
+	SequenceableCollection >> shuffledBy: draws it."
+	^ self species withAll: (self asArray shuffledBy: aRandom)
+]

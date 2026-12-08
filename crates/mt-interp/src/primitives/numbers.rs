@@ -245,7 +245,7 @@ pub(super) fn alloc_float(
 }
 
 /// Allocates an Integer (a SmallInteger when it fits).
-fn alloc_integer(
+pub(super) fn alloc_integer(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -328,7 +328,8 @@ pub fn float_compare(
     Ok(PrimResult::Return(interp.boolean(r)))
 }
 
-/// `Float >> sqrt exp ln sin cos arcTan` (NaN for domain errors).
+/// `Float >> sqrt exp ln sin cos arcTan`, and since slice WS-L1a `tan arcSin arcCos log` (`log`
+/// the decimal logarithm, as Pharo's and VisualWorks'), NaN for domain errors.
 pub fn float_function(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -345,6 +346,10 @@ pub fn float_function(
         b"sin" => x.sin(),
         b"cos" => x.cos(),
         b"arcTan" => x.atan(),
+        b"tan" => x.tan(),
+        b"arcSin" => x.asin(),
+        b"arcCos" => x.acos(),
+        b"log" => x.log10(),
         _ => return Ok(PrimResult::Fail),
     };
     Ok(PrimResult::Return(alloc_float(interp, heap, process, r)?))

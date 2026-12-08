@@ -40,6 +40,12 @@ UndefinedObject >> ifNil: nilBlock ifNotNil: notNilBlock [
 ]
 
 { #category : #testing }
+UndefinedObject >> ifNotNil: notNilBlock ifNil: nilBlock [
+	"Pharo's order of ifNil:ifNotNil: (slice WS-L1a)."
+	^ nilBlock value
+]
+
+{ #category : #testing }
 UndefinedObject >> isEmptyOrNil [
 	^ true
 ]

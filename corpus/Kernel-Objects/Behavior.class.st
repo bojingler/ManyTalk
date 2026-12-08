@@ -420,6 +420,26 @@ Behavior >> allInstanceVariableNames [
 ]
 
 { #category : #accessing }
+Behavior >> instVarNames [
+	"Pharo's and VisualWorks' name for instanceVariableNames: the Strings of the slots the receiver
+	declares."
+	^ self instanceVariableNames
+]
+
+{ #category : #accessing }
+Behavior >> allInstVarNames [
+	"Pharo's and VisualWorks' name for allInstanceVariableNames: the superclasses' slots first."
+	^ self allInstanceVariableNames
+]
+
+{ #category : #accessing }
+Behavior >> instSize [
+	"The number of named instance variables of the receiver's instances, inherited ones
+	included: the range of instVarAt:."
+	^ self allInstanceVariableNames size
+]
+
+{ #category : #accessing }
 Behavior >> subclasses [
 	"The direct subclasses, as an Array in no particular order."
 	<primitive: #behaviorSubclasses>
@@ -454,6 +474,12 @@ Behavior >> withAllSuperclasses [
 		all add: class.
 		class := class superclass ].
 	^ all
+]
+
+{ #category : #accessing }
+Behavior >> allSuperclasses [
+	"The superclasses, nearest first, as an OrderedCollection."
+	^ self withAllSuperclasses allButFirst
 ]
 
 { #category : #'accessing method dictionary' }
@@ -535,6 +561,36 @@ Behavior >> lookupSelector: aSymbol [
 		(class primMethodAt: aSymbol) ifNotNil: [ :method | ^ method ].
 		class := class superclass ].
 	^ nil
+]
+
+{ #category : #'accessing method dictionary' }
+Behavior >> allSelectors [
+	"The selectors the receiver's instances understand: its own and its superclasses', as a Set
+	of Symbols."
+	| all |
+	all := Set new.
+	self withAllSuperclasses do: [ :each | all addAll: each selectors ].
+	^ all
+]
+
+{ #category : #'accessing method dictionary' }
+Behavior >> whichClassIncludesSelector: aSymbol [
+	"The class on the receiver's superclass chain, the receiver first, whose own methods hold
+	aSymbol — where dispatch finds it —, or nil."
+	^ self withAllSuperclasses detect: [ :each | each includesSelector: aSymbol ] ifNone: [ nil ]
+]
+
+{ #category : #'accessing method dictionary' }
+Behavior >> sourceCodeAt: aSymbol [
+	"The source of the receiver's own method for aSymbol (nil in an image built without sources);
+	KeyNotFound when the receiver has none."
+	^ (self compiledMethodAt: aSymbol) sourceCode
+]
+
+{ #category : #copying }
+Behavior >> deepCopyInto: copies [
+	"A class is its own deep copy (D174 (3))."
+	^ self
 ]
 
 { #category : #'accessing method dictionary' }

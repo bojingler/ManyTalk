@@ -31,7 +31,11 @@ The contract (A.4), final whatever the runtime does:
 4. Derived collections are strong snapshots: collect:, select: and reject: answer
    IdentityDictionaries (my species) from each live key to its collected or selected value, keys,
    values, associations and asArray (the values) answer Arrays; only copy answers a
-   WeakIdentityKeyDictionary, weak like me, with ephemerons of its own.
+   WeakIdentityKeyDictionary, weak like me, with ephemerons of its own — and deepCopy, rebuilt by
+   storing the deep copy of each live entry's value at the deep copy of its key (D174 (3); slice
+   WS-L1a), each placed by the copied key's own identity hash: a copied key is held weakly there
+   too, so an entry whose copied key nothing else reaches, the rest of the copied graph included,
+   may vanish at any collection.
 5. Nothing is finalized: no message is sent to or about a key or its value when its entry vanishes
    (Companion §1.4).
 6. Effects (§30.1): at:put:, at:ifAbsentPut:, removeKey: and removeAll are managed writes, the
@@ -299,6 +303,22 @@ WeakIdentityKeyDictionary >> postCopy [
 	"A copy is weak like me and holds ephemerons of its own, so that a store into it never changes
 	me (ADR-023 A.4 item 4); a cleared ephemeron becomes a tombstone."
 	slots := slots collect: [ :slot | self copyOfSlot: slot ]
+]
+
+{ #category : #copying }
+WeakIdentityKeyDictionary >> deepCopyInto: copies [
+	"A WeakIdentityKeyDictionary recorded in copies before my entries are visited, holding the deep
+	copy of each live entry's value at the deep copy of its key, stored afresh (D174 (3); slice
+	WS-L1a): a copied key has an identity hash of its own, so a slot-by-slot copy would leave its
+	entry where a probe for it never looks. The copied keys are held weakly, as mine are; copies
+	holds them until the deep copy is done."
+	| copy |
+	copy := self shallowCopy.
+	copies at: self put: copy.
+	copy setCapacity: slots size.
+	self keysAndValuesDo: [ :key :value |
+		copy at: (key deepCopyIn: copies) put: (value deepCopyIn: copies) ].
+	^ copy
 ]
 
 { #category : #printing }

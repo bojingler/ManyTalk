@@ -7,7 +7,9 @@ false. The comparisons <, >, <= and >= are the domain's total order against any 
 across representations, NaN above every other number; the IEEE relations are ieeeEquals:,
 ieeeLessThan: and ieeeLessOrEqual:, with isNaN, isInfinite and isNegativeZero. The four
 arithmetic operations are primitives that fail for a non-Float argument and then coerce through
-adaptToFloat:andSend:.
+adaptToFloat:andSend:. The class side answers binary64's characterization (ANSI's
+<floatCharacterization>; slice WS-L1a): radix, precision, emax, emin, denormalized, epsilon,
+fmax, fmin, fminNormalized and fminDenormalized, the small ones computed from exact powers of two.
 The literals 1.5, 1.0e10 and 2r1.1e2 denote Floats; infinity, negativeInfinity and nan are
 class-side constants computed from them.
 ieeeBytes answers my eight IEEE 754 binary64 bytes, most significant first, as a ByteArray, and
@@ -48,6 +50,67 @@ Float class >> e [
 { #category : #constants }
 Float class >> infinity [
 	^ 1.0e308 * 10.0
+]
+
+{ #category : #characterization }
+Float class >> radix [
+	"The radix of the representation, binary64's 2 (ANSI's <floatCharacterization>, §5.6.7)."
+	^ 2
+]
+
+{ #category : #characterization }
+Float class >> precision [
+	"The digits of the radix in the significand, binary64's 53."
+	^ 53
+]
+
+{ #category : #characterization }
+Float class >> emax [
+	"The largest exponent of a normalized Float, binary64's 1023."
+	^ 1023
+]
+
+{ #category : #characterization }
+Float class >> emin [
+	"The smallest exponent of a normalized Float, binary64's -1022."
+	^ -1022
+]
+
+{ #category : #characterization }
+Float class >> denormalized [
+	"Whether there are denormalized Floats (gradual underflow): binary64 has them."
+	^ true
+]
+
+{ #category : #characterization }
+Float class >> epsilon [
+	"The difference between 1.0 and the next larger Float, 2^-52."
+	^ 2.0 raisedTo: -52
+]
+
+{ #category : #characterization }
+Float class >> fmax [
+	"The largest finite Float, (2 - 2^-52) × 2^1023."
+	^ (2.0 - self epsilon) * (2.0 raisedTo: 1023)
+]
+
+{ #category : #characterization }
+Float class >> fminNormalized [
+	"The smallest positive normalized Float, 2^-1022."
+	^ 2.0 raisedTo: -1022
+]
+
+{ #category : #characterization }
+Float class >> fminDenormalized [
+	"The smallest positive denormalized Float, 2^-1074: a product of exact powers of two, no
+	literal, which a reader might round."
+	^ self fminNormalized * self epsilon
+]
+
+{ #category : #characterization }
+Float class >> fmin [
+	"The smallest positive Float, the denormalized fminDenormalized (ANSI §5.6.7)."
+	^ self fminDenormalized
 ]
 
 { #category : #constants }
@@ -184,6 +247,45 @@ Float >> arcTan [
 	self primitiveFailed
 ]
 
+{ #category : #'mathematical functions' }
+Float >> tan [
+	<primitive: #floatFunction>
+	self primitiveFailed
+]
+
+{ #category : #'mathematical functions' }
+Float >> arcSin [
+	"NaN outside -1 to 1."
+	<primitive: #floatFunction>
+	self primitiveFailed
+]
+
+{ #category : #'mathematical functions' }
+Float >> arcCos [
+	"NaN outside -1 to 1."
+	<primitive: #floatFunction>
+	self primitiveFailed
+]
+
+{ #category : #'mathematical functions' }
+Float >> log [
+	"The decimal logarithm: NaN for a negative receiver, negative infinity for zero."
+	<primitive: #floatFunction>
+	self primitiveFailed
+]
+
+{ #category : #'mathematical functions' }
+Float >> degreesToRadians [
+	"The receiver, an angle in degrees, in radians."
+	^ self * (Float pi / 180.0)
+]
+
+{ #category : #'mathematical functions' }
+Float >> radiansToDegrees [
+	"The receiver, an angle in radians, in degrees."
+	^ self * (180.0 / Float pi)
+]
+
 { #category : #testing }
 Float >> isFloat [
 	^ true
@@ -239,6 +341,34 @@ Float >> rounded [
 { #category : #truncation }
 Float >> fractionPart [
 	^ self - self truncated asFloat
+]
+
+{ #category : #truncation }
+Float >> integerPart [
+	"The receiver truncated toward zero, as a Float (ANSI §5.6.2.15; slice WS-L1a's fix — it
+	answered an Integer): -2.5 gives -2.0, -0.5 -0.0 with the receiver's sign; an infinity and NaN
+	answer themselves."
+	| truncated |
+	(self isNaN or: [ self isInfinite ]) ifTrue: [ ^ self ].
+	truncated := self truncated asFloat.
+	^ (truncated = 0.0 and: [ self < 0.0 or: [ self isNegativeZero ] ])
+		ifTrue: [ 0.0 negated ]
+		ifFalse: [ truncated ]
+]
+
+{ #category : #converting }
+Float >> asFraction [
+	"The exact rational the receiver denotes, a Fraction or an Integer (ANSI §5.6.2.4; Pharo's
+	asExactFraction): the receiver doubled, exactly, until no fraction part is left, over the
+	power of two. An infinity or NaN has none."
+	| var scaled var exponent |
+	(self isNaN or: [ self isInfinite ]) ifTrue: [ ^ self error: 'no exact fraction for ', self printString ].
+	scaled := self.
+	exponent := 0.
+	[ scaled fractionPart = 0.0 ] whileFalse: [
+		scaled := scaled * 2.0.
+		exponent := exponent + 1 ].
+	^ scaled truncated / (1 bitShift: exponent)
 ]
 
 { #category : #converting }

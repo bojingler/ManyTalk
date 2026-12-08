@@ -367,6 +367,19 @@ fn futures_run_under_the_reference_executor_and_deadlocks_are_reported() {
         "Checkpoint await: #never",
     ]);
     assert!(stderr(&seeded).contains("(seed 5)"), "{}", stderr(&seeded));
+    // Slice WS-L1a's review: a seed beyond the SmallIntegers is answered as a LargeInteger (the
+    // primitive failed there, and with it `TestCase`'s seeding of every test).
+    let large = manytalk(&[
+        "run",
+        "--seed",
+        "18446744073709551615",
+        "--image",
+        image.to_str().unwrap(),
+        "--eval",
+        "RuntimeDiagnostics seed",
+    ]);
+    assert!(large.status.success(), "{}", stderr(&large));
+    assert_eq!(stdout(&large), "18446744073709551615\n");
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 

@@ -3124,20 +3124,24 @@ pub fn frozen_code_stats(
 /// parallel executor only a label of the repetition. An Integer. Diagnostics.
 pub fn scheduler_seed(
     interp: &mut Interpreter,
-    _heap: &mut Heap,
-    _process: &mut Process,
+    heap: &mut Heap,
+    process: &mut Process,
     _: &PrimCall,
 ) -> Out {
-    // A seed beyond the SmallIntegers fails into the body (`--seed` takes any u64).
-    Ok(
-        match i64::try_from(interp.sched.seed())
-            .ok()
-            .and_then(Oop::small_integer)
-        {
-            Some(seed) => PrimResult::Return(seed),
-            None => PrimResult::Fail,
+    // `--seed` takes any u64: since slice WS-L1a a seed beyond the SmallIntegers is answered as
+    // a LargeInteger (it failed into the body, and `TestCase`'s seeding with every test).
+    let seed = interp.sched.seed();
+    Ok(PrimResult::Return(
+        match i64::try_from(seed).ok().and_then(Oop::small_integer) {
+            Some(small) => small,
+            None => super::numbers::alloc_integer(
+                interp,
+                heap,
+                process,
+                &mt_values::Integer::from_u64(seed),
+            )?,
         },
-    )
+    ))
 }
 
 /// `RuntimeDiagnostics class >> copyThreads: anInteger` (ADR-032 B, D.4 as amended by slice

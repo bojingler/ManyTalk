@@ -25,6 +25,12 @@ Metaclass >> instanceSide [
 ]
 
 { #category : #accessing }
+Metaclass >> classVarNames [
+	"The class variables of my class, which its class side shares."
+	^ self instanceSide classVarNames
+]
+
+{ #category : #accessing }
 Metaclass >> name [
 	^ self soleInstance name , ' class'
 ]

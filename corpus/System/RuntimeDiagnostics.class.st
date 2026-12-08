@@ -689,7 +689,8 @@ RuntimeDiagnostics class >> frozenCode [
 RuntimeDiagnostics class >> seed [
 	"The scheduler's seed (ADR-011 A.1; §31; slice WS-E10.2): manytalk --seed N, 1 by default, the
 	current repetition's under --seeds, from which the reference executor draws every scheduling
-	decision; under the parallel executor only a label of the repetition. An Integer."
+	decision; under the parallel executor only a label of the repetition. An Integer, a
+	LargeInteger beyond the SmallIntegers (since slice WS-L1a; it failed there)."
 	<primitive: #schedulerSeed>
 	self primitiveFailed
 ]

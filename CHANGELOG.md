@@ -9,6 +9,51 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **The everyday object, reflection, exception and number protocol of the library audit's L1a
+  table** (slice WS-L1a; D174). `Object`: `assert:`, `assert:description:` (signalling the new
+  `AssertionFailure`, an `Error`), `deepCopy`, `instVarNamed:`, `instVarNamed:put:`, `isFloat`,
+  `isDictionary`, `isEmptyOrNil`, `ifNotNil:ifNil:`, `displayNl`, `printStringLimitedTo:`.
+  `Behavior`: `allSuperclasses`, `instVarNames`, `allInstVarNames`, `instSize`, `allSelectors`,
+  `whichClassIncludesSelector:`, `sourceCodeAt:`, `classVarNames`, `theNonMetaClass` (class
+  metadata, §28.4). `BlockClosure >> argumentCount` and `assert`, `Character >> isAlphaNumeric`.
+  `Exception`: `tag`, `tag:`, `isNested`, `resignalAs:`. `Number`: `asFloatD`, `asFloatE`,
+  `asFloatQ`, `asFraction` (exact for a `Float`), `raisedToInteger:`, `reciprocal`, `roundTo:`,
+  `truncateTo:`, `**`, `log`, `log:`, `floorLog:` (exact), `printShowingDecimalPlaces:`,
+  `degreesToRadians`, `radiansToDegrees`, `readFrom:` (a numeric literal from a string or a read
+  stream). `Integer`: `numerator`, `denominator`, `allMask:`, `anyMask:`, `noMask:`, `bitAt:put:`,
+  `highBit`, `isPrime`, `atRandom`, `<<`, `>>`, `printStringRadix:` (`'16rFF'`, D174 (2)),
+  `printOn:base:showRadix:`, `printPaddedWith:to:`, `printStringHex`. `Float`: `tan`, `arcSin`,
+  `arcCos`, `log`, and on the class side binary64's characterization (`radix`, `precision`,
+  `emax`, `emin`, `denormalized`, `epsilon`, `fmax`, `fmin`, `fminNormalized`,
+  `fminDenormalized`). `deepCopy` (D174 (3)) copies the receiver and each identity object the
+  caller owns that it reaches, once each, keeping sharing and cycles, and answers values,
+  read-only objects, classes, others' objects and the protocol objects as themselves; it asks
+  the new primitive `objectIsOwned`, and `isNested` the new primitive
+  `exceptionEnclosingSelectors` (both transactional). The hashed collections, `WeakIdentitySet`
+  and `WeakIdentityKeyDictionary` among them, deep-copy by adding the copies of their members
+  afresh, so that a lookup finds a copied key, whose hash is its own. `resignalAs:` unwinds to
+  the signal environment, running the `ensure:` blocks between, and signals the replacement
+  there, where the handler that was active is armed again (the new primitive
+  `exceptionResumeEvaluating`). `tag:` is undone by an abort and refused (`InvalidArgument`) by
+  `TransactionFailure`, `IndependentFailure` and `CodeChangeRefused`, which answer a tag of
+  their own. `Exception >> signalerText` answers the text the signaller gave, or nil: the
+  package manager's refusals and the tool session's failure texts read it, so that their texts
+  stay as they were when `description` changed (`CompileError` and `VerifyError` answer nil).
+- **`Random`** (`Kernel-Numbers`; D174 (4)): xoshiro128** with fmix32 seeding, every step in
+  SmallInteger arithmetic, so that `Random seed: 42` draws the same on every platform and under
+  both executors (a golden test holds its first values); `next`, `nextInt:`, `next:`, `seed:`.
+  A generator is an owned object whose draws an aborted attempt rolls back; `Random new` seeds
+  from the operating system's entropy through the `entropyBytes` primitive, which `Random`
+  binds itself (`Random class >> entropyBytes:`, a row of `corpus/PRIMITIVES.md`), and is
+  refused inside a transaction.
+  `SequenceableCollection` and `ValueSequence` `atRandom` and `shuffled`, and `Integer >>
+  atRandom`, draw from the process's default generator, which `TestCase` seeds before every test
+  from the run's seed, inside the test's handlers. A process the test forks seeds its own
+  default from entropy at its first use, so that its first `atRandom` inside a transaction is
+  refused: seed it first (`Random seedDefault:`).
+- **`Point`** (`Kernel-Values`; D174 (7)): a value class made by `Number >> @` (`3@4`), equal and
+  hashed by its coordinates, with `+ - * /`, `dist:` and the printString `3@4`.
+- Compatibility rows 42 to 49 (the audit's P3 to P10); rows 10 and 12 now `kernel`.
 - `docs/library-audit.md`, round L's audit (slice WS-L0; D168): the corpus against the public ANSI
   draft's protocols, selector by selector — 522 entries of 93 protocols, 291 present, 20 different
   and 211 missing —, and against 245 everyday selectors of Pharo 12 and VisualWorks 7.x — 97
@@ -20,34 +65,56 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
-- **The parallel executor's quantum is longer in steps under the JIT, and about the same in
-  time for code the JIT speeds up** (ADR-036 B.3 as amended, ADR-018 G.4, ADR-011 A.2, ADR-020
-  E.3; slice WS-J6). While a session's JIT is on, the quantum of a process outside a
-  transaction's attempt is 8 times the scheduler's 1 024 steps. Inside an attempt it stays 1 024,
-  because compiled code there is only 2 to 3 times faster, and a transaction's members keep
-  checking for a doomed transaction every 1 024 steps. The reference executor, `--jit off` and
-  Level 0 keep 1 024. The number of steps a process runs on its worker before it returns to the
-  scheduler's loop (timers, a host's deadline) is unchanged. Compiled code counts the
-  interpreter's steps but runs about ten times as many a µs (about 18 on x86-64), so a quantum of
-  1 024 steps lasted a tenth of an interpreted one. A `parallelCollect:` invocation of 10 µs then
-  passed through the scheduler 13 times with the JIT against once without, on shared queues and
-  locks whose cost grows with the workers. That was 0.8.0's known limit: G.5's 10 µs bodies read
-  7.20× with the JIT against 10.19× without. Now such an invocation passes through the scheduler
-  as often in both arms. The same time holds only for code the JIT speeds up about 8 times or
-  more: under `--jit on`, code outside an attempt that runs interpreted (a method not yet
-  compiled, or refused) or is bound by calls into the runtime gets a quantum up to 8 times longer
-  in time, at worst about 58–75 µs against 7.3 µs. Other processes are still served (§27.2
-  promises eventual service only), and the time until a collection or a cancellation reaches a
-  running process is unchanged. The steps a process counts, its answers and every step budget
-  below the quantum are unchanged. Measured: G.5's 10 µs bodies at 15 workers with the JIT on read
-  10.06× and 9.92× on the release machine (two layouts; 0.8.0's code 7.39× and 7.14×) and 10.56×
-  on the administrator's Windows machine (6.10×); with the JIT off nothing moved. The fixed cost of
-  an entry into compiled code and of a call back into the runtime (about 0.1 µs a callback) is
-  unchanged; ADR-036's notes of the slice name its three remaining levers.
+- **The parallel executor's quantum is longer in steps under the JIT, and about the same in time for
+  code the JIT speeds up** (ADR-036 B.3 as amended, ADR-018 G.4, ADR-011 A.2, ADR-020 E.3; slices
+  WS-J6 and WS-J6b). While a session's JIT is on, the quantum is 8 times the scheduler's 1 024
+  steps. Inside a transaction's attempt it runs as 8 parts of 1 024 steps (slice WS-J6b), so that a
+  transaction's members still check for a doomed transaction, and for their turn, every 1 024 steps,
+  while they pass through the scheduler only every 8 192 (WS-J6 had kept 1 024 there); a member
+  waiting outside its attempt, which may begin a new one, runs those parts too. The reference
+  executor, `--jit off` and Level 0 keep 1 024. The number of steps a process runs on its worker
+  before it returns to the scheduler's loop (timers, a host's deadline) is unchanged. Compiled code
+  counts the interpreter's steps but runs about ten times as many a µs (about 18 on x86-64), so a
+  quantum of 1 024 steps lasted a tenth of an interpreted one. A `parallelCollect:` invocation of
+  10 µs then passed through the scheduler 13 times with the JIT against once without, on shared
+  queues and locks whose cost grows with the workers. That was 0.8.0's known limit: G.5's 10 µs
+  bodies read 7.20× with the JIT against 10.19× without. Now such an invocation passes through the
+  scheduler as often in both arms. The same time holds only for code the JIT speeds up about 8 times
+  or more: under `--jit on`, code that runs interpreted (a method not yet compiled, or refused), is
+  bound by calls into the runtime, or runs compiled inside an attempt (2 to 3 times faster there)
+  gets a quantum up to 8 times longer in time: at worst about 58–75 µs against 7.3 µs for
+  interpreted code outside an attempt, and longer for interpreted code inside one, whose steps cost
+  more. Other processes are still served (§27.2 promises eventual service only), and the time until
+  a collection or a cancellation reaches a running process is unchanged. The steps a process counts,
+  its answers and every step budget below the quantum are unchanged. Measured: G.5's 10 µs bodies at
+  15 workers with the JIT on read 10.06× and 9.92× on the release machine (two layouts; 0.8.0's code
+  7.39× and 7.14×) and 10.56× on the administrator's Windows machine (6.10×); with the JIT off
+  nothing moved. With WS-J6b, G.5's operation inside a transaction (window 16) ran in 0.69 to 0.92
+  of WS-J6's time per iteration at 1 and 8 workers, every other row with the JIT on within 1.05
+  (RESULTS.md). The fixed cost of an entry into compiled code and of a call back into the runtime
+  (about 0.1 µs a callback) is unchanged; ADR-036's notes of the slice name its three remaining
+  levers.
+
+- **`ZeroDivide` is resumable** (slice WS-L1a), as ANSI's `<ZeroDivide>` and Pharo's: a handler
+  may `resume:` the division with a value. Level 0 is unchanged: a signal ends a speculative
+  attempt whatever `isResumable` answers (§25.4), and the handler runs outside it.
+- **`Exception >> description` answers the signaller's text** (slice WS-L1a), read from the
+  field, else the class's name; `ZeroDivide`, `KeyNotFound`, `SubscriptOutOfBounds` and
+  `MessageNotUnderstood` answer their own text only when the signaller gave none. An HTTP
+  500's body stays the error's class name, never its text, which may tell internal detail.
+- **`RuntimeDiagnostics seed` answers a LargeInteger for a `--seed` of 2^62 or more** (slice
+  WS-L1a; `schedulerSeed`), where it failed, and with it the seeding of every test.
 
 - `docs/compatibility-plan.md`: row 19 plans `SortedCollection`, `asSortedCollection` and
   `asSortedCollection:` for the kernel in slice L1c (D168), in-place `sort:` staying the parcel's;
   the plan links the library audit.
+
+### Fixed
+
+- `Float >> integerPart` answers a `Float` (`-2.5 integerPart` is `-2.0`), as ANSI, Pharo and
+  VisualWorks; it answered an `Integer` (slice WS-L1a).
+- `//`, `\\`, `quo:` and `rem:` signal `ZeroDivide` for a float zero divisor, as for an integer
+  zero; they raised a plain `Error` (`cannot truncate Infinity`) (slice WS-L1a).
 
 ## [0.8.0] - 2026-12-07
 

@@ -73,6 +73,14 @@ VerifyError >> description [
 	^ messageText
 ]
 
+{ #category : #accessing }
+VerifyError >> signalerText [
+	"None beside the description: my messageText is my whole description, which a report shows
+	without my class's name (PackageManager's refusals, ToolSession's failure texts; slice
+	WS-L1a)."
+	^ nil
+]
+
 { #category : #printing }
 VerifyError >> printOn: aStream [
 	aStream nextPutAll: 'VerifyError('; nextPutAll: messageText; nextPut: $)
