@@ -52,3 +52,17 @@ TesseraByteWriter >> setCapacity: anInteger [
 TesseraByteWriter >> size [
 	^ size
 ]
+
+{ #category : #joining }
+TesseraByteWriter class >> join: someParts [
+	"The ByteArrays (or ByteBuffers) someParts joined into one ByteArray, each part copied by one primitive (byteBufferReplaceFrom, ADR-T01 F row H11). ByteArray's , is ValueSequence's, which adds byte by byte to an OrderedCollection: about 118 steps a byte (measured 2026-12-08), so a log that appends by , grows quadratically in steps."
+	| total buffer var at |
+	total := someParts inject: 0 into: [ :sum :each | sum + each size ].
+	total = 0 ifTrue: [ ^ ByteArray new: 0 ].
+	buffer := ByteBuffer new: total.
+	at := 0.
+	someParts do: [ :each |
+		buffer replaceFrom: at + 1 to: at + each size with: each startingAt: 1.
+		at := at + each size ].
+	^ buffer byteArrayFrom: 1 to: total
+]

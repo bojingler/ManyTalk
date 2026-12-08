@@ -108,3 +108,15 @@ TesseraTceTest >> testTheTceVectorsDecodeToTheirValues [
 			assert: (TesseraTce decode: (self bytes: (vector at: 3))) = (vector at: 2)
 			description: (vector at: 1) , ' does not decode to its value' ]
 ]
+
+{ #category : #tests }
+TesseraTceTest >> testTheByteWriterJoinsPartsInOrder [
+	"TesseraByteWriter join: answers its parts' bytes in order as one ByteArray, ByteArrays and ByteBuffers and empty parts among them, and an empty ByteArray when there are no bytes: a store's records, its whole-file reads and a memory disk's appends are joined so, each part copied by one primitive, where ByteArray's , adds byte by byte (2026-12-08)."
+	| joined |
+	joined := TesseraByteWriter join: { #[1 2 3]. #[]. #[7 8] asByteBuffer. #[9] }.
+	self assert: joined isByteArray.
+	self assert: joined equals: #[1 2 3 7 8 9].
+	self assert: (TesseraByteWriter join: #()) equals: #[].
+	self assert: (TesseraByteWriter join: { #[]. #[] }) equals: #[].
+	self assert: (TesseraByteWriter join: (OrderedCollection with: #[4] with: #[5 6])) equals: #[4 5 6]
+]

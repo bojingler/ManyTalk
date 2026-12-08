@@ -13,8 +13,9 @@ TesseraMemoryDisk class >> empty [
 
 { #category : #files }
 TesseraMemoryDisk >> append: aPath bytes: someBytes sync: aBoolean [
+	"A file's bytes are replaced by a copy joined by primitive copies (TesseraByteWriter join:): ByteArray's , adds byte by byte, which made a long log's appends quadratic in steps."
 	self checkPath: aPath.
-	files at: aPath put: (files at: aPath ifAbsent: [ ByteArray new ]) , someBytes.
+	files at: aPath put: (TesseraByteWriter join: { files at: aPath ifAbsent: [ ByteArray new ]. someBytes }).
 	aBoolean ifTrue: [ durable at: aPath put: (files at: aPath) ].
 	^ (files at: aPath) size
 ]

@@ -176,10 +176,12 @@ TesseraNodeLogPort >> lookUp: someOids token: aToken [
 
 { #category : #private }
 TesseraNodeLogPort >> await: aCell otherwise: aValue [
-	"The next answer on aCell, a reply cell the loop answers on; aValue when the loop is gone, or goes before it answers."
+	"The next answer on aCell, a reply cell the loop answers on; aValue when the loop is gone, or goes before it answers. Outside a transaction the wait sleeps a millisecond between looks, so that a waiting turn spends no steps: the loop answers at its next pass, passMillis apart (TesseraNodeLoop passMillis), and a spin on Processor yield cost a test of real loops its step budget under two workers (2026-12-08). Inside one, where a timed wait is refused, it yields."
+	| sleeps |
+	sleeps := Transaction isActive not.
 	[ aCell isEmpty ] whileTrue: [
 		self isGone ifTrue: [ ^ aCell isEmpty ifTrue: [ aValue ] ifFalse: [ aCell next ] ].
-		Processor yield ].
+		sleeps ifTrue: [ SystemClock sleepMillis: 1 ] ifFalse: [ Processor yield ] ].
 	^ aCell next
 ]
 

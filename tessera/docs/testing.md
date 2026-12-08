@@ -51,7 +51,11 @@ too, and under `--parallel` the budget counts every step of the test's worker, w
 workers runs much of the home's work. Scale the bound, not the objects: the dependency bound's
 case opens its home with a bound of 100 (`reopenWithDependencySet:`, the configuration's
 `withDependencySet:`), where the profile's 10,000 would have one turn publish 9,999 objects, some
-8 s in the image.
+8 s in the image. Two habits keep real-time cases inside it. A wait on real time sleeps between
+looks (`SystemClock sleepMillis:`), as `waitUntil:millis:` and the node's port do: a process that
+spins on `Processor yield` spends steps on whichever test shares its worker. And bytes are joined
+with `TesseraByteWriter join:` or a `TesseraByteWriter`, never by `ByteArray`'s `,` in a loop,
+which costs about 118 steps a byte.
 
 ## A simulated group
 
@@ -370,7 +374,7 @@ homes on each (`TesseraNodeLoop address:peers:group:store:homes:timing:`, each r
 naming its home with `TesseraNodeAddress forHome:`), and stages across them: its `queued:index:`
 hands a request to the home's queue as a node's server does, and waits on the reply cell for an
 answer that comes after a staging. `TesseraLeasedSeveralHomesNodeLoopTest` runs its tests again
-under leases, adding a lookup at the authority's process. Two rules:
+under leases, adding a lookup at the authority's process. Three rules:
 
 - **Bound every wait**, and stop the loops in `tearDown`. A home whose loop is gone answers
   itself, but a test left waiting holds a process.
@@ -379,6 +383,11 @@ under leases, adding a lookup at the authority's process. Two rules:
   of its seed. Loops that poll sockets crawl there. A test that needs real elections and
   heartbeats skips on a virtual clock (`sleepsInRealTime`, asked before any loop runs) and runs
   in the image and under `--parallel`.
+- **Leave room in the time limit.** The leased cases wait out an election (2 to 4 s), a lease
+  (4 s) or T_retire (3.2 s at a unit test's scale), so one takes 8 to 9 s, close to the parallel
+  runner's limit of 10 s a test. Run them with `--timeout 30`, and keep their schedules: the
+  election timeout's comment (`TesseraNodeLoop defaultTiming`) says why shorter elections fail
+  under leases.
 
 ## Processes
 

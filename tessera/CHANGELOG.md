@@ -135,8 +135,25 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   TesseraStagingTest's new case: a turn that reads only what was staged from another home has no
   dependency, one that stocks its shop has the shop among them, a rejection carries its set, and
   the observation of publication is typed.
+- **Waits on real loops and joined bytes no longer spend steps** (2026-12-08): a node's port
+  waits for its loop's answer by sleeping a millisecond between looks outside a transaction
+  (`TesseraNodeLogPort await:otherwise:`), where it spun on `Processor yield`; and a store's
+  records, its whole-file reads and a memory disk's appends are joined by primitive copies
+  (`TesseraByteWriter join:`), where `ByteArray`'s `,` (ValueSequence's) adds byte by byte, about
+  118 steps a byte, so that a log's appends grew quadratically in steps.
+  `TesseraLeasedNodeLoopTest`'s `testAKeyRetiresOnRealLoops` spent some 330 million steps in
+  8 s, 195 million of them in its homes' waiting turns, and under `--workers 2` ran out of its
+  step budget about one seed in five, with the JIT on and off; it spends about 46 million now,
+  flat in time. The leased real-time cases take 8 to 9 s a test by their schedules, close to the
+  parallel runner's 10 s default, so the project's parallel runs name `--timeout 30`
+  ([docs/testing.md](docs/testing.md)).
 
 ### Under the hood
+
+- **Main's batch AO merged** (24d6badc; WS-J6, WS-L0): under the JIT the parallel executor's
+  quantum outside an attempt is 8 × 1 024 steps; the steps a process counts and every step
+  budget are unchanged. Round L's audit (`docs/library-audit.md`) reads the branch at 008bc3f5
+  and lists what it brings to slices L3 to L6.
 
 - **Main's batch AI merged** (d485d39d; WS-J3b2): x86-64 compiles `InAttempt` code too, and
   `mt_jit::COMPILES_IN_ATTEMPT` is gone. `run_in_attempt` keeps H14's test, so an attempt that

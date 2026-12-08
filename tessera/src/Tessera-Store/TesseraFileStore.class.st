@@ -51,7 +51,7 @@ TesseraFileStore class >> headerOf: aSize [
 	"A record's header: aSize, its body's length, in four bytes, the most significant first, and the first 8 bytes of their checksum, so that a damaged length is found before it is used."
 	| length |
 	length := ByteArray withAll: { (aSize bitShift: -24) bitAnd: 255. (aSize bitShift: -16) bitAnd: 255. (aSize bitShift: -8) bitAnd: 255. aSize bitAnd: 255 }.
-	^ length , (self checksumOf: length size: 8)
+	^ TesseraByteWriter join: { length. self checksumOf: length size: 8 }
 ]
 
 { #category : #paths }
@@ -88,8 +88,8 @@ TesseraFileStore class >> overhead [
 
 { #category : #records }
 TesseraFileStore class >> recordOf: aBody [
-	"A record: its header, aBody, and aBody's checksum C."
-	^ (self headerOf: aBody size) , aBody , (self checksumOf: aBody size: 16)
+	"A record: its header, aBody, and aBody's checksum C, joined by primitive copies (TesseraByteWriter join:)."
+	^ TesseraByteWriter join: { self headerOf: aBody size. aBody. self checksumOf: aBody size: 16 }
 ]
 
 { #category : #paths }
@@ -287,16 +287,16 @@ TesseraFileStore >> readVoteAt: aPath [
 
 { #category : #opening }
 TesseraFileStore >> readWhole: aPath size: aSize [
-	"The first aSize bytes of the file at aPath, read in parts of at most 16 MiB."
-	| var bytes var offset |
-	bytes := ByteArray new.
+	"The first aSize bytes of the file at aPath, read in parts of at most 16 MiB and joined by primitive copies (TesseraByteWriter join:)."
+	| parts var offset |
+	parts := OrderedCollection new.
 	offset := 0.
 	[ offset < aSize ] whileTrue: [ | part |
 		part := disk read: aPath from: offset count: (aSize - offset min: 16777216).
-		part isEmpty ifTrue: [ ^ bytes ].
-		bytes := bytes , part.
+		part isEmpty ifTrue: [ ^ TesseraByteWriter join: parts ].
+		parts add: part.
 		offset := offset + part size ].
-	^ bytes
+	^ TesseraByteWriter join: parts
 ]
 
 { #category : #faults }
