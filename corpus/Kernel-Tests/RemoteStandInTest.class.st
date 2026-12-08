@@ -9,9 +9,12 @@ and timeline), what it forwards (an unknown selector with its arguments, perform
 =, also inside Transaction atomic:), its identity by OID and timeline (==, hash, an IdentitySet),
 its crossing of an actor request, a future and a shared cell, the maker's refusals, that
 basicNew of a remote class makes an ordinary resident while the two kernel classes are abstract,
-and deepCopy (D174 (3)): a stand-in is answered as itself, as the receiver and as a referent,
-with nothing forwarded (an unrouted stand-in would signal RemoteRouteMissing), while a resident
-is deep-copied as an identity object is, keeping sharing and cycles. They run under both
+and the copies (ADR-T01 D.11, the decisions T53 to T57; D174 (3) as amended): a stand-in's
+deepCopy, level1Copy and a local deep copy meeting it go to its class's remoteCopyOf:mode:in: in
+modes #deep, #level1 and #inGraph, one copy per stand-in in a deep copy; an unrouted stand-in's
+copies signal RemoteRouteMissing; a DeepCopyRefused is answered by deepCopyIfRefused:'s block and
+crosses a transaction's boundary as itself; a resident is deep-copied as an identity object is,
+keeping sharing and cycles, and its level1Copy keeps the stand-ins it meets. They run under both
 executors and under both Level 0 modes."
 Class {
 	#name : #RemoteStandInTest,
@@ -224,28 +227,81 @@ RemoteStandInTest >> testBasicNewMakesAnOrdinaryResident [
 ]
 
 { #category : #tests }
-RemoteStandInTest >> testADeepCopyAnswersAStandInAsItself [
-	"D174 (3): a stand-in is a protocol object; deepCopy and deepCopyIn: are its own protocol's,
-	so an unrouted stand-in, whose forwards signal RemoteRouteMissing, is copied by nothing."
-	| unrouted holder copy |
-	unrouted := RemoteStandIn for: RemoteStandInUnroutedFixture oid: self oid timeline: 7.
-	self assert: unrouted deepCopy == unrouted.
-	self assert: (unrouted deepCopyIn: IdentityDictionary new) == unrouted.
-	holder := Array with: unrouted with: (Array with: unrouted with: 3).
+RemoteStandInTest >> testACopyOfAStandInGoesToItsClasssRoute [
+	"ADR-T01 D.11: deepCopy is mode #deep, level1Copy mode #level1, a stand-in met by a local deep
+	copy mode #inGraph, copied once however often the graph holds it; copy stays a forward."
+	| standIn deep level1 holder copy |
+	standIn := self standIn.
+	deep := standIn deepCopy.
+	self assert: (deep at: 1) equals: #copied.
+	self assert: (deep at: 2) equals: #deep.
+	self assert: (deep at: 3) == standIn.
+	level1 := standIn level1Copy.
+	self assert: (level1 at: 2) equals: #level1.
+	self assert: (level1 at: 3) == standIn.
+	holder := Array with: standIn with: (Array with: standIn with: 3).
 	copy := holder deepCopy.
 	self deny: copy == holder.
-	self assert: (copy at: 1) == unrouted.
+	self assert: ((copy at: 1) at: 2) equals: #inGraph.
+	self assert: ((copy at: 1) at: 3) == standIn.
 	self deny: (copy at: 2) == (holder at: 2).
-	self assert: ((copy at: 2) at: 1) == unrouted.
+	self assert: ((copy at: 2) at: 1) == (copy at: 1).
 	self assert: ((copy at: 2) at: 2) equals: 3.
+	self assert: (standIn copy at: 1) equals: #copy
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testAnUnroutedStandInsCopiesSignalRemoteRouteMissing [
+	"No route serves the class: deepCopy, level1Copy and a deep copy meeting the stand-in signal
+	RemoteRouteMissing, naming the copy's selector."
+	| unrouted |
+	unrouted := RemoteStandIn for: RemoteStandInUnroutedFixture oid: self oid timeline: 7.
+	self
+		assert: ([ unrouted deepCopy. nil ] on: RemoteRouteMissing do: [ :missing | missing return: missing selector ])
+		equals: #deepCopy.
+	self
+		assert: ([ unrouted level1Copy. nil ] on: RemoteRouteMissing do: [ :missing | missing return: missing selector ])
+		equals: #level1Copy.
+	self should: [ (Array with: 1 with: unrouted) deepCopy ] raise: RemoteRouteMissing.
 	self should: [ unrouted copy ] raise: RemoteRouteMissing
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testARefusedDeepCopyAnswersTheBlock [
+	"ADR-T01 D.11, the decisions T56 and T57: a route's DeepCopyRefused carries its reason, its
+	subject and whether a retry may help; deepCopyIfRefused: answers its block's value, given the
+	refusal, as the stand-in's own protocol and as Object's for a graph holding the stand-in; a
+	graph that is not refused is copied; the refusal crosses a transaction's boundary as itself."
+	| refused answer holder copy plain crossed |
+	refused := RemoteStandIn for: RemoteStandInFixture oid: self oid timeline: 0.
+	answer := refused deepCopyIfRefused: [ :refusal |
+		{ refusal reason. refusal subject. refusal isTransient. refusal class } ].
+	self assert: (answer at: 1) equals: #fixtureRefusal.
+	self assert: (answer at: 2) equals: 0.
+	self assert: (answer at: 3).
+	self assert: (answer at: 4) == DeepCopyRefused.
+	self assert: (refused deepCopyIfRefused: [ #refused ]) equals: #refused.
+	holder := Array with: 1 with: refused.
+	self assert: (holder deepCopyIfRefused: [ #refused ]) equals: #refused.
+	self should: [ holder deepCopy ] raise: DeepCopyRefused.
+	copy := (Array with: 1 with: self standIn) deepCopyIfRefused: [ #refused ].
+	self assert: ((copy at: 2) at: 2) equals: #inGraph.
+	plain := (Array with: 1 with: 2) deepCopyIfRefused: [ #refused ].
+	self assert: (plain at: 1) equals: 1.
+	self assert: (plain at: 2) equals: 2.
+	crossed := [ Transaction atomic: [ refused deepCopy ]. nil ]
+		on: DeepCopyRefused
+		do: [ :refusal | refusal return: { refusal reason. refusal subject. refusal isTransient } ].
+	self assert: (crossed at: 1) equals: #fixtureRefusal.
+	self assert: (crossed at: 2) equals: 0.
+	self assert: (crossed at: 3)
 ]
 
 { #category : #tests }
 RemoteStandInTest >> testADeepCopyCopiesAResidentAsAnIdentityObject [
 	"D174 (3): a resident, an identity object of the caller's, is copied with what it owns, each
-	object once; a stand-in it holds is shared."
-	| resident inner copy cyclic cyclicCopy shared sharedCopy unrouted holder |
+	object once; a stand-in it holds goes to its class's route, once (ADR-T01 D.11)."
+	| resident inner copy cyclic cyclicCopy shared sharedCopy holder holderCopy |
 	inner := Array with: 1 with: 2.
 	resident := RemoteStandInFixture basicNew.
 	resident balance: inner.
@@ -267,8 +323,28 @@ RemoteStandInTest >> testADeepCopyCopiesAResidentAsAnIdentityObject [
 	self deny: (sharedCopy at: 1) == resident.
 	self assert: (sharedCopy at: 1) == (sharedCopy at: 2).
 	self deny: (sharedCopy at: 1) balance == inner.
-	unrouted := RemoteStandIn for: RemoteStandInUnroutedFixture oid: self oid timeline: 7.
 	holder := RemoteStandInFixture basicNew.
-	holder balance: unrouted.
-	self assert: holder deepCopy balance == unrouted
+	holder balance: (Array with: self standIn with: self standIn).
+	holderCopy := holder deepCopy.
+	self assert: ((holderCopy balance at: 1) at: 2) equals: #inGraph.
+	self assert: (holderCopy balance at: 1) == (holderCopy balance at: 2)
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testALevel1CopyOfAResidentKeepsItsStandIns [
+	"ADR-T01 D.11, the decision T54: a resident's level1Copy copies what the caller owns, as
+	deepCopy does, and keeps every stand-in it meets as itself, with no route asked (an unrouted
+	one too)."
+	| unrouted inner resident copy |
+	unrouted := RemoteStandIn for: RemoteStandInUnroutedFixture oid: self oid timeline: 7.
+	inner := Array with: unrouted with: self standIn.
+	resident := RemoteStandInFixture basicNew.
+	resident balance: inner.
+	copy := resident level1Copy.
+	self deny: copy == resident.
+	self assert: copy class == RemoteStandInFixture.
+	self deny: copy balance == inner.
+	self assert: (copy balance at: 1) == unrouted.
+	self assert: (copy balance at: 2) == self standIn.
+	self assert: resident balance == inner
 ]

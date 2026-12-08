@@ -193,7 +193,11 @@ a read and its registration, the bounds, a full queue's gap mark, the registrati
 On the branch TESSERA, slice tessera-hood-standin (ADR-T01 D.1-D.4, the decision T10) adds
 RemoteStandInTest with the fixtures RemoteStandInFixture and RemoteStandInUnroutedFixture: a
 stand-in's own protocol, its forwards to remoteForward:arguments:to:, its identity by OID and
-timeline, its crossings, the maker's refusals and basicNew's ordinary resident. Slice
+timeline, its crossings, the maker's refusals and basicNew's ordinary resident; slices
+tessera-hood-deepcopy and tessera-hood-copy (D174 (3); ADR-T01 D.11, the decisions T53 to T57)
+its copies: deepCopy, level1Copy and a local deep copy meeting it routed by its class
+(remoteCopyOf:mode:in:), DeepCopyRefused and deepCopyIfRefused:, a resident's deepCopy and
+level1Copy. Slice
 tessera-hood-bytes (ADR-T01 F row H11) adds ByteCopyTest: ByteBuffer >>
 replaceFrom:to:with:startingAt: and ByteArray >> copyFrom:to: as primitives, each against the
 inherited loop — every range, overlaps both ways, the refusals, a mebibyte, inside transactions

@@ -8,6 +8,8 @@ Any class may declare an export projection (#exportProjection), which a schema f
 #projection uses; the kernel collections and streams have built-in ones. AccessSuspended (stage
 5, ADR-019 I.1; slice M5.0, signalled since WS-A9.1) is the OwnershipError of authority suspended
 by a live ordinary grant. RemoteRouteMissing (branch TESSERA, ADR-T01 D.2) is signalled when a
-stand-in's forwarded message finds no route for its class, CleanBlockError (ADR-T01 F row H10)
-when a block that is not clean is taken apart or a clean block cannot be rebuilt."
+stand-in's forwarded message finds no route for its class, DeepCopyRefused (ADR-T01 D.11, the
+decisions T56 and T57) when a deep copy reaching a remote object cannot be made as deepCopy
+promises, CleanBlockError (ADR-T01 F row H10) when a block that is not clean is taken apart or a
+clean block cannot be rebuilt."
 Package { #name : #'Kernel-Exceptions', #requires : [ #'Kernel-Closures' ] }

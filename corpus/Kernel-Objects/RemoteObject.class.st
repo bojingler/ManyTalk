@@ -18,10 +18,13 @@ refuses the other
 roots; a subclass's basicNew makes an ordinary resident, never a stand-in, which only
 RemoteStandIn class >> for:oid:timeline: makes.
 
-My class side's remoteForward:arguments:to: is where a stand-in's forwarded messages arrive. By
-default no route serves the class and it signals RemoteRouteMissing; a subclass, TESSERA's or a
-test fixture's, overrides it on its class side to route the message to the remote object's
-home."
+My class side's remoteForward:arguments:to: is where a stand-in's forwarded messages arrive, and
+remoteCopyOf:mode:in: where its copies do (deepCopy, level1Copy, and a local deep copy meeting
+it; ADR-T01 D.11, the decisions T53 to T57). By default no route serves the class and both
+signal RemoteRouteMissing; a subclass, TESSERA's or a test fixture's, overrides them on its class
+side to route the message or the copy to the remote object's home. A resident's level1Copy copies
+it as deepCopy does but keeps the stand-ins it meets, so that code means the same whether it
+holds a resident or a stand-in."
 Class {
 	#name : #RemoteObject,
 	#superclass : #Object,
@@ -37,6 +40,20 @@ RemoteObject class >> remoteForward: aSelector arguments: anArray to: aStandIn [
 	to the home (TESSERA's router, or a test fixture's answer) and answers what the home answered.
 	Here no route serves the class: RemoteRouteMissing."
 	^ RemoteRouteMissing signalFor: self selector: aSelector
+]
+
+{ #category : #copying }
+RemoteObject class >> remoteCopyOf: aStandIn mode: aSymbol in: copies [
+	"A copy of the remote object aStandIn names, a stand-in of an instance of the receiver (ADR-T01
+	D.11): mode #deep for its deepCopy (the decision T53: a local copy with nothing remote left in
+	it, from one snapshot at the home), #level1 for its level1Copy (T54: the home's objects copied,
+	every other kept as a stand-in), #inGraph when a local deep copy meets it (T57: a deeply
+	immutable remote object copied in, a mutable one refused with DeepCopyRefused). copies is the
+	deep copy's dictionary, in which the route records the stand-in's copy before filling it. A
+	subclass routes it to the home; here no route serves the class: RemoteRouteMissing."
+	^ RemoteRouteMissing signalFor: self selector: (aSymbol == #level1
+			ifTrue: [ #level1Copy ]
+			ifFalse: [ #deepCopy ])
 ]
 
 { #category : #testing }
@@ -65,9 +82,23 @@ RemoteObject >> deepCopy [
 	"Inside its home a resident is deep-copied as an identity object is (IdentityObject >>
 	deepCopy, D174 (3)): the copy, a new resident, holds the deep copies of the objects the caller
 	owns that it reaches, each once; a read-only resident, a deeply immutable one, is its own copy.
-	A stand-in answers itself from the stand-ins' protocol."
+	A stand-in it meets goes to its class's route (RemoteStandIn >> deepCopyIn:, ADR-T01 D.11); a
+	stand-in's own deepCopy is its protocol's."
 	self isReadOnly ifTrue: [ ^ self ].
 	^ self deepCopyInto: IdentityDictionary new
+]
+
+{ #category : #copying }
+RemoteObject >> level1Copy [
+	"Inside its home a resident's level1Copy (ADR-T01 D.11, the decision T54) is its deepCopy
+	with every stand-in it meets kept as itself, as a stand-in's level1Copy keeps every object out
+	of the home: copies holds itself as its own key, the mark RemoteStandIn >> deepCopyIn: reads.
+	A read-only resident is its own copy."
+	| copies |
+	self isReadOnly ifTrue: [ ^ self ].
+	copies := IdentityDictionary new.
+	copies at: copies put: #level1.
+	^ self deepCopyInto: copies
 ]
 
 { #category : #copying }

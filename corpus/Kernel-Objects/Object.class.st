@@ -21,7 +21,9 @@ followed by postCopy; a ValueObject is its own copy. deepCopy (slice WS-L1a, D17
 receiver and each identity object the caller owns that it reaches, once each, through a map that
 keeps sharing and cycles (deepCopyIn:, deepCopyInto:, deepCopySlotsIn:); whatever the caller does
 not own (isOwnedByCaller), values, read-only objects, classes, methods and the protocol objects
-are their own deep copies. instVarNamed: and instVarNamed:put: are instVarAt: and instVarAt:put:
+are their own deep copies. A stand-in of a remote object it meets goes to its class's route
+(branch TESSERA, ADR-T01 D.11): a deeply immutable remote object is copied in, a mutable one
+refused with DeepCopyRefused, which deepCopyIfRefused: answers with its block. instVarNamed: and instVarNamed:put: are instVarAt: and instVarAt:put:
 by name; assert: and assert:description: signal AssertionFailure outside SUnit.
 
 Public become: (§28.5) is an optional facility ManyTalk does not provide: Object >> become:
@@ -437,6 +439,15 @@ Object >> deepCopy [
 	a value is its own copy, even one that embeds an identity object. The copies are allocated where
 	copy allocates (§4.12.2). A value answers itself."
 	^ self deepCopyIn: IdentityDictionary new
+]
+
+{ #category : #copying }
+Object >> deepCopyIfRefused: aBlock [
+	"The receiver's deepCopy, or, when a remote object it reaches cannot be copied as deepCopy
+	promises (DeepCopyRefused; branch TESSERA, ADR-T01 D.11, the decisions T56 and T57), the value
+	of aBlock, given the refusal when it takes an argument. A graph without stand-ins is never
+	refused."
+	^ [ self deepCopy ] on: DeepCopyRefused do: [ :refusal | refusal return: (aBlock cull: refusal) ]
 ]
 
 { #category : #copying }

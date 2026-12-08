@@ -104,7 +104,9 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    identity (`oid`, `home`); *amended 2026-12-08 (D174 (3)):* and its own `deepCopy`, so that a
    resident is deep-copied inside its home as an identity object is (`deepCopyIn:`,
    `deepCopyInto:` and `deepCopySlotsIn:` repeat `IdentityObject`'s; a stand-in answers itself,
-   D.3). Its residents are physically identity objects: the class has no
+   D.3); *amended again 2026-12-08 (the decisions T53 to T57, slice tessera-hood-copy):* a
+   stand-in's copies go to the class side's `remoteCopyOf:mode:in:` (D.11), and a resident's
+   `level1Copy` is its `deepCopy` keeping the stand-ins it meets. Its residents are physically identity objects: the class has no
    `#kind`, so its subclasses are of kind identity, and the header's branch bit says identity.
    What the third root changes is what the hierarchy says: a remote object is neither a value nor
    an ordinary identity object. The Foundation's §1 says so since the administrator's revision of
@@ -296,7 +298,10 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    protocol also answers `deepCopy` and `deepCopyIn:` with the stand-in itself, so that a deep copy
    shares a stand-in, as the receiver and as a referent, and sends nothing to the home (an unrouted
    one would signal `RemoteRouteMissing`); `copy` stays forwarded, since only the home can copy a
-   remote object (B.1).
+   remote object (B.1). *Amended again 2026-12-08 (the decisions T53 to T57, slice
+   tessera-hood-copy):* `deepCopy`, `level1Copy`, `deepCopyIn:` and `deepCopyIfRefused:` are the
+   protocol's own and no longer answer the stand-in itself: they go to the class side's
+   `remoteCopyOf:mode:in:` (D.11), as a forward goes to `remoteForward:arguments:to:`.
 4. **Identity.** Two stand-ins of one OID are `==` (the `identityEqual` primitive compares their
    OIDs when both have the bit; equal words stay true on the fast path), and their identity hash
    is the OID's, as their resident's is (B.4). A stand-in of the home's own resident that arrives
@@ -369,6 +374,51 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    a method, up to 13 KB in the project), about 23 µs for 13 KB since H6: `TesseraSha384
    digestOf:` answers the kernel's `Sha384 digest:` (slice tessera-hood-sha384), and its
    computation in Smalltalk stays as `computedDigestOf:`, the tests' second opinion.
+11. **Copies of a remote object** (the decisions T53 to T57 of the TESSERA session, 2026-12-08,
+   the administrator's; D174 (3) as amended). A stand-in's copies are its protocol's and go to its
+   class side's `remoteCopyOf: aStandIn mode: aSymbol in: copies` (`RemoteObject class`; by
+   default `RemoteRouteMissing`), as its forwards go to `remoteForward:arguments:to:`. The kernel's
+   part is slice tessera-hood-copy; TESSERA's route is its second half.
+   - **`deepCopy`, mode `#deep`** (T53): a local, mutable copy with nothing remote left in it,
+     taken from one snapshot. A strict query at the remote object's home, whose operation is the
+     port's own (no application method runs), walks the graph by `deeplyImmutableCopy`'s reach
+     (§1.1.3) at one revision and answers it encoded as a value, with each class's name and
+     instance-variable names. Nothing is published, keyed or stored; the query is logged as any
+     strict read. Deeply immutable objects of other homes that the graph reaches are fetched
+     afterwards from a supplier of their home and verified as staging verifies: they never change,
+     so the copy stays the state of one revision. A mutable object of another home is refused.
+     Past a query result's bound (64 KiB) the copy is refused; an application that needs more
+     publishes a snapshot in a keyed request and copies that.
+   - **`level1Copy`, mode `#level1`** (T54): the same snapshot, with every object outside the home
+     kept as a stand-in that names it at its own home; never refused for a reference out of the
+     home. A resident's `level1Copy` is its `deepCopy` keeping the stand-ins it meets.
+   - **A local deep copy that meets a stand-in, mode `#inGraph`** (T57). The kernel's one pass
+     meets the stand-ins of a local graph one by one, so each would be read at its own revision,
+     and the copy could combine states that never held together: TESSERA has no consistent read
+     across homes (§1.1.2 item 3, "Nothing joins the steps"). So a stand-in of a deeply immutable
+     object is copied in, and a stand-in of a mutable object is refused
+     (`mutableRemoteInLocalGraph`), whatever its home. The route records each copy in `copies`
+     before filling it, so sharing and cycles are kept. Inside a turn only what was staged copies.
+   - **Classes** are matched strictly when a snapshot is decoded (T55): by name, with the
+     instance-variable names in order; a class missing or of another shape refuses the copy. The
+     manifest, computed from the code, is to be compared later instead.
+   - **Refusals** (T56): `DeepCopyRefused` (Kernel-Exceptions, a typed escape schema) carries its
+     `reason`, its `subject` (a value: a qualified reference, a class name, a size) and
+     `isTransient` (a retry may succeed: the home unreachable, the attempt not admitted).
+     `deepCopyIfRefused: [:refusal | …]`, `Object`'s and repeated in the stand-ins' protocol,
+     answers the block's value instead of the copy. There is no `isDeepCopyable`: its answer could
+     change before the copy is made.
+   - **What an application does instead** (T57; the administrator: applications "can still
+     implement a specific deepCopy on their own"). Several mutable objects of one home that must
+     agree: deep-copy one remote object of that home that holds them, one snapshot at one
+     revision. Across homes: keep a version counter of the application's own in the objects,
+     increased by every turn that changes what is copied; deep-copy each, read the counters again,
+     and retry when one moved. The copies then held together at the moment of the last copy,
+     since each home's logged reads are ordered with its writes. Possible later, not built:
+     several roots at one home in one query (a pre-pass hook in the kernel's `deepCopy`), and the
+     port's own check by per-object write revisions the home would keep. Neither the home's
+     revision, which every logged read moves, nor an object's version checksum, which repeats
+     when the object changes back, can serve as that check.
 
 ### E. The encoding
 
