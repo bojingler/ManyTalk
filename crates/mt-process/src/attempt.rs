@@ -1673,7 +1673,11 @@ mod tests {
             log.log(b, Undone::Oop(int(5)), hash),
             "another unit of the object"
         );
-        assert_eq!(log.dedup, UndoDedup::Filter, "no index for a log without a collision");
+        assert_eq!(
+            log.dedup,
+            UndoDedup::Filter,
+            "no index for a log without a collision"
+        );
         // A location that maps to `a`'s way evicts it: the index answers for `a` from then on.
         let way = filter_way(hash(int(10)), 2);
         let evictor = (0..10_000usize)
@@ -1763,11 +1767,18 @@ mod tests {
         assert!(log.log(a, Undone::Oop(int(1)), hash));
         log.trace(&mut |_| {});
         assert_eq!(log.dedup, UndoDedup::Stale);
-        assert!(!log.log(a, Undone::Oop(int(2)), hash), "found after the collection");
+        assert!(
+            !log.log(a, Undone::Oop(int(2)), hash),
+            "found after the collection"
+        );
         assert_eq!(log.dedup, UndoDedup::Indexed);
         assert!(log.log(b, Undone::Oop(int(3)), hash));
         log.trace(&mut |_| {});
-        assert_eq!(log.dedup, UndoDedup::Indexed, "an index survives a collection");
+        assert_eq!(
+            log.dedup,
+            UndoDedup::Indexed,
+            "an index survives a collection"
+        );
         assert!(!log.log(a, Undone::Oop(int(4)), hash));
         assert!(!log.log(b, Undone::Oop(int(5)), hash));
         let mut member = UndoLog::new();
@@ -1778,7 +1789,10 @@ mod tests {
             (3, UndoDedup::Indexed, 2),
             "an index enters only the appended entries, at the next miss"
         );
-        assert!(!log.log(c, Undone::Oop(int(7)), hash), "the member's unit is logged");
+        assert!(
+            !log.log(c, Undone::Oop(int(7)), hash),
+            "the member's unit is logged"
+        );
         assert!(!log.log(a, Undone::Oop(int(8)), hash));
         assert_eq!((log.len(), log.indexed), (3, 3));
         // Appended to an exact filter, the entries build the index at the next miss.

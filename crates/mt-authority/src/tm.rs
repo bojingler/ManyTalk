@@ -505,7 +505,7 @@ pub struct ReadCounts {
 /// for an attempt that stays valid: a re-read finding a version past `rv` extends, and the
 /// extension's revalidation fails on the older entry before the newer one could be recorded.
 ///
-/// Two structures find a recorded entry, both keyed by [`read_key`] — the orec by identity hash
+/// Two structures find a recorded entry, both keyed by `read_key` — the orec by identity hash
 /// and unit, or the stripe's index — and both naming entries by their number, so a collection
 /// changes nothing in them (M):
 ///
@@ -768,7 +768,10 @@ impl ReadSet {
     /// again from its orec — identity hashes are fixed (ADR-001) — and entered.
     fn build(&mut self, heap: &SharedHeap) {
         let size = index_slots(self.entries.len() - self.floor);
-        debug_assert!(self.index.capacity() >= size, "the index's room is reserved");
+        debug_assert!(
+            self.index.capacity() >= size,
+            "the index's room is reserved"
+        );
         self.index.clear();
         self.index.resize(size, EMPTY);
         self.bits = size.trailing_zeros();
@@ -1804,7 +1807,9 @@ impl<'a> Tx<'a> {
             return Err(ModeFault::Conflict(Conflict::ReadInvalidated));
         }
         window(Window::BeforeRvUpdate);
-        self.reads.reserve(key, limit).map_err(ModeFault::Conflict)?;
+        self.reads
+            .reserve(key, limit)
+            .map_err(ModeFault::Conflict)?;
         *self.rv = sample;
         if let Some(view) = self.view
             && view.head
@@ -7663,13 +7668,20 @@ mod tests {
         writer.write(&heap, cell(s, 0), int(5)).unwrap();
         writer.commit(&tables, &heap).unwrap();
         assert_eq!(tx.read(&tables, &heap, cell(s, 0)), RETRY_READ);
-        assert_eq!(tx.reads.entries(), [old], "the newer version is not recorded");
+        assert_eq!(
+            tx.reads.entries(),
+            [old],
+            "the newer version is not recorded"
+        );
         tx.begin();
         for _ in 0..3 {
             assert_eq!(tx.read(&tables, &heap, cell(s, 0)), Ok(int(5)));
         }
         assert_eq!(tx.reads.len(), 1);
-        assert!(tx.reads.entries()[0].version() > old.version(), "the new version");
+        assert!(
+            tx.reads.entries()[0].version() > old.version(),
+            "the new version"
+        );
         tx.write(&heap, cell(s, 1), int(6)).unwrap();
         assert!(matches!(
             tx.commit(&tables, &heap),
@@ -7726,13 +7738,25 @@ mod tests {
         assert_eq!((tx.reads.len(), tx.reads.dedup), (72, Dedup::Indexed));
         tx.reads.clear_filter();
         scan(&mut tx, &tables, &heap, s, 70, 3);
-        assert_eq!(tx.reads.len(), 142, "every cell again above the floor, once");
+        assert_eq!(
+            tx.reads.len(),
+            142,
+            "every cell again above the floor, once"
+        );
         tx.reads.truncate(100);
         assert_eq!((tx.reads.floor, tx.reads.dedup), (100, Dedup::Filter));
         scan(&mut tx, &tables, &heap, s, 70, 2);
-        assert_eq!(tx.reads.len(), 170, "recorded again above the truncated floor");
+        assert_eq!(
+            tx.reads.len(),
+            170,
+            "recorded again above the truncated floor"
+        );
         let entries = tx.reads.entries();
-        assert_eq!(entries[2..72], entries[100..], "the second segment's cells, in its order");
+        assert_eq!(
+            entries[2..72],
+            entries[100..],
+            "the second segment's cells, in its order"
+        );
     }
 
     #[test]
@@ -7760,7 +7784,9 @@ mod tests {
         let mut delta = family.delta.lock().unwrap();
         parent
             .tx()
-            .fold(&heap, (&family.redo, &family.reads), &mut delta, rv, |_| false)
+            .fold(&heap, (&family.redo, &family.reads), &mut delta, rv, |_| {
+                false
+            })
             .unwrap();
         assert_eq!(parent.reads.len(), 4, "cells 0 to 3 once each");
         assert_eq!(parent.reads.dedup, Dedup::Indexed);

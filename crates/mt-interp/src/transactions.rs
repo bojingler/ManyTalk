@@ -953,7 +953,9 @@ pub(crate) fn log_owned(attempt: &mut Attempt, heap: &Heap, location: Location) 
         return;
     }
     let old = old_contents(heap, location);
-    attempt.undo.log(location, old, |object| heap.ident_hash(object));
+    attempt
+        .undo
+        .log(location, old, |object| heap.ident_hash(object));
 }
 
 impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
