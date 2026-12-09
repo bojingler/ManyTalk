@@ -7,8 +7,9 @@
 # the administrator's decision D94, question 11), of the sliding compaction's release, 0.5.0
 # (ADR-034 E.4, F.3; slices WS-RC1 and WS-RCH), of stage C's release, 0.6.0 (ADR-033 G.8, H.3;
 # the administrator's decisions D136 and D148; slices WS-FC4 and WS-FCH), of MCP's own release,
-# 0.7.0 (ADR-035 I; the administrator's decisions D136, question 4, and D153; slice WS-MCH), and of
-# the JIT's release, 0.8.0 (ADR-036 F; the administrator's decision D164 (2); slice WS-J5a) —,
+# 0.7.0 (ADR-035 I; the administrator's decisions D136, question 4, and D153; slice WS-MCH), of
+# the JIT's release, 0.8.0 (ADR-036 F; the administrator's decision D164 (2); slice WS-J5a), and
+# of the 0.8 series' patch release, 0.8.1 (the administrator's decision D181; slice WS-R081) —,
 # derived from scripts/stage6-gate.sh:
 #
 #   scripts/release-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]
@@ -161,12 +162,12 @@
 #      line's round trips over the WebSocket;
 #   7. scripts/check.sh (fmt, build, test, clippy, doc, lint, the matrix with the statement's
 #      check, docs_check.py, cli_doc_check.py, web/embed.py --check, the tools' tests);
-#   8. the version: the release's version, 0.8.0 — the JIT's release, the JIT on by default under
-#      the parallel executor (ADR-036 F, the administrator's decision D164 (2); 0.7.0 before it,
-#      ADR-035 I, 0.6.0, ADR-033 H.3, and 0.5.0, ADR-034 F.3) —, is the workspace version of
+#   8. the version: the release's version, 0.8.1 — the 0.8 series' patch release (the
+#      administrator's decision D181; 0.8.0 before it, the JIT's release, ADR-036 F and D164 (2),
+#      0.7.0, ADR-035 I, 0.6.0, ADR-033 H.3, and 0.5.0, ADR-034 F.3) —, is the workspace version of
 #      Cargo.toml, manytalk --version prints it with the three format versions, and CHANGELOG.md has
-#      its "## [0.8.0]" heading — failing until the round sets the version and cuts the section
-#      (ADR-021 G.6; ADR-036 F), as J.1 intends;
+#      its "## [0.8.1]" heading — failing until the round sets the version and cuts the section
+#      (ADR-021 G.6; ADR-036 F; D181), as J.1 intends;
 #   9. the archive (G.1): scripts/package.sh --out DIR/package --no-build — the archive of step 0's
 #      binary, its SHA-256 beside it, and its smoke test inside the script (unpacked, ./manytalk
 #      --version, ./manytalk run --eval '3 + 4' with the image found next to the executable,
@@ -311,9 +312,9 @@ fi_release=./target/fi/release/manytalk
 oracle_release=./target/oracle/release/manytalk
 # The verifying binary (slice WS-FC4): scripts/check.sh's, in its target directory.
 verify_release=./target/barrier-verify/release/manytalk
-# The release this gate admits: the JIT's release, 0.8.0 (ADR-036 F; ADR-026 Found 7; the
-# administrator's decision D164 (2)); step 8 expects it of Cargo.toml, the binary and the CHANGELOG.
-release_version=0.8.0
+# The release this gate admits: the 0.8 series' patch release, 0.8.1 (ADR-036 F; ADR-026 Found 7;
+# the administrator's decision D181); step 8 expects it of Cargo.toml, the binary and the CHANGELOG.
+release_version=0.8.1
 
 # Step 1d's selections (ADR-032 G.4). The determinism test's: the stage gates' interleaving rows,
 # scripts/stage6-gate.sh's interleaving_filters verbatim (C.3's test of slices WS-R1P.1, WS-R1P.3
@@ -549,9 +550,9 @@ version_sh='
 release=$1; expected=$2
 workspace=$(awk -F"\"" "/^version = /{ print \$2; exit }" Cargo.toml)
 if [[ $workspace == "$expected" ]]; then
-    echo "workspace version $workspace in Cargo.toml is the release version (ADR-036 F)"
+    echo "workspace version $workspace in Cargo.toml is the release version (ADR-036 F, D181)"
 else
-    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-036 F)" >&2
+    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-036 F, D181)" >&2
     exit 1
 fi
 line=$("$release" --version) || exit 1
@@ -566,7 +567,7 @@ fi
 if grep -q "^## \[$expected\]" CHANGELOG.md; then
     echo "CHANGELOG.md has ## [$expected]"
 else
-    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; ADR-036 F)" >&2
+    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; ADR-036 F, D181)" >&2
     exit 1
 fi
 '
@@ -731,7 +732,8 @@ if [[ -n $build ]]; then
 fi
 run_step 0 image 600 "$release" build corpus -o "$image"
 
-# 8. The release's version: Cargo.toml's, the version line's, the CHANGELOG heading's (ADR-036 F).
+# 8. The release's version: Cargo.toml's, the version line's, the CHANGELOG heading's (ADR-036 F,
+#    D181).
 run_step 8 version 60 bash -c "$version_sh" release-gate-version "$release" "$release_version"
 
 # 3. The statement under both executors, each without the flag and with either form (ADR-022 A.3,

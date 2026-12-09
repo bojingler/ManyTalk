@@ -2,11 +2,12 @@
 
 This walkthrough takes you from a checkout — or from the release archive — to evaluating ManyTalk
 code in a freshly built image, in the browser, and to changing the image's classes and methods from
-the browser. It describes ManyTalk 0.8 (version `0.8.0`, the JIT's release: a baseline JIT under
-the parallel executor, section 3; its collector, 0.6's, copies in parallel, compacts the heap in
-place where the copy would not fit and leaves the image's code in a region no collection copies;
-section 13), with restricted Level 0 behind `--level0` (section 11) and broader Level 0 behind
-`--level0=broad` (section 12); what 0.8 leaves out is listed at the end.
+the browser. It describes ManyTalk 0.8 (version `0.8.1`, the series' patch release after 0.8.0,
+the JIT's release: a baseline JIT under the parallel executor, section 3; its collector, 0.6's,
+copies in parallel, compacts the heap in place where the copy would not fit and leaves the image's
+code in a region no collection copies; section 13), with restricted Level 0 behind `--level0`
+(section 11) and broader Level 0 behind `--level0=broad` (section 12); what 0.8 leaves out is
+listed at the end.
 
 ## 1. Prerequisites
 
@@ -50,12 +51,12 @@ generation (2013), AMD's Excavator (2015) and, in Intel's Atom line, Gracemont (
 Ryzen has them; some Intel processors sold since still lack AVX. No gate builds or runs one:
 `scripts/package.sh` refuses to build with `RUSTFLAGS` set on Windows.
 
-The release archive is the other way in: `manytalk-0.8.0-macos-arm64.tar.gz` holds the `manytalk`
+The release archive is the other way in: `manytalk-0.8.1-macos-arm64.tar.gz` holds the `manytalk`
 binary, a `kernel.mtimage` built from the `corpus/` it also holds, these documents and the
 specification — nothing to build. Check its digest and unpack it as the README's section [The
 release archive](../README.md#the-release-archive) shows (with its Gatekeeper note), then read
 `target/release/manytalk` below as `./manytalk` in the unpacked directory, which finds the image
-next to itself (section 3). On Windows the archive is `manytalk-0.8.0-windows-x86_64.zip`, with its
+next to itself (section 3). On Windows the archive is `manytalk-0.8.1-windows-x86_64.zip`, with its
 own lines and its SmartScreen note in the same README section.
 
 ## 2. Build the kernel image
