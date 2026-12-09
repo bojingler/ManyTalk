@@ -154,12 +154,14 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   answered from the applied versions with the port's record SNAP (90) — with the deeply immutable
   objects of other homes fetched as closure bundles and a mutable one refused. `level1Copy` keeps
   the objects of other homes as stand-ins, their classes named by `tesseraClassesOf:`. A local
-  deep copy holding stand-ins copies deeply immutable ones in and refuses a mutable one. Classes
-  match strictly by name and instance variables. Refusals are `DeepCopyRefused` with a reason, a
-  subject and whether a retry may help; `deepCopyIfRefused:` answers a block instead. New:
-  `TesseraCopier`, `TesseraSnapshotDecoder`, `TesseraCopyRead` (a copy inside an application's
-  own transaction is refused, `insideTransaction`), `TesseraCopyTest` (11 tests), SNAP-01; the
-  guide says how an application copies mutable objects of several homes consistently itself.
+  deep copy holding stand-ins copies deeply immutable ones in and refuses a mutable one; so does
+  the deep copy of a shared object (D178, main's WS-K72), which meets them outside the
+  transaction that takes its snapshot. Classes match strictly by name and instance variables.
+  Refusals are `DeepCopyRefused` with a reason, a subject and whether a retry may help;
+  `deepCopyIfRefused:` answers a block instead. New: `TesseraCopier`, `TesseraSnapshotDecoder`,
+  `TesseraCopyRead` (a copy inside an application's own transaction is refused,
+  `insideTransaction`), `TesseraCopyTest` (12 tests), SNAP-01; the guide says how an application
+  copies mutable objects of several homes consistently itself.
 ### Under the hood
 
 - **`deepCopy` and remote objects** (slice tessera-hood-deepcopy; D174 (3); ADR-T01 B.1, D.3 as

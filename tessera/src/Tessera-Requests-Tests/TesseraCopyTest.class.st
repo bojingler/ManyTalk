@@ -1,4 +1,4 @@
-"Copies of remote objects (ADR-T01 D.11; the decisions T53 to T57; TesseraCopier), one image: each test reserves its own timeline and opens shops (TesseraShopFixture roots) at homes the identity authority creates, as TesseraRequestsTest does. A stand-in's deepCopy is a local copy of one snapshot, not remote, unchanged by later requests, with the originals' sharing and cycles; an immutable object of another home is copied in and a mutable one refused; level1Copy keeps the objects of other homes as stand-ins of their classes; a local graph holding stand-ins resolves the deeply immutable ones and refuses a mutable one; a snapshot past the result bound and a home without a route are refused, the second as transient; a class of another shape or missing is refused; inside a turn a stand-in of another home is the turn's UndeclaredRead."
+"Copies of remote objects (ADR-T01 D.11; the decisions T53 to T57; TesseraCopier), one image: each test reserves its own timeline and opens shops (TesseraShopFixture roots) at homes the identity authority creates, as TesseraRequestsTest does. A stand-in's deepCopy is a local copy of one snapshot, not remote, unchanged by later requests, with the originals' sharing and cycles; an immutable object of another home is copied in and a mutable one refused; level1Copy keeps the objects of other homes as stand-ins of their classes; a local graph holding stand-ins resolves the deeply immutable ones and refuses a mutable one, and so does the deep copy of a shared object, which meets them outside the transaction that takes its snapshot (D178); a snapshot past the result bound and a home without a route are refused, the second as transient; a class of another shape or missing is refused; inside a turn a stand-in of another home is the turn's UndeclaredRead."
 Class {
 	#name : #TesseraCopyTest,
 	#superclass : #TestCase,
@@ -228,4 +228,24 @@ TesseraCopyTest >> testInsideAnApplicationsTransactionAStandInIsRefused [
 	self assert: inGraph reason = #insideTransaction description: 'for the same reason'.
 	self assert: inGraph subject names: item.
 	self deny: (Array with: item) deepCopy first isRemote description: 'outside the transaction it is copied in'
+]
+
+{ #category : #tests }
+TesseraCopyTest >> testASharedObjectsDeepCopyMeetsAStandInOutsideATransaction [
+	"D178 (WS-K72) with ADR-T01 D.11: the deep copy of an object another execution may write takes its snapshot in one transaction and deep-copies it outside, so a stand-in it holds reaches its class's route outside any transaction: a deeply immutable object is copied in, once, and a mutable one refused as in any local graph, not as insideTransaction."
+	| other item region shared copy refusal |
+	other := self openShop.
+	item := self on: other request: 'o1' send: #publishNew:count: with: { 'catalog'. 3 }.
+	region := SharedRegion create.
+	shared := region allocateDuring: [ Array with: item with: item ].
+	self assert: shared basicIsShared description: 'an object of a shared region, so its deep copy goes by its snapshot'.
+	copy := shared deepCopy.
+	self deny: (copy at: 1) isRemote description: 'the immutable object is copied in'.
+	self assert: (copy at: 1) count = 3 description: 'with its state'.
+	self assert: (copy at: 2) == (copy at: 1) description: 'once, however often the snapshot holds it'.
+	refusal := self refusalOf: [ (region allocateDuring: [ Array with: item with: root ]) deepCopy ].
+	self assert: refusal notNil description: 'a mutable object is refused'.
+	self assert: refusal reason = #mutableRemoteInLocalGraph description: 'as one in a local graph, outside the snapshot''s transaction'.
+	self deny: refusal isTransient description: 'permanently'.
+	self assert: refusal subject names: root
 ]
