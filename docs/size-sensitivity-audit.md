@@ -89,7 +89,7 @@ function or two, M a module's mechanism, L a design change with an ADR.
 | F15 | `mt-interp/src/fetch.rs:56`, `:93` | The code-place cache has 256 direct-mapped ways keyed by address. | cost | A working set of a few hundred code objects | — | None |
 | F16 | `PackageManager.class.st:2154-2175` (`buildIndex`), `:2075` (`sendersOf`), `:650` (`walkAttempts`) | The selector index is built by a walk of every global (F7's quadratic walk) and built again after any modification the manager did not make; a walk that meets a modification is repeated, and the third answers what it read, inexact, the index left unbuilt. The longer the walk, the likelier a concurrent edit: 8.3 s at application size. | correctness (inexact tool answers, likelier at size); cost | A tool session with concurrent edits at application size | Probes `implementorsFirst`, `senders` | F7's fixes; maintain the index from the change notifications (M) |
 | F17 | `SystemDictionary.class.st:109` (`classNamed:`), `:134` (`allClasses`); `PackageManager.class.st:396`; `ToolSession.class.st:4335`, `:4456`; `mt-values/src/lib.rs:169` via `mt-interp/src/lib.rs:1411` | Linear walks on tool paths: `allClasses` sorts every class by name at each call (32 ms today, 0.74 s at Pharo size, 2.4 s at application size), `classNamed:` of a name no global binds walks every class (4 ms, 52 ms, 140 ms), and `Interpreter::new` scans the class table once per worker. | cost (linear on tool paths) | Interactive tools at application size | Probes `allClasses`, `classNamedAbsent` | Cache the sorted list per code-modification epoch (S) |
-| F18 | `mt-syntax/src/tonel.rs:2200` (`parse_methods`), `lib.rs:161` (`Span::line_column`) | Each method's line number is computed by counting lines from the start of its file, so parsing a class file of n methods costs O(n × file size). Today's corpus builds in 0.57 s; with one class of 5 000 methods added, 1.14 s; 10 000, 2.83 s; 20 000, 9.52 s — the added time quadruples as the class doubles —; 100 000 had not finished after 3.5 minutes, the time in `Span::line_column` (a sample). The same parse serves every code modification of such a class. | performance cliff (quadratic in a class's size) | Classes of a few thousand methods (generated code) | Sweep points s5000, s10000, s20000 | Carry the line count forward through the file (S) |
+| F18 | `mt-syntax/src/tonel.rs:2200` (`parse_methods`), `lib.rs:161` (`Span::line_column`) | Each method's line number is computed by counting lines from the start of its file, so parsing a class file of n methods costs O(n × file size). Today's corpus builds in 0.57 s; with one class of 5 000 methods added, 1.14 s; 10 000, 2.83 s; 20 000, 9.52 s — the added time quadruples as the class doubles —; 100 000 had not finished after 3.5 minutes, the time in `Span::line_column` (a sample). The same parse serves every code modification of such a class. | performance cliff (quadratic in a class's size); fixed | Classes of a few thousand methods (generated code) | Sweep points s5000, s10000, s20000; since WS-K78 `tonel::tests::the_lines_of_a_large_class_cost_one_pass_over_its_file` | Carry the line count forward through the file (S). **Fixed by WS-K78**: a `LineCursor` per file; s10000 and s20000 build in 0.4 to 0.6 s (base 2.9 to 3.6 s and 10.3 to 12.8 s side by side), s40000 in 0.5 to 0.7 s (40 to 44 s), s200000 in 1.2 s; lines and images unchanged |
 | F19 | `manytalk/src/test.rs:853-861` (a test's end), `:879-905` (`cancel_leftovers`); the module documentation, `:71-77` | Every test of a run shares one session. A test that ends at its limit leaves its processes live; the runner asks them to cancel, runs them for one more time limit, then forgets the test and goes on. A process that does not settle by then keeps running beside the next tests: they time out while it runs, and their reports name it (`process N running`). The step budget counts every step a worker runs, the other processes' too (`mt-interp/src/executor.rs:523-526`), so a leftover also spends later tests' step budgets, and those reports name no process: the traced knock-ons are lower bounds. `cancel_leftovers` runs only while the test's own process is live, so the children of a test that settled are never cancelled. In the sweep's suites one leftover of `McpEndpointTest>>testTheSeamHasNoSecondPath` failed 11 later tests of four classes at application size, and leftovers of two tests failed three later ones at Pharo size. | correctness (test outcomes) | Not size-bound, but at size the first test to overrun starts it: at application size 30 of the 80 failures with the JIT off and 16 of the 61 with it on name another test's process | The trace of the suites' reports (section 7) | The runner ends a leftover that does not settle (without unwinding) or moves the next tests to a fresh session, and reports a later failure that names it as the first test's (M) |
 | F20 | `mt-interp/src/primitives/system.rs:2111-2126` (`SUBCLASSES`), `:240` (the global); `primitives/objects.rs:1218` (the method dictionary) | Loading code at run time. A class definition copies its superclass's and its metaclass's superclass's `SUBCLASSES` arrays with one entry more and inserts its global at its sorted place (O(G), F7); a method's installation scans its class's selectors (O(M)); each under a world stop. Loading N classes under one superclass copies O(N²) words, N methods into one class compares O(N²) selectors. | performance cliff (quadratic) | 10 000 classes defined and bound at run time take 21.5 s in today's image (0.95 ms each in the first thousand, 3.3 ms in the last) and 137 s in the application-size one (10.8 to 16 ms each); a 30 000-class application loaded at run time would spend about 2.5 minutes in its class definitions alone, where the build takes 4.5 s. 20 000 methods into one class: 19.8 s, 0.88 to 1.09 ms each, the compiler's share dominating | The load runs (section 6) | `SUBCLASSES` grown by doubling, the globals and the method dictionaries hashed or filled in bulk (with F6, F7) (M) |
 
@@ -109,7 +109,7 @@ and c30000m10 (30 656 classes, 309 884 methods) are those two sizes with today's
 | A method's literals, temporaries, jumps (`codegen.rs:113-115`) | 65 535 each | per method | per method | per method | a compile error naming the method |
 | Symbols | unbounded (sorted array, grows by doubling) | 13 293 | 173 294 | 373 294 | no limit; each insertion O(S) (F8) |
 | Globals | unbounded (sorted, scanned linearly) | 659 | 10 659 | 30 659 | no limit; each lookup O(G) (F7) |
-| Methods of one class | unbounded (linear method dictionary) | at most a few hundred | a few thousand | a few thousand | no limit; a cache miss scans linearly (F6); the parse is quadratic in the file (F18) |
+| Methods of one class | unbounded (linear method dictionary) | at most a few hundred | a few thousand | a few thousand | no limit; a cache miss scans linearly (F6); the parse was quadratic in the file (F18, fixed by WS-K78: linear) |
 | Image fields (`image.rs`) | 64 bits | 18.8 MB | 64.0 MB | 124.6 MB | not a limit |
 | Frozen region (`frozen.rs:835-839`) | 32-bit word index (32 GiB); 4 × the image's code reserved | — | — | — | past 3 × the image's code loaded at run time, new code stays in the ordinary heap (a cost) |
 | Method cache (`send.rs:57`) | 1 024 × 2, fixed, per worker | fits the suite | stops being effective | stops being effective | misses, each a linear scan (F6; section 4) |
@@ -198,7 +198,7 @@ sense, recorded for scale, never compared against a threshold.
 | Walk | Where | Order | Today | Application size | Verdict |
 |---|---|---|---|---|---|
 | Image open | `manytalk run --eval 0` | linear in the image | 0.05 s | 0.19 s (0.11 s at Pharo size) | no issue |
-| Build | `manytalk build` | linear, except one class's file (F18) | 0.57 s | 4.5 s (1.9 s at Pharo size) | no issue; F18 |
+| Build | `manytalk build` | linear (one class's file was quadratic, F18, fixed by WS-K78) | 0.57 s | 4.5 s (1.9 s at Pharo size) | no issue; F18 fixed |
 | Verify | `manytalk verify` | linear | 1.0 s | 2.1 s (1.1 s at Pharo size) | no issue |
 | The fixpoint | `manytalk verify --fixpoint` (the whole corpus recompiled in the image, reference executor) | linear in the methods | 85 s of CPU | 233 s, 0 differences (142 s at Pharo size) | no issue beyond its length |
 | Lint | `manytalk lint` | linear | 0.6 s | 2.9 s (1.4 s at Pharo size) | no issue |
@@ -437,9 +437,24 @@ it takes 8.5 times as long), a global lookup and a Symbol's insertion linearly, 
 faster than linearly in the methods (35 s for 310 000). A second `implementorsOf:` answers from
 the index in 3 to 5 ms at every size.
 
-**What it would take beyond.** A point of 300 000 selectors in one class does not build in useful
-time (F18); with F18 fixed it would cost what `c1000m100` costs per method. The suites at
+**What it would take beyond.** A point of 300 000 selectors in one class did not build in useful
+time (F18); with F18 fixed by WS-K78 one class of 200 000 methods builds in 1.2 s. The suites at
 application size took 25 minutes per leg, most of it in the failing tests' limits.
+
+**The selector-heavy points after WS-K78** (F18 fixed; builds only, wall-clock, on a shared
+machine at about 19 % load, outside any hold): main's corpus at ca5df01c with each point's
+padding, built by the release binaries of ca5df01c and of the fix, two runs each, alternating.
+The images of both binaries are byte for byte the same (checked at `c0` and `s20000`).
+
+| Point | Methods | Build, base | Build, WS-K78 |
+|---|---|---|---|
+| `c0` | 10 000 | 0.56 s, 0.77 s | 0.62 s, 0.37 s |
+| `s5000` | 15 000 | 1.15 s, 1.45 s | 0.48 s, 0.38 s |
+| `s10000` | 20 000 | 2.94 s, 3.57 s | 0.60 s, 0.40 s |
+| `s20000` | 30 000 | 10.26 s, 12.79 s | 0.60 s, 0.44 s |
+| `s40000` | 50 000 | 39.6 s, 44.4 s | 0.73 s, 0.50 s |
+| `s100000` | 110 000 | — | 0.75 s |
+| `s200000` | 210 000 | — | 1.22 s |
 
 ## 8. No issue, and why
 
@@ -527,7 +542,9 @@ the other cliffs, and advice last. Sizes as in section 2.
    image on a fixed selection of classes, or their budgets in proportion to it. The reruns alone
    (section 7) are the list.
 5. **The Tonel parser's line numbers (F18; S).** Carry the line count forward in `parse_methods`
-   instead of counting from the file's start for each method.
+   instead of counting from the file's start for each method. Done by WS-K78, with the boundary
+   warnings' positions (build, lint, `compilerWarnings`) and the in-image compiler's
+   `Scanner class >> tokensOf:` and `BoundaryWarning class >> textsOf:in:`.
 6. **Loading at run time (F20; M).** A class's `SUBCLASSES` grown by doubling with a count (or
    linked), the global's insertion by slice 2's search and a bulk form for a package's classes; the
    method dictionary's scan goes with slice 8.

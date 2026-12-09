@@ -1187,15 +1187,16 @@ pub fn doit_warnings_in_image(
             instance_variables: &context.instance_variables,
         },
     );
+    // The positions in one pass over the source, not one each (slice WS-K78).
+    let starts: Vec<usize> = found.iter().map(|w| w.span.start).collect();
+    let positions = mt_syntax::line_columns(source, &starts);
     Ok(found
         .into_iter()
-        .map(|w| {
-            let (line, column) = w.span.line_column(source);
-            LiveWarning {
-                line,
-                column,
-                message: w.message,
-            }
+        .zip(positions)
+        .map(|(w, (line, column))| LiveWarning {
+            line,
+            column,
+            message: w.message,
         })
         .collect())
 }

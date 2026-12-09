@@ -157,28 +157,109 @@ impl Span {
     }
 
     /// One-based line and column (in characters) of the span start, treating `\r`, `\n` and
-    /// `\r\n` as line terminators.
+    /// `\r\n` as line terminators. A start past the source counts to its end, one inside a
+    /// character counts that character.
+    ///
+    /// This counts from the start of `source` at each call: a caller asking for many positions
+    /// of one source keeps a [`LineCursor`] or calls [`line_columns`], which count each byte
+    /// once (the size audit's finding F18, slice WS-K78).
     pub fn line_column(&self, source: &str) -> (usize, usize) {
-        let upto = self.slice_prefix(source);
-        let mut line = 1;
-        let mut col = 1;
-        let mut prev = '\0';
-        for c in upto.chars() {
-            match c {
-                '\n' if prev == '\r' => {}
-                '\n' | '\r' => {
-                    line += 1;
-                    col = 1;
-                }
-                _ => col += 1,
-            }
-            prev = c;
+        LineCursor::new(source).line_column(self.start)
+    }
+}
+
+/// The one-based line and column of byte offsets of one source, carried forward from the last
+/// offset asked for (the size audit's finding F18, slice WS-K78): asked in increasing order,
+/// the positions of a whole file cost one pass over it, where [`Span::line_column`] counts from
+/// the start each time and n positions cost n passes. An offset before the last one starts the
+/// count again from the source's start; the answers are always [`Span::line_column`]'s.
+#[derive(Clone, Debug)]
+pub struct LineCursor<'a> {
+    source: &'a str,
+    /// The byte offset counted up to, a character boundary.
+    at: usize,
+    line: usize,
+    column: usize,
+    /// Whether the byte before `at` is `\r`: a `\n` right after it ends no second line.
+    after_cr: bool,
+}
+
+impl<'a> LineCursor<'a> {
+    /// A cursor at the start of `source`.
+    pub const fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            at: 0,
+            line: 1,
+            column: 1,
+            after_cr: false,
         }
-        (line, col)
     }
 
-    fn slice_prefix<'a>(&self, source: &'a str) -> &'a str {
-        Span::new(0, self.start).slice(source)
+    /// The one-based line and column (in characters) of the byte offset `offset`, as
+    /// `Span::new(offset, offset).line_column(source)` answers them.
+    pub fn line_column(&mut self, offset: usize) -> (usize, usize) {
+        let mut target = offset.min(self.source.len());
+        while !self.source.is_char_boundary(target) {
+            target += 1;
+        }
+        if target < self.at {
+            *self = Self::new(self.source);
+        }
+        #[cfg(test)]
+        scans::add(target - self.at);
+        // CR and LF are ASCII and never part of a multi-byte character, so a byte scan counts
+        // the lines as a character scan does; a column counts the bytes that start a character.
+        for &byte in &self.source.as_bytes()[self.at..target] {
+            match byte {
+                b'\n' if self.after_cr => {}
+                b'\n' | b'\r' => {
+                    self.line += 1;
+                    self.column = 1;
+                }
+                _ if (byte & 0xC0) != 0x80 => self.column += 1,
+                _ => {}
+            }
+            self.after_cr = byte == b'\r';
+        }
+        self.at = target;
+        (self.line, self.column)
+    }
+}
+
+/// The one-based lines and columns of `offsets` in `source`, in the order given, counted in
+/// one pass over the source whatever that order (a [`LineCursor`] over the offsets sorted):
+/// what the warnings of one method or doit report, where a position each from the start of the
+/// source would cost the number of warnings times its size (slice WS-K78).
+pub fn line_columns(source: &str, offsets: &[usize]) -> Vec<(usize, usize)> {
+    let mut order: Vec<usize> = (0..offsets.len()).collect();
+    order.sort_by_key(|&index| offsets[index]);
+    let mut cursor = LineCursor::new(source);
+    let mut positions = vec![(1, 1); offsets.len()];
+    for index in order {
+        positions[index] = cursor.line_column(offsets[index]);
+    }
+    positions
+}
+
+/// The test hook of WS-K78's forcing tests: the bytes every [`LineCursor`] of this thread has
+/// scanned, so that a test can bound the line counting of a parse by the file's size — a count
+/// from the start for each method shows as a multiple of it.
+#[cfg(test)]
+pub(crate) mod scans {
+    use std::cell::Cell;
+
+    thread_local! {
+        static SCANNED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn add(bytes: usize) {
+        SCANNED.with(|scanned| scanned.set(scanned.get() + bytes));
+    }
+
+    /// The bytes scanned on this thread since the last call, and the count reset.
+    pub(crate) fn take() -> usize {
+        SCANNED.with(|scanned| scanned.replace(0))
     }
 }
 
@@ -258,6 +339,89 @@ mod tests {
         assert_eq!(Span::new(4, 5).line_column(src), (3, 1));
         assert_eq!(Span::new(7, 8).line_column(src), (4, 1));
         assert_eq!(Span::new(8, 8).line_column(src), (4, 2));
+    }
+
+    /// `Span::line_column` before slice WS-K78, kept as the oracle of the cursor: a character
+    /// scan from the start of the source.
+    fn line_column_from_the_start(source: &str, offset: usize) -> (usize, usize) {
+        let upto = Span::new(0, offset).slice(source);
+        let (mut line, mut column, mut previous) = (1, 1, '\0');
+        for c in upto.chars() {
+            match c {
+                '\n' if previous == '\r' => {}
+                '\n' | '\r' => {
+                    line += 1;
+                    column = 1;
+                }
+                _ => column += 1,
+            }
+            previous = c;
+        }
+        (line, column)
+    }
+
+    #[test]
+    fn the_line_cursor_answers_what_a_count_from_the_start_answers() {
+        // Every terminator, a CRLF split by the offsets, multi-byte characters (offsets inside
+        // them count the character), a terminator first and last, offsets past the end.
+        let sources = [
+            "",
+            "\n",
+            "\r\n",
+            "a\rb\nc\r\nd",
+            "\r\r\n\n\r",
+            "é\r\nü€x\n\rß𝄞y\r",
+            "line one\nzwei é\r\ndrei\rvier\n\nfünf",
+        ];
+        for source in sources {
+            let offsets: Vec<usize> = (0..=source.len() + 2).collect();
+            let expected: Vec<_> = offsets
+                .iter()
+                .map(|&offset| line_column_from_the_start(source, offset))
+                .collect();
+            // Increasing: the cursor carries its count forward.
+            let mut cursor = LineCursor::new(source);
+            let forward: Vec<_> = offsets.iter().map(|&o| cursor.line_column(o)).collect();
+            assert_eq!(forward, expected, "{source:?} forward");
+            // Decreasing: each step back starts again from the start.
+            let mut cursor = LineCursor::new(source);
+            let mut backward: Vec<_> = offsets
+                .iter()
+                .rev()
+                .map(|&o| cursor.line_column(o))
+                .collect();
+            backward.reverse();
+            assert_eq!(backward, expected, "{source:?} backward");
+            // `Span::line_column` and `line_columns` in a shuffled order.
+            let shuffled: Vec<usize> = (0..offsets.len())
+                .map(|i| offsets[(i * 7 + 3) % offsets.len()])
+                .collect();
+            let positions = line_columns(source, &shuffled);
+            for (offset, position) in shuffled.iter().zip(&positions) {
+                assert_eq!(
+                    *position,
+                    line_column_from_the_start(source, *offset),
+                    "{source:?} at {offset}"
+                );
+                assert_eq!(Span::new(*offset, *offset).line_column(source), *position);
+            }
+        }
+    }
+
+    #[test]
+    fn the_line_cursor_scans_each_byte_once_going_forward() {
+        // WS-K78's bound: positions asked in increasing order cost one pass over the source.
+        let source = "x := 1.\n".repeat(1_000);
+        scans::take();
+        let mut cursor = LineCursor::new(&source);
+        for offset in (0..source.len()).step_by(8) {
+            assert_eq!(cursor.line_column(offset), (offset / 8 + 1, 1));
+        }
+        assert!(scans::take() <= source.len());
+        let offsets: Vec<usize> = (0..source.len()).step_by(8).rev().collect();
+        let positions = line_columns(&source, &offsets);
+        assert_eq!(positions.first(), Some(&(1_000, 1)));
+        assert!(scans::take() <= source.len());
     }
 
     #[test]

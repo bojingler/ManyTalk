@@ -165,6 +165,22 @@ BoundaryRulesTest >> testTheTableFromImageIsTheWalkOverEverySortedClass [
 ]
 
 { #category : #tests }
+BoundaryRulesTest >> testTheTextsOfAMethodsWarningsAreEachWarningsText [
+	"BoundaryWarning textsOf:in: (slice WS-K78) counts the positions of a method's warnings in one
+	pass: the texts are each warning's textIn:, in the warnings' order, whatever the order of their
+	positions."
+	| source found texts |
+	source := 'several' , (String with: Character lf) , '	| a b |' , (String with: Character cr) , '	a := [ balance ] future.' , (String withAll: { Character cr. Character lf }) , '	b := [ rate ] future.' , (String with: Character lf) , '	^ [ balance + rate ] future'.
+	found := self warnings: source receiver: #owned.
+	self assert: found size equals: 3.
+	texts := BoundaryWarning textsOf: found in: source.
+	self assert: texts equals: (found collect: [ :each | each textIn: source ]) asArray.
+	self assert: (texts collect: [ :each | each copyFrom: 1 to: 5 ]) equals: #('3:7: ' '4:7: ' '5:4: ').
+	self assert: (BoundaryWarning textsOf: found reversed in: source) equals: texts reversed.
+	self assert: (BoundaryWarning textsOf: #() in: source) equals: #()
+]
+
+{ #category : #tests }
 BoundaryRulesTest >> testTheLintFixtureWarnsAsManytalkLintDoes [
 	"manytalk lint's fixture: Savings (balance), an owned receiver, spawn: independent at
 	position 1. The texts are the lint's, its file positions 6:16 and 13:16 the methods' 2:16 and

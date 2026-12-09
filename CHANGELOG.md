@@ -372,6 +372,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   one whose locations collide in a way, by chance a third of 8-location sets, pays the index's
   first build and 50 to 100 instructions an access after it (untimed: +12 % in the read path at 8
   locations), about 6–8 ns an access over 1 000 distinct locations.
+- **The Tonel reader counts a class file's method lines in one pass** (slice WS-K78; the size
+  audit's finding F18). Each method's line was counted from the start of its file, so a class
+  file of n methods took n passes, quadratic in the class's size: with one class of 20 000 methods
+  added the corpus built in 9.52 s instead of 0.57 s, and a class of 100 000 did not build in
+  minutes. `mt_syntax::LineCursor` carries the count from one offset to the next, and
+  `parse_methods` keeps one per file; `Span::line_column` answers through it, its positions
+  unchanged. `mt_syntax::line_columns` answers several offsets in one pass whatever their order:
+  the boundary warnings of `build` and `lint` and of the `compilerWarnings` primitive take their
+  positions through it, where each warning counted from its method's or doit's start. The
+  in-image compiler mirrors it: `Scanner class >> linesAndColumnsOf:in:` counts the positions of
+  `tokensOf:` (each token counted from the start before) and of `BoundaryWarning class >>
+  textsOf:in:`, which `MethodCompiler class >> warningsFor:in:` (the browser's save) and the
+  `Recompiler` use. Every corpus method's line and the positions of 4 744 errors planted near
+  each file's end are as before (9 996 methods compared), and the images built before and after
+  are byte for byte the same. With one class of 10 000 or 20 000 methods added the corpus builds
+  in 0.4 to 0.6 s (3 s and 10 to 13 s before, side by side on a shared machine), with 200 000 in
+  1.2 s. A forcing test bounds the line counting of a 2 000-method class's parse by one pass over
+  its file; counted from the start for each method it scans the file 992 times.
 - The undo log of a transaction's owned writes keeps each unit once per segment (slice WS-K71;
   WS-K70's finding F2; ADR-019 C.2): two units of one filter way, written in turn, logged an entry
   at every write, so the log and its rollback grew by every write. The same exact index backs its

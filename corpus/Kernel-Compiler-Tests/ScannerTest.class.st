@@ -207,6 +207,35 @@ ScannerTest >> testLineAndColumnCountEveryTerminator [
 ]
 
 { #category : #tests }
+ScannerTest >> testLinesAndColumnsInOnePassAreEachOffsetsPosition [
+	"linesAndColumnsOf:in: (slice WS-K78) answers lineAndColumnOf:in: of each offset, in the order
+	given: increasing, decreasing, shuffled, repeated, inside a character and past the end."
+	| source offsets shuffled |
+	source := 'é' , (String withAll: { Character cr. Character lf }) , 'ü€x' , (String with: Character lf) , (String with: Character cr) , 'ß' , (String with: Character cr) , 'y'.
+	offsets := (0 to: source asByteArray size + 2) asArray.
+	shuffled := (1 to: offsets size) asArray collect: [ :index | offsets at: index * 7 \\ offsets size + 1 ].
+	{ offsets. offsets reversed. shuffled. #(3 3 0 3). #() } do: [ :each |
+		self
+			assert: (Scanner linesAndColumnsOf: each in: source)
+			equals: (each collect: [ :offset | Scanner lineAndColumnOf: offset in: source ]) ]
+]
+
+{ #category : #tests }
+ScannerTest >> testTheTokensOfALongSourceAreCountedInOnePass [
+	"tokensOf: counts its tokens' positions in one pass (slice WS-K78): 6 001 tokens over 1 500
+	lines take a small part of the test's step budget (200 million steps). Counted from the start
+	for each token, as currentToken counts one, they would run past it about nine times over, and
+	this test would end at the budget."
+	| stream tokens |
+	stream := WriteStream on: String new.
+	1500 timesRepeat: [ stream nextPutAll: 'x := 1.'; nextPut: Character lf ].
+	tokens := Scanner tokensOf: stream contents.
+	self assert: tokens size equals: 6001.
+	self assert: { (tokens at: 3003) kind. (tokens at: 3003) line. (tokens at: 3003) column } equals: #(#integer 751 6).
+	self assert: { tokens last kind. tokens last line. tokens last column } equals: #(#eof 1501 1)
+]
+
+{ #category : #tests }
 ScannerTest >> testTokensCarryLineAndColumn [
 	| tokens |
 	tokens := Scanner tokensOf: 'foo' , (String with: Character lf) , '  bar: $é baz'.
