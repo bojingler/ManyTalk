@@ -4319,6 +4319,35 @@ their `.sha256` files: `manytalk-0.8.0-macos-arm64.tar.gz` (19 235 442 bytes, SH
 alone on the Windows machine). No log held a session token. The details are in ADR-036's
 "Implementation notes of slice WS-JH".
 
+**At 0.8.1's cut** (the integrator, 2026-12-09; the release commit 81cd0b02: main since 0.8.0 at
+cc393754 with the fixes of the gate's findings, D181 to D184). The Mac gate ran three times. On
+cc393754 (15:42 to 18:13) it found an invalid family member woken before its owner's
+`#childInvalidated` (F-34.3-058's witness), seven Level 0 traces moved by `TestCase`'s per-test
+store of `Random`'s default, the fixed-heap legs' rounding to a MiB, `RandomTest`'s entropy test in
+the aligned suite and a link the archive cannot resolve; on d83b2263 (18:41 to 20:07), those fixed,
+a change-notifier turn left by `TransactionTest`'s code-change tests in a traced test's trace and a
+race in `manytalk test`'s probe of a turn's Task, both fixed in 81cd0b02, and an `ActorTest` race at
+seed 834 of the broad soak (fixed after the tag). On 81cd0b02 `scripts/release-gate.sh --seeds 1000
+--with-benches` (20:20 to 22:12, 1 h 52 min) passed every step but step 5's commit item, as D182
+provides, and step 4's `--attempts` leg, a race in `tools/browser_check.py` itself, waived by D183
+and fixed after the tag: the stage-6 gate (runs 4 227 s; all 293 rows), the stage-7 gate (4 250 s;
+4 101 test outcomes and 65 traces, none disagreeing with the oracle; all 295 rows) and the stage-8
+gate (4 287 s; 4 109 test outcomes, the trace check over 381 651 events; all 303 rows); all 38 parts
+of step 1d; the fixpoint (10 070 methods, 11 320 blocks, 0 differences) with the JIT and with `--jit
+off`; the statement's legs, the JIT's default and the matrix; 15 of the 16 browser legs; step 5's
+rerun of the three checks in the arm that binds, the JIT off (D172: 10.14×, 8.74× and 3.01×); the
+quickstart (129 s), `scripts/check.sh` (1 905 s), the version and the archive. On the
+administrator's Windows machine the same command without `--with-benches` (20:23 to 23:05, 2 h 42
+min) passed every step but step 5's commit item: the stage gates (runs 6 404 s, 6 777 s and 7 029 s;
+the differential checks over 4 101 and 4 109 test outcomes and 65 traces each, none disagreeing),
+all 40 parts of 1d, all 16 browser legs and `scripts/check.sh` (2 303 s). The §34.4 baseline stays
+0.8.0's (D182). 81cd0b02 is tagged `v0.8.1` and released on 2026-12-09 with both archives and their
+`.sha256` files: `manytalk-0.8.1-macos-arm64.tar.gz` (19 852 262 bytes, SHA-256
+`202ad1f049e67e2bc7a0b5645211230b2f770764ee3f40fe676070e2b3b2040f`, step 9's) and
+`manytalk-0.8.1-windows-x86_64.zip` (20 502 855 bytes, SHA-256
+`06680e0c1ea4d28a88cd24264be50d496b2a7dcac400012adba68cd7b1d40e29`, step 9's on the Windows
+machine). No log of the Mac gate held a session token.
+
 ## Adding a requirement test
 
 1. Find the identifier in `conformance/matrix.toml` (or run the generator if the bullet is new).
