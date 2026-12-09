@@ -427,7 +427,8 @@ Each is recorded in the documents for the stream that next works there:
   whether the §34.4 checks bind the shipped arm again, as D172 foresaw, is the administrator's
   decision; until then 0.8.1's gates bind with the JIT off (D172, D181).
 - **0.8.1's acceptance:** the release is tagged once both release gates pass and the
-  administrator accepts it (D181).
+  administrator accepts it (D181); its gate's step 5 reruns the three checks on its tree, the
+  baseline staying 0.8.0's (D182), measured again with the next release outside the 0.8 series.
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
 - **The decision queue:** no question in it is open. Its thirteen items are decided

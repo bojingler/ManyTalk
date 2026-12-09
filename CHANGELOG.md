@@ -516,6 +516,10 @@ each with its SHA-256 beside it.
 - **The selector index is not kept from change notifications** (WS-K76, deferred to the next
   release): a walk that meets an edit ends inexact (the size audit's F16, second half); the live
   compiler's global lookups still scan (F21).
+- **The §34.4 baseline is 0.8.0's** (D182): `RESULTS.md`'s baseline was measured on 0.8.0's
+  candidate; for 0.8.1 the release gate's step 5 reran the three checks — G.5, Q.2 and D38's row,
+  with the JIT off (D172) — on 0.8.1's tree, the rest of the baseline (the cost categories) not
+  measured again. The next release outside the 0.8 series measures the whole baseline again.
 - **The size audit's other findings** (D179): after 0.8.1 the JIT's code budget (F9: today's
   suite overflows the 64 MiB region once), loading code at run time (F20) and Level 0's tables
   (F3 to F5); at the 0.9 boundary Symbol interning (F8) and the method cache with hashed method
