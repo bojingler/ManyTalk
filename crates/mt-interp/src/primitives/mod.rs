@@ -1354,7 +1354,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // released); `exceptionEnclosingSelectors`, the selectors of the enclosing handler frames,
     // ANSI's `isNested`; `exceptionResumeEvaluating`, the resumption that evaluates a block in the
     // handler's place, ANSI's `resignalAs:`.
-    entry("objectIsInRegion", E::ImmutableRead, objects::object_is_in_region),
+    entry(
+        "objectIsInRegion",
+        E::ImmutableRead,
+        objects::object_is_in_region,
+    ),
     entry(
         "exceptionEnclosingSelectors",
         E::ProcessState,
