@@ -4059,3 +4059,41 @@ fix; G.5 outside 0.969–1.042, 9.80× and 10.01× at 15 workers. Rule 4 (the JI
 one layout in 3 of 32 rows, met at the other (1.093, 1.059 and 1.060, each below 1.00 at its other
 layout): read as layout and noise, the integrator's decision (D75), a scale of 1 being main's
 loop in behaviour.
+
+## Implementation notes (slice WS-P15: the JIT column on main, 2026-12-08 and 09)
+
+Measuring and documents only; no code changed. Main's JIT-on arm at 3c1bf8b0, the binary's default
+(every `MANYTALK_*` variable unset), read at L0 and L1 over every command WS-P14 read in both arms,
+beside 0.8.0's JIT off and JIT on (RESULTS.md, "The JIT column on main (`3c1bf8b0`)"; five holds
+under D55's rule on the night of 2026-12-08, 113.3 minutes of the measuring lock: H4 for the rows
+read once in 0.8.0 that a change since could move, RH for H4's two marked commands once more). It
+is not a baseline.
+- *The checks on the JIT-on arm*, L0 (L1): G.5's 10 µs bodies outside a transaction on 15 workers
+  9.15× (10.11×) against 8×, Q.2 8.60× (8.63×) against 7×, D38's row 3.43× (3.49×) against 2.5×
+  for 0.8 (5× the target, not reached); 0.8.0's JIT on read 7.20×, 8.31× and 3.27×, its JIT off,
+  which binds (D172 (1)), 10.19×, 8.66× and 3.02×. G.5's 8×, 0.8.0's known limit with the JIT on,
+  is met. Whether the checks bind the JIT-on arm again (D172's condition) is the administrator's
+  decision; these readings are its input.
+- *Main against 0.8.0's JIT on*, every time and rate cell by cell, per iteration where the bench
+  sizes its bodies (D171): 32 of 720 above 1.05 at both layouts (flagged), 21 in the section's
+  table, 8 at the readings' resolution and 3 derived differences of rows in the table; 75
+  more at one layout. J3b3's two inside-attempt rows over 1 000 locations (the first owned write
+  1.079 (1.087), the `SharedStorage` read 1.066 (1.084); in the bench's added cost 7.0 (8.0) and
+  6.5 (7.5) ns more) are WS-K71's exact index, as WS-K71's own hold found (RESULTS.md, "WS-K71: one
+  read-set entry per location"); a
+  discarded layer's replay (1.056 to 1.178) names WS-K71's undo-log index as a candidate, not
+  checked. Named without a cause (D75): G.5's 10 µs bodies with window 0 on 2 workers (1.054 to
+  1.067); the per-invocation cost of its 100 µs bodies with window 0 on one worker, a difference of
+  two readings of about 1 000 ms (65 ms against 28 ms); a non-ASCII `size` at 16 384 characters; a
+  scope's fork on one worker; fewer collections a second in `gc_costs`' allocating futures (0.540
+  to 0.932, allocated MB/s 0.977 to 1.055 of 0.8.0's); and on the reference executor M4's
+  `parallelCollect:` 1.070 (1.136) and an actor's request round trip 1.051 (1.063). Of the rows
+  read once in 0.8.0 (H4, its two marked commands repeated in RH and the repeats kept), none is
+  flagged: C.1's `Plain` loop at `MT_PAD` 0 read 1.009 (0.996) on the repeat, 1.063 (1.053) in H4's
+  marked run; the kept readings of all of them, the stack band on the reference executor, the
+  roots' pauses and Level 0's idle rows included, read 0.957 to 1.044.
+- *The soaks*: the soak's wall 112.8 s for 1 063 tests against 0.8.0's 132.7 s for 1 055 with the
+  JIT on, 0.843 (0.879) over the 925 tests both passed; `gc_costs --only soak` as 0.8.0's per test.
+- *Untimed*: every JIT-on command compiled in some process (`MANYTALK_JIT_STATS`, refused 0), as
+  many methods per process as in 0.8.0's smoke runs; the budget exits, as counts, 8 to 10 times
+  fewer outside attempts and 1.0 to 1.6 times fewer inside them.

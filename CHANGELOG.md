@@ -151,6 +151,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   methods) and at application size (30 000 classes, 300 000 methods); the forcing tests and runs
   (`manytalk build --salt 348` brings WS-K69's deadlock back before its fix); proposed fix
   slices. `tools/size_sweep.py` builds and runs the sweep's images.
+- **The JIT column on main** (slice WS-P15; D164 (8), D171, D172), measuring only, in
+  `crates/mt-conformance/benches/RESULTS.md`'s section "The JIT column on main (`3c1bf8b0`)": main's
+  JIT-on arm, the binary's default, at both code layouts over every command 0.8.0's baseline read
+  in two arms, beside 0.8.0's JIT off and JIT on, per iteration where the bench sizes its bodies.
+  Not a baseline. The three checks on the JIT-on arm: G.5 9.15× against 8× (0.8.0's JIT on 7.20×),
+  Q.2 8.60× against 7×, D38's row 3.43× against 2.5×; 32 of 720 times and rates above 1.05 at both
+  layouts, among them J3b3's two inside-attempt rows, WS-K71's exact index. The rows read once in
+  0.8.0 that a change since could move were read again. Measured on the night of 2026-12-08 under
+  D55's quiet rule.
 
 ### Changed
 
@@ -335,7 +344,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   2^20 times ended with `#applicationExhaustion` (`ResourceExhausted`), and an outer attempt's set,
   memory and validation grew by every read (a scan of 100 cells 1 000 times kept 72 028 entries).
   The filter now fronts an exact index, built at the first way two entries contend for; the key
-  mixes the unit in before the product, the orec stripes keep theirs.
+  mixes the unit in before the product, the orec stripes keep theirs. Timed (`RESULTS.md`):
+  transactions whose locations keep to distinct filter ways, as neighbouring cells do, unchanged;
+  one whose locations collide in a way, by chance a third of 8-location sets, pays the index's
+  first build and 50 to 100 instructions an access after it (untimed: +12 % in the read path at 8
+  locations), about 6–8 ns an access over 1 000 distinct locations.
 - The undo log of a transaction's owned writes keeps each unit once per segment (slice WS-K71;
   WS-K70's finding F2; ADR-019 C.2): two units of one filter way, written in turn, logged an entry
   at every write, so the log and its rollback grew by every write. The same exact index backs its

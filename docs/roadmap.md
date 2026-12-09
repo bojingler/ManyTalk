@@ -182,8 +182,11 @@ supported series (D45).
   their 64-way filters alone let two locations of one way take an entry at every re-read or
   rewrite, so a parallel child re-reading two cells 2^20 times inside `Transaction atomic:` ended
   with `#applicationExhaustion`, and an outer attempt's set and its validation grew by every read.
-  An exact index now backs each filter, built at the first collision; a re-read costs what it did
-  and a broader Level 0 chain's store is cheaper than before.
+  An exact index now backs each filter, built at the first collision in a way. Timed
+  (`RESULTS.md`): transactions whose locations keep to distinct ways, re-reads among them, cost
+  what they did; a set with a collision, by chance a third of 8-location sets, pays the index's
+  first build and 50–100 instructions an access (+12 % in the read path at 8 locations, untimed),
+  and an access over 1 000 distinct locations about 6–8 ns more.
 - **Copies of shared objects are consistent** (WS-K72; D178): `copy` of a region-0 or shared
   region's object is taken inside `Transaction atomic:`, and `deepCopy` of one is made from that
   snapshot, the deep part outside the transaction. `SharedDictionary copy` answers a `Dictionary`
@@ -198,6 +201,11 @@ supported series (D45).
   Pharo size (10 000 classes) and at application size (30 000 classes, 300 000 methods), forcing
   tests and a size sweep (`tools/size_sweep.py`). Twenty findings; the one runtime fault, F1, is
   WS-K71's fix. An image of 30 000 classes builds in 4.5 s and its fixpoint holds.
+- **The JIT column on main** (WS-P15; `RESULTS.md`): main's JIT-on arm timed against 0.8.0's
+  readings at both layouts. The three §34.4 checks hold with the JIT on: G.5 9.15× (8× asked),
+  Q.2 8.60× (7×), D38 3.43× (2.5×); the soak's common tests take 0.84 of 0.8.0's time. Of 720
+  times and rates, 32 read above 1.05 of 0.8.0's at both layouts, reported; main's JIT-off arm was
+  not read.
 
 The [README](../README.md) gives the status in short, a line per release.
 
@@ -207,7 +215,7 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
-| 1 | The JIT's next slices: the cost per entry into compiled code and per callback | ADR-036 B.3 and its notes of WS-J6 and WS-J6b | J6 and J6b done (G.5 at 8× with the JIT on, inside transactions too) | whether the §34.4 checks bind the JIT on again (D172), the administrator's decision |
+| 1 | The JIT's next slices: the cost per entry into compiled code and per callback | ADR-036 B.3 and its notes of WS-J6 and WS-J6b | J6 and J6b done; on main the JIT-on arm meets the three §34.4 checks (WS-P15) | whether the §34.4 checks bind the JIT on again (D172), the administrator's decision |
 | 2 | Round L, the everyday library: L1a (objects, reflection, exceptions, numbers, printing, `assert`, `Random`, `ScaledDecimal`, `Point`), then L1c (`Bag`, `SortedCollection`, `Stack`, collections, strings, streams), L1b (`allInstances` within what the caller may see), L3 (date and time), L6 (encodings, Markdown); files and a network client after the TESSERA branch's merge | [library-audit.md](library-audit.md); an ADR for `allInstances`, one for files | L0, L1a (with `ScaledDecimal`) and L1c done; L1b next, an ADR first | the TESSERA branch's merge for files, the network and moving `SystemClock` |
 | 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
 | 4 | The tuning after the collector and the JIT, D38's 5× again among it (an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
@@ -336,6 +344,26 @@ Each is recorded in the documents for the stream that next works there:
   amendment of WS-K71). The read set's exact index does not carry over directly — the filter keys
   on addresses, which a collection moves, and holds datums, not versions —, so an exact index of
   its own, keyed by identity hash, unit and datum, is the fix.
+- **The read set's index, its cost** (WS-K71's timed hold and its review): the index is built at a
+  set's first collision in a filter way, which a third of 8-location sets over unrelated objects
+  meet by chance; its first build costs about 800 instructions and each later access 50–100 more,
+  +12 % in the read path at 8 locations with nothing gained back, and past 64 distinct locations
+  a first access costs about 6–8 ns more. A few displaced entries searched in place before the
+  index is built, or a cheaper first build, would keep the set exact without the cost; a bounded
+  look (D75).
+- **Level 0 and a child's fresh objects:** a structured child's new objects are never admissible
+  operands of a speculative attempt (`mt-interp`'s `level0.rs`, the operand checks), though since
+  WS-K73 `deepCopy` holds them as the child's own. Whether admitting them pays is for the Level 0
+  stream.
+- **A shared receiver's deep copy, its fallbacks** (WS-K72's last review): where a subclass's
+  `postCopy` skips super, the inner object is copied in a second transaction, or read with none in
+  the hashed and weak rebuilds, so its contents may be from another moment than the snapshot's;
+  under `allocateDuring:` of a shared region every adopted array counts as not the caller's and
+  costs an extra copy; the override path (`deepCopyOfSnapshot`) has no adoption check; and no test
+  covers a back-pointer to the snapshot on that path. Each only for a broken subclass or a cost.
+- **`deepCopy` under a partial lease:** a child whose write lease is a temporary footprint over
+  named slots, or a union of ranges, holds no object whole, so `deepCopy` answers such an object
+  as itself — the bulk read refuses those leases too (WS-K73's rustdoc of `holds_as_own`).
 - **The Claude Code walkthrough:** parts 5.5 to 6 of the administrator's walkthrough await their
   next session, with WS-MC5's fixes in place (D160). They cover:
   - the take-over's notice to a session attached before the writer ends;
@@ -379,8 +407,10 @@ Each is recorded in the documents for the stream that next works there:
 
 ## Open questions for the administrator
 
-- **The checks' arm:** with WS-J6, G.5 reads at least 8× with the JIT on; whether the §34.4 checks
-  bind the shipped arm again, as D172 foresaw, is the administrator's decision.
+- **The checks' arm:** with WS-J6, G.5 reads at least 8× with the JIT on, and WS-P15 read all
+  three checks met on main with the JIT on at both layouts (G.5 9.15×, Q.2 8.60×, D38 3.43×);
+  whether the §34.4 checks bind the shipped arm again, as D172 foresaw, is the administrator's
+  decision.
 - **The size audit's slices:** which of section 9's slices to schedule, and when, is the
   administrator's call.
 - **The next release:** its timing is the administrator's call.
