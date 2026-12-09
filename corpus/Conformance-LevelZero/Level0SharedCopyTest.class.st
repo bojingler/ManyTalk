@@ -46,5 +46,6 @@ Level0SharedCopyTest >> testACopyOfASharedObjectIsAGuardThenRunsInline [
 	self assert: 0 equals: (self count: #liveAttempts in: after).
 	self assert: 20100 equals: (answer at: 1).
 	self assert: #(1 2 3) equals: (answer at: 2) asArray.
-	self assert: (answer at: 2) isOwnedByCaller
+	self deny: (answer at: 2) basicIsShared.
+	self assert: #process equals: ((RuntimeDiagnostics ownerOf: (answer at: 2)) at: 1)
 ]

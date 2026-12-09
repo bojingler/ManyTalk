@@ -327,18 +327,8 @@ Dictionary >> asDictionary [
 
 { #category : #copying }
 Dictionary >> deepCopyMembersInto: aDictionary in: copies [
-	"Each key and value by its deep copy: the associations are values, so the entries are made
-	afresh rather than copied."
-	self keysAndValuesDo: [ :key :value |
-		aDictionary at: (key deepCopyIn: copies) put: (value deepCopyIn: copies) ]
-]
-
-{ #category : #copying }
-Dictionary >> keepsMembersInDeepCopy: copies [
-	"Whether each of my keys and values is its own deep copy (HashedCollection >>
-	deepCopySnapshotIn:)."
-	self keysAndValuesDo: [ :key :value |
-		((key deepCopyIn: copies) == key and: [ (value deepCopyIn: copies) == value ])
-			ifFalse: [ ^ false ] ].
-	^ true
+	"Each key and value by its deep copy, the entry stored by copies (DeepCopies >>
+	copyOfKey:value:into:, where a class extension may defer either): the associations are values,
+	so the entries are made afresh rather than copied."
+	self keysAndValuesDo: [ :key :value | copies copyOfKey: key value: value into: aDictionary ]
 ]

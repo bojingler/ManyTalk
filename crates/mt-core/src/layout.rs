@@ -548,7 +548,11 @@ pub mod global_binding {
 
 /// The table behind `Smalltalk` (`SystemDictionary` has no instance variables).
 pub mod globals_table {
-    /// Array of Symbols; entries beyond [`SIZE`] are `nil`.
+    /// Array of Symbols; entries beyond [`SIZE`] are `nil`. The first [`SIZE`] are sorted by
+    /// name in byte order — the image builder writes them so and the runtime inserts at the
+    /// sorted place —, which the runtime's lookups rely on: a binary search (slice WS-K76). Each
+    /// key is the interned Symbol of its name, one key a name (WS-K76's review). An invariant of
+    /// the table's content, not of its layout.
     pub const KEYS: usize = 0;
     /// Array of [`super::global_binding`] objects parallel to [`KEYS`].
     pub const BINDINGS: usize = 1;

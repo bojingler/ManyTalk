@@ -11,12 +11,12 @@ use mt_compiler::{
     ClassContext, ClassVariable, CompileErrorKind, CompileOptions, DECLARED_BINDINGS_SELECTOR,
     GlobalNames, compile_method_with,
 };
-use mt_syntax::Span;
 use mt_syntax::tonel::{
     ClassDef, ClassKind, ClassSideForm, ClassSideList, ClassVariablesPolicy, DeclaredRule,
     EscapeSchema, ExportProjectionDecl, InstanceShape, MethodDef, TemporariesPolicy, TonelError,
     TonelPackage, WEAK_INSTANCE_VARIABLES_REFUSED, read_corpus, read_roots, unsubclassable_message,
 };
+use mt_syntax::{Span, line_columns};
 
 use mt_core::layout::class_object;
 
@@ -1362,12 +1362,15 @@ impl<'a> Planner<'a> {
             },
         );
         let side = if def.class_side { " class" } else { "" };
-        for warning in found {
-            let (line, column) = method_position(def, warning.span);
+        // The warnings' positions in one pass over the method's source, not one each: a method
+        // of many capturing blocks costs its size once (slice WS-K78).
+        let starts: Vec<usize> = found.iter().map(|warning| warning.span.start).collect();
+        let positions = line_columns(&def.source, &starts);
+        for (warning, (line, column)) in found.into_iter().zip(positions) {
             self.warnings.push(BootError {
                 kind: BootErrorKind::BoundaryCapture,
                 path: path.to_path_buf(),
-                line,
+                line: def.line + line - 1,
                 column,
                 message: format!(
                     "{class_name}{side} >> {}: {}",
@@ -1589,7 +1592,9 @@ impl<'a> Planner<'a> {
 }
 
 /// The file position of a span of a method's source: the method's first line is
-/// `def.line`; on that line the column counts from the start of the pattern.
+/// `def.line`; on that line the column counts from the start of the pattern. Counts from the
+/// source's start: for one position (a compile error); the boundary warnings take theirs in one
+/// pass ([`line_columns`]).
 fn method_position(def: &MethodDef, span: Span) -> (usize, usize) {
     let (line, column) = span.line_column(&def.source);
     (def.line + line - 1, column)

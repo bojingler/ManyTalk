@@ -124,7 +124,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::ast::MethodNode;
-use crate::{ParseError, Span, parse_method};
+use crate::{LineCursor, ParseError, Span, parse_method};
 
 // ----- data model -----------------------------------------------------------------------
 
@@ -2117,9 +2117,15 @@ fn export_projection(outer: &Header<'_>, value: &StonValue) -> Result<ExportProj
 }
 
 /// Parses the method definitions following a class or extension header.
+///
+/// Each method's line is counted on from the previous method's (a [`LineCursor`] over the file),
+/// so the lines of a file's methods cost one pass over it, not one each: counted from the start
+/// for every method, a class file of n methods cost n passes, quadratic in a class's size (the
+/// size audit's finding F18, slice WS-K78).
 fn parse_methods(scanner: &mut Scanner<'_>, class_name: &str) -> Result<Vec<MethodDef>> {
     let mut methods: Vec<MethodDef> = Vec::new();
     let mut seen: BTreeSet<(bool, String)> = BTreeSet::new();
+    let mut lines = LineCursor::new(scanner.text);
     loop {
         scanner.skip_whitespace_and_comments()?;
         if scanner.at_eof() {
@@ -2197,7 +2203,7 @@ fn parse_methods(scanner: &mut Scanner<'_>, class_name: &str) -> Result<Vec<Meth
                 ),
             );
         }
-        let (line, _) = Span::new(pattern_start, pattern_start).line_column(scanner.text);
+        let (line, _) = lines.line_column(pattern_start);
         scanner.pos = body_end + 1;
         methods.push(MethodDef {
             class_side,
@@ -2722,6 +2728,112 @@ Point >> printOn: aStream [
 	^ $[
 ]
 "#;
+
+    /// The method count of WS-K78's forcing tests: large enough that a line count from the
+    /// file's start for each method would scan the file a thousand times over, small enough
+    /// for a debug `cargo test`.
+    const GENERATED_METHODS: usize = 2_000;
+
+    /// The lines `text` ends, counted apart from the reader: CR, LF and CRLF each end one.
+    fn lines_ended(text: &str) -> usize {
+        text.matches('\n').count() + text.matches('\r').count() - text.matches("\r\n").count()
+    }
+
+    /// A generated class file of `count` methods (slice WS-K78) and the line of each method's
+    /// pattern, counted as the text is written. The methods vary in what precedes them —
+    /// metadata, a comment, blank lines ended by LF, CRLF or a lone CR — in their side and in
+    /// their bodies' lengths; `last_body` replaces the last method's body.
+    fn generated_class(count: usize, last_body: Option<&str>) -> (String, Vec<usize>) {
+        let mut text = String::from(
+            "\"A generated class, ü.\"\nClass {\n\t#name : #Big,\n\t#superclass : #Object,\n\t#category : 'Big'\n}\n",
+        );
+        let mut line = 1 + lines_ended(&text);
+        // Appends a piece and answers the line it starts on.
+        let mut push = |text: &mut String, piece: &str| {
+            let starts_on = line;
+            text.push_str(piece);
+            line += lines_ended(piece);
+            starts_on
+        };
+        let mut lines = Vec::with_capacity(count);
+        for i in 0..count {
+            push(&mut text, ["\n", "\r\n", "\r", "\n\n"][i % 4]);
+            if i % 3 == 0 {
+                push(&mut text, "{ #category : #generated }\n");
+            }
+            if i % 11 == 0 {
+                push(&mut text, "\"between the methods,\r\nover two lines\"\n");
+            }
+            let side = if i % 5 == 0 { " class" } else { "" };
+            text.push_str(&format!("Big{side} >> "));
+            lines.push(push(&mut text, &format!("m{i}: é [\n")));
+            match last_body {
+                Some(body) if i + 1 == count => push(&mut text, body),
+                _ => {
+                    for k in 0..i % 4 {
+                        push(&mut text, &format!("\t\"é\" {k} printString.\n"));
+                    }
+                    push(&mut text, &format!("\t^ {i}\n"))
+                }
+            };
+            push(&mut text, "]\n");
+        }
+        (text, lines)
+    }
+
+    #[test]
+    fn the_lines_of_a_large_class_cost_one_pass_over_its_file() {
+        // The size audit's finding F18 (slice WS-K78): each method's line was counted from the
+        // file's start, n methods n passes. The line counting of the whole parse is bounded by
+        // one pass over the file; counted from the start for each method it would be about
+        // GENERATED_METHODS / 2 passes, and this bound fails.
+        let (text, expected) = generated_class(GENERATED_METHODS, None);
+        crate::scans::take();
+        let class = class(&text);
+        let scanned = crate::scans::take();
+        assert_eq!(class.methods.len(), GENERATED_METHODS);
+        assert!(
+            scanned <= text.len(),
+            "the parse's line counting scanned {scanned} bytes of a {}-byte file",
+            text.len()
+        );
+        let lines: Vec<usize> = class.methods.iter().map(|m| m.line).collect();
+        assert_eq!(lines, expected);
+        for index in [0, GENERATED_METHODS / 2, GENERATED_METHODS - 1] {
+            let method = &class.methods[index];
+            assert_eq!(method.selector, format!("m{index}:"));
+            assert_eq!(method.line, expected[index], "method {index}");
+            let at = method.source_offset;
+            assert_eq!(Span::new(at, at).line_column(&text).0, method.line);
+        }
+        // Counted by hand: six header lines, a blank line, the metadata, a two-line comment.
+        assert_eq!(class.methods[0].line, 11);
+    }
+
+    #[test]
+    fn an_error_near_the_end_of_a_large_class_file_has_its_line() {
+        // A syntax error in the last method's body, at its first line.
+        let (text, expected) = generated_class(GENERATED_METHODS, Some("\t^ 1 ) 2\n"));
+        crate::scans::take();
+        let error = class_error(&text);
+        assert!(crate::scans::take() <= 2 * text.len(), "{error}");
+        let last = expected[GENERATED_METHODS - 1];
+        assert_eq!((error.line, error.column), (last + 1, 6), "{error}");
+        // A string that never closes: the scan gives up at the file's end; the error has the
+        // string's line and names the definition's.
+        let (text, expected) = generated_class(GENERATED_METHODS, Some("\t^ 'open\n"));
+        crate::scans::take();
+        let error = class_error(&text);
+        assert!(crate::scans::take() <= 3 * text.len(), "{error}");
+        let last = expected[GENERATED_METHODS - 1];
+        assert_eq!((error.line, error.column), (last + 1, 4), "{error}");
+        assert!(
+            error.message.contains(&format!(
+                "in the body of the method defined at line {last} ("
+            )),
+            "{error}"
+        );
+    }
 
     #[test]
     fn reads_a_value_class_with_every_header_key() {

@@ -219,6 +219,39 @@ pub(crate) fn small(v: i64) -> Oop {
     Oop::small_integer(v).expect("value fits a SmallInteger")
 }
 
+/// The place of the name `name` among the first `size` keys of the globals table's `KEYS`
+/// (`globals_table`), by binary search (slice WS-K76; the size audit's F7): `Ok(i)` where `i` is
+/// the **first** key of those bytes, `Err(i)` where a key of them would go. `KEYS` is sorted by
+/// name in byte order — the image builder writes it so (`mt_boot`'s lowering, from the plan's
+/// sorted names), the insertion of `globalAtPut` and `classBind` puts a key at its sorted place
+/// and the removal of `globalRemove` shifts the rest down — and every key is a Symbol, a byte
+/// object. Byte order is the code-point order of `String >> compare:` (UTF-8 keeps it). Every key
+/// is the interned Symbol of its name, so a name has one key; the search answers the first of a
+/// run of equal names all the same, and `global_index` looks through the run for its key, so
+/// that a table that held two keys of one name (none can since WS-K76's review) still answers
+/// every other name.
+pub(crate) fn globals_search(
+    heap: &Heap,
+    keys: Oop,
+    size: usize,
+    name: &[u8],
+) -> Result<Result<usize, usize>, VmError> {
+    let (mut low, mut high) = (0, size);
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let key = rt_slot(heap, keys, middle)?;
+        if rt_bytes(heap, key)? < name {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    if low < size && rt_bytes(heap, rt_slot(heap, keys, low)?)? == name {
+        return Ok(Ok(low));
+    }
+    Ok(Err(low))
+}
+
 /// Whether `oop` is a Symbol (or String) whose bytes are `name`.
 pub(crate) fn symbol_is(heap: &Heap, oop: Oop, name: &[u8]) -> bool {
     oop.is_reference() && heap.format(oop) == mt_core::Format::Bytes && heap.bytes(oop) == name
@@ -370,7 +403,7 @@ pub fn find_symbol(heap: &Heap, interp: &Interpreter, name: &str) -> Option<Oop>
 }
 
 /// [`find_symbol`] for a name given as bytes.
-fn find_symbol_bytes(heap: &Heap, interp: &Interpreter, name: &[u8]) -> Option<Oop> {
+pub(crate) fn find_symbol_bytes(heap: &Heap, interp: &Interpreter, name: &[u8]) -> Option<Oop> {
     let _symbols = heap.symbols_lock();
     let table = special(heap, interp, special_objects::SYMBOL_TABLE).ok()?;
     if table.is_null() || table == interp.nil {
@@ -551,7 +584,8 @@ impl Interpreter {
         rt_binding_value(&mut mt_authority::Plain, &self.authority, heap, binding).ok()
     }
 
-    /// The binding object of the global `name`, if any.
+    /// The binding object of the global `name`, if any: a binary search of the sorted globals
+    /// table (`globals_search`; slice WS-K76, where it was a scan).
     pub fn global_binding(&self, heap: &Heap, name: &str) -> Option<Oop> {
         let globals = special(heap, self, special_objects::GLOBALS).ok()?;
         if globals.is_null() || globals == self.nil {
@@ -560,9 +594,10 @@ impl Interpreter {
         let keys = rt_slot(heap, globals, globals_table::KEYS).ok()?;
         let bindings = rt_slot(heap, globals, globals_table::BINDINGS).ok()?;
         let size = rt_int(heap, globals, globals_table::SIZE).ok()? as usize;
-        (0..size)
-            .find(|&i| rt_slot(heap, keys, i).is_ok_and(|k| symbol_is(heap, k, name.as_bytes())))
-            .and_then(|i| rt_slot(heap, bindings, i).ok())
+        let i = globals_search(heap, keys, size, name.as_bytes())
+            .ok()?
+            .ok()?;
+        rt_slot(heap, bindings, i).ok()
     }
 
     /// The class index of the global class `name`, if bound to a class object.

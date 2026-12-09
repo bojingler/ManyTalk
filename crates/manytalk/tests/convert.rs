@@ -566,6 +566,14 @@ Savings >> rejected [
 	<expectsBoundaryRejection>
 	^ self spawn: [ balance ]
 ]
+
+{ #category : #examples }
+Savings >> several [
+	| a |
+	a := self spawn: [ balance ].
+	self spawn: [ balance + 1 ].
+	^ self spawn: [ balance + a ]
+]
 ";
 
 #[test]
@@ -588,7 +596,11 @@ fn build_warns_and_lint_reports_boundary_captures() {
     for expected in [
         "Savings.class.st:6:16: boundary-capture: Savings >> naive: the block of #spawn: captures self (through balance); a Savings owned by a process or an actor cannot cross the boundary",
         "Savings.class.st:13:16: boundary-capture: Savings >> counted: the block of #spawn: captures the var cell count without a snapshot",
-        "0 keyword-per-facet plan selectors, 2 boundary captures",
+        // Three warnings of one method, their positions counted in one pass (slice WS-K78).
+        "Savings.class.st:32:19: boundary-capture: Savings >> several: the block of #spawn: captures self",
+        "Savings.class.st:33:14: boundary-capture: Savings >> several: the block of #spawn: captures self",
+        "Savings.class.st:34:16: boundary-capture: Savings >> several: the block of #spawn: captures self",
+        "0 keyword-per-facet plan selectors, 5 boundary captures",
     ] {
         assert!(report.contains(expected), "{expected}\n{report}");
     }
@@ -603,7 +615,7 @@ fn build_warns_and_lint_reports_boundary_captures() {
         "{errors}"
     );
     assert!(
-        stdout(&built).contains("0 errors, 2 warnings"),
+        stdout(&built).contains("0 errors, 5 warnings"),
         "{}",
         stdout(&built)
     );

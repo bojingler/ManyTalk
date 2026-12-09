@@ -111,11 +111,19 @@ Bag >> postCopy [
 ]
 
 { #category : #copying }
-Bag >> deepCopySnapshotIn: copies [
-	"My counts are my own, my postCopy copied them: adopted, deep-copied in place (slice WS-K72,
-	D178); copied first when the caller does not own them (OrderedCollection >>
-	deepCopySnapshotIn:)."
-	counts isOwnedByCaller ifFalse: [ counts := counts copy ].
-	counts deepCopyAdoptedIn: copies.
-	super deepCopySnapshotIn: copies
+Bag >> deepCopyInto: copies [
+	"A Bag recorded in copies before my elements are visited, holding the deep copy of each element
+	with its count, added afresh (D174 (3), D180): a copied element hashes as itself. Each element
+	is asked of copies with its count (DeepCopies >> copyOfMember:occurrences:of:, where a class
+	extension may defer it). The counts are kept in a new dictionary of my counts' own class
+	(species), an IdentityDictionary for a subclass that counts by identity; a subclass's own named
+	slots are copied as slots (deepCopyNamedSlotsAfter:in:)."
+	| copy |
+	copy := self shallowCopy.
+	copies at: self put: copy.
+	copy setCounts: (counts species new: (counts size max: 8)).
+	copy deepCopyNamedSlotsAfter: Bag in: copies.
+	counts keysAndValuesDo: [ :each :count |
+		copy add: (copies copyOfMember: each occurrences: count of: copy) withOccurrences: count ].
+	^ copy
 ]

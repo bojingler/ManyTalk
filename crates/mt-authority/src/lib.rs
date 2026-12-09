@@ -263,7 +263,7 @@ pub mod tm;
 #[cfg(feature = "barrier-stats")]
 pub use barrier::stats as barrier_stats;
 pub use barrier::{
-    AccessFault, Denied, Resolution, Trusted, bytes_in_trusted, bytes_trusted, holds_as_own,
+    AccessFault, Denied, Resolution, Trusted, bytes_in_trusted, bytes_trusted,
     publish_slot_once_trusted, read_binding, read_binding_trusted, read_byte, read_byte_trusted,
     read_bytes, read_owned_trusted, read_shared_location_trusted, read_shared_slot_trusted,
     read_slot, read_slot_resolving, read_slot_trusted, read_unit_trusted, read_word,

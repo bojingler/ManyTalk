@@ -17,10 +17,11 @@ by rejection over as many 32-bit outputs as n - 1 needs; next: n an Array of n n
 I am an ordinary identity object, owned by my creator's region: a draw writes my state, so an
 aborted attempt that drew from me rolls my state back with its other writes (§17.4), and another
 process reaches me only as any owned object (§4.1). Random default is the current process's own
-generator (a local class variable, ADR-021 F.1), made at its first use from Random new — outside a
-transaction, for the entropy —; under manytalk test TestCase seeds it before every test from the
-run's seed (RuntimeDiagnostics seed, --seed, a LargeInteger from 2^62 on, of which seed: takes
-the low 64 bits), so that a test's atRandom and shuffled repeat with it. A process the test forks
+generator (a local class variable, ADR-021 F.1), made at its first use (newDefault) from Random
+new — outside a transaction, for the entropy —; in the process that runs a test under manytalk
+test, a runCase on its stack, from the run's seed instead (RuntimeDiagnostics seed, --seed, a
+LargeInteger from 2^62 on, of which seed: takes the low 64 bits; decision D174 (4)), so that a
+test's atRandom and shuffled repeat with it. A process the test forks
 has a default of its own, made at its first use from Random new, from entropy: inside a
 transaction its first atRandom is refused with Random new, so such a process seeds one first
 (Random seedDefault:) or draws from a generator made outside the transaction. Integer >> atRandom,
@@ -52,14 +53,32 @@ Random class >> seed: anInteger [
 
 { #category : #'default generator' }
 Random class >> default [
-	"The current process's generator, made at its first use from Random new."
-	^ Default ifNil: [ Default := self new ]
+	"The current process's generator, made at its first use (newDefault)."
+	^ Default ifNil: [ Default := self newDefault ]
+]
+
+{ #category : #'default generator' }
+Random class >> newDefault [
+	"The current process's first default generator (decision D174 (4)): seeded from the run's seed
+	where the process runs a test — a runCase on its stack, TestCase's under manytalk test —, so
+	that the test's atRandom and shuffled repeat with the seed; from the operating system's entropy
+	otherwise (Random new). Made at the first use rather than before every test: TestCase's store
+	into the process-local default at the start of every test moved restricted Level 0's
+	schedules from the reference executor's (0.8.1's release gate: seven family tests' traces in
+	the stage-7 differential check), while only the tests that draw from the default use it."
+	| var context |
+	context := thisContext sender.
+	[ context isNil ] whileFalse: [
+		"A block's activation has a CompiledBlock, without a selector: its method's frame follows."
+		((context method respondsTo: #selector) and: [ context method selector == #runCase ])
+			ifTrue: [ ^ self seed: RuntimeDiagnostics seed ].
+		context := context sender ].
+	^ self new
 ]
 
 { #category : #'default generator' }
 Random class >> seedDefault: anInteger [
-	"Give the current process a fresh default generator seeded with anInteger and answer it
-	(TestCase runs every test after Random seedDefault: RuntimeDiagnostics seed)."
+	"Give the current process a fresh default generator seeded with anInteger and answer it."
 	^ Default := self seed: anInteger
 ]
 

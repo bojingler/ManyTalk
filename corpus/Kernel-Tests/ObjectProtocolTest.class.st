@@ -1,10 +1,12 @@
 "The Object, Behavior, BlockClosure and Character selectors slice WS-L1a adds (library audit
-section 7, L1a): Object's tests, ifNotNil:ifNil: and printing; deepCopy (D174 (3)), which copies
-what the caller owns once each, keeping sharing and cycles, and answers values, read-only objects,
-classes and others' objects as themselves, outside a transaction and inside one; the named
+section 7, L1a): Object's tests, ifNotNil:ifNil: and printing; deepCopy (D174 (3), D180), which
+copies the objects of a region it reaches once each, keeping sharing and cycles, and answers
+values, read-only objects, classes and blocks as themselves, outside a transaction and inside one;
+the named
 instance variables; the assertions outside SUnit (AssertionFailure); and the class metadata of
 Behavior and ClassDescription, region 0's, which every caller may read (§28.4). DeepCopyTest holds
-deepCopy's further pins: the hashed collections and the referents the caller does not own."
+deepCopy's further pins: the hashed collections, the referents of other regions and the objects
+answered as themselves."
 Class {
 	#name : #ObjectProtocolTest,
 	#superclass : #TestCase,
@@ -41,7 +43,7 @@ ObjectProtocolTest >> testPrinting [
 ]
 
 { #category : #tests }
-ObjectProtocolTest >> testDeepCopyCopiesWhatTheCallerOwns [
+ObjectProtocolTest >> testDeepCopyCopiesTheCallersObjects [
 	| original copy |
 	original := OrderedCollection with: (OrderedCollection with: 1 with: 2) with: (Set with: 3).
 	copy := original deepCopy.
@@ -83,7 +85,7 @@ ObjectProtocolTest >> testDeepCopyCopiesADictionarysKeysAndValues [
 ]
 
 { #category : #tests }
-ObjectProtocolTest >> testDeepCopyAnswersWhatTheCallerDoesNotOwnAsItself [
+ObjectProtocolTest >> testDeepCopyAnswersValuesReadOnlyObjectsClassesAndBlocksAsThemselves [
 	| point literal holder copy |
 	point := 3 @ 4.
 	literal := #(1 2).
@@ -98,8 +100,11 @@ ObjectProtocolTest >> testDeepCopyAnswersWhatTheCallerDoesNotOwnAsItself [
 	self assert: (copy at: 2) == literal.
 	self assert: (copy at: 3) == (holder at: 3).
 	self assert: (copy at: 4) == point.
-	self deny: OrderedCollection new isOwnedByCaller not.
-	self deny: Object isOwnedByCaller
+	self assert: OrderedCollection new basicIsInRegion.
+	self deny: Object basicIsInRegion.
+	self deny: literal basicIsInRegion.
+	self deny: point basicIsInRegion.
+	self deny: 3 basicIsInRegion
 ]
 
 { #category : #tests }

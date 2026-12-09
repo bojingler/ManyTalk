@@ -1128,3 +1128,29 @@ fn a_data_directory_is_held_by_one_process_at_a_time() {
     );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
+
+#[test]
+fn the_class_list_primitive_answers_a_class_bound_at_run_time() {
+    // Slice WS-K76 (the size audit's F17) and its review: the runtime's list of the linked
+    // classes, read through the primitive's own selector (`SystemDictionaryTest >>
+    // runtimeClassList`, nil where the primitive fails, so the walk `allClasses` falls back to
+    // cannot pass for it), leaves out a class declared but not bound — it links nothing — and
+    // holds it once `primBind` publishes it, which moves the code-modification epoch alone; and
+    // `linkedClassNamed`'s primitive finds it. `allClasses` answers the same list.
+    let Some(image) = kernel("class-list") else {
+        return;
+    };
+    expect(
+        &image,
+        "| probe before class declared bound named | probe := SystemDictionaryTest new. \
+         before := probe runtimeClassList. \
+         class := Behavior primDefine: { #name -> #WsK76BoundAtRunTime. \
+         #superclass -> #IdentityObject. #category -> #'Kernel-Tests'. \
+         #package -> #'Kernel-Tests' }. \
+         class privateSealDefined. declared := probe runtimeClassList. class primBind. \
+         bound := probe runtimeClassList. named := probe runtimeClassNamed: #WsK76BoundAtRunTime. \
+         { before isNil. before includes: class. declared includes: class. bound includes: class. \
+         bound size - before size. named == class. Smalltalk allClasses = bound }",
+        "#(false false false true 1 true true)",
+    );
+}

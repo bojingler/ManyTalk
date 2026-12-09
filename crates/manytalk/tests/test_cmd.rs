@@ -467,3 +467,575 @@ fn a_runs_scratch_data_directory_is_granted_and_removed_at_its_end() {
     );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
+
+/// The probe project of the next tests (slice WS-K77): test classes run in name order, each test
+/// leaving what the runner must keep from the next, or checking that nothing of an earlier one
+/// lives or failed — a process named `probeLeftover`, an active turn of the actor `probeSpinner`,
+/// a class bound, a turn's own Task, a turn that spins beside a test's step budget, a grandchild
+/// whose creator settled.
+const PROBE_FILES: [(&str, &str); 9] = [
+    (
+        "project.st",
+        r#"Project { #name : 'Probe', #sources : 'st' }
+"#,
+    ),
+    (
+        "st/Probe/package.st",
+        r#""The test runner's leftover probes (slice WS-K77)."
+Package { #name : #Probe, #requires : [ #SUnit, #System, #'Kernel-Actors', #'Kernel-Concurrency', #'Kernel-Processes', #'Kernel-Objects', #'Kernel-Structured' ] }
+"#,
+    ),
+    (
+        "st/Probe/ProbeSpinner.class.st",
+        r#""An actor whose spin turn never ends."
+Class {
+	#name : #ProbeSpinner,
+	#superclass : #IdentityObject,
+	#category : 'Probe'
+}
+
+{ #category : #turns }
+ProbeSpinner >> spin [
+	[ true ] whileTrue
+]
+"#,
+    ),
+    (
+        "st/Probe/ProbeWorker.class.st",
+        r#""An actor whose work turn awaits a child Task."
+Class {
+	#name : #ProbeWorker,
+	#superclass : #IdentityObject,
+	#category : 'Probe'
+}
+
+{ #category : #turns }
+ProbeWorker >> work [
+	^ (Task execute: [ | var n | Processor activeProcess name: 'probeWorkerTask'. n := 0. 1 to: 200000 do: [ :k | n := n + 1 ]. n ]) value
+]
+"#,
+    ),
+    (
+        "st/Probe/LeftoverProbeTest.class.st",
+        r#""What one test leaves, and the next finding none of it."
+Class {
+	#name : #LeftoverProbeTest,
+	#superclass : #TestCase,
+	#category : 'Probe'
+}
+
+{ #category : #helpers }
+LeftoverProbeTest >> deny: aBlock unlessFresh: aString [
+	self deny: aBlock value description: aString
+]
+
+{ #category : #helpers }
+LeftoverProbeTest >> leftoverIs: aSymbol [
+	^ RuntimeDiagnostics processes anySatisfy: [ :each | (each at: 2) = 'probeLeftover' and: [ (each at: 4) == aSymbol ] ]
+]
+
+{ #category : #helpers }
+LeftoverProbeTest >> leftoverLives [
+	^ #(#runnable #running #waiting) anySatisfy: [ :each | self leftoverIs: each ]
+]
+
+{ #category : #helpers }
+LeftoverProbeTest >> awaitTheLeftover [
+	"Until the child parked at its checkpoint: one cancelled before it ran would never run."
+	[ self leftoverIs: #waiting ] whileFalse: [ Processor yield ]
+]
+
+{ #category : #helpers }
+LeftoverProbeTest >> spinnerTurns [
+	^ RuntimeDiagnostics actors anySatisfy: [ :each | (each at: 1) = 'probeSpinner' and: [ (each at: 3) notNil ] ]
+]
+
+{ #category : #tests }
+LeftoverProbeTest >> test1EndsAtItsLimitBesideAChildIgnoringItsCancellation [
+	Task execute: [ Processor activeProcess name: 'probeLeftover'. [ Checkpoint await: #probeNeverReached ] ensure: [ [ true ] whileTrue ] ].
+	Checkpoint await: #probeNeverReachedEither
+]
+
+{ #category : #tests }
+LeftoverProbeTest >> test2FindsNoLeftover [
+	self deny: [ self leftoverLives ] unlessFresh: 'a process of test1 lives'
+]
+
+{ #category : #tests }
+LeftoverProbeTest >> test3PassesLeavingALiveChild [
+	Task execute: [ Processor activeProcess name: 'probeLeftover'. Checkpoint await: #probeNeverReached ].
+	self awaitTheLeftover
+]
+
+{ #category : #tests }
+LeftoverProbeTest >> test4FindsNoLeftover [
+	self deny: [ self leftoverLives ] unlessFresh: 'a process of test3 lives'
+]
+
+{ #category : #tests }
+LeftoverProbeTest >> test5PassesLeavingAChildIgnoringItsCancellation [
+	Task execute: [ Processor activeProcess name: 'probeLeftover'. [ Checkpoint await: #probeNeverReached ] ensure: [ [ true ] whileTrue ] ].
+	self awaitTheLeftover
+]
+
+{ #category : #tests }
+LeftoverProbeTest >> test6FindsNoLeftover [
+	self deny: [ self leftoverLives ] unlessFresh: 'a process of test5 lives'
+]
+
+{ #category : #tests }
+LeftoverProbeTest >> test7PassesLeavingATurnThatNeverEnds [
+	(Actor spawn: ProbeSpinner with: (ActorSpec named: 'probeSpinner')) reference send: #spin
+]
+
+{ #category : #tests }
+LeftoverProbeTest >> test8AwaitsTheEndOfEverySpinningTurn [
+	"Ends at its limit while test7's turn spins: a knock-on, run once more in a fresh session."
+	[ self spinnerTurns ] whileTrue: [ Processor yield ]
+]
+"#,
+    ),
+    (
+        "st/Probe/KnockOnProbeTest.class.st",
+        r#""A passing test binds a class (a SystemChangeNotifier turn follows); the next test's assertion fails because the class is there: its own failure, never a knock-on."
+Class {
+	#name : #KnockOnProbeTest,
+	#superclass : #TestCase,
+	#category : 'Probe'
+}
+
+{ #category : #tests }
+KnockOnProbeTest >> test1BindsAClass [
+	| class |
+	class := Behavior primDefine: { #name -> #ProbeLeakedClass. #superclass -> #IdentityObject. #category -> #Probe }.
+	class privateSealDefined.
+	class primBind
+]
+
+{ #category : #tests }
+KnockOnProbeTest >> test2FindsNoLeakedClass [
+	self deny: (Smalltalk includesKey: #ProbeLeakedClass) description: 'test1 leaked its class'
+]
+"#,
+    ),
+    (
+        "st/Probe/HalfTurnProbeTest.class.st",
+        r#""A passing test leaves an actor's turn awaiting a Task the turn began; the next test finds the turn ended without a failure: the runner never cancels what a turn began."
+Class {
+	#name : #HalfTurnProbeTest,
+	#superclass : #TestCase,
+	#category : 'Probe'
+}
+
+{ #category : #helpers }
+HalfTurnProbeTest >> workerRecord [
+	^ RuntimeDiagnostics actors detect: [ :each | (each at: 1) = 'probeWorker' ] ifNone: [ nil ]
+]
+
+{ #category : #helpers }
+HalfTurnProbeTest >> workerTurnEnded [
+	| record |
+	record := self workerRecord.
+	^ record notNil and: [ (record at: 3) isNil and: [ (record at: 7) >= 1 ] ]
+]
+
+{ #category : #tests }
+HalfTurnProbeTest >> test1LeavesAWorkingTurn [
+	"Ends once it sees the turn's Task run; or once the turn has ended, when the Task ran to its end before this process looked (a busy machine under the parallel executor)."
+	(Actor spawn: ProbeWorker with: (ActorSpec named: 'probeWorker')) reference send: #work.
+	[ (RuntimeDiagnostics processes anySatisfy: [ :each | (each at: 2) = 'probeWorkerTask' and: [ (each at: 4) ~~ #terminal ] ]) or: [ self workerTurnEnded ] ] whileFalse: [ Processor yield ]
+]
+
+{ #category : #tests }
+HalfTurnProbeTest >> test2TheTurnDidNotFail [
+	| var record |
+	record := self workerRecord.
+	self assert: record notNil description: 'no worker'.
+	[ (record := self workerRecord) notNil and: [ (record at: 3) notNil ] ] whileTrue: [ Processor yield ].
+	self assert: (record at: 8) = 0 description: 'the worker turn failed: ', (record at: 8) printString, ' failure(s)'
+]
+"#,
+    ),
+    (
+        "st/Probe/BudgetProbeTest.class.st",
+        r#""A passing test leaves an actor's turn that spins; the next test's work fits its step budget, which counts its own steps, never the turn's."
+Class {
+	#name : #BudgetProbeTest,
+	#superclass : #TestCase,
+	#category : 'Probe'
+}
+
+{ #category : #tests }
+BudgetProbeTest >> test1LeavesASpinningTurn [
+	(Actor spawn: ProbeSpinner with: (ActorSpec named: 'budgetSpinner')) reference send: #spin
+]
+
+{ #category : #tests }
+BudgetProbeTest >> test2WorksWithinItsBudget [
+	| var n |
+	n := 0.
+	1 to: 100000 do: [ :k | n := n + 1 ].
+	self assert: n = 100000
+]
+"#,
+    ),
+    (
+        "st/Probe/OrphanProbeTest.class.st",
+        r#""A test whose child begins a grandchild and settles; the next test finds no grandchild."
+Class {
+	#name : #OrphanProbeTest,
+	#superclass : #TestCase,
+	#category : 'Probe'
+}
+
+{ #category : #helpers }
+OrphanProbeTest >> state: aName [
+	| row |
+	row := RuntimeDiagnostics processes detect: [ :each | (each at: 2) = aName ] ifNone: [ nil ].
+	^ row isNil ifTrue: [ #absent ] ifFalse: [ row at: 4 ]
+]
+
+{ #category : #helpers }
+OrphanProbeTest >> grandchildLives [
+	^ #(#runnable #running #waiting) includes: (self state: 'probeGrandchild')
+]
+
+{ #category : #tests }
+OrphanProbeTest >> test1LeavesAGrandchildOfASettledTask [
+	Task execute: [ Processor activeProcess name: 'probeMiddle'. Task execute: [ Processor activeProcess name: 'probeGrandchild'. Checkpoint await: #probeNeverReached ]. #done ].
+	[ (self state: 'probeGrandchild') == #waiting and: [ #(#terminal #absent) includes: (self state: 'probeMiddle') ] ] whileFalse: [ Processor yield ]
+]
+
+{ #category : #tests }
+OrphanProbeTest >> test2FindsNoGrandchild [
+	self deny: self grandchildLives description: 'the grandchild of test1 lives'
+]
+
+{ #category : #tests }
+OrphanProbeTest >> test3LeavesAGrandchildOfAFinishedFuture [
+	| f |
+	f := [ Processor activeProcess name: 'probeMiddle2'. Task execute: [ Processor activeProcess name: 'probeGrandchild'. Checkpoint await: #probeNeverReached ]. 3 ] future.
+	self assert: 3 equals: f value.
+	[ (self state: 'probeGrandchild') == #waiting and: [ #(#terminal #absent) includes: (self state: 'probeMiddle2') ] ] whileFalse: [ Processor yield ]
+]
+
+{ #category : #tests }
+OrphanProbeTest >> test4FindsNoGrandchild [
+	self deny: self grandchildLives description: 'the grandchild of test3 lives'
+]
+
+{ #category : #tests }
+OrphanProbeTest >> test5LeavesATaskOfAScopeFork [
+	TaskScope run: [ :scope | scope fork: [ Processor activeProcess name: 'probeFork'. Task execute: [ Processor activeProcess name: 'probeGrandchild'. Checkpoint await: #probeNeverReached ]. 1 ] ].
+	[ (self state: 'probeGrandchild') == #waiting ] whileFalse: [ Processor yield ]
+]
+
+{ #category : #tests }
+OrphanProbeTest >> test6FindsNoGrandchild [
+	self deny: self grandchildLives description: 'the grandchild of test5 lives'
+]
+
+{ #category : #tests }
+OrphanProbeTest >> test7LeavesATaskOfAParallelCallback [
+	#(1 2 3 4) parallelCollect: [ :k | k = 1 ifTrue: [ Task execute: [ Processor activeProcess name: 'probeGrandchild'. Checkpoint await: #probeNeverReached ] ]. k ].
+	[ (self state: 'probeGrandchild') == #waiting ] whileFalse: [ Processor yield ]
+]
+
+{ #category : #tests }
+OrphanProbeTest >> test8FindsNoGrandchild [
+	self deny: self grandchildLives description: 'the grandchild of test7 lives'
+]
+"#,
+    ),
+];
+
+/// Writes the probe project into a temporary directory and builds its image: the project's
+/// directory and the image, `None` without a corpus.
+fn probe_image(name: &str) -> Option<(PathBuf, PathBuf)> {
+    let Some(kernel) = repo_root().join("corpus").canonicalize().ok() else {
+        println!("skipped: no corpus directory");
+        return None;
+    };
+    let project = std::env::temp_dir().join(format!("manytalk-test-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&project);
+    for (path, contents) in PROBE_FILES {
+        let path = project.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
+    let built = manytalk(&["build", "--project", p, "--kernel", k]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    let image = project.join("build/Probe.mtimage");
+    Some((project, image))
+}
+
+/// The executors the probes run under: the reference one, `--parallel` and `--workers 2`.
+const EXECUTORS: [&[&str]; 3] = [&[], &["--parallel"], &["--workers", "2"]];
+
+/// `manytalk test` of the probe image under `executor`, `filter` and `--timeout timeout`, with
+/// `env` set: its output, its standard output and a context for assertions.
+fn probe_run(
+    image: &Path,
+    filter: &str,
+    timeout: &str,
+    executor: &[&str],
+    env: &[(&str, &str)],
+    extra: &[&str],
+) -> (Output, String, String) {
+    let output = common::manytalk_command()
+        .envs(env.iter().copied())
+        .args(
+            [
+                &[
+                    "test",
+                    "--image",
+                    image.to_str().unwrap(),
+                    "--timeout",
+                    timeout,
+                    "--filter",
+                    filter,
+                ][..],
+                executor,
+                extra,
+            ]
+            .concat(),
+        )
+        .output()
+        .expect("the manytalk binary runs");
+    let out = stdout(&output);
+    let context = format!("{executor:?}\n{out}\n{}", stderr(&output));
+    (output, out, context)
+}
+
+/// The line of `test` in `out`.
+fn line_of(out: &str, test: &str, context: &str) -> String {
+    out.lines()
+        .find(|l| l.contains(test))
+        .unwrap_or_else(|| panic!("no line of {test}:\n{context}"))
+        .to_string()
+}
+
+#[test]
+fn what_a_test_leaves_never_reaches_the_next() {
+    // Slice WS-K77 (the size-sensitivity audit's F19). test1 ends at its limit beside a child
+    // whose cancellation never ends (its `ensure:` block loops); test3 passes leaving a child that
+    // accepts its cancellation; test5 passes leaving one that does not; test7 passes leaving an
+    // actor's turn that never ends, which the runner neither waits for nor cancels (ADR-022 J row
+    // 8; D40, question 8). Under either executor test2, test4 and test6 find no process of an
+    // earlier test: the leftovers of test1 and test5 ended with their session and the next tests
+    // ran in a fresh one, both named in the report; test3's child was cancelled after it passed.
+    // test8 waits for every spinning turn to end, so its first run ends at its limit beside
+    // test7's turn: a knock-on, run once more in a fresh session, where it passes, both runs
+    // reported. Before the slice test2, test4, test6 and test8 failed.
+    let Some((project, image)) = probe_image("probe-leftovers") else {
+        return;
+    };
+    let results = project.join("results.json");
+    let coverage = ["--coverage", "-o", results.to_str().unwrap()];
+    for executor in [&["--workers", "2"][..], &[][..]] {
+        let (output, out, context) =
+            probe_run(&image, "LeftoverProbeTest", "1", executor, &[], &coverage);
+        assert_eq!(output.status.code(), Some(1), "{context}");
+        let line = |test: &str| line_of(&out, &format!("LeftoverProbeTest>>{test}"), &context);
+        // The line shows the message's first line (a deadlock's report may hold several); the
+        // results entry holds all of it.
+        let first = line("test1");
+        assert!(first.contains(" ... ERROR: [seed 1] "), "{first}");
+        for test in ["test2", "test3", "test4", "test5", "test6", "test7"] {
+            assert!(line(test).ends_with(" ... ok"), "{context}");
+        }
+        let knock = line("test8");
+        assert!(
+            knock.contains(" ... ok [a knock-on beside an active turn of 'probeSpinner' (process ")
+                && knock.contains(
+                    ") left by Probe.LeftoverProbeTest>>test7PassesLeavingATurnThatNeverEnds, \
+                     rerun in a fresh session; first run ERROR: [seed 1] timeout after 1 s ("
+                ),
+            "{knock}"
+        );
+        assert!(
+            out.contains("8 tests: 7 passed, 0 failed, 1 errors"),
+            "{context}"
+        );
+        assert!(out.contains("fresh sessions: 3 — "), "{context}");
+        for after in [
+            "  after Probe.LeftoverProbeTest>>test1EndsAtItsLimitBesideAChildIgnoringItsCancellation [seed 1]: process ",
+            "  after Probe.LeftoverProbeTest>>test5PassesLeavingAChildIgnoringItsCancellation [seed 1]: process ",
+            "  after the first run of Probe.LeftoverProbeTest>>test8AwaitsTheEndOfEverySpinningTurn \
+             [seed 1], a knock-on: an active turn of 'probeSpinner' (process ",
+        ] {
+            assert!(out.contains(after), "{after}\n{context}");
+        }
+        assert!(
+            out.contains("knock-ons: 1 test(s) failed while"),
+            "{context}"
+        );
+        assert!(!out.contains("slow at size"), "{context}");
+        // The results file: the leftovers, the knock-on's first run beside its rerun's outcome.
+        let json = std::fs::read_to_string(&results).unwrap();
+        assert!(json.contains("\"leftovers\": 1"), "{json}");
+        assert!(
+            json.contains("; after seed 1 1 of what it began still lived when cancelled (process ")
+                && json.contains(
+                    "): the remaining seeds were not run and the next tests ran in a fresh session"
+                ),
+            "{json}"
+        );
+        assert!(
+            json.contains("\"status\": \"passed\"")
+                && json.contains("\"knock_on_of\": \"Probe.LeftoverProbeTest>>test7PassesLeavingATurnThatNeverEnds\"")
+                && json.contains("\"knock_on_status\": \"error\""),
+            "{json}"
+        );
+        assert!(!json.contains("limits_scale"), "{json}");
+    }
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn a_failure_beside_what_an_earlier_test_left_is_the_tests_own() {
+    // Slice WS-K77, the review of a7ea1b0d: test1 passes binding a class, which leaves a
+    // `SystemChangeNotifier` turn; test2's assertion fails because the class is there. An
+    // assertion names no leftover and ends at no limit, so it is test2's own failure, never a
+    // knock-on run again in a fresh session (where it would pass), under every executor; a soak
+    // keeps every failing seed.
+    let Some((project, image)) = probe_image("probe-knock") else {
+        return;
+    };
+    let results = project.join("results.json");
+    for executor in EXECUTORS {
+        let soak = [
+            "--seeds",
+            "1..2",
+            "--coverage",
+            "-o",
+            results.to_str().unwrap(),
+        ];
+        for seeds in [&[][..], &soak[..]] {
+            let (output, out, context) =
+                probe_run(&image, "KnockOnProbeTest", "10", executor, &[], seeds);
+            assert_eq!(output.status.code(), Some(1), "{context}");
+            assert!(
+                line_of(&out, "test1BindsAClass", &context).contains(" ... ok"),
+                "{context}"
+            );
+            let failed = line_of(&out, "test2FindsNoLeakedClass", &context);
+            assert!(
+                failed.contains(" ... FAIL: [seed 1] test1 leaked its class"),
+                "{context}"
+            );
+            assert!(
+                out.contains("2 tests: 1 passed, 1 failed, 0 errors"),
+                "{context}"
+            );
+            assert!(!out.contains("knock-on"), "{context}");
+        }
+        let json = std::fs::read_to_string(&results).unwrap();
+        assert!(json.contains("\"failed_seeds\": [1, 2]"), "{json}");
+    }
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn what_an_actors_turn_began_is_never_cancelled() {
+    // Slice WS-K77, the review of a7ea1b0d: test1 passes leaving an actor's turn that awaits a
+    // Task the turn began. The runner cancels only what the test's process began (its creator
+    // chain), so the turn completes and test2 finds no failure of it, under every executor.
+    // Cancelling every child begun after the test made the turn fail (`ProducerCancelled`).
+    // test1 also ends once the turn has ended: under the parallel executor on a busy machine the
+    // Task can run to its end before test1 looks, and test1 waited for it to its time limit
+    // (0.8.1's release gate).
+    let Some((project, image)) = probe_image("probe-turn") else {
+        return;
+    };
+    for executor in EXECUTORS {
+        let (output, out, context) =
+            probe_run(&image, "HalfTurnProbeTest", "30", executor, &[], &[]);
+        assert_eq!(output.status.code(), Some(0), "{context}");
+        assert!(
+            out.contains("2 tests: 2 passed, 0 failed, 0 errors"),
+            "{context}"
+        );
+        assert!(
+            !out.contains("fresh sessions") && !out.contains("knock-on"),
+            "{context}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn a_tests_step_budget_counts_none_of_an_earlier_tests_steps() {
+    // Slice WS-K77, the review of a7ea1b0d: test1 passes leaving an actor's turn that spins
+    // (never cancelled: D40); test2's own work takes about 1.35 million steps, its budget 2
+    // million (`MANYTALK_TEST_STEP_BUDGET`). Under the reference executor the turn takes about as
+    // many steps beside it; a budget counting every step ends test2's first run, a knock-on, where
+    // a budget counting its own passes it at once.
+    let Some((project, image)) = probe_image("probe-budget") else {
+        return;
+    };
+    let (output, out, context) = probe_run(
+        &image,
+        "BudgetProbeTest",
+        "60",
+        &[],
+        &[("MANYTALK_TEST_STEP_BUDGET", "2000000")],
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(0), "{context}");
+    assert!(
+        stderr(&output).contains(
+            "MANYTALK_TEST_STEP_BUDGET=2000000: the step budget at scale 1 is 2000000 steps"
+        ),
+        "the knob is never silent:\n{context}"
+    );
+    assert!(
+        line_of(&out, "test2WorksWithinItsBudget", &context).ends_with(" ... ok"),
+        "{context}"
+    );
+    assert!(!out.contains("knock-on"), "{context}");
+    // The knob's floor: alone, a budget below test2's own steps ends it.
+    let (output, out, context) = probe_run(
+        &image,
+        "BudgetProbeTest>>test2",
+        "60",
+        &[],
+        &[("MANYTALK_TEST_STEP_BUDGET", "1000000")],
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(1), "{context}");
+    assert!(
+        out.contains(" ... ERROR: [seed 1] step budget exhausted"),
+        "{context}"
+    );
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn what_a_test_began_is_cancelled_however_many_creators_settled() {
+    // Slice WS-K77, the review of 669bff7e: test1 begins a Task that begins a grandchild and
+    // settles; test3 a grandchild inside a completed `future`; test5 one inside a scope's fork;
+    // test7 a Task inside a `parallelCollect:` callback, whose invocation a driver materialises
+    // with a pid-0 anchor as creator (the review of 2ff8068d). Each grandchild's record carries
+    // the test's process as its origin (`Process::origin`, copied at creation; an invocation
+    // takes its operation's, recorded at admission), so the runner cancels it after its test
+    // passed, its creator's record freed or not, and test2, test4, test6 and test8 find none,
+    // under every executor. A walk of the live records' creators missed the first three.
+    let Some((project, image)) = probe_image("probe-orphan") else {
+        return;
+    };
+    for executor in EXECUTORS {
+        let (output, out, context) = probe_run(&image, "OrphanProbeTest", "10", executor, &[], &[]);
+        assert_eq!(output.status.code(), Some(0), "{context}");
+        assert!(
+            out.contains("8 tests: 8 passed, 0 failed, 0 errors"),
+            "{context}"
+        );
+        assert!(
+            !out.contains("fresh sessions") && !out.contains("knock-on"),
+            "{context}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&project);
+}

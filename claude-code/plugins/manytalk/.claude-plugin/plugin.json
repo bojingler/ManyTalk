@@ -1,7 +1,7 @@
 {
   "name": "manytalk",
   "displayName": "ManyTalk",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Develop ManyTalk applications with a live image: the image's MCP server (manytalk mcp over stdio, one image per application project) and skills for the workflow, the language, concurrency, testing, diagnostics and converting classic Smalltalk.",
   "author": {
     "name": "ManyTalk"

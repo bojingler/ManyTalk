@@ -7,8 +7,9 @@
 # the administrator's decision D94, question 11), of the sliding compaction's release, 0.5.0
 # (ADR-034 E.4, F.3; slices WS-RC1 and WS-RCH), of stage C's release, 0.6.0 (ADR-033 G.8, H.3;
 # the administrator's decisions D136 and D148; slices WS-FC4 and WS-FCH), of MCP's own release,
-# 0.7.0 (ADR-035 I; the administrator's decisions D136, question 4, and D153; slice WS-MCH), and of
-# the JIT's release, 0.8.0 (ADR-036 F; the administrator's decision D164 (2); slice WS-J5a) —,
+# 0.7.0 (ADR-035 I; the administrator's decisions D136, question 4, and D153; slice WS-MCH), of
+# the JIT's release, 0.8.0 (ADR-036 F; the administrator's decision D164 (2); slice WS-J5a), and
+# of the 0.8 series' patch release, 0.8.1 (the administrator's decision D181; slice WS-R081) —,
 # derived from scripts/stage6-gate.sh:
 #
 #   scripts/release-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]
@@ -100,8 +101,8 @@
 #      the tests whose allocation depends on time or settings) and the fixpoint; tools/gc_checks.py
 #      determinism, C.3's test over the interleaving rows' reference seeds 1..300 at one thread
 #      twice, at the cores less one and under the count-up, under the heap rule (with
-#      MANYTALK_GC_STRESS=1000) and under a fixed heap 3 MiB above the image (--heap-fixed, 20M
-#      for 0.6.0's; 16M until slice WS-FC2b); and an oversubscription soak, the
+#      MANYTALK_GC_STRESS=1000) and under a fixed heap 3 MiB above the image (--heap-fixed in
+#      KiB, 21722K for 0.8.1's; 16M until slice WS-FC2b); and an oversubscription soak, the
 #      stage-6 soak's selection under the parallel executor and GC stress at twice the logical
 #      processors' copy threads over seeds 1..min(N, 100). Every copy count of 1d has its copy
 #      threads with the heap (MANYTALK_GC_EAGER=1). The model check of the copy (copy_model.rs)
@@ -161,12 +162,12 @@
 #      line's round trips over the WebSocket;
 #   7. scripts/check.sh (fmt, build, test, clippy, doc, lint, the matrix with the statement's
 #      check, docs_check.py, cli_doc_check.py, web/embed.py --check, the tools' tests);
-#   8. the version: the release's version, 0.8.0 — the JIT's release, the JIT on by default under
-#      the parallel executor (ADR-036 F, the administrator's decision D164 (2); 0.7.0 before it,
-#      ADR-035 I, 0.6.0, ADR-033 H.3, and 0.5.0, ADR-034 F.3) —, is the workspace version of
+#   8. the version: the release's version, 0.8.1 — the 0.8 series' patch release (the
+#      administrator's decision D181; 0.8.0 before it, the JIT's release, ADR-036 F and D164 (2),
+#      0.7.0, ADR-035 I, 0.6.0, ADR-033 H.3, and 0.5.0, ADR-034 F.3) —, is the workspace version of
 #      Cargo.toml, manytalk --version prints it with the three format versions, and CHANGELOG.md has
-#      its "## [0.8.0]" heading — failing until the round sets the version and cuts the section
-#      (ADR-021 G.6; ADR-036 F), as J.1 intends;
+#      its "## [0.8.1]" heading — failing until the round sets the version and cuts the section
+#      (ADR-021 G.6; ADR-036 F; D181), as J.1 intends;
 #   9. the archive (G.1): scripts/package.sh --out DIR/package --no-build — the archive of step 0's
 #      binary, its SHA-256 beside it, and its smoke test inside the script (unpacked, ./manytalk
 #      --version, ./manytalk run --eval '3 + 4' with the image found next to the executable,
@@ -292,28 +293,30 @@ if [[ -n $windows ]]; then
     if command -v cygpath > /dev/null 2>&1; then out_abs=$(cygpath -m "$out_abs"); fi
 fi
 image=$out_abs/kernel.mtimage
-# C.3's determinism test under a fixed heap (step 1d; slice WS-FC2b): the image's bytes rounded up
-# to a MiB and 3 MiB above, so that every run collects whatever the corpus's size — the heap lands
-# 3 to 4 MiB above the image's bytes, one or two collections a seed of the interleaving rows (two
-# at 20M on 0.6.0's kernel image of 17 509 344 bytes, as 16M gave on 0.5.0's; one at 21M and
-# 22M). A constant falls behind the corpus (16M is below 0.6.0's image, every run refused at its
-# load) or, larger, lets no collection fall (24M and 32M: none in seeds 1..10, which
-# tools/gc_checks.py refuses as an empty comparison). Read when step 1d runs, after step 0 built
-# the image. Where the image cannot be read the size falls back, silently, to a 17 MiB image's,
-# 20M: a dry run, which builds nothing, always lists that fallback.
+# C.3's determinism test under a fixed heap (step 1d; slice WS-FC2b): the image's bytes in KiB and
+# 3 MiB above, so that every run collects whatever the corpus's size — one or two collections a
+# seed of the interleaving rows (two at 20M on 0.6.0's kernel image of 17 509 344 bytes, as 16M
+# gave on 0.5.0's; one at 21722K on 0.8.1's of 19 098 512). Until 0.8.1 the bytes were rounded up
+# to a MiB first, which put the heap 3 to 4 MiB above the image: at 0.8.1's, 22M, 3.79 MiB above,
+# no collection fell in any seed (the release gate's run on the candidate), at 21M one. A constant
+# falls behind the corpus (16M is below 0.6.0's image, every run refused at its load) or, larger,
+# lets no collection fall (24M and 32M on 0.6.0's: none in seeds 1..10), which tools/gc_checks.py
+# refuses as an empty comparison. Read when step 1d runs, after step 0 built the image. Where the
+# image cannot be read the size falls back, silently, to a 17 MiB image's, 20480K: a dry run,
+# which builds nothing, always lists that fallback.
 gc_fixed_heap() {
     local bytes
     if [[ -f $image ]]; then bytes=$(wc -c < "$image"); else bytes=$((17 * 1048576)); fi
-    echo "$(( (bytes + 1048575) / 1048576 + 3 ))M"
+    echo "$(( bytes / 1024 + 3072 ))K"
 }
 release=./target/release/manytalk
 fi_release=./target/fi/release/manytalk
 oracle_release=./target/oracle/release/manytalk
 # The verifying binary (slice WS-FC4): scripts/check.sh's, in its target directory.
 verify_release=./target/barrier-verify/release/manytalk
-# The release this gate admits: the JIT's release, 0.8.0 (ADR-036 F; ADR-026 Found 7; the
-# administrator's decision D164 (2)); step 8 expects it of Cargo.toml, the binary and the CHANGELOG.
-release_version=0.8.0
+# The release this gate admits: the 0.8 series' patch release, 0.8.1 (ADR-036 F; ADR-026 Found 7;
+# the administrator's decision D181); step 8 expects it of Cargo.toml, the binary and the CHANGELOG.
+release_version=0.8.1
 
 # Step 1d's selections (ADR-032 G.4). The determinism test's: the stage gates' interleaving rows,
 # scripts/stage6-gate.sh's interleaving_filters verbatim (C.3's test of slices WS-R1P.1, WS-R1P.3
@@ -364,7 +367,12 @@ gc_soak_filters=(
 # testALegacyCancelEndsItsExchangeWithoutAWord polls serveSlice with a 10 ms sleep (proved), and
 # testALegacySessionAnswersTheEndpointsElicitationByAPost, placed there by the collection counts
 # (not proved); without the class every run agreed over every collection on the release machine
-# (the oracle, 1 and 15 threads, the region on and off).
+# (the oracle, 1 and 15 threads, the region on and off). Since 0.8.1's gate also
+# Kernel-Tests.RandomTest>>testNewDrawsFromTheSystemsEntropy (slice WS-L1a): Random new seeds from
+# 8 bytes of the operating system's entropy, so what it allocates differs from run to run — with
+# it the oracle's two runs parted at collection 1117 of 1 509 (8 words) in three of the four
+# aligned suites; without it every run agreed over every collection, three times (the oracle, 1
+# and 15 threads, the region on).
 gc_aligned_excluded=(
     --exclude 'Kernel-Compiler-Tests.MethodCompilerTest>>testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime'
     --exclude 'Kernel-Compiler-Tests.ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength'
@@ -372,6 +380,7 @@ gc_aligned_excluded=(
     --exclude Web-Server.HttpServerTest --exclude Web-Tools.ToolSessionTest
     --exclude Mcp-Server.McpEndpointTest --exclude Mcp-Server.McpHttpTest
     --exclude 'Kernel-Tests.InspectorPrimitivesTest>>testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange'
+    --exclude 'Kernel-Tests.RandomTest>>testNewDrawsFromTheSystemsEntropy'
 )
 # The oversubscription soak's seeds: the stage gates' N up to 100 (a rehearsal's N below it).
 gc_soak_seeds=$(( seeds < 100 ? seeds : 100 ))
@@ -549,9 +558,9 @@ version_sh='
 release=$1; expected=$2
 workspace=$(awk -F"\"" "/^version = /{ print \$2; exit }" Cargo.toml)
 if [[ $workspace == "$expected" ]]; then
-    echo "workspace version $workspace in Cargo.toml is the release version (ADR-036 F)"
+    echo "workspace version $workspace in Cargo.toml is the release version (ADR-036 F, D181)"
 else
-    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-036 F)" >&2
+    echo "release-gate: the workspace version in Cargo.toml is $workspace, not the release version $expected (the round sets it, ADR-036 F, D181)" >&2
     exit 1
 fi
 line=$("$release" --version) || exit 1
@@ -566,7 +575,7 @@ fi
 if grep -q "^## \[$expected\]" CHANGELOG.md; then
     echo "CHANGELOG.md has ## [$expected]"
 else
-    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; ADR-036 F)" >&2
+    echo "release-gate: CHANGELOG.md has no ## [$expected] heading (the round cuts the section, ADR-021 G.6; ADR-036 F, D181)" >&2
     exit 1
 fi
 '
@@ -731,7 +740,8 @@ if [[ -n $build ]]; then
 fi
 run_step 0 image 600 "$release" build corpus -o "$image"
 
-# 8. The release's version: Cargo.toml's, the version line's, the CHANGELOG heading's (ADR-036 F).
+# 8. The release's version: Cargo.toml's, the version line's, the CHANGELOG heading's (ADR-036 F,
+#    D181).
 run_step 8 version 60 bash -c "$version_sh" release-gate-version "$release" "$release_version"
 
 # 3. The statement under both executors, each without the flag and with either form (ADR-022 A.3,

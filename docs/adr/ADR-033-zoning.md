@@ -4945,6 +4945,11 @@ them machine-specific.
   the review's n3). Where the image cannot be read the size falls back, silently, to a 17 MiB
   image's, 20M, which a dry run, building nothing, always lists. `docs/conformance.md`,
   `docs/development.md`, the script's comments and `tools/tests/test_release_gate.py` say so.
+  *0.8.1's gate* (the release gate on its candidate, 2026-12-09): at 0.8.1's kernel image of
+  19 098 512 bytes the rounding put the heap at 22M, 3.79 MiB above, and no collection fell in any
+  seed of the four fixed-heap legs; at 21M one a seed. `gc_fixed_heap` now counts in KiB, the
+  image's bytes and 3 MiB above (21722K for that image, one collection a seed over seeds 1, 7 and
+  150; the fallback 20480K), so that the room above the image no longer swings with the rounding.
 - *The refusal's figure at `on`* (shipped code, the message alone): with the region formed, the
   load's bound counts the region's words once, but the figure named the semispace's words alone —
   "below what the image needs: 1048576 bytes" for a fixed heap of 16 MiB. `image::below` adds the

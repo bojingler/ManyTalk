@@ -4937,3 +4937,19 @@ counts against `WITNESS_ENTRIES` (2^16), and a candidate whose log fills early s
 as the head at its turn (F.6's first bullet) — speculation lost, never a failure —, a head's
 unrecorded verdicts holding by construction; that is listed for later (`docs/roadmap.md`'s
 smaller items), not changed.
+
+## Implementation notes (0.8.1's release gate: the invalidation's checkpoint before the wake, 2026-12-09)
+
+E.1's invalidation (`families.rs`, `invalidate`) handed the drained record back to the member's
+slot, woke the member to re-execute as the head and then let the owner reach `#childInvalidated`.
+Under the parallel executor the woken member could re-execute on another worker and pass its own
+checkpoints and notes before the owner's checkpoint: F-34.3-058's witness
+(`ConformanceWitnessTest >> testAContradictedSummaryReexecutesTheCandidate`, which asserts
+`#childInvalidated` before the member's re-read) failed in 1 of 15 soaks over seeds 1..1000 on
+0.8.0's tree, and in 14 of 20 on the 0.8.1 candidate's, where WS-L1c's library had widened the
+window (the release gate's stage-6 soak at seed 205). The owner now reaches the checkpoint first
+and the member is woken after it; a checkpoint a script holds parks the owner as before, with the
+member woken all the same. 0 of 20 soaks failed with the change; the suite under both executors,
+both Level 0 forms and the JIT off, and the family tests' soak over seeds 1..1000, pass. The
+establishments' wakes (`establish_exhaustion`, the turn's) keep their order: no test asserts an
+order between a member's continuation and `#childEstablished`.

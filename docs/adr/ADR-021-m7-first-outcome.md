@@ -9279,3 +9279,104 @@ became `testScaledDecimalLiterals`.
 its full scale (`1.50s2`), computing ten to the power of the scale, so that disassembling a
 literal such as `1 asScaledDecimal: SmallInteger maxVal` could hang inside the primitive, and it
 named an exponent among the refused forms, which no literal can have.
+
+## Implementation notes of slice WS-K78 (positions counted in one pass, 2026-12-09)
+
+*2026-12-09 10:56.* The size audit's finding F18: the Tonel reader counted each method's line from
+the start of its file, so a class file of n methods cost n passes over it (one class of 20 000
+methods added 10 s to the build). `mt_syntax::LineCursor` carries the count from one offset to the
+next, starting again from the source's start only for an earlier offset, and `Span::line_column`
+answers through a fresh one, so there is one count and its answers are unchanged (CR, LF and CRLF
+each end a line; an offset inside a character counts that character; a column counts characters).
+`tonel::parse_methods` keeps one cursor per file. `mt_syntax::line_columns` answers several offsets
+in one pass whatever their order (the cursor over the offsets sorted): `build`'s and `lint`'s
+boundary warnings (`Planner::boundary_warnings`) and the `compilerWarnings` primitive
+(`live::doit_warnings_in_image`) take their positions through it, where each warning counted from
+its method's or doit's start. A compile or parse error still counts from the start once.
+
+The in-image compiler (B.1) mirrors it: `Scanner class >> linesAndColumnsOf:in:` is
+`line_columns`. `tokensOf:` counts its tokens' positions through it, where `currentToken` counted
+each from the start — the quadratic path slice B8.2's notes (ADR-022) found and left —, and
+`BoundaryWarning class >> textsOf:in:` renders a method's warnings with it for
+`MethodCompiler class >> warningsFor:in:` (the browser's save) and `Recompiler`.
+`lineAndColumnOf:in:` and `currentToken` stay for one position.
+
+Checks: every corpus method's line and three positions of each, and 4 744 errors planted near the
+ends of the corpus's 682 files, identical before and after (9 996 methods); the images of the
+corpus and of the sweep point `s20000` byte for byte the same; the forcing test
+`tonel::tests::the_lines_of_a_large_class_cost_one_pass_over_its_file` bounds the line counting of
+a 2 000-method class's parse by one pass over its file (`mt_syntax::scans`, a test-only count of the
+bytes the cursors scan), where the count from the start scans it 992 times; the sweep's builds in
+`docs/size-sensitivity-audit.md`, section 7.
+
+## Implementation notes of slice WS-K76 (globals, walks and the class list at size, 2026-12-09)
+
+The size audit's slice 2 (F7, F17; `docs/size-sensitivity-audit.md`). No layout changes; the
+globals table's order becomes something the runtime relies on.
+
+- **The globals table's order.** KEYS has always been sorted by name in byte order. The lowering
+  writes it from the plan's sorted names, and `globalAtPut` and `classBind` (C.3) insert at the
+  sorted place. `mt_core::layout::globals_table` now states the order as an invariant of the
+  content. The interpreter's lookups are binary searches (`mt_interp::runtime::globals_search`):
+  `globalAt`, `globalIncludesKey`, `globalBinding`, `classBind`'s and `classDefine`'s checks,
+  and `Interpreter::global_binding`. The last is what `Interpreter::global_class` reads, the
+  per-registration cost the notes of M4's registrations above name. The live compiler's are not:
+  `mt_boot::ImageView::global_binding` scans the table for each global a compiled method names,
+  and `global_names` copies every name for each compilation (the audit's F21, unfixed). The
+  insertion finds its place by the search but still shifts the later entries (F20, slice 6).
+  mt-interp's hand-built test images now insert their globals at the sorted place too; they were
+  the one builder that appended.
+- **One key a name** (the review of the slice). As a defence, the search finds the first key of
+  a name, and `global_index` looks through the run of keys of that name for the argument itself.
+  The cause is closed where keys are made: the table holds one key a name, the interned Symbol.
+  - `globalAtPut` binds a completed Symbol that is no interned one (`Symbol basicNew:`, filled,
+    `complete`) as the interned Symbol of its spelling, interning it if none is: the two are `==`
+    (§1.1).
+  - It refuses an uncompleted Symbol before any effect: its bytes could change once bound, out of
+    the table's order. The primitive fails, and `privateAt:put:` signals `Error`.
+  - `classBind` refuses a NAME that is not the interned Symbol. The class-definition primitives
+    make none, since `mt_boot::live` interns every class's name.
+  - A lookup by a completed Symbol that is not the key finds the key of its spelling. Before the
+    review, a copy of `#Array` bound at run time hid `Array`, and a copy of
+    `#TransactionEffectError`'s made the runtime's own signal of it fatal. Main, which scanned by
+    identity, answered both.
+  - `linkedClassNamed` matches a completed Symbol by its bytes within the run, as the walk's `==`
+    does, and fails into the walk for an uncompleted one.
+  - `globalBoundClasses` and the class list's walk check `Tag::RUNTIME` before reading a value's
+    slots, as the speculative column requires of a behavior.
+- **`at:ifAbsent:`** is one lookup: `primAt:ifAbsent:` on `globalAt`, whose body answers the
+  block for an unbound name and for an argument that is no Symbol, as `includesKey:` followed by
+  `primAt:` answered.
+- **`Smalltalk boundClasses`** (`globalBoundClasses`, generic over the access mode like
+  `globalAt`) answers the classes bound to their own names in one pass that allocates nothing,
+  then allocates once. The walks that looked up every key now go over it:
+  - `PackageManager`'s `classesInPackage:`, `buildIndex` and `packageCensus`;
+  - `ToolSession`'s `collectClassesMatching:`.
+- **The class list** (`mt_interp::class_order`, held in `World`) serves `Smalltalk allClasses`
+  (`linkedClassesByName`) and `linkedClassNamed:` (`linkedClassNamed`), which `classNamed:`
+  and `ToolSession >> classNamed:` ask for a name no global binds.
+  - *Content.* The linked classes in `withAllSubclassesOf:`'s order, stably sorted by the bytes
+    of their names: code-point order, `String >> compare:`'s. They are kept as class indices,
+    which never move and are never reused.
+  - *Key.* The code-modification epoch and the class table's length. What can change the list
+    advances the epoch under a world stop: a class's publication (`classBind`, the
+    `publish_new_class` of `valueClassDeclare`) and a rebinding (`globalAtPut`, `Object`'s
+    included). A new version is a fresh class published under the name. A removal leaves the
+    class linked (C.6). A rename is refused, since `classUpdate` takes no `#name` and a class's
+    name is written once, when its class object is made. A declared class adds a table entry
+    before it is published.
+  - *Computing.* The list is computed with no allocation, so no world stop runs meanwhile. The
+    mutex is held only to clone the `Arc` out or to swap a list in, never across the answer's
+    allocation.
+  - *In an attempt, under Level 0, or for an odd image.* No code changes inside an attempt
+    (§28.3), and a change elsewhere is B.10's epoch compare, so the list read there is the
+    image's at that epoch. Level 0 reads it as runtime metadata (a "shared" row). An image the
+    walk does not expect fails the primitive into the Smalltalk body it replaced.
+- **Measured** (the size audit's section 7, untimed, while other slices were building). At
+  application size `allClasses` went from 2.4 s to 1 ms, `classNamed:` of an absent name from
+  149 ms to under 1 ms, and `sendersOf:` from 37 s to 2.9 s. The selector index's build went
+  from 8.4 s to 5.9 s and is now linear in the methods.
+- **Not in the slice.** The selector index kept from the change notifications, so that no
+  bracketed walk ends inexact (F16's second half). It goes to the next release, by the
+  integrator's word on the plan. With the walk linear, its window at application size is far
+  shorter, but it is not closed.

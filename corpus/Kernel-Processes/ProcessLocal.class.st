@@ -10,7 +10,12 @@ process-local facility must (spec §6.4), I declare one initialization rule, cho
 	                                    any partially established runtime state
 
 Worker-local state is never a source of initialization. Inside a transaction a value: store is
-tentative and obeys rollback (§17.3)."
+tentative and obeys rollback (§17.3).
+
+A variable whose identity is its meaning — each process's value is kept for me, not for an equal
+object —, I am my own deep copy (deepCopyInto:, deepCopiesBySnapshot; D180), as DynamicBinding is:
+a copy would be another cell, holding no process's value of mine. So are the cells region 0 holds
+for every class-side local variable (Exception's Tags, Random's Default)."
 Class {
 	#name : #ProcessLocal,
 	#superclass : #IdentityObject,
@@ -70,4 +75,17 @@ ProcessLocal >> isBound [
 ProcessLocal >> privateValue [
 	<primitive: #processLocalValue>
 	^ self error: 'process-local value is not set'
+]
+
+{ #category : #copying }
+ProcessLocal >> deepCopyInto: copies [
+	"A variable whose identity is its meaning: my own deep copy (D180), as DynamicBinding is."
+	^ self
+]
+
+{ #category : #copying }
+ProcessLocal >> deepCopiesBySnapshot [
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
+	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
+	^ false
 ]

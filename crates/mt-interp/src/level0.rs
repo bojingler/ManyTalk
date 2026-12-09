@@ -826,8 +826,8 @@ const LEVEL0_BLOCK_ROWS: [&str; 5] = [
 /// The rows of category `ManagedReadWrite` that only read or allocate fresh storage: no barrier
 /// in the continuation (ADR-022 E.3: reads are not barriers; allocation is not one either). Every
 /// other row of the category may write managed storage and is a barrier (E.1 row 10), resolving
-/// first.
-const LEVEL0_READING_ROWS: [&str; 12] = [
+/// first. Slice WS-K76 added the bound classes' and the linked classes' reads.
+const LEVEL0_READING_ROWS: [&str; 15] = [
     "instVarAt",
     "basicAt",
     "basicNew",
@@ -837,6 +837,9 @@ const LEVEL0_READING_ROWS: [&str; 12] = [
     "globalAt",
     "globalIncludesKey",
     "globalKeys",
+    "globalBoundClasses",
+    "linkedClassesByName",
+    "linkedClassNamed",
     "valueFromFields",
     "bytesDecodeUtf8",
     "sharedAt",
@@ -1317,6 +1320,8 @@ impl Interpreter {
             ))
         });
         prepare_shell(&mut shell, process, slot, id, epoch);
+        // The shell runs the process's code: what it begins is the process's (slice WS-K77).
+        shell.origin = process.origin;
         let nil = self.nil;
         shell.push_native_fresh(
             NativeKind::Level0Boundary {

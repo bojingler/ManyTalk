@@ -59,16 +59,18 @@ size-sensitive legs run on each, every outcome compared.
 
 ## 2. The findings
 
-Twenty findings above "no issue". Four of correctness: F1 a defect, F10 the tests' fixed budgets,
-F16 the tools' inexact answers, F19 the test runner's leftovers. None of liveness after WS-K69; two
-of determinism (F11, F12); four of advice (F2 to F5; F3 also a cliff at application size); six
-performance cliffs (F6 to F9, F18, F20) and four costs without a cliff (F13 to F15, F17).
+Twenty-one findings above "no issue". Four of correctness: F1 a defect, F10 the tests' fixed
+budgets, F16 the tools' inexact answers, F19 the test runner's leftovers. None of liveness after
+WS-K69; two of determinism (F11, F12); four of advice (F2 to F5; F3 also a cliff at application
+size); six performance cliffs (F6 to F9, F18, F20) and five costs without a cliff (F13 to F15, F17,
+F21).
 
 The first report to the integrator listed F1 to F17; F18 came from the sweep's selector-heavy point,
-F19 and F20 from the review. Headroom is given against today's image (656 classes, 9 884 methods,
-13 293 symbols, 659 globals), a Pharo-sized one (10 000 classes, 150 000 methods) and a large
-application (30 000 classes, 300 000 methods). "Size" in the fix column is the expected change: S a
-function or two, M a module's mechanism, L a design change with an ADR.
+F19 and F20 from the review, F21 from the review of slice WS-K76. Headroom is given against today's
+image (656 classes, 9 884 methods, 13 293 symbols, 659 globals), a Pharo-sized one (10 000 classes,
+150 000 methods) and a large application (30 000 classes, 300 000 methods). "Size" in the fix
+column is the expected change: S a function or two, M a module's mechanism, L a design change with
+an ADR.
 
 | # | Place | Mechanism | Class | Headroom | Forcing | Proposed fix (size) |
 |---|---|---|---|---|---|---|
@@ -78,20 +80,21 @@ function or two, M a module's mechanism, L a design change with an ADR.
 | F4 | `level0_predictor.rs:456` (`place_site`) | A site whose set's two ways both hold lasting suppressions is not placed: the new site's lesson is lost on that worker and it keeps speculating (the shared table may still suppress it, `level0.rs:2310-2337`). | advice | As F3 for sites: 1 024 records, 512 sets | Existing `a_sites_record_is_kept_apart_from_the_methods_other_sites` | With F3's resizing (S) |
 | F5 | `level0_predictor.rs:80` (`LESSON_ENTRIES`), `:574` (`LessonKey::slot`), `:653` (`teach`) | The shared lessons are 4 096 direct-mapped, tag-checked words: a collision overwrites another key's lesson, which is lost, never invented. 78 % of 1 000 live keys keep their word, 38 % of 4 000, 9 % of 10 000. | advice | Effective to about 2 000 keys | Existing `a_race_on_the_shared_table_only_loses_or_delays_a_lesson` | Two-way sets, or a table sized from the image (S) |
 | F6 | `mt-interp/src/send.rs:57`, `:197` (`set_of`), `:255` (`victim`); misses `:448-483` | The method cache has 1 024 two-way sets keyed by class index and selector key, per worker, emptied at every collection. A miss walks the superclass chain and scans each method dictionary linearly (`own_method`). The hit rate falls from 98 % (Zipf access, 1 000 pairs) to 74 % at 10 000 pairs and 55 % at 100 000; under uniform access from 93 % to 20 % and 2 % (section 4). The JIT's inline caches take most sends off it when the JIT is on. | performance cliff | Today's suite fits; a Pharo-sized interpreter working set does not | Simulation with the cache's own set function (section 4) | A larger or image-sized cache, and hashed method dictionaries (L, object layout and image format) |
-| F7 | `mt-interp/src/primitives/system.rs:40` (`global_index`), `:240` (insertion) | Every reflective global lookup (`Smalltalk at:`, `at:ifAbsent:`, `includesKey:`, `classNamed:`) scans the globals table linearly although it is sorted; `at:ifAbsent:` scans twice. An insertion is O(G) under a world stop. The walks `Smalltalk keys do: [ … Smalltalk at: … ]` are O(G²): `PackageManager.class.st:2030`, `:2168` (`buildIndex`), `:2284`; `ToolSession.class.st:2264`. Compiled code reaches globals through its bindings and is not affected. | performance cliff (quadratic, tool paths) | 3 µs a lookup today, 35 µs at Pharo size, 99 µs at application size; the walk 2 ms, 0.38 s and 3.2 s; the selector index's build 0.18 s, 3.1 s and 8.3 s; `sendersOf:` 0.15 s, 6.5 s and 35 s | Probe `absentGlobal1000` (section 7) | Binary search in `global_index` (S); the walks over `keysAndValuesDo:` (S) |
+| F7 | `mt-interp/src/primitives/system.rs:40` (`global_index`), `:240` (insertion) | Every reflective global lookup (`Smalltalk at:`, `at:ifAbsent:`, `includesKey:`, `classNamed:`) scans the globals table linearly although it is sorted; `at:ifAbsent:` scans twice. An insertion is O(G) under a world stop. The walks `Smalltalk keys do: [ … Smalltalk at: … ]` are O(G²): `PackageManager.class.st:2030`, `:2168` (`buildIndex`), `:2284`; `ToolSession.class.st:2264`. Compiled code reaches globals through its bindings and is not affected. | performance cliff (quadratic, tool paths) | 3 µs a lookup today, 35 µs at Pharo size, 99 µs at application size; the walk 2 ms, 0.38 s and 3.2 s; the selector index's build 0.18 s, 3.1 s and 8.3 s; `sendersOf:` 0.15 s, 6.5 s and 35 s | Probe `absentGlobal1000` (section 7) | Binary search in `global_index` (S); the walks over `keysAndValuesDo:` (S). **Fixed by slice WS-K76**: every lookup of the interpreter's a binary search (the live compiler's are F21), each key the interned Symbol of its name, `at:ifAbsent:` one search, the walks over `Smalltalk boundClasses` (one pass). After, at application size: 1 000 absent globals 0 ms, the globals walk 25 ms, `sendersOf:` 2.9 s, the index's build 5.9 s, linear in the methods (section 7). The insertion still shifts (F20) |
 | F8 | `mt-interp/src/runtime.rs:800-880` (`intern`); `mt-boot/src/live.rs:397-470` | Interning a new Symbol inserts it into the sorted symbol array, shifting every later entry one by one under the global symbol lock: O(S) per new Symbol, O(S²) for a load that brings S new selectors at run time. | performance cliff (quadratic) | 121 µs per new Symbol at 13 294 symbols, 1.4 ms at 173 294, 3.0 ms at 373 294 (each sorting first); loading 150 000 new selectors at run time into today's image would take over a minute in the shifts alone | Probe `intern2000` (section 7) | A hashed symbol table, or sorted runs merged in bulk (L, image format) |
 | F9 | `mt-jit/src/lib.rs:178` (budget), `:186` (`MAX_SITES`), `:553` (`max_entries`), `:1109-1112` (full), `:1247` (sites), `:1175` (IC resize) | The code table holds at most budget / 256 entries (262 144 at the default 64 MiB), the sites 2^22, the code 64 MiB; methods compile at first activation, and a full table flushes everything. A working set above the budget recompiles in a cycle. Each worker's inline-cache array grows to sites × 32 bytes. | performance cliff, reached today | The code budget binds first: the suite's compilations average 5.9 KB of code (131 MB for 22 136, 139 times their bytecode), so 64 MiB holds about 11 000 compiled methods and blocks; today's suite already flushes once. A Pharo-sized working set flushes continually | `MANYTALK_JIT_STATS` on the suite; the round-robin run (section 6); `MANYTALK_JIT_CODE_BUDGET=16K` (the flush's existing test) | A budget sized from the image's code, a partial flush (oldest or coldest first), or denser code (M) |
-| F10 | `manytalk/src/session.rs:165` (`STEP_BUDGET` 2·10^8), `:171` (10 s per test, parallel); `test.rs:909` | The per-test limits are fixed, but tests whose own work grows with the image — walks of every class or method, the corpus's own sources — end at the step budget or the 10 s limit once the image is large enough. | correctness (test outcomes) | Run alone, 7 tests fail at Pharo size (6 with the JIT off, 7 with it on) and 47 at application size (40 and 43), each at the step budget or the 10 s limit. The sweep's suites failed 15 tests at Pharo size and 85 at application size: upper bounds, as F19's knock-ons and three tests paused by holds are among them (section 7) | The reruns alone (section 7); sweep points c10000m14, c30000m10 | Budgets in proportion to the image, or such tests on a fixed selection (M) |
+| F10 | `manytalk/src/session.rs:165` (`STEP_BUDGET` 2·10^8), `:171` (10 s per test, parallel); `test.rs:909` | The per-test limits are fixed, but tests whose own work grows with the image — walks of every class or method, the corpus's own sources — end at the step budget or the 10 s limit once the image is large enough. | correctness (test outcomes) | Run alone, 7 tests fail at Pharo size (6 with the JIT off, 7 with it on) and 47 at application size (40 and 43), each at the step budget or the 10 s limit. The sweep's suites failed 15 tests at Pharo size and 85 at application size: upper bounds, as F19's knock-ons and three tests paused by holds are among them (section 7) | The reruns alone (section 7); sweep points c10000m14, c30000m10 | Budgets in proportion to the image, or such tests on a fixed selection (M). **Fixed by WS-K77**: the step budget, the 10 s and the grace in proportion to the image (×30.7 at application size; an explicit `--timeout` is not scaled), the tests unchanged. After, in the suite legs at application size (measured at a7ea1b0d): 1 error with the JIT off and 1 with it on (main's runner on the same image: 74 with the JIT off; 80 and 61 in section 7), `testTheSeamHasNoSecondPath`, whose nine `sendersOf:` walks outlast 307 s (slice 2's walks); 37 and 44 tests passed only within the scale and are listed `slow at size`, the slowest in 174 s |
 | F11 | `mt-heap/src/alloc.rs:315`, `:646`; `lib.rs:1336-1341` | Every allocation takes the next identity hash from its worker's xorshift stream, seeded from the ID key, the worker and the salt and continued from the image. Every runtime identity hash — a `CompiledMethod`'s included — thus depends on how many objects the boot and the tests before allocated. A seed fixes the scheduler, not the hashes. They order `IdentitySet` and `IdentityDictionary` iteration and choose the predictor's and site sets, the orec stripes and F1's and F2's ways. | determinism | Any change of the corpus | Salt sweep (section 7) | None needed for programs; tests that print an identity-ordered collection should sort (S per test) |
 | F12 | `mt-heap` heap rule (ADR-032 E: floor 2 × live words plus the initial threshold); `lib.rs:254` (`COPY_THREADS_AT_LIVE_WORDS`, 32 MiB) | Collection points move with the image's live words, and with them when weak references and ephemerons are cleared, the method cache emptied and the symbol table compacted. The copy threads start past a fixed 32 MiB of live words; the image's code lies in the frozen region (on by default), so its other objects alone count, and a large application's heap may cross it where today's never does (the path is tested on small heaps through `MANYTALK_GC_EAGER`). | determinism | Collection points: any change | `MANYTALK_GC_STRESS` and `MANYTALK_GC_EAGER` (existing), the sweep's large points | None |
 | F13 | `mt-authority/src/orecs.rs:48`, `:89` (2^18 stripes) | Ownership records are striped by identity hash and unit: two unrelated locations of one stripe conflict falsely and retry. Age priority keeps it free of livelock. | cost | 1 in 2^18 per pair of hot locations | — | None |
 | F14 | `tm.rs:2229-2242`; `mt-interp/src/families.rs:1562-1578` | The witness filter has 64 ways keyed by address; an exhausted witness log (2^16 entries) discards the candidate, which runs again as head. | cost | Not size-bound | Existing `read_sets_retained_reads_and_witness_logs_are_bounded` | With F1's fix if the same dedup applies (S) |
 | F15 | `mt-interp/src/fetch.rs:56`, `:93` | The code-place cache has 256 direct-mapped ways keyed by address. | cost | A working set of a few hundred code objects | — | None |
-| F16 | `PackageManager.class.st:2154-2175` (`buildIndex`), `:2075` (`sendersOf`), `:650` (`walkAttempts`) | The selector index is built by a walk of every global (F7's quadratic walk) and built again after any modification the manager did not make; a walk that meets a modification is repeated, and the third answers what it read, inexact, the index left unbuilt. The longer the walk, the likelier a concurrent edit: 8.3 s at application size. | correctness (inexact tool answers, likelier at size); cost | A tool session with concurrent edits at application size | Probes `implementorsFirst`, `senders` | F7's fixes; maintain the index from the change notifications (M) |
-| F17 | `SystemDictionary.class.st:109` (`classNamed:`), `:134` (`allClasses`); `PackageManager.class.st:396`; `ToolSession.class.st:4335`, `:4456`; `mt-values/src/lib.rs:169` via `mt-interp/src/lib.rs:1411` | Linear walks on tool paths: `allClasses` sorts every class by name at each call (32 ms today, 0.74 s at Pharo size, 2.4 s at application size), `classNamed:` of a name no global binds walks every class (4 ms, 52 ms, 140 ms), and `Interpreter::new` scans the class table once per worker. | cost (linear on tool paths) | Interactive tools at application size | Probes `allClasses`, `classNamedAbsent` | Cache the sorted list per code-modification epoch (S) |
-| F18 | `mt-syntax/src/tonel.rs:2200` (`parse_methods`), `lib.rs:161` (`Span::line_column`) | Each method's line number is computed by counting lines from the start of its file, so parsing a class file of n methods costs O(n × file size). Today's corpus builds in 0.57 s; with one class of 5 000 methods added, 1.14 s; 10 000, 2.83 s; 20 000, 9.52 s — the added time quadruples as the class doubles —; 100 000 had not finished after 3.5 minutes, the time in `Span::line_column` (a sample). The same parse serves every code modification of such a class. | performance cliff (quadratic in a class's size) | Classes of a few thousand methods (generated code) | Sweep points s5000, s10000, s20000 | Carry the line count forward through the file (S) |
-| F19 | `manytalk/src/test.rs:853-861` (a test's end), `:879-905` (`cancel_leftovers`); the module documentation, `:71-77` | Every test of a run shares one session. A test that ends at its limit leaves its processes live; the runner asks them to cancel, runs them for one more time limit, then forgets the test and goes on. A process that does not settle by then keeps running beside the next tests: they time out while it runs, and their reports name it (`process N running`). The step budget counts every step a worker runs, the other processes' too (`mt-interp/src/executor.rs:523-526`), so a leftover also spends later tests' step budgets, and those reports name no process: the traced knock-ons are lower bounds. `cancel_leftovers` runs only while the test's own process is live, so the children of a test that settled are never cancelled. In the sweep's suites one leftover of `McpEndpointTest>>testTheSeamHasNoSecondPath` failed 11 later tests of four classes at application size, and leftovers of two tests failed three later ones at Pharo size. | correctness (test outcomes) | Not size-bound, but at size the first test to overrun starts it: at application size 30 of the 80 failures with the JIT off and 16 of the 61 with it on name another test's process | The trace of the suites' reports (section 7) | The runner ends a leftover that does not settle (without unwinding) or moves the next tests to a fresh session, and reports a later failure that names it as the first test's (M) |
+| F16 | `PackageManager.class.st:2154-2175` (`buildIndex`), `:2075` (`sendersOf`), `:650` (`walkAttempts`) | The selector index is built by a walk of every global (F7's quadratic walk) and built again after any modification the manager did not make; a walk that meets a modification is repeated, and the third answers what it read, inexact, the index left unbuilt. The longer the walk, the likelier a concurrent edit: 8.3 s at application size. | correctness (inexact tool answers, likelier at size); cost | A tool session with concurrent edits at application size | Probes `implementorsFirst`, `senders` | F7's fixes; maintain the index from the change notifications (M). F7's fixes are slice WS-K76's: the build is linear, 5.9 s at application size where it took 8.3 s, a shorter window but not a closed one. The index kept from the change notifications goes to the next release |
+| F17 | `SystemDictionary.class.st:109` (`classNamed:`), `:134` (`allClasses`); `PackageManager.class.st:396`; `ToolSession.class.st:4335`, `:4456`; `mt-values/src/lib.rs:169` via `mt-interp/src/lib.rs:1411` | Linear walks on tool paths: `allClasses` sorts every class by name at each call (32 ms today, 0.74 s at Pharo size, 2.4 s at application size), `classNamed:` of a name no global binds walks every class (4 ms, 52 ms, 140 ms), and `Interpreter::new` scans the class table once per worker. | cost (linear on tool paths) | Interactive tools at application size | Probes `allClasses`, `classNamedAbsent` | Cache the sorted list per code-modification epoch (S). **Fixed by slice WS-K76** (`mt_interp::class_order`, kept per epoch and class-table length): `allClasses` 1 ms and `classNamed:` of an absent name under 1 ms at application size. `Interpreter::new`'s scan stays (about a millisecond, no issue) |
+| F18 | `mt-syntax/src/tonel.rs:2200` (`parse_methods`), `lib.rs:161` (`Span::line_column`) | Each method's line number is computed by counting lines from the start of its file, so parsing a class file of n methods costs O(n × file size). Today's corpus builds in 0.57 s; with one class of 5 000 methods added, 1.14 s; 10 000, 2.83 s; 20 000, 9.52 s — the added time quadruples as the class doubles —; 100 000 had not finished after 3.5 minutes, the time in `Span::line_column` (a sample). The same parse serves every code modification of such a class. | performance cliff (quadratic in a class's size); fixed | Classes of a few thousand methods (generated code) | Sweep points s5000, s10000, s20000; since WS-K78 `tonel::tests::the_lines_of_a_large_class_cost_one_pass_over_its_file` | Carry the line count forward through the file (S). **Fixed by WS-K78**: a `LineCursor` per file; s10000 and s20000 build in 0.4 to 0.6 s (base 2.9 to 3.6 s and 10.3 to 12.8 s side by side), s40000 in 0.5 to 0.7 s (40 to 44 s), s200000 in 1.2 s; lines and images unchanged |
+| F19 | `manytalk/src/test.rs:853-861` (a test's end), `:879-905` (`cancel_leftovers`); the module documentation, `:71-77` | Every test of a run shares one session. A test that ends at its limit leaves its processes live; the runner asks them to cancel, runs them for one more time limit, then forgets the test and goes on. A process that does not settle by then keeps running beside the next tests: they time out while it runs, and their reports name it (`process N running`). The step budget counts every step a worker runs, the other processes' too (`mt-interp/src/executor.rs:523-526`), so a leftover also spends later tests' step budgets, and those reports name no process: the traced knock-ons are lower bounds. `cancel_leftovers` runs only while the test's own process is live, so the children of a test that settled are never cancelled. In the sweep's suites one leftover of `McpEndpointTest>>testTheSeamHasNoSecondPath` failed 11 later tests of four classes at application size, and leftovers of two tests failed three later ones at Pharo size. | correctness (test outcomes) | Not size-bound, but at size the first test to overrun starts it: at application size 30 of the 80 failures with the JIT off and 16 of the 61 with it on name another test's process | The trace of the suites' reports (section 7) | The runner ends a leftover that does not settle (without unwinding) or moves the next tests to a fresh session, and reports a later failure that names it as the first test's (M). **Fixed by WS-K77**: what outlives its cancellation ends with the session and the next tests run in a fresh one, what a settled test began is cancelled too (never what an actor's turn began), a failure at a limit beside a passing test's active turn, or one naming it, is run again in a fresh session and reported as a knock-on, and the step budget counts the test's own processes. After, at application size (measured at a7ea1b0d): no failure names another test's process (0 of 1 in either leg; main's runner on the same image: 28 of 74 with the JIT off, section 7: 30 and 16); one fresh session, after `testTheSeamHasNoSecondPath`'s `PackageManager` turn; no knock-on; `what_a_test_leaves_never_reaches_the_next` (`manytalk/tests/test_cmd.rs`) forces both cases |
 | F20 | `mt-interp/src/primitives/system.rs:2111-2126` (`SUBCLASSES`), `:240` (the global); `primitives/objects.rs:1218` (the method dictionary) | Loading code at run time. A class definition copies its superclass's and its metaclass's superclass's `SUBCLASSES` arrays with one entry more and inserts its global at its sorted place (O(G), F7); a method's installation scans its class's selectors (O(M)); each under a world stop. Loading N classes under one superclass copies O(N²) words, N methods into one class compares O(N²) selectors. | performance cliff (quadratic) | 10 000 classes defined and bound at run time take 21.5 s in today's image (0.95 ms each in the first thousand, 3.3 ms in the last) and 137 s in the application-size one (10.8 to 16 ms each); a 30 000-class application loaded at run time would spend about 2.5 minutes in its class definitions alone, where the build takes 4.5 s. 20 000 methods into one class: 19.8 s, 0.88 to 1.09 ms each, the compiler's share dominating | The load runs (section 6) | `SUBCLASSES` grown by doubling, the globals and the method dictionaries hashed or filled in bulk (with F6, F7) (M) |
+| F21 | `mt-boot/src/inspect.rs:504` (`ImageView::global_binding`), `:520` (`global_names`); `mt-boot/src/live.rs:879` (`compile_doit_into_image`), `:974` (`compile_method_into_image`), `:1173` (`doit_warnings_in_image`) | The live compiler's global lookups scan the globals table. `ImageView::global_binding` copies the table's keys and compares them in turn, for each global a compiled method or doit names (`LiveHeap::find_global_binding`); `global_names` copies every global's name, as a `String`, for each compilation, doit and warning check. Since WS-K76 the interpreter's lookups are binary searches; these are not. | cost (linear per global literal and per compilation, on code modification) | Not measured. At application size (30 659 globals) every compilation copies 30 659 names, and each global literal scans up to as many keys; a load of N methods pays N such copies, beside F20 | A method naming a global compiled into the application-size image | Binary search in `ImageView::global_binding`, the table being sorted; the names looked up on demand instead of copied (S). Unfixed |
 
 ## 3. Limits and headroom at Pharo size and at application size
 
@@ -109,7 +112,7 @@ and c30000m10 (30 656 classes, 309 884 methods) are those two sizes with today's
 | A method's literals, temporaries, jumps (`codegen.rs:113-115`) | 65 535 each | per method | per method | per method | a compile error naming the method |
 | Symbols | unbounded (sorted array, grows by doubling) | 13 293 | 173 294 | 373 294 | no limit; each insertion O(S) (F8) |
 | Globals | unbounded (sorted, scanned linearly) | 659 | 10 659 | 30 659 | no limit; each lookup O(G) (F7) |
-| Methods of one class | unbounded (linear method dictionary) | at most a few hundred | a few thousand | a few thousand | no limit; a cache miss scans linearly (F6); the parse is quadratic in the file (F18) |
+| Methods of one class | unbounded (linear method dictionary) | at most a few hundred | a few thousand | a few thousand | no limit; a cache miss scans linearly (F6); the parse was quadratic in the file (F18, fixed by WS-K78: linear) |
 | Image fields (`image.rs`) | 64 bits | 18.8 MB | 64.0 MB | 124.6 MB | not a limit |
 | Frozen region (`frozen.rs:835-839`) | 32-bit word index (32 GiB); 4 × the image's code reserved | — | — | — | past 3 × the image's code loaded at run time, new code stays in the ordinary heap (a cost) |
 | Method cache (`send.rs:57`) | 1 024 × 2, fixed, per worker | fits the suite | stops being effective | stops being effective | misses, each a linear scan (F6; section 4) |
@@ -198,17 +201,17 @@ sense, recorded for scale, never compared against a threshold.
 | Walk | Where | Order | Today | Application size | Verdict |
 |---|---|---|---|---|---|
 | Image open | `manytalk run --eval 0` | linear in the image | 0.05 s | 0.19 s (0.11 s at Pharo size) | no issue |
-| Build | `manytalk build` | linear, except one class's file (F18) | 0.57 s | 4.5 s (1.9 s at Pharo size) | no issue; F18 |
+| Build | `manytalk build` | linear (one class's file was quadratic, F18, fixed by WS-K78) | 0.57 s | 4.5 s (1.9 s at Pharo size) | no issue; F18 fixed |
 | Verify | `manytalk verify` | linear | 1.0 s | 2.1 s (1.1 s at Pharo size) | no issue |
 | The fixpoint | `manytalk verify --fixpoint` (the whole corpus recompiled in the image, reference executor) | linear in the methods | 85 s of CPU | 233 s, 0 differences (142 s at Pharo size) | no issue beyond its length |
 | Lint | `manytalk lint` | linear | 0.6 s | 2.9 s (1.4 s at Pharo size) | no issue |
 | `Interpreter::new`'s class-table scan (`with_scaled_decimal_of`, `mt-values/src/lib.rs:169`) | once per worker at session start | linear | microseconds | about a millisecond | no issue |
-| Reflective global lookup (`Smalltalk at:`, `includesKey:`) | `system.rs:40` | linear per lookup | 3 µs | 99 µs | F7 |
-| `Smalltalk keys do: [ … Smalltalk at: … ]` | the selector index's build, `classesInPackage:` (package removal, `classNamesInPackage:`), the browser's Find class (`ToolSession.class.st:2264`), `PackageManager.class.st:2284` | quadratic | 2 ms | 3.2 s (0.38 s at Pharo size) | F7 |
-| `implementorsOf:`, first query (the index's build) | `PackageManager.class.st:2154` | quadratic (the walk above) | 0.18 s | 8.3 s (3.1 s at Pharo size) | F7, F16 |
-| `sendersOf:` | `PackageManager.class.st:2075` | quadratic, and every method's literals | 0.15 s | 35 s (6.5 s at Pharo size) | F7, F16 |
-| `Smalltalk allClasses` (sorted by name at each call) | `SystemDictionary.class.st:134`; code export of a package (`ToolSession.class.st:4335`, `:4456`), package changes (`PackageManager.class.st:396`) | n log n, Smalltalk comparisons | 32 ms | 2.4 s (0.74 s at Pharo size) | F17 |
-| `classNamed:` of a name no global binds | `SystemDictionary.class.st:109` | linear | 4 ms | 140 ms | F17 |
+| Reflective global lookup (`Smalltalk at:`, `includesKey:`) | `system.rs:40` | linear per lookup | 3 µs | 99 µs | F7; a binary search since WS-K76, under 1 µs |
+| `Smalltalk keys do: [ … Smalltalk at: … ]` | the selector index's build, `classesInPackage:` (package removal, `classNamesInPackage:`), the browser's Find class (`ToolSession.class.st:2264`), `PackageManager.class.st:2284` | quadratic | 2 ms | 3.2 s (0.38 s at Pharo size) | F7; `Smalltalk boundClasses` since WS-K76, one pass |
+| `implementorsOf:`, first query (the index's build) | `PackageManager.class.st:2154` | quadratic (the walk above) | 0.18 s | 8.3 s (3.1 s at Pharo size) | F7, F16; linear since WS-K76, 5.9 s |
+| `sendersOf:` | `PackageManager.class.st:2075` | quadratic, and every method's literals | 0.15 s | 35 s (6.5 s at Pharo size) | F7, F16; linear since WS-K76, 2.9 s |
+| `Smalltalk allClasses` (sorted by name at each call) | `SystemDictionary.class.st:134`; code export of a package (`ToolSession.class.st:4335`, `:4456`), package changes (`PackageManager.class.st:396`) | n log n, Smalltalk comparisons | 32 ms | 2.4 s (0.74 s at Pharo size) | F17; kept per epoch since WS-K76, 1 ms |
+| `classNamed:` of a name no global binds | `SystemDictionary.class.st:109` | linear | 4 ms | 140 ms | F17; a binary search since WS-K76, under 1 ms |
 | Interning new Symbols | `runtime.rs:800`, `live.rs:397` | linear per Symbol, quadratic per load | 121 µs a Symbol | 3.0 ms a Symbol (1.4 ms at Pharo size) | F8 |
 | The dependency registry (`CodeRegistry`) | `CodeRegistry.class.st` | by aspects and dependents, indexed | — | — | no issue: sized by the registrations, not the image |
 | MCP listings and the browser's class list | the walks above | as above | | | F7, F17 |
@@ -437,9 +440,38 @@ it takes 8.5 times as long), a global lookup and a Symbol's insertion linearly, 
 faster than linearly in the methods (35 s for 310 000). A second `implementorsOf:` answers from
 the index in 3 to 5 ms at every size.
 
-**What it would take beyond.** A point of 300 000 selectors in one class does not build in useful
-time (F18); with F18 fixed it would cost what `c1000m100` costs per method. The suites at
+**After slice WS-K76** (F7, F17). These are untimed readings, release builds, on 2026-12-09 while
+other slices were building (15 to 85 % of the CPU busy). Before is main at `ca5df01c`; each
+figure is in ms, before → after:
+
+| Point | `Smalltalk allClasses` | `implementorsOf:`, first | `sendersOf:` | 1 000 absent globals | `classNamed:`, absent | the globals walk |
+|---|---|---|---|---|---|---|
+| today | 32 → 0 | 187 → 186 | 147 → 128 | 3 → 1 | 4 → 0 | 2 → 0 |
+| `c10000m14` | 1 209 → 0 | 4 231 → 2 927 | 7 830 → 1 188 | 43 → 1 | 64 → 0 | 447 → 7 |
+| `c30000m10` | 2 362 → 1 | 8 382 → 5 857 | 37 419 → 2 908 | 111 → 0 | 149 → 0 | 3 387 → 25 |
+
+A second reading at `c30000m10` agreed within 10 %. The index's build is now linear in the methods,
+about 19 µs a method: the selectors entered one by one in Smalltalk. `sendersOf:` is linear too.
+The globals walk, a binary search a key, is G log G.
+
+**What it would take beyond.** A point of 300 000 selectors in one class did not build in useful
+time (F18); with F18 fixed by WS-K78 one class of 200 000 methods builds in 1.2 s. The suites at
 application size took 25 minutes per leg, most of it in the failing tests' limits.
+
+**The selector-heavy points after WS-K78** (F18 fixed; builds only, wall-clock, on a shared
+machine at about 19 % load, outside any hold): main's corpus at ca5df01c with each point's
+padding, built by the release binaries of ca5df01c and of the fix, two runs each, alternating.
+The images of both binaries are byte for byte the same (checked at `c0` and `s20000`).
+
+| Point | Methods | Build, base | Build, WS-K78 |
+|---|---|---|---|
+| `c0` | 10 000 | 0.56 s, 0.77 s | 0.62 s, 0.37 s |
+| `s5000` | 15 000 | 1.15 s, 1.45 s | 0.48 s, 0.38 s |
+| `s10000` | 20 000 | 2.94 s, 3.57 s | 0.60 s, 0.40 s |
+| `s20000` | 30 000 | 10.26 s, 12.79 s | 0.60 s, 0.44 s |
+| `s40000` | 50 000 | 39.6 s, 44.4 s | 0.73 s, 0.50 s |
+| `s100000` | 110 000 | — | 0.75 s |
+| `s200000` | 210 000 | — | 1.22 s |
 
 ## 8. No issue, and why
 
@@ -471,7 +503,7 @@ Each of these was read for size sensitivity and found safe; the reason is given.
   JIT's `HashIndex` (`mt-jit/src/lib.rs:312`) grows too. Neither has a fixed capacity.
 - **The process slots** are sharded by pid (`mt-sched/src/scheduler.rs:114`, `:884`), 64 shards:
   pids, not classes or methods, decide the spread.
-- **Seeds.** A test's `Random` is seeded from the run's seed (`TestCase`, `Random seedDefault:`);
+- **Seeds.** A test's default `Random` is seeded from the run's seed at its first use (`Random class >> newDefault`);
   the scheduler's choices from `--seed`. No seed is derived from the corpus. Identity hashes are
   not seeded per test (F11): that is the one order the seed does not fix.
 - **The identity hash** is 32 bits (`mt-core/src/header.rs:597`): among the image's 2.3 million
@@ -516,7 +548,8 @@ the other cliffs, and advice last. Sizes as in section 2.
    `keysAndValuesDo:`); `allClasses`' sorted list kept per code-modification epoch; the selector
    index maintained from the change notifications, so that no walk can end inexact after
    `walkAttempts`. Brings Find class, the selector index and the package walks from quadratic to
-   linear.
+   linear. *Done by slice WS-K76* but for the index kept from the change notifications, which
+   goes to the next release (section 7 has the numbers after it).
 3. **The JIT's budget at size (F9; M or more).** A code budget in proportion to the image's code, a
    partial flush (oldest or coldest first, which needs the code table's entries and the inline
    caches unlinked one by one), or denser code. Reached today: the suite flushes once, and a
@@ -525,9 +558,12 @@ the other cliffs, and advice last. Sizes as in section 2.
    its cancellation is ended without unwinding, or the next tests run in a fresh session, and a
    later failure that names it is reported as the first test's; then the tests that grow with the
    image on a fixed selection of classes, or their budgets in proportion to it. The reruns alone
-   (section 7) are the list.
+   (section 7) are the list. *Done by WS-K77*: a fresh session for the next tests, and the budgets
+   in proportion to the image; one test of the 47 still fails (F10's row).
 5. **The Tonel parser's line numbers (F18; S).** Carry the line count forward in `parse_methods`
-   instead of counting from the file's start for each method.
+   instead of counting from the file's start for each method. Done by WS-K78, with the boundary
+   warnings' positions (build, lint, `compilerWarnings`) and the in-image compiler's
+   `Scanner class >> tokensOf:` and `BoundaryWarning class >> textsOf:in:`.
 6. **Loading at run time (F20; M).** A class's `SUBCLASSES` grown by doubling with a count (or
    linked), the global's insertion by slice 2's search and a bulk form for a package's classes; the
    method dictionary's scan goes with slice 8.
@@ -547,5 +583,10 @@ the other cliffs, and advice last. Sizes as in section 2.
 10. **The suite under varied salts (order dependence; S).** `tools/size_sweep.py --salts` with the
     suite's legs at today's size, a few dozen salts, JIT off and on, so that a test that passes by a
     lucky identity order shows (section 7); the salt sweep so far ran the Level 0 legs only.
+
+11. **The live compiler's global lookups (F21; cost on code modification; S).** A binary search in
+    `mt_boot::ImageView::global_binding` (the table is sorted, one interned key a name since
+    WS-K76's review), and the compiler's scope asking for a global's name instead of a copy of
+    every name for each compilation. Found by the review of WS-K76; unfixed.
 
 F13 to F15 need no slice of their own.

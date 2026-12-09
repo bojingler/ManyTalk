@@ -1304,6 +1304,7 @@ pub fn child_create(
             pool,
             base_priority: priority,
             control_principal: Pid(process.pid),
+            origin: Pid(process.origin),
             result_mode: endpoint.map_or(ResultMode::Repeated, ResultMode::Transfer),
             parent: process.child,
             actor: None,
@@ -1418,6 +1419,7 @@ impl Interpreter {
         let ctx = mt_authority::AuthorityContext::unbound(pid.0);
         let mut child = Process::new(pid.0, Oop::NULL, ctx);
         child.cancel = mt_process::Cancellation::with_handle(requested);
+        child.origin = creator.origin;
         self.give_process_object(heap, creator, &mut child, pid, priority)?;
         Ok(child)
     }

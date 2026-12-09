@@ -571,6 +571,9 @@ pub struct ScopeInit {
     pub kind: ScopeKind,
     /// The owner's pid.
     pub owner: Pid,
+    /// The owner's origin (`ChildRecord::origin`; slice WS-K77), which every invocation the
+    /// operation's drivers materialise takes: a driver runs it with a pid-0 anchor as creator.
+    pub origin: Pid,
     /// The actor whose turn owns the operation, if any (§14, H).
     pub owner_actor: Option<ActorId>,
     /// The owner's band, which every member inherits (§6.2, E.9).
@@ -681,6 +684,8 @@ pub struct ScopeRecord {
     pub kind: ScopeKind,
     /// The owner's pid.
     pub owner: Pid,
+    /// The owner's origin ([`ScopeInit::origin`]; slice WS-K77).
+    pub origin: Pid,
     /// The actor whose turn owns the operation, if any (§14, H).
     pub owner_actor: Option<ActorId>,
     /// The owner's band, which every member inherits (§6.2, E.9).
@@ -993,6 +998,7 @@ impl ScopeRecord {
         OperationView {
             kind: self.kind,
             owner: self.owner,
+            origin: self.origin,
             owner_actor: self.owner_actor,
             band: self.band,
             pool: self.pool,
@@ -1051,6 +1057,8 @@ pub struct OperationView {
     pub kind: ScopeKind,
     /// The owner's pid.
     pub owner: Pid,
+    /// The owner's origin, every invocation's (slice WS-K77).
+    pub origin: Pid,
     /// The actor whose turn owns the operation, if any.
     pub owner_actor: Option<ActorId>,
     /// The owner's band.
@@ -1203,6 +1211,7 @@ impl Ledger {
             state: AtomicU8::new(ScopeState::Open as u8),
             kind: init.kind,
             owner: init.owner,
+            origin: init.origin,
             owner_actor: init.owner_actor,
             band: init.band,
             pool: init.pool,
@@ -2114,6 +2123,7 @@ mod tests {
         ScopeInit {
             kind,
             owner: Pid(7),
+            origin: Pid(7),
             owner_actor: None,
             band: 1,
             pool: PoolId::DEFAULT,
@@ -2157,6 +2167,7 @@ mod tests {
             pool: mt_core::PoolId::DEFAULT,
             base_priority: 1,
             control_principal: Pid(owner),
+            origin: Pid(owner),
             result_mode: crate::ResultMode::Repeated,
             parent: None,
             actor: None,
@@ -2467,6 +2478,7 @@ mod tests {
             pool: mt_core::PoolId::DEFAULT,
             base_priority: 1,
             control_principal: Pid(7),
+            origin: Pid(7),
             result_mode: crate::ResultMode::Repeated,
             parent: None,
             actor: None,

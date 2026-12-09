@@ -7,6 +7,28 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-09
+
+ManyTalk 0.8.1, a patch release of the 0.8 series (the administrator's decision D181): main since
+0.8.0, below. Under the parallel executor the JIT's quantum is about as long in time as the
+interpreter's (slices WS-J6 and WS-J6b), and the JIT-on arm meets the three §34.4 checks, which
+still bind with the JIT off (D172): G.5 9.15× against 8×, Q.2 8.60× against 7× and D38's row 3.43×
+against 2.5× in WS-P15's column on main. Round L's first library slices (D174 to D176) bring the
+library audit's L1a and L1c protocol — objects, reflection, exceptions, numbers, collections,
+strings and streams —, `ScaledDecimal` and its literal (`1.50s2`; the specification's §1.8.4
+revised), `Random`, `Point`, `Bag`, `SortedCollection` and `Stack`. `copy` and `deepCopy` read a
+shared object's state in one moment, and `deepCopy` copies what the caller may read into the
+region its result goes to (D178, D180). The size audit's fixes (WS-K70's findings; slices WS-K69,
+WS-K71, WS-K74 and WS-K76 to WS-K78; D179) keep Level 0's predictor, a transaction's read set and
+undo log, the globals' lookups and walks, the test runner and the Tonel reader correct and linear
+at application size (30 000 classes). The JIT, Level 0's two forms and the collector are 0.8.0's.
+For macOS on Apple Silicon and Windows 11 on x86_64, with image format 1, bytecode 2 and runtime
+layout 10 as in 0.8.0. Built with rustc 1.99.1 (58cf8f9c3 2026-10-13) on both platforms; the
+archives `manytalk-0.8.1-macos-arm64.tar.gz` and `manytalk-0.8.1-windows-x86_64.zip`, which
+replace 0.8.0's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
+`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents,
+each with its SHA-256 beside it.
+
 ### Added
 
 - **The everyday object, reflection, exception and number protocol of the library audit's L1a
@@ -25,10 +47,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `printOn:base:showRadix:`, `printPaddedWith:to:`, `printStringHex`. `Float`: `tan`, `arcSin`,
   `arcCos`, `log`, and on the class side binary64's characterization (`radix`, `precision`,
   `emax`, `emin`, `denormalized`, `epsilon`, `fmax`, `fmin`, `fminNormalized`,
-  `fminDenormalized`). `deepCopy` (D174 (3)) copies the receiver and each identity object the
-  caller owns that it reaches, once each, keeping sharing and cycles, and answers values,
-  read-only objects, classes, others' objects and the protocol objects as themselves; it asks
-  the new primitive `objectIsOwned`, and `isNested` the new primitive
+  `fminDenormalized`). `deepCopy` (D174 (3), as D180 amends it: slice WS-K75, in "Changed")
+  copies the receiver and each object of a region it reaches, once each, keeping sharing and
+  cycles, and answers values, read-only objects, classes and the protocol objects as themselves;
+  it asks the new primitive `objectIsInRegion`, and `isNested` the new primitive
   `exceptionEnclosingSelectors` (both transactional). The hashed collections, `WeakIdentitySet`
   and `WeakIdentityKeyDictionary` among them, deep-copy by adding the copies of their members
   afresh, so that a lookup finds a copied key, whose hash is its own. `resignalAs:` unwinds to
@@ -47,8 +69,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   binds itself (`Random class >> entropyBytes:`, a row of `corpus/PRIMITIVES.md`), and is
   refused inside a transaction.
   `SequenceableCollection` and `ValueSequence` `atRandom` and `shuffled`, and `Integer >>
-  atRandom`, draw from the process's default generator, which `TestCase` seeds before every test
-  from the run's seed, inside the test's handlers. A process the test forks seeds its own
+  atRandom`, draw from the process's default generator, made at its first use: from the run's
+  seed in the process that runs a test (a `runCase` on its stack), from entropy otherwise. A
+  process the test forks seeds its own
   default from entropy at its first use, so that its first `atRandom` inside a transaction is
   refused: seed it first (`Random seedDefault:`).
 - **`Point`** (`Kernel-Values`; D174 (7)): a value class made by `Number >> @` (`3@4`), equal and
@@ -142,7 +165,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   recommendation; ten proposed compatibility rows.
 - `docs/size-sensitivity-audit.md`, the size-sensitivity audit (slice WS-K70), after WS-K69's
   failure at exactly 654 classes: every hashed table, hard limit, size-driven threshold, order and
-  seed read for how the corpus's size and layout change what runs. Twenty findings, among them
+  seed read for how the corpus's size and layout change what runs. Twenty-one findings, among them
   the read set's dedup filter that exhausts a family member re-reading two colliding locations
   (F1, the subject of slice WS-K71), the test runner's leftovers failing later tests (F19),
   today's suite already overflowing the JIT's 64 MiB code budget once, quadratic global walks,
@@ -237,7 +260,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   shared region's object is read slot by slot, so outside a transaction `shallowCopy` alone may mix
   two states (a collection's count from one, its elements from another), and inside `Transaction
   atomic:` it is one consistent view — where `copy` and `deepCopy` make such an object's copy since
-  slice WS-K72 (the next entry). `deepCopy` copies only the caller's objects beyond the receiver.
+  slice WS-K72 (the next entry). Since slice WS-K75 (D180) `deepCopy` copies every object of a
+  region it reaches, the whole graph read in one moment, and the comments of `deepCopy` and `copy`
+  state that rule.
 - **`copy` and `deepCopy` of a shared object are consistent** (slice WS-K72; the administrator's
   decision D178). A region-0 or shared region's object, which another execution may write, is copied
   inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): its slots and the array its
@@ -249,39 +274,145 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   objects keep the path without a transaction, one primitive send more per `copy`, and the
   collections' `postCopy` copies their array with `shallowCopy`, an `Array`'s copy, one send instead
   of three. A copy of an owned `OrderedCollection` of 3 or `Set` of 10 takes 13 interpreter steps
-  where it took 16, `#(1 2 3) copy` 10 where it took 7 (step counts, not timed). `IdentityObject >>
-  deepCopy` is the deep copy's one test: a shared receiver's deep copy is made from its snapshot,
-  taken as `copy` takes it, `postCopy` included, outside the transaction — the snapshot itself,
-  recorded for itself too, so that a back-pointer a `postCopy` set to the copy finds it, and
-  deep-copied in place (an inner object the caller does not own copied first), or, for a class with
-  a `deepCopyInto:` of its own, that method's answer over the snapshot, recorded for the receiver by
-  the new `SnapshotCopies`. Only the protocol objects and the `Kernel-Shared` facilities opt out,
-  each defining `deepCopiesBySnapshot` to answer false. Every other object's `deepCopyInto:` is
-  unchanged, and the one test costs an owned `deepCopy` 5 interpreter steps (an empty `Array`'s
-  takes 1228 where it took 1223); a graph's count also moves with where its objects hash in the
-  copies' map (an owned graph of four collections, averaged over 40 allocations of it, 8972 where
-  it took 8956). The deep copy used to keep the original's array,
-  so a later commit to the original showed through it. For a shared receiver a copy now behaves as a
-  transaction does: a copy of a collection that others keep committing to may retry without bound
-  (no serial mode), an exception `shallowCopy` or `postCopy` lets escape arrives reconstructed and
-  not resumable (or as a `TransactionFailure` when its class declares no escape schema), a
-  `Notification` or `Warning` stays inside the copy's transaction, a `postCopy` may run more than
-  once and must change only the copy (an effect there fails with `TransactionEffectError`), and in a
-  runtime without the transaction hooks a region-0 object's copy fails. The `Kernel-Shared`
-  facilities copy as their class comments say: `SharedDictionary copy` answers a `Dictionary`
-  snapshot of its entries, where it answered a second facade over the same storage; `SharedQueue`,
-  `AtomicSharedQueue`, `SharedCache`, `WriteOnce`, `SharedReference`, `SharedStorage`,
-  `SharedStorageControl` and `SharedRegion` refuse `copy` (`shouldNotImplement`; compatibility row
-  51); `deepCopy` answers each as itself.
+  where it took 16, `#(1 2 3) copy` 10 where it took 7 (step counts, not timed). The slice made a
+  shared receiver's `deepCopy` from that snapshot, only the receiver read in the transaction; slice
+  WS-K75 (D180, the next entry) replaced that with one transaction for the whole graph and removed
+  the snapshot path (`SnapshotCopies`, `deepCopyOfSnapshot`). Only the protocol objects and the
+  `Kernel-Shared` facilities opt out, each defining `deepCopiesBySnapshot` to answer false. The deep
+  copy used to keep the original's array, so a later commit to the original showed through it. For a
+  shared receiver a copy now behaves as a transaction does: a copy of a collection that others keep
+  committing to may retry without bound (no serial mode), an exception `shallowCopy` or `postCopy`
+  lets escape arrives reconstructed and not resumable (or as a `TransactionFailure` when its class
+  declares no escape schema), a `Notification` or `Warning` stays inside the copy's transaction, a
+  `postCopy` may run more than once and must change only the copy (an effect there fails with
+  `TransactionEffectError`), and in a runtime without the transaction hooks a region-0 object's copy
+  fails. The `Kernel-Shared` facilities copy as their class comments say: `SharedDictionary copy`
+  answers a `Dictionary` snapshot of its entries, where it answered a second facade over the same
+  storage; `SharedQueue`, `AtomicSharedQueue`, `SharedCache`, `WriteOnce`, `SharedReference`,
+  `SharedStorage`, `SharedStorageControl` and `SharedRegion` refuse `copy` (`shouldNotImplement`;
+  compatibility row 51); `deepCopy` answers each as itself.
+- **`deepCopy` copies what it may read, into the caller's region, in one moment** (slice WS-K75;
+  the administrator's decision D180, which amends D174 (3)). Reading suffices: every object of a
+  region the walk reaches is copied once, keeping sharing and cycles — the caller's own, what a
+  read-only lease lends it, region 0's and the shared regions' objects, which it answered as
+  themselves — into the caller's allocation domain, `allocateDuring:` included. Answered as
+  themselves, never read: values, read-only objects, runtime-protected storage (classes, methods,
+  contexts, processes, futures, task scopes), the protocol objects and the `Kernel-Shared`
+  facilities, and now the system's facilities `Smalltalk`, `Transcript` and `Processor` and the
+  variables whose identity is their meaning, `DynamicBinding` and `ProcessLocal` (the cell of every
+  class-side `local` variable: `Exception`'s tags, `Random`'s default), whose classes opt out as
+  the others do (`deepCopiesBySnapshot`). An object the caller may not read fails the copy as its
+  read fails: `OwnershipError` (an object a lease covers only in part, a returned lease),
+  `AccessSuspended` for an owner whose object is lent; until now the copy answered such an object
+  as itself. The copy is one moment's state: the walk (the new `DeepCopies`, an
+  `IdentityDictionary`) runs outside any transaction while it reads only what no other execution
+  writes, and when it is about to read an object another execution may write it starts again from
+  the receiver inside one `Transaction atomic:`; inside the caller's transaction, and while
+  `allocateDuring:` selects a shared region, it runs in one from the start. So a deep copy of an
+  owned `Array` holding two shared collections sees an invariant between them kept, where it
+  shared them. Such a deep copy behaves as a transaction does: it retries without bound, an
+  exception escaping it arrives reconstructed and not resumable (as a `TransactionFailure` when its
+  class declares no escape schema, so an application's `Error` caught around the deep copy of an
+  owned graph changes class once the graph reaches a shared object), a `Notification` or `Warning`
+  stays inside, and a class's own `deepCopyInto:` runs inside the transaction, where I/O, actor
+  requests and futures are refused (`TransactionEffectError`). A limit:
+  `aSharedRegion allocateDuring: [ anOwnedGraph deepCopy ]` raises `BoundaryViolation`, the walk's
+  map and a shallow copy in the shared region holding the caller's objects. `deepCopy` runs no
+  `postCopy` (it never did for an owned object); the snapshot path of slice WS-K72 is gone, and
+  the primitive `objectIsOwned` (`Object >> isOwnedByCaller`, slices WS-L1a and WS-K73, never
+  released) is replaced in its row by `objectIsInRegion` (`Object >> basicIsInRegion`), a header
+  read: whether the object's tag names a region's subdivision. `OwnedByCallerTest` became
+  `DeepCopyContextTest`. For a class extension of the walk (`walk:`, `afterWalk`,
+  `defersCopyOf:`), every slot, member and dictionary entry a copy holds is asked of the map — the
+  hashed collections, the weak ones and `Bag` included —, so a deferred referent keeps its place,
+  recorded as `{ copy. role. referent. extra }`; `DeepCopyDeferringFixture` tests the hook. A
+  rebuilt collection's subclass now has its own named slots deep-copied, which a `Set` or
+  `Dictionary` subclass's deep copy left aliased to the original's objects, and `Bag` has a
+  `deepCopyInto:` of its own that rebuilds it from its elements' copies and counts, in a
+  dictionary of its counts' class.
 - `docs/architecture.md` is restructured for reading (slice WS-DOCA): each part opens with what it
   covers and its design records, and long paragraphs became subsections, tables and lists (187
   headings instead of 11, none over 120 words). Measured readings, superseded states and design
   history moved out, pointing to `RESULTS.md` and the ADRs. Three statements were corrected
   against the code: no `TxPolicy` trait exists (only `Quiescer` and `Roots`), the 0.8 baseline is
   the current one, and class-level changes are checked (ADR-035).
+- **Global lookups, the tools' walks of the globals and the class list stay linear at size**
+  (slice WS-K76; the size audit's F7 and F17, and F16's walk; ADR-021's notes of the slice).
+  - *The globals table.* Its keys have always been sorted by name. The interpreter's lookups are
+    now binary searches where they scanned the table: `Smalltalk at:`, `includesKey:`,
+    `bindingAt:`, `classNamed:` and `Interpreter::global`. `at:ifAbsent:` makes one search where
+    it made two. The live compiler's lookups still scan (the audit's new F21). Each key is the
+    interned Symbol of its name. `Smalltalk at:put:` binds a completed Symbol made by
+    `Symbol basicNew:` as the interned Symbol it is `==` to, and refuses an uncompleted, mutable
+    one with `Error`, before any effect. 0.8.0 bound either as a key of its own, which a lookup
+    by the interned Symbol did not find. A lookup by such a completed copy now finds the global
+    of its spelling.
+  - *The bound classes.* `Smalltalk boundClasses` (the primitive `globalBoundClasses`) answers
+    the classes bound to their own names in one pass. The package manager's selector index,
+    `classesInPackage:`, the package census and the browser's Find class read it. They walked
+    `Smalltalk keys` with a lookup per key, which was quadratic in the globals.
+  - *The class list.* `Smalltalk allClasses` answers the runtime's list of the linked classes
+    sorted by name (`linkedClassesByName`), kept per code-modification epoch, where it sorted
+    every class at each call. `classNamed:` of a name no global binds searches that list
+    (`linkedClassNamed:`, also behind the tool session's class lookups) where it walked every
+    class.
+  - *Answers.* They are unchanged; `SystemDictionaryTest` holds them to the walks they replace,
+    inside a transaction too and after each kind of code change.
+  - *Measured.* The sweep's probes, untimed, release builds, while other slices were building;
+    `docs/size-sensitivity-audit.md` section 7 has them at three sizes. At application size
+    (`c30000m10`), before → after: `allClasses` 2.4 s → 1 ms; `classNamed:` of an absent name
+    149 → 0 ms; 1 000 absent globals 111 → 0 ms; the walk of `Smalltalk keys` 3.4 s → 25 ms;
+    `sendersOf:` 37 → 2.9 s; `implementorsOf:`'s first query, the index's build, 8.4 → 5.9 s,
+    now linear in the methods.
+  - *Left for the next release.* The selector index kept from the change notifications, so that
+    a walk that meets an edit no longer ends inexact (F16's second half).
 
 ### Fixed
 
+- **What the release gate found on the candidate** (0.8.1's gate, 2026-12-09):
+  - an invalid family member re-executes only after its owner has passed `#childInvalidated`: woken
+    before it, the member could run ahead on another worker of the parallel executor
+    (F-34.3-058's witness failed in 1 of 15 soaks over seeds 1..1000 on 0.8.0's tree, in 14 of 20
+    on the candidate's, where the new library code had widened the window; 0 of 20 now);
+  - a test's default `Random` is made at the test's first use of it, from the run's seed, rather
+    than stored before every test: that store moved restricted Level 0's schedules from the
+    reference executor's (seven family tests' traces in the stage-7 differential check);
+  - the release gate's fixed-heap determinism legs size the heap in KiB, the image and 3 MiB (at
+    22M, the image rounded up to a MiB, no collection fell), and its aligned comparison of the
+    suite leaves out `RandomTest`'s entropy test, whose allocation differs from run to run;
+  - `docs/architecture.md` names `RESULTS.md` as a path, since the archive ships no `crates/`;
+  - on the fixed candidate, two tests: `TransactionTest`'s code-change tests wait for the change
+    notifier's turns of their installs (one left running ended inside a later traced test, where
+    restricted Level 0 and the reference executor timed it differently), and `manytalk test`'s
+    probe of a turn's Task also ends once the turn has ended (under load the Task could end
+    before the probe looked, and the probe waited to its time limit).
+- **`manytalk test` keeps what one test leaves running from the next, and sizes its limits to the
+  image** (slice WS-K77; the size-sensitivity audit's F19 and F10). After every seed the runner
+  cancels the test's process, if it did not settle, and every live child the test began and every
+  child those began, however many of the creators in between settled (each child record now carries
+  an origin, the process whose work it is part of, copied from its creator, or from its operation
+  for a parallel collection's invocation: 8 bytes), now also those of a test that settled — never
+  an actor's turn nor what a turn began (D40); what still lives after the grace — a process that
+  ignores its cancellation, or a failing test's active actor turn (at application size a timed-out
+  `sendersOf:` left `PackageManager`'s walk running, which failed 11 later tests) — ends with the
+  session: the next tests run in a session opened afresh from the image, which a normal run never
+  needs. The test's message, its results entry (`leftovers`) and the summary (`fresh sessions: …`)
+  name what lived. A later test that ends at its time limit, a deadlock or the step budget's cap of
+  every step while a passing test's active turn lives (reported, never cancelled: D40), or whose
+  failure names such a process, is a knock-on, run once more in a fresh session, both runs reported
+  (`knock-ons: …`, `knock_on_of`); an assertion's failure, or an error naming none, counts as it is.
+  The step budget counts the test's own processes and those begun after it, never an earlier one's
+  (`MANYTALK_TEST_STEP_BUDGET` sets a smaller one, a test knob). The step budget, the parallel
+  executor's 10 s and the grace grow in proportion to the image (its methods over 12 000 or classes
+  over 1 000, at least 1; not an explicit `--timeout`): today's image keeps its limits, and a scaled
+  run states its scale and lists the tests that passed only within it (`slow at size: …`,
+  `slow_at_size`). At application size (`c30000m10`, the limits ×30.7) the suite ends with 1 error
+  with the JIT off and 1 with it on, where main's runner on the same image ends with 74 (the audit's
+  run: 80 and 61), and no failure names another test's process (28 there): of the 47 tests that
+  failed alone one still fails, `McpEndpointTest>>testTheSeamHasNoSecondPath`, whose nine
+  `sendersOf:` walks outlast even the scaled 307 s; 37 and 44 tests are listed slow at size, the
+  slowest at 174 s. The run takes longer, as the tests it ended at 10 s now complete (1 807 s
+  against 1 109 s, JIT off).
 - `Float >> integerPart` answers a `Float` (`-2.5 integerPart` is `-2.0`), as ANSI, Pharo and
   VisualWorks; it answered an `Integer` (slice WS-L1a).
 - `//`, `\\`, `quo:` and `rem:` signal `ZeroDivide` for a float zero divisor, as for an integer
@@ -317,42 +448,95 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   measuring build `level0-stats` counts the evictions in a last column, `evictions`. The
   `level0-bound` census's case (a), a candidate method classified without a record, no longer
   occurs; it reports 0, and `tools/level0_bound.py` no longer counts case (b) as lost.
-- **`deepCopy` copies a structured child's own objects** (slice WS-K73; D174 (3)). `Object >>
-  isOwnedByCaller`, `deepCopy`'s test of a referent, asked whether the caller's process owned the
-  object's region. A structured child allocates under its default allocation lease into its
-  invoker's region (§4.3), so a `TaskScope` fork, a parallel collection's callback and a member of
-  a transaction's family had their own new objects, and the objects they borrowed exclusively,
-  answered as themselves: their deep copies shared mutable objects with the originals.
-  `TestRunner isolated`, which runs each test as such a fork, failed 7 of `DeepCopyTest`'s 9 cases
-  (as the MCP tool `run_tests` reported), while `manytalk test` passed them. D174 (3)'s "each
-  identity object the caller owns" now reads as "each identity object the caller may write", as
-  the integrator approved: the primitive `objectIsOwned` answers by the kind of the caller's
-  authority (`mt_authority::holds_as_own`): a region it owns, its process's or its actor's during
-  a turn, even while a grant suspends it, so that an owner's deep copy of an object it lent
-  faults (`AccessSuspended`) instead of aliasing it; its fresh storage, under a default or an
-  explicit allocation lease; or an object a write lease of its context covers whole. A read-only
-  lease, a shared region and region 0 hold nothing as the caller's own, nor does a lease of a
-  temporary footprint over named slots or of a union of ranges, which the bulk read refuses too:
-  `deepCopy` answers such an object as itself. It never waits nor records a verdict: the read
-  that follows meets the barrier. `OwnedByCallerTest` checks each kind of execution, range and
-  subregion leases, redelegation and a returned lease, and runs `DeepCopyTest` under the isolated
-  runner.
-- A transaction's read set holds each location once (slice WS-K71; WS-K70's finding F1; ADR-019
-  D.3, ADR-020 F.6). Its 64-way dedup filter alone let two locations of one way, re-read in turn,
-  take an entry at every read — cells 1 and 65 of one `SharedStorage` always, two one-cell
-  storages by hash luck —, so a parallel child inside `Transaction atomic:` that re-read them
-  2^20 times ended with `#applicationExhaustion` (`ResourceExhausted`), and an outer attempt's set,
-  memory and validation grew by every read (a scan of 100 cells 1 000 times kept 72 028 entries).
-  The filter now fronts an exact index, built at the first way two entries contend for; the key
-  mixes the unit in before the product, the orec stripes keep theirs. Timed (`RESULTS.md`):
-  transactions whose locations keep to distinct filter ways, as neighbouring cells do, unchanged;
-  one whose locations collide in a way, by chance a third of 8-location sets, pays the index's
-  first build and 50 to 100 instructions an access after it (untimed: +12 % in the read path at 8
-  locations), about 6–8 ns an access over 1 000 distinct locations.
+- **`deepCopy` copied a structured child's own objects** (slice WS-K73; D174 (3); replaced before
+  release by slice WS-K75, D180, in "Changed"). A `TaskScope` fork, a parallel collection's
+  callback and a member of a transaction's family allocate into their invoker's region (§4.3), so
+  `deepCopy`'s test of the caller's ownership answered their own new objects, and what they
+  borrowed exclusively, as themselves: `TestRunner isolated`, which runs each test as such a fork,
+  failed 7 of `DeepCopyTest`'s 9 cases (as the MCP tool `run_tests` reported) while `manytalk
+  test` passed them. The slice asked what the caller held as its own instead; slice WS-K75 copies
+  what the caller may read, and `DeepCopyContextTest` checks each kind of execution and runs
+  `DeepCopyTest` under the isolated runner.
+- A transaction's read set holds each location once (slices WS-K71, WS-K74; WS-K70's finding F1;
+  ADR-019 D.3, ADR-020 F.6). Its 64-way dedup filter alone let two locations of one way, re-read
+  in turn, take an entry at every read — cells 1 and 65 of one `SharedStorage` always, two
+  one-cell storages by hash luck —, so a parallel child inside `Transaction atomic:` that re-read
+  them 2^20 times ended with `#applicationExhaustion` (`ResourceExhausted`), and an outer
+  attempt's set, memory and validation grew by every read (a scan of 100 cells 1 000 times kept
+  72 028 entries).
+  The filter now fronts an exact index; the key mixes the unit in before the product, the orec
+  stripes keep theirs. Up to 8 entries recorded into a way another entry holds are listed beside
+  the filter (WS-K74; ADR-019's amendment), and the index is built only at the ninth, so a set
+  whose locations collide in a way by chance — a third of 8-location sets — builds none: untimed,
+  8 such locations read twice take 11 181 of the program's instructions in the read path, against
+  11 075 before WS-K71 and 12 332 with its index at the first collision, 16 locations 22 272
+  against 22 101 and 24 525; the filter's common paths make no call, a re-read it answers costs
+  667 instructions (681 before WS-K71). Timed (`RESULTS.md`, WS-K71's hold): transactions whose
+  locations keep to distinct filter ways, as neighbouring cells do, unchanged; an access over
+  1 000 distinct locations about 6–8 ns more with WS-K71's index, whose first access WS-K74 probes
+  once (untimed, 7 % fewer instructions than WS-K71's).
+- **The Tonel reader counts a class file's method lines in one pass** (slice WS-K78; the size
+  audit's finding F18). Each method's line was counted from the start of its file, so a class
+  file of n methods took n passes, quadratic in the class's size: with one class of 20 000 methods
+  added the corpus built in 9.52 s instead of 0.57 s, and a class of 100 000 did not build in
+  minutes. `mt_syntax::LineCursor` carries the count from one offset to the next, and
+  `parse_methods` keeps one per file; `Span::line_column` answers through it, its positions
+  unchanged. `mt_syntax::line_columns` answers several offsets in one pass whatever their order:
+  the boundary warnings of `build` and `lint` and of the `compilerWarnings` primitive take their
+  positions through it, where each warning counted from its method's or doit's start. The
+  in-image compiler mirrors it: `Scanner class >> linesAndColumnsOf:in:` counts the positions of
+  `tokensOf:` (each token counted from the start before) and of `BoundaryWarning class >>
+  textsOf:in:`, which `MethodCompiler class >> warningsFor:in:` (the browser's save) and the
+  `Recompiler` use. Every corpus method's line and the positions of 4 744 errors planted near
+  each file's end are as before (9 996 methods compared), and the images built before and after
+  are byte for byte the same. With one class of 10 000 or 20 000 methods added the corpus builds
+  in 0.4 to 0.6 s (3 s and 10 to 13 s before, side by side on a shared machine), with 200 000 in
+  1.2 s. A forcing test bounds the line counting of a 2 000-method class's parse by one pass over
+  its file; counted from the start for each method it scans the file 992 times.
 - The undo log of a transaction's owned writes keeps each unit once per segment (slice WS-K71;
   WS-K70's finding F2; ADR-019 C.2): two units of one filter way, written in turn, logged an entry
   at every write, so the log and its rollback grew by every write. The same exact index backs its
-  filter.
+  filter, behind the same spill of 8 entries (WS-K74): untimed, colliding writes cost fewer of the
+  program's instructions than before WS-K71, neighbouring ones what they cost with it.
+
+### Known limits
+
+- **The §34.4 checks bind with the JIT off, D38's at 2.5× for the 0.8 series** (D172, still in
+  force; D181): the JIT-on readings stand beside them as data; a later release is back at 5×
+  unless decided again.
+- **A parallel callback costs more with the JIT** (ADR-036 E.6; D172, still in force): about
+  0.1 µs more an invocation, 1.2 to 1.3 times the JIT off's; the entry into compiled code and
+  the exit, each invocation or element, are unchanged by WS-J6.
+- **The JIT's longer quantum** (WS-J6): under `--jit on`, code that runs interpreted, is bound by
+  calls into the runtime, or runs compiled inside an attempt gets a quantum up to 8 times longer
+  in time (about 58–75 µs against 7.3 µs outside an attempt).
+- **A deep copy into a shared region** (WS-K75): `aSharedRegion allocateDuring: [ anOwnedGraph
+  deepCopy ]` raises `BoundaryViolation`, the walk's map and a shallow copy in the shared region
+  holding the caller's objects.
+- **A copy that reads a shared object behaves as a transaction** (WS-K72, WS-K75): it may retry
+  without bound (no serial mode); an exception escaping it arrives reconstructed and not
+  resumable (a `TransactionFailure` when its class declares no escape schema); a `Notification`
+  or `Warning` stays inside; a `postCopy` may run more than once, and a `deepCopyInto:` runs where
+  I/O, actor requests and futures are refused.
+- **The selector index is not kept from change notifications** (WS-K76, deferred to the next
+  release): a walk that meets an edit ends inexact (the size audit's F16, second half); the live
+  compiler's global lookups still scan (F21).
+- **The §34.4 baseline is 0.8.0's** (D182): `RESULTS.md`'s baseline was measured on 0.8.0's
+  candidate; for 0.8.1 the release gate's step 5 reran the three checks — G.5, Q.2 and D38's row,
+  with the JIT off (D172) — on 0.8.1's tree, the rest of the baseline (the cost categories) not
+  measured again. The next release outside the 0.8 series measures the whole baseline again.
+- **The size audit's other findings** (D179): after 0.8.1 the JIT's code budget (F9: today's
+  suite overflows the 64 MiB region once), loading code at run time (F20) and Level 0's tables
+  (F3 to F5); at the 0.9 boundary Symbol interning (F8) and the method cache with hashed method
+  dictionaries (F6), both changing the image format.
+- **Rebinding a global the runtime looks up by name stops the VM** (found by WS-K76's review, as
+  in 0.8.0): `Smalltalk at: #TransactionEffectError put: 3`, or at another class the runtime
+  raises or creates by its global name, ends the next use with a fatal error naming the class as
+  missing.
+- 0.8.0's limits that still hold, as they were: what the JIT leaves to the interpreter, the rows
+  the JIT reads slower, what the JIT's gates leave, and the method cache. 0.8.0's limits on G.5's
+  JIT-on reading (WS-J6) and on Level 0's predictor following the image's layout (WS-K69) are
+  lifted.
 
 ## [0.8.0] - 2026-12-07
 

@@ -356,12 +356,12 @@ impl L0Class {
     /// The class of a row of the table (C.4): its category's ([`of`](Self::of)), but
     /// [`L0Class::Guard`] for `objectId` — an explicit deny, not a recategorisation (N.1) — and
     /// for a row without a `fun_speculative`, which is merely never speculated through. Slice
-    /// WS-L1.1 gave the column to 70 rows of the kernel table (`corpus/PRIMITIVES.md` lists
-    /// them; the module `speculative` says which function each runs) and to no row of the
-    /// facilities' or the transactions' tables; TESSERA's slice tessera-hood-tx-float gave it to
-    /// two more, `floatIeeeBytes` and `floatFromIeeeBytes` (72), slice tessera-hood-sha384 to
-    /// `sha384Digest` (73) and slice tessera-hood-bytes to `byteBufferReplaceFrom` and
-    /// `byteArrayCopyFrom` (75).
+    /// WS-L1.1 gave the column to 70 rows of the kernel table, 73 since slice WS-K76
+    /// (`corpus/PRIMITIVES.md` lists them; the module `speculative` says which function each
+    /// runs), and to no row of the facilities' or the transactions' tables; TESSERA's slice
+    /// tessera-hood-tx-float gave it to two more, `floatIeeeBytes` and `floatFromIeeeBytes`,
+    /// slice tessera-hood-sha384 to `sha384Digest` and slice tessera-hood-bytes to
+    /// `byteBufferReplaceFrom` and `byteArrayCopyFrom` (78 on the branch).
     pub fn of_entry(entry: &PrimitiveEntry) -> L0Class {
         if entry.name == "objectId" || entry.fun_speculative.is_none() {
             L0Class::Guard
@@ -1128,6 +1128,28 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     )
     .speculative(system::global_includes_key),
     entry("globalKeys", E::ManagedReadWrite, system::global_keys).speculative(system::global_keys),
+    // The tools' walks of the bound classes, and the linked classes by name (slice WS-K76): a
+    // binding's `VALUE` read through the mode, as `globalAt` reads it; the classes are code
+    // metadata, read with trusted loads as `globalKeys` reads the table.
+    entry(
+        "globalBoundClasses",
+        E::ManagedReadWrite,
+        system::global_bound_classes::<Plain>,
+    )
+    .in_attempt(system::global_bound_classes::<InAttempt>)
+    .speculative(system::global_bound_classes::<Speculative>),
+    entry(
+        "linkedClassesByName",
+        E::ManagedReadWrite,
+        system::linked_classes_by_name,
+    )
+    .speculative(system::linked_classes_by_name),
+    entry(
+        "linkedClassNamed",
+        E::ManagedReadWrite,
+        system::linked_class_named,
+    )
+    .speculative(system::linked_class_named),
     entry(
         "bindingsSeal",
         E::ReflectiveModification,
@@ -1433,12 +1455,16 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         objects::behavior_modify_of,
     ),
     // Slice WS-L1a (the library audit's L1a; D174), last so that no row's index moves:
-    // `objectIsOwned`, `deepCopy`'s test of the caller's ownership (D174 (3); since slice WS-K73
-    // what the caller holds as its own: ownership, fresh storage or a write lease);
-    // `exceptionEnclosingSelectors`, the selectors of the enclosing handler frames, ANSI's
-    // `isNested`; `exceptionResumeEvaluating`, the resumption that evaluates a block in the
+    // `objectIsInRegion`, `deepCopy`'s test of what it copies, an object of a region (slice
+    // WS-K75, D180; the row was `objectIsOwned`, the caller's ownership, until then, never
+    // released); `exceptionEnclosingSelectors`, the selectors of the enclosing handler frames,
+    // ANSI's `isNested`; `exceptionResumeEvaluating`, the resumption that evaluates a block in the
     // handler's place, ANSI's `resignalAs:`.
-    entry("objectIsOwned", E::ImmutableRead, objects::object_is_owned),
+    entry(
+        "objectIsInRegion",
+        E::ImmutableRead,
+        objects::object_is_in_region,
+    ),
     entry(
         "exceptionEnclosingSelectors",
         E::ProcessState,
@@ -1795,20 +1821,22 @@ mod tests {
             };
             assert_eq!(L0Class::of_entry(entry), expected, "{}", entry.name);
         }
-        assert_eq!(with_column, 75, "the third column of the kernel table");
+        // 70 since WS-L1.1; slice WS-K76's three reads of the globals and the class list; on the
+        // branch TESSERA, H9's two, H6's one and H11's two.
+        assert_eq!(with_column, 78, "the third column of the kernel table");
         let object_id = PRIMITIVES
             .iter()
             .find(|e| e.name == "objectId")
             .expect("objectId");
         assert!(object_id.fun_speculative.is_none(), "an explicit deny");
-        // Slice WS-K73 (D174 (3)): `objectIsOwned` answers by the calling process's authority —
-        // its leases, its fresh storage —, which a speculative attempt's shell does not carry, so
-        // a Level 0 attempt stops at it and the send runs inline, in the process.
-        let is_owned = PRIMITIVES
+        // Slice WS-K75 (D180): `objectIsInRegion`, `deepCopy`'s test, is a guard, as
+        // `objectIsShared` beside it: a Level 0 attempt stops at a deep copy's first step and the
+        // send runs inline, in the process.
+        let in_region = PRIMITIVES
             .iter()
-            .find(|e| e.name == "objectIsOwned")
-            .expect("objectIsOwned");
-        assert_eq!(L0Class::of_entry(is_owned), L0Class::Guard, "a guard");
+            .find(|e| e.name == "objectIsInRegion")
+            .expect("objectIsInRegion");
+        assert_eq!(L0Class::of_entry(in_region), L0Class::Guard, "a guard");
         let admitted = [E::Pure, E::ImmutableRead, E::ManagedReadWrite];
         for effect in [
             E::Pure,
@@ -1976,10 +2004,14 @@ mod tests {
         // `behaviorCommentOf`, a class's own state read without a message to it, and
         // `methodsHoldingBindingsNamed`, the code that holds a name's bindings; slice WS-K44's
         // `behaviorReadOf` and `behaviorModifyOf`, the rest of a class's state read and its code
-        // changed without a message to it; slice WS-L1a's `objectIsOwned`, `deepCopy`'s test,
+        // changed without a message to it; slice WS-L1a's `objectIsOwned`, `deepCopy`'s test (slice
+        // WS-K75's `objectIsInRegion` in its row),
         // `exceptionEnclosingSelectors`, `isNested`'s, and `exceptionResumeEvaluating`,
         // `resignalAs:`'s; slice WS-K72's `objectIsShared`, the test of `copy` and `deepCopy` for
         // a receiver another execution may write (D178).
+        // Slice WS-K76's `globalBoundClasses`, `linkedClassesByName` and `linkedClassNamed`, the
+        // tools' walks of the globals and the class list linear at size (the size audit's F7,
+        // F17).
         // On the branch TESSERA: slice tessera-hood-tx-float's two of a Float's IEEE bytes
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
         // tessera-hood-standin's three of the stand-in (ADR-T01 D.1-D.3), `standInNew`,
@@ -1994,7 +2026,7 @@ mod tests {
         // `dataTruncate`, among them too; slice tessera-hood-clock's one of the clock that counts
         // through sleep (ADR-T01 F row H13), `clockContinuousMicros`, among them too.
         const MAIN_ROWS: usize =
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2 + 3 + 1;
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2 + 3 + 1 + 3;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const CLEAN_BLOCK_ROWS: usize = 3;
@@ -2139,7 +2171,8 @@ mod tests {
                 "contextTempAtPut",
                 "exceptionSignal",
                 "exceptionOuter",
-                "globalAt"
+                "globalAt",
+                "globalBoundClasses"
             ]
         );
         assert_eq!(TxClass::of(E::Diagnostics), TxClass::Diagnostic);

@@ -149,8 +149,8 @@ SharedReference >> deepCopyInto: copies [
 
 { #category : #copying }
 SharedReference >> deepCopiesBySnapshot [
-	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy never makes me from a
-	snapshot (IdentityObject >> deepCopiesBySnapshot; slice WS-K72, D178)."
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
+	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
 	^ false
 ]
 

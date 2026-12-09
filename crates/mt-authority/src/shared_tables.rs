@@ -471,17 +471,6 @@ impl SharedTables {
         self.read().verdict_at(ctx, tag, op, probe)
     }
 
-    /// [`AuthorityTables::holds_as_own`]: whether `ctx` holds the objects tagged `tag` as its own
-    /// (D174 (3); slice WS-K73), under the read lock.
-    pub fn holds_as_own(
-        &self,
-        ctx: &AuthorityContext,
-        tag: Tag,
-        probe: impl FnOnce() -> Option<crate::grants::SlotProbe>,
-    ) -> bool {
-        self.read().holds_as_own(ctx, tag, probe)
-    }
-
     /// [`AuthorityTables::register_subregion`].
     pub fn register_subregion(
         &self,

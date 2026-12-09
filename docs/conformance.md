@@ -160,7 +160,7 @@ the documentation; `docs/programming-model/` holds the narrative form.
   "version": 1,
   "run": {
     "tool": "manytalk test --coverage",
-    "manytalk": "0.8.0",
+    "manytalk": "0.8.1",
     "image": "build/kernel.mtimage",
     "mode": "reference",
     "seed": 1,
@@ -206,6 +206,13 @@ the documentation; `docs/programming-model/` holds the narrative form.
     (when an actor turn outlived one of its seeds, how many did) — written by `manytalk test` since
     slice WS-D8.1 (ADR-022 J row 8; "Reference mode" below) and, like any further key, ignored by
     the tools.
+  - since slice WS-K77 (the size-sensitivity audit's F19 and F10; [cli.md](cli.md#test)):
+    `leftovers` (how many processes the test began outlived their cancellation, so that the next
+    tests ran in a fresh session), a knock-on's first run (`knock_on_of`, the earlier test;
+    `knock_on_process`, what it left; `knock_on_status` and `knock_on_message`, the first run's
+    outcome — the entry's own are the rerun's), `slow_at_size` and `steps` (a test that passed only
+    within limits scaled for a large image), and `run.limits_scale` (the scale, when above 1);
+    ignored by the tools as well.
 
 The same test may appear several times (seeds, modes, several files on one command line); its
 worst outcome counts (`error` > `failed` > `passed` > `skipped`; at equal severity the entry with
@@ -308,16 +315,18 @@ budget is spent: its N seed(s) took T s, past K times the per-test limit of L s`
 `K` is a policy, 20 by default (200 s a test under the parallel executor's default limit), and 0
 sets none. A seed that has begun always ends, and a test whose last seed ends past the budget has
 run its seeds; a reference soak without `--timeout` has no budget, its seeds having no limit to
-multiply. After every seed the runner counts the actor turns still active — once it has drained
-the `Transcript` service — that began after the test's own process:
-turns that outlived their test. They are a **report, never a failure** (the administrator's decision
-D40, question 8): the summary names them after its count line (`leftover turns: N actor turn(s)
-outlived the seed of their test, S of them of actors the test spawned, after M test(s) …` and, per
-test, the seeds and the actors, an image service's marked as an actor the test did not spawn —
-the turns of actors a test spawned are the ones that look like a leak), the results entry carries
-`leftover_turns`, and the runner neither waits for them nor cancels them (actor messages are the
-actors' business, §8.1). Under either executor a turn the test's last operation started may still
-be running when the runner looks — the `SystemChangeNotifier`'s publication of a method a test
+multiply. After every seed the runner counts the actor turns still active — once it has drained the
+`Transcript` service — that began after the test's own process: turns that outlived their test. They
+are a **report, never a failure** (the administrator's decision D40, question 8): the summary names
+them after its count line (`leftover turns: N actor turn(s) outlived the seed of their test, S of
+them of actors the test spawned, after M test(s) …` and, per test, the seeds and the actors, an
+image service's marked as an actor the test did not spawn — the turns of actors a test spawned are
+the ones that look like a leak), the results entry carries `leftover_turns`, and the runner neither
+waits for them nor cancels them (actor messages are the actors' business, §8.1), nor what they
+began; it cancels the processes the test itself began, and a process that still lives after its
+cancellation ends with the session, the next tests running in a fresh one (slice WS-K77;
+[cli.md](cli.md#test)). Under either executor a turn the test's last operation started may still be
+running when the runner looks — the `SystemChangeNotifier`'s publication of a method a test
 installed and removed, say —, so the report reads what is live at that moment, by design, and the
 tests it names vary from run to run with the same seed (six to eight in the reference runs of the
 suite in WS-D8.1's, two to five in the parallel ones).
@@ -3594,10 +3603,11 @@ release slice WS-RCH set step 8 to 0.5.0 (ADR-034 F.3, the administrator's word 
 since slice WS-FC4 step 0 builds the verifying binary and step 1d runs the frozen code region's
 checks (ADR-033 G.8), for stage C's release slice WS-FCH set step 8 to 0.6.0 (ADR-033 H.3, the
 administrator's decisions D136 and D148), for MCP's own release slice WS-MCH set it to 0.7.0
-(ADR-035 I, the administrator's decisions D136, question 4, and D153), and for the JIT's release
+(ADR-035 I, the administrator's decisions D136, question 4, and D153), for the JIT's release
 slice WS-J5a set it to 0.8.0 (ADR-036 F, the administrator's decision D164 (2)) and added the runs
-with `--jit off` and the check of the JIT's default ("The gate with the JIT on" below) — thirteen
-steps:
+with `--jit off` and the check of the JIT's default ("The gate with the JIT on" below), and for
+the 0.8 series' patch release slice WS-R081 set it to 0.8.1 (the administrator's decision D181) —
+thirteen steps:
 
 ```sh
 scripts/release-gate.sh --seeds 1000                       # the gate, a milestone's exit (the default count)
@@ -3767,7 +3777,7 @@ slice N2.1").
 | 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the administrator's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below; `--with-benches` reruns the scaling with `--brackets off` since slice WS-D9.3 (ADR-027's kit finding 7, ADR-028 M row 4d), and with `MANYTALK_JIT=off` since slice WS-J5c, the arm the checks bind from 0.8 on, D38's at 2.5× in the 0.8 series (D172) | 120 s (3600 s with `--with-benches`) |
 | 6 | `scripts/quickstart-check.sh` | the README quickstart on a clean machine (ADR-021 G.5 as amended), below | 1800 s |
 | 7 | `scripts/check.sh` | fmt, build, test, clippy, doc, `lint`, the matrix with the statement's check, `docs_check.py`, `cli_doc_check.py`, `web/embed.py --check`, the tools' tests | 3600 s |
-| 8 | the release's version, `0.8.0` (ADR-036 F, the administrator's decision D164 (2); `0.7.0` before it, ADR-035 I as the administrator's decisions D136, question 4, and D153 chose it, `0.6.0`, ADR-033 H.3 as the administrator's decisions D136 and D148 chose it, `0.5.0`, ADR-034 F.3 as the administrator's word of 2026-11-20 chose it, `0.4.0`, ADR-032 H as the administrator's decision D94, question 11, chose it, `0.3.0`, ADR-028 P.1 as D74, item 9, and D76 chose it, `0.2.2`, ADR-027 E (a) as D69 chose it, `0.2.1`, ADR-026 D (a) as D62 chose it, and `0.2.0`, ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.8.0]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.8.0 (image format 1, bytecode 2, runtime layout 10)` (layout 10 since slice WS-W2.1, ADR-023 D.2; the check reads the version, whatever the three numbers) and the CHANGELOG's `## [0.8.0]` heading — failing until the round sets the version and cuts the section (slice WS-FCH; ADR-021 G.6; ADR-036 F), as J.1 intends | 60 s |
+| 8 | the release's version, `0.8.1` (the 0.8 series' patch release, the administrator's decision D181; `0.8.0` before it, ADR-036 F as the administrator's decision D164 (2) chose it, `0.7.0`, ADR-035 I as the administrator's decisions D136, question 4, and D153 chose it, `0.6.0`, ADR-033 H.3 as the administrator's decisions D136 and D148 chose it, `0.5.0`, ADR-034 F.3 as the administrator's word of 2026-11-20 chose it, `0.4.0`, ADR-032 H as the administrator's decision D94, question 11, chose it, `0.3.0`, ADR-028 P.1 as D74, item 9, and D76 chose it, `0.2.2`, ADR-027 E (a) as D69 chose it, `0.2.1`, ADR-026 D (a) as D62 chose it, and `0.2.0`, ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.8.1]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.8.1 (image format 1, bytecode 2, runtime layout 10)` (layout 10 since slice WS-W2.1, ADR-023 D.2; the check reads the version, whatever the three numbers) and the CHANGELOG's `## [0.8.1]` heading — failing until the round sets the version and cuts the section (slice WS-FCH; ADR-021 G.6; ADR-036 F; D181), as J.1 intends | 60 s |
 | 9 | `scripts/package.sh --out DIR/package --no-build` | the archive of step 0's binary (ADR-021 G.1, WS-H1.1) with its SHA-256, and its smoke test inside the script: unpacked, `./manytalk --version`, `./manytalk run --eval '3 + 4'` with the image found next to the executable, `./manytalk verify corpus kernel.mtimage`, since slice WS-K48 the third-party notice beside `LICENSE`, written for the binary (D154); the summary names the archive's size and digest | 1800 s |
 
 **The browser step and the session token** (step 4, `tools/browser_legs.py`). Every leg gets a
@@ -3852,7 +3862,11 @@ gate on the administrator's Windows machine parted at 127 copy threads from coll
 `testALegacyCancelEndsItsExchangeWithoutAWord` polls `serveSlice` with a 10 ms sleep (proved),
 and `testALegacySessionAnswersTheEndpointsElicitationByAPost` is placed there by the collection
 counts (not proved); without the class every run agreed over every collection on the release
-machine (the oracle, 1 and 15 threads, the region on and off).
+machine (the oracle, 1 and 15 threads, the region on and off). Since 0.8.1's gate also
+`RandomTest>>testNewDrawsFromTheSystemsEntropy` (slice WS-L1a): `Random new` seeds from the
+operating system's entropy, so its allocation differs from run to run — the oracle's two runs
+parted at collection 1117 of 1 509 in three of the gate's four aligned suites on its candidate;
+without it every run agreed over every collection, three times.
 `manytalk test` selects by substring and excludes nothing, so the tool selects every other test
 class of the corpus by `--filter Package.Class>>`, and the other tests of a class with an excluded
 one by name;
@@ -3870,13 +3884,15 @@ and under the count-up, half the logical processors' processes at once. Every se
 itself at one thread, and give at the cores less one and under the count-up the same collections
 (cause, carved, copied, weak, ephemerons, Symbols) and the same results, checkpoint traces included.
 It runs under the heap rule with `MANYTALK_GC_STRESS=1000` (at the default ceiling no collection
-falls in those runs, slice WS-R1P.3) and under a fixed heap of the image's bytes rounded up to a
-MiB and 3 MiB above (`--heap-fixed 20M` for 0.6.0's kernel image of 17 509 344 bytes; slice
-WS-FC2b): 3 to 4 MiB above the image, small enough that every run collects once or twice a seed —
-twice at 20M on 0.6.0's image, as 16M did on 0.5.0's — where a constant fell behind the corpus
-(16M is below 0.6.0's image) or, larger, let no collection fall (24M, 32M), which
-`tools/gc_checks.py` refuses as an empty comparison. Where the image cannot be read the gate falls
-back, silently, to a 17 MiB image's size, 20M, which a dry run, building nothing, always lists.
+falls in those runs, slice WS-R1P.3) and under a fixed heap of the image's bytes in KiB and 3 MiB
+above (`--heap-fixed 21722K` for 0.8.1's kernel image of 19 098 512 bytes; slice WS-FC2b, in KiB
+since 0.8.1's gate): small enough that every run collects once or twice a seed — twice at 20M on
+0.6.0's image, as 16M did on 0.5.0's — where a constant fell behind the corpus (16M is below
+0.6.0's image) or, larger, let no collection fall (24M, 32M), which `tools/gc_checks.py` refuses as
+an empty comparison. Until 0.8.1 the bytes were rounded up to a MiB first, 3 to 4 MiB above the
+image: 0.8.1's gate on its candidate ran at 22M, 3.79 MiB above, and no collection fell in any
+seed. Where the image cannot be read the gate falls back, silently, to a 17 MiB image's size,
+20480K, which a dry run, building nothing, always lists.
 
 **The sliding compaction's checks** (ADR-034 E.4; slice WS-RC1): step 1d runs the parts above once
 more with every collection compacting (`--gc-compact always`) — `gc-stress-reference-compact` and
@@ -4120,7 +4136,7 @@ either form; that step 1d follows step 1c with every part at the machine's count
 `tools/gc_checks.py counts` reads them, its oracle built in step 0, the stage gates' test threads
 reaching its `cargo test`, its selections the stage-6 gate's verbatim and its soak's seeds N up to
 100 (slice WS-H6.2; `tools/tests/test_gc_checks.py` checks the tool); that step 8's shell, run
-against a stand-in binary, `Cargo.toml` and `CHANGELOG.md` in a scratch tree, passes on `0.8.0`
+against a stand-in binary, `Cargo.toml` and `CHANGELOG.md` in a scratch tree, passes on `0.8.1`
 everywhere and fails on each of the three wrong; that the four runs with `--jit off`, and only
 they, are listed with their commands, the fault-injection soak's selection the stage-6 gate's
 verbatim, and step 3's check of the JIT's default, its shell run against a stand-in binary

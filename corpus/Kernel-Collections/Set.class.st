@@ -51,5 +51,7 @@ Set >> asSet [
 
 { #category : #copying }
 Set >> deepCopyMembersInto: aSet in: copies [
-	self do: [ :each | aSet add: (each deepCopyIn: copies) ]
+	"Each member by its deep copy, asked of copies (DeepCopies >> copyOfMember:of:, where a class
+	extension may defer it)."
+	self do: [ :each | aSet add: (copies copyOfMember: each of: aSet) ]
 ]

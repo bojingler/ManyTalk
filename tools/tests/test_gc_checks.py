@@ -183,11 +183,12 @@ class SuiteSelectionTests(unittest.TestCase):
         # the sixth, the run-time settings' test, whose allocation depends on the run's settings;
         # its class's other tests stay, the compaction's among them. Since 0.5.0's gate the seventh,
         # Mcp-Server.McpEndpointTest, whose helpers serve the endpoint by the monotonic clock; since
-        # slice WS-FC2b the eighth, Mcp-Server.McpHttpTest, whose allocations depend on wall time.
+        # slice WS-FC2b the eighth, Mcp-Server.McpHttpTest, whose allocations depend on wall time;
+        # since 0.8.1's gate the ninth, RandomTest's entropy test (Random new), whose do too.
         text = (REPO / "scripts" / "release-gate.sh").read_text(encoding="utf-8")
         block = re.search(r"^gc_aligned_excluded=\((.*?)\)$", text, re.MULTILINE | re.DOTALL).group(1)
         excluded = [word for word in shlex.split(block, comments=True) if word != "--exclude"]
-        self.assertEqual(len(excluded), 8, excluded)
+        self.assertEqual(len(excluded), 9, excluded)
         filters = gc_checks.suite_filters(REPO / "corpus", excluded)
         inspector = "Kernel-Tests.InspectorPrimitivesTest>>"
         for kept in ("Kernel-Tests.EphemeronTest>>", "Kernel-Tests.WeakIdentitySetTest>>",
@@ -197,7 +198,8 @@ class SuiteSelectionTests(unittest.TestCase):
             self.assertIn(kept, filters)
         self.assertFalse([f for f in filters if "HttpServerTest" in f or "ToolSessionTest" in f
                           or "testTheCollectorSettingsChangeAtRunTime" in f
-                          or "McpEndpointTest" in f or "McpHttpTest" in f])
+                          or "McpEndpointTest" in f or "McpHttpTest" in f
+                          or "testNewDrawsFromTheSystemsEntropy" in f])
 
 
 def finished(name: str, tmp: Path, text: str, status: int = 0, results: list | None = None) -> gc_checks.Run:

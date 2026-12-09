@@ -6,7 +6,7 @@ decisions and their history and are authoritative: when this document and an acc
 disagree, the ADR wins and this document is corrected. The specification is the contract:
 `spec/foundation_specification.md` (cited as §n) and `spec/companion.md` (cited as *Companion*).
 The [CHANGELOG](../CHANGELOG.md) records what changed when, and
-[RESULTS.md](../crates/mt-conformance/benches/RESULTS.md) the measurements. The administrator's
+`crates/mt-conformance/benches/RESULTS.md` the measurements. The administrator's
 decisions cited by number (D37, D94) are in [decisions.md](decisions.md); terms are the
 [glossary](glossary.md)'s.
 
@@ -1958,7 +1958,7 @@ a parked member.
 
 `mt-conformance/benches/family_costs.rs` measures a family; the readings are in ADR-020's Evidence,
 ADR-021's notes of slices A11.2 and A11.4, and
-[RESULTS.md](../crates/mt-conformance/benches/RESULTS.md).
+`crates/mt-conformance/benches/RESULTS.md`.
 
 ## 5. Transactions
 
@@ -2099,10 +2099,11 @@ commits through `Tx::commit` in its own step.
 - **A read** answers the attempt's own write first, records a version within the read version,
   and extends past it in D.3's order: sample the clock with `fetch_max`, revalidate, recheck, only
   then raise the read version. The read set holds each `(orec, version)` once (slice WS-K71): a
-  64-way filter answers a re-read with one compare, and once two entries contend for a way an
-  exact index of entry numbers answers a miss, so a family member's bound counts distinct reads
-  and a validation costs O(locations). The undo log of owned writes keeps each unit once
-  per segment the same way.
+  64-way filter answers a re-read with one compare, up to 8 entries recorded into a way another
+  entry held are listed beside it (slice WS-K74), and only past them an exact index of entry
+  numbers answers a miss, so a family member's bound counts distinct reads, a validation costs
+  O(locations), and a small set whose locations collide by chance builds no index. The undo log
+  of owned writes keeps each unit once per segment the same way.
 - **Region-0 reads** are made in the attempt's view: its own redo first, then a read-set entry of
   the binding or of the stripe's index (no oop, so the collector traces nothing of it), then the
   extension.
@@ -2331,23 +2332,38 @@ reads retries the copy, and inside the caller's transaction the copy is part of 
 attempt's allocation and outlives the commit in the caller's allocation domain (§4.12.2). The
 caller's own and the read-only objects keep the path without a transaction, one primitive send more
 per `copy`; the collections' `postCopy` copies their internal array with `shallowCopy`, an `Array`'s
-copy, so the nested copy costs nothing more. `IdentityObject >> deepCopy` is a deep copy's one test:
-only its receiver can be another's to write, so a shared receiver's deep copy is made from its
-`atomicCopy`, `postCopy` included, outside the transaction, `deepCopyIn:` reached for every
-referent. When the class runs one of the kernel's copying `deepCopyInto:` methods, the snapshot is
-the deep copy, recorded for the receiver and for itself (a back-pointer a `postCopy` set to the copy
-finds it) and deep-copied in place (`deepCopySnapshotIn:`: what `postCopy` made is adopted, not
-copied again, unless the caller does not own it; a hashed snapshot is rebuilt only when a member's
-copy is another object). A class that defines its own `deepCopyInto:` has it run over the snapshot,
-at the cost of one more shallow copy, its answer recorded for the receiver too (`SnapshotCopies`),
-so an override always sees one consistent state; only a class whose instances are their own deep
-copies opts out, explicitly, by answering false to `deepCopiesBySnapshot` (the protocol objects and
-the `Kernel-Shared` facilities). Every other object's `deepCopyInto:` is unchanged. For a shared
-receiver a copy may retry without bound (no serial mode, ADR-019 B.9), an exception it lets escape
-arrives reconstructed and not resumable (or as a `TransactionFailure` without an escape schema), a
-`Notification` stays inside its transaction, and without transaction hooks the copy of a region-0
-object fails. The `Kernel-Shared` facilities copy as their class comments say: `SharedDictionary` a
-`Dictionary` snapshot, the others refuse; `deepCopy` answers each as itself.
+copy, so the nested copy costs nothing more.
+
+**Deep copies** (slice WS-K75; D180, amending D174 (3); ADR-019's WS-K75 amendment). Reading
+suffices: `deepCopy` copies every object of a region it reaches — the caller's, a lent region's,
+region 0's, a shared region's — once each, keeping sharing and cycles, into the caller's allocation
+domain, and answers as themselves, unread, the values, the read-only and runtime-protected objects
+(classes, methods, contexts, processes, futures, task scopes) and the classes that answer false to
+`deepCopiesBySnapshot` (the protocol objects, the `Kernel-Shared` facilities, `Smalltalk`,
+`Transcript`, `Processor`, `DynamicBinding`, `ProcessLocal`). The walk is `DeepCopies`, an
+`IdentityDictionary` from each original to its copy, and each referent classifies itself in
+`IdentityObject >> deepCopyIn:` with the header test `objectIsInRegion` (`Object >>
+basicIsInRegion`: an identity object whose tag names a region's subdivision) and `objectIsShared`.
+The copy is one moment's state: outside a transaction the walk runs without one while it reads only
+what no other execution writes; at the first object of region 0 or of a shared region it is about to
+read it abandons the walk (a non-local return; its copies are garbage) and walks again from the
+receiver inside one `Transaction atomic:`, a new map per attempt; inside the caller's transaction it
+walks in it, and while `allocateDuring:` selects a shared region it walks inside one from the start
+(its map, allocated there, may hold no block). A documented limit: `aSharedRegion allocateDuring: [
+anOwnedGraph deepCopy ]` raises `BoundaryViolation`, the map and a shallow copy in the shared region
+holding the caller's objects. An object the caller may not read fails the walk as its read does
+(`OwnershipError`, or `AccessSuspended` while the caller's own object is lent). A class's own
+`deepCopyInto:` runs inside that transaction when the graph reaches a shared object, so its effects
+are refused there (§16.6). The walk's parts — `walk:`, `afterWalk`, `defersCopyOf:` — are methods an
+extension may redefine; on the main line they add nothing. `defersCopyOf:` is asked for every slot,
+member and dictionary entry a copy holds (the hashed collections and `Bag` ask the map for each
+member), and a deferred referent's place is recorded as `{ copy. role. referent. extra }` for
+`afterWalk`. For a shared receiver a copy may retry without bound (no serial mode, ADR-019 B.9), an
+exception it lets escape arrives reconstructed and not resumable (or as a `TransactionFailure`
+without an escape schema), a `Notification` stays inside its transaction, and without transaction
+hooks the copy of a region-0 object fails. The `Kernel-Shared` facilities copy as their class
+comments say: `SharedDictionary` a `Dictionary` snapshot, the others refuse; `deepCopy` answers each
+as itself.
 
 - **Inside an attempt** the region's allocations are tentative, owner-only to the attempt until it
   commits, and a write to another of its objects goes through TL2 (J.7).
@@ -2846,6 +2862,27 @@ ADR-021 C.3 (WS-A11.1) define a class at run time in four steps:
 
 An existing class is never unsealed; a header change beyond comment, category, package and added
 class variables is a new version.
+
+**Lookups and walks that stay linear in the image** (WS-K76; the size audit's F7, F17):
+
+- **The globals table** keeps its keys sorted by name in byte order. The builder writes them so,
+  and `globalAtPut` and `classBind` insert at the sorted place. Each key is the interned Symbol
+  of its name, one key a name. A completed Symbol made by `Symbol basicNew:` is bound as the
+  interned Symbol it is `==` to, and an uncompleted, mutable one is refused. The interpreter's
+  lookups are binary searches: `Smalltalk at:`, `includesKey:` and `bindingAt:`, `at:ifAbsent:`
+  (one search where it made two), and `Interpreter::global`, which the runtime's own signals
+  read. The live compiler's lookups (`mt_boot`'s `ImageView`) still scan the table (F21). The
+  insertion still shifts the later entries, O(G) under the stop (F20).
+- **`Smalltalk boundClasses`** answers the classes bound to their own names in one pass (the
+  primitive `globalBoundClasses`). The tools' walks of `Smalltalk keys`, with a lookup per key,
+  were quadratic in the globals.
+- **`Smalltalk allClasses`** answers the runtime's list of the linked classes sorted by name
+  (`mt_interp::class_order`; the primitive `linkedClassesByName`). It holds class indices, so it
+  needs no root, in `World` under a lock never held across a safepoint. It is kept per
+  code-modification epoch and class-table length. Every publication, new version and rebinding
+  advances the epoch, and a class's name is written once, when its class object is made.
+- **`classNamed:`** of a name no global binds searches the same list (`linkedClassNamed:`) where
+  it walked every class.
 
 **Mutable system state** lives behind services, which are actors from M3, reached through sealed
 class variables: `Transcript` and `SystemChangeNotifier` (WS-E4), `PackageManager` (WS-C8.1).
@@ -3460,22 +3497,18 @@ Three primitives serve selectors the corpus cannot write alone (WS-L1a; D174;
 "Copies" under the shared regions). They are appended at the end of the table, so that no row's
 index moves.
 
-- **`objectIsOwned`** answers whether the calling execution holds an object as its own, by the
-  kind of its authority (`mt_authority::holds_as_own`, since slice WS-K73): a region it owns,
-  suspended by a grant or not; its fresh storage, which a structured child's default allocation
-  lease places in its invoker's region; or a write lease of its context covering the whole
-  object. Never for a value, the runtime's tag, region 0 or a shared region. A hit in the
-  context's write cache answers at once; a miss asks the tables' ADR-019 I.1 rule for a write
-  (`authority_present`), which consults no grant beyond the context's own leases, so the question
-  never waits and records no verdict. Until WS-K73 it was domain ownership
-  (`AuthorityTables::owns`), which a structured child never has over its own allocations.
-  `deepCopy` copies what the caller holds as its own, once each through an `IdentityDictionary`,
-  and answers everything else as itself (D174 (3)), but for a region-0 or shared receiver, which
-  it copies from its snapshot (WS-K72; D178). The hashed collections,
-  the weak ones included, rebuild from their members' copies, whose hashes are their own.
+- **`objectIsInRegion`** (WS-K75; D180), `Object >> basicIsInRegion`, answers whether an object
+  is an identity object whose tag names a region's subdivision — the caller's, another
+  execution's, region 0's or a shared region's —, a header read with no authority asked:
+  `deepCopy` copies such an object (unless its class opts out) and answers every other one as
+  itself, its read failing at the barrier when the caller may not read it. It takes the row of
+  `objectIsOwned` (WS-L1a, WS-K73's `mt_authority::holds_as_own`), never released, which asked
+  whether the caller held the object as its own. `deepCopy` keeps sharing and cycles through
+  `DeepCopies` ("Deep copies" under the shared regions). The hashed collections, the weak ones
+  included, rebuild from their members' copies, whose hashes are their own.
 - **`objectIsShared`** (WS-K72; D178), `Object >> basicIsShared`, answers whether an object is
-  region 0's or a live shared region's (`mt_authority::shares`): `copy` and `deepCopy` take such
-  an object's copy inside `Transaction atomic:`.
+  region 0's or a live shared region's (`mt_authority::shares`): `copy` takes such an object's
+  copy inside `Transaction atomic:`, and `deepCopy` walks its whole graph inside one.
 - **`exceptionEnclosingSelectors`**, for ANSI's `isNested`, reads the exception selectors of the
   handler frames below the active handler, stopping where the outer search stops (an abort
   boundary; a task scope's for an `Error`).
@@ -3613,7 +3646,9 @@ answer from a selector index that `PackageManager` keeps: two `IdentityDictionar
 to the names of the bound classes whose own method dictionary, instance or class side, holds it.
 
 - **Building.** The index is built at a session's first query, never at boot, since the
-  code-modification epoch that tells whether it is exact starts again in every session.
+  code-modification epoch that tells whether it is exact starts again in every session. Since
+  WS-K76 the build reads the bound classes in one pass (`Smalltalk boundClasses`), linear in
+  the classes and their selectors, where a lookup per global made it quadratic.
 - **Upkeep.** Every change the one writer applies maintains it in place, each advancing the epoch
   by a number the manager knows. Any other modification leaves the index at its old epoch, and the
   next query walks the classes again, so every answer is the image's at the manager's turn.
@@ -3625,8 +3660,9 @@ to the names of the bound classes whose own method dictionary, instance or class
 **The pane menus** (WS-E10.1). Every list of the browser has a menu. Three `code.*` operations
 serve them, read in the session's own process and changing nothing but through the one writer:
 
-- `code.findClass` walks the linked classes and reads their names in place, matching by prefix,
-  by capitals and by substring.
+- `code.findClass` takes the classes bound to their names (`Smalltalk boundClasses`, one pass
+  since WS-K76) and reads their names in place, matching by prefix, by capitals and by
+  substring.
 - `code.references` walks the methods of the bound classes for the class's global binding
   (`Smalltalk bindingAt:`, the literal a method holds for a global), bracketed by the
   code-modification epoch as the senders' walk is; the selector index has no entry for bindings.

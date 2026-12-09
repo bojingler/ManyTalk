@@ -1279,7 +1279,7 @@ TransactionTest >> testACodeChangeRetriesTheTransactionAtItsNextSend [
 		TransactionCodeChangeFixture install: #answerNew.
 		Checkpoint reach: #codeChanged.
 		self assert: #new -> #new equals: holder value ] ]
-		ensure: [ TransactionCodeChangeFixture install: #answerOld ].
+		ensure: [ TransactionCodeChangeFixture restore ].
 	self assert: 0 equals: (self arrivalsAt: #mixedPair).
 	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
 ]
@@ -1302,7 +1302,7 @@ TransactionTest >> testACodeChangeRetriesAnInlinedLoopAtItsBackwardJump [
 	  self assert: #released equals: holder value ]
 		ensure: [
 			TransactionCodeChangeFixture released: false.
-			TransactionCodeChangeFixture install: #answerOld ].
+			TransactionCodeChangeFixture restore ].
 	self assert: (self arrivalsAt: #atomicRetrying) >= 1
 ]
 

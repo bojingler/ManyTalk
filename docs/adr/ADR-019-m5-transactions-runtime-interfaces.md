@@ -4841,6 +4841,108 @@ times kept 72 028 entries; an extension and the commit validated each). Since sl
   inside a transaction (R1) was not timed: one command took 518 s; the untimed counts above bound it
   at about 2 ns a member.
 
+## Amendment (slice WS-K74: a spill of displaced entries before the index, 2026-12-09)
+
+WS-K71's index cost a set whose locations collide in a filter way by chance — about 37 % of sets of
+8 unrelated locations, 87 % of 16 — its first build (about 800 instructions) and 50 to 100
+instructions at every later access, +12 % in the read path at 8 locations, with nothing gained back
+on such sets (the review of K71's records). Since slice WS-K74 (`tm::ReadSet`, `tm::SPILL`):
+
+- **A spill of up to 8 displaced entries keeps the filter exact.** An entry recorded into a way
+  another entry holds is listed by number beside the filter, its way in a byte of one word and a
+  bit of a 64-bit mask of the ways listed; the way keeps its first entry. Every entry since the
+  floor is then named by its own way or listed, so a miss of the way and of the listed entries of
+  that way proves the entry new. A re-read of a listed entry, only when the mask has its way,
+  compares the word's eight bytes with the way at once — a byte-wise compare that may also flag
+  the position just above a match, never a free one (`0xFF`) — and the entries it flags whole.
+  Only the entry the full spill cannot take builds the index, over every entry since the floor —
+  WS-K71's index from then on. Drawn at random, sets of 16 locations over 64 ways need more than
+  8 such entries in 0.0 % of 200 000 sets, of 24 in 0.2 %, of 32 in 16 % (a second slot per way
+  instead: 11 %, 34 %, 62 %). The count lives in `Dedup::Filter`; the mask and the bytes are reset
+  by the first listing, so the clear writes nothing more; the spill is 48 bytes of the record.
+- **Exact wherever the set shrinks or the floor moves** (the integrator's condition): `clear`,
+  `clear_filter`, `truncate` and the freeze set the count to 0 with the filter — a mask bit or a
+  byte left from before is consulted only while the count is above 0, after the first listing
+  rewrote both —; the thaw leaves both for the stale index (`Dedup::Stale`, rebuilt at the next
+  miss). So a listed number is always an entry since the floor, and the compare goes through
+  `get`, so that a number at or past the end could never answer a hit. The read set's paths: a
+  commit or a rollback (`clear`), ADR-020's freeze and thaw, and broader Level 0's — a chain's
+  issue and first buffered write (ADR-028 C.2, `clear_filter`), the recovery of a segment (D.4,
+  `truncate`, its only caller, which truncates the undo log too) and the chain's end (`clear`); a
+  nested layer's discard and an `atomicNested:` rollback truncate the undo log and the redo buffer
+  and leave the read set as it is. The undo log's paths are Level 0's, that discard and rollback,
+  and B.2's segment boundaries and merges (below).
+- **The common paths make no call**: the filter's hit, a free way, a hit of the spill and a
+  listing run in `ReadSet::record` without a call while the entries have room; a growth goes
+  through `record_missed`, which makes the room and records as `record` would, so that the common
+  path saves no register for it.
+- **One probe per first access in the index**: `find` answers the free slot its probe ended on,
+  and a new entry takes it while the index has room — no second probe, no reservation of the
+  index's room, which it has; a full index is rebuilt as before.
+- The extension's reservation (`ReadSet::reserve`, before `rv := s`) reserves the index only when
+  the record would build it — the way held with the spill full, or the index answering —, so a
+  listed entry's extension allocates only the entry; the record stays in the debug build's
+  `NoAllocZone`. A family member's bound is read through `member_bound`, which this crate's tests
+  lower (`tests::MEMBER_BOUND`), `RETAINED_READS` outside them.
+- **C.2's undo log likewise** (`mt_process::UndoLog`, `UNDO_SPILL`): up to 8 entries logged for a
+  unit whose way another unit holds are listed by entry number — not by location, whose oops the
+  filter's clearing at a collection would leave stale — and scanned in order, the way keeping its
+  first unit; a collection or an append leaves the spill for the stale index, `clear_filter` (B.2's
+  segment boundary), `truncate`, `retain_from` and `clear` empty it; `try_log` reserves the entry
+  before it lists it; one probe per first write in the index.
+- The JIT inlines neither (ADR-036 D.3: shared reads through `Tx::read`, owned stores through the
+  store helper's `log_owned`); M is unchanged — the spill names entries by number.
+- Tests (`tm.rs`, `attempt.rs`): a small colliding set and log keeping one entry per location with
+  the spill full and no index; the scan comparing a flagged neighbour without answering it; the
+  switch at the spill's overflow, exact on both sides, in an outer attempt and a member; a full
+  spill truncated below some of its listed entries, a floor moved above it, a truncate to 0, a thaw
+  over a listed set, and for the undo log a layer's discard and merge, a segment boundary, a
+  collection, an append and a commit, each followed by the same locations again, one entry each; a
+  member at its bound under `MEMBER_BOUND` answering `Conflict::Exhausted` with nothing recorded,
+  the spill's listing and the index's build refused alike. K71's tests that asserted the index
+  after one displacement assert the spill there and the index at the overflow. After the
+  slice's review, whose mutations of the scans gave a false hit that a later pass repaired: each
+  first access after a shrink or a floor adds exactly one entry, a free position's stale number
+  is read again above the floor, and the review's model-based fuzz of both structures checks
+  every step against a model and the invariants above (2 000 seeds a test, about a second;
+  `MT_SPILL_FUZZ_SEEDS` raises the count).
+- **Costs, untimed** (K71's method: the instructions of the `Tx::read` calls of the third of three
+  transactions, stepped with lldb in L0 release builds through `manytalk run`, and for the undo
+  log those of the owned store, `AttemptAccess::write_owned`; OLD a2b53ed7, main ca5df01c, NEW the
+  slice; 3 runs of each, the median and in brackets the spread, max − min). A call that allocates
+  or doubles a log spends 100 to 350 instructions more or fewer inside `libsystem_malloc` from one
+  build to another — the first read of the third transaction 213 of them in the slice's first
+  build, 332 in its last, by a tally of every step by module and function —, so each cell gives
+  the total and, after the dot, the program's own instructions, without the system libraries',
+  the measure of the code; the own counts did not vary between runs.
+
+  | Calls of the third transaction | OLD | main | NEW |
+  |---|---|---|---|
+  | `Tx::read`, 8 colliding cells read twice (`i`, `i + 987`, `i` ≤ 4) | 12 373 (122) · 11 075 | 14 242 (0) · 12 332 | 12 735 (76) · 11 181 |
+  | `Tx::read`, 16 colliding cells read twice (`i` ≤ 8) | 24 432 (122) · 22 101 | 27 620 (0) · 24 525 | 24 935 (76) · 22 272 |
+  | `Tx::read`, 8 neighbouring cells read twice | 12 340 (122) · 11 075 | 12 620 (0) · 10 944 | 12 442 (33) · 10 888 |
+  | `Tx::read`, 16 neighbouring cells read twice | 24 437 (122) · 22 101 | 24 688 (0) · 21 827 | 24 346 (81) · 21 683 |
+  | `Tx::read`, 1 000 distinct cells, calls 1–100 and 601–700 | 144 414 (19) · 138 339 | 166 566 (28) · 158 383 | 155 600 (33) · 147 706 |
+  | `Tx::read`, a scan of 100 cells, its third pass | 68 748 (0) · 68 748 | 71 546 (0) · 71 546 | 70 296 (0) · 70 296 |
+  | `write_owned`, 8 colliding slots written twice | 8 346 (8) · 5 648 | 8 935 (48) · 7 159 | 7 091 (0) · 5 586 |
+  | `write_owned`, 16 colliding slots written twice | 14 667 (13) · 10 980 | 16 353 (43) · 13 729 | 13 301 (80) · 10 917 |
+  | `write_owned`, 8 neighbouring slots written twice | 7 098 (30) · 5 420 | 6 722 (16) · 5 316 | 6 821 (0) · 5 316 |
+  | `write_owned`, 16 neighbouring slots written twice | 13 288 (10) · 10 596 | 12 661 (16) · 10 392 | 12 702 (0) · 10 392 |
+
+  The colliding sets, NEW / OLD: 1.029 and 1.021 in total, **1.010 and 1.008 in the program's own
+  instructions**; NEW / main 0.89 and 0.90 (own 0.91 and 0.91). The neighbours, the 1 000
+  distinct cells (one probe, 0.93 of main) and the scan below main in both measures; the undo
+  log's colliding stores below OLD's, its neighbouring ones at main's own instructions exactly,
+  their totals' difference in the allocator. The allocator's path varies from build to build and
+  from run to run: the slice's first build read the 8 colliding cells in 12 396 instructions (1.002
+  of OLD), its last in 12 735; main with 48 bytes of padding in `ReadSet`, as much as the spill
+  adds, and nothing else changed (one run) read them in 14 078 against 14 242 and stored the 8
+  neighbouring slots in 6 821 against 6 722, its own instructions equal to main's in both. **The
+  acceptance is judged on the program's own instructions**, as the integrator decided (D75). Per
+  call: a re-read the filter answers 667 instructions (main 676, OLD 681), a first read into a
+  free way 671, a listing 702 to 705, a re-read of a listed entry 707; WS-K71's build at the first
+  collision (1 205) is gone.
+
 ## Amendment (slice WS-K72: copies of shared objects read in one transaction, 2026-12-08)
 
 The administrator's decision D178. J.5 makes a compound update atomic only inside a transaction,
@@ -4856,7 +4958,8 @@ state and an array from another. Since slice WS-K72:
   copy inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): one view, a conflict retrying
   the copy (B.6), inside the caller's transaction the copy flattened into it (B.2). The copy is the
   attempt's allocation and outlives the commit in the caller's allocation domain, a selected shared
-  region included (J.2, J.7). `IdentityObject >> deepCopy` is a deep copy's one test: a shared
+  region included (J.2, J.7). (The deep copy below is superseded by the WS-K75 amendment, D180: one
+  transaction for the whole graph.) `IdentityObject >> deepCopy` is a deep copy's one test: a shared
   receiver's deep copy is made from its `atomicCopy`, `postCopy` included, outside the transaction,
   `deepCopyIn:` reached for every referent. When the class runs one of the kernel's copying
   `deepCopyInto:` methods, the snapshot is the deep copy, recorded for the receiver and for itself —
@@ -4885,3 +4988,75 @@ state and an array from another. Since slice WS-K72:
 - **J.8**: the boot process allocates in region 0, so a boot-phase copy would take the clause too,
   under the session's hooks; the boot makes none (the interp-stats build counts no `shallowCopy`,
   `atomicRun` or `objectIsShared` while `manytalk build` boots the image).
+
+## Amendment (slice WS-K75: a deep copy reads its graph in one moment, 2026-12-09)
+
+The administrator's decision D180 (2026-12-09), amending D174 (3): "deepCopy should in fact copy a
+snapshot into its own region (where the result goes). Copying means read access." It replaces the
+deep-copy part of the WS-K72 amendment above and the test of ADR-018's implementation notes of
+slice WS-K73 (`objectIsOwned`, `mt_authority::holds_as_own`, both removed, never released). `copy`
+is unchanged (J.5 as WS-K72 has it).
+
+- **What is copied.** Every identity object of a region the walk reaches, once each, sharing and
+  cycles kept: the caller's own, a lent region's (a write or a read-only lease), region 0's and the
+  shared regions'. Answered as themselves, never read: values, the read-only and runtime-protected
+  objects (tags 1 and 0: classes, methods, contexts, processes, futures, task scopes), and the
+  instances of a class answering false to `deepCopiesBySnapshot` — the protocol objects, the
+  `Kernel-Shared` facilities, the system's facilities `Smalltalk`, `Transcript` and `Processor`, and
+  the variables whose identity is their meaning, `DynamicBinding` (region 0 holds the change
+  journal's and the schedule installer's) and `ProcessLocal` (the cell of every class-side `local`
+  variable).
+  The referent decides in its own `IdentityObject >> deepCopyIn:` by the new row `objectIsInRegion`
+  (`Object >> basicIsInRegion`, in `objectIsOwned`'s row: an identity object whose tag names a
+  subdivision; a header read, an immutable read under H.2, a guard under Level 0) and its class's
+  opt-out. No authority is asked: an object the caller may not read fails at the barrier as any read
+  does (I.1: `OwnershipError`; `AccessSuspended` for the caller's own object while lent, ADR-018
+  B.8), where WS-K73's test answered it as itself.
+- **Where the copies go.** The caller's allocation domain (J.2, §4.12.2), `allocateDuring:`
+  included; inside the walk's transaction they are the attempt's allocations and outlive its commit
+  there (J.7).
+- **One moment (J.5).** `DeepCopies deepCopyOf:` walks outside any transaction while the walk reads
+  only what no other execution writes. When `deepCopyIn:` is about to read an object for which
+  `objectIsShared` answers true, it sends `ensureTransaction`, which abandons the outside walk by a
+  non-local return (its copies are garbage; nothing else was written) and the deep copy walks again
+  from the receiver inside one `Transaction atomic:`, a new map per attempt (B.6: a retry discards
+  the attempt's copies with its other tentative allocations, J.7, and walks again). The read set
+  holds every slot the walk read, each once (the WS-K71 amendment), so a large shared graph's commit
+  validates them all and conflicts with any commit to one of them. Inside the caller's transaction
+  the walk runs in it from the start (B.2's flattening), and while `allocateDuring:` selects a
+  shared region it runs inside one transaction from the start: the map, allocated in the selected
+  region too (its `basicIsShared` is the test), may not hold the escape block (J.4's
+  `BoundaryViolation`). Under an owned region's `allocateDuring:` an owned graph is walked without a
+  transaction. So every read of a graph that reaches a shared object belongs to one transaction.
+  Consequences, as for any transaction: B.9's unbounded retry; L.1–L.6's reconstructed,
+  non-resumable exception — a `TransactionFailure` when its class declares no escape schema, so an
+  application's `Error` a `deepCopyInto:` signals, caught around the deep copy of an owned graph,
+  changes class once the graph reaches a shared object —, and a `Notification` or `Warning` with no
+  handler inside staying inside; H.1's gate for a class's own `deepCopyInto:` running inside the
+  attempt — I/O, actor requests and futures are refused with `TransactionEffectError`; Level 0 meets
+  `objectIsInRegion` and `objectIsShared` as guards and runs the deep copy inline.
+- **A limit, documented:** `aSharedRegion allocateDuring: [ anOwnedGraph deepCopy ]` raises
+  `BoundaryViolation`. A graph holding the caller's own objects cannot be deep-copied into a shared
+  region: the walk's map, allocated there, and a shallow copy until its slots are replaced would
+  hold the caller's objects (J.4), as `copy` of such an object fails there. A graph of shared
+  objects is deep-copied into another shared region.
+- **The walk's parts.** `DeepCopies` is an `IdentityDictionary` (any key, any value). It reaches a
+  referent only by sending it `deepCopyIn:`, after its own `defersCopyOf:` (false here), asked for
+  every place a copy holds a referent: a slot (`copyOf:inSlot:of:`), a member of a rebuilt `Set`,
+  `IdentitySet`, `WeakIdentitySet` or `Bag` (`copyOfMember:of:`, `copyOfMember:occurrences:of:`), an
+  entry of a rebuilt `Dictionary`, `IdentityDictionary` or `WeakIdentityKeyDictionary`
+  (`copyOfKey:value:into:`). A deferred referent stays itself in its place — a deferred key or
+  member hashed as itself — and is recorded in `deferred` as `{ copy. role. referent. extra }`:
+  `#slot` with the slot's number (from 1 over the named variables, then the indexed ones), `#member`
+  with its count (1 but in a `Bag`), `#key` with the value stored under it, `#value` with the key it
+  is stored under, both as stored; no record holds a block, the map being the selected region's
+  under `allocateDuring:`. A rebuilt collection's subclass has its own named slots copied as slots
+  (`deepCopyNamedSlotsAfter:in:`), and `Bag` is rebuilt from its elements and counts in a dictionary
+  of its counts' class. `walk:` is the body (inside the transaction when there is one), `afterWalk`
+  runs once with the answering walk's map when its `atomic:` block returns (empty here). A walk
+  starts with `DeepCopies new`. The walk writes only its copies and its map, and runs no parallel
+  collection.
+- **Removed.** `IdentityObject >> deepCopyOfSnapshot`, `deepCopiesSnapshotInPlace`,
+  `deepCopySnapshotIn:` (and its overrides), `deepCopyAdoptedIn:`, `keepsMembersInDeepCopy:`,
+  `keepsEntriesInDeepCopy:`, `SnapshotCopies`, `Object >> isOwnedByCaller`, `objectIsOwned`,
+  `mt_authority::holds_as_own`.

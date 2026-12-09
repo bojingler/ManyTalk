@@ -713,8 +713,18 @@ impl World {
             .small_integer_value()
             .unwrap() as usize;
         assert!(size < self.heap.len(keys), "globals table full");
-        self.heap.set_slot(keys, size, self.oop(key));
-        self.heap.set_slot(bindings, size, self.oop(binding));
+        // At its sorted place, by name in byte order, as the image builder and the runtime's
+        // insertion keep the table (the lookups search it; slice WS-K76).
+        let at = (0..size)
+            .find(|&i| self.heap.bytes(self.heap.slot(keys, i)) > name.as_bytes())
+            .unwrap_or(size);
+        for i in (at..size).rev() {
+            let (k, b) = (self.heap.slot(keys, i), self.heap.slot(bindings, i));
+            self.heap.set_slot(keys, i + 1, k);
+            self.heap.set_slot(bindings, i + 1, b);
+        }
+        self.heap.set_slot(keys, at, self.oop(key));
+        self.heap.set_slot(bindings, at, self.oop(binding));
         self.set(table, globals_table::SIZE, small(size as i64 + 1));
         self.globals.insert(name.to_string(), binding);
         binding

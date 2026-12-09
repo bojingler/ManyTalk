@@ -167,6 +167,7 @@ pub mod actors;
 pub mod allocation;
 pub mod blocks;
 pub mod capture;
+pub mod class_order;
 mod compiled_code;
 pub mod defaults;
 pub mod exec;
@@ -600,6 +601,10 @@ pub struct World {
     /// consulted when a worker classifies a method and at each lesson, emptied by the reset
     /// (R.1), whose generation every worker's predictor compares once per quantum under the flag.
     level0_lessons: level0_predictor::SharedLessons,
+    /// The linked classes sorted by name, kept per code-modification epoch for
+    /// `SystemDictionary >> allClasses` and `classNamed:` (slice WS-K76; [`class_order`]): class
+    /// indices, no oop, under a lock never held across a safepoint.
+    pub(crate) class_order: class_order::ClassOrderCache,
 }
 
 impl Default for World {
@@ -786,6 +791,7 @@ impl World {
             jit_methods: AtomicU64::new(Oop::NULL.raw()),
             level0_counters: level0::SessionCounters::default(),
             level0_lessons: level0_predictor::SharedLessons::new(),
+            class_order: class_order::ClassOrderCache::default(),
         };
         // Lazily initialised std locks are touched once here, never first inside a settlement.
         drop(lock(&world.outcomes));
@@ -796,6 +802,7 @@ impl World {
         drop(lock(&world.fault_scope));
         drop(lock(&world.sequential));
         drop(lock(&world.families));
+        world.class_order.touch();
         world
     }
 
@@ -1625,6 +1632,10 @@ impl Interpreter {
         let ctx =
             mt_authority::AuthorityContext::new(pid, region, mt_authority::SubdivisionId(tag.0));
         let mut process = Process::new(pid, Oop::NULL, ctx);
+        // A created process's work is its creator's (slice WS-K77; `Process::origin`).
+        if let Some(creator) = creator.as_deref() {
+            process.origin = creator.origin;
+        }
         if let Some(class) = self.well_known_class(mt_core::layout::well_known_classes::PROCESS) {
             // Runtime-protected, as every `Process` object (ADR-018 G.2, Companion §2.1).
             let request =
