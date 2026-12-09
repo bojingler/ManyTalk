@@ -285,7 +285,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   walk (the new `DeepCopies`, an `IdentityDictionary`) runs outside any transaction while it reads
   only what no other execution writes, and when it is about to read an object another execution
   may write it starts again from the receiver inside one `Transaction atomic:`; inside the caller's
-  transaction it runs in it. So a deep copy of an owned `Array` holding two shared collections sees
+  transaction, and while `allocateDuring:` selects a region, it runs in one from the start. So a deep copy of an owned `Array` holding two shared collections sees
   an invariant between them kept, where it shared them. Such a deep copy behaves as a transaction
   does: it retries without bound, an exception escaping it arrives reconstructed and not
   resumable, and a class's own `deepCopyInto:` runs inside the transaction, where I/O, actor

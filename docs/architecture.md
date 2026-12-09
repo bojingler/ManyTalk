@@ -2332,7 +2332,8 @@ subdivision) and `objectIsShared`. The copy is one moment's state: outside a tra
 runs without one while it reads only what no other execution writes; at the first object of region 0
 or of a shared region it is about to read it abandons the walk (a non-local return; its copies are
 garbage) and walks again from the receiver inside one `Transaction atomic:`, a new map per attempt;
-inside the caller's transaction it walks in it. An object the caller may not read fails the walk as
+inside the caller's transaction it walks in it, and while `allocateDuring:` selects a region it
+walks inside one from the start (its map, allocated there, may hold no block in a shared region). An object the caller may not read fails the walk as
 its read does (`OwnershipError`, or `AccessSuspended` while the caller's own object is lent). A
 class's own `deepCopyInto:` runs inside that transaction when the graph reaches a shared object, so
 its effects are refused there (§16.6). The walk's parts — `walk:`, `afterWalk`, `defersCopyOf:` —

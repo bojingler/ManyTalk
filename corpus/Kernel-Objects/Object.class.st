@@ -477,7 +477,8 @@ Object >> deepCopy [
 	- One moment: a graph of objects no other execution writes is walked outside any transaction;
 	  once the walk is about to read an object another execution may write (basicIsShared), it
 	  starts again inside one Transaction atomic:, and every read of the graph belongs to that
-	  transaction (DeepCopies). Such a deep copy behaves as a transaction does: it retries without
+	  transaction (DeepCopies); while allocateDuring: selects a region it walks inside one from
+	  the start. Such a deep copy behaves as a transaction does: it retries without
 	  bound while other executions keep committing to what it read (no serial mode, ADR-019 B.9),
 	  an exception escaping it arrives as its reconstruction, not resumable (§18.2, §18.3), a
 	  Notification stays inside, and a class's own deepCopyInto: runs inside the transaction,

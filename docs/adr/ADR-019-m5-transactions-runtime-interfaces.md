@@ -4531,8 +4531,12 @@ is unchanged (J.5 as WS-K72 has it).
   `objectIsShared` answers true, it sends `ensureTransaction`, which abandons the outside walk by a
   non-local return (its copies are garbage; nothing else was written) and the deep copy walks again
   from the receiver inside one `Transaction atomic:`, a new map per attempt (B.6 retries rebuild
-  it). Inside the caller's transaction the walk runs in it from the start (B.2's flattening). So
-  every read of a graph that reaches a shared object belongs to one transaction. Consequences, as
+  it). Inside the caller's transaction the walk runs in it from the start (B.2's flattening), and
+  while `allocateDuring:` selects a region (`AllocationDomain current`) it runs inside one
+  transaction from the start: the map is allocated in the selected region too, and a shared
+  region's object may not hold the escape block (J.4's BoundaryViolation) — nor the caller's own
+  objects, so an owned graph is not deep-copied into a shared region, as before. So every read of
+  a graph that reaches a shared object belongs to one transaction. Consequences, as
   for any transaction: B.9's unbounded retry; L.1–L.6's reconstructed, non-resumable exception
   (`TransactionFailure` without an escape schema); H.1's gate for a class's own `deepCopyInto:`
   running inside the attempt — I/O, actor requests and futures are refused with
