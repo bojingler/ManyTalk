@@ -2192,6 +2192,62 @@ impl Ledger {
         pids
     }
 
+    /// A host's clean-up after a test (`manytalk test`, slice WS-K77): records a cancellation
+    /// request, as [`request_cancel`](Self::request_cancel) does, in every live record that is no
+    /// actor message and whose chain of creators (`control_principal`, record by record) reaches
+    /// `root` through records that are no actor messages either — what `root` began, its
+    /// children's children included — and answers their pids for the caller to wake. A record an
+    /// actor's turn began is never touched (the turn is the actor's business, D40), nor one whose
+    /// chain breaks at a creator that settled and was freed. Allocates (the answer and the chain
+    /// map); never called from a settlement.
+    pub fn request_cancel_descendants(&self, root: Pid) -> Vec<Pid> {
+        // The creator of every live record, and whether the record is an actor message.
+        let mut creators: std::collections::HashMap<Pid, (Pid, bool)> =
+            std::collections::HashMap::new();
+        for shard in self.children.iter() {
+            lock(shard).slab.sweep(|_, _, r| {
+                if r.state() != ChildState::Terminal {
+                    creators.insert(r.pid, (r.control_principal, r.actor.is_some()));
+                }
+                false
+            });
+        }
+        let descends = |pid: Pid| {
+            let mut creator = creators[&pid].0;
+            // Bounded by the records: a chain never loops, but a bound costs nothing.
+            for _ in 0..=creators.len() {
+                if creator == root {
+                    return true;
+                }
+                match creators.get(&creator) {
+                    Some(&(next, false)) => creator = next,
+                    _ => return false,
+                }
+            }
+            false
+        };
+        let chosen: std::collections::HashSet<Pid> = creators
+            .iter()
+            .filter(|&(&pid, &(_, actor))| !actor && descends(pid))
+            .map(|(&pid, _)| pid)
+            .collect();
+        let mut pids = Vec::new();
+        if chosen.is_empty() {
+            return pids;
+        }
+        for shard in self.children.iter() {
+            lock(shard).slab.sweep(|_, _, r| {
+                if chosen.contains(&r.pid) && r.state() != ChildState::Terminal {
+                    r.cancel_recorded.store(true, Ordering::Release);
+                    r.requested.store(true, Ordering::Release);
+                    pids.push(r.pid);
+                }
+                false
+            });
+        }
+        pids
+    }
+
     /// The pid of child `idx`, if the record lives (the helper hint of B.5).
     pub fn producer_of(&self, idx: ChildIdx) -> Option<Pid> {
         self.with_child(idx, |r| r.pid)
@@ -3247,6 +3303,52 @@ mod tests {
             (child, true),
             (message, false),
             (grandchild, true),
+        ] {
+            assert_eq!(ledger.child(idx).unwrap().cancel_requested, requested);
+        }
+    }
+
+    #[test]
+    fn a_host_cancels_what_a_process_began_never_what_a_turn_began() {
+        // Slice WS-K77 (the review of a7ea1b0d): the test's process 5 began 6, which began 9; it
+        // sent 7, an actor message, whose turn began 8; 4 was begun by another process, and 11
+        // by 10, which settled and was freed.
+        let ledger = Ledger::default();
+        let mut r = ledger
+            .reserve(Plan {
+                children: 6,
+                ..Plan::default()
+            })
+            .unwrap();
+        let begun_by = |pid: u64, handle: i64, creator: u64| ChildInit {
+            control_principal: Pid(creator),
+            ..init(pid, handle)
+        };
+        let other = ledger.accept_child(&mut r, begun_by(4, 40, 1));
+        let child = ledger.accept_child(&mut r, begun_by(6, 60, 5));
+        let message = ledger.accept_child(
+            &mut r,
+            ChildInit {
+                actor: Some(ActorId {
+                    slot: 0,
+                    generation: 0,
+                }),
+                ..begun_by(7, 70, 5)
+            },
+        );
+        let turns_task = ledger.accept_child(&mut r, begun_by(8, 80, 7));
+        let grandchild = ledger.accept_child(&mut r, begun_by(9, 90, 6));
+        let orphan = ledger.accept_child(&mut r, begun_by(11, 110, 10));
+        let mut pids = ledger.request_cancel_descendants(Pid(5));
+        pids.sort();
+        assert_eq!(pids, vec![Pid(6), Pid(9)]);
+        for (idx, requested) in [
+            (other, false),
+            (child, true),
+            (message, false),
+            (turns_task, false),
+            (grandchild, true),
+            (orphan, false),
         ] {
             assert_eq!(ledger.child(idx).unwrap().cancel_requested, requested);
         }

@@ -69,10 +69,12 @@
 //! suppressed there no candidate here. Without the flag nothing is reset.
 //!
 //! **What a test leaves running** (slice WS-K77; the size-sensitivity audit's F19). After every
-//! seed the runner cancels what the test left: its own process when it did not settle — a
-//! timeout, a deadlock, an exhausted step budget — and every independent child started after it
-//! that still lives (§8.1), the children of a test that settled included; it runs them for the
-//! grace (`Limits`: the test's time limit once more) so that they unwind and settle. What still
+//! seed the runner cancels what the test began: its own process when it did not settle — a
+//! timeout, a deadlock, an exhausted step budget — and every live child it began and every child
+//! those began (§8.1; `Ledger::request_cancel_descendants`, by each record's creator), the
+//! children of a test that settled included, never an actor's turn nor what a turn began (D40);
+//! it runs them for the grace (`Limits`: the test's time limit once more) so that they unwind
+//! and settle. What still
 //! lives after that — a process that ignores its cancellation, and, after a failure, an actor turn
 //! begun after the test's process (a service's turn the test asked for: the audit's leftover was
 //! `PackageManager`'s walk behind a timed-out `sendersOf:`), which the runner never cancels, as
@@ -87,12 +89,15 @@
 //! opens none; ending a leftover inside a live session instead would leave an image service's turn
 //! half-done for every later test. Should the image no longer open, the run goes on in the old
 //! session and says so. A passing test's active turns are reported and neither waited for nor
-//! cancelled (below; D40, question 8); should a later test fail while one of them, or a process a
-//! session the runner could not replace keeps, is live, that failure is a **knock-on**: the runner
-//! replaces the session and runs the seed once more, and the test's line, the summary
-//! (`knock-ons: …`) and its results entry (`knock_on_of`, `knock_on_process`, `knock_on_status`,
-//! `knock_on_message`) report both runs, the rerun's outcome counted. A failure beside nothing an
-//! earlier test left is never run again. The step budget counts the quanta of the test's process
+//! cancelled (below; D40, question 8); should a later test end at its limit, its step budget (or
+//! `SINCE_CAP`) or a deadlock while one of them, or a process a session the runner could not
+//! replace keeps, is live — that process's work could have caused it —, or fail naming one of
+//! them, that failure is a **knock-on**: the runner replaces the session and runs the seed once
+//! more, and the test's line, the summary (`knock-ons: …`) and its results entry (`knock_on_of`,
+//! `knock_on_process`, `knock_on_status`, `knock_on_message`) report both runs, the rerun's
+//! outcome counted. An assertion's failure, or an error naming none of them, is the test's own,
+//! never run again, whatever lives beside it: today's suite leaves a `SystemChangeNotifier` turn
+//! after nearly a hundred passing tests. The step budget counts the quanta of the test's process
 //! and of every process begun after it (`Session::run_since`), never an earlier process's, up to
 //! four budgets of every step (`mt_interp::executor::SINCE_CAP`), so that a test waiting on one
 //! still ends.
@@ -102,13 +107,14 @@
 //! fixed step budget or time limit once the image was large enough. The step budget, the parallel
 //! executor's default time limit and the grace are multiplied by the image's scale, its methods
 //! over 12 000 or its classes over 1 000, whichever is larger, at least 1 (`Limits`); an explicit
-//! `--timeout` is not scaled. Today's image lies below both, so its limits are the unscaled ones.
-//! A scale above 1 is stated in the summary line (`limits ×30.7 for 30656 classes and 309884
-//! methods`) and the results (`run.limits_scale`), and every test that passed only within the
-//! scaled limits — its slowest seed past the unscaled time limit, or its budget past the unscaled
-//! step budget — is listed after the summary with its time and steps (`slow at size: …`) and
-//! marked in its results entry (`slow_at_size`, `steps`): a report, not a failure, so that a walk
-//! whose cost grows faster than the image still shows.
+//! `--timeout` is not scaled. Today's image lies below both, so its limits are the unscaled ones. A
+//! scale above 1 is stated in the summary line (`limits ×30.7 for 30667 classes and 310000
+//! methods`, the audit's application size) and the results (`run.limits_scale`), and every test
+//! that passed only within the scaled limits — its slowest seed past the unscaled time limit, or
+//! its budget past the unscaled step budget — is listed after the summary with its time and steps
+//! (`slow at size: …`) and marked in its results entry (`slow_at_size`, `steps`): a report, not a
+//! failure, so that a walk whose cost grows faster than the image still shows. The test knob
+//! `MANYTALK_TEST_STEP_BUDGET` sets a smaller step budget at scale 1, for the runner's own tests.
 //!
 //! Since slice WS-D8.1 (ADR-022 J row 8, the runner WS-K8 recommended; D40 question 8) the
 //! runner also says where a soak's time goes and what a test leaves running:
@@ -234,8 +240,9 @@ struct SeedResult {
     /// The test's wall time and the steps its step budget counted (the "slow at size" report).
     elapsed: Duration,
     steps: u64,
-    /// A process an earlier test left that was live when this seed failed: a knock-on, which
-    /// the runner runs again in a fresh session ([`Runner::run_seed`]).
+    /// A process an earlier test left that this seed's failure is taken to be a knock-on of
+    /// ([`knock_on_suspect`]), which the runner runs again in a fresh session
+    /// ([`Runner::run_seed`]).
     suspect: Option<Outliving>,
     /// Set on the rerun of a knock-on: the first run's failure.
     knock_on: Option<KnockOn>,
@@ -252,9 +259,9 @@ struct Outliving {
     what: String,
 }
 
-/// A failure the runner took for a knock-on (slice WS-K77; the size audit's F19): the test failed
-/// while a process an earlier test left was live, and ran once more in a fresh session; both runs
-/// are reported.
+/// A failure the runner took for a knock-on (slice WS-K77; the size audit's F19): the test ended
+/// at a limit while a process an earlier test left was live, or failed naming one
+/// ([`knock_on_suspect`]), and ran once more in a fresh session; both runs are reported.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct KnockOn {
     /// The earlier test and what of it lived.
@@ -358,8 +365,10 @@ struct Limits {
     timeout: Option<Duration>,
     /// The limit at scale 1 (`--timeout`, or the parallel executor's 10 s).
     unscaled_timeout: Option<Duration>,
-    /// The step budget of one run.
+    /// The step budget of one run, and at scale 1 ([`STEP_BUDGET`], or the test knob
+    /// `MANYTALK_TEST_STEP_BUDGET`'s).
     budget: u64,
+    unscaled_budget: u64,
     /// How long the runner runs a test's cancelled processes before it gives up on them: the
     /// time limit, else the parallel executor's scaled default.
     grace: Duration,
@@ -383,19 +392,29 @@ impl Limits {
         };
         let unscaled_timeout = options.effective_timeout();
         let timeout = options.timeout.or_else(|| unscaled_timeout.map(scaled));
-        let budget = if scale > 1.0 {
-            (STEP_BUDGET as f64 * scale) as u64
-        } else {
-            STEP_BUDGET
-        };
         Limits {
             scale,
             classes,
             methods,
             timeout,
             unscaled_timeout,
-            budget,
+            budget: 0,
+            unscaled_budget: 0,
             grace: timeout.unwrap_or_else(|| scaled(PARALLEL_TIMEOUT)),
+        }
+        .with_unscaled_budget(STEP_BUDGET)
+    }
+
+    /// These limits with `budget` the step budget at scale 1.
+    fn with_unscaled_budget(self, budget: u64) -> Limits {
+        Limits {
+            budget: if self.scaled() {
+                (budget as f64 * self.scale) as u64
+            } else {
+                budget
+            },
+            unscaled_budget: budget,
+            ..self
         }
     }
 
@@ -411,7 +430,21 @@ impl Limits {
                 .count();
             (classes, view.method_count())
         });
-        Limits::new(options, classes, methods)
+        let limits = Limits::new(options, classes, methods);
+        // A test knob (the runner's own tests, slice WS-K77): a smaller step budget at scale 1.
+        match std::env::var("MANYTALK_TEST_STEP_BUDGET") {
+            Err(_) => limits,
+            Ok(value) => match value.trim().parse::<u64>() {
+                Ok(budget) if budget > 0 => limits.with_unscaled_budget(budget),
+                _ => {
+                    errln!(
+                        "manytalk test: MANYTALK_TEST_STEP_BUDGET={value} is no whole number \
+                         above 0; ignored"
+                    );
+                    limits
+                }
+            },
+        }
     }
 
     /// Whether the image scaled the limits.
@@ -435,7 +468,8 @@ impl Limits {
     /// limits — possible only within scaled ones.
     fn past_unscaled(&self, elapsed: Duration, steps: u64) -> bool {
         self.scaled()
-            && (steps > STEP_BUDGET || self.unscaled_timeout.is_some_and(|limit| elapsed > limit))
+            && (steps > self.unscaled_budget
+                || self.unscaled_timeout.is_some_and(|limit| elapsed > limit))
     }
 
     /// The per-test budget of a soak (ADR-022 J row 8, [`RuntimeOptions::test_budget_limit`])
@@ -895,8 +929,8 @@ fn reset_level0_predictor(world: &mt_interp::World) -> bool {
 }
 
 /// Runs one test in a fresh process under `seed` with the run's `limits`. `outliving` are the
-/// processes earlier tests left running in this session: a failure while one of them is live is
-/// a knock-on suspect ([`SeedResult::suspect`]; slice WS-K77).
+/// processes earlier tests left running in this session: a failure at a limit while one of them
+/// is live, or naming one, is a knock-on suspect ([`SeedResult::suspect`]; slice WS-K77).
 fn run_test(
     session: &mut Session,
     test: &TestMethod,
@@ -1065,8 +1099,8 @@ impl Once {
 }
 
 /// Runs `test` once under `limits`: its outcome, what of it outlived the runner's cancellation
-/// ([`cancel_leftovers`]), and, should it fail while a process of `outliving` lives, that process
-/// (slice WS-K77).
+/// ([`cancel_leftovers`]), and, should its failure be a knock-on of a process of `outliving`, that
+/// process ([`knock_on_suspect`]; slice WS-K77).
 fn run_test_once(
     session: &mut Session,
     test: &TestMethod,
@@ -1106,18 +1140,16 @@ fn run_test_once(
         Ok(pid) => pid,
         Err(error) => return Once::unstarted(format!("cannot start: {error}")),
     };
-    let (status, message, steps) = run_spawned(session, pid, deadline, limits);
+    let Ended {
+        status,
+        message,
+        steps,
+        at_limit,
+    } = run_spawned(session, pid, deadline, limits);
     let elapsed = began.elapsed();
-    // A failure while a process an earlier test left lives (slice WS-K77): the runner takes it
-    // for a knock-on and runs the test again in a fresh session.
-    let suspect = if status.is_failing() {
-        outliving
-            .iter()
-            .find(|(p, _)| is_live(session, Pid(**p)))
-            .map(|(_, outlived)| outlived.clone())
-    } else {
-        None
-    };
+    let suspect = knock_on_suspect(status, &message, at_limit, outliving, |p| {
+        is_live(session, Pid(p))
+    });
     let still = cancel_leftovers(session, pid, &cancel, limits);
     let left = describe_processes(session, &still);
     // The test's process is not re-armed: forget it, so that a long run (a 1000-seed soak)
@@ -1133,6 +1165,43 @@ fn run_test_once(
         steps,
         suspect,
     }
+}
+
+/// The process an earlier test left that a failure is taken to be a knock-on of (slice WS-K77):
+/// one of `outliving` the failure's message names (`process 42 running`), or, for a failure at a
+/// limit (`at_limit`: the time limit, the step budget, `SINCE_CAP`, a deadlock), the first of
+/// them that is live (`live`, by pid) — its work could have caused the failure. An assertion's
+/// failure or an error that names none of them is the test's own, never run again, whatever lives
+/// beside it: today's suite leaves a `SystemChangeNotifier` turn after nearly a hundred passing
+/// tests.
+fn knock_on_suspect(
+    status: Status,
+    message: &str,
+    at_limit: bool,
+    outliving: &BTreeMap<u64, Outliving>,
+    live: impl Fn(u64) -> bool,
+) -> Option<Outliving> {
+    if !status.is_failing() || outliving.is_empty() {
+        return None;
+    }
+    let named = message
+        .split("process ")
+        .skip(1)
+        .filter_map(|rest| {
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse::<u64>().ok()
+        })
+        .find_map(|pid| outliving.get(&pid));
+    named.cloned().or_else(|| {
+        at_limit
+            .then(|| {
+                outliving
+                    .iter()
+                    .find(|(p, _)| live(**p))
+                    .map(|(_, outlived)| outlived.clone())
+            })
+            .flatten()
+    })
 }
 
 /// Whether `pid` exists and has not settled.
@@ -1166,9 +1235,9 @@ fn describe_processes(session: &Session, pids: &[Pid]) -> Vec<(u64, String)> {
 
 /// After a test whose process is `pid` (see the module documentation): records a cancellation
 /// request in its process, when it did not settle (`cancel` is its request word), and in every
-/// independent child started after it that still lives (`Ledger::request_cancel_since`; actor
-/// messages are the actors' business), the children of a test that settled included (slice
-/// WS-K77), wakes them — each accepts the request at its next cancellation point and unwinds,
+/// live child it began and every child those began (`Ledger::request_cancel_descendants`; actor
+/// messages, and what their turns began, are the actors' business: D40), the children of a test
+/// that settled included (slice WS-K77), wakes them — each accepts the request at its next cancellation point and unwinds,
 /// its `ensure:` blocks running — and runs them until they settled or the grace passed
 /// ([`Limits::grace`]: the test's time limit once more). Quiet: what the unwinding reports
 /// belongs to no test. Answers those still live. A settled test that left nothing live costs
@@ -1187,7 +1256,7 @@ fn cancel_leftovers(
     if own {
         cancel.store(true, Ordering::Release);
     }
-    pids.extend(session.interp.ledger.request_cancel_since(Pid(pid.0 + 1)));
+    pids.extend(session.interp.ledger.request_cancel_descendants(pid));
     if pids.is_empty() {
         return Vec::new();
     }
@@ -1214,24 +1283,44 @@ fn cancel_leftovers(
     pids
 }
 
+/// How a test's run ended, beside its status and message: the steps its step budget counted
+/// for `runCase`, and whether it ended at a limit — the time limit, the step budget (or
+/// `SINCE_CAP`) or a deadlock — which an earlier test's live process could have caused, where an
+/// assertion or an error cannot (slice WS-K77: only such a failure, or one naming that process,
+/// is a knock-on).
+struct Ended {
+    status: Status,
+    message: String,
+    steps: u64,
+    at_limit: bool,
+}
+
+/// Whether `outcome` is the end at a limit an earlier process's work can cause ([`Ended`]).
+fn at_limit(outcome: &Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::Timeout | Outcome::Looped | Outcome::Deadlock(_)
+    )
+}
+
 /// Runs `selector:` and then `runCase` in the test's process `pid` under `limits`, the step
-/// budget counting the quanta of `pid` and of every process begun after it (slice WS-K77): its
-/// status, its message and the steps the budget counted for `runCase`.
+/// budget counting the quanta of `pid` and of every process begun after it (slice WS-K77).
 fn run_spawned(
     session: &mut Session,
     pid: Pid,
     deadline: Option<Instant>,
     limits: &Limits,
-) -> (Status, String, u64) {
+) -> Ended {
     let budget = Some(limits.budget);
     let case = match session.run_since(pid, pid, budget, deadline) {
         (Outcome::Step(Step::Done(case)), _) => case,
         (other, steps) => {
-            return (
-                Status::Error,
-                format!("selector: ended with {other:?}"),
+            return Ended {
+                status: Status::Error,
+                message: format!("selector: ended with {other:?}"),
                 steps,
-            );
+                at_limit: at_limit(&other),
+            };
         }
     };
     let outcome = session.send_since(pid, case, "runCase", &[], budget, deadline);
@@ -1240,6 +1329,7 @@ fn run_spawned(
         Ok((outcome, steps)) => (Ok(outcome), steps),
         Err(error) => (Err(error), 0),
     };
+    let ended_at_limit = outcome.as_ref().is_ok_and(at_limit);
     let (status, message) = match outcome {
         Ok(Outcome::Step(Step::Done(_))) => (Status::Passed, String::new()),
         Ok(Outcome::Step(Step::Terminated(Termination::Unhandled(exception)))) => {
@@ -1287,7 +1377,12 @@ fn run_spawned(
         }
         Err(error) => (Status::Error, format!("cannot send runCase: {error}")),
     };
-    (status, message, steps)
+    Ended {
+        status,
+        message,
+        steps,
+        at_limit: ended_at_limit,
+    }
 }
 
 /// What the live processes are doing (the §31 diagnostic a timeout reports): `pid state[ wait]`
@@ -1550,8 +1645,12 @@ fn slow_report(limits: &Limits, results: &[TestResult]) -> Vec<String> {
         return Vec::new();
     }
     let unscaled = match limits.unscaled_timeout {
-        Some(limit) => format!("{} s or {STEP_BUDGET} steps", limit.as_secs_f64()),
-        None => format!("{STEP_BUDGET} steps"),
+        Some(limit) => format!(
+            "{} s or {} steps",
+            limit.as_secs_f64(),
+            limits.unscaled_budget
+        ),
+        None => format!("{} steps", limits.unscaled_budget),
     };
     let mut lines = vec![format!(
         "slow at size: {} test(s) passed only within the limits scaled ×{:.1} for the image's {} \
@@ -1791,17 +1890,19 @@ struct Runner<'a> {
 
 impl Runner<'_> {
     /// Replaces the session by one opened afresh from the same image with the same options: the
-    /// old one's transcript is kept, its pool workers are stopped and it is dropped, its processes
-    /// with it — ended without unwinding, as at the end of a run. `Err` with the reason when the
-    /// image cannot be opened again; the run then goes on in the old session.
+    /// old one's pool workers are stopped and joined first, so that the fresh session's start
+    /// (its collector's count-up, D107) finds the machine as the first one found it; its
+    /// transcript is kept, and once the fresh one is open it is dropped, its processes with it —
+    /// ended without unwinding, as at the end of a run. `Err` with the reason when the image
+    /// cannot be opened again; the run then goes on in the old session, its pool's workers
+    /// stopped.
     fn renew(&mut self) -> Result<(), String> {
         let options = self.session.options.clone();
-        let fresh = Session::open_with(self.image, false, &options).map_err(|e| e.to_string())?;
-        let mut old = std::mem::replace(&mut self.session, fresh);
+        self.session.stop_workers();
         self.transcript
-            .append(&mut old.reports.transcript.borrow_mut());
-        old.stop_workers();
-        drop(old);
+            .append(&mut self.session.reports.transcript.borrow_mut());
+        let fresh = Session::open_with(self.image, false, &options).map_err(|e| e.to_string())?;
+        drop(std::mem::replace(&mut self.session, fresh));
         self.idle_since = self.session.interp.ledger.next_actor_serial();
         self.outliving.clear();
         Ok(())
@@ -1809,7 +1910,8 @@ impl Runner<'_> {
 
     /// Replaces the session after `after` because of `left` (what still lived), and records the
     /// replacement; when the session cannot be replaced, `left` stays in `outliving` under `test`'s
-    /// name, so that a later failure beside it is a knock-on. Answers why it was kept, if it was.
+    /// name, so that a later failure at a limit beside it, or naming it, is a knock-on. Answers why
+    /// it was kept, if it was.
     fn renew_after(&mut self, after: String, test: &str, left: &[(u64, String)]) -> Option<String> {
         let kept = self.renew().err();
         if kept.is_some() {
@@ -1831,10 +1933,11 @@ impl Runner<'_> {
         kept
     }
 
-    /// Runs one seed of `test` (slice WS-K77): a failure while a process an earlier test left
-    /// lives is a knock-on — the session is replaced and the seed runs once more, the rerun's
-    /// result the seed's, the first run's kept in [`SeedResult::knock_on`] —; what the seed left
-    /// still live ends with the session; a passing test's active turns are kept as `outliving`.
+    /// Runs one seed of `test` (slice WS-K77): a knock-on ([`knock_on_suspect`]: a failure at a
+    /// limit while a process an earlier test left lives, or naming one) has the session replaced
+    /// and the seed run once more — the rerun's result the seed's, the first run's kept in
+    /// [`SeedResult::knock_on`] —; what the seed left still live ends with the session; a passing
+    /// test's active turns are kept as `outliving`.
     fn run_seed(&mut self, test: &TestMethod, seed: u64) -> SeedResult {
         self.session.reseed(seed);
         let mut result = self.run_test(test, seed);
@@ -2495,10 +2598,10 @@ mod tests {
             (Some(PARALLEL_TIMEOUT), STEP_BUDGET, PARALLEL_TIMEOUT)
         );
         assert_eq!(today.scaled_note(), "");
-        let app = Limits::new(&parallel, 30_656, 309_884);
+        let app = Limits::new(&parallel, 30_667, 310_000);
         assert_eq!(
             app.scale, 30.7,
-            "classes 30.66 > methods 25.82, up to a tenth"
+            "classes 30.667 > methods 25.83, up to a tenth"
         );
         assert_eq!(app.timeout, Some(Duration::from_secs_f64(307.0)));
         assert_eq!(app.unscaled_timeout, Some(PARALLEL_TIMEOUT));
@@ -2513,7 +2616,7 @@ mod tests {
             timeout: Some(Duration::from_secs(3)),
             ..parallel.clone()
         };
-        let pinned = Limits::new(&explicit, 30_656, 309_884);
+        let pinned = Limits::new(&explicit, 30_667, 310_000);
         assert_eq!(
             (pinned.timeout, pinned.grace, pinned.budget),
             (
@@ -2522,7 +2625,7 @@ mod tests {
                 6_140_000_000
             )
         );
-        let reference = Limits::new(&RuntimeOptions::default(), 30_656, 309_884);
+        let reference = Limits::new(&RuntimeOptions::default(), 30_667, 310_000);
         assert_eq!(reference.timeout, None);
         assert_eq!(reference.grace, Duration::from_secs_f64(307.0));
         // A soak's budget over the scaled limit, an explicit one's as it is.
@@ -2554,7 +2657,7 @@ mod tests {
             executor: crate::session::ExecutorMode::Parallel { workers: 2 },
             ..RuntimeOptions::default()
         };
-        let app = Limits::new(&parallel, 30_656, 309_884);
+        let app = Limits::new(&parallel, 30_667, 310_000);
         let mut slow = result("P.C>>testWalk", Status::Passed, "");
         slow.slowest = Duration::from_millis(35_250);
         slow.most_steps = 1_234;
@@ -2569,7 +2672,7 @@ mod tests {
             slow_report(&app, &all),
             vec![
                 "slow at size: 2 test(s) passed only within the limits scaled ×30.7 for the \
-                 image's 30656 classes and 309884 methods, past the unscaled 10 s or 200000000 \
+                 image's 30667 classes and 310000 methods, past the unscaled 10 s or 200000000 \
                  steps — a report, not a failure (slice WS-K77):"
                     .to_string(),
                 "  P.C>>testWalk: 35.250 s, 1234 steps".to_string(),
@@ -2669,6 +2772,78 @@ mod tests {
         assert_eq!(
             aggregate("P.C>>testLater", &[seed]).knock_on,
             results[1].knock_on
+        );
+    }
+
+    #[test]
+    fn only_a_failure_at_a_limit_or_naming_a_leftover_is_a_knock_on() {
+        // Slice WS-K77, the review of a7ea1b0d: an assertion's failure or an error naming no
+        // leftover is the test's own, whatever lives beside it; a failure at a limit beside a live
+        // leftover, or one naming a leftover, is a knock-on.
+        let turn = |pid: u64| Outliving {
+            test: "P.C>>testEarlier".into(),
+            what: format!("an active turn of 'SystemChangeNotifier' (process {pid})"),
+        };
+        let outliving: BTreeMap<u64, Outliving> = [(42, turn(42)), (77, turn(77))].into();
+        let live = |pid: u64| pid == 77;
+        let suspect = |status, message: &str, at_limit| {
+            knock_on_suspect(status, message, at_limit, &outliving, live)
+        };
+        assert_eq!(
+            suspect(Status::Failed, "[seed 1] test1 leaked its class", false),
+            None
+        );
+        assert_eq!(
+            suspect(
+                Status::Error,
+                "[seed 1] MessageNotUnderstood: nil foo",
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            suspect(Status::Error, "[seed 1] process 7 failed", false),
+            None
+        );
+        assert_eq!(
+            suspect(Status::Passed, "", true),
+            None,
+            "a pass is no failure"
+        );
+        assert_eq!(
+            suspect(
+                Status::Error,
+                "[seed 1] timeout after 10 s (process 5 running)",
+                true
+            ),
+            Some(turn(77)),
+            "at a limit: the live leftover"
+        );
+        assert_eq!(
+            suspect(
+                Status::Error,
+                "[seed 1] deadlock: process 42 awaiting #x",
+                true
+            ),
+            Some(turn(42)),
+            "the leftover the failure names first"
+        );
+        assert_eq!(
+            suspect(Status::Failed, "[seed 1] waited for process 42", false),
+            Some(turn(42)),
+            "an assertion naming a leftover"
+        );
+        let none_live = knock_on_suspect(
+            Status::Error,
+            "[seed 1] step budget exhausted",
+            true,
+            &outliving,
+            |_| false,
+        );
+        assert_eq!(none_live, None, "at a limit with no leftover live");
+        assert_eq!(
+            knock_on_suspect(Status::Error, "timeout", true, &BTreeMap::new(), |_| true),
+            None
         );
     }
 
