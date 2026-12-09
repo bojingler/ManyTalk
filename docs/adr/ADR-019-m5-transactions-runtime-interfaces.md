@@ -4479,10 +4479,13 @@ on such sets (the review of K71's records). Since slice WS-K74 (`tm::ReadSet`, `
   byte left from before is consulted only while the count is above 0, after the first listing
   rewrote both —; the thaw leaves both for the stale index (`Dedup::Stale`, rebuilt at the next
   miss). So a listed number is always an entry since the floor, and the compare goes through
-  `get`, so that a number at or past the end could never answer a hit. These are the paths of a
-  nested layer's discard and an `atomicNested:` rollback (`truncate`), the floor (ADR-028 C.2,
-  D.4: `clear_filter`, `truncate`) and broader Level 0's chain resolve (its recovery's `truncate`
-  of both logs, the chain's `clear`).
+  `get`, so that a number at or past the end could never answer a hit. The read set's paths: a
+  commit or a rollback (`clear`), ADR-020's freeze and thaw, and broader Level 0's — a chain's
+  issue and first buffered write (ADR-028 C.2, `clear_filter`), the recovery of a segment (D.4,
+  `truncate`, its only caller, which truncates the undo log too) and the chain's end (`clear`); a
+  nested layer's discard and an `atomicNested:` rollback truncate the undo log and the redo buffer
+  and leave the read set as it is. The undo log's paths are Level 0's, that discard and rollback,
+  and B.2's segment boundaries and merges (below).
 - **The common paths make no call**: the filter's hit, a free way, a hit of the spill and a
   listing run in `ReadSet::record` without a call while the entries have room; a growth goes
   through `record_missed`, which makes the room and records as `record` would, so that the common
@@ -4511,17 +4514,21 @@ on such sets (the review of K71's records). Since slice WS-K74 (`tm::ReadSet`, `
   collection, an append and a commit, each followed by the same locations again, one entry each; a
   member at its bound under `MEMBER_BOUND` answering `Conflict::Exhausted` with nothing recorded,
   the spill's listing and the index's build refused alike. K71's tests that asserted the index
-  after one displacement assert the spill there and the index at the overflow.
+  after one displacement assert the spill there and the index at the overflow. After the
+  slice's review, whose mutations of the scans gave a false hit that a later pass repaired: each
+  first access after a shrink or a floor adds exactly one entry, a free position's stale number
+  is read again above the floor, and the review's model-based fuzz of both structures checks
+  every step against a model and the invariants above (2 000 seeds a test, about a second;
+  `MT_SPILL_FUZZ_SEEDS` raises the count).
 - **Costs, untimed** (K71's method: the instructions of the `Tx::read` calls of the third of three
   transactions, stepped with lldb in L0 release builds through `manytalk run`, and for the undo
   log those of the owned store, `AttemptAccess::write_owned`; OLD a2b53ed7, main ca5df01c, NEW the
   slice; 3 runs of each, the median and in brackets the spread, max − min). A call that allocates
   or doubles a log spends 100 to 350 instructions more or fewer inside `libsystem_malloc` from one
   build to another — the first read of the third transaction 213 of them in the slice's first
-  build, 332 in its last, by a tally of every step by module and function; the record's size
-  alone moves them (below) —, so each cell gives the total and, after the dot, the program's own
-  instructions, without the system libraries', the measure of the code; the own counts did not
-  vary between runs.
+  build, 332 in its last, by a tally of every step by module and function —, so each cell gives
+  the total and, after the dot, the program's own instructions, without the system libraries',
+  the measure of the code; the own counts did not vary between runs.
 
   | Calls of the third transaction | OLD | main | NEW |
   |---|---|---|---|
@@ -4540,13 +4547,15 @@ on such sets (the review of K71's records). Since slice WS-K74 (`tm::ReadSet`, `
   instructions**; NEW / main 0.89 and 0.90 (own 0.91 and 0.91). The neighbours, the 1 000
   distinct cells (one probe, 0.93 of main) and the scan below main in both measures; the undo
   log's colliding stores below OLD's, its neighbouring ones at main's own instructions exactly,
-  their totals' difference in the allocator. The allocator's path moves with the record's size,
-  not with its code: main with 48 bytes of padding in `ReadSet`, as much as the spill adds, and
-  nothing else changed (one run) reads the 8 colliding cells in 14 078 instructions against 14 242
-  and stores the 8 neighbouring slots in 6 821, NEW's total exactly, against main's 6 722, its own
-  instructions equal to main's in both. Per call: a re-read the filter answers 667
-  instructions (main 676, OLD 681), a first read into a free way 671, a listing 702 to 705, a
-  re-read of a listed entry 707; WS-K71's build at the first collision (1 205) is gone.
+  their totals' difference in the allocator. The allocator's path varies from build to build and
+  from run to run: the slice's first build read the 8 colliding cells in 12 396 instructions (1.002
+  of OLD), its last in 12 735; main with 48 bytes of padding in `ReadSet`, as much as the spill
+  adds, and nothing else changed (one run) read them in 14 078 against 14 242 and stored the 8
+  neighbouring slots in 6 821 against 6 722, its own instructions equal to main's in both. **The
+  acceptance is judged on the program's own instructions**, as the integrator decided (D75). Per
+  call: a re-read the filter answers 667 instructions (main 676, OLD 681), a first read into a
+  free way 671, a listing 702 to 705, a re-read of a listed entry 707; WS-K71's build at the first
+  collision (1 205) is gone.
 
 ## Amendment (slice WS-K72: copies of shared objects read in one transaction, 2026-12-08)
 
