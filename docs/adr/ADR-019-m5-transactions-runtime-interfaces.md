@@ -4437,14 +4437,23 @@ times kept 72 028 entries; an extension and the commit validated each). Since sl
   `try_log` (the review) — the entry's reservation and the log inlined, the index's reserved only
   when a log needs it; the `InAttempt` column's store over the chain's record likewise, 353 → 379 →
   338.
-- **Costs, timed** (the hold of 2026-12-08, `RESULTS.md` "WS-K71: one read-set entry per
-  location", 6d34f605 against a2b53ed7 at L0 and L1): 200 000 small transactions reading 8 cells
-  twice and one transaction re-reading 16 cells unchanged (NEW / OLD 1.004 and 0.993, 1.000 and
-  0.996); a transaction past the filter's 64 ways pays for the index: about 6 ns a first access of
-  each of 1 000 distinct cells or owned slots (`tx_costs`' shared read and first owned write, above
-  1.02 at both layouts, flagged to the integrator), and re-reading 100 cells about 13 ns a read
-  (1.082 and 1.075) against OLD's set that grew by every read. G.5 inside a transaction (R1) was
-  not timed: one command took 518 s; the untimed counts above bound it at about 2 ns a member.
+- **Costs, timed** (the hold of 2026-12-08, `RESULTS.md` "WS-K71: one read-set entry per location",
+  6d34f605 against a2b53ed7 at L0 and L1): for sets without a collision in the filter — neighbouring
+  cells, which the key keeps in distinct ways — 200 000 small transactions reading 8 cells twice and
+  one transaction re-reading 16 cells unchanged (NEW / OLD 1.004 and 0.993, 1.000 and 0.996). A set
+  whose locations collide (by chance about 37 % of 8 unrelated locations, 87 % of 16) pays the
+  index's first build in the attempt, about 800 instructions, and 50 to 100 more at each later
+  access: untimed (the review of the section), a transaction reading 8 colliding locations twice,
+  13 876 against 12 366 instructions in its read path (+12 %), 16 locations 27 006 against 24 458
+  (+10 %). `tx_costs`' rows over 1 000 distinct cells or owned slots pay it at every first access,
+  about 6 to 8 ns (above 1.02 at both layouts, flagged to the integrator), and re-reading 100 cells
+  costs about 12 to 13 ns a read (1.082 and 1.075) against OLD's set that grew by every read. The
+  rule flagged two `var` rows besides, read as artefacts: the class variable write lies below the
+  millisecond clock's resolution (one tick 0.5 ns a write, the row's limit a third of it), and the
+  class-side slot read's inside time fell in NEW (its filter hit counts 676 against 681
+  instructions), its added cost raised by a faster outside twin, which runs no transaction code. G.5
+  inside a transaction (R1) was not timed: one command took 518 s; the untimed counts above bound it
+  at about 2 ns a member.
 
 ## Amendment (slice WS-K72: copies of shared objects read in one transaction, 2026-12-08)
 

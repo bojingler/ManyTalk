@@ -53579,7 +53579,8 @@ or re-written in turn, take an entry at every access; the filter now fronts an e
 built at the first way two entries contend for (in the read set, an open-addressing index of
 entry numbers keyed by identity hash and unit; in the undo log, the same over the entries since
 the segment's floor), and the key mixes the unit in before the product. NEW is ws-k71 6d34f605
-(merged into main as 3c1bf8b0), OLD main a2b53ed7, on the release machine at L0 and L1.
+(merged in 1552dda3, batch AR, on main since 3c1bf8b0), OLD main a2b53ed7, on the release machine
+at L0 and L1.
 
 **Fixed before any number** (the slice's rule, sent to the integrator and accepted on 2026-12-08
 at 14:21; amended at 17:57, before the hold):
@@ -53588,9 +53589,9 @@ at 14:21; amended at 17:57, before the hold):
   own, at L0 and L1 (L1: `RUSTFLAGS=-C metadata=placement-1`), each tree building its own image;
   every command with the `MANYTALK_*` variables cleared, so the JIT ran its default.
 - *The form.* A warm-up of every arm, then 5 rounds, 7 when the budget allowed, the four arms
-  rotated each round and reversed every other; the CPU read before and after each run, a run read
-  at 5 % or more repeated once and the repeat used. A budget of 40 minutes; what did not fit
-  recorded as not run.
+  rotated each round and reversed every other; as the rule has it, "CPU read before/after each
+  run, >5 % marked and repeated once". A budget of 40 minutes; what did not fit recorded as not
+  run.
 - *The rows.* R1: `family_costs --only scaling --workers 1,8 --runs 1` per arm per round, G.5
   inside a transaction (1, 10 and 100 µs bodies, windows 0 and 16). R2: `tx_costs --only
   detection,rollback --runs 5` over the four builds (`--build`): the added ns per operation of
@@ -53624,16 +53625,18 @@ WS-K71's `TransactionTest` method). The `tx_costs` that drove R2 was NEW-L0's
 through that build's binary and image.
 
 **The hold** (2026-12-08, the integrator's slot from 22:00, before WS-P15's holds, booked in the
-schedule): the quiet request from 22:00:00, D55's floor met at 22:04:06 at 5 % total CPU after
+schedule): the quiet request from 22:00:00, D55's floor met at 22:04:06, below 5 % total CPU, after
 246 s of waiting, the measuring lock from 22:04:06 to 22:13:47 (581 s; the floor's ten readings
 median 3.4 %), no relaxed reading. R2 ran first, as one command (244 s; CPU 3.2 % before, 3.5 %
 after); within it the bench's own bracket read 5.2 % before the rollback section and marked it,
-which the bench reports and does not repeat. R3 then ran its warm-ups and all 7 rounds; 6 of its
-84 timed runs and one warm-up read noisy and were repeated once, the repeat used and the first
-kept, 2 repeats still above 5 % after the run (NEW-L1's R3a in round 3, 4.6/5.7 %; OLD-L0's R3a in round 4,
-3.5/5.3 %). The load through the hold, every 10 s: median 6.0 % (4–15 %), the hold's own
-`manytalk` runs in 87 % of the samples (median 4.7 %), the machine's power monitors `macmon` and
-`powermetrics` at 1.9 % and 3.8 %.
+which the bench reports and does not repeat. R3 then ran its warm-ups and all 7 rounds; 6 of its 84
+timed runs and one warm-up read noisy and were repeated once, 2 repeats still above 5 % after the
+run (NEW-L1's R3a in round 3, 4.6/5.7 %; OLD-L0's R3a in round 4, 3.5/5.3 %). The driver marked a
+run at 5 % or more, where the rule says above 5 %, and used the repeat, which the rule leaves open,
+keeping the first try in the records; no reading was exactly 5.0 %, so the marking is the rule's,
+and the first tries would change one ratio, R3a at L1, 0.993 to 0.992. The load through the hold,
+every 10 s: median 6.0 % (4–15 %), the hold's own `manytalk` runs in 87 % of the samples (median
+4.7 %), the machine's power monitors `macmon` and `powermetrics` at 1.9 % and 3.8 %.
 
 **R3** (the doits' own milliseconds; medians of 7 rounds, NEW / OLD):
 
@@ -53673,28 +53676,55 @@ empty transaction's share per operation; NEW / OLD of the added cost):
 | class-side `var` slot write | L1 | 9.26 / 10.26 | 1.108 | 522 / 526 | 502 / 504 |
 
 **The readings** (the slice's, for the integrator's decision):
-- *R3a and R3b, no regression.* 1.004 and 0.993, 1.000 and 0.996: within 1.02 at both layouts.
-  The first read, the filter hit and the clear's filter fill per attempt cost nothing a doit
-  shows.
-- *R3c, reported (not decided by the rule).* NEW 7.5 to 8.2 % slower at both layouts, 13 ms over
-  a million re-reads, about 13 ns each. The untimed counts foresaw the direction: a re-read that
-  finds its entry in the index costs 732 instructions where OLD's push of another entry cost 690.
-  OLD's set held about 720 000 entries at the end against NEW's 100, its memory and any
-  validation growing with them; a family member re-reading so ran into RETAINED_READS (ADR-020
-  F.6) and `#applicationExhaustion`, which the index removes.
+- *R3a and R3b, no regression, for sets without a collision.* 1.004 and 0.993, 1.000 and 0.996:
+  within 1.02 at both layouts. Both read neighbouring cells of one storage, which the key keeps in
+  distinct filter ways by construction, so neither builds the index: the first read, the filter
+  hit and the clear's filter fill cost nothing a doit shows. Unrelated locations share a way by
+  chance — by the birthday bound about 37 % of sets of 8 and 87 % of 16 —, and such a set builds
+  the index at its first collision and goes through it after. That case is bounded untimed below.
+- *A transaction whose locations collide, untimed* (D75; the review of this section, 2026-12-09:
+  instructions in `Tx::read` and `Tx::discard`, the transaction's read path, stepped in the L0
+  builds through `manytalk run`, the third of three transactions reading each location twice;
+  colliding cells i and i + 987 of one 1 000-cell storage, which NEW's key puts in one way, against
+  neighbouring cells): the index's first build costs about 800 instructions at the colliding read
+  (1 494 against OLD's 690), and each later access about 50 to 100 more (a first read 779 to 791
+  against 690, a re-read 732 against 681; a re-read the filter still remembers 676). Per
+  transaction:
+
+  | locations, read twice | OLD, colliding | NEW, colliding | NEW / OLD | OLD, neighbours | NEW, neighbours | NEW / OLD |
+  |---:|---:|---:|---:|---:|---:|---:|
+  | 8 | 12 366 | 13 876 | 1.122 | 12 488 | 12 373 | 0.991 |
+  | 16 | 24 458 | 27 006 | 1.104 | 24 580 | 23 909 | 0.973 |
+
+  The read set's allocations at its first read and its doublings vary by up to about 290
+  instructions between runs (OLD's first read 1 071 in one run, 1 241 in another); the clear
+  costs 42 against 26 (the filter fill). A colliding transaction thus pays about 1 500
+  instructions more at 8 locations and 2 500 at 16, the index's first build included, on sets
+  where OLD's own filter took no duplicate entry: here the index buys nothing back.
+- *R3c, reported (not decided by the rule).* NEW 7.5 to 8.2 % slower at both layouts, 12 to 13 ms
+  over a million re-reads, about 12 to 13 ns each. The untimed counts foresaw the direction: a
+  re-read that finds its entry in the index costs 732 instructions where OLD's push of another
+  entry cost 690. OLD's set held about 720 000 entries at the end against NEW's 100, its memory
+  and any validation growing with them; a family member re-reading so ran into RETAINED_READS
+  (ADR-020 F.6) and `#applicationExhaustion`, which the index removes.
 - *R2, flagged by the rule: four rows above 1.02 at both layouts.*
   - The owned write first in the attempt (1.150, 1.227) and the `SharedStorage` read (1.206,
-    1.745): each attempt touches 1 000 distinct locations, past the filter's 64 ways, so NEW
-    enters each entry into the exact index and rebuilds it at every doubling up to 2 048 slots,
-    where OLD pushed the entry unchecked. The inside times rose at both layouts — 673 to 690 and
-    670 to 693 ms over 3 million writes (6 to 8 ns a write), 294 to 306 ms over 2 million reads
-    (6 ns a read) — the price of one entry per location for a transaction past 64 locations.
-  - The `var` class variable write (1.254, 1.057): 2 ms on 417 ms inside, 1 ns a write, at the
-    millisecond clock's resolution (each of the four times read to ±0.5 ms, about ±1 ns a write
-    in the added cost).
-  - The class-side `var` slot read (1.275, 1.157): NEW's inside time is lower at both layouts
-    (410 against 414 ms, 412 against 415); the added cost rose because NEW's outside twin, which
-    runs no transaction code, ran 7 to 10 ms faster: the subtraction's artifact.
+    1.745): each attempt touches 1 000 distinct locations, which collide in the filter early, so
+    NEW builds the exact index at the first collision, enters every later entry into it and
+    rebuilds it at each doubling up to 2 048 slots, where OLD pushed the entry unchecked. The
+    inside times rose at both layouts — 673 to 690 and 670 to 693 ms over 3 million writes (6 to
+    8 ns a write), 294 to 306 ms over 2 million reads (6 ns a read) — the price of one entry per
+    location for a transaction whose locations collide.
+  - The `var` class variable write (1.254, 1.057): below the clock's resolution. Every median is
+    a whole number of milliseconds, so over 2 million writes one tick is 0.5 ns a write, and the
+    row's 1.02 limit, 0.16 to 0.18 ns on an added cost of 8 to 9 ns, is a third of a tick. At L0
+    the added cost moved by 1.97 ns, four ticks (inside +2 ms, outside −2 ms, 400 to 398), at L1
+    by 0.50 ns, one tick.
+  - The class-side `var` slot read (1.275, 1.157): most likely the subtraction's artefact. NEW's
+    inside time did not rise — it is lower at both layouts, 410 against 414 ms and 412 against
+    415 —, and the untimed count of a re-read the filter answers fell, 681 to 676 instructions;
+    the added cost rose because NEW's outside twin, which runs no transaction code, ran 7 to
+    10 ms faster.
 - *R2, layout swings (one layout above 1.02, the other below):* the repeated owned write (0.832,
   1.079), the `SharedStorage` write (0.860, 1.128), the class-side `var` slot write (0.938,
   1.108); the empty transaction per attempt, not a decided row, 1.048 at L0 and 0.997 at L1.
