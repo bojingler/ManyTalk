@@ -3861,7 +3861,11 @@ gate on the administrator's Windows machine parted at 127 copy threads from coll
 `testALegacyCancelEndsItsExchangeWithoutAWord` polls `serveSlice` with a 10 ms sleep (proved),
 and `testALegacySessionAnswersTheEndpointsElicitationByAPost` is placed there by the collection
 counts (not proved); without the class every run agreed over every collection on the release
-machine (the oracle, 1 and 15 threads, the region on and off).
+machine (the oracle, 1 and 15 threads, the region on and off). Since 0.8.1's gate also
+`RandomTest>>testNewDrawsFromTheSystemsEntropy` (slice WS-L1a): `Random new` seeds from the
+operating system's entropy, so its allocation differs from run to run — the oracle's two runs
+parted at collection 1117 of 1 509 in three of the gate's four aligned suites on its candidate;
+without it every run agreed over every collection, three times.
 `manytalk test` selects by substring and excludes nothing, so the tool selects every other test
 class of the corpus by `--filter Package.Class>>`, and the other tests of a class with an excluded
 one by name;

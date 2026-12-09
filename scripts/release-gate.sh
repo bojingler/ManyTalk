@@ -367,7 +367,12 @@ gc_soak_filters=(
 # testALegacyCancelEndsItsExchangeWithoutAWord polls serveSlice with a 10 ms sleep (proved), and
 # testALegacySessionAnswersTheEndpointsElicitationByAPost, placed there by the collection counts
 # (not proved); without the class every run agreed over every collection on the release machine
-# (the oracle, 1 and 15 threads, the region on and off).
+# (the oracle, 1 and 15 threads, the region on and off). Since 0.8.1's gate also
+# Kernel-Tests.RandomTest>>testNewDrawsFromTheSystemsEntropy (slice WS-L1a): Random new seeds from
+# 8 bytes of the operating system's entropy, so what it allocates differs from run to run — with
+# it the oracle's two runs parted at collection 1117 of 1 509 (8 words) in three of the four
+# aligned suites; without it every run agreed over every collection, three times (the oracle, 1
+# and 15 threads, the region on).
 gc_aligned_excluded=(
     --exclude 'Kernel-Compiler-Tests.MethodCompilerTest>>testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime'
     --exclude 'Kernel-Compiler-Tests.ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength'
@@ -375,6 +380,7 @@ gc_aligned_excluded=(
     --exclude Web-Server.HttpServerTest --exclude Web-Tools.ToolSessionTest
     --exclude Mcp-Server.McpEndpointTest --exclude Mcp-Server.McpHttpTest
     --exclude 'Kernel-Tests.InspectorPrimitivesTest>>testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange'
+    --exclude 'Kernel-Tests.RandomTest>>testNewDrawsFromTheSystemsEntropy'
 )
 # The oversubscription soak's seeds: the stage gates' N up to 100 (a rehearsal's N below it).
 gc_soak_seeds=$(( seeds < 100 ? seeds : 100 ))
