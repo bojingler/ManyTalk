@@ -110,3 +110,22 @@ Bag >> postCopy [
 	counts := counts copy
 ]
 
+{ #category : #copying }
+Bag >> deepCopyInto: copies [
+	"A Bag recorded in copies before my elements are visited, holding the deep copy of each element
+	with its count, added afresh (D174 (3), D180): a copied element hashes as itself. Each element
+	is asked of copies with its count (DeepCopies >> copyOfMember:occurrences:of:, where a class
+	extension may defer it); a subclass's own named slots are copied as slots."
+	| copy |
+	copy := self shallowCopy.
+	copies at: self put: copy.
+	copy setCounts: (Dictionary new: (counts size max: 8)).
+	Bag instSize + 1 to: copy class instSize do: [ :index |
+		copy
+			instVarAt: index
+			put: (copies copyOf: (copy instVarAt: index) inSlot: index of: copy) ].
+	counts keysAndValuesDo: [ :each :count |
+		copy add: (copies copyOfMember: each occurrences: count of: copy) withOccurrences: count ].
+	^ copy
+]
+

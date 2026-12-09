@@ -4545,10 +4545,16 @@ is unchanged (J.5 as WS-K72 has it).
   `TransactionEffectError`; Level 0 meets `objectIsInRegion` and `objectIsShared` as guards and runs
   the deep copy inline.
 - **The walk's parts.** `DeepCopies` is an `IdentityDictionary` (any key, any value). It reaches a
-  referent only by sending it `deepCopyIn:`, through `copyOf:inSlot:of:`, after its own
-  `defersCopyOf:` (false here): a deferred referent stays itself in the copy and its slot is
-  recorded in `deferred` as `{ copy. slot. referent }`, slots numbered from 1 over the named
-  variables, then the indexed ones. `walk:` is the body (inside the transaction when there is one),
+  referent only by sending it `deepCopyIn:`, after its own `defersCopyOf:` (false here), asked
+  for every place a copy holds a referent: a slot (`copyOf:inSlot:of:`), a member of a rebuilt
+  `Set`, `IdentitySet`, `WeakIdentitySet` or `Bag` (`copyOfMember:of:`,
+  `copyOfMember:occurrences:of:`), an entry of a rebuilt `Dictionary`, `IdentityDictionary` or
+  `WeakIdentityKeyDictionary` (`copyOfKey:value:into:`). A deferred referent stays itself in its
+  place — a deferred key or member hashed as itself — and is recorded in `deferred` as `{ copy.
+  role. referent. extra }`: `#slot` with the slot's number (from 1 over the named variables, then
+  the indexed ones), `#member` with its count (1 but in a `Bag`), `#key` with the value stored
+  under it, `#value` with the key it is stored under, both as stored; no record holds a block, the
+  map being the selected region's under `allocateDuring:`. `walk:` is the body (inside the transaction when there is one),
   `afterWalk` runs once with the answering walk's map when its `atomic:` block returns (empty
   here). A walk starts with `DeepCopies new`. The walk writes only its copies and its map, and runs
   no parallel collection.

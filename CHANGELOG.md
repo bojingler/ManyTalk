@@ -294,7 +294,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `objectIsOwned` (`Object >> isOwnedByCaller`, slices WS-L1a and WS-K73, never released) is
   replaced in its row by `objectIsInRegion` (`Object >> basicIsInRegion`), a header read: whether
   the object's tag names a region's subdivision. `OwnedByCallerTest` became
-  `DeepCopyContextTest`.
+  `DeepCopyContextTest`. For a class extension of the walk (`walk:`, `afterWalk`,
+  `defersCopyOf:`), every slot, member and dictionary entry a copy holds is asked of the map — the
+  hashed collections, the weak ones and `Bag` (now with a `deepCopyInto:` of its own, which
+  rebuilds it from its elements' copies and counts) included —, so a deferred referent keeps its
+  place, recorded as `{ copy. role. referent. extra }`; `DeepCopyDeferringFixture` tests the hook.
 - `docs/architecture.md` is restructured for reading (slice WS-DOCA): each part opens with what it
   covers and its design records, and long paragraphs became subsections, tables and lists (187
   headings instead of 11, none over 120 words). Measured readings, superseded states and design

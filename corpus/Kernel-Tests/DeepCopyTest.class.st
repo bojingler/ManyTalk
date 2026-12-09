@@ -194,3 +194,86 @@ DeepCopyTest >> testADeepCopyInAnAbortedAttemptLeavesNoTrace [
 	self assert: original size equals: 1.
 	self assert: original first asArray equals: #(1)
 ]
+
+{ #category : #support }
+DeepCopyTest >> deferralGraphOf: markers [
+	"An owned graph holding the eight WeakElementFixtures of markers in every place a deep copy
+	asks DeepCopies for a referent's copy: a named slot and an indexed one (a DeepCopyNode), a Set
+	member, a Bag member three times, an IdentityDictionary key and value, a Dictionary value, a
+	WeakIdentitySet member — and markers itself, an Array holding all eight, last."
+	| node set bag identity dictionary weak |
+	node := DeepCopyNode new: 2.
+	node label: (markers at: 1).
+	node basicAt: 1 put: (markers at: 2); basicAt: 2 put: 5.
+	set := Set new add: (markers at: 3); add: 7; yourself.
+	bag := Bag new add: (markers at: 4) withOccurrences: 3; add: 9; yourself.
+	identity := IdentityDictionary new at: (markers at: 5) put: 10; at: #k put: (markers at: 6); yourself.
+	dictionary := Dictionary new at: #x put: (markers at: 7); yourself.
+	weak := WeakIdentitySet new add: (markers at: 8); yourself.
+	^ { node. set. bag. identity. dictionary. weak. markers }
+]
+
+{ #category : #support }
+DeepCopyTest >> assertDeferralCopy: copied of: markers [
+	"copied is a deep copy of deferralGraphOf: markers: every marker copied once, its copy in each
+	of its places and no original anywhere, every other member, count and entry as in the original."
+	| copiedMarkers node set bag identity dictionary weak |
+	copiedMarkers := copied at: 7.
+	1 to: 8 do: [ :index |
+		self deny: (copiedMarkers at: index) == (markers at: index).
+		self assert: index equals: (copiedMarkers at: index) number ].
+	node := copied at: 1.
+	self assert: node label == (copiedMarkers at: 1).
+	self assert: (node basicAt: 1) == (copiedMarkers at: 2).
+	self assert: 5 equals: (node basicAt: 2).
+	set := copied at: 2.
+	self assert: 2 equals: set size.
+	self assert: ((set includes: (copiedMarkers at: 3)) and: [ set includes: 7 ]).
+	self deny: (set includes: (markers at: 3)).
+	bag := copied at: 3.
+	self assert: 4 equals: bag size.
+	self assert: 3 equals: (bag occurrencesOf: (copiedMarkers at: 4)).
+	self assert: 0 equals: (bag occurrencesOf: (markers at: 4)).
+	self assert: 1 equals: (bag occurrencesOf: 9).
+	identity := copied at: 4.
+	self assert: 2 equals: identity size.
+	self assert: 10 equals: (identity at: (copiedMarkers at: 5) ifAbsent: [ nil ]).
+	self deny: (identity includesKey: (markers at: 5)).
+	self assert: (identity at: #k) == (copiedMarkers at: 6).
+	dictionary := copied at: 5.
+	self assert: 1 equals: dictionary size.
+	self assert: (dictionary at: #x) == (copiedMarkers at: 7).
+	weak := copied at: 6.
+	self assert: (weak includes: (copiedMarkers at: 8)).
+	self deny: (weak includes: (markers at: 8))
+]
+
+{ #category : #tests }
+DeepCopyTest >> testADeferringExtensionPutsEachDeferredReferentInItsPlace [
+	"The walk's hook for a class extension (DeepCopies' class comment): DeepCopyDeferringFixture
+	defers every WeakElementFixture, which the walk keeps as itself and records as { copy. role.
+	referent. extra } — #slot, #member, #key and #value all occur —, and its afterWalk puts each
+	one's copy in its place. Its deep copy equals the one DeepCopies makes, which defers nothing."
+	| markers root plain walk records extended |
+	markers := (1 to: 8) asArray collect: [ :each | WeakElementFixture number: each ].
+	root := self deferralGraphOf: markers.
+	plain := DeepCopies new.
+	plain walk: root.
+	self assert: plain deferred isNil.
+	self assertDeferralCopy: plain result of: markers.
+	self assertDeferralCopy: root deepCopy of: markers.
+	walk := DeepCopyDeferringFixture new.
+	walk walk: root.
+	records := walk deferred.
+	self assert: (records allSatisfy: [ :each | each size = 4 ]).
+	self
+		assert: #(#key #member #slot #value)
+		equals: ((records collect: [ :each | each at: 2 ]) asSet asSortedCollection: [ :a :b | a <= b ]) asArray.
+	self assert: (records anySatisfy: [ :each | (each at: 2) == #member and: [ (each at: 4) = 3 ] ]).
+	self assert: (records allSatisfy: [ :each | markers includes: (each at: 3) ]).
+	walk afterWalk.
+	self assertDeferralCopy: walk result of: markers.
+	extended := DeepCopyDeferringFixture deepCopyOf: root.
+	self assertDeferralCopy: extended of: markers
+]
+

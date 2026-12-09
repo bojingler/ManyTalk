@@ -204,6 +204,8 @@ indexed object with a named slot DeepCopyNode: deepCopy in a process, an attempt
 fork, a parallel collection's callbacks, a transaction's family, an actor's turn and its fork,
 under write and read-only leases, range and subregion leases, for an owner whose object is lent,
 an issuer that lends on and a returned lease, and DeepCopyTest's cases under TestRunner isolated.
+DeepCopyTest's DeepCopyDeferringFixture is a DeepCopies extended as a branch extends it: it defers
+chosen referents in every role a record names and puts their copies in place in afterWalk.
 Slice WS-K72 (D178) adds SharedCopyTest with its fixtures SharedCopyFixture,
 SharedCopyActorFixture, SharedCopyNodeFixture, SharedCopyDeepFixture and SharedCopySkippingFixture:
 copies of shared objects read in one transaction — the stress, the scripted commit between a

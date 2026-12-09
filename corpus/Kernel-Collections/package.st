@@ -29,5 +29,6 @@ DeepCopies (slice WS-K75, the administrator's decision D180; SnapshotCopies, sli
 it) is the IdentityDictionary of one deep copy and its walk: outside any transaction while the walk
 reads only what no other execution writes, else again from the start inside one Transaction
 atomic:, so that the copy is one moment's state; walk:, afterWalk and defersCopyOf: are the parts a
-class extension may redefine."
+class extension may redefine, defersCopyOf: asked for each slot, member and entry a copy holds —
+the hashed collections and Bag ask DeepCopies for each member's copy."
 Package { #name : #'Kernel-Collections', #requires : [ #'Kernel-Numbers' ] }

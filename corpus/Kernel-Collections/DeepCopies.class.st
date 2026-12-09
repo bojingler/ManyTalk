@@ -22,10 +22,20 @@ class, whether it is copied (IdentityObject >> deepCopyIn:) — and writes nothi
 me. Its parts are methods a class extension can redefine: walk:, the body that runs inside the
 transaction; afterWalk, run with me when the walk is complete — when the copy's own atomic: block
 has returned, inside the caller's transaction too, or after a walk outside one —, and empty in the
-kernel; and defersCopyOf:, asked by copyOf:inSlot:of: for every object a copy's slot holds, false in
-the kernel. An extension that answers true for a referent keeps it as itself in that slot during the
-walk and finds the slot in deferred, so that its afterWalk can copy the referent after the
-transaction and store the copy there."
+kernel; and defersCopyOf:, false in the kernel, asked for every referent a copy holds: by
+copyOf:inSlot:of: for a slot, by copyOfMember:of: and copyOfMember:occurrences:of: for a member of a
+rebuilt Set, IdentitySet, WeakIdentitySet or Bag, by copyOfKey:value:into: for an entry of a
+rebuilt Dictionary, IdentityDictionary or WeakIdentityKeyDictionary. An extension that answers true
+for a referent keeps it as itself in that place during the walk — a deferred key or member is then
+hashed by the rebuilt collection as itself — and finds the place in deferred, so that its afterWalk
+can copy the referent after the transaction and put the copy there. Each record of deferred is an
+Array { copy. role. referent. extra }, copy the walk's copy that holds the referent:
+- #slot: extra the slot's number, counted from 1 over the named slots and on over the indexed ones;
+- #member: extra the number of occurrences, a Bag's count, else 1;
+- #key: extra the value stored under the key, as stored (itself when that value is deferred too);
+- #value: extra the key it is stored under, as stored (itself when that key is deferred too).
+No record holds a block: under allocateDuring: of a shared region I, and my records, are the
+region's."
 Class {
 	#name : #DeepCopies,
 	#superclass : #IdentityDictionary,
@@ -86,13 +96,58 @@ DeepCopies >> ensureTransaction [
 DeepCopies >> copyOf: anObject inSlot: index of: aCopy [
 	"The object to store in slot index of aCopy, a copy the walk made, for anObject, the object the
 	original held there: anObject's deep copy (deepCopyIn:), or anObject itself when defersCopyOf:
-	answers true, recorded in deferred with aCopy and index. The slots of an object are numbered
-	from 1 over its named slots, then on over its indexed ones (IdentityObject >>
+	answers true, recorded in deferred as { aCopy. #slot. anObject. index }. The slots of an object
+	are numbered from 1 over its named slots, then on over its indexed ones (IdentityObject >>
 	deepCopySlotsIn:)."
+	^ self copyOf: anObject as: #slot extra: index in: aCopy
+]
+
+{ #category : #walking }
+DeepCopies >> copyOfMember: anObject of: aCopy [
+	"The object to add to aCopy, a Set, IdentitySet or WeakIdentitySet the walk is rebuilding, for
+	anObject, a member of the original: its deep copy, or anObject itself when defersCopyOf:
+	answers true, recorded as { aCopy. #member. anObject. 1 }."
+	^ self copyOfMember: anObject occurrences: 1 of: aCopy
+]
+
+{ #category : #walking }
+DeepCopies >> copyOfMember: anObject occurrences: anInteger of: aCopy [
+	"The object to add anInteger times to aCopy, a collection the walk is rebuilding (a Bag), for
+	anObject, a member of the original occurring anInteger times: its deep copy, or anObject itself
+	when defersCopyOf: answers true, recorded as { aCopy. #member. anObject. anInteger }."
+	^ self copyOf: anObject as: #member extra: anInteger in: aCopy
+]
+
+{ #category : #walking }
+DeepCopies >> copyOfKey: aKey value: aValue into: aDictionary [
+	"Store in aDictionary, a dictionary the walk is rebuilding, the copy of the original's entry
+	aKey -> aValue: each of the two by its deep copy, or as itself when defersCopyOf: answers true,
+	recorded as { aDictionary. #key. aKey. the value stored } or { aDictionary. #value. aValue. the
+	key stored }. The key is asked and copied first, then the value, as the entry was read."
+	| keyDeferred storedKey valueDeferred storedValue |
+	keyDeferred := self defersCopyOf: aKey.
+	storedKey := keyDeferred ifTrue: [ aKey ] ifFalse: [ aKey deepCopyIn: self ].
+	valueDeferred := self defersCopyOf: aValue.
+	storedValue := valueDeferred ifTrue: [ aValue ] ifFalse: [ aValue deepCopyIn: self ].
+	keyDeferred ifTrue: [ self defer: aKey as: #key extra: storedValue in: aDictionary ].
+	valueDeferred ifTrue: [ self defer: aValue as: #value extra: storedKey in: aDictionary ].
+	aDictionary at: storedKey put: storedValue
+]
+
+{ #category : #private }
+DeepCopies >> copyOf: anObject as: aRole extra: anExtra in: aCopy [
+	"anObject's deep copy, or anObject itself, recorded with aRole and anExtra, when defersCopyOf:
+	answers true."
 	(self defersCopyOf: anObject) ifFalse: [ ^ anObject deepCopyIn: self ].
-	deferred isNil ifTrue: [ deferred := OrderedCollection new ].
-	deferred add: (Array with: aCopy with: index with: anObject).
+	self defer: anObject as: aRole extra: anExtra in: aCopy.
 	^ anObject
+]
+
+{ #category : #private }
+DeepCopies >> defer: anObject as: aRole extra: anExtra in: aCopy [
+	"Record that aCopy holds anObject as itself, in the place aRole and anExtra name."
+	deferred isNil ifTrue: [ deferred := OrderedCollection new ].
+	deferred add: (Array with: aCopy with: aRole with: anObject with: anExtra)
 ]
 
 { #category : #hooks }
@@ -118,7 +173,7 @@ DeepCopies >> result [
 
 { #category : #accessing }
 DeepCopies >> deferred [
-	"The slots whose objects the walk kept as themselves (copyOf:inSlot:of:), in the order met, each
-	an Array of the copy, the slot's number and the object; nil when there are none."
+	"The places whose objects the walk kept as themselves (defersCopyOf:), in the order met, each an
+	Array { copy. role. referent. extra } (my class comment); nil when there are none."
 	^ deferred
 ]
