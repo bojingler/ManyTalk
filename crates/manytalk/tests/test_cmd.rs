@@ -547,10 +547,18 @@ HalfTurnProbeTest >> workerRecord [
 	^ RuntimeDiagnostics actors detect: [ :each | (each at: 1) = 'probeWorker' ] ifNone: [ nil ]
 ]
 
+{ #category : #helpers }
+HalfTurnProbeTest >> workerTurnEnded [
+	| record |
+	record := self workerRecord.
+	^ record notNil and: [ (record at: 3) isNil and: [ (record at: 7) >= 1 ] ]
+]
+
 { #category : #tests }
 HalfTurnProbeTest >> test1LeavesAWorkingTurn [
+	"Ends once it sees the turn's Task run; or once the turn has ended, when the Task ran to its end before this process looked (a busy machine under the parallel executor)."
 	(Actor spawn: ProbeWorker with: (ActorSpec named: 'probeWorker')) reference send: #work.
-	[ RuntimeDiagnostics processes anySatisfy: [ :each | (each at: 2) = 'probeWorkerTask' and: [ (each at: 4) ~~ #terminal ] ] ] whileFalse: [ Processor yield ]
+	[ (RuntimeDiagnostics processes anySatisfy: [ :each | (each at: 2) = 'probeWorkerTask' and: [ (each at: 4) ~~ #terminal ] ]) or: [ self workerTurnEnded ] ] whileFalse: [ Processor yield ]
 ]
 
 { #category : #tests }
@@ -850,6 +858,9 @@ fn what_an_actors_turn_began_is_never_cancelled() {
     // Task the turn began. The runner cancels only what the test's process began (its creator
     // chain), so the turn completes and test2 finds no failure of it, under every executor.
     // Cancelling every child begun after the test made the turn fail (`ProducerCancelled`).
+    // test1 also ends once the turn has ended: under the parallel executor on a busy machine the
+    // Task can run to its end before test1 looks, and test1 waited for it to its time limit
+    // (0.8.1's release gate).
     let Some((project, image)) = probe_image("probe-turn") else {
         return;
     };

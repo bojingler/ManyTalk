@@ -380,7 +380,12 @@ each with its SHA-256 beside it.
   - the release gate's fixed-heap determinism legs size the heap in KiB, the image and 3 MiB (at
     22M, the image rounded up to a MiB, no collection fell), and its aligned comparison of the
     suite leaves out `RandomTest`'s entropy test, whose allocation differs from run to run;
-  - `docs/architecture.md` names `RESULTS.md` as a path, since the archive ships no `crates/`.
+  - `docs/architecture.md` names `RESULTS.md` as a path, since the archive ships no `crates/`;
+  - on the fixed candidate, two tests: `TransactionTest`'s code-change tests wait for the change
+    notifier's turns of their installs (one left running ended inside a later traced test, where
+    restricted Level 0 and the reference executor timed it differently), and `manytalk test`'s
+    probe of a turn's Task also ends once the turn has ended (under load the Task could end
+    before the probe looked, and the probe waited to its time limit).
 - **`manytalk test` keeps what one test leaves running from the next, and sizes its limits to the
   image** (slice WS-K77; the size-sensitivity audit's F19 and F10). After every seed the runner
   cancels the test's process, if it did not settle, and every live child the test began and every
