@@ -203,8 +203,7 @@ suffices) renames DeepCopyContextTest, with the actor behaviour DeepCopyActorFix
 indexed object with a named slot DeepCopyNode: deepCopy in a process, an attempt, a TaskScope
 fork, a parallel collection's callbacks, a transaction's family, an actor's turn and its fork,
 under write and read-only leases, range and subregion leases, for an owner whose object is lent,
-an issuer that lends on and a returned lease, a fork reading its invoker's object without a lease,
-and DeepCopyTest's cases under TestRunner isolated.
+an issuer that lends on and a returned lease, and DeepCopyTest's cases under TestRunner isolated.
 Slice WS-K72 (D178) adds SharedCopyTest with its fixtures SharedCopyFixture,
 SharedCopyActorFixture, SharedCopyNodeFixture, SharedCopyDeepFixture and SharedCopySkippingFixture:
 copies of shared objects read in one transaction — the stress, the scripted commit between a

@@ -106,8 +106,6 @@ DeepCopyTest >> testAWeakIdentityKeyDictionaryIsRebuiltFromItsCopiedEntries [
 	self assertDeepCopyOfDictionary: WeakIdentityKeyDictionary new
 ]
 
-]
-
 { #category : #tests }
 DeepCopyTest >> testRegionZeroAndSharedReferentsAreCopied [
 	"D180: reading suffices. A region-0 WeakArray the boot made and an OrderedCollection of a shared

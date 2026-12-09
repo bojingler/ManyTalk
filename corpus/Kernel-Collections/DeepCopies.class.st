@@ -42,8 +42,9 @@ DeepCopies class >> deepCopyOf: anObject [
 	and a shared region's object may not hold the block that abandons a walk outside
 	(BoundaryViolation). afterWalk runs once, with the map of the walk that answers, when that walk
 	is complete."
-	| outside inside |
+	| inside |
 	(Transaction isActive or: [ AllocationDomain current notNil ]) ifFalse: [
+		| outside |
 		outside := self new.
 		(outside walkOutside: anObject) ifTrue: [
 			outside afterWalk.

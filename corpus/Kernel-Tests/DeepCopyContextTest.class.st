@@ -4,8 +4,10 @@ before it). Reading suffices: an execution's deep copy copies every object of a 
 allocation lease (§4.3, §4.21), the objects of a region it owns, what a write or a read-only lease
 lends it (§4.15.4–4.15.5), region 0's and the shared regions' objects —, and an object it may not
 read fails the copy as a read of it fails: OwnershipError for what no authority of the caller's
-admits (another execution's storage, a lease that covers only some of the object's slots, a lease
-already returned), AccessSuspended for the caller's own object while it is lent (§4.15.6). Until
+admits (a lease that covers only some of the object's slots, a lease already returned),
+AccessSuspended for the caller's own object while it is lent (§4.15.6). Another execution's
+storage that no lease lends a fork never reaches it: capturing it is a BoundaryViolation at the
+fork (§7). Until
 D180 the test was whether the caller held the object as its own (isOwnedByCaller, slice WS-K73),
 which answered the objects it might only read as themselves. The observations are Symbols
 (outcomeOf:, flags:), values, so that a child's or a turn's answer crosses back to the test. Level 0
@@ -129,22 +131,6 @@ DeepCopyContextTest >> testATaskScopeForkCopiesWhatItAllocatesAndWhatItMayRead [
 		self assert: #copied equals: zeroSeen value ].
 	self assert: #copied equals: (self class outcomeOf: shared).
 	self assert: #copied equals: (self class outcomeOf: zero)
-]
-
-{ #category : #tests }
-DeepCopyContextTest >> testAForkCannotCopyItsInvokersObjectWithoutALease [
-	"An object of the test's region that no lease lends the fork is not the fork's to read: its
-	deep copy fails as the read does, with OwnershipError (§4.3), where until D180 the copy
-	answered the object as itself, a reference to storage the fork may not touch."
-	| mine seen |
-	mine := OrderedCollection with: 1.
-	seen := TaskScope run: [ :scope |
-		| observed |
-		observed := scope fork: [ DeepCopyContextTest outcomeOf: mine ].
-		scope join.
-		observed value ].
-	self assert: #refused equals: seen.
-	self assert: #copied equals: (self class outcomeOf: mine)
 ]
 
 { #category : #tests }

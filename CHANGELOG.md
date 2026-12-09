@@ -279,9 +279,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   facilities, and now the system's facilities `Smalltalk`, `Transcript` and `Processor` and the
   dynamic variables (`DynamicBinding`, whose identity is the variable), whose classes opt out as
   the others do (`deepCopiesBySnapshot`). An object the caller may not read
-  fails the copy as its read fails: `OwnershipError` (a fork reading its invoker's object without a
-  lease, an object a lease covers only in part), `AccessSuspended` for an owner whose object is
-  lent; until now the copy answered such an object as itself. The copy is one moment's state: the
+  fails the copy as its read fails: `OwnershipError` (an object a lease covers only in part, a
+  returned lease), `AccessSuspended` for an owner whose object is lent; until now the copy
+  answered such an object as itself. The copy is one moment's state: the
   walk (the new `DeepCopies`, an `IdentityDictionary`) runs outside any transaction while it reads
   only what no other execution writes, and when it is about to read an object another execution
   may write it starts again from the receiver inside one `Transaction atomic:`; inside the caller's

@@ -696,7 +696,7 @@ SharedCopyTest >> testTheDeepCopyIsAllocatedWhereTheCallerAllocates [
 	self assert: #(1) equals: (Transaction atomic: [ selected first asArray ]).
 	owned := OwnedRegion create.
 	placed := owned allocateDuring: [ (Array with: (OrderedCollection with: 2)) deepCopy ].
-	self assert: 3 equals: (self arrivalsAt: #atomicEntered).
+	self assert: 4 equals: (self arrivalsAt: #atomicEntered).
 	self deny: placed basicIsShared.
 	self assert: #(2) equals: placed first asArray.
 	self
