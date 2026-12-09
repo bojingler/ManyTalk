@@ -113,7 +113,11 @@ browser tools.
   of another home, mutable or immutable, as a stand-in of its class (T54).
 - **A deep copy of a local object that holds stand-ins** copies a deeply immutable remote object
   in and refuses a mutable one (T57). Its one pass would read each stand-in at its own revision,
-  and the copy could combine states that never held together.
+  and the copy could combine states that never held together. The stand-ins are asked once the
+  walk of the local graph is complete, wherever the graph holds them (a slot, a member of a `Set`
+  or a `Bag`, a dictionary's key or value), so also after the one transaction in which ManyTalk
+  walks a graph that reaches a shared object (D180). Inside an application's own
+  `Transaction atomic:` such a copy is refused (`insideTransaction`).
 - **Classes match strictly** (T55): the copying image needs each class of the graph under the
   same name, with the same instance variables in the same order.
 - **What is refused** signals `DeepCopyRefused`, with its `reason`, its `subject` and

@@ -162,7 +162,7 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   Refusals are `DeepCopyRefused` with a reason, a subject and whether a retry may help;
   `deepCopyIfRefused:` answers a block instead. New: `TesseraCopier`, `TesseraSnapshotDecoder`,
   `TesseraCopyRead` (a copy inside an application's own transaction is refused,
-  `insideTransaction`), `TesseraCopyTest` (12 tests), SNAP-01; the guide says how an application
+  `insideTransaction`), `TesseraCopyTest` (14 tests), SNAP-01; the guide says how an application
   copies mutable objects of several homes consistently itself.
 ### Under the hood
 
