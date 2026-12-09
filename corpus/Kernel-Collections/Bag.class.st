@@ -127,4 +127,3 @@ Bag >> deepCopyInto: copies [
 		copy add: (copies copyOfMember: each occurrences: count of: copy) withOccurrences: count ].
 	^ copy
 ]
-

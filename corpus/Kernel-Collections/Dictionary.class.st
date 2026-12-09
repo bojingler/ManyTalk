@@ -332,4 +332,3 @@ Dictionary >> deepCopyMembersInto: aDictionary in: copies [
 	so the entries are made afresh rather than copied."
 	self keysAndValuesDo: [ :key :value | copies copyOfKey: key value: value into: aDictionary ]
 ]
-

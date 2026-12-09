@@ -72,4 +72,3 @@ Stack >> do: aBlock [
 Stack >> postCopy [
 	elements := elements copy
 ]
-

@@ -137,4 +137,3 @@ HashedCollection >> deepCopyInto: copies [
 HashedCollection >> deepCopyMembersInto: aCollection in: copies [
 	self subclassResponsibility
 ]
-
