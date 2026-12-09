@@ -645,7 +645,7 @@ Only the current series is supported (the administrator's decision D45, 2026-10-
 
 | Version | Supported |
 |---|---|
-| 0.8.x — `main`, from which ManyTalk 0.8 is cut (version `0.8.0`, the JIT's release, ADR-036 F as the administrator's decisions D163, D164 and D167 took it) | yes: security fixes land on `main` and ship in the next 0.8.x archive |
+| 0.8.x — `main`, from which ManyTalk 0.8 is cut (version `0.8.0`, the JIT's release, ADR-036 F as the administrator's decisions D163, D164 and D167 took it, the tag `v0.8.0`; version `0.8.1`, the series' patch release as the administrator's decision D181 took it, whose archives replace 0.8.0's) | yes: security fixes land on `main` and ship in the next 0.8.x archive |
 | 0.7.x — ManyTalk 0.7, the tag `v0.7.0` | no: its support ended with the cut of 0.8.0; upgrade to 0.8.x |
 | 0.6.x — ManyTalk 0.6, the tag `v0.6.0` (its MCP commands a preview) | no: its support ended with the cut of 0.7.0; upgrade to 0.7.x |
 | 0.5.x — ManyTalk 0.5, the tag `v0.5.0` | no: its support ended with the cut of 0.6.0; upgrade to 0.6.x |
