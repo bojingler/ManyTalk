@@ -4671,4 +4671,7 @@ the slice's review an owned store of the chain logs through `UndoLog::try_log` i
 `UndoLog::try_reserve` (now gone) and `log`: it reserves the entry with `try_reserve` before it records, and
 the exact index only when that log builds or grows it, so B.4's rule holds — the reservation before
 the effect, a failed one a barrier with nothing logged — and a segment without a collision reserves
-no index; a store into the segment's own allocation reserves nothing.
+no index; a store into the segment's own allocation reserves nothing. Since slice WS-K74 (ADR-019's
+amendment) both logs list up to 8 displaced entries before they build the index; the floor —
+`clear_filter`, `truncate`, a recovery's truncation of both logs, the chain's `clear` — empties
+that list with the filter, so a recovered segment's entries never answer for a later one.

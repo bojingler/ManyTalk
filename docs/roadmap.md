@@ -182,11 +182,12 @@ supported series (D45).
   their 64-way filters alone let two locations of one way take an entry at every re-read or
   rewrite, so a parallel child re-reading two cells 2^20 times inside `Transaction atomic:` ended
   with `#applicationExhaustion`, and an outer attempt's set and its validation grew by every read.
-  An exact index now backs each filter, built at the first collision in a way. Timed
-  (`RESULTS.md`): transactions whose locations keep to distinct ways, re-reads among them, cost
-  what they did; a set with a collision, by chance a third of 8-location sets, pays the index's
-  first build and 50–100 instructions an access (+12 % in the read path at 8 locations, untimed),
-  and an access over 1 000 distinct locations about 6–8 ns more.
+  An exact index now backs each filter, built only when the 8 entries listed beside it (WS-K74)
+  no longer hold a set's collisions. Timed (`RESULTS.md`): transactions whose locations keep to
+  distinct ways, re-reads among them, cost what they did; untimed since WS-K74, a set whose
+  locations collide by chance — a third of 8-location sets — takes within 1 % of the program's
+  instructions it took before WS-K71 (8 and 16 locations), and an access over 1 000 distinct
+  locations, about 6–8 ns more with WS-K71's index, 7 % fewer instructions than with it.
 - **Copies of shared objects are consistent** (WS-K72; D178): `copy` of a region-0 or shared
   region's object is taken inside `Transaction atomic:` (its `deepCopy` since WS-K75 below).
   `SharedDictionary copy` answers a `Dictionary` snapshot; the other `Kernel-Shared` facilities
@@ -351,13 +352,6 @@ Each is recorded in the documents for the stream that next works there:
   amendment of WS-K71). The read set's exact index does not carry over directly — the filter keys
   on addresses, which a collection moves, and holds datums, not versions —, so an exact index of
   its own, keyed by identity hash, unit and datum, is the fix.
-- **The read set's index, its cost** (WS-K71's timed hold and its review): the index is built at a
-  set's first collision in a filter way, which a third of 8-location sets over unrelated objects
-  meet by chance; its first build costs about 800 instructions and each later access 50–100 more,
-  +12 % in the read path at 8 locations with nothing gained back, and past 64 distinct locations
-  a first access costs about 6–8 ns more. A few displaced entries searched in place before the
-  index is built, or a cheaper first build, would keep the set exact without the cost; a bounded
-  look (D75).
 - **Level 0 and a child's fresh objects:** a structured child's new objects are never admissible
   operands of a speculative attempt (`mt-interp`'s `level0.rs`, the operand checks), though the
   child may write and copy them. Whether admitting them pays is for the Level 0 stream.

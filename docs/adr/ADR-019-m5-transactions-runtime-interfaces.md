@@ -4455,6 +4455,108 @@ times kept 72 028 entries; an extension and the commit validated each). Since sl
   inside a transaction (R1) was not timed: one command took 518 s; the untimed counts above bound it
   at about 2 ns a member.
 
+## Amendment (slice WS-K74: a spill of displaced entries before the index, 2026-12-09)
+
+WS-K71's index cost a set whose locations collide in a filter way by chance — about 37 % of sets of
+8 unrelated locations, 87 % of 16 — its first build (about 800 instructions) and 50 to 100
+instructions at every later access, +12 % in the read path at 8 locations, with nothing gained back
+on such sets (the review of K71's records). Since slice WS-K74 (`tm::ReadSet`, `tm::SPILL`):
+
+- **A spill of up to 8 displaced entries keeps the filter exact.** An entry recorded into a way
+  another entry holds is listed by number beside the filter, its way in a byte of one word and a
+  bit of a 64-bit mask of the ways listed; the way keeps its first entry. Every entry since the
+  floor is then named by its own way or listed, so a miss of the way and of the listed entries of
+  that way proves the entry new. A re-read of a listed entry, only when the mask has its way,
+  compares the word's eight bytes with the way at once — a byte-wise compare that may also flag
+  the position just above a match, never a free one (`0xFF`) — and the entries it flags whole.
+  Only the entry the full spill cannot take builds the index, over every entry since the floor —
+  WS-K71's index from then on. Drawn at random, sets of 16 locations over 64 ways need more than
+  8 such entries in 0.0 % of 200 000 sets, of 24 in 0.2 %, of 32 in 16 % (a second slot per way
+  instead: 11 %, 34 %, 62 %). The count lives in `Dedup::Filter`; the mask and the bytes are reset
+  by the first listing, so the clear writes nothing more; the spill is 48 bytes of the record.
+- **Exact wherever the set shrinks or the floor moves** (the integrator's condition): `clear`,
+  `clear_filter`, `truncate` and the freeze set the count to 0 with the filter — a mask bit or a
+  byte left from before is consulted only while the count is above 0, after the first listing
+  rewrote both —; the thaw leaves both for the stale index (`Dedup::Stale`, rebuilt at the next
+  miss). So a listed number is always an entry since the floor, and the compare goes through
+  `get`, so that a number at or past the end could never answer a hit. The read set's paths: a
+  commit or a rollback (`clear`), ADR-020's freeze and thaw, and broader Level 0's — a chain's
+  issue and first buffered write (ADR-028 C.2, `clear_filter`), the recovery of a segment (D.4,
+  `truncate`, its only caller, which truncates the undo log too) and the chain's end (`clear`); a
+  nested layer's discard and an `atomicNested:` rollback truncate the undo log and the redo buffer
+  and leave the read set as it is. The undo log's paths are Level 0's, that discard and rollback,
+  and B.2's segment boundaries and merges (below).
+- **The common paths make no call**: the filter's hit, a free way, a hit of the spill and a
+  listing run in `ReadSet::record` without a call while the entries have room; a growth goes
+  through `record_missed`, which makes the room and records as `record` would, so that the common
+  path saves no register for it.
+- **One probe per first access in the index**: `find` answers the free slot its probe ended on,
+  and a new entry takes it while the index has room — no second probe, no reservation of the
+  index's room, which it has; a full index is rebuilt as before.
+- The extension's reservation (`ReadSet::reserve`, before `rv := s`) reserves the index only when
+  the record would build it — the way held with the spill full, or the index answering —, so a
+  listed entry's extension allocates only the entry; the record stays in the debug build's
+  `NoAllocZone`. A family member's bound is read through `member_bound`, which this crate's tests
+  lower (`tests::MEMBER_BOUND`), `RETAINED_READS` outside them.
+- **C.2's undo log likewise** (`mt_process::UndoLog`, `UNDO_SPILL`): up to 8 entries logged for a
+  unit whose way another unit holds are listed by entry number — not by location, whose oops the
+  filter's clearing at a collection would leave stale — and scanned in order, the way keeping its
+  first unit; a collection or an append leaves the spill for the stale index, `clear_filter` (B.2's
+  segment boundary), `truncate`, `retain_from` and `clear` empty it; `try_log` reserves the entry
+  before it lists it; one probe per first write in the index.
+- The JIT inlines neither (ADR-036 D.3: shared reads through `Tx::read`, owned stores through the
+  store helper's `log_owned`); M is unchanged — the spill names entries by number.
+- Tests (`tm.rs`, `attempt.rs`): a small colliding set and log keeping one entry per location with
+  the spill full and no index; the scan comparing a flagged neighbour without answering it; the
+  switch at the spill's overflow, exact on both sides, in an outer attempt and a member; a full
+  spill truncated below some of its listed entries, a floor moved above it, a truncate to 0, a thaw
+  over a listed set, and for the undo log a layer's discard and merge, a segment boundary, a
+  collection, an append and a commit, each followed by the same locations again, one entry each; a
+  member at its bound under `MEMBER_BOUND` answering `Conflict::Exhausted` with nothing recorded,
+  the spill's listing and the index's build refused alike. K71's tests that asserted the index
+  after one displacement assert the spill there and the index at the overflow. After the
+  slice's review, whose mutations of the scans gave a false hit that a later pass repaired: each
+  first access after a shrink or a floor adds exactly one entry, a free position's stale number
+  is read again above the floor, and the review's model-based fuzz of both structures checks
+  every step against a model and the invariants above (2 000 seeds a test, about a second;
+  `MT_SPILL_FUZZ_SEEDS` raises the count).
+- **Costs, untimed** (K71's method: the instructions of the `Tx::read` calls of the third of three
+  transactions, stepped with lldb in L0 release builds through `manytalk run`, and for the undo
+  log those of the owned store, `AttemptAccess::write_owned`; OLD a2b53ed7, main ca5df01c, NEW the
+  slice; 3 runs of each, the median and in brackets the spread, max − min). A call that allocates
+  or doubles a log spends 100 to 350 instructions more or fewer inside `libsystem_malloc` from one
+  build to another — the first read of the third transaction 213 of them in the slice's first
+  build, 332 in its last, by a tally of every step by module and function —, so each cell gives
+  the total and, after the dot, the program's own instructions, without the system libraries',
+  the measure of the code; the own counts did not vary between runs.
+
+  | Calls of the third transaction | OLD | main | NEW |
+  |---|---|---|---|
+  | `Tx::read`, 8 colliding cells read twice (`i`, `i + 987`, `i` ≤ 4) | 12 373 (122) · 11 075 | 14 242 (0) · 12 332 | 12 735 (76) · 11 181 |
+  | `Tx::read`, 16 colliding cells read twice (`i` ≤ 8) | 24 432 (122) · 22 101 | 27 620 (0) · 24 525 | 24 935 (76) · 22 272 |
+  | `Tx::read`, 8 neighbouring cells read twice | 12 340 (122) · 11 075 | 12 620 (0) · 10 944 | 12 442 (33) · 10 888 |
+  | `Tx::read`, 16 neighbouring cells read twice | 24 437 (122) · 22 101 | 24 688 (0) · 21 827 | 24 346 (81) · 21 683 |
+  | `Tx::read`, 1 000 distinct cells, calls 1–100 and 601–700 | 144 414 (19) · 138 339 | 166 566 (28) · 158 383 | 155 600 (33) · 147 706 |
+  | `Tx::read`, a scan of 100 cells, its third pass | 68 748 (0) · 68 748 | 71 546 (0) · 71 546 | 70 296 (0) · 70 296 |
+  | `write_owned`, 8 colliding slots written twice | 8 346 (8) · 5 648 | 8 935 (48) · 7 159 | 7 091 (0) · 5 586 |
+  | `write_owned`, 16 colliding slots written twice | 14 667 (13) · 10 980 | 16 353 (43) · 13 729 | 13 301 (80) · 10 917 |
+  | `write_owned`, 8 neighbouring slots written twice | 7 098 (30) · 5 420 | 6 722 (16) · 5 316 | 6 821 (0) · 5 316 |
+  | `write_owned`, 16 neighbouring slots written twice | 13 288 (10) · 10 596 | 12 661 (16) · 10 392 | 12 702 (0) · 10 392 |
+
+  The colliding sets, NEW / OLD: 1.029 and 1.021 in total, **1.010 and 1.008 in the program's own
+  instructions**; NEW / main 0.89 and 0.90 (own 0.91 and 0.91). The neighbours, the 1 000
+  distinct cells (one probe, 0.93 of main) and the scan below main in both measures; the undo
+  log's colliding stores below OLD's, its neighbouring ones at main's own instructions exactly,
+  their totals' difference in the allocator. The allocator's path varies from build to build and
+  from run to run: the slice's first build read the 8 colliding cells in 12 396 instructions (1.002
+  of OLD), its last in 12 735; main with 48 bytes of padding in `ReadSet`, as much as the spill
+  adds, and nothing else changed (one run) read them in 14 078 against 14 242 and stored the 8
+  neighbouring slots in 6 821 against 6 722, its own instructions equal to main's in both. **The
+  acceptance is judged on the program's own instructions**, as the integrator decided (D75). Per
+  call: a re-read the filter answers 667 instructions (main 676, OLD 681), a first read into a
+  free way 671, a listing 702 to 705, a re-read of a listed entry 707; WS-K71's build at the first
+  collision (1 205) is gone.
+
 ## Amendment (slice WS-K72: copies of shared objects read in one transaction, 2026-12-08)
 
 The administrator's decision D178. J.5 makes a compound update atomic only inside a transaction,

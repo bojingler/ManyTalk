@@ -233,7 +233,9 @@
 //! version)` once ([`ReadSet`]: the 64-way filter in front, an exact index behind it from the
 //! first displaced way), so a family member's [`RETAINED_READS`] bounds distinct reads and a
 //! validation costs O(locations), where two locations of one way re-read in turn took an entry at
-//! every read.
+//! every read. **Slice WS-K74 defers the index** to the ninth displaced way: up to [`SPILL`]
+//! entries recorded into a way another entry holds are listed beside the filter, so a small set
+//! whose locations collide by chance costs what a set without a collision costs.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -283,6 +285,12 @@ const READ_FILTER_WAYS: usize = 64;
 /// (`READ_FILTER_WAYS` = 2⁶).
 const READ_WAY_SHIFT: u32 = 64 - READ_FILTER_WAYS.trailing_zeros();
 
+/// How many entries a [`ReadSet`]'s exact filter lists beside its ways — each recorded into a way
+/// another entry held — before the exact index takes over (slice WS-K74). Random sets of 16
+/// locations over 64 ways need more than 8 such entries almost never (0.0 % of 200 000 drawn),
+/// of 24 in 0.2 %, of 32 in 16 %.
+pub const SPILL: usize = 8;
+
 /// The key of read entry `entry` in the read set's filter and exact index (ADR-019 D.3 as slice
 /// WS-K71 amends it): the orec the entry names — a cell's storage or a binding by identity hash
 /// with the unit, a stripe by its index, with no header load — multiplied by φ · 2⁶⁴, the unit
@@ -305,6 +313,18 @@ fn read_key(heap: &SharedHeap, entry: ReadEntry) -> u64 {
         ReadEntry::Stripe { stripe, .. } => (1 << 63) | u64::from(stripe),
     };
     x.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+/// The bound of a family member's read set, [`RETAINED_READS`] (ADR-020 F.6), or in this crate's
+/// tests the thread's `tests::MEMBER_BOUND` when it is set, so that a test reaches the bound with
+/// a few reads (slice WS-K74). Outside tests the constant, nothing read.
+#[inline(always)]
+fn member_bound() -> usize {
+    #[cfg(test)]
+    if let Some(bound) = tests::MEMBER_BOUND.with(std::cell::Cell::get) {
+        return bound;
+    }
+    RETAINED_READS
 }
 
 /// The filter's way of read key `key`.
@@ -513,22 +533,32 @@ pub struct ReadCounts {
 /// for an attempt that stays valid: a re-read finding a version past `rv` extends, and the
 /// extension's revalidation fails on the older entry before the newer one could be recorded.
 ///
-/// Two structures find a recorded entry, both keyed by `read_key` — the orec by identity hash
-/// and unit, or the stripe's index — and both naming entries by their number, so a collection
+/// Three structures find a recorded entry, all keyed by `read_key` — the orec by identity hash
+/// and unit, or the stripe's index — and all naming entries by their number, so a collection
 /// changes nothing in them (M):
 ///
-/// - **the filter**, 64 direct-mapped ways, each naming the entry last recorded or found there.
-///   A re-read whose way names its entry is answered by one compare, the common path. While no
-///   entry since the floor has lost its way to another (`Dedup::Filter`), a miss proves the entry
-///   new, so a small set without a collision never needs more;
+/// - **the filter**, 64 direct-mapped ways, each naming an entry of its way: the first recorded
+///   there while the filter is exact, the last recorded or found there once the index answers. A
+///   re-read whose way names its entry is answered by one compare, the common path;
+/// - **the spill** (slice WS-K74), up to [`SPILL`] entries recorded into a way another entry
+///   held, listed with their ways while the filter is exact (`Dedup::Filter`): every entry since
+///   the floor is named by its way or listed there, so a miss of both proves the entry new, and a
+///   small set whose locations collide by chance needs nothing more — a re-read of a listed entry
+///   costs one word's byte-wise compare of the listed ways, only when its way has a listed entry,
+///   and a compare of the entries it finds;
 /// - **the exact index**, an open-addressing table of entry numbers (linear probing, at least
-///   twice the entries), built at the first entry that would take a way another entry holds and
-///   kept from then on: a miss of the filter probes it and points the way at what it found.
+///   twice the entries), built when an entry would take a way another entry holds and the spill
+///   is full, and kept from then on: a miss of the filter probes it and points the way at what it
+///   found, and a new entry takes the free slot that probe ended on.
 ///
 /// **The floor** (ADR-028 C.2, D.4): [`clear_filter`](Self::clear_filter) and
 /// [`truncate`](Self::truncate) forget every entry recorded so far, so broader Level 0's later
-/// segment records a location again in its own range; the filter and the index answer only for
-/// the entries from the floor on.
+/// segment records a location again in its own range; the filter, the spill and the index answer
+/// only for the entries from the floor on. Every change that shrinks the set or moves the floor —
+/// [`clear`](Self::clear), `clear_filter`, `truncate`, the freeze — empties the spill, and the
+/// thaw leaves the filter for the stale index, so a listed number is always an entry since the
+/// floor; the scan compares the whole entry through `get`, so no number at or past the end could
+/// answer a hit.
 ///
 /// The set grows with `try_reserve` (ADR-020 F.6), the index too: a growth that fails, or a family
 /// member's set that would pass [`RETAINED_READS`], records nothing and answers
@@ -537,8 +567,19 @@ pub struct ReadCounts {
 pub struct ReadSet {
     entries: Vec<ReadEntry>,
     /// Entry numbers by [`read_way`], [`EMPTY`] where none. While `dedup` is `Filter`, every way
-    /// that is not empty names an entry from the floor on whose own way it is.
+    /// that is not empty names an entry from the floor on whose own way it is, the first recorded
+    /// there.
     filter: [u32; READ_FILTER_WAYS],
+    /// While `dedup` is `Filter { spilled }`: the numbers of the `spilled` entries since the floor
+    /// that were recorded into a way another entry held, in recording order (slice WS-K74).
+    spill: [u32; SPILL],
+    /// The way of each listed entry, a byte per position (position `k` in bits `8k..8k + 8`), and
+    /// `0xFF`, no way, past the listed ones: the first listing sets those, so that one word's
+    /// byte-wise compare finds every listed entry of a way at once.
+    spill_ways: u64,
+    /// A bit per way a listed entry takes, while `spilled` is above 0: the first listing resets
+    /// it, so [`clear`](Self::clear) writes nothing for it.
+    spill_mask: u64,
     /// Entry numbers by a read key's [`index_home`], [`EMPTY`] where none, for the entries from
     /// the floor on while `dedup` is `Indexed`: `2^bits` slots, at least twice those entries.
     /// Its capacity is kept across [`clear`](Self::clear) up to `2 ·` [`KEPT_ENTRIES`] slots.
@@ -554,8 +595,12 @@ pub struct ReadSet {
 /// What answers a miss of a [`ReadSet`]'s filter (slice WS-K71).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Dedup {
-    /// Nothing: no entry since the floor has lost its way, so a miss proves the entry new.
-    Filter,
+    /// The spill (slice WS-K74): every entry since the floor is named by its way or among the
+    /// `spilled` listed ones, so a miss of both proves the entry new.
+    Filter {
+        /// How many entries the spill lists, at most [`SPILL`].
+        spilled: u8,
+    },
     /// The exact index, which holds every entry since the floor.
     Indexed,
     /// The index, once rebuilt: entries were added past both ([`FrozenReads::thaw`]).
@@ -583,10 +628,13 @@ impl ReadSet {
         ReadSet {
             entries: Vec::new(),
             filter: [EMPTY; READ_FILTER_WAYS],
+            spill: [0; SPILL],
+            spill_ways: u64::MAX,
+            spill_mask: 0,
             index: Vec::new(),
             bits: 0,
             floor: 0,
-            dedup: Dedup::Filter,
+            dedup: Dedup::Filter { spilled: 0 },
         }
     }
 
@@ -620,7 +668,8 @@ impl ReadSet {
 
     /// Empties the set (a commit, a rollback) without allocating: the capacity is kept up to
     /// [`KEPT_ENTRIES`] entries, and a larger buffer is freed, the index's likewise; the filter is
-    /// emptied when the set held entries (64 words), the price of `Dedup::Filter`'s proof.
+    /// emptied when the set held entries (64 words), the price of `Dedup::Filter`'s proof, and the
+    /// spill with `dedup`.
     pub fn clear(&mut self) {
         if !self.entries.is_empty() {
             self.filter = [EMPTY; READ_FILTER_WAYS];
@@ -634,10 +683,11 @@ impl ReadSet {
             self.index = Vec::new();
         }
         self.floor = 0;
-        self.dedup = Dedup::Filter;
+        self.dedup = Dedup::Filter { spilled: 0 };
     }
 
-    /// Visits every oop the entries hold; the filter and the index name entries by number.
+    /// Visits every oop the entries hold; the filter, the spill and the index name entries by
+    /// number.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         for entry in &mut self.entries {
             entry.trace(visitor);
@@ -649,6 +699,13 @@ impl ReadSet {
     /// growing with `try_reserve` (ADR-020 F.6). Past the limit or on a failed growth it records
     /// nothing and answers [`Conflict::Exhausted`]. After [`reserve`](Self::reserve) with the
     /// same key it allocates nothing and cannot fail.
+    ///
+    /// While the filter is exact (slice WS-K74): a free way takes the new entry; a way another
+    /// entry holds sends the read to the spill, scanned only when a listed entry takes that way,
+    /// and a new entry is listed there while it has room — the way keeps its first entry. Only an
+    /// entry the full spill cannot take leaves this path, and builds the index. These paths make
+    /// no call while the entries have room: a growth goes through
+    /// [`record_missed`](Self::record_missed), so that the common path saves no register for it.
     #[inline]
     fn record(
         &mut self,
@@ -662,19 +719,89 @@ impl ReadSet {
         if self.entries.get(named as usize) == Some(&entry) {
             return Ok(());
         }
-        if self.dedup == Dedup::Filter && named == EMPTY {
-            // The filter is exact and the way free: the entry is new and takes the way.
-            self.reserve_entry(limit)?;
-            self.filter[way] = self.entries.len() as u32;
-            self.entries.push(entry);
-            return Ok(());
+        if let Dedup::Filter { spilled } = self.dedup {
+            let spilled = usize::from(spilled);
+            // The mask's bit and the ways' bytes may be left from before the floor last moved:
+            // only `spilled` says what is listed. A hit needs no room.
+            if named != EMPTY
+                && spilled != 0
+                && self.spill_mask & (1 << way) != 0
+                && self.spilled(entry, way)
+            {
+                return Ok(());
+            }
+            let n = self.entries.len();
+            if n < limit && n < EMPTY as usize && n < self.entries.capacity() {
+                if named == EMPTY {
+                    // The filter is exact and the way free: the entry is new and takes the way.
+                    self.take_way(entry, way);
+                    return Ok(());
+                }
+                if spilled < SPILL {
+                    // Named by neither its way nor the spill: the entry is new, and listed.
+                    self.list(entry, way, spilled);
+                    return Ok(());
+                }
+            }
         }
         self.record_missed(heap, entry, key, limit)
     }
 
-    /// [`record`](Self::record)'s miss outside the common path: the index asked when it holds the
-    /// entries — rebuilt first when it is stale —, or the entry new and recorded, displacing the
-    /// way's entry, which builds the index.
+    /// Records the new `entry` into its free way `way`, while the filter is exact, in the room
+    /// the entries have.
+    #[inline(always)]
+    fn take_way(&mut self, entry: ReadEntry, way: usize) {
+        self.filter[way] = self.entries.len() as u32;
+        self.entries.push(entry);
+    }
+
+    /// Records the new `entry`, whose way `way` another entry holds, and lists it as the spill's
+    /// position `spilled` (below [`SPILL`]), while the filter is exact, in the room the entries
+    /// have.
+    #[inline(always)]
+    fn list(&mut self, entry: ReadEntry, way: usize, spilled: usize) {
+        self.spill[spilled] = self.entries.len() as u32;
+        let (ways, mask) = if spilled == 0 {
+            (u64::MAX, 0)
+        } else {
+            (self.spill_ways, self.spill_mask)
+        };
+        // The position's byte is 0xFF: the xor leaves `way` there.
+        self.spill_ways = ways ^ ((0xFF ^ way as u64) << (8 * spilled));
+        self.spill_mask = mask | (1 << way);
+        self.dedup = Dedup::Filter {
+            spilled: spilled as u8 + 1,
+        };
+        self.entries.push(entry);
+    }
+
+    /// Whether a listed entry is `entry`, of way `way`, while the spill lists one: the positions
+    /// whose byte is `way` found in one word — a byte-wise compare that may also flag the
+    /// position just above a match, never one past the listed entries, whose byte `0xFF ^ way`
+    /// has its top bit set —, each entry there compared whole through `get`, so that no number
+    /// at or past the end answers.
+    #[inline(always)]
+    fn spilled(&self, entry: ReadEntry, way: usize) -> bool {
+        const ONES: u64 = 0x0101_0101_0101_0101;
+        let x = self.spill_ways ^ (way as u64).wrapping_mul(ONES);
+        let mut found = x.wrapping_sub(ONES) & !x & (ONES << 7);
+        while found != 0 {
+            let k = self.spill[found.trailing_zeros() as usize / 8 % SPILL];
+            if self.entries.get(k as usize) == Some(&entry) {
+                return true;
+            }
+            found &= found - 1;
+        }
+        false
+    }
+
+    /// [`record`](Self::record)'s miss outside the common path, called only after `record` asked
+    /// the filter and, while the filter is exact, the spill. While the filter is exact: room made
+    /// for the new entry, which a free way or the spill then takes, unless the spill is full.
+    /// Then the index asked when it holds the entries — rebuilt first when it is stale —, a new
+    /// entry entered at the free slot its probe ended on while the index has room; otherwise the
+    /// entry recorded and the index built over the entries since the floor — the full spill's
+    /// filter displaced, or the index full.
     #[inline(never)]
     fn record_missed(
         &mut self,
@@ -683,35 +810,48 @@ impl ReadSet {
         key: u64,
         limit: usize,
     ) -> Result<(), Conflict> {
+        if let Dedup::Filter { spilled } = self.dedup {
+            let way = read_way(key);
+            let spilled = usize::from(spilled);
+            if self.filter[way] == EMPTY {
+                self.reserve_entry(limit)?;
+                self.take_way(entry, way);
+                return Ok(());
+            }
+            if spilled < SPILL {
+                self.reserve_entry(limit)?;
+                self.list(entry, way, spilled);
+                return Ok(());
+            }
+        }
         if self.dedup == Dedup::Stale {
             self.reserve_index(self.entries.len() - self.floor)?;
             self.build(heap);
         }
-        if self.dedup == Dedup::Indexed
-            && let Some(k) = self.find(entry, key)
-        {
-            self.filter[read_way(key)] = k;
-            return Ok(());
+        if self.dedup == Dedup::Indexed {
+            match self.find(entry, key) {
+                Ok(k) => {
+                    self.filter[read_way(key)] = k;
+                    return Ok(());
+                }
+                Err(slot) => {
+                    let n = self.entries.len();
+                    if 2 * (n + 1 - self.floor) <= self.index.len() {
+                        // Room left: one probe found the entry new and its slot (slice WS-K74).
+                        self.reserve_entry(limit)?;
+                        self.entries.push(entry);
+                        self.index[slot] = n as u32;
+                        self.filter[read_way(key)] = n as u32;
+                        return Ok(());
+                    }
+                }
+            }
         }
         self.reserve(key, limit)?;
-        self.push(heap, entry, key);
-        Ok(())
-    }
-
-    /// Appends `entry`, new since the floor, into the room [`reserve`](Self::reserve) made: it
-    /// takes its way, and the index takes it — built or rebuilt when the way named another entry
-    /// of the exact filter, when it is stale, or when it must grow.
-    fn push(&mut self, heap: &SharedHeap, entry: ReadEntry, key: u64) {
-        let n = self.entries.len();
-        let way = read_way(key);
-        let displaces = self.filter[way] != EMPTY;
+        self.filter[read_way(key)] = self.entries.len() as u32;
         self.entries.push(entry);
-        self.filter[way] = n as u32;
-        match self.dedup {
-            Dedup::Filter if !displaces => {}
-            Dedup::Indexed if 2 * (n + 1 - self.floor) <= self.index.len() => self.insert(key, n),
-            _ => self.build(heap),
-        }
+        self.build(heap);
+        Ok(())
     }
 
     /// Forgets every entry recorded so far for deduplication, keeping the entries (ADR-028 C.2;
@@ -719,11 +859,12 @@ impl ReadSet {
     /// segment read is recorded again in the later segment's range, and at the chain's first
     /// buffered shared write, so that a location read before that write and read again after it
     /// is recorded again above the write's mark, where the release validates it (the re-check's
-    /// finding 15). The floor moves to the end; the filter is emptied. Allocation-free.
+    /// finding 15). The floor moves to the end; the filter and the spill are emptied.
+    /// Allocation-free.
     pub fn clear_filter(&mut self) {
         self.filter = [EMPTY; READ_FILTER_WAYS];
         self.floor = self.entries.len();
-        self.dedup = Dedup::Filter;
+        self.dedup = Dedup::Filter { spilled: 0 };
     }
 
     /// Drops the entries from `len` on, and forgets the rest for deduplication as
@@ -736,11 +877,18 @@ impl ReadSet {
 
     /// Makes room for one more entry within `limit` entries, growing with `try_reserve`
     /// (ADR-020 F.6), and for the index the entry keyed `key` would need — the filter's way
-    /// taken, or the index stale or grown —, or answers [`Conflict::Exhausted`]: the extension
-    /// reserves before `rv := s`, so that its record allocates nothing.
+    /// taken while the spill is full, or the index stale or grown —, or answers
+    /// [`Conflict::Exhausted`]: the extension reserves before `rv := s`, so that its record
+    /// allocates nothing.
     fn reserve(&mut self, key: u64, limit: usize) -> Result<(), Conflict> {
         self.reserve_entry(limit)?;
-        if self.dedup != Dedup::Filter || self.filter[read_way(key)] != EMPTY {
+        let builds = match self.dedup {
+            Dedup::Filter { spilled } => {
+                usize::from(spilled) == SPILL && self.filter[read_way(key)] != EMPTY
+            }
+            Dedup::Indexed | Dedup::Stale => true,
+        };
+        if builds {
             self.reserve_index(self.entries.len() + 1 - self.floor)?;
         }
         Ok(())
@@ -800,14 +948,15 @@ impl ReadSet {
         self.index[slot] = k as u32;
     }
 
-    /// The number of `entry`, keyed `key`, if the index holds it.
-    fn find(&self, entry: ReadEntry, key: u64) -> Option<u32> {
+    /// The number of `entry`, keyed `key`, if the index holds it, or the free slot its probe
+    /// ended on, where a new entry of that key is entered (slice WS-K74).
+    fn find(&self, entry: ReadEntry, key: u64) -> Result<u32, usize> {
         let mask = self.index.len() - 1;
         let mut slot = index_home(key, self.bits);
         loop {
             match self.index[slot] {
-                EMPTY => return None,
-                k if self.entries[k as usize] == entry => return Some(k),
+                EMPTY => return Err(slot),
+                k if self.entries[k as usize] == entry => return Ok(k),
                 _ => slot = (slot + 1) & mask,
             }
         }
@@ -1788,7 +1937,7 @@ impl<'a> Tx<'a> {
         mut window: impl FnMut(Window),
     ) -> Result<(), ModeFault> {
         let limit = if self.view.is_some() {
-            RETAINED_READS
+            member_bound()
         } else {
             usize::MAX
         };
@@ -3025,6 +3174,8 @@ impl FrozenReads {
         }
         reads.entries.extend((0..n).map(|k| self.entry(k)));
         if n > 0 {
+            // The filter and the spill name none of the thawed entries: the index answers, once
+            // rebuilt (WS-K71); the spill is no longer consulted until the floor moves.
             reads.dedup = Dedup::Stale;
         }
         Ok(())
@@ -3527,7 +3678,7 @@ impl Tx<'_> {
         mut in_place: impl FnMut(&RedoEntry) -> bool,
     ) -> Result<(), ModeFault> {
         let limit = if self.view.is_some() {
-            RETAINED_READS
+            member_bound()
         } else {
             usize::MAX
         };
@@ -3659,6 +3810,10 @@ mod tests {
         /// The orecs this thread's validations loaded (`ReadEntry::current`; slice WS-K71): an
         /// untimed count of a validation's work.
         pub(super) static OREC_LOADS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// A family member's read-set bound on this thread in place of `RETAINED_READS`
+        /// (`member_bound`; slice WS-K74), `None` for the constant.
+        pub(super) static MEMBER_BOUND: std::cell::Cell<Option<usize>> =
+            const { std::cell::Cell::new(None) };
     }
 
     /// The orecs `f` loads on this thread, and its answer.
@@ -7605,44 +7760,53 @@ mod tests {
         let mut tx = a.tx();
         scan(&mut tx, &tables, &heap, s, 8, 100);
         assert_eq!(tx.reads.len(), 8);
-        assert_eq!(tx.reads.dedup, Dedup::Filter);
+        assert_eq!(tx.reads.dedup, Dedup::Filter { spilled: 0 });
         assert_eq!(tx.reads.index.capacity(), 0, "no index allocated");
         tx.discard();
         assert_eq!(tx.reads.filter, [EMPTY; READ_FILTER_WAYS]);
-        assert_eq!((tx.reads.floor, tx.reads.dedup), (0, Dedup::Filter));
+        assert_eq!(
+            (tx.reads.floor, tx.reads.dedup),
+            (0, Dedup::Filter { spilled: 0 })
+        );
     }
 
     #[test]
-    fn a_displaced_way_builds_the_index_and_every_re_read_finds_its_entry() {
-        // The first entry whose way another entry holds builds the exact index over the entries
-        // since the floor; from then on the ways may thrash, every re-read is found. Forty more
-        // cells of the same storage keep the index growing past INDEX_MIN's 16 entries.
+    fn a_displaced_way_is_spilled_and_every_re_read_finds_its_entry() {
+        // An entry whose way another entry holds is listed in the spill (WS-K74; until then it
+        // built the exact index): the way keeps its first entry, every re-read is found, no index
+        // is allocated. Eighty more cells of the same storage cannot all be named by 64 ways and
+        // 8 listed entries, so the index is built and grows past INDEX_MIN's 16 entries.
         let _clock = shared::clock_lock();
         let mut heap = layered_heap();
         let mut roots = RootSet::new();
         let tables = SharedTables::new();
         let at = roots.oops.len();
-        storages(&mut heap, &mut roots, 1, 40);
+        storages(&mut heap, &mut roots, 1, 80);
         let pairs = colliding_pairs(&mut heap, &mut roots);
         let wide = roots.oops[at];
         for (a, b) in pairs {
             let mut record = Record::new(1);
             let mut tx = record.tx();
             assert_eq!(tx.read(&tables, &heap, a), Ok(int(0)));
-            assert_eq!(tx.reads.dedup, Dedup::Filter);
+            assert_eq!(tx.reads.dedup, Dedup::Filter { spilled: 0 });
             assert_eq!(tx.read(&tables, &heap, b), Ok(int(0)));
-            assert_eq!(tx.reads.dedup, Dedup::Indexed, "{b:?} displaced {a:?}");
+            assert_eq!(
+                tx.reads.dedup,
+                Dedup::Filter { spilled: 1 },
+                "{b:?} listed beside {a:?}"
+            );
             for _ in 0..1000 {
                 for location in [a, b, a, a, b] {
                     assert_eq!(tx.read(&tables, &heap, location), Ok(int(0)));
                 }
             }
             assert_eq!(tx.reads.len(), 2);
+            assert_eq!(tx.reads.index.capacity(), 0, "no index allocated");
             let (a, b) = (record.reads.entries[0], record.reads.entries[1]);
             let mut tx = record.tx();
-            scan(&mut tx, &tables, &heap, wide, 40, 3);
-            assert_eq!(tx.reads.len(), 42);
-            assert!(tx.reads.index.len() >= 84, "grown to twice the entries");
+            scan(&mut tx, &tables, &heap, wide, 80, 3);
+            assert_eq!((tx.reads.len(), tx.reads.dedup), (82, Dedup::Indexed));
+            assert!(tx.reads.index.len() >= 164, "grown to twice the entries");
             assert_eq!(tx.reads.entries[..2], [a, b], "kept in recording order");
         }
     }
@@ -7670,8 +7834,12 @@ mod tests {
                 (cells, cells),
                 "{cells} cells, {passes} passes"
             );
-            if cells > READ_FILTER_WAYS {
-                assert_eq!(outer.reads.dedup, Dedup::Indexed, "more cells than ways");
+            if cells > READ_FILTER_WAYS + SPILL {
+                assert_eq!(
+                    outer.reads.dedup,
+                    Dedup::Indexed,
+                    "more cells than ways and the spill"
+                );
             }
         }
     }
@@ -7767,19 +7935,20 @@ mod tests {
     }
 
     #[test]
-    fn an_extension_records_without_allocating_at_a_build_a_thaw_and_a_doubling() {
+    fn an_extension_records_without_allocating_at_a_spill_a_build_a_thaw_and_a_doubling() {
         // ADR-020 F.6 with the review of WS-K71: an extension reserves the entry and the index
         // its record may need (`ReadSet::reserve`) before `rv := s`, and records after it inside
-        // a debug build's `NoAllocZone` (`Tx::accept`), which aborts at an allocation. Three
-        // extensions whose record needs the index: one displacing a way (the index built), one at
-        // a doubling (the index grown from 32 slots to 64), one after a thaw (the stale index
-        // built). Each reservation allocates; without it the zone aborts the record.
+        // a debug build's `NoAllocZone` (`Tx::accept`), which aborts at an allocation. Four
+        // extensions: one displacing a way, listed in the spill with no index reserved (WS-K74);
+        // one the full spill cannot take (the index built); one at a doubling (the index grown);
+        // one after a thaw (the stale index built). Each reservation the record needs allocates;
+        // without it the zone aborts the record.
         let _clock = shared::clock_lock();
         let mut heap = layered_heap();
         let mut roots = RootSet::new();
         let tables = SharedTables::new();
         let at = roots.oops.len();
-        storages(&mut heap, &mut roots, 1, 40);
+        storages(&mut heap, &mut roots, 1, 200);
         let [(a, b), _] = colliding_pairs(&mut heap, &mut roots);
         let wide = roots.oops[at];
         let heap = &heap;
@@ -7798,30 +7967,53 @@ mod tests {
         assert_eq!(
             tx.read(&tables, heap, b),
             Ok(int(1)),
-            "{b:?} displaced {a:?}"
+            "{b:?} listed beside {a:?}"
         );
         assert!(*tx.rv > rv, "an extension");
-        assert_eq!((tx.reads.len(), tx.reads.dedup), (2, Dedup::Indexed));
-        assert_eq!(tx.reads.index.len(), INDEX_MIN);
-        scan(&mut tx, &tables, heap, wide, 14, 1);
         assert_eq!(
-            (tx.reads.len(), tx.reads.index.len()),
-            (16, INDEX_MIN),
-            "full to half"
+            (tx.reads.len(), tx.reads.dedup, tx.reads.index.capacity()),
+            (2, Dedup::Filter { spilled: 1 }, 0)
         );
-        moved(cell(wide, 14), 2);
+        // The wide storage's cells in turn up to the first the full spill cannot take: at most
+        // 64 ways and 8 listed entries, so within 71 cells beside a and b.
+        let full = Dedup::Filter {
+            spilled: SPILL as u8,
+        };
+        let overflow = (0..200)
+            .find(|&i| {
+                let way = dedup_way(heap, cell(wide, i));
+                if tx.reads.dedup == full && tx.reads.filter[way] != EMPTY {
+                    return true;
+                }
+                assert_eq!(tx.read(&tables, heap, cell(wide, i)), Ok(int(0)));
+                false
+            })
+            .expect("the spill fills");
+        assert!(overflow <= 71, "cell {overflow}");
+        assert_eq!(tx.reads.index.capacity(), 0, "no index before it");
+        moved(cell(wide, overflow), 2);
         let rv = *tx.rv;
-        assert_eq!(tx.read(&tables, heap, cell(wide, 14)), Ok(int(2)));
+        assert_eq!(tx.read(&tables, heap, cell(wide, overflow)), Ok(int(2)));
         assert!(*tx.rv > rv, "an extension");
-        assert_eq!(
-            (tx.reads.len(), tx.reads.index.len()),
-            (17, 2 * INDEX_MIN),
-            "doubled"
-        );
-        for location in [a, b, cell(wide, 0), cell(wide, 14)] {
+        assert_eq!(tx.reads.dedup, Dedup::Indexed, "built at cell {overflow}");
+        let built = tx.reads.index.len();
+        assert_eq!(built, index_slots(tx.reads.len()));
+        let mut next = overflow + 1;
+        while 2 * (tx.reads.len() + 1) <= tx.reads.index.len() {
+            assert_eq!(tx.read(&tables, heap, cell(wide, next)), Ok(int(0)));
+            next += 1;
+        }
+        assert_eq!(tx.reads.index.len(), built, "full to half");
+        moved(cell(wide, next), 3);
+        let rv = *tx.rv;
+        assert_eq!(tx.read(&tables, heap, cell(wide, next)), Ok(int(3)));
+        assert!(*tx.rv > rv, "an extension");
+        assert_eq!(tx.reads.index.len(), 2 * built, "doubled");
+        let len = tx.reads.len();
+        for location in [a, b].into_iter().chain((0..=next).map(|i| cell(wide, i))) {
             assert!(tx.read(&tables, heap, location).is_ok());
         }
-        assert_eq!(tx.reads.len(), 17, "each found again");
+        assert_eq!(tx.reads.len(), len, "each found again");
         // A set of four neighbouring cells, an exact filter and no index, frozen and thawed: the
         // extension's reservation allocates the index the record then builds.
         let mut record = Record::new(2);
@@ -7831,7 +8023,7 @@ mod tests {
         }
         assert_eq!(
             (tx.reads.dedup, tx.reads.index.capacity()),
-            (Dedup::Filter, 0)
+            (Dedup::Filter { spilled: 0 }, 0)
         );
         let frozen = FrozenReads::freeze(tx.reads).unwrap();
         frozen.thaw(tx.reads, usize::MAX).unwrap();
@@ -7850,43 +8042,495 @@ mod tests {
     #[test]
     fn the_floor_records_a_location_again_after_clear_filter_and_truncate() {
         // ADR-028 C.2, D.4: broader Level 0's later segment records a location again in its own
-        // range; the filter and the index answer only from the floor on, an exact filter's set as
-        // an indexed one's.
+        // range; the filter, the spill and the index answer only from the floor on, an exact
+        // filter's set as an indexed one's. Eighty cells pass 64 ways and the spill's 8 (WS-K74).
         let _clock = shared::clock_lock();
         let mut heap = heap_with(1);
         let mut roots = RootSet::new();
         let tables = SharedTables::new();
-        let s = storage(&mut heap, &mut roots, 70);
+        let s = storage(&mut heap, &mut roots, 80);
         let mut a = Record::new(1);
         let mut tx = a.tx();
         scan(&mut tx, &tables, &heap, s, 2, 2);
-        assert_eq!((tx.reads.len(), tx.reads.dedup), (2, Dedup::Filter));
+        assert_eq!(
+            (tx.reads.len(), tx.reads.dedup),
+            (2, Dedup::Filter { spilled: 0 })
+        );
         tx.reads.clear_filter();
         scan(&mut tx, &tables, &heap, s, 2, 2);
         assert_eq!(tx.reads.len(), 4, "recorded again above the floor, once");
-        scan(&mut tx, &tables, &heap, s, 70, 2);
-        assert_eq!((tx.reads.len(), tx.reads.dedup), (72, Dedup::Indexed));
+        scan(&mut tx, &tables, &heap, s, 80, 2);
+        assert_eq!((tx.reads.len(), tx.reads.dedup), (82, Dedup::Indexed));
         tx.reads.clear_filter();
-        scan(&mut tx, &tables, &heap, s, 70, 3);
+        scan(&mut tx, &tables, &heap, s, 80, 3);
         assert_eq!(
             tx.reads.len(),
-            142,
+            162,
             "every cell again above the floor, once"
         );
         tx.reads.truncate(100);
-        assert_eq!((tx.reads.floor, tx.reads.dedup), (100, Dedup::Filter));
-        scan(&mut tx, &tables, &heap, s, 70, 2);
+        assert_eq!(
+            (tx.reads.floor, tx.reads.dedup),
+            (100, Dedup::Filter { spilled: 0 })
+        );
+        scan(&mut tx, &tables, &heap, s, 80, 2);
         assert_eq!(
             tx.reads.len(),
-            170,
+            180,
             "recorded again above the truncated floor"
         );
         let entries = tx.reads.entries();
         assert_eq!(
-            entries[2..72],
+            entries[2..82],
             entries[100..],
             "the second segment's cells, in its order"
         );
+    }
+
+    // WS-K74: up to SPILL entries recorded into a way another entry holds are listed beside the
+    // filter, which stays exact; the index is built only for the entry the full spill cannot take.
+
+    /// Reads cells of `s` in turn from cell 0 through `tx` until its spill lists `spilled`
+    /// entries, and answers the cells read; the filter stays exact, no index is built.
+    fn fill_spill(
+        tx: &mut Tx<'_>,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        s: Oop,
+        spilled: u8,
+    ) -> Vec<Location> {
+        let mut read = Vec::new();
+        while tx.reads.dedup != (Dedup::Filter { spilled }) {
+            let location = cell(s, read.len());
+            assert_eq!(tx.read(tables, heap, location), Ok(int(0)), "{location:?}");
+            read.push(location);
+            assert!(
+                matches!(tx.reads.dedup, Dedup::Filter { .. }),
+                "{} cells listed fewer than {spilled}",
+                read.len()
+            );
+        }
+        read
+    }
+
+    /// The first cell of `s` from `from` on whose way the exact filter's set holds already: the
+    /// next new cell the spill must take, or, with the spill full, the one that builds the index.
+    fn displacing(reads: &ReadSet, heap: &SharedHeap, s: Oop, from: usize) -> usize {
+        (from..)
+            .find(|&i| reads.filter[dedup_way(heap, cell(s, i))] != EMPTY)
+            .unwrap()
+    }
+
+    /// The cells the entries from `from` on name, in order; each a cell entry.
+    fn cells_from(reads: &ReadSet, from: usize) -> Vec<Location> {
+        reads.entries()[from..]
+            .iter()
+            .map(|entry| match *entry {
+                ReadEntry::Cell { storage, index, .. } => cell(storage, index as usize),
+                other => unreachable!("{other:?}"),
+            })
+            .collect()
+    }
+
+    /// Asserts that the entries from `from` on name exactly `locations`, each once.
+    fn once_each(reads: &ReadSet, from: usize, locations: &[Location], what: &str) {
+        let mut held = cells_from(reads, from);
+        let mut wanted = locations.to_vec();
+        let key = |l: &Location| (l.object().raw(), l.unit());
+        held.sort_by_key(key);
+        wanted.sort_by_key(key);
+        assert_eq!(held, wanted, "{what}: one entry per location");
+    }
+
+    #[test]
+    fn a_small_colliding_set_keeps_one_entry_per_location_without_an_index() {
+        // The brief's first forcing test: cells read in turn until 8 of them were recorded into a
+        // way another cell held — the spill full —, then re-read in turn, backwards and the
+        // displaced ones alone, 100 times: one entry each, the filter exact, no index allocated;
+        // a re-read of a listed cell finds it in the spill, a first read of a displacing cell is
+        // listed there. A discard empties the spill with the filter.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 200);
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        let read = fill_spill(&mut tx, &tables, &heap, s, SPILL as u8);
+        assert!(read.len() > SPILL, "{} cells", read.len());
+        let listed: Vec<Location> = tx.reads.spill.iter().map(|&k| read[k as usize]).collect();
+        for (k, location) in tx.reads.spill.iter().zip(&listed) {
+            let way = dedup_way(&heap, *location);
+            assert_ne!(
+                tx.reads.filter[way], *k,
+                "{location:?} keeps out of its way"
+            );
+            assert_eq!(tx.reads.spill_mask & (1 << way), 1 << way);
+        }
+        for _ in 0..100 {
+            for location in read.iter().chain(read.iter().rev()).chain(&listed) {
+                assert_eq!(tx.read(&tables, &heap, *location), Ok(int(0)));
+            }
+        }
+        once_each(tx.reads, 0, &read, "re-read");
+        assert_eq!(
+            (tx.reads.dedup, tx.reads.index.capacity()),
+            (
+                Dedup::Filter {
+                    spilled: SPILL as u8
+                },
+                0
+            ),
+            "no index"
+        );
+        tx.discard();
+        assert_eq!(
+            (tx.reads.len(), tx.reads.dedup),
+            (0, Dedup::Filter { spilled: 0 })
+        );
+        // The set read again after the discard lists its displaced cells afresh, the stale mask
+        // and positions of the first attempt answering nothing.
+        let again = fill_spill(&mut tx, &tables, &heap, s, SPILL as u8);
+        assert_eq!(again, read);
+        once_each(tx.reads, 0, &read, "after the discard");
+    }
+
+    #[test]
+    fn the_spill_scan_compares_a_flagged_neighbour_and_answers_only_its_entry() {
+        // The spill's scan compares one word's bytes at once (slice WS-K74): a position whose way
+        // differs from the one asked in the lowest bit, just above a match, is flagged too and
+        // must be compared, not answered. Stripes of ways w and w ^ 1 listed in turn — positions
+        // w, w ^ 1, w —, each found again once; a stripe of way w not listed is recorded.
+        let heap = heap_with(1);
+        let stripe = |stripe: u32| ReadEntry::Stripe { stripe, version: 0 };
+        let way = |s: u32| read_way(read_key(&heap, stripe(s)));
+        let w = way(0);
+        let of = |target: usize, n: usize| -> Vec<u32> {
+            (1..).filter(|&s| way(s) == target).take(n).collect()
+        };
+        let (same, other) = (of(w, 3), of(w ^ 1, 2));
+        let mut reads = ReadSet::new();
+        let record = |reads: &mut ReadSet, s: u32| {
+            let entry = stripe(s);
+            reads
+                .record(&heap, entry, read_key(&heap, entry), usize::MAX)
+                .unwrap();
+        };
+        let listed = [0, other[0], same[0], other[1], same[1]];
+        for _ in 0..4 {
+            for s in listed {
+                record(&mut reads, s);
+            }
+        }
+        assert_eq!(
+            (reads.len(), reads.dedup),
+            (5, Dedup::Filter { spilled: 3 })
+        );
+        let ways: Vec<usize> = reads.spill[..3]
+            .iter()
+            .map(|&k| match reads.entries[k as usize] {
+                ReadEntry::Stripe { stripe, .. } => way(stripe),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(ways, [w, w ^ 1, w]);
+        assert_eq!(
+            reads.spill_ways >> 24,
+            u64::MAX >> 24,
+            "no way past the listed ones"
+        );
+        record(&mut reads, same[2]);
+        assert_eq!(
+            (reads.len(), reads.dedup),
+            (6, Dedup::Filter { spilled: 4 })
+        );
+        record(&mut reads, same[2]);
+        assert_eq!(reads.len(), 6);
+    }
+
+    #[test]
+    fn a_free_position_of_the_spill_never_answers_with_its_stale_number() {
+        // The review of WS-K74: past the listed entries a position's byte is 0xFF, which the scan
+        // never flags, so the number left there from before the floor moved is never compared.
+        // Stripes a, c and x of one way: before the floor a holds the way and c and x are listed
+        // at positions 0 and 1; after it a and c again — c at position 0 —, and then x, whose old
+        // number still sits at position 1, is new above the floor and recorded.
+        let heap = heap_with(1);
+        let stripe = |stripe: u32| ReadEntry::Stripe { stripe, version: 0 };
+        let way = |s: u32| read_way(read_key(&heap, stripe(s)));
+        let w = way(0);
+        let same: Vec<u32> = (1..).filter(|&s| way(s) == w).take(2).collect();
+        let (a, c, x) = (0, same[0], same[1]);
+        let mut reads = ReadSet::new();
+        let record = |reads: &mut ReadSet, s: u32| {
+            let entry = stripe(s);
+            reads
+                .record(&heap, entry, read_key(&heap, entry), usize::MAX)
+                .unwrap();
+        };
+        for s in [a, c, x] {
+            record(&mut reads, s);
+        }
+        assert_eq!(reads.dedup, Dedup::Filter { spilled: 2 });
+        let stale = reads.spill[1];
+        reads.clear_filter();
+        record(&mut reads, a);
+        record(&mut reads, c);
+        assert_eq!(
+            (reads.len(), reads.dedup, reads.spill[1]),
+            (5, Dedup::Filter { spilled: 1 }, stale),
+            "x's old number left at the free position"
+        );
+        record(&mut reads, x);
+        assert_eq!(
+            (reads.len(), reads.dedup),
+            (6, Dedup::Filter { spilled: 2 }),
+            "x recorded above the floor"
+        );
+    }
+
+    #[test]
+    fn the_full_spill_switches_to_the_index_exact_on_both_sides() {
+        // The switch: with the spill full, the next cell whose way is held builds the index over
+        // every entry — named by their ways or listed —, and from then on the index answers.
+        // Before and after it, re-reads of every cell keep one entry each; an outer attempt and a
+        // member alike.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 200);
+        let family = TestFamily::default();
+        family.rv.store(read_version(), Ordering::SeqCst);
+        let mut outer = Record::new(1);
+        let mut member = Record::member(2, &family);
+        for tx in [outer.tx(), member.view(&family, true)].iter_mut() {
+            let mut read = fill_spill(tx, &tables, &heap, s, SPILL as u8);
+            scan_all(tx, &tables, &heap, &read, 3);
+            once_each(tx.reads, 0, &read, "before the switch");
+            assert_eq!(tx.reads.index.capacity(), 0);
+            // The next cell whose way is held, the cells before it left out.
+            let over = displacing(tx.reads, &heap, s, read.len());
+            assert_eq!(tx.read(&tables, &heap, cell(s, over)), Ok(int(0)));
+            read.push(cell(s, over));
+            assert_eq!(tx.reads.dedup, Dedup::Indexed, "built at cell {over}");
+            assert_eq!(tx.reads.index.len(), index_slots(read.len()));
+            read.extend((over + 1..over + 101).map(|i| cell(s, i)));
+            scan_all(tx, &tables, &heap, &read, 3);
+            once_each(tx.reads, 0, &read, "after the switch");
+        }
+    }
+
+    /// One read of each of `locations` in turn — distinct, none recorded since the floor —, each
+    /// adding exactly one entry, which names it: a false hit, which a later pass could repair
+    /// unnoticed in the final entries, fails at the read that took it (the review of WS-K74).
+    fn read_each_new(
+        tx: &mut Tx<'_>,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        locations: &[Location],
+        what: &str,
+    ) {
+        for &location in locations {
+            let n = tx.reads.len();
+            assert_eq!(tx.read(tables, heap, location), Ok(int(0)), "{location:?}");
+            assert_eq!(
+                cells_from(tx.reads, n),
+                [location],
+                "{what}: a first read records {location:?}, once"
+            );
+        }
+    }
+
+    /// `passes` reads of each of `locations` in turn, every read answering 0.
+    fn scan_all(
+        tx: &mut Tx<'_>,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        locations: &[Location],
+        passes: usize,
+    ) {
+        for _ in 0..passes {
+            for &location in locations {
+                assert_eq!(tx.read(tables, heap, location), Ok(int(0)), "{location:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_truncate_or_a_floor_below_listed_entries_keeps_one_entry_each() {
+        // The integrator's condition on the spill (WS-K74): wherever the set shrinks or the floor
+        // moves, a listed number at or past the end never answers a hit and no live entry is lost.
+        // A spill filled, then (a) `truncate` — broader Level 0's recovery of a segment, ADR-028
+        // D.4 — to a length below half the listed entries, (b) `clear_filter` — a chain's issue,
+        // ADR-028 C.2 — after a spill was filled above the floor, (c) `truncate` to 0 — the
+        // chain's first segment recovered —, each time the same cells read again: the entries
+        // below the floor stay as they were, and the ones from it on name each cell once. The
+        // spill is emptied each time, so the re-reads list the cells afresh.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 200);
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        let read = fill_spill(&mut tx, &tables, &heap, s, SPILL as u8);
+        // (a) below the fifth listed entry: four listed numbers pass the end.
+        let cut = tx.reads.spill[4] as usize;
+        let kept = tx.reads.entries()[..cut].to_vec();
+        tx.reads.truncate(cut);
+        assert_eq!(
+            (tx.reads.len(), tx.reads.floor, tx.reads.dedup),
+            (cut, cut, Dedup::Filter { spilled: 0 })
+        );
+        read_each_new(&mut tx, &tables, &heap, &read, "after the truncate");
+        scan_all(&mut tx, &tables, &heap, &read, 2);
+        assert_eq!(tx.reads.entries()[..cut], kept, "below the floor unchanged");
+        once_each(tx.reads, cut, &read, "after the truncate");
+        assert_eq!(
+            tx.reads.dedup,
+            Dedup::Filter {
+                spilled: SPILL as u8
+            }
+        );
+        // (b) a floor above a full spill, and the same cells again.
+        let floor = tx.reads.len();
+        tx.reads.clear_filter();
+        assert_eq!(
+            (tx.reads.floor, tx.reads.dedup),
+            (floor, Dedup::Filter { spilled: 0 })
+        );
+        read_each_new(&mut tx, &tables, &heap, &read, "above the moved floor");
+        scan_all(&mut tx, &tables, &heap, &read, 2);
+        once_each(tx.reads, floor, &read, "above the moved floor");
+        // (c) the whole set recovered: no number of the full spill answers.
+        tx.reads.truncate(0);
+        assert!(tx.reads.is_empty());
+        read_each_new(&mut tx, &tables, &heap, &read, "after a truncate to 0");
+        scan_all(&mut tx, &tables, &heap, &read, 2);
+        once_each(tx.reads, 0, &read, "after a truncate to 0");
+        // (d) a truncate inside an indexed set: the floor empties the index's answers too.
+        let more: Vec<Location> = (0..120).map(|i| cell(s, i)).collect();
+        scan_all(&mut tx, &tables, &heap, &more, 1);
+        assert_eq!(tx.reads.dedup, Dedup::Indexed);
+        tx.reads.truncate(10);
+        read_each_new(
+            &mut tx,
+            &tables,
+            &heap,
+            &more,
+            "after an indexed set's truncate",
+        );
+        scan_all(&mut tx, &tables, &heap, &more, 1);
+        once_each(tx.reads, 10, &more, "after an indexed set's truncate");
+    }
+
+    #[test]
+    fn a_thaw_over_a_listed_set_rebuilds_the_index_and_keeps_one_entry_each() {
+        // ADR-020 C.6 with WS-K74: a set whose spill lists entries is frozen — the set empty, the
+        // spill with it — and thawed: the filter names none of the thawed entries and the spill is
+        // not consulted; the stale index is rebuilt at the next miss, and the same cells read
+        // again keep one entry each. A member's set the same way, and then a fold's R_est.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 200);
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        let read = fill_spill(&mut tx, &tables, &heap, s, 5);
+        let frozen = FrozenReads::freeze(tx.reads).unwrap();
+        assert_eq!(
+            (tx.reads.len(), tx.reads.dedup),
+            (0, Dedup::Filter { spilled: 0 })
+        );
+        frozen.thaw(tx.reads, usize::MAX).unwrap();
+        assert_eq!((tx.reads.len(), tx.reads.dedup), (read.len(), Dedup::Stale));
+        scan_all(&mut tx, &tables, &heap, &read, 3);
+        assert_eq!(tx.reads.dedup, Dedup::Indexed);
+        once_each(tx.reads, 0, &read, "after the thaw");
+        // A thawed set whose re-reads a full spill would have answered: the first re-read misses
+        // the empty filter, rebuilds the index and is found in it; a new cell after it is indexed.
+        let mut b = Record::new(2);
+        let mut tx = b.tx();
+        let read = fill_spill(&mut tx, &tables, &heap, s, SPILL as u8);
+        let frozen = FrozenReads::freeze(tx.reads).unwrap();
+        frozen.thaw(tx.reads, usize::MAX).unwrap();
+        let last = *read.last().unwrap();
+        assert_eq!(tx.read(&tables, &heap, last), Ok(int(0)));
+        assert_eq!(
+            (tx.reads.len(), tx.reads.dedup),
+            (read.len(), Dedup::Indexed)
+        );
+        let mut all = read.clone();
+        all.push(cell(s, read.len()));
+        scan_all(&mut tx, &tables, &heap, &all, 2);
+        once_each(tx.reads, 0, &all, "a new cell after the thaw");
+    }
+
+    #[test]
+    fn a_member_at_its_bound_answers_exhausted_and_records_nothing_with_a_spill() {
+        // ADR-020 F.6 with WS-K74, near the bound through the test hook `MEMBER_BOUND`: a member
+        // whose set holds the bound's entries, some listed, re-reads each of them — listed ones
+        // through the spill — without exhaustion; a new cell, of a held way (the spill's push)
+        // or of a free one, answers `Conflict::Exhausted` and records nothing, the spill as it
+        // was. With the spill full, the read that would build the index is refused the same way,
+        // no index allocated; one more entry of bound lets it build.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 200);
+        let family = TestFamily::default();
+        family.rv.store(read_version(), Ordering::SeqCst);
+        let mut member = Record::member(1, &family);
+        let mut tx = member.view(&family, true);
+        let read = fill_spill(&mut tx, &tables, &heap, s, 3);
+        let bound = read.len();
+        MEMBER_BOUND.with(|b| b.set(Some(bound)));
+        let exhausted = Err(ModeFault::Conflict(Conflict::Exhausted));
+        let next = read.len();
+        let held = displacing(tx.reads, &heap, s, next);
+        let free = (next..)
+            .find(|&i| tx.reads.filter[dedup_way(&heap, cell(s, i))] == EMPTY)
+            .unwrap();
+        let before = (tx.reads.entries().to_vec(), tx.reads.dedup, tx.reads.spill);
+        scan_all(&mut tx, &tables, &heap, &read, 3);
+        for i in [held, free] {
+            assert_eq!(tx.read(&tables, &heap, cell(s, i)), exhausted, "cell {i}");
+        }
+        assert_eq!(
+            (tx.reads.entries().to_vec(), tx.reads.dedup, tx.reads.spill),
+            before,
+            "nothing recorded"
+        );
+        // The spill full at the bound: the index's build is refused, nothing allocated.
+        MEMBER_BOUND.with(|b| b.set(None));
+        let mut full = Record::member(2, &family);
+        let mut tx = full.view(&family, true);
+        let read = fill_spill(&mut tx, &tables, &heap, s, SPILL as u8);
+        let over = displacing(tx.reads, &heap, s, read.len());
+        MEMBER_BOUND.with(|b| b.set(Some(read.len())));
+        assert_eq!(tx.read(&tables, &heap, cell(s, over)), exhausted);
+        assert_eq!(
+            (tx.reads.len(), tx.reads.dedup, tx.reads.index.capacity()),
+            (
+                read.len(),
+                Dedup::Filter {
+                    spilled: SPILL as u8
+                },
+                0
+            )
+        );
+        scan_all(&mut tx, &tables, &heap, &read, 2);
+        MEMBER_BOUND.with(|b| b.set(Some(read.len() + 1)));
+        assert_eq!(tx.read(&tables, &heap, cell(s, over)), Ok(int(0)));
+        assert_eq!(tx.reads.dedup, Dedup::Indexed);
+        let mut all = read;
+        all.push(cell(s, over));
+        scan_all(&mut tx, &tables, &heap, &all, 2);
+        once_each(tx.reads, 0, &all, "at the bound");
+        MEMBER_BOUND.with(|b| b.set(None));
     }
 
     #[test]
@@ -7922,5 +8566,229 @@ mod tests {
         assert_eq!(parent.reads.dedup, Dedup::Indexed);
         scan(&mut parent.tx(), &tables, &heap, s, 4, 2);
         assert_eq!(parent.reads.len(), 4, "re-reads find their entries");
+    }
+
+    // The model-based fuzz of the WS-K74 review (ADR-019 D.3 as the slice amends it): reads,
+    // extensions, floors, truncates, clears, freezes and thaws in random order over pools of
+    // stripes clustered on a few filter ways, so that spills, overflows and index builds happen;
+    // after every step the entries equal a model's — each location once since the floor, the ones
+    // below it unchanged —, and the filter, the spill and the index hold their invariants. The
+    // seed count keeps `cargo test` within a second or two; `MT_SPILL_FUZZ_SEEDS` raises it (the
+    // review ran 40 000).
+
+    /// The fuzz's generator, xorshift64.
+    struct FuzzRng(u64);
+
+    impl FuzzRng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n.max(1) as u64) as usize
+        }
+    }
+
+    /// The seeds a fuzz test runs: `MT_SPILL_FUZZ_SEEDS`, or `default`.
+    fn fuzz_seeds(default: u64) -> u64 {
+        std::env::var("MT_SPILL_FUZZ_SEEDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    }
+
+    fn fuzz_stripe(stripe: u32) -> ReadEntry {
+        ReadEntry::Stripe { stripe, version: 0 }
+    }
+
+    /// The set against the model `m` with floor `f`: the entries equal; while the filter is exact,
+    /// every way names an entry of its own way since the floor, every listed number is an entry
+    /// since the floor whose way its byte and the mask hold, the free bytes are 0xFF, and every
+    /// entry since the floor is named or listed; while indexed, the index finds every one.
+    fn fuzz_check(reads: &ReadSet, heap: &SharedHeap, m: &[ReadEntry], f: usize, ctx: &str) {
+        assert_eq!(reads.entries, m, "{ctx}: entries");
+        assert_eq!(reads.floor, f, "{ctx}: floor");
+        let n = m.len();
+        match reads.dedup {
+            Dedup::Filter { spilled } => {
+                let s = usize::from(spilled);
+                assert!(s <= SPILL);
+                for (w, &k) in reads.filter.iter().enumerate() {
+                    if k != EMPTY {
+                        assert!((f..n).contains(&(k as usize)), "{ctx}: way {w} names {k}");
+                        assert_eq!(read_way(read_key(heap, m[k as usize])), w, "{ctx}: way");
+                    }
+                }
+                let mut mask = 0u64;
+                for p in 0..s {
+                    let k = reads.spill[p] as usize;
+                    assert!(
+                        (f..n).contains(&k),
+                        "{ctx}: spill {p} names {k} (floor {f})"
+                    );
+                    let w = read_way(read_key(heap, m[k]));
+                    let byte = (reads.spill_ways >> (8 * p)) & 0xFF;
+                    assert_eq!(byte as usize, w, "{ctx}: byte {p}");
+                    assert_ne!(reads.filter[w], EMPTY, "{ctx}: a listed way is named");
+                    mask |= 1 << w;
+                }
+                if s > 0 {
+                    assert_eq!(reads.spill_mask, mask, "{ctx}: mask");
+                    for p in s..SPILL {
+                        let byte = (reads.spill_ways >> (8 * p)) & 0xFF;
+                        assert_eq!(byte, 0xFF, "{ctx}: free byte {p}");
+                    }
+                }
+                for (k, &entry) in m.iter().enumerate().skip(f) {
+                    let named = reads.filter[read_way(read_key(heap, entry))] as usize == k;
+                    let listed = reads.spill[..s].iter().any(|&j| j as usize == k);
+                    assert!(named || listed, "{ctx}: entry {k} neither named nor listed");
+                }
+            }
+            Dedup::Indexed => {
+                for (k, &entry) in m.iter().enumerate().skip(f) {
+                    match reads.find(entry, read_key(heap, entry)) {
+                        Ok(j) => assert_eq!(m[j as usize], entry, "{ctx}: index"),
+                        Err(_) => panic!("{ctx}: entry {k} missing from the index"),
+                    }
+                }
+            }
+            Dedup::Stale => {}
+        }
+    }
+
+    #[test]
+    fn the_read_set_matches_a_model_under_random_reads_floors_and_thaws() {
+        let heap = heap_with(1);
+        let way_of = |s: u32| read_way(read_key(&heap, fuzz_stripe(s)));
+        let mut by_way: Vec<Vec<u32>> = vec![Vec::new(); READ_FILTER_WAYS];
+        for s in 0..40_000u32 {
+            by_way[way_of(s)].push(s);
+        }
+        // Steps that met each case: an overflow's build, a full spill, a partial one, an index, a
+        // truncate below a listed entry, a stale index.
+        let mut met = [0u64; 6];
+        for seed in 1..=fuzz_seeds(2000) {
+            let mut rng = FuzzRng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let nways = [1usize, 2, 3, 5, 8, 16, 64][rng.below(7)];
+            let ways: Vec<usize> = (0..nways).map(|_| rng.below(READ_FILTER_WAYS)).collect();
+            let pool: Vec<u32> = (0..2 + rng.below(80))
+                .map(|_| {
+                    let w = ways[rng.below(ways.len())];
+                    by_way[w][rng.below(by_way[w].len().min(400))]
+                })
+                .collect();
+            let mut reads = ReadSet::new();
+            let mut m: Vec<ReadEntry> = Vec::new();
+            let mut f = 0usize;
+            for step in 0..400 {
+                let ctx = format!("seed {seed} step {step}");
+                let before = reads.dedup;
+                let op = rng.below(100);
+                if op < 70 {
+                    let e = fuzz_stripe(pool[rng.below(pool.len())]);
+                    let key = read_key(&heap, e);
+                    let limit = if rng.below(10) == 0 {
+                        m.len() + rng.below(2)
+                    } else {
+                        usize::MAX
+                    };
+                    let present = m[f..].contains(&e);
+                    if !present && rng.below(4) == 0 {
+                        // An extension: `reserve`, then a record that allocates nothing.
+                        let icap = reads.index.capacity();
+                        let reserved = reads.reserve(key, limit);
+                        if m.len() >= limit {
+                            assert_eq!(reserved, Err(Conflict::Exhausted), "{ctx}");
+                            fuzz_check(&reads, &heap, &m, f, &ctx);
+                            continue;
+                        }
+                        reserved.unwrap();
+                        if let Dedup::Filter { spilled } = before
+                            && (reads.filter[read_way(key)] == EMPTY
+                                || usize::from(spilled) < SPILL)
+                        {
+                            assert_eq!(reads.index.capacity(), icap, "{ctx}: index reserved");
+                        }
+                        let room = (
+                            reads.entries.as_ptr(),
+                            reads.entries.capacity(),
+                            reads.index.as_ptr(),
+                            reads.index.capacity(),
+                        );
+                        reads.record(&heap, e, key, limit).unwrap();
+                        let after = (
+                            reads.entries.as_ptr(),
+                            reads.entries.capacity(),
+                            reads.index.as_ptr(),
+                            reads.index.capacity(),
+                        );
+                        assert_eq!(after, room, "{ctx}: the record allocated");
+                        m.push(e);
+                    } else {
+                        let recorded = reads.record(&heap, e, key, limit);
+                        if present {
+                            assert_eq!(recorded, Ok(()), "{ctx}");
+                        } else if m.len() >= limit {
+                            assert_eq!(recorded, Err(Conflict::Exhausted), "{ctx}");
+                        } else {
+                            assert_eq!(recorded, Ok(()), "{ctx}");
+                            m.push(e);
+                        }
+                    }
+                } else if op < 76 {
+                    reads.clear_filter();
+                    f = m.len();
+                } else if op < 84 {
+                    let len = rng.below(m.len() + 3);
+                    if let Dedup::Filter { spilled } = reads.dedup
+                        && reads.spill[..usize::from(spilled)]
+                            .iter()
+                            .any(|&k| k as usize >= len)
+                    {
+                        met[4] += 1;
+                    }
+                    reads.truncate(len);
+                    m.truncate(len);
+                    f = m.len();
+                } else if op < 87 {
+                    reads.clear();
+                    m.clear();
+                    f = 0;
+                } else if op < 92 {
+                    let frozen = FrozenReads::freeze(&mut reads).unwrap();
+                    assert!(reads.is_empty(), "{ctx}");
+                    frozen.thaw(&mut reads, usize::MAX).unwrap();
+                    f = 0;
+                } else {
+                    // Everything since the floor read again: nothing recorded.
+                    for &e in &m[f..] {
+                        reads
+                            .record(&heap, e, read_key(&heap, e), usize::MAX)
+                            .unwrap();
+                    }
+                }
+                if before
+                    == (Dedup::Filter {
+                        spilled: SPILL as u8,
+                    })
+                    && reads.dedup == Dedup::Indexed
+                {
+                    met[0] += 1;
+                }
+                match reads.dedup {
+                    Dedup::Filter { spilled } if usize::from(spilled) == SPILL => met[1] += 1,
+                    Dedup::Filter { spilled } if spilled > 0 => met[2] += 1,
+                    Dedup::Indexed => met[3] += 1,
+                    Dedup::Stale => met[5] += 1,
+                    Dedup::Filter { .. } => {}
+                }
+                fuzz_check(&reads, &heap, &m, f, &ctx);
+            }
+        }
+        assert!(met.iter().all(|&n| n > 0), "every case met: {met:?}");
     }
 }

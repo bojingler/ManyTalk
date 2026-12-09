@@ -360,18 +360,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   test` passed them. The slice asked what the caller held as its own instead; slice WS-K75 copies
   what the caller may read, and `DeepCopyContextTest` checks each kind of execution and runs
   `DeepCopyTest` under the isolated runner.
-- A transaction's read set holds each location once (slice WS-K71; WS-K70's finding F1; ADR-019
-  D.3, ADR-020 F.6). Its 64-way dedup filter alone let two locations of one way, re-read in turn,
-  take an entry at every read — cells 1 and 65 of one `SharedStorage` always, two one-cell
-  storages by hash luck —, so a parallel child inside `Transaction atomic:` that re-read them
-  2^20 times ended with `#applicationExhaustion` (`ResourceExhausted`), and an outer attempt's set,
-  memory and validation grew by every read (a scan of 100 cells 1 000 times kept 72 028 entries).
-  The filter now fronts an exact index, built at the first way two entries contend for; the key
-  mixes the unit in before the product, the orec stripes keep theirs. Timed (`RESULTS.md`):
-  transactions whose locations keep to distinct filter ways, as neighbouring cells do, unchanged;
-  one whose locations collide in a way, by chance a third of 8-location sets, pays the index's
-  first build and 50 to 100 instructions an access after it (untimed: +12 % in the read path at 8
-  locations), about 6–8 ns an access over 1 000 distinct locations.
+- A transaction's read set holds each location once (slices WS-K71, WS-K74; WS-K70's finding F1;
+  ADR-019 D.3, ADR-020 F.6). Its 64-way dedup filter alone let two locations of one way, re-read
+  in turn, take an entry at every read — cells 1 and 65 of one `SharedStorage` always, two
+  one-cell storages by hash luck —, so a parallel child inside `Transaction atomic:` that re-read
+  them 2^20 times ended with `#applicationExhaustion` (`ResourceExhausted`), and an outer
+  attempt's set, memory and validation grew by every read (a scan of 100 cells 1 000 times kept
+  72 028 entries).
+  The filter now fronts an exact index; the key mixes the unit in before the product, the orec
+  stripes keep theirs. Up to 8 entries recorded into a way another entry holds are listed beside
+  the filter (WS-K74; ADR-019's amendment), and the index is built only at the ninth, so a set
+  whose locations collide in a way by chance — a third of 8-location sets — builds none: untimed,
+  8 such locations read twice take 11 181 of the program's instructions in the read path, against
+  11 075 before WS-K71 and 12 332 with its index at the first collision, 16 locations 22 272
+  against 22 101 and 24 525; the filter's common paths make no call, a re-read it answers costs
+  667 instructions (681 before WS-K71). Timed (`RESULTS.md`, WS-K71's hold): transactions whose
+  locations keep to distinct filter ways, as neighbouring cells do, unchanged; an access over
+  1 000 distinct locations about 6–8 ns more with WS-K71's index, whose first access WS-K74 probes
+  once (untimed, 7 % fewer instructions than WS-K71's).
 - **The Tonel reader counts a class file's method lines in one pass** (slice WS-K78; the size
   audit's finding F18). Each method's line was counted from the start of its file, so a class
   file of n methods took n passes, quadratic in the class's size: with one class of 20 000 methods
@@ -393,7 +399,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - The undo log of a transaction's owned writes keeps each unit once per segment (slice WS-K71;
   WS-K70's finding F2; ADR-019 C.2): two units of one filter way, written in turn, logged an entry
   at every write, so the log and its rollback grew by every write. The same exact index backs its
-  filter.
+  filter, behind the same spill of 8 entries (WS-K74): untimed, colliding writes cost fewer of the
+  program's instructions than before WS-K71, neighbouring ones what they cost with it.
 
 ## [0.8.0] - 2026-12-07
 
