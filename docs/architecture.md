@@ -6,7 +6,7 @@ decisions and their history and are authoritative: when this document and an acc
 disagree, the ADR wins and this document is corrected. The specification is the contract:
 `spec/foundation_specification.md` (cited as §n) and `spec/companion.md` (cited as *Companion*).
 The [CHANGELOG](../CHANGELOG.md) records what changed when, and
-[RESULTS.md](../crates/mt-conformance/benches/RESULTS.md) the measurements. The administrator's
+`crates/mt-conformance/benches/RESULTS.md` the measurements. The administrator's
 decisions cited by number (D37, D94) are in [decisions.md](decisions.md); terms are the
 [glossary](glossary.md)'s.
 
@@ -1944,7 +1944,7 @@ a parked member.
 
 `mt-conformance/benches/family_costs.rs` measures a family; the readings are in ADR-020's Evidence,
 ADR-021's notes of slices A11.2 and A11.4, and
-[RESULTS.md](../crates/mt-conformance/benches/RESULTS.md).
+`crates/mt-conformance/benches/RESULTS.md`.
 
 ## 5. Transactions
 
