@@ -544,7 +544,8 @@ pub struct ReadCounts {
 ///   held, listed with their ways while the filter is exact (`Dedup::Filter`): every entry since
 ///   the floor is named by its way or listed there, so a miss of both proves the entry new, and a
 ///   small set whose locations collide by chance needs nothing more — a re-read of a listed entry
-///   costs a scan of the listed ways, only when its way has a listed entry;
+///   costs one word's byte-wise compare of the listed ways, only when its way has a listed entry,
+///   and a compare of the entries it finds;
 /// - **the exact index**, an open-addressing table of entry numbers (linear probing, at least
 ///   twice the entries), built when an entry would take a way another entry holds and the spill
 ///   is full, and kept from then on: a miss of the filter probes it and points the way at what it
@@ -572,8 +573,10 @@ pub struct ReadSet {
     /// While `dedup` is `Filter { spilled }`: the numbers of the `spilled` entries since the floor
     /// that were recorded into a way another entry held, in recording order (slice WS-K74).
     spill: [u32; SPILL],
-    /// The way of each listed entry, by position.
-    spill_ways: [u8; SPILL],
+    /// The way of each listed entry, a byte per position (position `k` in bits `8k..8k + 8`), and
+    /// `0xFF`, no way, past the listed ones: the first listing sets those, so that one word's
+    /// byte-wise compare finds every listed entry of a way at once.
+    spill_ways: u64,
     /// A bit per way a listed entry takes, while `spilled` is above 0: the first listing resets
     /// it, so [`clear`](Self::clear) writes nothing for it.
     spill_mask: u64,
@@ -626,7 +629,7 @@ impl ReadSet {
             entries: Vec::new(),
             filter: [EMPTY; READ_FILTER_WAYS],
             spill: [0; SPILL],
-            spill_ways: [0; SPILL],
+            spill_ways: u64::MAX,
             spill_mask: 0,
             index: Vec::new(),
             bits: 0,
@@ -700,7 +703,9 @@ impl ReadSet {
     /// While the filter is exact (slice WS-K74): a free way takes the new entry; a way another
     /// entry holds sends the read to the spill, scanned only when a listed entry takes that way,
     /// and a new entry is listed there while it has room — the way keeps its first entry. Only an
-    /// entry the full spill cannot take leaves this path, and builds the index.
+    /// entry the full spill cannot take leaves this path, and builds the index. These paths make
+    /// no call while the entries have room: a growth goes through
+    /// [`record_missed`](Self::record_missed), so that the common path saves no register for it.
     #[inline]
     fn record(
         &mut self,
@@ -715,53 +720,88 @@ impl ReadSet {
             return Ok(());
         }
         if let Dedup::Filter { spilled } = self.dedup {
-            if named == EMPTY {
-                // The filter is exact and the way free: the entry is new and takes the way.
-                self.reserve_entry(limit)?;
-                self.filter[way] = self.entries.len() as u32;
-                self.entries.push(entry);
-                return Ok(());
-            }
             let spilled = usize::from(spilled);
-            let bit = 1u64 << way;
-            if self.spill_mask & bit != 0 && self.spilled(entry, way, spilled) {
+            // The mask's bit and the ways' bytes may be left from before the floor last moved:
+            // only `spilled` says what is listed. A hit needs no room.
+            if named != EMPTY
+                && spilled != 0
+                && self.spill_mask & (1 << way) != 0
+                && self.spilled(entry, way)
+            {
                 return Ok(());
             }
-            if spilled < SPILL {
-                // Named by neither its way nor the spill: the entry is new, and listed.
-                self.reserve_entry(limit)?;
-                self.spill[spilled] = self.entries.len() as u32;
-                self.spill_ways[spilled] = way as u8;
-                self.spill_mask = if spilled == 0 {
-                    bit
-                } else {
-                    self.spill_mask | bit
-                };
-                self.dedup = Dedup::Filter {
-                    spilled: spilled as u8 + 1,
-                };
-                self.entries.push(entry);
-                return Ok(());
+            let n = self.entries.len();
+            if n < limit && n < EMPTY as usize && n < self.entries.capacity() {
+                if named == EMPTY {
+                    // The filter is exact and the way free: the entry is new and takes the way.
+                    self.take_way(entry, way);
+                    return Ok(());
+                }
+                if spilled < SPILL {
+                    // Named by neither its way nor the spill: the entry is new, and listed.
+                    self.list(entry, way, spilled);
+                    return Ok(());
+                }
             }
         }
         self.record_missed(heap, entry, key, limit)
     }
 
-    /// Whether the first `spilled` entries of the spill list `entry`, of way `way`: each listed
-    /// entry of that way compared whole, through `get`, so that no number at or past the end
-    /// answers.
+    /// Records the new `entry` into its free way `way`, while the filter is exact, in the room
+    /// the entries have.
     #[inline(always)]
-    fn spilled(&self, entry: ReadEntry, way: usize, spilled: usize) -> bool {
-        self.spill_ways[..spilled]
-            .iter()
-            .zip(&self.spill)
-            .any(|(&w, &k)| usize::from(w) == way && self.entries.get(k as usize) == Some(&entry))
+    fn take_way(&mut self, entry: ReadEntry, way: usize) {
+        self.filter[way] = self.entries.len() as u32;
+        self.entries.push(entry);
     }
 
-    /// [`record`](Self::record)'s miss outside the common path: the index asked when it holds the
-    /// entries — rebuilt first when it is stale —, a new entry entered at the free slot its probe
-    /// ended on while the index has room; otherwise the entry recorded and the index built over
-    /// the entries since the floor — the full spill's filter displaced, or the index full.
+    /// Records the new `entry`, whose way `way` another entry holds, and lists it as the spill's
+    /// position `spilled` (below [`SPILL`]), while the filter is exact, in the room the entries
+    /// have.
+    #[inline(always)]
+    fn list(&mut self, entry: ReadEntry, way: usize, spilled: usize) {
+        self.spill[spilled] = self.entries.len() as u32;
+        let (ways, mask) = if spilled == 0 {
+            (u64::MAX, 0)
+        } else {
+            (self.spill_ways, self.spill_mask)
+        };
+        // The position's byte is 0xFF: the xor leaves `way` there.
+        self.spill_ways = ways ^ ((0xFF ^ way as u64) << (8 * spilled));
+        self.spill_mask = mask | (1 << way);
+        self.dedup = Dedup::Filter {
+            spilled: spilled as u8 + 1,
+        };
+        self.entries.push(entry);
+    }
+
+    /// Whether a listed entry is `entry`, of way `way`, while the spill lists one: the positions
+    /// whose byte is `way` found in one word — a byte-wise compare that may also flag the
+    /// position just above a match, never one past the listed entries, whose byte `0xFF ^ way`
+    /// has its top bit set —, each entry there compared whole through `get`, so that no number
+    /// at or past the end answers.
+    #[inline(always)]
+    fn spilled(&self, entry: ReadEntry, way: usize) -> bool {
+        const ONES: u64 = 0x0101_0101_0101_0101;
+        let x = self.spill_ways ^ (way as u64).wrapping_mul(ONES);
+        let mut found = x.wrapping_sub(ONES) & !x & (ONES << 7);
+        while found != 0 {
+            let k = self.spill[found.trailing_zeros() as usize / 8 % SPILL];
+            if self.entries.get(k as usize) == Some(&entry) {
+                return true;
+            }
+            found &= found - 1;
+        }
+        false
+    }
+
+    /// [`record`](Self::record)'s miss outside the common path, called only after `record` asked
+    /// the filter and, while the filter is exact, the spill. While the filter is exact: room made
+    /// for the new entry, which a free way or the spill then takes, unless the spill is full.
+    /// Then the index asked when it holds the entries — rebuilt first when it is stale —, a new
+    /// entry entered at the free slot its probe ended on while the index has room; otherwise the
+    /// entry recorded and the index built over the entries since the floor — the full spill's
+    /// filter displaced, or the index full.
     #[inline(never)]
     fn record_missed(
         &mut self,
@@ -770,6 +810,20 @@ impl ReadSet {
         key: u64,
         limit: usize,
     ) -> Result<(), Conflict> {
+        if let Dedup::Filter { spilled } = self.dedup {
+            let way = read_way(key);
+            let spilled = usize::from(spilled);
+            if self.filter[way] == EMPTY {
+                self.reserve_entry(limit)?;
+                self.take_way(entry, way);
+                return Ok(());
+            }
+            if spilled < SPILL {
+                self.reserve_entry(limit)?;
+                self.list(entry, way, spilled);
+                return Ok(());
+            }
+        }
         if self.dedup == Dedup::Stale {
             self.reserve_index(self.entries.len() - self.floor)?;
             self.build(heap);
@@ -8139,6 +8193,59 @@ mod tests {
         let again = fill_spill(&mut tx, &tables, &heap, s, SPILL as u8);
         assert_eq!(again, read);
         once_each(tx.reads, 0, &read, "after the discard");
+    }
+
+    #[test]
+    fn the_spill_scan_compares_a_flagged_neighbour_and_answers_only_its_entry() {
+        // The spill's scan compares one word's bytes at once (slice WS-K74): a position whose way
+        // differs from the one asked in the lowest bit, just above a match, is flagged too and
+        // must be compared, not answered. Stripes of ways w and w ^ 1 listed in turn — positions
+        // w, w ^ 1, w —, each found again once; a stripe of way w not listed is recorded.
+        let heap = heap_with(1);
+        let stripe = |stripe: u32| ReadEntry::Stripe { stripe, version: 0 };
+        let way = |s: u32| read_way(read_key(&heap, stripe(s)));
+        let w = way(0);
+        let of = |target: usize, n: usize| -> Vec<u32> {
+            (1..).filter(|&s| way(s) == target).take(n).collect()
+        };
+        let (same, other) = (of(w, 3), of(w ^ 1, 2));
+        let mut reads = ReadSet::new();
+        let record = |reads: &mut ReadSet, s: u32| {
+            let entry = stripe(s);
+            reads
+                .record(&heap, entry, read_key(&heap, entry), usize::MAX)
+                .unwrap();
+        };
+        let listed = [0, other[0], same[0], other[1], same[1]];
+        for _ in 0..4 {
+            for s in listed {
+                record(&mut reads, s);
+            }
+        }
+        assert_eq!(
+            (reads.len(), reads.dedup),
+            (5, Dedup::Filter { spilled: 3 })
+        );
+        let ways: Vec<usize> = reads.spill[..3]
+            .iter()
+            .map(|&k| match reads.entries[k as usize] {
+                ReadEntry::Stripe { stripe, .. } => way(stripe),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(ways, [w, w ^ 1, w]);
+        assert_eq!(
+            reads.spill_ways >> 24,
+            u64::MAX >> 24,
+            "no way past the listed ones"
+        );
+        record(&mut reads, same[2]);
+        assert_eq!(
+            (reads.len(), reads.dedup),
+            (6, Dedup::Filter { spilled: 4 })
+        );
+        record(&mut reads, same[2]);
+        assert_eq!(reads.len(), 6);
     }
 
     #[test]
