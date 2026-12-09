@@ -393,7 +393,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
                         command)
                 self.assertIn("--exclude Web-Tools.ToolSessionTest",
                               command_of(steps, "1d", f"gc-aligned-suite{tail}")[1])
-                for setting, option in (("rule", "--stress 1000"), ("fixed", "--heap-fixed 20M")):
+                for setting, option in (("rule", "--stress 1000"), ("fixed", "--heap-fixed 20480K")):
                     self.assertEqual(command_of(steps, "1d", f"gc-determinism-{setting}{tail}"),
                                      (1800, f"python3 -B tools/gc_checks.py determinism --manytalk {oracle} --image "
                                             f"{image} --out {out}/gc/determinism-{setting}{tail} --threads "
@@ -413,7 +413,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
                         f"python3 -B tools/gc_checks.py aligned --manytalk {oracle} --image {image} --out "
                         f"{out}/gc/aligned-compact{tail} --counts {listed} --program {program} --gc-compact always "
                         f"--gc-frozen-code {frozen}"), command)
-                for setting, option in (("rule", "--stress 1000"), ("fixed", "--heap-fixed 20M")):
+                for setting, option in (("rule", "--stress 1000"), ("fixed", "--heap-fixed 20480K")):
                     self.assertEqual(command_of(steps, "1d", f"gc-determinism-{setting}-compact{tail}"),
                                      (1800, f"python3 -B tools/gc_checks.py determinism --manytalk {oracle} --image "
                                             f"{image} --out {out}/gc/determinism-{setting}-compact{tail} --threads "

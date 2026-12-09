@@ -3879,13 +3879,15 @@ and under the count-up, half the logical processors' processes at once. Every se
 itself at one thread, and give at the cores less one and under the count-up the same collections
 (cause, carved, copied, weak, ephemerons, Symbols) and the same results, checkpoint traces included.
 It runs under the heap rule with `MANYTALK_GC_STRESS=1000` (at the default ceiling no collection
-falls in those runs, slice WS-R1P.3) and under a fixed heap of the image's bytes rounded up to a
-MiB and 3 MiB above (`--heap-fixed 20M` for 0.6.0's kernel image of 17 509 344 bytes; slice
-WS-FC2b): 3 to 4 MiB above the image, small enough that every run collects once or twice a seed —
-twice at 20M on 0.6.0's image, as 16M did on 0.5.0's — where a constant fell behind the corpus
-(16M is below 0.6.0's image) or, larger, let no collection fall (24M, 32M), which
-`tools/gc_checks.py` refuses as an empty comparison. Where the image cannot be read the gate falls
-back, silently, to a 17 MiB image's size, 20M, which a dry run, building nothing, always lists.
+falls in those runs, slice WS-R1P.3) and under a fixed heap of the image's bytes in KiB and 3 MiB
+above (`--heap-fixed 21722K` for 0.8.1's kernel image of 19 098 512 bytes; slice WS-FC2b, in KiB
+since 0.8.1's gate): small enough that every run collects once or twice a seed — twice at 20M on
+0.6.0's image, as 16M did on 0.5.0's — where a constant fell behind the corpus (16M is below
+0.6.0's image) or, larger, let no collection fall (24M, 32M), which `tools/gc_checks.py` refuses as
+an empty comparison. Until 0.8.1 the bytes were rounded up to a MiB first, 3 to 4 MiB above the
+image: 0.8.1's gate on its candidate ran at 22M, 3.79 MiB above, and no collection fell in any
+seed. Where the image cannot be read the gate falls back, silently, to a 17 MiB image's size,
+20480K, which a dry run, building nothing, always lists.
 
 **The sliding compaction's checks** (ADR-034 E.4; slice WS-RC1): step 1d runs the parts above once
 more with every collection compacting (`--gc-compact always`) — `gc-stress-reference-compact` and

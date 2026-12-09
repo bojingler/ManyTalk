@@ -101,8 +101,8 @@
 #      the tests whose allocation depends on time or settings) and the fixpoint; tools/gc_checks.py
 #      determinism, C.3's test over the interleaving rows' reference seeds 1..300 at one thread
 #      twice, at the cores less one and under the count-up, under the heap rule (with
-#      MANYTALK_GC_STRESS=1000) and under a fixed heap 3 MiB above the image (--heap-fixed, 20M
-#      for 0.6.0's; 16M until slice WS-FC2b); and an oversubscription soak, the
+#      MANYTALK_GC_STRESS=1000) and under a fixed heap 3 MiB above the image (--heap-fixed in
+#      KiB, 21722K for 0.8.1's; 16M until slice WS-FC2b); and an oversubscription soak, the
 #      stage-6 soak's selection under the parallel executor and GC stress at twice the logical
 #      processors' copy threads over seeds 1..min(N, 100). Every copy count of 1d has its copy
 #      threads with the heap (MANYTALK_GC_EAGER=1). The model check of the copy (copy_model.rs)
@@ -293,19 +293,21 @@ if [[ -n $windows ]]; then
     if command -v cygpath > /dev/null 2>&1; then out_abs=$(cygpath -m "$out_abs"); fi
 fi
 image=$out_abs/kernel.mtimage
-# C.3's determinism test under a fixed heap (step 1d; slice WS-FC2b): the image's bytes rounded up
-# to a MiB and 3 MiB above, so that every run collects whatever the corpus's size — the heap lands
-# 3 to 4 MiB above the image's bytes, one or two collections a seed of the interleaving rows (two
-# at 20M on 0.6.0's kernel image of 17 509 344 bytes, as 16M gave on 0.5.0's; one at 21M and
-# 22M). A constant falls behind the corpus (16M is below 0.6.0's image, every run refused at its
-# load) or, larger, lets no collection fall (24M and 32M: none in seeds 1..10, which
-# tools/gc_checks.py refuses as an empty comparison). Read when step 1d runs, after step 0 built
-# the image. Where the image cannot be read the size falls back, silently, to a 17 MiB image's,
-# 20M: a dry run, which builds nothing, always lists that fallback.
+# C.3's determinism test under a fixed heap (step 1d; slice WS-FC2b): the image's bytes in KiB and
+# 3 MiB above, so that every run collects whatever the corpus's size — one or two collections a
+# seed of the interleaving rows (two at 20M on 0.6.0's kernel image of 17 509 344 bytes, as 16M
+# gave on 0.5.0's; one at 21722K on 0.8.1's of 19 098 512). Until 0.8.1 the bytes were rounded up
+# to a MiB first, which put the heap 3 to 4 MiB above the image: at 0.8.1's, 22M, 3.79 MiB above,
+# no collection fell in any seed (the release gate's run on the candidate), at 21M one. A constant
+# falls behind the corpus (16M is below 0.6.0's image, every run refused at its load) or, larger,
+# lets no collection fall (24M and 32M on 0.6.0's: none in seeds 1..10), which tools/gc_checks.py
+# refuses as an empty comparison. Read when step 1d runs, after step 0 built the image. Where the
+# image cannot be read the size falls back, silently, to a 17 MiB image's, 20480K: a dry run,
+# which builds nothing, always lists that fallback.
 gc_fixed_heap() {
     local bytes
     if [[ -f $image ]]; then bytes=$(wc -c < "$image"); else bytes=$((17 * 1048576)); fi
-    echo "$(( (bytes + 1048575) / 1048576 + 3 ))M"
+    echo "$(( bytes / 1024 + 3072 ))K"
 }
 release=./target/release/manytalk
 fi_release=./target/fi/release/manytalk
