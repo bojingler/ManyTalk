@@ -323,9 +323,30 @@ pub struct Executor<'vm> {
     deferred_wake: Option<WaitList>,
     /// The process whose quanta the last `run_one` ran, `None` after a run of anything else — a
     /// driver's inline invocations, a helper's attempt, a settlement released from a hold, an
-    /// idle wait —: what [`run_until_own`](Self::run_until_own) counts (slice WS-K12).
+    /// idle wait —: what [`run_until_own`](Self::run_until_own) and
+    /// [`run_until_since`](Self::run_until_since) count (slices WS-K12, WS-K77).
     ran: Option<Pid>,
 }
+
+/// Which quanta a host's step budget counts ([`Executor::run_until`] and its two variants).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Counted {
+    /// Every quantum this worker runs, any process's.
+    Every,
+    /// The target's own quanta alone (`run_until_own`).
+    Own,
+    /// The quanta of the processes whose pid is at least this one — a test's process and every
+    /// process begun after it — and the quanta this worker runs for no one process (a driver's
+    /// inline invocations, a helper's attempt), as [`Counted::Every`] counts them
+    /// (`run_until_since`). Every quantum still counts towards [`SINCE_CAP`] budgets.
+    Since(Pid),
+}
+
+/// How many budgets of every step a run of [`Executor::run_until_since`] may take in all (slice
+/// WS-K77): a target that waits for a process begun before `first` — a sleep on the virtual clock
+/// that an earlier process's endless work never lets advance, a reply from a turn that never ends
+/// — still ends at the budget, after this many budgets' worth of the other processes' steps.
+pub const SINCE_CAP: u64 = 4;
 
 impl<'vm> Executor<'vm> {
     /// An executor over `interp` (whose scheduler and ledger it shares) and `heap`. In parallel
@@ -473,6 +494,7 @@ impl<'vm> Executor<'vm> {
                 pool: PoolId::DEFAULT,
                 base_priority: band,
                 control_principal: pid,
+                origin: pid,
                 result_mode: ResultMode::Repeated,
                 parent: None,
                 actor: None,
@@ -480,6 +502,8 @@ impl<'vm> Executor<'vm> {
         );
         self.interp.bind_handle_child(self.heap, handle, idx)?;
         process.child = Some(idx);
+        // A host-admitted process is an origin of its own (slice WS-K77).
+        process.origin = pid.0;
         process.marked_running = false;
         process.hosted = true;
         process.wait_edge = None;
@@ -530,7 +554,27 @@ impl<'vm> Executor<'vm> {
         budget: Option<u64>,
         deadline: Option<Instant>,
     ) -> Run {
-        self.run_until_counting(target, budget, deadline, false)
+        self.run_until_counting(target, budget, deadline, Counted::Every)
+            .0
+    }
+
+    /// [`run_until`](Self::run_until) whose step `budget` counts the quanta of the processes
+    /// whose pid is at least `first` (`manytalk test`, slice WS-K77; the size audit's F19): the
+    /// test's process, its children and the actor turns begun after it, never a process an
+    /// earlier test left running, which therefore spends no later test's budget. The quanta this
+    /// worker runs for no one process (a driver's inline invocations, a helper's attempt) count
+    /// as under `run_until`, so the count is never larger than `run_until`'s for the same run.
+    /// So that a target waiting on such a process cannot run for ever, the run also ends at the
+    /// budget once every step it ran reaches [`SINCE_CAP`] budgets. Answers the outcome and the
+    /// steps the budget counted (the runner's "slow at size" report).
+    pub fn run_until_since(
+        &mut self,
+        target: Pid,
+        first: Pid,
+        budget: Option<u64>,
+        deadline: Option<Instant>,
+    ) -> (Run, u64) {
+        self.run_until_counting(target, budget, deadline, Counted::Since(first))
     }
 
     /// [`run_until`](Self::run_until) whose step `budget` counts `target`'s own steps only
@@ -545,37 +589,50 @@ impl<'vm> Executor<'vm> {
         budget: Option<u64>,
         deadline: Option<Instant>,
     ) -> Run {
-        self.run_until_counting(target, budget, deadline, true)
+        self.run_until_counting(target, budget, deadline, Counted::Own)
+            .0
     }
 
-    /// The loop of [`run_until`](Self::run_until) and [`run_until_own`](Self::run_until_own):
-    /// `own` counts only the quanta of `target` against the budget.
+    /// The loop of [`run_until`](Self::run_until), [`run_until_own`](Self::run_until_own) and
+    /// [`run_until_since`](Self::run_until_since): `counted` says which quanta spend the budget.
+    /// Answers the outcome and the steps counted.
     fn run_until_counting(
         &mut self,
         target: Pid,
         budget: Option<u64>,
         deadline: Option<Instant>,
-        own: bool,
-    ) -> Run {
+        counted: Counted,
+    ) -> (Run, u64) {
         let mut steps = 0u64;
-        loop {
+        let mut every = 0u64;
+        let cap = match counted {
+            Counted::Since(_) => budget.map(|b| b.saturating_mul(SINCE_CAP)),
+            Counted::Every | Counted::Own => None,
+        };
+        let run = loop {
             match self.sched.slot(target) {
-                None => return Run::Missing,
+                None => break Run::Missing,
                 Some(slot) if slot.state() == SlotState::Terminal => {
-                    return self.outcome(target);
+                    break self.outcome(target);
                 }
                 Some(_) => {}
             }
             if deadline.is_some_and(|d| Instant::now() >= d) {
-                return Run::Timeout;
+                break Run::Timeout;
             }
             match self.run_one() {
                 Progress::Ran(n) => {
-                    if !own || self.ran == Some(target) {
+                    let counts = match counted {
+                        Counted::Every => true,
+                        Counted::Own => self.ran == Some(target),
+                        Counted::Since(first) => self.ran.is_none_or(|pid| pid.0 >= first.0),
+                    };
+                    if counts {
                         steps += n;
                     }
-                    if budget.is_some_and(|b| steps >= b) {
-                        return Run::Looped;
+                    every += n;
+                    if budget.is_some_and(|b| steps >= b) || cap.is_some_and(|c| every >= c) {
+                        break Run::Looped;
                     }
                 }
                 Progress::Idle => {}
@@ -588,19 +645,20 @@ impl<'vm> Executor<'vm> {
                         .slot(target)
                         .is_some_and(|slot| slot.state() == SlotState::Terminal)
                     {
-                        return self.outcome(target);
+                        break self.outcome(target);
                     }
-                    return Run::Deadlock(report);
+                    break Run::Deadlock(report);
                 }
                 Progress::Quiescent => {
                     // Every process settled; the target's outcome is read at the top of the
                     // loop unless it has no slot at all.
                     if self.sched.slot(target).is_none() {
-                        return Run::Missing;
+                        break Run::Missing;
                     }
                 }
             }
-        }
+        };
+        (run, steps)
     }
 
     /// Runs until no live process remains (every one settled), the budget is spent or a

@@ -500,6 +500,8 @@ pub struct ChildRecord {
     pub handle: Oop,                     // the future_object (a ledger root); settlement writes STATE/OUTCOME there
     pub pid: Pid, pub hash: u32, pub id: Option<ObjectId>,   // logical identity from acceptance (Companion §2.2)
     pub pool: PoolId, pub base_priority: u8, pub control_principal: Pid,
+    pub origin: Pid,                     // WS-K77: the creator's origin; its own pid for a host-admitted
+                                         // process and an actor message (the implementation notes of WS-K77)
     pub result_mode: ResultMode,         // Repeated | Transfer(EndpointIdx)
     pub parent: Option<ChildIdx>, pub scope: Option<ScopeIdx>, pub settle_next: Option<ChildIdx>,  // M4
 }
@@ -4092,3 +4094,78 @@ in its attempt and out of it (slice WS-J6b's review). The steps
 a process counts, the reference executor's seeded quanta (rule 4 above: the reference executor
 never compiles), the JIT off and Level 0 are unchanged, and every budget below the executor's
 quantum counts steps.
+
+## Implementation notes of slice WS-K77 (2026-12-09): the test runner's leftovers and its limits at size
+
+The size-sensitivity audit's F19 and F10 (`docs/size-sensitivity-audit.md`). A.1's per-test limit
+and the runner's step budget were fixed, and every test of a run shared one session.
+
+- **What a test leaves ends with the session.** After every seed the runner cancels the test's
+  process if it did not settle and, since this slice, what the test began after a settled test too:
+  every live record that is no actor message and whose origin is the test's process
+  (`Ledger::request_cancel_descendants`), each run for the grace to unwind — never an actor's turn
+  nor what a turn began (D40; the review of a7ea1b0d: cancelling every child begun after the test
+  made `PackageManager`'s turns, which compile with `parallelCollect:`, fail). **The record's
+  origin** (`ChildRecord::origin`, C.3's layout above; `Process::origin`): the pid of the process
+  whose work the record is part of — its creator's origin, copied at creation (one word: a Task, a
+  `future`, a scope's fork, an invocation, a Level 0 shell), its own pid for a host-admitted process
+  and an actor message, which starts an origin of its own (`Ledger::accept_message` sets it). So a
+  grandchild whose creator settled and was freed is found all the same (the review of 669bff7e: a
+  walk of the live records' creators broke there, and left a grandchild of a settled Task, of a
+  completed `future` and of a scope's fork alive for the next test). The cost: 8 bytes more per
+  child record (192 with it) and per `Process` (784), one copied word at creation, nothing at
+  settlement; the clean-up is one sweep of the live records. What still lives — a process that
+  ignores its cancellation, or a failing test's active actor turn, which the runner never cancels
+  (§8.1) — ends with the session: its pool workers are stopped and joined, its transcript kept, a
+  session is opened afresh from the same image with the same options — after the old pool stopped,
+  so that its collector's count-up (D107) finds the machine as the first one found it — and the old
+  one is dropped (`manytalk/src/test.rs`, `Runner::renew`). Chosen over ending such a process
+  without unwinding inside the live session, which would need a scheduler and ledger operation that
+  leaves its attempts, claims and endpoint records consistent, and would leave an image service's
+  turn half-done for every later test: the audit's leftover was `PackageManager`'s walk behind a
+  timed-out `sendersOf:`. A normal run opens no second session; a fresh one costs the image's open
+  (0.05 s today, 0.19 s at application size) and its pool's start.
+- **Knock-ons.** A passing test's active turn stays a report (ADR-022 J row 8; D40, question 8). A
+  later test that ends at its time limit, a deadlock or the step budget's `SINCE_CAP` while one
+  lives — its work could have caused that end; the budget proper counts the test's own steps alone,
+  so reaching it is the test's own end —, or whose failure names one, is run once more in a fresh
+  session, and both runs are reported. An assertion's failure, or an error naming none, is the
+  test's own and never run again, whatever lives beside it (the review of a7ea1b0d: today's suite
+  leaves a `SystemChangeNotifier` turn after 96 passing tests, so a rule taking any failure beside a
+  live turn for a knock-on hid real failures).
+- **The step budget counts the test's processes.** `Executor::run_until_since(target, first, …)`
+  counts the quanta of the processes whose pid is at least `first` — the test's process, its
+  children and the actor turns begun after it — and the quanta run for no one process (a driver's
+  invocations, a helper's attempt), as `run_until` does, so its count never exceeds `run_until`'s
+  for the same run; every step still counts towards `SINCE_CAP` (4) budgets, so a test waiting on an
+  earlier process ends. Under the parallel executor it counts the host's worker only, as `run_until`
+  does. The test knob `MANYTALK_TEST_STEP_BUDGET` sets a smaller budget at scale 1 for the runner's
+  own tests (`a_tests_step_budget_counts_none_of_an_earlier_tests_steps`).
+- **Limits in proportion to the image.** The step budget, A.1's 10 s and the grace are multiplied by
+  the image's scale, its methods over 12 000 or its classes over 1 000, whichever is larger, at
+  least 1 (`test::Limits`); an explicit `--timeout` is not scaled. A deviation from the approved
+  plan's methods over 10 000, accepted by the integrator: today's image holds exactly 10 000 methods
+  (and 667 classes), so that over 10 000 the next method added would scale it by 1.1. Today's image
+  keeps the unscaled limits. A scaled run states its scale and lists the tests that passed only
+  within the scaled limits (`slow at size`), a report, so that a walk whose cost grows faster than
+  the image still shows.
+
+Measured on 2026-12-09 at a7ea1b0d, before the review's corrections (wall-clock runs beside other
+work, not holds); the corrections narrow which failures are run again and cancel what the test began
+rather than every child begun after it (what a turn began now goes on), and the runs at size met no
+knock-on, their one fresh session following a failing test. Today's suite keeps its outcome under
+the slice (2 274 passed, 133 skipped; no fresh session, no knock-on) and its wall time, main's
+binary against the slice's in turn: under the reference executor 59.5 s and 59.0 s, under the
+parallel one with the JIT off 66.5 s and 66.3 s (80.7 s and 76.3 s in a busier first round), with it
+on 39.0 to 39.2 s and 39.6 to 40.0 s in three rounds, 1 to 2 % more; with the corrections (the
+origin included), again unchanged in outcome, 59.2 s and 58.5 s, 66.9 s and 66.7 s, 39.0 s and
+39.5 s. At application size (the audit's point `c30000m10`, 30 667 classes and 310 000 methods, the
+limits ×30.7) the suite ends with 1 error with the JIT off and 1 with it on, where main's runner on
+the same image ends with 74 with the JIT off (the audit's run: 80 and 61), and no failure names
+another test's process (28 there; 30 and 16 in the audit's). The one error is
+`McpEndpointTest>>testTheSeamHasNoSecondPath`: nine `sendersOf:` walks of about 35 s each outlast
+even the scaled 307 s, and the walk's turn of `PackageManager` they leave is the run's one
+fresh session. Of the 47 tests that failed alone it is the only one still failing; 37 and 44 tests
+passed only within the scaled limits (`slow at size`), the slowest in 174 s, 5 and 15 of them past
+the unscaled step budget. The run takes longer, as the tests main's runner ended at 10 s now
+complete: 1 807 s against 1 109 s with the JIT off, 1 547 s with it on.

@@ -346,6 +346,32 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **`manytalk test` keeps what one test leaves running from the next, and sizes its limits to the
+  image** (slice WS-K77; the size-sensitivity audit's F19 and F10). After every seed the runner
+  cancels the test's process, if it did not settle, and every live child the test began and every
+  child those began, however many of the creators in between settled (each child record now carries
+  an origin, the process whose work it is part of, copied from its creator: 8 bytes), now also those
+  of a test that settled — never an actor's turn nor what a turn began (D40); what still lives after
+  the grace — a process that ignores its cancellation, or a failing test's active actor turn (at
+  application size a timed-out `sendersOf:` left `PackageManager`'s walk running, which failed 11
+  later tests) — ends with the session: the next tests run in a session opened afresh from the
+  image, which a normal run never needs. The test's message, its results entry (`leftovers`) and the
+  summary (`fresh sessions: …`) name what lived. A later test that ends at its time limit, a
+  deadlock or the step budget's cap of every step while a passing test's active turn lives
+  (reported, never cancelled: D40), or whose failure names such a process, is a knock-on, run once
+  more in a fresh session, both runs reported (`knock-ons: …`, `knock_on_of`); an assertion's
+  failure, or an error naming none, counts as it is. The step budget counts the test's own processes
+  and those begun after it, never an earlier one's (`MANYTALK_TEST_STEP_BUDGET` sets a smaller one,
+  a test knob). The step budget, the parallel executor's 10 s and the grace grow in proportion to
+  the image (its methods over 12 000 or classes over 1 000, at least 1; not an explicit
+  `--timeout`): today's image keeps its limits, and a scaled run states its scale and lists the
+  tests that passed only within it (`slow at size: …`, `slow_at_size`). At application size
+  (`c30000m10`, the limits ×30.7) the suite ends with 1 error with the JIT off and 1 with it on,
+  where main's runner on the same image ends with 74 (the audit's run: 80 and 61), and no failure
+  names another test's process (28 there): of the 47 tests that failed alone one still fails,
+  `McpEndpointTest>>testTheSeamHasNoSecondPath`, whose nine `sendersOf:` walks outlast even the
+  scaled 307 s; 37 and 44 tests are listed slow at size, the slowest at 174 s. The run takes longer,
+  as the tests it ended at 10 s now complete (1 807 s against 1 109 s, JIT off).
 - `Float >> integerPart` answers a `Float` (`-2.5 integerPart` is `-2.0`), as ANSI, Pharo and
   VisualWorks; it answered an `Integer` (slice WS-L1a).
 - `//`, `\\`, `quo:` and `rem:` signal `ZeroDivide` for a float zero divisor, as for an integer

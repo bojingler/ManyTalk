@@ -1632,6 +1632,10 @@ impl Interpreter {
         let ctx =
             mt_authority::AuthorityContext::new(pid, region, mt_authority::SubdivisionId(tag.0));
         let mut process = Process::new(pid, Oop::NULL, ctx);
+        // A created process's work is its creator's (slice WS-K77; `Process::origin`).
+        if let Some(creator) = creator.as_deref() {
+            process.origin = creator.origin;
+        }
         if let Some(class) = self.well_known_class(mt_core::layout::well_known_classes::PROCESS) {
             // Runtime-protected, as every `Process` object (ADR-018 G.2, Companion §2.1).
             let request =

@@ -1025,6 +1025,7 @@ fn fork_blocks(
                 pool,
                 base_priority: band,
                 control_principal: owner,
+                origin: Pid(process.origin),
                 result_mode: ResultMode::Repeated,
                 parent: process.child,
                 actor: None,
@@ -3404,6 +3405,7 @@ impl Interpreter {
             let mut child =
                 self.invocation_process(pid.0, mt_authority::AuthorityContext::unbound(pid.0));
             child.object = object;
+            child.origin = creator.origin;
             Some(child)
         } else {
             match self.new_invocation_process(heap, creator, pid, band) {

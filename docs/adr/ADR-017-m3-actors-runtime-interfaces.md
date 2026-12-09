@@ -53,9 +53,10 @@ What already exists and is reused, verified in the code on 2026-10-18 (main at 3
 - **The ledger** (`mt-ledger/src/lib.rs`): `ChildRecord` with `state` (`ChildState::Reserved |
   Accepted | Running | Settling | Terminal`), `outcome`, the shared `requested` word,
   `cancel_recorded`, `waiters: WaitList`, `handle`, `pid`, `pool`, `base_priority`,
-  `control_principal`, `result_mode`; 16 child shards behind their own locks, admission counted in
-  atomics (`committed_children`); `request_cancel` answers `CancelOutcome::Requested(pid)` or
-  `NoOpTerminal`; `producer_of(idx)` feeds helping.
+  `control_principal`, `origin` (since slice WS-K77: an actor message starts an origin of its own,
+  ADR-011's implementation notes of WS-K77), `result_mode`; 16 child shards behind their own
+  locks, admission counted in atomics (`committed_children`); `request_cancel` answers
+  `CancelOutcome::Requested(pid)` or `NoOpTerminal`; `producer_of(idx)` feeds helping.
 - **Helping** (ADR-011 B.5): the executor asks `Scheduler::helper_hint(reason, |idx|
   ledger.producer_of(idx))`, which answers a pid only when that pid has a slot in state
   `Runnable` (`scheduler.rs`), and `Scheduler::prefer` moves it to the front of the helper's deque.

@@ -851,6 +851,11 @@ pub struct ChildRecord {
     pub base_priority: u8,
     /// The principal that controls the child through a `Task` (the creator).
     pub control_principal: Pid,
+    /// The pid whose work the child is part of (slice WS-K77): its creator's origin, its own for
+    /// a host-admitted process and an actor message (`Process::origin`). A host cancels what a
+    /// process began by it ([`Ledger::request_cancel_descendants`]), the creators in between
+    /// settled or not.
+    pub origin: Pid,
     /// How the result is delivered.
     pub result_mode: ResultMode,
     /// The creating child, if the creator is itself a child (M4 scopes).
@@ -898,6 +903,8 @@ pub struct ChildInit {
     pub base_priority: u8,
     /// The controlling principal.
     pub control_principal: Pid,
+    /// The origin (`ChildRecord::origin`): the creator's, or `pid` for a root.
+    pub origin: Pid,
     /// The result mode.
     pub result_mode: ResultMode,
     /// The parent child, if any.
@@ -2043,6 +2050,7 @@ impl Ledger {
             pool: init.pool,
             base_priority: init.base_priority,
             control_principal: init.control_principal,
+            origin: init.origin,
             result_mode: init.result_mode,
             parent: init.parent,
             scope: None,
@@ -2182,6 +2190,33 @@ impl Ledger {
         for shard in self.children.iter() {
             lock(shard).slab.sweep(|_, _, r| {
                 if r.pid >= first && r.actor.is_none() && r.state() != ChildState::Terminal {
+                    r.cancel_recorded.store(true, Ordering::Release);
+                    r.requested.store(true, Ordering::Release);
+                    pids.push(r.pid);
+                }
+                false
+            });
+        }
+        pids
+    }
+
+    /// A host's clean-up after a test (`manytalk test`, slice WS-K77): records a cancellation
+    /// request, as [`request_cancel`](Self::request_cancel) does, in every live record that is no
+    /// actor message and whose origin ([`ChildRecord::origin`]) is `root`, `root`'s own record
+    /// left out — what `root` began, its children's children included, whether or not the
+    /// creators in between settled — and answers their pids for the caller to wake. An actor
+    /// message starts an origin of its own, so what a turn began is never touched (the turn is
+    /// the actor's business, D40). One sweep of the live records; allocates the answer; never
+    /// called from a settlement.
+    pub fn request_cancel_descendants(&self, root: Pid) -> Vec<Pid> {
+        let mut pids = Vec::new();
+        for shard in self.children.iter() {
+            lock(shard).slab.sweep(|_, _, r| {
+                if r.origin == root
+                    && r.pid != root
+                    && r.actor.is_none()
+                    && r.state() != ChildState::Terminal
+                {
                     r.cancel_recorded.store(true, Ordering::Release);
                     r.requested.store(true, Ordering::Release);
                     pids.push(r.pid);
@@ -2612,6 +2647,7 @@ mod tests {
             pool: PoolId::DEFAULT,
             base_priority: 1,
             control_principal: Pid(1),
+            origin: Pid(1),
             result_mode: ResultMode::Repeated,
             parent: None,
             actor: None,
@@ -3247,6 +3283,56 @@ mod tests {
             (child, true),
             (message, false),
             (grandchild, true),
+        ] {
+            assert_eq!(ledger.child(idx).unwrap().cancel_requested, requested);
+        }
+    }
+
+    #[test]
+    fn a_host_cancels_what_a_process_began_never_what_a_turn_began() {
+        // Slice WS-K77 (the reviews of a7ea1b0d and 669bff7e): the test's process 5 began 6,
+        // which began 9; it sent 7, an actor message, whose turn began 8; 4 was begun by another
+        // process; 11 was begun by 10, a child of 5 that settled and was freed: its origin is 5
+        // all the same, and it is cancelled.
+        let ledger = Ledger::default();
+        let mut r = ledger
+            .reserve(Plan {
+                children: 7,
+                ..Plan::default()
+            })
+            .unwrap();
+        let begun = |pid: u64, handle: i64, creator: u64, origin: u64| ChildInit {
+            control_principal: Pid(creator),
+            origin: Pid(origin),
+            ..init(pid, handle)
+        };
+        let root = ledger.accept_child(&mut r, begun(5, 50, 5, 5));
+        let other = ledger.accept_child(&mut r, begun(4, 40, 1, 1));
+        let child = ledger.accept_child(&mut r, begun(6, 60, 5, 5));
+        let message = ledger.accept_child(
+            &mut r,
+            ChildInit {
+                actor: Some(ActorId {
+                    slot: 0,
+                    generation: 0,
+                }),
+                ..begun(7, 70, 5, 7)
+            },
+        );
+        let turns_task = ledger.accept_child(&mut r, begun(8, 80, 7, 7));
+        let grandchild = ledger.accept_child(&mut r, begun(9, 90, 6, 5));
+        let orphan = ledger.accept_child(&mut r, begun(11, 110, 10, 5));
+        let mut pids = ledger.request_cancel_descendants(Pid(5));
+        pids.sort();
+        assert_eq!(pids, vec![Pid(6), Pid(9), Pid(11)]);
+        for (idx, requested) in [
+            (root, false),
+            (other, false),
+            (child, true),
+            (message, false),
+            (turns_task, false),
+            (grandchild, true),
+            (orphan, true),
         ] {
             assert_eq!(ledger.child(idx).unwrap().cancel_requested, requested);
         }

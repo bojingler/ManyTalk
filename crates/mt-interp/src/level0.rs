@@ -1320,6 +1320,8 @@ impl Interpreter {
             ))
         });
         prepare_shell(&mut shell, process, slot, id, epoch);
+        // The shell runs the process's code: what it begins is the process's (slice WS-K77).
+        shell.origin = process.origin;
         let nil = self.nil;
         shell.push_native_fresh(
             NativeKind::Level0Boundary {
