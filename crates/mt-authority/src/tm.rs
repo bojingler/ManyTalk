@@ -8107,7 +8107,10 @@ mod tests {
         let listed: Vec<Location> = tx.reads.spill.iter().map(|&k| read[k as usize]).collect();
         for (k, location) in tx.reads.spill.iter().zip(&listed) {
             let way = dedup_way(&heap, *location);
-            assert_ne!(tx.reads.filter[way], *k, "{location:?} keeps out of its way");
+            assert_ne!(
+                tx.reads.filter[way], *k,
+                "{location:?} keeps out of its way"
+            );
             assert_eq!(tx.reads.spill_mask & (1 << way), 1 << way);
         }
         for _ in 0..100 {
@@ -8214,7 +8217,12 @@ mod tests {
         scan_all(&mut tx, &tables, &heap, &read, 3);
         assert_eq!(tx.reads.entries()[..cut], kept, "below the floor unchanged");
         once_each(tx.reads, cut, &read, "after the truncate");
-        assert_eq!(tx.reads.dedup, Dedup::Filter { spilled: SPILL as u8 });
+        assert_eq!(
+            tx.reads.dedup,
+            Dedup::Filter {
+                spilled: SPILL as u8
+            }
+        );
         // (b) a floor above a full spill, and the same cells again.
         let floor = tx.reads.len();
         tx.reads.clear_filter();
@@ -8258,10 +8266,7 @@ mod tests {
             (0, Dedup::Filter { spilled: 0 })
         );
         frozen.thaw(tx.reads, usize::MAX).unwrap();
-        assert_eq!(
-            (tx.reads.len(), tx.reads.dedup),
-            (read.len(), Dedup::Stale)
-        );
+        assert_eq!((tx.reads.len(), tx.reads.dedup), (read.len(), Dedup::Stale));
         scan_all(&mut tx, &tables, &heap, &read, 3);
         assert_eq!(tx.reads.dedup, Dedup::Indexed);
         once_each(tx.reads, 0, &read, "after the thaw");

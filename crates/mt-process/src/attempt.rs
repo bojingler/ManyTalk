@@ -2216,7 +2216,11 @@ mod tests {
             (log.len(), log.floor, log.dedup),
             (cut, cut, UndoDedup::Filter { spilled: 0 })
         );
-        assert_eq!(rewrite(&mut log, &units, 3), units.len(), "the segment logs each");
+        assert_eq!(
+            rewrite(&mut log, &units, 3),
+            units.len(),
+            "the segment logs each"
+        );
         assert_eq!(log.entries()[..cut], kept, "below the floor unchanged");
         logged_once(&log, cut, &units, "after the discard");
         // A layer's merge from below the third listed entry, dropping the layer's own object
