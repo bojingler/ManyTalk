@@ -197,11 +197,13 @@ DeepCopyTest >> testADeepCopyInAnAbortedAttemptLeavesNoTrace [
 
 { #category : #support }
 DeepCopyTest >> deferralGraphOf: markers [
-	"An owned graph holding the eight WeakElementFixtures of markers in every place a deep copy
-	asks DeepCopies for a referent's copy: a named slot and an indexed one (a DeepCopyNode), a Set
-	member, a Bag member three times, an IdentityDictionary key and value, a Dictionary value, a
-	WeakIdentitySet member — and markers itself, an Array holding all eight, last."
-	| node set bag identity dictionary weak |
+	"An owned graph holding the thirteen WeakElementFixtures of markers in every place a deep copy
+	asks DeepCopies for a referent's copy: 1 a named and 2 an indexed slot (a DeepCopyNode), 3 a
+	Set member, 4 a Bag member three times, 5 an IdentityDictionary key and 6 a value, 7 a
+	Dictionary value, 8 a WeakIdentitySet member, 9 an IdentitySet member, 10 a Dictionary key, 11
+	a WeakIdentityKeyDictionary key, 12 and 13 the key and the value of one IdentityDictionary
+	entry — and, in slot 7, markers itself, an Array holding all thirteen strongly."
+	| node set bag identity dictionary weak identitySet keyed weakKeyed both |
 	node := DeepCopyNode new: 2.
 	node label: (markers at: 1).
 	node basicAt: 1 put: (markers at: 2); basicAt: 2 put: 5.
@@ -210,16 +212,20 @@ DeepCopyTest >> deferralGraphOf: markers [
 	identity := IdentityDictionary new at: (markers at: 5) put: 10; at: #k put: (markers at: 6); yourself.
 	dictionary := Dictionary new at: #x put: (markers at: 7); yourself.
 	weak := WeakIdentitySet new add: (markers at: 8); yourself.
-	^ { node. set. bag. identity. dictionary. weak. markers }
+	identitySet := IdentitySet new add: (markers at: 9); yourself.
+	keyed := Dictionary new at: (markers at: 10) put: 11; yourself.
+	weakKeyed := WeakIdentityKeyDictionary new at: (markers at: 11) put: 12; yourself.
+	both := IdentityDictionary new at: (markers at: 12) put: (markers at: 13); yourself.
+	^ { node. set. bag. identity. dictionary. weak. markers. identitySet. keyed. weakKeyed. both }
 ]
 
 { #category : #support }
 DeepCopyTest >> assertDeferralCopy: copied of: markers [
 	"copied is a deep copy of deferralGraphOf: markers: every marker copied once, its copy in each
 	of its places and no original anywhere, every other member, count and entry as in the original."
-	| copiedMarkers node set bag identity dictionary weak |
+	| copiedMarkers node set bag identity dictionary weak identitySet keyed weakKeyed both |
 	copiedMarkers := copied at: 7.
-	1 to: 8 do: [ :index |
+	1 to: 13 do: [ :index |
 		self deny: (copiedMarkers at: index) == (markers at: index).
 		self assert: index equals: (copiedMarkers at: index) number ].
 	node := copied at: 1.
@@ -245,17 +251,32 @@ DeepCopyTest >> assertDeferralCopy: copied of: markers [
 	self assert: (dictionary at: #x) == (copiedMarkers at: 7).
 	weak := copied at: 6.
 	self assert: (weak includes: (copiedMarkers at: 8)).
-	self deny: (weak includes: (markers at: 8))
+	self deny: (weak includes: (markers at: 8)).
+	identitySet := copied at: 8.
+	self assert: 1 equals: identitySet size.
+	self assert: (identitySet includes: (copiedMarkers at: 9)).
+	keyed := copied at: 9.
+	self assert: 1 equals: keyed size.
+	self assert: 11 equals: (keyed at: (copiedMarkers at: 10) ifAbsent: [ nil ]).
+	weakKeyed := copied at: 10.
+	self assert: 12 equals: (weakKeyed at: (copiedMarkers at: 11) ifAbsent: [ nil ]).
+	self assert: nil equals: (weakKeyed at: (markers at: 11) ifAbsent: [ nil ]).
+	both := copied at: 11.
+	self assert: 1 equals: both size.
+	self assert: (both at: (copiedMarkers at: 12) ifAbsent: [ nil ]) == (copiedMarkers at: 13)
 ]
 
 { #category : #tests }
 DeepCopyTest >> testADeferringExtensionPutsEachDeferredReferentInItsPlace [
 	"The walk's hook for a class extension (DeepCopies' class comment): DeepCopyDeferringFixture
-	defers every WeakElementFixture, which the walk keeps as itself and records as { copy. role.
-	referent. extra } — #slot, #member, #key and #value all occur —, and its afterWalk puts each
-	one's copy in its place. Its deep copy equals the one DeepCopies makes, which defers nothing."
-	| markers root plain walk records extended |
-	markers := (1 to: 8) asArray collect: [ :each | WeakElementFixture number: each ].
+	defers every WeakElementFixture. Before its afterWalk no marker was sent deepCopyIn: — none is
+	a key of the map —, and the walk recorded each place exactly, { copy. role. referent. extra }:
+	a slot by its number, a member by its count, a key with the value stored under it and a value
+	with the key it is stored under, the entry whose key and value are both deferred with each
+	other as stored. Its afterWalk then puts each copy in its place, and its deep copy equals the
+	one DeepCopies makes, which defers nothing."
+	| markers root plain walk records copy expected extended |
+	markers := (1 to: 13) asArray collect: [ :each | WeakElementFixture number: each ].
 	root := self deferralGraphOf: markers.
 	plain := DeepCopies new.
 	plain walk: root.
@@ -264,16 +285,82 @@ DeepCopyTest >> testADeferringExtensionPutsEachDeferredReferentInItsPlace [
 	self assertDeferralCopy: root deepCopy of: markers.
 	walk := DeepCopyDeferringFixture new.
 	walk walk: root.
+	self deny: (markers anySatisfy: [ :each | walk includesKey: each ]).
 	records := walk deferred.
-	self assert: (records allSatisfy: [ :each | each size = 4 ]).
-	self
-		assert: #(#key #member #slot #value)
-		equals: ((records collect: [ :each | each at: 2 ]) asSet asSortedCollection: [ :a :b | a <= b ]) asArray.
-	self assert: (records anySatisfy: [ :each | (each at: 2) == #member and: [ (each at: 4) = 3 ] ]).
-	self assert: (records allSatisfy: [ :each | markers includes: (each at: 3) ]).
+	copy := walk result.
+	expected := OrderedCollection new.
+	expected
+		add: { copy at: 1. #slot. markers at: 1. 1 };
+		add: { copy at: 1. #slot. markers at: 2. 2 };
+		add: { copy at: 2. #member. markers at: 3. 1 };
+		add: { copy at: 3. #member. markers at: 4. 3 };
+		add: { copy at: 4. #key. markers at: 5. 10 };
+		add: { copy at: 4. #value. markers at: 6. #k };
+		add: { copy at: 5. #value. markers at: 7. #x };
+		add: { copy at: 6. #member. markers at: 8. 1 };
+		add: { copy at: 8. #member. markers at: 9. 1 };
+		add: { copy at: 9. #key. markers at: 10. 11 };
+		add: { copy at: 10. #key. markers at: 11. 12 };
+		add: { copy at: 11. #key. markers at: 12. markers at: 13 };
+		add: { copy at: 11. #value. markers at: 13. markers at: 12 }.
+	1 to: 13 do: [ :index | expected add: { copy at: 7. #slot. markers at: index. index } ].
+	self assert: expected size equals: records size.
+	expected do: [ :each |
+		self assert: (records anySatisfy: [ :record |
+			record size = 4
+				and: [ (record at: 1) == (each at: 1)
+				and: [ (record at: 2) == (each at: 2)
+				and: [ (record at: 3) == (each at: 3)
+				and: [ (record at: 4) == (each at: 4) or: [ (record at: 4) = (each at: 4) ] ] ] ] ] ]) ].
 	walk afterWalk.
 	self assertDeferralCopy: walk result of: markers.
 	extended := DeepCopyDeferringFixture deepCopyOf: root.
 	self assertDeferralCopy: extended of: markers
 ]
 
+{ #category : #tests }
+DeepCopyTest >> testProcessLocalAndDynamicVariablesAreThemselves [
+	"A ProcessLocal and a DynamicBinding are variables whose identity is their meaning: deepCopy
+	answers them as themselves (D180), so a process's value of one is found through the copy — the
+	cell of a class-side local variable, Exception's Tags, included."
+	| local previous binding |
+	local := (Exception classVariableBindingAt: #Tags) at: 2.
+	previous := local value.
+	[
+		local value: 42.
+		self assert: 42 equals: ((Array with: local) deepCopy first) value.
+		self assert: local deepCopy == local ]
+		ensure: [ local value: previous ].
+	self assert: (ProcessLocal default: 3) deepCopy value equals: 3.
+	binding := DynamicBinding default: 4.
+	binding value: 5 during: [
+		self assert: 5 equals: ((Array with: binding) deepCopy first) value ]
+]
+
+{ #category : #tests }
+DeepCopyTest >> testABagCountingByIdentityKeepsCountingByIdentity [
+	"Bag >> deepCopyInto: keeps the counts in a dictionary of its counts' class: a Bag subclass
+	counting by identity (DeepCopyIdentityBag) that holds two equal but distinct collections still
+	counts two elements in its deep copy."
+	| bag copy |
+	bag := DeepCopyIdentityBag new.
+	bag add: (OrderedCollection with: 1); add: (OrderedCollection with: 1).
+	self assert: 2 equals: bag distinctElements.
+	copy := bag deepCopy.
+	self assert: 2 equals: copy size.
+	self assert: 2 equals: copy distinctElements.
+	self assert: IdentityDictionary equals: (Behavior classOf: (copy instVarNamed: 'counts'))
+]
+
+{ #category : #tests }
+DeepCopyTest >> testASubclasssOwnSlotsOfARebuiltCollectionAreCopied [
+	"A Set subclass's own named slot (DeepCopyNotedSet) is copied as a slot when the Set is rebuilt
+	from its members' copies, not left aliased to the original's object."
+	| set copy |
+	set := DeepCopyNotedSet new.
+	set add: 3; note: (OrderedCollection with: 1).
+	copy := set deepCopy.
+	self assert: (copy includes: 3).
+	self deny: copy note == set note.
+	self assert: #(1) equals: copy note asArray
+]

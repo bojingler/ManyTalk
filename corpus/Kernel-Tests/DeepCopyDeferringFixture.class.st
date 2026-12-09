@@ -4,7 +4,9 @@ the walk meets (defersCopyOf:), which then stays as itself in its place, and in 
 each deferred referent (deepCopyIn:, so that one referent deferred in several places gets one copy)
 and puts the copy in the place its record names: a slot by its number, a member by its count, a key
 with the value stored under it, a value under the key it is stored under (DeepCopies' class
-comment). The deep copy it answers must equal the one DeepCopies makes."
+comment) — an extra that is itself a deferred referent, the other half of an entry whose key and
+value are both deferred, mapped to its copy too. The deep copy it answers must equal the one
+DeepCopies makes."
 Class {
 	#name : #DeepCopyDeferringFixture,
 	#superclass : #DeepCopies,
@@ -25,6 +27,14 @@ DeepCopyDeferringFixture >> afterWalk [
 ]
 
 { #category : #private }
+DeepCopyDeferringFixture >> replacementOf: anObject [
+	"anObject's copy when the walk deferred it (a referent of a record), else anObject itself."
+	^ (self deferred anySatisfy: [ :record | (record at: 3) == anObject ])
+		ifTrue: [ anObject deepCopyIn: self ]
+		ifFalse: [ anObject ]
+]
+
+{ #category : #private }
 DeepCopyDeferringFixture >> replace: aRecord [
 	"Put the copy of aRecord's referent where aRecord says the walk kept the referent itself."
 	| copy role referent extra replacement |
@@ -40,10 +50,10 @@ DeepCopyDeferringFixture >> replace: aRecord [
 		^ self ].
 	role == #key ifTrue: [
 		copy removeKey: referent.
-		copy at: replacement put: extra.
+		copy at: replacement put: (self replacementOf: extra).
 		^ self ].
 	role == #value ifTrue: [
-		copy at: extra put: replacement.
+		copy at: (self replacementOf: extra) put: replacement.
 		^ self ].
 	self error: 'a deferred record of an unknown role'
 ]

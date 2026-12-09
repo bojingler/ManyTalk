@@ -675,9 +675,10 @@ SharedCopyTest >> testSharingAndCyclesAcrossTheOwnedAndTheSharedObjects [
 { #category : #'tests - deepCopy' }
 SharedCopyTest >> testTheDeepCopyIsAllocatedWhereTheCallerAllocates [
 	"D180, §4.12.2: the copies go where the result goes — the caller's own region by default, the
-	region allocateDuring: selects otherwise, a shared one included, where the walk runs inside one
-	transaction from the start —, each a new object. An owned root's graph cannot be copied into a
-	shared region: the walk's map, allocated there, would hold the root (BoundaryViolation)."
+	region allocateDuring: selects otherwise: a shared one, where the walk runs inside one
+	transaction from the start, or an owned one, where an owned graph needs none —, each a new
+	object. A documented limit: an owned root's graph cannot be copied into a shared region, the
+	walk's map, allocated there, would hold the root (BoundaryViolation)."
 	| shared other root owned own selected placed |
 	shared := SharedRegion create allocateDuring: [
 		OrderedCollection with: (OrderedCollection with: 1) ].
@@ -696,7 +697,7 @@ SharedCopyTest >> testTheDeepCopyIsAllocatedWhereTheCallerAllocates [
 	self assert: #(1) equals: (Transaction atomic: [ selected first asArray ]).
 	owned := OwnedRegion create.
 	placed := owned allocateDuring: [ (Array with: (OrderedCollection with: 2)) deepCopy ].
-	self assert: 4 equals: (self arrivalsAt: #atomicEntered).
+	self assert: 3 equals: (self arrivalsAt: #atomicEntered).
 	self deny: placed basicIsShared.
 	self assert: #(2) equals: placed first asArray.
 	self
@@ -707,12 +708,14 @@ SharedCopyTest >> testTheDeepCopyIsAllocatedWhereTheCallerAllocates [
 { #category : #'tests - deepCopy' }
 SharedCopyTest >> testAClassesOwnDeepCopyMeetsTheTransactionsEffectGate [
 	"D180's consequence: a class's own deepCopyInto: (SharedCopyEffectFixture's starts a future)
-	runs outside any transaction for an owned object, and inside the walk's one transaction for a
-	shared one, where the future's creation is refused before effect (§16.6) and the refusal
-	arrives at the caller as its reconstruction, a TransactionEffectError."
+	runs outside any transaction for an owned object — under an owned region's allocateDuring: too
+	—, and inside the walk's one transaction for a shared one, where the future's creation is
+	refused before effect (§16.6) and the refusal arrives at the caller as its reconstruction, a
+	TransactionEffectError."
 	| owned shared |
 	owned := SharedCopyEffectFixture new.
 	self assert: 42 equals: owned deepCopy answer.
+	self assert: 42 equals: (OwnedRegion create allocateDuring: [ SharedCopyEffectFixture new deepCopy ]) answer.
 	shared := SharedRegion create allocateDuring: [ SharedCopyEffectFixture new ].
 	self should: [ shared deepCopy ] raise: TransactionEffectError.
 	self should: [ (Array with: shared) deepCopy ] raise: TransactionEffectError

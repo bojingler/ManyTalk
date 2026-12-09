@@ -121,11 +121,14 @@ HashedCollection >> postCopy [
 { #category : #copying }
 HashedCollection >> deepCopyInto: copies [
 	"A new collection recorded in copies before my members are visited, holding their deep
-	copies, each placed by its own hash (a copied identity object hashes as itself, D174 (3))."
+	copies, each placed by its own hash (a copied identity object hashes as itself, D174 (3)),
+	each asked of copies (deepCopyMembersInto:in:). A subclass's own named slots are copied as
+	slots (deepCopyNamedSlotsAfter:in:)."
 	| copy |
 	copy := self shallowCopy.
 	copies at: self put: copy.
 	copy setCapacity: array size.
+	copy deepCopyNamedSlotsAfter: HashedCollection in: copies.
 	self deepCopyMembersInto: copy in: copies.
 	^ copy
 ]

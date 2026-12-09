@@ -128,6 +128,16 @@ IdentityObject >> deepCopySlotsIn: copies [
 				put: (copies copyOf: (self basicAt: index) inSlot: named + index of: self) ] ]
 ]
 
+{ #category : #copying }
+IdentityObject >> deepCopyNamedSlotsAfter: aClass in: copies [
+	"Replace each of my named slots past aClass's by what copies answers for the object it holds
+	(DeepCopies >> copyOf:inSlot:of:), numbered as deepCopySlotsIn: numbers them: the slots a
+	subclass of aClass adds, when aClass rebuilds its own state in its deepCopyInto: (the hashed
+	collections, the weak ones, Bag) rather than copying it slot by slot. Sent to a copy."
+	aClass instSize + 1 to: self class instSize do: [ :index |
+		self instVarAt: index put: (copies copyOf: (self instVarAt: index) inSlot: index of: self) ]
+]
+
 { #category : #accessing }
 IdentityObject >> objectId [
 	"My stable numeric object ID (spec §2.1; ADR-001; ADR-021 D.3): a 48-bit Integer unique

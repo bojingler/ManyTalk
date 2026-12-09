@@ -351,6 +351,7 @@ WeakIdentityKeyDictionary >> deepCopyInto: copies [
 	copy := self shallowCopy.
 	copies at: self put: copy.
 	copy setCapacity: slots size.
+	copy deepCopyNamedSlotsAfter: WeakIdentityKeyDictionary in: copies.
 	self keysAndValuesDo: [ :key :value | copies copyOfKey: key value: value into: copy ].
 	^ copy
 ]

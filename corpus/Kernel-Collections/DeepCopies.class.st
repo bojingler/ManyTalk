@@ -11,11 +11,13 @@ to read such an object (ensureTransaction), the walk outside is abandoned — it
 nothing else was written — and the whole deep copy is walked again from the receiver inside one
 Transaction atomic:, with a new map for each attempt, so that every read of the graph belongs to
 that transaction. Inside the caller's transaction the walk runs in it from the start (flattened
-nesting, §18.1), and so it does while allocateDuring: selects a region. The copies, and I, are
+nesting, §18.1), and so it does while allocateDuring: selects a shared region, where I am
+allocated too and may not hold the block that abandons a walk outside. The copies, and I, are
 allocated where the caller allocates (§4.12.2): the attempt's allocations outlive its commit there.
-So under a shared region's allocateDuring: a graph holding the caller's own objects cannot be
-copied: I, and a shallow copy until its slots are replaced, would hold them (BoundaryViolation,
-§4.14.5), as a copy of such an object fails there.
+
+A limit: aSharedRegion allocateDuring: [ anOwnedGraph deepCopy ] raises BoundaryViolation. A graph
+holding the caller's own objects cannot be copied into a shared region: I, and a shallow copy until
+its slots are replaced, would hold them (§4.14.5), as a copy of such an object fails there.
 
 The walk reaches a referent only by sending it deepCopyIn: — which decides, for the referent's own
 class, whether it is copied (IdentityObject >> deepCopyIn:) — and writes nothing but its copies and
@@ -47,18 +49,18 @@ Class {
 DeepCopies class >> deepCopyOf: anObject [
 	"anObject's deep copy, one moment's state (D180): walked outside any transaction while it reads
 	only what no other execution writes, else walked again inside one Transaction atomic:; in place
-	inside the caller's transaction. While allocateDuring: selects a region (AllocationDomain
-	current) the walk runs inside one transaction from the start: its map is allocated there too,
-	and a shared region's object may not hold the block that abandons a walk outside
-	(BoundaryViolation). afterWalk runs once, with the map of the walk that answers, when that walk
-	is complete."
+	inside the caller's transaction. While allocateDuring: selects a shared region the walk runs
+	inside one transaction from the start: the map, allocated there too (basicIsShared), may not
+	hold the block that abandons a walk outside (BoundaryViolation). afterWalk runs once, with the
+	map of the walk that answers, when that walk is complete."
 	| inside |
-	(Transaction isActive or: [ AllocationDomain current notNil ]) ifFalse: [
+	Transaction isActive ifFalse: [
 		| outside |
 		outside := self new.
-		(outside walkOutside: anObject) ifTrue: [
-			outside afterWalk.
-			^ outside result ] ].
+		outside basicIsShared ifFalse: [
+			(outside walkOutside: anObject) ifTrue: [
+				outside afterWalk.
+				^ outside result ] ] ].
 	inside := Transaction atomic: [ self new walk: anObject; yourself ].
 	inside afterWalk.
 	^ inside result

@@ -186,6 +186,7 @@ WeakIdentitySet >> deepCopyInto: copies [
 	copy := self shallowCopy.
 	copies at: self put: copy.
 	copy setCapacity: slots size.
+	copy deepCopyNamedSlotsAfter: WeakIdentitySet in: copies.
 	self do: [ :each | copy add: (copies copyOfMember: each of: copy) ].
 	^ copy
 ]
