@@ -7,6 +7,28 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-09
+
+ManyTalk 0.8.1, a patch release of the 0.8 series (the administrator's decision D181): main since
+0.8.0, below. Under the parallel executor the JIT's quantum is about as long in time as the
+interpreter's (slices WS-J6 and WS-J6b), and the JIT-on arm meets the three §34.4 checks, which
+still bind with the JIT off (D172): G.5 9.15× against 8×, Q.2 8.60× against 7× and D38's row 3.43×
+against 2.5× in WS-P15's column on main. Round L's first library slices (D174 to D176) bring the
+library audit's L1a and L1c protocol — objects, reflection, exceptions, numbers, collections,
+strings and streams —, `ScaledDecimal` and its literal (`1.50s2`; the specification's §1.8.4
+revised), `Random`, `Point`, `Bag`, `SortedCollection` and `Stack`. `copy` and `deepCopy` read a
+shared object's state in one moment, and `deepCopy` copies what the caller may read into the
+region its result goes to (D178, D180). The size audit's fixes (WS-K70's findings; slices WS-K69,
+WS-K71, WS-K74 and WS-K76 to WS-K78; D179) keep Level 0's predictor, a transaction's read set and
+undo log, the globals' lookups and walks, the test runner and the Tonel reader correct and linear
+at application size (30 000 classes). The JIT, Level 0's two forms and the collector are 0.8.0's.
+For macOS on Apple Silicon and Windows 11 on x86_64, with image format 1, bytecode 2 and runtime
+layout 10 as in 0.8.0. Built with rustc 1.99.1 (58cf8f9c3 2026-10-13) on both platforms; the
+archives `manytalk-0.8.1-macos-arm64.tar.gz` and `manytalk-0.8.1-windows-x86_64.zip`, which
+replace 0.8.0's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
+`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents,
+each with its SHA-256 beside it.
+
 ### Added
 
 - **The everyday object, reflection, exception and number protocol of the library audit's L1a
@@ -457,6 +479,41 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   at every write, so the log and its rollback grew by every write. The same exact index backs its
   filter, behind the same spill of 8 entries (WS-K74): untimed, colliding writes cost fewer of the
   program's instructions than before WS-K71, neighbouring ones what they cost with it.
+
+### Known limits
+
+- **The §34.4 checks bind with the JIT off, D38's at 2.5× for the 0.8 series** (D172, still in
+  force; D181): the JIT-on readings stand beside them as data; a later release is back at 5×
+  unless decided again.
+- **A parallel callback costs more with the JIT** (ADR-036 E.6; D172, still in force): about
+  0.1 µs more an invocation, 1.2 to 1.3 times the JIT off's; the entry into compiled code and
+  the exit, each invocation or element, are unchanged by WS-J6.
+- **The JIT's longer quantum** (WS-J6): under `--jit on`, code that runs interpreted, is bound by
+  calls into the runtime, or runs compiled inside an attempt gets a quantum up to 8 times longer
+  in time (about 58–75 µs against 7.3 µs outside an attempt).
+- **A deep copy into a shared region** (WS-K75): `aSharedRegion allocateDuring: [ anOwnedGraph
+  deepCopy ]` raises `BoundaryViolation`, the walk's map and a shallow copy in the shared region
+  holding the caller's objects.
+- **A copy that reads a shared object behaves as a transaction** (WS-K72, WS-K75): it may retry
+  without bound (no serial mode); an exception escaping it arrives reconstructed and not
+  resumable (a `TransactionFailure` when its class declares no escape schema); a `Notification`
+  or `Warning` stays inside; a `postCopy` may run more than once, and a `deepCopyInto:` runs where
+  I/O, actor requests and futures are refused.
+- **The selector index is not kept from change notifications** (WS-K76, deferred to the next
+  release): a walk that meets an edit ends inexact (the size audit's F16, second half); the live
+  compiler's global lookups still scan (F21).
+- **The size audit's other findings** (D179): after 0.8.1 the JIT's code budget (F9: today's
+  suite overflows the 64 MiB region once), loading code at run time (F20) and Level 0's tables
+  (F3 to F5); at the 0.9 boundary Symbol interning (F8) and the method cache with hashed method
+  dictionaries (F6), both changing the image format.
+- **Rebinding a global the runtime looks up by name stops the VM** (found by WS-K76's review, as
+  in 0.8.0): `Smalltalk at: #TransactionEffectError put: 3`, or at another class the runtime
+  raises or creates by its global name, ends the next use with a fatal error naming the class as
+  missing.
+- 0.8.0's limits that still hold, as they were: what the JIT leaves to the interpreter, the rows
+  the JIT reads slower, what the JIT's gates leave, and the method cache. 0.8.0's limits on G.5's
+  JIT-on reading (WS-J6) and on Level 0's predictor following the image's layout (WS-K69) are
+  lifted.
 
 ## [0.8.0] - 2026-12-07
 

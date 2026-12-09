@@ -10,8 +10,9 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.8.0** (2026-12-07), the JIT's release (D173), is the current release and the one
-supported series (D45).
+**ManyTalk 0.8.1** (2026-12-09), a patch release of the 0.8 series (D181), is the current release
+once both release gates pass and the administrator accepts it; 0.8.0 (2026-12-07) was the JIT's
+release (D173). The 0.8 series is the one supported series (D45).
 - **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 1,
   bytecode 2, runtime layout 10.
 - **The JIT** ([ADR-036](adr/ADR-036-jit.md)): on by default wherever the parallel executor runs
@@ -139,7 +140,7 @@ supported series (D45).
   the reference executor, one worker, and how an entry of one's own gets more workers or the JIT
   (WS-CC4, D170).
 
-**On `main` since 0.8.0** (the CHANGELOG's `[Unreleased]`):
+**Released in 0.8.1** (the CHANGELOG's `[0.8.1]` has each):
 - **The parallel quantum under the JIT** (WS-J6): outside a transaction's attempt, a quantum is
   8 times the scheduler's steps while the JIT is on, about as long in time for compiled code. G.5
   at 15 workers with the JIT on reads 10.06× and 9.92× at the two layouts against 0.8.0's 7.39×
@@ -192,23 +193,31 @@ supported series (D45).
   region's object is taken inside `Transaction atomic:` (its `deepCopy` since WS-K75 below).
   `SharedDictionary copy` answers a `Dictionary` snapshot; the other `Kernel-Shared` facilities
   refuse `copy`. An owned object's copy is as before.
-- **`deepCopy` copies a structured child's own objects** (WS-K73): its test asks what the caller
-  may write — owned regions, fresh storage, a write lease covering the object whole — instead of
-  domain ownership, which a `TaskScope` fork or a parallel collection's callback never has over
-  its own allocations (D174 (3) read as "may write"; replaced by WS-K75). D177 amends D174 (3)
-  for the TESSERA branch's stand-ins.
 - **`deepCopy` copies what it may read, in one moment** (WS-K75; D180): every object of a region the
   walk reaches — the caller's, a lent region's, region 0's, a shared region's — is copied into the
   caller's allocation domain, and once the walk is about to read an object another execution may
   write, the whole graph is read again inside one `Transaction atomic:` (`DeepCopies`); an object
   the caller may not read fails the copy as its read does. `Smalltalk`, `Transcript`, `Processor`,
   `DynamicBinding` and `ProcessLocal` opt out as facilities. The snapshot path of WS-K72 and
-  WS-K73's ownership test are gone.
+  WS-K73's ownership test, never released, are gone.
 - **The size-sensitivity audit** (WS-K70; [size-sensitivity-audit.md](size-sensitivity-audit.md)):
   every hashed table, hard limit, size-driven threshold, order and seed, with their headroom at
   Pharo size (10 000 classes) and at application size (30 000 classes, 300 000 methods), forcing
   tests and a size sweep (`tools/size_sweep.py`). Twenty findings; the one runtime fault, F1, is
   WS-K71's fix. An image of 30 000 classes builds in 4.5 s and its fixpoint holds.
+- **The globals and the class list at size** (WS-K76; the size audit's F7 and F17): the globals
+  table is searched by binary search, `at:ifAbsent:` makes one lookup, and `allClasses`,
+  `classNamed:` and the bound classes answer from primitives over a list kept per code epoch. At
+  application size `allClasses` takes 1 ms where it took 2.4 s, `sendersOf:` 2.9 s where it took
+  37 s. A key not completed is refused, and a completed copy of a name binds the interned Symbol.
+- **The test runner at size** (WS-K77; F19, F10): a settled test's children are cancelled, a
+  leftover still alive after the grace ends its session and the next tests run in a fresh one; a
+  test that fails beside an earlier test's live leftover is rerun once, both runs reported. The
+  step budget counts the test's own processes, and the budget, the default limit and the grace
+  scale with the image (30.7 times at application size), slow tests reported. At application size
+  each leg ends with 1 error where main's runner had 74.
+- **The Tonel reader counts a class file's lines in one pass** (WS-K78; F18): a class of 20 000
+  methods builds in 0.4 to 0.6 s instead of 10 to 13 s, 200 000 in 1.2 s; images are unchanged.
 - **The JIT column on main** (WS-P15; `RESULTS.md`): main's JIT-on arm timed against 0.8.0's
   readings at both layouts. The three §34.4 checks hold with the JIT on: G.5 9.15× (8× asked),
   Q.2 8.60× (7×), D38 3.43× (2.5×); the soak's common tests take 0.84 of 0.8.0's time. Of 720
@@ -329,21 +338,26 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 Each is recorded in the documents for the stream that next works there:
 - **The size audit's slices** ([size-sensitivity-audit.md](size-sensitivity-audit.md), section
-  9, in its priority order; the administrator, 2026-12-08: test runs are not to be trusted to find
-  size edge cases, and applications will add many classes and methods):
-  - the selector index kept from the change notifications (F16's second half; M), so that no
-    walk ends inexact after `walkAttempts` (WS-K76 made the globals' lookups and the walks
-    linear, F7 and F17, and left this for the next release);
+  9; the administrator, 2026-12-08: test runs are not to be trusted to find size edge cases, and
+  applications will add many classes and methods), in D179's order after 0.8.1:
   - the JIT's budget at size (F9; M or more): today's suite already flushes the 64 MiB once, and
     past it the JIT runs slower than the interpreter;
-  - the test runner at size (F19, F10; M): a timed-out test's leftover processes run into later
-    tests and fail them, and fixed budgets fail tests whose work grows with the image;
-  - the Tonel parser's line numbers (F18; S), quadratic in a class file's size;
   - loading code at run time (F20; M): 10 000 classes into an application-size image take 137 s;
-  - Symbol interning (F8; L, image format) and the method cache with hashed method dictionaries
-    (F6; L, object layout and image format), each with its ADR;
+    with it the live compiler's global lookups, which still scan the table, and its copy of every
+    global's name for each compilation (F21; M);
+  - the selector index kept from the change notifications (F16's second half; M), so that no
+    walk ends inexact after `walkAttempts`;
   - Level 0's tables sized from the image (F3 to F5; M);
-  - the suite under varied salts (S), for tests that pass by a lucky identity order.
+  - the suite under varied salts (S), for tests that pass by a lucky identity order;
+  - at the 0.9 boundary, each with its ADR: Symbol interning (F8; L, image format) and the method
+    cache with hashed method dictionaries (F6; L, object layout and image format).
+- **A global the runtime looks up by name** (found by WS-K76's review; 0.8.1's known limits):
+  rebinding one, `Smalltalk at: #TransactionEffectError put: 3` say, stops the VM at its next use
+  with a fatal error. The runtime's well-known classes want a binding of their own, or a refusal
+  to rebind them.
+- **A deep copy into a shared region** (WS-K75; 0.8.1's known limits): `aSharedRegion
+  allocateDuring: [ anOwnedGraph deepCopy ]` raises `BoundaryViolation`, since the walk's map and
+  the shallow copies would hold the caller's objects from the shared region.
 - **The witness datum filter:** a candidate's witness log deduplicates its datums through a 64-way
   direct-mapped filter keyed on the object's address and the datum (`tm::WitnessEntry::way`), the
   pattern WS-K71 replaced in the read set. A candidate that re-scans more than 64 locations takes
@@ -401,10 +415,9 @@ Each is recorded in the documents for the stream that next works there:
 - **The checks' arm:** with WS-J6, G.5 reads at least 8× with the JIT on, and WS-P15 read all
   three checks met on main with the JIT on at both layouts (G.5 9.15×, Q.2 8.60×, D38 3.43×);
   whether the §34.4 checks bind the shipped arm again, as D172 foresaw, is the administrator's
-  decision.
-- **The size audit's slices:** which of section 9's slices to schedule, and when, is the
-  administrator's call.
-- **The next release:** its timing is the administrator's call.
+  decision; until then 0.8.1's gates bind with the JIT off (D172, D181).
+- **0.8.1's acceptance:** the release is tagged once both release gates pass and the
+  administrator accepts it (D181).
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
 - **The decision queue:** no question in it is open. Its thirteen items are decided

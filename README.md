@@ -15,7 +15,7 @@ coverage in a conformance matrix.
 
 ## Status
 
-**ManyTalk 0.8.1** (2026-12-XX) is the current release, for macOS on Apple Silicon and Windows 11
+**ManyTalk 0.8.1** (2026-12-09) is the current release, for macOS on Apple Silicon and Windows 11
 on x86_64. It implements the reference language, stages 1 to 6 of the specification, under both
 executors, and compiles to machine code under the parallel executor (`--parallel`, `--workers N`),
 where a baseline JIT is on by default (`--jit off` the opt-out); the reference executor, every
@@ -35,7 +35,7 @@ with a test: see the
 | 0.6 | 2026-11-26 | The frozen code region; the MCP commands as a preview |
 | 0.7 | 2026-11-29 | [Claude Code with a running image](docs/claude-code.md), the MCP commands released |
 | 0.8 | 2026-12-07 | A baseline JIT under the parallel executor ([ADR-036](docs/adr/ADR-036-jit.md)) |
-| 0.8.1 | 2026-12-XX | The kernel library's first round (`ScaledDecimal`, `Bag`, `SortedCollection`, `Random`, `Point`); the size audit's fixes |
+| 0.8.1 | 2026-12-09 | The kernel library's first round (`ScaledDecimal`, `Bag`, `SortedCollection`, `Random`, `Point`); the size audit's fixes |
 
 Each release's changes and known limits are in the [CHANGELOG](CHANGELOG.md), what comes next is in
 the [roadmap](docs/roadmap.md), the administrator's decisions are in
