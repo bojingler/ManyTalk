@@ -25,7 +25,9 @@ value part together, once nothing but ephemerons' value parts reaches its key â€
 entries of WeakIdentityKeyDictionary, under the same strong holds (D.1). WeakArray and Ephemeron
 take no subclass in M8.
 
-SnapshotCopies (slice WS-K72, D178) is the IdentityDictionary of a deep copy that a class's own
-deepCopyInto: makes over a shared receiver's snapshot (IdentityObject >> deepCopyOfSnapshot): the
-snapshot's copy is recorded for the receiver too."
+DeepCopies (slice WS-K75, the administrator's decision D180; SnapshotCopies, slice WS-K72, before
+it) is the IdentityDictionary of one deep copy and its walk: outside any transaction while the walk
+reads only what no other execution writes, else again from the start inside one Transaction
+atomic:, so that the copy is one moment's state; walk:, afterWalk and defersCopyOf: are the parts a
+class extension may redefine."
 Package { #name : #'Kernel-Collections', #requires : [ #'Kernel-Numbers' ] }

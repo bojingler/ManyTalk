@@ -30,7 +30,8 @@ refused inside a transaction before effect with TransactionEffectError (§16.6).
 
 The listener registry (addListener:) stays for in-image listeners: it admits SafeCallables only
 (it is shared storage, ADR-011 E.3) and invokes them synchronously in the writing process before
-the text goes to the service."
+the text goes to the service. A facility of the system, I am my own deep copy (deepCopyInto:,
+deepCopiesBySnapshot; D180)."
 Class {
 	#name : #TranscriptStream,
 	#superclass : #IdentityObject,
@@ -220,4 +221,18 @@ TranscriptStream >> space [
 { #category : #printing }
 TranscriptStream >> printOn: aStream [
 	aStream nextPutAll: 'Transcript'
+]
+
+{ #category : #copying }
+TranscriptStream >> deepCopyInto: copies [
+	"The global Transcript, a facility of the system whose identity is its meaning: my own deep copy
+	(D180), as the protocol objects and the Kernel-Shared facilities are."
+	^ self
+]
+
+{ #category : #copying }
+TranscriptStream >> deepCopiesBySnapshot [
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
+	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
+	^ false
 ]

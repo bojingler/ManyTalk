@@ -30,7 +30,9 @@ An application's build (manytalk build --project; ADR-035 B.7, the administrator
 question 5 (a); slice WS-AP1) runs bootstrapExcept: instead of bootstrap: the same steps over the
 kernel's classes alone, found by a walk of the hierarchy that stops at the application's classes,
 compared by identity, so that no message is sent to one in the privileged boot process; the
-build's load step initialises them afterwards in ordinary processes."
+build's load step initialises them afterwards in ordinary processes.
+
+A facility of the system, I am my own deep copy (deepCopyInto:, deepCopiesBySnapshot; D180)."
 Class {
 	#name : #SystemDictionary,
 	#superclass : #IdentityObject,
@@ -322,4 +324,18 @@ SystemDictionary >> privateRemoveKey: aSymbol [
 	<primitive: #globalRemove>
 	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primRemoveKey: aSymbol ].
 	^ KeyNotFound signalFor: aSymbol
+]
+
+{ #category : #copying }
+SystemDictionary >> deepCopyInto: copies [
+	"The global Smalltalk, a facility of the system whose identity is its meaning: my own deep copy
+	(D180), as the protocol objects and the Kernel-Shared facilities are."
+	^ self
+]
+
+{ #category : #copying }
+SystemDictionary >> deepCopiesBySnapshot [
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
+	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
+	^ false
 ]

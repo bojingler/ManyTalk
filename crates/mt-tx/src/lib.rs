@@ -281,10 +281,9 @@ mod tests {
         // Slice WS-MV6 (ADR-017's amendment "an actor's protocol"):
         // `actorMessageSelector`, the turn's selector read before its method runs (transactional,
         // as an immutable read; a turn never begins inside an attempt). Slice WS-L1a (D174 (3)):
-        // `objectIsOwned`, `deepCopy`'s test of the caller's ownership — since slice WS-K73 of
-        // what the caller holds as its own, by ownership, fresh storage or a write lease of its
-        // context, a read of its write cache and the tables that never waits nor records a
-        // verdict, transactional still —, `exceptionEnclosingSelectors`, `isNested`'s walk of
+        // `objectIsOwned`, `deepCopy`'s test of the caller's ownership — since slice WS-K75
+        // `objectIsInRegion` in its row, whether the receiver is an object of a region, a header
+        // read (D180), transactional still —, `exceptionEnclosingSelectors`, `isNested`'s walk of
         // the handler frames, and `exceptionResumeEvaluating`, `resignalAs:`'s resumption
         // (transactional). Slice WS-K72 (D178): `objectIsShared`, the test of `copy` and
         // `deepCopy` for a receiver another execution may write (transactional, as an immutable

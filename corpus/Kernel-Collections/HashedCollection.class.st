@@ -135,27 +135,3 @@ HashedCollection >> deepCopyMembersInto: aCollection in: copies [
 	self subclassResponsibility
 ]
 
-{ #category : #copying }
-HashedCollection >> deepCopySnapshotIn: copies [
-	"I am a shared collection's snapshot (atomicCopy) or a part of one, my array my own (postCopy).
-	A shared collection holds no object of the caller's but a protocol object, which answers itself
-	(J.4, D174 (3)), so each member is mostly its own deep copy, and I am kept as I am. When one is
-	not — the shared receiver itself, whose copy I am, or what a class of its own answers —, I am
-	rebuilt from my members' deep copies, each placed by its own hash, as deepCopyInto: builds a
-	copy (slice WS-K72, D178) — and so I am when the caller does not own my array, the original's
-	kept by a subclass's postCopy that did not send super's (OrderedCollection >>
-	deepCopySnapshotIn:): the rebuilt one is a new array, nothing is written into the old one."
-	| source |
-	(array isOwnedByCaller and: [ self keepsMembersInDeepCopy: copies ]) ifTrue: [ ^ self ].
-	source := self shallowCopy.
-	self setCapacity: array size.
-	source deepCopyMembersInto: self in: copies
-]
-
-{ #category : #copying }
-HashedCollection >> keepsMembersInDeepCopy: copies [
-	"Whether each of my members is its own deep copy; deepCopyIn: records its answers, so a member
-	asked again is not copied again."
-	self do: [ :each | (each deepCopyIn: copies) == each ifFalse: [ ^ false ] ].
-	^ true
-]

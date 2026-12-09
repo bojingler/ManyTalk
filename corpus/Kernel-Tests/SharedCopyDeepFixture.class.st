@@ -1,8 +1,7 @@
-"Fixture of SharedCopyTest (slice WS-K72; D178): an OrderedCollection whose class defines a
-deepCopyInto: of its own, as an application class may — super's, then a mark on the copy —, so
-that a shared one's deep copy runs that method over its snapshot, taken in one transaction, rather
-than over the shared original, whose slots and array another execution may change between two
-reads (IdentityObject >> deepCopyOfSnapshot)."
+"Fixture of SharedCopyTest (slices WS-K72 and WS-K75; D178, D180): an OrderedCollection whose class
+defines a deepCopyInto: of its own, as an application class may — super's, then a mark on the copy
+—, so that a shared one's deep copy runs that method inside the walk's one transaction, where the
+original's slots and array are one moment's state."
 Class {
 	#name : #SharedCopyDeepFixture,
 	#superclass : #OrderedCollection,

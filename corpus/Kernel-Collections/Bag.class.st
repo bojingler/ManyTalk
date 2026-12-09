@@ -110,12 +110,3 @@ Bag >> postCopy [
 	counts := counts copy
 ]
 
-{ #category : #copying }
-Bag >> deepCopySnapshotIn: copies [
-	"My counts are my own, my postCopy copied them: adopted, deep-copied in place (slice WS-K72,
-	D178); copied first when the caller does not own them (OrderedCollection >>
-	deepCopySnapshotIn:)."
-	counts isOwnedByCaller ifFalse: [ counts := counts copy ].
-	counts deepCopyAdoptedIn: copies.
-	super deepCopySnapshotIn: copies
-]

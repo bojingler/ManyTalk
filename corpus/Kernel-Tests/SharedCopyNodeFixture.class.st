@@ -1,6 +1,7 @@
-"Fixture of SharedCopyTest (slice WS-K72; D178): a node whose postCopy copies its child and points
-the child's copy back at the copy, its parent — a back-pointer, from an object a postCopy made, to
-the snapshot a shared node's deep copy starts from (IdentityObject >> deepCopyOfSnapshot)."
+"Fixture of SharedCopyTest (slices WS-K72 and WS-K75; D178, D180): a node whose postCopy copies its
+child and points the child's copy back at the copy, its parent — a back-pointer copy keeps right;
+deepCopy runs no postCopy, and the child's copied parent slot finds the parent's deep copy in the
+walk's map."
 Class {
 	#name : #SharedCopyNodeFixture,
 	#superclass : #IdentityObject,

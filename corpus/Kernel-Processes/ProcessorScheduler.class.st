@@ -4,7 +4,8 @@
 the explicit cancellation point of §8.2 (ADR-011 A.1): a pending cancellation request is
 delivered there, running the ensure: blocks and terminating the process. Everything that
 schedules, parks or helps is runtime machinery behind the primitives; diagnostics about physical
-workers belong to RuntimeDiagnostics (§31), not here."
+workers belong to RuntimeDiagnostics (§31), not here. A facility of the system, I am my own deep
+copy (deepCopyInto:, deepCopiesBySnapshot; D180)."
 Class {
 	#name : #ProcessorScheduler,
 	#superclass : #IdentityObject,
@@ -38,4 +39,18 @@ ProcessorScheduler >> checkCancellation [
 { #category : #printing }
 ProcessorScheduler >> printOn: aStream [
 	aStream nextPutAll: 'Processor'
+]
+
+{ #category : #copying }
+ProcessorScheduler >> deepCopyInto: copies [
+	"The global Processor, a facility of the system whose identity is its meaning: my own deep copy
+	(D180), as the protocol objects and the Kernel-Shared facilities are."
+	^ self
+]
+
+{ #category : #copying }
+ProcessorScheduler >> deepCopiesBySnapshot [
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
+	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
+	^ false
 ]

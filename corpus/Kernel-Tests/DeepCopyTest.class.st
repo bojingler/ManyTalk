@@ -1,17 +1,17 @@
-"deepCopy's pins (D174 (3); slice WS-L1a, its review's should-fix items 1 and 4). The hashed
-collections are rebuilt from the deep copies of their members, each placed by its own hash:
-Set, Dictionary, IdentitySet, IdentityDictionary, WeakIdentitySet and WeakIdentityKeyDictionary,
-keyed by identity-hashed objects (WeakElementFixture), whose copies hash apart from them — a
-lookup in the copy finds every copied key and no original one, and the entries survive a
-collection, the copied keys held by the copied Array beside them. The referents the caller does
-not own are answered as themselves: a region-0 instance, an object of a shared region, a
-SharedReference and a Future, the last two also as receivers (protocol objects). Inside a
-transaction an object the attempt allocated is the caller's and copied; a deep copy made in an
-aborted attempt leaves no trace. Another process's objects are out of the caller's reach — the
-ownership rules give it only protocol objects that stand for them (a Process, an ActorReference,
-a Future), which deepCopy answers as themselves — so no test holds one. OwnedByCallerTest runs
-these cases under TestRunner isolated, each the fork of a TaskScope, whose new objects are its own
-(slice WS-K73)."
+"deepCopy's pins (D174 (3) as D180 amends it; slice WS-L1a, its review's should-fix items 1 and 4;
+slice WS-K75). The hashed collections are rebuilt from the deep copies of their members, each
+placed by its own hash: Set, Dictionary, IdentitySet, IdentityDictionary, WeakIdentitySet and
+WeakIdentityKeyDictionary, keyed by identity-hashed objects (WeakElementFixture), whose copies hash
+apart from them — a lookup in the copy finds every copied key and no original one, and the entries
+survive a collection, the copied keys held by the copied Array beside them. Reading suffices
+(D180): a region-0 object and a shared region's object a copied Array holds are copied too, into
+the caller's allocation domain, the walk entering one transaction. Answered as themselves, as
+referents and as receivers: values, read-only objects, classes, methods, blocks, the protocol
+objects (a SharedReference, a Future, a task scope's result), a Kernel-Shared facility and the
+system's facilities (Smalltalk, Transcript, Processor). Inside a transaction an object the attempt
+allocated is copied; a deep copy made in an aborted attempt leaves no trace. DeepCopyContextTest
+runs these cases under TestRunner isolated, each the fork of a TaskScope, and the deep copies of
+each kind of execution; SharedCopyTest the deep copies of shared graphs."
 Class {
 	#name : #DeepCopyTest,
 	#superclass : #TestCase,
@@ -104,28 +104,62 @@ DeepCopyTest >> testAWeakIdentityKeyDictionaryIsRebuiltFromItsCopiedEntries [
 	self assertDeepCopyOfDictionary: WeakIdentityKeyDictionary new
 ]
 
+{ #category : #support }
+DeepCopyTest >> arrivalsAt: aSymbol [
+	"How many times the checkpoint aSymbol was passed since the test began."
+	^ RuntimeDiagnostics checkpointTrace count: [ :each | each == aSymbol ]
+]
+
 { #category : #tests }
-DeepCopyTest >> testReferentsTheCallerDoesNotOwnAreThemselves [
-	"D174 (3): a region-0 instance (the Transcript's façade, and a WeakArray the boot phase made),
-	an object of a shared region, a SharedReference and a Future, referents of a copied Array, are
-	answered as themselves; the two protocol objects are their own deep copies as receivers too."
-	| shared reference future referents copy |
-	shared := SharedRegion create allocateDuring: [ OrderedCollection with: 1 ].
+DeepCopyTest >> testRegionZeroAndSharedReferentsAreCopied [
+	"D180: reading suffices. A region-0 WeakArray the boot made and an OrderedCollection of a shared
+	region, referents of an owned Array, are copied — the copies the caller's, no other execution's
+	to write, and independent of the originals —, the walk entering one transaction, since the
+	graph reaches objects another execution may write."
+	| zero shared copy |
+	zero := WeakElementFixture regionZeroArray.
+	shared := SharedRegion create allocateDuring: [ OrderedCollection with: 1 with: 2 ].
+	self assert: (zero basicIsShared and: [ shared basicIsShared ]).
+	copy := (Array with: zero with: shared) deepCopy.
+	self assert: 1 equals: (self arrivalsAt: #atomicEntered).
+	self deny: (copy at: 1) == zero.
+	self deny: (copy at: 2) == shared.
+	self assert: zero size equals: (copy at: 1) size.
+	self assert: #(1 2) equals: (copy at: 2) asArray.
+	self deny: ((copy at: 1) basicIsShared or: [ (copy at: 2) basicIsShared ]).
+	(copy at: 2) add: 3.
+	self assert: #(1 2) equals: shared asArray
+]
+
+{ #category : #tests }
+DeepCopyTest >> testProtocolObjectsAndFacilitiesAreThemselves [
+	"Answered as themselves, as referents of a copied Array and as receivers, and never read: a
+	SharedReference, a Future and a task scope's result (runtime-protected storage, basicIsInRegion
+	false), a block, a SharedDictionary facade and the system's facilities Smalltalk, Transcript and
+	Processor, region-0 objects whose classes answer them as their own deep copies (D180)."
+	| reference future result referents copy |
 	reference := SharedStorage size: 1 initial: nil.
 	future := [ 3 ] future.
-	referents := Array
-		with: Transcript
-		with: WeakElementFixture regionZeroArray
-		with: shared
-		with: reference
-		with: future.
-	self deny: ((referents copyFrom: 1 to: 3) anySatisfy: [ :each | each isOwnedByCaller ]).
+	result := TaskScope run: [ :scope | | forked | forked := scope fork: [ 4 ]. scope join. forked ].
+	referents := Array new: 8.
+	referents
+		at: 1 put: reference;
+		at: 2 put: future;
+		at: 3 put: result;
+		at: 4 put: [ 5 ];
+		at: 5 put: SharedDictionary new;
+		at: 6 put: Smalltalk;
+		at: 7 put: Transcript;
+		at: 8 put: Processor.
+	self deny: (reference basicIsInRegion or: [ result basicIsInRegion ]).
+	self assert: (Transcript basicIsInRegion and: [ Transcript basicIsShared ]).
 	copy := referents deepCopy.
 	self deny: copy == referents.
 	1 to: referents size do: [ :index | self assert: (copy at: index) == (referents at: index) ].
-	self assert: reference deepCopy == reference.
-	self assert: future deepCopy == future.
-	self assert: 3 equals: future value
+	referents do: [ :each | self assert: each deepCopy == each ].
+	self assert: 0 equals: (self arrivalsAt: #atomicEntered).
+	self assert: 3 equals: future value.
+	self assert: 4 equals: result value
 ]
 
 { #category : #tests }

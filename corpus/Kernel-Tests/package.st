@@ -198,18 +198,20 @@ dictionary, collect: with the same keys); CollectionProtocolTest and ValueSequen
 the derived protocol on both branches; StringProtocolTest (asNumber over every numeric literal,
 splitting, matching, formatting); ConcatenationTest (slice WS-K68's , on strings and byte arrays);
 and TextStreamTest (text streams as StringBuilders, D174 (6), and the new stream selectors).
-Slice WS-K73 adds OwnedByCallerTest, with the actor behaviour OwnedByCallerActorFixture and the
-indexed object with a named slot OwnedByCallerNode: isOwnedByCaller and deepCopy in a process,
-an attempt, a TaskScope fork, a parallel collection's callbacks, a transaction's family, an
-actor's turn and its fork, under write and read-only leases, range and subregion leases, for an
-owner whose object is lent, an issuer that lends on and a returned lease, and DeepCopyTest's
-cases under TestRunner isolated.
+Slice WS-K73 added the deep copy in each kind of execution, which slice WS-K75 (D180: reading
+suffices) renames DeepCopyContextTest, with the actor behaviour DeepCopyActorFixture and the
+indexed object with a named slot DeepCopyNode: deepCopy in a process, an attempt, a TaskScope
+fork, a parallel collection's callbacks, a transaction's family, an actor's turn and its fork,
+under write and read-only leases, range and subregion leases, for an owner whose object is lent,
+an issuer that lends on and a returned lease, a fork reading its invoker's object without a lease,
+and DeepCopyTest's cases under TestRunner isolated.
 Slice WS-K72 (D178) adds SharedCopyTest with its fixtures SharedCopyFixture,
 SharedCopyActorFixture, SharedCopyNodeFixture, SharedCopyDeepFixture and SharedCopySkippingFixture:
 copies of shared objects read in one transaction — the stress, the scripted commit between a
-copy's reads, the cheap path, the contexts a copy runs in, deepCopy from the snapshot (a
-back-pointer to the copy, a class's own deepCopyInto:, a subclass's postCopy keeping the original's
-array) and the Kernel-Shared facilities' answers.
+copy's reads, the cheap path, the contexts a copy runs in and the Kernel-Shared facilities'
+answers —; since slice WS-K75 (D180) its deep copies of shared graphs, one transaction each: an
+invariant across two shared cells, sharing and cycles across owned and shared objects, a class's
+own deepCopyInto: inside the transaction and its effect gate (SharedCopyEffectFixture).
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

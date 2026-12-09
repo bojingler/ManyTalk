@@ -124,51 +124,39 @@ pub fn object_is_read_only(
     ret(interp.boolean(read_only))
 }
 
-/// `Object >> isOwnedByCaller` (slice WS-L1a; D174 (3), `deepCopy`'s test; slice WS-K73): whether
-/// the receiver is an identity object the calling execution holds as its own — one it may write as
-/// ordinary (unshared) storage, by the kind of its authority (`mt_authority::holds_as_own`):
+/// `Object >> basicIsInRegion` (slice WS-K75; the administrator's decision D180, `deepCopy`'s test
+/// of what it copies): whether the receiver is an identity object of a region — its tag names a
+/// subdivision (`Tag::subdivision_index`): region 0 (§3.4.1), a shared region (§4.14.5), or a
+/// region a process or an actor owns and its subdivisions (§4.2, §4.3, §14.1). A deep copy copies
+/// such an object when it reaches it, reading it through the barrier as any read does, and answers
+/// everything else as itself: an immediate, a value or a read-only identity object (`Tag::VALUE`)
+/// and runtime-protected storage (`Tag::RUNTIME`: classes, methods, contexts, processes, futures,
+/// task scopes, `SharedReference`s). Whether the caller may read the receiver is not asked. One
+/// header load, never the receiver's contents nor the authority tables, so it never waits.
 ///
-/// - ownership: its process's region (§4.2), or its actor's during a turn (§14.1) — suspended by a
-///   live grant or not: an owner whose storage is lent keeps it, so `deepCopy` reaches it and its
-///   read faults (`AccessSuspended`) rather than aliasing an object a child may be writing;
-/// - fresh storage it holds: a structured child's default allocation lease (§4.3; ADR-018 A9.1),
-///   which places the child's allocations in its invoking execution's region, or an explicit
-///   allocation lease's (§4.21.5; ADR-018 C.2);
-/// - a write lease of its context (an exclusive borrow, §4.15.4) covering the whole object.
-///
-/// Until slice WS-K73 the test was domain ownership alone (`AuthorityTables::owns`), so a
-/// structured child — a `TaskScope` fork, a parallel collection's callback, a closed child of a
-/// transaction's family — had its own new objects and its borrowed ones answered as not its own,
-/// and `deepCopy` aliased them (the finding behind the slice: `TestRunner isolated` runs each test
-/// as such a fork).
-///
-/// False for an immediate or a value, a read-only identity object, runtime-protected metadata (a
-/// class, a method), region 0's storage and a shared region's objects (§4.14.5: open to every
-/// execution, owned by none; under a lease too), what a read-only lease or a lease of some of the
-/// object's ranges admits, and another execution's objects. A question, not an access: it reads
-/// the header, the context's write cache and, on a miss, the tables, never the receiver's
-/// contents, and never waits, coordinates or records a verdict — another attempt's
-/// transaction-local exclusion and a candidate's wait for its turn change no kind of authority,
-/// and the read that follows in `deepCopyInto:` meets them at the barrier.
-pub fn object_is_owned(
+/// The row is `objectIsOwned`'s, at the same index (slices WS-L1a and WS-K73, never released): that
+/// primitive asked whether the caller held the receiver as its own (`mt_authority::holds_as_own`),
+/// the test D180 replaced by read access.
+pub fn object_is_in_region(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
     let a = call.receiver(process);
-    let owned = a.is_reference()
+    let in_region = a.is_reference()
         && heap.branch(a) == Branch::Identity
-        && mt_authority::holds_as_own(&interp.authority, &process.authority, heap, a);
-    ret(interp.boolean(owned))
+        && heap.tag(a).subdivision_index().is_some();
+    ret(interp.boolean(in_region))
 }
 
 /// `Object >> basicIsShared` (slice WS-K72; the administrator's decision D178): whether another
 /// execution may write the receiver's slots — an identity object of region 0 or of a live shared
 /// region of ordinary objects, whose slots are shared locations ([`mt_authority::shares`], the test
-/// `shallowCopy` makes; §3.4.1, §4.14.5; ADR-019 J.3). `copy` and `deepCopy` make such a receiver's
-/// copy inside `Transaction atomic:`, so that its slots and its collection's array are read in one
-/// view. False for an immediate, a value or read-only literal (tag 1), runtime-protected storage
+/// `shallowCopy` makes; §3.4.1, §4.14.5; ADR-019 J.3). `copy` makes such a receiver's copy inside
+/// `Transaction atomic:`, so that its slots and its collection's array are read in one view, and a
+/// deep copy that is about to read such an object walks its whole graph inside one (D180).
+/// False for an immediate, a value or read-only literal (tag 1), runtime-protected storage
 /// (tag 0: a class, a method, a `SharedReference`) and the caller's or another execution's own
 /// objects. One header load and a constant test for region 0; for any other tag one atomic load of
 /// the shared tags' filter, the authority tables' read lock only on a hit — never the receiver's
