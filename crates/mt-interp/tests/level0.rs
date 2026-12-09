@@ -1061,5 +1061,7 @@ fn the_contract_states_every_rows_third_column() {
         none,
         "the guards of the three categories"
     );
-    assert_eq!(shared.len() + built.len(), 70);
+    // 70 since WS-L1.1; slice WS-K76's `globalBoundClasses` (built), `linkedClassesByName` and
+    // `linkedClassNamed` (shared).
+    assert_eq!(shared.len() + built.len(), 73);
 }

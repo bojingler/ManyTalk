@@ -215,6 +215,11 @@ copy's reads, the cheap path, the contexts a copy runs in and the Kernel-Shared 
 answers —; since slice WS-K75 (D180) its deep copies of shared graphs, one transaction each: an
 invariant across two shared cells, sharing and cycles across owned and shared objects, a class's
 own deepCopyInto: inside the transaction and its effect gate (SharedCopyEffectFixture).
+Slice WS-K76 adds SystemDictionaryTest (the size audit's F7, F17): the globals table sorted by
+name and searched, at:ifAbsent: in one lookup with its semantics, a key bound at run time at its
+sorted place, boundClasses the walk of Smalltalk keys, allClasses and linkedClassNamed: the
+hierarchy's walks — inside a transaction too — and again after a class's declaration, binding,
+new version and removal, a global rebound to another class and a refused rename.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

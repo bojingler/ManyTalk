@@ -1496,12 +1496,14 @@ ToolSession >> packageNameOf: aClass [
 
 { #category : #'operations - browsing' }
 ToolSession >> classNamed: aString [
-	"The class (instance side) named aString, or nil: the class bound to the name, failing that the first class of that name the image links — a class declared at run time and never bound, or a retired version —, as Smalltalk classNamed: finds it, through the session's own walk of the classes (linkedClasses, the same order)."
+	"The class (instance side) named aString, or nil: the class bound to the name, failing that the first class of that name the image links — a class declared at run time and never bound, or a retired version —, as Smalltalk classNamed: finds it. Since slice WS-K76 (the size audit's F17) through Smalltalk linkedClassNamed:, a search of the runtime's sorted list of the linked classes, where the session walked every class (linkedClasses, the same order)."
 	| name bound |
 	name := aString asSymbol.
 	bound := self boundClassNamed: name.
 	bound ~~ nil ifTrue: [ ^ bound ].
-	^ self linkedClasses detect: [ :each | (Behavior nameOf: each) == name ] ifNone: [ nil ]
+	"linkedClasses begins with Object, which linkedClassNamed: (allSubclassesOf:) leaves out."
+	(Behavior nameOf: Object) == name ifTrue: [ ^ Object ].
+	^ Smalltalk linkedClassNamed: name
 ]
 
 { #category : #'operations - browsing' }
@@ -2256,18 +2258,14 @@ ToolSession >> findClass: args id: id [
 
 { #category : #'operations - finding' }
 ToolSession >> collectClassesMatching: aPattern into: found [
-	"Add to found a { rank. name. class } for every class bound to its name whose name matches aPattern, a non-empty String (matchRankOf:pattern:parts:). Since slice WS-K46 the classes are those of the global table, a name's value that is a class of that name (as PackageManager >> classesInPackage: reads them), where they were linkedClasses less the retired versions: the same classes, without a visit to a retired version. The names are read in place, character by character: a query allocates for the pattern and the classes found, not for every name it reads."
-	| lower parts absent |
+	"Add to found a { rank. name. class } for every class bound to its name whose name matches aPattern, a non-empty String (matchRankOf:pattern:parts:). Since slice WS-K46 the classes are those of the global table, a name's value that is a class of that name (as PackageManager >> classesInPackage: reads them), where they were linkedClasses less the retired versions: the same classes, without a visit to a retired version; since slice WS-K76 (the size audit's F7) from Smalltalk boundClasses, one pass over the table, where a walk of Smalltalk keys looked each name up. The names are read in place, character by character: a query allocates for the pattern and the classes found, not for every name it reads."
+	| lower parts |
 	lower := aPattern asLowercase.
 	parts := self humpsOf: aPattern.
-	absent := [ nil ].
-	Smalltalk keys do: [ :key |
-		| class |
-		class := Smalltalk at: key ifAbsent: absent.
-		(class ~~ nil and: [ (Behavior isClass: class) and: [ (Behavior nameOf: class) == key ] ]) ifTrue: [
-			| rank |
-			rank := self matchRankOf: (Behavior nameOf: class) pattern: lower parts: parts.
-			rank > 0 ifTrue: [ found add: (Array with: rank with: (Behavior nameOf: class) asString with: class) ] ] ]
+	Smalltalk boundClasses do: [ :class |
+		| rank |
+		rank := self matchRankOf: (Behavior nameOf: class) pattern: lower parts: parts.
+		rank > 0 ifTrue: [ found add: (Array with: rank with: (Behavior nameOf: class) asString with: class) ] ]
 ]
 
 { #category : #'operations - finding' }

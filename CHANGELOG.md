@@ -142,7 +142,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   recommendation; ten proposed compatibility rows.
 - `docs/size-sensitivity-audit.md`, the size-sensitivity audit (slice WS-K70), after WS-K69's
   failure at exactly 654 classes: every hashed table, hard limit, size-driven threshold, order and
-  seed read for how the corpus's size and layout change what runs. Twenty findings, among them
+  seed read for how the corpus's size and layout change what runs. Twenty-one findings, among them
   the read set's dedup filter that exhausts a family member re-reading two colliding locations
   (F1, the subject of slice WS-K71), the test runner's leftovers failing later tests (F19),
   today's suite already overflowing the JIT's 64 MiB code budget once, quadratic global walks,
@@ -313,6 +313,36 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   history moved out, pointing to `RESULTS.md` and the ADRs. Three statements were corrected
   against the code: no `TxPolicy` trait exists (only `Quiescer` and `Roots`), the 0.8 baseline is
   the current one, and class-level changes are checked (ADR-035).
+- **Global lookups, the tools' walks of the globals and the class list stay linear at size**
+  (slice WS-K76; the size audit's F7 and F17, and F16's walk; ADR-021's notes of the slice).
+  - *The globals table.* Its keys have always been sorted by name. The interpreter's lookups are
+    now binary searches where they scanned the table: `Smalltalk at:`, `includesKey:`,
+    `bindingAt:`, `classNamed:` and `Interpreter::global`. `at:ifAbsent:` makes one search where
+    it made two. The live compiler's lookups still scan (the audit's new F21). Each key is the
+    interned Symbol of its name. `Smalltalk at:put:` binds a completed Symbol made by
+    `Symbol basicNew:` as the interned Symbol it is `==` to, and refuses an uncompleted, mutable
+    one with `Error`, before any effect. 0.8.0 bound either as a key of its own, which a lookup
+    by the interned Symbol did not find. A lookup by such a completed copy now finds the global
+    of its spelling.
+  - *The bound classes.* `Smalltalk boundClasses` (the primitive `globalBoundClasses`) answers
+    the classes bound to their own names in one pass. The package manager's selector index,
+    `classesInPackage:`, the package census and the browser's Find class read it. They walked
+    `Smalltalk keys` with a lookup per key, which was quadratic in the globals.
+  - *The class list.* `Smalltalk allClasses` answers the runtime's list of the linked classes
+    sorted by name (`linkedClassesByName`), kept per code-modification epoch, where it sorted
+    every class at each call. `classNamed:` of a name no global binds searches that list
+    (`linkedClassNamed:`, also behind the tool session's class lookups) where it walked every
+    class.
+  - *Answers.* They are unchanged; `SystemDictionaryTest` holds them to the walks they replace,
+    inside a transaction too and after each kind of code change.
+  - *Measured.* The sweep's probes, untimed, release builds, while other slices were building;
+    `docs/size-sensitivity-audit.md` section 7 has them at three sizes. At application size
+    (`c30000m10`), before → after: `allClasses` 2.4 s → 1 ms; `classNamed:` of an absent name
+    149 → 0 ms; 1 000 absent globals 111 → 0 ms; the walk of `Smalltalk keys` 3.4 s → 25 ms;
+    `sendersOf:` 37 → 2.9 s; `implementorsOf:`'s first query, the index's build, 8.4 → 5.9 s,
+    now linear in the methods.
+  - *Left for the next release.* The selector index kept from the change notifications, so that
+    a walk that meets an edit no longer ends inexact (F16's second half).
 
 ### Fixed
 

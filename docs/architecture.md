@@ -2849,6 +2849,27 @@ ADR-021 C.3 (WS-A11.1) define a class at run time in four steps:
 An existing class is never unsealed; a header change beyond comment, category, package and added
 class variables is a new version.
 
+**Lookups and walks that stay linear in the image** (WS-K76; the size audit's F7, F17):
+
+- **The globals table** keeps its keys sorted by name in byte order. The builder writes them so,
+  and `globalAtPut` and `classBind` insert at the sorted place. Each key is the interned Symbol
+  of its name, one key a name. A completed Symbol made by `Symbol basicNew:` is bound as the
+  interned Symbol it is `==` to, and an uncompleted, mutable one is refused. The interpreter's
+  lookups are binary searches: `Smalltalk at:`, `includesKey:` and `bindingAt:`, `at:ifAbsent:`
+  (one search where it made two), and `Interpreter::global`, which the runtime's own signals
+  read. The live compiler's lookups (`mt_boot`'s `ImageView`) still scan the table (F21). The
+  insertion still shifts the later entries, O(G) under the stop (F20).
+- **`Smalltalk boundClasses`** answers the classes bound to their own names in one pass (the
+  primitive `globalBoundClasses`). The tools' walks of `Smalltalk keys`, with a lookup per key,
+  were quadratic in the globals.
+- **`Smalltalk allClasses`** answers the runtime's list of the linked classes sorted by name
+  (`mt_interp::class_order`; the primitive `linkedClassesByName`). It holds class indices, so it
+  needs no root, in `World` under a lock never held across a safepoint. It is kept per
+  code-modification epoch and class-table length. Every publication, new version and rebinding
+  advances the epoch, and a class's name is written once, when its class object is made.
+- **`classNamed:`** of a name no global binds searches the same list (`linkedClassNamed:`) where
+  it walked every class.
+
 **Mutable system state** lives behind services, which are actors from M3, reached through sealed
 class variables: `Transcript` and `SystemChangeNotifier` (WS-E4), `PackageManager` (WS-C8.1).
 
@@ -3611,7 +3632,9 @@ answer from a selector index that `PackageManager` keeps: two `IdentityDictionar
 to the names of the bound classes whose own method dictionary, instance or class side, holds it.
 
 - **Building.** The index is built at a session's first query, never at boot, since the
-  code-modification epoch that tells whether it is exact starts again in every session.
+  code-modification epoch that tells whether it is exact starts again in every session. Since
+  WS-K76 the build reads the bound classes in one pass (`Smalltalk boundClasses`), linear in
+  the classes and their selectors, where a lookup per global made it quadratic.
 - **Upkeep.** Every change the one writer applies maintains it in place, each advancing the epoch
   by a number the manager knows. Any other modification leaves the index at its old epoch, and the
   next query walks the classes again, so every answer is the image's at the manager's turn.
@@ -3623,8 +3646,9 @@ to the names of the bound classes whose own method dictionary, instance or class
 **The pane menus** (WS-E10.1). Every list of the browser has a menu. Three `code.*` operations
 serve them, read in the session's own process and changing nothing but through the one writer:
 
-- `code.findClass` walks the linked classes and reads their names in place, matching by prefix,
-  by capitals and by substring.
+- `code.findClass` takes the classes bound to their names (`Smalltalk boundClasses`, one pass
+  since WS-K76) and reads their names in place, matching by prefix, by capitals and by
+  substring.
 - `code.references` walks the methods of the bound classes for the class's global binding
   (`Smalltalk bindingAt:`, the literal a method holds for a global), bracketed by the
   code-modification epoch as the senders' walk is; the selector index has no entry for bindings.

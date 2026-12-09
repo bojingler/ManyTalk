@@ -20,7 +20,8 @@ use mt_process::{FaultCompletion, Marker, Process, WaitReason};
 use super::{PrimCall, PrimResult, fault, int_arg};
 use crate::placeholders::global_names;
 use crate::runtime::{
-    declares_var, rt_binding_value, rt_int, rt_set_slot, rt_slot, small, special, symbol_is,
+    declares_var, globals_search, rt_binding_value, rt_int, rt_set_slot, rt_slot, small, special,
+    symbol_is,
 };
 use crate::send::activate_method;
 use crate::traits::{
@@ -36,17 +37,45 @@ fn is_symbol(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     interp.is_instance_of_well_known(heap, oop, well_known_classes::SYMBOL)
 }
 
-/// Index of `key` in the globals table.
+/// Whether `oop` is a Symbol whose bytes can no longer change: a completed value (§1.3), which
+/// `==` holds identical to every completed Symbol of its spelling, the interned one among them
+/// (§1.1; `Object >> ==` compares values by representation). An uncompleted Symbol — `Symbol
+/// basicNew:` before `complete` — is mutable and is never a global's key (slice WS-K76's review).
+fn is_completed_symbol(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
+    is_symbol(interp, heap, oop) && heap.branch(oop) == Branch::Value && heap.is_completed(oop)
+}
+
+/// Index of `key` in the globals table: a binary search of the table, sorted by name
+/// (`globals_search`; slice WS-K76, the size audit's F7, where every lookup scanned the table).
+/// The run of keys of `key`'s bytes is searched for `key` itself, as the scan compared every
+/// entry by identity; failing that, a completed Symbol finds the run's key, the interned Symbol
+/// of its spelling, to which it is `==` (`is_completed_symbol`; slice WS-K76's review: a copy
+/// made by `Symbol basicNew:` and completed is no interned Symbol, and `globalAtPut` binds the
+/// interned one in its place). A key that is no byte object, or an uncompleted Symbol not itself
+/// a key, is bound to nothing.
 fn global_index(interp: &Interpreter, heap: &Heap, key: Oop) -> Result<Option<usize>, VmError> {
+    if !key.is_reference() || heap.format(key) != Format::Bytes {
+        return Ok(None);
+    }
     let globals = special(heap, interp, special_objects::GLOBALS)?;
     let keys = rt_slot(heap, globals, globals_table::KEYS)?;
     let size = rt_int(heap, globals, globals_table::SIZE)? as usize;
-    for i in 0..size {
-        if rt_slot(heap, keys, i)? == key {
+    let name = crate::runtime::rt_bytes(heap, key)?;
+    let Ok(first) = globals_search(heap, keys, size, name)? else {
+        return Ok(None);
+    };
+    let mut i = first;
+    while i < size {
+        let entry = rt_slot(heap, keys, i)?;
+        if entry == key {
             return Ok(Some(i));
         }
+        if crate::runtime::rt_bytes(heap, entry)? != name {
+            break;
+        }
+        i += 1;
     }
-    Ok(None)
+    Ok(is_completed_symbol(interp, heap, key).then_some(first))
 }
 
 /// `SystemDictionary >> primAt:`, in mode `M` (ADR-019 C.1, C.11; §16.3, §3.4): the globals
@@ -110,7 +139,12 @@ pub fn global_at_put(
         return Ok(PrimResult::Fail);
     }
     let (key, value) = (call.arg(process, 0), call.arg(process, 1));
-    if !is_symbol(interp, heap, key) {
+    // Slice WS-K76's review: a key is the interned Symbol of its name, so that the table, sorted
+    // by name, holds one key a name and its binary search finds every global. A Symbol not
+    // completed (`Symbol basicNew:` before `complete`) could change its bytes once bound, out of
+    // the table's order: refused, the primitive failing before any effect into its method's body
+    // (`privateAt:put:`, which signals `Error` 'cannot bind …').
+    if !is_completed_symbol(interp, heap, key) {
         return Ok(PrimResult::Fail);
     }
     if process.txn.is_some() {
@@ -133,6 +167,14 @@ pub fn global_at_put(
     if let Err(f) = mt_authority::shared_store_check(&interp.authority, heap, value) {
         return Ok(fault(interp, heap, process, call, f));
     }
+    // A completed Symbol that is not the interned one — a copy made by `Symbol basicNew:` and
+    // completed — is `==` to the interned Symbol of its spelling (§1.1): that one is the key,
+    // interned if no Symbol of the spelling is (slice WS-K76's review), so the name is bound once
+    // and found by every lookup. It replaces the argument in its stack slot, a root, which the
+    // loop below reads; interning is a GC point.
+    let name = crate::runtime::rt_bytes(heap, key)?.to_vec();
+    let interned = interp.intern(heap, process, &name)?;
+    process.stack[call.base] = interned;
     // The code-modification boundary (§28.3, ADR-015 H7): the binding and larger tables are
     // allocated first, then the table is re-read and changed with the world stopped, so no worker
     // reads a global half rebound or a table half shifted; preparation made stale by another
@@ -262,15 +304,20 @@ fn insert_global_under_stop(
         rt_set_slot(stop, globals, globals_table::BINDINGS, larger_bindings)?;
         (keys, bindings) = (larger_keys, larger_bindings);
     }
+    // The place by the binary search (slice WS-K76): after every key whose name sorts before or
+    // equal to the new one's, as the scan found it; the shift below stays O(size) (the size
+    // audit's F20).
     let name = crate::runtime::rt_bytes(stop, key)?.to_vec();
-    let mut at = size;
-    for i in 0..size {
-        let k = rt_slot(stop, keys, i)?;
-        if crate::runtime::rt_bytes(stop, k)? > name.as_slice() {
-            at = i;
-            break;
+    let at = match globals_search(stop, keys, size, &name)? {
+        Ok(first) => {
+            let mut end = first + 1;
+            while end < size && crate::runtime::rt_bytes(stop, rt_slot(stop, keys, end)?)? == name {
+                end += 1;
+            }
+            end
         }
-    }
+        Err(i) => i,
+    };
     for i in (at..size).rev() {
         let (k, b) = (rt_slot(stop, keys, i)?, rt_slot(stop, bindings, i)?);
         rt_set_slot(stop, keys, i + 1, k)?;
@@ -521,6 +568,120 @@ pub fn global_keys(
     Ok(PrimResult::Return(
         interp.copy_array(heap, process, keys, size)?,
     ))
+}
+
+/// `SystemDictionary >> boundClasses`, in mode `M` (slice WS-K76; the size audit's F7): a fresh
+/// Array of the classes bound to their own names — every global whose value is a recorded class
+/// whose `NAME` is the global's key, by identity, a retired version or a class declared at run
+/// time and never bound being none of them —, in the table's order (by name). What the tools'
+/// walks `Smalltalk keys do: [ :key | (Smalltalk at: key ifAbsent: …) … ]` selected, one lookup a
+/// key; here one pass. Each binding's `VALUE` is read through the mode, as `globalAt` reads it
+/// (ADR-019 C.11), a fault raised as there. The pass allocates nothing, so it sees the table at
+/// one moment; the classes wait on the scratch holder for the one allocation.
+pub fn global_bound_classes<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let globals = special(heap, interp, special_objects::GLOBALS)?;
+    let keys = rt_slot(heap, globals, globals_table::KEYS)?;
+    let bindings = rt_slot(heap, globals, globals_table::BINDINGS)?;
+    let size = rt_int(heap, globals, globals_table::SIZE)? as usize;
+    let mut found = Vec::new();
+    for i in 0..size {
+        let key = rt_slot(heap, keys, i)?;
+        let binding = rt_slot(heap, bindings, i)?;
+        let read = rt_binding_value(
+            &mut M::access(&mut process.attempt),
+            &interp.authority,
+            heap,
+            binding,
+        );
+        let value = match read {
+            Ok(value) => value,
+            Err(AccessFault::NoSuchSlot) => return Err(VmError::Layout("global binding")),
+            Err(f) => return Ok(fault(interp, heap, process, call, f)),
+        };
+        // A class is runtime-protected (`Tag::RUNTIME`): checked before any slot of the value is
+        // read by trusted access, as the speculative column requires of a behavior
+        // (`primitives::speculative`; slice WS-K76's review); a look-alike a program built is no
+        // class here.
+        if value.is_reference()
+            && heap.tag(value) == Tag::RUNTIME
+            && interp.is_recorded_behavior(heap, value)
+            && rt_slot(heap, value, class_object::NAME)? == key
+        {
+            found.push(value);
+        }
+    }
+    let mark = interp.scratch.len();
+    interp.scratch.extend_from_slice(&found);
+    let rule = interp.fill_rule(process);
+    let array = interp.new_array(heap, process, found.len());
+    let result = array.and_then(|array| {
+        for j in 0..found.len() {
+            let class = interp.scratch[mark + j];
+            interp.fill_slot(heap, rule, array, j, class)?;
+        }
+        Ok(array)
+    });
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(result?))
+}
+
+/// `SystemDictionary >> allClasses` (slice WS-K76; the size audit's F17): a fresh Array of the
+/// linked classes sorted by name, from the world's list kept per code-modification epoch
+/// ([`crate::class_order`]) — what `(Behavior withAllSubclassesOf: Object) sorted: [ :a :b |
+/// (Behavior nameOf: a) <= (Behavior nameOf: b) ]`, the method's body, answers. Fails into that
+/// body when the image is not what the walk expects. The list is taken before the allocation and
+/// the class objects read from the class table after it, so the answer is the image's at one
+/// epoch.
+pub fn linked_classes_by_name(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let Some(order) = crate::class_order::sorted_linked_classes(interp, heap)? else {
+        return Ok(PrimResult::Fail);
+    };
+    let rule = interp.fill_rule(process);
+    let array = interp.new_array(heap, process, order.classes.len())?;
+    for (i, &index) in order.classes.iter().enumerate() {
+        let class = heap
+            .classes()
+            .get(index)
+            .ok_or(VmError::Layout("class table"))?
+            .class_object;
+        interp.fill_slot(heap, rule, array, i, class)?;
+    }
+    Ok(PrimResult::Return(array))
+}
+
+/// `SystemDictionary >> linkedClassNamed: aSymbol` (slice WS-K76; the size audit's F17): the
+/// first class of `Behavior allSubclassesOf: Object` whose name is `== aSymbol` — a class
+/// declared at run time and never bound, a retired version —, or `nil`: a binary search of the
+/// world's sorted list ([`crate::class_order::first_named`]) where `classNamed:` of a name no
+/// global binds walked every class. A completed Symbol is `==` to every Symbol of its spelling
+/// (§1.1), so the names are compared by bytes. Fails into the method's body, that walk, for an
+/// argument that is no completed Symbol (an uncompleted one compares by identity there) or an
+/// image the walk does not expect.
+pub fn linked_class_named(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let name = call.arg(process, 0);
+    if !is_completed_symbol(interp, heap, name) {
+        return Ok(PrimResult::Fail);
+    }
+    let Some(order) = crate::class_order::sorted_linked_classes(interp, heap)? else {
+        return Ok(PrimResult::Fail);
+    };
+    let found = crate::class_order::first_named(interp, heap, &order, name)?;
+    Ok(PrimResult::Return(found.unwrap_or(interp.nil)))
 }
 
 /// The bytes of a String argument, read with the process's authority in its own mode (ADR-019
@@ -1999,6 +2160,15 @@ pub fn class_bind(
     let name = rt_slot(heap, class, class_object::NAME)?;
     let superclass = rt_slot(heap, class, class_object::SUPERCLASS)?;
     if !is_symbol(interp, heap, name) || !interp.is_class_object(heap, superclass) {
+        return Ok(PrimResult::Fail);
+    }
+    // Slice WS-K76's review: a class is bound under the interned Symbol of its name, one key a
+    // name in the sorted table, as `globalAtPut` binds. The class-definition primitives give
+    // every class that NAME (`mt_boot::live` interns it); any other is refused before effect.
+    if !is_completed_symbol(interp, heap, name)
+        || crate::runtime::find_symbol_bytes(heap, interp, crate::runtime::rt_bytes(heap, name)?)
+            != Some(name)
+    {
         return Ok(PrimResult::Fail);
     }
     match class_side_declarations(interp, heap, class)? {
