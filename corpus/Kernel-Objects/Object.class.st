@@ -471,8 +471,9 @@ Object >> deepCopy [
 	- Answered as themselves, and never read: values (a value is its own copy, even one that
 	  embeds an identity object), read-only objects, runtime-protected storage (classes, methods,
 	  contexts, processes, futures, task scopes), and the classes whose instances are their own
-	  deep copies (deepCopiesBySnapshot): blocks, safe callables, actor references, the
-	  Kernel-Shared facilities and the system's facilities (Smalltalk, Transcript, Processor).
+	  deep copies (deepCopiesBySnapshot): blocks, safe callables, actor references, dynamic
+	  variables (DynamicBinding), the Kernel-Shared facilities and the system's facilities
+	  (Smalltalk, Transcript, Processor).
 	- One moment: a graph of objects no other execution writes is walked outside any transaction;
 	  once the walk is about to read an object another execution may write (basicIsShared), it
 	  starts again inside one Transaction atomic:, and every read of the graph belongs to that

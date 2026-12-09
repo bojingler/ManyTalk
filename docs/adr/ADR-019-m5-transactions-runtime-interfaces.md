@@ -4470,7 +4470,8 @@ state and an array from another. Since slice WS-K72:
   copy inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): one view, a conflict retrying
   the copy (B.6), inside the caller's transaction the copy flattened into it (B.2). The copy is the
   attempt's allocation and outlives the commit in the caller's allocation domain, a selected shared
-  region included (J.2, J.7). `IdentityObject >> deepCopy` is a deep copy's one test: a shared
+  region included (J.2, J.7). (The deep copy below is superseded by the WS-K75 amendment, D180: one
+  transaction for the whole graph.) `IdentityObject >> deepCopy` is a deep copy's one test: a shared
   receiver's deep copy is made from its `atomicCopy`, `postCopy` included, outside the transaction,
   `deepCopyIn:` reached for every referent. When the class runs one of the kernel's copying
   `deepCopyInto:` methods, the snapshot is the deep copy, recorded for the receiver and for itself —
@@ -4499,3 +4500,53 @@ state and an array from another. Since slice WS-K72:
 - **J.8**: the boot process allocates in region 0, so a boot-phase copy would take the clause too,
   under the session's hooks; the boot makes none (the interp-stats build counts no `shallowCopy`,
   `atomicRun` or `objectIsShared` while `manytalk build` boots the image).
+
+## Amendment (slice WS-K75: a deep copy reads its graph in one moment, 2026-12-09)
+
+The administrator's decision D180 (2026-12-09), amending D174 (3): "deepCopy should in fact copy a
+snapshot into its own region (where the result goes). Copying means read access." It replaces the
+deep-copy part of the WS-K72 amendment above and the test of ADR-018's implementation notes of
+slice WS-K73 (`objectIsOwned`, `mt_authority::holds_as_own`, both removed, never released). `copy`
+is unchanged (J.5 as WS-K72 has it).
+
+- **What is copied.** Every identity object of a region the walk reaches, once each, sharing and
+  cycles kept: the caller's own, a lent region's (a write or a read-only lease), region 0's and the
+  shared regions'. Answered as themselves, never read: values, the read-only and runtime-protected
+  objects (tags 1 and 0: classes, methods, contexts, processes, futures, task scopes), and the
+  instances of a class answering false to `deepCopiesBySnapshot` — the protocol objects, the
+  `Kernel-Shared` facilities, the system's facilities `Smalltalk`, `Transcript` and `Processor`, and
+  `DynamicBinding` (a variable whose identity is its meaning; region 0 holds the change journal's
+  and the schedule installer's).
+  The referent decides in its own `IdentityObject >> deepCopyIn:` by the new row `objectIsInRegion`
+  (`Object >> basicIsInRegion`, in `objectIsOwned`'s row: an identity object whose tag names a
+  subdivision; a header read, an immutable read under H.2, a guard under Level 0) and its class's
+  opt-out. No authority is asked: an object the caller may not read fails at the barrier as any read
+  does (I.1: `OwnershipError`; `AccessSuspended` for the caller's own object while lent, ADR-018
+  B.8), where WS-K73's test answered it as itself.
+- **Where the copies go.** The caller's allocation domain (J.2, §4.12.2), `allocateDuring:`
+  included; inside the walk's transaction they are the attempt's allocations and outlive its commit
+  there (J.7).
+- **One moment (J.5).** `DeepCopies deepCopyOf:` walks outside any transaction while the walk reads
+  only what no other execution writes. When `deepCopyIn:` is about to read an object for which
+  `objectIsShared` answers true, it sends `ensureTransaction`, which abandons the outside walk by a
+  non-local return (its copies are garbage; nothing else was written) and the deep copy walks again
+  from the receiver inside one `Transaction atomic:`, a new map per attempt (B.6 retries rebuild
+  it). Inside the caller's transaction the walk runs in it from the start (B.2's flattening). So
+  every read of a graph that reaches a shared object belongs to one transaction. Consequences, as
+  for any transaction: B.9's unbounded retry; L.1–L.6's reconstructed, non-resumable exception
+  (`TransactionFailure` without an escape schema); H.1's gate for a class's own `deepCopyInto:`
+  running inside the attempt — I/O, actor requests and futures are refused with
+  `TransactionEffectError`; Level 0 meets `objectIsInRegion` and `objectIsShared` as guards and runs
+  the deep copy inline.
+- **The walk's parts.** `DeepCopies` is an `IdentityDictionary` (any key, any value). It reaches a
+  referent only by sending it `deepCopyIn:`, through `copyOf:inSlot:of:`, after its own
+  `defersCopyOf:` (false here): a deferred referent stays itself in the copy and its slot is
+  recorded in `deferred` as `{ copy. slot. referent }`, slots numbered from 1 over the named
+  variables, then the indexed ones. `walk:` is the body (inside the transaction when there is one),
+  `afterWalk` runs once with the answering walk's map when its `atomic:` block returns (empty
+  here). A walk starts with `DeepCopies new`. The walk writes only its copies and its map, and runs
+  no parallel collection.
+- **Removed.** `IdentityObject >> deepCopyOfSnapshot`, `deepCopiesSnapshotInPlace`,
+  `deepCopySnapshotIn:` (and its overrides), `deepCopyAdoptedIn:`, `keepsMembersInDeepCopy:`,
+  `keepsEntriesInDeepCopy:`, `SnapshotCopies`, `Object >> isOwnedByCaller`, `objectIsOwned`,
+  `mt_authority::holds_as_own`.

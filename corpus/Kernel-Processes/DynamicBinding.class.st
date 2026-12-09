@@ -18,7 +18,12 @@ sees the same bindings whatever runs meanwhile, and rebinding in the owner after
 none of them. A callback's bindings come from that common snapshot, never from the callback that
 ran before it on the same worker (§11.3). The child's own value:during: rebinds only the child.
 Whether the creation that would carry an inadmissible binding should be rejected instead is the
-owner's open question 3 of ADR-018; the default above applies."
+owner's open question 3 of ADR-018; the default above applies.
+
+A variable whose identity is its meaning — value:during: binds me, not an equal object —, I am my
+own deep copy (deepCopyInto:, deepCopiesBySnapshot; D180), as the protocol objects are: a copy
+would be another variable that no binding of mine reaches. So are the bindings region 0 holds
+(ChangeJournal's, ScheduleScript's)."
 Class {
 	#name : #DynamicBinding,
 	#superclass : #IdentityObject,
@@ -82,4 +87,18 @@ DynamicBinding >> privateBind: anObject [
 DynamicBinding >> privateUnbind [
 	<primitive: #dynamicBindingUnbind>
 	self primitiveFailed
+]
+
+{ #category : #copying }
+DynamicBinding >> deepCopyInto: copies [
+	"A variable whose identity is its meaning: my own deep copy (D180), as the protocol objects
+	are."
+	^ self
+]
+
+{ #category : #copying }
+DynamicBinding >> deepCopiesBySnapshot [
+	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
+	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
+	^ false
 ]

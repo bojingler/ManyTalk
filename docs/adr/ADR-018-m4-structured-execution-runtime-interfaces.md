@@ -4739,6 +4739,10 @@ budget, and `run_quanta` parks mid-quantum), the run-on bound in steps, and the 
 
 ## Implementation notes of slice WS-K73 (what an execution holds as its own, 2026-12-08)
 
+Superseded by ADR-019's WS-K75 amendment (D180, 2026-12-09): `deepCopy` copies what the caller may
+read, every region's object, and `objectIsOwned` and `holds_as_own` are removed; these notes record
+the slice's reasoning.
+
 `Object >> isOwnedByCaller` (primitive `objectIsOwned`, slice WS-L1a), the test by which
 `deepCopy` copies a referent (D174 (3)), asked `AuthorityTables::owns`: whether the caller's
 principal owns the region of the object's tag. Under A9.1 and C.1–C.2 a structured child's

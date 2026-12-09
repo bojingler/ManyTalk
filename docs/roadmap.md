@@ -188,14 +188,21 @@ supported series (D45).
   first build and 50–100 instructions an access (+12 % in the read path at 8 locations, untimed),
   and an access over 1 000 distinct locations about 6–8 ns more.
 - **Copies of shared objects are consistent** (WS-K72; D178): `copy` of a region-0 or shared
-  region's object is taken inside `Transaction atomic:`, and `deepCopy` of one is made from that
-  snapshot, the deep part outside the transaction. `SharedDictionary copy` answers a `Dictionary`
-  snapshot; the other `Kernel-Shared` facilities refuse `copy`. An owned object's copy is as before.
+  region's object is taken inside `Transaction atomic:` (its `deepCopy` since WS-K75 below).
+  `SharedDictionary copy` answers a `Dictionary` snapshot; the other `Kernel-Shared` facilities
+  refuse `copy`. An owned object's copy is as before.
 - **`deepCopy` copies a structured child's own objects** (WS-K73): its test asks what the caller
   may write — owned regions, fresh storage, a write lease covering the object whole — instead of
   domain ownership, which a `TaskScope` fork or a parallel collection's callback never has over
-  its own allocations (D174 (3) read as "may write"). D177 amends D174 (3) for the TESSERA
-  branch's stand-ins.
+  its own allocations (D174 (3) read as "may write"; replaced by WS-K75). D177 amends D174 (3)
+  for the TESSERA branch's stand-ins.
+- **`deepCopy` copies what it may read, in one moment** (WS-K75; D180): every object of a region
+  the walk reaches — the caller's, a lent region's, region 0's, a shared region's — is copied into
+  the caller's allocation domain, and once the walk is about to read an object another execution
+  may write, the whole graph is read again inside one `Transaction atomic:` (`DeepCopies`); an
+  object the caller may not read fails the copy as its read does. `Smalltalk`, `Transcript`,
+  `Processor` and `DynamicBinding` opt out as facilities. The snapshot path of WS-K72 and WS-K73's ownership test are
+  gone.
 - **The size-sensitivity audit** (WS-K70; [size-sensitivity-audit.md](size-sensitivity-audit.md)):
   every hashed table, hard limit, size-driven threshold, order and seed, with their headroom at
   Pharo size (10 000 classes) and at application size (30 000 classes, 300 000 methods), forcing
@@ -352,18 +359,8 @@ Each is recorded in the documents for the stream that next works there:
   index is built, or a cheaper first build, would keep the set exact without the cost; a bounded
   look (D75).
 - **Level 0 and a child's fresh objects:** a structured child's new objects are never admissible
-  operands of a speculative attempt (`mt-interp`'s `level0.rs`, the operand checks), though since
-  WS-K73 `deepCopy` holds them as the child's own. Whether admitting them pays is for the Level 0
-  stream.
-- **A shared receiver's deep copy, its fallbacks** (WS-K72's last review): where a subclass's
-  `postCopy` skips super, the inner object is copied in a second transaction, or read with none in
-  the hashed and weak rebuilds, so its contents may be from another moment than the snapshot's;
-  under `allocateDuring:` of a shared region every adopted array counts as not the caller's and
-  costs an extra copy; the override path (`deepCopyOfSnapshot`) has no adoption check; and no test
-  covers a back-pointer to the snapshot on that path. Each only for a broken subclass or a cost.
-- **`deepCopy` under a partial lease:** a child whose write lease is a temporary footprint over
-  named slots, or a union of ranges, holds no object whole, so `deepCopy` answers such an object
-  as itself — the bulk read refuses those leases too (WS-K73's rustdoc of `holds_as_own`).
+  operands of a speculative attempt (`mt-interp`'s `level0.rs`, the operand checks), though the
+  child may write and copy them. Whether admitting them pays is for the Level 0 stream.
 - **The Claude Code walkthrough:** parts 5.5 to 6 of the administrator's walkthrough await their
   next session, with WS-MC5's fixes in place (D160). They cover:
   - the take-over's notice to a session attached before the writer ends;

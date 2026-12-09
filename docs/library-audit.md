@@ -1689,7 +1689,8 @@ rewrites, and `Random` binds `entropyBytes` itself (`corpus/PRIMITIVES.md`); `Ex
 keeps the tag in a table of the current process's, not in a new slot (the failure records read the
 exception's slots by position); `isNested` reads the enclosing handlers through a primitive of its
 own (`exceptionEnclosingSelectors`), `deepCopy` the caller's ownership through `objectIsOwned`
-(since slice WS-K73 what the caller holds as its own: ownership, fresh storage, a write lease);
+(since slice WS-K73 what the caller holds as its own; since slice WS-K75, D180, whether an object
+is of a region, through `objectIsInRegion` in that primitive's row);
 `resignalAs:` unwinds through a resumption that evaluates a block in the handler's place
 (`exceptionResumeEvaluating`); `tag:` refuses on the three exceptions that answer a tag of their
 own (`TransactionFailure`, `IndependentFailure`, `CodeChangeRefused`); the hashed collections,
@@ -1874,7 +1875,12 @@ Each with a recommendation (marked **Recommended**).
    region's receiver's deep copy is made from its snapshot, taken in one transaction as `copy`
    takes it, outside the transaction: the snapshot deep-copied in place, or a class's own
    `deepCopyInto:` run over it (`IdentityObject >> deepCopy`, the one test); the protocol objects
-   and the `Kernel-Shared` facilities opt out and answer themselves.
+   and the `Kernel-Shared` facilities opt out and answer themselves. Since slice WS-K75 (the
+   administrator's decision D180, amending this decision) reading suffices: every object of a
+   region the walk reaches is copied, region 0's and the shared regions' included, into the
+   caller's allocation domain, and the whole graph is read in one transaction once the walk is
+   about to read an object another execution may write; `Smalltalk`, `Transcript`, `Processor`
+   and `DynamicBinding` opt out as facilities, and the snapshot path is gone.
 4. **`Random`'s seeding.** §30.4: a process-local pseudorandom generator is ordinary transactional
    state, external entropy an external-effect interface, distinct protocols (row 12).
    **Recommended:**

@@ -2317,18 +2317,26 @@ reads retries the copy, and inside the caller's transaction the copy is part of 
 attempt's allocation and outlives the commit in the caller's allocation domain (§4.12.2). The
 caller's own and the read-only objects keep the path without a transaction, one primitive send more
 per `copy`; the collections' `postCopy` copies their internal array with `shallowCopy`, an `Array`'s
-copy, so the nested copy costs nothing more. `IdentityObject >> deepCopy` is a deep copy's one test:
-only its receiver can be another's to write, so a shared receiver's deep copy is made from its
-`atomicCopy`, `postCopy` included, outside the transaction, `deepCopyIn:` reached for every
-referent. When the class runs one of the kernel's copying `deepCopyInto:` methods, the snapshot is
-the deep copy, recorded for the receiver and for itself (a back-pointer a `postCopy` set to the copy
-finds it) and deep-copied in place (`deepCopySnapshotIn:`: what `postCopy` made is adopted, not
-copied again, unless the caller does not own it; a hashed snapshot is rebuilt only when a member's
-copy is another object). A class that defines its own `deepCopyInto:` has it run over the snapshot,
-at the cost of one more shallow copy, its answer recorded for the receiver too (`SnapshotCopies`),
-so an override always sees one consistent state; only a class whose instances are their own deep
-copies opts out, explicitly, by answering false to `deepCopiesBySnapshot` (the protocol objects and
-the `Kernel-Shared` facilities). Every other object's `deepCopyInto:` is unchanged. For a shared
+copy, so the nested copy costs nothing more.
+
+**Deep copies** (slice WS-K75; D180, amending D174 (3); ADR-019's WS-K75 amendment). Reading
+suffices: `deepCopy` copies every object of a region it reaches — the caller's, a lent region's,
+region 0's, a shared region's — once each, keeping sharing and cycles, into the caller's allocation
+domain, and answers as themselves, unread, the values, the read-only and runtime-protected objects
+(classes, methods, contexts, processes, futures, task scopes) and the classes that answer false to
+`deepCopiesBySnapshot` (the protocol objects, the `Kernel-Shared` facilities, `Smalltalk`,
+`Transcript`, `Processor`, `DynamicBinding`). The walk is `DeepCopies`, an `IdentityDictionary` from each original to
+its copy, and each referent classifies itself in `IdentityObject >> deepCopyIn:` with the header
+test `objectIsInRegion` (`Object >> basicIsInRegion`: an identity object whose tag names a region's
+subdivision) and `objectIsShared`. The copy is one moment's state: outside a transaction the walk
+runs without one while it reads only what no other execution writes; at the first object of region 0
+or of a shared region it is about to read it abandons the walk (a non-local return; its copies are
+garbage) and walks again from the receiver inside one `Transaction atomic:`, a new map per attempt;
+inside the caller's transaction it walks in it. An object the caller may not read fails the walk as
+its read does (`OwnershipError`, or `AccessSuspended` while the caller's own object is lent). A
+class's own `deepCopyInto:` runs inside that transaction when the graph reaches a shared object, so
+its effects are refused there (§16.6). The walk's parts — `walk:`, `afterWalk`, `defersCopyOf:` —
+are methods an extension may redefine; on the main line they add nothing. For a shared
 receiver a copy may retry without bound (no serial mode, ADR-019 B.9), an exception it lets escape
 arrives reconstructed and not resumable (or as a `TransactionFailure` without an escape schema), a
 `Notification` stays inside its transaction, and without transaction hooks the copy of a region-0
@@ -3446,22 +3454,18 @@ Three primitives serve selectors the corpus cannot write alone (WS-L1a; D174;
 "Copies" under the shared regions). They are appended at the end of the table, so that no row's
 index moves.
 
-- **`objectIsOwned`** answers whether the calling execution holds an object as its own, by the
-  kind of its authority (`mt_authority::holds_as_own`, since slice WS-K73): a region it owns,
-  suspended by a grant or not; its fresh storage, which a structured child's default allocation
-  lease places in its invoker's region; or a write lease of its context covering the whole
-  object. Never for a value, the runtime's tag, region 0 or a shared region. A hit in the
-  context's write cache answers at once; a miss asks the tables' ADR-019 I.1 rule for a write
-  (`authority_present`), which consults no grant beyond the context's own leases, so the question
-  never waits and records no verdict. Until WS-K73 it was domain ownership
-  (`AuthorityTables::owns`), which a structured child never has over its own allocations.
-  `deepCopy` copies what the caller holds as its own, once each through an `IdentityDictionary`,
-  and answers everything else as itself (D174 (3)), but for a region-0 or shared receiver, which
-  it copies from its snapshot (WS-K72; D178). The hashed collections,
-  the weak ones included, rebuild from their members' copies, whose hashes are their own.
+- **`objectIsInRegion`** (WS-K75; D180), `Object >> basicIsInRegion`, answers whether an object
+  is an identity object whose tag names a region's subdivision — the caller's, another
+  execution's, region 0's or a shared region's —, a header read with no authority asked:
+  `deepCopy` copies such an object (unless its class opts out) and answers every other one as
+  itself, its read failing at the barrier when the caller may not read it. It takes the row of
+  `objectIsOwned` (WS-L1a, WS-K73's `mt_authority::holds_as_own`), never released, which asked
+  whether the caller held the object as its own. `deepCopy` keeps sharing and cycles through
+  `DeepCopies` ("Deep copies" under the shared regions). The hashed collections, the weak ones
+  included, rebuild from their members' copies, whose hashes are their own.
 - **`objectIsShared`** (WS-K72; D178), `Object >> basicIsShared`, answers whether an object is
-  region 0's or a live shared region's (`mt_authority::shares`): `copy` and `deepCopy` take such
-  an object's copy inside `Transaction atomic:`.
+  region 0's or a live shared region's (`mt_authority::shares`): `copy` takes such an object's
+  copy inside `Transaction atomic:`, and `deepCopy` walks its whole graph inside one.
 - **`exceptionEnclosingSelectors`**, for ANSI's `isNested`, reads the exception selectors of the
   handler frames below the active handler, stopping where the outer search stops (an abort
   boundary; a task scope's for an `Error`).

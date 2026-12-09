@@ -25,10 +25,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `printOn:base:showRadix:`, `printPaddedWith:to:`, `printStringHex`. `Float`: `tan`, `arcSin`,
   `arcCos`, `log`, and on the class side binary64's characterization (`radix`, `precision`,
   `emax`, `emin`, `denormalized`, `epsilon`, `fmax`, `fmin`, `fminNormalized`,
-  `fminDenormalized`). `deepCopy` (D174 (3)) copies the receiver and each identity object the
-  caller owns that it reaches, once each, keeping sharing and cycles, and answers values,
-  read-only objects, classes, others' objects and the protocol objects as themselves; it asks
-  the new primitive `objectIsOwned`, and `isNested` the new primitive
+  `fminDenormalized`). `deepCopy` (D174 (3), as D180 amends it: slice WS-K75, in "Changed")
+  copies the receiver and each object of a region it reaches, once each, keeping sharing and
+  cycles, and answers values, read-only objects, classes and the protocol objects as themselves;
+  it asks the new primitive `objectIsInRegion`, and `isNested` the new primitive
   `exceptionEnclosingSelectors` (both transactional). The hashed collections, `WeakIdentitySet`
   and `WeakIdentityKeyDictionary` among them, deep-copy by adding the copies of their members
   afresh, so that a lookup finds a copied key, whose hash is its own. `resignalAs:` unwinds to
@@ -237,7 +237,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   shared region's object is read slot by slot, so outside a transaction `shallowCopy` alone may mix
   two states (a collection's count from one, its elements from another), and inside `Transaction
   atomic:` it is one consistent view — where `copy` and `deepCopy` make such an object's copy since
-  slice WS-K72 (the next entry). `deepCopy` copies only the caller's objects beyond the receiver.
+  slice WS-K72 (the next entry). Since slice WS-K75 (D180) `deepCopy` copies every object of a
+  region it reaches, the whole graph read in one moment, and the comments of `deepCopy` and `copy`
+  state that rule.
 - **`copy` and `deepCopy` of a shared object are consistent** (slice WS-K72; the administrator's
   decision D178). A region-0 or shared region's object, which another execution may write, is copied
   inside `Transaction atomic:` (`IdentityObject >> atomicCopy`): its slots and the array its
@@ -249,19 +251,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   objects keep the path without a transaction, one primitive send more per `copy`, and the
   collections' `postCopy` copies their array with `shallowCopy`, an `Array`'s copy, one send instead
   of three. A copy of an owned `OrderedCollection` of 3 or `Set` of 10 takes 13 interpreter steps
-  where it took 16, `#(1 2 3) copy` 10 where it took 7 (step counts, not timed). `IdentityObject >>
-  deepCopy` is the deep copy's one test: a shared receiver's deep copy is made from its snapshot,
-  taken as `copy` takes it, `postCopy` included, outside the transaction — the snapshot itself,
-  recorded for itself too, so that a back-pointer a `postCopy` set to the copy finds it, and
-  deep-copied in place (an inner object the caller does not own copied first), or, for a class with
-  a `deepCopyInto:` of its own, that method's answer over the snapshot, recorded for the receiver by
-  the new `SnapshotCopies`. Only the protocol objects and the `Kernel-Shared` facilities opt out,
-  each defining `deepCopiesBySnapshot` to answer false. Every other object's `deepCopyInto:` is
-  unchanged, and the one test costs an owned `deepCopy` 5 interpreter steps (an empty `Array`'s
-  takes 1228 where it took 1223); a graph's count also moves with where its objects hash in the
-  copies' map (an owned graph of four collections, averaged over 40 allocations of it, 8972 where
-  it took 8956). The deep copy used to keep the original's array,
-  so a later commit to the original showed through it. For a shared receiver a copy now behaves as a
+  where it took 16, `#(1 2 3) copy` 10 where it took 7 (step counts, not timed). The slice made a shared receiver's
+  `deepCopy` from that snapshot, only the receiver read in the transaction; slice WS-K75 (D180,
+  the next entry) replaced that with one transaction for the whole graph and removed the snapshot
+  path (`SnapshotCopies`, `deepCopyOfSnapshot`). Only the protocol objects and the `Kernel-Shared`
+  facilities opt out, each defining `deepCopiesBySnapshot` to answer false. The deep copy used to
+  keep the original's array, so a later commit to the original showed through it. For a shared
+  receiver a copy now behaves as a
   transaction does: a copy of a collection that others keep committing to may retry without bound
   (no serial mode), an exception `shallowCopy` or `postCopy` lets escape arrives reconstructed and
   not resumable (or as a `TransactionFailure` when its class declares no escape schema), a
@@ -273,6 +269,32 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `AtomicSharedQueue`, `SharedCache`, `WriteOnce`, `SharedReference`, `SharedStorage`,
   `SharedStorageControl` and `SharedRegion` refuse `copy` (`shouldNotImplement`; compatibility row
   51); `deepCopy` answers each as itself.
+- **`deepCopy` copies what it may read, into the caller's region, in one moment** (slice WS-K75;
+  the administrator's decision D180, which amends D174 (3)). Reading suffices: every object of a
+  region the walk reaches is copied once, keeping sharing and cycles — the caller's own, what a
+  read-only lease lends it, region 0's and the shared regions' objects, which it answered as
+  themselves — into the caller's allocation domain, `allocateDuring:` included. Answered as
+  themselves, never read: values, read-only objects, runtime-protected storage (classes, methods,
+  contexts, processes, futures, task scopes), the protocol objects and the `Kernel-Shared`
+  facilities, and now the system's facilities `Smalltalk`, `Transcript` and `Processor` and the
+  dynamic variables (`DynamicBinding`, whose identity is the variable), whose classes opt out as
+  the others do (`deepCopiesBySnapshot`). An object the caller may not read
+  fails the copy as its read fails: `OwnershipError` (a fork reading its invoker's object without a
+  lease, an object a lease covers only in part), `AccessSuspended` for an owner whose object is
+  lent; until now the copy answered such an object as itself. The copy is one moment's state: the
+  walk (the new `DeepCopies`, an `IdentityDictionary`) runs outside any transaction while it reads
+  only what no other execution writes, and when it is about to read an object another execution
+  may write it starts again from the receiver inside one `Transaction atomic:`; inside the caller's
+  transaction it runs in it. So a deep copy of an owned `Array` holding two shared collections sees
+  an invariant between them kept, where it shared them. Such a deep copy behaves as a transaction
+  does: it retries without bound, an exception escaping it arrives reconstructed and not
+  resumable, and a class's own `deepCopyInto:` runs inside the transaction, where I/O, actor
+  requests and futures are refused (`TransactionEffectError`). `deepCopy` runs no `postCopy` (it
+  never did for an owned object); the snapshot path of slice WS-K72 is gone, and the primitive
+  `objectIsOwned` (`Object >> isOwnedByCaller`, slices WS-L1a and WS-K73, never released) is
+  replaced in its row by `objectIsInRegion` (`Object >> basicIsInRegion`), a header read: whether
+  the object's tag names a region's subdivision. `OwnedByCallerTest` became
+  `DeepCopyContextTest`.
 - `docs/architecture.md` is restructured for reading (slice WS-DOCA): each part opens with what it
   covers and its design records, and long paragraphs became subsections, tables and lists (187
   headings instead of 11, none over 120 words). Measured readings, superseded states and design
@@ -317,7 +339,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   measuring build `level0-stats` counts the evictions in a last column, `evictions`. The
   `level0-bound` census's case (a), a candidate method classified without a record, no longer
   occurs; it reports 0, and `tools/level0_bound.py` no longer counts case (b) as lost.
-- **`deepCopy` copies a structured child's own objects** (slice WS-K73; D174 (3)). `Object >>
+- **`deepCopy` copies a structured child's own objects** (slice WS-K73; D174 (3); since slice
+  WS-K75, D180, by read access — the "Changed" entry —, the test below removed). `Object >>
   isOwnedByCaller`, `deepCopy`'s test of a referent, asked whether the caller's process owned the
   object's region. A structured child allocates under its default allocation lease into its
   invoker's region (§4.3), so a `TaskScope` fork, a parallel collection's callback and a member of

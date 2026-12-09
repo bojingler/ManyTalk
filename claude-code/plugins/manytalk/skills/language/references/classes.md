@@ -27,8 +27,10 @@ identity. `new` is `self basicNew initialize`; `copy` is `self shallowCopy postC
 that owns a collection overrides `postCopy` to copy it. An object of region 0 (made while the image
 booted) or of a shared region, which other processes may write, is copied inside `Transaction
 atomic:`: `postCopy` may run again and must change only the copy, and an effect such as I/O there
-fails with `TransactionEffectError`. Its `deepCopy` starts from that copy, so a class's own
-`deepCopyInto:` runs over the copy, never over the shared original. `=` is identity unless the class
+fails with `TransactionEffectError`. `deepCopy` copies every object of a region it reaches, into
+the region where the caller allocates, and reads the whole graph inside one `Transaction atomic:`
+once it reaches such an object, so a class's own `deepCopyInto:` may run inside that transaction
+(I/O and actor requests there are refused). `=` is identity unless the class
 defines `=` and `hash` (both, consistently), which an identity class may: collections compare by
 contents that way. An identity object belongs to the process or actor that made it; another process
 reaches it only through the constructs of `manytalk:concurrency`.
