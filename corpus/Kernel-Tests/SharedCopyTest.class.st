@@ -612,13 +612,14 @@ SharedCopyTest >> testADeepCopySeesTwoSharedCellsInOneMoment [
 	start := SharedStorage size: 1 initial: 0.
 	writer := [
 		[ (start at: 1) = 0 ] whileTrue: [ ].
-		1 to: 300 do: [ :k |
-			Transaction atomic: [
-				k odd
-					ifTrue: [ right addLast: left removeFirst ]
-					ifFalse: [ left addLast: right removeFirst ] ] ].
+		region allocateDuring: [
+			1 to: 300 do: [ :k |
+				Transaction atomic: [
+					k odd
+						ifTrue: [ right addLast: left removeFirst ]
+						ifFalse: [ left addLast: right removeFirst ] ] ] ].
 		0 ] future.
-	reader := [ | broken |
+	reader := [ | var broken |
 		broken := 0.
 		[ (start at: 1) = 0 ] whileTrue: [ ].
 		1 to: 300 do: [ :k |
@@ -662,6 +663,28 @@ SharedCopyTest >> testSharingAndCyclesAcrossTheOwnedAndTheSharedObjects [
 	self assert: ((Array with: copiedOuter with: copiedOuter first with: (copy at: 3) with: (copy at: 4))
 		allSatisfy: [ :each | self isCallersOwn: each ]).
 	self assert: (outer at: 2) == outer
+]
+
+{ #category : #'tests - deepCopy' }
+SharedCopyTest >> testTheDeepCopyIsAllocatedWhereTheCallerAllocates [
+	"D180, §4.12.2: the copies go where the result goes — the caller's own region by default, the
+	shared region allocateDuring: selects otherwise —, for an owned root and for the shared objects
+	it reaches alike, each a new object."
+	| shared other own selected |
+	shared := SharedRegion create allocateDuring: [
+		OrderedCollection with: (OrderedCollection with: 1) ].
+	other := SharedRegion create.
+	own := (Array with: shared) deepCopy.
+	self assert: (self isCallersOwn: own).
+	self assert: (self isCallersOwn: own first).
+	self assert: (self isCallersOwn: own first first).
+	selected := other allocateDuring: [ (Array with: shared) deepCopy ].
+	self assert: selected basicIsShared.
+	self deny: selected first == shared.
+	self assert: selected first basicIsShared.
+	self deny: selected first first == shared first.
+	self assert: selected first first basicIsShared.
+	self assert: #(1) equals: (Transaction atomic: [ selected first first asArray ])
 ]
 
 { #category : #'tests - deepCopy' }
