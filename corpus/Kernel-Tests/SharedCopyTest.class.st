@@ -424,13 +424,20 @@ SharedCopyTest >> testASharedObjectWhoseClassAnswersItsDeepCopyKeepsIt [
 	"Only a class whose instances are their own deep copies opts out of deepCopy's reading, and
 	explicitly: it defines deepCopiesBySnapshot to answer false itself. A SharedDictionary facade
 	made while a shared region is selected is the region's, and its class answers it as its own
-	deep copy (D174 (3)), with no transaction, as for a region-0 facade the boot made."
-	| facade |
+	deep copy (D174 (3)), with no transaction, as for a region-0 facade the boot made. So do the
+	system's facilities Smalltalk, Transcript and Processor, region-0 objects (D180), alone and as
+	the referents of an owned Array."
+	| facade facilities copy |
 	facade := SharedRegion create allocateDuring: [ SharedDictionary new ].
 	self assert: facade basicIsShared.
 	self deny: facade deepCopiesBySnapshot.
 	self assert: (SharedDictionary includesSelector: #deepCopiesBySnapshot).
 	self assert: facade deepCopy == facade.
+	facilities := Array with: Smalltalk with: Transcript with: Processor with: facade.
+	self assert: (facilities allSatisfy: [ :each | each deepCopy == each ]).
+	copy := facilities deepCopy.
+	self deny: copy == facilities.
+	1 to: facilities size do: [ :index | self assert: (copy at: index) == (facilities at: index) ].
 	self assert: 0 equals: (self arrivalsAt: #atomicEntered)
 ]
 
