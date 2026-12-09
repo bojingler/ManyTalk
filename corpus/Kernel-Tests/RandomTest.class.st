@@ -3,7 +3,7 @@ of two other seeds, computed independently of the image from the class comment's
 (xoshiro128** 1.1 with fmix32 seeding), which every platform and both executors must answer; the
 ranges of next and nextInt:; the state rolled back with an aborted attempt and kept by a committed
 one (§17.4); Random new refused inside a transaction (§30.1, §30.4); the default generator seeded
-before every test from the run's seed, and atRandom and shuffled drawn from it."
+at the test's first use from the run's seed, and atRandom and shuffled drawn from it."
 Class {
 	#name : #RandomTest,
 	#superclass : #TestCase,
@@ -107,7 +107,8 @@ RandomTest >> testNewDrawsFromTheSystemsEntropy [
 
 { #category : #tests }
 RandomTest >> testTheDefaultIsSeededFromTheRunsSeed [
-	"TestCase >> runCase seeds the process's default generator before the test."
+	"The test's first use makes the process's default generator from the run's seed (TestCase >>
+	runCase on the stack: Random class >> newDefault)."
 	| draws random |
 	self assert: (Random seed: RuntimeDiagnostics seed) next equals: Random default next.
 	Random seedDefault: 99.

@@ -503,7 +503,7 @@ Each of these was read for size sensitivity and found safe; the reason is given.
   JIT's `HashIndex` (`mt-jit/src/lib.rs:312`) grows too. Neither has a fixed capacity.
 - **The process slots** are sharded by pid (`mt-sched/src/scheduler.rs:114`, `:884`), 64 shards:
   pids, not classes or methods, decide the spread.
-- **Seeds.** A test's `Random` is seeded from the run's seed (`TestCase`, `Random seedDefault:`);
+- **Seeds.** A test's default `Random` is seeded from the run's seed at its first use (`Random class >> newDefault`);
   the scheduler's choices from `--seed`. No seed is derived from the corpus. Identity hashes are
   not seeded per test (F11): that is the one order the seed does not fix.
 - **The identity hash** is 32 bits (`mt-core/src/header.rs:597`): among the image's 2.3 million
