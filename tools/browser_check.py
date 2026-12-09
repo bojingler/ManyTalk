@@ -1771,10 +1771,20 @@ def synthetic_attempts_rendering(cdp):
         const { client } = await import('/web/app.js');
         const view = document.querySelector('mt-processes');
         const synthetic = { 'diag.processes': %s, 'diag.attempts': %s, 'diag.waitChains': %s };
+        // A refresh the view starts meanwhile (an activity event's, after the access leg's doits,
+        // or its timer's) supersedes the script's own (the view's generation), which then renders
+        // nothing: wait until no refresh is in flight, the last one answered by the stub too.
+        const settledRefresh = async () => {
+          await view.refresh();
+          const status = view.querySelector('.mt-processes-status');
+          for (let i = 0; i < 200 && status && status.dataset.kind === 'busy'; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+        };
         const real = Object.getPrototypeOf(client).request;
         client.request = (op, args) => (op in synthetic ? Promise.resolve(synthetic[op]) : real.call(client, op, args));
         try {
-          await view.refresh();
+          await settledRefresh();
           const table = view.querySelector('.mt-attempts-table');
           return JSON.stringify({
             rows: view.attempts.map((row) => ({ pid: row.pid, state: row.state, cycle: row.cycle })),
@@ -1895,10 +1905,20 @@ def synthetic_level0_rendering(cdp):
       (async () => {
         const { client } = await import('/web/app.js');
         const view = document.querySelector('mt-processes');
+        // A refresh the view starts meanwhile (an activity event's, after the access leg's doits,
+        // or its timer's) supersedes the script's own (the view's generation), which then renders
+        // nothing: wait until no refresh is in flight, the last one answered by the stub too.
+        const settledRefresh = async () => {
+          await view.refresh();
+          const status = view.querySelector('.mt-processes-status');
+          for (let i = 0; i < 200 && status && status.dataset.kind === 'busy'; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+        };
         const shown = (synthetic) => {
           const real = Object.getPrototypeOf(client).request;
           client.request = (op, args) => (op in synthetic ? Promise.resolve(synthetic[op]) : real.call(client, op, args));
-          return view.refresh().then(() => %s);
+          return settledRefresh().then(() => %s);
         };
         try {
           const restricted = await shown({ 'diag.attempts': %s, 'diag.levelZero': %s });
@@ -2396,10 +2416,20 @@ def synthetic_family_rendering(cdp):
         const { client } = await import('/web/app.js');
         const view = document.querySelector('mt-processes');
         const synthetic = { 'diag.attempts': %s };
+        // A refresh the view starts meanwhile (an activity event's, after the access leg's doits,
+        // or its timer's) supersedes the script's own (the view's generation), which then renders
+        // nothing: wait until no refresh is in flight, the last one answered by the stub too.
+        const settledRefresh = async () => {
+          await view.refresh();
+          const status = view.querySelector('.mt-processes-status');
+          for (let i = 0; i < 200 && status && status.dataset.kind === 'busy'; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+        };
         const real = Object.getPrototypeOf(client).request;
         client.request = (op, args) => (op in synthetic ? Promise.resolve(synthetic[op]) : real.call(client, op, args));
         try {
-          await view.refresh();
+          await settledRefresh();
           const table = view.querySelector('.mt-attempts-table');
           const rows = table ? [...table.querySelectorAll('tbody tr')] : [];
           return JSON.stringify({
@@ -2408,7 +2438,7 @@ def synthetic_family_rendering(cdp):
             families: view.families.map((f) => ({ owner: f.owner, depth: f.depth, members: f.members, text: f.text })),
             provisional: rows.filter((tr) => tr.dataset.provisional === 'true').map((tr) => tr.dataset.pid),
             badges: rows.map((tr) => [...tr.querySelectorAll('.mt-kind')].map((b) => b.textContent)),
-            modes: [...table.querySelectorAll('.mt-mode[data-mode="candidate"]')].length,
+            modes: table ? [...table.querySelectorAll('.mt-mode[data-mode="candidate"]')].length : 0,
             memberTexts: rows.map((tr) => (tr.querySelector('.mt-table-member') || {}).textContent ?? null),
             extraHeads: table ? [...table.querySelectorAll('th.mt-table-extra')].map((th) => th.textContent) : [],
             heads: table ? [...table.querySelectorAll('th')].map((th) => th.textContent) : [],
