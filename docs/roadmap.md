@@ -210,9 +210,10 @@ release (D173). The 0.8 series is the one supported series (D45).
   `classNamed:` and the bound classes answer from primitives over a list kept per code epoch. At
   application size `allClasses` takes 1 ms where it took 2.4 s, `sendersOf:` 2.9 s where it took
   37 s. A key not completed is refused, and a completed copy of a name binds the interned Symbol.
-- **The test runner at size** (WS-K77; F19, F10): a settled test's children are cancelled, a
-  leftover still alive after the grace ends its session and the next tests run in a fresh one; a
-  test that fails beside an earlier test's live leftover is rerun once, both runs reported. The
+- **The test runner at size** (WS-K77; F19, F10): what a settled test began is cancelled (never
+  what an actor's turn began), a leftover still alive after the grace ends its session and the
+  next tests run in a fresh one; a test that ends at a limit beside an earlier test's live
+  leftover, or names it, is rerun once, both runs reported. The
   step budget counts the test's own processes, and the budget, the default limit and the grace
   scale with the image (30.7 times at application size), slow tests reported. At application size
   each leg ends with 1 error where main's runner had 74.
