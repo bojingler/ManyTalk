@@ -2307,7 +2307,12 @@ impl Interpreter {
     /// An invalid contribution (ADR-020 D.2 items 1, 3, 4's code change aside; E.1): discarded —
     /// its undo replayed, its chunks discarded, its quota refunded, the member's name restored, its
     /// redo, reads, witness and outcome dropped — while its grants stay; its slot hands the drained
-    /// record back, the member is woken to re-execute as the head, and `#childInvalidated`.
+    /// record back, `#childInvalidated`, and the member is woken to re-execute as the head. The
+    /// owner reaches the checkpoint before the wake (0.8.1's release gate): woken first, the
+    /// member could re-execute on another worker of the parallel executor and pass its own
+    /// checkpoints and notes before the owner's `#childInvalidated` (F-34.3-058's witness failed
+    /// in 1 of 15 soaks over seeds 1..1000 on 0.8.0's tree and in 14 of 20 on the candidate's,
+    /// where WS-L1c's library had widened the window; 0 of 20 with the wake after).
     fn invalidate(
         &mut self,
         heap: &mut Heap,
@@ -2331,10 +2336,11 @@ impl Interpreter {
         // ADR-020 N.1 (slice WS-E7.1): the diagnostics' count of invalidations.
         family.note_invalidation();
         self.ledger.invalidate_position(scope, position);
+        let step = self.owner_arrival(heap, process, family, ARRIVAL_INVALIDATED);
         if let Some(pid) = self.member_pid(scope, position) {
             self.sched.wake(pid);
         }
-        self.owner_arrival(heap, process, family, ARRIVAL_INVALIDATED)
+        step
     }
 
     /// A member's or R_est's witness exhaustion at its turn (ADR-020 F.6): its contribution
