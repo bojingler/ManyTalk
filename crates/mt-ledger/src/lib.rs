@@ -2037,6 +2037,14 @@ impl Ledger {
             reservation.children > 0,
             "accept_child without a reserved child record"
         );
+        // Slice WS-K77: every record's origin names a process (a driver's pid-0 anchor never
+        // lends its own to what an invocation begins).
+        debug_assert_ne!(
+            init.origin,
+            Pid(0),
+            "a child record of origin 0 (pid {})",
+            init.pid.0
+        );
         let record = ChildRecord {
             state: AtomicU8::new(ChildState::Accepted as u8),
             outcome: OutcomeSlot::new(),

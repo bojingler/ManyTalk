@@ -500,8 +500,9 @@ pub struct ChildRecord {
     pub handle: Oop,                     // the future_object (a ledger root); settlement writes STATE/OUTCOME there
     pub pid: Pid, pub hash: u32, pub id: Option<ObjectId>,   // logical identity from acceptance (Companion §2.2)
     pub pool: PoolId, pub base_priority: u8, pub control_principal: Pid,
-    pub origin: Pid,                     // WS-K77: the creator's origin; its own pid for a host-admitted
-                                         // process and an actor message (the implementation notes of WS-K77)
+    pub origin: Pid,                     // WS-K77: the creator's origin; its own pid for a
+                                         // host-admitted process and an actor message; an
+                                         // invocation's: its operation's (notes of WS-K77)
     pub result_mode: ResultMode,         // Repeated | Transfer(EndpointIdx)
     pub parent: Option<ChildIdx>, pub scope: Option<ScopeIdx>, pub settle_next: Option<ChildIdx>,  // M4
 }
@@ -4108,13 +4109,18 @@ and the runner's step budget were fixed, and every test of a run shared one sess
   made `PackageManager`'s turns, which compile with `parallelCollect:`, fail). **The record's
   origin** (`ChildRecord::origin`, C.3's layout above; `Process::origin`): the pid of the process
   whose work the record is part of — its creator's origin, copied at creation (one word: a Task, a
-  `future`, a scope's fork, an invocation, a Level 0 shell), its own pid for a host-admitted process
-  and an actor message, which starts an origin of its own (`Ledger::accept_message` sets it). So a
-  grandchild whose creator settled and was freed is found all the same (the review of 669bff7e: a
-  walk of the live records' creators broke there, and left a grandchild of a settled Task, of a
-  completed `future` and of a scope's fork alive for the next test). The cost: 8 bytes more per
-  child record (192 with it) and per `Process` (784), one copied word at creation, nothing at
-  settlement; the clean-up is one sweep of the live records. What still lives — a process that
+  `future`, a scope's fork, a Level 0 shell), its own pid for a host-admitted process and an actor
+  message, which starts an origin of its own (`Ledger::accept_message` sets it). A collection's,
+  reduction's or family's invocation takes its operation's origin instead: a driver materialises
+  it with a pid-0 anchor as creator, so the owner's origin is recorded at the operation's admission
+  (`ScopeInit::origin`, read through `OperationView::origin`; the review of 2ff8068d: a Task begun
+  in a `parallelCollect:` callback had origin 0 and outlived its test). `accept_child` asserts, in
+  a debug build, that no record has origin 0. So a grandchild whose creator settled and was freed
+  is found all the same (the review of 669bff7e: a walk of the live records' creators broke there,
+  and left a grandchild of a settled Task, of a completed `future` and of a scope's fork alive for
+  the next test). The cost: 8 bytes more per child record (192 with it) and per `Process` (784),
+  8 per operation's scope record, one copied word at creation, nothing at settlement; the clean-up
+  is one sweep of the live records. What still lives — a process that
   ignores its cancellation, or a failing test's active actor turn, which the runner never cancels
   (§8.1) — ends with the session: its pool workers are stopped and joined, its transcript kept, a
   session is opened afresh from the same image with the same options — after the old pool stopped,

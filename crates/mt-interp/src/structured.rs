@@ -590,6 +590,7 @@ pub fn prim_scope_run(
         ScopeInit {
             kind: ScopeKind::Forks,
             owner,
+            origin: Pid(process.origin),
             owner_actor: process.authority.actor,
             band: interp.base_priority(process),
             pool: interp.pool_of(process),
@@ -3086,6 +3087,7 @@ fn admit_positions(
         ScopeInit {
             kind,
             owner: Pid(process.pid),
+            origin: Pid(process.origin),
             owner_actor: process.authority.actor,
             band: interp.base_priority(process),
             pool: interp.pool_of(process),
@@ -3366,7 +3368,7 @@ impl Interpreter {
         // The word is read through the cache, never cloned: its reference count is shared by
         // every worker running the operation (G.4).
         let cancelled = view.cancel.load(Ordering::Acquire);
-        let (base, band, owner) = (view.base_pid, view.band, view.owner);
+        let (base, band, owner, origin) = (view.base_pid, view.band, view.owner, view.origin);
         let transfer = view.endpoints.get(position as usize).copied();
         // ADR-020 B.5, H.3 (slice WS-F4.1): a family member takes the `Process` object its owner
         // allocated at admission in the parent attempt's chunks, so its identity survives its
@@ -3405,7 +3407,6 @@ impl Interpreter {
             let mut child =
                 self.invocation_process(pid.0, mt_authority::AuthorityContext::unbound(pid.0));
             child.object = object;
-            child.origin = creator.origin;
             Some(child)
         } else {
             match self.new_invocation_process(heap, creator, pid, band) {
@@ -3426,6 +3427,10 @@ impl Interpreter {
             self.settle_unstarted(scope, position);
             return Ok(None);
         };
+        // Slice WS-K77: the invocation's work is its owner's — what it begins is cancelled with
+        // what the owner's origin began. Its creator here is a driver's pid-0 anchor, never the
+        // owner, so the origin comes from the operation, recorded at its admission.
+        child.origin = origin.0;
         // An invocation holds no tag credit of its own: its default allocation lease's fresh
         // storage — or its home region under private allocation —, should it allocate in its
         // default domain, spends one of the operation's (`Interpreter::default_tag`; D.2, G.3,
