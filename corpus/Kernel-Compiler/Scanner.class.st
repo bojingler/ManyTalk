@@ -23,7 +23,9 @@ compiler rejects).
 
 I stream: next scans one token and answers its kind, leaving tokenKind, tokenStart and tokenEnd
 to read, so the Parser allocates nothing per token; tokenText decodes the covered text, currentToken
-materialises a Token value and tokensOf: answers a whole source's tokens for tests. The values of
+materialises a Token value and tokensOf: answers a whole source's tokens for tests and
+ClassDefinitionReader's declarations, their positions counted in one pass (linesAndColumnsOf:in:,
+slice WS-K78). The values of
 the quoted literals come from the bytes too (unquotedFrom:to:, symbolBodyFrom:to:; slice WS-B8.2):
 a quote and a hash are bytes no multi-byte sequence contains, so the bytes between the quotes, one
 quote of each doubled pair dropped, decode once to the literal's characters, in time linear in its
@@ -52,16 +54,22 @@ Scanner class >> on: aString [
 { #category : #scanning }
 Scanner class >> tokensOf: aString [
 	"Every token of aString as a Token value, the #eof token last (Lexer::tokenize); a lexical
-	error is signalled as a ParseError."
-	| scanner tokens |
+	error is signalled as a ParseError. The tokens' lines and columns are counted in one pass
+	(linesAndColumnsOf:in:), not each from the start as currentToken counts one (slice WS-K78)."
+	| scanner parts positions |
 	scanner := self on: aString.
-	tokens := OrderedCollection new.
+	parts := OrderedCollection new.
 	[ scanner next == #eof ] whileFalse: [
 		scanner tokenKind == #error ifTrue: [
 			^ (ParseError problem: scanner problem start: scanner tokenStart end: scanner tokenEnd in: aString) signal ].
-		tokens add: scanner currentToken ].
-	tokens add: scanner currentToken.
-	^ tokens asArray
+		parts add: scanner tokenParts ].
+	parts add: scanner tokenParts.
+	positions := self linesAndColumnsOf: (parts collect: [ :each | each at: 2 ]) asArray in: aString.
+	^ (1 to: parts size) asArray collect: [ :index |
+		| part position |
+		part := parts at: index.
+		position := positions at: index.
+		Token kind: (part at: 1) start: (part at: 2) end: (part at: 3) line: (position at: 1) column: (position at: 2) text: (part at: 4) ]
 ]
 
 { #category : #'character classes' }
@@ -175,6 +183,43 @@ Scanner class >> lineAndColumnOf: anOffset inBytes: aByteArray [
 		previous := byte.
 		index := index + 1 ].
 	^ Array with: line with: column
+]
+
+{ #category : #positions }
+Scanner class >> linesAndColumnsOf: someOffsets in: aString [
+	"The { line. column } of each byte offset of someOffsets in aString, in their order, counted in
+	one pass over the source whatever that order (mt_syntax::line_columns; slice WS-K78): what the
+	tokens of tokensOf: and a method's warnings (BoundaryWarning textsOf:in:) need, where
+	lineAndColumnOf:in: for each would count from the start once per offset."
+	^ self linesAndColumnsOf: someOffsets inBytes: aString asByteArray
+]
+
+{ #category : #positions }
+Scanner class >> linesAndColumnsOf: someOffsets inBytes: aByteArray [
+	"The { line. column } of each byte offset of someOffsets in the UTF-8 bytes, in their order: the
+	offsets taken in increasing order, the count carried on from one to the next
+	(lineAndColumnOf:inBytes:'s count, resumed)."
+	| answer order var line var column var previous var index |
+	answer := Array new: someOffsets size.
+	order := (1 to: someOffsets size) asArray sorted: [ :a :b | (someOffsets at: a) <= (someOffsets at: b) ].
+	line := 1.
+	column := 1.
+	previous := -1.
+	index := 0.
+	order do: [ :each |
+		| limit |
+		limit := (someOffsets at: each) min: aByteArray size.
+		[ index < limit ] whileTrue: [
+			| byte |
+			byte := aByteArray at: index + 1.
+			(byte = 10 and: [ previous = 13 ]) ifFalse: [
+				(byte = 10 or: [ byte = 13 ])
+					ifTrue: [ line := line + 1. column := 1 ]
+					ifFalse: [ (byte bitAnd: 192) = 128 ifFalse: [ column := column + 1 ] ] ].
+			previous := byte.
+			index := index + 1 ].
+		answer at: each put: (Array with: line with: column) ].
+	^ answer
 ]
 
 { #category : #positions }
@@ -311,6 +356,13 @@ Scanner >> currentToken [
 	| lineAndColumn |
 	lineAndColumn := self lineAndColumnAt: tokenStart.
 	^ Token kind: tokenKind start: tokenStart end: tokenEnd line: (lineAndColumn at: 1) column: (lineAndColumn at: 2) text: self tokenText
+]
+
+{ #category : #accessing }
+Scanner >> tokenParts [
+	"The token next scanned last as { kind. start. end. text }: currentToken without its position,
+	which tokensOf: counts for all its tokens at once."
+	^ Array with: tokenKind with: tokenStart with: tokenEnd with: self tokenText
 ]
 
 { #category : #positions }

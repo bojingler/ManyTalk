@@ -96,8 +96,9 @@ Recompiler class >> compiled: aTriple policy: aSymbol table: aSharedTable [
 	source := aTriple at: 3.
 	nodeAndModel := [ MethodCompiler nodeAndModelFor: source in: behavior policy: aSymbol ]
 		on: CompileError do: [ :error | ^ error messageText ].
-	warnings := (BoundaryRules warningsOf: (nodeAndModel at: 1) model: (nodeAndModel at: 2) scope: (ScopeAnalyser for: behavior) table: aSharedTable)
-		collect: [ :each | each textIn: source ].
+	warnings := BoundaryWarning
+		textsOf: (BoundaryRules warningsOf: (nodeAndModel at: 1) model: (nodeAndModel at: 2) scope: (ScopeAnalyser for: behavior) table: aSharedTable)
+		in: source.
 	^ (Array with: (nodeAndModel at: 2) with: warnings asArray asReadOnlyCopy) asReadOnlyCopy
 ]
 

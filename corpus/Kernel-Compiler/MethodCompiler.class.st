@@ -112,6 +112,7 @@ MethodCompiler class >> warningsFor: aString in: aBehavior [
 	policy := ScopeAnalyser temporariesPolicyOf: aBehavior.
 	nodeAndModel := [ self nodeAndModelFor: aString in: aBehavior policy: policy ] on: CompileError do: [ :error | ^ #() ].
 	node := nodeAndModel at: 1.
-	^ (BoundaryRules warningsOf: node model: (nodeAndModel at: 2) scope: (ScopeAnalyser for: aBehavior) table: (BoundaryRules tableFromImageFor: (BoundaryRules selectorsSentIn: node)))
-		collect: [ :each | each textIn: aString ]
+	^ BoundaryWarning
+		textsOf: (BoundaryRules warningsOf: node model: (nodeAndModel at: 2) scope: (ScopeAnalyser for: aBehavior) table: (BoundaryRules tableFromImageFor: (BoundaryRules selectorsSentIn: node)))
+		in: aString
 ]

@@ -9268,3 +9268,32 @@ became `testScaledDecimalLiterals`.
 its full scale (`1.50s2`), computing ten to the power of the scale, so that disassembling a
 literal such as `1 asScaledDecimal: SmallInteger maxVal` could hang inside the primitive, and it
 named an exponent among the refused forms, which no literal can have.
+
+## Implementation notes of slice WS-K78 (positions counted in one pass, 2026-12-09)
+
+*2026-12-09 10:56.* The size audit's finding F18: the Tonel reader counted each method's line from
+the start of its file, so a class file of n methods cost n passes over it (one class of 20 000
+methods added 10 s to the build). `mt_syntax::LineCursor` carries the count from one offset to the
+next, starting again from the source's start only for an earlier offset, and `Span::line_column`
+answers through a fresh one, so there is one count and its answers are unchanged (CR, LF and CRLF
+each end a line; an offset inside a character counts that character; a column counts characters).
+`tonel::parse_methods` keeps one cursor per file. `mt_syntax::line_columns` answers several offsets
+in one pass whatever their order (the cursor over the offsets sorted): `build`'s and `lint`'s
+boundary warnings (`Planner::boundary_warnings`) and the `compilerWarnings` primitive
+(`live::doit_warnings_in_image`) take their positions through it, where each warning counted from
+its method's or doit's start. A compile or parse error still counts from the start once.
+
+The in-image compiler (B.1) mirrors it: `Scanner class >> linesAndColumnsOf:in:` is
+`line_columns`. `tokensOf:` counts its tokens' positions through it, where `currentToken` counted
+each from the start — the quadratic path slice B8.2's notes (ADR-022) found and left —, and
+`BoundaryWarning class >> textsOf:in:` renders a method's warnings with it for
+`MethodCompiler class >> warningsFor:in:` (the browser's save) and `Recompiler`.
+`lineAndColumnOf:in:` and `currentToken` stay for one position.
+
+Checks: every corpus method's line and three positions of each, and 4 744 errors planted near the
+ends of the corpus's 682 files, identical before and after (9 996 methods); the images of the
+corpus and of the sweep point `s20000` byte for byte the same; the forcing test
+`tonel::tests::the_lines_of_a_large_class_cost_one_pass_over_its_file` bounds the line counting of
+a 2 000-method class's parse by one pass over its file (`mt_syntax::scans`, a test-only count of the
+bytes the cursors scan), where the count from the start scans it 992 times; the sweep's builds in
+`docs/size-sensitivity-audit.md`, section 7.

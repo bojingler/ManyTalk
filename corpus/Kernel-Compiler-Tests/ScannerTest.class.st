@@ -207,6 +207,20 @@ ScannerTest >> testLineAndColumnCountEveryTerminator [
 ]
 
 { #category : #tests }
+ScannerTest >> testLinesAndColumnsInOnePassAreEachOffsetsPosition [
+	"linesAndColumnsOf:in: (slice WS-K78) answers lineAndColumnOf:in: of each offset, in the order
+	given: increasing, decreasing, shuffled, repeated, inside a character and past the end."
+	| source offsets shuffled |
+	source := 'é' , (String withAll: { Character cr. Character lf }) , 'ü€x' , (String with: Character lf) , (String with: Character cr) , 'ß' , (String with: Character cr) , 'y'.
+	offsets := (0 to: source asByteArray size + 2) asArray.
+	shuffled := (1 to: offsets size) asArray collect: [ :index | offsets at: index * 7 \\ offsets size + 1 ].
+	{ offsets. offsets reversed. shuffled. #(3 3 0 3). #() } do: [ :each |
+		self
+			assert: (Scanner linesAndColumnsOf: each in: source)
+			equals: (each collect: [ :offset | Scanner lineAndColumnOf: offset in: source ]) ]
+]
+
+{ #category : #tests }
 ScannerTest >> testTokensCarryLineAndColumn [
 	| tokens |
 	tokens := Scanner tokensOf: 'foo' , (String with: Character lf) , '  bar: $é baz'.

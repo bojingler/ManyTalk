@@ -5,7 +5,8 @@ names of the var cells no literal plan snapshots, or #selfReference with the ins
 through which the block reaches self —, and the message naming what is captured, why it fails and
 what to write instead, word for word the Rust compiler's. textIn: aSource renders me as manytalk
 build and lint print a warning, `line:column: message`, with the position counted in the source
-(Scanner lineAndColumnOf:in:). A value."
+(Scanner lineAndColumnOf:in:); textsOf:in: renders a method's warnings with their positions counted
+in one pass (Scanner linesAndColumnsOf:in:, slice WS-K78). A value."
 Class {
 	#name : #BoundaryWarning,
 	#superclass : #ValueObject,
@@ -17,6 +18,17 @@ Class {
 { #category : #'instance creation' }
 BoundaryWarning class >> start: aStart end: anEnd selector: aSelector check: aCheck names: aCollection message: aString [
 	^ self basicNew setStart: aStart end: anEnd selector: aSelector check: aCheck names: aCollection asArray asReadOnlyCopy message: aString; complete
+]
+
+{ #category : #printing }
+BoundaryWarning class >> textsOf: someWarnings in: aSource [
+	"The textIn: of each of someWarnings, the warnings of the method aSource, in their order: the
+	positions counted in one pass over the source, where textIn: for each would count from its
+	start once per warning (slice WS-K78)."
+	| warnings positions |
+	warnings := someWarnings asArray.
+	positions := Scanner linesAndColumnsOf: (warnings collect: [ :each | each start ]) in: aSource.
+	^ (1 to: warnings size) asArray collect: [ :index | (warnings at: index) textAt: (positions at: index) ]
 ]
 
 { #category : #initialization }
@@ -71,9 +83,13 @@ BoundaryWarning >> lineAndColumnIn: aSource [
 { #category : #accessing }
 BoundaryWarning >> textIn: aSource [
 	"line:column: message, as the build's warning reads within the method."
-	| position |
-	position := self lineAndColumnIn: aSource.
-	^ (position at: 1) printString , ':' , (position at: 2) printString , ': ' , message
+	^ self textAt: (self lineAndColumnIn: aSource)
+]
+
+{ #category : #accessing }
+BoundaryWarning >> textAt: aPosition [
+	"line:column: message for the { line. column } aPosition."
+	^ (aPosition at: 1) printString , ':' , (aPosition at: 2) printString , ': ' , message
 ]
 
 { #category : #printing }
