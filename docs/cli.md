@@ -778,19 +778,19 @@ its methods over 12 000 or its classes over 1 000, whichever is larger, at least
 `--timeout` is not scaled —, so today's image keeps them unscaled (slice WS-K77; the
 size-sensitivity audit's F10). **The selection is the MCP tool `run_tests`'** (ADR-035 E.3; slice
 WS-K64): every subclass of `TestCase` that answers `false` to `isAbstract`, and of each the
-selectors its `testSelectors` answers, each once, so that a class-side override is honoured. A
-class whose class side overrides `isAbstract`, `testSelectors`, `selectors` or
-`withAllSuperclasses` (itself or a superclass below `TestCase`) is sent `isAbstract` and `testSelectors`, in a process of its own before the first test,
-when a test of a selector its instances understand, or one of its error entries below by name, would
-pass the project's filter and `--filter`; for every other class the defaults' answers are read from
-the class table — `isAbstract` is true of `TestCase` alone, and `testSelectors` answers the unary
-`test*` selectors of the class and its superclasses, `TestCase` left out. A class whose `isAbstract`
-or `testSelectors` fails, or answers no Boolean or a selector that is no Symbol, is one entry,
-`Package.Class>>isAbstract` or `Package.Class>>testSelectors`, an `error` with the report, which
-runs no seed and which the filters keep. A recorded limit: a test whose selector its class's
-instances do not understand (one an instance-side `doesNotUnderstand:` answers) runs under a
-`--filter` its class's name passes, but a `--filter` only its selector passes drops it, silently
-when another test matches.
+selectors its `testSelectors` answers, each once, so that a class-side override is honoured. A class
+whose class side overrides `isAbstract`, `testSelectors`, `selectors` or `withAllSuperclasses`
+(itself or a superclass below `TestCase`) is sent `isAbstract` and `testSelectors`, in a process of
+its own before the first test, when a test of a selector its instances understand, or one of its
+error entries below by name, would pass the project's filter and `--filter`; for every other class
+the defaults' answers are read from the class table — `isAbstract` is true of `TestCase` alone, and
+`testSelectors` answers the unary `test*` selectors of the class and its superclasses, `TestCase`
+left out. A class whose `isAbstract` or `testSelectors` fails, or answers no Boolean or a selector
+that is no Symbol, is one entry, `Package.Class>>isAbstract` or `Package.Class>>testSelectors`, an
+`error` with the report, which runs no seed and which the filters keep. A recorded limit: a test
+whose selector its class's instances do not understand (one an instance-side `doesNotUnderstand:`
+answers) runs under a `--filter` its class's name passes, but a `--filter` only its selector passes
+drops it, silently when another test matches.
 
 | Option | What it does |
 |---|---|
@@ -809,25 +809,28 @@ then a summary; exit 1 when a test failed or errored, or when no test matches. E
 message names its seed; a deadlock is an `error`; an unhandled `TestSkipped` (`TestCase >> skip:`)
 is `skipped` with its reason; a test stopped by its budget is an `error` naming the budget. After
 each test the `Transcript` service is drained, and what the test began is cancelled: its process
-when it did not settle, and every live child it began and every child those began, a passing test's
-too — never an actor's turn nor what a turn began (D40) —, each run for the grace (the test's limit
-once more) to unwind. What still lives then — a process that ignores its cancellation, or a failing
-test's active actor turn — ends with the session: the next tests run in a session opened afresh from
-the image, the test's remaining seeds are not run, its message names what lived, and the summary
-lists the fresh sessions (`fresh sessions: …`; slice WS-K77, the size-sensitivity audit's F19). A
-test that ends at its limit, its step budget or a deadlock while a process an earlier test left
-lives (a passing test's active turn), or whose failure names such a process, is a knock-on: it runs
-once more in a fresh session, its line naming the first run (`ok [a knock-on beside an active turn
-of 'A' (process 42) left by P.C>>testX, rerun in a fresh session; first run ERROR: …]`) and the
-summary listing it (`knock-ons: …`); an assertion's failure, or an error naming no such process, is
-the test's own and never run again. Under a scale above 1 the summary line states it (`limits ×30.7
-for 30667 classes and 310000 methods` at the audit's application size) and lists the tests that
-passed only within the scaled limits with their time and steps (`slow at size: …`), a report, not a
-failure. The runner closes no actor: a collection reclaims a
-finished test's idle actors that nothing reaches, as outside the runner, the runner collecting
-between two tests once the tests since its last collection have left sixteen of them (ADR-023 D.4;
-the administrator's decision D47, question 6; slice WS-W2.3). The actor turns that outlived a test's
-seed are reported after the summary (`leftover turns: …`), never a failure (ADR-022 J row 8).
+when it did not settle, and every live child it began and every child those began, however many of
+the creators in between settled (each record carries the process whose work it is part of, its
+origin), a passing test's too — never an actor's turn nor what a turn began (D40) —, each run for
+the grace (the test's limit once more) to unwind. What still lives then — a process that ignores its
+cancellation, or a failing test's active actor turn — ends with the session: the next tests run in a
+session opened afresh from the image, the test's remaining seeds are not run, its message names what
+lived, and the summary lists the fresh sessions (`fresh sessions: …`; slice WS-K77, the
+size-sensitivity audit's F19). A test that ends at its time limit, a deadlock or the step budget's
+cap of every step (four budgets: its own budget never counts an earlier process's steps) while a
+process an earlier test left lives (a passing test's active turn), or whose failure names such a
+process, is a knock-on: it runs once more in a fresh session, its line naming the first run (`ok [a
+knock-on beside an active turn of 'A' (process 42) left by P.C>>testX, rerun in a fresh session;
+first run ERROR: …]`) and the summary listing it (`knock-ons: …`); an assertion's failure, or an
+error naming no such process, is the test's own and never run again. Under a scale above 1 the
+summary line states it (`limits ×30.7 for 30667 classes and 310000 methods` at the audit's
+application size) and lists the tests that passed only within the scaled limits with their time and
+steps (`slow at size: …`), a report, not a failure. The runner closes no actor: a collection
+reclaims a finished test's idle actors that nothing reaches, as outside the runner, the runner
+collecting between two tests once the tests since its last collection have left sixteen of them
+(ADR-023 D.4; the administrator's decision D47, question 6; slice WS-W2.3). The actor turns that
+outlived a test's seed are reported after the summary (`leftover turns: …`), never a failure
+(ADR-022 J row 8).
 The results file holds `run.mode`, `run.seed` or `run.seeds`, and per test `seed` or `seeds_run` and
 `failed_seeds`, `orders`, `checkpoints` — a failing entry's trace and, since slice WS-D8.2, a
 passing single-seed scripted test's, which `tools/level0_diff.py --traces` compares —,
@@ -1324,7 +1327,7 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_GC_STRESS=N` | — | every session, `build`'s boot included | Reported on standard error and ignored unless a whole number (since slice WS-J1c; before it, ignored unseen) | [development.md](development.md#debugging-and-fault-injection) |
 | `MANYTALK_GC_EAGER=1` | — | all four sessions | Any other value is off | ADR-032 B.4, G.4 |
 | `MANYTALK_LEDGER_WATCH` | — | `test` | Any value turns it on | development.md |
-| `MANYTALK_TEST_STEP_BUDGET=N` | — | `test` | The step budget per test at scale 1 (default 200 000 000; slice WS-K77), for the runner's own tests; reported on standard error and ignored unless a whole number above 0 | ADR-011 A.1 |
+| `MANYTALK_TEST_STEP_BUDGET=N` | — | `test` | The step budget per test at scale 1 (default 200 000 000; slice WS-K77), for the runner's own tests, announced on standard error whenever it applies; reported and ignored unless a whole number above 0 | ADR-011 A.1 |
 | `MANYTALK_SUPERVISED` | — | `mcp`, `serve --project --mcp` | Set by the supervisor for the child it starts, `mcp` or `serve` (slice WS-RJ2); not for people: a process started with it waits for its parent's start line and exits 1 without one; any other value is unset | ADR-035 J.6 |
 | `MANYTALK_SUPERVISOR_LIMITS` | — | `mcp`, `serve --project --mcp` (the supervisor) | `name=seconds` pairs, separated by commas, over the defaults ([`mcp`](#mcp), "Supervision"); a malformed value is reported on standard error and the defaults kept | ADR-035 J.6, J.11 |
 | `SystemRoot` | — | `serve --open` and `mcp --open` on Windows | Unset: `C:\Windows` | ADR-024 B.3 |

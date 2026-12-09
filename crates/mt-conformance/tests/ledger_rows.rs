@@ -382,6 +382,7 @@ fn unreachable_unclaimed_endpoint_is_abandoned_at_recipient_termination() {
                 pool: PoolId::DEFAULT,
                 base_priority: 1,
                 control_principal: recipient,
+                origin: recipient,
                 result_mode: ResultMode::Transfer(endpoint),
                 parent: None,
                 actor: None,

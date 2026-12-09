@@ -69,38 +69,39 @@
 //! suppressed there no candidate here. Without the flag nothing is reset.
 //!
 //! **What a test leaves running** (slice WS-K77; the size-sensitivity audit's F19). After every
-//! seed the runner cancels what the test began: its own process when it did not settle — a
-//! timeout, a deadlock, an exhausted step budget — and every live child it began and every child
-//! those began (§8.1; `Ledger::request_cancel_descendants`, by each record's creator), the
-//! children of a test that settled included, never an actor's turn nor what a turn began (D40);
-//! it runs them for the grace (`Limits`: the test's time limit once more) so that they unwind
-//! and settle. What still
-//! lives after that — a process that ignores its cancellation, and, after a failure, an actor turn
-//! begun after the test's process (a service's turn the test asked for: the audit's leftover was
-//! `PackageManager`'s walk behind a timed-out `sendersOf:`), which the runner never cancels, as
-//! actor messages are the actors' business — ends with the session: the runner stops its workers
-//! and drops it, its processes ended without unwinding as at the end of a run, opens a fresh
-//! session from the same image with the same options, and runs the next tests there (the
-//! transcripts of the sessions it replaced come first in the transcript section). The test's
-//! remaining seeds are not run; its message names what lived (`process 41 running`, `an active
-//! turn of 'PackageManager' (process 42)`), the results entry counts it (`leftovers`), and the
-//! summary lists every fresh session and after which test (`fresh sessions: …`). A fresh session
-//! costs what opening the image costs (0.05 s today, 0.19 s at application size) and a normal run
-//! opens none; ending a leftover inside a live session instead would leave an image service's turn
-//! half-done for every later test. Should the image no longer open, the run goes on in the old
-//! session and says so. A passing test's active turns are reported and neither waited for nor
-//! cancelled (below; D40, question 8); should a later test end at its limit, its step budget (or
-//! `SINCE_CAP`) or a deadlock while one of them, or a process a session the runner could not
-//! replace keeps, is live — that process's work could have caused it —, or fail naming one of
-//! them, that failure is a **knock-on**: the runner replaces the session and runs the seed once
-//! more, and the test's line, the summary (`knock-ons: …`) and its results entry (`knock_on_of`,
-//! `knock_on_process`, `knock_on_status`, `knock_on_message`) report both runs, the rerun's
-//! outcome counted. An assertion's failure, or an error naming none of them, is the test's own,
-//! never run again, whatever lives beside it: today's suite leaves a `SystemChangeNotifier` turn
-//! after nearly a hundred passing tests. The step budget counts the quanta of the test's process
-//! and of every process begun after it (`Session::run_since`), never an earlier process's, up to
-//! four budgets of every step (`mt_interp::executor::SINCE_CAP`), so that a test waiting on one
-//! still ends.
+//! seed the runner cancels what the test began: its own process when it did not settle — a timeout,
+//! a deadlock, an exhausted step budget — and every live child it began and every child those began
+//! (§8.1; `Ledger::request_cancel_descendants`, by each record's origin — the process whose work it
+//! is part of, copied from its creator at creation, so that a grandchild whose creator settled is
+//! found all the same), the children of a test that settled included, never an actor's turn nor
+//! what a turn began (D40); it runs them for the grace (`Limits`: the test's time limit once more)
+//! so that they unwind and settle. What still lives after that — a process that ignores its
+//! cancellation, and, after a failure, an actor turn begun after the test's process (a service's
+//! turn the test asked for: the audit's leftover was `PackageManager`'s walk behind a timed-out
+//! `sendersOf:`), which the runner never cancels, as actor messages are the actors' business — ends
+//! with the session: the runner stops its workers and drops it, its processes ended without
+//! unwinding as at the end of a run, opens a fresh session from the same image with the same
+//! options, and runs the next tests there (the transcripts of the sessions it replaced come first
+//! in the transcript section). The test's remaining seeds are not run; its message names what lived
+//! (`process 41 running`, `an active turn of 'PackageManager' (process 42)`), the results entry
+//! counts it (`leftovers`), and the summary lists every fresh session and after which test (`fresh
+//! sessions: …`). A fresh session costs what opening the image costs (0.05 s today, 0.19 s at
+//! application size) and a normal run opens none; ending a leftover inside a live session instead
+//! would leave an image service's turn half-done for every later test. Should the image no longer
+//! open, the run goes on in the old session and says so. A passing test's active turns are reported
+//! and neither waited for nor cancelled (below; D40, question 8); should a later test end at its
+//! time limit, a deadlock or the step budget's `SINCE_CAP` (its own budget counts no earlier
+//! process's steps, so its end is the test's own) while one of them, or a process a session the
+//! runner could not replace keeps, is live — that process's work could have caused it —, or fail
+//! naming one of them, that failure is a **knock-on**: the runner replaces the session and runs the
+//! seed once more, and the test's line, the summary (`knock-ons: …`) and its results entry
+//! (`knock_on_of`, `knock_on_process`, `knock_on_status`, `knock_on_message`) report both runs, the
+//! rerun's outcome counted. An assertion's failure, or an error naming none of them, is the test's
+//! own, never run again, whatever lives beside it: today's suite leaves a `SystemChangeNotifier`
+//! turn after nearly a hundred passing tests. The step budget counts the quanta of the test's
+//! process and of every process begun after it (`Session::run_since`), never an earlier process's,
+//! up to four budgets of every step (`mt_interp::executor::SINCE_CAP`), so that a test waiting on
+//! one still ends.
 //!
 //! **Limits in proportion to the image** (slice WS-K77; the audit's F10). A test whose own work
 //! grows with the image — a walk of every class or method, the corpus's sources — ended at the
@@ -435,7 +436,14 @@ impl Limits {
         match std::env::var("MANYTALK_TEST_STEP_BUDGET") {
             Err(_) => limits,
             Ok(value) => match value.trim().parse::<u64>() {
-                Ok(budget) if budget > 0 => limits.with_unscaled_budget(budget),
+                Ok(budget) if budget > 0 => {
+                    // Visible, so that a value inherited from the environment is never silent.
+                    errln!(
+                        "manytalk test: MANYTALK_TEST_STEP_BUDGET={budget}: the step budget at \
+                         scale 1 is {budget} steps, not {STEP_BUDGET} (a test knob)"
+                    );
+                    limits.with_unscaled_budget(budget)
+                }
                 _ => {
                     errln!(
                         "manytalk test: MANYTALK_TEST_STEP_BUDGET={value} is no whole number \
@@ -1167,13 +1175,12 @@ fn run_test_once(
     }
 }
 
-/// The process an earlier test left that a failure is taken to be a knock-on of (slice WS-K77):
-/// one of `outliving` the failure's message names (`process 42 running`), or, for a failure at a
-/// limit (`at_limit`: the time limit, the step budget, `SINCE_CAP`, a deadlock), the first of
-/// them that is live (`live`, by pid) — its work could have caused the failure. An assertion's
-/// failure or an error that names none of them is the test's own, never run again, whatever lives
-/// beside it: today's suite leaves a `SystemChangeNotifier` turn after nearly a hundred passing
-/// tests.
+/// The process an earlier test left that a failure is taken to be a knock-on of (slice WS-K77): one
+/// of `outliving` the failure's message names (`process 42 running`), or, for a failure at a limit
+/// (`at_limit`: the time limit, a deadlock, `SINCE_CAP`), the first of them that is live (`live`,
+/// by pid) — its work could have caused the failure. An assertion's failure or an error that names
+/// none of them is the test's own, never run again, whatever lives beside it: today's suite leaves
+/// a `SystemChangeNotifier` turn after nearly a hundred passing tests.
 fn knock_on_suspect(
     status: Status,
     message: &str,
@@ -1234,14 +1241,15 @@ fn describe_processes(session: &Session, pids: &[Pid]) -> Vec<(u64, String)> {
 }
 
 /// After a test whose process is `pid` (see the module documentation): records a cancellation
-/// request in its process, when it did not settle (`cancel` is its request word), and in every
-/// live child it began and every child those began (`Ledger::request_cancel_descendants`; actor
-/// messages, and what their turns began, are the actors' business: D40), the children of a test
-/// that settled included (slice WS-K77), wakes them — each accepts the request at its next cancellation point and unwinds,
-/// its `ensure:` blocks running — and runs them until they settled or the grace passed
-/// ([`Limits::grace`]: the test's time limit once more). Quiet: what the unwinding reports
-/// belongs to no test. Answers those still live. A settled test that left nothing live costs
-/// one load: nothing is live at all (`Scheduler::live_count`).
+/// request in its process, when it did not settle (`cancel` is its request word), and in every live
+/// child it began and every child those began, by their records' origin, however many of the
+/// creators in between settled (`Ledger::request_cancel_descendants`; actor messages, and what
+/// their turns began, are the actors' business: D40), the children of a test that settled included
+/// (slice WS-K77), wakes them — each accepts the request at its next cancellation point and
+/// unwinds, its `ensure:` blocks running — and runs them until they settled or the grace passed
+/// ([`Limits::grace`]: the test's time limit once more). Quiet: what the unwinding reports belongs
+/// to no test. Answers those still live. A settled test that left nothing live costs one load:
+/// nothing is live at all (`Scheduler::live_count`).
 fn cancel_leftovers(
     session: &mut Session,
     pid: Pid,
@@ -1295,12 +1303,16 @@ struct Ended {
     at_limit: bool,
 }
 
-/// Whether `outcome` is the end at a limit an earlier process's work can cause ([`Ended`]).
-fn at_limit(outcome: &Outcome) -> bool {
-    matches!(
-        outcome,
-        Outcome::Timeout | Outcome::Looped | Outcome::Deadlock(_)
-    )
+/// Whether `outcome` is the end at a limit an earlier process's work can cause ([`Ended`]): the
+/// time limit, a deadlock, or the step budget's `SINCE_CAP` — every step counted, an earlier
+/// process's too. The budget proper (`steps`, the test's own, reached `budget`) is the test's
+/// own end: under the since-count no earlier process spends it.
+fn at_limit(outcome: &Outcome, steps: u64, budget: u64) -> bool {
+    match outcome {
+        Outcome::Timeout | Outcome::Deadlock(_) => true,
+        Outcome::Looped => steps < budget,
+        _ => false,
+    }
 }
 
 /// Runs `selector:` and then `runCase` in the test's process `pid` under `limits`, the step
@@ -1319,7 +1331,7 @@ fn run_spawned(
                 status: Status::Error,
                 message: format!("selector: ended with {other:?}"),
                 steps,
-                at_limit: at_limit(&other),
+                at_limit: at_limit(&other, steps, limits.budget),
             };
         }
     };
@@ -1329,7 +1341,9 @@ fn run_spawned(
         Ok((outcome, steps)) => (Ok(outcome), steps),
         Err(error) => (Err(error), 0),
     };
-    let ended_at_limit = outcome.as_ref().is_ok_and(at_limit);
+    let ended_at_limit = outcome
+        .as_ref()
+        .is_ok_and(|outcome| at_limit(outcome, steps, limits.budget));
     let (status, message) = match outcome {
         Ok(Outcome::Step(Step::Done(_))) => (Status::Passed, String::new()),
         Ok(Outcome::Step(Step::Terminated(Termination::Unhandled(exception)))) => {
@@ -2773,6 +2787,17 @@ mod tests {
             aggregate("P.C>>testLater", &[seed]).knock_on,
             results[1].knock_on
         );
+    }
+
+    #[test]
+    fn the_step_budget_proper_is_the_tests_own_end_its_cap_a_limit() {
+        // Slice WS-K77, the review of 669bff7e: under the since-count no earlier process spends
+        // the test's budget, so a `Looped` with the budget reached is the test's own end; one short
+        // of it ended at `SINCE_CAP`, which every step counts towards.
+        assert!(!at_limit(&Outcome::Looped, 1_000, 1_000));
+        assert!(at_limit(&Outcome::Looped, 999, 1_000));
+        assert!(at_limit(&Outcome::Timeout, 0, 1_000));
+        assert!(at_limit(&Outcome::Deadlock("deadlock".into()), 0, 1_000));
     }
 
     #[test]

@@ -539,6 +539,12 @@ pub struct Process {
     /// every scheduled process has one from acceptance to settlement, `None` for a process a
     /// host steps outside the scheduler.
     pub child: Option<ChildIdx>,
+    /// The pid of the process whose work this one is part of (slice WS-K77; ADR-011 C.3): its
+    /// own for a root process, a host-admitted one and an actor's turn, its creator's origin for
+    /// a child — a Task, a `future`, a scope's fork, an invocation —, copied at creation (one
+    /// word) and recorded in the child's ledger record, so that a host finds what a process began
+    /// however many of the creators in between settled.
+    pub origin: u64,
     /// Whether a host admitted the process (`Executor::admit`/`readmit`): settled, it stays in
     /// its scheduler slot with its raw outcome for the host to read and re-arm; any other
     /// process — a child, whose handle carries its outcome — is forgotten at settlement
@@ -629,6 +635,7 @@ impl Process {
             wait_edge: None,
             last_wait: None,
             child: None,
+            origin: pid,
             hosted: false,
             marked_running: false,
             transfer_endpoint: None,
@@ -676,6 +683,7 @@ impl Process {
             wait_edge,
             last_wait,
             child,
+            origin,
             hosted,
             marked_running,
             transfer_endpoint,
@@ -704,6 +712,7 @@ impl Process {
         *wait_edge = None;
         *last_wait = None;
         *child = None;
+        *origin = pid;
         *hosted = false;
         *marked_running = false;
         *transfer_endpoint = None;

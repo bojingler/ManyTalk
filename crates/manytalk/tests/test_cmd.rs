@@ -386,8 +386,9 @@ fn a_seed_of_the_transcript_service_tests_costs_the_same_however_many_ran_before
 /// The probe project of the next tests (slice WS-K77): test classes run in name order, each test
 /// leaving what the runner must keep from the next, or checking that nothing of an earlier one
 /// lives or failed — a process named `probeLeftover`, an active turn of the actor `probeSpinner`,
-/// a class bound, a turn's own Task, a turn that spins beside a test's step budget.
-const PROBE_FILES: [(&str, &str); 8] = [
+/// a class bound, a turn's own Task, a turn that spins beside a test's step budget, a grandchild
+/// whose creator settled.
+const PROBE_FILES: [(&str, &str); 9] = [
     (
         "project.st",
         r#"Project { #name : 'Probe', #sources : 'st' }
@@ -396,7 +397,7 @@ const PROBE_FILES: [(&str, &str); 8] = [
     (
         "st/Probe/package.st",
         r#""The test runner's leftover probes (slice WS-K77)."
-Package { #name : #Probe, #requires : [ #SUnit, #System, #'Kernel-Actors', #'Kernel-Concurrency', #'Kernel-Processes', #'Kernel-Objects' ] }
+Package { #name : #Probe, #requires : [ #SUnit, #System, #'Kernel-Actors', #'Kernel-Concurrency', #'Kernel-Processes', #'Kernel-Objects', #'Kernel-Structured' ] }
 "#,
     ),
     (
@@ -582,6 +583,63 @@ BudgetProbeTest >> test2WorksWithinItsBudget [
 	n := 0.
 	1 to: 100000 do: [ :k | n := n + 1 ].
 	self assert: n = 100000
+]
+"#,
+    ),
+    (
+        "st/Probe/OrphanProbeTest.class.st",
+        r#""A test whose child begins a grandchild and settles; the next test finds no grandchild."
+Class {
+	#name : #OrphanProbeTest,
+	#superclass : #TestCase,
+	#category : 'Probe'
+}
+
+{ #category : #helpers }
+OrphanProbeTest >> state: aName [
+	| row |
+	row := RuntimeDiagnostics processes detect: [ :each | (each at: 2) = aName ] ifNone: [ nil ].
+	^ row isNil ifTrue: [ #absent ] ifFalse: [ row at: 4 ]
+]
+
+{ #category : #helpers }
+OrphanProbeTest >> grandchildLives [
+	^ #(#runnable #running #waiting) includes: (self state: 'probeGrandchild')
+]
+
+{ #category : #tests }
+OrphanProbeTest >> test1LeavesAGrandchildOfASettledTask [
+	Task execute: [ Processor activeProcess name: 'probeMiddle'. Task execute: [ Processor activeProcess name: 'probeGrandchild'. Checkpoint await: #probeNeverReached ]. #done ].
+	[ (self state: 'probeGrandchild') == #waiting and: [ #(#terminal #absent) includes: (self state: 'probeMiddle') ] ] whileFalse: [ Processor yield ]
+]
+
+{ #category : #tests }
+OrphanProbeTest >> test2FindsNoGrandchild [
+	self deny: self grandchildLives description: 'the grandchild of test1 lives'
+]
+
+{ #category : #tests }
+OrphanProbeTest >> test3LeavesAGrandchildOfAFinishedFuture [
+	| f |
+	f := [ Processor activeProcess name: 'probeMiddle2'. Task execute: [ Processor activeProcess name: 'probeGrandchild'. Checkpoint await: #probeNeverReached ]. 3 ] future.
+	self assert: 3 equals: f value.
+	[ (self state: 'probeGrandchild') == #waiting and: [ #(#terminal #absent) includes: (self state: 'probeMiddle2') ] ] whileFalse: [ Processor yield ]
+]
+
+{ #category : #tests }
+OrphanProbeTest >> test4FindsNoGrandchild [
+	self deny: self grandchildLives description: 'the grandchild of test3 lives'
+]
+
+{ #category : #tests }
+OrphanProbeTest >> test5LeavesATaskOfAScopeFork [
+	TaskScope run: [ :scope | scope fork: [ Processor activeProcess name: 'probeFork'. Task execute: [ Processor activeProcess name: 'probeGrandchild'. Checkpoint await: #probeNeverReached ]. 1 ] ].
+	[ (self state: 'probeGrandchild') == #waiting ] whileFalse: [ Processor yield ]
+]
+
+{ #category : #tests }
+OrphanProbeTest >> test6FindsNoGrandchild [
+	self deny: self grandchildLives description: 'the grandchild of test5 lives'
 ]
 "#,
     ),
@@ -820,6 +878,12 @@ fn a_tests_step_budget_counts_none_of_an_earlier_tests_steps() {
     );
     assert_eq!(output.status.code(), Some(0), "{context}");
     assert!(
+        stderr(&output).contains(
+            "MANYTALK_TEST_STEP_BUDGET=2000000: the step budget at scale 1 is 2000000 steps"
+        ),
+        "the knob is never silent:\n{context}"
+    );
+    assert!(
         line_of(&out, "test2WorksWithinItsBudget", &context).ends_with(" ... ok"),
         "{context}"
     );
@@ -838,5 +902,31 @@ fn a_tests_step_budget_counts_none_of_an_earlier_tests_steps() {
         out.contains(" ... ERROR: [seed 1] step budget exhausted"),
         "{context}"
     );
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn what_a_test_began_is_cancelled_however_many_creators_settled() {
+    // Slice WS-K77, the review of 669bff7e: test1 begins a Task that begins a grandchild and
+    // settles; test3 a grandchild inside a completed `future`; test5 one inside a scope's fork.
+    // Each grandchild's record carries the test's process as its origin (`Process::origin`,
+    // copied at creation), so the runner cancels it after its test passed, its creator's record
+    // freed or not, and test2, test4 and test6 find none, under every executor. A walk of the
+    // live records' creators missed all three.
+    let Some((project, image)) = probe_image("probe-orphan") else {
+        return;
+    };
+    for executor in EXECUTORS {
+        let (output, out, context) = probe_run(&image, "OrphanProbeTest", "10", executor, &[], &[]);
+        assert_eq!(output.status.code(), Some(0), "{context}");
+        assert!(
+            out.contains("6 tests: 6 passed, 0 failed, 0 errors"),
+            "{context}"
+        );
+        assert!(
+            !out.contains("fresh sessions") && !out.contains("knock-on"),
+            "{context}"
+        );
+    }
     let _ = std::fs::remove_dir_all(&project);
 }

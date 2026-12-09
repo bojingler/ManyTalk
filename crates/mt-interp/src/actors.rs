@@ -1152,6 +1152,8 @@ impl Interpreter {
             pool,
             base_priority: band,
             control_principal: sender,
+            // An actor message starts an origin of its own (slice WS-K77; `accept_message`).
+            origin: pid,
             result_mode: ResultMode::Repeated,
             parent: None,
             actor: None,
@@ -1554,6 +1556,8 @@ pub fn prim_spawn(
         pool: fields.pool,
         base_priority: fields.band,
         control_principal: spawner,
+        // An actor message starts an origin of its own (slice WS-K77; `accept_message`).
+        origin: pid,
         result_mode: ResultMode::Repeated,
         parent: None,
         actor: None,
@@ -1808,6 +1812,8 @@ pub fn prim_send(
             pool,
             base_priority: band,
             control_principal: sender,
+            // An actor message starts an origin of its own (slice WS-K77; `accept_message`).
+            origin: pid,
             result_mode: endpoint.map_or(ResultMode::Repeated, ResultMode::Transfer),
             parent: None,
             actor: None,

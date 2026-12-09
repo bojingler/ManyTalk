@@ -314,18 +314,18 @@ budget is spent: its N seed(s) took T s, past K times the per-test limit of L s`
 `K` is a policy, 20 by default (200 s a test under the parallel executor's default limit), and 0
 sets none. A seed that has begun always ends, and a test whose last seed ends past the budget has
 run its seeds; a reference soak without `--timeout` has no budget, its seeds having no limit to
-multiply. After every seed the runner counts the actor turns still active — once it has drained
-the `Transcript` service — that began after the test's own process:
-turns that outlived their test. They are a **report, never a failure** (the administrator's decision
-D40, question 8): the summary names them after its count line (`leftover turns: N actor turn(s)
-outlived the seed of their test, S of them of actors the test spawned, after M test(s) …` and, per
-test, the seeds and the actors, an image service's marked as an actor the test did not spawn —
-the turns of actors a test spawned are the ones that look like a leak), the results entry carries
-`leftover_turns`, and the runner neither waits for them nor cancels them (actor messages are the
-actors' business, §8.1), nor what they began; it cancels the processes the test itself began, and
-a process that still lives after its cancellation ends with the session, the next tests running in
-a fresh one (slice WS-K77; [cli.md](cli.md#test)). Under either executor a turn the test's last operation started may still
-be running when the runner looks — the `SystemChangeNotifier`'s publication of a method a test
+multiply. After every seed the runner counts the actor turns still active — once it has drained the
+`Transcript` service — that began after the test's own process: turns that outlived their test. They
+are a **report, never a failure** (the administrator's decision D40, question 8): the summary names
+them after its count line (`leftover turns: N actor turn(s) outlived the seed of their test, S of
+them of actors the test spawned, after M test(s) …` and, per test, the seeds and the actors, an
+image service's marked as an actor the test did not spawn — the turns of actors a test spawned are
+the ones that look like a leak), the results entry carries `leftover_turns`, and the runner neither
+waits for them nor cancels them (actor messages are the actors' business, §8.1), nor what they
+began; it cancels the processes the test itself began, and a process that still lives after its
+cancellation ends with the session, the next tests running in a fresh one (slice WS-K77;
+[cli.md](cli.md#test)). Under either executor a turn the test's last operation started may still be
+running when the runner looks — the `SystemChangeNotifier`'s publication of a method a test
 installed and removed, say —, so the report reads what is live at that moment, by design, and the
 tests it names vary from run to run with the same seed (six to eight in the reference runs of the
 suite in WS-D8.1's, two to five in the parallel ones).

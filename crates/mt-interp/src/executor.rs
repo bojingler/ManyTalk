@@ -494,6 +494,7 @@ impl<'vm> Executor<'vm> {
                 pool: PoolId::DEFAULT,
                 base_priority: band,
                 control_principal: pid,
+                origin: pid,
                 result_mode: ResultMode::Repeated,
                 parent: None,
                 actor: None,
@@ -501,6 +502,8 @@ impl<'vm> Executor<'vm> {
         );
         self.interp.bind_handle_child(self.heap, handle, idx)?;
         process.child = Some(idx);
+        // A host-admitted process is an origin of its own (slice WS-K77).
+        process.origin = pid.0;
         process.marked_running = false;
         process.hosted = true;
         process.wait_edge = None;

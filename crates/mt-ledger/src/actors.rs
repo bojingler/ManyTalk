@@ -1080,6 +1080,8 @@ impl Ledger {
         let was_pending = actor.pending.remove(sender);
         let pid = init.pid;
         init.actor = Some(aid);
+        // Slice WS-K77: an actor message starts an origin of its own (`ChildRecord::origin`).
+        init.origin = pid;
         let idx = self.accept_child(reservation, init);
         bind(idx);
         // The message holds the record until it is done with (ADR-017 amendment "M4 slice 0").
@@ -1335,6 +1337,7 @@ mod tests {
             pool: PoolId::DEFAULT,
             base_priority: 1,
             control_principal: Pid(1),
+            origin: Pid(1),
             result_mode: ResultMode::Repeated,
             parent: None,
             actor: None,
