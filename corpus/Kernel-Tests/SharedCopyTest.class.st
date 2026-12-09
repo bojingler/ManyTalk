@@ -630,7 +630,7 @@ SharedCopyTest >> testADeepCopySeesTwoSharedCellsInOneMoment [
 		broken := 0.
 		[ (start at: 1) = 0 ] whileTrue: [ ].
 		1 to: 300 do: [ :k |
-			| copy all |
+			| copy var all |
 			copy := (Array with: left with: right) deepCopy.
 			all := (copy at: 1) asArray , (copy at: 2) asArray.
 			(all size = 6 and: [ (1 to: 6) allSatisfy: [ :each | all includes: each ] ])
