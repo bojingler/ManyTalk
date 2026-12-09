@@ -4530,8 +4530,10 @@ is unchanged (J.5 as WS-K72 has it).
   only what no other execution writes. When `deepCopyIn:` is about to read an object for which
   `objectIsShared` answers true, it sends `ensureTransaction`, which abandons the outside walk by a
   non-local return (its copies are garbage; nothing else was written) and the deep copy walks again
-  from the receiver inside one `Transaction atomic:`, a new map per attempt (B.6 retries rebuild
-  it). Inside the caller's transaction the walk runs in it from the start (B.2's flattening), and
+  from the receiver inside one `Transaction atomic:`, a new map per attempt (B.6: a retry
+  discards the attempt's copies with its other tentative allocations, J.7, and walks again). The
+  read set holds every slot the walk read, each once (the WS-K71 amendment), so a large shared
+  graph's commit validates them all and conflicts with any commit to one of them. Inside the caller's transaction the walk runs in it from the start (B.2's flattening), and
   while `allocateDuring:` selects a region (`AllocationDomain current`) it runs inside one
   transaction from the start: the map is allocated in the selected region too, and a shared
   region's object may not hold the escape block (J.4's BoundaryViolation) — nor the caller's own
