@@ -14,8 +14,11 @@ deepCopy, level1Copy and a local deep copy meeting it go to its class's remoteCo
 modes #deep, #level1 and #inGraph, one copy per stand-in in a deep copy; an unrouted stand-in's
 copies signal RemoteRouteMissing; a DeepCopyRefused is answered by deepCopyIfRefused:'s block and
 crosses a transaction's boundary as itself; a resident is deep-copied as an identity object is,
-keeping sharing and cycles, and its level1Copy keeps the stand-ins it meets. They run under both
-executors and under both Level 0 modes."
+keeping sharing and cycles, and its level1Copy keeps the stand-ins it meets; a deep copy asks a
+route only once its walk is complete (D180; RemoteDeepCopies): outside the transaction that walks a
+shared graph, inside the caller's, its copy put in a slot, a member's and a key's place
+(describesRemoteObjects finds the remote objects). They run under both executors and under both
+Level 0 modes."
 Class {
 	#name : #RemoteStandInTest,
 	#superclass : #TestCase,
@@ -25,6 +28,17 @@ Class {
 { #category : #support }
 RemoteStandInTest >> oid [
 	^ #[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]
+]
+
+{ #category : #support }
+RemoteStandInTest >> otherStandIn [
+	^ RemoteStandIn for: RemoteStandInFixture oid: #[15 14 13 12 11 10 9 8 7 6 5 4 3 2 1 0] timeline: 7
+]
+
+{ #category : #support }
+RemoteStandInTest >> placeholdersIn: aCollection [
+	"How many of aCollection's elements are a deep copy's placeholders (RemoteCopyPlaceholder)."
+	^ (aCollection select: [ :each | (Behavior classOf: each) == RemoteCopyPlaceholder ]) size
 ]
 
 { #category : #support }
@@ -347,4 +361,90 @@ RemoteStandInTest >> testALevel1CopyOfAResidentKeepsItsStandIns [
 	self assert: (copy balance at: 1) == unrouted.
 	self assert: (copy balance at: 2) == self standIn.
 	self assert: resident balance == inner
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testADeepCopyOfASharedGraphAsksTheRouteAfterItsTransaction [
+	"D180 (slice WS-K75) with ADR-T01 D.11: the deep copy of a graph another execution may write
+	walks it inside one transaction and defers the stand-ins it meets (RemoteDeepCopies), so each
+	reaches its class's route once the walk is complete, outside that transaction, once however
+	often the graph holds it; its copy is put in every place the walk kept it — a slot, a member
+	of an IdentitySet, a Set and a Bag (its count kept), a key and a value of an IdentityDictionary
+	and a Dictionary — and no placeholder is left. The fixture's copies hold the stand-in, which
+	forwards =: an equality collection here holds one of them, and is read without a lookup."
+	| standIn other region shared copy record otherRecord identitySet set bag identityDictionary dictionary |
+	standIn := self standIn.
+	other := self otherStandIn.
+	region := SharedRegion create.
+	shared := region allocateDuring: [ | graph |
+		graph := Array new: 6.
+		graph at: 1 put: standIn.
+		graph at: 2 put: (IdentitySet new add: standIn; add: other; add: 3; yourself).
+		graph at: 3 put: (Set new add: standIn; yourself).
+		graph at: 4 put: (Bag new add: standIn withOccurrences: 2; yourself).
+		graph at: 5 put: (IdentityDictionary new at: standIn put: other; at: 5 put: standIn; yourself).
+		graph at: 6 put: (Dictionary new at: standIn put: 6; yourself).
+		graph ].
+	self assert: shared basicIsShared.
+	copy := shared deepCopy.
+	record := copy at: 1.
+	self assert: (record at: 1) equals: #copied.
+	self assert: (record at: 2) equals: #inGraph.
+	self assert: (record at: 3) == standIn.
+	self deny: (record at: 4).
+	identitySet := copy at: 2.
+	self assert: identitySet size equals: 3.
+	self assert: (identitySet includes: record).
+	self assert: (identitySet includes: 3).
+	otherRecord := identitySet detect: [ :each | each ~~ record and: [ each ~~ 3 ] ].
+	self assert: (otherRecord at: 3) == other.
+	self deny: (otherRecord at: 4).
+	set := copy at: 3.
+	self assert: set size equals: 1.
+	self assert: set asArray first == record.
+	bag := copy at: 4.
+	self assert: bag size equals: 2.
+	self assert: (bag asArray allSatisfy: [ :each | each == record ]).
+	identityDictionary := copy at: 5.
+	self assert: identityDictionary size equals: 2.
+	self assert: (identityDictionary at: record) == otherRecord.
+	self assert: (identityDictionary at: 5) == record.
+	dictionary := copy at: 6.
+	self assert: dictionary size equals: 1.
+	self assert: dictionary keys asArray first == record.
+	self assert: dictionary values asArray first equals: 6.
+	self assert: (self placeholdersIn: identitySet asArray , set asArray , bag asArray) equals: 0.
+	self assert: (self placeholdersIn: identityDictionary keys asArray , dictionary keys asArray) equals: 0
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testADeepCopyAsksTheRouteInsideTheCallersTransaction [
+	"D180 with ADR-T01 D.11: inside the caller's transaction the walk is part of it, and so is its
+	afterWalk: a stand-in's route is asked there, once the walk is complete (TESSERA's refuses
+	there, insideTransaction, unless the transaction is a turn). Outside one, an owned graph's
+	walk asks it outside any transaction."
+	| standIn inside outside |
+	standIn := self standIn.
+	inside := Transaction atomic: [ (Array with: standIn with: (Array with: standIn)) deepCopy ].
+	self assert: ((inside at: 1) at: 4).
+	self assert: ((inside at: 2) at: 1) == (inside at: 1).
+	outside := (Array with: standIn) deepCopy.
+	self deny: ((outside at: 1) at: 4)
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testOnlyRemoteObjectClassesDescribeRemoteObjects [
+	"A deep copy asks a referent's class describesRemoteObjects before it asks the referent isRemote
+	(RemoteDeepCopies >> defersCopyOf:): true for RemoteObject and its subclasses, a stand-in's class
+	among them, false for any other class and for a metaclass."
+	self assert: RemoteObject describesRemoteObjects.
+	self assert: RemoteStandInFixture describesRemoteObjects.
+	self assert: (Behavior classOf: self standIn) describesRemoteObjects.
+	self deny: Object describesRemoteObjects.
+	self deny: Array describesRemoteObjects.
+	self deny: RemoteObject class describesRemoteObjects.
+	self deny: (RemoteDeepCopies new defersCopyOf: RemoteStandInFixture basicNew).
+	self assert: (RemoteDeepCopies new defersCopyOf: self standIn).
+	self deny: (RemoteLevel1Copies new defersCopyOf: self standIn).
+	self deny: (RemoteDeepCopies new defersCopyOf: 3)
 ]

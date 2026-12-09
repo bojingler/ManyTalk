@@ -154,9 +154,11 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   answered from the applied versions with the port's record SNAP (90) — with the deeply immutable
   objects of other homes fetched as closure bundles and a mutable one refused. `level1Copy` keeps
   the objects of other homes as stand-ins, their classes named by `tesseraClassesOf:`. A local
-  deep copy holding stand-ins copies deeply immutable ones in and refuses a mutable one; so does
-  the deep copy of a shared object (D178, main's WS-K72), which meets them outside the
-  transaction that takes its snapshot. Classes match strictly by name and instance variables.
+  deep copy holding stand-ins copies deeply immutable ones in and refuses a mutable one, once its
+  walk is complete; so does the deep copy of a shared graph (D180, main's WS-K75), whose walk runs
+  inside one transaction and asks the routes after it, wherever the graph holds the stand-ins —
+  a slot, a member of a `Set` or a `Bag`, a dictionary's key or value. Classes match strictly by
+  name and instance variables.
   Refusals are `DeepCopyRefused` with a reason, a subject and whether a retry may help;
   `deepCopyIfRefused:` answers a block instead. New: `TesseraCopier`, `TesseraSnapshotDecoder`,
   `TesseraCopyRead` (a copy inside an application's own transaction is refused,
@@ -164,6 +166,17 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   copies mutable objects of several homes consistently itself.
 ### Under the hood
 
+- **Main's batch AT merged; deep copies defer stand-ins** (WS-K74 to WS-K78, version 0.8.1;
+  D180; ADR-T01 D.11 amended): main's `deepCopy` is now one walk read in one moment
+  (`DeepCopies`), inside one transaction once it reaches an object another execution may write,
+  where no home can be asked. The hood's `RemoteDeepCopies`, the map every deep copy walks with,
+  defers each stand-in the walk meets (K75's `defersCopyOf:`, by `Behavior >>
+  describesRemoteObjects` and `isRemote`) and asks its route once the walk is complete — after
+  the walk's transaction, or inside the caller's —, a `RemoteCopyPlaceholder` standing for it in
+  a rebuilt `Set`, `Bag` or dictionary key meanwhile, so that the rebuild never sends it `=`.
+  `RemoteLevel1Copies` marks a level1 copy; `RemoteObject >> deepCopyIn:` takes K75's rule in
+  place of `isOwnedByCaller`. `RemoteStandInTest` has three new tests. The primitive table: 322
+  rows, 78 in the kernel table's third column.
 - **`deepCopy` and remote objects** (slice tessera-hood-deepcopy; D174 (3); ADR-T01 B.1, D.3 as
   amended): a stand-in answers `deepCopy` and `deepCopyIn:` with itself from the stand-ins'
   protocol, so that a deep copy shares it, as the receiver and as a referent, and sends nothing

@@ -418,12 +418,25 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
      rejection, `UndeclaredRead` or `CrossHomeTransaction`, as a send to it is. The copier asks
      by `TesseraCopyRead`, which a turn handles as any staged read; where none does, the
      transaction is an application's around the copy, in which no home can be asked (sends to
-     actors are refused before effect), and the copy is refused, `insideTransaction`. The deep
-     copy of an object another execution may write (D178, slice WS-K72) takes its snapshot,
-     `shallowCopy` and `postCopy`, in one transaction and deep-copies it outside: a stand-in
-     among its slots reaches the route outside any transaction, and is copied in or refused as in
-     any local graph. The map a class's own `deepCopyInto:` runs over then (`SnapshotCopies`) is
-     an `IdentityDictionary`, so the copier's entry under `copies` is kept in it too.
+     actors are refused before effect), and the copy is refused, `insideTransaction`. A deep copy
+     is one walk (D180, main's slice WS-K75): outside any transaction while the graph holds only
+     objects no other execution writes, inside one transaction once it reaches an object another
+     execution may write. No route may be asked inside that transaction, so the hood's walker
+     `RemoteDeepCopies` (Kernel-Objects; the map every deep copy walks with, a `DeepCopies`)
+     defers each stand-in the walk meets (`defersCopyOf:`, K75's hook, which asks a referent's
+     class `describesRemoteObjects` and a remote object `isRemote`): the stand-in stays as itself
+     in a slot or as a dictionary's value, and a `RemoteCopyPlaceholder`, equal to nothing but
+     itself, stands for it as a member of a rebuilt `Set`, `IdentitySet`, `WeakIdentitySet` or
+     `Bag` and as a dictionary's key, so that the rebuild sends the stand-in neither `hash` nor
+     `=`, which it would forward. `afterWalk`, run once the walk is complete — after the walk's
+     own transaction has returned, or inside the caller's —, asks each deferred stand-in's route
+     once and puts its copy in every place the walk kept the stand-in or its placeholder. So the
+     deep copy of a shared graph resolves and refuses its stand-ins as any local graph does: a
+     deeply immutable object copied in outside any transaction, a mutable one refused
+     (`mutableRemoteInLocalGraph`), the staged copy inside a turn, `insideTransaction` inside an
+     application's transaction. A level1 copy walks with `RemoteLevel1Copies`, which defers
+     nothing and keeps each stand-in as itself. The maps are dictionaries in every other respect,
+     so the copier's entry under `copies` is kept in them too.
    - **Classes** are matched strictly when a snapshot is decoded (T55): by name, with the
      instance-variable names in order; a class missing or of another shape refuses the copy. A
      fetched closure carries no names: its classes are found by class OID (T14) and checked by

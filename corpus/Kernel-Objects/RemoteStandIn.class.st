@@ -19,9 +19,9 @@ tools and the Transcript need no round trip), oid and timeline, and the copies o
 the stand-in's class as remoteCopyOf: aStandIn mode: aSymbol in: copies (RemoteObject class).
 deepCopy is a local copy with nothing remote left in it, made from one snapshot at the home;
 level1Copy copies the objects of the home and keeps every object outside it as a stand-in; a local
-deep copy that meets a stand-in (deepCopyIn:) copies a deeply immutable remote object in and is
-refused for a mutable one (DeepCopyRefused), since its one pass would read each stand-in at its
-own revision. Every other message — perform:,
+deep copy that meets a stand-in (deepCopyIn:, once its walk is complete: RemoteDeepCopies) copies a
+deeply immutable remote object in and is refused for a mutable one (DeepCopyRefused), since its one
+pass would read each stand-in at its own revision. Every other message — perform:,
 instVarAt:, = and copy among them — goes to the stand-in's class as remoteForward: aSelector
 arguments: anArray to: aStandIn (RemoteObject class), with no Message and no doesNotUnderstand:.
 Inlined control (ifTrue: and its kin with literal blocks) never sends, so a remote Boolean is
@@ -89,28 +89,34 @@ RemoteStandIn >> deepCopy [
 	amended): my class's route makes it, mode #deep — TESSERA's from one snapshot of the remote
 	object's graph taken at its home at one revision. Unrouted, RemoteRouteMissing; where the copy
 	cannot be made so, DeepCopyRefused (deepCopyIfRefused:). copy is forwarded: only the home can
-	copy a remote object (ADR-T01 B.1)."
-	^ self class remoteCopyOf: self mode: #deep in: IdentityDictionary new
+	copy a remote object (ADR-T01 B.1). The route records its copies in a RemoteDeepCopies, whose
+	afterWalk puts in place what a walk of a staged copy inside a TESSERA turn deferred."
+	| copies copy |
+	copies := RemoteDeepCopies new.
+	copy := self class remoteCopyOf: self mode: #deep in: copies.
+	copies afterWalk.
+	^ copy
 ]
 
 { #category : #copying }
 RemoteStandIn >> level1Copy [
 	"A local copy of the objects of my home that the remote object reaches, every object outside
 	the home, mutable or immutable, kept as a stand-in that names it at its own home (ADR-T01 D.11,
-	the decision T54): my class's route, mode #level1. It is never refused for a reference out of
-	the home."
-	^ self class remoteCopyOf: self mode: #level1 in: IdentityDictionary new
+	the decision T54): my class's route, mode #level1, given a level1 copy's map
+	(RemoteLevel1Copies). It is never refused for a reference out of the home."
+	^ self class remoteCopyOf: self mode: #level1 in: RemoteLevel1Copies new
 ]
 
 { #category : #copying }
 RemoteStandIn >> deepCopyIn: copies [
 	"Myself as a referent of a local deep copy (Object >> deepCopy): my copy in copies if I have
-	one; inside a level1 copy (RemoteObject >> level1Copy, which marks copies by holding it as its
-	own key) myself, kept as a stand-in; else what my class's route makes of me, mode #inGraph
-	(ADR-T01 D.11, the decision T57): TESSERA's copies a deeply immutable remote object in and
-	refuses a mutable one with DeepCopyRefused, since the one pass would read each stand-in at its
-	own revision. The route records my copy in copies before filling it, so that sharing and cycles
-	are kept."
+	one; inside a level1 copy (RemoteLevel1Copies, which marks copies by holding it as its own key)
+	myself, kept as a stand-in; else what my class's route makes of me, mode #inGraph (ADR-T01
+	D.11, the decision T57): TESSERA's copies a deeply immutable remote object in and refuses a
+	mutable one with DeepCopyRefused, since the one pass would read each stand-in at its own
+	revision. The route records my copy in copies before filling it, so that sharing and cycles
+	are kept. A deep copy's walk sends me this only once it is complete (RemoteDeepCopies >>
+	afterWalk), outside the walk's transaction when it needed one."
 	^ copies at: self ifAbsent: [
 		(copies at: copies ifAbsent: [ nil ]) == #level1
 			ifTrue: [ copies at: self put: self ]

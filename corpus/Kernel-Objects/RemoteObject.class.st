@@ -11,8 +11,8 @@ I declare no #kind: my subclasses are identity objects, physically, while the hi
 a remote object is neither a value nor an ordinary identity object. So I inherit Object's protocol
 alone and define isValue, isRemote (false: a resident is the object itself; a stand-in answers
 true from RemoteStandIn's protocol), copy and deepCopy myself — a resident is copied and
-deep-copied as an identity object is (D174 (3)), so deepCopyIn:, deepCopyInto: and
-deepCopySlotsIn: repeat IdentityObject's —, none of the rest of what IdentityObject adds
+deep-copied as an identity object is (D174 (3) as D180 amends it), so deepCopyIn:, deepCopyInto:
+and deepCopySlotsIn: repeat IdentityObject's —, none of the rest of what IdentityObject adds
 (objectId: a remote object's identity is its OID, not the image's ID). basicNew refuses me, as it
 refuses the other
 roots; a subclass's basicNew makes an ordinary resident, never a stand-in, which only
@@ -22,9 +22,11 @@ My class side's remoteForward:arguments:to: is where a stand-in's forwarded mess
 remoteCopyOf:mode:in: where its copies do (deepCopy, level1Copy, and a local deep copy meeting
 it; ADR-T01 D.11, the decisions T53 to T57). By default no route serves the class and both
 signal RemoteRouteMissing; a subclass, TESSERA's or a test fixture's, overrides them on its class
-side to route the message or the copy to the remote object's home. A resident's level1Copy copies
-it as deepCopy does but keeps the stand-ins it meets, so that code means the same whether it
-holds a resident or a stand-in."
+side to route the message or the copy to the remote object's home. A deep copy defers the stand-ins
+it meets and asks their routes once its walk is complete, outside the walk's transaction
+(RemoteDeepCopies; my class side's describesRemoteObjects tells it which objects to ask isRemote). A
+resident's level1Copy copies it as deepCopy does but keeps the stand-ins it meets
+(RemoteLevel1Copies), so that code means the same whether it holds a resident or a stand-in."
 Class {
 	#name : #RemoteObject,
 	#superclass : #Object,
@@ -40,6 +42,13 @@ RemoteObject class >> remoteForward: aSelector arguments: anArray to: aStandIn [
 	to the home (TESSERA's router, or a test fixture's answer) and answers what the home answered.
 	Here no route serves the class: RemoteRouteMissing."
 	^ RemoteRouteMissing signalFor: self selector: aSelector
+]
+
+{ #category : #testing }
+RemoteObject class >> describesRemoteObjects [
+	"My instances, and my subclasses', are remote objects: residents, or stand-ins (ADR-T01 B.1,
+	D.1). A deep copy asks it of a referent's class (RemoteDeepCopies >> defersCopyOf:)."
+	^ true
 ]
 
 { #category : #copying }
@@ -82,34 +91,34 @@ RemoteObject >> copy [
 { #category : #copying }
 RemoteObject >> deepCopy [
 	"Inside its home a resident is deep-copied as an identity object is (IdentityObject >>
-	deepCopy, D174 (3)): the copy, a new resident, holds the deep copies of the objects the caller
-	owns that it reaches, each once; a read-only resident, a deeply immutable one, is its own copy.
-	A stand-in it meets goes to its class's route (RemoteStandIn >> deepCopyIn:, ADR-T01 D.11); a
-	stand-in's own deepCopy is its protocol's."
-	self isReadOnly ifTrue: [ ^ self ].
-	^ self deepCopyInto: IdentityDictionary new
+	deepCopy, Object >> deepCopy; D174 (3), D180): the walk begins at me (deepCopyIn:), and the
+	copy, a new resident, holds the deep copies of the objects of a region it reaches, each once; a
+	read-only resident, a deeply immutable one, is its own copy. A stand-in it meets goes to its
+	class's route once the walk is complete (RemoteDeepCopies, RemoteStandIn >> deepCopyIn:,
+	ADR-T01 D.11); a stand-in's own deepCopy is its protocol's."
+	^ RemoteDeepCopies deepCopyOf: self
 ]
 
 { #category : #copying }
 RemoteObject >> level1Copy [
 	"Inside its home a resident's level1Copy (ADR-T01 D.11, the decision T54) is its deepCopy
 	with every stand-in it meets kept as itself, as a stand-in's level1Copy keeps every object out
-	of the home: copies holds itself as its own key, the mark RemoteStandIn >> deepCopyIn: reads.
-	A read-only resident is its own copy."
-	| copies |
-	self isReadOnly ifTrue: [ ^ self ].
-	copies := IdentityDictionary new.
-	copies at: copies put: #level1.
-	^ self deepCopyInto: copies
+	of the home: the walk's map holds itself as its own key, the mark RemoteStandIn >> deepCopyIn:
+	reads (RemoteLevel1Copies). A read-only resident is its own copy."
+	^ RemoteLevel1Copies deepCopyOf: self
 ]
 
 { #category : #copying }
 RemoteObject >> deepCopyIn: copies [
-	"As IdentityObject >> deepCopyIn:: my copy in copies; else, when the caller owns me, a new
-	one; else myself, recorded as my own copy (D174 (3))."
+	"As IdentityObject >> deepCopyIn: (D180): my copy in copies; else myself, recorded as my own
+	copy, when I am no object of a region (basicIsInRegion: a read-only resident); else a new copy
+	(deepCopyInto:), after copies has made sure, when another execution may write me
+	(basicIsShared), that the walk runs inside one transaction (DeepCopies >> ensureTransaction)."
 	^ copies at: self ifAbsent: [
-		self isOwnedByCaller
-			ifTrue: [ self deepCopyInto: copies ]
+		self basicIsInRegion
+			ifTrue: [
+				self basicIsShared ifTrue: [ copies ensureTransaction ].
+				self deepCopyInto: copies ]
 			ifFalse: [ copies at: self put: self ] ]
 ]
 
@@ -127,10 +136,16 @@ RemoteObject >> deepCopyInto: copies [
 { #category : #copying }
 RemoteObject >> deepCopySlotsIn: copies [
 	"As IdentityObject >> deepCopySlotsIn:: each named slot, and each indexed one when it holds
-	objects, replaced by its deep copy."
-	1 to: self class instSize do: [ :index |
-		self instVarAt: index put: ((self instVarAt: index) deepCopyIn: copies) ].
+	objects, replaced by what copies answers for the object it holds (DeepCopies >>
+	copyOf:inSlot:of:): its deep copy, or a stand-in as itself until the walk is complete. The slots
+	are numbered from 1 over the named slots, then on over the indexed ones."
+	| named |
+	named := self class instSize.
+	1 to: named do: [ :index |
+		self instVarAt: index put: (copies copyOf: (self instVarAt: index) inSlot: index of: self) ].
 	(self class instanceShape == #pointers) ifTrue: [
 		1 to: self basicSize do: [ :index |
-			self basicAt: index put: ((self basicAt: index) deepCopyIn: copies) ] ]
+			self
+				basicAt: index
+				put: (copies copyOf: (self basicAt: index) inSlot: named + index of: self) ] ]
 ]
