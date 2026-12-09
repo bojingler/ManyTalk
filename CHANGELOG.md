@@ -69,8 +69,9 @@ each with its SHA-256 beside it.
   binds itself (`Random class >> entropyBytes:`, a row of `corpus/PRIMITIVES.md`), and is
   refused inside a transaction.
   `SequenceableCollection` and `ValueSequence` `atRandom` and `shuffled`, and `Integer >>
-  atRandom`, draw from the process's default generator, which `TestCase` seeds before every test
-  from the run's seed, inside the test's handlers. A process the test forks seeds its own
+  atRandom`, draw from the process's default generator, made at its first use: from the run's
+  seed in the process that runs a test (a `runCase` on its stack), from entropy otherwise. A
+  process the test forks seeds its own
   default from entropy at its first use, so that its first `atRandom` inside a transaction is
   refused: seed it first (`Random seedDefault:`).
 - **`Point`** (`Kernel-Values`; D174 (7)): a value class made by `Number >> @` (`3@4`), equal and
@@ -368,6 +369,18 @@ each with its SHA-256 beside it.
 
 ### Fixed
 
+- **What the release gate found on the candidate** (0.8.1's gate, 2026-12-09):
+  - an invalid family member re-executes only after its owner has passed `#childInvalidated`: woken
+    before it, the member could run ahead on another worker of the parallel executor
+    (F-34.3-058's witness failed in 1 of 15 soaks over seeds 1..1000 on 0.8.0's tree, in 14 of 20
+    on the candidate's, where the new library code had widened the window; 0 of 20 now);
+  - a test's default `Random` is made at the test's first use of it, from the run's seed, rather
+    than stored before every test: that store moved restricted Level 0's schedules from the
+    reference executor's (seven family tests' traces in the stage-7 differential check);
+  - the release gate's fixed-heap determinism legs size the heap in KiB, the image and 3 MiB (at
+    22M, the image rounded up to a MiB, no collection fell), and its aligned comparison of the
+    suite leaves out `RandomTest`'s entropy test, whose allocation differs from run to run;
+  - `docs/architecture.md` names `RESULTS.md` as a path, since the archive ships no `crates/`.
 - **`manytalk test` keeps what one test leaves running from the next, and sizes its limits to the
   image** (slice WS-K77; the size-sensitivity audit's F19 and F10). After every seed the runner
   cancels the test's process, if it did not settle, and every live child the test began and every

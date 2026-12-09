@@ -410,6 +410,15 @@ Each is recorded in the documents for the stream that next works there:
   closed. To be told apart (the supervisor's standard input) when it is next seen.
 - **The `Float` row:** a `Float`'s boxed result is completed as a value whose hash goes through
   big integers, half the `Float` row's time (WS-J0A). It is a fix of its own, outside the JIT.
+- **A process-local store under restricted Level 0:** `processLocalSet` (and the other
+  process-state rows) have no speculative form, and one store at a test's start moved Level 0's
+  schedules from the reference executor's in seven family tests (0.8.1's release gate; the test
+  default of `Random` is now made at its first use instead). Whether a process-local store can be
+  admitted, or its guard kept from moving the seeded schedule, is ADR-022's to decide.
+- **The other arrivals' wakes:** an invalidated member is now woken after its owner's
+  `#childInvalidated` (0.8.1's gate, F-34.3-058); the establishments (`establish_exhaustion`, the
+  turn's) still wake before `#childEstablished`. No test asserts that order today; the same
+  order there would keep a checkpoint's pass ahead of the member's continuation.
 
 ## Open questions for the administrator
 
