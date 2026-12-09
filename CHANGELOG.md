@@ -7,6 +7,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Two tests that failed now and then, found by 0.8.1's release gate.** `browser_check.py --attempts`'
+  stubbed renderings of the processes view wait for its last refresh: a refresh the view started
+  meanwhile (an activity event's, or its timer's) superseded the script's own, and the script read
+  a table that was not there (2 of 5 runs; the leg waived for 0.8.1 alone, D183). And
+  `ActorTest>>testTurnParkedOnARequestKeepsExclusion` waits for busy's init turn to end before it
+  compares the wait chain's target turn with busy's active turn: a message's turn has its pid from
+  its acceptance on, so asker's turn could park while busy's init turn still ran (1 of 8 soaks of
+  `ActorTest` under `--parallel --level0=broad`).
+
 ## [0.8.1] - 2026-12-09
 
 ManyTalk 0.8.1, a patch release of the 0.8 series (the administrator's decision D181): main since
