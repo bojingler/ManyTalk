@@ -135,9 +135,10 @@ Conventions:
   storage-free rows as they are and the storage-touching ones through the guarded barrier — or a
   *guard*, which drops the attempt before the primitive runs: every other category, `objectId`
   (§2.5: an attempt reserves no ID), and a row of the three categories without the third
-  function. Slice WS-L1.1 classified those rows one by one: 70 rows of the kernel table have the
-  third function, listed with its form under "Restricted Level 0" below; every other row of every
-  table is a guard. Ordinary execution and a transaction's attempt read no such class.
+  function. Slice WS-L1.1 classified those rows one by one: 70 rows of the kernel table had the
+  third function (73 since slice WS-K76), listed with its form under "Restricted Level 0" below;
+  every other row of every table is a guard. Ordinary execution and a transaction's attempt read no
+  such class.
 - Inside a transaction's attempt (slice WS-T1.1; ADR-019 C.1, C.2, C.5) a primitive runs in the
   attempt's mode: a row whose behaviour depends on the mode has a second function, which the
   attempt's send calls instead of the first — `instVarAtPut`, `basicAtPut`, `contextTempAtPut`
@@ -153,9 +154,10 @@ Conventions:
   `instVarAt` and `basicAt` read in the attempt's mode, `exceptionSignal` stores the signal
   context through it (undo-logged for an exception older than the attempt, buffered for the
   commit for a region-0 one since WS-T2.2), `globalAt` reads a `var` binding through it (under the
-  binding's own orec since WS-T2.2, ADR-019 D.1), and `valueComplete`
-  refuses construction storage older than the attempt. Every other row runs as outside, ordinary
-  execution calling the first function with no transaction test. Since slice M6.0 (ADR-020 A.6)
+  binding's own orec since WS-T2.2, ADR-019 D.1) — and since slice WS-K76 `globalBoundClasses`
+  every binding it reads —, and `valueComplete` refuses construction storage older than the
+  attempt. Every other row runs as outside, ordinary execution calling the first function with no
+  transaction test. Since slice M6.0 (ADR-020 A.6)
   `collectionRun` and `reductionRun` declare their second function too
   (`mt_interp::families::prim_collection_run_in_attempt`, `prim_reduction_run_in_attempt`), which
   WS-F4.1 made transactional: their second function is the admission of a family of closed
@@ -374,10 +376,13 @@ and the shared region's constructor allocate it —, before any check of the cal
 
 | Name | Receiver / arguments | Semantics | Failure | Effect |
 |---|---|---|---|---|
-| `globalAt` | `SystemDictionary >> primAt: aSymbol` | The value bound to the global `aSymbol`; a `var` binding's value is read through the mode, in the attempt's view inside a transaction (ADR-019 C.11). | unbound | managed read |
+| `globalAt` | `SystemDictionary >> primAt: aSymbol`, `primAt: aSymbol ifAbsent: aBlock` (slice WS-K76: `at:ifAbsent:`'s one lookup, whose body answers the block's value) | The value bound to the global `aSymbol`; a `var` binding's value is read through the mode, in the attempt's view inside a transaction (ADR-019 C.11). Since slice WS-K76 a binary search of the globals table, which is sorted by name (the size audit's F7). | unbound, not a Symbol | managed read |
 | `globalAtPut` | `SystemDictionary >> privateAt: aSymbol put: anObject` (`primAt:put:` until slice WS-MV1; `primAt:put:` and the façade `at:put:` announce the binding to `SystemChangeNotifier`, ADR-017 J) | Binds `aSymbol` (creating the binding) or rebinds it, sealed or not, through the synchronised binding-modification protocol (§1.10, §28.3): code modification (ADR-014 §3). Signals `TransactionEffectError` inside a transaction and `BoundaryViolation` for a value that may not be shared (ADR-011 E.3), both before any effect; then the binding holds the value and is sealed (read-only: an assignment to the global signals `ImmutableError`) and the code-modification epoch advances. Existing objects, descriptors and hashes are untouched. | not a Symbol | reflective modification |
-| `globalIncludesKey` | `SystemDictionary >> includesKey: aSymbol` | Whether `aSymbol` is bound. | never | managed read |
+| `globalIncludesKey` | `SystemDictionary >> includesKey: aSymbol` | Whether `aSymbol` is bound (a binary search since slice WS-K76). | never | managed read |
 | `globalKeys` | `SystemDictionary >> keys` | Fresh Array of the bound Symbols. | never | managed read |
+| `globalBoundClasses` | `SystemDictionary >> boundClasses` | Fresh Array of the classes bound to their own names — every global whose value is a class whose name is the global's key, by identity; a retired version and a class declared at run time and never bound are none of them —, in the table's order (by name), from one pass over the table (slice WS-K76; the size audit's F7: the tools' walks `Smalltalk keys do: [ … Smalltalk at: … ]` made a lookup a key). Each binding's value is read through the mode, as `globalAt` reads it. | never | managed read |
+| `linkedClassesByName` | `SystemDictionary >> allClasses` | Fresh Array of the linked classes — `Object` and every class its subclasses reach — sorted by name in code-point order, classes of one name in `Behavior class >> withAllSubclassesOf:`'s order: what the method's body answers, from the runtime's list of class indices kept per code-modification epoch and class-table length (slice WS-K76; the size audit's F17; `mt_interp::class_order`). | an image the walk does not expect (the body sorts) | managed read |
+| `linkedClassNamed` | `SystemDictionary >> linkedClassNamed: aSymbol` | The first class of `Behavior allSubclassesOf: Object` whose name is `aSymbol`, by identity — a class declared at run time and never bound, a retired version —, or `nil`, by a binary search of the same list (slice WS-K76; F17: `classNamed:` of a name no global binds walked every class). | not a Symbol, an image the walk does not expect (the body walks) | managed read |
 | `bindingsSeal` | `Class >> privateSealClassSide`, `SystemDictionary >> privateSealGlobals` | Seals class-side state and global bindings (ADR-014 §1, §3; §4.9), answering the receiver; idempotent. A class: every class-variable binding not declared `var` becomes read-only (an ordinary or reflective store signals `ImmutableError`, a read is a plain load), and the class side's declarations record becomes read-only, after which a store into a class-side instance variable not declared `var` signals `ImmutableError` before the ADR-011 E.3 validation. `Smalltalk`: every global binding (the manifests' `#globals`, the class names) becomes read-only. Privileged: only the boot process (`Smalltalk bootstrapSeal`, ADR-009) may seal; the run-time code-modification paths (`globalAtPut`, `valueClassDeclare`) seal without it. | another process, inside a transaction, a receiver that is neither a class nor the system dictionary | reflective modification |
 | `codeModificationState` | `RuntimeDiagnostics class >> codeModificationEpoch`, `isSealed: aClassOrSymbol` | The code-modification epoch of §28.3 as an Integer (it advances with every method installation and removal and every `Smalltalk at:put:`), or whether the class side of a class or the global binding a Symbol names is sealed (ADR-014). Implementation observations (§31). | an argument that is neither a class nor a bound Symbol (the body signals `KeyNotFound` or `InvalidArgument`) | diagnostics |
 | `clockWallMillis` | `SystemChange class >> clockMillis` (slice WS-MV1, the review's m3; `Web-Server`'s `SystemClock class >> wallMillis` declares it too, `corpus/Web-Server/PRIMITIVES.md`) | The wall clock's milliseconds since 1970-01-01T00:00:00Z, the host's (`mt_net`, served by `Host::net_operation`), read as a change record is built: its time, ADR-035 K.4's when; no part of the record's equality, nor of any output the reference executor's runs compare. | no host clock → the body answers `nil` | external effect |
@@ -752,13 +757,15 @@ other), and the send re-executes inline. Every row's third column is one of thre
 - **shared** — the row's own function serves: storage-free, or reading only immediates, completed
   values, headers and runtime metadata that only code modification changes (a moved epoch drops
   the attempt at its next safepoint), allocating fresh storage into the attempt's chunks; the
-  string rows read their bytes through the guarded barrier. The 33 rows: `basicSize`,
+  string rows read their bytes through the guarded barrier. The 35 rows: `basicSize`,
   `blockValue`, `blockValueWithArguments`, `byteBufferAsByteArray`, `bytesDecodeUtf8`,
   `characterCodePoint`, `characterFromCodePoint`, `classSideDeclarations`, `floatArithmetic`,
   `floatCompare`, `floatFunction`, `floatPrintString`, `floatTruncated`, `globalIncludesKey`,
   `globalKeys`, `identityEqual`, `identityHash`, `integerArithmetic`, `integerAsFloat`,
-  `integerCompare`, `numberCompare`, `objectClass`, `objectIsReadOnly`, `performWithArguments`,
-  `semanticEqual`, `semanticHash`, `smallIntegerMaxVal`, `stringAsSymbol`, `stringAt`,
+  `integerCompare`, `linkedClassNamed`, `linkedClassesByName` (slice WS-K76's: the class list
+  is runtime metadata only code modification changes, its cache a fill no answer can tell),
+  `numberCompare`, `objectClass`, `objectIsReadOnly`, `performWithArguments`, `semanticEqual`,
+  `semanticHash`, `smallIntegerMaxVal`, `stringAsSymbol`, `stringAt`,
   `stringEncodeUtf8`, `stringSize`, `symbolAsString`, `valueIsCompleted`. The three block rows,
   of category *(that of the block)*, run the block or the send in the attempt's own mode, under
   its guards (B.2: blocks whose home is an attempt frame are evaluated there).
@@ -766,14 +773,15 @@ other), and the send re-executes inline. Every row's third column is one of thre
   access mode, whose accesses go through the guarded barrier (tag-1 objects and the attempt's own
   chunks admitted, every other target a guard), or a function of
   `mt_interp::primitives::speculative` that checks its receiver first (`Tag::RUNTIME` and its kind:
-  a class or metaclass, a compiled method or block). The 37 rows: `basicAt`, `basicAtPut`,
+  a class or metaclass, a compiled method or block). The 38 rows: `basicAt`, `basicAtPut`,
   `basicNew`, `basicNewSize`, `behaviorCategory`, `behaviorComment`, `behaviorInstVarNames`,
   `behaviorInstanceShape`, `behaviorIsAbstract`, `behaviorMethodAt`, `behaviorName`,
   `behaviorPackage`, `behaviorSubclasses`, `behaviorSuperclass`, `classVariableNames`,
   `compiledBlockManifest`, `compiledBlockMethod`, `compiledBlockNumArgs`, `globalAt`,
-  `instVarAt`, `instVarAtPut`, `metaclassSoleInstance`, `methodBytecodes`, `methodCategory`,
-  `methodClass`, `methodHeader`, `methodLiterals`, `methodNumArgs`, `methodPrimitiveName`,
-  `methodSelector`, `methodSource`, `methodTemps`, `primitiveEffect`, `stringBuilderNextPut`,
+  `globalBoundClasses` (slice WS-K76's), `instVarAt`, `instVarAtPut`, `metaclassSoleInstance`,
+  `methodBytecodes`, `methodCategory`, `methodClass`, `methodHeader`, `methodLiterals`,
+  `methodNumArgs`, `methodPrimitiveName`, `methodSelector`, `methodSource`, `methodTemps`,
+  `primitiveEffect`, `stringBuilderNextPut`,
   `stringBuilderNextPutAll`, `valueComplete` (the attempt's own construction storage alone),
   `valueDescriptor`.
 - **none** — a guard: every row of the eight other categories, of the facilities' table and of

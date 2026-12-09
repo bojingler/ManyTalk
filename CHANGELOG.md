@@ -279,6 +279,31 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   history moved out, pointing to `RESULTS.md` and the ADRs. Three statements were corrected
   against the code: no `TxPolicy` trait exists (only `Quiescer` and `Roots`), the 0.8 baseline is
   the current one, and class-level changes are checked (ADR-035).
+- **Global lookups, the tools' walks of the globals and the class list stay linear at size**
+  (slice WS-K76; the size audit's F7 and F17, and F16's walk; ADR-021's notes of the slice).
+  - *The globals table.* Its keys have always been sorted by name. Every lookup is now a binary
+    search where it scanned the table: `Smalltalk at:`, `includesKey:`, `bindingAt:`,
+    `classNamed:` and the runtime's reads by name. `at:ifAbsent:` makes one search where it made
+    two.
+  - *The bound classes.* `Smalltalk boundClasses` (the primitive `globalBoundClasses`) answers
+    the classes bound to their own names in one pass. The package manager's selector index,
+    `classesInPackage:`, the package census and the browser's Find class read it. They walked
+    `Smalltalk keys` with a lookup per key, which was quadratic in the globals.
+  - *The class list.* `Smalltalk allClasses` answers the runtime's list of the linked classes
+    sorted by name (`linkedClassesByName`), kept per code-modification epoch, where it sorted
+    every class at each call. `classNamed:` of a name no global binds searches that list
+    (`linkedClassNamed:`, also behind the tool session's class lookups) where it walked every
+    class.
+  - *Answers.* They are unchanged; `SystemDictionaryTest` holds them to the walks they replace,
+    inside a transaction too and after each kind of code change.
+  - *Measured.* The sweep's probes, untimed, release builds, while other slices were building;
+    `docs/size-sensitivity-audit.md` section 7 has them at three sizes. At application size
+    (`c30000m10`), before → after: `allClasses` 2.4 s → 1 ms; `classNamed:` of an absent name
+    149 → 0 ms; 1 000 absent globals 111 → 0 ms; the walk of `Smalltalk keys` 3.4 s → 25 ms;
+    `sendersOf:` 37 → 2.9 s; `implementorsOf:`'s first query, the index's build, 8.4 → 5.9 s,
+    now linear in the methods.
+  - *Left for the next release.* The selector index kept from the change notifications, so that
+    a walk that meets an edit no longer ends inexact (F16's second half).
 
 ### Fixed
 

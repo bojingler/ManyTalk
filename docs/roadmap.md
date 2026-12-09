@@ -323,9 +323,9 @@ Each is recorded in the documents for the stream that next works there:
 - **The size audit's slices** ([size-sensitivity-audit.md](size-sensitivity-audit.md), section
   9, in its priority order; the administrator, 2026-12-08: test runs are not to be trusted to find
   size edge cases, and applications will add many classes and methods):
-  - globals, walks and the selector index (F7, F16, F17; M): Find class, the selector index and
-    the package walks quadratic at 30 000 classes (`sendersOf:` 35 s), and inexact answers after
-    `walkAttempts`;
+  - the selector index kept from the change notifications (F16's second half; M), so that no
+    walk ends inexact after `walkAttempts` (WS-K76 made the globals' lookups and the walks
+    linear, F7 and F17, and left this for the next release);
   - the JIT's budget at size (F9; M or more): today's suite already flushes the 64 MiB once, and
     past it the JIT runs slower than the interpreter;
   - the test runner at size (F19, F10; M): a timed-out test's leftover processes run into later

@@ -20,7 +20,8 @@ use mt_process::{FaultCompletion, Marker, Process, WaitReason};
 use super::{PrimCall, PrimResult, fault, int_arg};
 use crate::placeholders::global_names;
 use crate::runtime::{
-    declares_var, rt_binding_value, rt_int, rt_set_slot, rt_slot, small, special, symbol_is,
+    declares_var, globals_search, rt_binding_value, rt_int, rt_set_slot, rt_slot, small, special,
+    symbol_is,
 };
 use crate::send::activate_method;
 use crate::traits::{
@@ -36,17 +37,22 @@ fn is_symbol(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     interp.is_instance_of_well_known(heap, oop, well_known_classes::SYMBOL)
 }
 
-/// Index of `key` in the globals table.
+/// Index of `key` in the globals table: a binary search of the table, sorted by name
+/// (`globals_search`; slice WS-K76, the size audit's F7, where every lookup scanned the table),
+/// the entry found compared with `key` by identity, as the scan compared every entry. A key that
+/// is no byte object is bound to nothing.
 fn global_index(interp: &Interpreter, heap: &Heap, key: Oop) -> Result<Option<usize>, VmError> {
+    if !key.is_reference() || heap.format(key) != Format::Bytes {
+        return Ok(None);
+    }
     let globals = special(heap, interp, special_objects::GLOBALS)?;
     let keys = rt_slot(heap, globals, globals_table::KEYS)?;
     let size = rt_int(heap, globals, globals_table::SIZE)? as usize;
-    for i in 0..size {
-        if rt_slot(heap, keys, i)? == key {
-            return Ok(Some(i));
-        }
-    }
-    Ok(None)
+    let name = crate::runtime::rt_bytes(heap, key)?;
+    Ok(match globals_search(heap, keys, size, name)? {
+        Ok(i) if rt_slot(heap, keys, i)? == key => Some(i),
+        _ => None,
+    })
 }
 
 /// `SystemDictionary >> primAt:`, in mode `M` (ADR-019 C.1, C.11; §16.3, §3.4): the globals
@@ -262,15 +268,14 @@ fn insert_global_under_stop(
         rt_set_slot(stop, globals, globals_table::BINDINGS, larger_bindings)?;
         (keys, bindings) = (larger_keys, larger_bindings);
     }
+    // The place by the binary search (slice WS-K76): after every key whose name sorts before or
+    // equal to the new one's, as the scan found it; the shift below stays O(size) (the size
+    // audit's F20).
     let name = crate::runtime::rt_bytes(stop, key)?.to_vec();
-    let mut at = size;
-    for i in 0..size {
-        let k = rt_slot(stop, keys, i)?;
-        if crate::runtime::rt_bytes(stop, k)? > name.as_slice() {
-            at = i;
-            break;
-        }
-    }
+    let at = match globals_search(stop, keys, size, &name)? {
+        Ok(i) => i + 1,
+        Err(i) => i,
+    };
     for i in (at..size).rev() {
         let (k, b) = (rt_slot(stop, keys, i)?, rt_slot(stop, bindings, i)?);
         rt_set_slot(stop, keys, i + 1, k)?;
@@ -521,6 +526,112 @@ pub fn global_keys(
     Ok(PrimResult::Return(
         interp.copy_array(heap, process, keys, size)?,
     ))
+}
+
+/// `SystemDictionary >> boundClasses`, in mode `M` (slice WS-K76; the size audit's F7): a fresh
+/// Array of the classes bound to their own names — every global whose value is a recorded class
+/// whose `NAME` is the global's key, by identity, a retired version or a class declared at run
+/// time and never bound being none of them —, in the table's order (by name). What the tools'
+/// walks `Smalltalk keys do: [ :key | (Smalltalk at: key ifAbsent: …) … ]` selected, one lookup a
+/// key; here one pass. Each binding's `VALUE` is read through the mode, as `globalAt` reads it
+/// (ADR-019 C.11), a fault raised as there. The pass allocates nothing, so it sees the table at
+/// one moment; the classes wait on the scratch holder for the one allocation.
+pub fn global_bound_classes<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let globals = special(heap, interp, special_objects::GLOBALS)?;
+    let keys = rt_slot(heap, globals, globals_table::KEYS)?;
+    let bindings = rt_slot(heap, globals, globals_table::BINDINGS)?;
+    let size = rt_int(heap, globals, globals_table::SIZE)? as usize;
+    let mut found = Vec::new();
+    for i in 0..size {
+        let key = rt_slot(heap, keys, i)?;
+        let binding = rt_slot(heap, bindings, i)?;
+        let read = rt_binding_value(
+            &mut M::access(&mut process.attempt),
+            &interp.authority,
+            heap,
+            binding,
+        );
+        let value = match read {
+            Ok(value) => value,
+            Err(AccessFault::NoSuchSlot) => return Err(VmError::Layout("global binding")),
+            Err(f) => return Ok(fault(interp, heap, process, call, f)),
+        };
+        if interp.is_recorded_behavior(heap, value)
+            && rt_slot(heap, value, class_object::NAME)? == key
+        {
+            found.push(value);
+        }
+    }
+    let mark = interp.scratch.len();
+    interp.scratch.extend_from_slice(&found);
+    let rule = interp.fill_rule(process);
+    let array = interp.new_array(heap, process, found.len());
+    let result = array.and_then(|array| {
+        for j in 0..found.len() {
+            let class = interp.scratch[mark + j];
+            interp.fill_slot(heap, rule, array, j, class)?;
+        }
+        Ok(array)
+    });
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(result?))
+}
+
+/// `SystemDictionary >> allClasses` (slice WS-K76; the size audit's F17): a fresh Array of the
+/// linked classes sorted by name, from the world's list kept per code-modification epoch
+/// ([`crate::class_order`]) — what `(Behavior withAllSubclassesOf: Object) sorted: [ :a :b |
+/// (Behavior nameOf: a) <= (Behavior nameOf: b) ]`, the method's body, answers. Fails into that
+/// body when the image is not what the walk expects. The list is taken before the allocation and
+/// the class objects read from the class table after it, so the answer is the image's at one
+/// epoch.
+pub fn linked_classes_by_name(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let Some(order) = crate::class_order::sorted_linked_classes(interp, heap)? else {
+        return Ok(PrimResult::Fail);
+    };
+    let rule = interp.fill_rule(process);
+    let array = interp.new_array(heap, process, order.classes.len())?;
+    for (i, &index) in order.classes.iter().enumerate() {
+        let class = heap
+            .classes()
+            .get(index)
+            .ok_or(VmError::Layout("class table"))?
+            .class_object;
+        interp.fill_slot(heap, rule, array, i, class)?;
+    }
+    Ok(PrimResult::Return(array))
+}
+
+/// `SystemDictionary >> linkedClassNamed: aSymbol` (slice WS-K76; the size audit's F17): the
+/// first class of `Behavior allSubclassesOf: Object` whose name is `aSymbol`, by identity — a
+/// class declared at run time and never bound, a retired version —, or `nil`: a binary search of
+/// the world's sorted list ([`crate::class_order::first_named`]) where `classNamed:` of a name no
+/// global binds walked every class. Fails into the method's body, that walk, for an argument that
+/// is no Symbol or an image the walk does not expect.
+pub fn linked_class_named(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let name = call.arg(process, 0);
+    if !is_symbol(interp, heap, name) {
+        return Ok(PrimResult::Fail);
+    }
+    let Some(order) = crate::class_order::sorted_linked_classes(interp, heap)? else {
+        return Ok(PrimResult::Fail);
+    };
+    let found = crate::class_order::first_named(heap, &order, name)?;
+    Ok(PrimResult::Return(found.unwrap_or(interp.nil)))
 }
 
 /// The bytes of a String argument, read with the process's authority in its own mode (ADR-019

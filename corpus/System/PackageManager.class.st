@@ -146,9 +146,10 @@ so nothing in it is weak or needs to be (ADR-023 E.1's verdict). It is built at 
 a session, not at boot: the code-modification epoch that tells whether it is exact (§28.3) starts
 again in every session, so an index the boot left in the image could not be checked against it; the
 image stays as it was; and a session no tool asks pays nothing. The first query walks the classes
-bound to their names (the global table, as classesInPackage: reads it), a walk the epoch brackets
-and repeats when a modification came between (walkAttempts). I maintain it in place at every change
-I apply, which is how the one writer keeps it exact: a method saved or removed enters or withdraws
+bound to their names (the global table, as classesInPackage: reads it; since slice WS-K76
+Smalltalk boundClasses, one pass, where a lookup a global made the walk quadratic in the globals),
+a walk the epoch brackets and repeats when a modification came between (walkAttempts). I
+maintain it in place at every change I apply, which is how the one writer keeps it exact: a method saved or removed enters or withdraws
 one name, a class definition or a new version enters the new class's selectors under its name (the
 old version's withdrawn first), a header change enters the class's own again (a regenerated
 initializeDeclaredBindings), a class removal withdraws them. Every code-modification primitive
@@ -2015,23 +2016,18 @@ PackageManager >> staleRefusalFor: aMethodSave selector: aSelector [
 PackageManager >> classesInPackage: aName [
 	"The classes of the image whose package is aName and whose name is bound to them, unsorted: a
 	former version or a removed class, still linked, is no class of the package any more (ADR-021
-	C.5, C.6). Read from the global table, not the class hierarchy (slice WS-K7): Smalltalk keys
-	answers the bound names in one Array, and a name's value that is a class of that name in the
-	package is one of the classes. A class bound to its name is linked — primBind links and binds
-	in one publication, and the boot's classes are linked —, so these are the classes Object
-	withAllSubclasses selected before, without that walk's collections, a few a class: 12 s of each
-	package removal under a debug build's collector stress. The block answering nil for a name
-	removed meanwhile is made once, not once a name, so the walk allocates a handful of objects in
-	all. Neither caller depends on the order: classNamesInPackage: sorts the names, a package
-	removal counts the classes."
-	| classes absent |
+	C.5, C.6). Read from the global table, not the class hierarchy (slice WS-K7): a class bound to
+	its name is linked — primBind links and binds in one publication, and the boot's classes are
+	linked —, so these are the classes Object withAllSubclasses selected before, without that walk's
+	collections, a few a class: 12 s of each package removal under a debug build's collector
+	stress. Since slice WS-K76 (the size audit's F7) Smalltalk boundClasses answers the classes
+	bound to their names in one pass, where a walk of Smalltalk keys looked each name up — a scan
+	of the table each, quadratic in the globals. Neither caller depends on the order:
+	classNamesInPackage: sorts the names, a package removal counts the classes."
+	| classes |
 	classes := OrderedCollection new.
-	absent := [ nil ].
-	Smalltalk keys do: [ :key |
-		| value |
-		value := Smalltalk at: key ifAbsent: absent.
-		(value ~~ nil and: [ (Behavior isClass: value) and: [ (Behavior nameOf: value) == key and: [ (Behavior packageOf: value) = aName ] ] ])
-			ifTrue: [ classes add: value ] ].
+	Smalltalk boundClasses do: [ :each |
+		(Behavior packageOf: each) = aName ifTrue: [ classes add: each ] ].
 	^ classes
 ]
 
@@ -2157,18 +2153,15 @@ PackageManager >> buildIndex [
 	own selectors under the name. The walk is bracketed by the code-modification epoch: the index is
 	exact at that epoch when it did not move meanwhile; otherwise the walk is repeated, at most
 	walkAttempts times, and the last leaves the index without an epoch, to be built again by the next
-	query."
-	| absent |
-	absent := [ nil ].
+	query. Since slice WS-K76 (the size audit's F7) the classes come from Smalltalk boundClasses,
+	one pass over the table, where a walk of Smalltalk keys looked each name up: the build is linear
+	in the classes and their selectors."
 	1 to: self class walkAttempts do: [ :attempt |
 		| before |
 		before := RuntimeDiagnostics codeModificationEpoch.
 		instanceImplementors := IdentityDictionary new.
 		classImplementors := IdentityDictionary new.
-		Smalltalk keys do: [ :key |
-			| value |
-			value := Smalltalk at: key ifAbsent: absent.
-			(value ~~ nil and: [ (Behavior isClass: value) and: [ (Behavior nameOf: value) == key ] ]) ifTrue: [ self enterClass: value ] ].
+		Smalltalk boundClasses do: [ :each | self enterClass: each ].
 		indexBuilds := indexBuilds + 1.
 		before = RuntimeDiagnostics codeModificationEpoch ifTrue: [ ^ indexEpoch := before ] ].
 	indexEpoch := nil
@@ -2277,17 +2270,13 @@ PackageManager >> packageCensus [
 	name names, the retired index names or the registry holds (the class side's comment) — one walk
 	of the global table, as classesInPackage: makes it, the retired versions counted from the index
 	made exact first, the registry's packages without a class with nothing."
-	| live names absent |
+	| live names |
 	self validRetiredIndex.
 	live := IdentityDictionary new.
-	absent := [ nil ].
-	Smalltalk keys do: [ :key |
-		| value |
-		value := Smalltalk at: key ifAbsent: absent.
-		(value ~~ nil and: [ (Behavior isClass: value) and: [ (Behavior nameOf: value) == key ] ]) ifTrue: [
-			| package |
-			package := Behavior packageOf: value.
-			live at: package put: (live at: package ifAbsent: [ 0 ]) + 1 ] ].
+	Smalltalk boundClasses do: [ :each |
+		| package |
+		package := Behavior packageOf: each.
+		live at: package put: (live at: package ifAbsent: [ 0 ]) + 1 ].
 	"The names as an IdentityDictionary's keys, which may be nil — the classes without a package —,
 	where a set's element may not."
 	names := IdentityDictionary new.

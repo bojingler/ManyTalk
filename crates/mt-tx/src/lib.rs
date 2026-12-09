@@ -288,12 +288,15 @@ mod tests {
         // the handler frames, and `exceptionResumeEvaluating`, `resignalAs:`'s resumption
         // (transactional). Slice WS-K72 (D178): `objectIsShared`, the test of `copy` and
         // `deepCopy` for a receiver another execution may write (transactional, as an immutable
-        // read).
+        // read). Slice WS-K76 (the size audit's F7, F17): `globalBoundClasses`, the classes bound
+        // to their names in one pass, `linkedClassesByName` and `linkedClassNamed`, the linked
+        // classes sorted by name, managed reads (transactional), each admitted inside a
+        // speculative attempt, the first with its `InAttempt` function.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 292);
+        assert_eq!(entries.len(), 295);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -303,7 +306,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 42),
                 ("forbidden", 88),
-                ("transactional", 162),
+                ("transactional", 165),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -383,7 +386,7 @@ mod tests {
             .collect();
         assert_eq!(
             admitted.len(),
-            70,
+            73,
             "the kernel table's third column (WS-L1.1)"
         );
         assert!(
@@ -415,6 +418,7 @@ mod tests {
                 "exceptionSignal",
                 "exceptionOuter",
                 "globalAt",
+                "globalBoundClasses",
                 "sharedAt",
                 "sharedAtPut",
                 "sharedAwaitAt",

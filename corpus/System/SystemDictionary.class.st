@@ -19,6 +19,14 @@ itself) the primitives' own selectors primAt:put: and primRemoveKey: announce as
 removeKey: do, which now delegate to them; the primitive methods privateAt:put: and
 privateRemoveKey: announce nothing, and the notifier counts what they change as a gap.
 
+Since slice WS-K76 (the size audit's F7, F17) no lookup or walk of mine grows faster than the
+image: the globals table is sorted by name, and every lookup (at:, at:ifAbsent:, includesKey:,
+bindingAt:) is a binary search of it, at:ifAbsent: one search (primAt:ifAbsent:); boundClasses
+answers the classes bound to their own names in one pass, the walk the tools made with a lookup a
+global; allClasses answers the runtime's list of the linked classes sorted by name, kept per
+code-modification epoch, and classNamed: of a name no global binds searches that list
+(linkedClassNamed:) where it walked every class.
+
 Since slice WS-B7.1 (ADR-021 C.1) I also carry the package records: Packages is a read-only
 Array of Package values, one per manifest of the corpus in load order, bound by the image builder
 before the boot phase and sealed by bootstrapSeal like every other constant; packages answers it,
@@ -45,7 +53,18 @@ SystemDictionary >> at: aSymbol [
 
 { #category : #accessing }
 SystemDictionary >> at: aSymbol ifAbsent: aBlock [
-	^ (self includesKey: aSymbol) ifTrue: [ self primAt: aSymbol ] ifFalse: [ aBlock value ]
+	"The value bound to aSymbol, or the value of aBlock when aSymbol is not bound or is no Symbol:
+	one lookup (primAt:ifAbsent:; slice WS-K76, where includesKey: and primAt: looked it up twice)."
+	^ self primAt: aSymbol ifAbsent: aBlock
+]
+
+{ #category : #private }
+SystemDictionary >> primAt: aSymbol ifAbsent: aBlock [
+	"at:ifAbsent:'s lookup (slice WS-K76): the globalAt primitive of primAt:, a binary search of
+	the globals table, which is sorted by name; it fails for a name no global binds and for an
+	argument that is no Symbol, and I answer the value of aBlock."
+	<primitive: #globalAt>
+	^ aBlock value
 ]
 
 { #category : #accessing }
@@ -100,12 +119,33 @@ SystemDictionary >> keys [
 ]
 
 { #category : #accessing }
+SystemDictionary >> boundClasses [
+	"The classes bound to their own names, as a fresh Array in name order: every global whose value
+	is a class of that name — not a retired version, nor a class declared at run time and never
+	bound, which no global names (ADR-021 C.5, C.6). One pass over the globals table (slice WS-K76;
+	the size audit's F7), where the tools walked Smalltalk keys with a lookup a key."
+	<primitive: #globalBoundClasses>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
 SystemDictionary >> classNamed: aSymbol [
 	"The class bound to aSymbol; failing that, a class of that name declared at run time
-	(ValueClass named:..., which no global names); nil when there is none."
+	(ValueClass named:..., which no global names) or a retired version, the first the class
+	hierarchy reaches (linkedClassNamed:); nil when there is none."
 	| value |
 	value := self at: aSymbol ifAbsent: [ nil ].
 	(value ~~ nil and: [ (Behavior isClass: value) ]) ifTrue: [ ^ value ].
+	^ self linkedClassNamed: aSymbol
+]
+
+{ #category : #'accessing classes' }
+SystemDictionary >> linkedClassNamed: aSymbol [
+	"The first class of Behavior allSubclassesOf: Object, depth first, whose name is aSymbol, or nil:
+	since slice WS-K76 (the size audit's F17) a binary search of the runtime's list of the linked
+	classes sorted by name, kept per code-modification epoch (allClasses), where every call walked
+	every class. The body is that walk, for an argument that is no Symbol."
+	<primitive: #linkedClassNamed>
 	^ (Behavior allSubclassesOf: Object) detect: [ :each | (Behavior nameOf: each) == aSymbol ] ifNone: [ nil ]
 ]
 
@@ -134,8 +174,13 @@ SystemDictionary >> packageNamed: aSymbol ifAbsent: aBlock [
 SystemDictionary >> allClasses [
 	"Every class of the image (not the metaclasses), as an Array sorted by name: Object and
 	all its subclasses, including classes declared at run time, which are reachable through
-	their superclass's subclasses although no global names them. A read of protected
-	metadata; the result is a fresh owned Array."
+	their superclass's subclasses although no global names them, classes of one name in the
+	hierarchy's order. A read of protected metadata; the result is a fresh owned Array. Since
+	slice WS-K76 (the size audit's F17) the runtime keeps the sorted list, as class indices, per
+	code-modification epoch — every change of the hierarchy or of a name advances it (§28.3) —
+	and answers a fresh Array of it, where each call sorted every class by name; the body is
+	that sort, for an image the runtime's walk does not expect."
+	<primitive: #linkedClassesByName>
 	^ (Behavior withAllSubclassesOf: Object) sorted: [ :a :b | (Behavior nameOf: a) <= (Behavior nameOf: b) ]
 ]
 

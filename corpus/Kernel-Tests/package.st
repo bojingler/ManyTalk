@@ -210,6 +210,11 @@ copies of shared objects read in one transaction — the stress, the scripted co
 copy's reads, the cheap path, the contexts a copy runs in, deepCopy from the snapshot (a
 back-pointer to the copy, a class's own deepCopyInto:, a subclass's postCopy keeping the original's
 array) and the Kernel-Shared facilities' answers.
+Slice WS-K76 adds SystemDictionaryTest (the size audit's F7, F17): the globals table sorted by
+name and searched, at:ifAbsent: in one lookup with its semantics, a key bound at run time at its
+sorted place, boundClasses the walk of Smalltalk keys, allClasses and linkedClassNamed: the
+hierarchy's walks — inside a transaction too — and again after a class's declaration, binding,
+new version and removal, a global rebound to another class and a refused rename.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

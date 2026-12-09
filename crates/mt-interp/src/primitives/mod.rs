@@ -350,9 +350,9 @@ impl L0Class {
     /// The class of a row of the table (C.4): its category's ([`of`](Self::of)), but
     /// [`L0Class::Guard`] for `objectId` — an explicit deny, not a recategorisation (N.1) — and
     /// for a row without a `fun_speculative`, which is merely never speculated through. Slice
-    /// WS-L1.1 gave the column to 70 rows of the kernel table (`corpus/PRIMITIVES.md` lists
-    /// them; the module `speculative` says which function each runs) and to no row of the
-    /// facilities' or the transactions' tables.
+    /// WS-L1.1 gave the column to 70 rows of the kernel table, 73 since slice WS-K76
+    /// (`corpus/PRIMITIVES.md` lists them; the module `speculative` says which function each
+    /// runs), and to no row of the facilities' or the transactions' tables.
     pub fn of_entry(entry: &PrimitiveEntry) -> L0Class {
         if entry.name == "objectId" || entry.fun_speculative.is_none() {
             L0Class::Guard
@@ -1061,6 +1061,28 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     )
     .speculative(system::global_includes_key),
     entry("globalKeys", E::ManagedReadWrite, system::global_keys).speculative(system::global_keys),
+    // The tools' walks of the bound classes, and the linked classes by name (slice WS-K76): a
+    // binding's `VALUE` read through the mode, as `globalAt` reads it; the classes are code
+    // metadata, read with trusted loads as `globalKeys` reads the table.
+    entry(
+        "globalBoundClasses",
+        E::ManagedReadWrite,
+        system::global_bound_classes::<Plain>,
+    )
+    .in_attempt(system::global_bound_classes::<InAttempt>)
+    .speculative(system::global_bound_classes::<Speculative>),
+    entry(
+        "linkedClassesByName",
+        E::ManagedReadWrite,
+        system::linked_classes_by_name,
+    )
+    .speculative(system::linked_classes_by_name),
+    entry(
+        "linkedClassNamed",
+        E::ManagedReadWrite,
+        system::linked_class_named,
+    )
+    .speculative(system::linked_class_named),
     entry(
         "bindingsSeal",
         E::ReflectiveModification,
@@ -1708,7 +1730,8 @@ mod tests {
             };
             assert_eq!(L0Class::of_entry(entry), expected, "{}", entry.name);
         }
-        assert_eq!(with_column, 70, "the third column of the kernel table");
+        // 70 since WS-L1.1; slice WS-K76's three reads of the globals and the class list.
+        assert_eq!(with_column, 73, "the third column of the kernel table");
         let object_id = PRIMITIVES
             .iter()
             .find(|e| e.name == "objectId")
@@ -1892,10 +1915,12 @@ mod tests {
         // changed without a message to it; slice WS-L1a's `objectIsOwned`, `deepCopy`'s test,
         // `exceptionEnclosingSelectors`, `isNested`'s, and `exceptionResumeEvaluating`,
         // `resignalAs:`'s; slice WS-K72's `objectIsShared`, the test of `copy` and `deepCopy` for
-        // a receiver another execution may write (D178).
+        // a receiver another execution may write (D178); slice WS-K76's `globalBoundClasses`,
+        // `linkedClassesByName` and `linkedClassNamed`, the tools' walks of the globals and the
+        // class list linear at size (the size audit's F7, F17).
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2 + 3 + 1
+            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2 + 3 + 1 + 3
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
@@ -2018,7 +2043,8 @@ mod tests {
                 "contextTempAtPut",
                 "exceptionSignal",
                 "exceptionOuter",
-                "globalAt"
+                "globalAt",
+                "globalBoundClasses"
             ]
         );
         assert_eq!(TxClass::of(E::Diagnostics), TxClass::Diagnostic);

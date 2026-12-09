@@ -9268,3 +9268,55 @@ became `testScaledDecimalLiterals`.
 its full scale (`1.50s2`), computing ten to the power of the scale, so that disassembling a
 literal such as `1 asScaledDecimal: SmallInteger maxVal` could hang inside the primitive, and it
 named an exponent among the refused forms, which no literal can have.
+
+## Implementation notes of slice WS-K76 (globals, walks and the class list at size, 2026-12-09)
+
+The size audit's slice 2 (F7, F17; `docs/size-sensitivity-audit.md`). No layout changes; the
+globals table's order becomes something the runtime relies on.
+
+- **The globals table's order.** KEYS has always been sorted by name in byte order. The lowering
+  writes it from the plan's sorted names, and `globalAtPut` and `classBind` (C.3) insert at the
+  sorted place. `mt_core::layout::globals_table` now states the order as an invariant of the
+  content. Every lookup is a binary search (`mt_interp::runtime::globals_search`): `globalAt`,
+  `globalIncludesKey`, `globalBinding`, `classBind`'s and `classDefine`'s checks, and
+  `Interpreter::global_binding`. The last is what `Interpreter::global_class` reads, the
+  per-registration cost the notes of M4's registrations above name. The match is still decided
+  by identity. The insertion finds its place by the search but still shifts the later entries
+  (F20, slice 6). mt-interp's hand-built test images now insert their globals at the sorted
+  place too; they were the one builder that appended.
+- **`at:ifAbsent:`** is one lookup: `primAt:ifAbsent:` on `globalAt`, whose body answers the
+  block for an unbound name and for an argument that is no Symbol, as `includesKey:` followed by
+  `primAt:` answered.
+- **`Smalltalk boundClasses`** (`globalBoundClasses`, generic over the access mode like
+  `globalAt`) answers the classes bound to their own names in one pass that allocates nothing,
+  then allocates once. The walks that looked up every key now go over it:
+  - `PackageManager`'s `classesInPackage:`, `buildIndex` and `packageCensus`;
+  - `ToolSession`'s `collectClassesMatching:`.
+- **The class list** (`mt_interp::class_order`, held in `World`) serves `Smalltalk allClasses`
+  (`linkedClassesByName`) and `linkedClassNamed:` (`linkedClassNamed`), which `classNamed:`
+  and `ToolSession >> classNamed:` ask for a name no global binds.
+  - *Content.* The linked classes in `withAllSubclassesOf:`'s order, stably sorted by the bytes
+    of their names: code-point order, `String >> compare:`'s. They are kept as class indices,
+    which never move and are never reused.
+  - *Key.* The code-modification epoch and the class table's length. What can change the list
+    advances the epoch under a world stop: a class's publication (`classBind`, the
+    `publish_new_class` of `valueClassDeclare`) and a rebinding (`globalAtPut`, `Object`'s
+    included). A new version is a fresh class published under the name. A removal leaves the
+    class linked (C.6). A rename is refused, since `classUpdate` takes no `#name` and a class's
+    name is written once, when its class object is made. A declared class adds a table entry
+    before it is published.
+  - *Computing.* The list is computed with no allocation, so no world stop runs meanwhile. The
+    mutex is held only to clone the `Arc` out or to swap a list in, never across the answer's
+    allocation.
+  - *In an attempt, under Level 0, or for an odd image.* No code changes inside an attempt
+    (§28.3), and a change elsewhere is B.10's epoch compare, so the list read there is the
+    image's at that epoch. Level 0 reads it as runtime metadata (a "shared" row). An image the
+    walk does not expect fails the primitive into the Smalltalk body it replaced.
+- **Measured** (the size audit's section 7, untimed, while other slices were building). At
+  application size `allClasses` went from 2.4 s to 1 ms, `classNamed:` of an absent name from
+  149 ms to under 1 ms, and `sendersOf:` from 37 s to 2.9 s. The selector index's build went
+  from 8.4 s to 5.9 s and is now linear in the methods.
+- **Not in the slice.** The selector index kept from the change notifications, so that no
+  bracketed walk ends inexact (F16's second half). It goes to the next release, by the
+  integrator's word on the plan. With the walk linear, its window at application size is far
+  shorter, but it is not closed.
