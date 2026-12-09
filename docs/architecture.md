@@ -2325,27 +2325,30 @@ region 0's, a shared region's — once each, keeping sharing and cycles, into th
 domain, and answers as themselves, unread, the values, the read-only and runtime-protected objects
 (classes, methods, contexts, processes, futures, task scopes) and the classes that answer false to
 `deepCopiesBySnapshot` (the protocol objects, the `Kernel-Shared` facilities, `Smalltalk`,
-`Transcript`, `Processor`, `DynamicBinding`). The walk is `DeepCopies`, an `IdentityDictionary` from each original to
-its copy, and each referent classifies itself in `IdentityObject >> deepCopyIn:` with the header
-test `objectIsInRegion` (`Object >> basicIsInRegion`: an identity object whose tag names a region's
-subdivision) and `objectIsShared`. The copy is one moment's state: outside a transaction the walk
-runs without one while it reads only what no other execution writes; at the first object of region 0
-or of a shared region it is about to read it abandons the walk (a non-local return; its copies are
-garbage) and walks again from the receiver inside one `Transaction atomic:`, a new map per attempt;
-inside the caller's transaction it walks in it, and while `allocateDuring:` selects a region it
-walks inside one from the start (its map, allocated there, may hold no block in a shared region). An object the caller may not read fails the walk as
-its read does (`OwnershipError`, or `AccessSuspended` while the caller's own object is lent). A
-class's own `deepCopyInto:` runs inside that transaction when the graph reaches a shared object, so
-its effects are refused there (§16.6). The walk's parts — `walk:`, `afterWalk`, `defersCopyOf:` —
-are methods an extension may redefine; on the main line they add nothing. `defersCopyOf:` is asked
-for every slot, member and dictionary entry a copy holds (the hashed collections and `Bag` ask the
-map for each member), and a deferred referent's place is recorded as `{ copy. role. referent.
-extra }` for `afterWalk`. For a shared
-receiver a copy may retry without bound (no serial mode, ADR-019 B.9), an exception it lets escape
-arrives reconstructed and not resumable (or as a `TransactionFailure` without an escape schema), a
-`Notification` stays inside its transaction, and without transaction hooks the copy of a region-0
-object fails. The `Kernel-Shared` facilities copy as their class comments say: `SharedDictionary` a
-`Dictionary` snapshot, the others refuse; `deepCopy` answers each as itself.
+`Transcript`, `Processor`, `DynamicBinding`, `ProcessLocal`). The walk is `DeepCopies`, an
+`IdentityDictionary` from each original to its copy, and each referent classifies itself in
+`IdentityObject >> deepCopyIn:` with the header test `objectIsInRegion` (`Object >>
+basicIsInRegion`: an identity object whose tag names a region's subdivision) and `objectIsShared`.
+The copy is one moment's state: outside a transaction the walk runs without one while it reads only
+what no other execution writes; at the first object of region 0 or of a shared region it is about to
+read it abandons the walk (a non-local return; its copies are garbage) and walks again from the
+receiver inside one `Transaction atomic:`, a new map per attempt; inside the caller's transaction it
+walks in it, and while `allocateDuring:` selects a shared region it walks inside one from the start
+(its map, allocated there, may hold no block). A documented limit: `aSharedRegion allocateDuring: [
+anOwnedGraph deepCopy ]` raises `BoundaryViolation`, the map and a shallow copy in the shared region
+holding the caller's objects. An object the caller may not read fails the walk as its read does
+(`OwnershipError`, or `AccessSuspended` while the caller's own object is lent). A class's own
+`deepCopyInto:` runs inside that transaction when the graph reaches a shared object, so its effects
+are refused there (§16.6). The walk's parts — `walk:`, `afterWalk`, `defersCopyOf:` — are methods an
+extension may redefine; on the main line they add nothing. `defersCopyOf:` is asked for every slot,
+member and dictionary entry a copy holds (the hashed collections and `Bag` ask the map for each
+member), and a deferred referent's place is recorded as `{ copy. role. referent. extra }` for
+`afterWalk`. For a shared receiver a copy may retry without bound (no serial mode, ADR-019 B.9), an
+exception it lets escape arrives reconstructed and not resumable (or as a `TransactionFailure`
+without an escape schema), a `Notification` stays inside its transaction, and without transaction
+hooks the copy of a region-0 object fails. The `Kernel-Shared` facilities copy as their class
+comments say: `SharedDictionary` a `Dictionary` snapshot, the others refuse; `deepCopy` answers each
+as itself.
 
 - **Inside an attempt** the region's allocations are tentative, owner-only to the attempt until it
   commits, and a write to another of its objects goes through TL2 (J.7).

@@ -471,20 +471,26 @@ Object >> deepCopy [
 	- Answered as themselves, and never read: values (a value is its own copy, even one that
 	  embeds an identity object), read-only objects, runtime-protected storage (classes, methods,
 	  contexts, processes, futures, task scopes), and the classes whose instances are their own
-	  deep copies (deepCopiesBySnapshot): blocks, safe callables, actor references, dynamic
-	  variables (DynamicBinding), the Kernel-Shared facilities and the system's facilities
-	  (Smalltalk, Transcript, Processor).
+	  deep copies (deepCopiesBySnapshot): blocks, safe callables, actor references, the variables
+	  whose identity is their meaning (DynamicBinding, ProcessLocal), the Kernel-Shared facilities
+	  and the system's facilities (Smalltalk, Transcript, Processor).
 	- One moment: a graph of objects no other execution writes is walked outside any transaction;
 	  once the walk is about to read an object another execution may write (basicIsShared), it
 	  starts again inside one Transaction atomic:, and every read of the graph belongs to that
-	  transaction (DeepCopies); while allocateDuring: selects a region it walks inside one from
-	  the start. Such a deep copy behaves as a transaction does: it retries without
-	  bound while other executions keep committing to what it read (no serial mode, ADR-019 B.9),
-	  an exception escaping it arrives as its reconstruction, not resumable (§18.2, §18.3), a
-	  Notification stays inside, and a class's own deepCopyInto: runs inside the transaction,
-	  where I/O, actor requests and the other effects of §16.6 are refused
-	  (TransactionEffectError), and may run more than once. Inside the caller's transaction the
-	  walk is part of it.
+	  transaction (DeepCopies); while allocateDuring: selects a shared region it walks inside one
+	  from the start. Such a deep copy behaves as a transaction does: it retries without bound
+	  while other executions keep committing to what it read (no serial mode, ADR-019 B.9); an
+	  exception escaping it arrives as its reconstruction, not resumable (§18.2, §18.3), or as a
+	  TransactionFailure when its class declares no escape schema — so an application's Error
+	  that a deepCopyInto: signals, caught with on:do: around the deep copy of an owned graph,
+	  arrives as a TransactionFailure once the graph reaches a shared object; a Notification or a
+	  Warning with no handler inside stays inside, its default action run there; and a class's own
+	  deepCopyInto: runs inside the transaction, where I/O, actor requests and the other effects of
+	  §16.6 are refused (TransactionEffectError), and may run more than once. Inside the caller's
+	  transaction the walk is part of it.
+	- A limit: aSharedRegion allocateDuring: [ anOwnedGraph deepCopy ] raises BoundaryViolation —
+	  the walk's map and a shallow copy, allocated in the shared region, would hold the caller's
+	  own objects (§4.14.5), as copy of such an object fails there.
 	A value answers itself; IdentityObject >> deepCopy walks."
 	^ self
 ]

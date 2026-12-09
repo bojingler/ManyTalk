@@ -7,8 +7,11 @@ survive a collection, the copied keys held by the copied Array beside them. Read
 (D180): a region-0 object and a shared region's object a copied Array holds are copied too, into
 the caller's allocation domain, the walk entering one transaction. Answered as themselves, as
 referents and as receivers: values, read-only objects, classes, methods, blocks, the protocol
-objects (a SharedReference, a Future, a task scope's result), a DynamicBinding, a Kernel-Shared
-facility and the system's facilities (Smalltalk, Transcript, Processor). No case counts
+objects (a SharedReference, a Future, a task scope's result), a DynamicBinding and a ProcessLocal
+(Exception's tags), a Kernel-Shared facility and the system's facilities (Smalltalk, Transcript,
+Processor). A Bag subclass counting by identity and a Set subclass's own slot are copied as their
+classes define them. A DeepCopies extension that defers referents (DeepCopyDeferringFixture)
+finds each in its record and puts its copy in place. No case counts
 checkpoints: TestRunner isolated runs them all in one test of the host's, whose trace is cleared
 once (SharedCopyTest counts the transactions). Inside a transaction an object the attempt
 allocated is copied; a deep copy made in an aborted attempt leaves no trace. DeepCopyContextTest

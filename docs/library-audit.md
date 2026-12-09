@@ -1879,8 +1879,8 @@ Each with a recommendation (marked **Recommended**).
    administrator's decision D180, amending this decision) reading suffices: every object of a
    region the walk reaches is copied, region 0's and the shared regions' included, into the
    caller's allocation domain, and the whole graph is read in one transaction once the walk is
-   about to read an object another execution may write; `Smalltalk`, `Transcript`, `Processor`
-   and `DynamicBinding` opt out as facilities, and the snapshot path is gone.
+   about to read an object another execution may write; `Smalltalk`, `Transcript`, `Processor`,
+   `DynamicBinding` and `ProcessLocal` opt out as facilities, and the snapshot path is gone.
 4. **`Random`'s seeding.** §30.4: a process-local pseudorandom generator is ordinary transactional
    state, external entropy an external-effect interface, distinct protocols (row 12).
    **Recommended:**

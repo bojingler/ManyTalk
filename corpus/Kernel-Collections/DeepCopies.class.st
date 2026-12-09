@@ -91,7 +91,8 @@ DeepCopies >> ensureTransaction [
 	walk: sent to a new map — is refused here, rather than read the object outside a transaction."
 	escape ifNotNil: [ ^ escape value ].
 	Transaction isActive ifFalse: [
-		^ self error: 'a deep copy reads an object another execution may write only inside a transaction: begin it with deepCopy' ]
+		^ self error:
+			'a deep copy reads a shared object only inside a transaction: begin it with deepCopy' ]
 ]
 
 { #category : #walking }

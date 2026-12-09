@@ -196,13 +196,13 @@ supported series (D45).
   domain ownership, which a `TaskScope` fork or a parallel collection's callback never has over
   its own allocations (D174 (3) read as "may write"; replaced by WS-K75). D177 amends D174 (3)
   for the TESSERA branch's stand-ins.
-- **`deepCopy` copies what it may read, in one moment** (WS-K75; D180): every object of a region
-  the walk reaches — the caller's, a lent region's, region 0's, a shared region's — is copied into
-  the caller's allocation domain, and once the walk is about to read an object another execution
-  may write, the whole graph is read again inside one `Transaction atomic:` (`DeepCopies`); an
-  object the caller may not read fails the copy as its read does. `Smalltalk`, `Transcript`,
-  `Processor` and `DynamicBinding` opt out as facilities. The snapshot path of WS-K72 and WS-K73's ownership test are
-  gone.
+- **`deepCopy` copies what it may read, in one moment** (WS-K75; D180): every object of a region the
+  walk reaches — the caller's, a lent region's, region 0's, a shared region's — is copied into the
+  caller's allocation domain, and once the walk is about to read an object another execution may
+  write, the whole graph is read again inside one `Transaction atomic:` (`DeepCopies`); an object
+  the caller may not read fails the copy as its read does. `Smalltalk`, `Transcript`, `Processor`,
+  `DynamicBinding` and `ProcessLocal` opt out as facilities. The snapshot path of WS-K72 and
+  WS-K73's ownership test are gone.
 - **The size-sensitivity audit** (WS-K70; [size-sensitivity-audit.md](size-sensitivity-audit.md)):
   every hashed table, hard limit, size-driven threshold, order and seed, with their headroom at
   Pharo size (10 000 classes) and at application size (30 000 classes, 300 000 methods), forcing

@@ -4515,8 +4515,9 @@ is unchanged (J.5 as WS-K72 has it).
   objects (tags 1 and 0: classes, methods, contexts, processes, futures, task scopes), and the
   instances of a class answering false to `deepCopiesBySnapshot` — the protocol objects, the
   `Kernel-Shared` facilities, the system's facilities `Smalltalk`, `Transcript` and `Processor`, and
-  `DynamicBinding` (a variable whose identity is its meaning; region 0 holds the change journal's
-  and the schedule installer's).
+  the variables whose identity is their meaning, `DynamicBinding` (region 0 holds the change
+  journal's and the schedule installer's) and `ProcessLocal` (the cell of every class-side `local`
+  variable).
   The referent decides in its own `IdentityObject >> deepCopyIn:` by the new row `objectIsInRegion`
   (`Object >> basicIsInRegion`, in `objectIsOwned`'s row: an identity object whose tag names a
   subdivision; a header read, an immutable read under H.2, a guard under Level 0) and its class's
@@ -4530,34 +4531,43 @@ is unchanged (J.5 as WS-K72 has it).
   only what no other execution writes. When `deepCopyIn:` is about to read an object for which
   `objectIsShared` answers true, it sends `ensureTransaction`, which abandons the outside walk by a
   non-local return (its copies are garbage; nothing else was written) and the deep copy walks again
-  from the receiver inside one `Transaction atomic:`, a new map per attempt (B.6: a retry
-  discards the attempt's copies with its other tentative allocations, J.7, and walks again). The
-  read set holds every slot the walk read, each once (the WS-K71 amendment), so a large shared
-  graph's commit validates them all and conflicts with any commit to one of them. Inside the caller's transaction the walk runs in it from the start (B.2's flattening), and
-  while `allocateDuring:` selects a region (`AllocationDomain current`) it runs inside one
-  transaction from the start: the map is allocated in the selected region too, and a shared
-  region's object may not hold the escape block (J.4's BoundaryViolation) — nor the caller's own
-  objects, so an owned graph is not deep-copied into a shared region, as before. So every read of
-  a graph that reaches a shared object belongs to one transaction. Consequences, as
-  for any transaction: B.9's unbounded retry; L.1–L.6's reconstructed, non-resumable exception
-  (`TransactionFailure` without an escape schema); H.1's gate for a class's own `deepCopyInto:`
-  running inside the attempt — I/O, actor requests and futures are refused with
-  `TransactionEffectError`; Level 0 meets `objectIsInRegion` and `objectIsShared` as guards and runs
-  the deep copy inline.
+  from the receiver inside one `Transaction atomic:`, a new map per attempt (B.6: a retry discards
+  the attempt's copies with its other tentative allocations, J.7, and walks again). The read set
+  holds every slot the walk read, each once (the WS-K71 amendment), so a large shared graph's commit
+  validates them all and conflicts with any commit to one of them. Inside the caller's transaction
+  the walk runs in it from the start (B.2's flattening), and while `allocateDuring:` selects a
+  shared region it runs inside one transaction from the start: the map, allocated in the selected
+  region too (its `basicIsShared` is the test), may not hold the escape block (J.4's
+  `BoundaryViolation`). Under an owned region's `allocateDuring:` an owned graph is walked without a
+  transaction. So every read of a graph that reaches a shared object belongs to one transaction.
+  Consequences, as for any transaction: B.9's unbounded retry; L.1–L.6's reconstructed,
+  non-resumable exception — a `TransactionFailure` when its class declares no escape schema, so an
+  application's `Error` a `deepCopyInto:` signals, caught around the deep copy of an owned graph,
+  changes class once the graph reaches a shared object —, and a `Notification` or `Warning` with no
+  handler inside staying inside; H.1's gate for a class's own `deepCopyInto:` running inside the
+  attempt — I/O, actor requests and futures are refused with `TransactionEffectError`; Level 0 meets
+  `objectIsInRegion` and `objectIsShared` as guards and runs the deep copy inline.
+- **A limit, documented:** `aSharedRegion allocateDuring: [ anOwnedGraph deepCopy ]` raises
+  `BoundaryViolation`. A graph holding the caller's own objects cannot be deep-copied into a shared
+  region: the walk's map, allocated there, and a shallow copy until its slots are replaced would
+  hold the caller's objects (J.4), as `copy` of such an object fails there. A graph of shared
+  objects is deep-copied into another shared region.
 - **The walk's parts.** `DeepCopies` is an `IdentityDictionary` (any key, any value). It reaches a
-  referent only by sending it `deepCopyIn:`, after its own `defersCopyOf:` (false here), asked
-  for every place a copy holds a referent: a slot (`copyOf:inSlot:of:`), a member of a rebuilt
-  `Set`, `IdentitySet`, `WeakIdentitySet` or `Bag` (`copyOfMember:of:`,
-  `copyOfMember:occurrences:of:`), an entry of a rebuilt `Dictionary`, `IdentityDictionary` or
-  `WeakIdentityKeyDictionary` (`copyOfKey:value:into:`). A deferred referent stays itself in its
-  place — a deferred key or member hashed as itself — and is recorded in `deferred` as `{ copy.
-  role. referent. extra }`: `#slot` with the slot's number (from 1 over the named variables, then
-  the indexed ones), `#member` with its count (1 but in a `Bag`), `#key` with the value stored
-  under it, `#value` with the key it is stored under, both as stored; no record holds a block, the
-  map being the selected region's under `allocateDuring:`. `walk:` is the body (inside the transaction when there is one),
-  `afterWalk` runs once with the answering walk's map when its `atomic:` block returns (empty
-  here). A walk starts with `DeepCopies new`. The walk writes only its copies and its map, and runs
-  no parallel collection.
+  referent only by sending it `deepCopyIn:`, after its own `defersCopyOf:` (false here), asked for
+  every place a copy holds a referent: a slot (`copyOf:inSlot:of:`), a member of a rebuilt `Set`,
+  `IdentitySet`, `WeakIdentitySet` or `Bag` (`copyOfMember:of:`, `copyOfMember:occurrences:of:`), an
+  entry of a rebuilt `Dictionary`, `IdentityDictionary` or `WeakIdentityKeyDictionary`
+  (`copyOfKey:value:into:`). A deferred referent stays itself in its place — a deferred key or
+  member hashed as itself — and is recorded in `deferred` as `{ copy. role. referent. extra }`:
+  `#slot` with the slot's number (from 1 over the named variables, then the indexed ones), `#member`
+  with its count (1 but in a `Bag`), `#key` with the value stored under it, `#value` with the key it
+  is stored under, both as stored; no record holds a block, the map being the selected region's
+  under `allocateDuring:`. A rebuilt collection's subclass has its own named slots copied as slots
+  (`deepCopyNamedSlotsAfter:in:`), and `Bag` is rebuilt from its elements and counts in a dictionary
+  of its counts' class. `walk:` is the body (inside the transaction when there is one), `afterWalk`
+  runs once with the answering walk's map when its `atomic:` block returns (empty here). A walk
+  starts with `DeepCopies new`. The walk writes only its copies and its map, and runs no parallel
+  collection.
 - **Removed.** `IdentityObject >> deepCopyOfSnapshot`, `deepCopiesSnapshotInPlace`,
   `deepCopySnapshotIn:` (and its overrides), `deepCopyAdoptedIn:`, `keepsMembersInDeepCopy:`,
   `keepsEntriesInDeepCopy:`, `SnapshotCopies`, `Object >> isOwnedByCaller`, `objectIsOwned`,
