@@ -1438,7 +1438,6 @@ impl Interpreter {
     ) -> Result<Box<Process>, VmError> {
         let ctx = mt_authority::AuthorityContext::unbound(pid.0);
         let mut child = self.invocation_process(pid.0, ctx);
-        child.origin = creator.origin;
         if let Err(error) = self.give_process_object(heap, creator, &mut child, pid, priority) {
             self.recycle_process(child);
             return Err(error);

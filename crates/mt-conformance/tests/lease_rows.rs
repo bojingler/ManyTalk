@@ -43,6 +43,7 @@ fn collection_of_five(interp: &Interpreter) -> ScopeIdx {
         ScopeInit {
             kind: ScopeKind::Collect,
             owner: Pid(1),
+            origin: Pid(1),
             owner_actor: None,
             band: 1,
             pool: PoolId::DEFAULT,

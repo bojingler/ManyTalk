@@ -641,6 +641,17 @@ OrphanProbeTest >> test5LeavesATaskOfAScopeFork [
 OrphanProbeTest >> test6FindsNoGrandchild [
 	self deny: self grandchildLives description: 'the grandchild of test5 lives'
 ]
+
+{ #category : #tests }
+OrphanProbeTest >> test7LeavesATaskOfAParallelCallback [
+	#(1 2 3 4) parallelCollect: [ :k | k = 1 ifTrue: [ Task execute: [ Processor activeProcess name: 'probeGrandchild'. Checkpoint await: #probeNeverReached ] ]. k ].
+	[ (self state: 'probeGrandchild') == #waiting ] whileFalse: [ Processor yield ]
+]
+
+{ #category : #tests }
+OrphanProbeTest >> test8FindsNoGrandchild [
+	self deny: self grandchildLives description: 'the grandchild of test7 lives'
+]
 "#,
     ),
 ];
@@ -908,11 +919,13 @@ fn a_tests_step_budget_counts_none_of_an_earlier_tests_steps() {
 #[test]
 fn what_a_test_began_is_cancelled_however_many_creators_settled() {
     // Slice WS-K77, the review of 669bff7e: test1 begins a Task that begins a grandchild and
-    // settles; test3 a grandchild inside a completed `future`; test5 one inside a scope's fork.
-    // Each grandchild's record carries the test's process as its origin (`Process::origin`,
-    // copied at creation), so the runner cancels it after its test passed, its creator's record
-    // freed or not, and test2, test4 and test6 find none, under every executor. A walk of the
-    // live records' creators missed all three.
+    // settles; test3 a grandchild inside a completed `future`; test5 one inside a scope's fork;
+    // test7 a Task inside a `parallelCollect:` callback, whose invocation a driver materialises
+    // with a pid-0 anchor as creator (the review of 2ff8068d). Each grandchild's record carries
+    // the test's process as its origin (`Process::origin`, copied at creation; an invocation
+    // takes its operation's, recorded at admission), so the runner cancels it after its test
+    // passed, its creator's record freed or not, and test2, test4, test6 and test8 find none,
+    // under every executor. A walk of the live records' creators missed the first three.
     let Some((project, image)) = probe_image("probe-orphan") else {
         return;
     };
@@ -920,7 +933,7 @@ fn what_a_test_began_is_cancelled_however_many_creators_settled() {
         let (output, out, context) = probe_run(&image, "OrphanProbeTest", "10", executor, &[], &[]);
         assert_eq!(output.status.code(), Some(0), "{context}");
         assert!(
-            out.contains("6 tests: 6 passed, 0 failed, 0 errors"),
+            out.contains("8 tests: 8 passed, 0 failed, 0 errors"),
             "{context}"
         );
         assert!(
