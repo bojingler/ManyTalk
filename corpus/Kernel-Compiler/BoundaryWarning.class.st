@@ -27,6 +27,7 @@ BoundaryWarning class >> textsOf: someWarnings in: aSource [
 	start once per warning (slice WS-K78)."
 	| warnings positions |
 	warnings := someWarnings asArray.
+	warnings isEmpty ifTrue: [ ^ Array new ].
 	positions := Scanner linesAndColumnsOf: (warnings collect: [ :each | each start ]) in: aSource.
 	^ (1 to: warnings size) asArray collect: [ :index | (warnings at: index) textAt: (positions at: index) ]
 ]

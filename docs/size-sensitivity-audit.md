@@ -109,7 +109,7 @@ and c30000m10 (30 656 classes, 309 884 methods) are those two sizes with today's
 | A method's literals, temporaries, jumps (`codegen.rs:113-115`) | 65 535 each | per method | per method | per method | a compile error naming the method |
 | Symbols | unbounded (sorted array, grows by doubling) | 13 293 | 173 294 | 373 294 | no limit; each insertion O(S) (F8) |
 | Globals | unbounded (sorted, scanned linearly) | 659 | 10 659 | 30 659 | no limit; each lookup O(G) (F7) |
-| Methods of one class | unbounded (linear method dictionary) | at most a few hundred | a few thousand | a few thousand | no limit; a cache miss scans linearly (F6); the parse is quadratic in the file (F18) |
+| Methods of one class | unbounded (linear method dictionary) | at most a few hundred | a few thousand | a few thousand | no limit; a cache miss scans linearly (F6); the parse was quadratic in the file (F18, fixed by WS-K78: linear) |
 | Image fields (`image.rs`) | 64 bits | 18.8 MB | 64.0 MB | 124.6 MB | not a limit |
 | Frozen region (`frozen.rs:835-839`) | 32-bit word index (32 GiB); 4 × the image's code reserved | — | — | — | past 3 × the image's code loaded at run time, new code stays in the ordinary heap (a cost) |
 | Method cache (`send.rs:57`) | 1 024 × 2, fixed, per worker | fits the suite | stops being effective | stops being effective | misses, each a linear scan (F6; section 4) |
@@ -198,7 +198,7 @@ sense, recorded for scale, never compared against a threshold.
 | Walk | Where | Order | Today | Application size | Verdict |
 |---|---|---|---|---|---|
 | Image open | `manytalk run --eval 0` | linear in the image | 0.05 s | 0.19 s (0.11 s at Pharo size) | no issue |
-| Build | `manytalk build` | linear, except one class's file (F18) | 0.57 s | 4.5 s (1.9 s at Pharo size) | no issue; F18 |
+| Build | `manytalk build` | linear (one class's file was quadratic, F18, fixed by WS-K78) | 0.57 s | 4.5 s (1.9 s at Pharo size) | no issue; F18 fixed |
 | Verify | `manytalk verify` | linear | 1.0 s | 2.1 s (1.1 s at Pharo size) | no issue |
 | The fixpoint | `manytalk verify --fixpoint` (the whole corpus recompiled in the image, reference executor) | linear in the methods | 85 s of CPU | 233 s, 0 differences (142 s at Pharo size) | no issue beyond its length |
 | Lint | `manytalk lint` | linear | 0.6 s | 2.9 s (1.4 s at Pharo size) | no issue |

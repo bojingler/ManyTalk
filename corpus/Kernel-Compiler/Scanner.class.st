@@ -25,13 +25,12 @@ I stream: next scans one token and answers its kind, leaving tokenKind, tokenSta
 to read, so the Parser allocates nothing per token; tokenText decodes the covered text, currentToken
 materialises a Token value and tokensOf: answers a whole source's tokens for tests and
 ClassDefinitionReader's declarations, their positions counted in one pass (linesAndColumnsOf:in:,
-slice WS-K78). The values of
-the quoted literals come from the bytes too (unquotedFrom:to:, symbolBodyFrom:to:; slice WS-B8.2):
-a quote and a hash are bytes no multi-byte sequence contains, so the bytes between the quotes, one
-quote of each doubled pair dropped, decode once to the literal's characters, in time linear in its
-length whatever its characters — unquoting the decoded String by index was quadratic in the length
-of a literal holding a non-ASCII character, whose String indexes its characters in linear time
-(String >> at:, ADR-021 E.4 b).
+slice WS-K78). The values of the quoted literals come from the bytes too (unquotedFrom:to:,
+symbolBodyFrom:to:; slice WS-B8.2): a quote and a hash are bytes no multi-byte sequence contains, so
+the bytes between the quotes, one quote of each doubled pair dropped, decode once to the literal's
+characters, in time linear in its length whatever its characters — unquoting the decoded String by
+index was quadratic in the length of a literal holding a non-ASCII character, whose String indexes
+its characters in linear time (String >> at:, ADR-021 E.4 b).
 
 A lexical error — an unterminated comment or string, a character expected after $, a literal
 expected after #, a malformed number, an unexpected character — is the token kind #error with the

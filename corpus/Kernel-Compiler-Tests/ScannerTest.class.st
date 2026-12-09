@@ -221,6 +221,21 @@ ScannerTest >> testLinesAndColumnsInOnePassAreEachOffsetsPosition [
 ]
 
 { #category : #tests }
+ScannerTest >> testTheTokensOfALongSourceAreCountedInOnePass [
+	"tokensOf: counts its tokens' positions in one pass (slice WS-K78): 6 001 tokens over 1 500
+	lines take a small part of the test's step budget (200 million steps). Counted from the start
+	for each token, as currentToken counts one, they would run past it about nine times over, and
+	this test would end at the budget."
+	| stream tokens |
+	stream := WriteStream on: String new.
+	1500 timesRepeat: [ stream nextPutAll: 'x := 1.'; nextPut: Character lf ].
+	tokens := Scanner tokensOf: stream contents.
+	self assert: tokens size equals: 6001.
+	self assert: { (tokens at: 3003) kind. (tokens at: 3003) line. (tokens at: 3003) column } equals: #(#integer 751 6).
+	self assert: { tokens last kind. tokens last line. tokens last column } equals: #(#eof 1501 1)
+]
+
+{ #category : #tests }
 ScannerTest >> testTokensCarryLineAndColumn [
 	| tokens |
 	tokens := Scanner tokensOf: 'foo' , (String with: Character lf) , '  bar: $é baz'.
