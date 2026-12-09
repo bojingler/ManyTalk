@@ -4517,32 +4517,32 @@ on such sets (the review of K71's records). Since slice WS-K74 (`tm::ReadSet`, `
   log those of the owned store, `AttemptAccess::write_owned`; OLD a2b53ed7, main ca5df01c, NEW the
   slice; 3 runs of each, the median and in brackets the spread, max − min). A call that allocates
   or doubles a log spends 100 to 350 instructions more or fewer inside `libsystem_malloc` from one
-  build to another while its own instructions stay equal — the slice's first build read 8
-  colliding locations in 12 396 instructions, its last in 12 735; a tally of every step by module
-  and function puts the difference in the allocator —, so each cell gives the total and, after
-  the dot, the program's own instructions, without the system libraries', the measure of the code;
-  the own counts did not vary between runs.
+  build to another — the first read of the third transaction 213 of them in the slice's first
+  build, 332 in its last, by a tally of every step by module and function; the record's size
+  alone moves them (below) —, so each cell gives the total and, after the dot, the program's own
+  instructions, without the system libraries', the measure of the code; the own counts did not
+  vary between runs.
 
   | Calls of the third transaction | OLD | main | NEW |
   |---|---|---|---|
   | `Tx::read`, 8 colliding cells read twice (`i`, `i + 987`, `i` ≤ 4) | 12 373 (122) · 11 075 | 14 242 (0) · 12 332 | 12 735 (76) · 11 181 |
-  | `Tx::read`, 16 colliding cells read twice (`i` ≤ 8) | 24 432 (122) · 22 101 | 27 620 (0) · 24 525 | 24 973 (76) · 22 272 |
+  | `Tx::read`, 16 colliding cells read twice (`i` ≤ 8) | 24 432 (122) · 22 101 | 27 620 (0) · 24 525 | 24 935 (76) · 22 272 |
   | `Tx::read`, 8 neighbouring cells read twice | 12 340 (122) · 11 075 | 12 620 (0) · 10 944 | 12 442 (33) · 10 888 |
-  | `Tx::read`, 16 neighbouring cells read twice | 24 437 (122) · 22 101 | 24 688 (0) · 21 827 | 24 344 (5) · 21 683 |
-  | `Tx::read`, 1 000 distinct cells, calls 1–100 and 601–700 | 144 406 (17) · 138 339 | 166 562 (0) · 158 383 | 155 616 (33) · 147 706 |
+  | `Tx::read`, 16 neighbouring cells read twice | 24 437 (122) · 22 101 | 24 688 (0) · 21 827 | 24 346 (81) · 21 683 |
+  | `Tx::read`, 1 000 distinct cells, calls 1–100 and 601–700 | 144 414 (19) · 138 339 | 166 566 (28) · 158 383 | 155 600 (33) · 147 706 |
   | `Tx::read`, a scan of 100 cells, its third pass | 68 748 (0) · 68 748 | 71 546 (0) · 71 546 | 70 296 (0) · 70 296 |
   | `write_owned`, 8 colliding slots written twice | 8 346 (8) · 5 648 | 8 935 (48) · 7 159 | 7 091 (0) · 5 586 |
   | `write_owned`, 16 colliding slots written twice | 14 667 (13) · 10 980 | 16 353 (43) · 13 729 | 13 301 (80) · 10 917 |
   | `write_owned`, 8 neighbouring slots written twice | 7 098 (30) · 5 420 | 6 722 (16) · 5 316 | 6 821 (0) · 5 316 |
-  | `write_owned`, 16 neighbouring slots written twice | 13 283 (10) · 10 596 | 12 669 (16) · 10 392 | 12 702 (0) · 10 392 |
+  | `write_owned`, 16 neighbouring slots written twice | 13 288 (10) · 10 596 | 12 661 (16) · 10 392 | 12 702 (0) · 10 392 |
 
-  The colliding sets, NEW / OLD: 1.029 and 1.022 in total, **1.010 and 1.008 in the program's own
+  The colliding sets, NEW / OLD: 1.029 and 1.021 in total, **1.010 and 1.008 in the program's own
   instructions**; NEW / main 0.89 and 0.90 (own 0.91 and 0.91). The neighbours, the 1 000
   distinct cells (one probe, 0.93 of main) and the scan below main in both measures; the undo
   log's colliding stores below OLD's, its neighbouring ones at main's own instructions exactly,
   their totals' difference in the allocator. The allocator's path moves with the record's size,
   not with its code: main with 48 bytes of padding in `ReadSet`, as much as the spill adds, and
-  nothing else changed reads the 8 colliding cells in 14 078 instructions against main's 14 242
+  nothing else changed (one run) reads the 8 colliding cells in 14 078 instructions against 14 242
   and stores the 8 neighbouring slots in 6 821, NEW's total exactly, against main's 6 722, its own
   instructions equal to main's in both. Per call: a re-read the filter answers 667
   instructions (main 676, OLD 681), a first read into a free way 671, a listing 702 to 705, a
