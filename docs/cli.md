@@ -214,7 +214,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--workers N` | 1 to 4 096 | the processors − 1 with `--parallel` | — | all four | use | The parallel executor with N worker threads, the calling thread one of them (1: the parallel scheduler on one thread); on Windows the system places them at any count (D123) | ADR-011 A.2; ADR-024 (the workers' groups) |
 | `--seed N` | integer | 1 | — | all four | test | The seed of every scheduling decision under the reference executor; under the parallel one a label of the repetition | ADR-011 A.1 |
 | `--seeds A..B` | A ≤ B | — | — | `test` | test | Each selected test once per seed, the worst outcome counted | ADR-011 A.1, ADR-022 J row 8 |
-| `--timeout S` | seconds > 0 | none under the reference executor, 10 s under the parallel one | — | `test` | test | The wall-clock limit of one test | ADR-011 A.1, A.2 |
+| `--timeout S` | seconds > 0 | none under the reference executor, 10 s under the parallel one, scaled for a large image (slice WS-K77) | — | `test` | test | The wall-clock limit of one test | ADR-011 A.1, A.2 |
 | `--band-weights a,b,c` | three integers | `1,4,16` | — | all four | tune | The weighted round-robin weights of the low, normal and high band | ADR-011 A.1 |
 | `--ledger-children N` | integer | 65 536 | — | all four | tune | Admission-ledger capacity for child records | [ADR-003](adr/ADR-003-process-scheduler-ledger.md) |
 | `--ledger-endpoints N` | integer | 16 384 | — | all four | tune | Admission-ledger capacity for endpoint records | ADR-003 |
@@ -772,7 +772,11 @@ global services are uninitialised.
 selects the tests and runs each as `(Class selector: #sel) runCase` in a fresh logical process,
 under the reference executor (ADR-011 A.1) or, with `--parallel` or `--workers N`, the parallel
 one (A.2: `run.mode` `parallel`, a seed is a repetition, 10 s per test unless `--timeout`), once
-per seed. **The selection is the MCP tool `run_tests`'** (ADR-035 E.3; slice WS-K64): every subclass
+per seed. The step budget (200 million steps, counted over the test's process and every process
+begun after it), the parallel executor's 10 s and the grace below grow in proportion to the image
+— its methods over 12 000 or its classes over 1 000, whichever is larger, at least 1; an explicit
+`--timeout` is not scaled —, so today's image keeps them unscaled (slice WS-K77; the
+size-sensitivity audit's F10). **The selection is the MCP tool `run_tests`'** (ADR-035 E.3; slice WS-K64): every subclass
 of `TestCase` that answers `false` to `isAbstract`, and of each the selectors its `testSelectors`
 answers, each once, so that a class-side override is honoured. A class whose class side overrides
 `isAbstract`, `testSelectors`, `selectors` or `withAllSuperclasses` (itself or a superclass below
@@ -796,7 +800,7 @@ when another test matches.
 | `--coverage` | Writes the version-1 results file of [conformance.md](conformance.md) to the file `-o` names (without `-o`: exit 2) |
 | `-o <file>`, `--output <file>` | The results file; needs `--coverage` (without it a usage error, exit 2) |
 | `--seed <n>`, `--seeds <a>..<b>` | One seed (default 1), or every seed of the range, the worst outcome counted (a parallel soak: `--parallel --seeds 1..1000`) |
-| `--timeout <seconds>` | The wall-clock limit of one test |
+| `--timeout <seconds>` | The wall-clock limit of one test, never scaled for the image |
 | `--test-budget <k>` | In a soak, stops a test's remaining seeds and fails it once its seeds have used k times the per-test limit: 20 by default, 0 for none; no limit, no budget (ADR-022 J row 8, slice WS-D8.1) |
 
 It prints one line per test, `Package.Class>>selector ... ok | FAIL: message | ERROR: message`
@@ -804,7 +808,19 @@ It prints one line per test, `Package.Class>>selector ... ok | FAIL: message | E
 then a summary; exit 1 when a test failed or errored, or when no test matches. Every failure
 message names its seed; a deadlock is an `error`; an unhandled `TestSkipped` (`TestCase >> skip:`)
 is `skipped` with its reason; a test stopped by its budget is an `error` naming the budget. After
-each test the `Transcript` service is drained. The runner closes no actor: a collection reclaims a
+each test the `Transcript` service is drained, and what the test left running is cancelled: its
+process when it did not settle, and every independent child begun after it, a passing test's too,
+each run for the grace (the test's limit once more) to unwind. What still lives then — a process
+that ignores its cancellation, or a failing test's active actor turn — ends with the session: the
+next tests run in a session opened afresh from the image, the test's remaining seeds are not run,
+its message names what lived, and the summary lists the fresh sessions (`fresh sessions: …`;
+slice WS-K77, the size-sensitivity audit's F19). A test that fails while a passing test's active
+turn lives is a knock-on: it runs once more in a fresh session, its line naming the first run
+(`ok [a knock-on beside an active turn of 'A' (process 42) left by P.C>>testX, rerun in a fresh
+session; first run FAIL: …]`) and the summary listing it (`knock-ons: …`). Under a scale above 1 the summary
+line states it (`limits ×30.7 for 30656 classes and 309884 methods`) and lists the tests that
+passed only within the scaled limits with their time and steps (`slow at size: …`), a report, not
+a failure. The runner closes no actor: a collection reclaims a
 finished test's idle actors that nothing reaches, as outside the runner, the runner collecting
 between two tests once the tests since its last collection have left sixteen of them (ADR-023 D.4;
 the administrator's decision D47, question 6; slice WS-W2.3). The actor turns that outlived a test's
@@ -812,7 +828,10 @@ seed are reported after the summary (`leftover turns: …`), never a failure (AD
 The results file holds `run.mode`, `run.seed` or `run.seeds`, and per test `seed` or `seeds_run` and
 `failed_seeds`, `orders`, `checkpoints` — a failing entry's trace and, since slice WS-D8.2, a
 passing single-seed scripted test's, which `tools/level0_diff.py --traces` compares —,
-`duration_ms` and `leftover_turns`; `tools/conformance_results.py` ingests it. It records the
+`duration_ms` and `leftover_turns`, and since slice WS-K77 `leftovers` (what outlived its
+cancellation), a knock-on's first run (`knock_on_of`, `knock_on_process`, `knock_on_status`,
+`knock_on_message`), `slow_at_size` and `steps`, and `run.limits_scale` above 1;
+`tools/conformance_results.py` ingests it. It records the
 executor and the seeds, not the Level 0 flag, so name the file after the run.
 
 ### `serve`

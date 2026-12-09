@@ -382,3 +382,171 @@ fn a_seed_of_the_transcript_service_tests_costs_the_same_however_many_ran_before
     );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
+
+/// The probe project of the next test (slice WS-K77): eight tests run in name order, each
+/// leaving what the runner must keep from the next or checking that nothing of an earlier one
+/// lives — a process named `probeLeftover`, an active turn of the actor `probeSpinner`.
+const PROBE_FILES: [(&str, &str); 4] = [
+    ("project.st", "Project { #name : 'Probe', #sources : 'st' }"),
+    (
+        "st/Probe/package.st",
+        "\"The test runner's leftover probes (slice WS-K77).\"\nPackage { #name : #Probe, \
+         #requires : [ #SUnit, #System, #'Kernel-Actors', #'Kernel-Concurrency', \
+         #'Kernel-Processes', #'Kernel-Objects' ] }",
+    ),
+    (
+        "st/Probe/ProbeSpinner.class.st",
+        "\"An actor whose spin turn never ends.\"\nClass {\n\t#name : #ProbeSpinner,\n\t\
+         #superclass : #IdentityObject,\n\t#category : 'Probe'\n}\n\n{ #category : #turns }\n\
+         ProbeSpinner >> spin [\n\t[ true ] whileTrue\n]\n",
+    ),
+    (
+        "st/Probe/LeftoverProbeTest.class.st",
+        "\"What one test leaves, and the next finding none of it.\"\nClass {\n\t#name : \
+         #LeftoverProbeTest,\n\t#superclass : #TestCase,\n\t#category : 'Probe'\n}\n\n\
+         { #category : #helpers }\nLeftoverProbeTest >> deny: aBlock unlessFresh: aString [\n\t\
+         self deny: aBlock value description: aString\n]\n\n\
+         { #category : #helpers }\nLeftoverProbeTest >> leftoverIs: aSymbol [\n\t^ \
+         RuntimeDiagnostics processes anySatisfy: [ :each | (each at: 2) = 'probeLeftover' and: \
+         [ (each at: 4) == aSymbol ] ]\n]\n\n\
+         { #category : #helpers }\nLeftoverProbeTest >> leftoverLives [\n\t^ #(#runnable \
+         #running #waiting) anySatisfy: [ :each | self leftoverIs: each ]\n]\n\n\
+         { #category : #helpers }\nLeftoverProbeTest >> awaitTheLeftover [\n\t\"Until the \
+         child parked at its checkpoint: one cancelled before it ran would never run.\"\n\t\
+         [ self leftoverIs: #waiting ] whileFalse: [ Processor yield ]\n]\n\n\
+         { #category : #helpers }\nLeftoverProbeTest >> spinnerTurns [\n\t^ RuntimeDiagnostics \
+         actors anySatisfy: [ :each | (each at: 1) = 'probeSpinner' and: [ (each at: 3) notNil ] \
+         ]\n]\n\n\
+         { #category : #tests }\nLeftoverProbeTest >> test1EndsAtItsLimitBesideAChildIgnoringItsCancellation [\n\t\
+         Task execute: [ Processor activeProcess name: 'probeLeftover'. [ Checkpoint await: \
+         #probeNeverReached ] ensure: [ [ true ] whileTrue ] ].\n\tCheckpoint await: \
+         #probeNeverReachedEither\n]\n\n\
+         { #category : #tests }\nLeftoverProbeTest >> test2FindsNoLeftover [\n\tself deny: [ self \
+         leftoverLives ] unlessFresh: 'a process of test1 lives'\n]\n\n\
+         { #category : #tests }\nLeftoverProbeTest >> test3PassesLeavingALiveChild [\n\tTask execute: [ \
+         Processor activeProcess name: 'probeLeftover'. Checkpoint await: #probeNeverReached ].\n\t\
+         self awaitTheLeftover\n]\n\n\
+         { #category : #tests }\nLeftoverProbeTest >> test4FindsNoLeftover [\n\tself deny: [ self \
+         leftoverLives ] unlessFresh: 'a process of test3 lives'\n]\n\n\
+         { #category : #tests }\nLeftoverProbeTest >> test5PassesLeavingAChildIgnoringItsCancellation [\n\t\
+         Task execute: [ Processor activeProcess name: 'probeLeftover'. [ Checkpoint await: \
+         #probeNeverReached ] ensure: [ [ true ] whileTrue ] ].\n\tself awaitTheLeftover\n]\n\n\
+         { #category : #tests }\nLeftoverProbeTest >> test6FindsNoLeftover [\n\tself deny: [ self \
+         leftoverLives ] unlessFresh: 'a process of test5 lives'\n]\n\n\
+         { #category : #tests }\nLeftoverProbeTest >> test7PassesLeavingATurnThatNeverEnds [\n\t\
+         (Actor spawn: ProbeSpinner with: (ActorSpec named: 'probeSpinner')) reference send: \
+         #spin\n]\n\n\
+         { #category : #tests }\nLeftoverProbeTest >> test8FindsNoSpinningTurn [\n\tself deny: [ \
+         self spinnerTurns ] unlessFresh: 'the turn of test7 is active'\n]\n",
+    ),
+];
+
+#[test]
+fn what_a_test_leaves_never_reaches_the_next() {
+    // Slice WS-K77 (the size-sensitivity audit's F19). test1 ends at its limit beside a child
+    // whose cancellation never ends (its `ensure:` block loops); test3 passes leaving a child that
+    // accepts its cancellation; test5 passes leaving one that does not; test7 passes leaving an
+    // actor's turn that never ends, which the runner neither waits for nor cancels (ADR-022 J row
+    // 8; D40, question 8). Under either executor test2, test4 and test6 find no process of an
+    // earlier test: the leftovers of test1 and test5 ended with their session and the next tests
+    // ran in a fresh one, both named in the report; test3's child was cancelled after it passed.
+    // test8's first run fails beside test7's turn: a knock-on, run once more in a fresh session,
+    // where it passes, both runs reported. Before the slice test2, test4, test6 and test8 failed.
+    let Some(kernel) = repo_root().join("corpus").canonicalize().ok() else {
+        println!("skipped: no corpus directory");
+        return;
+    };
+    let project = std::env::temp_dir().join(format!("manytalk-test-probe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&project);
+    for (path, contents) in PROBE_FILES {
+        let path = project.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
+    let built = manytalk(&["build", "--project", p, "--kernel", k]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    let image = project.join("build/Probe.mtimage");
+    let results = project.join("results.json");
+    for executor in [&["--workers", "2"][..], &[][..]] {
+        let output = manytalk(
+            &[
+                &[
+                    "test",
+                    "--image",
+                    image.to_str().unwrap(),
+                    "--timeout",
+                    "1",
+                    "--filter",
+                    "LeftoverProbeTest",
+                    "--coverage",
+                    "-o",
+                    results.to_str().unwrap(),
+                ][..],
+                executor,
+            ]
+            .concat(),
+        );
+        let out = stdout(&output);
+        let context = format!("{executor:?}\n{out}\n{}", stderr(&output));
+        assert_eq!(output.status.code(), Some(1), "{context}");
+        let line = |test: &str| {
+            out.lines()
+                .find(|l| l.contains(&format!("LeftoverProbeTest>>{test}")))
+                .unwrap_or_else(|| panic!("no line of {test}:\n{context}"))
+                .to_string()
+        };
+        // The line shows the message's first line (a deadlock's report may hold several); the
+        // results entry holds all of it.
+        let first = line("test1");
+        assert!(first.contains(" ... ERROR: [seed 1] "), "{first}");
+        for test in ["test2", "test3", "test4", "test5", "test6", "test7"] {
+            assert!(line(test).ends_with(" ... ok"), "{context}");
+        }
+        let knock = line("test8");
+        assert!(
+            knock.contains(" ... ok [a knock-on beside an active turn of 'probeSpinner' (process ")
+                && knock.contains(
+                    ") left by Probe.LeftoverProbeTest>>test7PassesLeavingATurnThatNeverEnds, \
+                     rerun in a fresh session; first run FAIL: [seed 1] the turn of test7 is active]"
+                ),
+            "{knock}"
+        );
+        assert!(
+            out.contains("8 tests: 7 passed, 0 failed, 1 errors"),
+            "{context}"
+        );
+        assert!(out.contains("fresh sessions: 3 — "), "{context}");
+        for after in [
+            "  after Probe.LeftoverProbeTest>>test1EndsAtItsLimitBesideAChildIgnoringItsCancellation [seed 1]: process ",
+            "  after Probe.LeftoverProbeTest>>test5PassesLeavingAChildIgnoringItsCancellation [seed 1]: process ",
+            "  after the first run of Probe.LeftoverProbeTest>>test8FindsNoSpinningTurn [seed 1], a \
+             knock-on: an active turn of 'probeSpinner' (process ",
+        ] {
+            assert!(out.contains(after), "{after}\n{context}");
+        }
+        assert!(
+            out.contains("knock-ons: 1 test(s) failed while"),
+            "{context}"
+        );
+        assert!(!out.contains("slow at size"), "{context}");
+        // The results file: the leftovers, the knock-on's first run beside its rerun's outcome.
+        let json = std::fs::read_to_string(&results).unwrap();
+        assert!(json.contains("\"leftovers\": 1"), "{json}");
+        assert!(
+            json.contains("; after seed 1 1 of what it began still lived when cancelled (process ")
+                && json.contains(
+                    "): the remaining seeds were not run and the next tests ran in a fresh session"
+                ),
+            "{json}"
+        );
+        assert!(
+            json.contains("\"status\": \"passed\"")
+                && json.contains("\"knock_on_of\": \"Probe.LeftoverProbeTest>>test7PassesLeavingATurnThatNeverEnds\"")
+                && json.contains("\"knock_on_status\": \"failed\""),
+            "{json}"
+        );
+        assert!(!json.contains("limits_scale"), "{json}");
+    }
+    let _ = std::fs::remove_dir_all(&project);
+}

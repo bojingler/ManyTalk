@@ -160,14 +160,17 @@ pub fn checkout_corpus(exe_dir: &Path) -> Option<PathBuf> {
 }
 
 /// Interpreter steps one run may take before it is declared an endless loop: every step the
-/// running worker takes ([`Session::run_bounded`]), or under `manytalk run` the evaluating
-/// process's own ([`Session::run_own_bounded`]; ADR-028 O.4 item 3).
+/// running worker takes ([`Session::run_bounded`]), under `manytalk run` the evaluating
+/// process's own ([`Session::run_own_bounded`]; ADR-028 O.4 item 3), and under `manytalk test`
+/// those of the test's process and of every process begun after it ([`Session::run_since`];
+/// slice WS-K77), multiplied by the image's scale (`test::Limits`).
 pub const STEP_BUDGET: u64 = 200_000_000;
 
 /// The seed of reference mode without `--seed`.
 pub const DEFAULT_SEED: u64 = 1;
 
-/// The wall-clock limit of one test in parallel mode without `--timeout` (ADR-011 A.1).
+/// The wall-clock limit of one test in parallel mode without `--timeout` (ADR-011 A.1), multiplied
+/// by the image's scale since slice WS-K77 (`test::Limits`).
 pub const PARALLEL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The per-test budget of a soak without `--test-budget` (ADR-022 J row 8, slice WS-D8.1): a
@@ -1662,6 +1665,23 @@ impl Session {
         self.executor().run_until(pid, budget, deadline).into()
     }
 
+    /// [`run`](Self::run) whose step budget counts the quanta of the processes whose pid is at
+    /// least `first` (`Executor::run_until_since`; `manytalk test`, slice WS-K77): a test's
+    /// process and every process begun after it, never one an earlier test left running.
+    /// Answers the outcome and the steps the budget counted.
+    pub fn run_since(
+        &mut self,
+        pid: Pid,
+        first: Pid,
+        budget: Option<u64>,
+        deadline: Option<Instant>,
+    ) -> (Outcome, u64) {
+        let (run, steps) = self
+            .executor()
+            .run_until_since(pid, first, budget, deadline);
+        (run.into(), steps)
+    }
+
     /// Runs `pid` with the step budget and no wall-clock limit.
     pub fn run_bounded(&mut self, pid: Pid) -> Outcome {
         self.run(pid, Some(STEP_BUDGET), None)
@@ -1700,6 +1720,35 @@ impl Session {
         budget: Option<u64>,
         deadline: Option<Instant>,
     ) -> Result<Outcome, VmError> {
+        self.rearm(pid, receiver, selector, args)?;
+        Ok(self.run(pid, budget, deadline))
+    }
+
+    /// [`send_with`](Self::send_with) whose step budget counts the quanta of `pid` and of every
+    /// process begun after it ([`run_since`](Self::run_since); `manytalk test`, slice WS-K77).
+    /// Answers the outcome and the steps the budget counted.
+    pub fn send_since(
+        &mut self,
+        pid: Pid,
+        receiver: Oop,
+        selector: &str,
+        args: &[Oop],
+        budget: Option<u64>,
+        deadline: Option<Instant>,
+    ) -> Result<(Outcome, u64), VmError> {
+        self.rearm(pid, receiver, selector, args)?;
+        Ok(self.run_since(pid, pid, budget, deadline))
+    }
+
+    /// Re-arms the settled process `pid` with the send of `selector` (by name) to `receiver`
+    /// and re-admits it.
+    fn rearm(
+        &mut self,
+        pid: Pid,
+        receiver: Oop,
+        selector: &str,
+        args: &[Oop],
+    ) -> Result<(), VmError> {
         let Some(selector) = self.symbol(selector) else {
             return Err(VmError::MissingSelector("selector"));
         };
@@ -1709,7 +1758,7 @@ impl Session {
         self.interp
             .start_send(&mut self.heap, &mut process, receiver, selector, args)?;
         self.executor().readmit(process)?;
-        Ok(self.run(pid, budget, deadline))
+        Ok(())
     }
 
     /// The in-image boot phase of `manytalk build` (ADR-009): sends `Smalltalk bootstrap` from

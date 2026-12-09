@@ -595,6 +595,54 @@ fn an_own_budget_spends_the_targets_steps_not_the_work_it_waits_for() {
     );
 }
 
+/// The budget of the next test: more than the target's own steps, fewer than its own and four
+/// endless processes' together.
+const SINCE_BUDGET: u64 = 1_000_000;
+
+/// A session with four endless processes admitted — an earlier test's leftovers — and then
+/// `source`, whose pid it answers.
+fn beside_leftovers(source: &str) -> (Session, Pid) {
+    let mut s = Session::open(1, None);
+    for _ in 0..4 {
+        s.admit("[ true ] whileTrue. 1");
+    }
+    let pid = s.admit(source);
+    (s, pid)
+}
+
+#[test]
+fn a_since_budget_spends_none_of_an_earlier_processs_steps() {
+    // Slice WS-K77 (the size audit's F19): processes admitted before the target — an earlier
+    // test's leftovers — spend its `run_until` budget, which counts every step the worker runs,
+    // but not its `run_until_since` budget counted from its pid, so the same work answers.
+    let target = "| var n | n := 0. 1 to: 50000 do: [ :k | n := n + 1 ]. n";
+    let (mut s, pid) = beside_leftovers(target);
+    assert_eq!(
+        Executor::new(&mut s.interp, &mut s.heap).run_until(pid, Some(SINCE_BUDGET), None),
+        Run::Looped
+    );
+    let (mut s, pid) = beside_leftovers(target);
+    let (run, steps) = Executor::new(&mut s.interp, &mut s.heap).run_until_since(
+        pid,
+        pid,
+        Some(SINCE_BUDGET),
+        None,
+    );
+    assert_eq!(run, Run::Done(Oop::small_integer(50_000).unwrap()));
+    assert!(steps > 0 && steps < SINCE_BUDGET, "{steps}");
+    // A target that waits for what never comes beside them — no deadlock, as they run — still
+    // ends, at `SINCE_CAP` budgets of every step, its own count far below the budget.
+    let (mut s, pid) = beside_leftovers("Checkpoint await: #nobodyComesBesideLeftovers. 1");
+    let (run, steps) = Executor::new(&mut s.interp, &mut s.heap).run_until_since(
+        pid,
+        pid,
+        Some(SINCE_BUDGET),
+        None,
+    );
+    assert_eq!(run, Run::Looped);
+    assert!(steps < SINCE_BUDGET, "{steps}");
+}
+
 #[test]
 fn cancellation_requested_while_parked_is_delivered_at_the_resend() {
     let mut s = Session::open(3, None);
