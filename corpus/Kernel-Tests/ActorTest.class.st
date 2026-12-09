@@ -114,7 +114,10 @@ ActorTest >> testTurnParkedOnARequestKeepsExclusion [
 	busy send: #holdUntil: with: flag.
 	asker send: #ask: with: busy.
 	asker send: #note: with: #later.
-	self waitUntil: [ self isProcessNamed: 'asker' waitingOn: #future ].
+	"busy's init turn ended too: its holdUntil: turn is the active one (a message's turn has its pid
+	from its acceptance on, so asker's turn can park while busy's init turn still runs)."
+	self waitUntil: [ (self isProcessNamed: 'asker' waitingOn: #future)
+		and: [ ((self actorRowNamed: 'busy') at: 7) >= 1 ] ].
 	self deny: ((self entriesOf: log) includes: #later).
 	"Section 31.1: the waiting actor keeps its turn — its active turn is the waiting process, the
 	later message queued — and its request to busy is queued behind busy's active turn."
