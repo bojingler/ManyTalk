@@ -146,17 +146,17 @@ so nothing in it is weak or needs to be (ADR-023 E.1's verdict). It is built at 
 a session, not at boot: the code-modification epoch that tells whether it is exact (§28.3) starts
 again in every session, so an index the boot left in the image could not be checked against it; the
 image stays as it was; and a session no tool asks pays nothing. The first query walks the classes
-bound to their names (the global table, as classesInPackage: reads it; since slice WS-K76
-Smalltalk boundClasses, one pass, where a lookup a global made the walk quadratic in the globals),
-a walk the epoch brackets and repeats when a modification came between (walkAttempts). I
-maintain it in place at every change I apply, which is how the one writer keeps it exact: a method saved or removed enters or withdraws
-one name, a class definition or a new version enters the new class's selectors under its name (the
-old version's withdrawn first), a header change enters the class's own again (a regenerated
-initializeDeclaredBindings), a class removal withdraws them. Every code-modification primitive
-advances the epoch once, so a change of mine advances it by a number I know — 1 for a method saved
-or removed, a header change or a class removal, 2 plus the methods for a definition or a new
-version —; the index stays exact, at the epoch after the change, when it was exact before and the
-epoch moved by exactly that number. Any other advance — a test fixture's direct
+bound to their names (the global table, as classesInPackage: reads it; since slice WS-K76 Smalltalk
+boundClasses, one pass, where a lookup a global made the walk quadratic in the globals), a walk the
+epoch brackets and repeats when a modification came between (walkAttempts). I maintain it in place
+at every change I apply, which is how the one writer keeps it exact: a method saved or removed
+enters or withdraws one name, a class definition or a new version enters the new class's selectors
+under its name (the old version's withdrawn first), a header change enters the class's own again (a
+regenerated initializeDeclaredBindings), a class removal withdraws them. Every code-modification
+primitive advances the epoch once, so a change of mine advances it by a number I know — 1 for a
+method saved or removed, a header change or a class removal, 2 plus the methods for a definition or
+a new version —; the index stays exact, at the epoch after the change, when it was exact before and
+the epoch moved by exactly that number. Any other advance — a test fixture's direct
 addSelector:withMethod:, Smalltalk at:put:, a class-side initialize that changes code — leaves the
 index to be built again by the next query (index:afterAdvancing:from:, validIndex). So every answer
 is exact at the turn that gives it: an index whose epoch is the current one has seen every

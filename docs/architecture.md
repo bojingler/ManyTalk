@@ -2836,10 +2836,13 @@ class variables is a new version.
 **Lookups and walks that stay linear in the image** (WS-K76; the size audit's F7, F17):
 
 - **The globals table** keeps its keys sorted by name in byte order. The builder writes them so,
-  and `globalAtPut` and `classBind` insert at the sorted place. Every lookup is a binary search:
-  `Smalltalk at:`, `includesKey:` and `bindingAt:`, `at:ifAbsent:` (one search where it made
-  two), and the runtime's reads by name. The insertion still shifts the later entries, O(G)
-  under the stop (F20).
+  and `globalAtPut` and `classBind` insert at the sorted place. Each key is the interned Symbol
+  of its name, one key a name. A completed Symbol made by `Symbol basicNew:` is bound as the
+  interned Symbol it is `==` to, and an uncompleted, mutable one is refused. The interpreter's
+  lookups are binary searches: `Smalltalk at:`, `includesKey:` and `bindingAt:`, `at:ifAbsent:`
+  (one search where it made two), and `Interpreter::global`, which the runtime's own signals
+  read. The live compiler's lookups (`mt_boot`'s `ImageView`) still scan the table (F21). The
+  insertion still shifts the later entries, O(G) under the stop (F20).
 - **`Smalltalk boundClasses`** answers the classes bound to their own names in one pass (the
   primitive `globalBoundClasses`). The tools' walks of `Smalltalk keys`, with a lookup per key,
   were quadratic in the globals.

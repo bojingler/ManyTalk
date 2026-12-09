@@ -9277,13 +9277,33 @@ globals table's order becomes something the runtime relies on.
 - **The globals table's order.** KEYS has always been sorted by name in byte order. The lowering
   writes it from the plan's sorted names, and `globalAtPut` and `classBind` (C.3) insert at the
   sorted place. `mt_core::layout::globals_table` now states the order as an invariant of the
-  content. Every lookup is a binary search (`mt_interp::runtime::globals_search`): `globalAt`,
-  `globalIncludesKey`, `globalBinding`, `classBind`'s and `classDefine`'s checks, and
-  `Interpreter::global_binding`. The last is what `Interpreter::global_class` reads, the
-  per-registration cost the notes of M4's registrations above name. The match is still decided
-  by identity. The insertion finds its place by the search but still shifts the later entries
-  (F20, slice 6). mt-interp's hand-built test images now insert their globals at the sorted
-  place too; they were the one builder that appended.
+  content. The interpreter's lookups are binary searches (`mt_interp::runtime::globals_search`):
+  `globalAt`, `globalIncludesKey`, `globalBinding`, `classBind`'s and `classDefine`'s checks,
+  and `Interpreter::global_binding`. The last is what `Interpreter::global_class` reads, the
+  per-registration cost the notes of M4's registrations above name. The live compiler's are not:
+  `mt_boot::ImageView::global_binding` scans the table for each global a compiled method names,
+  and `global_names` copies every name for each compilation (the audit's F21, unfixed). The
+  insertion finds its place by the search but still shifts the later entries (F20, slice 6).
+  mt-interp's hand-built test images now insert their globals at the sorted place too; they were
+  the one builder that appended.
+- **One key a name** (the review of the slice). As a defence, the search finds the first key of
+  a name, and `global_index` looks through the run of keys of that name for the argument itself.
+  The cause is closed where keys are made: the table holds one key a name, the interned Symbol.
+  - `globalAtPut` binds a completed Symbol that is no interned one (`Symbol basicNew:`, filled,
+    `complete`) as the interned Symbol of its spelling, interning it if none is: the two are `==`
+    (§1.1).
+  - It refuses an uncompleted Symbol before any effect: its bytes could change once bound, out of
+    the table's order. The primitive fails, and `privateAt:put:` signals `Error`.
+  - `classBind` refuses a NAME that is not the interned Symbol. The class-definition primitives
+    make none, since `mt_boot::live` interns every class's name.
+  - A lookup by a completed Symbol that is not the key finds the key of its spelling. Before the
+    review, a copy of `#Array` bound at run time hid `Array`, and a copy of
+    `#TransactionEffectError`'s made the runtime's own signal of it fatal. Main, which scanned by
+    identity, answered both.
+  - `linkedClassNamed` matches a completed Symbol by its bytes within the run, as the walk's `==`
+    does, and fails into the walk for an uncompleted one.
+  - `globalBoundClasses` and the class list's walk check `Tag::RUNTIME` before reading a value's
+    slots, as the speculative column requires of a behavior.
 - **`at:ifAbsent:`** is one lookup: `primAt:ifAbsent:` on `globalAt`, whose body answers the
   block for an unbound name and for an argument that is no Symbol, as `includesKey:` followed by
   `primAt:` answered.

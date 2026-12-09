@@ -220,12 +220,16 @@ pub(crate) fn small(v: i64) -> Oop {
 }
 
 /// The place of the name `name` among the first `size` keys of the globals table's `KEYS`
-/// (`globals_table`), by binary search (slice WS-K76; the size audit's F7): `Ok(i)` where the
-/// key at `i` has those bytes, `Err(i)` where a key of them would go. `KEYS` is sorted by name in
-/// byte order — the image builder writes it so (`mt_boot`'s lowering, from the plan's sorted
-/// names), the insertion of `globalAtPut` and `classBind` puts a key at its sorted place and the
-/// removal of `globalRemove` shifts the rest down — and every key is a Symbol, a byte object.
-/// Byte order is the code-point order of `String >> compare:` (UTF-8 keeps it).
+/// (`globals_table`), by binary search (slice WS-K76; the size audit's F7): `Ok(i)` where `i` is
+/// the **first** key of those bytes, `Err(i)` where a key of them would go. `KEYS` is sorted by
+/// name in byte order — the image builder writes it so (`mt_boot`'s lowering, from the plan's
+/// sorted names), the insertion of `globalAtPut` and `classBind` puts a key at its sorted place
+/// and the removal of `globalRemove` shifts the rest down — and every key is a Symbol, a byte
+/// object. Byte order is the code-point order of `String >> compare:` (UTF-8 keeps it). Every key
+/// is the interned Symbol of its name, so a name has one key; the search answers the first of a
+/// run of equal names all the same, and `global_index` looks through the run for its key, so
+/// that a table that held two keys of one name (none can since WS-K76's review) still answers
+/// every other name.
 pub(crate) fn globals_search(
     heap: &Heap,
     keys: Oop,
@@ -236,11 +240,14 @@ pub(crate) fn globals_search(
     while low < high {
         let middle = low + (high - low) / 2;
         let key = rt_slot(heap, keys, middle)?;
-        match rt_bytes(heap, key)?.cmp(name) {
-            std::cmp::Ordering::Less => low = middle + 1,
-            std::cmp::Ordering::Greater => high = middle,
-            std::cmp::Ordering::Equal => return Ok(Ok(middle)),
+        if rt_bytes(heap, key)? < name {
+            low = middle + 1;
+        } else {
+            high = middle;
         }
+    }
+    if low < size && rt_bytes(heap, rt_slot(heap, keys, low)?)? == name {
+        return Ok(Ok(low));
     }
     Ok(Err(low))
 }
@@ -391,7 +398,7 @@ pub fn find_symbol(heap: &Heap, interp: &Interpreter, name: &str) -> Option<Oop>
 }
 
 /// [`find_symbol`] for a name given as bytes.
-fn find_symbol_bytes(heap: &Heap, interp: &Interpreter, name: &[u8]) -> Option<Oop> {
+pub(crate) fn find_symbol_bytes(heap: &Heap, interp: &Interpreter, name: &[u8]) -> Option<Oop> {
     let _symbols = heap.symbols_lock();
     let table = special(heap, interp, special_objects::SYMBOL_TABLE).ok()?;
     if table.is_null() || table == interp.nil {

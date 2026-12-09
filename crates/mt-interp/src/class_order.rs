@@ -34,12 +34,13 @@
 //! the image's at that epoch, as the Smalltalk walk's would be. Level 0's speculation reads it
 //! the same way (ADR-022 E.3: a read is no barrier). Anything the walk does not expect — a
 //! linked entry that is no recorded class, a name that is no byte object, `Object` unbound or
-//! no class — answers `None`, and the primitive fails into its Smalltalk body.
+//! no class, an entry not runtime-protected (`Tag::RUNTIME`, checked before its slots are read)
+//! — answers `None`, and the primitive fails into its Smalltalk body.
 
 use std::sync::{Arc, Mutex};
 
-use mt_core::layout::class_object;
-use mt_core::{ClassIndex, Oop};
+use mt_core::layout::{class_object, well_known_classes};
+use mt_core::{Branch, ClassIndex, Oop, Tag};
 use mt_heap::Heap;
 
 use crate::runtime::{rt_bytes, rt_slot};
@@ -127,6 +128,9 @@ fn compute(
     let Some(object) = interp.global(heap, "Object") else {
         return Ok(None);
     };
+    if !object.is_reference() || heap.tag(object) != Tag::RUNTIME {
+        return Ok(None);
+    }
     let Some(root) = interp.recorded_behavior_index(heap, object) else {
         return Ok(None);
     };
@@ -137,6 +141,11 @@ fn compute(
     let mut stack: Vec<Oop> = vec![object];
     while let Some(class) = stack.pop() {
         if walked.len() > table {
+            return Ok(None);
+        }
+        // A class is runtime-protected: checked before any of its slots is read by trusted
+        // access (`primitives::speculative`), `Object` rebound to a look-alike among them.
+        if !class.is_reference() || heap.tag(class) != Tag::RUNTIME {
             return Ok(None);
         }
         let Some(index) = interp.recorded_behavior_index(heap, class) else {
@@ -165,11 +174,20 @@ fn compute(
     }))
 }
 
-/// The first class of `order` other than its root whose name is the Symbol `name`, compared by
-/// identity, in the walk's order among classes of that name — `(Behavior allSubclassesOf:
-/// Object) detect: [ :each | (Behavior nameOf: each) == name ]` —: a binary search for the first
-/// class of those bytes, then the run of them. `None` when there is none.
-pub fn first_named(heap: &Heap, order: &ClassOrder, name: Oop) -> Result<Option<Oop>, VmError> {
+/// The first class of `order` other than its root whose name is `== name`, a completed Symbol,
+/// in the walk's order among classes of that name — `(Behavior allSubclassesOf: Object) detect:
+/// [ :each | (Behavior nameOf: each) == name ]` —: a binary search for the first class of those
+/// bytes, then the run of them. A completed Symbol is `==` to every completed Symbol of its
+/// spelling (§1.1; slice WS-K76's review: a copy made by `Symbol basicNew:` and completed, no
+/// interned Symbol, finds the class as the walk does), so within the run a class matches by its
+/// name's bytes when its name is a completed Symbol, as every class's is, or is `name` itself.
+/// `None` when there is none.
+pub fn first_named(
+    interp: &Interpreter,
+    heap: &Heap,
+    order: &ClassOrder,
+    name: Oop,
+) -> Result<Option<Oop>, VmError> {
     let bytes = rt_bytes(heap, name)?;
     let classes = &order.classes;
     let start = classes.partition_point(|&index| name_of(heap, index).is_some_and(|n| n < bytes));
@@ -183,7 +201,12 @@ pub fn first_named(heap: &Heap, order: &ClassOrder, name: Oop) -> Result<Option<
         let Some(record) = heap.classes().get(index) else {
             continue;
         };
-        if rt_slot(heap, record.class_object, class_object::NAME)? == name {
+        let own = rt_slot(heap, record.class_object, class_object::NAME)?;
+        let completed_symbol =
+            interp.is_instance_of_well_known(heap, own, well_known_classes::SYMBOL)
+                && heap.branch(own) == Branch::Value
+                && heap.is_completed(own);
+        if own == name || completed_symbol {
             return Ok(Some(record.class_object));
         }
     }

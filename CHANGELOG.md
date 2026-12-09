@@ -142,7 +142,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   recommendation; ten proposed compatibility rows.
 - `docs/size-sensitivity-audit.md`, the size-sensitivity audit (slice WS-K70), after WS-K69's
   failure at exactly 654 classes: every hashed table, hard limit, size-driven threshold, order and
-  seed read for how the corpus's size and layout change what runs. Twenty findings, among them
+  seed read for how the corpus's size and layout change what runs. Twenty-one findings, among them
   the read set's dedup filter that exhausts a family member re-reading two colliding locations
   (F1, the subject of slice WS-K71), the test runner's leftovers failing later tests (F19),
   today's suite already overflowing the JIT's 64 MiB code budget once, quadratic global walks,
@@ -281,10 +281,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the current one, and class-level changes are checked (ADR-035).
 - **Global lookups, the tools' walks of the globals and the class list stay linear at size**
   (slice WS-K76; the size audit's F7 and F17, and F16's walk; ADR-021's notes of the slice).
-  - *The globals table.* Its keys have always been sorted by name. Every lookup is now a binary
-    search where it scanned the table: `Smalltalk at:`, `includesKey:`, `bindingAt:`,
-    `classNamed:` and the runtime's reads by name. `at:ifAbsent:` makes one search where it made
-    two.
+  - *The globals table.* Its keys have always been sorted by name. The interpreter's lookups are
+    now binary searches where they scanned the table: `Smalltalk at:`, `includesKey:`,
+    `bindingAt:`, `classNamed:` and `Interpreter::global`. `at:ifAbsent:` makes one search where
+    it made two. The live compiler's lookups still scan (the audit's new F21). Each key is the
+    interned Symbol of its name. `Smalltalk at:put:` binds a completed Symbol made by
+    `Symbol basicNew:` as the interned Symbol it is `==` to, and refuses an uncompleted, mutable
+    one with `Error`, before any effect. 0.8.0 bound either as a key of its own, which a lookup
+    by the interned Symbol did not find. A lookup by such a completed copy now finds the global
+    of its spelling.
   - *The bound classes.* `Smalltalk boundClasses` (the primitive `globalBoundClasses`) answers
     the classes bound to their own names in one pass. The package manager's selector index,
     `classesInPackage:`, the package census and the browser's Find class read it. They walked

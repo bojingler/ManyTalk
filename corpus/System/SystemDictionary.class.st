@@ -25,7 +25,9 @@ bindingAt:) is a binary search of it, at:ifAbsent: one search (primAt:ifAbsent:)
 answers the classes bound to their own names in one pass, the walk the tools made with a lookup a
 global; allClasses answers the runtime's list of the linked classes sorted by name, kept per
 code-modification epoch, and classNamed: of a name no global binds searches that list
-(linkedClassNamed:) where it walked every class.
+(linkedClassNamed:) where it walked every class. Each key is the interned Symbol of its name, one
+key a name (the slice's review): at:put: binds a completed Symbol made by Symbol basicNew: as the
+interned Symbol it is == to, and refuses one not completed, whose bytes could still change.
 
 Since slice WS-B7.1 (ADR-021 C.1) I also carry the package records: Packages is a read-only
 Array of Package values, one per manifest of the corpus in load order, bound by the image builder

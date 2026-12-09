@@ -667,4 +667,105 @@ fn the_class_list_is_the_runtimes_and_follows_the_epoch() {
         &*order.classes, &*after.classes,
         "a global of no class lists the same"
     );
+    // A class bound at run time is in the list the primitive answers from: `manytalk run`'s
+    // `the_class_list_primitive_answers_a_class_bound_at_run_time` (this session's host defines
+    // no class), and SystemDictionaryTest through the primitive's own selector.
+}
+
+/// A Symbol spelled `name` made by `Symbol basicNew:` — no interned Symbol —, completed when
+/// `complete` is true: its place among the pinned oops, which every collection updates.
+fn copied_symbol(s: &mut Session, name: &str, complete: bool) -> usize {
+    let small = |n: usize| Oop::small_integer(n as i64).unwrap();
+    let symbol_class = s.global("Symbol");
+    s.eval(symbol_class, "basicNew:", &[small(name.len())]);
+    let at = s.interp.pinned_roots().len() - 1;
+    for (i, byte) in name.bytes().enumerate() {
+        let copy = s.interp.pinned_roots()[at];
+        s.eval(copy, "basicAt:put:", &[small(i + 1), small(byte as usize)]);
+    }
+    if complete {
+        let copy = s.interp.pinned_roots()[at];
+        s.eval(copy, "complete", &[]);
+    }
+    at
+}
+
+/// Every global of the table is found by the runtime's lookup by name, with the value its entry
+/// holds, and the table is sorted by name, one key a name.
+fn assert_every_global_is_found(s: &Session) {
+    let table = globals_in_table(s);
+    assert!(
+        table
+            .windows(2)
+            .all(|w| w[0].0.as_bytes() < w[1].0.as_bytes()),
+        "the table is sorted by name, each name once"
+    );
+    for (name, _, value) in &table {
+        assert_eq!(s.interp.global(&s.heap, name), Some(*value), "{name}");
+    }
+}
+
+#[test]
+fn a_copied_symbol_binds_the_interned_one_and_a_mutable_one_is_refused() {
+    // Slice WS-K76's review. A completed Symbol made by `Symbol basicNew:` is `==` to the interned
+    // Symbol of its spelling (§1.1): `Smalltalk at:put:` binds that one, interned if no Symbol had
+    // the spelling, so the name keeps one key and the binary search finds every global — before
+    // the fix a copy of `Array`'s name added a second key and hid `Array`, and a copy of
+    // `TransactionEffectError`'s made the runtime's own signal of it fatal. A Symbol not completed
+    // could change its bytes once bound, out of the table's order: refused before any effect.
+    let mut s = Session::open();
+    let smalltalk = s.global("Smalltalk");
+    let (one, three) = (
+        Oop::small_integer(1).unwrap(),
+        Oop::small_integer(3).unwrap(),
+    );
+    let size = globals_in_table(&s).len();
+    let name = interned(&mut s, "WsK76CopiedKey");
+    assert_eq!(s.eval(smalltalk, "at:put:", &[name, one]), one);
+    let copy = copied_symbol(&mut s, "WsK76CopiedKey", true);
+    let key = s.interp.pinned_roots()[copy];
+    assert_eq!(s.eval(smalltalk, "at:put:", &[key, three]), three);
+    assert_eq!(
+        globals_in_table(&s).len(),
+        size + 1,
+        "the name keeps one key"
+    );
+    assert_eq!(s.interp.global(&s.heap, "WsK76CopiedKey"), Some(three));
+    let key = s.interp.pinned_roots()[copy];
+    assert_eq!(s.eval(smalltalk, "at:", &[key]), three, "found by the copy");
+    let fresh = copied_symbol(&mut s, "WsK76NeverInterned", true);
+    let key = s.interp.pinned_roots()[fresh];
+    assert_eq!(s.eval(smalltalk, "at:put:", &[key, three]), three);
+    let interned_key = mt_interp::runtime::find_symbol(&s.heap, &s.interp, "WsK76NeverInterned")
+        .expect("interned by the binding");
+    assert_ne!(interned_key, s.interp.pinned_roots()[fresh]);
+    assert!(
+        globals_in_table(&s)
+            .iter()
+            .any(|(_, key, _)| *key == interned_key),
+        "the key is the interned Symbol"
+    );
+    assert_every_global_is_found(&s);
+    let mutable = copied_symbol(&mut s, "WsK76Mutable", false);
+    let size = globals_in_table(&s).len();
+    let key = s.interp.pinned_roots()[mutable];
+    assert!(
+        !matches!(s.send(smalltalk, "at:put:", &[key, three]), Step::Done(_)),
+        "an uncompleted Symbol is refused"
+    );
+    assert_eq!(
+        globals_in_table(&s).len(),
+        size,
+        "refused before any effect"
+    );
+    // Its bytes changed after the refusal (as `basicAt:put:` changes an uncompleted Symbol's)
+    // move nothing.
+    let copy = s.interp.pinned_roots()[mutable];
+    for i in 0.."WsK76Mutable".len() {
+        s.heap.set_byte(copy, i, b'~');
+    }
+    assert_every_global_is_found(&s);
+    for name in ["Array", "Object", "TransactionEffectError", "KeyNotFound"] {
+        assert!(s.interp.global(&s.heap, name).is_some(), "{name}");
+    }
 }

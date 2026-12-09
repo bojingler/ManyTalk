@@ -8,7 +8,12 @@ linkedClassNamed: its detect:, also inside a transaction, and both again after e
 moves what they answer — a class declared, bound, versioned, removed, a global rebound to another
 class, a rename refused —, so that the runtime's list, kept per code-modification epoch and
 class-table length, is never stale. Every class a test defines has a fresh name (an identity hash
-in it), so a soak defines new classes at every seed."
+in it), so a soak defines new classes at every seed. The class lists are asserted through their
+primitives too (runtimeClassList, runtimeClassNamed:), which answer nil and #failed where the
+primitive failed, so a fallback to the walks cannot pass for the runtime's answer. Since WS-K76's
+review: a completed Symbol made by Symbol basicNew: binds and finds the interned Symbol of its
+spelling, to which it is ==, and an uncompleted one is no key, so the table keeps one key a name
+in order and every lookup — the runtime's own signals among them — finds its global."
 Class {
 	#name : #SystemDictionaryTest,
 	#superclass : #TestCase,
@@ -60,6 +65,46 @@ SystemDictionaryTest >> walkedClassNamed: aSymbol [
 ]
 
 { #category : #support }
+SystemDictionaryTest >> runtimeClassList [
+	"allClasses' primitive without the method's fallback: nil where the primitive fails."
+	<primitive: #linkedClassesByName>
+	^ nil
+]
+
+{ #category : #support }
+SystemDictionaryTest >> runtimeClassNamed: aSymbol [
+	"linkedClassNamed:'s primitive without the method's fallback: #failed where it fails."
+	<primitive: #linkedClassNamed>
+	^ #failed
+]
+
+{ #category : #support }
+SystemDictionaryTest >> copyOf: aString completed: aBoolean [
+	"A Symbol spelled aString made by Symbol basicNew: — no interned Symbol —, completed when
+	aBoolean is true and mutable otherwise (WS-K76's review)."
+	| bytes symbol |
+	bytes := aString asString asByteArray.
+	symbol := Symbol basicNew: bytes size.
+	bytes doWithIndex: [ :byte :index | symbol basicAt: index put: byte ].
+	aBoolean ifTrue: [ symbol complete ].
+	^ symbol
+]
+
+{ #category : #support }
+SystemDictionaryTest >> assertTheGlobalsAreFound [
+	"The table sorted, one key a name; the well-known globals found; a binding inside a
+	transaction refused with TransactionEffectError, a global the runtime's signal looks up by
+	name; an absent name a KeyNotFound."
+	self testTheKeysAreSortedByName.
+	#(#Array #Object #OrderedCollection #Set #Behavior #Character #Transcript #TransactionEffectError #KeyNotFound #InvalidArgument) do: [ :each |
+		self assert: (Smalltalk includesKey: each) ].
+	self assert: (Smalltalk at: #Object) == Object.
+	self assert: (Smalltalk at: #Array) == Array.
+	self should: [ Transaction atomic: [ Smalltalk at: #SdtBoundInATransaction put: 1 ] ] raise: TransactionEffectError.
+	self should: [ Smalltalk at: #SdtNoSuchGlobal ] raise: KeyNotFound
+]
+
+{ #category : #support }
 SystemDictionaryTest >> assert: anArray isIdenticalTo: anotherArray [
 	self assert: anArray size equals: anotherArray size.
 	1 to: anArray size do: [ :index | self assert: (anArray at: index) == (anotherArray at: index) ]
@@ -68,11 +113,17 @@ SystemDictionaryTest >> assert: anArray isIdenticalTo: anotherArray [
 { #category : #support }
 SystemDictionaryTest >> assertTheClassListsAreTheWalks: someNames [
 	"allClasses is the sorted walk, and linkedClassNamed: and classNamed: answer what the walk
-	finds for each of someNames."
-	self assert: Smalltalk allClasses isIdenticalTo: self sortedWalk.
+	finds for each of someNames — the primitives themselves, failing none (runtimeClassList,
+	runtimeClassNamed:), and the public methods."
+	| list |
+	list := self runtimeClassList.
+	self assert: list notNil.
+	self assert: list isIdenticalTo: self sortedWalk.
+	self assert: Smalltalk allClasses isIdenticalTo: list.
 	someNames do: [ :each |
 		| walked bound |
 		walked := self walkedClassNamed: each.
+		self assert: (self runtimeClassNamed: each) == walked.
 		self assert: (Smalltalk linkedClassNamed: each) == walked.
 		bound := Smalltalk at: each ifAbsent: [ nil ].
 		self assert: (Smalltalk classNamed: each) == ((bound ~~ nil and: [ Behavior isClass: bound ]) ifTrue: [ bound ] ifFalse: [ walked ]) ]
@@ -235,4 +286,73 @@ SystemDictionaryTest >> testTheClassListsFollowARemovalAndARebinding [
 	self assert: Smalltalk allClasses isIdenticalTo: before.
 	self assertTheClassListsAreTheWalks: { name. other }.
 	Smalltalk removeKey: other
+]
+
+{ #category : #tests }
+SystemDictionaryTest >> testACompletedCopyOfASymbolBindsTheInternedOne [
+	"WS-K76's review: a completed Symbol that is no interned one, made by Symbol basicNew:, is == to
+	the interned Symbol of its spelling. Smalltalk at:put: binds that one — a name keeps one key,
+	at its sorted place —, and every lookup finds it, by the copy or by the interned Symbol; a
+	spelling no Symbol had is interned by the binding. Before the fix a copy of #Array's name
+	added a second key, which hid Array, and one of #TransactionEffectError's made the runtime's
+	own signal of it fatal."
+	| name size fresh |
+	name := self freshName: 'SdtCopied'.
+	size := Smalltalk keys size.
+	[ Smalltalk at: (self copyOf: name completed: true) put: 3.
+	self assert: size + 1 equals: Smalltalk keys size.
+	self assert: 3 equals: (Smalltalk at: name).
+	self assert: 3 equals: (Smalltalk at: (self copyOf: name completed: true)).
+	self assert: (Smalltalk includesKey: (self copyOf: name completed: true)).
+	Smalltalk at: (self copyOf: name completed: true) put: 4.
+	self assert: size + 1 equals: Smalltalk keys size.
+	self assert: 4 equals: (Smalltalk at: name).
+	self assertTheGlobalsAreFound ]
+		ensure: [ Smalltalk removeKey: name ].
+	fresh := 'SdtNeverInterned' , (Array new: 1) identityHash printString , 'x'.
+	[ Smalltalk at: (self copyOf: fresh completed: true) put: 5.
+	self assert: 5 equals: (Smalltalk at: fresh asSymbol).
+	self assert: (Smalltalk keys includes: fresh asSymbol).
+	self assertTheGlobalsAreFound ]
+		ensure: [ Smalltalk removeKey: fresh asSymbol ].
+	self deny: (Smalltalk includesKey: name).
+	self assert: size equals: Smalltalk keys size
+]
+
+{ #category : #tests }
+SystemDictionaryTest >> testAnUncompletedSymbolIsNoKey [
+	"WS-K76's review: a Symbol not completed could change its bytes once bound, out of the table's
+	order. Smalltalk at:put: refuses it before any effect (the primitive fails and privateAt:put:
+	signals Error), and its bytes changed afterwards move nothing."
+	| name mutable size |
+	name := self freshName: 'SdtMutable'.
+	size := Smalltalk keys size.
+	mutable := self copyOf: name completed: false.
+	self should: [ Smalltalk at: mutable put: 3 ] raise: Error.
+	self assert: size equals: Smalltalk keys size.
+	self deny: (Smalltalk includesKey: name).
+	self deny: (Smalltalk includesKey: mutable).
+	1 to: mutable size do: [ :index | mutable basicAt: index put: 126 ].
+	self assert: size equals: Smalltalk keys size.
+	self assertTheGlobalsAreFound
+]
+
+{ #category : #tests }
+SystemDictionaryTest >> testACompletedCopyOfASymbolNamesItsClass [
+	"WS-K76's review: a completed copy of #OrderedCollection's Symbol is == to it, so every lookup
+	answers OrderedCollection — linkedClassNamed:'s primitive matching names by bytes as the
+	walk's == does —; an uncompleted copy fails the primitive into the walk, which compares it
+	by identity."
+	| copy mutable |
+	copy := self copyOf: #OrderedCollection completed: true.
+	self assert: copy == #OrderedCollection.
+	self assert: (Smalltalk includesKey: copy).
+	self assert: (Smalltalk at: copy) == OrderedCollection.
+	self assert: (Smalltalk classNamed: copy) == OrderedCollection.
+	self assert: (self walkedClassNamed: copy) == OrderedCollection.
+	self assert: (self runtimeClassNamed: copy) == OrderedCollection.
+	self assert: (Smalltalk linkedClassNamed: copy) == OrderedCollection.
+	mutable := self copyOf: #OrderedCollection completed: false.
+	self assert: #failed equals: (self runtimeClassNamed: mutable).
+	self assert: (Smalltalk linkedClassNamed: mutable) == (self walkedClassNamed: mutable)
 ]
