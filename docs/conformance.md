@@ -159,7 +159,7 @@ the documentation; `docs/programming-model/` holds the narrative form.
   "version": 1,
   "run": {
     "tool": "manytalk test --coverage",
-    "manytalk": "0.8.0",
+    "manytalk": "0.8.1",
     "image": "build/kernel.mtimage",
     "mode": "reference",
     "seed": 1,
@@ -3593,10 +3593,11 @@ release slice WS-RCH set step 8 to 0.5.0 (ADR-034 F.3, the administrator's word 
 since slice WS-FC4 step 0 builds the verifying binary and step 1d runs the frozen code region's
 checks (ADR-033 G.8), for stage C's release slice WS-FCH set step 8 to 0.6.0 (ADR-033 H.3, the
 administrator's decisions D136 and D148), for MCP's own release slice WS-MCH set it to 0.7.0
-(ADR-035 I, the administrator's decisions D136, question 4, and D153), and for the JIT's release
+(ADR-035 I, the administrator's decisions D136, question 4, and D153), for the JIT's release
 slice WS-J5a set it to 0.8.0 (ADR-036 F, the administrator's decision D164 (2)) and added the runs
-with `--jit off` and the check of the JIT's default ("The gate with the JIT on" below) — thirteen
-steps:
+with `--jit off` and the check of the JIT's default ("The gate with the JIT on" below), and for
+the 0.8 series' patch release slice WS-R081 set it to 0.8.1 (the administrator's decision D181) —
+thirteen steps:
 
 ```sh
 scripts/release-gate.sh --seeds 1000                       # the gate, a milestone's exit (the default count)
@@ -3766,7 +3767,7 @@ slice N2.1").
 | 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the administrator's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below; `--with-benches` reruns the scaling with `--brackets off` since slice WS-D9.3 (ADR-027's kit finding 7, ADR-028 M row 4d), and with `MANYTALK_JIT=off` since slice WS-J5c, the arm the checks bind from 0.8 on, D38's at 2.5× in the 0.8 series (D172) | 120 s (3600 s with `--with-benches`) |
 | 6 | `scripts/quickstart-check.sh` | the README quickstart on a clean machine (ADR-021 G.5 as amended), below | 1800 s |
 | 7 | `scripts/check.sh` | fmt, build, test, clippy, doc, `lint`, the matrix with the statement's check, `docs_check.py`, `cli_doc_check.py`, `web/embed.py --check`, the tools' tests | 3600 s |
-| 8 | the release's version, `0.8.0` (ADR-036 F, the administrator's decision D164 (2); `0.7.0` before it, ADR-035 I as the administrator's decisions D136, question 4, and D153 chose it, `0.6.0`, ADR-033 H.3 as the administrator's decisions D136 and D148 chose it, `0.5.0`, ADR-034 F.3 as the administrator's word of 2026-11-20 chose it, `0.4.0`, ADR-032 H as the administrator's decision D94, question 11, chose it, `0.3.0`, ADR-028 P.1 as D74, item 9, and D76 chose it, `0.2.2`, ADR-027 E (a) as D69 chose it, `0.2.1`, ADR-026 D (a) as D62 chose it, and `0.2.0`, ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.8.0]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.8.0 (image format 1, bytecode 2, runtime layout 10)` (layout 10 since slice WS-W2.1, ADR-023 D.2; the check reads the version, whatever the three numbers) and the CHANGELOG's `## [0.8.0]` heading — failing until the round sets the version and cuts the section (slice WS-FCH; ADR-021 G.6; ADR-036 F), as J.1 intends | 60 s |
+| 8 | the release's version, `0.8.1` (the 0.8 series' patch release, the administrator's decision D181; `0.8.0` before it, ADR-036 F as the administrator's decision D164 (2) chose it, `0.7.0`, ADR-035 I as the administrator's decisions D136, question 4, and D153 chose it, `0.6.0`, ADR-033 H.3 as the administrator's decisions D136 and D148 chose it, `0.5.0`, ADR-034 F.3 as the administrator's word of 2026-11-20 chose it, `0.4.0`, ADR-032 H as the administrator's decision D94, question 11, chose it, `0.3.0`, ADR-028 P.1 as D74, item 9, and D76 chose it, `0.2.2`, ADR-027 E (a) as D69 chose it, `0.2.1`, ADR-026 D (a) as D62 chose it, and `0.2.0`, ADR-022 M.1 as D47 amends it), against `Cargo.toml`'s workspace version, `manytalk --version` and `grep '^## [0.8.1]' CHANGELOG.md` | the workspace version, the version line `manytalk 0.8.1 (image format 1, bytecode 2, runtime layout 10)` (layout 10 since slice WS-W2.1, ADR-023 D.2; the check reads the version, whatever the three numbers) and the CHANGELOG's `## [0.8.1]` heading — failing until the round sets the version and cuts the section (slice WS-FCH; ADR-021 G.6; ADR-036 F; D181), as J.1 intends | 60 s |
 | 9 | `scripts/package.sh --out DIR/package --no-build` | the archive of step 0's binary (ADR-021 G.1, WS-H1.1) with its SHA-256, and its smoke test inside the script: unpacked, `./manytalk --version`, `./manytalk run --eval '3 + 4'` with the image found next to the executable, `./manytalk verify corpus kernel.mtimage`, since slice WS-K48 the third-party notice beside `LICENSE`, written for the binary (D154); the summary names the archive's size and digest | 1800 s |
 
 **The browser step and the session token** (step 4, `tools/browser_legs.py`). Every leg gets a
@@ -4119,7 +4120,7 @@ either form; that step 1d follows step 1c with every part at the machine's count
 `tools/gc_checks.py counts` reads them, its oracle built in step 0, the stage gates' test threads
 reaching its `cargo test`, its selections the stage-6 gate's verbatim and its soak's seeds N up to
 100 (slice WS-H6.2; `tools/tests/test_gc_checks.py` checks the tool); that step 8's shell, run
-against a stand-in binary, `Cargo.toml` and `CHANGELOG.md` in a scratch tree, passes on `0.8.0`
+against a stand-in binary, `Cargo.toml` and `CHANGELOG.md` in a scratch tree, passes on `0.8.1`
 everywhere and fails on each of the three wrong; that the four runs with `--jit off`, and only
 they, are listed with their commands, the fault-injection soak's selection the stage-6 gate's
 verbatim, and step 3's check of the JIT's default, its shell run against a stand-in binary
