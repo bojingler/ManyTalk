@@ -8249,6 +8249,47 @@ mod tests {
     }
 
     #[test]
+    fn a_free_position_of_the_spill_never_answers_with_its_stale_number() {
+        // The review of WS-K74: past the listed entries a position's byte is 0xFF, which the scan
+        // never flags, so the number left there from before the floor moved is never compared.
+        // Stripes a, c and x of one way: before the floor a holds the way and c and x are listed
+        // at positions 0 and 1; after it a and c again — c at position 0 —, and then x, whose old
+        // number still sits at position 1, is new above the floor and recorded.
+        let heap = heap_with(1);
+        let stripe = |stripe: u32| ReadEntry::Stripe { stripe, version: 0 };
+        let way = |s: u32| read_way(read_key(&heap, stripe(s)));
+        let w = way(0);
+        let same: Vec<u32> = (1..).filter(|&s| way(s) == w).take(2).collect();
+        let (a, c, x) = (0, same[0], same[1]);
+        let mut reads = ReadSet::new();
+        let record = |reads: &mut ReadSet, s: u32| {
+            let entry = stripe(s);
+            reads
+                .record(&heap, entry, read_key(&heap, entry), usize::MAX)
+                .unwrap();
+        };
+        for s in [a, c, x] {
+            record(&mut reads, s);
+        }
+        assert_eq!(reads.dedup, Dedup::Filter { spilled: 2 });
+        let stale = reads.spill[1];
+        reads.clear_filter();
+        record(&mut reads, a);
+        record(&mut reads, c);
+        assert_eq!(
+            (reads.len(), reads.dedup, reads.spill[1]),
+            (5, Dedup::Filter { spilled: 1 }, stale),
+            "x's old number left at the free position"
+        );
+        record(&mut reads, x);
+        assert_eq!(
+            (reads.len(), reads.dedup),
+            (6, Dedup::Filter { spilled: 2 }),
+            "x recorded above the floor"
+        );
+    }
+
+    #[test]
     fn the_full_spill_switches_to_the_index_exact_on_both_sides() {
         // The switch: with the spill full, the next cell whose way is held builds the index over
         // every entry — named by their ways or listed —, and from then on the index answers.
@@ -8277,6 +8318,27 @@ mod tests {
             read.extend((over + 1..over + 101).map(|i| cell(s, i)));
             scan_all(tx, &tables, &heap, &read, 3);
             once_each(tx.reads, 0, &read, "after the switch");
+        }
+    }
+
+    /// One read of each of `locations` in turn — distinct, none recorded since the floor —, each
+    /// adding exactly one entry, which names it: a false hit, which a later pass could repair
+    /// unnoticed in the final entries, fails at the read that took it (the review of WS-K74).
+    fn read_each_new(
+        tx: &mut Tx<'_>,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        locations: &[Location],
+        what: &str,
+    ) {
+        for &location in locations {
+            let n = tx.reads.len();
+            assert_eq!(tx.read(tables, heap, location), Ok(int(0)), "{location:?}");
+            assert_eq!(
+                cells_from(tx.reads, n),
+                [location],
+                "{what}: a first read records {location:?}, once"
+            );
         }
     }
 
@@ -8321,7 +8383,8 @@ mod tests {
             (tx.reads.len(), tx.reads.floor, tx.reads.dedup),
             (cut, cut, Dedup::Filter { spilled: 0 })
         );
-        scan_all(&mut tx, &tables, &heap, &read, 3);
+        read_each_new(&mut tx, &tables, &heap, &read, "after the truncate");
+        scan_all(&mut tx, &tables, &heap, &read, 2);
         assert_eq!(tx.reads.entries()[..cut], kept, "below the floor unchanged");
         once_each(tx.reads, cut, &read, "after the truncate");
         assert_eq!(
@@ -8337,19 +8400,28 @@ mod tests {
             (tx.reads.floor, tx.reads.dedup),
             (floor, Dedup::Filter { spilled: 0 })
         );
-        scan_all(&mut tx, &tables, &heap, &read, 3);
+        read_each_new(&mut tx, &tables, &heap, &read, "above the moved floor");
+        scan_all(&mut tx, &tables, &heap, &read, 2);
         once_each(tx.reads, floor, &read, "above the moved floor");
         // (c) the whole set recovered: no number of the full spill answers.
         tx.reads.truncate(0);
         assert!(tx.reads.is_empty());
-        scan_all(&mut tx, &tables, &heap, &read, 3);
+        read_each_new(&mut tx, &tables, &heap, &read, "after a truncate to 0");
+        scan_all(&mut tx, &tables, &heap, &read, 2);
         once_each(tx.reads, 0, &read, "after a truncate to 0");
         // (d) a truncate inside an indexed set: the floor empties the index's answers too.
         let more: Vec<Location> = (0..120).map(|i| cell(s, i)).collect();
         scan_all(&mut tx, &tables, &heap, &more, 1);
         assert_eq!(tx.reads.dedup, Dedup::Indexed);
         tx.reads.truncate(10);
-        scan_all(&mut tx, &tables, &heap, &more, 2);
+        read_each_new(
+            &mut tx,
+            &tables,
+            &heap,
+            &more,
+            "after an indexed set's truncate",
+        );
+        scan_all(&mut tx, &tables, &heap, &more, 1);
         once_each(tx.reads, 10, &more, "after an indexed set's truncate");
     }
 
@@ -8494,5 +8566,229 @@ mod tests {
         assert_eq!(parent.reads.dedup, Dedup::Indexed);
         scan(&mut parent.tx(), &tables, &heap, s, 4, 2);
         assert_eq!(parent.reads.len(), 4, "re-reads find their entries");
+    }
+
+    // The model-based fuzz of the WS-K74 review (ADR-019 D.3 as the slice amends it): reads,
+    // extensions, floors, truncates, clears, freezes and thaws in random order over pools of
+    // stripes clustered on a few filter ways, so that spills, overflows and index builds happen;
+    // after every step the entries equal a model's — each location once since the floor, the ones
+    // below it unchanged —, and the filter, the spill and the index hold their invariants. The
+    // seed count keeps `cargo test` within a second or two; `MT_SPILL_FUZZ_SEEDS` raises it (the
+    // review ran 40 000).
+
+    /// The fuzz's generator, xorshift64.
+    struct FuzzRng(u64);
+
+    impl FuzzRng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n.max(1) as u64) as usize
+        }
+    }
+
+    /// The seeds a fuzz test runs: `MT_SPILL_FUZZ_SEEDS`, or `default`.
+    fn fuzz_seeds(default: u64) -> u64 {
+        std::env::var("MT_SPILL_FUZZ_SEEDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    }
+
+    fn fuzz_stripe(stripe: u32) -> ReadEntry {
+        ReadEntry::Stripe { stripe, version: 0 }
+    }
+
+    /// The set against the model `m` with floor `f`: the entries equal; while the filter is exact,
+    /// every way names an entry of its own way since the floor, every listed number is an entry
+    /// since the floor whose way its byte and the mask hold, the free bytes are 0xFF, and every
+    /// entry since the floor is named or listed; while indexed, the index finds every one.
+    fn fuzz_check(reads: &ReadSet, heap: &SharedHeap, m: &[ReadEntry], f: usize, ctx: &str) {
+        assert_eq!(reads.entries, m, "{ctx}: entries");
+        assert_eq!(reads.floor, f, "{ctx}: floor");
+        let n = m.len();
+        match reads.dedup {
+            Dedup::Filter { spilled } => {
+                let s = usize::from(spilled);
+                assert!(s <= SPILL);
+                for (w, &k) in reads.filter.iter().enumerate() {
+                    if k != EMPTY {
+                        assert!((f..n).contains(&(k as usize)), "{ctx}: way {w} names {k}");
+                        assert_eq!(read_way(read_key(heap, m[k as usize])), w, "{ctx}: way");
+                    }
+                }
+                let mut mask = 0u64;
+                for p in 0..s {
+                    let k = reads.spill[p] as usize;
+                    assert!(
+                        (f..n).contains(&k),
+                        "{ctx}: spill {p} names {k} (floor {f})"
+                    );
+                    let w = read_way(read_key(heap, m[k]));
+                    let byte = (reads.spill_ways >> (8 * p)) & 0xFF;
+                    assert_eq!(byte as usize, w, "{ctx}: byte {p}");
+                    assert_ne!(reads.filter[w], EMPTY, "{ctx}: a listed way is named");
+                    mask |= 1 << w;
+                }
+                if s > 0 {
+                    assert_eq!(reads.spill_mask, mask, "{ctx}: mask");
+                    for p in s..SPILL {
+                        let byte = (reads.spill_ways >> (8 * p)) & 0xFF;
+                        assert_eq!(byte, 0xFF, "{ctx}: free byte {p}");
+                    }
+                }
+                for (k, &entry) in m.iter().enumerate().skip(f) {
+                    let named = reads.filter[read_way(read_key(heap, entry))] as usize == k;
+                    let listed = reads.spill[..s].iter().any(|&j| j as usize == k);
+                    assert!(named || listed, "{ctx}: entry {k} neither named nor listed");
+                }
+            }
+            Dedup::Indexed => {
+                for (k, &entry) in m.iter().enumerate().skip(f) {
+                    match reads.find(entry, read_key(heap, entry)) {
+                        Ok(j) => assert_eq!(m[j as usize], entry, "{ctx}: index"),
+                        Err(_) => panic!("{ctx}: entry {k} missing from the index"),
+                    }
+                }
+            }
+            Dedup::Stale => {}
+        }
+    }
+
+    #[test]
+    fn the_read_set_matches_a_model_under_random_reads_floors_and_thaws() {
+        let heap = heap_with(1);
+        let way_of = |s: u32| read_way(read_key(&heap, fuzz_stripe(s)));
+        let mut by_way: Vec<Vec<u32>> = vec![Vec::new(); READ_FILTER_WAYS];
+        for s in 0..40_000u32 {
+            by_way[way_of(s)].push(s);
+        }
+        // Steps that met each case: an overflow's build, a full spill, a partial one, an index, a
+        // truncate below a listed entry, a stale index.
+        let mut met = [0u64; 6];
+        for seed in 1..=fuzz_seeds(2000) {
+            let mut rng = FuzzRng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let nways = [1usize, 2, 3, 5, 8, 16, 64][rng.below(7)];
+            let ways: Vec<usize> = (0..nways).map(|_| rng.below(READ_FILTER_WAYS)).collect();
+            let pool: Vec<u32> = (0..2 + rng.below(80))
+                .map(|_| {
+                    let w = ways[rng.below(ways.len())];
+                    by_way[w][rng.below(by_way[w].len().min(400))]
+                })
+                .collect();
+            let mut reads = ReadSet::new();
+            let mut m: Vec<ReadEntry> = Vec::new();
+            let mut f = 0usize;
+            for step in 0..400 {
+                let ctx = format!("seed {seed} step {step}");
+                let before = reads.dedup;
+                let op = rng.below(100);
+                if op < 70 {
+                    let e = fuzz_stripe(pool[rng.below(pool.len())]);
+                    let key = read_key(&heap, e);
+                    let limit = if rng.below(10) == 0 {
+                        m.len() + rng.below(2)
+                    } else {
+                        usize::MAX
+                    };
+                    let present = m[f..].contains(&e);
+                    if !present && rng.below(4) == 0 {
+                        // An extension: `reserve`, then a record that allocates nothing.
+                        let icap = reads.index.capacity();
+                        let reserved = reads.reserve(key, limit);
+                        if m.len() >= limit {
+                            assert_eq!(reserved, Err(Conflict::Exhausted), "{ctx}");
+                            fuzz_check(&reads, &heap, &m, f, &ctx);
+                            continue;
+                        }
+                        reserved.unwrap();
+                        if let Dedup::Filter { spilled } = before
+                            && (reads.filter[read_way(key)] == EMPTY
+                                || usize::from(spilled) < SPILL)
+                        {
+                            assert_eq!(reads.index.capacity(), icap, "{ctx}: index reserved");
+                        }
+                        let room = (
+                            reads.entries.as_ptr(),
+                            reads.entries.capacity(),
+                            reads.index.as_ptr(),
+                            reads.index.capacity(),
+                        );
+                        reads.record(&heap, e, key, limit).unwrap();
+                        let after = (
+                            reads.entries.as_ptr(),
+                            reads.entries.capacity(),
+                            reads.index.as_ptr(),
+                            reads.index.capacity(),
+                        );
+                        assert_eq!(after, room, "{ctx}: the record allocated");
+                        m.push(e);
+                    } else {
+                        let recorded = reads.record(&heap, e, key, limit);
+                        if present {
+                            assert_eq!(recorded, Ok(()), "{ctx}");
+                        } else if m.len() >= limit {
+                            assert_eq!(recorded, Err(Conflict::Exhausted), "{ctx}");
+                        } else {
+                            assert_eq!(recorded, Ok(()), "{ctx}");
+                            m.push(e);
+                        }
+                    }
+                } else if op < 76 {
+                    reads.clear_filter();
+                    f = m.len();
+                } else if op < 84 {
+                    let len = rng.below(m.len() + 3);
+                    if let Dedup::Filter { spilled } = reads.dedup
+                        && reads.spill[..usize::from(spilled)]
+                            .iter()
+                            .any(|&k| k as usize >= len)
+                    {
+                        met[4] += 1;
+                    }
+                    reads.truncate(len);
+                    m.truncate(len);
+                    f = m.len();
+                } else if op < 87 {
+                    reads.clear();
+                    m.clear();
+                    f = 0;
+                } else if op < 92 {
+                    let frozen = FrozenReads::freeze(&mut reads).unwrap();
+                    assert!(reads.is_empty(), "{ctx}");
+                    frozen.thaw(&mut reads, usize::MAX).unwrap();
+                    f = 0;
+                } else {
+                    // Everything since the floor read again: nothing recorded.
+                    for &e in &m[f..] {
+                        reads
+                            .record(&heap, e, read_key(&heap, e), usize::MAX)
+                            .unwrap();
+                    }
+                }
+                if before
+                    == (Dedup::Filter {
+                        spilled: SPILL as u8,
+                    })
+                    && reads.dedup == Dedup::Indexed
+                {
+                    met[0] += 1;
+                }
+                match reads.dedup {
+                    Dedup::Filter { spilled } if usize::from(spilled) == SPILL => met[1] += 1,
+                    Dedup::Filter { spilled } if spilled > 0 => met[2] += 1,
+                    Dedup::Indexed => met[3] += 1,
+                    Dedup::Stale => met[5] += 1,
+                    Dedup::Filter { .. } => {}
+                }
+                fuzz_check(&reads, &heap, &m, f, &ctx);
+            }
+        }
+        assert!(met.iter().all(|&n| n > 0), "every case met: {met:?}");
     }
 }

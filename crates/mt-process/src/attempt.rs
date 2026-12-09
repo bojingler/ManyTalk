@@ -2127,6 +2127,31 @@ mod tests {
         assert_eq!(held, wanted, "{what}: one entry per unit");
     }
 
+    /// Writes each of `units` once — distinct, none logged since the floor —, through `log` and
+    /// `try_log` in turn, each logging exactly one entry, for its unit: a false hit, which a later
+    /// pass could repair unnoticed in the final entries, fails at the write that took it (the
+    /// review of WS-K74).
+    fn log_each_new(log: &mut UndoLog, units: &[Location], what: &str) {
+        for (n, &unit) in units.iter().enumerate() {
+            let old = Undone::Oop(int(2000 + n as i64));
+            let len = log.len();
+            let added = if n % 2 == 0 {
+                log.log(unit, old, hash)
+            } else {
+                log.try_log(unit, old, hash).unwrap()
+            };
+            assert!(added, "{what}: {unit:?} logged");
+            assert_eq!(
+                log.entries()[len..],
+                [UndoEntry {
+                    location: unit,
+                    old
+                }],
+                "{what}: a first write logs {unit:?}, once"
+            );
+        }
+    }
+
     /// Writes each of `units` again `passes` times through `log` and `try_log` alike, each
     /// answering whether it logged; answers how many did.
     fn rewrite(log: &mut UndoLog, units: &[Location], passes: usize) -> usize {
@@ -2216,10 +2241,11 @@ mod tests {
             (log.len(), log.floor, log.dedup),
             (cut, cut, UndoDedup::Filter { spilled: 0 })
         );
+        log_each_new(&mut log, &units, "after the discard");
         assert_eq!(
-            rewrite(&mut log, &units, 3),
-            units.len(),
-            "the segment logs each"
+            rewrite(&mut log, &units, 2),
+            0,
+            "the segment logs each once"
         );
         assert_eq!(log.entries()[..cut], kept, "below the floor unchanged");
         logged_once(&log, cut, &units, "after the discard");
@@ -2233,12 +2259,14 @@ mod tests {
             (log.len(), log.floor, log.dedup),
             (from, from, UndoDedup::Filter { spilled: 0 })
         );
-        assert_eq!(rewrite(&mut log, &listed, 3), listed.len());
+        log_each_new(&mut log, &listed, "after the merge");
+        assert_eq!(rewrite(&mut log, &listed, 2), 0);
         logged_once(&log, from, &listed, "after the merge");
         // A segment's boundary over a full spill: each unit again above the floor, once.
         let floor = log.len();
         log.clear_filter();
-        assert_eq!(rewrite(&mut log, &listed, 3), listed.len());
+        log_each_new(&mut log, &listed, "above the boundary");
+        assert_eq!(rewrite(&mut log, &listed, 2), 0);
         logged_once(&log, floor, &listed, "above the boundary");
         // A collection over a full spill: stale, rebuilt at the next miss, nothing logged again.
         let mut fresh = UndoLog::new();
@@ -2916,5 +2944,168 @@ mod tests {
         let closed = attempt.pop_layer().expect("the layer");
         *attempt.spare_slot() = closed.reserved;
         assert_eq!(attempt.nested_spare, int(2));
+    }
+
+    // The model-based fuzz of the WS-K74 review (ADR-019 C.2 as the slice amends it): writes
+    // through `log` and `try_log`, segment boundaries, discards, merges, commits, collections and
+    // appends in random order over pools of units clustered on a few filter ways; after every step
+    // the entries equal a model's — each unit once since the floor, appended entries as appended
+    // —, and the filter and the spill hold their invariants. The seed count keeps `cargo test`
+    // within a second or two; `MT_SPILL_FUZZ_SEEDS` raises it (the review ran 40 000).
+
+    /// The fuzz's generator, xorshift64.
+    struct FuzzRng(u64);
+
+    impl FuzzRng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n.max(1) as u64) as usize
+        }
+    }
+
+    /// The seeds a fuzz test runs: `MT_SPILL_FUZZ_SEEDS`, or `default`.
+    fn fuzz_seeds(default: u64) -> u64 {
+        std::env::var("MT_SPILL_FUZZ_SEEDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    }
+
+    fn fuzz_way(location: Location) -> usize {
+        filter_way(hash(location.object()), unit_of(location))
+    }
+
+    /// The log against the model `m` with floor `f`: the entries equal; while the filter is exact,
+    /// every way remembers a unit of its own way logged since the floor, every listed number is an
+    /// entry since the floor whose way its tag and the mask hold, and every entry since the floor
+    /// is remembered or listed.
+    fn fuzz_check(log: &UndoLog, m: &[UndoEntry], f: usize, ctx: &str) {
+        assert_eq!(log.entries, m, "{ctx}: entries");
+        assert_eq!(log.floor, f, "{ctx}: floor");
+        let n = m.len();
+        if let UndoDedup::Filter { spilled } = log.dedup {
+            let s = usize::from(spilled);
+            assert!(s <= UNDO_SPILL);
+            for (w, location) in log.filter.iter().enumerate() {
+                if let Some(location) = location {
+                    assert_eq!(fuzz_way(*location), w, "{ctx}");
+                    assert!(
+                        m[f..].iter().any(|e| e.location == *location),
+                        "{ctx}: way {w} remembers a unit not logged since the floor"
+                    );
+                }
+            }
+            for p in 0..s {
+                let k = log.spill[p] as usize;
+                assert!(
+                    (f..n).contains(&k),
+                    "{ctx}: spill {p} names {k} (floor {f})"
+                );
+                let w = usize::from(log.spill_ways[p]);
+                assert_eq!(w, fuzz_way(m[k].location), "{ctx}: tag {p}");
+                assert_ne!(log.filter[w], None, "{ctx}: a listed way is remembered");
+                assert_ne!(log.spill_mask & (1 << w), 0, "{ctx}: mask");
+            }
+            for (k, entry) in m.iter().enumerate().skip(f) {
+                let named = log.filter[fuzz_way(entry.location)] == Some(entry.location);
+                let listed = log.spill[..s].iter().any(|&j| j as usize == k);
+                assert!(
+                    named || listed,
+                    "{ctx}: entry {k} neither remembered nor listed"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_undo_log_matches_a_model_under_random_writes_floors_and_appends() {
+        let mut by_way: Vec<Vec<Location>> = vec![Vec::new(); UNDO_FILTER_WAYS];
+        for object in 1..40i64 {
+            for slot in 0..2000usize {
+                let location = slot_of(object, slot);
+                by_way[fuzz_way(location)].push(location);
+            }
+        }
+        for seed in 1..=fuzz_seeds(2000) {
+            let mut rng = FuzzRng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let nways = [1usize, 2, 3, 5, 8, 16, 64][rng.below(7)];
+            let ways: Vec<usize> = (0..nways).map(|_| rng.below(UNDO_FILTER_WAYS)).collect();
+            let pool: Vec<Location> = (0..2 + rng.below(80))
+                .map(|_| {
+                    let w = ways[rng.below(ways.len())];
+                    by_way[w][rng.below(by_way[w].len().min(400))]
+                })
+                .collect();
+            let mut log = UndoLog::new();
+            let mut m: Vec<UndoEntry> = Vec::new();
+            let mut f = 0usize;
+            let mut stamp = 0i64;
+            for step in 0..400 {
+                let ctx = format!("seed {seed} step {step}");
+                let op = rng.below(100);
+                if op < 70 {
+                    let location = pool[rng.below(pool.len())];
+                    stamp += 1;
+                    let old = Undone::Oop(int(stamp));
+                    let present = m[f..].iter().any(|e| e.location == location);
+                    let added = if rng.below(2) == 0 {
+                        log.log(location, old, hash)
+                    } else {
+                        log.try_log(location, old, hash).unwrap()
+                    };
+                    assert_eq!(added, !present, "{ctx}: {location:?}");
+                    if !present {
+                        m.push(UndoEntry { location, old });
+                    }
+                } else if op < 76 {
+                    log.clear_filter();
+                    f = m.len();
+                } else if op < 82 {
+                    let len = rng.below(m.len() + 3);
+                    log.truncate(len);
+                    m.truncate(len);
+                    f = m.len();
+                } else if op < 86 {
+                    let len = rng.below(m.len() + 3);
+                    let dropped = pool[rng.below(pool.len())].object();
+                    log.retain_from(len, |e| e.location.object() != dropped);
+                    let from = len.min(m.len());
+                    let tail: Vec<UndoEntry> = m[from..]
+                        .iter()
+                        .copied()
+                        .filter(|e| e.location.object() != dropped)
+                        .collect();
+                    m.truncate(from);
+                    m.extend(tail);
+                    f = m.len();
+                } else if op < 88 {
+                    log.clear();
+                    m.clear();
+                    f = 0;
+                } else if op < 93 {
+                    log.trace(&mut |_| {});
+                } else {
+                    // An established member's log appended.
+                    let extra: Vec<UndoEntry> = (0..rng.below(6))
+                        .map(|_| {
+                            stamp += 1;
+                            UndoEntry {
+                                location: pool[rng.below(pool.len())],
+                                old: Undone::Oop(int(stamp)),
+                            }
+                        })
+                        .collect();
+                    log.append(&extra);
+                    m.extend(extra);
+                }
+                fuzz_check(&log, &m, f, &ctx);
+            }
+        }
     }
 }
