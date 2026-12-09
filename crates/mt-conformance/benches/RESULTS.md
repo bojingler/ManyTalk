@@ -53882,7 +53882,9 @@ them row by row); D38's binding row at L0, cold at `MT_PAD` 0, holds one of them
 at L0 (the command's second try): 135 runs, 15 repeated, 14 kept marked (2.9 to 19.4 %), among them
 G.5's row at 15 workers, its third run kept marked after two tries (5.2 % before, 3.4 % after); at
 L1 135 runs, 12 repeated, 10 kept marked (2.9 to 24.1 %), G.5's and Q.2's rows at 15 workers
-unmarked.
+unmarked. The warm table's runs are outside these counts: at L1 its three runs at 15 workers, which
+give the warm 10.05×, 9.08× and 3.47×, were kept marked after a retry (16.4/5.0, 6.8/3.6 and
+18.7/3.5 % before and after), at L0 two of its runs (the integrator's review).
 
 ### Every command, main against 0.8.0's JIT on (rules 1 and 2)
 
@@ -53959,7 +53961,7 @@ parks — members 2000 · workers 1, the parks: 1.00 → 1.50 (0.50 → 1.00); g
 its 20 collections; futures-demo — 1 ms · 1000, µs of overhead per future: 11.00 → 13.00 (11.00 →
 12.00).
 
-**Flagged with a row of the table** (3; rule 2 flags them; each a per-iteration difference whose
+**Flagged with a row of the table** (3; rule 2 flags them; each a derived difference whose
 readings are a row flagged in the table above, the same change): layers-members — the reference
 executor · M4: `parallelCollect:` outside a transaction, µs per invocation: 0.65 → 0.69 (0.64 →
 0.73); futures-loops — an actor request round trip, `(ref request: #yourself) value` · reference ·

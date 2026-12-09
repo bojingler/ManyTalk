@@ -4044,7 +4044,7 @@ is not a baseline.
   decision; these readings are its input.
 - *Main against 0.8.0's JIT on*, every time and rate cell by cell, per iteration where the bench
   sizes its bodies (D171): 32 of 720 above 1.05 at both layouts (flagged), 21 in the section's
-  table, 8 at the readings' resolution and 3 per-iteration differences of rows in the table; 75
+  table, 8 at the readings' resolution and 3 derived differences of rows in the table; 75
   more at one layout. J3b3's two inside-attempt rows over 1 000 locations (the first owned write
   1.079 (1.087), the `SharedStorage` read 1.066 (1.084); in the bench's added cost 7.0 (8.0) and
   6.5 (7.5) ns more) are WS-K71's exact index, as WS-K71's own hold found (RESULTS.md, "WS-K71: one
