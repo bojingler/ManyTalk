@@ -17,6 +17,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   compares the wait chain's target turn with busy's active turn: a message's turn has its pid from
   its acceptance on, so asker's turn could park while busy's init turn still ran (1 of 8 soaks of
   `ActorTest` under `--parallel --level0=broad`).
+- **The region retirement's count no longer overflows beside a forced batch** (slice WS-K79). A
+  batch due at a worker's scheduling decision while a forced batch ran alone computed its count's
+  `n + 1` before it was refused, on `usize::MAX`: a panic in a debug build, a value wrapped and
+  thrown away in a release build, so 0.8.1 is unaffected (since 49d9a9a6; seen in a review under
+  4 workers). The count is now raised only when the batch may run, and a unit test runs a batch
+  beside an exclusive one. The same eager form in the collector's phase words cannot overflow: a
+  phase counts at most 4 096 busy threads in its low 16 bits, so the word is never all ones.
 
 ## [0.8.1] - 2026-12-09
 

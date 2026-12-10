@@ -177,12 +177,14 @@ impl Interpreter {
         // One batch at a time while the backlog is under two thresholds — a batch due meanwhile is
         // the running one's, or this worker's next look —, one more per further threshold, so
         // the backlog a descheduled batch leaves behind starts a batch of its own (see the module
-        // documentation). Never beside a forced batch.
+        // documentation). Never beside a forced batch: `running` is then `EXCLUSIVE`, never below
+        // `allowed`, and the count is raised only once it is (`then`, not the eager `then_some`,
+        // whose `n + 1` overflowed beside a forced batch; slice WS-K79).
         let allowed = (pending / state.process_threshold.load(Ordering::Relaxed).max(1)).max(1);
         if state
             .running
             .try_update(Ordering::Acquire, Ordering::Relaxed, |n| {
-                (n < allowed).then_some(n + 1)
+                (n < allowed).then(|| n + 1)
             })
             .is_err()
         {
@@ -224,5 +226,43 @@ impl Interpreter {
         state.retired.fetch_add(retired as u64, Ordering::Relaxed);
         state.batches.fetch_add(1, Ordering::Relaxed);
         retired
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mt_heap::{Heap, HeapConfig};
+
+    #[test]
+    fn a_batch_beside_a_forced_one_is_refused_without_overflow() {
+        // Slice WS-K79: while a forced batch runs alone, `running` holds `EXCLUSIVE`
+        // (`usize::MAX`), and a batch due at a worker's scheduling decision is refused. Its
+        // count was raised eagerly (`then_some(n + 1)`), which overflowed there: a panic in a
+        // debug build, a wrapped value thrown away in a release build. A threshold of 0 makes the
+        // batch due with nothing pending.
+        let heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let interp = Interpreter::new(&heap);
+        let state = &interp.world.retirement;
+        state.process_threshold.store(0, Ordering::Relaxed);
+        state.running.store(EXCLUSIVE, Ordering::Relaxed);
+        assert_eq!(
+            interp.retire_settled(false),
+            0,
+            "refused beside the forced batch"
+        );
+        assert_eq!(state.running.load(Ordering::Relaxed), EXCLUSIVE);
+        assert_eq!(state.batches(), 0, "no batch ran");
+        // Once the forced batch has ended, the same batch runs.
+        state.running.store(0, Ordering::Relaxed);
+        assert_eq!(interp.retire_settled(false), 0, "nothing to retire");
+        assert_eq!(
+            (state.batches(), state.running.load(Ordering::Relaxed)),
+            (1, 0)
+        );
     }
 }
