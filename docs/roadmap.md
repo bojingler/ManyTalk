@@ -385,10 +385,6 @@ Each is recorded in the documents for the stream that next works there:
     back is planned in the notes, not built;
   - a stale census (the dead code a collection has not yet freed) can let a region grow where a
     flush would have done, bounded by the limit;
-  - a compacting flush: on the slice's census no run gains more than about 33 ms a flush (the
-    suite's code 0.3 % dead, a doit stream's up to 84 %), so none is planned unless the
-    administrator asks for one (D185); the notes list what moving compiled code would have to fix
-    up.
 - **Level 0's tables at run time** (WS-K82): sized when the session opens, so an application
   loaded into the image later keeps the start-time sizes; growing them on evictions is the option
   left.

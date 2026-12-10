@@ -4254,7 +4254,7 @@ format, bytecode or frame layout changed.
   the flush's stop. The reference executor never compiles (B.8), so no seeded run and no oracle
   moves.
 - *What moving compiled code would have to fix up* (the administrator's question of a compacting
-  flush, for a follow-up's brief; nothing of it built). The region does not fragment — it is
+  flush; nothing of it built, and D186 dropped it). The region does not fragment — it is
   appended to and flushed whole —, but it accumulates code nobody runs any more: methods the
   collector let go (their weak array slots cleared), edited methods' old code, doits run once. A
   compacting flush would slide the live code down and drop the rest. Compiled code itself is
@@ -4288,11 +4288,13 @@ format, bytecode or frame layout changed.
   - the region's accounting: the published end, the payback's bytes and the growth rule's counts.
 
   What it would save is the recompilation of the live code a flush drops, at about 1.2 ns a byte —
-  an upper bound, since live code is compiled again only where it runs again: nothing in the
-  suite and the round robin, which never flush at the default (their code 0.3 % and 0 % dead at
-  the fill); in the 150 000 doits 10.7, 19.1, 27.4, 0.1 and 25.8 MB at its five flushes, 0.1 to
-  33 ms a flush and about 100 ms over the series' 19.5 s (0.5 %); the suite under the 16K knob 181.5 MB over its 13 914 flushes, about 13 KB and 16 µs a flush and 0.22 s over its 73 s (0.3 %), its code never found dead. Milliseconds a flush: no
-  case for a compacting flush on these numbers.
+  an upper bound, since live code is compiled again only where it runs again: nothing in the suite
+  and the round robin, which never flush at the default (their code 0.3 % and 0 % dead at the fill);
+  in the 150 000 doits 10.7, 19.1, 27.4, 0.1 and 25.8 MB at its five flushes, 0.1 to 33 ms a flush
+  and about 100 ms over the series' 19.5 s (0.5 %); the suite under the 16K knob 181.5 MB over its
+  13 914 flushes, about 13 KB and 16 µs a flush and 0.22 s over its 73 s (0.3 %), its code never
+  found dead. Milliseconds a flush: no case for a compacting flush on these numbers, and the
+  administrator dropped it (D186).
 - *The review of b3decb83* (merge after fixes; growth's memory safety, the stamp, the hot path and
   the option held). Fixed in a third commit: a dead-code flush no longer refills the table's
   memory of recompilations (finding 1, A.4); a region its inline caches' sites filled no longer
