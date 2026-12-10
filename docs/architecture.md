@@ -222,9 +222,22 @@ Inside a transaction's attempt, the scaled quantum runs as 8 sub-quanta of 1 024
 - **The code table** is shared by the workers. A method is compiled once and published under the
   table's lock, with an `isb` (`cpuid` on x86-64) before a worker's first jump into code of a
   newer generation (ADR-015's H11).
-- **Weakness and flush.** The table holds its methods weakly (the world's weak array). Once the
-  code budget (`MANYTALK_JIT_CODE_BUDGET`) or the table is full, the region is flushed whole in a
-  world stop.
+- **Growth, weakness and flush** (ADR-036 A.4; WS-K80, D185). The region reserves its limit's
+  address space (`--jit-code-limit`, 1 GiB by default) and starts with 64 MiB usable. Once its
+  size, its table or its sites are full, it compiles nothing more and its code runs on, what it
+  does not hold interpreted. Further activations of the methods it refused (not the first: a doit
+  run once shows nothing), and compilations of methods a payback flush took, are misses. The full
+  region decides in a world stop with the census of its code — at its fill, when its misses reach
+  an eighth of the compilations since its last flush, and again after a step a byte while it
+  waits: at least half of its code dead (the table holds its methods weakly, in the world's weak
+  array, and the collector lets dead ones go), it is flushed at once; otherwise, below its limit
+  with its misses at their share (not where its inline caches' sites filled it), it doubles,
+  nothing moving, its pages kept after a later flush; otherwise it waits until the
+  workers' steps since the last flush reach 16 a byte of its code (the payback rule) and is
+  flushed whole. At the limit a working set past it, called in a cycle, compiles once in every
+  payback period instead of at every pass. Under the exit stress, and with the fixed size of the
+  test knob `MANYTALK_JIT_CODE_BUDGET`, the region never grows; under the stress it is flushed at
+  once.
 
 #### The oracle and the gates
 
@@ -298,7 +311,10 @@ Windows' process heap would charge a heap's whole reservation at once (ADR-011 A
 See: ADR-036 C.3, B.7; WS-J2a.
 
 - The code region is one section backed by the paging file and mapped twice, writable and
-  executable, after the test of the process's Arbitrary Code Guard.
+  executable, after the test of the process's Arbitrary Code Guard. Since WS-K80 the section is
+  reserved at the limit's size and committed as the region grows (`VirtualAlloc` on both views),
+  so that its commit charge is the region's size; the limit stays below 4 GiB there (the unwind
+  table's 32-bit offsets). Compiled and reviewed, not yet run on Windows.
 - Compiled code reaches a space's words below the reservation's own bump pointer, as the views
   do.
 - The region registers its unwind data — the trampolines' frames, compiled code at the entry's

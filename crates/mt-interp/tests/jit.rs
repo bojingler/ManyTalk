@@ -98,9 +98,15 @@ fn open(mode: Mode, setting: u8) -> Session {
     open_with_budget(mode, setting, mt_jit::REGION_BYTES)
 }
 
-/// [`open`] with the region's code budget (A.4).
+/// [`open`] with the region's code budget (A.4), a size it keeps.
 fn open_with_budget(mode: Mode, setting: u8, budget: usize) -> Session {
-    open_with_registry(mode, setting, budget, registry())
+    open_with_registry(mode, setting, (budget, budget), registry())
+}
+
+/// [`open`] with a region that starts at `size` bytes of code and grows up to `limit` (slice
+/// WS-K80, D185).
+fn open_growing(mode: Mode, setting: u8, size: usize, limit: usize) -> Session {
+    open_with_registry(mode, setting, (size, limit), registry())
 }
 
 /// [`open_with_budget`] with the primitive registry `registry`, whose rows are [`registry`]'s by
@@ -108,7 +114,7 @@ fn open_with_budget(mode: Mode, setting: u8, budget: usize) -> Session {
 fn open_with_registry(
     mode: Mode,
     setting: u8,
-    budget: usize,
+    (size, limit): (usize, usize),
     registry: PrimitiveRegistry,
 ) -> Session {
     let opened =
@@ -129,7 +135,7 @@ fn open_with_registry(
     if setting != JIT_OFF {
         interp
             .world
-            .enable_jit(setting == JIT_STRESS, budget)
+            .enable_jit(setting == JIT_STRESS, size, limit)
             .expect("a code region on this machine");
     }
     Session {
@@ -174,7 +180,7 @@ fn open_pool(workers: u32, setting: u8, registry: PrimitiveRegistry) -> (Session
     let session = open_with_registry(
         Mode::Parallel { workers },
         setting,
-        mt_jit::REGION_BYTES,
+        (mt_jit::REGION_BYTES, mt_jit::REGION_BYTES),
         registry,
     );
     let shared = Arc::clone(session.heap.shared());
@@ -721,8 +727,10 @@ fn a_level0_session_runs_no_compiled_code() {
     mt_interp::jit::collect_stats(false);
 }
 
-/// A.4: the doits under the smallest code budget, the region flushed many times (in a world stop,
-/// at a turn of `run_jit`), answer as the interpreter.
+/// A.4: the doits under the smallest code budget answer as the interpreter — under the exit
+/// stress with the region flushed many times (in a world stop, at a turn of `run_jit`), at once
+/// whenever it is full; with the JIT on alone (slice WS-K80) with the region full and waiting
+/// for its payback, what it cannot compile run interpreted, its flushes fewer.
 #[test]
 fn the_doits_answer_as_the_interpreter_under_a_small_code_budget() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
@@ -740,9 +748,243 @@ fn the_doits_answer_as_the_interpreter_under_a_small_code_budget() {
     let small = run(JIT_ON, mt_jit::MIN_BUDGET);
     let t = mt_interp::jit::take_totals();
     assert_eq!(small, off, "a small budget");
-    assert!(t.flushes > 5, "the region flushed: {t:?}");
+    assert!(t.deferred > 0, "the region filled and waited: {t:?}");
     let stressed = run(JIT_STRESS, mt_jit::MIN_BUDGET);
+    let s = mt_interp::jit::take_totals();
     assert_eq!(stressed, off, "a small budget under the exit stress");
+    assert!(s.flushes > 5, "the region flushed: {s:?}");
+    assert!(
+        t.flushes < s.flushes && t.compiled < s.compiled,
+        "the payback rule flushed and compiled less than the stress's immediate flush: {t:?} \
+         against {s:?}"
+    );
+    mt_interp::jit::collect_stats(false);
+}
+
+/// A doit that calls each of `blocks` distinct blocks once a pass, `passes` passes (the size
+/// audit's round robin in small: slice WS-K80), and its answer.
+fn round_robin(blocks: usize, passes: usize) -> (String, String) {
+    let mut doit = format!("| blocks var s | blocks := Array new: {blocks}. ");
+    for k in 1..=blocks {
+        doit.push_str(&format!("blocks at: {k} put: [ :x | x + {k} ]. "));
+    }
+    doit.push_str(&format!(
+        "s := 0. 1 to: {passes} do: [ :pass | blocks do: [ :b | s := b value: s ] ]. s"
+    ));
+    let answer = passes * blocks * (blocks + 1) / 2;
+    (doit, answer.to_string())
+}
+
+/// The payback rule's forcing test (ADR-036 A.4 as amended by slice WS-K80; the size audit's F9),
+/// whatever the image's size: a working set past the smallest budget — 200 blocks of a few
+/// hundred bytes of code each against 16K — called round robin is not recompiled at every pass.
+/// Under the exit stress, whose region flushes at once, every pass compiles every block again;
+/// with the JIT on the region fills once and waits for its payback, the blocks it holds running
+/// compiled and the others interpreted; the answers are the interpreter's. (Many workers: the
+/// suite under `MANYTALK_JIT_CODE_BUDGET=16K` and `--parallel`, ADR-036's notes of the slice.)
+#[test]
+fn a_working_set_past_the_budget_is_not_recompiled_at_every_pass() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let (doit, answer) = round_robin(200, 20);
+    let run = |setting| {
+        let mut session =
+            open_with_budget(Mode::Parallel { workers: 1 }, setting, mt_jit::MIN_BUDGET);
+        session.eval(&doit)
+    };
+    assert_eq!(run(JIT_OFF), answer, "the interpreter");
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    assert_eq!(run(JIT_STRESS), answer, "the exit stress");
+    let s = mt_interp::jit::take_totals();
+    assert!(
+        s.compiled >= 200 * 20 / 2,
+        "the stress's region recompiles the blocks at every pass: {s:?}"
+    );
+    assert_eq!(run(JIT_ON), answer, "the JIT on");
+    let t = mt_interp::jit::take_totals();
+    assert!(
+        t.compiled < 200 && t.flushes <= 1 && t.deferred > 0 && t.entries > 0,
+        "each block compiled once at most, the rest deferred: {t:?}"
+    );
+    mt_interp::jit::collect_stats(false);
+}
+
+/// A doit whose compiled frames and inline caches live across the region's growths (slice WS-K80):
+/// the doit's method and `Array>>do:` are compiled and on the stack, the send site `f value:`
+/// fills its inline cache with `f`'s code at the first pass, and `blocks` distinct blocks, called
+/// round robin `passes` times, need more code than the region's first size. Its answer.
+fn growing_doit(blocks: usize, passes: usize) -> (String, String) {
+    let mut doit = format!("| blocks f var s | blocks := Array new: {blocks}. ");
+    for k in 1..=blocks {
+        doit.push_str(&format!("blocks at: {k} put: [ :x | x + {k} ]. "));
+    }
+    doit.push_str(&format!(
+        "f := [ :n | n + 1 ]. s := 0. \
+         1 to: {passes} do: [ :pass | blocks do: [ :b | s := f value: (b value: s) ] ]. s"
+    ));
+    let answer = passes * (blocks * (blocks + 1) / 2 + blocks);
+    (doit, answer.to_string())
+}
+
+/// The growth rule's forcing test (slice WS-K80, D185; ADR-036 A.4 as amended), whatever the
+/// image's size: a region that starts at the smallest size and may grow to 64 times it grows
+/// while the doit's compiled frames are live and its inline caches filled — the frames return
+/// into their code, the caches keep hitting the code they hold — instead of flushing; every block
+/// is compiled once, the region never flushed, and the answers are the interpreter's, the doit
+/// run twice. (Many workers: the suite under `--parallel`, ADR-036's notes of the slice.)
+#[test]
+fn the_region_grows_under_live_compiled_frames_and_inline_caches() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let (doit, answer) = growing_doit(200, 20);
+    let mut off = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+    assert_eq!(off.eval(&doit), answer, "the interpreter");
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let mut session = open_growing(
+        Mode::Parallel { workers: 1 },
+        JIT_ON,
+        mt_jit::MIN_BUDGET,
+        64 * mt_jit::MIN_BUDGET,
+    );
+    assert_eq!(session.eval(&doit), answer, "the JIT on");
+    let region = Arc::clone(session.interp.world.jit_region().expect("the region"));
+    let t = mt_interp::jit::take_totals();
+    assert!(
+        region.grows() >= 2 && region.budget() > 2 * mt_jit::MIN_BUDGET,
+        "grown, {} bytes after {} growths: {t:?}",
+        region.budget(),
+        region.grows()
+    );
+    assert_eq!(region.flushes(), 0, "never flushed: {t:?}");
+    assert!(
+        t.compiled < 260 && t.ic_fills > 0 && t.entries > 0,
+        "each block compiled once, the caches filled: {t:?}"
+    );
+    // Again: a new doit, its blocks new methods compiled beside the first run's code.
+    assert_eq!(session.eval(&doit), answer, "again");
+    mt_interp::jit::collect_stats(false);
+}
+
+/// The limit (slice WS-K80, D185; `--jit-code-limit`): the region grows up to it and no further,
+/// then waits under the payback rule alone, the blocks it cannot hold run interpreted, the answer
+/// the interpreter's.
+#[test]
+fn the_region_grows_up_to_its_limit_and_no_further() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let (doit, answer) = growing_doit(200, 20);
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let mut session = open_growing(
+        Mode::Parallel { workers: 1 },
+        JIT_ON,
+        mt_jit::MIN_BUDGET,
+        4 * mt_jit::MIN_BUDGET,
+    );
+    assert_eq!(session.eval(&doit), answer);
+    let region = Arc::clone(session.interp.world.jit_region().expect("the region"));
+    let t = mt_interp::jit::take_totals();
+    assert_eq!(
+        (region.budget(), region.limit(), region.grows()),
+        (4 * mt_jit::MIN_BUDGET, 4 * mt_jit::MIN_BUDGET, 2),
+        "grown twice, to its limit: {t:?}"
+    );
+    assert!(
+        region.full() && t.deferred > 0 && t.flushes <= 1 && t.compiled < 200,
+        "at the limit the payback rule alone: {t:?}"
+    );
+    mt_interp::jit::collect_stats(false);
+}
+
+/// The dead-code rule (slice WS-K80; D185 as the integrator widened it), the residual case of a
+/// doit stream, whatever the image's size: a region of 256K, which may grow to 16 times it (the
+/// hot set below needs about 60K of code, a doit about 6K), fills with doits run once — each a new method, collected once it answered —; then a
+/// small working set called hot finds it full, and its refusals are misses past the growth rule's
+/// share, but the census finds the region's code mostly dead: the region is flushed instead of
+/// grown, and the working set then runs compiled. The answers are the interpreter's.
+#[test]
+fn a_region_full_of_dead_doits_is_flushed_for_a_hot_working_set_instead_of_grown() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let size = 16 * mt_jit::MIN_BUDGET;
+    let mut session = open_growing(Mode::Parallel { workers: 1 }, JIT_ON, size, 16 * size);
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let region = Arc::clone(session.interp.world.jit_region().expect("the region"));
+    let mut k = 0;
+    while !region.full() && k < 2_000 {
+        k += 1;
+        let doit = format!("| var t | t := 0. 1 to: 3 do: [ :i | t := t + (i * {k}) ]. t");
+        assert_eq!(session.eval(&doit), (6 * k).to_string(), "doit {k}");
+    }
+    assert!(region.full(), "the region filled with {k} doits");
+    assert_eq!(
+        session.eval("RuntimeDiagnostics collectGarbage. nil"),
+        "nil"
+    );
+    let filled = mt_interp::jit::take_totals();
+    let (hot, answer) = round_robin(8, 400);
+    assert_eq!(session.eval(&hot), answer, "the hot working set");
+    let t = mt_interp::jit::take_totals();
+    assert_eq!(
+        (region.grows(), region.budget()),
+        (0, size),
+        "flushed, not grown, after {k} doits: {filled:?} then {t:?}"
+    );
+    assert!(
+        region.flushes() >= 1 && t.deferred > 0,
+        "the hot set refused, then the flush: {t:?}"
+    );
+    assert!(
+        t.compiled >= 8 && t.entries > 0,
+        "the hot set compiled after the flush and entered: {t:?}"
+    );
+    mt_interp::jit::collect_stats(false);
+}
+
+/// The way back after the payback's flush (slice WS-K80): a method left uncompiled while the
+/// region waited — its frames stamped "no entry" under the old flush count — is looked up afresh
+/// once the flush moved the count, and runs compiled. The region filled by one doit, a second
+/// doit's loop runs interpreted (its method and block deferred) until its steps pay for the
+/// region's code, then compiled after the flush.
+#[test]
+fn a_method_deferred_while_the_region_waits_runs_compiled_after_the_flush() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let mut session = open_with_budget(Mode::Parallel { workers: 1 }, JIT_ON, mt_jit::MIN_BUDGET);
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let (fill, answer) = round_robin(200, 1);
+    assert_eq!(session.eval(&fill), answer);
+    let region = Arc::clone(session.interp.world.jit_region().expect("the region"));
+    assert!(region.full(), "the region filled");
+    let filled = mt_interp::jit::take_totals();
+    assert_eq!(filled.flushes, 0, "not paid for yet: {filled:?}");
+    // Long enough to pay for 16K: sixteen steps a byte, about 262 000 steps.
+    let doit =
+        "| b var x | x := 0. b := [ :k | k + 1 ]. 1 to: 200000 do: [ :i | x := b value: x ]. x";
+    assert_eq!(session.eval(doit), "200000");
+    let t = mt_interp::jit::take_totals();
+    assert!(
+        t.deferred > 0 && t.flushes >= 1,
+        "deferred, then flushed once paid for: {t:?}"
+    );
+    assert!(
+        t.compiled >= 1 && t.entries >= 1 && t.ic_fills + t.entered >= 1,
+        "the deferred loop and block compiled and ran after the flush: {t:?}"
+    );
     mt_interp::jit::collect_stats(false);
 }
 

@@ -572,14 +572,46 @@ fn env_jit_stress() -> bool {
 /// `MANYTALK_JIT_CODE_BUDGET`'s value (ADR-036 A.4; slice WS-J1b): the bytes of compiled code the
 /// session's region takes before it is flushed whole, a positive integer with `K`, `M` or `G`
 /// (powers of 1024) from 16K to 1G — a small budget is the flush's test, the suite run under it
-/// flushing many times. [`mt_interp::JIT_DEFAULT_BUDGET`] (64M) by default.
+/// flushing many times. Since slice WS-K80 a test knob: the region keeps the size it is given,
+/// never growing (`--jit-code-limit` changes nothing then); unset, the region starts at
+/// [`mt_interp::JIT_DEFAULT_BUDGET`] (64M) and grows.
 pub fn parse_jit_code_budget(text: &str) -> Result<usize, String> {
-    let refused = || {
+    parse_code_size(text, mt_interp::JIT_MAX_BUDGET).map_err(|range| {
         format!(
             "`{text}` is not a code budget: a positive integer with K, M or G (64K, 64M), from \
-             16K to 1G (ADR-036 A.4)"
+             {range} (ADR-036 A.4)"
         )
+    })
+}
+
+/// `--jit-code-limit`'s value and `MANYTALK_JIT_CODE_LIMIT`'s (slice WS-K80, the administrator's
+/// decision D185; ADR-036 A.4 as amended): the size the session's code region grows up to, a
+/// positive integer with `K`, `M` or `G` (powers of 1024) from 16K to the largest the mechanics
+/// take, [`mt_interp::JIT_MAX_LIMIT`] — 1024G, on Windows 4095M (the unwind table's 32-bit offsets
+/// from the region's base). Below 64M the region starts at the limit and does not grow.
+/// [`mt_interp::JIT_DEFAULT_LIMIT`] (1G) by default.
+pub fn parse_jit_code_limit(text: &str) -> Result<usize, String> {
+    parse_code_size(text, mt_interp::JIT_MAX_LIMIT).map_err(|range| {
+        format!(
+            "`{text}` is not a code limit: a positive integer with K, M or G (512M, 2G), from \
+             {range} (ADR-036 A.4)"
+        )
+    })
+}
+
+/// A size with `K`, `M` or `G` (powers of 1024) from [`mt_interp::JIT_MIN_BUDGET`] to `max`, or the
+/// range it should lie in, written as the options take it.
+fn parse_code_size(text: &str, max: usize) -> Result<usize, String> {
+    let written = |bytes: usize| {
+        if bytes.is_multiple_of(1 << 30) {
+            format!("{}G", bytes >> 30)
+        } else if bytes.is_multiple_of(1 << 20) {
+            format!("{}M", bytes >> 20)
+        } else {
+            format!("{}K", bytes >> 10)
+        }
     };
+    let refused = || format!("{} to {}", written(mt_interp::JIT_MIN_BUDGET), written(max));
     let (digits, unit) = [("K", 1usize << 10), ("M", 1 << 20), ("G", 1 << 30)]
         .into_iter()
         .find_map(|(suffix, unit)| Some((text.strip_suffix(suffix)?, unit)))
@@ -591,20 +623,41 @@ pub fn parse_jit_code_budget(text: &str) -> Result<usize, String> {
         .parse::<usize>()
         .ok()
         .and_then(|n| n.checked_mul(unit))
-        .filter(|bytes| (mt_interp::JIT_MIN_BUDGET..=mt_interp::JIT_MAX_BUDGET).contains(bytes))
+        .filter(|bytes| (mt_interp::JIT_MIN_BUDGET..=max).contains(bytes))
         .ok_or_else(refused)
 }
 
-/// The environment's code budget, `MANYTALK_JIT_CODE_BUDGET` ([`parse_jit_code_budget`]); a value
-/// that is no budget is reported on standard error and ignored. Read once a process.
-fn env_jit_code_budget() -> usize {
-    static READ: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *READ.get_or_init(|| match std::env::var("MANYTALK_JIT_CODE_BUDGET") {
-        Ok(text) => parse_jit_code_budget(&text).unwrap_or_else(|e| {
-            errln!("manytalk: MANYTALK_JIT_CODE_BUDGET ignored: {e}");
-            mt_interp::JIT_DEFAULT_BUDGET
-        }),
-        Err(_) => mt_interp::JIT_DEFAULT_BUDGET,
+/// The environment's code limit, `MANYTALK_JIT_CODE_LIMIT` ([`parse_jit_code_limit`]; the option
+/// first); a value that is no limit is reported on standard error and ignored. Read once a
+/// process.
+fn env_jit_code_limit() -> Option<usize> {
+    static READ: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let text = std::env::var("MANYTALK_JIT_CODE_LIMIT").ok()?;
+        match parse_jit_code_limit(&text) {
+            Ok(limit) => Some(limit),
+            Err(e) => {
+                errln!("manytalk: MANYTALK_JIT_CODE_LIMIT ignored: {e}");
+                None
+            }
+        }
+    })
+}
+
+/// The environment's code budget, `MANYTALK_JIT_CODE_BUDGET` ([`parse_jit_code_budget`]): a fixed
+/// size, or `None` when unset; a value that is no budget is reported on standard error and
+/// ignored. Read once a process.
+fn env_jit_code_budget() -> Option<usize> {
+    static READ: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let text = std::env::var("MANYTALK_JIT_CODE_BUDGET").ok()?;
+        match parse_jit_code_budget(&text) {
+            Ok(budget) => Some(budget),
+            Err(e) => {
+                errln!("manytalk: MANYTALK_JIT_CODE_BUDGET ignored: {e}");
+                None
+            }
+        }
     })
 }
 
@@ -738,6 +791,10 @@ pub struct RuntimeOptions {
     /// executor alone: `--jit on` with the reference executor is a usage error (B.8), and the
     /// environment's setting is ignored there.
     pub jit: Option<bool>,
+    /// `--jit-code-limit SIZE` (slice WS-K80, D185; `None` by default): the size the session's
+    /// code region grows up to. Without it `MANYTALK_JIT_CODE_LIMIT`, then
+    /// [`mt_interp::JIT_DEFAULT_LIMIT`] ([`RuntimeOptions::jit_code_size`]).
+    pub jit_code_limit: Option<usize>,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
     /// of `manytalk build`: a test device, deterministic), the monotonic clock for `manytalk
@@ -770,6 +827,7 @@ impl Default for RuntimeOptions {
             gc_compact: None,
             gc_frozen_code: None,
             jit: None,
+            jit_code_limit: None,
             clock: Clock::Virtual,
         }
     }
@@ -928,10 +986,20 @@ impl RuntimeOptions {
         env_jit_stress()
     }
 
-    /// The session's code budget (ADR-036 A.4): `MANYTALK_JIT_CODE_BUDGET`, else
-    /// [`mt_interp::JIT_DEFAULT_BUDGET`].
-    pub fn jit_code_budget(&self) -> usize {
-        env_jit_code_budget()
+    /// The session's code region's first size and its limit (ADR-036 A.4 as amended by slice
+    /// WS-K80, D185): `MANYTALK_JIT_CODE_BUDGET`'s fixed size for both where it is set (the test
+    /// knob, the limit ignored); else [`mt_interp::JIT_DEFAULT_BUDGET`] (64M), at most the limit,
+    /// growing up to `--jit-code-limit`, else `MANYTALK_JIT_CODE_LIMIT`, else
+    /// [`mt_interp::JIT_DEFAULT_LIMIT`] (1G).
+    pub fn jit_code_size(&self) -> (usize, usize) {
+        if let Some(budget) = env_jit_code_budget() {
+            return (budget, budget);
+        }
+        let limit = self
+            .jit_code_limit
+            .or_else(env_jit_code_limit)
+            .unwrap_or(mt_interp::JIT_DEFAULT_LIMIT);
+        (mt_interp::JIT_DEFAULT_BUDGET.min(limit), limit)
     }
 
     /// The threads a collection copies with (ADR-032 D.4: the option first): `--gc-threads`, else
@@ -1461,10 +1529,12 @@ impl Session {
         // runs; where the system refuses executable memory the session runs interpreted, with one
         // notice a process — since slice WS-J5a, the JIT on by default, only where the session
         // asked for it or the build makes regions (`jit_refusal_reported`).
+        let (code_size, code_limit) = options.jit_code_size();
         if options.jit()
-            && let Err(refused) = interp
-                .world
-                .enable_jit(options.jit_stress(), options.jit_code_budget())
+            && let Err(refused) =
+                interp
+                    .world
+                    .enable_jit(options.jit_stress(), code_size, code_limit)
             && jit_refusal_reported(options.jit_asked(), mt_platform::JIT_BUILT)
         {
             static NOTICE: std::sync::Once = std::sync::Once::new();

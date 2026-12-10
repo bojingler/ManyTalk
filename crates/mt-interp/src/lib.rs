@@ -248,9 +248,12 @@ pub const JIT_ON: u8 = 1;
 pub const JIT_STRESS: u8 = 2;
 /// The JIT's code budgets (ADR-036 A.4; slice WS-J1b; `MANYTALK_JIT_CODE_BUDGET`): the default
 /// ([`mt_jit::REGION_BYTES`]) and the bounds a region takes ([`mt_jit::MIN_BUDGET`],
-/// [`mt_jit::MAX_BUDGET`]), for the session that reads the variable.
+/// [`mt_jit::MAX_BUDGET`]), for the session that reads the variable; since slice WS-K80 the
+/// limit a region grows up to (`--jit-code-limit`): its default ([`mt_jit::DEFAULT_LIMIT`]) and
+/// its largest ([`mt_jit::MAX_LIMIT`]).
 pub use mt_jit::{
-    MAX_BUDGET as JIT_MAX_BUDGET, MIN_BUDGET as JIT_MIN_BUDGET, REGION_BYTES as JIT_DEFAULT_BUDGET,
+    DEFAULT_LIMIT as JIT_DEFAULT_LIMIT, MAX_BUDGET as JIT_MAX_BUDGET, MAX_LIMIT as JIT_MAX_LIMIT,
+    MIN_BUDGET as JIT_MIN_BUDGET, REGION_BYTES as JIT_DEFAULT_BUDGET,
 };
 
 /// The outcome of one interpreter step.
@@ -881,15 +884,21 @@ impl World {
 
     /// Turns the JIT on for the session (ADR-036 B.1; `--jit on`, `MANYTALK_JIT=on`, the parallel
     /// executor's default since slice WS-J5a), with B.1's exit stress when `stress`, its code under
-    /// `budget` bytes (A.4; `MANYTALK_JIT_CODE_BUDGET`, [`mt_jit::REGION_BYTES`] by default), before
-    /// anything runs: makes the session's code region, or answers why the system refused it (C.1:
+    /// `size` bytes at first (A.4; [`mt_jit::REGION_BYTES`] by default, `MANYTALK_JIT_CODE_BUDGET`'s
+    /// fixed size), growing up to `limit` (slice WS-K80, D185: `--jit-code-limit`,
+    /// [`mt_jit::DEFAULT_LIMIT`] by default; `size` where it does not grow), before anything runs: makes the session's code region, or answers why the system refused it (C.1:
     /// the session then runs interpreted, and the caller decides whether to give the one notice).
     /// The reference executor never compiles (B.8): its sessions do not call this, and a worker of
     /// one runs interpreted even so; nor, since slice WS-J5a's review, does a session under either
     /// Level 0 form (D.4 (b)).
-    pub fn enable_jit(&self, stress: bool, budget: usize) -> Result<(), mt_jit::Refused> {
+    pub fn enable_jit(
+        &self,
+        stress: bool,
+        size: usize,
+        limit: usize,
+    ) -> Result<(), mt_jit::Refused> {
         if self.jit_region.get().is_none() {
-            let region = mt_jit::Region::new(budget, stress)?;
+            let region = mt_jit::Region::growing(size, limit, stress)?;
             let _ = self.jit_region.set(region);
         }
         self.jit

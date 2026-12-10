@@ -14,10 +14,14 @@
 //! `unsafe` block with its `// SAFETY:` comment (ADR-007's amendment of slice WS-J1a).
 //!
 //! **Windows** (C.3, C.4; slice WS-J2a): one section backed by the paging file
-//! (`CreateFileMappingW` with `PAGE_EXECUTE_READWRITE | SEC_COMMIT`, charged to the commit limit
-//! whole), mapped twice by `MapViewOfFileEx` — writable (`FILE_MAP_WRITE`) for the compiler and
-//! executable (`FILE_MAP_READ | FILE_MAP_EXECUTE`) for the workers — and its handle closed: no
-//! view is both writable and executable, for any thread. Code is written through the writable
+//! (`CreateFileMappingW` with `PAGE_EXECUTE_READWRITE`), mapped twice by `MapViewOfFileEx` —
+//! writable (`FILE_MAP_WRITE`) for the compiler and executable (`FILE_MAP_READ |
+//! FILE_MAP_EXECUTE`) for the workers — and its handle closed: no view is both writable and
+//! executable, for any thread. Since slice WS-K80 the section is reserved (`SEC_RESERVE`, until
+//! then `SEC_COMMIT`, charged to the commit limit whole) and its pages committed as the region
+//! grows ([`CodeRegion::commit`]: `VirtualAlloc` with `MEM_COMMIT` on both views), so that the
+//! commit charge follows the region's usable size, never its reservation; committed pages are never
+//! decommitted (a section's cannot be). Code is written through the writable
 //! view, `FlushInstructionCache` makes each published range of the executable one coherent, both
 //! views are unmapped when dropped (`UnmapViewOfFile`). First the ACG test: a process whose
 //! `ProcessDynamicCodePolicy` prohibits dynamic code (`GetProcessMitigationPolicy`), or a call
@@ -69,9 +73,11 @@ pub enum RegionError {
     Published,
 }
 
-/// The JIT's code region (ADR-036 C.1): `len` bytes of address space, written once above the
-/// published part ([`write`](Self::write)), then published ([`publish`](Self::publish)) and
-/// executed, never written again; returned to the system when dropped.
+/// The JIT's code region (ADR-036 C.1): `len` bytes of address space, of which the first
+/// [`committed`](Self::committed) are usable (since slice WS-K80 the region grows within its
+/// reservation, [`commit`](Self::commit), never moving), written once above the published part
+/// ([`write`](Self::write)), then published ([`publish`](Self::publish)) and executed, never
+/// written again; returned to the system when dropped.
 ///
 /// # The contract (C.1, C.2)
 ///
@@ -90,8 +96,10 @@ pub struct CodeRegion {
     base: usize,
     /// Where its bytes are written: `base` on macOS, the writable view's first byte on Windows.
     write_base: usize,
-    /// Its size in bytes.
+    /// Its size in bytes: the address space reserved.
     len: usize,
+    /// The bytes usable from the base (slice WS-K80): writes and publications stay below.
+    committed: usize,
     /// The bytes published so far, from the base.
     published: usize,
     /// The address of the function table registered for the region's unwind data, 0 for none
@@ -101,21 +109,62 @@ pub struct CodeRegion {
 }
 
 impl CodeRegion {
-    /// A region of `len` bytes of address space (committed by the system as it is touched), or
-    /// the reason the system refused it.
+    /// A region of `len` bytes of address space, all of it usable ([`reserve`](Self::reserve)
+    /// with `len` committed), or the reason the system refused it.
     pub fn new(len: usize) -> Result<CodeRegion, Refused> {
-        if len == 0 {
-            return Err(Refused("an empty code region".to_string()));
+        CodeRegion::reserve(len, len)
+    }
+
+    /// A region of `len` bytes of address space whose first `commit` bytes are usable (slice
+    /// WS-K80): on macOS the pages are the system's to commit as they are touched, so only the
+    /// limit moves; on Windows the reservation is a `SEC_RESERVE` section whose first `commit`
+    /// bytes are committed in both views. The rest is made usable by [`commit`](Self::commit),
+    /// at the same addresses.
+    pub fn reserve(len: usize, commit: usize) -> Result<CodeRegion, Refused> {
+        if len == 0 || commit == 0 || commit > len {
+            return Err(Refused(format!(
+                "no code region of {len} bytes with {commit} usable"
+            )));
         }
         let (base, write_base) = imp::map(len)?;
-        Ok(CodeRegion {
+        let mut region = CodeRegion {
             base,
             write_base,
             len,
+            committed: 0,
             published: 0,
             #[cfg(all(windows, target_arch = "x86_64"))]
             unwind: 0,
-        })
+        };
+        region
+            .commit(commit)
+            .map_err(|_| imp::commit_refused(commit))?;
+        Ok(region)
+    }
+
+    /// Makes the region usable up to offset `end` (slice WS-K80: the JIT's region grows, its
+    /// code never moving): on Windows the pages from the usable part's end up to `end`, rounded up
+    /// to whole pages, committed in both views; on macOS nothing but the limit. `Err` where `end`
+    /// lies past the reservation or the system refused the commitment (its commit limit), the
+    /// usable part unchanged. Nothing changes where `end` is not above the usable part.
+    pub fn commit(&mut self, end: usize) -> Result<(), RegionError> {
+        if end > self.len {
+            return Err(RegionError::Full);
+        }
+        if end <= self.committed {
+            return Ok(());
+        }
+        let to = end.next_multiple_of(imp::PAGE).min(self.len);
+        if !imp::commit(self.base, self.write_base, self.committed, to) {
+            return Err(RegionError::Full);
+        }
+        self.committed = to;
+        Ok(())
+    }
+
+    /// The bytes usable from the base ([`commit`](Self::commit)).
+    pub fn committed(&self) -> usize {
+        self.committed
     }
 
     /// The region's first address.
@@ -150,7 +199,10 @@ impl CodeRegion {
         if at < self.published {
             return Err(RegionError::Published);
         }
-        if at.checked_add(bytes.len()).is_none_or(|end| end > self.len) {
+        if at
+            .checked_add(bytes.len())
+            .is_none_or(|end| end > self.committed)
+        {
             return Err(RegionError::Full);
         }
         imp::write(self.write_base + at, bytes);
@@ -177,7 +229,7 @@ impl CodeRegion {
     /// Publishes the bytes from the published part's end up to offset `end`: their instructions
     /// made coherent (the contract's coherence), the published part grown to `end`.
     pub fn publish(&mut self, end: usize) -> Result<(), RegionError> {
-        if end > self.len {
+        if end > self.committed {
             return Err(RegionError::Full);
         }
         if end > self.published {
@@ -246,6 +298,7 @@ impl fmt::Debug for CodeRegion {
             .field("base", &format_args!("{:#x}", self.base))
             .field("write_base", &format_args!("{:#x}", self.write_base))
             .field("len", &self.len)
+            .field("committed", &self.committed)
             .field("published", &self.published)
             .finish()
     }
@@ -315,6 +368,22 @@ mod imp {
             )));
         }
         Ok((start as usize, start as usize))
+    }
+
+    /// The page the system commits by (16 KiB on Apple silicon).
+    pub(super) const PAGE: usize = 1 << 14;
+
+    /// Nothing to do (slice WS-K80): `MAP_JIT`'s pages are committed by the system as they are
+    /// first touched, so a region grows by its limit alone.
+    pub(super) fn commit(_base: usize, _write_base: usize, _from: usize, _to: usize) -> bool {
+        true
+    }
+
+    /// The refusal of a region's first `bytes` (never made here: [`commit`] cannot fail).
+    pub(super) fn commit_refused(bytes: usize) -> Refused {
+        Refused(format!(
+            "the system refused the code region's first {bytes} bytes"
+        ))
     }
 
     pub(super) fn write(at: usize, bytes: &[u8]) {
@@ -390,6 +459,14 @@ mod imp {
         fn UnmapViewOfFile(lp_base_address: *const c_void) -> i32;
         /// `BOOL CloseHandle(HANDLE hObject)`.
         fn CloseHandle(h_object: *mut c_void) -> i32;
+        /// `LPVOID VirtualAlloc(LPVOID lpAddress, SIZE_T dwSize, DWORD flAllocationType, DWORD
+        /// flProtect)`: null on failure.
+        fn VirtualAlloc(
+            lp_address: *mut c_void,
+            dw_size: usize,
+            fl_allocation_type: u32,
+            fl_protect: u32,
+        ) -> *mut c_void;
         /// `BOOL FlushInstructionCache(HANDLE hProcess, LPCVOID lpBaseAddress, SIZE_T dwSize)`.
         fn FlushInstructionCache(
             h_process: *mut c_void,
@@ -420,7 +497,11 @@ mod imp {
     /// `INVALID_HANDLE_VALUE`: a section backed by the paging file.
     const INVALID_HANDLE_VALUE: *mut c_void = usize::MAX as *mut c_void;
     const PAGE_EXECUTE_READWRITE: u32 = 0x40;
-    const SEC_COMMIT: u32 = 0x0800_0000;
+    /// A section whose pages are reserved, committed by `VirtualAlloc` (slice WS-K80).
+    const SEC_RESERVE: u32 = 0x0400_0000;
+    const MEM_COMMIT: u32 = 0x1000;
+    const PAGE_READWRITE: u32 = 0x04;
+    const PAGE_EXECUTE_READ: u32 = 0x20;
     const FILE_MAP_WRITE: u32 = 0x0002;
     const FILE_MAP_READ: u32 = 0x0004;
     const FILE_MAP_EXECUTE: u32 = 0x0020;
@@ -494,7 +575,7 @@ mod imp {
             CreateFileMappingW(
                 INVALID_HANDLE_VALUE,
                 ptr::null(),
-                PAGE_EXECUTE_READWRITE | SEC_COMMIT,
+                PAGE_EXECUTE_READWRITE | SEC_RESERVE,
                 (size >> 32) as u32,
                 size as u32,
                 ptr::null(),
@@ -504,7 +585,8 @@ mod imp {
             return Err(failed("CreateFileMappingW"));
         }
         // SAFETY: views of the whole section just made, at addresses the system chooses (null
-        // hint): they replace no mapping of the process.
+        // hint): they replace no mapping of the process. Its pages are reserved, none committed:
+        // `CodeRegion::reserve` commits the usable part next.
         let writable =
             unsafe { MapViewOfFileEx(section, FILE_MAP_WRITE, 0, 0, len, ptr::null_mut()) };
         let refusal = writable
@@ -541,6 +623,44 @@ mod imp {
             return Err(refusal);
         }
         Ok((executable as usize, writable as usize))
+    }
+
+    /// The page `VirtualAlloc` commits by.
+    pub(super) const PAGE: usize = 1 << 12;
+
+    /// The refusal of the section's first `bytes` in [`commit`] (slice WS-K80): the process's
+    /// Arbitrary Code Guard where the system answered 1655 for the executable view's commitment,
+    /// as [`map`] reports it (the review of b3decb83, Windows note), else the system's error.
+    pub(super) fn commit_refused(bytes: usize) -> Refused {
+        failed(&format!("committing the section's first {bytes} bytes"))
+    }
+
+    /// Commits the section's pages from offset `from` to `to` in both views (slice WS-K80):
+    /// readable and writable in the writable view, readable and executable in the executable one,
+    /// each view's own protection (C.3's W^X unchanged). The section is `SEC_RESERVE`'s, so a
+    /// committed page is charged to the commit limit from then on and never decommitted.
+    pub(super) fn commit(base: usize, write_base: usize, from: usize, to: usize) -> bool {
+        let len = to - from;
+        // SAFETY: `from..to` lies inside both views of the section `map` made
+        // (`CodeRegion::commit` checked `to` against the reservation); committing pages of a
+        // `SEC_RESERVE` section's view changes no byte any thread reads or executes (the pages
+        // were inaccessible, and read zero once committed).
+        unsafe {
+            !VirtualAlloc(
+                (write_base + from) as *mut c_void,
+                len,
+                MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+            .is_null()
+                && !VirtualAlloc(
+                    (base + from) as *mut c_void,
+                    len,
+                    MEM_COMMIT,
+                    PAGE_EXECUTE_READ,
+                )
+                .is_null()
+        }
     }
 
     pub(super) fn write(at: usize, bytes: &[u8]) {
@@ -599,6 +719,16 @@ mod imp {
         ))
     }
 
+    pub(super) const PAGE: usize = 1 << 12;
+
+    pub(super) fn commit(_base: usize, _write_base: usize, _from: usize, _to: usize) -> bool {
+        unreachable!("no region is made here")
+    }
+
+    pub(super) fn commit_refused(_bytes: usize) -> Refused {
+        unreachable!("no region is made here")
+    }
+
     pub(super) fn write(_at: usize, _bytes: &[u8]) {
         unreachable!("no region is made here")
     }
@@ -647,6 +777,54 @@ mod tests {
         // SAFETY: as above; a rewind above the published part changes nothing.
         unsafe { region.rewind(1 << 12) };
         assert_eq!(region.published(), 24);
+    }
+
+    /// A region grows within its reservation (slice WS-K80): writes stop at the usable part's
+    /// end until [`CodeRegion::commit`] moves it, at the same base, and a reservation larger than
+    /// 1 GiB — the JIT's default limit, which `--jit-code-limit` raises — is granted and made
+    /// usable past its first GiB, one page written there (on macOS the pages are committed as they
+    /// are touched; on Windows the section's pages as `commit` asks, and the 2 GiB reservation is
+    /// grown by a megabyte alone, not to charge a GiB beside the other test threads).
+    #[test]
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    ))]
+    fn a_region_grows_within_its_reservation_past_one_gib() {
+        let mut region = CodeRegion::reserve(1 << 20, 1 << 16).expect("a reservation");
+        let base = region.base();
+        assert_eq!(region.committed(), 1 << 16);
+        let code = [0xC0, 0x03, 0x5F, 0xD6];
+        assert_eq!(region.write(1 << 16, &code), Err(RegionError::Full));
+        assert_eq!(region.publish((1 << 16) + 4), Err(RegionError::Full));
+        region.commit(1 << 17).unwrap();
+        assert_eq!((region.base(), region.committed()), (base, 1 << 17));
+        region.write(1 << 16, &code).unwrap();
+        region.publish((1 << 16) + 4).unwrap();
+        assert_eq!(region.commit((1 << 20) + 1), Err(RegionError::Full));
+        assert_eq!(
+            region.committed(),
+            1 << 17,
+            "a refused commit changes nothing"
+        );
+        // Past 1 GiB: 2 GiB reserved, 64 MiB usable, then 1 GiB and a page more. On Windows, where
+        // every page committed is charged to the commit limit beside the other test threads, the
+        // reservation and a small growth (the review of b3decb83, Windows note): the run there
+        // checks the commitment through both views, not its size.
+        let gib = 1usize << 30;
+        let (first, far) = if cfg!(windows) {
+            (1 << 16, 1 << 20)
+        } else {
+            (64 << 20, gib)
+        };
+        let mut big = CodeRegion::reserve(2 * gib, first).expect("a reservation of 2 GiB");
+        assert_eq!(big.write(far, &code), Err(RegionError::Full));
+        big.commit(far + (1 << 16)).unwrap();
+        big.write(far, &code).unwrap();
+        // SAFETY: the bytes just written, inside the usable part, read through the view that
+        // executes (readable on both systems); nothing executes them.
+        let read = unsafe { std::slice::from_raw_parts((big.base() + far) as *const u8, 4) };
+        assert_eq!(read, &code);
     }
 
     #[test]
