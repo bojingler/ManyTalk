@@ -1384,8 +1384,18 @@ mod running {
     /// Entries of the hashes 1, 2, … compiled from `info` until a compilation finds the region
     /// full: the `(hash, index)` pairs compiled, and the pair whose compilation found it full.
     fn fill(jit: &mut Jit, info: &MethodInfo<'_>) -> (Vec<(u32, u32)>, (u32, u32)) {
+        fill_from(jit, info, 1)
+    }
+
+    /// [`fill`] with methods of the hashes from `first` up: after a flush, methods new to the
+    /// region, not recompilations (the growth rule's misses, slice WS-K80).
+    fn fill_from(
+        jit: &mut Jit,
+        info: &MethodInfo<'_>,
+        first: u32,
+    ) -> (Vec<(u32, u32)>, (u32, u32)) {
         let mut compiled = Vec::new();
-        for hash in 1.. {
+        for hash in first.. {
             let idx = add(jit, hash);
             match jit.compile(idx, info) {
                 Ok(()) => compiled.push((hash, idx)),
@@ -1489,6 +1499,223 @@ mod running {
         );
     }
 
+    /// The decision `mt-interp` takes in the world stop the region asked for (slice WS-K80), with
+    /// a census whose methods all live (`live`) or all died: what it chose.
+    fn decide(region: &Region, live: bool) -> crate::Decision {
+        assert!(region.take_decision_wanted(), "the decision asked for");
+        region.decide(&region.census(|_| live))
+    }
+
+    /// The growth rule (slice WS-K80, D185), forced by the smallest size whatever the image: a
+    /// full region below its limit whose refused methods are activated again — misses, a batch of
+    /// them reaching the table — asks for its decision and, its code live, doubles instead of
+    /// flushing; nothing moves (the flush count, the entries' code addresses, the workers' mirrors
+    /// stay), the methods it refused compile, and it grows again up to its limit, where the
+    /// payback rule alone is left. Its address space is the limit's from the start.
+    #[test]
+    fn a_full_region_below_its_limit_grows_without_moving_its_code() {
+        use crate::{Decision, MIN_BUDGET, MISS_BATCH, Mirror, PAYBACK_STEPS_PER_BYTE, PREFIX};
+        let region = Region::growing(MIN_BUDGET, 4 * MIN_BUDGET, false).expect("a code region");
+        assert_eq!(
+            (region.budget(), region.limit()),
+            (MIN_BUDGET, 4 * MIN_BUDGET)
+        );
+        let mut a = Jit::new(std::sync::Arc::clone(&region));
+        let mut b = Jit::new(std::sync::Arc::clone(&region));
+        let code = sending(4);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 1,
+        };
+        let (compiled, (late_hash, late)) = fill(&mut a, &info);
+        assert!(region.full() && region.grows() == 0);
+        assert_eq!(decide(&region, true), Decision::Wait, "live, no miss yet");
+        let bytes = (region.used() - PREFIX) as u64;
+        assert_eq!(
+            region.payback(),
+            Some(PAYBACK_STEPS_PER_BYTE * bytes),
+            "below the limit the payback, or the window when longer"
+        );
+        let (hash0, idx0) = compiled[0];
+        assert_eq!(find_in(&mut b, hash0, CodeMode::Plain), idx0);
+        assert_eq!(b.mirror(idx0), Mirror::Compiled);
+        let address = a.entry(idx0, 0, false).expect("an entry point").address;
+        let flush = region.flush_count();
+        // The refused method activated again and again: a miss each, the batch added at its end.
+        // The compilation that found the region full was a first refusal, no miss.
+        for k in 1..MISS_BATCH {
+            assert_eq!(a.mirror(late), Mirror::Refused, "still full at miss {k}");
+            assert!(region.full() && !region.decision_wanted());
+        }
+        assert_eq!(a.mirror(late), Mirror::Refused);
+        assert!(
+            region.full() && region.stop_wanted(),
+            "the decision asked for"
+        );
+        assert_eq!(decide(&region, true), Decision::Grow);
+        assert!(!region.full(), "grown: no longer full");
+        assert_eq!((region.budget(), region.grows()), (2 * MIN_BUDGET, 1));
+        assert_eq!(region.flush_count(), flush, "no flush");
+        assert_eq!(region.flushes(), 0);
+        assert!(!region.flush_wanted() && region.payback().is_none());
+        // Nothing moved: a's and b's code where it was, their mirrors kept across the growth.
+        a.sync();
+        b.sync();
+        assert_eq!(a.entry(idx0, 0, false).map(|e| e.address), Some(address));
+        assert_eq!(b.entry(idx0, 0, false).map(|e| e.address), Some(address));
+        assert_eq!(b.mirror(idx0), Mirror::Compiled);
+        // The method refused while full compiles now, above the old size.
+        a.compile(late, &info).expect("compiled after the growth");
+        assert!(a.entry(late, 0, false).expect("an entry").address >= address);
+        // Up to the limit: grown once more, then full at the limit with the payback alone.
+        let mut hash = late_hash + 1;
+        loop {
+            let idx = add(&mut a, hash);
+            hash += 1;
+            if a.compile(idx, &info).is_ok() {
+                continue;
+            }
+            assert_eq!(decide(&region, true), Decision::Wait, "the fill's decision");
+            if region.budget() == region.limit() {
+                break;
+            }
+            for _ in 0..MISS_BATCH {
+                let _ = a.mirror(idx);
+            }
+            assert_eq!(decide(&region, true), Decision::Grow);
+            assert!(!region.full(), "grown again");
+            a.sync();
+        }
+        assert_eq!((region.budget(), region.grows()), (4 * MIN_BUDGET, 2));
+        assert!(region.full());
+        for _ in 0..4 * MISS_BATCH {
+            assert_eq!(
+                a.find_or_add(hash, CodeMode::Plain, |_| false, |_| true),
+                Lookup::Full
+            );
+        }
+        assert!(
+            region.full() && !region.decision_wanted(),
+            "at the limit no growth, no decision"
+        );
+        assert_eq!(region.grows(), 2);
+        let owed = region.payback().expect("the payback rule alone");
+        a.count_steps(owed);
+        assert!(region.flush_wanted(), "paid for: the flush");
+        assert_eq!(a.entry(idx0, 0, false).map(|e| e.address), Some(address));
+    }
+
+    /// The full region's decision (slice WS-K80; D185 as the integrator widened it), its three
+    /// branches by the census `mt-interp` takes: code mostly dead at the fill is flushed at once,
+    /// its payback far off; code live without misses waits for its payback; code live with misses
+    /// past the growth rule's share grows; and code that died while the region waited — a doit
+    /// series, then a hot working set whose refusals are misses — is flushed instead of grown.
+    #[test]
+    fn a_full_region_flushes_mostly_dead_code_and_grows_only_for_live_code() {
+        use crate::{Decision, MIN_BUDGET, MISS_BATCH, Mirror};
+        let region = Region::growing(MIN_BUDGET, 8 * MIN_BUDGET, false).expect("a code region");
+        let mut a = Jit::new(std::sync::Arc::clone(&region));
+        let code = sending(4);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 1,
+        };
+        // 1. Mostly dead at the fill: the flush now, whatever the payback.
+        let (compiled, _) = fill(&mut a, &info);
+        assert!(
+            region.steps() < region.payback().unwrap(),
+            "the payback far off"
+        );
+        assert!(region.stop_wanted() && !region.flush_wanted());
+        let first = compiled[0].1;
+        let one_live = region.census(|i| i == first);
+        assert_eq!(one_live.live_entries, 1);
+        assert!(region.take_decision_wanted());
+        assert_eq!(region.decide(&one_live), Decision::Flush);
+        assert!(region.flush_wanted(), "flushed in the same stop");
+        assert_eq!(region.budget(), MIN_BUDGET, "not grown");
+        a.flush();
+        // 2. Live, no misses: the payback; live with misses past the share: growth.
+        let (_, (_, late)) = fill_from(&mut a, &info, 1_000);
+        assert_eq!(decide(&region, true), Decision::Wait);
+        assert!(region.full() && !region.flush_wanted());
+        for _ in 0..MISS_BATCH {
+            assert_eq!(a.mirror(late), Mirror::Refused);
+        }
+        assert_eq!(decide(&region, true), Decision::Grow);
+        assert_eq!(region.budget(), 2 * MIN_BUDGET);
+        a.sync();
+        // 3. The residual case: the region fills with code that dies (a doit series), its fill's
+        // census found it live (not collected yet); a hot working set's refusals then reach the
+        // growth rule's share, and the census now finds it dead: the flush, not a growth.
+        let (_, (_, late)) = fill_from(&mut a, &info, 2_000);
+        assert_eq!(decide(&region, true), Decision::Wait, "live at the fill");
+        for _ in 0..MISS_BATCH {
+            assert_eq!(a.mirror(late), Mirror::Refused);
+        }
+        assert_eq!(decide(&region, false), Decision::Flush, "dead since");
+        assert!(region.flush_wanted());
+        assert_eq!(region.budget(), 2 * MIN_BUDGET, "not grown");
+        assert_eq!(region.grows(), 1);
+    }
+
+    /// The decision's repetition (slice WS-K80): a full region that decided to wait, with no misses
+    /// at all — a doit series, each compiled once —, takes its decision again after
+    /// [`MIN_RECHECK_STEPS`](crate::MIN_RECHECK_STEPS), long before its payback (4 MiB of code
+    /// owe 64 million steps), and code the collector found dead meanwhile is flushed then.
+    #[test]
+    fn a_waiting_region_decides_again_before_its_payback() {
+        use crate::{Decision, MIN_RECHECK_STEPS, STEP_BATCH};
+        let region = Region::new(4 << 20, false).expect("a code region");
+        let mut a = Jit::new(std::sync::Arc::clone(&region));
+        let code = sending(4);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 1,
+        };
+        let _ = fill(&mut a, &info);
+        assert_eq!(decide(&region, true), Decision::Wait, "live at the fill");
+        a.count_steps(MIN_RECHECK_STEPS - STEP_BATCH);
+        assert!(!region.stop_wanted(), "not yet");
+        a.count_steps(2 * STEP_BATCH);
+        assert!(region.decision_wanted(), "the decision again");
+        assert!(!region.flush_wanted() && region.steps() < region.payback().unwrap());
+        assert_eq!(decide(&region, true), Decision::Wait, "still live");
+        a.count_steps(MIN_RECHECK_STEPS + STEP_BATCH);
+        assert!(!region.flush_wanted(), "the payback not reached");
+        assert_eq!(decide(&region, false), Decision::Flush, "found dead since");
+    }
+
+    /// A limit above 1 GiB (slice WS-K80; `--jit-code-limit` raises the default 1G): the region
+    /// reserves it at once, starts at its first size, and grows past 1 GiB — the growth itself
+    /// forced here, since filling a GiB of code is too slow for a test —, its code where it was.
+    #[test]
+    fn a_region_reserves_a_limit_above_one_gib_and_grows_past_it() {
+        let gib = 1usize << 30;
+        let region = Region::growing(gib, 2 * gib, false).expect("2 GiB reserved");
+        assert_eq!((region.budget(), region.limit()), (gib, 2 * gib));
+        let mut jit = Jit::new(std::sync::Arc::clone(&region));
+        let idx = add(&mut jit, 1);
+        let code = sending(1);
+        compile_into(&mut jit, idx, &code);
+        let address = jit.entry(idx, 0, false).unwrap().address;
+        assert!(region.grow_for_test(), "grown");
+        assert_eq!(region.budget(), 2 * gib);
+        jit.sync();
+        assert_eq!(jit.entry(idx, 0, false).map(|e| e.address), Some(address));
+        assert!(
+            region.write_for_test(gib + (1 << 20)),
+            "a page past 1 GiB written"
+        );
+        assert!(!region.grow_for_test(), "no growth past the limit");
+    }
+
     /// Under the exit stress (`MANYTALK_JIT_STRESS=exit`) a full region asks for its flush at
     /// once, as before slice WS-K80: the stress is the flush's test, and `scripts/check.sh`'s
     /// stress lane counts its flushes under a 1M budget.
@@ -1507,6 +1734,9 @@ mod running {
         assert!(region.full());
         assert_eq!(region.payback(), Some(0), "nothing owed");
         assert!(region.flush_wanted(), "the flush asked for at once");
+        // Nor does a stressed region grow (slice WS-K80): its limit is its size.
+        let growing = Region::growing(crate::MIN_BUDGET, 4 * crate::MIN_BUDGET, true).unwrap();
+        assert_eq!(growing.limit(), crate::MIN_BUDGET);
     }
 
     /// A send that ends the run (the review of 038eee19, its test ported): the runtime keeps the

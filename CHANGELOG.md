@@ -21,6 +21,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   line gains the steps counted (`steps`), the lookups and compilations a full region deferred
   (`deferred`), one worker's largest inline-cache array in bytes (`ic_bytes`) and the code budget
   (`budget`).
+- **The JIT's code region grows on its misses, up to `--jit-code-limit`, and flushes dead code at
+  once** (slice WS-K80; the administrator's decision D185; ADR-036 A.4 as amended again). The
+  region reserves its limit's address space — `--jit-code-limit <size>` or
+  `MANYTALK_JIT_CODE_LIMIT`, 1 GiB by default, from 16K to 1024G (on Windows 4095M, the unwind
+  table's 32-bit offsets) — and starts with 64 MiB usable. A full region decides in a world stop
+  with the census of its code: at least half of it dead (methods the collector let go, doits run
+  once) — the flush at once; otherwise, below its limit, the further activations of methods it
+  refused and the recompilations reaching an eighth of its compilations since its last flush — it
+  doubles, nothing moving; otherwise the payback rule above, the decision taken again after a step
+  a byte. The suite no longer flushes (grown once to 128 MiB, 19 480 compilations against 22 612);
+  the size audit's round robin over 300 000 methods grows to 256 MiB without a flush (261 770
+  compilations against 900 164); 150 000 doits flush 5 times at 64 MiB (87 390 compilations
+  against 150 296). On Windows the section is reserved and committed as the region grows, so that
+  its commit charge is the region's size (64 MiB at first, at most the limit and 4 KiB) instead
+  of the whole budget when made; **the Windows half is compiled and reviewed, not yet run on
+  Windows**. `MANYTALK_JIT_CODE_BUDGET` stays a test knob of a fixed size; `MANYTALK_JIT_STATS`
+  gains `grows`, and `MANYTALK_JIT_CENSUS` (measuring) writes the live and dead code at each
+  decision and flush.
 
 ### Fixed
 

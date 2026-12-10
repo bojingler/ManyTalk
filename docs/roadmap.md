@@ -341,8 +341,10 @@ Each is recorded in the documents for the stream that next works there:
 - **The size audit's slices** ([size-sensitivity-audit.md](size-sensitivity-audit.md), section
   9; the administrator, 2026-12-08: test runs are not to be trusted to find size edge cases, and
   applications will add many classes and methods), in D179's order after 0.8.1:
-  - the JIT's budget at size (F9; M or more): today's suite already flushes the 64 MiB once, and
-    past it the JIT runs slower than the interpreter;
+  - the JIT's budget at size (F9): built by slice WS-K80 (the payback rule and the region that
+    grows on its misses up to `--jit-code-limit`, D185), on its branch for the integrator; its
+    Windows half compiled, to be run on Windows; a compacting flush is a candidate follow-up
+    (ADR-036's notes of the slice);
   - loading code at run time (F20; M): 10 000 classes into an application-size image take 137 s;
     with it the live compiler's global lookups, which still scan the table, and its copy of every
     global's name for each compilation (F21; M);

@@ -234,6 +234,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
 | `--gc-frozen-code on\|off` | `on` or `off` | `on` (since slice WS-FC4; D136) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)) | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
 | `--jit on\|off` | `on` or `off` | `on` under the parallel executor (since slice WS-J5a, the candidate of J5's go/no-go; D164 (2)); the reference executor, every command's default, never compiles | `MANYTALK_JIT` | all four and `mcp`, `on` under the parallel executor alone | use | Whether the session runs bytecodes as compiled code between sends, arm64 on macOS and x86-64 on Windows, inside a transaction's attempt too ([the JIT](#the-jit)); `off` the opt-out; beside `--level0` (either form) accepted, and nothing compiled | [ADR-036](adr/ADR-036-jit.md); D164, D167 |
+| `--jit-code-limit <size>` | a size with `K`, `M` or `G` (powers of 1024), from `16K` to `1024G` (on Windows `4095M`) | `1G` | `MANYTALK_JIT_CODE_LIMIT` | all four and `mcp`, with the JIT on | use | The size the JIT's code region grows up to from its first 64 MiB, below `1G` lowering the default and above it raising it; at the limit a full region waits for its payback alone ([the JIT](#the-jit)); beside `MANYTALK_JIT_CODE_BUDGET` the region keeps the budget's fixed size | [ADR-036](adr/ADR-036-jit.md) A.4; D185 |
 | `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once; the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling, and the frozen code region's words, about 16 MiB, above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
 
 ### Executors, seeds and the clock
@@ -642,34 +643,60 @@ x86-64, Linux — it appears only when the session asked for the JIT (`--jit on`
 and the default runs interpreted without a word (D164 (5); slice WS-J5a).
 
 **Its memory.** A session that runs the JIT — every parallel session by default since slice
-WS-J5a — makes its code region before anything runs: `MANYTALK_JIT_CODE_BUDGET` (64 MiB by
-default) of address space and 4 KiB of trampolines. On macOS the pages are committed as code is
-written. On Windows the region is one section backed by the paging file and mapped twice, writable
-and executable, and the section is charged to the commit limit whole when it is made: about 64 MiB
-of commit charge per parallel session, beside the heap's (ADR-034 C.6). `--jit off` (or
-`MANYTALK_JIT=off`) makes no region, nor does a session under either Level 0 form; a smaller `MANYTALK_JIT_CODE_BUDGET` makes a smaller one, at
-the price of more code run interpreted. The code
-lives in one region per process (C.1), shared by the workers — a method is compiled once, by the
-first worker that runs it (A.3) —, under a code budget: **`MANYTALK_JIT_CODE_BUDGET`**, a size
-with `K`, `M` or `G` (powers of 1024) from `16K` to `1G`, `64M` by default (A.4; another value is
-reported on standard error and ignored). Once the budget or the region's table is full, the region
-compiles nothing more — its code runs on, and what it does not hold runs interpreted — until the
-steps the workers have run since its last flush reach sixteen for each byte of its code (the
-payback rule, slice WS-K80): then it is flushed whole in a world stop and methods compile afresh as
-they run. `MANYTALK_JIT_STRESS=exit`, a test setting, makes every entry point of compiled code
+WS-J5a — makes its code region before anything runs: since slice WS-K80 (the administrator's
+decision D185) the address space of its limit, **`--jit-code-limit <size>`** (1 GiB by default),
+and 4 KiB of trampolines, of which the first 64 MiB are usable. On macOS the pages are committed
+as code is written. On Windows the region is one section backed by the paging file and mapped
+twice, writable and executable; since slice WS-K80 the section is reserved and its pages committed
+as the region grows, so that its commit charge is the region's size — 64 MiB at first, at most
+the limit and 4 KiB —, beside the heap's (ADR-034 C.6); until then the section was charged whole
+when it was made, 64 MiB. (The Windows half of the growth is compiled and reviewed, not yet run on
+Windows: the next Windows run checks it.) `--jit off` (or `MANYTALK_JIT=off`) makes no region, nor
+does a session under either Level 0 form. The code lives in one region per process (C.1), shared
+by the workers — a method is compiled once, by the first worker that runs it (A.3). **When the
+region is full** — its size, its table (an entry per 256 bytes) or its inline caches' sites — it
+compiles nothing more: its code runs on, and what it does not hold runs interpreted. Every
+further activation of a method it so refused is a miss — not the first: a doit compiled once shows
+nothing —, and so is a compilation of a method its last flush took away. A full region decides in
+a world stop — at its fill, when its misses since its last flush or growth reach an eighth of the
+compilations since its last flush, and again after each step a byte of its code while it waits —,
+weighing the census of its code: when at least half of it is dead (methods the collector let go,
+doits run once) it is **flushed at once**; otherwise, when below its limit the misses reached
+their share — the working set is larger than the region —, it **doubles**, up to its limit,
+instead of flushing: nothing moves, the code, the table, the inline caches and the frames keep
+their addresses, and the methods it refused compile. Otherwise it waits until the steps the
+workers have run since its last flush reach sixteen for each byte of its code (the payback rule,
+slice WS-K80), and below its limit at least one step a byte while full, so that the misses can
+show whether the working set fits; then it is flushed whole in a world stop and methods compile
+afresh as they run. At the limit the dead code's flush and the payback rule are left. A method
+whose code is larger than the region's whole size grows it at once. The limit's sizes take `K`, `M` or `G`
+(powers of 1024), from `16K` to `1024G` — on Windows to `4095M`, since the unwind table's offsets
+from the region's base are 32 bits —; below `64M` the region starts at the limit and does not
+grow; `MANYTALK_JIT_CODE_LIMIT` stands for the option, which wins; another value of either is a
+usage error, of the variable reported on standard error and ignored. **`MANYTALK_JIT_CODE_BUDGET`**,
+a test knob, gives the region a fixed size that never grows (the limit ignored), from `16K` to
+`1G` (A.4; another value is reported on standard error and ignored): a small budget is the flush's
+test. `MANYTALK_JIT_STRESS=exit`, a test setting, makes every entry point of compiled code
 — every poll and every continuation after a send among them — exit once before it runs (B.1's
-exit stress), and flushes a full region at once; a small budget under it is the flush's test. `MANYTALK_JIT_STATS` names a file (or `1` or `stderr`) to which the command appends,
+exit stress), and flushes a full region at once, never growing it; a small budget under it is the
+flush's test. `MANYTALK_JIT_STATS` names a file (or `1` or `stderr`) to which the command appends,
 as it returns, one line of the JIT's counts — methods compiled and refused, entries, the sends
 made through the interpreter, inline caches filled, flushes, since slice WS-J3b1 the methods
 compiled for attempts, the entries into their code and their stores made through the runtime
 (`attempt_compiled`, `attempt_entries`, `helper_stores`), since slice WS-K80 the steps counted
 (`steps`), the lookups and compilations a full region deferred (`deferred`), the largest
-inline-cache array of one worker in bytes (`ic_bytes`) and the code budget (`budget`),
-exits by cause and, since slice WS-J1c, the collections `MANYTALK_GC_STRESS` forced
+inline-cache array of one worker in bytes (`ic_bytes`), the region's size (`budget`) and its
+growths (`grows`), exits by cause and, since slice WS-J1c, the collections `MANYTALK_GC_STRESS` forced
 (`jit-stats: <the command line>: compiled=… attempt_entries=… exit_step_return=… gc_stress=…`)
 —, a reading beside the measurements (ADR-036 E.5) and what
 `scripts/check.sh`'s JIT gates read to know a run's settings took effect and, since slice
 WS-J3b3, that its attempts ran compiled (`attempt_entries`), nothing a program observes.
+**`MANYTALK_JIT_CENSUS`** (slice WS-K80, measuring only) names a file (or `1` or `stderr`) to
+which a line is appended at each decision of the full region and before each flush of its payback:
+`jit-census: event=… size=… used=… entries=… live_entries=… live_bytes=… dead_bytes=… steps=…
+grows=… flushes=…`, the event the decision (`flush`, `grow`, `wait`) or `payback` — the code bytes
+of compiled methods that still live and of those the collector let go, what the decision weighed
+and what a compacting flush would keep and drop (ADR-036's notes of the slice).
 
 ## 3. Each command's own options
 
@@ -1326,7 +1353,9 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_GC_FROZEN_CODE` | `--gc-frozen-code` | all four sessions and `mcp` | Reported and ignored | ADR-033 H.3 |
 | `MANYTALK_JIT` | `--jit` | all four sessions and `mcp`, under the parallel executor (`off` its opt-out from the default `on`, since slice WS-J5a; ignored under the reference executor) | Reported and ignored | ADR-036 B.1, B.8 |
 | `MANYTALK_JIT_STRESS=exit` | — | all four sessions and `mcp` with the JIT on | Any other value is reported and ignored | ADR-036 B.1 |
-| `MANYTALK_JIT_CODE_BUDGET` | — | all four sessions and `mcp` with the JIT on | Reported and ignored (the default, `64M`) | ADR-036 A.4 |
+| `MANYTALK_JIT_CODE_BUDGET` | — | all four sessions and `mcp` with the JIT on | Reported and ignored (the region then starts at `64M` and grows, slice WS-K80) | ADR-036 A.4 |
+| `MANYTALK_JIT_CODE_LIMIT` | `--jit-code-limit` | all four sessions and `mcp` with the JIT on | Reported and ignored (the default, `1G`) | ADR-036 A.4; D185 |
+| `MANYTALK_JIT_CENSUS` | — | all four sessions and `mcp` with the JIT on | A file it cannot append to: nothing written; unset, no census | ADR-036's notes of slice WS-K80 |
 | `MANYTALK_JIT_STATS` | — | every command | A file it cannot append to is reported on standard error; unset, nothing is collected | ADR-036 E.5 |
 | `MANYTALK_GC_STRESS=N` | — | every session, `build`'s boot included | Reported on standard error and ignored unless a whole number (since slice WS-J1c; before it, ignored unseen) | [development.md](development.md#debugging-and-fault-injection) |
 | `MANYTALK_GC_EAGER=1` | — | all four sessions | Any other value is off | ADR-032 B.4, G.4 |
@@ -1337,9 +1366,9 @@ declares `<expectsBoundaryRejection>`.
 | `SystemRoot` | — | `serve --open` and `mcp --open` on Windows | Unset: `C:\Windows` | ADR-024 B.3 |
 
 The option wins over its variable. `MANYTALK_JIT_STRESS`, `MANYTALK_JIT_CODE_BUDGET`,
-`MANYTALK_JIT_STATS`, `MANYTALK_GC_STRESS`, `MANYTALK_GC_EAGER`, `MANYTALK_LEDGER_WATCH` and
-`MANYTALK_TEST_STEP_BUDGET` are debugging aids and test knobs the shipped binary reads too (the
-first three: [the JIT](#the-jit)):
+`MANYTALK_JIT_STATS`, `MANYTALK_JIT_CENSUS`, `MANYTALK_GC_STRESS`, `MANYTALK_GC_EAGER`,
+`MANYTALK_LEDGER_WATCH` and `MANYTALK_TEST_STEP_BUDGET` are debugging aids and test knobs the
+shipped binary reads too (the first four: [the JIT](#the-jit)):
 `MANYTALK_GC_STRESS=N` collects at every N-th allocation of each worker, in either executor, with a
 full world stop each time (`N=1`: at every allocation), turning a missed root into a prompt failure;
 `MANYTALK_GC_EAGER=1` creates the copy threads with the heap instead of after the first collection

@@ -98,9 +98,15 @@ fn open(mode: Mode, setting: u8) -> Session {
     open_with_budget(mode, setting, mt_jit::REGION_BYTES)
 }
 
-/// [`open`] with the region's code budget (A.4).
+/// [`open`] with the region's code budget (A.4), a size it keeps.
 fn open_with_budget(mode: Mode, setting: u8, budget: usize) -> Session {
-    open_with_registry(mode, setting, budget, registry())
+    open_with_registry(mode, setting, (budget, budget), registry())
+}
+
+/// [`open`] with a region that starts at `size` bytes of code and grows up to `limit` (slice
+/// WS-K80, D185).
+fn open_growing(mode: Mode, setting: u8, size: usize, limit: usize) -> Session {
+    open_with_registry(mode, setting, (size, limit), registry())
 }
 
 /// [`open_with_budget`] with the primitive registry `registry`, whose rows are [`registry`]'s by
@@ -108,7 +114,7 @@ fn open_with_budget(mode: Mode, setting: u8, budget: usize) -> Session {
 fn open_with_registry(
     mode: Mode,
     setting: u8,
-    budget: usize,
+    (size, limit): (usize, usize),
     registry: PrimitiveRegistry,
 ) -> Session {
     let opened =
@@ -129,7 +135,7 @@ fn open_with_registry(
     if setting != JIT_OFF {
         interp
             .world
-            .enable_jit(setting == JIT_STRESS, budget)
+            .enable_jit(setting == JIT_STRESS, size, limit)
             .expect("a code region on this machine");
     }
     Session {
@@ -174,7 +180,7 @@ fn open_pool(workers: u32, setting: u8, registry: PrimitiveRegistry) -> (Session
     let session = open_with_registry(
         Mode::Parallel { workers },
         setting,
-        mt_jit::REGION_BYTES,
+        (mt_jit::REGION_BYTES, mt_jit::REGION_BYTES),
         registry,
     );
     let shared = Arc::clone(session.heap.shared());
@@ -802,6 +808,146 @@ fn a_working_set_past_the_budget_is_not_recompiled_at_every_pass() {
     assert!(
         t.compiled < 200 && t.flushes <= 1 && t.deferred > 0 && t.entries > 0,
         "each block compiled once at most, the rest deferred: {t:?}"
+    );
+    mt_interp::jit::collect_stats(false);
+}
+
+/// A doit whose compiled frames and inline caches live across the region's growths (slice WS-K80):
+/// the doit's method and `Array>>do:` are compiled and on the stack, the send site `f value:`
+/// fills its inline cache with `f`'s code at the first pass, and `blocks` distinct blocks, called
+/// round robin `passes` times, need more code than the region's first size. Its answer.
+fn growing_doit(blocks: usize, passes: usize) -> (String, String) {
+    let mut doit = format!("| blocks f var s | blocks := Array new: {blocks}. ");
+    for k in 1..=blocks {
+        doit.push_str(&format!("blocks at: {k} put: [ :x | x + {k} ]. "));
+    }
+    doit.push_str(&format!(
+        "f := [ :n | n + 1 ]. s := 0. \
+         1 to: {passes} do: [ :pass | blocks do: [ :b | s := f value: (b value: s) ] ]. s"
+    ));
+    let answer = passes * (blocks * (blocks + 1) / 2 + blocks);
+    (doit, answer.to_string())
+}
+
+/// The growth rule's forcing test (slice WS-K80, D185; ADR-036 A.4 as amended), whatever the
+/// image's size: a region that starts at the smallest size and may grow to 64 times it grows
+/// while the doit's compiled frames are live and its inline caches filled — the frames return
+/// into their code, the caches keep hitting the code they hold — instead of flushing; every block
+/// is compiled once, the region never flushed, and the answers are the interpreter's, the doit
+/// run twice. (Many workers: the suite under `--parallel`, ADR-036's notes of the slice.)
+#[test]
+fn the_region_grows_under_live_compiled_frames_and_inline_caches() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let (doit, answer) = growing_doit(200, 20);
+    let mut off = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+    assert_eq!(off.eval(&doit), answer, "the interpreter");
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let mut session = open_growing(
+        Mode::Parallel { workers: 1 },
+        JIT_ON,
+        mt_jit::MIN_BUDGET,
+        64 * mt_jit::MIN_BUDGET,
+    );
+    assert_eq!(session.eval(&doit), answer, "the JIT on");
+    let region = Arc::clone(session.interp.world.jit_region().expect("the region"));
+    let t = mt_interp::jit::take_totals();
+    assert!(
+        region.grows() >= 2 && region.budget() > 2 * mt_jit::MIN_BUDGET,
+        "grown, {} bytes after {} growths: {t:?}",
+        region.budget(),
+        region.grows()
+    );
+    assert_eq!(region.flushes(), 0, "never flushed: {t:?}");
+    assert!(
+        t.compiled < 260 && t.ic_fills > 0 && t.entries > 0,
+        "each block compiled once, the caches filled: {t:?}"
+    );
+    // Again: a new doit, its blocks new methods compiled beside the first run's code.
+    assert_eq!(session.eval(&doit), answer, "again");
+    mt_interp::jit::collect_stats(false);
+}
+
+/// The limit (slice WS-K80, D185; `--jit-code-limit`): the region grows up to it and no further,
+/// then waits under the payback rule alone, the blocks it cannot hold run interpreted, the answer
+/// the interpreter's.
+#[test]
+fn the_region_grows_up_to_its_limit_and_no_further() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let (doit, answer) = growing_doit(200, 20);
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let mut session = open_growing(
+        Mode::Parallel { workers: 1 },
+        JIT_ON,
+        mt_jit::MIN_BUDGET,
+        4 * mt_jit::MIN_BUDGET,
+    );
+    assert_eq!(session.eval(&doit), answer);
+    let region = Arc::clone(session.interp.world.jit_region().expect("the region"));
+    let t = mt_interp::jit::take_totals();
+    assert_eq!(
+        (region.budget(), region.limit(), region.grows()),
+        (4 * mt_jit::MIN_BUDGET, 4 * mt_jit::MIN_BUDGET, 2),
+        "grown twice, to its limit: {t:?}"
+    );
+    assert!(
+        region.full() && t.deferred > 0 && t.flushes <= 1 && t.compiled < 200,
+        "at the limit the payback rule alone: {t:?}"
+    );
+    mt_interp::jit::collect_stats(false);
+}
+
+/// The dead-code rule (slice WS-K80; D185 as the integrator widened it), the residual case of a
+/// doit stream, whatever the image's size: a region of 256K, which may grow to 16 times it (the
+/// hot set below needs about 60K of code, a doit about 6K), fills with doits run once — each a new method, collected once it answered —; then a
+/// small working set called hot finds it full, and its refusals are misses past the growth rule's
+/// share, but the census finds the region's code mostly dead: the region is flushed instead of
+/// grown, and the working set then runs compiled. The answers are the interpreter's.
+#[test]
+fn a_region_full_of_dead_doits_is_flushed_for_a_hot_working_set_instead_of_grown() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let size = 16 * mt_jit::MIN_BUDGET;
+    let mut session = open_growing(Mode::Parallel { workers: 1 }, JIT_ON, size, 16 * size);
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let region = Arc::clone(session.interp.world.jit_region().expect("the region"));
+    let mut k = 0;
+    while !region.full() && k < 2_000 {
+        k += 1;
+        let doit = format!("| var t | t := 0. 1 to: 3 do: [ :i | t := t + (i * {k}) ]. t");
+        assert_eq!(session.eval(&doit), (6 * k).to_string(), "doit {k}");
+    }
+    assert!(region.full(), "the region filled with {k} doits");
+    assert_eq!(
+        session.eval("RuntimeDiagnostics collectGarbage. nil"),
+        "nil"
+    );
+    let filled = mt_interp::jit::take_totals();
+    let (hot, answer) = round_robin(8, 400);
+    assert_eq!(session.eval(&hot), answer, "the hot working set");
+    let t = mt_interp::jit::take_totals();
+    assert_eq!(
+        (region.grows(), region.budget()),
+        (0, size),
+        "flushed, not grown, after {k} doits: {filled:?} then {t:?}"
+    );
+    assert!(
+        region.flushes() >= 1 && t.deferred > 0,
+        "the hot set refused, then the flush: {t:?}"
+    );
+    assert!(
+        t.compiled >= 8 && t.entries > 0,
+        "the hot set compiled after the flush and entered: {t:?}"
     );
     mt_interp::jit::collect_stats(false);
 }

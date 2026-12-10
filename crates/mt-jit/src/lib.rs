@@ -106,7 +106,7 @@ use compile_x64 as templates;
 #[cfg(test)]
 mod tests;
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use mt_core::Oop;
@@ -182,13 +182,64 @@ pub fn exit_steps(cause: u32) -> bool {
     (EXIT_STEP_INSTR..=EXIT_STEP_STORE).contains(&cause)
 }
 
-/// The default code budget (`MANYTALK_JIT_CODE_BUDGET`): 64 MiB of address space (C.1's
-/// judgement), committed by the system as it is touched.
+/// The region's first size (C.1's judgement): 64 MiB of code, committed by the system as it is
+/// touched (on Windows since slice WS-K80 as the region grows); a region of the test knob
+/// `MANYTALK_JIT_CODE_BUDGET` keeps the size it is given.
 pub const REGION_BYTES: usize = 64 << 20;
 /// The smallest code budget a region takes.
 pub const MIN_BUDGET: usize = 16 << 10;
-/// The largest code budget a region takes.
+/// The largest fixed code budget a region takes (`MANYTALK_JIT_CODE_BUDGET`).
 pub const MAX_BUDGET: usize = 1 << 30;
+/// The size a region grows up to by default (slice WS-K80, the administrator's decision D185):
+/// `--jit-code-limit` lowers or raises it.
+pub const DEFAULT_LIMIT: usize = 1 << 30;
+/// The largest limit a region takes (slice WS-K80): on Windows on x86-64 the unwind table's
+/// offsets from the region's base are 32 bits (`RUNTIME_FUNCTION`), so the region with its
+/// trampolines stays below 4 GiB; elsewhere the code table's entry indices, 32 bits and
+/// [`ENTRY_LIMIT`] at most, bound nothing below the address space, and 1 TiB is the reservation
+/// the limit asks of it at most (calls from compiled code to the trampolines and helpers are
+/// absolute on both back ends: no branch range binds).
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub const MAX_LIMIT: usize = (4 << 30) - (1 << 20);
+/// The largest limit a region takes (slice WS-K80): see the Windows arm's.
+#[cfg(not(all(windows, target_arch = "x86_64")))]
+pub const MAX_LIMIT: usize = 1 << 40;
+/// The code table's entries stay below this index (slice WS-K80): the indices above are
+/// `mt-interp`'s "no entry" stamps, a frame's code field holding the region's growth count.
+pub const ENTRY_LIMIT: u32 = 0xFFFF_0000;
+/// The growth rule (slice WS-K80, D185): a full region below its limit doubles instead of
+/// flushing once the misses since its last flush or growth — activations of methods it refused
+/// while full, and compilations of methods its last flush took away — reach the compilations
+/// since the last flush divided by this: the working set is at least an eighth larger than the
+/// region holds.
+pub const GROW_SHARE: u64 = 8;
+/// The observation window (slice WS-K80): a full region below its limit is not flushed before
+/// its workers ran this many steps per byte of its code while it was full, so that the misses can
+/// show whether its working set fits — at 64 MiB about 67 million steps.
+pub const WINDOW_STEPS_PER_BYTE: u64 = 1;
+/// The dead-code rule (slice WS-K80, D185 as the integrator widened it): a full region whose
+/// census finds at least this share of its code dead — the methods the runtime's weak array let
+/// go: edited methods' old code, doits run once — is flushed at once, whatever its payback. The
+/// live part is the smaller half, recompiled in milliseconds (10 MB in about 13 ms), and the next
+/// fill needs as much new code again, so no cycle of flushes follows.
+pub const DEAD_SHARE: usize = 2;
+/// The decision's repetition (slice WS-K80): a full region waiting for its payback takes its
+/// decision again ([`Region::decide`]) once its workers ran this many steps per byte of its code
+/// since the last — at least [`MIN_RECHECK_STEPS`] —, so that code the collector found dead since
+/// is flushed: the census sees dead only what a collection let go, and collections space out as
+/// the heap grows (a doit series' census, ADR-036's notes of the slice).
+pub const RECHECK_STEPS_PER_BYTE: u64 = 1;
+/// The fewest steps between two of a full region's decisions (slice WS-K80): a small region (the
+/// test knob's 16K) would otherwise stop the world every few thousand steps.
+pub const MIN_RECHECK_STEPS: u64 = 1 << 24;
+/// [`Region::stop_wanted`]'s request of the flush.
+const WANT_FLUSH: u8 = 1;
+/// [`Region::stop_wanted`]'s request of the decision with the census (slice WS-K80,
+/// [`Region::decide`]).
+const WANT_DECIDE: u8 = 2;
+/// The misses a worker counts before it adds them to its region's count (under the table's lock,
+/// while the region is full; never on compiled code's path).
+pub(crate) const MISS_BATCH: u64 = 16;
 /// The trampolines' part of the region, never flushed.
 const PREFIX: usize = 4096;
 /// The inline caches' sites a table numbers before it asks for a flush.
@@ -198,8 +249,7 @@ const MAX_SITES: u32 = 1 << 22;
 /// then it compiles nothing more, its code running on and every other method interpreted.
 /// Compiling costs about 1.2 ns a byte of code (the suite's 131 MB in 160 ms, the round robin's
 /// 591 MB in 677 ms, ADR-036's notes of the slice) and a compiled step at least about 0.7 ns, so
-/// sixteen steps a byte keep the compilations that follow a flush below an eighth of the time the
-/// code ran for.
+/// sixteen steps a byte keep a cycle's compilations to about a tenth of its time at most.
 pub const PAYBACK_STEPS_PER_BYTE: u64 = 16;
 /// The steps a worker counts before it adds them to its region's count (one atomic addition per
 /// this many steps, never on compiled code's path).
@@ -282,14 +332,22 @@ pub struct Region {
     helper: usize,
     /// The bytes a flush keeps: the trampolines.
     prefix: usize,
-    /// The code budget, the bytes above them.
-    budget: usize,
+    /// The code budget, the bytes above them: the region's usable size, which grows up to
+    /// `limit` (slice WS-K80). Written under the table's lock and the code's.
+    size: AtomicUsize,
+    /// The size the region grows up to, its reservation's (`size` where it does not grow).
+    limit: usize,
+    /// The region's growths (slice WS-K80): a worker's notes of methods deferred while it was
+    /// full go stale when it moves ([`Jit::sync`]), as `mt-interp`'s "no entry" stamps do.
+    grows: AtomicU32,
     table: Mutex<Table>,
     /// The flush count (A.4, B.10): never 0, a number no other table or flush used.
     flush: AtomicU32,
     /// The publications so far (B.6's generation).
     generation: AtomicU64,
-    flush_wanted: AtomicBool,
+    /// What the region asks of the next turn of `run_jit`, in a world stop: [`WANT_FLUSH`], and
+    /// since slice WS-K80 [`WANT_DECIDE`] — one load tests both.
+    wanted: AtomicU8,
     /// The region or its table is full (A.4): nothing more is compiled until the flush, which the
     /// payback rule times ([`PAYBACK_STEPS_PER_BYTE`]; slice WS-K80). Written under the table's
     /// lock.
@@ -301,8 +359,11 @@ pub struct Region {
     payback: AtomicU64,
     /// `steps` at the last flush (or when the region was made). Written under the table's lock.
     steps_at_flush: AtomicU64,
+    /// The step count at which a full region takes its decision again ([`RECHECK_STEPS_PER_BYTE`];
+    /// slice WS-K80): `u64::MAX` while it is not full or its decision is asked for. Written under
+    /// the table's lock.
+    recheck: AtomicU64,
     flushes: AtomicU64,
-    max_entries: usize,
     stress: bool,
     /// Every worker's flag "executing compiled code", read by the flush.
     workers: Mutex<Vec<Weak<Executing>>>,
@@ -324,6 +385,18 @@ struct Table {
     /// A flush took the table back and waits for the moment no worker executes compiled code to
     /// take the code's space back (compilations wait meanwhile).
     rewind_pending: bool,
+    /// Compilations since the last flush (slice WS-K80: the growth rule's measure).
+    compiled: u64,
+    /// Misses since the last flush or growth (slice WS-K80, [`GROW_SHARE`]): activations of
+    /// methods refused while the region was full, compilations of methods the last flush took.
+    misses: u64,
+    /// The identity hashes of the methods compiled before the last flush, sorted: a compilation
+    /// of one of them is a recompilation, a miss (slice WS-K80). Exact, but for two methods of
+    /// one 32-bit hash.
+    previous: Vec<u32>,
+    /// The system refused the region's growth (on Windows the commit limit): it grows no more
+    /// until the next flush (slice WS-K80).
+    no_growth: bool,
 }
 
 /// An open-addressed index of `(hash, index)` pairs: several entries may share a hash (each
@@ -394,6 +467,8 @@ impl HashIndex {
 struct Entry {
     state: State,
     mode: CodeMode,
+    /// Its method's identity hash (slice WS-K80: the flush keeps the compiled ones'.)
+    hash: u32,
 }
 
 /// What a code-table entry holds.
@@ -459,6 +534,8 @@ struct Compiled {
     sites: u32,
     /// The mode it was compiled for.
     mode: CodeMode,
+    /// Its code's bytes (slice WS-K80: the census, [`Region::census`]).
+    bytes: usize,
 }
 
 /// One inline cache (B.6): a send site's last resolution in one worker, as data — the receiver's
@@ -530,12 +607,29 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Region {
     /// The session's region with its trampolines, its code under `budget` bytes (clamped to
-    /// [`MIN_BUDGET`]..[`MAX_BUDGET`]; `MANYTALK_JIT_CODE_BUDGET`), `stress` compiling B.1's exit
-    /// stress into its code; [`Refused`] where the system gives no executable memory (C.1: the
-    /// session then runs interpreted, with one notice).
+    /// [`MIN_BUDGET`]..[`MAX_BUDGET`]; `MANYTALK_JIT_CODE_BUDGET`), a size it keeps, `stress`
+    /// compiling B.1's exit stress into its code; [`Refused`] where the system gives no executable
+    /// memory (C.1: the session then runs interpreted, with one notice).
     pub fn new(budget: usize, stress: bool) -> Result<Arc<Region>, Refused> {
         let budget = budget.clamp(MIN_BUDGET, MAX_BUDGET);
-        let mut region = CodeRegion::new(PREFIX + budget)?;
+        Region::growing(budget, budget, stress)
+    }
+
+    /// A region that starts at `size` bytes of code and grows up to `limit` (slice WS-K80, D185;
+    /// both clamped to [`MIN_BUDGET`]..[`MAX_LIMIT`], the limit at least the size, the size under
+    /// the exit stress): the limit's
+    /// address space reserved at once, the size usable, the rest made usable as the growth rule
+    /// asks ([`GROW_SHARE`]) — on Windows committed then —, the code never moving.
+    pub fn growing(size: usize, limit: usize, stress: bool) -> Result<Arc<Region>, Refused> {
+        let budget = size.clamp(MIN_BUDGET, MAX_LIMIT);
+        // Under the exit stress the region never grows: the stress is the flush's test, a full
+        // region flushed at once.
+        let limit = if stress {
+            budget
+        } else {
+            limit.clamp(budget, MAX_LIMIT)
+        };
+        let mut region = CodeRegion::reserve(PREFIX + limit, PREFIX + budget)?;
         let prefix = templates::prefix();
         if prefix.bytes.len() > PREFIX {
             return Err(Refused("no room for the trampolines".to_string()));
@@ -553,7 +647,7 @@ impl Region {
         #[cfg(all(windows, target_arch = "x86_64"))]
         let unwind = {
             let at = prefix.bytes.len().next_multiple_of(16);
-            let unwind = compile_x64::unwind_data(at, PREFIX, PREFIX + budget);
+            let unwind = compile_x64::unwind_data(at, PREFIX, PREFIX + limit);
             region
                 .write(at, &unwind.bytes)
                 .and_then(|()| region.write(PREFIX - 1, &[compile_x64::INT3]))
@@ -579,17 +673,19 @@ impl Region {
             exit: base + prefix.exit,
             helper: base + prefix.helper,
             prefix: PREFIX,
-            budget,
+            size: AtomicUsize::new(budget),
+            limit,
+            grows: AtomicU32::new(0),
             table: Mutex::new(Table::default()),
             flush: AtomicU32::new(next_flush_count()),
             generation: AtomicU64::new(0),
-            flush_wanted: AtomicBool::new(false),
+            wanted: AtomicU8::new(0),
             full: AtomicBool::new(false),
             steps: AtomicU64::new(0),
             payback: AtomicU64::new(u64::MAX),
             steps_at_flush: AtomicU64::new(0),
+            recheck: AtomicU64::new(u64::MAX),
             flushes: AtomicU64::new(0),
-            max_entries: (budget / 256).max(64),
             stress,
             workers: Mutex::new(Vec::new()),
         }))
@@ -600,9 +696,26 @@ impl Region {
         lock(&self.code).published()
     }
 
-    /// The code budget: the region's bytes above the trampolines.
+    /// The code budget: the region's usable bytes above the trampolines, its size now (slice
+    /// WS-K80: it grows up to [`limit`](Self::limit)).
     pub fn budget(&self) -> usize {
-        self.budget
+        self.size.load(Ordering::Acquire)
+    }
+
+    /// The size the region grows up to (slice WS-K80): its budget where it does not grow.
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// The region's growths so far (slice WS-K80).
+    pub fn grows(&self) -> u32 {
+        self.grows.load(Ordering::Acquire)
+    }
+
+    /// The entries the table holds at the region's size now: one per 256 bytes of code, at least
+    /// 64, below [`ENTRY_LIMIT`].
+    fn max_entries(&self) -> usize {
+        (self.budget() / 256).clamp(64, ENTRY_LIMIT as usize)
     }
 
     /// Whether code is compiled with the exit stress.
@@ -628,7 +741,26 @@ impl Region {
     /// Whether the region asks for its flush (A.4): it is full and, since slice WS-K80, its code
     /// has paid for itself ([`PAYBACK_STEPS_PER_BYTE`]) — at once under the exit stress.
     pub fn flush_wanted(&self) -> bool {
-        self.flush_wanted.load(Ordering::Relaxed)
+        self.wanted.load(Ordering::Relaxed) & WANT_FLUSH != 0
+    }
+
+    /// Whether the region asks for a world stop at the next turn of `run_jit` (slice WS-K80): its
+    /// flush, or its decision ([`decision_wanted`](Self::decision_wanted)).
+    #[inline]
+    pub fn stop_wanted(&self) -> bool {
+        self.wanted.load(Ordering::Relaxed) != 0
+    }
+
+    /// Whether the region asks for its decision with the census (slice WS-K80,
+    /// [`decide`](Self::decide)): it filled, or below its limit its misses reached the growth
+    /// rule's share.
+    pub fn decision_wanted(&self) -> bool {
+        self.wanted.load(Ordering::Relaxed) & WANT_DECIDE != 0
+    }
+
+    /// Takes the decision's request (slice WS-K80): whether it was there.
+    pub fn take_decision_wanted(&self) -> bool {
+        self.wanted.fetch_and(!WANT_DECIDE, Ordering::Relaxed) & WANT_DECIDE != 0
     }
 
     /// Whether the region or its table is full (A.4): nothing more is compiled until the flush,
@@ -649,36 +781,176 @@ impl Region {
         (at != u64::MAX).then_some(at)
     }
 
-    /// Marks the region full (A.4), under the table's lock (`_table`): the step count at which it
-    /// is flushed fixed — the steps at the last flush and [`PAYBACK_STEPS_PER_BYTE`] for every byte
-    /// of code compiled since, none under the exit stress, whose region flushes at once as before
-    /// slice WS-K80 (`scripts/check.sh`'s stress lane counts its flushes) —, the flush asked for
-    /// when the steps are there already.
+    /// Marks the region full (A.4), under the table's lock: the step count at which it is
+    /// flushed fixed — the steps at the last flush and [`PAYBACK_STEPS_PER_BYTE`] for every byte
+    /// of code compiled since, and below the limit at least [`WINDOW_STEPS_PER_BYTE`] a byte from
+    /// now (the growth rule's observation window); none under the exit stress, whose region
+    /// flushes at once as before slice WS-K80 (`scripts/check.sh`'s stress lane counts its
+    /// flushes) —, its decision asked for (slice WS-K80, [`decide`](Self::decide): the dead-code
+    /// rule, the growth rule), then the payback's test.
     fn mark_full(&self, _table: &mut Table) {
         if !self.full.load(Ordering::Relaxed) {
             let bytes = lock(&self.code).published().saturating_sub(self.prefix) as u64;
-            let owed = if self.stress {
+            let at = if self.stress {
                 0
             } else {
-                bytes.saturating_mul(PAYBACK_STEPS_PER_BYTE)
+                let paid = self
+                    .steps_at_flush
+                    .load(Ordering::Relaxed)
+                    .saturating_add(bytes.saturating_mul(PAYBACK_STEPS_PER_BYTE));
+                if self.budget() < self.limit {
+                    let window = self
+                        .steps
+                        .load(Ordering::Relaxed)
+                        .saturating_add(bytes.saturating_mul(WINDOW_STEPS_PER_BYTE));
+                    paid.max(window)
+                } else {
+                    paid
+                }
             };
-            let at = self
-                .steps_at_flush
-                .load(Ordering::Relaxed)
-                .saturating_add(owed);
             self.payback.store(at, Ordering::Relaxed);
             self.full.store(true, Ordering::Release);
+            if !self.stress {
+                self.ask_decision();
+            }
         }
         self.check_payback();
     }
 
-    /// Asks for the flush when the region is full and its steps reached the payback (under the
-    /// table's lock, which every writer of `full` and `payback` holds).
-    fn check_payback(&self) {
-        if self.full.load(Ordering::Relaxed)
-            && self.steps.load(Ordering::Relaxed) >= self.payback.load(Ordering::Relaxed)
+    /// Asks for the full region's decision at the next turn of `run_jit` (slice WS-K80), under the
+    /// table's lock: its repetition waits until that decision is taken.
+    fn ask_decision(&self) {
+        self.recheck.store(u64::MAX, Ordering::Relaxed);
+        self.wanted.fetch_or(WANT_DECIDE, Ordering::Relaxed);
+    }
+
+    /// The step count at which a full region that decided to wait takes its decision again
+    /// (slice WS-K80, [`RECHECK_STEPS_PER_BYTE`]), under the table's lock.
+    fn schedule_recheck(&self) {
+        let bytes = lock(&self.code).published().saturating_sub(self.prefix) as u64;
+        let after = bytes
+            .saturating_mul(RECHECK_STEPS_PER_BYTE)
+            .max(MIN_RECHECK_STEPS);
+        self.recheck.store(
+            self.steps.load(Ordering::Relaxed).saturating_add(after),
+            Ordering::Relaxed,
+        );
+    }
+
+    /// Whether the misses show that the working set does not fit (the growth rule, slice WS-K80,
+    /// D185), under the table's lock: the region is below its limit, the system has not refused its
+    /// growth since the last flush, and the misses since its last flush or growth reach the
+    /// compilations since its last flush divided by [`GROW_SHARE`].
+    fn misses_show(&self, table: &Table) -> bool {
+        self.budget() < self.limit
+            && !table.no_growth
+            && table.misses.saturating_mul(GROW_SHARE) >= table.compiled.max(1)
+    }
+
+    /// The growth rule's test (slice WS-K80), under the table's lock: a full region whose flush is
+    /// not asked for and whose misses show that its working set does not fit asks for its
+    /// decision ([`decide`](Self::decide)) — which grows it unless its code is mostly dead.
+    fn consider_growth(&self, table: &mut Table) {
+        if self.full.load(Ordering::Relaxed) && !self.flush_wanted() && self.misses_show(table) {
+            self.ask_decision();
+        }
+    }
+
+    /// The full region's decision (slice WS-K80; D185 as the integrator widened it), in the world
+    /// stop that [`decision_wanted`](Self::decision_wanted) asked for, with the census of its code
+    /// (`mt-interp` takes it from the runtime's weak array, which holds still meanwhile):
+    ///
+    /// 1. at least [`DEAD_SHARE`]'s share of its code dead: the flush, at once, whatever the
+    ///    payback ([`flush_wanted`](Self::flush_wanted) then answers `true`, and the caller
+    ///    flushes in the same stop);
+    /// 2. otherwise, the misses showing that its working set does not fit ([`GROW_SHARE`]): it
+    ///    doubles, at most to its limit — on Windows its new pages committed first; a refusal (the
+    ///    commit limit) leaves it full and stops its growth until the next flush. It is no longer
+    ///    full, and every worker's notes of methods it deferred go stale with its growth count.
+    ///    Nothing moves: the code, the table's entries, the inline caches and the frames keep
+    ///    their addresses and indices;
+    /// 3. otherwise it waits for its payback ([`PAYBACK_STEPS_PER_BYTE`]), and takes its decision
+    ///    again after [`RECHECK_STEPS_PER_BYTE`] steps a byte of its code (at least
+    ///    [`MIN_RECHECK_STEPS`]), when the collector may have found more of it dead.
+    ///
+    /// A region no longer full, or whose flush is asked for already, decides nothing more.
+    pub fn decide(&self, census: &Census) -> Decision {
+        let mut table = lock(&self.table);
+        if self.flush_wanted() {
+            return Decision::Flush;
+        }
+        if !self.full.load(Ordering::Relaxed) {
+            return Decision::Wait;
+        }
+        if census.dead_bytes > 0 && census.dead_bytes.saturating_mul(DEAD_SHARE) >= census.used {
+            self.wanted.fetch_or(WANT_FLUSH, Ordering::Relaxed);
+            return Decision::Flush;
+        }
+        if self.misses_show(&table) {
+            if self.grow_to(&mut table, self.budget().saturating_mul(2)) {
+                return Decision::Grow;
+            }
+            table.no_growth = true;
+        }
+        self.schedule_recheck();
+        Decision::Wait
+    }
+
+    /// Grows the region to `size` bytes of code (at most its limit), under the table's lock: on
+    /// Windows its new pages committed first, `false` where the system refuses them or the region
+    /// is that large already. It is no longer full, its payback forgotten, its misses counted
+    /// afresh, its growth count advanced.
+    fn grow_to(&self, table: &mut Table, size: usize) -> bool {
+        let grown = size.min(self.limit);
         {
-            self.flush_wanted.store(true, Ordering::Relaxed);
+            let mut code = lock(&self.code);
+            if grown <= self.budget() || code.commit(self.prefix + grown).is_err() {
+                return false;
+            }
+            self.size.store(grown, Ordering::Release);
+        }
+        table.misses = 0;
+        self.payback.store(u64::MAX, Ordering::Relaxed);
+        self.recheck.store(u64::MAX, Ordering::Relaxed);
+        self.full.store(false, Ordering::Release);
+        self.grows.fetch_add(1, Ordering::AcqRel);
+        true
+    }
+
+    /// Grows the region, doubling, until code of `bytes` fits its whole size (slice WS-K80): a
+    /// method larger than the region can hold empty — the misses could not show it, and flushing
+    /// would free nothing for it —, at most to the limit; whether it now fits.
+    fn grow_to_fit(&self, table: &mut Table, bytes: usize) -> bool {
+        let mut size = self.budget();
+        if bytes <= size {
+            return false;
+        }
+        while size < bytes && size < self.limit {
+            size = size.saturating_mul(2).min(self.limit);
+        }
+        bytes <= size && self.grow_to(table, size)
+    }
+
+    /// Adds `misses` a worker counted while the region was full to the table's (slice WS-K80),
+    /// under its lock, then the growth rule's test (which asks for the decision).
+    fn add_misses(&self, misses: u64) {
+        let mut table = lock(&self.table);
+        table.misses = table.misses.saturating_add(misses);
+        self.consider_growth(&mut table);
+    }
+
+    /// Asks for the flush when the region is full and its steps reached the payback — or, short
+    /// of it, for its decision again when they reached its repetition (slice WS-K80) — under the
+    /// table's lock, which every writer of `full`, `payback` and `recheck` holds.
+    fn check_payback(&self) {
+        if !self.full.load(Ordering::Relaxed) {
+            return;
+        }
+        let steps = self.steps.load(Ordering::Relaxed);
+        if steps >= self.payback.load(Ordering::Relaxed) {
+            self.wanted.fetch_or(WANT_FLUSH, Ordering::Relaxed);
+        } else if steps >= self.recheck.load(Ordering::Relaxed) {
+            self.ask_decision();
         }
     }
 
@@ -700,18 +972,83 @@ impl Region {
     /// Since slice WS-K80 the region is no longer full, and its payback counts from here.
     pub fn flush(&self) {
         let mut table = lock(&self.table);
+        // The growth rule's memory (slice WS-K80): the methods compiled until now, whose next
+        // compilation is a recompilation, a miss.
+        let mut previous: Vec<u32> = table
+            .entries
+            .iter()
+            .filter(|e| matches!(e.state, State::Compiled(_)))
+            .map(|e| e.hash)
+            .collect();
+        previous.sort_unstable();
+        previous.dedup();
+        table.previous = previous;
+        table.compiled = 0;
+        table.misses = 0;
+        table.no_growth = false;
         table.entries.clear();
         table.index = Default::default();
         table.sites = 0;
         table.rewind_pending = true;
         self.flush.store(next_flush_count(), Ordering::SeqCst);
-        self.flush_wanted.store(false, Ordering::Relaxed);
+        self.wanted
+            .fetch_and(!(WANT_FLUSH | WANT_DECIDE), Ordering::Relaxed);
         self.payback.store(u64::MAX, Ordering::Relaxed);
+        self.recheck.store(u64::MAX, Ordering::Relaxed);
         self.full.store(false, Ordering::Release);
         self.steps_at_flush
             .store(self.steps.load(Ordering::Relaxed), Ordering::Relaxed);
         self.flushes.fetch_add(1, Ordering::Relaxed);
         self.try_rewind(&mut table);
+    }
+
+    /// Grows the region as the growth rule would, its code all live (tests only): `false` at its
+    /// limit.
+    #[cfg(test)]
+    pub(crate) fn grow_for_test(&self) -> bool {
+        {
+            let mut table = lock(&self.table);
+            self.full.store(true, Ordering::Release);
+            table.misses = table.compiled.max(1);
+        }
+        let grown = self.decide(&self.census(|_| true)) == Decision::Grow;
+        self.full.store(false, Ordering::Release);
+        self.wanted.fetch_and(!WANT_DECIDE, Ordering::Relaxed);
+        grown
+    }
+
+    /// Writes four bytes at `offset` above the trampolines, unpublished (tests only): whether the
+    /// region's usable part reaches there.
+    #[cfg(test)]
+    pub(crate) fn write_for_test(&self, offset: usize) -> bool {
+        lock(&self.code)
+            .write(self.prefix + offset, &[0; 4])
+            .is_ok()
+    }
+
+    /// The census of the region's code (slice WS-K80; [`decide`](Self::decide)'s input, and a
+    /// compacting flush's case): its compiled entries' code bytes whose method `live` answers
+    /// live — the runtime's weak array still holds it — and dead, and the live entries. The
+    /// caller holds the world stopped, so that the weak array's slots do not change meanwhile.
+    pub fn census(&self, live: impl Fn(u32) -> bool) -> Census {
+        let table = lock(&self.table);
+        let mut census = Census {
+            size: self.budget(),
+            used: lock(&self.code).published().saturating_sub(self.prefix),
+            entries: table.entries.len(),
+            ..Census::default()
+        };
+        for (i, e) in table.entries.iter().enumerate() {
+            if let State::Compiled(record) = &e.state {
+                if live(i as u32) {
+                    census.live_bytes += record.bytes;
+                    census.live_entries += 1;
+                } else {
+                    census.dead_bytes += record.bytes;
+                }
+            }
+        }
+        census
     }
 
     /// Takes the code's space back after a flush once no worker executes compiled code; `false`
@@ -749,10 +1086,54 @@ impl Region {
     fn append(&self, bytes: &[u8]) -> Option<usize> {
         let mut code = lock(&self.code);
         let at = code.published().next_multiple_of(16);
+        // The region's size now (slice WS-K80): the usable part may run a page further.
+        if at + bytes.len() > self.prefix + self.budget() {
+            return None;
+        }
         code.write(at, bytes).ok()?;
         code.publish(at + bytes.len()).ok()?;
         Some(code.base() + at)
     }
+}
+
+/// What a full region's [`decide`](Region::decide) chose (slice WS-K80).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    /// Its flush, at once: its code mostly dead ([`DEAD_SHARE`]), or the flush asked for already.
+    Flush,
+    /// It grew: its misses showed that its working set does not fit ([`GROW_SHARE`]).
+    Grow,
+    /// It waits for its payback ([`PAYBACK_STEPS_PER_BYTE`]), or is no longer full.
+    Wait,
+}
+
+impl Decision {
+    /// The decision's name in a census line (`mt-interp`'s `MANYTALK_JIT_CENSUS`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Decision::Flush => "flush",
+            Decision::Grow => "grow",
+            Decision::Wait => "wait",
+        }
+    }
+}
+
+/// The region's code by whether its method lives (slice WS-K80, [`Region::census`]): what the
+/// dead-code rule weighs, and what a compacting flush would keep and drop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Census {
+    /// The region's size.
+    pub size: usize,
+    /// The bytes published above the trampolines (the code's, with its alignment).
+    pub used: usize,
+    /// The table's entries.
+    pub entries: usize,
+    /// The compiled entries whose method lives.
+    pub live_entries: usize,
+    /// Their code's bytes.
+    pub live_bytes: usize,
+    /// The code's bytes of compiled entries whose method the weak array let go.
+    pub dead_bytes: usize,
 }
 
 impl std::fmt::Debug for Region {
@@ -994,8 +1375,11 @@ pub struct Stats {
     /// The largest inline-cache array of a worker, in bytes (sites × 32; slice WS-K80): merged by
     /// the maximum, not the sum.
     pub ic_bytes: u64,
-    /// The region's code budget, in bytes (slice WS-K80): merged by the maximum.
+    /// The region's code budget, in bytes (slice WS-K80): its size when last read, merged by the
+    /// maximum.
     pub budget: u64,
+    /// The region's growths (slice WS-K80): merged by the maximum.
+    pub grows: u64,
 }
 
 impl Stats {
@@ -1024,6 +1408,7 @@ impl Stats {
         self.deferred += other.deferred;
         self.ic_bytes = self.ic_bytes.max(other.ic_bytes);
         self.budget = self.budget.max(other.budget);
+        self.grows = self.grows.max(other.grows);
     }
 
     /// The exits of every cause.
@@ -1037,7 +1422,7 @@ impl Stats {
             "compiled={} refused={} bytecode_bytes={} code_bytes={} compile_ns={} entries={} \
              not_entered={} interpreted={} helper_sends={} entered={} ic_fills={} mirrored={} \
              flushes={} attempt_compiled={} attempt_entries={} helper_stores={} steps={} \
-             deferred={} ic_bytes={} budget={}",
+             deferred={} ic_bytes={} budget={} grows={}",
             self.compiled,
             self.refused,
             self.bytecode_bytes,
@@ -1058,6 +1443,7 @@ impl Stats {
             self.deferred,
             self.ic_bytes,
             self.budget,
+            self.grows,
         );
         for (name, n) in EXIT_NAMES.iter().zip(self.exits.iter()).skip(1) {
             s.push_str(&format!(" exit_{name}={n}"));
@@ -1112,10 +1498,17 @@ pub struct Jit {
     stats: Stats,
     /// Steps counted since the last addition to the region's count ([`Jit::count_steps`]).
     steps_pending: u64,
-    /// The entries this worker found refused, or uncompiled while the region was full, one bit
-    /// an index (slice WS-K80): answered [`Mirror::Refused`] without the table's lock until the
-    /// flush count moves.
+    /// The entries this worker found refused for good, one bit an index (slice WS-K80): answered
+    /// [`Mirror::Refused`] without the table's lock until the flush count moves.
     skip: Vec<u64>,
+    /// The entries this worker found uncompiled while the region was full, one bit an index:
+    /// answered [`Mirror::Refused`] without the table's lock, each a miss, until the flush or
+    /// growth count moves.
+    wait: Vec<u64>,
+    /// The region's growth count this worker's notes belong to (slice WS-K80).
+    grows: u32,
+    /// Misses counted since the last addition to the region's ([`MISS_BATCH`]).
+    misses_pending: u64,
 }
 
 impl std::fmt::Debug for Jit {
@@ -1131,6 +1524,7 @@ impl Jit {
     /// A worker's JIT over the session's region.
     pub fn new(region: Arc<Region>) -> Jit {
         let executing = Arc::new(Executing::default());
+        let region_grows = region.grows();
         lock(&region.workers).push(Arc::downgrade(&executing));
         Jit {
             flush: region.flush_count(),
@@ -1147,6 +1541,9 @@ impl Jit {
             stats: Stats::default(),
             steps_pending: 0,
             skip: Vec::new(),
+            wait: Vec::new(),
+            grows: region_grows,
+            misses_pending: 0,
         }
     }
 
@@ -1197,7 +1594,37 @@ impl Jit {
             self.local = Default::default();
             self.ic.clear();
             self.skip.clear();
+            self.wait.clear();
             self.flush = flush;
+        }
+        // A growth (slice WS-K80) moves no code: the mirror, the continuations and the inline
+        // caches stay; the notes of methods deferred while the region was full go, so that they
+        // compile now.
+        let grows = self.region.grows();
+        if grows != self.grows {
+            self.local = Default::default();
+            self.wait.clear();
+            self.grows = grows;
+        }
+    }
+
+    /// The region's growth count this worker follows (slice WS-K80; call [`sync`](Self::sync)
+    /// first): `mt-interp`'s "no entry" stamp carries it, so that a growth makes the stamp stale.
+    pub fn grows(&self) -> u32 {
+        self.grows
+    }
+
+    /// Counts a miss (slice WS-K80): an activation of a method the full region refused before on
+    /// this worker — its note or bit found —, added to the region's count every [`MISS_BATCH`].
+    /// A first refusal is no miss: a method activated once (a doit, each compiled once) shows
+    /// nothing of a working set that does not fit, and growing for a stream of them would fill
+    /// the region with dead code (the census of ADR-036's notes of the slice).
+    fn count_miss(&mut self) {
+        self.stats.deferred += 1;
+        self.misses_pending += 1;
+        if self.misses_pending >= MISS_BATCH {
+            self.region
+                .add_misses(std::mem::take(&mut self.misses_pending));
         }
     }
 
@@ -1206,7 +1633,8 @@ impl Jit {
     /// steps (`STEP_BATCH`): the payback rule's clock ([`PAYBACK_STEPS_PER_BYTE`]).
     pub fn count_steps(&mut self, steps: u64) {
         self.stats.steps += steps;
-        self.stats.budget = self.region.budget as u64;
+        self.stats.budget = self.region.budget() as u64;
+        self.stats.grows = u64::from(self.region.grows());
         self.steps_pending += steps;
         if self.steps_pending >= STEP_BATCH {
             self.region
@@ -1214,20 +1642,31 @@ impl Jit {
         }
     }
 
-    /// Whether this worker noted entry `idx` refused or deferred under its flush count.
-    fn skipped(&self, idx: u32) -> bool {
-        self.skip
-            .get(idx as usize / 64)
+    /// Whether bit `idx` of `bits` is set.
+    fn bit(bits: &[u64], idx: u32) -> bool {
+        bits.get(idx as usize / 64)
             .is_some_and(|w| w & (1 << (idx % 64)) != 0)
     }
 
-    /// Notes entry `idx` refused or deferred under this worker's flush count.
-    fn note_skip(&mut self, idx: u32) {
+    /// Sets bit `idx` of `bits`.
+    fn set_bit(bits: &mut Vec<u64>, idx: u32) {
         let w = idx as usize / 64;
-        if self.skip.len() <= w {
-            self.skip.resize(w + 1, 0);
+        if bits.len() <= w {
+            bits.resize(w + 1, 0);
         }
-        self.skip[w] |= 1 << (idx % 64);
+        bits[w] |= 1 << (idx % 64);
+    }
+
+    /// Notes entry `idx` refused for good under this worker's flush count.
+    fn note_skip(&mut self, idx: u32) {
+        Jit::set_bit(&mut self.skip, idx);
+    }
+
+    /// Notes entry `idx` deferred while the region is full (slice WS-K80): a miss at each later
+    /// activation, until the flush or growth count moves.
+    fn note_wait(&mut self, idx: u32) {
+        Jit::set_bit(&mut self.wait, idx);
+        self.stats.deferred += 1;
     }
 
     /// A quantum's start (B.6): [`sync`](Self::sync), and an `isb` before the next jump into
@@ -1263,7 +1702,7 @@ impl Jit {
         // answers at once, without the table's lock, until the flush count moves; an entry of
         // another method of the same hash is found above first.
         if self.local[m].find(hash, &|i| i == ABSENT).is_some() {
-            self.stats.deferred += 1;
+            self.count_miss();
             return Lookup::Full;
         }
         let region = Arc::clone(&self.region);
@@ -1282,9 +1721,11 @@ impl Jit {
         if table.rewind_pending && !region.try_rewind(&mut table) {
             return Lookup::Full;
         }
-        // Full, until the payback's flush (slice WS-K80): no entry added, the hash noted.
-        if region.full.load(Ordering::Relaxed) || table.entries.len() >= region.max_entries {
+        // Full, until the payback's flush or a growth (slice WS-K80): no entry added, the hash
+        // noted, a miss.
+        if region.full.load(Ordering::Relaxed) || table.entries.len() >= region.max_entries() {
             region.mark_full(&mut table);
+            drop(table);
             self.local[m].insert(hash, ABSENT);
             self.stats.deferred += 1;
             return Lookup::Full;
@@ -1298,6 +1739,7 @@ impl Jit {
         table.entries.push(Entry {
             state: State::Uncompiled,
             mode,
+            hash,
         });
         table.index[m].insert(hash, idx);
         self.local[m].insert(hash, idx);
@@ -1318,9 +1760,13 @@ impl Jit {
         if self.mirror.get(idx as usize).is_some_and(Option::is_some) {
             return Mirror::Compiled;
         }
-        // Refused, or deferred while the region waits for its payback (slice WS-K80): noted once
-        // under this flush count, answered without the table's lock.
-        if self.skipped(idx) {
+        // Refused, or deferred while the region is full (slice WS-K80): noted once under this
+        // flush count (and growth count), answered without the table's lock.
+        if Jit::bit(&self.skip, idx) {
+            return Mirror::Refused;
+        }
+        if Jit::bit(&self.wait, idx) {
+            self.count_miss();
             return Mirror::Refused;
         }
         let region = Arc::clone(&self.region);
@@ -1340,8 +1786,7 @@ impl Jit {
             // Nothing is compiled while the region is full (slice WS-K80): the method runs
             // interpreted until the flush.
             Some(State::Uncompiled) if full => {
-                self.stats.deferred += 1;
-                self.note_skip(idx);
+                self.note_wait(idx);
                 Mirror::Refused
             }
             Some(State::Uncompiled) => Mirror::Uncompiled,
@@ -1428,8 +1873,7 @@ impl Jit {
         // noted so that this worker asks no more until the flush count moves.
         if region.full.load(Ordering::Relaxed) {
             drop(table);
-            self.stats.deferred += 1;
-            self.note_skip(idx);
+            self.note_wait(idx);
             return Err(CompileError::RegionFull);
         }
         let started = std::time::Instant::now();
@@ -1455,20 +1899,26 @@ impl Jit {
         let nsites = u32::try_from(out.conts.len()).unwrap_or(u32::MAX);
         let Some(end) = sites.checked_add(nsites).filter(|&end| end <= MAX_SITES) else {
             region.mark_full(&mut table);
-            self.stats.deferred += 1;
-            self.note_skip(idx);
+            drop(table);
+            self.note_wait(idx);
             return Err(CompileError::RegionFull);
         };
-        // Code larger than the whole budget would ask for a flush at every look: refused for good.
-        if out.bytes.len() > region.budget {
+        // Code larger than the region can ever be would ask for a flush at every look: refused
+        // for good.
+        if out.bytes.len() > region.limit {
             self.stats.refused += 1;
             table.entries[idx as usize].state = State::Refused;
             return Err(CompileError::RegionFull);
         }
-        let Some(base) = region.append(&out.bytes) else {
+        let mut appended = region.append(&out.bytes);
+        // Code larger than the region's whole size grows it at once (slice WS-K80).
+        if appended.is_none() && region.grow_to_fit(&mut table, out.bytes.len()) {
+            appended = region.append(&out.bytes);
+        }
+        let Some(base) = appended else {
             region.mark_full(&mut table);
-            self.stats.deferred += 1;
-            self.note_skip(idx);
+            drop(table);
+            self.note_wait(idx);
             return Err(CompileError::RegionFull);
         };
         let generation = region.generation.fetch_add(1, Ordering::AcqRel) + 1;
@@ -1505,9 +1955,18 @@ impl Jit {
             generation,
             sites,
             mode,
+            bytes: out.bytes.len(),
         });
-        table.entries[idx as usize].state = State::Compiled(Arc::clone(&record));
+        let entry = &mut table.entries[idx as usize];
+        entry.state = State::Compiled(Arc::clone(&record));
+        let hash = entry.hash;
         table.sites = end;
+        // The growth rule's measure (slice WS-K80): a compilation, a miss when the last flush took
+        // the method's code.
+        table.compiled += 1;
+        if table.previous.binary_search(&hash).is_ok() {
+            table.misses += 1;
+        }
         drop(table);
         self.stats.compiled += 1;
         if mode == CodeMode::InAttempt {
