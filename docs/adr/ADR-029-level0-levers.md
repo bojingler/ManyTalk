@@ -1687,7 +1687,9 @@ predictor's generation that far behind, as an idle worker's may be) neither read
 `teach` drops a publication of a generation `LESSON_CLEAR_PERIOD` or more behind the table's,
 which a clear may have run since and whose word would keep its stamp past the next clear, and
 `lesson` answers no lesson for one. A reset that passes that point between the check and the write
-takes the word back after it. Only a publication stopped twice — between its check and its write
+takes the word back after it (a release fence orders the clear's stores after the new
+generation, so that a publisher whose compare-and-swap read a cleared word reads that generation
+after its own fence). Only a publication stopped twice — between its check and its write
 while the generation passes a clear, then between its write and taking it back for most of 2^14
 resets — could still be read under the generation 2^15 later: a wrong lesson, advice. The method cache's 2 048 summary bytes are still
 cleared at each reset. The send's path is unchanged: a lookup compares the stamp where it tested the
@@ -1708,7 +1710,9 @@ flag, and the countdown reads the predictor's stamp beside the record.
   `a_reset_racing_with_publishers_and_readers_makes_no_lesson_up` (the review's): a reset thread
   passing four clears or more while four publishers — one current, three 2^14 - 1, 2^14 and 2^15
   generations behind — and two readers run; every lesson read is its key's and of the reader's
-  generation, told apart from one 2^15 away by the run it carries.
+  generation, told apart from one 2^15 away by the run it carries. A read during which 2^14
+  resets or more went by, the documented window, gets no verdict; with the drop disabled the test
+  fails at every run.
 - `a_countdown_finds_its_record_past_65_535_through_the_widened_slot` (`level0`'s unit tests).
 - `the_sessions_predictor_tables_follow_the_images_methods` (`tests/level0.rs`): today's image
   above the floor, the count equal to `ImageView`'s, two sessions the same sizes.

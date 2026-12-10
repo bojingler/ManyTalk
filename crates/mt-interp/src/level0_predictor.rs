@@ -896,6 +896,10 @@ impl SharedLessons {
         if generation.is_multiple_of(LESSON_CLEAR_PERIOD)
             && let Some(words) = self.words.get()
         {
+            // The new generation before the clear's stores, by the memory model: a publisher
+            // whose compare-and-swap reads a cleared word and then fences (`teach`) reads the new
+            // generation too. Once in LESSON_CLEAR_PERIOD resets.
+            std::sync::atomic::fence(Ordering::Release);
             for word in &**words {
                 word.store(0, Ordering::Relaxed);
             }
@@ -1934,7 +1938,10 @@ mod tests {
                         for &(i, key) in keys {
                             let generation = table.generation();
                             let read = table.lesson(key, generation);
-                            if read.is_empty() {
+                            // A reader stopped inside `lesson` while 2^14 resets or more went by
+                            // is the window `teach` documents: no verdict on its read.
+                            let behind = table.generation() - generation;
+                            if read.is_empty() || behind >= LESSON_CLEAR_PERIOD {
                                 continue;
                             }
                             assert_eq!(read.k, exponent(i), "key {i}: another key's lesson");
