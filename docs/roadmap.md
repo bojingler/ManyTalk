@@ -10,9 +10,10 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.8.1** (2026-12-09), a patch release of the 0.8 series (D181), is the current release
-once both release gates pass and the administrator accepts it; 0.8.0 (2026-12-07) was the JIT's
-release (D173). The 0.8 series is the one supported series (D45).
+**ManyTalk 0.8.1** (2026-12-09), a patch release of the 0.8 series (D181), is the current release:
+both release gates passed on its tag's commit but for the items D182 and D183 waived, and the
+administrator accepted it (D184; [conformance.md](conformance.md), "At 0.8.1's cut"); 0.8.0
+(2026-12-07) was the JIT's release (D173). The 0.8 series is the one supported series (D45).
 - **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 1,
   bytecode 2, runtime layout 10.
 - **The JIT** ([ADR-036](adr/ADR-036-jit.md)): on by default wherever the parallel executor runs
@@ -225,6 +226,31 @@ release (D173). The 0.8 series is the one supported series (D45).
   times and rates, 32 read above 1.05 of 0.8.0's at both layouts, reported; main's JIT-off arm was
   not read.
 
+**On main since 0.8.1** (the CHANGELOG's `[Unreleased]` has each): the size audit's slices that
+D179 ordered after 0.8.1, and two test fixes from 0.8.1's release gate.
+- **The JIT's code region grows on its misses** (WS-K80; F9; D185): it starts at 64 MiB and doubles,
+  nothing moving, when activations of refused methods and recompilations show that the working set
+  does not fit, up to `--jit-code-limit` (1 GiB by default); a full region decides by a census of
+  its live and dead code whether to flush now, grow, or flush once its code has paid for itself.
+  Today's suite grows once to 128 MiB and no longer flushes; at a 16 KiB budget it takes 73 s with
+  no error where it took 1 121 s with 47 timeouts. The Windows half and the x86-64 back end's growth
+  are compiled, not yet run.
+- **Loading classes at run time stays linear** (WS-K81; F20's classes, F21): a class's subclasses
+  are appended into an Array with spare room, the global's insertion is one search, and the live
+  compiler looks a global up by name. 10 000 classes load in 23 s where they took 62 s, and in the
+  application-size image in 62 s where they took 256 s; Symbol interning (F8) is now three quarters
+  of what remains there.
+- **Level 0's predictor tables follow the image's size** (WS-K82; F3 to F5): sized from the image's
+  method count when the session opens, the shared lessons in two-way sets, the reset O(1) by stamps;
+  the suite's evictions fall from about 5 800 to 324, every outcome as before.
+- **The suite under varied salts** (WS-K83; slice 10): 128 salts with the JIT off and 64 with it on
+  found one test that passed by a lucky hash order, now fixed, and no runtime defect;
+  `tools/size_sweep.py --rerun` is the form a release gate can run.
+- **The test runner's knock-ons** (WS-K79): a turn a passing test left queued behind its actor's
+  init turn is a leftover and a knock-on suspect, an actor's turns one entry in the report; the
+  failure of 0.8.1's first check after its release came from it. The region retirement's count no
+  longer overflows in a debug build beside a forced batch.
+
 The [README](../README.md) gives the status in short, a line per release.
 
 ## What comes next
@@ -341,20 +367,35 @@ Each is recorded in the documents for the stream that next works there:
 - **The size audit's slices** ([size-sensitivity-audit.md](size-sensitivity-audit.md), section
   9; the administrator, 2026-12-08: test runs are not to be trusted to find size edge cases, and
   applications will add many classes and methods), in D179's order after 0.8.1:
-  - the JIT's budget at size (F9): built by slice WS-K80 (the payback rule and the region that
-    grows on its misses up to `--jit-code-limit`, D185), on its branch for the integrator; its
-    Windows half compiled, to be run on Windows; a compacting flush is a candidate follow-up
-    (ADR-036's notes of the slice);
   - loading methods at run time (F20's rest): a method's installation still scans its class's
     selectors, which goes with the hashed method dictionaries below; the classes' half and the live
     compiler's global lookups (F21) were WS-K81's, after which Symbol interning is most of what a
     class's load costs at application size;
   - the selector index kept from the change notifications (F16's second half; M), so that no
     walk ends inexact after `walkAttempts`;
-  - Level 0's tables sized from the image (F3 to F5; M);
-  - the suite under varied salts (S), for tests that pass by a lucky identity order;
-  - at the 0.9 boundary, each with its ADR: Symbol interning (F8; L, image format) and the method
-    cache with hashed method dictionaries (F6; L, object layout and image format).
+  - at the 0.9 boundary, each with its ADR: Symbol interning (F8; L, image format; three quarters
+    of a class's load at application size since WS-K81) and the method cache with hashed method
+    dictionaries (F6; L, object layout and image format).
+- **The JIT's growing region, what remains** (WS-K80; D185; ADR-036's notes of the slice):
+  - its Windows half — the section committed as the region grows, the 4 095 MiB ceiling of the
+    unwind table — and the x86-64 back end's growth are compiled and read, not run: the next
+    Windows run takes the growth tests and the suite with the JIT on;
+  - a grown region keeps its pages after a flush (resident on macOS, committed on Windows), and
+    each worker's inline-cache array grows with the code, about 32 MiB at 1 GiB: giving the pages
+    back is planned in the notes, not built;
+  - a stale census (the dead code a collection has not yet freed) can let a region grow where a
+    flush would have done, bounded by the limit;
+  - a compacting flush: on the slice's census no run gains more than about 33 ms a flush (the
+    suite's code 0.3 % dead, a doit stream's up to 84 %), so none is planned unless the
+    administrator asks for one (D185); the notes list what moving compiled code would have to fix
+    up.
+- **Level 0's tables at run time** (WS-K82): sized when the session opens, so an application
+  loaded into the image later keeps the start-time sizes; growing them on evictions is the option
+  left.
+- **`ActorReclamationTest>>testFarMoreActorsThanTheCapacitySpawnAndCloseInOneSession` under load**
+  (WS-K83's sweep): 50 to 90 ms on a quiet machine, 2 to 8 s beside other builds' tests, against
+  its 10 s limit; it timed out at four salts in one loaded window and passed alone. A bounded look
+  (D75) at what it waits for.
 - **A global the runtime looks up by name** (found by WS-K76's review; 0.8.1's known limits):
   rebinding one, `Smalltalk at: #TransactionEffectError put: 3` say, stops the VM at its next use
   with a fatal error. The runtime's well-known classes want a binding of their own, or a refusal
