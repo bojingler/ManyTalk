@@ -343,9 +343,10 @@ Each is recorded in the documents for the stream that next works there:
   applications will add many classes and methods), in D179's order after 0.8.1:
   - the JIT's budget at size (F9; M or more): today's suite already flushes the 64 MiB once, and
     past it the JIT runs slower than the interpreter;
-  - loading code at run time (F20; M): 10 000 classes into an application-size image take 137 s;
-    with it the live compiler's global lookups, which still scan the table, and its copy of every
-    global's name for each compilation (F21; M);
+  - loading methods at run time (F20's rest): a method's installation still scans its class's
+    selectors, which goes with the hashed method dictionaries below; the classes' half and the live
+    compiler's global lookups (F21) were WS-K81's, after which Symbol interning is most of what a
+    class's load costs at application size;
   - the selector index kept from the change notifications (F16's second half; M), so that no
     walk ends inexact after `walkAttempts`;
   - Level 0's tables sized from the image (F3 to F5; M);

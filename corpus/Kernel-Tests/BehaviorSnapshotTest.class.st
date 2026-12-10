@@ -1,16 +1,18 @@
 "The reflective snapshot primitives read one published version (ADR-021 L.12 and ADR-011's
 amendment; spec §28.1, §28.3; slice WS-A11.1). Behavior >> methodDictionary copies the published
 selectors and methods pairwise into one runtime Array before its first send and builds the
-IdentityDictionary from that copy alone, and Behavior >> subclasses copies the one SUBCLASSES Array
-it took a reference of, so a snapshot taken while another process installs and removes methods, or
-defines and binds subclasses, is internally consistent: every selector's method answers that
-selector and belongs to the class, the size is the count of the entries, no entry is nil, and a
-subclass list holds classes of the receiver only and never shrinks. Under the parallel executor
-(manytalk test --parallel, the soak of docs/conformance.md) the writer and the readers run on
-several workers at once; under the reference executor they interleave by the seed. Every run defines
-fresh classes (an identity hash in their names), so a soak exercises new ones at every seed. The
-patterns live on the class side so that the spawned blocks capture a class and Integers only, never
-the test case, which is process-owned."
+IdentityDictionary from that copy alone, and Behavior >> subclasses copies the counted entries of
+the one SUBCLASSES Array it took a reference of (since slice WS-K81 an Array with spare room,
+appended in place under the world stop and doubled when full), so a snapshot taken while other
+processes install and remove methods, or define and bind subclasses, is internally consistent: every
+selector's method answers that selector and belongs to the class, the size is the count of the
+entries, no entry is nil, and a subclass list holds classes of the receiver only and never shrinks;
+writers appending to one superclass at once link every class once, each writer's in its own order.
+Under the parallel executor (manytalk test --parallel, the soak of docs/conformance.md) the writer
+and the readers run on several workers at once; under the reference executor they interleave by the
+seed. Every run defines fresh classes (an identity hash in their names), so a soak exercises new
+ones at every seed. The patterns live on the class side so that the spawned blocks capture a class
+and Integers only, never the test case, which is process-owned."
 Class {
 	#name : #BehaviorSnapshotTest,
 	#superclass : #TestCase,
@@ -85,13 +87,26 @@ BehaviorSnapshotTest class >> inconsistenciesOf: count methodsOf: aClass over: s
 { #category : #patterns }
 BehaviorSnapshotTest class >> define: count subclassesOf: aClass named: aPrefix [
 	"The writer: defines, seals and binds count subclasses of aClass one after the other, each
-	the publication of a longer SUBCLASSES Array under the world stop (ADR-021 C.3). Answers
-	count."
+	an append to aClass's SUBCLASSES under the world stop (ADR-021 C.3) — into its spare room, or
+	into an Array of twice the count prepared outside the stop when it is full (slice WS-K81).
+	Answers count."
 	1 to: count do: [ :i | | subclass |
 		subclass := Behavior primDefine: { #name -> (aPrefix , i printString) asSymbol. #superclass -> aClass }.
 		subclass privateSealDefined.
 		subclass primBind ].
 	^ count
+]
+
+{ #category : #support }
+BehaviorSnapshotTest class >> names: count prefixed: aString [
+	"The names define:subclassesOf:named: gives, in its order, as Strings."
+	^ (1 to: count) asArray collect: [ :i | aString , i printString ]
+]
+
+{ #category : #support }
+BehaviorSnapshotTest class >> namesIn: aList prefixed: aString [
+	"The names of aList's classes that begin with aString, in aList's order, as Strings."
+	^ (aList collect: [ :each | each name asString ]) select: [ :name | name beginsWith: aString ]
 ]
 
 { #category : #patterns }
@@ -143,4 +158,27 @@ BehaviorSnapshotTest >> testSubclassSnapshotsStayConsistentUnderDefinitions [
 	self assert: 24 equals: parent subclasses size.
 	self assert: (parent subclasses allSatisfy: [ :each | each superclass == parent ]).
 	self assert: 24 equals: (Smalltalk allClasses count: [ :each | each superclass == parent ])
+]
+
+{ #category : #tests }
+BehaviorSnapshotTest >> testSubclassesAppendedByWritersAtOnceAreEachLinkedOnce [
+	"Slice WS-K81 (the size audit's F20): four writers define and bind twelve subclasses each of one
+	fresh class at once, while two readers snapshot its subclasses. Each append goes into the spare
+	room under the world stop, or into an Array of twice the count prepared outside it — prepared
+	again when another writer filled the room meanwhile —, so every class is linked once, on both
+	sides, each writer's classes in the order it bound them, and every snapshot is consistent."
+	| parent writers readers list |
+	parent := self class freshClassNamed: 'SnapshotShared'.
+	writers := (1 to: 4) collect: [ :k |
+		[ BehaviorSnapshotTest define: 12 subclassesOf: parent named: parent name , 'W' , k printString , 'x' ] future ].
+	readers := (1 to: 2) collect: [ :k | [ BehaviorSnapshotTest inconsistentSubclassListsOf: parent over: 100 ] future ].
+	writers do: [ :each | self assert: 12 equals: each value ].
+	readers do: [ :each | self assert: 0 equals: each value ].
+	list := parent subclasses.
+	self assert: 48 equals: list size.
+	self assert: (list allSatisfy: [ :each | (list occurrencesOf: each) = 1 and: [ each superclass == parent ] ]).
+	self assert: (list collect: [ :each | each class ]) equals: parent class subclasses.
+	1 to: 4 do: [ :k | | prefix |
+		prefix := parent name , 'W' , k printString , 'x'.
+		self assert: (self class names: 12 prefixed: prefix) equals: (self class namesIn: list prefixed: prefix) ]
 ]

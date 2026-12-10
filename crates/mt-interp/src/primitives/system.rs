@@ -296,17 +296,20 @@ fn insert_global_under_stop(
             return Ok(false);
         };
         for i in 0..size {
-            let (k, b) = (rt_slot(stop, keys, i)?, rt_slot(stop, bindings, i)?);
-            rt_set_slot(stop, larger_keys, i, k)?;
-            rt_set_slot(stop, larger_bindings, i, b)?;
+            let (k, b) = (stop.slot(keys, i), stop.slot(bindings, i));
+            stop.set_slot(larger_keys, i, k);
+            stop.set_slot(larger_bindings, i, b);
         }
         rt_set_slot(stop, globals, globals_table::KEYS, larger_keys)?;
         rt_set_slot(stop, globals, globals_table::BINDINGS, larger_bindings)?;
         (keys, bindings) = (larger_keys, larger_bindings);
     }
     // The place by the binary search (slice WS-K76): after every key whose name sorts before or
-    // equal to the new one's, as the scan found it; the shift below stays O(size) (the size
-    // audit's F20).
+    // equal to the new one's, as the scan found it. The table is a sorted Array (its layout is
+    // load-bearing), so the entries after the place shift up by one: one pass of the heap's plain
+    // loads and stores under the stop, both arrays together (slice WS-K81; the size audit's F20,
+    // where each entry went through the trusted accessors' checks). A package's classes are bound
+    // one by one, each after its own class-side `initialize` (C.3), so no bulk insertion is made.
     let name = crate::runtime::rt_bytes(stop, key)?.to_vec();
     let at = match globals_search(stop, keys, size, &name)? {
         Ok(first) => {
@@ -318,10 +321,13 @@ fn insert_global_under_stop(
         }
         Err(i) => i,
     };
+    if size >= stop.len(keys) || size >= stop.len(bindings) {
+        return Err(VmError::Layout("globals table"));
+    }
     for i in (at..size).rev() {
-        let (k, b) = (rt_slot(stop, keys, i)?, rt_slot(stop, bindings, i)?);
-        rt_set_slot(stop, keys, i + 1, k)?;
-        rt_set_slot(stop, bindings, i + 1, b)?;
+        let (k, b) = (stop.slot(keys, i), stop.slot(bindings, i));
+        stop.set_slot(keys, i + 1, k);
+        stop.set_slot(bindings, i + 1, b);
     }
     rt_set_slot(stop, keys, at, key)?;
     rt_set_slot(stop, bindings, at, binding)?;
@@ -2061,14 +2067,8 @@ fn is_published(interp: &Interpreter, heap: &Heap, class: Oop) -> Result<bool, V
     }
     let superclass = rt_slot(heap, class, class_object::SUPERCLASS)?;
     if superclass.is_reference() && superclass != interp.nil {
-        let subclasses = rt_slot(heap, superclass, class_object::SUBCLASSES)?;
-        if subclasses.is_reference() && subclasses != interp.nil {
-            for i in 0..heap.len(subclasses) {
-                if rt_slot(heap, subclasses, i)? == class {
-                    return Ok(true);
-                }
-            }
-        }
+        // The counted entries (slice WS-K81: the spare room after them is `nil`).
+        return crate::subclasses::links(heap, superclass, class);
     }
     Ok(false)
 }
@@ -2127,10 +2127,13 @@ pub fn class_seal(
 /// links the class into its superclass's `SUBCLASSES` and its metaclass into the superclass's
 /// metaclass's, and binds its name in `Smalltalk` as `globalAtPut` does (the binding sealed) or,
 /// for a new version, rebinds the name whose binding holds another class (the old class stays
-/// linked and reachable, retired: §28.6.6), advancing the code-modification epoch. The larger
-/// `SUBCLASSES` Arrays, the binding and larger globals arrays are allocated first, outside the
-/// stop, and the preparation is redone when another publication made it stale. Answers the
-/// class; the caller announces `#globalBound` or `#classDefined` (WS-C8.2's `PackageManager`).
+/// linked and reachable, retired: §28.6.6), advancing the code-modification epoch. Each link is
+/// appended in place where the `SUBCLASSES` Array has room and into an Array twice the count's
+/// length where it is full ([`crate::subclasses`]; slice WS-K81, the size audit's F20, where every
+/// bind copied both Arrays with one entry more); that Array, the binding and larger globals arrays
+/// are allocated first, outside the stop, and the preparation is redone, nothing changed, when
+/// another publication made it stale. Answers the class; the caller announces `#globalBound` or
+/// `#classDefined` (WS-C8.2's `PackageManager`).
 /// Fails into the body for a receiver that is not a class the class table records (slice WS-K34),
 /// a class whose class side is not sealed (ADR-014 §1: every published class side is sealed —
 /// `classSeal` first), one already linked, or a name bound to something that is not a class;
@@ -2177,15 +2180,19 @@ pub fn class_bind(
         _ => return Ok(PrimResult::Fail),
     }
     // Already linked, or a name bound to something that is not a class (a version rebinds a
-    // class's name only).
-    let subclasses = rt_slot(heap, superclass, class_object::SUBCLASSES)?;
-    if subclasses.is_reference() && subclasses != interp.nil {
-        for i in 0..heap.len(subclasses) {
-            if rt_slot(heap, subclasses, i)? == class {
+    // class's name only). The scan of the superclass's entries is made once, here: they are only
+    // ever appended (`crate::subclasses`; slice WS-K81), so under the stop only those appended
+    // since — from `scanned` on — are looked at again.
+    let scanned = match crate::subclasses::array_of(heap, superclass)? {
+        Some(array) => {
+            let count = crate::subclasses::count(heap, array);
+            if crate::subclasses::holds(heap, array, class, 0, count) {
                 return Ok(PrimResult::Fail);
             }
+            count
         }
-    }
+        None => 0,
+    };
     if let Some(i) = global_index(interp, heap, name)? {
         let globals = special(heap, interp, special_objects::GLOBALS)?;
         let bindings = rt_slot(heap, globals, globals_table::BINDINGS)?;
@@ -2202,14 +2209,17 @@ pub fn class_bind(
     interp.scratch.push(class);
     loop {
         let mark = interp.scratch.len();
-        // 1. The preparation, outside the stop (every allocation a GC point: oops re-read).
-        let class = interp.scratch[base];
-        let lengths = super::objects::new_class_lengths(interp, heap, class)?;
-        let subclasses = interp.alloc(heap, process, runtime_array(lengths.subclasses + 1))?;
-        interp.scratch.push(subclasses);
-        let meta_subclasses =
-            interp.alloc(heap, process, runtime_array(lengths.meta_subclasses + 1))?;
-        interp.scratch.push(meta_subclasses);
+        // 1. The preparation, outside the stop (every allocation a GC point: oops re-read): a
+        // larger SUBCLASSES Array for each side whose Array is full (`nil` for one with room;
+        // `crate::subclasses::growth`), the name, and the binding with larger globals arrays.
+        for side in [super::objects::Side::Class, super::objects::Side::Metaclass] {
+            let lengths = super::objects::new_class_lengths(interp, heap, interp.scratch[base])?;
+            let prepared = match crate::subclasses::growth(heap, lengths.owner(side))? {
+                Some(capacity) => interp.alloc(heap, process, runtime_array(capacity))?,
+                None => interp.nil,
+            };
+            interp.scratch.push(prepared);
+        }
         let class = interp.scratch[base];
         let name = rt_slot(heap, class, class_object::NAME)?;
         interp.scratch.push(name);
@@ -2218,26 +2228,23 @@ pub fn class_bind(
             // The binding and larger globals arrays, as `globalAtPut` prepares them.
             prepare_global_binding(interp, heap, process, mark + 2, base)?;
         }
-        // 2. The change, with the world stopped and nothing allocated.
+        // 2. The change, with the world stopped and nothing allocated; every store decided
+        // before the first is made.
         let mut stop = interp.stop_world(heap, process);
         let class = interp.scratch[base];
         let now = super::objects::new_class_lengths(interp, &stop, class)?;
-        if now.subclasses != lengths.subclasses || now.meta_subclasses != lengths.meta_subclasses {
-            drop(stop);
-            interp.scratch.truncate(mark);
-            continue;
-        }
         let metaclass = interp.class_of(&stop, class)?;
         let name = interp.scratch[mark + 2];
         let globals = special(&stop, interp, special_objects::GLOBALS)?;
         // The checks of the preparation, again under the stop: another worker may have linked
-        // this class (a second `classBind` of it) or bound its name to something that is not
-        // a class meanwhile — refused, nothing changed.
-        let linked = {
-            let current = stop.slot(now.superclass, class_object::SUBCLASSES);
-            current.is_reference()
-                && current != interp.nil
-                && (0..stop.len(current)).any(|i| stop.slot(current, i) == class)
+        // this class (a second `classBind` of it: an entry appended since the scan) or bound its
+        // name to something that is not a class meanwhile — refused, nothing changed.
+        let linked = match crate::subclasses::array_of(&stop, now.superclass)? {
+            Some(array) => {
+                let count = crate::subclasses::count(&stop, array);
+                crate::subclasses::holds(&stop, array, class, scanned, count)
+            }
+            None => false,
         };
         let bound_now = global_index(interp, &stop, name)?;
         let bound_to_other = match bound_now {
@@ -2259,6 +2266,18 @@ pub fn class_bind(
             interp.scratch.truncate(mark);
             continue;
         }
+        // Both appends decided first (in place, or into the prepared Array): an Array another
+        // publication filled meanwhile beyond the preparation is prepared again.
+        let prepared = |k: usize| Some(interp.scratch[mark + k]).filter(|p| *p != interp.nil);
+        let appends = (
+            crate::subclasses::plan(&stop, now.superclass, prepared(0))?,
+            crate::subclasses::plan(&stop, now.super_meta, prepared(1))?,
+        );
+        let (Some(class_append), Some(meta_append)) = appends else {
+            drop(stop);
+            interp.scratch.truncate(mark);
+            continue;
+        };
         let inserted = match bound_now {
             Some(i) => {
                 let bindings = rt_slot(&stop, globals, globals_table::BINDINGS)?;
@@ -2278,23 +2297,8 @@ pub fn class_bind(
             interp.scratch.truncate(mark);
             continue;
         }
-        for (owner, entry, prepared) in [
-            (now.superclass, class, interp.scratch[mark]),
-            (now.super_meta, metaclass, interp.scratch[mark + 1]),
-        ] {
-            let current = stop.slot(owner, class_object::SUBCLASSES);
-            let len = if current.is_reference() && current != interp.nil {
-                stop.len(current)
-            } else {
-                0
-            };
-            for i in 0..len {
-                let value = stop.slot(current, i);
-                stop.set_slot(prepared, i, value);
-            }
-            stop.set_slot(prepared, len, entry);
-            stop.set_slot(owner, class_object::SUBCLASSES, prepared);
-        }
+        crate::subclasses::apply(&mut stop, now.superclass, class, class_append);
+        crate::subclasses::apply(&mut stop, now.super_meta, metaclass, meta_append);
         interp.bump_code_epoch();
         drop(stop);
         let class = interp.scratch[base];

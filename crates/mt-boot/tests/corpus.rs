@@ -141,6 +141,27 @@ fn repository_corpus_plans_and_builds() {
     let view = ImageView::new(&loaded.heap).unwrap();
     let object = view.class_named("Object").unwrap();
     assert_eq!(view.well_known(well_known_classes::OBJECT), object);
+    // Slice WS-K81 (the size audit's F21): `global_binding` is a binary search of the globals
+    // table, sorted by name in byte order. Every name — the first and the last among them — finds
+    // the binding at its place; a name before the first (a proper prefix of it), between two
+    // (`Object class`, right after `Object`) and after the last is no global.
+    let names = view.global_names();
+    let bindings = view.global_bindings();
+    assert_eq!(names.len(), bindings.len());
+    assert!(names.windows(2).all(|w| w[0].as_bytes() < w[1].as_bytes()));
+    for (name, binding) in names.iter().zip(&bindings) {
+        assert_eq!(view.global_binding(name), Some(*binding), "{name}");
+        assert!(view.is_global(name), "{name}");
+    }
+    let (first, last) = (&names[0], &names[names.len() - 1]);
+    assert_eq!(view.global_binding(first), bindings.first().copied());
+    assert_eq!(view.global_binding(last), bindings.last().copied());
+    let before = &first[..first.len() - 1];
+    let after = format!("{last}~");
+    for absent in ["", before, "Object class", &after, "NoSuchGlobalAnywhere"] {
+        assert_eq!(view.global_binding(absent), None, "{absent:?}");
+        assert!(!view.is_global(absent), "{absent:?}");
+    }
     let yourself = view.lookup(object, "yourself").unwrap();
     let decoded = Instruction::decode_all(view.bytecodes(yourself).unwrap()).unwrap();
     assert_eq!(

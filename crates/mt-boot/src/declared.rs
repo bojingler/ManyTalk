@@ -43,7 +43,7 @@ use mt_bytecode::layout::method;
 use mt_bytecode::{CaptureKind, CompiledMethod, Literal};
 use mt_compiler::codegen::literal_of;
 use mt_compiler::{
-    ClassContext, ClassVariable, CompileOptions, DECLARED_BINDINGS_SELECTOR, GlobalNames,
+    ClassContext, ClassVariable, CompileOptions, DECLARED_BINDINGS_SELECTOR, GlobalScope,
     compile_method_with,
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, class_object, global_binding, method_dictionary};
@@ -193,7 +193,7 @@ pub(crate) fn generate(
     class_name: &str,
     bindings: Vec<FacilityBinding>,
     context: &ClassContext,
-    globals: &GlobalNames,
+    globals: &dyn GlobalScope,
     policy: TemporariesPolicy,
 ) -> Result<Option<GeneratedBindings>, LiveError> {
     let invalid = |message: String| LiveError::Invalid(format!("{class_name}: {message}"));
@@ -862,7 +862,8 @@ pub fn update_declared_bindings(
             .and_then(|package| view.text(package))
             .and_then(|package| view.package_temporaries(&package))
             .unwrap_or_default();
-        let globals = GlobalNames::new(view.global_names());
+        // The image's globals asked per name, nothing copied (slice WS-K81; the size audit's F21).
+        let globals = crate::live::ImageGlobals::new(&view, None);
         let generated = generate(&class_name, bindings, &context, &globals, policy)?
             .ok_or_else(|| LiveError::Layout("an update with no facility to bind".into()))?;
         let known = (
@@ -1044,7 +1045,8 @@ pub fn bind_facilities(
             .and_then(|package| view.text(package))
             .and_then(|package| view.package_temporaries(&package))
             .unwrap_or_default();
-        let globals = GlobalNames::new(view.global_names());
+        // The image's globals asked per name, nothing copied (slice WS-K81; the size audit's F21).
+        let globals = crate::live::ImageGlobals::new(&view, None);
         let Some(generated) = generate(&class_name, bindings, &context, &globals, policy)? else {
             return Ok(0);
         };

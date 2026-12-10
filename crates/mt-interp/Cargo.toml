@@ -72,3 +72,6 @@ mt-facilities = { path = "../mt-facilities" }
 # The primitive contract test checks the registry `manytalk` assembles, whose last table is the
 # transactions' (ADR-019 A.7); the same permitted cycle.
 mt-tx = { path = "../mt-tx" }
+# The `SUBCLASSES` tests' host defines classes as `manytalk`'s does, in the Tonel reader's
+# vocabulary (`mt_boot::RuntimeClassSpec`; slice WS-K81).
+mt-syntax = { path = "../mt-syntax" }

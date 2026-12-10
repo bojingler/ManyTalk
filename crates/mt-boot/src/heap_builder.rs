@@ -20,6 +20,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use mt_core::layout::{class_object, special_objects};
 use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag, WorkerId};
 use mt_heap::{
     AllocError, AllocRequest, ClassRecord, ClassTableError, Heap, HeapConfig, ImageError,
@@ -493,7 +494,9 @@ impl ImageBuilder for HeapImageBuilder {
 /// after it (the actor table and the authority marks of ADR-017 H, roots 1 and 2, when the
 /// session has actors), then `Heap::save` collects and writes. Every other external root the
 /// caller still needs must already be reachable from the image root: this is the last step of
-/// a build, after the in-image boot phase (`manytalk build`, ADR-009) when there is one.
+/// a build, after the in-image boot phase (`manytalk build`, ADR-009) when there is one. First
+/// every class's `SUBCLASSES` Array with spare room is trimmed to its subclasses
+/// ([`trim_subclasses`]), so the saved image holds exact Arrays, as the lowering writes them.
 pub fn save_heap(
     heap: &mut Heap,
     byte_array: ClassIndex,
@@ -504,6 +507,7 @@ pub fn save_heap(
 ) -> Result<Vec<u8>, HeapBuildError> {
     let mut kept = RootSet::new();
     extra.iter().for_each(|oop| kept.push(*oop));
+    trim_subclasses(heap, &mut kept)?;
     let oop = heap.alloc(
         WORKER,
         &mut kept,
@@ -515,6 +519,83 @@ pub fn save_heap(
     persisted.push(oop);
     persisted.extend(kept.iter().copied());
     Ok(heap.save(&mut [&mut persisted], meta)?)
+}
+
+/// The direct subclasses a `SUBCLASSES` Array holds: the index of its first `nil` entry, by
+/// binary search, or its length when it has no spare room (slice WS-K81; `mt_interp::subclasses`
+/// keeps the Arrays so at run time: the subclasses in link order, then `nil`).
+fn subclass_count(heap: &Heap, array: Oop) -> usize {
+    let nil = heap.nil();
+    let (mut low, mut high) = (0, heap.len(array));
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if heap.slot(array, middle) == nil {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    low
+}
+
+/// **The `SUBCLASSES` Arrays trimmed for a save** (slice WS-K81; the size audit's F20; ADR-021's
+/// notes of the slice). At run time a class's `SUBCLASSES` Array grows by doubling, its direct
+/// subclasses followed by spare room of `nil` (`mt_interp::subclasses`); a saved image holds
+/// exact Arrays, as [`crate::lower`] writes them, so that the image format of runtime layout 10
+/// is unchanged and a binary that reads an Array as the subclasses themselves finds no `nil`
+/// among them. Every class and metaclass the class table records whose Array has room gets a
+/// fresh exact Array of the same class and tag, its counted entries copied in order; the old one
+/// is left to the save's collection. Each allocation may collect: the class is read from the
+/// class table again after it. An image the lowering built has nothing to trim.
+pub fn trim_subclasses(heap: &mut Heap, roots: &mut dyn Roots) -> Result<usize, HeapBuildError> {
+    let padded = |heap: &Heap, index: usize| -> Option<(Oop, Oop, usize)> {
+        let nil = heap.nil();
+        let table = heap.slot(heap.image_root(), special_objects::CLASS_TABLE);
+        if !table.is_reference() || table == nil || index >= heap.len(table) {
+            return None;
+        }
+        let class = heap.slot(table, index);
+        let pointers =
+            |oop: Oop| oop.is_reference() && oop != nil && heap.format(oop) == Format::Pointers;
+        if !pointers(class) || heap.len(class) <= class_object::SUBCLASSES {
+            return None;
+        }
+        let array = heap.slot(class, class_object::SUBCLASSES);
+        if !pointers(array) {
+            return None;
+        }
+        let count = subclass_count(heap, array);
+        (count < heap.len(array)).then_some((class, array, count))
+    };
+    let root = heap.image_root();
+    if !root.is_reference() {
+        return Ok(0);
+    }
+    let table = heap.slot(root, special_objects::CLASS_TABLE);
+    let length = if table.is_reference() && table != heap.nil() {
+        heap.len(table)
+    } else {
+        0
+    };
+    let mut trimmed = 0;
+    for index in 0..length {
+        let Some((_, array, count)) = padded(heap, index) else {
+            continue;
+        };
+        let request =
+            AllocRequest::pointers(heap.class_index(array), count).with_tag(heap.tag(array));
+        let exact = heap.alloc(WORKER, roots, request)?;
+        let (class, array, count) = padded(heap, index).ok_or(HeapBuildError::Layout(
+            "a class's SUBCLASSES changed during its trim",
+        ))?;
+        for i in 0..count {
+            let entry = heap.slot(array, i);
+            heap.set_slot(exact, i, entry);
+        }
+        heap.set_slot(class, class_object::SUBCLASSES, exact);
+        trimmed += 1;
+    }
+    Ok(trimmed)
 }
 
 /// What [`build_image`] reports about a build.

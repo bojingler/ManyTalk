@@ -447,7 +447,10 @@ pub mod class_object {
     pub const KIND: usize = 10;
     /// The `ValueDescriptor` object of a value class, or `nil`.
     pub const DESCRIPTOR: usize = 11;
-    /// Array of direct subclasses, or `nil`.
+    /// Array of direct subclasses, or `nil`: the subclasses in link order, then, at run time, nil
+    /// spare room that a publication fills under the world stop, doubling the Array when full
+    /// (`mt_interp::subclasses`; slice WS-K81). An image's Arrays are exact: the lowering writes
+    /// them so and `mt_boot::save_heap` trims them.
     pub const SUBCLASSES: usize = 12;
     /// Symbol: the package name.
     pub const PACKAGE: usize = 13;

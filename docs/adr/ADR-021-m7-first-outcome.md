@@ -1783,7 +1783,7 @@ the reason):
 | 9 | a structural remedy for an ownership cost (fresh subdivisions without the global write lock) | ADR-018 ~4338, A9.6, D20 | slice P1.2 → A11.2, E.4 (f) |
 | 10 | the class browser's editing half: saves through §28.3, header edits classified per §28.6.1, the rest of `code.*` | ADR-008 ~162, docs/web-tools.md | slices E8.1, E8.2, C8.1, C8.2, A11.1 (C, D.1) |
 | 11 | the layout-change leg of the class-rebinding test | ADR-011 ~821–848 | slice D7.2 with C8.2 (I, F-34.3-186) |
-| 12 | the structured-op lock and the reflective snapshot primitives | ADR-011 ~2254, ~2411 | the lock is `PackageManager`'s turn (C.1); the snapshot primitives are `behaviorMethodDictionary` and `behaviorSubclasses` (each reads a dictionary or an array and allocates a fresh copy): slice A11.1 makes each take the published object's reference once, before its first allocation, and read only it afterwards, with a parallel test — a writer installing and removing a method while readers snapshot, every snapshot internally consistent (every selector's method answers that selector, the size the count) |
+| 12 | the structured-op lock and the reflective snapshot primitives | ADR-011 ~2254, ~2411 | the lock is `PackageManager`'s turn (C.1); the snapshot primitives are `behaviorMethodDictionary` and `behaviorSubclasses` (each reads a dictionary or an array and allocates a fresh copy): slice A11.1 makes each take the published object's reference once, before its first allocation, and read only it afterwards, with a parallel test — a writer installing and removing a method while readers snapshot, every snapshot internally consistent (every selector's method answers that selector, the size the count); since slice WS-K81 the array has nil spare room and `behaviorSubclasses` copies its counted entries (that slice's notes) |
 | 13 | collection in the baseline: pause against live heap and roots, roots that follow a peak, parallel copying only after M7 | ADR-011 ~2995–3007, D31 | slices P1.1, P1.2 → A11.2, E.4 (g); the parallel collector deferred past M7 unless the number asks |
 | 14 | the self-hosting boot: the fixpoint (D2), the immutable-temporaries rule implemented identically, the converter of ADR-012 §7 | ADR-009 phase 3 (~55, ~100), ADR-012 (~72, ~157) | slices B6.1–B6.3: the rule in both compilers, proven by the fixpoint (B.4); the converter of §7 is `manytalk convert`, built and Rust-hosted, and nothing in-image is asked (B.6); a self-hosted `build` is the administrator's question 14 (B.3) |
 | 15 | `SystemChangeNotifier` subscriptions by the browser | ADR-014 §5 | slice E8.1, C.7 |
@@ -9369,3 +9369,99 @@ globals table's order becomes something the runtime relies on.
   bracketed walk ends inexact (F16's second half). It goes to the next release, by the
   integrator's word on the plan. With the walk linear, its window at application size is far
   shorter, but it is not closed.
+
+## Implementation notes of slice WS-K81 (subclasses and the compiler's globals at size, 2026-12-10)
+
+The size audit's slices 6, for the classes, and 11 (F20, F21; `docs/size-sensitivity-audit.md`).
+This amends L.12's row 12 and what C.3's publication does to `SUBCLASSES`. The class object's
+layout is unchanged (slot 12 of sixteen), and so are the image format and runtime layout 10.
+
+- **`SUBCLASSES` at run time.** Until this slice each publication made a fresh Array one entry
+  longer than its superclass's (and its metaclass's superclass's), copying every entry under the
+  world stop: loading N classes under one superclass copied O(N²) words. Now the slot holds an
+  Array whose leading non-nil entries are the direct subclasses in link order, followed by nil
+  spare room (`mt_interp::subclasses`). The count is the first nil's index, found by a binary
+  search: an entry is a class object and never nil. `classBind` and `publish_new_class`, the only
+  writers after the build as before, append:
+  - *Room left:* the entry is stored at the count under the world stop.
+  - *Full:* an Array of max(4, 2n) slots is allocated before the stop, since an allocation is a
+    GC point and the preparation is held in the interpreter's scratch roots. Under the stop the
+    entries are copied, the entry stored and the slot published.
+  - *Re-checked under the stop:* `subclasses::plan` decides both appends before anything changes.
+    A prepared Array that another writer's appends outgrew meanwhile, or an Array that filled
+    with nothing prepared, sends the primitive round again (C.3's prepare-and-retry). The global's
+    insertion is decided after the appends' plans, so a retry leaves nothing half done.
+- **What the in-place store needs** (the integrator's check on the plan).
+  - It goes through `Heap::set_slot`, the store site (ADR-033 B.8). In the `frozen-verify` build
+    that includes the region's write guard.
+  - No remembered set exists to update (ADR-033 G.10). The collectors copy or slide at a stop,
+    tracing every root; the append runs under a world stop, so no collection and no other worker
+    runs during it.
+  - The frozen code region (ADR-033 G.1) never takes a `SUBCLASSES` Array. It takes code, Symbols,
+    completed values and code's inner Arrays, and leaves class and metaclass objects copied; the
+    Array is reached only through its class. As a defence, an Array found in the region counts as
+    full (`Heap::in_frozen_region`): the append moves the entries into a fresh Array outside it,
+    as for a build-time class, whose Array the build makes exact and the first append replaces.
+  - Readers on other workers run between stops and see a counted prefix that only grows; an entry
+    once stored never changes.
+- **Nothing unlinks: today's behaviour, unchanged.** Appending only relies on what the code
+  already did; no primitive took an entry out of `SUBCLASSES` before this slice either.
+  - *A removal* (`globalRemove`, C.6) changes the globals table alone. Its documentation in
+    `primitives/system.rs` leaves the binding untouched ("a removed class stays reachable",
+    §28.6.6), and `mt_interp::class_order`'s module documentation says "a removal leaves the class
+    linked (ADR-021 C.6)", as WS-K76's notes above do.
+  - *A new version* is a fresh class published under the name. `classBind`'s documentation says the
+    old class stays "linked and reachable, retired: §28.6.6", and `is_linked_class`'s in
+    `primitives/objects.rs` says "neither a removal nor a new version unlinks the old class" (the
+    re-check of slice WS-K43, n5).
+  - *A rename* is refused: `classUpdate` takes no `#name` (WS-K76's notes above).
+    `PackageManager`'s classifier refuses it too (`Classification`'s `#refused` row) and names the
+    way: a class under the new name, the old one removed.
+  - *The writers*: `class_order`'s documentation names `classBind` and `publish_new_class` as "the
+    only writers of `SUBCLASSES` after the build"; `mt_boot::live` gives a new class and its
+    metaclass their empty Arrays, and the lowering writes the build's.
+- **What Smalltalk sees: unchanged.** No bytecode or reflective primitive reaches the slot's Array,
+  a runtime object of tag 0. `behaviorSubclasses` (L.12's snapshot) takes the slot's reference
+  once, counts it and copies the counted entries into a fresh exact Array. The walks read the
+  counted entries: `class_order`, `is_linked_class`, `classBind`'s check that the class is not
+  linked yet and `classSeal`'s that it is not published (`is_published`), and through `subclasses`
+  the Smalltalk walks (`allSubclasses`, `withAllSubclasses`).
+- **A saved image holds exact Arrays** (ADR-005's note of this slice). `mt_boot::save_heap` trims
+  every Array with room to an exact one before writing (`trim_subclasses`). An image of this slice
+  and one of main hold the same layout, and a session over it grows them again at the next append.
+- **The globals table's insertion.** One binary search (WS-K76) and one shift of the later entries
+  under the stop, now through `set_slot` with the bounds checked first. No bulk form: C.3's
+  sequence binds one class at a time, each announced (the integrator's word on the plan). The shift
+  stays O(G) a class, a fraction of the definition's cost at application size.
+- **The live compiler's globals (F21).** `mt_boot::ImageView::global_binding` is a binary search
+  for the first key of the name; a key that is no byte object, which no image holds, falls back to
+  the scan. `mt_boot::ImageGlobals`, an `mt_compiler::GlobalScope` over the view, answers the
+  compiler's `is_global` by that search. `compile_doit_into_image`, `compile_method_into_image`,
+  `doit_warnings_in_image` and `define_class`'s generated method compile while the view is open,
+  instead of over `GlobalNames`, a copy of every name. `ImageView::global_bindings` serves the
+  inspection's census of sealed globals without a lookup a name.
+- **Measured** (the audit's section 6; untimed, on a machine other work kept busy, both arms one
+  run at a time). Loading 10 000 classes under `IdentityObject`:
+  - today's image: 61.8 s before, 23.3 s after;
+  - the application-size image: 256 s before, 61.5 s after, the last thousand no slower than the
+    first. Three quarters of the main thread's samples there are Symbol interning (F8, slice 7).
+  A method naming a global compiled at application size: 3.1 ms before, 1.3 ms after, as in
+  today's image.
+- **Tests.**
+  - mt-interp `tests/subclasses.rs`, over the booted kernel image with a host that defines classes:
+    - growth from 0 to 32 slots over twenty appends, a collection after each, the metaclass side
+      alike, `subclasses` and `allSubclasses` in link order;
+    - a removal, a new version, a refused rename and a rename's class-and-removal;
+    - a save and a load: exact Arrays, the same answers, then growth into twice the count, another
+      collection and another save;
+    - collections at every fourth allocation during each definition, under `IdentityObject` (a
+      build-time Array replaced) and under a class defined there, in a session that formed the
+      frozen code region: in the test build `frozen-verify` the region's write guard sees every
+      store and its verifier runs after every collection;
+    - classes bound at the globals table's first, a middle and its last place, which the live
+      compiler then compiles, and an absent name still refused with its name.
+  - mt-boot `tests/corpus.rs`: `global_binding` of every name, the first and the last among them,
+    and of absent names before, between and after.
+  - `BehaviorSnapshotTest >> testSubclassesAppendedByWritersAtOnceAreEachLinkedOnce`: four writers
+    append to one superclass at once beside two readers. Under the parallel executor that is the
+    path where a prepared Array is outgrown and prepared again.

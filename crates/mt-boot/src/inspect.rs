@@ -500,20 +500,59 @@ impl<'h> ImageView<'h> {
         self.has_slots(class).then_some(class)
     }
 
-    /// The global binding of this name.
+    /// The global binding of this name: a binary search of the globals table, whose keys are
+    /// sorted by name in byte order (`mt_core::layout::globals_table`; the lowering writes them so,
+    /// the interpreter's insertion keeps them so and searches them so since slice WS-K76), for the
+    /// first key of the name — the one a scan in table order finds —, without copying the table
+    /// (slice WS-K81; the size audit's F21, where each lookup copied every key and compared them in
+    /// turn, for each global a compilation names). A key that is no byte object, which no image
+    /// holds, leaves the search to that scan.
     pub fn global_binding(&self, name: &str) -> Option<Oop> {
         let table = self.special(special_objects::GLOBALS);
-        let keys = self.table_entries(table, globals_table::KEYS, globals_table::SIZE);
-        let position = keys
-            .iter()
-            .position(|k| self.bytes(*k) == Some(name.as_bytes()))?;
+        let keys = self.slot(table, globals_table::KEYS)?;
+        if !self.has_slots(keys) {
+            return None;
+        }
+        let size = self
+            .slot(table, globals_table::SIZE)
+            .and_then(|s| s.small_integer_value())
+            .unwrap_or(0)
+            .clamp(0, self.heap.len(keys) as i64) as usize;
+        let name = name.as_bytes();
+        let key_at = |i: usize| self.bytes(self.heap.slot(keys, i));
+        let search = || -> Option<Option<usize>> {
+            let (mut low, mut high) = (0, size);
+            while low < high {
+                let middle = low + (high - low) / 2;
+                if key_at(middle)? < name {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            Some((low < size && key_at(low) == Some(name)).then_some(low))
+        };
+        let position = search().unwrap_or_else(|| (0..size).find(|&i| key_at(i) == Some(name)))?;
         let bindings = self.slot(table, globals_table::BINDINGS)?;
         self.slot(bindings, position)
+    }
+
+    /// Whether the globals table binds this name ([`global_binding`](Self::global_binding)'s
+    /// search): what the live compiler's scope asks per name ([`crate::live::ImageGlobals`]).
+    pub fn is_global(&self, name: &str) -> bool {
+        self.global_binding(name).is_some()
     }
 
     /// The value of a global, if the name is bound.
     pub fn global(&self, name: &str) -> Option<Oop> {
         self.slot(self.global_binding(name)?, global_binding::VALUE)
+    }
+
+    /// Every global binding in table order, the globals table's first SIZE bindings (read once,
+    /// not looked up by name: slice WS-K81).
+    pub fn global_bindings(&self) -> Vec<Oop> {
+        let table = self.special(special_objects::GLOBALS);
+        self.table_entries(table, globals_table::BINDINGS, globals_table::SIZE)
     }
 
     /// Every global name in table order.
@@ -1190,9 +1229,9 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
             .iter()
             .filter(|b| view.is_sealed_binding(**b))
             .count(),
-        sealed_globals: globals
-            .iter()
-            .filter_map(|name| view.global_binding(name))
+        sealed_globals: view
+            .global_bindings()
+            .into_iter()
             .filter(|b| view.is_sealed_binding(*b))
             .count(),
         methods: view.method_count(),
