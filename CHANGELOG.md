@@ -7,7 +7,25 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- **The suite under varied salts** (WS-K83; the size audit's slice 10,
+  `docs/size-sensitivity-audit.md` section 7): the whole suite under the reference executor and
+  `--workers 4` with the JIT off, under 128 salts, and with the JIT on under 64, found one test
+  that passed by a lucky hash order (below) and no runtime defect. `tools/size_sweep.py` takes
+  salt ranges (`--salts default,1..32`), runs each test whose outcome moved again alone under its
+  salt and under its baseline's (`rerun`, `run --rerun`: *load*, or *reproduces alone* and exit
+  1) and continues an interrupted run (`--resume`); the audit gives the command a release gate
+  runs.
+
 ### Fixed
+
+- **A test that passed by a lucky hash order** (WS-K83).
+  `McpEndpointTest>>testARetryWhoseArgumentsComeInAnotherOrderIsTheSameCall`'s precondition, that
+  its two argument orders render as two texts, held only where two String keys collide in a
+  `Dictionary`'s table, under 7 of 64 salts. The retry's order is now chosen from the hashes the
+  test meets — the swap, else every member reversed, which renders otherwise wherever two collide
+  —, with the class comment a sixth member.
 
 - **Two tests that failed now and then, found by 0.8.1's release gate.** `browser_check.py --attempts`'
   stubbed renderings of the processes view wait for its last refresh: a refresh the view started

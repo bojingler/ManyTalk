@@ -10,14 +10,21 @@ so that the index of every class of ``System``, ``SUnit``, the tests and the too
 metaclass, moves by the padding), builds an image (optionally with another hash salt), records
 the build's time, the image's size and the time to open it, runs the size-sensitive legs and
 compares every test's outcome with a baseline: the first point of the same salt, or — for a
-salt with one point, the salt sweep — the first salt's run of that point. Three commands::
+salt with one point, the salt sweep — the first salt's run of that point. Four commands::
 
     tools/size_sweep.py run --manytalk BIN --out DIR [--corpus DIR] [--points SPEC]
         [--salts LIST] [--legs LIST] [--filter TEXT]... [--jobs N] [--workers N]
-        [--timeout S] [--leg-limit S] [--probes] [--keep]
-                     build and run every point, writing DIR/<salt>/<point>/ and DIR/summary.json
+        [--timeout S] [--leg-limit S] [--probes] [--keep] [--resume] [--rerun] [--repeat N]
+                     build and run every point, writing DIR/<salt>/<point>/ and DIR/summary.json;
+                     --resume keeps the points an interrupted run finished; with --rerun, then
+                     ``rerun DIR``
+    tools/size_sweep.py rerun DIR [--manytalk BIN] [--corpus DIR] [--jobs N] [--repeat N]
+        [--workers N] [--timeout S]
+                     run every test whose outcome differs from its baseline again alone, under
+                     its own salt and point and under its baseline's: DIR/reruns.json
     tools/size_sweep.py report DIR
                      print the summary table and every outcome that differs from its baseline
+                     (and the reruns, where ``rerun`` ran)
     tools/size_sweep.py padding --out DIR --point SPEC
                      write the padding package of one point into DIR (for a hand-built corpus)
 
@@ -25,9 +32,24 @@ A point is ``c<N>`` (N padding classes, each with ``--methods`` methods of selec
 ``c<N>m<K>`` (K methods each), ``s<S>`` (one class with S methods of distinct selectors: the
 selector-heavy case, S more symbols) or ``base`` (no padding package at all). ``--points``
 takes points and ranges separated by commas: ``c0..32`` is ``c0`` to ``c32`` one by one,
-``c64,c1000m4,s5000``. ``--salts`` takes ``default`` and integers (``manytalk build --salt``):
-another salt moves every Symbol's hash and every identity hash without changing the corpus, the
-corpus-independent forcing run of the audit's finding F11 (tests that pass by a lucky order).
+``c64,c1000m4,s5000``. ``--salts`` takes ``default``, integers (``manytalk build --salt``) and
+ranges ``A..B``, separated by commas (``default,1..32``): another salt moves every Symbol's hash
+and every identity hash without changing the corpus, the corpus-independent forcing run of the
+audit's finding F11 (tests that pass by a lucky order).
+
+The suite's salt sweep (slice WS-K83; the audit's section 7), the form a release gate runs::
+
+    tools/size_sweep.py run --manytalk target/release/manytalk --out DIR --points base \
+        --salts default,1..32 --legs suite-ref,suite-par-jit-off,suite-par-jit-on \
+        --workers 4 --jobs 3 --rerun
+
+``rerun`` (or ``run --rerun``) tells a lucky hash order from load: every test whose outcome
+differs from its baseline runs again alone (``--filter`` its name, a session of its own, the
+leg's executor and options), ``--repeat`` times, under its salt and point and under the
+baseline's. A difference that the runs alone do not show again is *load* (a timeout beside the
+other jobs, a knock-on); one they show again *reproduces alone*: an order dependence or a
+runtime defect, which its message tells apart. ``rerun`` exits 1 when a difference reproduces
+alone, and ``run --rerun`` then; without ``--rerun``, ``run`` exits 1 on any difference.
 
 The legs (``--legs``, comma-separated; all six by default):
 
@@ -38,6 +60,9 @@ The legs (``--legs``, comma-separated; all six by default):
     suite-par-jit-off   test --parallel --jit off   (the suite, or --filter's selection)
     suite-par-jit-on    test --parallel --jit on
     suite-ref           test                        (the reference executor; not by default)
+
+The JIT compiles on macOS on arm64 and Windows on x86-64 only; elsewhere ``--jit on`` runs
+interpreted with a notice, and ``suite-par-jit-on`` is a second ``suite-par-jit-off``.
 
 ``--workers N`` runs the parallel legs with ``--workers N`` instead of ``--parallel``, so that
 several points side by side (``--jobs``) do not oversubscribe the machine (``--jobs`` above 1 with
@@ -132,6 +157,27 @@ def expand_points(spec: str) -> list[str]:
         points.append(entry)
     seen: set[str] = set()
     return [p for p in points if not (p in seen or seen.add(p))]
+
+
+def expand_salts(spec: str) -> list[str]:
+    """The salts of ``--salts``: ``default``, decimal integers and ranges ``A..B`` (each salt of
+    the range one by one), separated by commas; duplicates dropped, order kept."""
+    salts: list[str] = []
+    for entry in (e.strip() for e in spec.split(",")):
+        if not entry:
+            continue
+        m = re.fullmatch(r"(\d+)\.\.(\d+)", entry)
+        if m:
+            a, b = int(m.group(1)), int(m.group(2))
+            if b < a:
+                raise ValueError(f"empty range of salts: {entry!r}")
+            salts.extend(str(n) for n in range(a, b + 1))
+        elif entry == "default" or entry.isdigit():
+            salts.append(entry)
+        else:
+            raise ValueError(f"not a salt: {entry!r} (default, an integer or A..B)")
+    seen: set[str] = set()
+    return [s for s in salts if not (s in seen or seen.add(s))]
 
 
 def class_name(i: int) -> str:
@@ -230,16 +276,23 @@ def parse_build_log(text: str) -> dict:
     return stats
 
 
-def leg_argv(args, leg: str, image: Path, results: Path) -> list[str]:
+def leg_argv(args, leg: str, image: Path, results: Path, only: str | None = None) -> list[str]:
+    """The leg's ``manytalk test`` command; with ``only``, the one test of that name alone (its
+    ``--filter`` in place of the leg's selection)."""
     argv = [str(args.manytalk), "test", "--image", str(image)]
-    for part in LEGS[leg]:
+    parts = iter(LEGS[leg])
+    for part in parts:
         if part == "PARALLEL":
             argv += ["--workers", str(args.workers)] if args.workers else ["--parallel"]
         elif part == "SUITE":
-            for f in args.filter or []:
+            for f in [] if only else args.filter or []:
                 argv += ["--filter", f]
+        elif part == "--filter" and only:
+            next(parts)
         else:
             argv.append(part)
+    if only:
+        argv += ["--filter", only]
     if args.timeout:
         argv += ["--timeout", str(args.timeout)]
     return argv + ["--coverage", "-o", str(results)]
@@ -270,23 +323,40 @@ def counts(outcomes: dict[str, str]) -> dict[str, int]:
     return dict(sorted(c.items()))
 
 
-def run_point(args, salt: str, point: str) -> dict:
-    """Builds and runs one point; answers its record (also written as ``point.json``)."""
-    work = args.out / salt / point
-    if work.exists():
-        shutil.rmtree(work)
-    work.mkdir(parents=True)
+def build_image(args, salt: str, point: str, work: Path) -> tuple[Path, Path, dict]:
+    """Copies the corpus into ``work``, adds the point's padding and builds the image under the
+    salt: ``(corpus, image, build record)``, the build's log ``work/build.log``. The caller
+    removes the corpus and the image."""
     corpus = work / "corpus"
     image = work / "image.mtimage"
     build = [str(args.manytalk), "build", str(corpus), "-o", str(image)]
     if salt != "default":
         build += ["--salt", salt]
+    shutil.copytree(args.corpus, corpus)
+    files = write_padding(corpus / PACKAGE, point, args.methods)
+    record = run_timed(build, work / "build.log", args.leg_limit)
+    record.update(parse_build_log((work / "build.log").read_text(errors="replace")))
+    record["padding_files"] = files
+    return corpus, image, record
+
+
+def run_point(args, salt: str, point: str) -> dict:
+    """Builds and runs one point; answers its record (also written as ``point.json``). With
+    ``--resume``, a point whose ``point.json`` an earlier run wrote is taken as it is."""
+    work = args.out / salt / point
+    if getattr(args, "resume", False) and (work / "point.json").is_file():
+        record = json.loads((work / "point.json").read_text(encoding="utf-8"))
+        if "legs" in record and all(leg in record["legs"] for leg in args.legs):
+            return record
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    corpus = work / "corpus"
+    image = work / "image.mtimage"
     record: dict = {"salt": salt, "point": point}
     try:
-        shutil.copytree(args.corpus, corpus)
-        record["padding_files"] = write_padding(corpus / PACKAGE, point, args.methods)
-        record["build"] = run_timed(build, work / "build.log", args.leg_limit)
-        record["build"].update(parse_build_log((work / "build.log").read_text(errors="replace")))
+        corpus, image, record["build"] = build_image(args, salt, point, work)
+        record["padding_files"] = record["build"].pop("padding_files")
         if record["build"]["status"] == 0 and image.exists():
             record["image_bytes"] = image.stat().st_size
             opens = [
@@ -374,6 +444,8 @@ def differences(out: Path, records: list[dict]) -> list[dict]:
                             "test": test,
                             "baseline": theirs.get(test, "absent"),
                             "here": mine.get(test, "absent"),
+                            "baseline_salt": base["salt"],
+                            "baseline_point": base["point"],
                         }
                     )
             if run.get("status") not in (0, 1) and base["legs"][leg].get("status") in (0, 1):
@@ -385,9 +457,113 @@ def differences(out: Path, records: list[dict]) -> list[dict]:
                         "test": "(the leg)",
                         "baseline": f"exit {base['legs'][leg].get('status')}",
                         "here": f"exit {run.get('status')}",
+                        "baseline_salt": base["salt"],
+                        "baseline_point": base["point"],
                     }
                 )
     return found
+
+
+def read_result(results: Path, test: str) -> tuple[str, str]:
+    """``(status, message)`` of ``test`` in a results file, the worst of its seeds; ``("absent",
+    "")`` where the file or the test is missing."""
+    order = ["passed", "skipped", "failed", "error"]
+    found = ("absent", "")
+    try:
+        data = json.loads(results.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return found
+    for r in data.get("results", []):
+        if r.get("test") != test:
+            continue
+        status = r.get("status", "?")
+        rank = order.index(status) if status in order else 9
+        old = order.index(found[0]) if found[0] in order else -1
+        if found[0] == "absent" or rank > old:
+            found = (status, r.get("message", ""))
+    return found
+
+
+def rerun_group(args, salt: str, point: str, wanted: list[tuple[str, str]]) -> dict:
+    """Builds the image of ``salt`` and ``point`` again and runs each ``(leg, test)`` of
+    ``wanted`` alone ``args.repeat`` times: ``{(leg, test): [(status, message), …]}`` (keyed by
+    ``leg + "\\t" + test`` so that it serialises)."""
+    work = args.out / salt / point / "rerun"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    corpus, image = work / "corpus", work / "image.mtimage"
+    found: dict = {}
+    try:
+        corpus, image, build = build_image(args, salt, point, work)
+        for n, (leg, test) in enumerate(wanted):
+            runs = []
+            for k in range(max(1, args.repeat)):
+                results = work / f"{n}-{k}.json"
+                if build["status"] == 0 and image.exists():
+                    run_timed(
+                        leg_argv(args, leg, image, results, only=test),
+                        work / f"{n}-{k}.log",
+                        args.leg_limit,
+                    )
+                runs.append(read_result(results, test))
+            found[f"{leg}\t{test}"] = runs
+    finally:
+        shutil.rmtree(corpus, ignore_errors=True)
+        if image.exists():
+            image.unlink()
+    return found
+
+
+def classify(here_alone: list, base_alone: list) -> str:
+    """A difference's class from its runs alone: ``reproduces alone`` when the statuses under its
+    salt and under the baseline's differ (an order dependence or a runtime defect, which the
+    message tells apart), ``load`` when they agree (a timeout beside the other jobs, a knock-on)."""
+    here = sorted({s for s, _ in here_alone})
+    base = sorted({s for s, _ in base_alone})
+    if "absent" in here or "absent" in base:
+        return "not run alone"
+    return "load" if here == base else "reproduces alone"
+
+
+def reruns(args, records: list[dict]) -> list[dict]:
+    """Every test difference ([`differences`]) run again alone under its salt and point and under
+    its baseline's ([`rerun_group`]), classified ([`classify`])."""
+    diffs = [d for d in differences(args.out, records) if d["test"] != "(the leg)"]
+    groups: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for d in diffs:
+        for key in [(d["salt"], d["point"]), (d["baseline_salt"], d["baseline_point"])]:
+            if (d["leg"], d["test"]) not in groups.setdefault(key, []):
+                groups[key].append((d["leg"], d["test"]))
+    alone: dict[tuple[str, str], dict] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        futures = {pool.submit(rerun_group, args, s, p, w): (s, p) for (s, p), w in groups.items()}
+        for f in concurrent.futures.as_completed(futures):
+            alone[futures[f]] = f.result()
+    found = []
+    for d in diffs:
+        key = f"{d['leg']}\t{d['test']}"
+        here = alone[(d["salt"], d["point"])][key]
+        base = alone[(d["baseline_salt"], d["baseline_point"])][key]
+        found.append({**d, "alone": here, "baseline_alone": base, "class": classify(here, base)})
+    return found
+
+
+def rerun_lines(found: list[dict]) -> list[str]:
+    lines = [f"Reruns alone: {len(found)}"]
+    for d in found:
+        here = ", ".join(s for s, _ in d["alone"])
+        base = ", ".join(s for s, _ in d["baseline_alone"])
+        lines.append(
+            f"- {d['salt']} {d['point']} {d['leg']}: {d['test']} {d['baseline']} -> {d['here']}; "
+            f"alone {here} (baseline {d['baseline_salt']} {d['baseline_point']}: {base}): "
+            f"{d['class']}"
+        )
+        for status, message in d["alone"]:
+            if message and status != "passed":
+                lines.append(f"    {status}: {message[:300]}")
+                break
+    return lines
 
 
 def summary_lines(summary: dict) -> list[str]:
@@ -445,10 +621,10 @@ def command_run(args) -> int:
     args.out = Path(args.out).resolve()
     args.out.mkdir(parents=True, exist_ok=True)
     points = expand_points(args.points)
-    salts = [s.strip() for s in args.salts.split(",") if s.strip()]
-    for s in salts:
-        if s != "default" and not s.isdigit():
-            raise SystemExit(f"size_sweep: not a salt: {s!r}")
+    try:
+        salts = expand_salts(args.salts)
+    except ValueError as e:
+        raise SystemExit(f"size_sweep: {e}") from None
     args.legs = [leg.strip() for leg in args.legs.split(",") if leg.strip()]
     for leg in args.legs:
         if leg not in LEGS:
@@ -481,18 +657,59 @@ def command_run(args) -> int:
         "points": points,
         "salts": salts,
         "legs": args.legs,
+        "options": {name: getattr(args, name) for name in OPTIONS},
         "records": ordered,
         "differences": differences(args.out, ordered),
     }
+    summary["options"].update(manytalk=str(args.manytalk), corpus=str(args.corpus))
     (args.out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     print("\n".join(summary_lines(summary)))
-    return 1 if summary["differences"] else 0
+    if not args.rerun:
+        return 1 if summary["differences"] else 0
+    return write_reruns(args, ordered)
+
+
+# The run's options that ``rerun`` takes from ``summary.json`` (a test alone runs in its leg's
+# form: the workers, the per-test limit, the padding's methods).
+OPTIONS = ["workers", "timeout", "methods", "leg_limit"]
+
+
+def write_reruns(args, records: list[dict]) -> int:
+    found = reruns(args, records)
+    (args.out / "reruns.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
+    print("\n".join(["", *rerun_lines(found)]))
+    return 1 if any(d["class"] != "load" for d in found) else 0
+
+
+def command_rerun(args) -> int:
+    args.out = Path(args.dir).resolve()
+    summary = json.loads((args.out / "summary.json").read_text(encoding="utf-8"))
+    options = summary.get("options", {})
+    for name in OPTIONS:
+        if getattr(args, name, None) is None:
+            setattr(args, name, options.get(name, 0 if name != "leg_limit" else 3600))
+    for name in ["manytalk", "corpus"]:
+        given = getattr(args, name) or options.get(name)
+        if not given:
+            raise SystemExit(f"size_sweep: rerun needs --{name} (summary.json names none)")
+        setattr(args, name, Path(given).resolve())
+    args.filter = None
+    return write_reruns(args, summary["records"])
 
 
 def command_report(args) -> int:
     summary = json.loads((Path(args.dir) / "summary.json").read_text(encoding="utf-8"))
     summary["differences"] = differences(Path(args.dir), summary["records"])
-    print("\n".join(summary_lines(summary)))
+    lines = summary_lines(summary)
+    try:
+        found = json.loads((Path(args.dir) / "reruns.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        found = None
+    if found is not None:
+        lines += ["", *rerun_lines(found)]
+        print("\n".join(lines))
+        return 1 if any(d["class"] != "load" for d in found) else 0
+    print("\n".join(lines))
     return 1 if summary["differences"] else 0
 
 
@@ -520,7 +737,19 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--leg-limit", type=float, default=3600, help="wall limit of each step")
     run.add_argument("--probes", action="store_true")
     run.add_argument("--keep", action="store_true", help="keep each point's corpus and image")
+    run.add_argument("--resume", action="store_true", help="keep the points a run finished")
+    run.add_argument("--rerun", action="store_true", help="then run each difference alone")
+    run.add_argument("--repeat", type=int, default=1, help="runs alone of each difference")
     run.set_defaults(func=command_run)
+    rerun = sub.add_parser("rerun", help="run each difference of a sweep alone")
+    rerun.add_argument("dir")
+    rerun.add_argument("--manytalk", help="the binary (default: the run's)")
+    rerun.add_argument("--corpus", help="the corpus (default: the run's)")
+    rerun.add_argument("--jobs", type=int, default=1, help="images rerun side by side")
+    rerun.add_argument("--repeat", type=int, default=1, help="runs alone of each difference")
+    rerun.add_argument("--workers", type=int, help="the parallel legs' (default: the run's)")
+    rerun.add_argument("--timeout", type=float, help="the per-test limit (default: the run's)")
+    rerun.set_defaults(func=command_rerun)
     report = sub.add_parser("report", help="print a sweep's summary")
     report.add_argument("dir")
     report.set_defaults(func=command_report)
