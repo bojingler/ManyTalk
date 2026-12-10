@@ -7643,9 +7643,12 @@ of the slice). The state named is the one read at the end of the test that left 
 reports say (`… left by P.C>>testX`). A passing test's leftover turns are knock-on suspects: the
 entry is live while the actor's active turn or one of its queued turns — which has its pid but no
 process yet — lies in the span (`span_is_live`, `outliving_is_live`), so the runner keeps it across
-later passing tests until the last of its turns has run, and a failure names it when it names any
-pid of the span (`Outliving::holds`: every pid in the span was issued during the earlier test's
-seed, so a process it holds is that test's work). The actor's id is a value: a reclaimed actor's id
+later passing tests until the last of its turns has run, and a failure names it when it names one
+of the actor's turns still active or queued (`Outliving::holds`, `span_holds_turn`): pids are the
+session's, so the span may also hold other actors' turns, processes a test began and the image
+services' processes, and a failure naming one of them — a later test timing out beside a service's
+process parked with a pid in the span, say, after the actor's turns ended — stays the test's own
+(the review of the slice). The actor's id is a value: a reclaimed actor's id
 names nobody, so the record keeps no actor alive (ADR-023 D.4). A failing test's queued turns end
 with the session as its active ones do, its `leftovers` counting them one by one. Nothing is waited
 for or cancelled, and the report is still never a failure.
@@ -7666,7 +7669,8 @@ step (`SINCE_CAP`), which the spinning turn's steps reached first in 11 of 233 r
 runner under the load below — a knock-on all the same, which the test had refused. The unit test
 `an_actors_queued_turns_are_one_entry_however_many_wait` reads the four forms of the entry, an
 actor with 100 000 queued turns as one entry counted 100 001 in a passing and in a failing test's
-reports, and the knock-on rule over a span.
+reports, and the knock-on rule over a span: a named pid in it that is not one of the actor's turns
+is no knock-on.
 
 **Under load** (untimed, the release machine shared, 2026-12-10). Twelve copies of
 `what_a_test_leaves_never_reaches_the_next` side by side for four minutes, each run bounded: with

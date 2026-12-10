@@ -97,7 +97,7 @@
 //! live — that process's work could have caused it; a queued turn is live until it has run, though
 //! it has no process yet (slice WS-K79: a passing test that ended while its actor's init turn ran
 //! left the turn of the message it sent queued, which then spun inside the next test unrecorded);
-//! an actor's turns are one entry, live while one of them is, named by any pid of their span —,
+//! an actor's turns are one entry, live while one of them is, named by the pid of one of them —,
 //! or fail naming one of them, that failure is a **knock-on**: the runner replaces the session and
 //! runs the seed once more, and the test's line, the summary (`knock-ons: …`) and its results entry
 //! (`knock_on_of`, `knock_on_process`, `knock_on_status`, `knock_on_message`) report both runs, the
@@ -273,15 +273,16 @@ struct Outliving {
 }
 
 impl Outliving {
-    /// Whether the process `pid` is this one, or one of its turns: a pid in the span of turns the
-    /// earlier test left at one actor (slice WS-K79). Every pid in the span was issued during that
-    /// test's seed, so a process the span holds that is not one of the actor's turns is that test's
-    /// work too.
-    fn holds(&self, key: u64, pid: u64) -> bool {
-        key == pid
-            || self
-                .turns
-                .is_some_and(|span| (span.first..=span.last).contains(&pid))
+    /// Whether a failure naming the process `pid` names this one: the process kept under `key`,
+    /// or, for an actor's turns (slice WS-K79), one of them still active or queued (`turn`, asked
+    /// of a pid in the span: [`span_holds_turn`]). Pids are the session's, not the actor's: the
+    /// span may also hold other actors' turns, processes a test began and the image services'
+    /// processes, none of them this entry's (the slice's review).
+    fn holds(&self, key: u64, pid: u64, turn: impl FnOnce(TurnSpan, u64) -> bool) -> bool {
+        match self.turns {
+            None => key == pid,
+            Some(span) => (span.first..=span.last).contains(&pid) && turn(span, pid),
+        }
     }
 }
 
@@ -1211,6 +1212,25 @@ fn span_is_live(session: &Session, span: TurnSpan) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether `pid` is one of the turns of `span` not yet ended (slice WS-K79 and its review): the
+/// actor's active turn or one of its queued turns has that pid. A pid in the span that is not the
+/// actor's — another actor's turn, a process a test began, a service's process — is not one.
+/// Reads one actor's record.
+fn span_holds_turn(session: &Session, span: TurnSpan, pid: u64) -> bool {
+    (span.first..=span.last).contains(&pid)
+        && session
+            .interp
+            .ledger
+            .with_actor(span.aid, |record| {
+                record
+                    .active
+                    .iter()
+                    .chain(&record.queue)
+                    .any(|turn| turn.pid.0 == pid)
+            })
+            .unwrap_or(false)
+}
+
 /// Whether a process an earlier test left, `outlived` under `pid`, may still work (slice WS-K79):
 /// live in the scheduler, or turns of an actor not all ended ([`span_is_live`]).
 fn outliving_is_live(session: &Session, pid: u64, outlived: &Outliving) -> bool {
@@ -1299,10 +1319,16 @@ fn run_test_once(
         at_limit,
     } = run_spawned(session, pid, deadline, limits);
     let elapsed = began.elapsed();
-    // Turns an earlier test left queued are live too (slice WS-K79).
-    let suspect = knock_on_suspect(status, &message, at_limit, outliving, |p, outlived| {
-        outliving_is_live(session, p, outlived)
-    });
+    // Turns an earlier test left queued are live too, and named only by their own pids (slice
+    // WS-K79 and its review).
+    let suspect = knock_on_suspect(
+        status,
+        &message,
+        at_limit,
+        outliving,
+        |p, outlived| outliving_is_live(session, p, outlived),
+        |span, p| span_holds_turn(session, span, p),
+    );
     let still = cancel_leftovers(session, pid, &cancel, limits);
     let left = describe_processes(session, &still);
     // The test's process is not re-armed: forget it, so that a long run (a 1000-seed soak)
@@ -1321,8 +1347,9 @@ fn run_test_once(
 }
 
 /// The process an earlier test left that a failure is taken to be a knock-on of (slice WS-K77): one
-/// of `outliving` the failure's message names (`process 42 running`; since slice WS-K79 a pid in
-/// the span of an actor's turns, [`Outliving::holds`]), or, for a failure at a limit (`at_limit`:
+/// of `outliving` the failure's message names (`process 42 running`; since slice WS-K79 one of an
+/// actor's turns still active or queued, `turn` — [`span_holds_turn`] —, never another process
+/// whose pid lies in their span: [`Outliving::holds`]), or, for a failure at a limit (`at_limit`:
 /// the time limit, a deadlock, `SINCE_CAP`), the first of them that is live (`live`, by pid and
 /// entry: [`outliving_is_live`]) — its work could have caused the failure. An assertion's failure
 /// or an error that names none of them is the test's own, never run again, whatever lives beside
@@ -1333,6 +1360,7 @@ fn knock_on_suspect(
     at_limit: bool,
     outliving: &BTreeMap<u64, Outliving>,
     live: impl Fn(u64, &Outliving) -> bool,
+    turn: impl Fn(TurnSpan, u64) -> bool,
 ) -> Option<Outliving> {
     if !status.is_failing() || outliving.is_empty() {
         return None;
@@ -1347,7 +1375,7 @@ fn knock_on_suspect(
         .find_map(|pid| {
             outliving
                 .iter()
-                .find(|(key, outlived)| outlived.holds(**key, pid))
+                .find(|(key, outlived)| outlived.holds(**key, pid, &turn))
                 .map(|(_, outlived)| outlived)
         });
     named.cloned().or_else(|| {
@@ -3000,7 +3028,7 @@ mod tests {
         let outliving: BTreeMap<u64, Outliving> = [(42, turn(42)), (77, turn(77))].into();
         let live = |pid: u64, _: &Outliving| pid == 77;
         let suspect = |status, message: &str, at_limit| {
-            knock_on_suspect(status, message, at_limit, &outliving, live)
+            knock_on_suspect(status, message, at_limit, &outliving, live, |_, _| false)
         };
         assert_eq!(
             suspect(Status::Failed, "[seed 1] test1 leaked its class", false),
@@ -3052,12 +3080,18 @@ mod tests {
             true,
             &outliving,
             |_, _| false,
+            |_, _| false,
         );
         assert_eq!(none_live, None, "at a limit with no leftover live");
         assert_eq!(
-            knock_on_suspect(Status::Error, "timeout", true, &BTreeMap::new(), |_, _| {
-                true
-            }),
+            knock_on_suspect(
+                Status::Error,
+                "timeout",
+                true,
+                &BTreeMap::new(),
+                |_, _| true,
+                |_, _| { true }
+            ),
             None
         );
     }
@@ -3188,8 +3222,11 @@ mod tests {
             "{}",
             failed.message
         );
-        // What a passing test left running: one entry, which a failure naming any pid of its span
-        // is a knock-on of; at a limit, its liveness is asked of the entry.
+        // What a passing test left running: one entry. A failure naming one of the actor's turns
+        // still active or queued is a knock-on of it; a pid in the span that is not one of them is
+        // not, since pids are the session's: another actor's turn, a process a test began, a
+        // service's process parked since (the slice's review). At a limit, the entry's liveness
+        // is asked.
         let lived = many.lived();
         let outlived = Outliving {
             test: "P.C>>testSends".into(),
@@ -3197,21 +3234,67 @@ mod tests {
             turns: lived.turns,
         };
         let outliving: BTreeMap<u64, Outliving> = [(lived.pid, outlived.clone())].into();
+        // The actor's turns still there: process 90000 (the active one) and those after 100000.
+        let actors_turn = |span: TurnSpan, pid: u64| {
+            span.aid == ActorId::new(3, 1) && (pid == 90_000 || pid > 100_000)
+        };
+        let names = |pid| outlived.holds(57, pid, actors_turn);
+        assert!(names(90_000) && names(100_100));
         assert!(
-            outlived.holds(57, 57) && outlived.holds(57, 90_000) && outlived.holds(57, 100_100)
+            !names(57) && !names(90_001),
+            "in the span, not the actor's turns now"
         );
-        assert!(!outlived.holds(57, 56) && !outlived.holds(57, 100_101));
+        assert!(!names(56) && !names(100_101), "outside the span");
+        assert!(
+            !outlived.holds(57, 100_200, |_, _| true),
+            "outside the span, whatever"
+        );
+        let not_live = |_: u64, _: &Outliving| false;
         let named = "[seed 1] timeout after 10 s (process 90000 running; process 100200 runnable)";
         assert_eq!(
-            knock_on_suspect(Status::Error, named, true, &outliving, |_, _| false),
+            knock_on_suspect(
+                Status::Error,
+                named,
+                true,
+                &outliving,
+                not_live,
+                actors_turn
+            ),
             Some(outlived.clone()),
-            "a pid of the span named"
+            "one of the actor's turns named"
+        );
+        // The review's case: the actor's turns ended during the test, which times out naming a
+        // service's process parked with a pid in their span: the test's own failure.
+        let ended = |_: TurnSpan, _: u64| false;
+        let other = "[seed 1] timeout after 10 s (process 90001 waiting on a semaphore)";
+        assert_eq!(
+            knock_on_suspect(Status::Error, other, true, &outliving, not_live, ended),
+            None,
+            "a pid in the span that is not the actor's, at a limit, nothing live"
+        );
+        let waited = "[seed 1] waited for process 90001";
+        assert_eq!(
+            knock_on_suspect(
+                Status::Failed,
+                waited,
+                false,
+                &outliving,
+                |_, _| true,
+                ended
+            ),
+            None,
+            "an assertion naming a pid in the span that is not the actor's"
         );
         let unnamed = "[seed 1] step budget exhausted";
         assert_eq!(
-            knock_on_suspect(Status::Error, unnamed, true, &outliving, |pid, entry| {
-                pid == 57 && entry.turns.is_some_and(|span| span.turns == 100_001)
-            }),
+            knock_on_suspect(
+                Status::Error,
+                unnamed,
+                true,
+                &outliving,
+                |pid, entry| pid == 57 && entry.turns.is_some_and(|span| span.turns == 100_001),
+                ended
+            ),
             Some(outlived),
             "at a limit: the entry's liveness"
         );
