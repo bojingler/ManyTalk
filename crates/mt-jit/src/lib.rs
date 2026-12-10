@@ -1029,9 +1029,15 @@ impl Region {
         self.try_rewind(&mut table);
     }
 
-    /// Grows the region as the growth rule would, its code all live (tests only): `false` at its
-    /// limit.
-    #[cfg(test)]
+    /// Grows the region as the growth rule would, its code all live (tests only, where the JIT
+    /// compiles, as `tests::running`): `false` at its limit.
+    #[cfg(all(
+        test,
+        any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(windows, target_arch = "x86_64")
+        )
+    ))]
     pub(crate) fn grow_for_test(&self) -> bool {
         {
             let mut table = lock(&self.table);
@@ -1046,7 +1052,13 @@ impl Region {
 
     /// Writes four bytes at `offset` above the trampolines, unpublished (tests only): whether the
     /// region's usable part reaches there.
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(windows, target_arch = "x86_64")
+        )
+    ))]
     pub(crate) fn write_for_test(&self, offset: usize) -> bool {
         lock(&self.code)
             .write(self.prefix + offset, &[0; 4])
