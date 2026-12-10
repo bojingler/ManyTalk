@@ -250,6 +250,126 @@ checked against the flush count. *Test* (J1): the suite under a small budget
 (`MANYTALK_JIT_CODE_BUDGET`), flushing many times, its outcomes the reference executor's. The spike
 compiles every method of its subset at its first activation.
 
+- *Amended by slice WS-K80* (the code budget at size; the size-sensitivity audit's F9): **a full
+  region is flushed only once its code has paid for itself** (the payback rule). A working set
+  whose code exceeds the budget, called in a cycle, defeated the flush of the whole region — every
+  pass compiled everything again, the JIT slower than the interpreter (the audit's round robin,
+  section 6); a partial flush (oldest or coldest first) would not help, since no replacement
+  policy hits in a cyclic working set larger than the cache. When the budget, the table's
+  entries (budget / 256) or the sites (2^22) are full, the region is marked *full* and compiles
+  nothing more: a lookup of a method the table does not hold answers full without adding an entry
+  (the worker notes the hash absent in its own index), an entry not yet compiled is refused before
+  any work (the worker notes it in a bitset), and the frame's code field is stamped "no entry"
+  under the current flush count (B.10), so the method runs interpreted. The code compiled runs on:
+  every worker finds, mirrors and enters what the table holds. The flush is asked for once the
+  steps every worker has run since the last flush reach `PAYBACK_STEPS_PER_BYTE` (16) times the
+  bytes of code compiled since then; the next turn of `run_jit` then flushes in a stop as above.
+  Sixteen steps a byte bound the compilation's share of a cycle: compiling takes about 1.2 ns a
+  byte of code (the suite: 160 to 200 ms for 131 to 134 MB), and sixteen steps take at least about
+  20 ns compiled (compiled code runs about ten times the interpreter's steps a µs, B.3's amendment
+  by WS-J6, and the interpreter takes 12 to 30 ns a step, the table of WS-J0A's readings above),
+  so a cycle spends at most about 6 % of its time compiling, and far less where its steps run
+  interpreted. The notes, the bitset and the stamps go stale when the flush count moves: a worker's
+  `sync` clears its notes and bits, and a frame's stamp no longer matches the count, so the next
+  turn looks the method up afresh and compiles it. *The steps* are the step budget's: `run_jit`
+  adds each quantum's budget spent to its worker's count, the interpreter's step loop counting
+  nothing more, and the worker adds its count to the region's every 65 536 steps (`STEP_BATCH`).
+  *Determinism*: whether and when a method compiles now depends on the steps of every worker,
+  as it already depended on which worker ran a method first and on the flush's stop; the
+  reference executor never compiles (B.8), so no seeded run and no oracle moves. *Under the exit
+  stress* (B.1) a full region is flushed at once, as before: the stress is the flush's test, and
+  `scripts/check.sh`'s stress lane, at a 1M budget, counts its flushes. *Test*: a region at the
+  smallest budget filled — nothing added or compiled while full, the code mirrored and entered by
+  another worker, the flush asked for one step past the payback and not before, the methods
+  refused meanwhile compiled after it, a stamp stale (`mt-jit`'s tests); the doits under the
+  smallest budget with fewer flushes than the stress's; 200 blocks called round robin, each
+  compiled once at most where the stress recompiles them every pass; a method deferred while the
+  region waits runs compiled after the payback's flush (`mt-interp`'s `tests/jit.rs`).
+- *Amended again by slice WS-K80* (the administrator's decision D185: **the region grows on its
+  misses**, instead of a budget sized from the image's code, which tells nothing of the hot path):
+  the region reserves its *limit*'s address space when it is made — `--jit-code-limit`
+  (`MANYTALK_JIT_CODE_LIMIT`), 1 GiB by default, any size from 16K up to what the mechanics take
+  (below) — and starts with 64 MiB of it usable (`mt_jit::REGION_BYTES`; the limit where smaller).
+  *A miss* is an activation of a method or block the full region refused before on the same
+  worker (the worker's note of the hash or its bit of the entry found: counted on the paths the
+  refusal already takes, added to the table's count every 16 under its lock) or a compilation of
+  a method the payback rule's last flush took away (the table keeps the sorted identity hashes of
+  the methods compiled before that flush; exact but for two methods of one 32-bit hash: a first
+  compilation is taken for a recompilation with the chance n / 2³² for n methods compiled before
+  the flush, about 5·10⁻⁶ at 20 000 and 7·10⁻⁵ at 300 000). A dead-code flush adds none and takes
+  out those it flushed (the review of b3decb83, finding 1): the live part it drops compiles again
+  because it was dropped, and counted, its recompilations would grow at the next fill a region
+  whose working set fits — repeated, a ratchet up to the limit, whose memory is not given back.
+  The misses count activations, not methods: one hot refused method activated about an eighth as
+  often as the region compiled since its last flush is enough to grow it. A first refusal is no miss: a method
+  activated once — a doit, compiled once — shows nothing of a working set that does not fit, and
+  a series of 300 000 doits grew the region to its 1 GiB cap while first refusals counted, 99.99 %
+  of its code dead at the last fill (the slice's notes). Nothing on compiled code's path or an
+  inline cache's hit counts.
+  *The decision* (D185 as the integrator widened it after the doit series' census): a full region
+  asks for a world stop at its fill, when below its limit its misses since its last flush or
+  growth reach the compilations since its last flush divided by `GROW_SHARE` (8), and again while
+  it waits, every `RECHECK_STEPS_PER_BYTE` (1) step a byte of its code (at least
+  `MIN_RECHECK_STEPS`, 16 million steps). In the stop `mt-interp` takes the census of its code —
+  an entry's code is dead when the runtime's weak array let its method go — and
+  `Region::decide` chooses:
+
+  | The census and the misses | The decision |
+  |---|---|
+  | dead code at least half the code (`DEAD_SHARE`) | **the flush**, at once, whatever the payback |
+  | otherwise, below the limit, misses at least an eighth of the compilations since the last flush | the region **doubles**, at most to its limit |
+  | otherwise | it **waits** for its payback (16 steps a byte since the last flush), and decides again after 1 step a byte |
+
+  The dead-code flush costs little: the live part, at most half, recompiles at about 1.2 ns a byte
+  (10 MB in about 13 ms), and the next fill needs as much new code again, so no cycle of flushes
+  follows. The census sees dead only what a collection let go, and collections space out as the
+  heap grows: in a doit series the code left live at a fill grew from 2 600 entries to 8 700 over
+  four fills, the fourth found 45 % dead and waited, and its repeated decision 67 million steps
+  later found 28 live entries and flushed (the slice's notes) — hence the repetition. A method
+  whose code is larger than the region's whole size grows it at once (no flush would make room).
+  Below its limit a full region is not flushed before its workers ran `WINDOW_STEPS_PER_BYTE` (1)
+  step a byte of its code while full — about 67 million steps at 64 MiB, where the payback counted
+  from the last flush is often met at the fill already —, so that the misses can show whether the
+  working set fits; at the limit the dead-code rule and the payback rule are left, and so they are
+  where the inline caches' sites filled the region (`MAX_SITES`), which a growth would not change.
+  Under the exit stress a full region takes no decision: it is flushed at once.
+  *Growing moves nothing*: the reservation's base is fixed, the code, the table's entries and
+  indices, every worker's mirror, continuations and inline caches and every frame's code field
+  stay valid, the flush count does not move; the region's growth count advances, so that the
+  workers' notes of refused methods go stale (`Jit::sync`) and so do `mt-interp`'s "no entry"
+  stamps, which carry its low 16 bits above `mt_jit::ENTRY_LIMIT` (no entry index reaches there;
+  compiled code never enters such a frame, its continuation's ordinal 0). The table holds an entry
+  per 256 bytes of the size now. *No branch range binds*: compiled code reaches the trampolines and
+  the helpers by absolute addresses on both back ends (arm64 `movz`/`movk` and `blr`/`br`, x86-64
+  `movabs`), and branches with a range stay inside one method's code. W^X is unchanged: macOS
+  writes the same `MAP_JIT` mapping with the thread's switch, Windows the writable view. *The
+  limit's ceiling*: on Windows on x86-64 the unwind table's offsets from the region's base are 32
+  bits (`RUNTIME_FUNCTION`), so the region with its trampolines stays below 4 GiB — at most
+  4095M —; elsewhere the entries' 32-bit indices below `ENTRY_LIMIT` bind nothing, and 1024G is
+  the largest reservation asked (macOS granted a 1 TiB `MAP_JIT` reservation to a test program);
+  the inline caches' sites (2²²) fill a region first past about 4 GiB of code of the suite's
+  density (about 1 KB of code a site: the suite's 116 365 sites in 119 MB). *Memory*: on macOS the
+  pages written are the memory; on Windows the section is `SEC_RESERVE`'s and its pages are
+  committed as the region grows (C.1's amendment), the commit charge the region's size and a page
+  — at the default cap 1 GiB and 4 KiB —. A grown region keeps its pages after a flush, resident
+  on macOS and committed on Windows: the region keeps its size, which its working set asked for,
+  and refills it (giving pages back at a flush is a follow-up, the slice's notes). Each worker's
+  inline-cache array grows with the sites, 32 bytes a site: about 2 MiB at 64 MiB of the suite's
+  density, about 32 MiB at 1 GiB, for each worker (15 workers: 480 MiB at the default cap), 128
+  MiB at the sites' bound. `MANYTALK_JIT_CODE_BUDGET`
+  stays a test knob of a fixed size, never grown; under the exit stress a full region is flushed at
+  once, never grown. *Test*: a region at the smallest size grows on its misses without moving its
+  code, compiles what it refused, grows to its limit and waits under the payback rule there; the
+  decision's branches — code mostly dead at the fill flushed without the payback, live code with
+  misses grown, code that died while the region waited flushed instead of grown when a hot set's
+  misses come —, a waiting region's decision repeated before its payback, and the live code a
+  dead-code flush drops recompiled without growing the region (after a payback flush, the same
+  recompilations grow it); 2 GiB reserved and grown past 1 GiB, on Windows grown a little
+  (`mt-jit`'s and `mt-platform`'s tests); a doit's compiled frames and inline
+  caches live across five growths, no flush; the region grown to its limit and no further; a
+  region full of dead doits flushed for a hot working set instead of grown (`mt-interp`'s
+  `tests/jit.rs`); the option's parsing and range (`manytalk`'s).
+
 **A.5 What T1 compiles, instruction by instruction** (`mt-bytecode`'s `Instruction`; J1's set).
 
 | Instruction | Compiled form | Exits to the interpreter on |
@@ -660,6 +780,10 @@ ADR-003's and ADR-007's amendments).
   region is then made by every parallel session that does not opt out: 64 MiB of address space and
   the trampolines' 4 KiB on macOS, committed as code is written, and on Windows a section the system
   charges to the commit limit whole when it is made (C.3 as built by WS-J2a: `SEC_COMMIT`).
+  *Since slice WS-K80* (A.4's growth, D185): the region reserves its limit's address space (1 GiB
+  by default, `--jit-code-limit`) and starts at 64 MiB usable; on Windows the section is
+  `SEC_RESERVE`'s and its pages are committed as the region grows, its commit charge the region's
+  size (ADR-024's amendment; compiled and reviewed, not yet run on Windows).
 
 **C.2 macOS on arm64** (Apple's documentation, read on 2026-12-01).
 
@@ -4097,3 +4221,152 @@ is not a baseline.
 - *Untimed*: every JIT-on command compiled in some process (`MANYTALK_JIT_STATS`, refused 0), as
   many methods per process as in 0.8.0's smoke runs; the budget exits, as counts, 8 to 10 times
   fewer outside attempts and 1.0 to 1.6 times fewer inside them.
+
+## Implementation notes (slice WS-K80: the code budget at size, 2026-12-10)
+
+The size audit's F9 (WS-K70): the code table and the 64 MiB budget bound the working set, a full
+region flushed whole, and a working set past it, called in a cycle, compiled everything again at
+every pass — the audit's round robin over 300 000 methods compiled 900 164 times in three passes,
+the JIT slower than the interpreter. Planned at 01:05 as a payback rule and a default budget sized
+from the image's code; at 01:20 the administrator decided otherwise (D185): no sized default —
+an image's count tells nothing of the hot path —, a region that grows on its misses up to a limit
+the session may set, the payback rule kept; at 02:00, after the doit series' census, the integrator
+widened it: a full region decides in a world stop with the census of its code (A.4's decision
+table). Two commits, either of which may be dropped: the payback rule (A.4's first amendment),
+then the growing region, its decision and `--jit-code-limit` (the second). No corpus, image
+format, bytecode or frame layout changed.
+
+- *Neither a partial flush nor denser code.* No replacement policy (oldest, least recently used)
+  hits in a cyclic working set larger than the cache, so a partial flush would recompile as much
+  in the round robin; the coldest first would count uses on compiled code's path, where an inline
+  cache's hit never enters the runtime; and unlinking one method's code while frames, inline caches
+  and continuations of other workers may name it is a correctness surface of its own. Denser code
+  — a compiled send's inline-cache check and frame push are about 600 bytes of a method's 5.9 KB —
+  would need an out-of-line stub on every compiled send, work on the hot path.
+- *The payback rule as built* (`mt-jit`'s `Region::mark_full`, `check_payback`, `add_steps`;
+  `Jit::count_steps`). *The steps are the step budget's* (the integrator's point): `run_jit`
+  subtracts what is left of its quantum's budget from what it was given and hands the difference to
+  `Jit::count_steps` once a quantum; the interpreter's step loop counts nothing more. A worker adds
+  its count to the region's atomic every 65 536 steps (`STEP_BATCH`), and only while the region is
+  full does that addition take the table's lock to test the payback. *Where the notes are cleared*
+  (the integrator's point): a worker notes a hash it found absent in its own index (`ABSENT`) and
+  an entry it found refused or left uncompiled in a bit; `Jit::sync`, at every turn of `run_jit`,
+  clears them when the flush count moved — and, with the growth, the deferred ones when the growth
+  count moved —, and a frame stamped "no entry" carries the flush count (and the growth count), so
+  that a method refused during the wait is looked up afresh and compiled at its next activation or
+  turn after the flush (`a_method_deferred_while_the_region_waits_runs_compiled_after_the_flush`,
+  `a_full_region_waits_for_its_payback_then_compiles_what_it_refused`).
+- *The growing region as built* (A.4's second amendment). `mt-platform`'s `CodeRegion::reserve`
+  maps the limit's length and makes its first part usable, `CodeRegion::commit` the rest as asked;
+  `mt-jit`'s `Region::growing(size, limit, stress)`, `Region::new` a fixed region of the test
+  knob; the misses (`Jit::count_miss` on the repeat paths, `Table::previous` for the
+  recompilations), `Region::consider_growth`, `grow_to`, `grow_to_fit` for code larger than the
+  region, the observation window in `mark_full`; `mt-interp`'s "no entry" stamp with the growth
+  count (`no_entry`), `World::enable_jit(stress, size, limit)`; `manytalk`'s `--jit-code-limit`,
+  `MANYTALK_JIT_CODE_LIMIT`, `RuntimeOptions::jit_code_size`. The first measurements counted a
+  first refusal as a miss, as the administrator's definition read: a series of 300 000 doits
+  (`Compiler evaluate:`, each compiled once, as an MCP session's are) then grew the region to its
+  1 GiB cap, its census at the last fill 36 live entries, 0.13 MB of live code and 1.07 GB of dead
+  (maximum resident set 1.44 GB); a first refusal is no miss since. Then the region stayed full
+  of dead doits, every later doit and any new hot method interpreted until the payback's 1.07
+  billion steps: hence the decision (`Region::decide`, `DEAD_SHARE`, `RECHECK_STEPS_PER_BYTE`;
+  `mt-interp`'s `jit_flush`, which takes the census in the stop it already made for the flush).
+- *Windows* (the integrator's point): the section is `SEC_RESERVE`'s and its pages committed as the
+  region grows (`VirtualAlloc` with `MEM_COMMIT` on both views), so that its commit charge follows
+  the region's size as macOS's residency follows the code written; about 40 lines in
+  `code_region.rs`. **Compiled, not run**: clippy for `x86_64-pc-windows-msvc` passes and the
+  `cfg(windows)` code was reviewed by reading; the next Windows run checks it — `mt-platform`'s
+  `a_region_grows_within_its_reservation_past_one_gib` (commit through both views, a write past
+  1 GiB read back through the executable view), `mt-jit`'s growth tests, and the suite with the JIT
+  on. One assumption to confirm there: pages committed through one view of a `SEC_RESERVE` section
+  are the section's, so the second `VirtualAlloc` finds them committed; it is made all the same, so
+  that each view's pages carry its own protection.
+- *Determinism* (the integrator's point): whether and when a method compiles now depends on the
+  steps and misses of every worker, as it already depended on which worker ran it first and on
+  the flush's stop. The reference executor never compiles (B.8), so no seeded run and no oracle
+  moves.
+- *What moving compiled code would have to fix up* (the administrator's question of a compacting
+  flush, for a follow-up's brief; nothing of it built). The region does not fragment — it is
+  appended to and flushed whole —, but it accumulates code nobody runs any more: methods the
+  collector let go (their weak array slots cleared), edited methods' old code, doits run once. A
+  compacting flush would slide the live code down and drop the rest. Compiled code itself is
+  position-independent but for absolute addresses of the trampolines and the helpers, which do not
+  move (the prefix stays) — no `adr`, no PC-relative literal of its own code, intra-method
+  branches relative —, so a method moves by a copy; what names its address must be rewritten or
+  dropped:
+  - the table's records: each `Compiled`'s entry points (`EntryRecord::entry`, `resume`) and
+    continuations (`Cont::address`) are absolute — rebuilt from the method's offsets at the new
+    base, a new record published (the records are immutable and shared by `Arc`);
+  - every worker's mirror and continuation table (`ContTable::records`, read by compiled returns)
+    point at the old records — re-mirrored at a count that moves with the compaction, as `sync`
+    follows a flush;
+  - every worker's inline caches hold the callee's absolute entry (`IcEntry::entry`) — emptied
+    (refilled at their next miss) or rewritten;
+  - frames hold no code address — the code field is an index, the flush count and a
+    continuation's ordinal (`jit_index`, `jit_flush`, `jit_cont`, `jit_cont_pc`) — so they stay
+    valid where indices are kept; if the compaction renumbers entries, the runtime's weak array
+    (indexed alike) and every frame's index must follow, or the flush count moves and every frame
+    goes stale as at a flush;
+  - the native stacks: no worker may be inside compiled code, nor inside a helper that returns
+    into it, when the bytes move — the flush's rule (the workers' "executing" flags read clear, a
+    helper aborting with `EXIT_FLUSHED` when the count moved), so the compaction runs in the world
+    stop and is a flush for the code that runs;
+  - icache coherence: the moved bytes are new code — written through the W^X path, published
+    (`CodeRegion::publish`: `sys_icache_invalidate`, `FlushInstructionCache`), and a newer
+    generation so that every worker's next entry makes its `isb`;
+  - Windows' unwind table: its fourth `RUNTIME_FUNCTION` covers the whole code range, from the
+    `int3` before it to the limit, with one unwind info (compiled code at the entry's depth),
+    registered once over the reservation — unchanged;
+  - the region's accounting: the published end, the payback's bytes and the growth rule's counts.
+
+  What it would save is the recompilation of the live code a flush drops, at about 1.2 ns a byte —
+  an upper bound, since live code is compiled again only where it runs again: nothing in the
+  suite and the round robin, which never flush at the default (their code 0.3 % and 0 % dead at
+  the fill); in the 150 000 doits 10.7, 19.1, 27.4, 0.1 and 25.8 MB at its five flushes, 0.1 to
+  33 ms a flush and about 100 ms over the series' 19.5 s (0.5 %); the suite under the 16K knob 181.5 MB over its 13 914 flushes, about 13 KB and 16 µs a flush and 0.22 s over its 73 s (0.3 %), its code never found dead. Milliseconds a flush: no
+  case for a compacting flush on these numbers.
+- *The review of b3decb83* (merge after fixes; growth's memory safety, the stamp, the hot path and
+  the option held). Fixed in a third commit: a dead-code flush no longer refills the table's
+  memory of recompilations (finding 1, A.4); a region its inline caches' sites filled no longer
+  grows; Windows reports a refused first commitment as the Arbitrary Code Guard's where the system
+  answers 1655, and its tests of a limit past 1 GiB grow the reservation by a megabyte, not a
+  GiB; the documents say what the misses count and what memory a grown region holds. *Known
+  limits*: the census sees dead only what a collection let go, so a decision the misses ask for
+  before the collection has run — a hot set arriving just after a doit series, its methods not yet
+  collected — grows where a flush would do; the limit bounds it, and the repeated decision flushes
+  the dead code once the collector found it (the growth is kept). A grown region does not give
+  its pages back at a flush. *Follow-ups*: giving a grown region's pages back at a flush above
+  its first size — on macOS `madvise` (`MADV_FREE_REUSABLE`, then `MADV_FREE_REUSE` before the
+  pages are written again, for the footprint's accounting) on the published part rewound, on
+  Windows `VirtualFree(MEM_DECOMMIT)` of both views and a commitment as the appends reach the
+  pages again (`CodeRegion::write` checks the committed part) — not built here: the region keeps
+  its size because its working set asked for it and refills it, the gain is for a session idle
+  after a dead-code flush, and the Windows half cannot be run here.
+- *Numbers* (untimed counts of `MANYTALK_JIT_STATS` and `MANYTALK_JIT_CENSUS`, the release binary
+  on macOS on arm64, `--parallel` with 15 workers; main 86b8e677 before; the round robin's image
+  `c30000m10`, 300 000 methods, 3 passes, from WS-K70's sweep):
+
+  | Run | Before | After |
+  |---|---|---|
+  | The suite, the default (2297 passed both) | 22 612 compilations, 1 flush | 19 480 compilations, no flush, grown once to 128 MiB |
+  | The suite, `MANYTALK_JIT_CODE_BUDGET=16K` | 183 million compilations, 51 million flushes, 47 tests over their time limit (1 121 s) | 56 723 compilations, 13 914 flushes, 0 errors (73 s) |
+  | The round robin, the default | 900 164 compilations, 8 flushes | 261 770 compilations, no flush, grown twice to 256 MiB |
+  | The round robin, `--jit-code-limit 128M` | — | 204 340 compilations, grown once to the limit, no flush (the payback rule) |
+  | 150 000 doits (`Compiler evaluate:`) | 150 296 compilations, 9 flushes, 185 MB resident at most | 87 390 compilations, 5 flushes, 64 MiB, 188 MB resident at most |
+
+  The census at the suite's fill: 12 120 of 12 406 entries live, 66.8 MB of code live and 0.23 MB
+  dead; the round robin's fills, nothing dead; 30 000 doits' fill, 2 679 entries live, 10.9 MB
+  live and 56.0 MB dead (84 %: flushed). The round robin's passes on a busy machine, wall times,
+  no timed result: 571, 557, 565 ms before, 322, 327, 260 ms after, 444, 457, 439 ms with the JIT
+  off. The 300 000 doits of the first measurement no longer fit `manytalk run`'s 200 million
+  steps of its own, whatever the JIT (with it off too); 150 000 do.
+- *An image of 300 000 methods* (the integrator's question): at today's density — 2.1 compiled
+  units a method run and about 6 KB of code a unit (the suite's 119 MB in 19 480) — all of its
+  code would take about 3.7 GB, past the default limit: the region grows to 1 GiB where the misses
+  show it, then flushes what died and waits for its payback. One session's commit charge on
+  Windows there is the limit and the trampolines' page, 1 GiB and 4 KiB (64 MiB and 4 KiB until it
+  grows); `--jit-code-limit 4095M` takes it to Windows' ceiling.
+- *What could not run here*: the x86-64 back end and the Windows half — `SEC_RESERVE`'s commit as
+  the region grows, the 4095M ceiling — are compiled (clippy for `x86_64-pc-windows-msvc`) and
+  reviewed by reading, not run; no timed reading was taken (no hold asked), so the before and
+  after rows are counts.

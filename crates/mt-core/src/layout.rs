@@ -468,7 +468,10 @@ pub mod class_object {
     pub const KIND: usize = 10;
     /// The `ValueDescriptor` object of a value class, or `nil`.
     pub const DESCRIPTOR: usize = 11;
-    /// Array of direct subclasses, or `nil`.
+    /// Array of direct subclasses, or `nil`: the subclasses in link order, then, at run time, nil
+    /// spare room that a publication fills under the world stop, doubling the Array when full
+    /// (`mt_interp::subclasses`; slice WS-K81). An image's Arrays are exact: the lowering writes
+    /// them so and `mt_boot::save_heap` trims them.
     pub const SUBCLASSES: usize = 12;
     /// Symbol: the package name.
     pub const PACKAGE: usize = 13;
@@ -501,6 +504,24 @@ pub mod class_object {
     pub fn decode(value: i64) -> Option<(Format, u32)> {
         let format = Format::from_u8((value & 0xFF) as u8)?;
         Some((format, (value >> 8) as u32))
+    }
+
+    /// The direct subclasses a [`SUBCLASSES`] Array of `length` slots holds, `is_nil(i)` saying
+    /// whether its slot `i` is `nil`: the index of the first `nil`, by binary search — the
+    /// subclasses lead, every slot of the spare room after them is `nil` —, or `length` for an
+    /// exact Array (slice WS-K81). The one count the runtime's appends (`mt_interp::subclasses`)
+    /// and the save's trim (`mt_boot::trim_subclasses`) both read.
+    pub fn subclass_count(length: usize, is_nil: impl Fn(usize) -> bool) -> usize {
+        let (mut low, mut high) = (0, length);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if is_nil(middle) {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        low
     }
 }
 
@@ -1621,6 +1642,16 @@ pub const POINTER_FORMAT: Format = Format::Pointers;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_subclasses_count_is_its_first_nil() {
+        // Slice WS-K81: every length to 9, every count up to it, the spare room after it nil.
+        for length in 0..10 {
+            for count in 0..=length {
+                assert_eq!(class_object::subclass_count(length, |i| i >= count), count);
+            }
+        }
+    }
 
     fn distinct(values: &[usize], count: usize) {
         let mut seen = vec![false; count];

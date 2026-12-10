@@ -2625,3 +2625,11 @@ the loop itself costing with the flag off as with it on — is a known limit of 
 CHANGELOG's `[Unreleased]` for the release cut to carry. A cheaper key path, the hash read without
 `locate`'s general checks (option 2), is the tuning round's, after the JIT, which changes the
 send's path in any case (D75).
+
+## Note (slice WS-K82: the record index a `u32`, 2026-12-10)
+
+B.5's arrays per slot are unchanged in number and in when they are filled and cleared; the record
+index (`level0_record`) is a `u32` a slot where it was two bytes, since the predictor's records,
+sized from the image's methods since the slice (ADR-022's amendment), pass 65 536 from 262 145
+methods on: 8 KiB a worker, the arrays 10 KiB beside the entries' 64 KiB. The geometry, the index,
+the replacement and an issue record's `cache_index` (the set, a `u16`) stay as B.5 has them.

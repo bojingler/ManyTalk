@@ -121,6 +121,52 @@ pub fn take_totals() -> Stats {
         .unwrap_or_default()
 }
 
+/// `MANYTALK_JIT_CENSUS` (slice WS-K80, measuring only): the file a census line is appended to at
+/// each decision of the full code region and before each flush, or `None`; read once a process.
+pub fn census_path() -> Option<&'static str> {
+    static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        std::env::var_os("MANYTALK_JIT_CENSUS").map(|v| v.to_string_lossy().into_owned())
+    })
+    .as_deref()
+}
+
+/// Appends one census line — `jit-census: event=… size=… used=… entries=… live_entries=…
+/// live_bytes=… dead_bytes=… steps=… grows=… flushes=…` — to [`census_path`]'s file (`1` or
+/// `stderr`: standard error). The event is the full region's decision (`flush` — its code mostly
+/// dead, or its payback's flush asked for meanwhile —, `grow`, `wait`; `mt_jit::Region::decide`)
+/// or `payback`, a flush the payback rule or the exit stress asked for;
+/// the census's fields are the code's before the decision, `grows` counts a growth it made and
+/// `flushes` not yet its flush.
+fn census_line(event: &str, region: &mt_jit::Region, c: &mt_jit::Census) {
+    use std::io::Write as _;
+    let Some(target) = census_path() else {
+        return;
+    };
+    let text = format!(
+        "jit-census: event={event} size={} used={} entries={} live_entries={} live_bytes={} \
+         dead_bytes={} steps={} grows={} flushes={}\n",
+        c.size,
+        c.used,
+        c.entries,
+        c.live_entries,
+        c.live_bytes,
+        c.dead_bytes,
+        region.steps(),
+        region.grows(),
+        region.flushes()
+    );
+    if target == "1" || target == "stderr" {
+        eprint!("{text}");
+    } else if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(target)
+    {
+        let _ = file.write_all(text.as_bytes());
+    }
+}
+
 /// `MANYTALK_JIT_STATS` (ADR-036 E.5's "read beside"; slice WS-J1b): when the variable names a
 /// file (or `1` or `stderr`), the JIT's counts are collected from now on ([`collect_stats`]) and
 /// [`report_from_env`] writes them as the command returns. Answers whether it is set.
@@ -163,9 +209,18 @@ pub fn report_from_env(label: &str) {
 }
 
 /// The frame code field's index for a method the table holds no entry for now (the table full or
-/// flushing): the look finds the frame stamped and goes on interpreted at once, until the flush
-/// count moves.
-const NO_ENTRY: u32 = u32::MAX;
+/// flushing) or — since slice WS-K80 — no code for (refused, or left uncompiled while the region
+/// is full): the look finds the frame stamped and goes on interpreted at once, until the flush
+/// count moves and the stamp goes stale with every other — or the region grows: the stamp is
+/// [`mt_jit::ENTRY_LIMIT`] and above, the low 16 bits the region's growth count the worker
+/// followed ([`no_entry`]), which no table index reaches. Compiled code never enters such a frame:
+/// its continuation's ordinal is 0 and its index past every worker's continuations.
+const NO_ENTRY: u32 = mt_jit::ENTRY_LIMIT;
+
+/// The "no entry" stamp under the region's growth count `grows` ([`NO_ENTRY`]).
+fn no_entry(grows: u32) -> u32 {
+    NO_ENTRY | (grows & 0xFFFF)
+}
 
 /// The entries the code table's first weak array holds (two slots each).
 const FIRST_ENTRIES: usize = 256;
@@ -186,7 +241,12 @@ impl Interpreter {
         };
         // B.6: a quantum's start synchronises with the code published since.
         jit.quantum();
+        let budget = *left;
         let step = self.run_compiled::<M>(&mut jit, heap, process, left);
+        // The payback rule's clock (ADR-036 A.4 as amended by slice WS-K80): the steps the
+        // quantum's budget spent, compiled and interpreted, counted once a quantum — the
+        // interpreter's step loop counts nothing more —, the region's count added to every 64K.
+        jit.count_steps(u64::from(budget.saturating_sub(*left)));
         if COLLECT.load(Ordering::Relaxed) {
             let stats = jit.take_stats();
             TOTALS
@@ -235,8 +295,9 @@ impl Interpreter {
             {
                 return Step::ModeSwitch;
             }
-            // A.4: the region asks for its flush, made here, outside compiled code.
-            if jit.region().flush_wanted() {
+            // A.4: the region asks for its flush, made here, outside compiled code — or, since slice
+            // WS-K80, for its decision when full (`mt_jit::Region::decide`): one load.
+            if jit.region().stop_wanted() {
                 self.jit_flush(jit, heap, process);
                 resume = false;
             }
@@ -297,16 +358,37 @@ impl Interpreter {
         }
     }
 
-    /// The region's flush (A.4), asked for by a compilation that found it or its table full: in a
-    /// world stop — every other worker parked outside compiled code, or inside a helper call that
-    /// leaves compiled code on its return —, the table's weak array emptied, the region flushed
-    /// (`mt_jit::Region::flush`), the flush count advanced. Another worker may have flushed while
-    /// this one waited to lead: then nothing is left to do.
+    /// The region's flush (A.4) — and since slice WS-K80 its decision when full, which may ask
+    /// for the flush or grow it —: in a world stop — every other worker parked outside compiled
+    /// code, or inside a helper call that leaves compiled code on its return —, the decision taken
+    /// with the census of the region's code, then, where the flush is asked for, the table's weak
+    /// array emptied, the region flushed (`mt_jit::Region::flush`), the flush count advanced.
+    /// Another worker may have flushed or decided while this one waited to lead: then nothing is
+    /// left to do.
     fn jit_flush(&mut self, jit: &mut Jit, heap: &mut Heap, process: &mut Process) {
         let stop = self.stop_world(heap, process);
+        let nil = self.nil;
+        let methods = Oop::from_raw(self.world.jit_methods.load(Ordering::Acquire));
+        // Slice WS-K80: the census of the region's code by whether its method lives — the weak
+        // array's method slot (two slots an entry) not cleared —, the world stopped so that the
+        // weak array holds still; the full region's decision weighs it (`mt_jit::Region::decide`:
+        // mostly dead, the flush at once; the misses showing a working set that does not fit, its
+        // growth; else the payback), and `MANYTALK_JIT_CENSUS` writes it.
+        let live = |i: u32| {
+            let slot = 2 * i as usize;
+            !methods.is_null() && slot < stop.len(methods) && stop.slot(methods, slot) != nil
+        };
+        let mut written = false;
+        if jit.region().take_decision_wanted() {
+            let census = jit.region().census(live);
+            let decision = jit.region().decide(&census);
+            census_line(decision.name(), jit.region(), &census);
+            written = true;
+        }
         if jit.region().flush_wanted() {
-            let nil = self.nil;
-            let methods = Oop::from_raw(self.world.jit_methods.load(Ordering::Acquire));
+            if census_path().is_some() && !written {
+                census_line("payback", jit.region(), &jit.region().census(live));
+            }
             if !methods.is_null() {
                 for i in 0..stop.len(methods) {
                     stop.set_slot(methods, i, nil);
@@ -347,12 +429,13 @@ impl Interpreter {
         if !matches!(f.kind, FrameKind::Method | FrameKind::Block) {
             return None;
         }
-        let idx = if let Some(idx) = jit.current(&f, mode) {
+        let stale = |idx: u32| idx >= NO_ENTRY && idx != no_entry(jit.grows());
+        let idx = if let Some(idx) = jit.current(&f, mode).filter(|&idx| !stale(idx)) {
             idx
         } else {
             let idx = self
                 .jit_entry_for(jit, heap, process, fi, mode)
-                .unwrap_or(NO_ENTRY);
+                .unwrap_or(no_entry(jit.grows()));
             let frame = &mut process.frames[fi];
             frame.jit_index = idx;
             frame.jit_flush = jit.stamp(mode);
@@ -360,16 +443,25 @@ impl Interpreter {
             frame.jit_cont_pc = u32::MAX;
             idx
         };
-        if idx == NO_ENTRY {
+        if idx >= NO_ENTRY {
             return None;
         }
-        match jit.mirror(idx) {
-            Mirror::Compiled => {}
-            Mirror::Refused => return None,
+        let compiled = match jit.mirror(idx) {
+            Mirror::Compiled => true,
+            Mirror::Refused => false,
             Mirror::Uncompiled => {
                 let code = process.frames[fi].code;
-                self.jit_compile(jit, heap, idx, code);
+                self.jit_compile(jit, heap, idx, code)
             }
+        };
+        if !compiled {
+            // Slice WS-K80: a method refused, or left uncompiled while the region is full, runs
+            // interpreted for the rest of the activation — the frame stamped "no entry", so that
+            // its turns look nothing up —, until the flush count moves (the stamp goes stale with
+            // every other) or the region grows (the stamp carries the growth count): the next
+            // turn then looks the method up afresh.
+            process.frames[fi].jit_index = no_entry(jit.grows());
+            return None;
         }
         jit.entry(idx, process.frames[fi].pc, resume)
     }
@@ -484,8 +576,9 @@ impl Interpreter {
     }
 
     /// Compiles entry `idx`, `code`: its bytecodes, temporaries, arguments and literals as the
-    /// interpreter's activation reads them; refused for good where they cannot be read.
-    fn jit_compile(&mut self, jit: &mut Jit, heap: &Heap, idx: u32, code: Oop) {
+    /// interpreter's activation reads them; refused for good where they cannot be read. Whether
+    /// this worker now holds its code.
+    fn jit_compile(&mut self, jit: &mut Jit, heap: &Heap, idx: u32, code: Oop) -> bool {
         let bytecodes = rt_slot(heap, code, method::BYTECODES);
         let bytes = bytecodes.and_then(|b| rt_bytes(heap, b));
         // `activate_method`'s and `activate_block`'s reading of the counts (the slots are the
@@ -502,9 +595,12 @@ impl Interpreter {
                     num_args,
                     literals: heap.len(code).saturating_sub(method::LITERALS_START),
                 };
-                let _ = jit.compile(idx, &info);
+                jit.compile(idx, &info).is_ok()
             }
-            _ => jit.refuse(idx),
+            _ => {
+                jit.refuse(idx);
+                false
+            }
         }
     }
 }

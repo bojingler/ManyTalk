@@ -960,12 +960,14 @@ pub fn behavior_instance_shape(
     ret(interp.intern(heap, process, name)?)
 }
 
-/// `Behavior >> subclasses`: a fresh copy of the published `SUBCLASSES` Array, read once
-/// (ADR-021 L.12, slice A11.1): every publisher of the slot — `publish_new_class`, `classBind` —
-/// installs a fresh, longer Array under the world stop and never writes one in place, so the
-/// Array whose reference [`fresh_copy_of_array_slot`] takes before its allocation is immutable
-/// from then on, and the copy's length and entries come from that one Array whatever is
-/// published meanwhile. A recorded behavior only (slice WS-K34).
+/// `Behavior >> subclasses`: a fresh copy of the published direct subclasses, read once (ADR-021
+/// L.12, slice A11.1, as slice WS-K81 amends it): the `SUBCLASSES` Array holds them in link order
+/// with spare room after them ([`crate::subclasses`]), and every publisher of the slot —
+/// `publish_new_class`, `classBind` — only appends under the world stop, in place or into a larger
+/// Array it then publishes, so the entries below the count read here, before the copy's
+/// allocation, never change afterwards: the copy's length and entries come from one published
+/// version whatever is appended meanwhile, and the copy is exact, the spare room left out. A
+/// recorded behavior only (slice WS-K34).
 pub fn behavior_subclasses(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -973,7 +975,11 @@ pub fn behavior_subclasses(
     call: &PrimCall,
 ) -> Out {
     let class = recorded_receiver_or_fail!(interp, heap, process, call);
-    fresh_copy_of_array_slot(interp, heap, process, class, class_object::SUBCLASSES)
+    let Some(array) = crate::subclasses::array_of(heap, class)? else {
+        return ret(interp.new_array(heap, process, 0)?);
+    };
+    let count = crate::subclasses::count(heap, array);
+    ret(interp.copy_array(heap, process, array, count)?)
 }
 
 /// `Behavior >> methodDictionary`: a fresh `IdentityDictionary` snapshot, built by a native
@@ -1971,13 +1977,15 @@ pub fn value_class_declare(
 /// the superclass's and the superclass's metaclass's `SUBCLASSES` gain the new class and
 /// metaclass, and the `CLASS_TABLE` special array records both at their class indices. Every
 /// worker reads these arrays (`Behavior >> subclasses`, `allSubclasses`, the test runner, the
-/// class browser), so they are never changed in place by one worker while another reads: the
-/// larger arrays are allocated first, then — with the world stopped — the current arrays are
-/// re-read, copied into the prepared ones with the new entries, published, and the
-/// code-modification epoch advances before the stop is released, which every worker acquires
-/// before its next step. Two definitions on two workers are serialised by their stops, so
-/// neither loses the other's entry; a preparation another definition made stale meanwhile (a
-/// longer `SUBCLASSES`, a table grown) is made again. Answers the class.
+/// class browser), so they change only with the world stopped: an Array that must grow — a full
+/// `SUBCLASSES` Array, which grows by doubling ([`crate::subclasses`], slice WS-K81), or the class
+/// table — is allocated first, then with the world stopped the current arrays are re-read, an
+/// entry appended in place where an Array has room and otherwise the entries copied into the
+/// prepared Array with the new one and that Array published, and the code-modification epoch
+/// advances before the stop is released, which every worker acquires before its next step. Two
+/// definitions on two workers are serialised by their stops, so neither loses the other's entry;
+/// a preparation another definition made stale meanwhile (an Array filled, a table grown) is made
+/// again, nothing changed. Answers the class.
 pub(crate) fn publish_new_class(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1990,13 +1998,17 @@ pub(crate) fn publish_new_class(
     let runtime_array =
         |len: usize| AllocRequest::pointers(array_class, len).with_tag(Tag::RUNTIME);
     loop {
-        // 1. The preparation, outside the stop (allocation is a GC point: oops are re-read).
+        // 1. The preparation, outside the stop (allocation is a GC point: oops are re-read): a
+        // larger SUBCLASSES Array for each side that is full, `nil` for one with room.
+        for side in [Side::Class, Side::Metaclass] {
+            let lengths = new_class_lengths(interp, heap, interp.scratch[mark])?;
+            let prepared = match crate::subclasses::growth(heap, lengths.owner(side))? {
+                Some(capacity) => interp.alloc(heap, process, runtime_array(capacity))?,
+                None => interp.nil,
+            };
+            interp.scratch.push(prepared);
+        }
         let lengths = new_class_lengths(interp, heap, interp.scratch[mark])?;
-        let subclasses = interp.alloc(heap, process, runtime_array(lengths.subclasses + 1))?;
-        interp.scratch.push(subclasses);
-        let meta_subclasses =
-            interp.alloc(heap, process, runtime_array(lengths.meta_subclasses + 1))?;
-        interp.scratch.push(meta_subclasses);
         let table = if lengths.table < lengths.needed {
             interp.alloc(
                 heap,
@@ -2007,38 +2019,28 @@ pub(crate) fn publish_new_class(
             interp.nil
         };
         interp.scratch.push(table);
-        // 2. The change, with the world stopped and nothing allocated.
-        let stop = interp.stop_world(heap, process);
+        // 2. The change, with the world stopped and nothing allocated: every append decided
+        // before the first store.
+        let mut stop = interp.stop_world(heap, process);
         let class = interp.scratch[mark];
         let now = new_class_lengths(interp, &stop, class)?;
         let table = interp.scratch[mark + 3];
-        let fits = now.subclasses == lengths.subclasses
-            && now.meta_subclasses == lengths.meta_subclasses
-            && (now.table >= now.needed || (table != interp.nil && stop.len(table) >= now.needed));
-        if !fits {
+        let prepared = |k: usize| Some(interp.scratch[mark + k]).filter(|p| *p != interp.nil);
+        let appends = (
+            crate::subclasses::plan(&stop, now.superclass, prepared(1))?,
+            crate::subclasses::plan(&stop, now.super_meta, prepared(2))?,
+        );
+        let table_fits =
+            now.table >= now.needed || (table != interp.nil && stop.len(table) >= now.needed);
+        let ((Some(class_append), Some(meta_append)), true) = (appends, table_fits) else {
             // Another worker changed an array meanwhile: prepare again.
             drop(stop);
             interp.scratch.truncate(mark + 1);
             continue;
-        }
+        };
         let metaclass = interp.class_of(&stop, class)?;
-        for (owner, entry, prepared) in [
-            (now.superclass, class, interp.scratch[mark + 1]),
-            (now.super_meta, metaclass, interp.scratch[mark + 2]),
-        ] {
-            let current = stop.slot(owner, class_object::SUBCLASSES);
-            let len = if current.is_reference() && current != interp.nil {
-                stop.len(current)
-            } else {
-                0
-            };
-            for i in 0..len {
-                let value = stop.slot(current, i);
-                stop.set_slot(prepared, i, value);
-            }
-            stop.set_slot(prepared, len, entry);
-            stop.set_slot(owner, class_object::SUBCLASSES, prepared);
-        }
+        crate::subclasses::apply(&mut stop, now.superclass, class, class_append);
+        crate::subclasses::apply(&mut stop, now.super_meta, metaclass, meta_append);
         let root = stop.image_root();
         let mut class_table = stop.slot(root, special_objects::CLASS_TABLE);
         if now.table < now.needed {
@@ -2059,16 +2061,32 @@ pub(crate) fn publish_new_class(
     }
 }
 
+/// The side of a publication: the class, linked under its superclass, or its metaclass, linked
+/// under the superclass's metaclass.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Side {
+    Class,
+    Metaclass,
+}
+
 /// What [`publish_new_class`] reads before and after its preparation.
 pub(super) struct NewClassLengths {
     pub(super) superclass: Oop,
     pub(super) super_meta: Oop,
-    pub(super) subclasses: usize,
-    pub(super) meta_subclasses: usize,
     pub(super) table: usize,
     pub(super) needed: usize,
     pub(super) class_index: usize,
     pub(super) meta_index: usize,
+}
+
+impl NewClassLengths {
+    /// The class whose `SUBCLASSES` the side's entry goes into.
+    pub(super) fn owner(&self, side: Side) -> Oop {
+        match side {
+            Side::Class => self.superclass,
+            Side::Metaclass => self.super_meta,
+        }
+    }
 }
 
 pub(super) fn new_class_lengths(
@@ -2091,8 +2109,6 @@ pub(super) fn new_class_lengths(
     Ok(NewClassLengths {
         superclass,
         super_meta,
-        subclasses: len_of(rt_slot(heap, superclass, class_object::SUBCLASSES)?),
-        meta_subclasses: len_of(rt_slot(heap, super_meta, class_object::SUBCLASSES)?),
         table: len_of(heap.slot(heap.image_root(), special_objects::CLASS_TABLE)),
         needed: class_index.max(meta_index) + 1,
         class_index,
@@ -2221,11 +2237,8 @@ fn is_linked_class(interp: &Interpreter, heap: &Heap, behavior: Oop) -> Result<b
     if !superclass.is_reference() || superclass == interp.nil {
         return Ok(true);
     }
-    let subclasses = rt_slot(heap, superclass, class_object::SUBCLASSES)?;
-    if !subclasses.is_reference() || subclasses == interp.nil {
-        return Ok(false);
-    }
-    Ok((0..heap.len(subclasses)).any(|k| heap.slot(subclasses, k) == class))
+    // The counted entries (slice WS-K81: the spare room after them is `nil`).
+    crate::subclasses::links(heap, superclass, class)
 }
 
 /// The global binding of the key `key` the literal frame of `code` — a `CompiledMethod` or a

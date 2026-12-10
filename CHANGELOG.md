@@ -7,7 +7,107 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- **The suite under varied salts** (WS-K83; the size audit's slice 10,
+  `docs/size-sensitivity-audit.md` section 7): the whole suite under the reference executor and
+  `--workers 4` with the JIT off, under 128 salts, and with the JIT on under 64, found one test
+  that passed by a lucky hash order (below) and no runtime defect. `tools/size_sweep.py` takes
+  salt ranges (`--salts default,1..32`), runs each test whose outcome moved again alone under its
+  salt and under its baseline's (`rerun`, `run --rerun`: *load*, else exit 1), fails on a leg that
+  fails as a run or a point without legs, and continues an interrupted run (`--resume`); the
+  audit gives the command a release gate runs.
+
+### Changed
+
+- **The JIT's code region grows on its misses up to `--jit-code-limit`, flushes dead code at
+  once, and otherwise waits for its code to pay for itself** (slice WS-K80; the size audit's F9;
+  the administrator's decision D185; ADR-036 A.4 as amended). A working set whose compiled code
+  exceeded the 64 MiB budget, called in a cycle, was compiled again at every pass, each full region
+  flushed whole: the audit's round robin over 300 000 methods compiled 900 164 times in three
+  passes, the JIT slower than the interpreter. The region now reserves its limit's address space —
+  `--jit-code-limit <size>` or `MANYTALK_JIT_CODE_LIMIT`, 1 GiB by default, from 16K to 1024G (on
+  Windows 4095M, the unwind table's 32-bit offsets) — and starts with 64 MiB usable. A full region
+  compiles nothing more — its code runs on, and what it does not hold runs interpreted — and
+  decides in a world stop with the census of its code: at least half of it dead (methods the
+  collector let go, doits run once), it is flushed at once; otherwise, below its limit, once the
+  further activations of methods it refused and the recompilations of methods a payback flush
+  took reach an eighth of its compilations since its last flush (one hot refused method activated
+  that often is enough), it doubles, nothing moving; otherwise it waits until the steps the
+  workers have run since its last flush reach sixteen for each byte of its code, deciding again
+  after a step a byte, and is flushed whole. The suite no longer flushes (grown once to 128 MiB,
+  19 480 compilations against 22 612); the round robin grows to 256 MiB without a flush (261 770
+  compilations against 900 164); 150 000 doits flush 5 times at 64 MiB (87 390 compilations
+  against 150 296). Under `MANYTALK_JIT_STRESS=exit` a full region is flushed at once, as before,
+  and `MANYTALK_JIT_CODE_BUDGET` stays a test knob of a fixed size: neither grows. Memory: on
+  Windows the section is reserved and committed as the region grows, so that its commit charge is
+  the region's size (64 MiB at first, at most the limit and 4 KiB) instead of the whole budget
+  when made; a grown region keeps its pages after a flush, resident on macOS and committed on
+  Windows (returning them is a follow-up); each worker's inline-cache array grows with the code
+  compiled, about 32 bytes a kilobyte at the suite's density — 2 MiB at 64 MiB, 32 MiB at 1 GiB,
+  for each worker. **The Windows half is compiled and reviewed, not yet run on Windows.**
+  `MANYTALK_JIT_STATS`' line gains the steps counted (`steps`), the lookups and compilations a
+  full region deferred (`deferred`), one worker's largest inline-cache array in bytes
+  (`ic_bytes`), the region's size (`budget`) and its growths (`grows`); `MANYTALK_JIT_CENSUS`
+  (measuring) writes the live and dead code at each decision and flush.
+
+- **Loading classes at run time stays linear at size, and the live compiler looks a global up by
+  name** (slice WS-K81; the size audit's F20, for the classes, and F21; ADR-021's notes of the
+  slice, ADR-005's note).
+  - *A class's subclasses.* Its `SUBCLASSES` Array holds the direct subclasses in link order, then
+    nil spare room: a class's publication stores it at the count under the world stop, or moves the
+    entries into an Array of twice the count when it is full. Before, each publication copied its
+    superclass's whole Array one entry longer. `subclasses`, `allSubclasses` and the class walks
+    answer what they did, a saved image holds exact Arrays, and the image format is unchanged.
+    Nothing unlinks, as before: a removal and a new version leave the old class linked.
+  - *The globals table's insertion* is one search and one shift under the stop. It has no bulk form,
+    since each class is bound and announced on its own (ADR-021 C.3).
+  - *The live compiler.* `ImageView::global_binding` is a binary search, and compilations, doits,
+    their warnings and a class definition's generated method ask the globals table for each name
+    they meet (`mt_boot::ImageGlobals`). Before, each copied every global's name.
+  - Loading 10 000 classes under `IdentityObject` took 23 s against 62 s in today's image and 62 s
+    against 256 s in the application-size one (30 000 classes), with no growth from the first
+    thousand to the last. Those are untimed runs on a busy machine; Symbol interning (F8) is now
+    three quarters of what remains at that size. A method naming a global compiles in 1.3 ms
+    against 3.1 ms there.
+
+- **Level 0's predictor tables follow the image's size** (slice WS-K82; the size audit's F3 to F5;
+  ADR-029's notes of the slice, ADR-022 H.2, ADR-028 J.4 and R.1). Each worker kept 1 024 method
+  records and 1 024 site records in two-way sets, and the workers shared 4 096 direct-mapped words,
+  whatever the image: of 1 000 live candidate methods 42 % kept their lessons on a worker, of 4 000
+  under 1 %, and the shared table kept 78 % of 1 000 keys, 9 % of 10 000. The interpreter now counts
+  the image's methods when the session opens and gives each worker a record and a site record per
+  four methods, and the shared table a word per method, each rounded up to a power of two, at least
+  the old sizes and at most 2^18 records and 2^20 words. The sizes are fixed when the session opens:
+  an application loaded into the image at run time keeps them, and only a session opened on an image
+  that holds it counts its methods. The shared table's sets are two-way: a third key takes the way
+  of the lesson worth least, a countdown before a lasting suppression (it always gets in, so a set
+  of two lasting lessons gives one up). Today's image (9 884 methods) gets 4 096 records and 16 384
+  words, a 300 000-method application 131 072 and 524 288. Measured with the tables' own set
+  functions, at 1 000, 4 000 and 10 000 live keys the records keep 91, 43 and 5 % on today's image
+  and 100, 99.9 and 98.9 % at application size, the shared words 99.4, 92 and 64 % and 100 % at
+  application size. A worker's tables take 96 KiB of records today (24 KiB before), and 80 KiB of
+  site records once a site has a lesson; 3 MiB and 2.5 MiB at application size, filled at the
+  worker's first use. The shared table is allocated and zero-filled at the first lesson (4 MiB at
+  application size, about 0.4 ms untimed, other workers' first lessons waiting on it), so a session
+  without the flag has none; each later read or publication passes the allocation's check and reads
+  the generation once more, so that a worker 2^14 resets behind neither reads nor publishes a word
+  whose stamp a later generation shares. The reset before each test's seed costs the same at every
+  size: records carry their predictor's stamp, and shared words 15 bits of the generation (8
+  before), so a reset moves a stamp and empties only the method cache's 2 048 summary bytes, and the
+  shared words once in 2^14 resets. The method cache names a record by a `u32` (a `u16` before). The
+  same image gives the same sizes, so a seed's trace does not move from one run to the next. Over
+  today's whole suite the predictor's evictions fall from about 5 800 to 324 under either form, with
+  every outcome as before. Level 0 stays advice: a lost lesson costs an attempt, never an answer.
+
 ### Fixed
+
+- **A test that passed by a lucky hash order** (WS-K83).
+  `McpEndpointTest>>testARetryWhoseArgumentsComeInAnotherOrderIsTheSameCall`'s precondition, that
+  its two argument orders render as two texts, held only where two String keys collide in a
+  `Dictionary`'s table, under 7 of 64 salts. The retry's order is now chosen from the hashes the
+  test meets — the swap, else every member reversed, which renders otherwise wherever two collide
+  —, with the class comment a sixth member.
 
 - **Two tests that failed now and then, found by 0.8.1's release gate.** `browser_check.py --attempts`'
   stubbed renderings of the processes view wait for its last refresh: a refresh the view started
@@ -17,6 +117,27 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   compares the wait chain's target turn with busy's active turn: a message's turn has its pid from
   its acceptance on, so asker's turn could park while busy's init turn still ran (1 of 8 soaks of
   `ActorTest` under `--parallel --level0=broad`).
+- **`manytalk test` takes a failure beside a turn a passing test left queued for a knock-on**
+  (slice WS-K79; the size audit's F19). The runner recorded only each actor's active turn. A
+  passing test that ended while its actor's init turn still ran left the turn of the message it
+  sent queued behind it, unrecorded. When that turn then held a later test to its limit, the
+  failure counted as the later test's own: `what_a_test_leaves_never_reaches_the_next` under load,
+  in 0.8.1's first check after its release. A turn an actor accepted after the test began, active
+  or queued, is now a leftover turn, counted one by one in `leftover turns: …` and
+  `leftover_turns`. An actor's turns are named as one entry however many messages wait (`an active
+  turn and 3 queued turns of 'A' (processes 42 to 47)`), and they stay a knock-on suspect until the
+  last of them has run (ADR-022's amendment of the slice). A new probe test forces the state under
+  every executor, with a thousand queued messages and a passing test between. Twelve copies
+  of the test side by side failed 38 of 222 runs before and none of 163 after. The test also
+  accepts its knock-on's first run ending at the step budget's cap of every step, which a spinning
+  turn can reach before the time limit under load.
+- **The region retirement's count no longer overflows beside a forced batch** (slice WS-K79). A
+  batch due at a worker's scheduling decision while a forced batch ran alone computed its count's
+  `n + 1` before it was refused, on `usize::MAX`: a panic in a debug build, a value wrapped and
+  thrown away in a release build, so 0.8.1 is unaffected (since 49d9a9a6; seen in a review under
+  4 workers). The count is now raised only when the batch may run, and a unit test runs a batch
+  beside an exclusive one. The same eager form in the collector's phase words cannot overflow: a
+  phase counts at most 4 096 busy threads in its low 16 bits, so the word is never all ones.
 
 ## [0.8.1] - 2026-12-09
 

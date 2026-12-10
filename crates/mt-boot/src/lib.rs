@@ -74,7 +74,7 @@ pub use declared::{
 };
 pub use heap_builder::{
     BuildError, BuildReport, Handle, HeapBuildError, HeapImageBuilder, build_image,
-    build_image_bytes, save_heap,
+    build_image_bytes, save_heap, trim_subclasses,
 };
 pub use image::{
     ClassHandles, ClassSpec, CoreClasses, ImageBuilder, WellKnownObjects, heap_format, image_flags,

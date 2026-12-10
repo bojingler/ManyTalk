@@ -1265,7 +1265,7 @@ none dropped):
 | 5 | the tag census and the reissue of retired tags: the census in `Heap::collect` over the issued range, the tables reissuing the tags it proves absent at the stop with every per-worker cache flushed, never before such a proof; the horizon 1.3 h of allocating callbacks on 15 workers | D37 question 10; ADR-018 G.3 / open question 6; ADR-021 E.4 (h), ~958–966 | **slice WS-A12.3** (round 2, size M): a bitmap over the issued range filled as the full collection visits every live object's H1 tag, handed to the authority tables at the stop; the tables reissue the retired tags the census proves absent, with fresh records, every per-worker cache flushed inside the round (`flush_every_cache_in_round`); `tagBudget` gains `reissued`; `tx_grants`' alias tests extended to a reissued tag (a retained alias must still fail); the statement's known limit becomes the collection interval's, measured by `sched_costs --only horizon` |
 | 6 | A11.5's batches: a retirement batch scans the taken slots of every batch that still answers for a record (long-lived children pin their batches; an index by holder if a workload shows it); unused batch tags come back only at an image save | ADR-021's A11.5 notes (~7339) | **folded into A12.3**: the census makes a retired slot's tag reissuable by proof instead of by scan, so A12.3 decides whether the scan and its index are still needed; otherwise **recorded** — no workload shows it |
 | 7 | `inspect` rebuilds the primitive registry for every primitive name it prints; a selector→implementors index would serve the browser's senders and implementors | ADR-021's K7 notes (~6600) | **slice WS-E9.1** (round 2, size M): `cli.rs`'s `primitive_is_implemented` over one registry built once per `inspect` (a small change to the integrator's file, sent by E9); the index — a selector→implementors map of the image maintained by `PackageManager` at every install and removal, the one writer — behind the tool operations `code.implementors` and `code.senders` (senders by the methods' literal selectors) and a browser menu; the index may be cut to M10 by the administrator (Open questions) |
-| 8 | the test runner: a test's wall time on its soak line, a per-test budget in a soak, a check for leftover actor turns | ADR-021's K8 notes (~7660) | **slice WS-D8.1** (round 1, size S): the soak's line and the results file's entry carry the test's wall time; `--seeds` takes a per-test budget — the remaining seeds stopped and the test failed once its seeds have used `k` times the per-test limit, `k` a policy with the default 20 —; the leftover-turn check **built as a report** (counted and named in the runner's summary), not a failure, until the administrator decides what a turn outliving a passing test means (Open questions) |
+| 8 | the test runner: a test's wall time on its soak line, a per-test budget in a soak, a check for leftover actor turns | ADR-021's K8 notes (~7660) | **slice WS-D8.1** (round 1, size S): the soak's line and the results file's entry carry the test's wall time; `--seeds` takes a per-test budget — the remaining seeds stopped and the test failed once its seeds have used `k` times the per-test limit, `k` a policy with the default 20 —; the leftover-turn check **built as a report** (counted and named in the runner's summary), not a failure, until the administrator decides what a turn outliving a passing test means (Open questions); since slice WS-K79 a turn still queued counts as well (the amendment of the slice, below) |
 | 9 | the cuts to 0.1.x: `diag.workers`, `lifecycle.actors` with `lifecycle.closeActor`, `inspect.elements`' paging (`unavailable` today), the browser check's `--cancel` leg | D37 question 6 | **slice WS-E9.2** (round 2, size M) ships them with M8's release; whether a 0.1.1 goes out before M8's close is the administrator's (M.3; default: no) |
 | 10 | step 5's machine rule — "the checks bind the release machine" (D39) — lives in `docs/conformance.md` only; `baseline_check.py --with-benches` on another machine reports a failure | D39 | **slice WS-D8.1**: the baseline section gains a `**Machine:**` line (the model and core count the bench reads from `sysctl`), which `baseline_check.py` compares with the machine it runs on: elsewhere the rerun's numbers are reported as data and the step passes with the note "not the release machine", as D39 decided; `test_baseline_check.py` covers both |
 | 11 | WS-A10.2's departures 1 and 7 | D36 | **recorded**: kept as built; A12.1 measures departure 1 while it is in the family's path, and a row asks for the rest |
@@ -7614,3 +7614,88 @@ report.
 
 The counts before and after, on `Conformance-LevelZero` and the workloads, are in ADR-029's notes
 of the slice.
+
+## Amendment (slice WS-K79: queued turns are leftover turns, one entry per actor, 2026-12-10)
+
+J row 8's leftover turns as amended, with WS-K77's knock-on rule (`crates/manytalk/src/test.rs`).
+A message's turn has its pid from its acceptance on (`mt_ledger`'s `Queued`), and the runner read
+only each actor's active turn. A passing test that ended while its actor's init turn still ran
+(`newActorBehaviour:`) left the turn of the message it then sent queued behind it. The runner
+recorded the init turn, which ended soon after; when the queued turn, now running, held a later
+test to its limit, no recorded process was live or named, and the failure counted as the later
+test's own. So it happened to 0.8.1's first check after its release, under load:
+`what_a_test_leaves_never_reaches_the_next` (`manytalk/tests/test_cmd.rs`), its test8 beside
+test7's spinning turn, `timeout after 1 s (process 6 running; process 9 runnable)`, the spin turn
+named and not recorded. It is the race of `ActorTest>>testTurnParkedOnARequestKeepsExclusion`
+(c41b28d8).
+
+**The rule since the slice.** A leftover turn is a turn an actor accepted after the test's process
+began (its pid the larger), active or still queued, once the `Transcript` service is drained
+(`leftover_turns` reads `ActorRecord::active` and `queue`). Both count in the report — the summary's
+`leftover turns: …` and the results' `leftover_turns` —, one by one, since a queued turn runs
+inside a later test as an active one would. The reports name an actor's turns as **one entry**
+(`LeftoverTurns`, with a `TurnSpan`: the actor's id, the smallest and largest of their pids and
+their count): `an active turn of 'A' (process 42)`, `a queued turn of 'A' (process 43)`, `3 queued
+turns of 'A' (processes 43 to 47)`, `an active turn and 1 queued turn of 'A' (processes 42 to
+43)`, so that a test that sends many one-way messages to a slow actor is named in one line, and
+the runner's record of what passing tests left (`outliving`) holds one entry per actor (the review
+of the slice). The state named is the one read at the end of the test that left them, which the
+reports say (`… left by P.C>>testX`). A passing test's leftover turns are knock-on suspects: the
+entry is live while the actor's active turn or one of its queued turns — which has its pid but no
+process yet — lies in the span (`span_is_live`, `outliving_is_live`), so the runner keeps it across
+later passing tests until the last of its turns has run, and a failure names it when it names one
+of the actor's turns still active or queued (`Outliving::holds`, `span_holds_turn`): pids are the
+session's, so the span may also hold other actors' turns, processes a test began and the image
+services' processes, and a failure naming one of them — a later test timing out beside a service's
+process parked with a pid in the span, say, after the actor's turns ended — stays the test's own
+(the review of the slice). The actor's id is a value: a reclaimed actor's id
+names nobody, so the record keeps no actor alive (ADR-023 D.4). A failing test's queued turns end
+with the session as its active ones do, its `leftovers` counting them one by one. Nothing is waited
+for or cancelled, and the report is still never a failure.
+
+**Tests.** `test_cmd.rs`' `turns_queued_behind_an_init_turn_are_a_knock_on_suspect` forces the
+state under every executor. test1's actor's init turn lasts until test2's process is there, so
+test1 passes with 1 002 turns queued behind it (a hold, a thousand ticks, a spin). test2 releases
+the init turn and passes once it has ended: the hold turn is active and the rest queued, none of
+them the pid test1's entry is keyed by, so the entry survives test2 only through its span's
+liveness. test3 releases the hold turn; the ticks run, the spin turn spins, and test3's first run
+ends at its limit beside it, a knock-on beside `an active turn and 1002 queued turns of
+'probeLateSpinner' (processes …)`, with `leftover turns: 1003 …` and one entry in every line
+(before the slice, test3's own failure, its timeout naming the spin turn's process; with the
+retain asking the scheduler alone, the same).
+`what_a_test_leaves_never_reaches_the_next` accepts its knock-on beside test7's turn active or
+queued, and its first run ended at either limit: the time limit, or the step budget's cap of every
+step (`SINCE_CAP`), which the spinning turn's steps reached first in 11 of 233 runs of the slice's
+runner under the load below — a knock-on all the same, which the test had refused. The unit test
+`an_actors_queued_turns_are_one_entry_however_many_wait` reads the four forms of the entry, an
+actor with 100 000 queued turns as one entry counted 100 001 in a passing and in a failing test's
+reports, and the knock-on rule over a span: a named pid in it that is not one of the actor's turns
+is no knock-on.
+
+**Under load** (untimed, the release machine shared, 2026-12-10). Twelve copies of
+`what_a_test_leaves_never_reaches_the_next` side by side for four minutes, each run bounded: with
+main's runner and the slice's tests 38 of 222 runs failed, every one with 0.8.1's line (`test8 …
+ERROR: [seed 1] timeout after 1 s (process 6 running; process 9 runnable)`); with the slice's
+runner none of 163 failed, nor any of 69 runs of the forcing test beside them. After the review's
+rework (one entry per actor, the forcing test's three tests), nine copies of the test and three of
+the forcing test for two and a half minutes: none of 99 and none of 41 runs failed.
+
+## Amendment (slice WS-K82: H.2's records sized from the image, 2026-12-10)
+
+H.2's method records were `PREDICTOR_ENTRIES` (1 024) per worker whatever the image, and with a
+few thousand live candidate methods almost every record was evicted by another (the size audit's
+F3). Since the slice the world sizes them when the session opens: a record per four of the image's
+methods, rounded up to a power of two, between 1 024 and 2^18 (`Level0Sizes::for_methods`; 4 096
+for today's image, 131 072 for 300 000 methods). The two ways, the set function — as many of the
+mix's bits from bit 40 on as the table has sets — and WS-K69's replacement rule are unchanged.
+ADR-029's notes of the slice give the rule, the memory and the shares.
+
+B.1's record index, as ADR-026 B.5 amended it, is a `u32` a slot (`MethodCache.level0_record`,
+2 048 of them, 8 KiB a worker; the arrays 10 KiB with the summary bytes, where they were 6), since
+the records pass 65 536 from 262 145 methods on. The issue record's `cache_index` stays a `u16`:
+it names the method cache's set, which the slice does not resize.
+
+A record's `valid` flag became the stamp of the predictor that placed it, and the reset (ADR-028
+R.1) moves the predictor's stamp instead of emptying the records, so that it costs the same at
+every size; a record of another stamp is an empty way, and a countdown compares the stamp where it
+tested the flag.

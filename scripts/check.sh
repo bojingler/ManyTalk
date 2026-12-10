@@ -36,7 +36,8 @@
 # reaches a run, so the default is the binary's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_STATS
+unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_CODE_LIMIT MANYTALK_JIT_STATS \
+    MANYTALK_JIT_CENSUS
 
 step_name=
 step_started=$SECONDS
@@ -414,7 +415,7 @@ rm -rf "$jit_dir"
 mkdir -p "$jit_dir"
 # The settings no run of the JIT's gates inherits: each run sets its own alone.
 jit_clean=(env -u MANYTALK_JIT -u MANYTALK_JIT_STRESS -u MANYTALK_JIT_CODE_BUDGET -u MANYTALK_JIT_STATS
-    -u MANYTALK_GC_STRESS -u MANYTALK_GC_FROZEN_CODE)
+    -u MANYTALK_JIT_CODE_LIMIT -u MANYTALK_JIT_CENSUS -u MANYTALK_GC_STRESS -u MANYTALK_GC_FROZEN_CODE)
 # Where the JIT runs is the system's, not the binary's word (the review of ee8c30a9, finding 2): on
 # macOS on arm64 and, since slice WS-J2a, on Windows on x86-64 the gates never skip, and C.1's
 # notice there fails the step; elsewhere they skip. Since slice WS-J2b (the review of b404578b,

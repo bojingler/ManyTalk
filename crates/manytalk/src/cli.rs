@@ -185,6 +185,12 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
                             beside --level0 (either form) nothing compiled, no code region and
                             no notice, --jit on included (ADR-036 D.4 (b)); default
                             MANYTALK_JIT, else on
+  --jit-code-limit <size>   the size the JIT's code region grows up to (ADR-036 A.4; the same
+                            commands and `mcp`): it starts at 64M; full, it is flushed at once
+                            when most of its code is dead, doubles when the code it refused shows
+                            the working set does not fit, else is flushed once its code paid for
+                            itself; K, M or G from 16K to 1024G (on Windows 4095M); default
+                            MANYTALK_JIT_CODE_LIMIT, else 1G
 "
 );
 
@@ -305,6 +311,8 @@ Options:
   --jit <on|off>             compiled code (ADR-036; inside attempts too): on by default under
                              --parallel or --workers, off the opt-out; the reference executor
                              runs none (--jit on an error there); default MANYTALK_JIT
+  --jit-code-limit <size>    the size the code region grows up to, from 64M (ADR-036 A.4): K, M
+                             or G; default MANYTALK_JIT_CODE_LIMIT, else 1G
 ";
 
 /// Help of `manytalk run`.
@@ -365,6 +373,8 @@ Options:
   --jit <on|off>             compiled code (ADR-036; inside attempts too): on by default under
                              --parallel or --workers, off the opt-out; the reference executor
                              runs none (--jit on an error there); default MANYTALK_JIT
+  --jit-code-limit <size>    the size the code region grows up to, from 64M (ADR-036 A.4): K, M
+                             or G; default MANYTALK_JIT_CODE_LIMIT, else 1G
 ";
 
 /// Help of `manytalk test`.
@@ -428,6 +438,8 @@ Options:
   --jit <on|off>             compiled code (ADR-036; inside attempts too): on by default under
                              --parallel or --workers, off the opt-out; the reference executor
                              runs none (--jit on an error there); default MANYTALK_JIT
+  --jit-code-limit <size>    the size the code region grows up to, from 64M (ADR-036 A.4): K, M
+                             or G; default MANYTALK_JIT_CODE_LIMIT, else 1G
 ";
 
 /// The text of [`SERVE_USAGE`] with the platform's words (ADR-024 B.15): what standard input is
@@ -550,6 +562,8 @@ Options:
   --jit <on|off>             compiled code (ADR-036; inside attempts too): on by default under
                              --parallel or --workers, off the opt-out; the reference executor
                              runs none (--jit on an error there); default MANYTALK_JIT
+  --jit-code-limit <size>    the size the code region grows up to, from 64M (ADR-036 A.4): K, M
+                             or G; default MANYTALK_JIT_CODE_LIMIT, else 1G
 "
         )
     };
@@ -998,6 +1012,15 @@ fn parse_runtime_flag(
         // parallel executor since slice WS-J5a; `MANYTALK_JIT` when it is absent. `on` needs the
         // parallel executor (`refuse_jit_under_reference`, checked once the options are read).
         "--jit" => runtime.jit = Some(crate::session::parse_jit(&value(args, i, "--jit")?)?),
+        // Slice WS-K80 (D185): the size the code region grows up to; `MANYTALK_JIT_CODE_LIMIT`
+        // when it is absent.
+        "--jit-code-limit" => {
+            runtime.jit_code_limit = Some(crate::session::parse_jit_code_limit(&value(
+                args,
+                i,
+                "--jit-code-limit",
+            )?)?);
+        }
         flag if flag.starts_with("--level0=") => {
             return Err(format!(
                 "`{flag}` is not a form of Level 0: `--level0` (`--level0=restricted`) or \
@@ -3975,6 +3998,89 @@ mod tests {
         );
     }
 
+    /// Slice WS-K80 (D185; ADR-036 A.4 as amended): `--jit-code-limit SIZE` for the session
+    /// commands, the size the code region grows up to — below 1G it lowers the default limit,
+    /// above it raises it, up to the largest the mechanics take (1024G; on Windows 4095M, the
+    /// unwind table's 32-bit offsets) —, the region starting at 64M or the limit below it. A
+    /// size out of range, a malformed one, a missing value and `build` are usage errors.
+    #[test]
+    fn the_jit_code_limit_is_parsed_and_bounds_the_region() {
+        let runtime_of = |words: &[&str]| match parse(&args(words)).unwrap() {
+            Command::Run(r) => r.runtime,
+            other => panic!("{other:?}"),
+        };
+        let run = |limit: &str| {
+            runtime_of(&[
+                "run",
+                "--eval",
+                "3",
+                "--parallel",
+                "--jit-code-limit",
+                limit,
+            ])
+        };
+        let (mib, gib) = (1usize << 20, 1usize << 30);
+        assert_eq!(run("2G").jit_code_limit, Some(2 * gib));
+        assert_eq!(run("512M").jit_code_limit, Some(512 * mib));
+        assert_eq!(run("16K").jit_code_limit, Some(16 << 10));
+        assert_eq!(run("4095M").jit_code_limit, Some(4095 * mib));
+        let default = runtime_of(&["run", "--eval", "3", "--parallel"]);
+        assert_eq!(default.jit_code_limit, None);
+        // The region's first size and limit, `MANYTALK_JIT_CODE_BUDGET` and
+        // `MANYTALK_JIT_CODE_LIMIT` unset (as `cargo test` runs; the check script unsets them).
+        if std::env::var_os("MANYTALK_JIT_CODE_BUDGET").is_none()
+            && std::env::var_os("MANYTALK_JIT_CODE_LIMIT").is_none()
+        {
+            assert_eq!(default.jit_code_size(), (64 * mib, gib));
+            assert_eq!(run("2G").jit_code_size(), (64 * mib, 2 * gib));
+            assert_eq!(run("32M").jit_code_size(), (32 * mib, 32 * mib));
+        }
+        let largest = if cfg!(all(windows, target_arch = "x86_64")) {
+            "4095M"
+        } else {
+            "1024G"
+        };
+        assert_eq!(run(largest).jit_code_limit, Some(mt_interp::JIT_MAX_LIMIT));
+        let past = if cfg!(all(windows, target_arch = "x86_64")) {
+            "4G"
+        } else {
+            "1025G"
+        };
+        for word in [past, "8K", "1T", "2g", "G", "-1M", ""] {
+            let error = parse(&args(&[
+                "run",
+                "--eval",
+                "3",
+                "--parallel",
+                "--jit-code-limit",
+                word,
+            ]))
+            .unwrap_err();
+            assert!(
+                error.contains("is not a code limit")
+                    && error.contains(&format!("16K to {largest}")),
+                "{word:?}: {error}"
+            );
+        }
+        assert_eq!(
+            parse(&args(&["run", "--eval", "3", "--jit-code-limit"])).unwrap_err(),
+            "--jit-code-limit needs a value"
+        );
+        assert!(
+            parse(&args(&[
+                "--jit-code-limit",
+                "2G",
+                "build",
+                "corpus",
+                "-o",
+                "k.mtimage"
+            ]))
+            .is_err(),
+            "the build runs no session"
+        );
+        assert!(RUN_USAGE.contains("--jit-code-limit <size>"));
+    }
+
     /// ADR-034 B.1 (slices WS-RC1, WS-RC2): `--gc-compact never|auto|always` for `run`, `test`,
     /// `serve` and `verify --fixpoint`, before the command and after it, carried into the
     /// session's heap as `HeapConfig::compaction`, `auto` without it; another word (`budget`
@@ -4286,6 +4392,7 @@ mod tests {
             &["--secondary-pool", "2"],
             &["--orec-stripes", "1024"],
             &["--speculation-window", "0"],
+            &["--jit-code-limit", "2G"],
         ];
         if cfg!(windows) {
             options.push(&["--zeroed-semispaces"]);

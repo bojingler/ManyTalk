@@ -816,6 +816,34 @@ fn an_accepted_slot_is_freed_at_its_acceptance() {
 }
 
 #[test]
+fn the_sessions_predictor_tables_follow_the_images_methods() {
+    // Slice WS-K82 (the size audit's F3 to F5): an interpreter over an image sizes Level 0's
+    // predictor tables from the image's methods at its start — counted as `ImageView` counts
+    // them —, a record per four methods and a shared word per method, rounded up; today's image
+    // is above the floor. The same image gives the same sizes, so a seed's trace does not move
+    // from one session to the next.
+    use mt_interp::level0_predictor::{Level0Sizes, image_methods};
+    let s = Session::open(1, true);
+    let methods = mt_boot::ImageView::new(&s.heap)
+        .expect("the image's view")
+        .method_count();
+    assert_eq!(image_methods(&s.heap), methods);
+    let sizes = s.interp.world.level0_sizes();
+    assert_eq!(sizes, Level0Sizes::for_methods(methods));
+    assert!(
+        sizes.records > Level0Sizes::FLOOR.records && sizes.lessons > Level0Sizes::FLOOR.lessons,
+        "{methods} methods: {sizes:?}"
+    );
+    assert_eq!(s.interp.world.level0_lessons().entries(), sizes.lessons);
+    let t = Session::in_form(2, Level0Form::Broad);
+    assert_eq!(
+        t.interp.world.level0_sizes(),
+        sizes,
+        "the same image, the same sizes"
+    );
+}
+
+#[test]
 fn a_method_whose_predictor_set_other_methods_lessons_fill_is_still_a_candidate() {
     // ADR-022 H.2 as slice WS-K69 amends it (ADR-029 K row 6's replacement rule), under both
     // forms. The predictor's two-way sets are chosen by a hash of the class index and the
