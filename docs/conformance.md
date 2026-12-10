@@ -203,7 +203,7 @@ the documentation; `docs/programming-model/` holds the narrative form.
     adapter. `seeds_run`, when present, must be a non-negative integer; `--require-soak` reads it.
   - `duration_ms` (the test's wall time over its seeds, in milliseconds) and `leftover_turns`
     (when an actor turn outlived one of its seeds, how many did, a queued one counted since slice
-    WS-K79) — written by `manytalk test` since slice WS-D8.1 (ADR-022 J row 8; "Reference mode"
+    WS-K79, each turn of an actor that the reports name as one entry) — written by `manytalk test` since slice WS-D8.1 (ADR-022 J row 8; "Reference mode"
     below) and, like any further key, ignored by the tools.
   - since slice WS-K77 (the size-sensitivity audit's F19 and F10; [cli.md](cli.md#test)):
     `leftovers` (how many processes the test began outlived their cancellation, so that the next

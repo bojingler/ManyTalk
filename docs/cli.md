@@ -831,7 +831,9 @@ reclaims a finished test's idle actors that nothing reaches, as outside the runn
 collecting between two tests once the tests since its last collection have left sixteen of them
 (ADR-023 D.4; the administrator's decision D47, question 6; slice WS-W2.3). The actor turns that
 outlived a test's seed — accepted after its process began, active or, since slice WS-K79, queued —
-are reported after the summary (`leftover turns: …`), never a failure (ADR-022 J row 8).
+are reported after the summary (`leftover turns: …`), never a failure (ADR-022 J row 8); an
+actor's turns are counted one by one and named as one entry, `an active turn and 3 queued turns of
+'A' (processes 42 to 47)`.
 The results file holds `run.mode`, `run.seed` or `run.seeds`, and per test `seed` or `seeds_run` and
 `failed_seeds`, `orders`, `checkpoints` — a failing entry's trace and, since slice WS-D8.2, a
 passing single-seed scripted test's, which `tools/level0_diff.py --traces` compares —,

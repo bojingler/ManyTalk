@@ -23,9 +23,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   sent queued behind it, unrecorded. When that turn then held a later test to its limit, the
   failure counted as the later test's own: `what_a_test_leaves_never_reaches_the_next` under load,
   in 0.8.1's first check after its release. A turn an actor accepted after the test began, active
-  or queued, is now a leftover turn: it is counted in `leftover turns: …` and `leftover_turns`,
-  named `a queued turn of 'A' (process 43)`, and is a knock-on suspect until it has run (ADR-022's
-  amendment of the slice). A new probe test forces the state under every executor. Twelve copies
+  or queued, is now a leftover turn, counted one by one in `leftover turns: …` and
+  `leftover_turns`. An actor's turns are named as one entry however many messages wait (`an active
+  turn and 3 queued turns of 'A' (processes 42 to 47)`), and they stay a knock-on suspect until the
+  last of them has run (ADR-022's amendment of the slice). A new probe test forces the state under
+  every executor, with a thousand queued messages and a passing test between. Twelve copies
   of the test side by side failed 38 of 222 runs before and none of 163 after. The test also
   accepts its knock-on's first run ending at the step budget's cap of every step, which a spinning
   turn can reach before the time limit under load.

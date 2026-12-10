@@ -387,8 +387,8 @@ fn a_seed_of_the_transcript_service_tests_costs_the_same_however_many_ran_before
 /// leaving what the runner must keep from the next, or checking that nothing of an earlier one
 /// lives or failed — a process named `probeLeftover`, an active turn of the actor `probeSpinner`,
 /// a class bound, a turn's own Task, a turn that spins beside a test's step budget, a grandchild
-/// whose creator settled, and since slice WS-K79 a turn queued behind an init turn that outlasts
-/// its test.
+/// whose creator settled, and since slice WS-K79 a thousand turns queued behind an init turn that
+/// outlasts its test.
 const PROBE_FILES: [(&str, &str); 11] = [
     (
         "project.st",
@@ -418,17 +418,32 @@ ProbeSpinner >> spin [
     ),
     (
         "st/Probe/ProbeLateSpinner.class.st",
-        r#""An actor whose init turn lasts until a process named probeReleaser exists, and whose spin turn never ends."
+        r#""An actor whose turns wait for the next tests: its init turn lasts until a process named probeFirstReleaser exists, its hold turn until one named probeReleaser does; its tick turns do nothing, and its spin turn never ends."
 Class {
 	#name : #ProbeLateSpinner,
 	#superclass : #IdentityObject,
 	#category : 'Probe'
 }
 
+{ #category : #waiting }
+ProbeLateSpinner class >> awaitProcessNamed: aString [
+	[ RuntimeDiagnostics processes anySatisfy: [ :each | (each at: 2) = aString ] ] whileFalse: [ Processor yield ]
+]
+
 { #category : #'instance creation' }
 ProbeLateSpinner class >> newActorBehaviour: arguments [
-	[ RuntimeDiagnostics processes anySatisfy: [ :each | (each at: 2) = 'probeReleaser' ] ] whileFalse: [ Processor yield ].
+	self awaitProcessNamed: 'probeFirstReleaser'.
 	^ self new
+]
+
+{ #category : #turns }
+ProbeLateSpinner >> hold [
+	self class awaitProcessNamed: 'probeReleaser'
+]
+
+{ #category : #turns }
+ProbeLateSpinner >> tick [
+	^ self
 ]
 
 { #category : #turns }
@@ -439,7 +454,7 @@ ProbeLateSpinner >> spin [
     ),
     (
         "st/Probe/QueuedTurnProbeTest.class.st",
-        r#""A passing test ends while its actor's init turn runs, the turn of the message it sent queued behind it; the next test releases the init turn and waits for the queued turn to end: a knock-on."
+        r#""A passing test ends while its actor's init turn runs, the turns of the messages it sent queued behind it — a thousand of them; the next test passes once the init turn has ended, the hold turn active and the rest still queued; the last waits for all of them to end, the spin turn never does: a knock-on."
 Class {
 	#name : #QueuedTurnProbeTest,
 	#superclass : #TestCase,
@@ -447,20 +462,31 @@ Class {
 }
 
 { #category : #helpers }
-QueuedTurnProbeTest >> lateSpinnerTurns [
-	^ RuntimeDiagnostics actors anySatisfy: [ :each | (each at: 1) = 'probeLateSpinner' and: [ (each at: 3) notNil or: [ (each at: 4) > 0 ] ] ]
+QueuedTurnProbeTest >> lateSpinnerRowSatisfies: aBlock [
+	^ RuntimeDiagnostics actors anySatisfy: [ :each | (each at: 1) = 'probeLateSpinner' and: [ aBlock value: each ] ]
 ]
 
 { #category : #tests }
-QueuedTurnProbeTest >> test1PassesLeavingATurnQueuedBehindItsInitTurn [
-	(Actor spawn: ProbeLateSpinner with: (ActorSpec named: 'probeLateSpinner')) reference send: #spin
+QueuedTurnProbeTest >> test1PassesLeavingTurnsQueuedBehindItsInitTurn [
+	| spinner |
+	spinner := (Actor spawn: ProbeLateSpinner with: (ActorSpec named: 'probeLateSpinner')) reference.
+	spinner send: #hold.
+	1 to: 1000 do: [ :k | spinner send: #tick ].
+	spinner send: #spin
 ]
 
 { #category : #tests }
-QueuedTurnProbeTest >> test2AwaitsTheEndOfTheQueuedTurn [
-	"Releases test1's init turn: the queued spin turn starts, never ends, and this run ends at its limit beside it."
+QueuedTurnProbeTest >> test2PassesOnceTheInitTurnHasEnded [
+	"Releases the init turn and passes once it has ended (at once without the actor): the hold turn is active, the others still queued."
+	Processor activeProcess name: 'probeFirstReleaser'.
+	[ self lateSpinnerRowSatisfies: [ :row | (row at: 7) = 0 ] ] whileTrue: [ Processor yield ]
+]
+
+{ #category : #tests }
+QueuedTurnProbeTest >> test3AwaitsTheEndOfTheQueuedTurns [
+	"Releases the hold turn: the ticks run, the spin turn starts and never ends, and this run ends at its limit beside it."
 	Processor activeProcess name: 'probeReleaser'.
-	[ self lateSpinnerTurns ] whileTrue: [ Processor yield ]
+	[ self lateSpinnerRowSatisfies: [ :row | (row at: 3) notNil or: [ (row at: 4) > 0 ] ] ] whileTrue: [ Processor yield ]
 ]
 "#,
     ),
@@ -820,14 +846,17 @@ fn what_a_test_leaves_never_reaches_the_next() {
             assert!(line(test).ends_with(" ... ok"), "{context}");
         }
         // test7's turn is active when the runner looks, or still queued behind the actor's init
-        // turn when test7's process ended first (slice WS-K79): a knock-on beside either.
+        // turn when test7's process ended first (slice WS-K79): a knock-on beside either, one entry
+        // for the actor's turns.
+        let spinner_turns = [
+            "an active turn of 'probeSpinner' (process ",
+            "an active turn and 1 queued turn of 'probeSpinner' (processes ",
+        ];
         let knock = line("test8");
         assert!(
-            (knock
-                .contains(" ... ok [a knock-on beside an active turn of 'probeSpinner' (process ")
-                || knock.contains(
-                    " ... ok [a knock-on beside a queued turn of 'probeSpinner' (process "
-                ))
+            spinner_turns
+                .iter()
+                .any(|turns| knock.contains(&format!(" ... ok [a knock-on beside {turns}")))
                 && knock.contains(
                     ") left by Probe.LeftoverProbeTest>>test7PassesLeavingATurnThatNeverEnds, \
                      rerun in a fresh session; first run ERROR: [seed 1] "
@@ -849,11 +878,9 @@ fn what_a_test_leaves_never_reaches_the_next() {
         let knock_after = "  after the first run of \
              Probe.LeftoverProbeTest>>test8AwaitsTheEndOfEverySpinningTurn [seed 1], a knock-on: ";
         assert!(
-            ["an active", "a queued"]
+            spinner_turns
                 .iter()
-                .any(|state| out.contains(&format!(
-                    "{knock_after}{state} turn of 'probeSpinner' (process "
-                ))),
+                .any(|turns| out.contains(&format!("{knock_after}{turns}"))),
             "{context}"
         );
         assert!(
@@ -883,16 +910,20 @@ fn what_a_test_leaves_never_reaches_the_next() {
 }
 
 #[test]
-fn a_turn_queued_behind_an_init_turn_is_a_knock_on_suspect() {
+fn turns_queued_behind_an_init_turn_are_a_knock_on_suspect() {
     // Slice WS-K79 (0.8.1's first check after its release, under load: test8 above failed as its
-    // own). A message's turn has its pid from its acceptance on, so a passing test that ends while
-    // its actor's init turn runs leaves the turn of the message it sent queued; the runner kept
-    // only the active one, the init turn, which had ended by the next test's limit. test1 leaves
-    // that state whatever the load: its actor's init turn lasts until test2's process is there.
-    // test2 releases it and waits for the actor's turns to end; the queued turn starts and spins,
-    // and the first run ends at its limit beside it — a knock-on, run once more in a fresh
-    // session, where it passes —, under every executor. Both of test1's turns are leftover turns,
-    // the queued one named as such. Before the slice test2 failed as its own.
+    // own) and its review. A message's turn has its pid from its acceptance on, so a passing test
+    // that ends while its actor's init turn runs leaves the turns of the messages it sent queued;
+    // the runner kept only the active one, the init turn, which had ended by the next test's
+    // limit. test1 leaves that state whatever the load — its actor's init turn lasts until test2's
+    // process is there —, with a thousand and two messages queued: a hold, a thousand ticks, a
+    // spin. test2 releases the init turn and passes once it has ended: the hold turn is active,
+    // the rest queued, and none of them has the pid the runner keys test1's entry by — kept only
+    // because an actor's turns are live while one of them is. test3 releases the hold turn; the
+    // ticks run, the spin turn starts and spins, and the first run ends at its limit beside it —
+    // a knock-on, run once more in a fresh session, where it passes —, under every executor.
+    // test1's turns are counted one by one and named as one entry. Before the slice test3 failed
+    // as its own.
     let Some((project, image)) = probe_image("probe-queued") else {
         return;
     };
@@ -904,18 +935,22 @@ fn a_turn_queued_behind_an_init_turn_is_a_knock_on_suspect() {
         assert_eq!(output.status.code(), Some(0), "{context}");
         let line = |test: &str| line_of(&out, &format!("QueuedTurnProbeTest>>{test}"), &context);
         assert!(line("test1").ends_with(" ... ok"), "{context}");
-        let knock = line("test2");
+        assert!(line("test2").ends_with(" ... ok"), "{context}");
+        let knock = line("test3");
+        let turns = "an active turn and 1002 queued turns of 'probeLateSpinner' (processes ";
         assert!(
-            knock.contains(
-                " ... ok [a knock-on beside a queued turn of 'probeLateSpinner' (process "
-            ) && knock.contains(
-                ") left by Probe.QueuedTurnProbeTest>>test1PassesLeavingATurnQueuedBehindItsInitTurn, \
-                 rerun in a fresh session; first run ERROR: [seed 1] "
-            ) && first_run_at_its_limit(&knock),
+            knock.contains(&format!(" ... ok [a knock-on beside {turns}"))
+                && knock.contains(
+                    ") left by Probe.QueuedTurnProbeTest>>\
+                     test1PassesLeavingTurnsQueuedBehindItsInitTurn, rerun in a fresh session; \
+                     first run ERROR: [seed 1] "
+                )
+                && first_run_at_its_limit(&knock),
             "{knock}\n{context}"
         );
+        assert_eq!(knock.matches("queued turn").count(), 1, "{knock}");
         assert!(
-            out.contains("2 tests: 2 passed, 0 failed, 0 errors"),
+            out.contains("3 tests: 3 passed, 0 failed, 0 errors"),
             "{context}"
         );
         assert!(
@@ -924,19 +959,24 @@ fn a_turn_queued_behind_an_init_turn_is_a_knock_on_suspect() {
         );
         assert!(
             out.contains(
-                "leftover turns: 2 actor turn(s) outlived the seed of their test, 2 of them of \
-                 actors the test spawned, after 1 test(s)"
+                "leftover turns: 1003 actor turn(s) outlived the seed of their test, 1003 of them \
+                 of actors the test spawned, after 1 test(s)"
             ),
             "{context}"
         );
+        assert!(
+            out.len() < 20_000,
+            "{} bytes of output\n{context}",
+            out.len()
+        );
         let json = std::fs::read_to_string(&results).unwrap();
         assert!(
-            json.contains("\"leftover_turns\": 2")
-                && json.contains(
+            json.contains("\"leftover_turns\": 1003")
+                && json.contains(&format!(
                     "\"knock_on_of\": \"Probe.QueuedTurnProbeTest>>\
-                     test1PassesLeavingATurnQueuedBehindItsInitTurn\", \"knock_on_process\": \
-                     \"a queued turn of 'probeLateSpinner' (process "
-                ),
+                     test1PassesLeavingTurnsQueuedBehindItsInitTurn\", \"knock_on_process\": \
+                     \"{turns}"
+                )),
             "{json}"
         );
     }

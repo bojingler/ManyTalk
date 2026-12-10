@@ -7615,7 +7615,7 @@ report.
 The counts before and after, on `Conformance-LevelZero` and the workloads, are in ADR-029's notes
 of the slice.
 
-## Amendment (slice WS-K79: a queued turn is a leftover turn, 2026-12-10)
+## Amendment (slice WS-K79: queued turns are leftover turns, one entry per actor, 2026-12-10)
 
 J row 8's leftover turns as amended, with WS-K77's knock-on rule (`crates/manytalk/src/test.rs`).
 A message's turn has its pid from its acceptance on (`mt_ledger`'s `Queued`), and the runner read
@@ -7632,27 +7632,46 @@ named and not recorded. It is the race of `ActorTest>>testTurnParkedOnARequestKe
 **The rule since the slice.** A leftover turn is a turn an actor accepted after the test's process
 began (its pid the larger), active or still queued, once the `Transcript` service is drained
 (`leftover_turns` reads `ActorRecord::active` and `queue`). Both count in the report — the summary's
-`leftover turns: …` and the results' `leftover_turns` —, since a queued turn runs inside a later
-test as an active one would; the reports name it `a queued turn of 'A' (process 43)` beside `an
-active turn of 'A' (process 42)`. A passing test's leftover turns of either kind are knock-on
-suspects, and an earlier test's queued turn is live until it has run, though it has no process yet
-(`actor_turn_pids`, `outliving_is_live`): the runner's record of what earlier tests left keeps it
-while it is queued, and a failure at a limit beside it is a knock-on. A failing test's queued turns
-end with the session as its active ones do. Nothing is waited for or cancelled, and the report is
-still never a failure.
+`leftover turns: …` and the results' `leftover_turns` —, one by one, since a queued turn runs
+inside a later test as an active one would. The reports name an actor's turns as **one entry**
+(`LeftoverTurns`, with a `TurnSpan`: the actor's id, the smallest and largest of their pids and
+their count): `an active turn of 'A' (process 42)`, `a queued turn of 'A' (process 43)`, `3 queued
+turns of 'A' (processes 43 to 47)`, `an active turn and 1 queued turn of 'A' (processes 42 to
+43)`, so that a test that sends many one-way messages to a slow actor is named in one line, and
+the runner's record of what passing tests left (`outliving`) holds one entry per actor (the review
+of the slice). The state named is the one read at the end of the test that left them, which the
+reports say (`… left by P.C>>testX`). A passing test's leftover turns are knock-on suspects: the
+entry is live while the actor's active turn or one of its queued turns — which has its pid but no
+process yet — lies in the span (`span_is_live`, `outliving_is_live`), so the runner keeps it across
+later passing tests until the last of its turns has run, and a failure names it when it names any
+pid of the span (`Outliving::holds`: every pid in the span was issued during the earlier test's
+seed, so a process it holds is that test's work). The actor's id is a value: a reclaimed actor's id
+names nobody, so the record keeps no actor alive (ADR-023 D.4). A failing test's queued turns end
+with the session as its active ones do, its `leftovers` counting them one by one. Nothing is waited
+for or cancelled, and the report is still never a failure.
 
-**Tests.** `test_cmd.rs`' `a_turn_queued_behind_an_init_turn_is_a_knock_on_suspect` forces the
-state under every executor: test1's actor's init turn lasts until test2's process is there, so
-test1 passes with its spin turn queued, and test2's first run ends at its limit beside it, a
-knock-on (before the slice, test2's own failure, its timeout naming the queued turn's process).
+**Tests.** `test_cmd.rs`' `turns_queued_behind_an_init_turn_are_a_knock_on_suspect` forces the
+state under every executor. test1's actor's init turn lasts until test2's process is there, so
+test1 passes with 1 002 turns queued behind it (a hold, a thousand ticks, a spin). test2 releases
+the init turn and passes once it has ended: the hold turn is active and the rest queued, none of
+them the pid test1's entry is keyed by, so the entry survives test2 only through its span's
+liveness. test3 releases the hold turn; the ticks run, the spin turn spins, and test3's first run
+ends at its limit beside it, a knock-on beside `an active turn and 1002 queued turns of
+'probeLateSpinner' (processes …)`, with `leftover turns: 1003 …` and one entry in every line
+(before the slice, test3's own failure, its timeout naming the spin turn's process; with the
+retain asking the scheduler alone, the same).
 `what_a_test_leaves_never_reaches_the_next` accepts its knock-on beside test7's turn active or
 queued, and its first run ended at either limit: the time limit, or the step budget's cap of every
 step (`SINCE_CAP`), which the spinning turn's steps reached first in 11 of 233 runs of the slice's
 runner under the load below — a knock-on all the same, which the test had refused. The unit test
-`a_queued_turn_is_counted_and_named_as_queued` reads the reports.
+`an_actors_queued_turns_are_one_entry_however_many_wait` reads the four forms of the entry, an
+actor with 100 000 queued turns as one entry counted 100 001 in a passing and in a failing test's
+reports, and the knock-on rule over a span.
 
 **Under load** (untimed, the release machine shared, 2026-12-10). Twelve copies of
 `what_a_test_leaves_never_reaches_the_next` side by side for four minutes, each run bounded: with
 main's runner and the slice's tests 38 of 222 runs failed, every one with 0.8.1's line (`test8 …
 ERROR: [seed 1] timeout after 1 s (process 6 running; process 9 runnable)`); with the slice's
-runner none of 163 failed, nor any of 69 runs of the forcing test beside them.
+runner none of 163 failed, nor any of 69 runs of the forcing test beside them. After the review's
+rework (one entry per actor, the forcing test's three tests), nine copies of the test and three of
+the forcing test for two and a half minutes: none of 99 and none of 41 runs failed.
