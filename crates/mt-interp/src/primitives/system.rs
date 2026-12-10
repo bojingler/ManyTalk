@@ -257,7 +257,13 @@ fn prepare_global_binding(
     interp.scratch.push(binding);
     let globals = special(heap, interp, special_objects::GLOBALS)?;
     let size = rt_int(heap, globals, globals_table::SIZE)? as usize;
-    if size >= heap.len(rt_slot(heap, globals, globals_table::KEYS)?) {
+    // Full when either array is (`insert_global_under_stop` moves both together).
+    let full = [globals_table::KEYS, globals_table::BINDINGS]
+        .into_iter()
+        .map(|slot| rt_slot(heap, globals, slot).map(|array| size >= heap.len(array)))
+        .collect::<Result<Vec<bool>, VmError>>()?
+        .contains(&true);
+    if full {
         for slot in [globals_table::KEYS, globals_table::BINDINGS] {
             let globals = special(heap, interp, special_objects::GLOBALS)?;
             let array = rt_slot(heap, globals, slot)?;
@@ -290,8 +296,15 @@ fn insert_global_under_stop(
     let mut keys = rt_slot(stop, globals, globals_table::KEYS)?;
     let mut bindings = rt_slot(stop, globals, globals_table::BINDINGS)?;
     let size = rt_int(stop, globals, globals_table::SIZE)? as usize;
-    if size >= stop.len(keys) {
-        let Some((larger_keys, larger_bindings)) = larger.filter(|(k, _)| stop.len(*k) > size)
+    // Checked before anything moves (slice WS-K81): a SIZE beyond either array is no globals
+    // table, refused with nothing changed. A full table (either array) moves into the prepared
+    // larger arrays when both have room past SIZE; after it both arrays have a slot for the entry.
+    if size > stop.len(keys) || size > stop.len(bindings) {
+        return Err(VmError::Layout("globals table"));
+    }
+    if size >= stop.len(keys) || size >= stop.len(bindings) {
+        let Some((larger_keys, larger_bindings)) =
+            larger.filter(|(k, b)| stop.len(*k) > size && stop.len(*b) > size)
         else {
             return Ok(false);
         };
@@ -321,9 +334,6 @@ fn insert_global_under_stop(
         }
         Err(i) => i,
     };
-    if size >= stop.len(keys) || size >= stop.len(bindings) {
-        return Err(VmError::Layout("globals table"));
-    }
     for i in (at..size).rev() {
         let (k, b) = (stop.slot(keys, i), stop.slot(bindings, i));
         stop.set_slot(keys, i + 1, k);

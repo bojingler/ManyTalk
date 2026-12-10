@@ -758,11 +758,12 @@ layout version 10 are unchanged**; no instruction, encoding, record or frame fie
 
 ## Note (a saved image's `SUBCLASSES` Arrays stay exact; slice WS-K81, 2026-12-10)
 
-ADR-021's notes of slice WS-K81 (the size audit's F20): at run time a class's `SUBCLASSES` Array
-has nil spare room after its counted entries, and an append stores into it under the world stop,
-or moves the entries into an Array of twice the count when it is full. **Image format 1, bytecode
+ADR-021's notes of slice WS-K81 (the size audit's F20): at run time a class's `SUBCLASSES` Array has
+nil spare room after its counted entries, and an append stores into it under the world stop, or
+moves the entries into an Array of twice the count when it is full. **Image format 1, bytecode
 version 2 and runtime layout version 10 are unchanged**, and so is what an image holds:
 `mt_boot::save_heap` trims every such Array to an exact one, its entries and no nil, before it
-writes the heap (`mt_boot::trim_subclasses`, over the class table). Before this slice every Array was exact already, so an image saved by this slice
-and one saved before it are read alike. The lowering writes exact Arrays as before. A session over
-the image grows an Array at the first append into it, as it does a build-time class's.
+writes the heap (`mt_boot::trim_subclasses`, over the class table). Before this slice every Array
+was exact already, so an image saved by this slice and one saved before it are read alike. The
+lowering writes exact Arrays as before. A session over the image grows an Array at the first append
+into it, as it does a build-time class's.

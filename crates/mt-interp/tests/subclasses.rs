@@ -556,7 +556,10 @@ fn subclasses_grow_by_doubling_across_collections_a_removal_a_new_version_and_a_
     assert_eq!(s.subclasses_slot(root), (32, expected.clone()));
     assert_eq!(s.eval("K81Root subclasses size"), "22");
     assert_eq!(
-        s.eval("(K81Root subclasses at: 5) ~~ K81Sub05 and: [ (K81Root subclasses at: 21) == K81Sub05 ]"),
+        s.eval(
+            "(K81Root subclasses at: 5) ~~ K81Sub05 \
+             and: [ (K81Root subclasses at: 21) == K81Sub05 ]"
+        ),
         "true"
     );
 

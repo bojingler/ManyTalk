@@ -4470,6 +4470,8 @@ landed, and where:
   (`unwind.rs`, `frame.rs`: the frame traces the snapshot). `behavior_subclasses` was already
   taking the Array's reference once, before its allocation, which suffices because every publisher
   installs a fresh Array under the stop and never writes one in place; its documentation says so.
+  (Since slice WS-K81 the publishers append in place into spare room, and the primitive takes the
+  count with the reference and copies the counted entries: that slice's notes below.)
 - **The inspectors' primitives (D.3, D.7).** `object_id` calls `Heap::object_id` (ADR-001's lazy
   side table) and fails into the body for a value before any reservation; `owner_of` answers `{
   domain. pid. actor. referenceFree }` from the object's branch and tag and the region's `Domain`
@@ -9381,8 +9383,9 @@ layout is unchanged (slot 12 of sixteen), and so are the image format and runtim
   world stop: loading N classes under one superclass copied O(N²) words. Now the slot holds an
   Array whose leading non-nil entries are the direct subclasses in link order, followed by nil
   spare room (`mt_interp::subclasses`). The count is the first nil's index, found by a binary
-  search: an entry is a class object and never nil. `classBind` and `publish_new_class`, the only
-  writers after the build as before, append:
+  search: an entry is a class object and never nil. One function counts for the runtime and the
+  save's trim alike (`mt_core::layout::class_object::subclass_count`). `classBind` and
+  `publish_new_class`, the only writers after the build as before, append:
   - *Room left:* the entry is stored at the count under the world stop.
   - *Full:* an Array of max(4, 2n) slots is allocated before the stop, since an allocation is a
     GC point and the preparation is held in the interpreter's scratch roots. Under the stop the
@@ -9465,3 +9468,9 @@ layout is unchanged (slot 12 of sixteen), and so are the image format and runtim
   - `BehaviorSnapshotTest >> testSubclassesAppendedByWritersAtOnceAreEachLinkedOnce`: four writers
     append to one superclass at once beside two readers. Under the parallel executor that is the
     path where a prepared Array is outgrown and prepared again.
+  - That path forced (the review's request): `mt_interp::subclasses`' unit test prepares for a
+    full Array, lets other appends fill its replacement up to the preparation's length, and sees
+    the plan answer that nothing is stored; prepared again, a collection between, the append lands
+    after theirs. Through the primitive it cannot be forced deterministically: under the reference
+    executor `classBind` runs from its preparation to its stop without a process switch, and under
+    the parallel executor no checkpoint lies between them.

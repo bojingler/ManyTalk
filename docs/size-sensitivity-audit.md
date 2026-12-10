@@ -328,8 +328,8 @@ arms under alike conditions and not with the table above.
 In the application-size image a class's definition now costs the same in the last thousand as in
 the first. A sample of the run puts three quarters of its time (75 % of the main thread's samples)
 in interning Symbols — the class's name and its metaclass's, its category, its package —, whose
-sorted insertion shifts some 370 000 Symbols (F8); in today's image 17 %. The remaining slight growth
-in today's image is that shift and the globals table's one shift a class.
+sorted insertion shifts some 370 000 Symbols (F8); in today's image 17 %. The remaining slight
+growth in today's image is that shift and the globals table's one shift a class.
 
 ## 7. The size sweep
 

@@ -521,21 +521,11 @@ pub fn save_heap(
     Ok(heap.save(&mut [&mut persisted], meta)?)
 }
 
-/// The direct subclasses a `SUBCLASSES` Array holds: the index of its first `nil` entry, by
-/// binary search, or its length when it has no spare room (slice WS-K81; `mt_interp::subclasses`
-/// keeps the Arrays so at run time: the subclasses in link order, then `nil`).
+/// The direct subclasses a `SUBCLASSES` Array holds: `class_object::subclass_count`, the count
+/// `mt_interp::subclasses` appends by (slice WS-K81: the subclasses in link order, then `nil`).
 fn subclass_count(heap: &Heap, array: Oop) -> usize {
     let nil = heap.nil();
-    let (mut low, mut high) = (0, heap.len(array));
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if heap.slot(array, middle) == nil {
-            high = middle;
-        } else {
-            low = middle + 1;
-        }
-    }
-    low
+    class_object::subclass_count(heap.len(array), |i| heap.slot(array, i) == nil)
 }
 
 /// **The `SUBCLASSES` Arrays trimmed for a save** (slice WS-K81; the size audit's F20; ADR-021's
