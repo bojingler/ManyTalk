@@ -16,8 +16,9 @@ salt with one point, the salt sweep — the first salt's run of that point. Four
         [--salts LIST] [--legs LIST] [--filter TEXT]... [--jobs N] [--workers N]
         [--timeout S] [--leg-limit S] [--probes] [--keep] [--resume] [--rerun] [--repeat N]
                      build and run every point, writing DIR/<salt>/<point>/ and DIR/summary.json;
-                     --resume keeps the points an interrupted run finished; with --rerun, then
-                     ``rerun DIR``
+                     --resume keeps the points whose legs an earlier run finished (it does not
+                     compare the binary, the corpus or the options with that run's); with
+                     --rerun, then ``rerun DIR``
     tools/size_sweep.py rerun DIR [--manytalk BIN] [--corpus DIR] [--jobs N] [--repeat N]
         [--workers N] [--timeout S]
                      run every test whose outcome differs from its baseline again alone, under
@@ -46,10 +47,21 @@ The suite's salt sweep (slice WS-K83; the audit's section 7), the form a release
 ``rerun`` (or ``run --rerun``) tells a lucky hash order from load: every test whose outcome
 differs from its baseline runs again alone (``--filter`` its name, a session of its own, the
 leg's executor and options), ``--repeat`` times, under its salt and point and under the
-baseline's. A difference that the runs alone do not show again is *load* (a timeout beside the
-other jobs, a knock-on); one they show again *reproduces alone*: an order dependence or a
-runtime defect, which its message tells apart. ``rerun`` exits 1 when a difference reproduces
-alone, and ``run --rerun`` then; without ``--rerun``, ``run`` exits 1 on any difference.
+baseline's. ``--filter`` matches a substring of ``Package.Class>>selector``, so a test whose name
+contains the test's runs beside it; only the named test's outcome is read. A difference is
+*load* when every run alone, under both, shows the baseline's outcome (a timeout beside the
+other jobs, a knock-on); *reproduces alone* when the runs under its salt differ from the
+baseline's (an order dependence or a runtime defect, which its message tells apart); *context*
+when they agree with each other but not with the baseline's outcome (the outcome hangs on what
+ran before it in the sweep's session). Every class but load fails the sweep.
+
+A leg that fails as a run — its wall limit (``--leg-limit``) reached, an exit status other than 0
+or 1, no outcome in its results file — and a point that ran no leg (its build failed, it raised,
+``--manytalk`` is not the binary) fail the sweep too, with or without ``--rerun``: their tests'
+outcomes are absent, not moved, and none of them runs again alone. ``run`` exits 1 on any
+difference or such failure; ``run --rerun`` and ``rerun`` exit 1 on such a failure or a
+difference that is not load. ``run`` drops an earlier run's ``reruns.json``, and ``report`` uses
+one only if it holds every test difference of the summary.
 
 The legs (``--legs``, comma-separated; all six by default):
 
@@ -342,11 +354,15 @@ def build_image(args, salt: str, point: str, work: Path) -> tuple[Path, Path, di
 
 def run_point(args, salt: str, point: str) -> dict:
     """Builds and runs one point; answers its record (also written as ``point.json``). With
-    ``--resume``, a point whose ``point.json`` an earlier run wrote is taken as it is."""
+    ``--resume``, a point whose ``point.json`` an earlier run wrote is taken as it is when every
+    leg asked for ran to its end ([`leg_trouble`]: exit 0 or 1, outcomes read); a leg killed by
+    an interrupt or a hold, or one that failed as a run, runs the point again. The binary, the
+    corpus and the options are not compared with the earlier run's."""
     work = args.out / salt / point
     if getattr(args, "resume", False) and (work / "point.json").is_file():
         record = json.loads((work / "point.json").read_text(encoding="utf-8"))
-        if "legs" in record and all(leg in record["legs"] for leg in args.legs):
+        legs = record.get("legs") or {}
+        if all(leg_trouble(legs.get(leg)) is None for leg in args.legs):
             return record
     if work.exists():
         shutil.rmtree(work)
@@ -398,6 +414,53 @@ def run_point(args, salt: str, point: str) -> dict:
     return record
 
 
+def leg_trouble(run: dict | None) -> str | None:
+    """Why a leg's run failed as a run, ``None`` when it ran to its end: not run, its wall limit
+    reached (status ``None``), an exit status other than 0 (every test passed) or 1 (a test
+    failed) — a crash, a usage error —, or no outcome read from its results file."""
+    if run is None:
+        return "not run"
+    status = run.get("status")
+    if status is None:
+        return "its limit reached"
+    if status not in (0, 1):
+        return f"exit {status}"
+    if not run.get("counts"):
+        return "no outcome in its results file"
+    return None
+
+
+def leg_failures(records: list[dict], legs: list[str]) -> list[dict]:
+    """Every point that ran no leg (its build failed, it raised, the binary is not one) and every
+    leg of a point that failed as a run ([`leg_trouble`]). Their tests' outcomes are absent, not
+    moved: such a failure fails the sweep, with or without ``--rerun``, and nothing of it is run
+    again alone."""
+    found = []
+    for r in records:
+        if not r.get("legs"):
+            build = r.get("build") or {}
+            if r.get("error"):
+                why = r["error"]
+            elif build.get("status") != 0:
+                status = build.get("status")
+                why = "its build: " + ("its limit reached" if status is None else f"exit {status}")
+            else:
+                why = "no image"
+            found.append({"salt": r["salt"], "point": r["point"], "leg": "(the point)", "why": why})
+            continue
+        for leg in legs:
+            why = leg_trouble(r["legs"].get(leg))
+            if why:
+                found.append({"salt": r["salt"], "point": r["point"], "leg": leg, "why": why})
+    return found
+
+
+def failure_lines(failures: list[dict]) -> list[str]:
+    lines = [f"Legs that failed as runs: {len(failures)}"]
+    lines += [f"- {f['salt']} {f['point']} {f['leg']}: {f['why']}" for f in failures]
+    return lines
+
+
 def outcomes_of(out: Path, salt: str, point: str, leg: str) -> dict[str, str]:
     path = out / salt / point / f"{leg}.outcomes.json"
     try:
@@ -424,13 +487,30 @@ def baselines(records: list[dict]) -> list[dict | None]:
 
 
 def differences(out: Path, records: list[dict]) -> list[dict]:
-    """Every test whose outcome differs from its record's baseline ([`baselines`])."""
+    """Every test whose outcome differs from its record's baseline ([`baselines`]). A leg that
+    failed as a run, here or in the baseline ([`leg_trouble`]), gives one entry, ``(the leg)``,
+    in place of its tests' absent outcomes."""
     found = []
     for r, base in zip(records, baselines(records)):
         if base is None or "legs" not in base:
             continue
         for leg, run in (r.get("legs") or {}).items():
             if leg not in (base.get("legs") or {}):
+                continue
+            mine_trouble, base_trouble = leg_trouble(run), leg_trouble(base["legs"][leg])
+            if mine_trouble or base_trouble:
+                found.append(
+                    {
+                        "salt": r["salt"],
+                        "point": r["point"],
+                        "leg": leg,
+                        "test": "(the leg)",
+                        "baseline": base_trouble or f"exit {base['legs'][leg].get('status')}",
+                        "here": mine_trouble or f"exit {run.get('status')}",
+                        "baseline_salt": base["salt"],
+                        "baseline_point": base["point"],
+                    }
+                )
                 continue
             mine = outcomes_of(out, r["salt"], r["point"], leg)
             theirs = outcomes_of(out, base["salt"], base["point"], leg)
@@ -448,19 +528,6 @@ def differences(out: Path, records: list[dict]) -> list[dict]:
                             "baseline_point": base["point"],
                         }
                     )
-            if run.get("status") not in (0, 1) and base["legs"][leg].get("status") in (0, 1):
-                found.append(
-                    {
-                        "salt": r["salt"],
-                        "point": r["point"],
-                        "leg": leg,
-                        "test": "(the leg)",
-                        "baseline": f"exit {base['legs'][leg].get('status')}",
-                        "here": f"exit {run.get('status')}",
-                        "baseline_salt": base["salt"],
-                        "baseline_point": base["point"],
-                    }
-                )
     return found
 
 
@@ -515,15 +582,26 @@ def rerun_group(args, salt: str, point: str, wanted: list[tuple[str, str]]) -> d
     return found
 
 
-def classify(here_alone: list, base_alone: list) -> str:
-    """A difference's class from its runs alone: ``reproduces alone`` when the statuses under its
-    salt and under the baseline's differ (an order dependence or a runtime defect, which the
-    message tells apart), ``load`` when they agree (a timeout beside the other jobs, a knock-on)."""
-    here = sorted({s for s, _ in here_alone})
-    base = sorted({s for s, _ in base_alone})
+def classify(here_alone: list, base_alone: list, baseline: str) -> str:
+    """A difference's class from its runs alone (the statuses under its salt and point and under
+    its baseline's) and the baseline's outcome in the sweep:
+
+    - ``load``: every run alone, under both, shows the baseline's outcome — the difference was
+      the sweep's (a timeout beside the other jobs, a knock-on);
+    - ``reproduces alone``: the runs under its salt and point differ from the baseline's — an
+      order dependence or a runtime defect, which the message tells apart;
+    - ``context``: the runs alone agree under both but not with the baseline's outcome — the
+      test's outcome hangs on what ran before it in the sweep's session, or on chance;
+    - ``not run alone``: a run alone read no outcome of the test.
+
+    Every class but ``load`` fails the sweep."""
+    here = {s for s, _ in here_alone}
+    base = {s for s, _ in base_alone}
     if "absent" in here or "absent" in base:
         return "not run alone"
-    return "load" if here == base else "reproduces alone"
+    if here != base:
+        return "reproduces alone"
+    return "load" if here == {baseline} else "context"
 
 
 def reruns(args, records: list[dict]) -> list[dict]:
@@ -545,7 +623,8 @@ def reruns(args, records: list[dict]) -> list[dict]:
         key = f"{d['leg']}\t{d['test']}"
         here = alone[(d["salt"], d["point"])][key]
         base = alone[(d["baseline_salt"], d["baseline_point"])][key]
-        found.append({**d, "alone": here, "baseline_alone": base, "class": classify(here, base)})
+        kind = classify(here, base, d["baseline"])
+        found.append({**d, "alone": here, "baseline_alone": base, "class": kind})
     return found
 
 
@@ -620,6 +699,8 @@ def command_run(args) -> int:
     args.corpus = Path(args.corpus).resolve()
     args.out = Path(args.out).resolve()
     args.out.mkdir(parents=True, exist_ok=True)
+    # An earlier run's reruns are not this run's: `report` would take its exit status from them.
+    (args.out / "reruns.json").unlink(missing_ok=True)
     points = expand_points(args.points)
     try:
         salts = expand_salts(args.salts)
@@ -662,11 +743,13 @@ def command_run(args) -> int:
         "differences": differences(args.out, ordered),
     }
     summary["options"].update(manytalk=str(args.manytalk), corpus=str(args.corpus))
+    failures = leg_failures(ordered, args.legs)
     (args.out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
-    print("\n".join(summary_lines(summary)))
+    print("\n".join(summary_lines(summary) + ["", *failure_lines(failures)]))
     if not args.rerun:
-        return 1 if summary["differences"] else 0
-    return write_reruns(args, ordered)
+        return 1 if summary["differences"] or failures else 0
+    status = write_reruns(args, ordered)
+    return 1 if failures else status
 
 
 # The run's options that ``rerun`` takes from ``summary.json`` (a test alone runs in its leg's
@@ -679,6 +762,16 @@ def write_reruns(args, records: list[dict]) -> int:
     (args.out / "reruns.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
     print("\n".join(["", *rerun_lines(found)]))
     return 1 if any(d["class"] != "load" for d in found) else 0
+
+
+def reruns_cover(found: list[dict], diffs: list[dict]) -> bool:
+    """Whether a ``reruns.json`` holds every test difference of the summary (it is this sweep's)."""
+    done = {(d["salt"], d["point"], d["leg"], d["test"]) for d in found}
+    return all(
+        (d["salt"], d["point"], d["leg"], d["test"]) in done
+        for d in diffs
+        if d["test"] != "(the leg)"
+    )
 
 
 def command_rerun(args) -> int:
@@ -694,23 +787,32 @@ def command_rerun(args) -> int:
             raise SystemExit(f"size_sweep: rerun needs --{name} (summary.json names none)")
         setattr(args, name, Path(given).resolve())
     args.filter = None
-    return write_reruns(args, summary["records"])
+    failures = leg_failures(summary["records"], summary["legs"])
+    status = write_reruns(args, summary["records"])
+    if failures:
+        print("\n".join(["", *failure_lines(failures)]))
+    return 1 if failures else status
 
 
 def command_report(args) -> int:
     summary = json.loads((Path(args.dir) / "summary.json").read_text(encoding="utf-8"))
     summary["differences"] = differences(Path(args.dir), summary["records"])
-    lines = summary_lines(summary)
+    failures = leg_failures(summary["records"], summary["legs"])
+    lines = summary_lines(summary) + ["", *failure_lines(failures)]
     try:
         found = json.loads((Path(args.dir) / "reruns.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         found = None
+    if found is not None and not reruns_cover(found, summary["differences"]):
+        lines += ["", "reruns.json does not hold this sweep's differences: not used"]
+        found = None
     if found is not None:
         lines += ["", *rerun_lines(found)]
-        print("\n".join(lines))
-        return 1 if any(d["class"] != "load" for d in found) else 0
+        status = 1 if any(d["class"] != "load" for d in found) else 0
+    else:
+        status = 1 if summary["differences"] else 0
     print("\n".join(lines))
-    return 1 if summary["differences"] else 0
+    return 1 if failures else status
 
 
 def command_padding(args) -> int:

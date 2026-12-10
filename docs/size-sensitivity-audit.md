@@ -545,13 +545,19 @@ python3 -B tools/size_sweep.py run --manytalk target/release/manytalk --out buil
 ```
 
 The default salt's run is the baseline of every other. `--rerun` then runs each test whose outcome
-moved again alone (`--filter` its name, a session of its own, its leg's executor and options),
-`--repeat` times, under its salt and under the default, and classifies the difference: *load* when
-the runs alone agree (a timeout beside the other jobs, a knock-on), *reproduces alone* when they do
-not (an order dependence or a runtime defect, which the message in `reruns.json` tells apart). The
-exit status is 1 when a difference reproduces alone, 0 when none moved or every one was load;
-`report build/salt-sweep` prints the table, the differences and the reruns again. `--resume`
-continues a run that a hold or a lost session interrupted, keeping the points it finished. Where
+moved again alone (`--filter` its name, a substring match, a session of its own, its leg's executor
+and options), `--repeat` times, under its salt and under the default, and classifies the
+difference: *load* when every run alone shows the default's outcome (a timeout beside the other
+jobs, a knock-on), *reproduces alone* when the runs under the two salts differ (an order
+dependence or a runtime defect, which the message in `reruns.json` tells apart), *context* when
+they agree but not with the default's outcome (the test hangs on what ran before it in the
+sweep's session). A leg that fails as a run (its limit reached, an exit status other than 0 or
+1, no results) and a point that ran no leg are failures of their own: their tests are absent, not
+moved, and are not rerun. The exit status is 0 when no outcome moved or every difference was load,
+and 1 on any other class or such a failure; `report build/salt-sweep` prints the table, the
+failures, the differences and the reruns again. `--resume` continues a run that a hold or a lost
+session interrupted, keeping the points whose legs ran to their end; it does not compare the
+binary, the corpus or the options with the earlier run's. Where
 the JIT does not compile, `suite-par-jit-on` repeats `suite-par-jit-off`: run that leg on the
 Mac or the administrator's Windows machine. `--jobs` × `--workers` below the cores keeps the
 per-test limits (wall-clock) from failing tests that pass alone, and so does a machine no other

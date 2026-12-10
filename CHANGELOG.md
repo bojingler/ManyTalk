@@ -14,9 +14,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `--workers 4` with the JIT off, under 128 salts, and with the JIT on under 64, found one test
   that passed by a lucky hash order (below) and no runtime defect. `tools/size_sweep.py` takes
   salt ranges (`--salts default,1..32`), runs each test whose outcome moved again alone under its
-  salt and under its baseline's (`rerun`, `run --rerun`: *load*, or *reproduces alone* and exit
-  1) and continues an interrupted run (`--resume`); the audit gives the command a release gate
-  runs.
+  salt and under its baseline's (`rerun`, `run --rerun`: *load*, else exit 1), fails on a leg that
+  fails as a run or a point without legs, and continues an interrupted run (`--resume`); the
+  audit gives the command a release gate runs.
 
 ### Fixed
 
