@@ -293,10 +293,15 @@ compiles every method of its subset at its first activation.
   *A miss* is an activation of a method or block the full region refused before on the same
   worker (the worker's note of the hash or its bit of the entry found: counted on the paths the
   refusal already takes, added to the table's count every 16 under its lock) or a compilation of
-  a method the last flush took away (the table keeps the sorted identity hashes of the methods
-  compiled before the last flush; exact but for two methods of one 32-bit hash: a first
+  a method the payback rule's last flush took away (the table keeps the sorted identity hashes of
+  the methods compiled before that flush; exact but for two methods of one 32-bit hash: a first
   compilation is taken for a recompilation with the chance n / 2³² for n methods compiled before
-  the flush, about 5·10⁻⁶ at 20 000 and 7·10⁻⁵ at 300 000). A first refusal is no miss: a method
+  the flush, about 5·10⁻⁶ at 20 000 and 7·10⁻⁵ at 300 000). A dead-code flush adds none and takes
+  out those it flushed (the review of b3decb83, finding 1): the live part it drops compiles again
+  because it was dropped, and counted, its recompilations would grow at the next fill a region
+  whose working set fits — repeated, a ratchet up to the limit, whose memory is not given back.
+  The misses count activations, not methods: one hot refused method activated about an eighth as
+  often as the region compiled since its last flush is enough to grow it. A first refusal is no miss: a method
   activated once — a doit, compiled once — shows nothing of a working set that does not fit, and
   a series of 300 000 doits grew the region to its 1 GiB cap while first refusals counted, 99.99 %
   of its code dead at the last fill (the slice's notes). Nothing on compiled code's path or an
@@ -325,8 +330,9 @@ compiles every method of its subset at its first activation.
   Below its limit a full region is not flushed before its workers ran `WINDOW_STEPS_PER_BYTE` (1)
   step a byte of its code while full — about 67 million steps at 64 MiB, where the payback counted
   from the last flush is often met at the fill already —, so that the misses can show whether the
-  working set fits; at the limit the dead-code rule and the payback rule are left. Under the exit
-  stress a full region takes no decision: it is flushed at once.
+  working set fits; at the limit the dead-code rule and the payback rule are left, and so they are
+  where the inline caches' sites filled the region (`MAX_SITES`), which a growth would not change.
+  Under the exit stress a full region takes no decision: it is flushed at once.
   *Growing moves nothing*: the reservation's base is fixed, the code, the table's entries and
   indices, every worker's mirror, continuations and inline caches and every frame's code field
   stay valid, the flush count does not move; the region's growth count advances, so that the
@@ -341,18 +347,25 @@ compiles every method of its subset at its first activation.
   bits (`RUNTIME_FUNCTION`), so the region with its trampolines stays below 4 GiB — at most
   4095M —; elsewhere the entries' 32-bit indices below `ENTRY_LIMIT` bind nothing, and 1024G is
   the largest reservation asked (macOS granted a 1 TiB `MAP_JIT` reservation to a test program);
-  the inline caches' sites (2²²) fill a region first past about 8 GiB of code of the suite's
-  density (about 2 KB of code a site). *Memory*: on macOS the pages written are the memory; on
-  Windows the section is `SEC_RESERVE`'s and its pages are committed as the region grows (C.1's
-  amendment), the commit charge the region's size and a page — at the default cap 1 GiB and 4 KiB
-  —; each worker's inline caches grow with the sites (32 bytes a site). `MANYTALK_JIT_CODE_BUDGET`
+  the inline caches' sites (2²²) fill a region first past about 4 GiB of code of the suite's
+  density (about 1 KB of code a site: the suite's 116 365 sites in 119 MB). *Memory*: on macOS the
+  pages written are the memory; on Windows the section is `SEC_RESERVE`'s and its pages are
+  committed as the region grows (C.1's amendment), the commit charge the region's size and a page
+  — at the default cap 1 GiB and 4 KiB —. A grown region keeps its pages after a flush, resident
+  on macOS and committed on Windows: the region keeps its size, which its working set asked for,
+  and refills it (giving pages back at a flush is a follow-up, the slice's notes). Each worker's
+  inline-cache array grows with the sites, 32 bytes a site: about 2 MiB at 64 MiB of the suite's
+  density, about 32 MiB at 1 GiB, for each worker (15 workers: 480 MiB at the default cap), 128
+  MiB at the sites' bound. `MANYTALK_JIT_CODE_BUDGET`
   stays a test knob of a fixed size, never grown; under the exit stress a full region is flushed at
   once, never grown. *Test*: a region at the smallest size grows on its misses without moving its
   code, compiles what it refused, grows to its limit and waits under the payback rule there; the
   decision's branches — code mostly dead at the fill flushed without the payback, live code with
   misses grown, code that died while the region waited flushed instead of grown when a hot set's
-  misses come —, and a waiting region's decision repeated before its payback; 2 GiB reserved and
-  grown past 1 GiB (`mt-jit`'s and `mt-platform`'s tests); a doit's compiled frames and inline
+  misses come —, a waiting region's decision repeated before its payback, and the live code a
+  dead-code flush drops recompiled without growing the region (after a payback flush, the same
+  recompilations grow it); 2 GiB reserved and grown past 1 GiB, on Windows grown a little
+  (`mt-jit`'s and `mt-platform`'s tests); a doit's compiled frames and inline
   caches live across five growths, no flush; the region grown to its limit and no further; a
   region full of dead doits flushed for a hot working set instead of grown (`mt-interp`'s
   `tests/jit.rs`); the option's parsing and range (`manytalk`'s).
@@ -4280,6 +4293,23 @@ format, bytecode or frame layout changed.
   the fill); in the 150 000 doits 10.7, 19.1, 27.4, 0.1 and 25.8 MB at its five flushes, 0.1 to
   33 ms a flush and about 100 ms over the series' 19.5 s (0.5 %); the suite under the 16K knob 181.5 MB over its 13 914 flushes, about 13 KB and 16 µs a flush and 0.22 s over its 73 s (0.3 %), its code never found dead. Milliseconds a flush: no
   case for a compacting flush on these numbers.
+- *The review of b3decb83* (merge after fixes; growth's memory safety, the stamp, the hot path and
+  the option held). Fixed in a third commit: a dead-code flush no longer refills the table's
+  memory of recompilations (finding 1, A.4); a region its inline caches' sites filled no longer
+  grows; Windows reports a refused first commitment as the Arbitrary Code Guard's where the system
+  answers 1655, and its tests of a limit past 1 GiB grow the reservation by a megabyte, not a
+  GiB; the documents say what the misses count and what memory a grown region holds. *Known
+  limits*: the census sees dead only what a collection let go, so a decision the misses ask for
+  before the collection has run — a hot set arriving just after a doit series, its methods not yet
+  collected — grows where a flush would do; the limit bounds it, and the repeated decision flushes
+  the dead code once the collector found it (the growth is kept). A grown region does not give
+  its pages back at a flush. *Follow-ups*: giving a grown region's pages back at a flush above
+  its first size — on macOS `madvise` (`MADV_FREE_REUSABLE`, then `MADV_FREE_REUSE` before the
+  pages are written again, for the footprint's accounting) on the published part rewound, on
+  Windows `VirtualFree(MEM_DECOMMIT)` of both views and a commitment as the appends reach the
+  pages again (`CodeRegion::write` checks the committed part) — not built here: the region keeps
+  its size because its working set asked for it and refills it, the gain is for a session idle
+  after a dead-code flush, and the Windows half cannot be run here.
 - *Numbers* (untimed counts of `MANYTALK_JIT_STATS` and `MANYTALK_JIT_CENSUS`, the release binary
   on macOS on arm64, `--parallel` with 15 workers; main 86b8e677 before; the round robin's image
   `c30000m10`, 300 000 methods, 3 passes, from WS-K70's sweep):

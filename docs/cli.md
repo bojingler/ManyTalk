@@ -656,20 +656,27 @@ does a session under either Level 0 form. The code lives in one region per proce
 by the workers — a method is compiled once, by the first worker that runs it (A.3). **When the
 region is full** — its size, its table (an entry per 256 bytes) or its inline caches' sites — it
 compiles nothing more: its code runs on, and what it does not hold runs interpreted. Every
-further activation of a method it so refused is a miss — not the first: a doit compiled once shows
-nothing —, and so is a compilation of a method its last flush took away. A full region decides in
+further activation of a method it so refused is a miss — not the first on each worker: a doit
+compiled once shows nothing —, and so is a compilation of a method the payback rule's last flush
+took away (not a flush of dead code's: the live part it drops compiles again because it was
+dropped). The misses count activations, not methods: one hot method it refused, activated about
+an eighth as often as the region compiled since its flush, is enough. A full region decides in
 a world stop — at its fill, when its misses since its last flush or growth reach an eighth of the
 compilations since its last flush, and again after each step a byte of its code while it waits —,
 weighing the census of its code: when at least half of it is dead (methods the collector let go,
 doits run once) it is **flushed at once**; otherwise, when below its limit the misses reached
-their share — the working set is larger than the region —, it **doubles**, up to its limit,
-instead of flushing: nothing moves, the code, the table, the inline caches and the frames keep
-their addresses, and the methods it refused compile. Otherwise it waits until the steps the
+their share — activations of methods it refused and recompilations, the working set's part it
+does not hold —, it **doubles**, up to its limit, instead of flushing (not where its inline
+caches' sites filled it, which a growth does not change): nothing moves, the code, the table, the
+inline caches and the frames keep their addresses, and the methods it refused compile. Otherwise it waits until the steps the
 workers have run since its last flush reach sixteen for each byte of its code (the payback rule,
 slice WS-K80), and below its limit at least one step a byte while full, so that the misses can
 show whether the working set fits; then it is flushed whole in a world stop and methods compile
 afresh as they run. At the limit the dead code's flush and the payback rule are left. A method
-whose code is larger than the region's whole size grows it at once. The limit's sizes take `K`, `M` or `G`
+whose code is larger than the region's whole size grows it at once. A grown region keeps its
+pages after a flush — resident on macOS, committed on Windows — and each worker's inline-cache
+array grows with the code, about 32 bytes a kilobyte at the suite's density (2 MiB at 64 MiB,
+32 MiB at 1 GiB, for each worker). The limit's sizes take `K`, `M` or `G`
 (powers of 1024), from `16K` to `1024G` — on Windows to `4095M`, since the unwind table's offsets
 from the region's base are 32 bits —; below `64M` the region starts at the limit and does not
 grow; `MANYTALK_JIT_CODE_LIMIT` stands for the option, which wins; another value of either is a

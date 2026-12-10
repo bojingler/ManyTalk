@@ -136,12 +136,9 @@ impl CodeRegion {
             #[cfg(all(windows, target_arch = "x86_64"))]
             unwind: 0,
         };
-        region.commit(commit).map_err(|_| {
-            Refused(format!(
-                "the system refused to commit the code region's first {commit} bytes ({})",
-                std::io::Error::last_os_error()
-            ))
-        })?;
+        region
+            .commit(commit)
+            .map_err(|_| imp::commit_refused(commit))?;
         Ok(region)
     }
 
@@ -380,6 +377,13 @@ mod imp {
     /// first touched, so a region grows by its limit alone.
     pub(super) fn commit(_base: usize, _write_base: usize, _from: usize, _to: usize) -> bool {
         true
+    }
+
+    /// The refusal of a region's first `bytes` (never made here: [`commit`] cannot fail).
+    pub(super) fn commit_refused(bytes: usize) -> Refused {
+        Refused(format!(
+            "the system refused the code region's first {bytes} bytes"
+        ))
     }
 
     pub(super) fn write(at: usize, bytes: &[u8]) {
@@ -624,6 +628,13 @@ mod imp {
     /// The page `VirtualAlloc` commits by.
     pub(super) const PAGE: usize = 1 << 12;
 
+    /// The refusal of the section's first `bytes` in [`commit`] (slice WS-K80): the process's
+    /// Arbitrary Code Guard where the system answered 1655 for the executable view's commitment,
+    /// as [`map`] reports it (the review of b3decb83, Windows note), else the system's error.
+    pub(super) fn commit_refused(bytes: usize) -> Refused {
+        failed(&format!("committing the section's first {bytes} bytes"))
+    }
+
     /// Commits the section's pages from offset `from` to `to` in both views (slice WS-K80):
     /// readable and writable in the writable view, readable and executable in the executable one,
     /// each view's own protection (C.3's W^X unchanged). The section is `SEC_RESERVE`'s, so a
@@ -714,6 +725,10 @@ mod imp {
         unreachable!("no region is made here")
     }
 
+    pub(super) fn commit_refused(_bytes: usize) -> Refused {
+        unreachable!("no region is made here")
+    }
+
     pub(super) fn write(_at: usize, _bytes: &[u8]) {
         unreachable!("no region is made here")
     }
@@ -768,7 +783,8 @@ mod tests {
     /// end until [`CodeRegion::commit`] moves it, at the same base, and a reservation larger than
     /// 1 GiB — the JIT's default limit, which `--jit-code-limit` raises — is granted and made
     /// usable past its first GiB, one page written there (on macOS the pages are committed as they
-    /// are touched; on Windows the section's pages as `commit` asks).
+    /// are touched; on Windows the section's pages as `commit` asks, and the 2 GiB reservation is
+    /// grown by a megabyte alone, not to charge a GiB beside the other test threads).
     #[test]
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
@@ -791,15 +807,23 @@ mod tests {
             1 << 17,
             "a refused commit changes nothing"
         );
-        // Past 1 GiB: 2 GiB reserved, 64 MiB usable, then 1 GiB and a page more.
+        // Past 1 GiB: 2 GiB reserved, 64 MiB usable, then 1 GiB and a page more. On Windows, where
+        // every page committed is charged to the commit limit beside the other test threads, the
+        // reservation and a small growth (the review of b3decb83, Windows note): the run there
+        // checks the commitment through both views, not its size.
         let gib = 1usize << 30;
-        let mut big = CodeRegion::reserve(2 * gib, 64 << 20).expect("a reservation of 2 GiB");
-        assert_eq!(big.write(gib, &code), Err(RegionError::Full));
-        big.commit(gib + (1 << 16)).unwrap();
-        big.write(gib, &code).unwrap();
+        let (first, far) = if cfg!(windows) {
+            (1 << 16, 1 << 20)
+        } else {
+            (64 << 20, gib)
+        };
+        let mut big = CodeRegion::reserve(2 * gib, first).expect("a reservation of 2 GiB");
+        assert_eq!(big.write(far, &code), Err(RegionError::Full));
+        big.commit(far + (1 << 16)).unwrap();
+        big.write(far, &code).unwrap();
         // SAFETY: the bytes just written, inside the usable part, read through the view that
         // executes (readable on both systems); nothing executes them.
-        let read = unsafe { std::slice::from_raw_parts((big.base() + gib) as *const u8, 4) };
+        let read = unsafe { std::slice::from_raw_parts((big.base() + far) as *const u8, 4) };
         assert_eq!(read, &code);
     }
 

@@ -1663,6 +1663,64 @@ mod running {
         assert_eq!(region.grows(), 1);
     }
 
+    /// The recompilations a dead-code flush causes are no misses (slice WS-K80; the review of
+    /// b3decb83, finding 1): the live part it dropped — a hot set of a quarter of the methods —
+    /// compiles again because the region dropped it, and the next fill, the code live, waits
+    /// instead of growing; after a payback flush the same recompilations are misses (the working
+    /// set did not fit), and the next fill grows. Repeated, the first would have ratcheted the
+    /// region up to its limit.
+    #[test]
+    fn the_live_code_a_dead_code_flush_drops_recompiles_without_growing_the_region() {
+        use crate::{Decision, MIN_BUDGET};
+        let region = Region::growing(MIN_BUDGET, 8 * MIN_BUDGET, false).expect("a code region");
+        let mut a = Jit::new(std::sync::Arc::clone(&region));
+        let code = sending(4);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 1,
+        };
+        let (compiled, _) = fill(&mut a, &info);
+        let hot: Vec<(u32, u32)> = compiled[..(compiled.len() / 4).max(1)].to_vec();
+        assert!(
+            compiled.len() >= 3 && hot.len() * 8 >= compiled.len(),
+            "a hot set's recompilations would reach the growth rule's share: {}",
+            compiled.len()
+        );
+        let refill = |a: &mut Jit, first: u32| {
+            for &(hash, _) in &hot {
+                let idx = add(a, hash);
+                a.compile(idx, &info).expect("the hot set recompiled");
+            }
+            fill_from(a, &info, first)
+        };
+        // The dead-code flush: three quarters of the code dead.
+        let hot_idx: Vec<u32> = hot.iter().map(|&(_, idx)| idx).collect();
+        assert!(region.take_decision_wanted());
+        assert_eq!(
+            region.decide(&region.census(|i| hot_idx.contains(&i))),
+            Decision::Flush
+        );
+        a.flush();
+        let _ = refill(&mut a, 1_000);
+        assert_eq!(
+            decide(&region, true),
+            Decision::Wait,
+            "the working set fits"
+        );
+        assert_eq!((region.budget(), region.grows()), (MIN_BUDGET, 0));
+        // A payback flush (the census's code live): the hot set's recompilations are misses.
+        a.flush();
+        let _ = refill(&mut a, 2_000);
+        assert_eq!(
+            decide(&region, true),
+            Decision::Grow,
+            "the working set did not fit"
+        );
+        assert_eq!(region.grows(), 1);
+    }
+
     /// The decision's repetition (slice WS-K80): a full region that decided to wait, with no misses
     /// at all — a doit series, each compiled once —, takes its decision again after
     /// [`MIN_RECHECK_STEPS`](crate::MIN_RECHECK_STEPS), long before its payback (4 MiB of code
@@ -1695,25 +1753,35 @@ mod running {
     /// A limit above 1 GiB (slice WS-K80; `--jit-code-limit` raises the default 1G): the region
     /// reserves it at once, starts at its first size, and grows past 1 GiB — the growth itself
     /// forced here, since filling a GiB of code is too slow for a test —, its code where it was.
+    /// On Windows, where every page committed is charged to the commit limit beside the other
+    /// test threads, the region starts at the smallest size and grows once (the review of
+    /// b3decb83, Windows note): the reservation of 2 GiB is what is tested there.
     #[test]
     fn a_region_reserves_a_limit_above_one_gib_and_grows_past_it() {
         let gib = 1usize << 30;
-        let region = Region::growing(gib, 2 * gib, false).expect("2 GiB reserved");
-        assert_eq!((region.budget(), region.limit()), (gib, 2 * gib));
+        let first = if cfg!(windows) {
+            crate::MIN_BUDGET
+        } else {
+            gib
+        };
+        let region = Region::growing(first, 2 * gib, false).expect("2 GiB reserved");
+        assert_eq!((region.budget(), region.limit()), (first, 2 * gib));
         let mut jit = Jit::new(std::sync::Arc::clone(&region));
         let idx = add(&mut jit, 1);
         let code = sending(1);
         compile_into(&mut jit, idx, &code);
         let address = jit.entry(idx, 0, false).unwrap().address;
         assert!(region.grow_for_test(), "grown");
-        assert_eq!(region.budget(), 2 * gib);
+        assert_eq!(region.budget(), 2 * first);
         jit.sync();
         assert_eq!(jit.entry(idx, 0, false).map(|e| e.address), Some(address));
         assert!(
-            region.write_for_test(gib + (1 << 20)),
-            "a page past 1 GiB written"
+            region.write_for_test(first + (1 << 10)),
+            "a page past the first size written"
         );
-        assert!(!region.grow_for_test(), "no growth past the limit");
+        if !cfg!(windows) {
+            assert!(!region.grow_for_test(), "no growth past the limit");
+        }
     }
 
     /// Under the exit stress (`MANYTALK_JIT_STRESS=exit`) a full region asks for its flush at

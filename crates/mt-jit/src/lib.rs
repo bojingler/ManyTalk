@@ -37,14 +37,19 @@
 //!   count advanced — every frame's code field and every worker's caches go stale —, the code's
 //!   space taken back once no worker executes compiled code.
 //!
-//! **What slice WS-K80 adds** (the size audit's F9): the payback rule. A full region is flushed
-//! at once only when the JIT's quanta ran [`PAYBACK_STEPS_PER_BYTE`] steps for every byte of code
-//! compiled since the last flush; until then it compiles nothing more — its code runs on, every
-//! method without code runs interpreted, the workers noting what they found absent or refused so
-//! that no step takes the table's lock —, so that a working set past the budget no longer
-//! recompiles everything at each pass. Under the exit stress the region flushes at once, as
-//! before. The workers count their quanta's steps and add them to the region's count in batches
-//! ([`Jit::count_steps`]); compiled code is unchanged.
+//! **What slice WS-K80 adds** (the size audit's F9; the administrator's decision D185): a full
+//! region compiles nothing more — its code runs on, every method without code runs interpreted,
+//! the workers noting what they found absent or refused so that no step takes the table's lock —
+//! and decides in a world stop with the census of its code ([`Region::decide`]): mostly dead
+//! ([`DEAD_SHARE`]), it is flushed at once; else, below its limit, where the misses — activations
+//! of methods it refused, recompilations — show that its working set does not fit
+//! ([`GROW_SHARE`]), it doubles, nothing moving ([`Region::growing`]: the limit's address space
+//! reserved up front); else it is flushed only once the JIT's quanta ran
+//! [`PAYBACK_STEPS_PER_BYTE`] steps for every byte of code compiled since the last flush (the
+//! payback rule), deciding again meanwhile ([`RECHECK_STEPS_PER_BYTE`]). A working set past the
+//! region no longer recompiles everything at each pass. Under the exit stress the region flushes
+//! at once, as before, and never grows. The workers count their quanta's steps and add them to
+//! the region's count in batches ([`Jit::count_steps`]); compiled code is unchanged.
 //!
 //! **What slice WS-J2a adds** (F's J2, its first part): the x86-64 half — the encoder ([`x64`],
 //! its golden encodings and listing checked against the system's assembler), the templates for
@@ -208,10 +213,12 @@ pub const MAX_LIMIT: usize = 1 << 40;
 /// `mt-interp`'s "no entry" stamps, a frame's code field holding the region's growth count.
 pub const ENTRY_LIMIT: u32 = 0xFFFF_0000;
 /// The growth rule (slice WS-K80, D185): a full region below its limit doubles instead of
-/// flushing once the misses since its last flush or growth — activations of methods it refused
-/// while full, and compilations of methods its last flush took away — reach the compilations
-/// since the last flush divided by this: the working set is at least an eighth larger than the
-/// region holds.
+/// flushing once the misses since its last flush or growth reach the compilations since the last
+/// flush divided by this. A miss is an activation of a method the region refused while full, the
+/// first on each worker excepted, or a compilation of a method the payback rule's last flush took
+/// away; so the misses count activations, not methods: one hot refused method activated about a
+/// [`GROW_SHARE`]th as often as the region compiled since its flush is enough to grow it, as is
+/// a working set an eighth larger than the region, recompiled after a flush.
 pub const GROW_SHARE: u64 = 8;
 /// The observation window (slice WS-K80): a full region below its limit is not flushed before
 /// its workers ran this many steps per byte of its code while it was full, so that the misses can
@@ -248,8 +255,10 @@ const MAX_SITES: u32 = 1 << 22;
 /// JIT's quanta ran this many steps per byte of the code compiled since the last flush; until
 /// then it compiles nothing more, its code running on and every other method interpreted.
 /// Compiling costs about 1.2 ns a byte of code (the suite's 131 MB in 160 ms, the round robin's
-/// 591 MB in 677 ms, ADR-036's notes of the slice) and a compiled step at least about 0.7 ns, so
-/// sixteen steps a byte keep a cycle's compilations to about a tenth of its time at most.
+/// 591 MB in 677 ms, ADR-036's notes of the slice) and sixteen steps at least about 20 ns
+/// (compiled code runs about ten times the interpreter's steps a µs, which take 12 to 30 ns:
+/// ADR-036 A.4 as amended), so sixteen steps a byte keep a cycle's compilations to about 6 % of
+/// its time at most.
 pub const PAYBACK_STEPS_PER_BYTE: u64 = 16;
 /// The steps a worker counts before it adds them to its region's count (one atomic addition per
 /// this many steps, never on compiled code's path).
@@ -390,13 +399,20 @@ struct Table {
     /// Misses since the last flush or growth (slice WS-K80, [`GROW_SHARE`]): activations of
     /// methods refused while the region was full, compilations of methods the last flush took.
     misses: u64,
-    /// The identity hashes of the methods compiled before the last flush, sorted: a compilation
-    /// of one of them is a recompilation, a miss (slice WS-K80). Exact, but for two methods of
-    /// one 32-bit hash.
+    /// The identity hashes of the methods whose code the payback rule's last flush took, sorted:
+    /// a compilation of one of them is a recompilation, a miss (slice WS-K80). Exact, but for two
+    /// methods of one 32-bit hash. A dead-code flush ([`DEAD_SHARE`]) adds none and takes out
+    /// those it flushed: the live part it drops is compiled again because the region dropped it,
+    /// not because the working set did not fit.
     previous: Vec<u32>,
     /// The system refused the region's growth (on Windows the commit limit): it grows no more
     /// until the next flush (slice WS-K80).
     no_growth: bool,
+    /// The region is full because the inline caches' sites are ([`MAX_SITES`]), which a growth
+    /// does not change: it grows no more until the next flush (slice WS-K80).
+    sites_full: bool,
+    /// The flush asked for is the dead-code rule's ([`Region::decide`]; slice WS-K80).
+    dead_flush: bool,
 }
 
 /// An open-addressed index of `(hash, index)` pairs: several entries may share a hash (each
@@ -839,11 +855,13 @@ impl Region {
 
     /// Whether the misses show that the working set does not fit (the growth rule, slice WS-K80,
     /// D185), under the table's lock: the region is below its limit, the system has not refused its
-    /// growth since the last flush, and the misses since its last flush or growth reach the
-    /// compilations since its last flush divided by [`GROW_SHARE`].
+    /// growth since the last flush, its sites are not what filled it (a growth would not make room
+    /// for more), and the misses since its last flush or growth reach the compilations since its
+    /// last flush divided by [`GROW_SHARE`].
     fn misses_show(&self, table: &Table) -> bool {
         self.budget() < self.limit
             && !table.no_growth
+            && !table.sites_full
             && table.misses.saturating_mul(GROW_SHARE) >= table.compiled.max(1)
     }
 
@@ -883,6 +901,7 @@ impl Region {
             return Decision::Wait;
         }
         if census.dead_bytes > 0 && census.dead_bytes.saturating_mul(DEAD_SHARE) >= census.used {
+            table.dead_flush = true;
             self.wanted.fetch_or(WANT_FLUSH, Ordering::Relaxed);
             return Decision::Flush;
         }
@@ -973,16 +992,24 @@ impl Region {
     pub fn flush(&self) {
         let mut table = lock(&self.table);
         // The growth rule's memory (slice WS-K80): the methods compiled until now, whose next
-        // compilation is a recompilation, a miss.
-        let mut previous: Vec<u32> = table
+        // compilation is a recompilation, a miss, where the payback rule flushes them; a
+        // dead-code flush takes them out instead (the live half it drops recompiles because it
+        // was dropped: counted, its next fill would grow a region whose working set fits).
+        let mut flushed: Vec<u32> = table
             .entries
             .iter()
             .filter(|e| matches!(e.state, State::Compiled(_)))
             .map(|e| e.hash)
             .collect();
-        previous.sort_unstable();
-        previous.dedup();
-        table.previous = previous;
+        flushed.sort_unstable();
+        flushed.dedup();
+        if table.dead_flush {
+            table.previous.retain(|h| flushed.binary_search(h).is_err());
+        } else {
+            table.previous = flushed;
+        }
+        table.dead_flush = false;
+        table.sites_full = false;
         table.compiled = 0;
         table.misses = 0;
         table.no_growth = false;
@@ -1898,6 +1925,7 @@ impl Jit {
         };
         let nsites = u32::try_from(out.conts.len()).unwrap_or(u32::MAX);
         let Some(end) = sites.checked_add(nsites).filter(|&end| end <= MAX_SITES) else {
+            table.sites_full = true;
             region.mark_full(&mut table);
             drop(table);
             self.note_wait(idx);

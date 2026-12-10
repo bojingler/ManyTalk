@@ -226,12 +226,13 @@ Inside a transaction's attempt, the scaled quantum runs as 8 sub-quanta of 1 024
   address space (`--jit-code-limit`, 1 GiB by default) and starts with 64 MiB usable. Once its
   size, its table or its sites are full, it compiles nothing more and its code runs on, what it
   does not hold interpreted. Further activations of the methods it refused (not the first: a doit
-  run once shows nothing), and compilations of methods its last flush took, are misses. The full
+  run once shows nothing), and compilations of methods a payback flush took, are misses. The full
   region decides in a world stop with the census of its code — at its fill, when its misses reach
   an eighth of the compilations since its last flush, and again after a step a byte while it
   waits: at least half of its code dead (the table holds its methods weakly, in the world's weak
   array, and the collector lets dead ones go), it is flushed at once; otherwise, below its limit
-  with its misses at their share, it doubles, nothing moving; otherwise it waits until the
+  with its misses at their share (not where its inline caches' sites filled it), it doubles,
+  nothing moving, its pages kept after a later flush; otherwise it waits until the
   workers' steps since the last flush reach 16 a byte of its code (the payback rule) and is
   flushed whole. At the limit a working set past it, called in a cycle, compiles once in every
   payback period instead of at every pass. Under the exit stress, and with the fixed size of the
