@@ -2846,6 +2846,13 @@ ADR-021 C.3 (WS-A11.1) define a class at run time in four steps:
 3. `classSeal` seals them;
 4. `classBind` publishes the subclasses links and the name, last.
 
+A class's `SUBCLASSES` Array holds its direct subclasses in link order, then nil spare room
+(WS-K81; the size audit's F20). A publication stores the new class at the count under the world
+stop, or, when the Array is full, moves the entries into one of twice the count allocated before
+the stop. Nothing unlinks: a removal and a new version leave the old class linked. `subclasses`
+answers a fresh exact copy of the counted entries, and a saved image holds exact Arrays
+(`mt_boot::save_heap`), so the spare room never shows.
+
 An existing class is never unsealed; a header change beyond comment, category, package and added
 class variables is a new version.
 
@@ -2857,8 +2864,10 @@ class variables is a new version.
   interned Symbol it is `==` to, and an uncompleted, mutable one is refused. The interpreter's
   lookups are binary searches: `Smalltalk at:`, `includesKey:` and `bindingAt:`, `at:ifAbsent:`
   (one search where it made two), and `Interpreter::global`, which the runtime's own signals
-  read. The live compiler's lookups (`mt_boot`'s `ImageView`) still scan the table (F21). The
-  insertion still shifts the later entries, O(G) under the stop (F20).
+  read. Since WS-K81 so are the live compiler's (F21): `mt_boot::ImageView::global_binding`, and
+  the compiler's scope `mt_boot::ImageGlobals` asks the table for each name a compilation meets
+  instead of a copy of every name. The insertion still shifts the later entries, one shift under
+  the stop (F20).
 - **`Smalltalk boundClasses`** answers the classes bound to their own names in one pass (the
   primitive `globalBoundClasses`). The tools' walks of `Smalltalk keys`, with a lookup per key,
   were quadratic in the globals.

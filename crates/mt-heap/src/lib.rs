@@ -1585,6 +1585,16 @@ impl SharedHeap {
             && (((oop.raw() - region.base) >> 3) as usize) < region.top()
     }
 
+    /// Whether `oop` lies in the frozen region (ADR-033 stage C, G.2), which nothing but the
+    /// collector writes: for a runtime structure grown in place — a class's `SUBCLASSES` Array
+    /// with spare room (slice WS-K81) —, which treats one there as full and moves into a fresh
+    /// Array rather than store into it. G.1's rule never selects such an Array today; the test
+    /// keeps a later rule, or an image's, from making the store a fault.
+    #[inline]
+    pub fn in_frozen_region(&self, oop: Oop) -> bool {
+        self.in_region(oop)
+    }
+
     /// The region verifier's write guard (ADR-033 stage C, G.8; test build `frozen-verify`): a
     /// physical store into the frozen region is a fault — nothing but the collector's update of
     /// the outward slots, which does not pass here, ever writes it.

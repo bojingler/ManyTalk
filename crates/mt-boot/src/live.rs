@@ -35,7 +35,7 @@ use mt_compiler::boundaries::{
     BoundaryContext, BoundaryKind, BoundarySpec, BoundaryTable, ReceiverKind, doit_warnings,
 };
 use mt_compiler::{
-    ClassContext, ClassVariable, CompileOptions, GlobalNames, compile_doit, compile_method_with,
+    ClassContext, ClassVariable, CompileOptions, GlobalScope, compile_doit, compile_method_with,
 };
 use mt_core::layout::{
     IMAGE_SHARED_TAG, class_object, global_binding, method_dictionary, special_objects,
@@ -842,6 +842,40 @@ pub fn code_classes(view: &ImageView<'_>) -> Result<CodeClasses, LiveError> {
     })
 }
 
+/// **The live compiler's global scope** (slice WS-K81; the size audit's F21): a name is a global
+/// when the image's globals table binds it — [`ImageView::is_global`], a binary search of the
+/// sorted table, for each name the compiler asks about —, and a named primitive's effect category
+/// is the runtime's table's, borrowed. Every compilation, doit and warning check at run time
+/// copied every global's name into a `GlobalNames` before (30 659 names at application size) and
+/// the primitives' names with them; this copies nothing. The view lives as long as the compiler
+/// runs, so the scope answers for the image as the compilation sees it; the lowering that follows
+/// resolves each global to its binding by the same search (`LiveHeap::find_global_binding`).
+pub struct ImageGlobals<'v, 'h> {
+    view: &'v ImageView<'h>,
+    primitives: Option<&'v BTreeMap<String, EffectCategory>>,
+}
+
+impl<'v, 'h> ImageGlobals<'v, 'h> {
+    /// The scope of the globals `view` binds, with the primitive table `primitives` when the
+    /// compilation reads pragmas' effects from it.
+    pub fn new(
+        view: &'v ImageView<'h>,
+        primitives: Option<&'v BTreeMap<String, EffectCategory>>,
+    ) -> Self {
+        ImageGlobals { view, primitives }
+    }
+}
+
+impl GlobalScope for ImageGlobals<'_, '_> {
+    fn is_global(&self, name: &str) -> bool {
+        self.view.is_global(name)
+    }
+
+    fn primitive_effect(&self, name: &str) -> Option<EffectCategory> {
+        self.primitives?.get(name).copied()
+    }
+}
+
 /// Compiles `source` as a doit and lowers it into the image: the `CompiledMethod` object
 /// (selector `DoIt`, no arguments) is answered, rooted nowhere but reachable from nothing —
 /// the caller activates or roots it at once.
@@ -861,7 +895,9 @@ pub fn compile_doit_into_image(
     primitive_effects: &BTreeMap<String, EffectCategory>,
     keep_source: bool,
 ) -> Result<Oop, LiveError> {
-    let (owner, context, classes, known_oops, globals) = {
+    // The compilation runs while the view is open: its scope asks the image's globals table for
+    // each name (`ImageGlobals`; slice WS-K81). The lowering after it needs the heap mutably.
+    let (owner, classes, known_oops, method) = {
         let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
         let owner = match class {
             Some(c) if c.is_reference() => c,
@@ -876,29 +912,26 @@ pub fn compile_doit_into_image(
             view.special(special_objects::TRUE),
             view.special(special_objects::FALSE),
         );
-        (owner, context, classes, known, view.global_names())
+        let scope = ImageGlobals::new(&view, Some(primitive_effects));
+        let position = |span: mt_syntax::Span| span.line_column(source);
+        let node = mt_syntax::parse_doit(source).map_err(|e| {
+            let (line, column) = position(e.span);
+            LiveError::Compile {
+                message: e.message,
+                line,
+                column,
+            }
+        })?;
+        let method = compile_doit(&node, &context, &scope).map_err(|e| {
+            let (line, column) = position(e.span);
+            LiveError::Compile {
+                message: e.message,
+                line,
+                column,
+            }
+        })?;
+        (owner, classes, known, method)
     };
-    let mut scope = GlobalNames::new(globals);
-    for (name, effect) in primitive_effects {
-        scope.declare_primitive(name.clone(), *effect);
-    }
-    let position = |span: mt_syntax::Span| span.line_column(source);
-    let node = mt_syntax::parse_doit(source).map_err(|e| {
-        let (line, column) = position(e.span);
-        LiveError::Compile {
-            message: e.message,
-            line,
-            column,
-        }
-    })?;
-    let method = compile_doit(&node, &context, &scope).map_err(|e| {
-        let (line, column) = position(e.span);
-        LiveError::Compile {
-            message: e.message,
-            line,
-            column,
-        }
-    })?;
     let mut live = LiveHeap::new(heap, roots, values).map_err(|e| LiveError::Lower(e.into()))?;
     let known = WellKnownObjects {
         nil: live.handle(known_oops.0),
@@ -947,7 +980,9 @@ pub fn compile_method_into_image(
     primitive_effects: &BTreeMap<String, EffectCategory>,
     keep_source: bool,
 ) -> Result<Oop, LiveError> {
-    let (context, classes, known_oops, globals, policy) = {
+    // The compilation runs while the view is open: its scope asks the image's globals table for
+    // each name (`ImageGlobals`; slice WS-K81). The lowering after it needs the heap mutably.
+    let (classes, known_oops, method) = {
         let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
         // `class_context` refuses anything but a class or metaclass object (`LiveError::Layout`).
         let context = class_context(&view, class)?;
@@ -971,30 +1006,27 @@ pub fn compile_method_into_image(
             .and_then(|package| view.text(package))
             .and_then(|package| view.package_temporaries(&package))
             .unwrap_or_default();
-        (context, classes, known, view.global_names(), policy)
+        let scope = ImageGlobals::new(&view, Some(primitive_effects));
+        let position = |span: mt_syntax::Span| span.line_column(source);
+        let node = mt_syntax::parse_method(source).map_err(|e| {
+            let (line, column) = position(e.span);
+            LiveError::Compile {
+                message: e.message,
+                line,
+                column,
+            }
+        })?;
+        let options = CompileOptions::with_temporaries(policy);
+        let method = compile_method_with(&node, &context, &scope, options).map_err(|e| {
+            let (line, column) = position(e.span);
+            LiveError::Compile {
+                message: e.message,
+                line,
+                column,
+            }
+        })?;
+        (classes, known, method)
     };
-    let mut scope = GlobalNames::new(globals);
-    for (name, effect) in primitive_effects {
-        scope.declare_primitive(name.clone(), *effect);
-    }
-    let position = |span: mt_syntax::Span| span.line_column(source);
-    let node = mt_syntax::parse_method(source).map_err(|e| {
-        let (line, column) = position(e.span);
-        LiveError::Compile {
-            message: e.message,
-            line,
-            column,
-        }
-    })?;
-    let options = CompileOptions::with_temporaries(policy);
-    let method = compile_method_with(&node, &context, &scope, options).map_err(|e| {
-        let (line, column) = position(e.span);
-        LiveError::Compile {
-            message: e.message,
-            line,
-            column,
-        }
-    })?;
     let mut live = LiveHeap::new(heap, roots, values).map_err(|e| LiveError::Lower(e.into()))?;
     let known = WellKnownObjects {
         nil: live.handle(known_oops.0),
@@ -1170,7 +1202,7 @@ pub fn doit_warnings_in_image(
         .filter_map(|c| view.class_name(c))
         .collect();
     let receiver_kind = ReceiverKind::of_chain(context.is_meta, chain.iter().map(String::as_str));
-    let scope = GlobalNames::new(view.global_names());
+    let scope = ImageGlobals::new(&view, None);
     let Ok(node) = mt_syntax::parse_doit(source) else {
         return Ok(Vec::new());
     };
@@ -1376,9 +1408,9 @@ struct DefinitionContext {
     inherited_slots: Vec<(String, ClassSideForm)>,
     /// Their rules, read back from the superclass's generated method (only when there are any).
     inherited_rules: Result<BTreeMap<String, (ClassSideForm, Option<DeclaredRule>)>, String>,
-    /// The image's global names, the class's package policy, the code classes, `nil`, `true`,
-    /// `false` and the facilities' layouts: what the generated method needs.
-    globals: Vec<String>,
+    /// The class's package policy, the code classes, `nil`, `true`, `false` and the facilities'
+    /// layouts: what the generated method needs, with the image's globals (`ImageGlobals` over the
+    /// view, which stays open until it is compiled).
     policy: TemporariesPolicy,
     classes: CodeClasses,
     known: (Oop, Oop, Oop),
@@ -1438,8 +1470,12 @@ pub fn define_class(
     spec: &RuntimeClassSpec,
 ) -> Result<Oop, LiveError> {
     let invalid = |message: String| LiveError::Invalid(message);
+    // The view stays open until the generated method is compiled: the compiler's scope asks the
+    // image's globals table for each name it meets (`ImageGlobals`; slice WS-K81, the size audit's
+    // F21, where the context copied every global's name). The allocation after it needs the heap
+    // mutably.
+    let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
     let context = {
-        let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
         let class_index = |name: &str, what: &str| -> Result<ClassIndex, LiveError> {
             view.class_named(name)
                 .and_then(|c| class_index_of(&view, c))
@@ -1516,7 +1552,6 @@ pub fn define_class(
             super_class_side,
             inherited_slots,
             inherited_rules,
-            globals: view.global_names(),
             policy,
             classes: code_classes(&view)?,
             known: (
@@ -1790,7 +1825,7 @@ pub fn define_class(
         name,
         facilities,
         &class_side,
-        &GlobalNames::new(context.globals.clone()),
+        &ImageGlobals::new(&view, None),
         context.policy,
     )?;
 

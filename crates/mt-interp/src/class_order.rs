@@ -155,11 +155,11 @@ fn compute(
             return Ok(None);
         };
         walked.push((name, index));
-        let subclasses = rt_slot(heap, class, class_object::SUBCLASSES)?;
-        if !subclasses.is_reference() || subclasses == interp.nil {
+        // The counted entries, the spare room after them left out (slice WS-K81).
+        let Some(subclasses) = crate::subclasses::array_of(heap, class)? else {
             continue;
-        }
-        for k in (0..heap.len(subclasses)).rev() {
+        };
+        for k in (0..crate::subclasses::count(heap, subclasses)).rev() {
             stack.push(rt_slot(heap, subclasses, k)?);
         }
     }

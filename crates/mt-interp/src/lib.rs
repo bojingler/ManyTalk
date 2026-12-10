@@ -196,6 +196,7 @@ pub mod retirement;
 pub mod runtime;
 pub mod send;
 pub mod structured;
+pub mod subclasses;
 pub mod traits;
 pub mod transactions;
 pub mod unwind;

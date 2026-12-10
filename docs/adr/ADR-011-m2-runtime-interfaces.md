@@ -3504,7 +3504,9 @@ its arrays and its size are the ones the copy was sized for — and its continua
 (`NativeKind::BuildDictionary`, which now carries the snapshot and the count) reads the copy
 only; `behaviorSubclasses` takes the published `SUBCLASSES` Array's reference once, before its
 allocation, which suffices because every publisher (`publish_new_class`, `classBind`) installs a
-fresh, longer Array under the stop and never writes one in place. `BehaviorSnapshotTest`
+fresh, longer Array under the stop and never writes one in place (since slice WS-K81 the publishers
+append in place into spare room and the primitive copies the counted entries: ADR-021's notes of
+slice WS-K81). `BehaviorSnapshotTest`
 (`Kernel-Tests`) races one writer installing and removing methods, or defining and binding
 subclasses, against three readers under both executors — every snapshot internally consistent —
 and the soak takes it. The collection baseline's counters of E.1 (`Heap::collect`: the longest

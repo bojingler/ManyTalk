@@ -20,6 +20,26 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **Loading classes at run time stays linear at size, and the live compiler looks a global up by
+  name** (slice WS-K81; the size audit's F20, for the classes, and F21; ADR-021's notes of the
+  slice, ADR-005's note).
+  - *A class's subclasses.* Its `SUBCLASSES` Array holds the direct subclasses in link order, then
+    nil spare room: a class's publication stores it at the count under the world stop, or moves the
+    entries into an Array of twice the count when it is full. Before, each publication copied its
+    superclass's whole Array one entry longer. `subclasses`, `allSubclasses` and the class walks
+    answer what they did, a saved image holds exact Arrays, and the image format is unchanged.
+    Nothing unlinks, as before: a removal and a new version leave the old class linked.
+  - *The globals table's insertion* is one search and one shift under the stop. It has no bulk form,
+    since each class is bound and announced on its own (ADR-021 C.3).
+  - *The live compiler.* `ImageView::global_binding` is a binary search, and compilations, doits,
+    their warnings and a class definition's generated method ask the globals table for each name
+    they meet (`mt_boot::ImageGlobals`). Before, each copied every global's name.
+  - Loading 10 000 classes under `IdentityObject` took 23 s against 62 s in today's image and 62 s
+    against 256 s in the application-size one (30 000 classes), with no growth from the first
+    thousand to the last. Those are untimed runs on a busy machine; Symbol interning (F8) is now
+    three quarters of what remains at that size. A method naming a global compiles in 1.3 ms
+    against 3.1 ms there.
+
 - **Level 0's predictor tables follow the image's size** (slice WS-K82; the size audit's F3 to F5;
   ADR-029's notes of the slice, ADR-022 H.2, ADR-028 J.4 and R.1). Each worker kept 1 024 method
   records and 1 024 site records in two-way sets, and the workers shared 4 096 direct-mapped words,
