@@ -84,7 +84,7 @@ an ADR.
 | F8 | `mt-interp/src/runtime.rs:800-880` (`intern`); `mt-boot/src/live.rs:397-470` | Interning a new Symbol inserts it into the sorted symbol array, shifting every later entry one by one under the global symbol lock: O(S) per new Symbol, O(S²) for a load that brings S new selectors at run time. | performance cliff (quadratic) | 121 µs per new Symbol at 13 294 symbols, 1.4 ms at 173 294, 3.0 ms at 373 294 (each sorting first); loading 150 000 new selectors at run time into today's image would take over a minute in the shifts alone | Probe `intern2000` (section 7) | A hashed symbol table, or sorted runs merged in bulk (L, image format) |
 | F9 | `mt-jit/src/lib.rs:178` (budget), `:186` (`MAX_SITES`), `:553` (`max_entries`), `:1109-1112` (full), `:1247` (sites), `:1175` (IC resize) | The code table holds at most budget / 256 entries (262 144 at the default 64 MiB), the sites 2^22, the code 64 MiB; methods compile at first activation, and a full table flushes everything. A working set above the budget recompiles in a cycle. Each worker's inline-cache array grows to sites × 32 bytes. | performance cliff, reached today | The code budget binds first: the suite's compilations average 5.9 KB of code (131 MB for 22 136, 139 times their bytecode), so 64 MiB holds about 11 000 compiled methods and blocks; today's suite already flushes once. A Pharo-sized working set flushes continually | `MANYTALK_JIT_STATS` on the suite; the round-robin run (section 6); `MANYTALK_JIT_CODE_BUDGET=16K` (the flush's existing test) | A budget sized from the image's code, a partial flush (oldest or coldest first), or denser code (M) |
 | F10 | `manytalk/src/session.rs:165` (`STEP_BUDGET` 2·10^8), `:171` (10 s per test, parallel); `test.rs:909` | The per-test limits are fixed, but tests whose own work grows with the image — walks of every class or method, the corpus's own sources — end at the step budget or the 10 s limit once the image is large enough. | correctness (test outcomes) | Run alone, 7 tests fail at Pharo size (6 with the JIT off, 7 with it on) and 47 at application size (40 and 43), each at the step budget or the 10 s limit. The sweep's suites failed 15 tests at Pharo size and 85 at application size: upper bounds, as F19's knock-ons and three tests paused by holds are among them (section 7) | The reruns alone (section 7); sweep points c10000m14, c30000m10 | Budgets in proportion to the image, or such tests on a fixed selection (M). **Fixed by WS-K77**: the step budget, the 10 s and the grace in proportion to the image (×30.7 at application size; an explicit `--timeout` is not scaled), the tests unchanged. After, in the suite legs at application size (measured at a7ea1b0d): 1 error with the JIT off and 1 with it on (main's runner on the same image: 74 with the JIT off; 80 and 61 in section 7), `testTheSeamHasNoSecondPath`, whose nine `sendersOf:` walks outlast 307 s (slice 2's walks); 37 and 44 tests passed only within the scale and are listed `slow at size`, the slowest in 174 s |
-| F11 | `mt-heap/src/alloc.rs:315`, `:646`; `lib.rs:1336-1341` | Every allocation takes the next identity hash from its worker's xorshift stream, seeded from the ID key, the worker and the salt and continued from the image. Every runtime identity hash — a `CompiledMethod`'s included — thus depends on how many objects the boot and the tests before allocated. A seed fixes the scheduler, not the hashes. They order `IdentitySet` and `IdentityDictionary` iteration and choose the predictor's and site sets, the orec stripes and F1's and F2's ways. | determinism | Any change of the corpus | Salt sweep (section 7) | None needed for programs; tests that print an identity-ordered collection should sort (S per test) |
+| F11 | `mt-heap/src/alloc.rs:315`, `:646`; `lib.rs:1336-1341` | Every allocation takes the next identity hash from its worker's xorshift stream, seeded from the ID key, the worker and the salt and continued from the image. Every runtime identity hash — a `CompiledMethod`'s included — thus depends on how many objects the boot and the tests before allocated. A seed fixes the scheduler, not the hashes. They order `IdentitySet` and `IdentityDictionary` iteration and choose the predictor's and site sets, the orec stripes and F1's and F2's ways. | determinism | Any change of the corpus | Salt sweep (section 7) | None needed for programs; tests that print an identity-ordered collection should sort (S per test). **Slice WS-K83** ran the suite under 128 salts on both executors (64 with the JIT on): one test held only by a lucky order, of String keys in a `Dictionary`'s table, which the salt moves and the corpus's size does not; fixed in the test (section 7) |
 | F12 | `mt-heap` heap rule (ADR-032 E: floor 2 × live words plus the initial threshold); `lib.rs:254` (`COPY_THREADS_AT_LIVE_WORDS`, 32 MiB) | Collection points move with the image's live words, and with them when weak references and ephemerons are cleared, the method cache emptied and the symbol table compacted. The copy threads start past a fixed 32 MiB of live words; the image's code lies in the frozen region (on by default), so its other objects alone count, and a large application's heap may cross it where today's never does (the path is tested on small heaps through `MANYTALK_GC_EAGER`). | determinism | Collection points: any change | `MANYTALK_GC_STRESS` and `MANYTALK_GC_EAGER` (existing), the sweep's large points | None |
 | F13 | `mt-authority/src/orecs.rs:48`, `:89` (2^18 stripes) | Ownership records are striped by identity hash and unit: two unrelated locations of one stripe conflict falsely and retry. Age priority keeps it free of livelock. | cost | 1 in 2^18 per pair of hot locations | — | None |
 | F14 | `tm.rs:2229-2242`; `mt-interp/src/families.rs:1562-1578` | The witness filter has 64 ways keyed by address; an exhausted witness log (2^16 entries) discards the candidate, which runs again as head. | cost | Not size-bound | Existing `read_sets_retained_reads_and_witness_logs_are_bounded` | With F1's fix if the same dedup applies (S) |
@@ -439,7 +439,9 @@ tables' and the loader's orders (section 8). The tests were not searched one by 
 assertion that holds by a lucky order. What ran under moved identity hashes: the whole suite at the
 33 fine steps and the 8 large points (the padding moves every later identity hash), where no
 outcome moved but for timeouts; the salt sweep's 576 salts ran only the Level 0 legs, so the suite
-has never run under varied salts. Proposed as a sweep of its own (section 9).
+had never run under varied salts. Proposed as a sweep of its own (section 9), slice WS-K83 ran it:
+one test passed by a lucky order
+([the suite under varied salts](#the-suite-under-varied-salts-slice-ws-k83)).
 
 The probes, in milliseconds (the retake):
 
@@ -488,6 +490,94 @@ The images of both binaries are byte for byte the same (checked at `c0` and `s20
 | `s40000` | 50 000 | 39.6 s, 44.4 s | 0.73 s, 0.50 s |
 | `s100000` | 110 000 | — | 0.75 s |
 | `s200000` | 210 000 | — | 1.22 s |
+
+### The suite under varied salts (slice WS-K83)
+
+Section 9's slice 10. The salt sweep above ran the Level 0 legs alone; this one runs the whole
+suite at today's size, the point `base` (the corpus without the padding package: 672 classes,
+10 070 methods, 13 503 symbols), under 64 to 128 salts, in the leg forms of `scripts/check.sh`
+with `--workers 4` in place of `--parallel`: the reference executor (`suite-ref`) and the
+parallel executor with the JIT off (`suite-par-jit-off`) on the administrator's Linux machine
+(x86-64, 128 logical processors, not quiet; 14 to 16 salts side by side, at most half the
+processors), and with the JIT on (`suite-par-jit-on`) on the Mac, one or two salts side by side:
+the JIT compiles on macOS on arm64 and Windows on x86-64 alone, and elsewhere `--jit on` runs
+interpreted. Release builds of main at 86b8e677, on 2026-12-10, untimed.
+
+| Run | Corpus | Salts | Legs, machine | Outcome |
+|---|---|---|---|---|
+| 1 | main (86b8e677) | default, 1 to 63 | `suite-ref`, `suite-par-jit-off`; Linux | default: 2 297 passed, 133 skipped in both legs; 114 outcomes moved, all of one test, which failed under 57 of the 63 salts in both legs |
+| rerun | main | those 57 and the default | each failure alone (`rerun`) | all 114 fail alone again, the default passes alone: *reproduces alone* |
+| 2 | with the fix | default, 1 to 127 | `suite-ref`, `suite-par-jit-off`, `--rerun`; Linux | 2 297 passed, 133 skipped under every salt in both legs: no outcome moved, nothing to rerun |
+| 3 | with the fix | default, 1 to 63 | `suite-par-jit-on`, then `rerun --repeat 3`; the Mac | 2 297 passed, 133 skipped under 60 salts; one test reached its limit under salts 26 to 29 and passed alone, three times each: *load* (below) |
+
+Each salt's legs took 73 to 92 s on the Linux machine with 14 or 16 salts side by side, the JIT-on
+leg 38 s on the Mac when the machine is otherwise idle.
+
+**Order dependence: one test.**
+`McpEndpointTest>>testARetryWhoseArgumentsComeInAnotherOrderIsTheSameCall` (slice WS-MV9) shows
+that a retry whose arguments come in another order is the same call: before WS-MV9 an approval
+compared `Json render:` texts, which write a `Dictionary`'s members in its table's order, so two
+members colliding in the table put the text at the mercy of the order they were added in. Its precondition, that the two orders it sends (`definition` and `base` swapped)
+render as two texts, held only where those two keys collide. The keys are Strings, values whose
+hash is a function of their contents and the salt (section 8): the salt moves it, the corpus's
+size does not, so no size point could show it. Confirmed on the Mac alone at salts 1 and 3, under
+the reference executor and `--workers 4` with the JIT off and on ("the orders render alike: the
+test proves nothing"); it passes at the default. Under salt 3 the failure also left an active turn
+of `SystemChangeNotifier` behind, which the runner cancelled in a fresh session; no later test
+moved.
+
+*The fix* (the test alone; the runtime unchanged): the retry sends `definition` and `base` swapped
+where that renders otherwise, else every member in reverse order, which renders otherwise wherever
+two members collide (under linear probing the first-added of two keys with one home slot takes
+it, so a table that two opposite orders fill alike has every key at its home); the optional
+`comment` is a sixth member, more pairs to collide. Where no two collide no order renders
+otherwise, the comparison before WS-MV9 could not have refused the retry either, and the test
+proves the retry alone. With WS-MV9's comparison put back (`canonicalTextOf:` answering `Json
+render:`), the fixed test fails at the default and at salts 1, 3 and 4 and passes at 5, where the
+six keys do not collide. Over the 64 salts of run 1 (a doit per salt), the swap renders otherwise
+under 7, the very salts the test passed under; some order of the five keys under 33, of the six
+under 46; and the reverse order exactly where some order does.
+
+**Load: one test, four times.** In the JIT-on leg
+`ActorReclamationTest>>testFarMoreActorsThanTheCapacitySpawnAndCloseInOneSession` reached the 10 s
+limit under salts 26 to 29, the four runs of one three-minute window in which other slices' test
+binaries oversubscribed the Mac (the leg took 78 s where it takes 38 s). Run alone, three times
+under each of those salts and the default, it passed in 50 to 60 ms, and so did the whole leg under
+those salts once the load had passed. The test's time follows the machine's load: 50 to 90 ms in
+the legs of 38 to 44 s, 2 to 8 s in those of 60 to 74 s, 80 to 151 ms on the Linux machine; its
+waits poll (`waitUntil:` yields up to 200 000 times and reads `RuntimeDiagnostics actors` at each
+turn) while it spawns and closes twice as many actors as the table holds.
+
+No runtime defect: no other outcome moved under any salt, and under the Linux machine's 14 to 16
+salts side by side no test failed at a limit.
+
+**The sweep as a release gate runs it** (`tools/size_sweep.py`, since this slice: salt ranges,
+`rerun` and `--resume`):
+
+```sh
+python3 -B tools/size_sweep.py run --manytalk target/release/manytalk --out build/salt-sweep \
+    --points base --salts default,1..32 --legs suite-ref,suite-par-jit-off,suite-par-jit-on \
+    --workers 4 --jobs 3 --rerun
+```
+
+The default salt's run is the baseline of every other. `--rerun` then runs each test whose outcome
+moved again alone (`--filter` its name, a substring match, a session of its own, its leg's executor
+and options), `--repeat` times, under its salt and under the default, and classifies the
+difference: *load* when every run alone shows the default's outcome (a timeout beside the other
+jobs, a knock-on), *reproduces alone* when the runs under the two salts differ (an order
+dependence or a runtime defect, which the message in `reruns.json` tells apart), *context* when
+they agree but not with the default's outcome (the test hangs on what ran before it in the
+sweep's session), *missing* when one of the two legs did not report the test at all. A leg that fails as a run (its limit reached, an exit status other than 0 or
+1, no results) and a point that ran no leg are failures of their own: their tests are absent, not
+moved, and are not rerun. The exit status is 0 when no outcome moved or every difference was load,
+and 1 on any other class or such a failure; `report build/salt-sweep` prints the table, the
+failures, the differences and the reruns again. `--resume` continues a run that a hold or a lost
+session interrupted, keeping the points whose legs ran to their end; it does not compare the
+binary, the corpus or the options with the earlier run's. Where
+the JIT does not compile, `suite-par-jit-on` repeats `suite-par-jit-off`: run that leg on the
+Mac or the administrator's Windows machine. `--jobs` × `--workers` below the cores keeps the
+per-test limits (wall-clock) from failing tests that pass alone, and so does a machine no other
+work loads (the load above).
 
 ## 8. No issue, and why
 
@@ -601,7 +691,9 @@ the other cliffs, and advice last. Sizes as in section 2.
    cache. The reset before each test's seed moves stamps instead of emptying the larger tables.
 10. **The suite under varied salts (order dependence; S).** `tools/size_sweep.py --salts` with the
     suite's legs at today's size, a few dozen salts, JIT off and on, so that a test that passes by a
-    lucky identity order shows (section 7); the salt sweep so far ran the Level 0 legs only.
+    lucky identity order shows (section 7); the salt sweep so far ran the Level 0 legs only. *Done
+    by slice WS-K83*: one test fixed, no runtime defect, and the sweep in the form a release gate
+    runs (section 7).
 
 11. **The live compiler's global lookups (F21; cost on code modification; S).** A binary search in
     `mt_boot::ImageView::global_binding` (the table is sorted, one interned key a name since

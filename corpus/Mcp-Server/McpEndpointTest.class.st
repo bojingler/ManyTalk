@@ -1920,32 +1920,38 @@ McpEndpointTest >> testTheSupervisorsWithdrawalOfAQuestionTimesItsApprovalOut [
 
 { #category : #'tests - approval' }
 McpEndpointTest >> testARetryWhoseArgumentsComeInAnotherOrderIsTheSameCall [
-	"Slice WS-MV9 (the TESSERA session's observation 5): a 2026-07-28 retry is the same call when its arguments are the same members in another order — a JSON object is unordered —; before, an approval kept its arguments as Json render: wrote them, in the table order of a Dictionary, which hangs on the order its keys were added in where two collide, as define_class's base and definition do, so that the retry of B's define_class with newVersion over A's class, its arguments sent base first, was refused approvalExpired at once and nothing was written."
+	"Slice WS-MV9 (the TESSERA session's observation 5): a 2026-07-28 retry is the same call when its arguments are the same members in another order — a JSON object is unordered —; before, an approval kept its arguments as Json render: wrote them, in the table order of a Dictionary, which hangs on the order its keys were added in where two collide, as define_class's base and definition do, so that the retry of B's define_class with newVersion over A's class, its arguments sent base first, was refused approvalExpired at once and nothing was written. Slice WS-K83 (the size-sensitivity audit's F11): which members collide moves with the image's hash salt, and the salt sweep found the two orders rendering alike under most salts, the test's precondition failing; the retry's order is now chosen from the hashes the test meets."
 	| a b package name |
 	a := self open: 'theirs'.
 	b := self open: 'mine'.
 	package := self freshName: 'McpOrderPackage'.
 	name := self freshName: 'McpOrdered'.
-	[ | header defined firstOrder retryOrder message base first state retried written |
+	[ | header defined inOrder firstKeys swapped rendered retryKeys message base first state retried written |
 	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
 	header := [ :variables | 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ' , variables , ' ], #category : ''' , package , ''' }' ].
 	defined := self call: 'define_class' arguments: (Dictionary new at: 'workspace' put: a; at: 'package' put: package asString; at: 'definition' put: (header value: ''); at: 'base' put: 'absent'; yourself).
 	self assert: (defined at: 'isError') == false description: (self text: defined).
-	firstOrder := [ :aBase | '{"workspace":' , (Json render: b) , ',"package":' , (Json render: package asString) , ',"definition":' , (Json render: (header value: '''x''')) , ',"base":' , (Json render: aBase) , ',"newVersion":true}' ].
-	retryOrder := [ :aBase | '{"workspace":' , (Json render: b) , ',"package":' , (Json render: package asString) , ',"base":' , (Json render: aBase) , ',"definition":' , (Json render: (header value: '''x''')) , ',"newVersion":true}' ].
-	"The two orders are two texts to Json render: — what the approval compared before."
-	self deny: (Json render: (Json parse: (firstOrder value: 'c0.1'))) = (Json render: (Json parse: (retryOrder value: 'c0.1'))) description: 'the orders render alike: the test proves nothing'.
+	inOrder := [ :someKeys :aBase | | members |
+		members := Dictionary new at: 'workspace' put: (Json render: b); at: 'package' put: (Json render: package asString); at: 'definition' put: (Json render: (header value: '''x''')); at: 'base' put: (Json render: aBase); at: 'newVersion' put: 'true'; at: 'comment' put: (Json render: 'A scratch class of McpEndpointTest.'); yourself.
+		'{' , (',' join: (someKeys collect: [ :each | (Json render: each) , ':' , (members at: each) ])) , '}' ].
+	firstKeys := #('workspace' 'package' 'definition' 'base' 'newVersion' 'comment').
+	swapped := #('workspace' 'package' 'base' 'definition' 'newVersion' 'comment').
+	"Two orders are two texts to Json render: — what the approval compared before — only where two members collide in the table of the Dictionary Json parse: answers, and which collide moves with the hash salt (slice WS-K83): the retry sends definition and base swapped where that renders otherwise, else every member in reverse order, which renders otherwise wherever two members collide (under linear probing the first of two keys of one home slot takes it). The optional comment is a sixth member, more pairs to collide. Where none collide, no order renders otherwise, the comparison before could not refuse the retry either, and the test proves the retry alone."
+	rendered := [ :someKeys | Json render: (Json parse: (inOrder value: someKeys value: 'c0.1')) ].
+	retryKeys := (rendered value: swapped) = (rendered value: firstKeys)
+		ifTrue: [ firstKeys reversed ]
+		ifFalse: [ swapped ].
 	message := [ :anId :someArguments :someExtras | '{"jsonrpc":"2.0","id":' , anId printString , ',"method":"tools/call","params":{"name":"define_class","arguments":' , someArguments , someExtras , ',"_meta":' , (Json render: self meta) , '}}' ].
 	base := (self structured: (self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: b; at: 'class' put: name asString; yourself))) at: 'base'.
 	capabilities := self asking.
 	first := self nextId.
-	endpoint receive: (message value: first value: (firstOrder value: base) value: '').
+	endpoint receive: (message value: first value: (inOrder value: firstKeys value: base) value: '').
 	state := ((self awaitResponse: first) at: 'result') at: 'requestState' ifAbsent: [ nil ].
 	self assert: state notNil description: 'B''s define_class over A''s class asks the user'.
 	retried := self nextId.
 	endpoint receive: (message
 		value: retried
-		value: (retryOrder value: base)
+		value: (inOrder value: retryKeys value: base)
 		value: ',"requestState":' , (Json render: state) , ',"inputResponses":' , (Json render: (Dictionary new at: 'approval' put: (self answer: 'replace'); yourself))).
 	written := (self awaitResponse: retried) at: 'result'.
 	self assert: (written at: 'isError') == false description: (self text: written).
