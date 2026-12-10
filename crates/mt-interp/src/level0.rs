@@ -207,7 +207,7 @@ use mt_process::{
 };
 use mt_sched::{Level0Reach, Reach};
 
-use crate::level0_predictor::{Lesson, LessonKey, PredictorRecord, SiteKey};
+use crate::level0_predictor::{LessonKey, PredictorRecord, SiteKey};
 #[cfg(feature = "level0-stats")]
 use crate::level0_stats::Refusal;
 use crate::primitives::{PrimCall, PrimResult};
@@ -347,8 +347,10 @@ pub const LEVEL0_CHAIN_ENTRIES: usize = 4096;
 /// times as many, so that a buffered write reaches a polling peer.
 pub const LEVEL0_CHAIN_STEPS: u64 = 65_536;
 
-/// The records of a worker's predictor (H.2): [`PREDICTOR_WAYS`] per set, the set chosen by the
-/// class index and the selector as the method cache's entry is.
+/// The records of a worker's predictor at the least (H.2): [`PREDICTOR_WAYS`] per set, the set
+/// chosen by the class index and the selector as the method cache's entry is. Since slice WS-K82
+/// (the size audit's F3) the floor of [`crate::level0_predictor::Level0Sizes::records`], a
+/// record per four of the image's methods: 4 096 for today's image.
 pub const PREDICTOR_ENTRIES: usize = 1024;
 /// The predictor's associativity (slice WS-L1.1): two records per set, so that two hot methods
 /// whose sends meet in one set both keep their history.
@@ -752,6 +754,15 @@ pub fn prim_level0_reset_predictor(
 
 pub use crate::level0_predictor::Predictor;
 
+/// A worker's predictor at its first use: of the shared table's generation and of the session's
+/// sizes, which follow the image's methods (slice WS-K82, [`crate::World::level0_sizes`]).
+fn fresh_predictor(world: &crate::World) -> Box<Predictor> {
+    Box::new(Predictor::new(
+        world.level0_lessons().generation(),
+        world.level0_sizes(),
+    ))
+}
+
 /// Where a candidate send stands (ADR-022 C.1, C.3): its frame's index and the `pc` of the send
 /// instruction — the rewind point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1063,11 +1074,15 @@ impl Interpreter {
         let Some(predictor) = self.level0.as_mut() else {
             return;
         };
-        let record = &mut predictor.records[at % PREDICTOR_ENTRIES];
-        if !record.is_for(class, method_hash) {
+        let stamp = predictor.stamp;
+        let Some(record) = predictor
+            .records
+            .get_mut(at)
+            .filter(|record| record.is_for(stamp, class, method_hash))
+        else {
             self.cache.level0_unsuppress(index);
             return;
-        }
+        };
         record.used = true;
         if record.forever {
             self.cache.level0_last(index);
@@ -2039,9 +2054,7 @@ impl Interpreter {
         zero: Option<bool>,
     ) -> (Option<bool>, Option<bool>, bool) {
         let world = &self.world;
-        let predictor = self
-            .level0
-            .get_or_insert_with(|| Box::new(Predictor::new(world.level0_lessons().generation())));
+        let predictor = self.level0.get_or_insert_with(|| fresh_predictor(world));
         let key = LessonKey::method(class, selector_hash, method_hash);
         let shared = world.level0_lessons().lesson(key, predictor.generation);
         let mut record = match at {
@@ -2084,11 +2097,10 @@ impl Interpreter {
     }
 
     /// This worker's predictor (ADR-022 H.2), allocated at its first use under the shared
-    /// table's generation (ADR-028 R.1; slice WS-L2.3).
+    /// table's generation (ADR-028 R.1; slice WS-L2.3), of the session's sizes (slice WS-K82).
     pub(crate) fn level0_predictor(&mut self) -> &mut Predictor {
         let world = &self.world;
-        self.level0
-            .get_or_insert_with(|| Box::new(Predictor::new(world.level0_lessons().generation())))
+        self.level0.get_or_insert_with(|| fresh_predictor(world))
     }
 
     /// The index of an observing worker's record of `method` sent as the selector whose identity
@@ -2169,9 +2181,7 @@ impl Interpreter {
         evict: bool,
     ) -> (Option<usize>, bool) {
         let world = &self.world;
-        let predictor = self
-            .level0
-            .get_or_insert_with(|| Box::new(Predictor::new(world.level0_lessons().generation())));
+        let predictor = self.level0.get_or_insert_with(|| fresh_predictor(world));
         let lessons = world.level0_lessons();
         let generation = predictor.generation;
         let lesson = lessons.lesson(
@@ -2267,11 +2277,12 @@ impl Interpreter {
         selector: Oop,
     ) -> Result<usize, VmError> {
         let class = self.class_index_of_class(heap, class)?.get();
-        let set = Predictor::set(class, heap.ident_hash(selector));
         let predictor = self.level0_predictor();
+        let set = predictor.set(class, heap.ident_hash(selector));
+        let entries = predictor.records.len();
         let mut others = (1..u32::MAX)
             .map(|other| (class ^ other, other))
-            .filter(|&(c, s)| Predictor::set(c, s) == set);
+            .filter(|&(c, s)| Predictor::set_in(entries, c, s) == set);
         for method in [1, 2] {
             let (other_class, other_selector) = others.next().expect("keys of the set");
             let (at, _) = predictor.place_evicting(other_class, other_selector, method, 0);
@@ -2328,17 +2339,7 @@ impl Interpreter {
         let Some(predictor) = self.level0.as_deref_mut() else {
             return false;
         };
-        if let Some(at) = predictor.find_site(key) {
-            return predictor.sites[at].count_down();
-        }
-        let lesson = world
-            .level0_lessons()
-            .lesson(LessonKey::site(key), predictor.generation);
-        if lesson.is_empty() {
-            return false;
-        }
-        let _ = predictor.place_site(key, lesson);
-        lesson.lasting
+        predictor.site_suppressed(world.level0_lessons(), key)
     }
 
     /// The recovery lesson of `slot`'s site (ADR-028 J.4 item 2; slice WS-L2.3): a segment
@@ -2401,32 +2402,9 @@ impl Interpreter {
             }
         }
         let world = &self.world;
-        let predictor = self
-            .level0
-            .get_or_insert_with(|| Box::new(Predictor::new(world.level0_lessons().generation())));
-        let shared = world
-            .level0_lessons()
-            .lesson(LessonKey::site(key), predictor.generation);
-        let at = predictor
-            .find_site(key)
-            .or_else(|| predictor.place_site(key, Lesson::default()));
-        let mut record = at.map_or_else(
-            || crate::level0_predictor::SiteRecord {
-                valid: true,
-                key,
-                ..Default::default()
-            },
-            |at| predictor.sites[at],
-        );
-        record.k = record.k.max(shared.k);
-        record.forever |= shared.lasting;
-        record.back_off();
-        if let Some(at) = at {
-            predictor.sites[at] = record;
-        }
-        world
-            .level0_lessons()
-            .teach(LessonKey::site(key), record.lesson(), predictor.generation);
+        self.level0
+            .get_or_insert_with(|| fresh_predictor(world))
+            .teach_site(world.level0_lessons(), key);
     }
 
     /// Forgets this worker's predictor — its method and site records — and its method cache's
@@ -3043,6 +3021,7 @@ fn prepare_shell(shell: &mut Process, owner: &Process, slot: u8, id: AttemptId, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::level0_predictor::{Lesson, Level0Sizes};
 
     #[test]
     fn the_vocabulary_of_n_1_and_n_2() {
@@ -3390,7 +3369,7 @@ mod tests {
                 .expect("kept")
                 .records
                 .iter()
-                .all(|r| !r.valid),
+                .all(|r| !one.level0.as_ref().expect("kept").is_live(r)),
             "forgotten at once"
         );
         assert_ne!(
@@ -3430,11 +3409,13 @@ mod tests {
         })
     }
 
-    /// Selectors whose sends to class index `class` meet `selector`'s in one predictor set.
-    fn same_set(class: u32, selector: u32, n: usize) -> Vec<u32> {
-        let set = Predictor::set(class, selector);
+    /// Selectors whose sends to class index `class` meet `selector`'s in one set of the
+    /// predictor of `interp`.
+    fn same_set(interp: &mut Interpreter, class: u32, selector: u32, n: usize) -> Vec<u32> {
+        let predictor = interp.level0_predictor();
+        let set = predictor.set(class, selector);
         (0..1_000_000)
-            .filter(|&s| s != selector && Predictor::set(class, s) == set)
+            .filter(|&s| s != selector && predictor.set(class, s) == set)
             .take(n)
             .collect()
     }
@@ -3459,7 +3440,7 @@ mod tests {
         let heap = small_heap();
         let (mut interp, process) = predictor_bench(&heap);
         let (class, selector) = (3, 41);
-        let same = same_set(class, selector, 2);
+        let same = same_set(&mut interp, class, selector, 2);
         let (other, third) = (same[0], same[1]);
         let at = interp
             .level0_predictor()
@@ -3518,7 +3499,7 @@ mod tests {
             .place(class, selector, 100, 7)
             .map(|_| ());
         assert_eq!(lasting, None, "no free way: c and b keep histories");
-        records(&mut interp)[c] = PredictorRecord::fresh(class, selector, 100, 7);
+        records(&mut interp)[c] = interp.level0_predictor().fresh(class, selector, 100, 7);
         records(&mut interp)[c].forever = true;
         interp.cache.set_level0_byte(index, suppressed, c);
         interp.level0_countdown(&process, index, class, 100);
@@ -3533,6 +3514,60 @@ mod tests {
             (4, 4),
             "four suppressed candidacies"
         );
+    }
+
+    #[test]
+    fn a_countdown_finds_its_record_past_65_535_through_the_widened_slot() {
+        // Slice WS-K82: the predictor's records, sized from the image, pass 65 536 from 262 145
+        // methods on, so the method cache's slot names its record in a `u32` (a `u16` before,
+        // which would cut the index to its low 16 bits and send the countdown to another way,
+        // ending it at once). A predictor of an application's size, a record past 65 535 with a
+        // countdown of 2: the slot names it, counts it down to the end, and the entry is a
+        // candidate again. After the reset (the stamp moved) the slot's record is no longer its
+        // method's: the countdown leaves it and the entry is a candidate.
+        let heap = small_heap();
+        let (mut interp, process) = predictor_bench(&heap);
+        let generation = interp.world.level0_lessons().generation();
+        interp.level0 = Some(Box::new(Predictor::new(
+            generation,
+            Level0Sizes::for_methods(300_000),
+        )));
+        let class = 3;
+        let predictor = interp.level0_predictor();
+        let selector = (0..u32::MAX)
+            .find(|&s| predictor.set(class, s) > usize::from(u16::MAX))
+            .expect("a set past 65 535");
+        let at = predictor.place(class, selector, 100, 7).expect("a way");
+        assert!(at > usize::from(u16::MAX), "{at}");
+        records(&mut interp)[at].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        let index = 7;
+        let _ = interp.cache.level0_byte(index);
+        let suppressed = SUMMARY_KNOWN | SUMMARY_SUPPRESSED;
+        interp.cache.set_level0_byte(index, suppressed, at);
+        assert_eq!(interp.cache.level0_record(index), at, "the whole index");
+        interp.level0_countdown(&process, index, class, 100);
+        assert_eq!(
+            records(&mut interp)[at].skip,
+            1,
+            "its own record counted down"
+        );
+        assert_eq!(interp.cache.level0_byte(index), suppressed);
+        interp.level0_countdown(&process, index, class, 100);
+        assert_eq!(
+            interp.cache.level0_byte(index),
+            CANDIDATE_BYTE,
+            "the countdown over"
+        );
+        records(&mut interp)[at].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        interp.cache.set_level0_byte(index, suppressed, at);
+        interp.level0_predictor().forget(generation + 1);
+        interp.level0_countdown(&process, index, class, 100);
+        assert_eq!(
+            records(&mut interp)[at].skip,
+            4,
+            "a record of the old stamp left alone"
+        );
+        assert_eq!(interp.cache.level0_byte(index), CANDIDATE_BYTE);
     }
 
     #[test]
@@ -3553,7 +3588,7 @@ mod tests {
         let (mut interp, _) = predictor_bench(&heap);
         let class = 3;
         let mut selectors = vec![41];
-        selectors.extend(same_set(class, 41, 2));
+        selectors.extend(same_set(&mut interp, class, 41, 2));
         let methods: Vec<(u32, u32)> = selectors.iter().map(|&s| (s, s * 10)).collect();
         let bound = u32::from(LEVEL0_ZERO_OVERLAP) * (u32::from(LEVEL0_BACKOFF_MAX) + 1);
         let mut attempts = [0u32; 3];
@@ -3654,7 +3689,7 @@ mod tests {
         let heap = small_heap();
         let (mut interp, _) = predictor_bench(&heap);
         let class = 3;
-        let same = same_set(class, 41, 2);
+        let same = same_set(&mut interp, class, 41, 2);
         let summary = level0_summary_of_byte(CANDIDATE_BYTE);
         assert!(level0_eligible(summary));
         for (selector, method) in [(same[0], 1), (same[1], 2)] {

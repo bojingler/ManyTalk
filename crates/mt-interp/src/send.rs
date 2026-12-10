@@ -128,10 +128,12 @@ pub(crate) fn selector_key(heap: &Heap, selector: Oop) -> u64 {
 /// method the predictor suppresses counts its back-off down on that record without the
 /// predictor's lookup, and a method suppressed for ever (until it changes, since slice WS-L2.3) is
 /// no candidate at all. Both arrays — and `level0-bound`'s third — are per slot since slice WS-SC1
-/// (2 048 bytes and 4 096, 6 KiB a worker beside the entries' 64 KiB, allocated only when the flag
-/// considers a send): a slot's byte belongs to the entry the slot holds, `lookup_cached_at`
-/// answers the slot of the hit or the fill, and a lesson learnt on another worker than the issue's
-/// finds the method's way of the issue's set by its entry (`level0_follow`, ADR-026 B.5).
+/// (2 048 bytes and, since slice WS-K82, 8 192 — a `u32` a slot, as the predictor's records may
+/// pass 65 536 from 262 145 of the image's methods on; 10 KiB a worker beside the entries' 64 KiB,
+/// allocated only when the flag considers a send): a slot's byte belongs to the entry the slot
+/// holds, `lookup_cached_at` answers the slot of the hit or the fill, and a lesson learnt on
+/// another worker than the issue's finds the method's way of the issue's set by its entry
+/// (`level0_follow`, ADR-026 B.5).
 ///
 /// **The byte's packing** (B.1, H.2; slices WS-L1.1 and WS-L1.2; the constants are
 /// `mt_interp::level0`'s, crate-private):
@@ -167,8 +169,9 @@ pub struct MethodCache {
     /// The summary byte of each slot for the `Level0` mode (empty until the first one).
     level0: Vec<u8>,
     /// The index of each classified slot's record in the worker's predictor (slice WS-L1.2;
-    /// allocated with `level0`), meaningful while the slot's byte is known.
-    level0_record: Vec<u16>,
+    /// allocated with `level0`), meaningful while the slot's byte is known; a `u32` since slice
+    /// WS-K82, the predictor's records sized from the image (up to 2^18).
+    level0_record: Vec<u32>,
 }
 
 impl Default for MethodCache {
@@ -319,7 +322,7 @@ impl MethodCache {
     pub(crate) fn set_level0_byte(&mut self, index: usize, byte: u8, record: usize) {
         if let Some(b) = self.level0.get_mut(index) {
             *b = byte;
-            self.level0_record[index] = record as u16;
+            self.level0_record[index] = record as u32;
         }
     }
 
@@ -327,7 +330,7 @@ impl MethodCache {
     /// the slot's entry was classified or suppressed.
     #[inline]
     pub(crate) fn level0_record(&self, index: usize) -> usize {
-        usize::from(self.level0_record[index])
+        self.level0_record[index] as usize
     }
 
     /// A lesson of the predictor about `method`, sent to an instance of class index `class`,
@@ -370,7 +373,7 @@ impl MethodCache {
             Some(false) => SUMMARY_SUPPRESSED,
             Some(true) => 0,
         };
-        self.level0_record[index] = record as u16;
+        self.level0_record[index] = record as u32;
     }
 
     /// Ends slot `index`'s countdown (slice WS-L1.2): `SUMMARY_SUPPRESSED` cleared and
@@ -1273,7 +1276,7 @@ mod tests {
         assert_eq!(cache.sets.as_ptr() as usize % 64, 0, "each set one line");
         assert!(cache.level0.is_empty(), "nothing for Level 0 until it asks");
         cache.level0_byte(0);
-        assert_eq!(cache.level0.len() + 2 * cache.level0_record.len(), 6 << 10);
+        assert_eq!(cache.level0.len() + 4 * cache.level0_record.len(), 10 << 10);
     }
 
     #[test]

@@ -601,6 +601,9 @@ pub struct World {
     /// consulted when a worker classifies a method and at each lesson, emptied by the reset
     /// (R.1), whose generation every worker's predictor compares once per quantum under the flag.
     level0_lessons: level0_predictor::SharedLessons,
+    /// The sizes of Level 0's predictor tables (slice WS-K82; the size audit's F3 to F5): from
+    /// the image's methods at the session's start (`Interpreter::new`), the floor otherwise.
+    level0_sizes: level0_predictor::Level0Sizes,
     /// The linked classes sorted by name, kept per code-modification epoch for
     /// `SystemDictionary >> allClasses` and `classNamed:` (slice WS-K76; [`class_order`]): class
     /// indices, no oop, under a lock never held across a safepoint.
@@ -764,8 +767,16 @@ impl WeakTable {
 }
 
 impl World {
-    /// A fresh world.
+    /// A fresh world, with Level 0's predictor tables at their floor
+    /// ([`level0_predictor::Level0Sizes::FLOOR`]).
     pub fn new() -> World {
+        World::with_level0_sizes(level0_predictor::Level0Sizes::FLOOR)
+    }
+
+    /// A fresh world whose Level 0 predictor tables have `sizes` (slice WS-K82):
+    /// `Interpreter::new` gives the sizes of the image's methods
+    /// ([`level0_predictor::Level0Sizes::for_methods`]).
+    pub fn with_level0_sizes(sizes: level0_predictor::Level0Sizes) -> World {
         let world = World {
             code_epoch: AtomicU64::new(0),
             load_step: AtomicBool::new(false),
@@ -790,7 +801,8 @@ impl World {
             jit_region: OnceLock::new(),
             jit_methods: AtomicU64::new(Oop::NULL.raw()),
             level0_counters: level0::SessionCounters::default(),
-            level0_lessons: level0_predictor::SharedLessons::new(),
+            level0_lessons: level0_predictor::SharedLessons::with_entries(sizes.lessons),
+            level0_sizes: sizes,
             class_order: class_order::ClassOrderCache::default(),
         };
         // Lazily initialised std locks are touched once here, never first inside a settlement.
@@ -908,6 +920,12 @@ impl World {
     /// moves (ADR-028 J.4 item 3, R.1; slice WS-L2.3; [`level0_predictor::SharedLessons`]).
     pub fn level0_lessons(&self) -> &level0_predictor::SharedLessons {
         &self.level0_lessons
+    }
+
+    /// The sizes of Level 0's predictor tables (slice WS-K82): each worker's records and site
+    /// records, and the shared table's words.
+    pub fn level0_sizes(&self) -> level0_predictor::Level0Sizes {
+        self.level0_sizes
     }
 
     /// Starts Level 0's predictor afresh on every worker (ADR-028 R.1; slice WS-L2.3): the shared
@@ -1273,7 +1291,8 @@ pub struct Interpreter {
 
 impl Interpreter {
     /// An interpreter over the image rooted at `heap.image_root()` (the special-objects array,
-    /// `mt_core::layout::special_objects`), with the stub semantics and a [`NullHost`].
+    /// `mt_core::layout::special_objects`), with the stub semantics and a [`NullHost`]. Its world
+    /// sizes Level 0's predictor tables from the image's methods (slice WS-K82).
     pub fn new(heap: &Heap) -> Interpreter {
         Interpreter::with_services(
             heap,
@@ -1283,19 +1302,23 @@ impl Interpreter {
         )
     }
 
-    /// An interpreter with explicit value semantics, big-integer arithmetic and host.
+    /// An interpreter with explicit value semantics, big-integer arithmetic and host. Its world
+    /// sizes Level 0's predictor tables from the image's methods at this point — the session's
+    /// start — (slice WS-K82; the size audit's F3 to F5): the same image, the same sizes.
     pub fn with_services(
         heap: &Heap,
         values: Box<dyn ValueSemantics + Send>,
         bigints: Box<dyn BigIntegerOps + Send>,
         host: Box<dyn Host + Send>,
     ) -> Interpreter {
+        let sizes =
+            level0_predictor::Level0Sizes::for_methods(level0_predictor::image_methods(heap));
         let mut interp = Interpreter::over(
             heap,
             Arc::new(SharedTables::new()),
             Arc::new(Scheduler::new(Mode::Reference { seed: 1 })),
             Arc::new(Ledger::new(Capacities::default())),
-            Arc::new(World::new()),
+            Arc::new(World::with_level0_sizes(sizes)),
             PrimitiveRegistry::default(),
             None,
             None,

@@ -1582,3 +1582,143 @@ parallel runs again moved within their spread. Every digest was the oracle's.
 
 The `thrash` family's method counted exactly as before under both forms and both executors: 110
 candidacies, 30 attempts, 30 guard drops, 30 back-offs and 60 suppressed candidacies, no eviction.
+
+## Implementation notes of slice WS-K82 (Level 0's tables at size, 2026-12-10)
+
+**The findings.** The size audit (`docs/size-sensitivity-audit.md`, slice WS-K70) found Level 0's
+three predictor tables fixed at build time. Each worker kept 1 024 method records and 1 024 site
+records, in 512 two-way sets each. The workers shared 4 096 direct-mapped words. With W live
+candidate methods the share whose set holds at most two, so that they never evict one another, was
+74 % at 500, 42 % at 1 000, 10 % at 2 000 and under 1 % from 4 000 on (F3). A site whose set's two
+ways held lasting suppressions got no record (F4). A collision in the shared table overwrote
+another key's lesson: 78 % of 1 000 live keys kept their word, 38 % of 4 000, 9 % of 10 000 (F5).
+All of it is advice: a lost lesson costs attempts, never an answer.
+
+**The sizes** (`level0_predictor::Level0Sizes::for_methods`). `Interpreter::new` counts the image's
+methods (`level0_predictor::image_methods`: the method dictionaries' sizes over the class table,
+as `ImageView::method_count` counts them) and builds the world with these sizes, kept for the
+session:
+
+- each worker's method records and site records: a record per four methods, rounded up to a power
+  of two, at least 1 024 (the sizes until the slice, `PREDICTOR_ENTRIES` and `PREDICTOR_SITES`)
+  and at most 2^18 (`PREDICTOR_RECORDS_MAX`);
+- the shared table's words: a word per method, rounded up, at least 4 096 (`LESSON_ENTRIES`) and
+  at most 2^20 (`LESSON_ENTRIES_MAX`).
+
+| Image | Methods | Records and site records | Shared words |
+|---|---|---|---|
+| a bare heap (unit tests) | 0 | 1 024 | 4 096 |
+| today's | 9 884 | 4 096 | 16 384 |
+| Pharo-sized | 150 000 | 65 536 | 262 144 |
+| an application | 300 000 | 131 072 | 524 288 |
+| the caps | from 524 289 | 262 144 | 1 048 576 |
+
+The same image gives the same sizes, so a seed's trace is the same run after run, and a fresh
+session the test runner opens (slice WS-K77) has its first session's sizes. The size is read once:
+classes loaded at run time do not grow the tables. Growing them on evictions instead, the audit's
+other proposal, would have kept memory to the working set, but needed a rehash and the method
+cache's record indices remapped, and a reset back to the floor for each test's seed.
+
+**Memory per worker** (records 24 bytes, site records 20, both sizes as before; the site records
+allocated at the worker's first site lesson, so only under `broad` after a recovery): today 96 KiB
+and 80 KiB (24 and 20 before); at Pharo size 1.5 MiB and 1.25 MiB; at application size 3 MiB and
+2.5 MiB, 88 MiB at 16 workers under `broad`. The shared table, 8 bytes a word per session: 128 KiB
+today (32 before), 2 MiB and 4 MiB. It is allocated at its first lesson, so a session without the
+flag allocates none, where it held 32 KiB before. The method cache's record index is a `u32` (a
+`u16` before, ADR-022's amendment): 8 KiB a worker where it was 4.
+
+**The shared table is two-way** (`SharedLessons::teach`). A key's word is found among the two of
+its set by its tag and generation, as before. A key without a word there takes a word that holds no
+lesson of the current generation, else the one whose lesson is worth least: a countdown before a
+lasting suppression, then the smaller exponent, the sites' bit, the shorter run; the first of two
+equal ones. A lasting lesson costs the most attempts to learn again, and a worker's record gives it
+up first (slice WS-K69's rule), so the table keeps it. The new lesson is always written, as the
+direct-mapped table wrote it. An empty lesson is written over nothing. Two workers publishing one
+key at once may each take a way; the reads and merges use the first, and the other is a lesson
+taught for that key, lost or late.
+
+**The section 4 shares at the new sizes**, the share of W live keys whose set holds at most two, by
+the audit's Poisson model and by the tables' own set functions over random keys
+(`the_image_sized_tables_keep_what_the_size_audit_counts`; the second figure):
+
+| W | Before: records | Before: shared | Today: records | Today: shared | Pharo: records | Pharo: shared | Application: records | Application: shared |
+|---|---|---|---|---|---|---|---|---|
+| 1 000 | 42 % | 78 % | 91.3 / 91.2 % | 99.3 / 99.4 % | 99.95 / 100 % | 100 / 100 % | 99.99 / 100 % | 100 / 100 % |
+| 4 000 | 0.4 % | 38 % | 41.9 / 42.6 % | 91.3 / 92.4 % | 99.3 / 99.2 % | 99.95 / 100 % | 99.8 / 99.9 % | 99.99 / 100 % |
+| 10 000 | 0 | 9 % | 4.5 / 4.7 % | 65.5 / 64.4 % | 96.2 / 96.2 % | 99.7 / 99.7 % | 98.9 / 98.9 % | 99.93 / 100 % |
+
+Today's image cannot have 10 000 live candidate methods on a worker: it has 9 884 methods. The site
+records are sized as the method records and have their shares.
+
+**F4** keeps its policy: a site's lasting suppression never yields its way. The tables at the
+image's size make a full set rare. A site left without a record still reaches its lasting
+suppression through the shared table, which is two-way now: its recoveries' lessons are published
+there, the third lasts, and its candidacies are suppressed from then on (`Predictor::teach_site`,
+`Predictor::site_suppressed`, moved from the interpreter so that a unit test drives them). Only
+its two countdowns are lost on that worker.
+
+**The reset costs the same at every size** (the integrator's request). It emptied every record of
+every worker at its next quantum and every shared word, which at application size would have been
+5.5 MiB a worker and 4 MiB a session at each test's seed. A record and a site record now carry
+their predictor's stamp, a `u16` in place of the `valid` flag (the records' sizes unchanged), and
+`Predictor::forget` moves the stamp: a record of another stamp is an empty way. The tables are
+emptied when the stamp comes round, once in 65 535 resets. A shared word keeps 15 bits of its
+generation, in the bits 9–15 the lesson left free and the 8 bits it had (ADR-028's amendment), and
+`SharedLessons::forget` moves the generation and empties the words only when the new one is a
+multiple of 2^14 (`LESSON_CLEAR_PERIOD`). A word written under generation g is emptied by one of
+the two clears after it, before generation g + 2^15 could read it. A publication racing with a
+reset, under the old generation, is one quantum's. The method cache's 2 048 summary bytes are still
+cleared at each reset. The send's path is unchanged: a lookup compares the stamp where it tested the
+flag, and the countdown reads the predictor's stamp beside the record.
+
+**Tests.** New, independent of the image's size:
+
+- `the_tables_are_sized_from_the_images_methods`: the rule, the caps, and every set function inside
+  its table at each size.
+- `a_set_filled_past_two_ways_at_the_image_sized_table_still_places_every_candidate` (F3): three
+  methods of one set at an application's size, past index 65 535.
+- `a_site_whose_set_lasts_twice_over_learns_its_lasting_lesson_through_the_shared_table` (F4).
+- `a_collision_in_a_two_way_set_loses_the_weaker_lesson_and_makes_none_up` (F5): six keys of one
+  set, each newcomer taking the way worth least, the old generation's words first.
+- `the_reset_costs_the_same_at_every_size_and_no_word_outlives_its_stamp`: 65 537 resets of a
+  predictor and 2^15 of the shared table, with a publication racing with a clear.
+- `a_countdown_finds_its_record_past_65_535_through_the_widened_slot` (`level0`'s unit tests).
+- `the_sessions_predictor_tables_follow_the_images_methods` (`tests/level0.rs`): today's image
+  above the floor, the count equal to `ImageView`'s, two sessions the same sizes.
+- WS-K69's `a_race_on_the_shared_table_only_loses_or_delays_a_lesson` runs at the floor and at
+  65 536 words with two threads publishing each key;
+  `a_sites_record_is_kept_apart_from_the_methods_other_sites` and the other predictor tests are
+  unchanged at the floor.
+
+`Level0Issue::cache_index` stays a `u16`: it holds the method cache's set (1 024), which the slice
+does not resize. The audit's slice 8 widens it with the cache. No process record changes, so
+ADR-011 stands.
+
+**The counts on today's suite** (the `level0-stats` build, untimed, `--reference --seed 1`, main
+86b8e677 against the slice on one image). `Conformance-LevelZero` with Example 20, deterministic
+over two runs each:
+
+| Form | Candidacies | Suppressed | Attempts | Evictions |
+|---|---|---|---|---|
+| restricted, before | 6 815 | 3 093 | 2 216 | 25 |
+| restricted, after | 6 822 | 3 104 | 2 215 | 1 |
+| broad, before | 11 924 | 6 299 | 3 349 | 28 |
+| broad, after | 11 924 | 6 307 | 3 345 | 1 |
+
+The one eviction left is `Level0Case >> count:in:`'s, which the harness's crowding primitive
+forces. Besides the evictions, 17 methods under `--level0` and 21 under `--level0=broad` moved,
+each by one to six candidacies, suppressions or attempts, or in its zero-overlap runs, as lessons
+an eviction had lost or delayed were kept. The whole suite moves by run-to-run spread on either
+side (two runs of each, about 0.1–0.4 %), but not in evictions: 5 759 and 5 786 before, 324 and 324
+after under `--level0`; 5 801 before and 324 after under `--level0=broad`. Every outcome is as
+before: 2 348 passed and 82 skipped under `--level0`, 2 383 and 47 under `--level0=broad`.
+
+**Checks.** `Conformance-LevelZero` with Example 20 under `--level0` and `--level0=broad`, the
+reference executor at seed 1 and the parallel executor at seeds 1..3 with `--jit off` and
+`--jit on` (accepted beside the flag, nothing compiled): 52 passed and 35 skipped, and 87 passed.
+`tools/level0_diff.py results --traces --require-passing Level0WorkloadTest` over the whole
+suite's reference runs at seed 1, each form against the run without the flag: 4 860 outcomes and
+130 traces, none disagreeing. `tools/level0_diff.py workloads` over seeds 1..10, both forms: 70
+runs, every digest the oracle's. No timed reading was taken. The send's path reads what it read
+before, a stamp where it read a flag; a shared lookup reads its set's two adjacent words where
+it read one. Records spread over a larger table may miss the cache more often.

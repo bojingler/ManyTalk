@@ -4675,3 +4675,28 @@ no index; a store into the segment's own allocation reserves nothing. Since slic
 amendment) both logs list up to 8 displaced entries before they build the index; the floor —
 `clear_filter`, `truncate`, a recovery's truncation of both logs, the chain's `clear` — empties
 that list with the filter, so a recovered segment's entries never answer for a later one.
+
+## Amendment (slice WS-K82: J.4's tables sized from the image, the shared table two-way, 2026-12-10)
+
+ADR-022's amendment of the same slice sizes the method records from the image's methods; item 1's
+site records follow the same rule (`PREDICTOR_SITES`, 1 024, the floor; 4 096 for today's image).
+`place_site` keeps its policy: a site's lasting suppression never yields, and a site of a set whose
+two ways last has no record on that worker. Its recoveries still reach the shared table, whose
+third lesson lasts and suppresses the site's candidacies from then on (the size audit's F4).
+
+Item 3's table is sized from the image too: a word per method, rounded up to a power of two,
+between `LESSON_ENTRIES` (4 096) and 2^20 (16 384 words for today's image, 524 288 for 300 000
+methods), allocated at its first lesson. Its words are in **two-way sets** where they were
+direct-mapped (`LESSON_WAYS`). A key's word is the one of its set with its tag and generation; a key
+without one takes a word with no lesson of the current generation, else the one whose lesson is
+worth least — a countdown before a lasting suppression, then the smaller exponent, the sites' bit,
+the shorter run —, the first of two equal ones. An empty lesson is written over nothing, as before.
+A collision still loses a lesson and never makes one up (the size audit's F5).
+
+The word's layout: the tag keeps bits 24–63 and the lesson bits 0–8; the generation, bits 16–23
+until the slice, is bits 9–23, 15 bits of it, in the bits the lesson left free. **R.1's reset**
+moves the generation and empties the words only when the new generation is a multiple of 2^14
+(`LESSON_CLEAR_PERIOD`), so that a word is emptied before its stamp comes round. Each worker's
+records and site records carry its predictor's stamp, which the reset moves (ADR-022's amendment).
+So a reset costs the same at every size, where it emptied tables that now grow with the image.
+ADR-029's notes of the slice have the shares, the memory and the tests.
