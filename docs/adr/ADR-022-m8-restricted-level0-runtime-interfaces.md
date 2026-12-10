@@ -7679,3 +7679,23 @@ ERROR: [seed 1] timeout after 1 s (process 6 running; process 9 runnable)`); wit
 runner none of 163 failed, nor any of 69 runs of the forcing test beside them. After the review's
 rework (one entry per actor, the forcing test's three tests), nine copies of the test and three of
 the forcing test for two and a half minutes: none of 99 and none of 41 runs failed.
+
+## Amendment (slice WS-K82: H.2's records sized from the image, 2026-12-10)
+
+H.2's method records were `PREDICTOR_ENTRIES` (1 024) per worker whatever the image, and with a
+few thousand live candidate methods almost every record was evicted by another (the size audit's
+F3). Since the slice the world sizes them when the session opens: a record per four of the image's
+methods, rounded up to a power of two, between 1 024 and 2^18 (`Level0Sizes::for_methods`; 4 096
+for today's image, 131 072 for 300 000 methods). The two ways, the set function — as many of the
+mix's bits from bit 40 on as the table has sets — and WS-K69's replacement rule are unchanged.
+ADR-029's notes of the slice give the rule, the memory and the shares.
+
+B.1's record index, as ADR-026 B.5 amended it, is a `u32` a slot (`MethodCache.level0_record`,
+2 048 of them, 8 KiB a worker; the arrays 10 KiB with the summary bytes, where they were 6), since
+the records pass 65 536 from 262 145 methods on. The issue record's `cache_index` stays a `u16`:
+it names the method cache's set, which the slice does not resize.
+
+A record's `valid` flag became the stamp of the predictor that placed it, and the reset (ADR-028
+R.1) moves the predictor's stamp instead of emptying the records, so that it costs the same at
+every size; a record of another stamp is an empty way, and a countdown compares the stamp where it
+tested the flag.

@@ -56,28 +56,125 @@
 //!
 //! # The reset (ADR-028 R.1)
 //!
-//! `RuntimeDiagnostics resetLevelZeroPredictor` (`level0ResetPredictor`) empties the shared
-//! table and moves its generation ([`SharedLessons::forget`]); the calling worker forgets its
+//! `RuntimeDiagnostics resetLevelZeroPredictor` (`level0ResetPredictor`) moves the shared
+//! table's generation ([`SharedLessons::forget`]); the calling worker forgets its
 //! records and its method cache's summary bytes at once, every other worker at its next quantum
 //! under Level 0 (`Interpreter::run_level0` compares its predictor's generation with the table's:
 //! one relaxed load per quantum, with the flag on only). The test runner calls it before each
 //! test's seed (`manytalk test` under either form of the flag) and `Level0Case >>
 //! forgetPredictions` at the start of `Conformance-LevelZero`'s mechanism tests, so that no test
 //! or seed inherits an earlier one's lesson (C9.1's row 3).
+//!
+//! Since slice WS-K82 the reset costs the same at every size: a worker's records and site
+//! records carry its predictor's stamp (`Predictor::forget` moves it, and a record of another
+//! stamp is an empty way), and the shared table's words carry the generation, 15 bits of it, so
+//! the table is emptied only once every [`LESSON_CLEAR_PERIOD`] resets; a worker whose
+//! generation is that far behind neither reads nor publishes. Only the method cache's summary
+//! bytes, 2 048 of them whatever the image, are cleared at each reset.
+//!
+//! # Sizes (slice WS-K82; the size audit's F3 to F5)
+//!
+//! The three tables are sized from the image's methods when the session opens
+//! ([`Level0Sizes::for_methods`], from [`image_methods`] in `Interpreter::new`): a record and a
+//! site record per four methods, rounded up to a power of two, at least [`PREDICTOR_ENTRIES`] and
+//! [`PREDICTOR_SITES`] (the sizes until the slice) and at most [`PREDICTOR_RECORDS_MAX`]; a
+//! shared word per method, rounded up, at least [`LESSON_ENTRIES`] and at most
+//! [`LESSON_ENTRIES_MAX`], in sets of [`LESSON_WAYS`] where it was direct-mapped. The same image
+//! gives the same sizes, so a seed's trace stays the same run after run; it may move with the
+//! image's size, as the sets the keys fall into do. Today's image (9 884 methods) has 4 096
+//! records and 16 384 shared words; 150 000 methods 65 536 and 262 144; 300 000 methods 131 072
+//! and 524 288.
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::level0::{LEVEL0_DROP_BACKOFF_MAX, PREDICTOR_ENTRIES, PREDICTOR_WAYS};
+use mt_core::layout::{class_object, method_dictionary};
+use mt_heap::Heap;
 
-/// The site records of a worker's predictor (ADR-028 J.4 item 1; slice WS-L2.3, a stream
-/// default): [`PREDICTOR_WAYS`] per set, the set chosen by the callee, the issuing code and the
+use crate::level0::{LEVEL0_DROP_BACKOFF_MAX, PREDICTOR_ENTRIES, PREDICTOR_WAYS};
+use crate::runtime::{rt_int, rt_slot};
+
+/// The site records of a worker's predictor at the least (ADR-028 J.4 item 1; slice WS-L2.3, a
+/// stream default; since slice WS-K82 the floor of [`Level0Sizes::sites`], which follows the
+/// image): [`PREDICTOR_WAYS`] per set, the set chosen by the callee, the issuing code and the
 /// `pc`, so that a method's sites do not share their ways with each other or with the method's
 /// own record. Allocated at the worker's first site lesson.
 pub const PREDICTOR_SITES: usize = 1024;
 
-/// The words of the table the workers share (ADR-028 J.4 item 3; slice WS-L2.3, a stream
-/// default): one per key, direct-mapped by the key's hash — 32 KiB per session.
+/// The most records, and site records, of a worker's predictor (slice WS-K82): 6 MiB of records
+/// and 5 MiB of site records a worker, reached from 524 289 methods on.
+pub const PREDICTOR_RECORDS_MAX: usize = 1 << 18;
+
+/// The words of the table the workers share at the least (ADR-028 J.4 item 3; slice WS-L2.3, a
+/// stream default; since slice WS-K82 the floor of [`Level0Sizes::lessons`], which follows the
+/// image): one per key, in sets of [`LESSON_WAYS`] chosen by the key's hash — 32 KiB per session
+/// at this size.
 pub const LESSON_ENTRIES: usize = 4096;
+
+/// The most words of the shared table (slice WS-K82): 8 MiB per session.
+pub const LESSON_ENTRIES_MAX: usize = 1 << 20;
+
+/// The shared table's associativity (slice WS-K82; the size audit's F5): two words per set, so
+/// that a key's lesson is lost only to two others of its set, the weaker of the two going.
+pub const LESSON_WAYS: usize = 2;
+
+/// How many resets of the shared table pass between two clears of its words (slice WS-K82): half
+/// the generations a word's 15 bits tell apart, so that a word written under one generation is
+/// cleared before its stamp comes round again.
+pub const LESSON_CLEAR_PERIOD: u64 = 1 << 14;
+
+/// The sizes of Level 0's predictor tables for an image (slice WS-K82; the size audit's F3 to
+/// F5): the records and the site records of each worker's predictor and the words of the table
+/// the workers share, each a power of two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Level0Sizes {
+    /// A worker's method records ([`Predictor`]).
+    pub records: usize,
+    /// A worker's site records, allocated at its first site lesson.
+    pub sites: usize,
+    /// The shared table's words ([`SharedLessons`]).
+    pub lessons: usize,
+}
+
+impl Level0Sizes {
+    /// The sizes until slice WS-K82, the floor of every image's: [`PREDICTOR_ENTRIES`],
+    /// [`PREDICTOR_SITES`] and [`LESSON_ENTRIES`].
+    pub const FLOOR: Level0Sizes = Level0Sizes {
+        records: PREDICTOR_ENTRIES,
+        sites: PREDICTOR_SITES,
+        lessons: LESSON_ENTRIES,
+    };
+
+    /// The sizes for an image of `methods` methods: a record and a site record per four methods
+    /// and a shared word per method, each rounded up to a power of two, between the floor
+    /// ([`Level0Sizes::FLOOR`]) and [`PREDICTOR_RECORDS_MAX`] or [`LESSON_ENTRIES_MAX`].
+    pub fn for_methods(methods: usize) -> Level0Sizes {
+        let rounded = methods
+            .max(1)
+            .checked_next_power_of_two()
+            .unwrap_or(LESSON_ENTRIES_MAX);
+        let records = |floor: usize| (rounded / 4).clamp(floor, PREDICTOR_RECORDS_MAX);
+        Level0Sizes {
+            records: records(PREDICTOR_ENTRIES),
+            sites: records(PREDICTOR_SITES),
+            lessons: rounded.clamp(LESSON_ENTRIES, LESSON_ENTRIES_MAX),
+        }
+    }
+}
+
+/// The image's methods (slice WS-K82): the method dictionaries' sizes of every class and
+/// metaclass of the class table, as `mt_boot::ImageView::method_count` counts them — one read of
+/// two slots per class, at the session's start.
+pub fn image_methods(heap: &Heap) -> usize {
+    heap.classes()
+        .iter()
+        .filter_map(|(_, record)| {
+            let dictionary = rt_slot(heap, record.class_object, class_object::METHOD_DICTIONARY);
+            rt_int(heap, dictionary.ok()?, method_dictionary::SIZE).ok()
+        })
+        .map(|size| usize::try_from(size).unwrap_or(0))
+        .sum()
+}
 
 /// How many times a publication retries its compare-and-swap before it gives the lesson up (the
 /// table is advice: a lesson lost to a race is learnt again).
@@ -92,7 +189,10 @@ const TEACH_TRIES: usize = 4;
 /// longer by the code epoch (J.4 item 3). No oop: nothing to trace.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PredictorRecord {
-    pub(crate) valid: bool,
+    /// The stamp of the predictor that placed the record (slice WS-K82; until then a `valid`
+    /// flag): a record is live while it is its predictor's stamp ([`Predictor::is_live`]), so the
+    /// reset forgets every record by moving the stamp. 0, a record of no table, is no stamp.
+    pub(crate) stamp: u16,
     pub(crate) class: u32,
     pub(crate) selector: u32,
     pub(crate) method: u32,
@@ -113,10 +213,9 @@ pub(crate) struct PredictorRecord {
 
 impl PredictorRecord {
     /// A fresh record of `method` sent as `selector` to class index `class`, with its `summary`
-    /// and no history, used.
+    /// and no history, used — of no table yet (stamp 0): a placement stamps it.
     pub(crate) fn fresh(class: u32, selector: u32, method: u32, summary: u16) -> PredictorRecord {
         PredictorRecord {
-            valid: true,
             class,
             selector,
             method,
@@ -126,13 +225,14 @@ impl PredictorRecord {
         }
     }
 
-    /// Whether the record is the one of the method whose identity hash is `method`, sent to class
-    /// index `class` (slice WS-K69: a countdown's check that its slot's record is still its
-    /// method's). The selector is not compared, so that the suppressed send computes one identity
-    /// hash: two methods of one class whose identity hashes are equal and whose sends meet in
-    /// one set are taken for each other — a countdown of the wrong record, advice that errs.
-    pub(crate) fn is_for(&self, class: u32, method: u32) -> bool {
-        self.valid && self.class == class && self.method == method
+    /// Whether the record, live under the predictor's `stamp`, is the one of the method whose
+    /// identity hash is `method`, sent to class index `class` (slice WS-K69: a countdown's check
+    /// that its slot's record is still its method's). The selector is not compared, so that the
+    /// suppressed send computes one identity hash: two methods of one class whose identity hashes
+    /// are equal and whose sends meet in one set are taken for each other — a countdown of the
+    /// wrong record, advice that errs.
+    pub(crate) fn is_for(&self, stamp: u16, class: u32, method: u32) -> bool {
+        self.stamp == stamp && self.class == class && self.method == method
     }
 
     /// Whether the record has a history the predictor must keep (H.2): a suppression — counting
@@ -260,7 +360,8 @@ pub(crate) struct SiteKey {
 /// then until the callee changes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SiteRecord {
-    pub(crate) valid: bool,
+    /// The predictor's stamp at the placement (slice WS-K82), as [`PredictorRecord::stamp`].
+    pub(crate) stamp: u16,
     pub(crate) key: SiteKey,
     pub(crate) k: u8,
     pub(crate) skip: u16,
@@ -317,62 +418,100 @@ impl SiteRecord {
 /// WS-L2.3 the shared table keeps each lesson's exponent and lasting bit, and since slice WS-K69
 /// the evicted record's zero-overlap run, which the evicted method's next placement merges, so
 /// an eviction costs the evicted method's countdown at most. Allocated at the worker's first
-/// consideration.
+/// consideration, since slice WS-K82 of the image's size ([`Level0Sizes`]), which the predictor
+/// keeps for the session: a record's index stays its index until the session ends.
 #[derive(Debug)]
 pub struct Predictor {
+    /// The method records, [`Level0Sizes::records`] of them.
     pub(crate) records: Vec<PredictorRecord>,
-    /// The site records, empty until the first site lesson.
+    /// The site records, empty until the first site lesson, then [`Level0Sizes::sites`] of them.
     pub(crate) sites: Vec<SiteRecord>,
+    /// How many site records the first site lesson allocates.
+    site_entries: usize,
+    /// The stamp of the live records and site records (slice WS-K82): never 0, moved by each
+    /// reset ([`forget`](Self::forget)).
+    pub(crate) stamp: u16,
     /// The shared table's generation this predictor's records belong to: another one means a
     /// reset since, which forgets them.
     pub(crate) generation: u64,
 }
 
 impl Predictor {
-    /// A predictor without records, of the shared table's `generation`.
-    pub(crate) fn new(generation: u64) -> Predictor {
+    /// A predictor without records, of the shared table's `generation`, with the records and
+    /// the site records of `sizes` (powers of two, at least [`PREDICTOR_WAYS`], at most 2^25 so
+    /// that a set's index fits the mix's 24 bits: checked, since the set functions mask with
+    /// them).
+    pub(crate) fn new(generation: u64, sizes: Level0Sizes) -> Predictor {
+        for entries in [sizes.records, sizes.sites] {
+            assert!(
+                entries.is_power_of_two()
+                    && entries >= PREDICTOR_WAYS
+                    && entries / PREDICTOR_WAYS <= 1 << 24,
+                "a predictor table of {entries} records"
+            );
+        }
         Predictor {
-            records: vec![PredictorRecord::default(); PREDICTOR_ENTRIES],
+            records: vec![PredictorRecord::default(); sizes.records],
             sites: Vec::new(),
+            site_entries: sizes.sites,
+            stamp: 1,
             generation,
         }
     }
 
-    /// Forgets every record (ADR-028 R.1, the reset), now of `generation`; the allocation kept.
+    /// Forgets every record and site record (ADR-028 R.1, the reset), now of `generation`: since
+    /// slice WS-K82 by moving the stamp, whatever the size; once in 65 535 resets, when the stamp
+    /// comes round, by emptying both tables. The allocations are kept.
     pub(crate) fn forget(&mut self, generation: u64) {
-        self.records.fill(PredictorRecord::default());
-        self.sites.clear();
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 {
+            self.records.fill(PredictorRecord::default());
+            self.sites.fill(SiteRecord::default());
+            self.stamp = 1;
+        }
         self.generation = generation;
     }
 
-    /// The first record of the set of a class index and a selector's identity hash.
-    pub(crate) fn set(class: u32, selector: u32) -> usize {
+    /// Whether `record` is live: placed under this predictor's stamp, since its last reset.
+    pub(crate) fn is_live(&self, record: &PredictorRecord) -> bool {
+        record.stamp == self.stamp
+    }
+
+    /// The first record of the set of a class index and a selector's identity hash in a table of
+    /// `entries` records: bits 40 and up of the mix, as many as the table has sets (at most 24).
+    pub(crate) fn set_in(entries: usize, class: u32, selector: u32) -> usize {
         let h = u64::from(class)
             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
             .wrapping_add(u64::from(selector))
             .wrapping_mul(0xD6E8_FEB8_6659_FD93);
-        ((h >> 40) as usize & (PREDICTOR_ENTRIES / PREDICTOR_WAYS - 1)) * PREDICTOR_WAYS
+        ((h >> 40) as usize & (entries / PREDICTOR_WAYS - 1)) * PREDICTOR_WAYS
+    }
+
+    /// The first record of the set of a class index and a selector's identity hash.
+    pub(crate) fn set(&self, class: u32, selector: u32) -> usize {
+        Predictor::set_in(self.records.len(), class, selector)
     }
 
     /// The index of the record of `method` sent as `selector` to class index `class`, if this
     /// worker keeps one.
     pub(crate) fn find(&self, class: u32, selector: u32, method: u32) -> Option<usize> {
-        let set = Predictor::set(class, selector);
+        let set = self.set(class, selector);
         (set..set + PREDICTOR_WAYS).find(|&at| {
             let r = &self.records[at];
-            r.valid && r.class == class && r.selector == selector && r.method == method
+            self.is_live(r) && r.class == class && r.selector == selector && r.method == method
         })
     }
 
     /// The free way of `method`'s set, sent as `selector` to class index `class`: a way that is
-    /// empty, holds another method of the same class and selector (the method changed since:
-    /// J.4 item 3's "a recompiled method starts afresh", its predecessor's lesson moot), or holds
-    /// no history; `None` when both ways keep one of live methods.
+    /// empty (since slice WS-K82 a record of an earlier stamp is one), holds another method of
+    /// the same class and selector (the method changed since: J.4 item 3's "a recompiled method
+    /// starts afresh", its predecessor's lesson moot), or holds no history; `None` when both ways
+    /// keep one of live methods.
     pub(crate) fn free_way(&self, class: u32, selector: u32, method: u32) -> Option<usize> {
-        let set = Predictor::set(class, selector);
+        let set = self.set(class, selector);
         let ways = set..set + PREDICTOR_WAYS;
         ways.clone()
-            .find(|&at| !self.records[at].valid)
+            .find(|&at| !self.is_live(&self.records[at]))
             .or_else(|| {
                 ways.clone().find(|&at| {
                     let r = &self.records[at];
@@ -395,8 +534,22 @@ impl Predictor {
         summary: u16,
     ) -> Option<usize> {
         let at = self.free_way(class, selector, method)?;
-        self.records[at] = PredictorRecord::fresh(class, selector, method, summary);
+        self.records[at] = self.fresh(class, selector, method, summary);
         Some(at)
+    }
+
+    /// [`PredictorRecord::fresh`] stamped with this predictor's stamp, live once stored.
+    pub(crate) fn fresh(
+        &self,
+        class: u32,
+        selector: u32,
+        method: u32,
+        summary: u16,
+    ) -> PredictorRecord {
+        PredictorRecord {
+            stamp: self.stamp,
+            ..PredictorRecord::fresh(class, selector, method, summary)
+        }
     }
 
     /// Places a fresh record of `method` with `summary` in its set, always (ADR-022 H.2 as slice
@@ -418,26 +571,31 @@ impl Predictor {
         if let Some(at) = self.place(class, selector, method, summary) {
             return (at, None);
         }
-        let set = Predictor::set(class, selector);
+        let set = self.set(class, selector);
         let at = (set..set + PREDICTOR_WAYS)
             .min_by_key(|&at| self.records[at].eviction_order())
             .expect("PREDICTOR_WAYS ways");
         let evicted = self.records[at];
-        self.records[at] = PredictorRecord::fresh(class, selector, method, summary);
+        self.records[at] = self.fresh(class, selector, method, summary);
         for other in (set..set + PREDICTOR_WAYS).filter(|&other| other != at) {
             self.records[other].used = false;
         }
         (at, Some(evicted))
     }
 
-    /// The first record of the set of site `key`.
-    pub(crate) fn site_set(key: SiteKey) -> usize {
+    /// The first site record of the set of site `key` in a table of `entries` site records.
+    pub(crate) fn site_set_in(entries: usize, key: SiteKey) -> usize {
         let h = mix(
             (u64::from(key.method) << 32) | u64::from(key.code),
             u64::from(key.pc),
             0x5173_5EED,
         );
-        (h as usize & (PREDICTOR_SITES / PREDICTOR_WAYS - 1)) * PREDICTOR_WAYS
+        (h as usize & (entries / PREDICTOR_WAYS - 1)) * PREDICTOR_WAYS
+    }
+
+    /// The first site record of the set of site `key`.
+    pub(crate) fn site_set(&self, key: SiteKey) -> usize {
+        Predictor::site_set_in(self.site_entries, key)
     }
 
     /// The index of site `key`'s record, if this worker keeps one.
@@ -445,34 +603,83 @@ impl Predictor {
         if self.sites.is_empty() {
             return None;
         }
-        let set = Predictor::site_set(key);
-        (set..set + PREDICTOR_WAYS).find(|&at| self.sites[at].valid && self.sites[at].key == key)
+        let set = self.site_set(key);
+        (set..set + PREDICTOR_WAYS)
+            .find(|&at| self.sites[at].stamp == self.stamp && self.sites[at].key == key)
     }
 
     /// Places a record of site `key` with the shared table's `lesson` adopted (its exponent and
-    /// whether it lasts; the countdown none): a way that is empty, else the way whose lesson is
-    /// weaker — not lasting, the smaller exponent —; `None` when both ways' suppressions last
-    /// (the lesson is lost on this worker: a site's lasting suppression never yields).
+    /// whether it lasts; the countdown none): a way that is empty (or of an earlier stamp), else
+    /// the way whose lesson is weaker — not lasting, the smaller exponent —; `None` when both
+    /// ways' suppressions last (the lesson is lost on this worker: a site's lasting suppression
+    /// never yields; the shared table still suppresses the site once its lesson lasts there,
+    /// `Interpreter::level0_site_suppressed`).
     pub(crate) fn place_site(&mut self, key: SiteKey, lesson: Lesson) -> Option<usize> {
         if self.sites.is_empty() {
-            self.sites = vec![SiteRecord::default(); PREDICTOR_SITES];
+            self.sites = vec![SiteRecord::default(); self.site_entries];
         }
-        let set = Predictor::site_set(key);
+        let set = self.site_set(key);
         let at = (set..set + PREDICTOR_WAYS)
-            .find(|&at| !self.sites[at].valid)
+            .find(|&at| self.sites[at].stamp != self.stamp)
             .or_else(|| {
                 (set..set + PREDICTOR_WAYS)
                     .filter(|&at| !self.sites[at].forever)
                     .min_by_key(|&at| self.sites[at].k)
             })?;
         self.sites[at] = SiteRecord {
-            valid: true,
+            stamp: self.stamp,
             key,
             k: lesson.k,
             skip: 0,
             forever: lesson.lasting,
         };
         Some(at)
+    }
+
+    /// Whether a candidacy at site `key` is suppressed by the site's lesson (ADR-028 J.4 item 1;
+    /// slice WS-L2.3, `Interpreter::level0_site_suppressed`, here since slice WS-K82): the site's
+    /// record on this worker counts one candidacy down; a site this worker keeps no record of
+    /// takes the workers' shared lesson of it in `lessons`, if any (J.4 item 3), placed so that
+    /// the next candidacy finds it — and suppressed when that lesson lasts, placed or not (a set
+    /// whose two ways last places no site, the size audit's F4).
+    pub(crate) fn site_suppressed(&mut self, lessons: &SharedLessons, key: SiteKey) -> bool {
+        if let Some(at) = self.find_site(key) {
+            return self.sites[at].count_down();
+        }
+        let lesson = lessons.lesson(LessonKey::site(key), self.generation);
+        if lesson.is_empty() {
+            return false;
+        }
+        let _ = self.place_site(key, lesson);
+        lesson.lasting
+    }
+
+    /// The recovery lesson of site `key` (ADR-028 J.4 item 2; slice WS-L2.3,
+    /// `Interpreter::level0_teach_site`, here since slice WS-K82): the site's record — found, or
+    /// placed ([`place_site`](Self::place_site)), or none when its set's two ways last — merges
+    /// the shared lesson in `lessons`, backs off as a drop does, and is published there, so that
+    /// a site without a record still reaches a lasting suppression through the shared table
+    /// after its third lesson.
+    pub(crate) fn teach_site(&mut self, lessons: &SharedLessons, key: SiteKey) {
+        let shared = lessons.lesson(LessonKey::site(key), self.generation);
+        let at = self
+            .find_site(key)
+            .or_else(|| self.place_site(key, Lesson::default()));
+        let mut record = at.map_or_else(
+            || SiteRecord {
+                stamp: self.stamp,
+                key,
+                ..SiteRecord::default()
+            },
+            |at| self.sites[at],
+        );
+        record.k = record.k.max(shared.k);
+        record.forever |= shared.lasting;
+        record.back_off();
+        if let Some(at) = at {
+            self.sites[at] = record;
+        }
+        lessons.teach(LessonKey::site(key), record.lesson(), self.generation);
     }
 }
 
@@ -498,12 +705,23 @@ const LASTING: u64 = 1 << 4;
 const SITES: u64 = 1 << 5;
 const ZERO_SHIFT: u32 = 6;
 const ZERO_BITS: u64 = 0x7;
-/// A word's parts: the key's tag (bits 24–63), the generation it was written under (16–23) and
-/// the lesson (0–15). An empty word is 0, whose tag no key has (a tag's top bit is set).
-const LESSON_MASK: u64 = 0xFFFF;
-const GENERATION_SHIFT: u32 = 16;
-const GENERATION_MASK: u64 = 0xFF << GENERATION_SHIFT;
+/// A word's parts: the key's tag (bits 24–63), the generation it was written under (bits 9–23,
+/// its low 15 bits, since slice WS-K82; bits 16–23, 8 of them, before) and the lesson (bits 0–8,
+/// where 0–15 were reserved). An empty word is 0, whose tag no key has (a tag's top bit is set).
+const LESSON_MASK: u64 = 0x1FF;
+const GENERATION_SHIFT: u32 = 9;
+const GENERATION_MASK: u64 = 0x7FFF << GENERATION_SHIFT;
 const TAG_MASK: u64 = !(LESSON_MASK | GENERATION_MASK);
+const _: () = assert!(TAG_MASK == !0 << 24, "the tag keeps bits 24–63");
+const _: () = assert!(LESSON_CLEAR_PERIOD * 2 == (GENERATION_MASK >> GENERATION_SHIFT) + 1);
+const _: () = assert!(
+    LESSON_ENTRIES_MAX / LESSON_WAYS <= 1 << 24,
+    "index bits under the tag's"
+);
+const _: () = assert!(
+    PREDICTOR_RECORDS_MAX / PREDICTOR_WAYS <= 1 << 24,
+    "the set's 24 bits"
+);
 
 impl Lesson {
     fn bits(self) -> u64 {
@@ -544,6 +762,15 @@ impl Lesson {
     pub(crate) fn is_empty(self) -> bool {
         self == Lesson::default()
     }
+
+    /// What the lesson is worth keeping in the shared table, ordered (slice WS-K82): a countdown
+    /// is worth less than a suppression that lasts — which costs the most attempts to learn
+    /// again, and which a worker's record gives up first (slice WS-K69) —, then the smaller
+    /// exponent less than the larger, no sites' bit less than one, the shorter zero-overlap run
+    /// less than the longer. A set's victim is the least (`victim`); a newcomer always gets in.
+    fn worth(self) -> (bool, u8, bool, u8) {
+        (self.lasting, self.k, self.sites, self.zero)
+    }
 }
 
 /// A key of the shared table (ADR-028 J.4 item 3): the hash of a method record's key or of a
@@ -570,10 +797,11 @@ impl LessonKey {
         ))
     }
 
-    /// The word's index and the key's tag.
-    fn slot(self) -> (usize, u64) {
+    /// The first word of the key's set in a table of `entries` words (low bits of the hash,
+    /// below the tag's), and the key's tag.
+    fn slot(self, entries: usize) -> (usize, u64) {
         (
-            self.0 as usize & (LESSON_ENTRIES - 1),
+            (self.0 as usize & (entries / LESSON_WAYS - 1)) * LESSON_WAYS,
             (self.0 | (1 << 63)) & TAG_MASK,
         )
     }
@@ -590,14 +818,19 @@ fn mix(a: u64, b: u64, seed: u64) -> u64 {
 }
 
 /// The lessons the workers share (ADR-028 J.4 item 3, R.1; slice WS-L2.3; C9.1's `prd2`): a
-/// session's table of [`LESSON_ENTRIES`] words in its `World`, and the generation a reset moves.
-/// Lock-free and lossy — advice, never an outcome (the module documentation): each word holds
-/// one key's tag, the generation it was written under and a lesson; a word of another key
-/// or another generation reads as no lesson.
+/// session's table in its `World`, and the generation a reset moves. Lock-free and lossy —
+/// advice, never an outcome (the module documentation): each word holds one key's tag, the
+/// generation it was written under and a lesson; a word of another key or another generation
+/// reads as no lesson. Since slice WS-K82 (the size audit's F5) the words are
+/// [`Level0Sizes::lessons`] — sized from the image, at least [`LESSON_ENTRIES`] —, allocated at
+/// the first lesson (none without the flag), in sets of [`LESSON_WAYS`] where they were
+/// direct-mapped.
 #[derive(Debug)]
 pub struct SharedLessons {
     generation: AtomicU64,
-    words: Box<[AtomicU64]>,
+    /// How many words the table has once allocated: a power of two, at least [`LESSON_WAYS`].
+    entries: usize,
+    words: OnceLock<Box<[AtomicU64]>>,
 }
 
 impl Default for SharedLessons {
@@ -607,12 +840,40 @@ impl Default for SharedLessons {
 }
 
 impl SharedLessons {
-    /// An empty table of generation 0.
+    /// An empty table of generation 0 and [`LESSON_ENTRIES`] words.
     pub fn new() -> SharedLessons {
+        SharedLessons::with_entries(LESSON_ENTRIES)
+    }
+
+    /// An empty table of generation 0 and `entries` words, a power of two of at least
+    /// [`LESSON_WAYS`] (slice WS-K82: [`Level0Sizes::lessons`]), allocated at its first use.
+    pub fn with_entries(entries: usize) -> SharedLessons {
+        assert!(
+            entries.is_power_of_two() && entries >= LESSON_WAYS,
+            "the shared table's words: {entries}"
+        );
         SharedLessons {
             generation: AtomicU64::new(0),
-            words: (0..LESSON_ENTRIES).map(|_| AtomicU64::new(0)).collect(),
+            entries,
+            words: OnceLock::new(),
         }
+    }
+
+    /// How many words the table has (or will have at its first use).
+    pub fn entries(&self) -> usize {
+        self.entries
+    }
+
+    /// The words, allocated at the first lesson read or published.
+    fn words(&self) -> &[AtomicU64] {
+        self.words
+            .get_or_init(|| (0..self.entries).map(|_| AtomicU64::new(0)).collect())
+    }
+
+    /// The words of `key`'s set and the key's tag.
+    fn set_of(&self, key: LessonKey) -> (&[AtomicU64], u64) {
+        let (first, tag) = key.slot(self.entries);
+        (&self.words()[first..first + LESSON_WAYS], tag)
     }
 
     /// The table's generation: a predictor of another one forgets its records (R.1). One relaxed
@@ -622,57 +883,120 @@ impl SharedLessons {
         self.generation.load(Ordering::Relaxed)
     }
 
-    /// The reset (ADR-028 R.1): every word emptied and the generation moved; answers the new
-    /// generation. A publication racing with it writes under the old generation, which no
-    /// reader of the new one takes.
+    /// The reset (ADR-028 R.1): the generation moved, which every word of an earlier one no
+    /// longer answers to; answers the new generation. A publication racing with it writes under
+    /// the old generation, which no reader of the new one takes. Since slice WS-K82 the words are
+    /// emptied only when the new generation is a multiple of [`LESSON_CLEAR_PERIOD`], so that the
+    /// reset costs the same at every size: a word keeps 15 bits of its generation, so one written
+    /// under generation g is emptied by one of the two clears after it, before generation
+    /// g + 2^15 could read it (and a publication racing with a reset is a quantum's, never
+    /// 2^14 resets').
     pub fn forget(&self) -> u64 {
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        for word in &*self.words {
-            word.store(0, Ordering::Relaxed);
+        if generation.is_multiple_of(LESSON_CLEAR_PERIOD)
+            && let Some(words) = self.words.get()
+        {
+            // The new generation before the clear's stores, by the memory model: a publisher
+            // whose compare-and-swap reads a cleared word and then fences (`teach`) reads the new
+            // generation too. Once in LESSON_CLEAR_PERIOD resets.
+            std::sync::atomic::fence(Ordering::Release);
+            for word in &**words {
+                word.store(0, Ordering::Relaxed);
+            }
         }
         generation
     }
 
-    /// The lesson of `key` under `generation` — none when the word holds another key's, or was
-    /// written under another generation.
+    /// The lesson of `key` under `generation` — none when no word of its set holds the key's
+    /// lesson of that generation (the first that does, should a race have written it twice), and
+    /// none for a generation [`LESSON_CLEAR_PERIOD`] or more behind the table's, whose stamp a
+    /// newer word may have (slice WS-K82, as [`teach`](Self::teach) drops its publications).
     pub(crate) fn lesson(&self, key: LessonKey, generation: u64) -> Lesson {
-        let (index, tag) = key.slot();
-        let word = self.words[index].load(Ordering::Relaxed);
-        if word & TAG_MASK == tag && word & GENERATION_MASK == stamp(generation) {
-            Lesson::from_bits(word)
-        } else {
-            Lesson::default()
+        if self.is_stale(generation) {
+            return Lesson::default();
+        }
+        let (ways, tag) = self.set_of(key);
+        let stamped = tag | stamp(generation);
+        ways.iter()
+            .map(|word| word.load(Ordering::Relaxed))
+            .find(|&word| word & !LESSON_MASK == stamped)
+            .map_or_else(Lesson::default, Lesson::from_bits)
+    }
+
+    /// Publishes `lesson` of `key`, learnt under `generation`: merged into the word of its set
+    /// that holds the key's lesson of that generation, else written over the set's victim — a
+    /// word with no lesson of that generation, else (slice WS-K82) the one whose lesson is worth
+    /// least ([`Lesson::worth`]: a countdown before a lasting suppression, the smaller exponent
+    /// first), the first of two equal ones — another key's lesson lost to the collision. An empty
+    /// lesson, which only ends the key's zero-overlap run, is written over nothing else. A
+    /// bounded compare-and-swap: a publication that loses [`TEACH_TRIES`] races gives up, the
+    /// lesson to be learnt again. Two workers publishing the same key at once may each take a
+    /// way; [`lesson`](Self::lesson) and the merge then use the first, and the other, a lesson
+    /// taught for the key, is lost or comes back late, as a race may lose or delay a lesson.
+    ///
+    /// A publication of a generation [`LESSON_CLEAR_PERIOD`] or more behind the table's is
+    /// dropped (slice WS-K82): a clear may have run since that generation, and a word written
+    /// after it would keep its stamp past the next clear, into the generation 2^15 later whose
+    /// stamp it is. A reset that runs that far between the check and the write takes the word
+    /// back after the write. Only a publication stopped again, between the write and taking it
+    /// back, for most of 2^14 resets could still be read under that later generation: a wrong
+    /// lesson, which is advice and costs attempts, never an answer.
+    pub(crate) fn teach(&self, key: LessonKey, lesson: Lesson, generation: u64) {
+        let (ways, tag) = self.set_of(key);
+        let stamped = tag | stamp(generation);
+        for _ in 0..TEACH_TRIES {
+            if self.is_stale(generation) {
+                return;
+            }
+            let current: [u64; LESSON_WAYS] =
+                std::array::from_fn(|way| ways[way].load(Ordering::Relaxed));
+            let (way, merged) = match current
+                .iter()
+                .position(|&word| word & !LESSON_MASK == stamped)
+            {
+                Some(way) => (way, Lesson::from_bits(current[way]).merge(lesson)),
+                None if lesson.is_empty() => return,
+                None => (victim(&current, generation), lesson),
+            };
+            let next = stamped | merged.bits();
+            if next == current[way] {
+                return;
+            }
+            if ways[way]
+                .compare_exchange_weak(current[way], next, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+            {
+                // A full fence, so that the generation is read after the write, not before it.
+                std::sync::atomic::fence(Ordering::SeqCst);
+                if self.is_stale(generation) {
+                    let _ =
+                        ways[way].compare_exchange(next, 0, Ordering::Relaxed, Ordering::Relaxed);
+                }
+                return;
+            }
         }
     }
 
-    /// Publishes `lesson` of `key`, learnt under `generation`: merged into the word when it holds
-    /// the key's lesson of that generation, else written over it (another key's lesson lost to
-    /// the collision) — but an empty lesson, which only ends the key's zero-overlap run, is
-    /// written over nothing else. A bounded compare-and-swap: a publication that loses
-    /// [`TEACH_TRIES`] races gives up, the lesson to be learnt again.
-    pub(crate) fn teach(&self, key: LessonKey, lesson: Lesson, generation: u64) {
-        let (index, tag) = key.slot();
-        let word = &self.words[index];
-        let mut current = word.load(Ordering::Relaxed);
-        for _ in 0..TEACH_TRIES {
-            let stamped = tag | stamp(generation);
-            let merged = if current & !LESSON_MASK == stamped {
-                Lesson::from_bits(current).merge(lesson)
-            } else if lesson.is_empty() {
-                return;
-            } else {
-                lesson
-            };
-            let next = stamped | merged.bits();
-            if next == current {
-                return;
-            }
-            match word.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
-                Ok(_) => return,
-                Err(found) => current = found,
-            }
-        }
+    /// Whether `generation` is [`LESSON_CLEAR_PERIOD`] or more behind the table's: a clear may
+    /// have run since, so that its words neither read nor publish (slice WS-K82).
+    fn is_stale(&self, generation: u64) -> bool {
+        self.generation().saturating_sub(generation) >= LESSON_CLEAR_PERIOD
     }
+}
+
+/// The way of a set, read as `words`, that a key without a word of `generation` there takes
+/// (slice WS-K82): the first word that holds no lesson of `generation` — empty, or written under
+/// another generation —, else the first whose lesson is worth least ([`Lesson::worth`]).
+fn victim(words: &[u64; LESSON_WAYS], generation: u64) -> usize {
+    let current = |word: u64| word & TAG_MASK != 0 && word & GENERATION_MASK == stamp(generation);
+    words
+        .iter()
+        .position(|&word| !current(word))
+        .unwrap_or_else(|| {
+            (0..LESSON_WAYS)
+                .min_by_key(|&way| Lesson::from_bits(words[way]).worth())
+                .expect("LESSON_WAYS ways")
+        })
 }
 
 /// A generation's stamp in a word.
@@ -719,16 +1043,26 @@ mod tests {
         }
         site.back_off();
         assert!(site.forever && site.count_down() && site.count_down());
-        assert_eq!(Predictor::set(7, 99), Predictor::set(7, 99), "a pure index");
-        assert!(Predictor::set(7, 99) + PREDICTOR_WAYS <= PREDICTOR_ENTRIES);
-        assert_eq!(Predictor::set(7, 99) % PREDICTOR_WAYS, 0);
+        assert_eq!(
+            Predictor::set_in(PREDICTOR_ENTRIES, 7, 99),
+            Predictor::set_in(PREDICTOR_ENTRIES, 7, 99),
+            "a pure index"
+        );
+        assert!(Predictor::set_in(PREDICTOR_ENTRIES, 7, 99) + PREDICTOR_WAYS <= PREDICTOR_ENTRIES);
+        assert_eq!(
+            Predictor::set_in(PREDICTOR_ENTRIES, 7, 99) % PREDICTOR_WAYS,
+            0
+        );
         let key = SiteKey {
             method: 5,
             code: 6,
             pc: 7,
         };
-        assert!(Predictor::site_set(key) + PREDICTOR_WAYS <= PREDICTOR_SITES);
-        assert_eq!(Predictor::site_set(key) % PREDICTOR_WAYS, 0);
+        assert!(Predictor::site_set_in(PREDICTOR_SITES, key) + PREDICTOR_WAYS <= PREDICTOR_SITES);
+        assert_eq!(
+            Predictor::site_set_in(PREDICTOR_SITES, key) % PREDICTOR_WAYS,
+            0
+        );
     }
 
     #[test]
@@ -746,7 +1080,7 @@ mod tests {
         // A site's lesson leaves the method's suppression alone (ADR-028 J.4 item 1): the bit
         // keeps the record's way, the byte shows no suppression.
         let mut record = PredictorRecord {
-            valid: true,
+            stamp: 1,
             ..PredictorRecord::default()
         };
         assert!(!record.has_history());
@@ -765,14 +1099,15 @@ mod tests {
         // its predecessor, whose lesson is moot.
         let (class, selector) = (3, 41);
         // Selectors of the same set, found by search: the set is a hash of both keys.
-        let set = Predictor::set(class, selector);
-        let mut same = (0..100_000).filter(|&s| s != selector && Predictor::set(class, s) == set);
+        let set = Predictor::set_in(PREDICTOR_ENTRIES, class, selector);
+        let mut same = (0..100_000)
+            .filter(|&s| s != selector && Predictor::set_in(PREDICTOR_ENTRIES, class, s) == set);
         let (other, third, fourth) = (
             same.next().expect("a second selector of the set"),
             same.next().expect("a third"),
             same.next().expect("a fourth"),
         );
-        let mut predictor = Predictor::new(0);
+        let mut predictor = Predictor::new(0, Level0Sizes::FLOOR);
         let a = predictor.place(class, selector, 100, 7).expect("a way");
         let b = predictor
             .place(class, other, 200, 7)
@@ -820,13 +1155,13 @@ mod tests {
         // changed — takes its predecessor's way, whose lesson is moot (no eviction).
         let (class, selector) = (3, 41);
         // Selectors of the same set, found by search: the set is a hash of both keys.
-        let set = Predictor::set(class, selector);
+        let set = Predictor::set_in(PREDICTOR_ENTRIES, class, selector);
         let same: Vec<u32> = (0..100_000)
-            .filter(|&s| s != selector && Predictor::set(class, s) == set)
+            .filter(|&s| s != selector && Predictor::set_in(PREDICTOR_ENTRIES, class, s) == set)
             .take(5)
             .collect();
         let (other, third, fourth, fifth, sixth) = (same[0], same[1], same[2], same[3], same[4]);
-        let mut predictor = Predictor::new(0);
+        let mut predictor = Predictor::new(0, Level0Sizes::FLOOR);
         let (a, evicted) = predictor.place_evicting(class, selector, 100, 7);
         assert!(evicted.is_none(), "an empty way");
         let (b, evicted) = predictor.place_evicting(class, other, 200, 7);
@@ -882,11 +1217,15 @@ mod tests {
         assert_eq!((e2, evicted), (e, None), "the changed method's way");
         assert_eq!(predictor.records[e2].suppression(), None, "afresh");
         assert_eq!(predictor.find(class, fifth, 500), None);
-        // A countdown's check: a record is its class's and method's alone.
-        assert!(predictor.records[e2].is_for(class, 501));
-        assert!(!predictor.records[e2].is_for(class, 500));
-        assert!(!predictor.records[e2].is_for(class + 1, 501));
-        assert!(!predictor.records[f].is_for(class, 501));
+        // A countdown's check: a record is its class's and method's alone, and live (slice
+        // WS-K82: of the predictor's stamp, which the reset moves).
+        let stamp = predictor.stamp;
+        assert!(predictor.records[e2].is_for(stamp, class, 501));
+        assert!(!predictor.records[e2].is_for(stamp, class, 500));
+        assert!(!predictor.records[e2].is_for(stamp, class + 1, 501));
+        assert!(!predictor.records[f].is_for(stamp, class, 501));
+        predictor.forget(1);
+        assert!(!predictor.records[e2].is_for(predictor.stamp, class, 501));
     }
 
     #[test]
@@ -899,12 +1238,12 @@ mod tests {
         // the set's other way at an eviction — makes a record unused since the set's last
         // eviction go first. Of two equal ways the first goes (`min_by_key`).
         let (class, selector) = (3, 41);
-        let set = Predictor::set(class, selector);
+        let set = Predictor::set_in(PREDICTOR_ENTRIES, class, selector);
         let same: Vec<u32> = (0..100_000)
-            .filter(|&s| s != selector && Predictor::set(class, s) == set)
+            .filter(|&s| s != selector && Predictor::set_in(PREDICTOR_ENTRIES, class, s) == set)
             .take(4)
             .collect();
-        let mut predictor = Predictor::new(0);
+        let mut predictor = Predictor::new(0, Level0Sizes::FLOOR);
         // Two records with equal histories, both used: the first way yields.
         let x = predictor.place(class, same[0], 10, 7).expect("a way");
         let y = predictor
@@ -951,7 +1290,7 @@ mod tests {
         // ADR-028 J.4 item 1 (slice WS-L2.3): two sites of one callee have records of their own;
         // a lesson at one suppresses it and leaves the other a candidate; a site whose ways both
         // last loses a new lesson rather than evicting a lasting one.
-        let mut predictor = Predictor::new(0);
+        let mut predictor = Predictor::new(0, Level0Sizes::FLOOR);
         let here = SiteKey {
             method: 100,
             code: 9,
@@ -982,12 +1321,12 @@ mod tests {
         let there_at = predictor.place_site(there, lasting).expect("a way");
         assert!(predictor.sites[there_at].forever);
         // Fill one set with two lasting lessons: a third site of the set is not placed.
-        let set = Predictor::site_set(here);
+        let set = Predictor::site_set_in(PREDICTOR_SITES, here);
         let mut same = (0..100_000u32)
             .map(|pc| SiteKey { pc, ..here })
-            .filter(|k| *k != here && Predictor::site_set(*k) == set);
+            .filter(|k| *k != here && Predictor::site_set_in(PREDICTOR_SITES, *k) == set);
         let (s1, s2) = (same.next().expect("one"), same.next().expect("two"));
-        let mut predictor = Predictor::new(0);
+        let mut predictor = Predictor::new(0, Level0Sizes::FLOOR);
         assert!(predictor.place_site(s1, lasting).is_some());
         assert!(predictor.place_site(here, Lesson::default()).is_some());
         let s2_at = predictor
@@ -1003,7 +1342,7 @@ mod tests {
         // The reset forgets every record.
         predictor.forget(5);
         assert_eq!((predictor.find_site(s1), predictor.generation), (None, 5));
-        assert!(predictor.records.iter().all(|r| !r.valid));
+        assert!(predictor.records.iter().all(|r| !predictor.is_live(r)));
     }
 
     #[test]
@@ -1077,8 +1416,19 @@ mod tests {
         // The integrator's ruling 4 on slice WS-L2.3: threads publish lessons of keys that share
         // words of a small table, concurrently, while others read. Whatever the interleaving, a
         // key's lesson read back is never more than the lessons taught for that key — no lesson
-        // made up, none of another key's —; a lesson may be lost to a collision or a race.
-        let table = std::sync::Arc::new(SharedLessons::new());
+        // made up, none of another key's —; a lesson may be lost to a collision or a race. Since
+        // slice WS-K82 the table's sets are two-way: at its floor, each key taught by one thread,
+        // and at 65 536 words, each key taught by two threads at once, which may give it both
+        // ways of its set (`SharedLessons::teach`).
+        for (entries, publishers) in [(LESSON_ENTRIES, 1), (1 << 16, 2)] {
+            race_on_the_shared_table(entries, publishers);
+        }
+    }
+
+    /// [`a_race_on_the_shared_table_only_loses_or_delays_a_lesson`] over a table of `entries`
+    /// words, each key taught by `publishers` threads.
+    fn race_on_the_shared_table(entries: usize, publishers: usize) {
+        let table = std::sync::Arc::new(SharedLessons::with_entries(entries));
         let generation = table.generation();
         // Each key's taught lessons: key i is taught exponents up to `i % 3`, lasting for i % 5
         // == 0, and nothing for i % 7 == 0.
@@ -1103,7 +1453,7 @@ mod tests {
                 let keys = keys.clone();
                 std::thread::spawn(move || {
                     for (n, &(i, key)) in keys.iter().enumerate() {
-                        if n % 4 == t {
+                        if (0..publishers).any(|p| (n + p) % 4 == t) {
                             let full = taught(i);
                             for k in 0..=full.k {
                                 table.teach(key, Lesson { k, ..full }, generation);
@@ -1138,8 +1488,525 @@ mod tests {
             kept += usize::from(!read.is_empty());
         }
         assert!(
-            kept > 0 && kept <= LESSON_ENTRIES,
-            "{kept} lessons kept of 20 000 keys"
+            kept > 0 && kept <= entries,
+            "{kept} lessons kept of 20 000 keys in {entries} words"
         );
+    }
+
+    /// A deterministic stream of 64-bit values (xorshift64*), for the keys of the size tests.
+    fn keys_from(seed: u64) -> impl Iterator<Item = u64> {
+        let mut x = seed | 1;
+        std::iter::from_fn(move || {
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            Some(x.wrapping_mul(0x2545_F491_4F6C_DD1D))
+        })
+    }
+
+    /// The image sizes of the size audit (section 3): today's image, a Pharo-sized one and an
+    /// application.
+    const IMAGES: [(&str, usize); 3] = [
+        ("today", 9_884),
+        ("Pharo", 150_000),
+        ("application", 300_000),
+    ];
+
+    #[test]
+    fn the_tables_are_sized_from_the_images_methods() {
+        // Slice WS-K82 (the size audit's F3 to F5): a record and a site record per four methods
+        // and a shared word per method, rounded up to a power of two, between the sizes until the
+        // slice and the caps.
+        assert_eq!(Level0Sizes::for_methods(0), Level0Sizes::FLOOR);
+        assert_eq!(Level0Sizes::for_methods(4_096), Level0Sizes::FLOOR);
+        let sizes = |r, l| Level0Sizes {
+            records: r,
+            sites: r,
+            lessons: l,
+        };
+        assert_eq!(Level0Sizes::for_methods(9_884), sizes(4_096, 16_384));
+        assert_eq!(Level0Sizes::for_methods(150_000), sizes(65_536, 262_144));
+        assert_eq!(Level0Sizes::for_methods(300_000), sizes(131_072, 524_288));
+        assert_eq!(
+            Level0Sizes::for_methods(usize::MAX),
+            sizes(PREDICTOR_RECORDS_MAX, LESSON_ENTRIES_MAX)
+        );
+        for methods in [1, 1_000, 9_884, 65_537, 1 << 20, 3 << 20] {
+            let s = Level0Sizes::for_methods(methods);
+            assert!(s.records.is_power_of_two() && s.sites.is_power_of_two());
+            assert!(s.lessons.is_power_of_two());
+            assert!((PREDICTOR_ENTRIES..=PREDICTOR_RECORDS_MAX).contains(&s.records));
+            assert!((LESSON_ENTRIES..=LESSON_ENTRIES_MAX).contains(&s.lessons));
+            assert!(
+                s.records * 4 >= methods.min(PREDICTOR_RECORDS_MAX * 4),
+                "{methods}"
+            );
+            assert!(s.lessons >= methods.min(LESSON_ENTRIES_MAX), "{methods}");
+            // Every set function stays inside its table at that size.
+            let predictor = Predictor::new(0, s);
+            for x in keys_from(methods as u64).take(1_000) {
+                let set = predictor.set(x as u32 & 0xFFFF, (x >> 32) as u32);
+                assert!(set.is_multiple_of(PREDICTOR_WAYS) && set + PREDICTOR_WAYS <= s.records);
+                let key = SiteKey {
+                    method: x as u32,
+                    code: (x >> 32) as u32,
+                    pc: (x >> 48) as u32,
+                };
+                let site = predictor.site_set(key);
+                assert!(site.is_multiple_of(PREDICTOR_WAYS) && site + PREDICTOR_WAYS <= s.sites);
+                let (first, _) = LessonKey(x).slot(s.lessons);
+                assert!(first % LESSON_WAYS == 0 && first + LESSON_WAYS <= s.lessons);
+            }
+        }
+    }
+
+    #[test]
+    fn the_image_sized_tables_keep_what_the_size_audit_counts() {
+        // The size audit's section 4, recomputed by slice WS-K82 with the tables' own set
+        // functions over random keys: of W live keys, the share whose set holds at most as many
+        // keys as it has ways — they never evict one another, whatever the order. The Poisson
+        // model gave 42 % of 1 000 records and 78 % of 1 000 shared keys before the slice, 0.4 %
+        // and 38 % of 4 000, 0 and 9 % of 10 000; at the image-sized geometry it gives
+        // records / shared keys of 91 / 99.3, 42 / 91 and 4.5 / 66 % on today's image, 99.95 /
+        // 100, 99.3 / 99.95 and 96 / 99.7 % at Pharo size, 99.99 / 100, 99.8 / 99.99 and 99 /
+        // 99.93 % at application size. Run with `--nocapture` for the table.
+        let share = |sets: &[usize], ways: usize| {
+            let mut count = std::collections::HashMap::new();
+            for set in sets {
+                *count.entry(set).or_insert(0usize) += 1;
+            }
+            sets.iter().filter(|set| count[set] <= ways).count() as f64 / sets.len() as f64
+        };
+        let mut lines = Vec::new();
+        for (name, methods) in IMAGES {
+            let sizes = Level0Sizes::for_methods(methods);
+            let predictor = Predictor::new(0, sizes);
+            for w in [1_000usize, 4_000, 10_000] {
+                // Random class indices up to 60 000 and selector hashes; random 64-bit lesson
+                // keys (the mix's output).
+                let records: Vec<usize> = keys_from(w as u64 ^ methods as u64)
+                    .take(w)
+                    .map(|x| predictor.set((x % 60_000) as u32, (x >> 32) as u32))
+                    .collect();
+                let lessons: Vec<usize> = keys_from(!(w as u64) ^ methods as u64)
+                    .take(w)
+                    .map(|x| LessonKey(x).slot(sizes.lessons).0)
+                    .collect();
+                let (r, l) = (
+                    share(&records, PREDICTOR_WAYS),
+                    share(&lessons, LESSON_WAYS),
+                );
+                lines.push(format!(
+                    "{name} ({methods} methods, {} records, {} words), W = {w}: records {:.1} %, \
+                     shared keys {:.1} %",
+                    sizes.records,
+                    sizes.lessons,
+                    r * 100.0,
+                    l * 100.0
+                ));
+                // The model's share less three points (the keys' own scatter).
+                let model = |sets: usize, ways: u32| {
+                    let lambda = w as f64 / sets as f64;
+                    (0..ways)
+                        .map(|k| {
+                            (-lambda).exp() * lambda.powi(k as i32)
+                                / (1..=k).map(f64::from).product::<f64>()
+                        })
+                        .sum::<f64>()
+                };
+                assert!(
+                    r >= model(sizes.records / PREDICTOR_WAYS, 2) - 0.03,
+                    "{lines:?}"
+                );
+                assert!(
+                    l >= model(sizes.lessons / LESSON_WAYS, 2) - 0.03,
+                    "{lines:?}"
+                );
+                if methods >= 150_000 {
+                    assert!(r >= 0.94 && l >= 0.99, "{lines:?}");
+                }
+            }
+        }
+        for line in lines {
+            eprintln!("{line}");
+        }
+    }
+
+    /// `n` selectors whose sends to class index `class` meet in one set of `predictor`, a set
+    /// whose first record's index is above 65 535 (the widened record index, slice WS-K82).
+    fn selectors_of_a_high_set(predictor: &Predictor, class: u32, n: usize) -> Vec<u32> {
+        let selector = (0..u32::MAX)
+            .find(|&s| predictor.set(class, s) > usize::from(u16::MAX))
+            .expect("a set past 65 535");
+        let set = predictor.set(class, selector);
+        std::iter::once(selector)
+            .chain((0..u32::MAX).filter(|&s| s != selector && predictor.set(class, s) == set))
+            .take(n)
+            .collect()
+    }
+
+    #[test]
+    fn a_set_filled_past_two_ways_at_the_image_sized_table_still_places_every_candidate() {
+        // The size audit's F3 at the image-sized geometry (slice WS-K82), whatever the image: a
+        // predictor of an application's size (131 072 records), three methods of one set whose
+        // records lie past 65 535. Two keep histories; the third is placed all the same, in the
+        // way that keeps least alone (slice WS-K69's rule), and the evicted record is answered
+        // for its lesson's publication. Its index is the one the method cache's slot names
+        // (`u32` since the slice; `Interpreter`'s countdown test reads it back).
+        let mut predictor = Predictor::new(0, Level0Sizes::for_methods(300_000));
+        assert_eq!(predictor.records.len(), 131_072);
+        let class = 3;
+        let s = selectors_of_a_high_set(&predictor, class, 3);
+        let a = predictor.place(class, s[0], 100, 7).expect("a way");
+        let b = predictor.place(class, s[1], 200, 7).expect("the other way");
+        assert!(a > usize::from(u16::MAX) && b > usize::from(u16::MAX));
+        predictor.records[a].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        for _ in 0..2 {
+            predictor.records[b].back_off(LEVEL0_DROP_BACKOFF_MAX);
+        }
+        assert_eq!(predictor.place(class, s[2], 300, 7), None, "no free way");
+        let gone = predictor.records[a];
+        let (c, evicted) = predictor.place_evicting(class, s[2], 300, 7);
+        assert_eq!(
+            (c, evicted),
+            (a, Some(gone)),
+            "the shorter countdown yields"
+        );
+        assert_eq!(predictor.find(class, s[2], 300), Some(c));
+        assert_eq!(predictor.find(class, s[0], 100), None);
+        assert_eq!(predictor.find(class, s[1], 200), Some(b), "b keeps its way");
+        // The reset forgets them all at once, the table's size kept.
+        predictor.forget(1);
+        assert_eq!(predictor.find(class, s[1], 200), None);
+        assert_eq!(
+            predictor.place(class, s[1], 200, 7),
+            Some(a),
+            "an empty set again"
+        );
+        assert_eq!(predictor.records.len(), 131_072);
+    }
+
+    #[test]
+    fn a_site_whose_set_lasts_twice_over_learns_its_lasting_lesson_through_the_shared_table() {
+        // The size audit's F4 at the image-sized geometry (slice WS-K82): a site whose set's two
+        // ways hold lasting suppressions gets no record (a site's lasting lesson never yields).
+        // Its recoveries' lessons still reach the shared table: the first two are countdowns this
+        // worker cannot keep, and the third lasts there, so its candidacies are suppressed from
+        // then on — the countdowns lost, the lasting suppression kept. A worker with a record of
+        // the site keeps its countdowns as before.
+        let sizes = Level0Sizes::for_methods(300_000);
+        let lessons = SharedLessons::with_entries(sizes.lessons);
+        let mut predictor = Predictor::new(lessons.generation(), sizes);
+        let here = SiteKey {
+            method: 100,
+            code: 9,
+            pc: 12,
+        };
+        let set = predictor.site_set(here);
+        let same: Vec<SiteKey> = (0..u32::MAX)
+            .map(|pc| SiteKey { pc, ..here })
+            .filter(|k| *k != here && Predictor::site_set_in(sizes.sites, *k) == set)
+            .take(2)
+            .collect();
+        let lasting = Lesson {
+            k: LEVEL0_DROP_BACKOFF_MAX,
+            lasting: true,
+            ..Lesson::default()
+        };
+        for other in same {
+            assert!(predictor.place_site(other, lasting).is_some());
+        }
+        assert!(!predictor.site_suppressed(&lessons, here), "no lesson yet");
+        for lesson in 1..=u32::from(LEVEL0_DROP_BACKOFF_MAX) {
+            predictor.teach_site(&lessons, here);
+            assert_eq!(
+                predictor.find_site(here),
+                None,
+                "lesson {lesson}: no record"
+            );
+            assert!(
+                !predictor.site_suppressed(&lessons, here),
+                "lesson {lesson}: its countdown is lost on this worker"
+            );
+        }
+        predictor.teach_site(&lessons, here);
+        let shared = lessons.lesson(LessonKey::site(here), predictor.generation);
+        assert!(shared.lasting, "the third lesson lasts in the shared table");
+        for _ in 0..3 {
+            assert!(
+                predictor.site_suppressed(&lessons, here),
+                "suppressed for good"
+            );
+        }
+        assert_eq!(predictor.find_site(here), None, "still without a record");
+        // A worker whose set has room keeps the site's countdown.
+        let mut roomy = Predictor::new(lessons.generation(), sizes);
+        let there = SiteKey { pc: 30, ..here };
+        roomy.teach_site(&lessons, there);
+        assert!(roomy.find_site(there).is_some());
+        assert!(roomy.site_suppressed(&lessons, there) && roomy.site_suppressed(&lessons, there));
+        assert!(
+            !roomy.site_suppressed(&lessons, there),
+            "2 candidacies after one lesson"
+        );
+    }
+
+    #[test]
+    fn a_collision_in_a_two_way_set_loses_the_weaker_lesson_and_makes_none_up() {
+        // The size audit's F5 at the slice's associativity (slice WS-K82): the shared table at an
+        // application's size (524 288 words), keys of one two-way set found by search. A third
+        // key of the set takes the way of the lesson worth least — a countdown before a lasting
+        // suppression, the smaller exponent first —, whose key reads no lesson any more: lost,
+        // never another key's. An empty lesson takes no way. A word written under an earlier
+        // generation goes before any current lesson.
+        let entries = Level0Sizes::for_methods(300_000).lessons;
+        let table = SharedLessons::with_entries(entries);
+        let g = table.generation();
+        let first = LessonKey::method(3, 0, 100).slot(entries).0;
+        let keys: Vec<LessonKey> = (0..u32::MAX)
+            .map(|s| LessonKey::method(3, s, 100))
+            .filter(|key| key.slot(entries).0 == first)
+            .take(6)
+            .collect();
+        let (a, b, c, d, e, f) = (keys[0], keys[1], keys[2], keys[3], keys[4], keys[5]);
+        let lesson = |k, lasting| Lesson {
+            k,
+            lasting,
+            ..Lesson::default()
+        };
+        table.teach(a, lesson(2, true), g);
+        table.teach(b, lesson(1, false), g);
+        assert_eq!(table.lesson(a, g), lesson(2, true));
+        assert_eq!(table.lesson(b, g), lesson(1, false), "both kept: two ways");
+        table.teach(c, lesson(1, false), g);
+        assert_eq!(
+            table.lesson(b, g),
+            Lesson::default(),
+            "b's countdown lost to c"
+        );
+        assert_eq!(
+            table.lesson(a, g),
+            lesson(2, true),
+            "the lasting lesson stays"
+        );
+        assert_eq!(table.lesson(c, g), lesson(1, false));
+        table.teach(d, lesson(3, false), g);
+        assert_eq!(
+            table.lesson(c, g),
+            Lesson::default(),
+            "the smaller exponent goes"
+        );
+        assert_eq!(table.lesson(d, g), lesson(3, false));
+        table.teach(e, lesson(1, true), g);
+        assert_eq!(
+            table.lesson(d, g),
+            Lesson::default(),
+            "a countdown before a lasting one"
+        );
+        assert_eq!(
+            (table.lesson(a, g), table.lesson(e, g)),
+            (lesson(2, true), lesson(1, true))
+        );
+        table.teach(f, Lesson::default(), g);
+        assert!(
+            table.lesson(f, g).is_empty(),
+            "an empty lesson takes no way"
+        );
+        assert_eq!(table.lesson(e, g), lesson(1, true));
+        // Two lasting lessons: a newcomer takes the smaller exponent's way.
+        table.teach(f, lesson(1, false), g);
+        assert_eq!(table.lesson(e, g), Lesson::default());
+        assert_eq!(table.lesson(a, g), lesson(2, true));
+        // The reset: nothing of the old generation reads, and its words go first.
+        let next = table.forget();
+        assert!(keys.iter().all(|&key| table.lesson(key, next).is_empty()));
+        table.teach(b, lesson(1, false), next);
+        table.teach(c, lesson(1, false), next);
+        assert_eq!(
+            (table.lesson(b, next), table.lesson(c, next)),
+            (lesson(1, false), lesson(1, false)),
+            "the old generation's lasting lessons gave their ways"
+        );
+    }
+
+    #[test]
+    fn the_reset_costs_the_same_at_every_size_and_no_word_outlives_its_stamp() {
+        // Slice WS-K82 (the integrator's request): the reset moves a predictor's stamp and the
+        // shared table's generation instead of emptying the tables, which grew with the image.
+        // A predictor's records and site records of an earlier stamp are empty ways; once in
+        // 65 535 resets, when the stamp comes round, the tables are emptied. A shared word keeps
+        // 15 bits of its generation and the words are emptied every LESSON_CLEAR_PERIOD resets,
+        // so a word written under generation g never reads under g + 2^15, whose stamp is its.
+        let sizes = Level0Sizes::for_methods(300_000);
+        let mut predictor = Predictor::new(0, sizes);
+        let at = predictor.place(3, 41, 100, 7).expect("a way");
+        let site = SiteKey {
+            method: 100,
+            code: 9,
+            pc: 12,
+        };
+        let site_at = predictor
+            .place_site(site, Lesson::default())
+            .expect("a way");
+        for n in 1..=u32::from(u16::MAX) + 2 {
+            predictor.forget(u64::from(n));
+            assert_eq!(predictor.find(3, 41, 100), None, "reset {n}");
+            assert_eq!(predictor.find_site(site), None, "reset {n}");
+            assert_ne!(predictor.stamp, 0);
+            if n == u32::from(u16::MAX) {
+                assert_eq!(
+                    predictor.stamp, 1,
+                    "the stamp came round: the tables emptied"
+                );
+                assert_eq!(predictor.records[at], PredictorRecord::default());
+                assert_eq!(predictor.sites[site_at], SiteRecord::default());
+            }
+        }
+        let table = SharedLessons::with_entries(sizes.lessons);
+        let key = LessonKey::method(3, 41, 100);
+        let one = Lesson {
+            k: 1,
+            ..Lesson::default()
+        };
+        table.teach(key, one, 0);
+        let mut generation = 0;
+        while generation < 1 << 15 {
+            generation = table.forget();
+            assert!(table.lesson(key, generation).is_empty(), "{generation}");
+            if generation == LESSON_CLEAR_PERIOD {
+                assert!(
+                    table.words().iter().all(|w| w.load(Ordering::Relaxed) == 0),
+                    "cleared"
+                );
+                // A publication racing with that clear, under the old generation.
+                table.teach(key, one, generation - 1);
+            }
+        }
+        // The racing word's stamp comes round at LESSON_CLEAR_PERIOD - 1 + 2^15; the clear at
+        // 2^15 took it before.
+        let round = LESSON_CLEAR_PERIOD - 1 + (1 << 15);
+        assert_eq!(
+            stamp(round),
+            stamp(LESSON_CLEAR_PERIOD - 1),
+            "the same stamp"
+        );
+        assert!(
+            table.lesson(key, round).is_empty(),
+            "the racing word is gone"
+        );
+    }
+
+    #[test]
+    fn a_reset_racing_with_publishers_and_readers_makes_no_lesson_up() {
+        // Slice WS-K82 (the review): resets move the generation through four clears and more
+        // while publishers teach and readers read. Each publisher teaches every key the exponent
+        // the key fixes and, as its run, the era of the generation it publishes under (bits
+        // 14-16, which differ for a generation 2^15 away, whose stamp is the same). One publishes
+        // under the table's generation, the others as stale workers would, 2^14 - 1, 2^14 and
+        // 2^15 generations behind it, the last two dropped. A reader that finds a lesson under
+        // the generation it read finds its key's exponent and that generation's era: no word of
+        // another key, and none written under a generation of the same stamp, outlived a clear.
+        let table = SharedLessons::with_entries(LESSON_ENTRIES);
+        let era = |generation: u64| ((generation / LESSON_CLEAR_PERIOD) % 8) as u8;
+        let exponent = |i: u32| (i % 15 + 1) as u8;
+        let keys: Vec<(u32, LessonKey)> = (0..2_000u32)
+            .map(|i| (i, LessonKey::method(i % 13, i, i.wrapping_mul(7))))
+            .collect();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let found = AtomicU64::new(0);
+        std::thread::scope(|scope| {
+            for lag in [0, LESSON_CLEAR_PERIOD - 1, LESSON_CLEAR_PERIOD, 1 << 15] {
+                let (table, keys, done) = (&table, &keys, &done);
+                scope.spawn(move || {
+                    while !done.load(Ordering::Relaxed) {
+                        for &(i, key) in keys {
+                            let generation = table.generation().saturating_sub(lag);
+                            let lesson = Lesson {
+                                k: exponent(i),
+                                zero: era(generation),
+                                ..Lesson::default()
+                            };
+                            table.teach(key, lesson, generation);
+                        }
+                    }
+                });
+            }
+            for _ in 0..2 {
+                let (table, keys, done, found) = (&table, &keys, &done, &found);
+                scope.spawn(move || {
+                    while !done.load(Ordering::Relaxed) {
+                        for &(i, key) in keys {
+                            let generation = table.generation();
+                            let read = table.lesson(key, generation);
+                            // A reader stopped inside `lesson` while 2^14 resets or more went by
+                            // is the window `teach` documents: no verdict on its read.
+                            let behind = table.generation() - generation;
+                            if read.is_empty() || behind >= LESSON_CLEAR_PERIOD {
+                                continue;
+                            }
+                            assert_eq!(read.k, exponent(i), "key {i}: another key's lesson");
+                            assert_eq!(
+                                read.zero,
+                                era(generation),
+                                "key {i} under {generation}: a lesson of another generation"
+                            );
+                            found.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                });
+            }
+            let (table, done, found) = (&table, &done, &found);
+            scope.spawn(move || {
+                // At least four clears, and on until the readers have found lessons (at most
+                // 64 clears).
+                while (table.generation() < 4 * LESSON_CLEAR_PERIOD + 8
+                    || found.load(Ordering::Relaxed) < 1_000)
+                    && table.generation() < 64 * LESSON_CLEAR_PERIOD
+                {
+                    let _ = table.forget();
+                    for _ in 0..64 {
+                        std::hint::spin_loop();
+                    }
+                }
+                done.store(true, Ordering::Relaxed);
+            });
+        });
+        assert!(
+            found.load(Ordering::Relaxed) >= 1_000,
+            "{} lessons read",
+            found.load(Ordering::Relaxed)
+        );
+    }
+
+    #[test]
+    fn a_publication_a_clear_period_behind_is_dropped() {
+        // Slice WS-K82 (the review): a stale worker's publication, of a generation
+        // LESSON_CLEAR_PERIOD or more behind the table's, is dropped, and so is its read. One
+        // written after the clear since it would keep its stamp past the next clear, into the
+        // generation 2^15 later. One period less one behind is still written.
+        let table = SharedLessons::with_entries(LESSON_ENTRIES);
+        let key = LessonKey::method(3, 41, 100);
+        let one = Lesson {
+            k: 1,
+            ..Lesson::default()
+        };
+        let mut generation = 0;
+        while generation < LESSON_CLEAR_PERIOD + 1 {
+            generation = table.forget();
+        }
+        table.teach(key, one, 1);
+        assert!(
+            table.words().iter().all(|w| w.load(Ordering::Relaxed) == 0),
+            "dropped"
+        );
+        assert!(table.lesson(key, 1).is_empty());
+        table.teach(key, one, 2);
+        assert_eq!(table.lesson(key, 2), one, "a period less one behind");
+        // The clear at 2^15 takes it before its stamp comes round.
+        while generation < 2 + (1 << 15) {
+            generation = table.forget();
+        }
+        assert_eq!(stamp(generation), stamp(2));
+        assert!(table.lesson(key, generation).is_empty(), "cleared");
     }
 }
