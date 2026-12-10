@@ -17,6 +17,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   compares the wait chain's target turn with busy's active turn: a message's turn has its pid from
   its acceptance on, so asker's turn could park while busy's init turn still ran (1 of 8 soaks of
   `ActorTest` under `--parallel --level0=broad`).
+- **`manytalk test` takes a failure beside a turn a passing test left queued for a knock-on**
+  (slice WS-K79; the size audit's F19). The runner recorded only each actor's active turn. A
+  passing test that ended while its actor's init turn still ran left the turn of the message it
+  sent queued behind it, unrecorded. When that turn then held a later test to its limit, the
+  failure counted as the later test's own: `what_a_test_leaves_never_reaches_the_next` under load,
+  in 0.8.1's first check after its release. A turn an actor accepted after the test began, active
+  or queued, is now a leftover turn: it is counted in `leftover turns: …` and `leftover_turns`,
+  named `a queued turn of 'A' (process 43)`, and is a knock-on suspect until it has run (ADR-022's
+  amendment of the slice). A new probe test forces the state under every executor. Twelve copies
+  of the test side by side failed 38 of 222 runs before and none of 163 after. The test also
+  accepts its knock-on's first run ending at the step budget's cap of every step, which a spinning
+  turn can reach before the time limit under load.
 - **The region retirement's count no longer overflows beside a forced batch** (slice WS-K79). A
   batch due at a worker's scheduling decision while a forced batch ran alone computed its count's
   `n + 1` before it was refused, on `usize::MAX`: a panic in a debug build, a value wrapped and

@@ -813,15 +813,16 @@ when it did not settle, and every live child it began and every child those bega
 the creators in between settled (each record carries the process whose work it is part of, its
 origin), a passing test's too — never an actor's turn nor what a turn began (D40) —, each run for
 the grace (the test's limit once more) to unwind. What still lives then — a process that ignores its
-cancellation, or a failing test's active actor turn — ends with the session: the next tests run in a
-session opened afresh from the image, the test's remaining seeds are not run, its message names what
-lived, and the summary lists the fresh sessions (`fresh sessions: …`; slice WS-K77, the
-size-sensitivity audit's F19). A test that ends at its time limit, a deadlock or the step budget's
-cap of every step (four budgets: its own budget never counts an earlier process's steps) while a
-process an earlier test left lives (a passing test's active turn), or whose failure names such a
-process, is a knock-on: it runs once more in a fresh session, its line naming the first run (`ok [a
-knock-on beside an active turn of 'A' (process 42) left by P.C>>testX, rerun in a fresh session;
-first run ERROR: …]`) and the summary listing it (`knock-ons: …`); an assertion's failure, or an
+cancellation, or a failing test's actor turn, active or queued — ends with the session: the next
+tests run in a session opened afresh from the image, the test's remaining seeds are not run, its
+message names what lived, and the summary lists the fresh sessions (`fresh sessions: …`; slice
+WS-K77, the size-sensitivity audit's F19). A test that ends at its time limit, a deadlock or the
+step budget's cap of every step (four budgets: its own budget never counts an earlier process's
+steps) while a process an earlier test left lives (a passing test's active turn, or since slice
+WS-K79 its queued one, live until it has run), or whose failure names such a process, is a knock-on:
+it runs once more in a fresh session, its line naming the first run (`ok [a knock-on beside an
+active turn of 'A' (process 42) left by P.C>>testX, rerun in a fresh session; first run ERROR: …]`)
+and the summary listing it (`knock-ons: …`); an assertion's failure, or an
 error naming no such process, is the test's own and never run again. Under a scale above 1 the
 summary line states it (`limits ×30.7 for 30667 classes and 310000 methods` at the audit's
 application size) and lists the tests that passed only within the scaled limits with their time and
@@ -829,8 +830,8 @@ steps (`slow at size: …`), a report, not a failure. The runner closes no actor
 reclaims a finished test's idle actors that nothing reaches, as outside the runner, the runner
 collecting between two tests once the tests since its last collection have left sixteen of them
 (ADR-023 D.4; the administrator's decision D47, question 6; slice WS-W2.3). The actor turns that
-outlived a test's seed are reported after the summary (`leftover turns: …`), never a failure
-(ADR-022 J row 8).
+outlived a test's seed — accepted after its process began, active or, since slice WS-K79, queued —
+are reported after the summary (`leftover turns: …`), never a failure (ADR-022 J row 8).
 The results file holds `run.mode`, `run.seed` or `run.seeds`, and per test `seed` or `seeds_run` and
 `failed_seeds`, `orders`, `checkpoints` — a failing entry's trace and, since slice WS-D8.2, a
 passing single-seed scripted test's, which `tools/level0_diff.py --traces` compares —,

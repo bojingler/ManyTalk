@@ -76,25 +76,28 @@
 //! found all the same), the children of a test that settled included, never an actor's turn nor
 //! what a turn began (D40); it runs them for the grace (`Limits`: the test's time limit once more)
 //! so that they unwind and settle. What still lives after that — a process that ignores its
-//! cancellation, and, after a failure, an actor turn begun after the test's process (a service's
-//! turn the test asked for: the audit's leftover was `PackageManager`'s walk behind a timed-out
-//! `sendersOf:`), which the runner never cancels, as actor messages are the actors' business — ends
-//! with the session: the runner stops its workers and drops it, its processes ended without
-//! unwinding as at the end of a run, opens a fresh session from the same image with the same
-//! options, and runs the next tests there (the transcripts of the sessions it replaced come first
-//! in the transcript section). The test's remaining seeds are not run; its message names what lived
-//! (`process 41 running`, `an active turn of 'PackageManager' (process 42)`), the results entry
-//! counts it (`leftovers`), and the summary lists every fresh session and after which test (`fresh
-//! sessions: …`). A fresh session costs what opening the image costs (0.05 s today, 0.19 s at
-//! application size) and a normal run opens none; ending a leftover inside a live session instead
-//! would leave an image service's turn half-done for every later test. Should the image no longer
-//! open, the run goes on in the old session and says so. A passing test's active turns are reported
-//! and neither waited for nor cancelled (below; D40, question 8); should a later test end at its
-//! time limit, a deadlock or the step budget's `SINCE_CAP` (its own budget counts no earlier
-//! process's steps, so its end is the test's own) while one of them, or a process a session the
-//! runner could not replace keeps, is live — that process's work could have caused it —, or fail
-//! naming one of them, that failure is a **knock-on**: the runner replaces the session and runs the
-//! seed once more, and the test's line, the summary (`knock-ons: …`) and its results entry
+//! cancellation, and, after a failure, an actor turn accepted after the test's process began,
+//! active or queued (a service's turn the test asked for: the audit's leftover was
+//! `PackageManager`'s walk behind a timed-out `sendersOf:`), which the runner never cancels, as
+//! actor messages are the actors' business — ends with the session: the runner stops its workers
+//! and drops it, its processes ended without unwinding as at the end of a run, opens a fresh
+//! session from the same image with the same options, and runs the next tests there (the
+//! transcripts of the sessions it replaced come first in the transcript section). The test's
+//! remaining seeds are not run; its message names what lived (`process 41 running`, `an active turn
+//! of 'PackageManager' (process 42)`), the results entry counts it (`leftovers`), and the summary
+//! lists every fresh session and after which test (`fresh sessions: …`). A fresh session costs what
+//! opening the image costs (0.05 s today, 0.19 s at application size) and a normal run opens none;
+//! ending a leftover inside a live session instead would leave an image service's turn half-done
+//! for every later test. Should the image no longer open, the run goes on in the old session and
+//! says so. A passing test's leftover turns, active or queued, are reported and neither waited for
+//! nor cancelled (below; D40, question 8); should a later test end at its time limit, a deadlock or
+//! the step budget's `SINCE_CAP` (its own budget counts no earlier process's steps, so its end is
+//! the test's own) while one of them, or a process a session the runner could not replace keeps, is
+//! live — that process's work could have caused it; a queued turn is live until it has run, though
+//! it has no process yet (slice WS-K79: a passing test that ended while its actor's init turn ran
+//! left the turn of the message it sent queued, which then spun inside the next test unrecorded) —,
+//! or fail naming one of them, that failure is a **knock-on**: the runner replaces the session and
+//! runs the seed once more, and the test's line, the summary (`knock-ons: …`) and its results entry
 //! (`knock_on_of`, `knock_on_process`, `knock_on_status`, `knock_on_message`) report both runs, the
 //! rerun's outcome counted. An assertion's failure, or an error naming none of them, is the test's
 //! own, never run again, whatever lives beside it: today's suite leaves a `SystemChangeNotifier`
@@ -130,9 +133,10 @@
 //!   is an error naming its budget (`Limits::test_budget`, over
 //!   [`RuntimeOptions::test_budget_limit`]'s rule); a soak without a per-test limit — the reference
 //!   executor without `--timeout` — has no budget, as its seeds have no limit.
-//! - **Leftover turns, a report**: after every seed, an actor turn begun after the test's own
-//!   process (a larger pid) that is still active — once the runner has drained the `Transcript`
-//!   service — outlived its test. It is counted and named in the
+//! - **Leftover turns, a report**: after every seed, an actor turn accepted after the test's own
+//!   process began (a larger pid: a message's turn has its pid from its acceptance on) that is
+//!   still active or, since slice WS-K79, still queued — once the runner has drained the
+//!   `Transcript` service — outlived its test. It is counted and named in the
 //!   summary (`leftover turns: …`, the test, the seeds, the actors) and in the results entry
 //!   (`leftover_turns`), and never fails a test: what a turn outliving a passing test means is
 //!   the owner's to decide (D40, question 8). The runner neither waits for it nor cancels it
@@ -231,8 +235,8 @@ struct SeedResult {
     checkpoints: Vec<String>,
     /// What the test began that still lived after the runner's cancellation, by pid and as the
     /// report names it (`process 41 running`; slice WS-K77): its processes the cancellation did not
-    /// settle and, after a failure, its active turns. The session ends with them, and the test's
-    /// remaining seeds are not run.
+    /// settle and, after a failure, its leftover turns, active or queued (slice WS-K79). The
+    /// session ends with them, and the test's remaining seeds are not run.
     left: Vec<(u64, String)>,
     /// Why the session could not be replaced after [`left`](Self::left), when it could not.
     kept: Option<String>,
@@ -250,8 +254,8 @@ struct SeedResult {
 }
 
 /// A process an earlier test left running in the session (slice WS-K77): a passing test's active
-/// turn — reported, neither waited for nor cancelled (ADR-022 J row 8; D40, question 8) —, or
-/// what a session the runner could not replace keeps. Kept as text.
+/// or queued turn (slice WS-K79) — reported, neither waited for nor cancelled (ADR-022 J row 8;
+/// D40, question 8) —, or what a session the runner could not replace keeps. Kept as text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Outliving {
     /// The test that left it.
@@ -272,25 +276,29 @@ struct KnockOn {
     message: String,
 }
 
-/// An actor's turn that outlived the seed of a test (ADR-022 J row 8; D40, question 8): begun
-/// after the test's own process and still active once the runner drained the `Transcript`
-/// service. Kept by pid and as text, never as a reference to the actor (ADR-023 D.4; D47,
-/// question 6): the report keeps no actor alive.
+/// An actor's turn that outlived the seed of a test (ADR-022 J row 8; D40, question 8): accepted
+/// after the test's own process began and still active, or still queued (since slice WS-K79),
+/// once the runner drained the `Transcript` service. Kept by pid and as text, never as a reference
+/// to the actor (ADR-023 D.4; D47, question 6): the report keeps no actor alive.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LeftoverTurn {
-    /// The turn's process.
+    /// The turn's process (a queued turn's pid, fixed at its message's acceptance).
     pid: u64,
     /// The actor as the report names it: `'name'`, or `an unnamed actor`.
     actor: String,
     /// Whether the test spawned the actor (its spawner's pid at least the test's); otherwise
     /// the turn is an image service's or an earlier test's actor's, run on the test's behalf.
     spawned_by_test: bool,
+    /// Whether the turn was still queued behind the actor's active one (slice WS-K79).
+    queued: bool,
 }
 
 impl LeftoverTurn {
-    /// The turn as the report of what a failing test left names it (slice WS-K77).
+    /// The turn as the reports of what a test left name it (slice WS-K77): `an active turn of
+    /// 'A' (process 42)`, or since slice WS-K79 `a queued turn of 'A' (process 43)`.
     fn description(&self) -> String {
-        format!("an active turn of {} (process {})", self.actor, self.pid)
+        let state = if self.queued { "a queued" } else { "an active" };
+        format!("{state} turn of {} (process {})", self.actor, self.pid)
     }
 
     /// The actor as the summary names it.
@@ -1005,7 +1013,8 @@ fn run_test(
         .map_or_else(Vec::new, |pid| leftover_turns(session, pid));
     // What the test began that still lives (slice WS-K77): its processes the cancellation did
     // not settle and, after a failure — a time-out on a service's turn the test asked for, the
-    // size audit's F19 —, its active turns. The runner ends them with the session.
+    // size audit's F19 —, its leftover turns, active or queued (slice WS-K79). The runner ends
+    // them with the session.
     let mut left = once.left;
     if status.is_failing() {
         left.extend(turns.iter().map(|turn| (turn.pid, turn.description())));
@@ -1040,40 +1049,70 @@ fn run_test(
 }
 
 /// The actor turns that outlived the seed of a test whose process was `test` (ADR-022 J row 8;
-/// D40, question 8): an active turn begun after the test's process — its pid the larger, as
-/// every process the test caused to run is — once the runner drained the `Transcript` service.
-/// Read from the ledger's actor records (`ActorRecord::active`) and named by the actor's name,
-/// copied as text; counted, never a failure, and neither waited for nor cancelled.
+/// D40, question 8): a turn an actor accepted after the test's process began — its pid the
+/// larger, as every process the test caused to run is: a message's turn has its pid from its
+/// acceptance on —, active or still queued, once the runner drained the `Transcript` service.
+/// Read from the ledger's actor records (`ActorRecord::active` and `queue`) and named by the
+/// actor's name, copied as text; counted, never a failure, and neither waited for nor cancelled.
+/// A queued turn counts since slice WS-K79: a passing test that ends while its actor's init turn
+/// still runs leaves the turn of the message it sent queued behind it, and that turn runs inside
+/// a later test as an active one would.
 fn leftover_turns(session: &Session, test: Pid) -> Vec<LeftoverTurn> {
     let ledger = &session.interp.ledger;
     let nil = session.interp.nil();
     let view = ImageView::new(&session.heap).ok();
-    ledger
-        .actor_ids()
-        .into_iter()
-        .filter_map(|aid| {
-            ledger
-                .with_actor(aid, |record| {
-                    record
-                        .active
-                        .map(|turn| (turn.pid, record.name, record.spawner))
-                })
-                .flatten()
-        })
-        .filter(|(turn, _, _)| turn.0 > test.0)
-        .map(|(turn, name, spawner)| LeftoverTurn {
-            pid: turn.0,
-            actor: view
-                .as_ref()
-                .filter(|_| name != nil)
-                .and_then(|view| view.text(name))
-                .map_or_else(
-                    || "an unnamed actor".to_string(),
-                    |name| format!("'{name}'"),
-                ),
-            spawned_by_test: spawner.0 >= test.0,
-        })
-        .collect()
+    let mut turns = Vec::new();
+    for aid in ledger.actor_ids() {
+        ledger.with_actor(aid, |record| {
+            let actor = || {
+                view.as_ref()
+                    .filter(|_| record.name != nil)
+                    .and_then(|view| view.text(record.name))
+                    .map_or_else(
+                        || "an unnamed actor".to_string(),
+                        |name| format!("'{name}'"),
+                    )
+            };
+            let active = record.active.iter().map(|turn| (turn.pid, false));
+            let queued = record.queue.iter().map(|turn| (turn.pid, true));
+            for (pid, queued) in active.chain(queued).filter(|(pid, _)| pid.0 > test.0) {
+                turns.push(LeftoverTurn {
+                    pid: pid.0,
+                    actor: actor(),
+                    spawned_by_test: record.spawner.0 >= test.0,
+                    queued,
+                });
+            }
+        });
+    }
+    turns
+}
+
+/// The pids of the actor turns that have not ended: every actor's active turn and the turns of
+/// its queued messages (a queued message has its turn's pid but no process yet), so that a turn a
+/// passing test left queued stays a knock-on suspect until it has run (slice WS-K79).
+fn actor_turn_pids(session: &Session) -> BTreeSet<u64> {
+    let ledger = &session.interp.ledger;
+    let mut pids = BTreeSet::new();
+    for aid in ledger.actor_ids() {
+        ledger.with_actor(aid, |record| {
+            pids.extend(
+                record
+                    .active
+                    .iter()
+                    .chain(&record.queue)
+                    .map(|turn| turn.pid.0),
+            );
+        });
+    }
+    pids
+}
+
+/// Whether a process an earlier test left (`outliving`) may still work (slice WS-K79): live in
+/// the scheduler, or a turn an actor has accepted and not ended (`turns`, read once by the caller
+/// through [`actor_turn_pids`]) — a queued one has no process yet.
+fn outliving_is_live(session: &Session, pid: u64, turns: impl FnOnce() -> bool) -> bool {
+    is_live(session, Pid(pid)) || turns()
 }
 
 /// What one run of a test's process did ([`run_test_once`]).
@@ -1155,8 +1194,13 @@ fn run_test_once(
         at_limit,
     } = run_spawned(session, pid, deadline, limits);
     let elapsed = began.elapsed();
+    // A turn an earlier test left queued is live too (slice WS-K79); the actors are read once, and
+    // only when a failure at a limit names none of `outliving`.
+    let turns = std::cell::OnceCell::new();
     let suspect = knock_on_suspect(status, &message, at_limit, outliving, |p| {
-        is_live(session, Pid(p))
+        outliving_is_live(session, p, || {
+            turns.get_or_init(|| actor_turn_pids(session)).contains(&p)
+        })
     });
     let still = cancel_leftovers(session, pid, &cancel, limits);
     let left = describe_processes(session, &still);
@@ -1951,7 +1995,8 @@ impl Runner<'_> {
     /// limit while a process an earlier test left lives, or naming one) has the session replaced
     /// and the seed run once more — the rerun's result the seed's, the first run's kept in
     /// [`SeedResult::knock_on`] —; what the seed left still live ends with the session; a passing
-    /// test's active turns are kept as `outliving`.
+    /// test's leftover turns, active or queued, are kept as `outliving` while they live
+    /// ([`outliving_is_live`]; slice WS-K79).
     fn run_seed(&mut self, test: &TestMethod, seed: u64) -> SeedResult {
         self.session.reseed(seed);
         let mut result = self.run_test(test, seed);
@@ -1982,7 +2027,12 @@ impl Runner<'_> {
         }
         if result.left.is_empty() {
             let session = &self.session;
-            self.outliving.retain(|pid, _| is_live(session, Pid(*pid)));
+            if !self.outliving.is_empty() {
+                // A turn still queued has no process yet, and lives all the same (slice WS-K79).
+                let turns = actor_turn_pids(session);
+                self.outliving
+                    .retain(|pid, _| outliving_is_live(session, *pid, || turns.contains(pid)));
+            }
             for turn in &result.turns {
                 self.outliving.insert(
                     turn.pid,
@@ -2296,6 +2346,7 @@ mod tests {
             pid,
             actor: actor.into(),
             spawned_by_test,
+            queued: false,
         }
     }
 
@@ -2936,5 +2987,29 @@ mod tests {
             "  P.C>>testMany: 13 turn(s) after seed(s) 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 3 more \
              (an unnamed actor)"
         );
+    }
+
+    #[test]
+    fn a_queued_turn_is_counted_and_named_as_queued() {
+        // Slice WS-K79: a turn an actor accepted after the test began and had not started when the
+        // seed ended — queued behind the actor's init turn — counts among the leftover turns, and
+        // the reports name it as queued.
+        let active = turn(57, "'probeSpinner'", true);
+        let queued = LeftoverTurn {
+            queued: true,
+            ..turn(58, "'probeSpinner'", true)
+        };
+        assert_eq!(
+            active.description(),
+            "an active turn of 'probeSpinner' (process 57)"
+        );
+        assert_eq!(
+            queued.description(),
+            "a queued turn of 'probeSpinner' (process 58)"
+        );
+        let mut seed = seed_result(1, Status::Passed, "");
+        seed.turns = vec![active, queued];
+        let aggregated = aggregate("P.C>>testSends", &[seed]);
+        assert_eq!((aggregated.turns, aggregated.spawned_turns), (2, 2));
     }
 }

@@ -387,8 +387,9 @@ fn a_seed_of_the_transcript_service_tests_costs_the_same_however_many_ran_before
 /// leaving what the runner must keep from the next, or checking that nothing of an earlier one
 /// lives or failed — a process named `probeLeftover`, an active turn of the actor `probeSpinner`,
 /// a class bound, a turn's own Task, a turn that spins beside a test's step budget, a grandchild
-/// whose creator settled.
-const PROBE_FILES: [(&str, &str); 9] = [
+/// whose creator settled, and since slice WS-K79 a turn queued behind an init turn that outlasts
+/// its test.
+const PROBE_FILES: [(&str, &str); 11] = [
     (
         "project.st",
         r#"Project { #name : 'Probe', #sources : 'st' }
@@ -412,6 +413,54 @@ Class {
 { #category : #turns }
 ProbeSpinner >> spin [
 	[ true ] whileTrue
+]
+"#,
+    ),
+    (
+        "st/Probe/ProbeLateSpinner.class.st",
+        r#""An actor whose init turn lasts until a process named probeReleaser exists, and whose spin turn never ends."
+Class {
+	#name : #ProbeLateSpinner,
+	#superclass : #IdentityObject,
+	#category : 'Probe'
+}
+
+{ #category : #'instance creation' }
+ProbeLateSpinner class >> newActorBehaviour: arguments [
+	[ RuntimeDiagnostics processes anySatisfy: [ :each | (each at: 2) = 'probeReleaser' ] ] whileFalse: [ Processor yield ].
+	^ self new
+]
+
+{ #category : #turns }
+ProbeLateSpinner >> spin [
+	[ true ] whileTrue
+]
+"#,
+    ),
+    (
+        "st/Probe/QueuedTurnProbeTest.class.st",
+        r#""A passing test ends while its actor's init turn runs, the turn of the message it sent queued behind it; the next test releases the init turn and waits for the queued turn to end: a knock-on."
+Class {
+	#name : #QueuedTurnProbeTest,
+	#superclass : #TestCase,
+	#category : 'Probe'
+}
+
+{ #category : #helpers }
+QueuedTurnProbeTest >> lateSpinnerTurns [
+	^ RuntimeDiagnostics actors anySatisfy: [ :each | (each at: 1) = 'probeLateSpinner' and: [ (each at: 3) notNil or: [ (each at: 4) > 0 ] ] ]
+]
+
+{ #category : #tests }
+QueuedTurnProbeTest >> test1PassesLeavingATurnQueuedBehindItsInitTurn [
+	(Actor spawn: ProbeLateSpinner with: (ActorSpec named: 'probeLateSpinner')) reference send: #spin
+]
+
+{ #category : #tests }
+QueuedTurnProbeTest >> test2AwaitsTheEndOfTheQueuedTurn [
+	"Releases test1's init turn: the queued spin turn starts, never ends, and this run ends at its limit beside it."
+	Processor activeProcess name: 'probeReleaser'.
+	[ self lateSpinnerTurns ] whileTrue: [ Processor yield ]
 ]
 "#,
     ),
@@ -731,6 +780,15 @@ fn line_of(out: &str, test: &str, context: &str) -> String {
         .to_string()
 }
 
+/// Whether the line of a knock-on's rerun names the first run's end at a limit: the time limit of
+/// 1 s, or the step budget's cap of every step (`SINCE_CAP`), which a turn spinning beside the test
+/// can reach first on a loaded machine (seen under `--workers 2` in slice WS-K79's load run).
+fn first_run_at_its_limit(knock: &str) -> bool {
+    ["timeout after 1 s (", "step budget exhausted"]
+        .iter()
+        .any(|end| knock.contains(&format!("; first run ERROR: [seed 1] {end}")))
+}
+
 #[test]
 fn what_a_test_leaves_never_reaches_the_next() {
     // Slice WS-K77 (the size-sensitivity audit's F19). test1 ends at its limit beside a child
@@ -741,8 +799,9 @@ fn what_a_test_leaves_never_reaches_the_next() {
     // earlier test: the leftovers of test1 and test5 ended with their session and the next tests
     // ran in a fresh one, both named in the report; test3's child was cancelled after it passed.
     // test8 waits for every spinning turn to end, so its first run ends at its limit beside
-    // test7's turn: a knock-on, run once more in a fresh session, where it passes, both runs
-    // reported. Before the slice test2, test4, test6 and test8 failed.
+    // test7's turn (the time limit, or the step budget's cap of every step): a knock-on, run once
+    // more in a fresh session, where it passes, both runs reported. Before the slice test2, test4,
+    // test6 and test8 failed.
     let Some((project, image)) = probe_image("probe-leftovers") else {
         return;
     };
@@ -760,14 +819,21 @@ fn what_a_test_leaves_never_reaches_the_next() {
         for test in ["test2", "test3", "test4", "test5", "test6", "test7"] {
             assert!(line(test).ends_with(" ... ok"), "{context}");
         }
+        // test7's turn is active when the runner looks, or still queued behind the actor's init
+        // turn when test7's process ended first (slice WS-K79): a knock-on beside either.
         let knock = line("test8");
         assert!(
-            knock.contains(" ... ok [a knock-on beside an active turn of 'probeSpinner' (process ")
+            (knock
+                .contains(" ... ok [a knock-on beside an active turn of 'probeSpinner' (process ")
+                || knock.contains(
+                    " ... ok [a knock-on beside a queued turn of 'probeSpinner' (process "
+                ))
                 && knock.contains(
                     ") left by Probe.LeftoverProbeTest>>test7PassesLeavingATurnThatNeverEnds, \
-                     rerun in a fresh session; first run ERROR: [seed 1] timeout after 1 s ("
-                ),
-            "{knock}"
+                     rerun in a fresh session; first run ERROR: [seed 1] "
+                )
+                && first_run_at_its_limit(&knock),
+            "{knock}\n{context}"
         );
         assert!(
             out.contains("8 tests: 7 passed, 0 failed, 1 errors"),
@@ -777,11 +843,19 @@ fn what_a_test_leaves_never_reaches_the_next() {
         for after in [
             "  after Probe.LeftoverProbeTest>>test1EndsAtItsLimitBesideAChildIgnoringItsCancellation [seed 1]: process ",
             "  after Probe.LeftoverProbeTest>>test5PassesLeavingAChildIgnoringItsCancellation [seed 1]: process ",
-            "  after the first run of Probe.LeftoverProbeTest>>test8AwaitsTheEndOfEverySpinningTurn \
-             [seed 1], a knock-on: an active turn of 'probeSpinner' (process ",
         ] {
             assert!(out.contains(after), "{after}\n{context}");
         }
+        let knock_after = "  after the first run of \
+             Probe.LeftoverProbeTest>>test8AwaitsTheEndOfEverySpinningTurn [seed 1], a knock-on: ";
+        assert!(
+            ["an active", "a queued"]
+                .iter()
+                .any(|state| out.contains(&format!(
+                    "{knock_after}{state} turn of 'probeSpinner' (process "
+                ))),
+            "{context}"
+        );
         assert!(
             out.contains("knock-ons: 1 test(s) failed while"),
             "{context}"
@@ -804,6 +878,67 @@ fn what_a_test_leaves_never_reaches_the_next() {
             "{json}"
         );
         assert!(!json.contains("limits_scale"), "{json}");
+    }
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn a_turn_queued_behind_an_init_turn_is_a_knock_on_suspect() {
+    // Slice WS-K79 (0.8.1's first check after its release, under load: test8 above failed as its
+    // own). A message's turn has its pid from its acceptance on, so a passing test that ends while
+    // its actor's init turn runs leaves the turn of the message it sent queued; the runner kept
+    // only the active one, the init turn, which had ended by the next test's limit. test1 leaves
+    // that state whatever the load: its actor's init turn lasts until test2's process is there.
+    // test2 releases it and waits for the actor's turns to end; the queued turn starts and spins,
+    // and the first run ends at its limit beside it — a knock-on, run once more in a fresh
+    // session, where it passes —, under every executor. Both of test1's turns are leftover turns,
+    // the queued one named as such. Before the slice test2 failed as its own.
+    let Some((project, image)) = probe_image("probe-queued") else {
+        return;
+    };
+    let results = project.join("results.json");
+    let coverage = ["--coverage", "-o", results.to_str().unwrap()];
+    for executor in EXECUTORS {
+        let (output, out, context) =
+            probe_run(&image, "QueuedTurnProbeTest", "1", executor, &[], &coverage);
+        assert_eq!(output.status.code(), Some(0), "{context}");
+        let line = |test: &str| line_of(&out, &format!("QueuedTurnProbeTest>>{test}"), &context);
+        assert!(line("test1").ends_with(" ... ok"), "{context}");
+        let knock = line("test2");
+        assert!(
+            knock.contains(
+                " ... ok [a knock-on beside a queued turn of 'probeLateSpinner' (process "
+            ) && knock.contains(
+                ") left by Probe.QueuedTurnProbeTest>>test1PassesLeavingATurnQueuedBehindItsInitTurn, \
+                 rerun in a fresh session; first run ERROR: [seed 1] "
+            ) && first_run_at_its_limit(&knock),
+            "{knock}\n{context}"
+        );
+        assert!(
+            out.contains("2 tests: 2 passed, 0 failed, 0 errors"),
+            "{context}"
+        );
+        assert!(
+            out.contains("knock-ons: 1 test(s) failed while"),
+            "{context}"
+        );
+        assert!(
+            out.contains(
+                "leftover turns: 2 actor turn(s) outlived the seed of their test, 2 of them of \
+                 actors the test spawned, after 1 test(s)"
+            ),
+            "{context}"
+        );
+        let json = std::fs::read_to_string(&results).unwrap();
+        assert!(
+            json.contains("\"leftover_turns\": 2")
+                && json.contains(
+                    "\"knock_on_of\": \"Probe.QueuedTurnProbeTest>>\
+                     test1PassesLeavingATurnQueuedBehindItsInitTurn\", \"knock_on_process\": \
+                     \"a queued turn of 'probeLateSpinner' (process "
+                ),
+            "{json}"
+        );
     }
     let _ = std::fs::remove_dir_all(&project);
 }

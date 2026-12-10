@@ -202,9 +202,9 @@ the documentation; `docs/programming-model/` holds the narrative form.
     additions of ADR-011 A.1, written by `manytalk test` since slice 1 and by the `cargo test`
     adapter. `seeds_run`, when present, must be a non-negative integer; `--require-soak` reads it.
   - `duration_ms` (the test's wall time over its seeds, in milliseconds) and `leftover_turns`
-    (when an actor turn outlived one of its seeds, how many did) — written by `manytalk test` since
-    slice WS-D8.1 (ADR-022 J row 8; "Reference mode" below) and, like any further key, ignored by
-    the tools.
+    (when an actor turn outlived one of its seeds, how many did, a queued one counted since slice
+    WS-K79) — written by `manytalk test` since slice WS-D8.1 (ADR-022 J row 8; "Reference mode"
+    below) and, like any further key, ignored by the tools.
   - since slice WS-K77 (the size-sensitivity audit's F19 and F10; [cli.md](cli.md#test)):
     `leftovers` (how many processes the test began outlived their cancellation, so that the next
     tests ran in a fresh session), a knock-on's first run (`knock_on_of`, the earlier test;
@@ -314,11 +314,13 @@ budget is spent: its N seed(s) took T s, past K times the per-test limit of L s`
 `K` is a policy, 20 by default (200 s a test under the parallel executor's default limit), and 0
 sets none. A seed that has begun always ends, and a test whose last seed ends past the budget has
 run its seeds; a reference soak without `--timeout` has no budget, its seeds having no limit to
-multiply. After every seed the runner counts the actor turns still active — once it has drained the
-`Transcript` service — that began after the test's own process: turns that outlived their test. They
-are a **report, never a failure** (the administrator's decision D40, question 8): the summary names
-them after its count line (`leftover turns: N actor turn(s) outlived the seed of their test, S of
-them of actors the test spawned, after M test(s) …` and, per test, the seeds and the actors, an
+multiply. After every seed the runner counts the actor turns still active or, since slice WS-K79,
+still queued — once it has drained the `Transcript` service — that an actor accepted after the
+test's own process began (a message's turn has its pid from its acceptance on): turns that outlived
+their test. They are a **report, never a failure** (the administrator's decision D40, question 8):
+the summary names them after its count line (`leftover turns: N actor turn(s) outlived the seed
+of their test, S of them of actors the test spawned, after M test(s) …` and, per test, the seeds
+and the actors, an
 image service's marked as an actor the test did not spawn — the turns of actors a test spawned are
 the ones that look like a leak), the results entry carries `leftover_turns`, and the runner neither
 waits for them nor cancels them (actor messages are the actors' business, §8.1), nor what they
