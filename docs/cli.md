@@ -648,19 +648,23 @@ written. On Windows the region is one section backed by the paging file and mapp
 and executable, and the section is charged to the commit limit whole when it is made: about 64 MiB
 of commit charge per parallel session, beside the heap's (ADR-034 C.6). `--jit off` (or
 `MANYTALK_JIT=off`) makes no region, nor does a session under either Level 0 form; a smaller `MANYTALK_JIT_CODE_BUDGET` makes a smaller one, at
-the price of more flushes. The code
+the price of more code run interpreted. The code
 lives in one region per process (C.1), shared by the workers — a method is compiled once, by the
 first worker that runs it (A.3) —, under a code budget: **`MANYTALK_JIT_CODE_BUDGET`**, a size
 with `K`, `M` or `G` (powers of 1024) from `16K` to `1G`, `64M` by default (A.4; another value is
 reported on standard error and ignored). Once the budget or the region's table is full, the region
-is flushed whole in a world stop and methods compile afresh as they run; a small budget is the
-flush's test. `MANYTALK_JIT_STRESS=exit`, a test setting, makes every entry point of compiled code
+compiles nothing more — its code runs on, and what it does not hold runs interpreted — until the
+steps the workers have run since its last flush reach sixteen for each byte of its code (the
+payback rule, slice WS-K80): then it is flushed whole in a world stop and methods compile afresh as
+they run. `MANYTALK_JIT_STRESS=exit`, a test setting, makes every entry point of compiled code
 — every poll and every continuation after a send among them — exit once before it runs (B.1's
-exit stress). `MANYTALK_JIT_STATS` names a file (or `1` or `stderr`) to which the command appends,
+exit stress), and flushes a full region at once; a small budget under it is the flush's test. `MANYTALK_JIT_STATS` names a file (or `1` or `stderr`) to which the command appends,
 as it returns, one line of the JIT's counts — methods compiled and refused, entries, the sends
 made through the interpreter, inline caches filled, flushes, since slice WS-J3b1 the methods
 compiled for attempts, the entries into their code and their stores made through the runtime
-(`attempt_compiled`, `attempt_entries`, `helper_stores`),
+(`attempt_compiled`, `attempt_entries`, `helper_stores`), since slice WS-K80 the steps counted
+(`steps`), the lookups and compilations a full region deferred (`deferred`), the largest
+inline-cache array of one worker in bytes (`ic_bytes`) and the code budget (`budget`),
 exits by cause and, since slice WS-J1c, the collections `MANYTALK_GC_STRESS` forced
 (`jit-stats: <the command line>: compiled=… attempt_entries=… exit_step_return=… gc_stress=…`)
 —, a reading beside the measurements (ADR-036 E.5) and what

@@ -163,8 +163,9 @@ pub fn report_from_env(label: &str) {
 }
 
 /// The frame code field's index for a method the table holds no entry for now (the table full or
-/// flushing): the look finds the frame stamped and goes on interpreted at once, until the flush
-/// count moves.
+/// flushing) or — since slice WS-K80 — no code for (refused, or left uncompiled while the region
+/// waits for its payback): the look finds the frame stamped and goes on interpreted at once, until
+/// the flush count moves and the stamp goes stale with every other.
 const NO_ENTRY: u32 = u32::MAX;
 
 /// The entries the code table's first weak array holds (two slots each).
@@ -186,7 +187,12 @@ impl Interpreter {
         };
         // B.6: a quantum's start synchronises with the code published since.
         jit.quantum();
+        let budget = *left;
         let step = self.run_compiled::<M>(&mut jit, heap, process, left);
+        // The payback rule's clock (ADR-036 A.4 as amended by slice WS-K80): the steps the
+        // quantum's budget spent, compiled and interpreted, counted once a quantum — the
+        // interpreter's step loop counts nothing more —, the region's count added to every 64K.
+        jit.count_steps(u64::from(budget.saturating_sub(*left)));
         if COLLECT.load(Ordering::Relaxed) {
             let stats = jit.take_stats();
             TOTALS
@@ -363,13 +369,21 @@ impl Interpreter {
         if idx == NO_ENTRY {
             return None;
         }
-        match jit.mirror(idx) {
-            Mirror::Compiled => {}
-            Mirror::Refused => return None,
+        let compiled = match jit.mirror(idx) {
+            Mirror::Compiled => true,
+            Mirror::Refused => false,
             Mirror::Uncompiled => {
                 let code = process.frames[fi].code;
-                self.jit_compile(jit, heap, idx, code);
+                self.jit_compile(jit, heap, idx, code)
             }
+        };
+        if !compiled {
+            // Slice WS-K80: a method refused, or left uncompiled while the region waits for its
+            // payback, runs interpreted for the rest of the activation — the frame stamped "no
+            // entry", so that its turns look nothing up —, until the flush count moves: the stamp
+            // then goes stale with every other, and the next turn looks the method up afresh.
+            process.frames[fi].jit_index = NO_ENTRY;
+            return None;
         }
         jit.entry(idx, process.frames[fi].pc, resume)
     }
@@ -484,8 +498,9 @@ impl Interpreter {
     }
 
     /// Compiles entry `idx`, `code`: its bytecodes, temporaries, arguments and literals as the
-    /// interpreter's activation reads them; refused for good where they cannot be read.
-    fn jit_compile(&mut self, jit: &mut Jit, heap: &Heap, idx: u32, code: Oop) {
+    /// interpreter's activation reads them; refused for good where they cannot be read. Whether
+    /// this worker now holds its code.
+    fn jit_compile(&mut self, jit: &mut Jit, heap: &Heap, idx: u32, code: Oop) -> bool {
         let bytecodes = rt_slot(heap, code, method::BYTECODES);
         let bytes = bytecodes.and_then(|b| rt_bytes(heap, b));
         // `activate_method`'s and `activate_block`'s reading of the counts (the slots are the
@@ -502,9 +517,12 @@ impl Interpreter {
                     num_args,
                     literals: heap.len(code).saturating_sub(method::LITERALS_START),
                 };
-                let _ = jit.compile(idx, &info);
+                jit.compile(idx, &info).is_ok()
             }
-            _ => jit.refuse(idx),
+            _ => {
+                jit.refuse(idx);
+                false
+            }
         }
     }
 }

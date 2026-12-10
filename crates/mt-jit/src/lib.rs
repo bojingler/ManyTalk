@@ -37,6 +37,15 @@
 //!   count advanced — every frame's code field and every worker's caches go stale —, the code's
 //!   space taken back once no worker executes compiled code.
 //!
+//! **What slice WS-K80 adds** (the size audit's F9): the payback rule. A full region is flushed
+//! at once only when the JIT's quanta ran [`PAYBACK_STEPS_PER_BYTE`] steps for every byte of code
+//! compiled since the last flush; until then it compiles nothing more — its code runs on, every
+//! method without code runs interpreted, the workers noting what they found absent or refused so
+//! that no step takes the table's lock —, so that a working set past the budget no longer
+//! recompiles everything at each pass. Under the exit stress the region flushes at once, as
+//! before. The workers count their quanta's steps and add them to the region's count in batches
+//! ([`Jit::count_steps`]); compiled code is unchanged.
+//!
 //! **What slice WS-J2a adds** (F's J2, its first part): the x86-64 half — the encoder ([`x64`],
 //! its golden encodings and listing checked against the system's assembler), the templates for
 //! Microsoft's x64 convention on the analysis both architectures share (an x86-64 build compiles
@@ -184,6 +193,21 @@ pub const MAX_BUDGET: usize = 1 << 30;
 const PREFIX: usize = 4096;
 /// The inline caches' sites a table numbers before it asks for a flush.
 const MAX_SITES: u32 = 1 << 22;
+/// The payback rule (ADR-036 A.4 as amended by slice WS-K80): a full region is flushed once the
+/// JIT's quanta ran this many steps per byte of the code compiled since the last flush; until
+/// then it compiles nothing more, its code running on and every other method interpreted.
+/// Compiling costs about 1.2 ns a byte of code (the suite's 131 MB in 160 ms, the round robin's
+/// 591 MB in 677 ms, ADR-036's notes of the slice) and a compiled step at least about 0.7 ns, so
+/// sixteen steps a byte keep the compilations that follow a flush below an eighth of the time the
+/// code ran for.
+pub const PAYBACK_STEPS_PER_BYTE: u64 = 16;
+/// The steps a worker counts before it adds them to its region's count (one atomic addition per
+/// this many steps, never on compiled code's path).
+const STEP_BATCH: u64 = 1 << 16;
+/// A worker's note in its own index (slice WS-K80): the table held no entry of the hash while the
+/// region waited for its payback, so the method runs interpreted without the table's lock until
+/// the flush count moves.
+const ABSENT: u32 = u32::MAX - 1;
 
 /// The receiver's key of an immediate in the inline caches: this bit with its tag (no class
 /// index reaches it: `ClassIndex::MAX` is 24 bits).
@@ -266,6 +290,17 @@ pub struct Region {
     /// The publications so far (B.6's generation).
     generation: AtomicU64,
     flush_wanted: AtomicBool,
+    /// The region or its table is full (A.4): nothing more is compiled until the flush, which the
+    /// payback rule times ([`PAYBACK_STEPS_PER_BYTE`]; slice WS-K80). Written under the table's
+    /// lock.
+    full: AtomicBool,
+    /// The steps the workers' JIT quanta ran, added in batches ([`Jit::count_steps`]).
+    steps: AtomicU64,
+    /// The step count at which a full region is flushed: `u64::MAX` while it is not full.
+    /// Written under the table's lock.
+    payback: AtomicU64,
+    /// `steps` at the last flush (or when the region was made). Written under the table's lock.
+    steps_at_flush: AtomicU64,
     flushes: AtomicU64,
     max_entries: usize,
     stress: bool,
@@ -549,6 +584,10 @@ impl Region {
             flush: AtomicU32::new(next_flush_count()),
             generation: AtomicU64::new(0),
             flush_wanted: AtomicBool::new(false),
+            full: AtomicBool::new(false),
+            steps: AtomicU64::new(0),
+            payback: AtomicU64::new(u64::MAX),
+            steps_at_flush: AtomicU64::new(0),
             flushes: AtomicU64::new(0),
             max_entries: (budget / 256).max(64),
             stress,
@@ -586,9 +625,71 @@ impl Region {
         lock(&self.table).entries.len()
     }
 
-    /// Whether the region or its table is full and asks for a flush (A.4).
+    /// Whether the region asks for its flush (A.4): it is full and, since slice WS-K80, its code
+    /// has paid for itself ([`PAYBACK_STEPS_PER_BYTE`]) — at once under the exit stress.
     pub fn flush_wanted(&self) -> bool {
         self.flush_wanted.load(Ordering::Relaxed)
+    }
+
+    /// Whether the region or its table is full (A.4): nothing more is compiled until the flush,
+    /// which waits for the payback rule (slice WS-K80).
+    pub fn full(&self) -> bool {
+        self.full.load(Ordering::Acquire)
+    }
+
+    /// The steps the workers' JIT quanta reported so far ([`Jit::count_steps`], in batches).
+    pub fn steps(&self) -> u64 {
+        self.steps.load(Ordering::Relaxed)
+    }
+
+    /// The step count at which the full region is flushed (the payback rule, slice WS-K80):
+    /// `None` while it is not full.
+    pub fn payback(&self) -> Option<u64> {
+        let at = self.payback.load(Ordering::Relaxed);
+        (at != u64::MAX).then_some(at)
+    }
+
+    /// Marks the region full (A.4), under the table's lock (`_table`): the step count at which it
+    /// is flushed fixed — the steps at the last flush and [`PAYBACK_STEPS_PER_BYTE`] for every byte
+    /// of code compiled since, none under the exit stress, whose region flushes at once as before
+    /// slice WS-K80 (`scripts/check.sh`'s stress lane counts its flushes) —, the flush asked for
+    /// when the steps are there already.
+    fn mark_full(&self, _table: &mut Table) {
+        if !self.full.load(Ordering::Relaxed) {
+            let bytes = lock(&self.code).published().saturating_sub(self.prefix) as u64;
+            let owed = if self.stress {
+                0
+            } else {
+                bytes.saturating_mul(PAYBACK_STEPS_PER_BYTE)
+            };
+            let at = self
+                .steps_at_flush
+                .load(Ordering::Relaxed)
+                .saturating_add(owed);
+            self.payback.store(at, Ordering::Relaxed);
+            self.full.store(true, Ordering::Release);
+        }
+        self.check_payback();
+    }
+
+    /// Asks for the flush when the region is full and its steps reached the payback (under the
+    /// table's lock, which every writer of `full` and `payback` holds).
+    fn check_payback(&self) {
+        if self.full.load(Ordering::Relaxed)
+            && self.steps.load(Ordering::Relaxed) >= self.payback.load(Ordering::Relaxed)
+        {
+            self.flush_wanted.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Adds `steps` a worker's JIT quanta ran to the region's count (slice WS-K80): one atomic
+    /// addition, and the payback's test under the table's lock while the region is full.
+    fn add_steps(&self, steps: u64) {
+        self.steps.fetch_add(steps, Ordering::Relaxed);
+        if self.full.load(Ordering::Relaxed) {
+            let _table = lock(&self.table);
+            self.check_payback();
+        }
     }
 
     /// Flushes the region whole (A.4): the code table emptied, the flush count advanced — every
@@ -596,6 +697,7 @@ impl Region {
     /// code's space taken back once no worker executes compiled code: at once when called in a
     /// world stop, as `mt-interp` calls it, else at the first compilation that finds no worker in
     /// compiled code. The runtime empties its half of the table (the methods it holds weakly).
+    /// Since slice WS-K80 the region is no longer full, and its payback counts from here.
     pub fn flush(&self) {
         let mut table = lock(&self.table);
         table.entries.clear();
@@ -604,6 +706,10 @@ impl Region {
         table.rewind_pending = true;
         self.flush.store(next_flush_count(), Ordering::SeqCst);
         self.flush_wanted.store(false, Ordering::Relaxed);
+        self.payback.store(u64::MAX, Ordering::Relaxed);
+        self.full.store(false, Ordering::Release);
+        self.steps_at_flush
+            .store(self.steps.load(Ordering::Relaxed), Ordering::Relaxed);
         self.flushes.fetch_add(1, Ordering::Relaxed);
         self.try_rewind(&mut table);
     }
@@ -879,6 +985,17 @@ pub struct Stats {
     pub mirrored: u64,
     /// The region's flushes this worker made.
     pub flushes: u64,
+    /// The steps this worker's JIT quanta ran, compiled and interpreted (slice WS-K80: the
+    /// payback rule's count, taken from the quanta's budgets).
+    pub steps: u64,
+    /// Methods and blocks left interpreted because the region was full and waited for its
+    /// payback (slice WS-K80): lookups that found no entry, compilations not made.
+    pub deferred: u64,
+    /// The largest inline-cache array of a worker, in bytes (sites × 32; slice WS-K80): merged by
+    /// the maximum, not the sum.
+    pub ic_bytes: u64,
+    /// The region's code budget, in bytes (slice WS-K80): merged by the maximum.
+    pub budget: u64,
 }
 
 impl Stats {
@@ -903,6 +1020,10 @@ impl Stats {
         self.ic_fills += other.ic_fills;
         self.mirrored += other.mirrored;
         self.flushes += other.flushes;
+        self.steps += other.steps;
+        self.deferred += other.deferred;
+        self.ic_bytes = self.ic_bytes.max(other.ic_bytes);
+        self.budget = self.budget.max(other.budget);
     }
 
     /// The exits of every cause.
@@ -915,7 +1036,8 @@ impl Stats {
         let mut s = format!(
             "compiled={} refused={} bytecode_bytes={} code_bytes={} compile_ns={} entries={} \
              not_entered={} interpreted={} helper_sends={} entered={} ic_fills={} mirrored={} \
-             flushes={} attempt_compiled={} attempt_entries={} helper_stores={}",
+             flushes={} attempt_compiled={} attempt_entries={} helper_stores={} steps={} \
+             deferred={} ic_bytes={} budget={}",
             self.compiled,
             self.refused,
             self.bytecode_bytes,
@@ -932,6 +1054,10 @@ impl Stats {
             self.attempt_compiled,
             self.attempt_entries,
             self.helper_stores,
+            self.steps,
+            self.deferred,
+            self.ic_bytes,
+            self.budget,
         );
         for (name, n) in EXIT_NAMES.iter().zip(self.exits.iter()).skip(1) {
             s.push_str(&format!(" exit_{name}={n}"));
@@ -945,7 +1071,8 @@ impl Stats {
 pub enum Lookup {
     /// The entry's index.
     Found(u32),
-    /// The table is full or flushing: the method runs interpreted until the flush.
+    /// The table is full or flushing — since slice WS-K80 full until its payback —: the method
+    /// runs interpreted until the flush.
     Full,
     /// The runtime's half had no room for the new entry's method (its weak array grows first).
     NoRoom,
@@ -983,6 +1110,12 @@ pub struct Jit {
     thread: u64,
     executing: Arc<Executing>,
     stats: Stats,
+    /// Steps counted since the last addition to the region's count ([`Jit::count_steps`]).
+    steps_pending: u64,
+    /// The entries this worker found refused, or uncompiled while the region was full, one bit
+    /// an index (slice WS-K80): answered [`Mirror::Refused`] without the table's lock until the
+    /// flush count moves.
+    skip: Vec<u64>,
 }
 
 impl std::fmt::Debug for Jit {
@@ -1012,6 +1145,8 @@ impl Jit {
             thread: 0,
             executing,
             stats: Stats::default(),
+            steps_pending: 0,
+            skip: Vec::new(),
         }
     }
 
@@ -1049,7 +1184,11 @@ impl Jit {
     }
 
     /// Follows a flush of the region: the mirror, the continuations and the inline caches emptied
-    /// when the flush count moved (A.4: every worker's caches emptied).
+    /// when the flush count moved (A.4: every worker's caches emptied), and with them (slice
+    /// WS-K80) the notes of entries refused or deferred while the region waited for its payback —
+    /// its own index's `ABSENT` notes and the refused entries' bits —, so that a method refused
+    /// then compiles after the flush; frames stamped "no entry" under the old count go stale
+    /// with every other stamp.
     pub fn sync(&mut self) {
         let flush = self.region.flush_count();
         if flush != self.flush {
@@ -1057,8 +1196,38 @@ impl Jit {
             self.conts.clear();
             self.local = Default::default();
             self.ic.clear();
+            self.skip.clear();
             self.flush = flush;
         }
+    }
+
+    /// Counts `steps` a JIT quantum of this worker ran, compiled and interpreted (the quantum's
+    /// budget spent, slice WS-K80), adding them to the region's count every 65 536
+    /// steps (`STEP_BATCH`): the payback rule's clock ([`PAYBACK_STEPS_PER_BYTE`]).
+    pub fn count_steps(&mut self, steps: u64) {
+        self.stats.steps += steps;
+        self.stats.budget = self.region.budget as u64;
+        self.steps_pending += steps;
+        if self.steps_pending >= STEP_BATCH {
+            self.region
+                .add_steps(std::mem::take(&mut self.steps_pending));
+        }
+    }
+
+    /// Whether this worker noted entry `idx` refused or deferred under its flush count.
+    fn skipped(&self, idx: u32) -> bool {
+        self.skip
+            .get(idx as usize / 64)
+            .is_some_and(|w| w & (1 << (idx % 64)) != 0)
+    }
+
+    /// Notes entry `idx` refused or deferred under this worker's flush count.
+    fn note_skip(&mut self, idx: u32) {
+        let w = idx as usize / 64;
+        if self.skip.len() <= w {
+            self.skip.resize(w + 1, 0);
+        }
+        self.skip[w] |= 1 << (idx % 64);
     }
 
     /// A quantum's start (B.6): [`sync`](Self::sync), and an `isb` before the next jump into
@@ -1087,8 +1256,15 @@ impl Jit {
     ) -> Lookup {
         self.sync();
         let m = mode.index();
-        if let Some(idx) = self.local[m].find(hash, &is_it) {
+        if let Some(idx) = self.local[m].find(hash, &|i| i != ABSENT && is_it(i)) {
             return Lookup::Found(idx);
+        }
+        // A hash this worker found absent while the region waited for its payback (slice WS-K80)
+        // answers at once, without the table's lock, until the flush count moves; an entry of
+        // another method of the same hash is found above first.
+        if self.local[m].find(hash, &|i| i == ABSENT).is_some() {
+            self.stats.deferred += 1;
+            return Lookup::Full;
         }
         let region = Arc::clone(&self.region);
         let mut table = lock(&region.table);
@@ -1106,8 +1282,11 @@ impl Jit {
         if table.rewind_pending && !region.try_rewind(&mut table) {
             return Lookup::Full;
         }
-        if table.entries.len() >= region.max_entries {
-            region.flush_wanted.store(true, Ordering::Relaxed);
+        // Full, until the payback's flush (slice WS-K80): no entry added, the hash noted.
+        if region.full.load(Ordering::Relaxed) || table.entries.len() >= region.max_entries {
+            region.mark_full(&mut table);
+            self.local[m].insert(hash, ABSENT);
+            self.stats.deferred += 1;
             return Lookup::Full;
         }
         let Ok(idx) = u32::try_from(table.entries.len()) else {
@@ -1139,12 +1318,18 @@ impl Jit {
         if self.mirror.get(idx as usize).is_some_and(Option::is_some) {
             return Mirror::Compiled;
         }
+        // Refused, or deferred while the region waits for its payback (slice WS-K80): noted once
+        // under this flush count, answered without the table's lock.
+        if self.skipped(idx) {
+            return Mirror::Refused;
+        }
         let region = Arc::clone(&self.region);
         let table = lock(&region.table);
         if region.flush_count() != self.flush {
             return Mirror::Refused;
         }
         let state = table.entries.get(idx as usize).map(|e| e.state.clone());
+        let full = region.full.load(Ordering::Relaxed);
         drop(table);
         match state {
             Some(State::Compiled(record)) => {
@@ -1152,8 +1337,19 @@ impl Jit {
                 self.hold(idx, record);
                 Mirror::Compiled
             }
+            // Nothing is compiled while the region is full (slice WS-K80): the method runs
+            // interpreted until the flush.
+            Some(State::Uncompiled) if full => {
+                self.stats.deferred += 1;
+                self.note_skip(idx);
+                Mirror::Refused
+            }
             Some(State::Uncompiled) => Mirror::Uncompiled,
-            Some(State::Refused) | None => Mirror::Refused,
+            Some(State::Refused) => {
+                self.note_skip(idx);
+                Mirror::Refused
+            }
+            None => Mirror::Refused,
         }
     }
 
@@ -1173,6 +1369,10 @@ impl Jit {
         let sites = record.sites as usize + record.conts.len();
         if self.ic.len() < sites {
             self.ic.resize(sites, IcEntry::EMPTY);
+            self.stats.ic_bytes = self
+                .stats
+                .ic_bytes
+                .max((sites * std::mem::size_of::<IcEntry>()) as u64);
         }
         if record.generation > self.synced {
             self.synced = record.generation;
@@ -1199,7 +1399,8 @@ impl Jit {
     /// Compiles entry `idx` from `info` (A.4: at its first activation), under the table's lock,
     /// unless another worker did meanwhile: `Ok` once this worker mirrors its code. `Err` when its
     /// bytecodes cannot be compiled (the entry refused for good) or the region is full or still
-    /// flushing (the entry left uncompiled, a flush asked for).
+    /// flushing (the entry left uncompiled; since slice WS-K80 the region marked full, its flush
+    /// asked for once its code paid for itself, [`PAYBACK_STEPS_PER_BYTE`]).
     pub fn compile(&mut self, idx: u32, info: &MethodInfo<'_>) -> Result<(), CompileError> {
         let region = Arc::clone(&self.region);
         let mut table = lock(&region.table);
@@ -1221,6 +1422,14 @@ impl Jit {
             Some((State::Uncompiled, mode)) => mode,
         };
         if table.rewind_pending && !region.try_rewind(&mut table) {
+            return Err(CompileError::RegionFull);
+        }
+        // Full, until the payback's flush (slice WS-K80): refused before any work, the entry
+        // noted so that this worker asks no more until the flush count moves.
+        if region.full.load(Ordering::Relaxed) {
+            drop(table);
+            self.stats.deferred += 1;
+            self.note_skip(idx);
             return Err(CompileError::RegionFull);
         }
         let started = std::time::Instant::now();
@@ -1245,7 +1454,9 @@ impl Jit {
         };
         let nsites = u32::try_from(out.conts.len()).unwrap_or(u32::MAX);
         let Some(end) = sites.checked_add(nsites).filter(|&end| end <= MAX_SITES) else {
-            region.flush_wanted.store(true, Ordering::Relaxed);
+            region.mark_full(&mut table);
+            self.stats.deferred += 1;
+            self.note_skip(idx);
             return Err(CompileError::RegionFull);
         };
         // Code larger than the whole budget would ask for a flush at every look: refused for good.
@@ -1255,7 +1466,9 @@ impl Jit {
             return Err(CompileError::RegionFull);
         }
         let Some(base) = region.append(&out.bytes) else {
-            region.flush_wanted.store(true, Ordering::Relaxed);
+            region.mark_full(&mut table);
+            self.stats.deferred += 1;
+            self.note_skip(idx);
             return Err(CompileError::RegionFull);
         };
         let generation = region.generation.fetch_add(1, Ordering::AcqRel) + 1;

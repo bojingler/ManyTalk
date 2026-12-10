@@ -250,6 +250,42 @@ checked against the flush count. *Test* (J1): the suite under a small budget
 (`MANYTALK_JIT_CODE_BUDGET`), flushing many times, its outcomes the reference executor's. The spike
 compiles every method of its subset at its first activation.
 
+- *Amended by slice WS-K80* (the code budget at size; the size-sensitivity audit's F9): **a full
+  region is flushed only once its code has paid for itself** (the payback rule). A working set
+  whose code exceeds the budget, called in a cycle, defeated the flush of the whole region — every
+  pass compiled everything again, the JIT slower than the interpreter (the audit's round robin,
+  section 6); a partial flush (oldest or coldest first) would not help, since no replacement
+  policy hits in a cyclic working set larger than the cache. When the budget, the table's
+  entries (budget / 256) or the sites (2^22) are full, the region is marked *full* and compiles
+  nothing more: a lookup of a method the table does not hold answers full without adding an entry
+  (the worker notes the hash absent in its own index), an entry not yet compiled is refused before
+  any work (the worker notes it in a bitset), and the frame's code field is stamped "no entry"
+  under the current flush count (B.10), so the method runs interpreted. The code compiled runs on:
+  every worker finds, mirrors and enters what the table holds. The flush is asked for once the
+  steps every worker has run since the last flush reach `PAYBACK_STEPS_PER_BYTE` (16) times the
+  bytes of code compiled since then; the next turn of `run_jit` then flushes in a stop as above.
+  Sixteen steps a byte bound the compilation's share of a cycle: compiling takes about 1.2 ns a
+  byte of code (the suite: 160 to 200 ms for 131 to 134 MB), and sixteen steps take at least about
+  20 ns compiled (compiled code runs about ten times the interpreter's steps a µs, B.3's amendment
+  by WS-J6, and the interpreter takes 12 to 30 ns a step, the table of WS-J0A's readings above),
+  so a cycle spends at most about 6 % of its time compiling, and far less where its steps run
+  interpreted. The notes, the bitset and the stamps go stale when the flush count moves: a worker's
+  `sync` clears its notes and bits, and a frame's stamp no longer matches the count, so the next
+  turn looks the method up afresh and compiles it. *The steps* are the step budget's: `run_jit`
+  adds each quantum's budget spent to its worker's count, the interpreter's step loop counting
+  nothing more, and the worker adds its count to the region's every 65 536 steps (`STEP_BATCH`).
+  *Determinism*: whether and when a method compiles now depends on the steps of every worker,
+  as it already depended on which worker ran a method first and on the flush's stop; the
+  reference executor never compiles (B.8), so no seeded run and no oracle moves. *Under the exit
+  stress* (B.1) a full region is flushed at once, as before: the stress is the flush's test, and
+  `scripts/check.sh`'s stress lane, at a 1M budget, counts its flushes. *Test*: a region at the
+  smallest budget filled — nothing added or compiled while full, the code mirrored and entered by
+  another worker, the flush asked for one step past the payback and not before, the methods
+  refused meanwhile compiled after it, a stamp stale (`mt-jit`'s tests); the doits under the
+  smallest budget with fewer flushes than the stress's; 200 blocks called round robin, each
+  compiled once at most where the stress recompiles them every pass; a method deferred while the
+  region waits runs compiled after the payback's flush (`mt-interp`'s `tests/jit.rs`).
+
 **A.5 What T1 compiles, instruction by instruction** (`mt-bytecode`'s `Instruction`; J1's set).
 
 | Instruction | Compiled form | Exits to the interpreter on |

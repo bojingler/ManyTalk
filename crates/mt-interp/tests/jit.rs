@@ -721,8 +721,10 @@ fn a_level0_session_runs_no_compiled_code() {
     mt_interp::jit::collect_stats(false);
 }
 
-/// A.4: the doits under the smallest code budget, the region flushed many times (in a world stop,
-/// at a turn of `run_jit`), answer as the interpreter.
+/// A.4: the doits under the smallest code budget answer as the interpreter — under the exit
+/// stress with the region flushed many times (in a world stop, at a turn of `run_jit`), at once
+/// whenever it is full; with the JIT on alone (slice WS-K80) with the region full and waiting
+/// for its payback, what it cannot compile run interpreted, its flushes fewer.
 #[test]
 fn the_doits_answer_as_the_interpreter_under_a_small_code_budget() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
@@ -740,9 +742,103 @@ fn the_doits_answer_as_the_interpreter_under_a_small_code_budget() {
     let small = run(JIT_ON, mt_jit::MIN_BUDGET);
     let t = mt_interp::jit::take_totals();
     assert_eq!(small, off, "a small budget");
-    assert!(t.flushes > 5, "the region flushed: {t:?}");
+    assert!(t.deferred > 0, "the region filled and waited: {t:?}");
     let stressed = run(JIT_STRESS, mt_jit::MIN_BUDGET);
+    let s = mt_interp::jit::take_totals();
     assert_eq!(stressed, off, "a small budget under the exit stress");
+    assert!(s.flushes > 5, "the region flushed: {s:?}");
+    assert!(
+        t.flushes < s.flushes && t.compiled < s.compiled,
+        "the payback rule flushed and compiled less than the stress's immediate flush: {t:?} \
+         against {s:?}"
+    );
+    mt_interp::jit::collect_stats(false);
+}
+
+/// A doit that calls each of `blocks` distinct blocks once a pass, `passes` passes (the size
+/// audit's round robin in small: slice WS-K80), and its answer.
+fn round_robin(blocks: usize, passes: usize) -> (String, String) {
+    let mut doit = format!("| blocks var s | blocks := Array new: {blocks}. ");
+    for k in 1..=blocks {
+        doit.push_str(&format!("blocks at: {k} put: [ :x | x + {k} ]. "));
+    }
+    doit.push_str(&format!(
+        "s := 0. 1 to: {passes} do: [ :pass | blocks do: [ :b | s := b value: s ] ]. s"
+    ));
+    let answer = passes * blocks * (blocks + 1) / 2;
+    (doit, answer.to_string())
+}
+
+/// The payback rule's forcing test (ADR-036 A.4 as amended by slice WS-K80; the size audit's F9),
+/// whatever the image's size: a working set past the smallest budget — 200 blocks of a few
+/// hundred bytes of code each against 16K — called round robin is not recompiled at every pass.
+/// Under the exit stress, whose region flushes at once, every pass compiles every block again;
+/// with the JIT on the region fills once and waits for its payback, the blocks it holds running
+/// compiled and the others interpreted; the answers are the interpreter's. (Many workers: the
+/// suite under `MANYTALK_JIT_CODE_BUDGET=16K` and `--parallel`, ADR-036's notes of the slice.)
+#[test]
+fn a_working_set_past_the_budget_is_not_recompiled_at_every_pass() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let (doit, answer) = round_robin(200, 20);
+    let run = |setting| {
+        let mut session =
+            open_with_budget(Mode::Parallel { workers: 1 }, setting, mt_jit::MIN_BUDGET);
+        session.eval(&doit)
+    };
+    assert_eq!(run(JIT_OFF), answer, "the interpreter");
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    assert_eq!(run(JIT_STRESS), answer, "the exit stress");
+    let s = mt_interp::jit::take_totals();
+    assert!(
+        s.compiled >= 200 * 20 / 2,
+        "the stress's region recompiles the blocks at every pass: {s:?}"
+    );
+    assert_eq!(run(JIT_ON), answer, "the JIT on");
+    let t = mt_interp::jit::take_totals();
+    assert!(
+        t.compiled < 200 && t.flushes <= 1 && t.deferred > 0 && t.entries > 0,
+        "each block compiled once at most, the rest deferred: {t:?}"
+    );
+    mt_interp::jit::collect_stats(false);
+}
+
+/// The way back after the payback's flush (slice WS-K80): a method left uncompiled while the
+/// region waited — its frames stamped "no entry" under the old flush count — is looked up afresh
+/// once the flush moved the count, and runs compiled. The region filled by one doit, a second
+/// doit's loop runs interpreted (its method and block deferred) until its steps pay for the
+/// region's code, then compiled after the flush.
+#[test]
+fn a_method_deferred_while_the_region_waits_runs_compiled_after_the_flush() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let mut session = open_with_budget(Mode::Parallel { workers: 1 }, JIT_ON, mt_jit::MIN_BUDGET);
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    let (fill, answer) = round_robin(200, 1);
+    assert_eq!(session.eval(&fill), answer);
+    let region = Arc::clone(session.interp.world.jit_region().expect("the region"));
+    assert!(region.full(), "the region filled");
+    let filled = mt_interp::jit::take_totals();
+    assert_eq!(filled.flushes, 0, "not paid for yet: {filled:?}");
+    // Long enough to pay for 16K: sixteen steps a byte, about 262 000 steps.
+    let doit =
+        "| b var x | x := 0. b := [ :k | k + 1 ]. 1 to: 200000 do: [ :i | x := b value: x ]. x";
+    assert_eq!(session.eval(doit), "200000");
+    let t = mt_interp::jit::take_totals();
+    assert!(
+        t.deferred > 0 && t.flushes >= 1,
+        "deferred, then flushed once paid for: {t:?}"
+    );
+    assert!(
+        t.compiled >= 1 && t.entries >= 1 && t.ic_fills + t.entered >= 1,
+        "the deferred loop and block compiled and ran after the flush: {t:?}"
+    );
     mt_interp::jit::collect_stats(false);
 }
 

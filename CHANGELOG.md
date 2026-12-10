@@ -7,6 +7,21 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- **A full JIT code region waits for its code to pay for itself before it is flushed** (slice
+  WS-K80; the size audit's F9; ADR-036 A.4 as amended). A working set whose compiled code exceeds
+  the code budget, called in a cycle, was compiled again at every pass, each full region flushed
+  whole: the audit's round robin over 300 000 methods compiled 900 164 times in three passes, the
+  JIT slower than the interpreter. A full region now compiles nothing more — its code runs on, and
+  what it does not hold runs interpreted — until the steps the workers have run since its last
+  flush reach sixteen for each byte of its code; then it is flushed whole as before. The round
+  robin then compiles 102 040 methods and blocks once, with no flush. Under
+  `MANYTALK_JIT_STRESS=exit` a full region is flushed at once, as before. `MANYTALK_JIT_STATS`'
+  line gains the steps counted (`steps`), the lookups and compilations a full region deferred
+  (`deferred`), one worker's largest inline-cache array in bytes (`ic_bytes`) and the code budget
+  (`budget`).
+
 ### Fixed
 
 - **Two tests that failed now and then, found by 0.8.1's release gate.** `browser_check.py --attempts`'

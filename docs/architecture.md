@@ -223,8 +223,12 @@ Inside a transaction's attempt, the scaled quantum runs as 8 sub-quanta of 1 024
   table's lock, with an `isb` (`cpuid` on x86-64) before a worker's first jump into code of a
   newer generation (ADR-015's H11).
 - **Weakness and flush.** The table holds its methods weakly (the world's weak array). Once the
-  code budget (`MANYTALK_JIT_CODE_BUDGET`) or the table is full, the region is flushed whole in a
-  world stop.
+  code budget (`MANYTALK_JIT_CODE_BUDGET`) or the table is full, the region compiles nothing more
+  and its code runs on, what it does not hold interpreted, until the workers' steps since the last
+  flush reach 16 a byte of its code (the payback rule, WS-K80; ADR-036 A.4); then it is flushed
+  whole in a world stop. A working set past the budget, called in a cycle, so compiles once in
+  every payback period instead of at every pass. Under the exit stress a full region is flushed at
+  once.
 
 #### The oracle and the gates
 

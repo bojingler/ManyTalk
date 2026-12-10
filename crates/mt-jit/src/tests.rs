@@ -1363,6 +1363,152 @@ mod running {
         assert_eq!(b.flush_count(), region.flush_count());
     }
 
+    /// A method of `sends` sends of its literal 0 without arguments, each answer popped: a few
+    /// hundred bytes of code a send, so that a small budget fills after a few methods.
+    fn sending(sends: usize) -> Vec<u8> {
+        let mut code = Vec::new();
+        for _ in 0..sends {
+            Instruction::PushNil.encode(&mut code);
+            Instruction::Send {
+                selector: 0,
+                arity: 0,
+            }
+            .encode(&mut code);
+            Instruction::Pop.encode(&mut code);
+        }
+        Instruction::PushNil.encode(&mut code);
+        Instruction::ReturnMethod.encode(&mut code);
+        code
+    }
+
+    /// Entries of the hashes 1, 2, … compiled from `info` until a compilation finds the region
+    /// full: the `(hash, index)` pairs compiled, and the pair whose compilation found it full.
+    fn fill(jit: &mut Jit, info: &MethodInfo<'_>) -> (Vec<(u32, u32)>, (u32, u32)) {
+        let mut compiled = Vec::new();
+        for hash in 1.. {
+            let idx = add(jit, hash);
+            match jit.compile(idx, info) {
+                Ok(()) => compiled.push((hash, idx)),
+                Err(crate::CompileError::RegionFull) => return (compiled, (hash, idx)),
+                Err(e) => panic!("{e:?}"),
+            }
+        }
+        unreachable!("the region never filled")
+    }
+
+    /// The payback rule (ADR-036 A.4 as amended by slice WS-K80; the size audit's F9), forced by
+    /// the smallest budget whatever the image: a full region compiles nothing more — no entry
+    /// added, the entry that found it full refused before any work, a hash found absent noted —
+    /// while its code runs on (another worker mirrors it), and asks for its flush only once the
+    /// workers' steps reach sixteen a byte of its code; after the flush the region is no longer
+    /// full, a frame stamped "no entry" under the old count is stale, and the methods refused
+    /// meanwhile compile.
+    #[test]
+    fn a_full_region_waits_for_its_payback_then_compiles_what_it_refused() {
+        use crate::{CompileError, MIN_BUDGET, Mirror, PAYBACK_STEPS_PER_BYTE, PREFIX, STEP_BATCH};
+        let region = Region::new(MIN_BUDGET, false).expect("a code region");
+        let mut a = Jit::new(std::sync::Arc::clone(&region));
+        let code = sending(4);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 1,
+        };
+        let (compiled, (late_hash, late)) = fill(&mut a, &info);
+        assert!(
+            compiled.len() > 2,
+            "a few methods fill 16K: {}",
+            compiled.len()
+        );
+        assert!(region.full(), "the region is full");
+        let bytes = (region.used() - PREFIX) as u64;
+        assert_eq!(
+            region.payback(),
+            Some(PAYBACK_STEPS_PER_BYTE * bytes),
+            "sixteen steps a byte of its code since the region was made"
+        );
+        assert!(!region.flush_wanted(), "the code has not paid for itself");
+        // Nothing more is compiled: no entry added, and a hash found absent answers again
+        // without an entry (the worker's note).
+        let entries = region.entries();
+        let absent = late_hash + 1;
+        for _ in 0..2 {
+            assert_eq!(
+                a.find_or_add(absent, CodeMode::Plain, |_| false, |_| true),
+                Lookup::Full
+            );
+        }
+        assert_eq!(region.entries(), entries, "no entry added while full");
+        let spent = a.stats().compile_ns;
+        assert_eq!(a.compile(late, &info), Err(CompileError::RegionFull));
+        assert_eq!(a.stats().compile_ns, spent, "refused before any work");
+        assert_eq!(a.mirror(late), Mirror::Refused);
+        assert!(a.stats().deferred >= 3, "{:?}", a.stats());
+        // The code runs on: another worker finds and mirrors a compiled method.
+        let mut b = Jit::new(std::sync::Arc::clone(&region));
+        let (hash, idx) = compiled[0];
+        assert_eq!(find_in(&mut b, hash, CodeMode::Plain), idx);
+        assert_eq!(b.mirror(idx), Mirror::Compiled);
+        assert!(b.entry(idx, 0, false).is_some(), "its entry point answers");
+        // The steps: one short of the payback asks for nothing, the next batch for the flush.
+        let owed = region.payback().unwrap();
+        a.count_steps(owed - 1);
+        assert_eq!(
+            region.steps(),
+            owed - 1,
+            "a batch added at once past 64K steps"
+        );
+        assert!(!region.flush_wanted(), "one step short");
+        b.count_steps(STEP_BATCH);
+        assert!(region.flush_wanted(), "paid for: the flush asked for");
+        // A frame of a method refused meanwhile, stamped "no entry" (`mt-interp`'s `NO_ENTRY`).
+        let mut frame = Frame::new(FrameKind::Method, Oop::NULL, 0, 0, Oop::NULL);
+        frame.jit_index = u32::MAX;
+        frame.jit_flush = a.stamp(CodeMode::Plain);
+        assert_eq!(a.current(&frame, CodeMode::Plain), Some(u32::MAX));
+        a.flush();
+        assert!(!region.full() && !region.flush_wanted() && region.payback().is_none());
+        assert_eq!(
+            a.current(&frame, CodeMode::Plain),
+            None,
+            "the stamp went stale: the next turn looks the method up afresh"
+        );
+        // The methods refused while the region waited compile now: the one that found it full,
+        // and the one the worker had noted absent.
+        for hash in [late_hash, absent] {
+            let idx = add(&mut a, hash);
+            a.compile(idx, &info).expect("compiled after the flush");
+            assert!(a.entry(idx, 0, false).is_some());
+        }
+        b.sync();
+        assert_eq!(
+            b.flush_count(),
+            region.flush_count(),
+            "b followed the flush"
+        );
+    }
+
+    /// Under the exit stress (`MANYTALK_JIT_STRESS=exit`) a full region asks for its flush at
+    /// once, as before slice WS-K80: the stress is the flush's test, and `scripts/check.sh`'s
+    /// stress lane counts its flushes under a 1M budget.
+    #[test]
+    fn under_the_exit_stress_a_full_region_flushes_at_once() {
+        let region = Region::new(crate::MIN_BUDGET, true).expect("a code region");
+        let mut jit = Jit::new(std::sync::Arc::clone(&region));
+        let code = sending(4);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 1,
+        };
+        let _ = fill(&mut jit, &info);
+        assert!(region.full());
+        assert_eq!(region.payback(), Some(0), "nothing owed");
+        assert!(region.flush_wanted(), "the flush asked for at once");
+    }
+
     /// A send that ends the run (the review of 038eee19, its test ported): the runtime keeps the
     /// step, and another worker's flush happens while this one waits inside the helper.
     struct EndingSender {
