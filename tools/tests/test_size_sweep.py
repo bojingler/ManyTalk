@@ -298,7 +298,8 @@ class RunPointTest(unittest.TestCase):
 # under the salt in FAIL_BUILD exits 1), `run` answers, `test` writes a results file of two tests,
 # T>>a and T>>b. The plan file beside the stand-in says what each salt's runs do: "crash" exits
 # 134 before the suite writes its results, "fail" lists tests that fail in the suite, "alone"
-# tests that fail alone (a run with --filter).
+# tests that fail alone (a run with --filter), "partial" tests the suite leaves out of its results
+# while it still exits 1.
 STANDIN = r"""#!/usr/bin/env python3
 import json, sys
 from pathlib import Path
@@ -324,9 +325,11 @@ if mine.get("crash") and not alone:
 failing = mine.get("alone" if alone else "fail", [])
 tests = [t for t in ["T>>a", "T>>b"] if alone is None or alone in t]
 results = [{"test": t, "status": "failed" if t in failing else "passed",
-            "message": "differs" if t in failing else ""} for t in tests]
+            "message": "differs" if t in failing else ""} for t in tests
+           if alone or t not in mine.get("partial", [])]
 Path(opt("-o")).write_text(json.dumps({"results": results}))
-sys.exit(1 if any(r["status"] == "failed" for r in results) else 0)
+partial = not alone and mine.get("partial")
+sys.exit(1 if partial or any(r["status"] == "failed" for r in results) else 0)
 """
 
 
@@ -422,6 +425,19 @@ class StandInTest(unittest.TestCase):
             code, out = self.report(root)
             self.assertEqual(code, 1, out)
             self.assertIn("reruns.json does not hold this sweep's differences: not used", out)
+
+    def test_a_test_a_finished_leg_left_out_is_never_load(self) -> None:
+        """The re-check's residual: salt 1's leg exits 1 but leaves ``T>>b`` out of its results.
+        Alone ``T>>b`` passes under salt 1 and the default alike; it is ``missing``, not load,
+        and the sweep exits 1."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            code, out = self.sweep(root, {"1": {"partial": ["T>>b"]}}, "--rerun")
+            self.assertEqual(code, 1, out)
+            self.assertIn("Legs that failed as runs: 0", out)
+            self.assertIn("1 base suite-ref: T>>b passed -> absent; alone passed (baseline default "
+                          "base: passed): missing", out)
+            self.assertEqual(self.report(root)[0], 1)
 
     def test_leg_failures_name_every_kind(self) -> None:
         records = [

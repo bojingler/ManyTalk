@@ -551,7 +551,7 @@ difference: *load* when every run alone shows the default's outcome (a timeout b
 jobs, a knock-on), *reproduces alone* when the runs under the two salts differ (an order
 dependence or a runtime defect, which the message in `reruns.json` tells apart), *context* when
 they agree but not with the default's outcome (the test hangs on what ran before it in the
-sweep's session). A leg that fails as a run (its limit reached, an exit status other than 0 or
+sweep's session), *missing* when one of the two legs did not report the test at all. A leg that fails as a run (its limit reached, an exit status other than 0 or
 1, no results) and a point that ran no leg are failures of their own: their tests are absent, not
 moved, and are not rerun. The exit status is 0 when no outcome moved or every difference was load,
 and 1 on any other class or such a failure; `report build/salt-sweep` prints the table, the

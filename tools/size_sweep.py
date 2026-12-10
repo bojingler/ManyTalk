@@ -53,7 +53,8 @@ contains the test's runs beside it; only the named test's outcome is read. A dif
 other jobs, a knock-on); *reproduces alone* when the runs under its salt differ from the
 baseline's (an order dependence or a runtime defect, which its message tells apart); *context*
 when they agree with each other but not with the baseline's outcome (the outcome hangs on what
-ran before it in the sweep's session). Every class but load fails the sweep.
+ran before it in the sweep's session); *missing* when one of the two legs, though it ran to its
+end, did not report the test at all. Every class but load fails the sweep.
 
 A leg that fails as a run — its wall limit (``--leg-limit``) reached, an exit status other than 0
 or 1, no outcome in its results file — and a point that ran no leg (its build failed, it raised,
@@ -594,7 +595,8 @@ def classify(here_alone: list, base_alone: list, baseline: str) -> str:
       test's outcome hangs on what ran before it in the sweep's session, or on chance;
     - ``not run alone``: a run alone read no outcome of the test.
 
-    Every class but ``load`` fails the sweep."""
+    Every class but ``load`` fails the sweep. A test that one side's leg did not report at all is
+    never load ([`reruns`] classes it ``missing``): a leg that ran to its end left it out."""
     here = {s for s, _ in here_alone}
     base = {s for s, _ in base_alone}
     if "absent" in here or "absent" in base:
@@ -623,7 +625,9 @@ def reruns(args, records: list[dict]) -> list[dict]:
         key = f"{d['leg']}\t{d['test']}"
         here = alone[(d["salt"], d["point"])][key]
         base = alone[(d["baseline_salt"], d["baseline_point"])][key]
-        kind = classify(here, base, d["baseline"])
+        # A test one leg left out, where the other reported it: never load, whatever it does alone.
+        missing = "absent" in (d["here"], d["baseline"])
+        kind = "missing" if missing else classify(here, base, d["baseline"])
         found.append({**d, "alone": here, "baseline_alone": base, "class": kind})
     return found
 
