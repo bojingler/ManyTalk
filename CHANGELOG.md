@@ -9,29 +9,34 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
-- **Level 0's predictor tables follow the image's size** (slice WS-K82; the size audit's F3 to
-  F5; ADR-029's notes of the slice, ADR-022 H.2, ADR-028 J.4 and R.1). Each worker kept 1 024
-  method records and 1 024 site records in two-way sets, and the workers shared 4 096
-  direct-mapped words, whatever the image: of 1 000 live candidate methods 42 % kept their
-  lessons on a worker, of 4 000 under 1 %, and the shared table kept 78 % of 1 000 keys, 9 % of
-  10 000. The interpreter now counts the image's methods when the session opens and gives each
-  worker a record and a site record per four methods, and the shared table a word per method, each
-  rounded up to a power of two, at least the old sizes and at most 2^18 records and 2^20 words.
-  The shared table's sets are two-way: a third key takes the way of the lesson worth least, a
-  countdown before a lasting suppression. Today's image (9 884 methods) gets 4 096 records and
-  16 384 words, a 300 000-method application 131 072 and 524 288. Measured with the tables' own
-  set functions, at 1 000, 4 000 and 10 000 live keys the records keep 91, 43 and 5 % on today's
-  image and 100, 99.9 and 98.9 % at application size, the shared words 99.4, 92 and 64 % and
-  100 % at application size. A worker's tables take 96 KiB of records today (24 KiB before), and
-  80 KiB of site records once a site has a lesson; 3 MiB and 2.5 MiB at application size. The
-  shared table is allocated at the first lesson, so a session without the flag has none. The
-  reset before each test's seed costs the same at every size: records carry their predictor's
-  stamp, and shared words 15 bits of the generation (8 before), so a reset moves a stamp and
-  empties nothing but the method cache's 2 048 summary bytes. The method cache names a record by
-  a `u32` (a `u16` before). The same image gives the same sizes, so a seed's trace does not move
-  from one run to the next. Over today's whole suite the predictor's evictions fall from about
-  5 800 to 324 under either form, with every outcome as before. Level 0 stays advice: a lost
-  lesson costs an attempt, never an answer.
+- **Level 0's predictor tables follow the image's size** (slice WS-K82; the size audit's F3 to F5;
+  ADR-029's notes of the slice, ADR-022 H.2, ADR-028 J.4 and R.1). Each worker kept 1 024 method
+  records and 1 024 site records in two-way sets, and the workers shared 4 096 direct-mapped words,
+  whatever the image: of 1 000 live candidate methods 42 % kept their lessons on a worker, of 4 000
+  under 1 %, and the shared table kept 78 % of 1 000 keys, 9 % of 10 000. The interpreter now counts
+  the image's methods when the session opens and gives each worker a record and a site record per
+  four methods, and the shared table a word per method, each rounded up to a power of two, at least
+  the old sizes and at most 2^18 records and 2^20 words. The sizes are fixed when the session opens:
+  an application loaded into the image at run time keeps them, and only a session opened on an image
+  that holds it counts its methods. The shared table's sets are two-way: a third key takes the way
+  of the lesson worth least, a countdown before a lasting suppression (it always gets in, so a set
+  of two lasting lessons gives one up). Today's image (9 884 methods) gets 4 096 records and 16 384
+  words, a 300 000-method application 131 072 and 524 288. Measured with the tables' own set
+  functions, at 1 000, 4 000 and 10 000 live keys the records keep 91, 43 and 5 % on today's image
+  and 100, 99.9 and 98.9 % at application size, the shared words 99.4, 92 and 64 % and 100 % at
+  application size. A worker's tables take 96 KiB of records today (24 KiB before), and 80 KiB of
+  site records once a site has a lesson; 3 MiB and 2.5 MiB at application size, filled at the
+  worker's first use. The shared table is allocated and zero-filled at the first lesson (4 MiB at
+  application size, about 0.4 ms untimed, other workers' first lessons waiting on it), so a session
+  without the flag has none; each later read or publication passes the allocation's check and reads
+  the generation once more, so that a worker 2^14 resets behind neither reads nor publishes a word
+  whose stamp a later generation shares. The reset before each test's seed costs the same at every
+  size: records carry their predictor's stamp, and shared words 15 bits of the generation (8
+  before), so a reset moves a stamp and empties only the method cache's 2 048 summary bytes, and the
+  shared words once in 2^14 resets. The method cache names a record by a `u32` (a `u16` before). The
+  same image gives the same sizes, so a seed's trace does not move from one run to the next. Over
+  today's whole suite the predictor's evictions fall from about 5 800 to 324 under either form, with
+  every outcome as before. Level 0 stays advice: a lost lesson costs an attempt, never an answer.
 
 ### Fixed
 

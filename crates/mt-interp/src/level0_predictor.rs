@@ -56,8 +56,8 @@
 //!
 //! # The reset (ADR-028 R.1)
 //!
-//! `RuntimeDiagnostics resetLevelZeroPredictor` (`level0ResetPredictor`) empties the shared
-//! table and moves its generation ([`SharedLessons::forget`]); the calling worker forgets its
+//! `RuntimeDiagnostics resetLevelZeroPredictor` (`level0ResetPredictor`) moves the shared
+//! table's generation ([`SharedLessons::forget`]); the calling worker forgets its
 //! records and its method cache's summary bytes at once, every other worker at its next quantum
 //! under Level 0 (`Interpreter::run_level0` compares its predictor's generation with the table's:
 //! one relaxed load per quantum, with the flag on only). The test runner calls it before each
@@ -68,8 +68,9 @@
 //! Since slice WS-K82 the reset costs the same at every size: a worker's records and site
 //! records carry its predictor's stamp (`Predictor::forget` moves it, and a record of another
 //! stamp is an empty way), and the shared table's words carry the generation, 15 bits of it, so
-//! the table is emptied only once every [`LESSON_CLEAR_PERIOD`] resets. Only the method cache's
-//! summary bytes, 2 048 of them whatever the image, are cleared at each reset.
+//! the table is emptied only once every [`LESSON_CLEAR_PERIOD`] resets; a worker whose
+//! generation is that far behind neither reads nor publishes. Only the method cache's summary
+//! bytes, 2 048 of them whatever the image, are cleared at each reset.
 //!
 //! # Sizes (slice WS-K82; the size audit's F3 to F5)
 //!
@@ -437,10 +438,18 @@ pub struct Predictor {
 
 impl Predictor {
     /// A predictor without records, of the shared table's `generation`, with the records and
-    /// the site records of `sizes` (powers of two, at least [`PREDICTOR_WAYS`]).
+    /// the site records of `sizes` (powers of two, at least [`PREDICTOR_WAYS`], at most 2^25 so
+    /// that a set's index fits the mix's 24 bits: checked, since the set functions mask with
+    /// them).
     pub(crate) fn new(generation: u64, sizes: Level0Sizes) -> Predictor {
-        debug_assert!(sizes.records.is_power_of_two() && sizes.records >= PREDICTOR_WAYS);
-        debug_assert!(sizes.sites.is_power_of_two() && sizes.sites >= PREDICTOR_WAYS);
+        for entries in [sizes.records, sizes.sites] {
+            assert!(
+                entries.is_power_of_two()
+                    && entries >= PREDICTOR_WAYS
+                    && entries / PREDICTOR_WAYS <= 1 << 24,
+                "a predictor table of {entries} records"
+            );
+        }
         Predictor {
             records: vec![PredictorRecord::default(); sizes.records],
             sites: Vec::new(),
@@ -754,10 +763,11 @@ impl Lesson {
         self == Lesson::default()
     }
 
-    /// What the lesson is worth keeping in the shared table, the least first (slice WS-K82): a
-    /// suppression that lasts before one that counts down — it costs the most attempts to learn
-    /// again, and a worker's record gives it up first (slice WS-K69) —, then the larger exponent,
-    /// the sites' bit and the longer zero-overlap run.
+    /// What the lesson is worth keeping in the shared table, ordered (slice WS-K82): a countdown
+    /// is worth less than a suppression that lasts — which costs the most attempts to learn
+    /// again, and which a worker's record gives up first (slice WS-K69) —, then the smaller
+    /// exponent less than the larger, no sites' bit less than one, the shorter zero-overlap run
+    /// less than the longer. A set's victim is the least (`victim`); a newcomer always gets in.
     fn worth(self) -> (bool, u8, bool, u8) {
         (self.lasting, self.k, self.sites, self.zero)
     }
@@ -894,8 +904,13 @@ impl SharedLessons {
     }
 
     /// The lesson of `key` under `generation` — none when no word of its set holds the key's
-    /// lesson of that generation (the first that does, should a race have written it twice).
+    /// lesson of that generation (the first that does, should a race have written it twice), and
+    /// none for a generation [`LESSON_CLEAR_PERIOD`] or more behind the table's, whose stamp a
+    /// newer word may have (slice WS-K82, as [`teach`](Self::teach) drops its publications).
     pub(crate) fn lesson(&self, key: LessonKey, generation: u64) -> Lesson {
+        if self.is_stale(generation) {
+            return Lesson::default();
+        }
         let (ways, tag) = self.set_of(key);
         let stamped = tag | stamp(generation);
         ways.iter()
@@ -914,10 +929,21 @@ impl SharedLessons {
     /// lesson to be learnt again. Two workers publishing the same key at once may each take a
     /// way; [`lesson`](Self::lesson) and the merge then use the first, and the other, a lesson
     /// taught for the key, is lost or comes back late, as a race may lose or delay a lesson.
+    ///
+    /// A publication of a generation [`LESSON_CLEAR_PERIOD`] or more behind the table's is
+    /// dropped (slice WS-K82): a clear may have run since that generation, and a word written
+    /// after it would keep its stamp past the next clear, into the generation 2^15 later whose
+    /// stamp it is. A reset that runs that far between the check and the write takes the word
+    /// back after the write. Only a publication stopped again, between the write and taking it
+    /// back, for most of 2^14 resets could still be read under that later generation: a wrong
+    /// lesson, which is advice and costs attempts, never an answer.
     pub(crate) fn teach(&self, key: LessonKey, lesson: Lesson, generation: u64) {
         let (ways, tag) = self.set_of(key);
         let stamped = tag | stamp(generation);
         for _ in 0..TEACH_TRIES {
+            if self.is_stale(generation) {
+                return;
+            }
             let current: [u64; LESSON_WAYS] =
                 std::array::from_fn(|way| ways[way].load(Ordering::Relaxed));
             let (way, merged) = match current
@@ -936,9 +962,21 @@ impl SharedLessons {
                 .compare_exchange_weak(current[way], next, Ordering::Relaxed, Ordering::Relaxed)
                 .is_ok()
             {
+                // A full fence, so that the generation is read after the write, not before it.
+                std::sync::atomic::fence(Ordering::SeqCst);
+                if self.is_stale(generation) {
+                    let _ =
+                        ways[way].compare_exchange(next, 0, Ordering::Relaxed, Ordering::Relaxed);
+                }
                 return;
             }
         }
+    }
+
+    /// Whether `generation` is [`LESSON_CLEAR_PERIOD`] or more behind the table's: a clear may
+    /// have run since, so that its words neither read nor publish (slice WS-K82).
+    fn is_stale(&self, generation: u64) -> bool {
+        self.generation().saturating_sub(generation) >= LESSON_CLEAR_PERIOD
     }
 }
 
@@ -1852,5 +1890,116 @@ mod tests {
             table.lesson(key, round).is_empty(),
             "the racing word is gone"
         );
+    }
+
+    #[test]
+    fn a_reset_racing_with_publishers_and_readers_makes_no_lesson_up() {
+        // Slice WS-K82 (the review): resets move the generation through four clears and more
+        // while publishers teach and readers read. Each publisher teaches every key the exponent
+        // the key fixes and, as its run, the era of the generation it publishes under (bits
+        // 14-16, which differ for a generation 2^15 away, whose stamp is the same). One publishes
+        // under the table's generation, the others as stale workers would, 2^14 - 1, 2^14 and
+        // 2^15 generations behind it, the last two dropped. A reader that finds a lesson under
+        // the generation it read finds its key's exponent and that generation's era: no word of
+        // another key, and none written under a generation of the same stamp, outlived a clear.
+        let table = SharedLessons::with_entries(LESSON_ENTRIES);
+        let era = |generation: u64| ((generation / LESSON_CLEAR_PERIOD) % 8) as u8;
+        let exponent = |i: u32| (i % 15 + 1) as u8;
+        let keys: Vec<(u32, LessonKey)> = (0..2_000u32)
+            .map(|i| (i, LessonKey::method(i % 13, i, i.wrapping_mul(7))))
+            .collect();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let found = AtomicU64::new(0);
+        std::thread::scope(|scope| {
+            for lag in [0, LESSON_CLEAR_PERIOD - 1, LESSON_CLEAR_PERIOD, 1 << 15] {
+                let (table, keys, done) = (&table, &keys, &done);
+                scope.spawn(move || {
+                    while !done.load(Ordering::Relaxed) {
+                        for &(i, key) in keys {
+                            let generation = table.generation().saturating_sub(lag);
+                            let lesson = Lesson {
+                                k: exponent(i),
+                                zero: era(generation),
+                                ..Lesson::default()
+                            };
+                            table.teach(key, lesson, generation);
+                        }
+                    }
+                });
+            }
+            for _ in 0..2 {
+                let (table, keys, done, found) = (&table, &keys, &done, &found);
+                scope.spawn(move || {
+                    while !done.load(Ordering::Relaxed) {
+                        for &(i, key) in keys {
+                            let generation = table.generation();
+                            let read = table.lesson(key, generation);
+                            if read.is_empty() {
+                                continue;
+                            }
+                            assert_eq!(read.k, exponent(i), "key {i}: another key's lesson");
+                            assert_eq!(
+                                read.zero,
+                                era(generation),
+                                "key {i} under {generation}: a lesson of another generation"
+                            );
+                            found.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                });
+            }
+            let (table, done, found) = (&table, &done, &found);
+            scope.spawn(move || {
+                // At least four clears, and on until the readers have found lessons (at most
+                // 64 clears).
+                while (table.generation() < 4 * LESSON_CLEAR_PERIOD + 8
+                    || found.load(Ordering::Relaxed) < 1_000)
+                    && table.generation() < 64 * LESSON_CLEAR_PERIOD
+                {
+                    let _ = table.forget();
+                    for _ in 0..64 {
+                        std::hint::spin_loop();
+                    }
+                }
+                done.store(true, Ordering::Relaxed);
+            });
+        });
+        assert!(
+            found.load(Ordering::Relaxed) >= 1_000,
+            "{} lessons read",
+            found.load(Ordering::Relaxed)
+        );
+    }
+
+    #[test]
+    fn a_publication_a_clear_period_behind_is_dropped() {
+        // Slice WS-K82 (the review): a stale worker's publication, of a generation
+        // LESSON_CLEAR_PERIOD or more behind the table's, is dropped, and so is its read. One
+        // written after the clear since it would keep its stamp past the next clear, into the
+        // generation 2^15 later. One period less one behind is still written.
+        let table = SharedLessons::with_entries(LESSON_ENTRIES);
+        let key = LessonKey::method(3, 41, 100);
+        let one = Lesson {
+            k: 1,
+            ..Lesson::default()
+        };
+        let mut generation = 0;
+        while generation < LESSON_CLEAR_PERIOD + 1 {
+            generation = table.forget();
+        }
+        table.teach(key, one, 1);
+        assert!(
+            table.words().iter().all(|w| w.load(Ordering::Relaxed) == 0),
+            "dropped"
+        );
+        assert!(table.lesson(key, 1).is_empty());
+        table.teach(key, one, 2);
+        assert_eq!(table.lesson(key, 2), one, "a period less one behind");
+        // The clear at 2^15 takes it before its stamp comes round.
+        while generation < 2 + (1 << 15) {
+            generation = table.forget();
+        }
+        assert_eq!(stamp(generation), stamp(2));
+        assert!(table.lesson(key, generation).is_empty(), "cleared");
     }
 }

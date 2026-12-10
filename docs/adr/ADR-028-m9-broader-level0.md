@@ -4693,8 +4693,14 @@ worth least — a countdown before a lasting suppression, then the smaller expon
 the shorter run —, the first of two equal ones. An empty lesson is written over nothing, as before.
 A collision still loses a lesson and never makes one up (the size audit's F5).
 
+A newcomer always gets in, so a set whose two words both last gives one of them up, to a
+countdown too.
+
 The word's layout: the tag keeps bits 24–63 and the lesson bits 0–8; the generation, bits 16–23
-until the slice, is bits 9–23, 15 bits of it, in the bits the lesson left free. **R.1's reset**
+until the slice, is bits 9–23, 15 bits of it, in the bits the lesson left free. A read or a
+publication of a generation 2^14 or more behind the table's — a worker that has not seen that many
+resets — is dropped, since a clear may have run since and a word written after it would keep its
+stamp into the generation 2^15 later (ADR-029's notes of the slice). **R.1's reset**
 moves the generation and empties the words only when the new generation is a multiple of 2^14
 (`LESSON_CLEAR_PERIOD`), so that a word is emptied before its stamp comes round. Each worker's
 records and site records carry its predictor's stamp, which the reset moves (ADR-022's amendment).

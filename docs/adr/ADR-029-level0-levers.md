@@ -1614,8 +1614,10 @@ session:
 | the caps | from 524 289 | 262 144 | 1 048 576 |
 
 The same image gives the same sizes, so a seed's trace is the same run after run, and a fresh
-session the test runner opens (slice WS-K77) has its first session's sizes. The size is read once:
-classes loaded at run time do not grow the tables. Growing them on evictions instead, the audit's
+session the test runner opens (slice WS-K77) has its first session's sizes. The sizes are fixed
+when the session opens: an application loaded into the image at run time keeps the sizes of the
+image its session opened on, and only a session opened on an image that already holds the
+application counts its methods. Growing them on evictions instead, the audit's
 other proposal, would have kept memory to the working set, but needed a rehash and the method
 cache's record indices remapped, and a reset back to the floor for each test's seed.
 
@@ -1627,13 +1629,26 @@ today (32 before), 2 MiB and 4 MiB. It is allocated at its first lesson, so a se
 flag allocates none, where it held 32 KiB before. The method cache's record index is a `u32` (a
 `u16` before, ADR-022's amendment): 8 KiB a worker where it was 4.
 
+**What the first use costs** (untimed). A worker's first Level 0 use allocates and fills its
+records (3 MiB at application size, 96 KiB today; 24 KiB before) and its first site lesson its
+site records (2.5 MiB; 80 KiB). The shared table's first lesson, read or published, allocates and
+zero-fills its words (4 MiB at application size, 128 KiB today) inside `OnceLock::get_or_init`,
+and another worker's first lesson waits on the `OnceLock` while it fills; before the slice the
+32 KiB were filled when the world was made. At memset speed, some 10 GB/s, 4 MiB is about 0.4 ms,
+once a session. Each later `lesson` and `teach` passes the `OnceLock`'s initialised check, an
+acquire load and a branch, and reads the table's generation once more to drop a stale generation's
+read or publication (below); a publication that wrote a word fences once (`SeqCst`) before reading
+the generation again.
+
 **The shared table is two-way** (`SharedLessons::teach`). A key's word is found among the two of
 its set by its tag and generation, as before. A key without a word there takes a word that holds no
 lesson of the current generation, else the one whose lesson is worth least: a countdown before a
 lasting suppression, then the smaller exponent, the sites' bit, the shorter run; the first of two
 equal ones. A lasting lesson costs the most attempts to learn again, and a worker's record gives it
-up first (slice WS-K69's rule), so the table keeps it. The new lesson is always written, as the
-direct-mapped table wrote it. An empty lesson is written over nothing. Two workers publishing one
+up first (slice WS-K69's rule), so the table gives a countdown's word before a lasting one's. The
+new lesson is always written, as the direct-mapped table wrote it, so a third key, a countdown
+too, takes a set whose two words both last from one of them: the table keeps a lasting lesson
+against countdowns of its set's other key, not against every newcomer. An empty lesson is written over nothing. Two workers publishing one
 key at once may each take a way; the reads and merges use the first, and the other is a lesson
 taught for that key, lost or late.
 
@@ -1667,7 +1682,14 @@ generation, in the bits 9–15 the lesson left free and the 8 bits it had (ADR-0
 `SharedLessons::forget` moves the generation and empties the words only when the new one is a
 multiple of 2^14 (`LESSON_CLEAR_PERIOD`). A word written under generation g is emptied by one of
 the two clears after it, before generation g + 2^15 could read it. A publication racing with a
-reset, under the old generation, is one quantum's. The method cache's 2 048 summary bytes are still
+reset, under the old generation, is one quantum's. A worker that has not seen 2^14 resets (its
+predictor's generation that far behind, as an idle worker's may be) neither reads nor publishes:
+`teach` drops a publication of a generation `LESSON_CLEAR_PERIOD` or more behind the table's,
+which a clear may have run since and whose word would keep its stamp past the next clear, and
+`lesson` answers no lesson for one. A reset that passes that point between the check and the write
+takes the word back after it. Only a publication stopped twice — between its check and its write
+while the generation passes a clear, then between its write and taking it back for most of 2^14
+resets — could still be read under the generation 2^15 later: a wrong lesson, advice. The method cache's 2 048 summary bytes are still
 cleared at each reset. The send's path is unchanged: a lookup compares the stamp where it tested the
 flag, and the countdown reads the predictor's stamp beside the record.
 
@@ -1682,6 +1704,11 @@ flag, and the countdown reads the predictor's stamp beside the record.
   set, each newcomer taking the way worth least, the old generation's words first.
 - `the_reset_costs_the_same_at_every_size_and_no_word_outlives_its_stamp`: 65 537 resets of a
   predictor and 2^15 of the shared table, with a publication racing with a clear.
+- `a_publication_a_clear_period_behind_is_dropped` and
+  `a_reset_racing_with_publishers_and_readers_makes_no_lesson_up` (the review's): a reset thread
+  passing four clears or more while four publishers — one current, three 2^14 - 1, 2^14 and 2^15
+  generations behind — and two readers run; every lesson read is its key's and of the reader's
+  generation, told apart from one 2^15 away by the run it carries.
 - `a_countdown_finds_its_record_past_65_535_through_the_widened_slot` (`level0`'s unit tests).
 - `the_sessions_predictor_tables_follow_the_images_methods` (`tests/level0.rs`): today's image
   above the floor, the count equal to `ImageView`'s, two sessions the same sizes.

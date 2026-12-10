@@ -598,8 +598,10 @@ pub struct World {
     /// stop.
     pub(crate) jit_methods: AtomicU64,
     /// The lessons of Level 0's predictor the workers share (ADR-028 J.4 item 3; slice WS-L2.3):
-    /// consulted when a worker classifies a method and at each lesson, emptied by the reset
-    /// (R.1), whose generation every worker's predictor compares once per quantum under the flag.
+    /// consulted when a worker classifies a method and at each lesson, forgotten by the reset
+    /// (R.1), which moves the generation every worker's predictor compares once per quantum under
+    /// the flag (since slice WS-K82 the words are emptied only once every
+    /// [`level0_predictor::LESSON_CLEAR_PERIOD`] resets).
     level0_lessons: level0_predictor::SharedLessons,
     /// The sizes of Level 0's predictor tables (slice WS-K82; the size audit's F3 to F5): from
     /// the image's methods at the session's start (`Interpreter::new`), the floor otherwise.
@@ -775,8 +777,8 @@ impl World {
 
     /// A fresh world whose Level 0 predictor tables have `sizes` (slice WS-K82):
     /// `Interpreter::new` gives the sizes of the image's methods
-    /// ([`level0_predictor::Level0Sizes::for_methods`]).
-    pub fn with_level0_sizes(sizes: level0_predictor::Level0Sizes) -> World {
+    /// ([`level0_predictor::Level0Sizes::for_methods`]), the only sizes a world is given.
+    pub(crate) fn with_level0_sizes(sizes: level0_predictor::Level0Sizes) -> World {
         let world = World {
             code_epoch: AtomicU64::new(0),
             load_step: AtomicBool::new(false),
@@ -929,11 +931,13 @@ impl World {
     }
 
     /// Starts Level 0's predictor afresh on every worker (ADR-028 R.1; slice WS-L2.3): the shared
-    /// table emptied and its generation moved, so that each worker forgets its records and its
-    /// method cache's summary bytes at its next quantum under Level 0 — what `RuntimeDiagnostics
-    /// resetLevelZeroPredictor` does, and what `manytalk test` does before each test's seed
-    /// under either form of the flag. A diagnostic: candidacy is no part of the reference
-    /// language (R.3). Answers the new generation.
+    /// table's generation moved, which its words of earlier ones no longer answer to (since slice
+    /// WS-K82 they are emptied once every [`level0_predictor::LESSON_CLEAR_PERIOD`] resets, so
+    /// that the reset costs the same at every size), so that each worker forgets its records and
+    /// its method cache's summary bytes at its next quantum under Level 0 — what
+    /// `RuntimeDiagnostics resetLevelZeroPredictor` does, and what `manytalk test` does before
+    /// each test's seed under either form of the flag. A diagnostic: candidacy is no part of the
+    /// reference language (R.3). Answers the new generation.
     pub fn reset_level0_predictor(&self) -> u64 {
         self.level0_lessons.forget()
     }

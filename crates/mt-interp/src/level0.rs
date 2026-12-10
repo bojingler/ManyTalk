@@ -729,10 +729,10 @@ pub fn prim_level0_stats(
 
 /// `RuntimeDiagnostics class >> resetLevelZeroPredictor` (`level0ResetPredictor`; ADR-028 R.1,
 /// J.4 item 3; built by slice WS-L2.3, a placeholder since slice M9.0): Level 0's predictor
-/// started afresh — the workers' shared table emptied and its generation moved
-/// ([`crate::World::reset_level0_predictor`]), this worker's records and its method cache's
-/// summary bytes forgotten at once, every other worker's at its next quantum under Level 0 —, so
-/// that a method a lesson suppressed is a candidate again. Answers `nil`. A diagnostic, a barrier
+/// started afresh — the workers' shared table's generation moved, which its words of earlier ones
+/// no longer answer to ([`crate::World::reset_level0_predictor`]), this worker's records and its
+/// method cache's summary bytes forgotten at once, every other worker's at its next quantum under
+/// Level 0 —, so that a method a lesson suppressed is a candidate again. Answers `nil`. A diagnostic, a barrier
 /// that resolves the caller's live attempts first (ADR-022 E.1 row 12); candidacy is no part of
 /// the reference language, so it changes no reference semantics (R.3). Never signals; under
 /// neither form of the flag it forgets what nothing consults.
@@ -3386,7 +3386,7 @@ mod tests {
         assert_eq!(
             two.level0.as_ref().expect("allocated").records[theirs].suppression(),
             None,
-            "the shared table was emptied"
+            "the shared table's generation moved"
         );
     }
 

@@ -3272,9 +3272,10 @@ Fallback is inline execution, never displaced. The defaults are set on the measu
   per four of them, and the shared table a word per method, each rounded up to a power of two
   (4 096 records and 16 384 words for today's image, 131 072 and 524 288 for 300 000 methods;
   1 024 and 4 096 at the least). The shared table's sets are two-way, a newcomer taking the way of
-  the lesson worth least. The same image gives the same sizes, so a seed's trace stays put. The
-  reset moves stamps — the predictor's on its records, the generation's 15 bits on the shared
-  words — instead of emptying tables that grow with the image.
+  the lesson worth least. The sizes are fixed for the session: code loaded at run time keeps
+  them. The same image gives the same sizes, so a seed's trace stays put. The reset moves stamps —
+  the predictor's on its records, the generation's 15 bits on the shared words — instead of
+  emptying tables that grow with the image.
 
 #### Where it gains, and collection
 
