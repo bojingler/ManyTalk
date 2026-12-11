@@ -20,6 +20,29 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **`scripts/check.sh` runs its tail side by side** (slice WS-K85; the profiling round's A1 and
+  A3, the administrator's decision D187: no coverage trade). Every test, form, seed, stress
+  interval, verify form, limit and lane runs as before, with the same assertions; what changed is
+  how they run. After the five lanes the tail runs the test binaries that time themselves alone,
+  then the reference executor's suite alone, then everything else side by side: the parallel
+  executor's suite and legs, the verifying binary's four runs, and the JIT's gates, the exit
+  stress in two shards. A new lane F builds (under `nice`, as lanes L and I do) and runs the
+  measuring and test builds' tests in `target/check-features` beside the other lanes, so nothing
+  relinks `target/debug/manytalk`, and the step that rebuilt the default binary at the end is gone.
+  SIGINT or SIGTERM to the check now stops every process it started, and only those, before it
+  ends by that signal: the runs side by side ignore SIGINT, as a script's background commands do.
+  The tools' tests run module by module, eight at once (`tools/tool_tests.py`);
+  `tools/level0_diff.py workloads` and `rows` take `--jobs N` (the check runs eight), and
+  `results` takes `--jit-sum`, a count summed over a suite's shards. `tools/suite_shards.py` plans
+  the shards by class from the reference run, and refuses fewer classes than shards. The
+  executor's six collector-stress tests, which time nothing, run beside the other binaries
+  (`tools/test_binaries.py`'s `SHARED_TESTS`); the rest of that binary still runs alone. The
+  default build's test binaries copy the check's one image (`MT_TEST_KERNEL_IMAGE`) where each
+  test built its own (WS-PF1 counted about 140 builds of the same bytes per check); the check
+  fails if any step changed that image. On the release machine, quiet and warm, with WS-K84's
+  profiles (opt-level 1), two checks took 280 and 277 s, where 5011ac04's took 31 min; the tail's
+  longest runs are now the verifying binary's collector-stress forms, about two minutes each.
+
 - **The JIT's code region grows on its misses up to `--jit-code-limit`, flushes dead code at
   once, and otherwise waits for its code to pay for itself** (slice WS-K80; the size audit's F9;
   the administrator's decision D185; ADR-036 A.4 as amended). A working set whose compiled code

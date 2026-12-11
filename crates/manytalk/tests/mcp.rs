@@ -52,6 +52,9 @@ fn kernel(name: &str) -> Option<PathBuf> {
         return None;
     }
     let image = scratch(name).join("kernel.mtimage");
+    if common::kernel_from_check(&image) {
+        return Some(image);
+    }
     let built = manytalk()
         .args([
             "build",

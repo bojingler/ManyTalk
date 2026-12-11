@@ -50,6 +50,9 @@ fn kernel() -> Option<&'static str> {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let image = dir.join("kernel.mtimage");
+            if common::kernel_from_check(&image) {
+                return Some(image.to_str().unwrap().to_string());
+            }
             let image = image.to_str().unwrap().to_string();
             let built = manytalk(&["build", corpus.to_str().unwrap(), "-o", &image]);
             assert!(built.status.success(), "{}", stderr(&built));

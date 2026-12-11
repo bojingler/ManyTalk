@@ -4369,3 +4369,57 @@ format, bytecode or frame layout changed.
   the region grows, the 4095M ceiling — are compiled (clippy for `x86_64-pc-windows-msvc`) and
   reviewed by reading, not run (run since by slice WS-K80W: the *Windows* bullet above); no timed
   reading was taken (no hold asked), so the before and after rows are counts.
+
+## Implementation notes (slice WS-K85: the gates side by side in the check's tail, 2026-12-11)
+
+The profiling round's A1 (the administrator's decision D187: no coverage trade) moves J1c's gates
+into `scripts/check.sh`'s new tail. Every run, setting, limit and threshold above stays; what
+changes is when the runs start and how many processes the exit stress takes.
+
+- **The order.** The reference executor's whole suite runs alone, as before the oracle. Then the
+  gates' runs start together with the tail's others — the legs and the suite under the parallel
+  executor, the verifying binary's four runs —, each into a log of its own printed whole in a fixed
+  order, every run going whatever another answered, and the pairing after them all. J1c's three
+  lanes become four runs (`stress` in two), the differential's runs keeping their order within it.
+- **The exit stress in two shards.** The stress lane was the gates' longest (199 s at J1c, 156 s in
+  WS-PF2's shape), one process. It now runs as two, each the same command over half of the suite's
+  classes: `tools/suite_shards.py plan` puts each class of the oracle's results file in one shard,
+  the longest first by its summed duration (WS-PF2's runs: 79.0 and 76.3 s of the 155.3 s), each
+  shard's `--filter Package.Class>>` arguments in a file of its own (a filter that would select
+  another class's test is refused). `--complete-pair ORACLE stress-1.json,stress-2.json` pairs the
+  two as one flagged run: every test of the oracle run once, every outcome the oracle's.
+- **The thresholds per process.** J1c's counts are a process's: the flushes a 1M budget forces in
+  what one process compiles, the exits the stress takes of the entries one process makes, the
+  collections GC stress forces in one heap. Each shard is such a process, so each is asked for each
+  count as the one run was — at least 1 000 flushes, one stress exit, stress exits at nine in ten
+  entries or more, one forced collection, and methods compiled and entered (`--jit-stats`) —, not
+  their sum, which would let one shard's count hide the other's loss. `attempt_entries` is the one
+  count asked of the two together (`--jit-sum`, new in `tools/level0_diff.py results`): it asks
+  that the suite's transaction classes entered code compiled for attempts, and a shard without one
+  enters none legitimately. The margins, the one process against each shard (counts, not times:
+  WS-K85's untimed check of 2026-12-11 on the release machine):
+
+  | Count | At least | One process (5011ac04's check) | Shard 1 | Shard 2 |
+  |---|---|---|---|---|
+  | flushes | 1 000 | 28 946 | 12 969 | 15 822 |
+  | exit_stress / entries | 0.9 | 0.99907 | 0.99884 | 0.99927 |
+  | exit_stress | 1 | 2 758 373 421 | 1 345 735 009 | 1 326 514 167 |
+  | gc_stress | 1 | 2 701 | 1 462 | 1 187 |
+  | compiled | 1 | 5 406 973 | 2 414 996 | 2 978 575 |
+  | entries | 1 | 2 760 951 484 | 1 347 294 684 | 1 327 479 210 |
+  | attempt_entries | 1 (summed) | 44 786 386 | 43 731 770 | 1 107 428 (summed 44 839 198) |
+
+  The flushes' margin falls from 29 times the threshold to 13 and 16 times, still an order of
+  magnitude above what a lost budget leaves (one or two at the 64M default); the ratio's stays at
+  0.999; the two shards together compile and flush what the one process did, within a percent
+  (5.39 M against 5.41 M compilations, 28 791 against 28 946 flushes), each in a region of its own.
+  Both shards entered attempts' code in this plan; the sum keeps a plan that puts every
+  transaction class in one shard from failing the other. The shards were planned at 27.8 s each of
+  the reference run's durations (178 classes and 1 895 tests, 40 classes and 536 tests). Two quiet
+  checks at opt-level 1 (WS-K84's profiles) counted the same: 12 905 and 15 998, 12 431 and 16 498
+  flushes; ratios 0.99878 to 0.99932; 1 446 and 1 204, 1 459 and 1 201 forced collections;
+  attempt_entries summed 44 735 112 and 44 788 044. The shards took 98 and 85 s, 96 and 87 s,
+  beside the tail's other runs.
+
+- **The differential's workloads and rows** run eight at once (`--jobs 8`), each run with a stats
+  file of its own, the report as at one (`tools/tests/test_level0_diff.py` compares the two).

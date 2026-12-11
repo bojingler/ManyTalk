@@ -120,7 +120,7 @@ class PlanTests(unittest.TestCase):
         self.assertGreater(threads, 0)
         for key, entry in stored.items():
             with self.subTest(binary=key):
-                self.assertRegex(key, r"^[a-z0-9-]+/(lib|bin|test)/[A-Za-z0-9_-]+(@release)?$")
+                self.assertRegex(key, r"^[a-z0-9-]+/(lib|bin|test)/[A-Za-z0-9_-]+(@release)?(#shared)?$")
                 self.assertGreater(entry["seconds"], 0)
 
     def test_libtests_counts_are_summed(self):
@@ -251,12 +251,72 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(tb.selected(found, "all")), 4)
 
 
+class SplitTests(unittest.TestCase):
+    """Slice WS-K85: a binary of SHARED_TESTS runs as two parts, its named tests beside the others
+    and the rest alone, each test in exactly one part."""
+
+    def test_a_split_binary_runs_its_named_tests_beside_the_others_and_the_rest_alone(self):
+        names = tb.SHARED_TESTS["mt-interp/test/executor"]
+        found = tb.binaries_of("\n".join([
+            message("mt-interp", "test", "executor", "tests/executor.rs", "/w/target/debug/deps/executor-1"),
+            message("mt-a", "test", "alpha", "tests/alpha.rs", "/w/target/debug/deps/alpha-2")]))
+        parts = tb.split(found, [])
+        self.assertEqual([(b.name, b.part) for b in parts], [("alpha", ""), ("executor", "shared"), ("executor", "solo")])
+        shared, solo = parts[1], parts[2]
+        self.assertEqual((shared.key, solo.key), ("mt-interp/test/executor#shared", "mt-interp/test/executor"))
+        self.assertEqual((shared.solo, solo.solo, parts[0].solo), (False, True, False))
+        self.assertEqual(shared.part_args(), ["--exact", *names])
+        self.assertEqual(solo.part_args(), ["--exact", *[arg for name in names for arg in ("--skip", name)]])
+        self.assertEqual([b.key for b in tb.selected(parts, "shared")], ["mt-a/test/alpha", shared.key])
+        self.assertEqual([b.key for b in tb.selected(parts, "solo")], [solo.key])
+        self.assertEqual(shared.rerun(), f"cargo test -p mt-interp --test executor -- --exact {' '.join(names)}")
+        self.assertTrue(solo.rerun().startswith(f"cargo test -p mt-interp --test executor -- --exact --skip {names[0]}"))
+        self.assertIn("(6 tests beside the others)", shared.label())
+        self.assertEqual(tb.split(found, ["--nocapture"]), found, "with arguments every binary runs whole")
+        # Every name is a test of the executor's file, and none of them times itself against a bound
+        # (their helpers' deadlines are hang guards of 120 s and more).
+        source = (REPO / "crates" / "mt-interp" / "tests" / "executor.rs").read_text(encoding="utf-8")
+        for name in names:
+            with self.subTest(test=name):
+                self.assertIn(f"#[test]\nfn {name}() {{", source)
+                self.assertIn("collector_stress", name)
+
+    def test_a_named_test_that_no_longer_runs_fails_the_shared_part(self):
+        tmp = Path(tempfile.mkdtemp(prefix="test-binaries-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        exe = tmp / "target" / "debug" / "deps" / "executor-0123456789abcdef"
+        exe.parent.mkdir(parents=True)
+        # libtest under --exact: the named tests that exist run; here one of two.
+        exe.write_text("#!/usr/bin/env python3\nimport sys\nprint('args', sys.argv[1:])\n"
+                       "print('test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; "
+                       "finished in 0.01s')\n", encoding="utf-8", newline="\n")
+        exe.chmod(0o755)
+        (tmp / "crates" / "mt-interp").mkdir(parents=True)
+        whole = tb.binaries_of(message("mt-interp", "test", "executor", "tests/executor.rs", str(exe), root=str(tmp)))[0]
+        for names, status in ((("first", "renamed"), 1), (("first",), 0)):
+            with self.subTest(names=names):
+                out = io.StringIO()
+                part = tb.replace(whole, part="shared", names=names)
+                got = tb.run([part], [], budget=96 * GIB, jobs=4, unknown=GIB, record_path=tmp / "record.json",
+                             logs=tmp / "logs", out=out)
+                self.assertEqual(got, status, out.getvalue())
+                self.assertIn(f"args ['--exact', {', '.join(repr(n) for n in names)}]", out.getvalue())
+                if status:
+                    self.assertIn("ran 1 of its 2 named tests", out.getvalue())
+
+
 class CheckScriptTests(unittest.TestCase):
     def test_check_sh_runs_every_test_binary_through_the_runner_and_the_export_test_in_release(self):
         text = (REPO / "scripts" / "check.sh").read_text(encoding="utf-8")
-        # The shared binaries in lane T, the ones run alone in the quiet tail, after the lanes.
-        self.assertLess(text.index("--select shared"), text.index("wait \"${pids[$i]}\""))
-        self.assertGreater(text.index("--select solo"), text.index("wait \"${pids[$i]}\""))
+        # The shared binaries in lane T, the ones run alone in the tail, after the lanes; since slice
+        # WS-K85 both with the check's image to copy.
+        lane_t = text[text.index("lane_t() {"):]
+        lane_t = lane_t[:lane_t.index("\n}\n")]
+        self.assertIn("MT_TEST_KERNEL_IMAGE=$kernel_image python3 -B tools/test_binaries.py run", lane_t)
+        self.assertIn("--select shared", lane_t)
+        lanes = text.index('side_by_side lane "$check_dir/lane-" lane_ T L P I F')
+        self.assertGreater(text.index("--select solo"), lanes)
+        self.assertLess(text.index("--select solo"), text.index("./target/release/manytalk test --image"))
         for part in ("cargo test --workspace --no-run --message-format=json-render-diagnostics",
                      "cargo test --release -p manytalk --test export --no-run --message-format=json-render-diagnostics",
                      "python3 -B tools/test_binaries.py run --messages", "--select shared", "--select solo",

@@ -50,6 +50,9 @@ fn kernel(name: &str) -> Option<PathBuf> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let image = dir.join("kernel.mtimage");
+    if common::kernel_from_check(&image) {
+        return Some(image);
+    }
     let built = common::manytalk_command()
         .args([
             "build",

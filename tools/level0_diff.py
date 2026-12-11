@@ -19,7 +19,7 @@ them inside one process. Three commands::
                      run a test selection under --reference (the oracle), --reference --level0 and
                      --parallel --level0, each with --coverage into DIR, and compare them
     tools/level0_diff.py workloads [--manytalk PATH] [--image PATH] [--seeds A..B]
-        [--workers N]... [--expression TEMPLATE] [--timeout S] [--form restricted|broad]...
+        [--workers N]... [--expression TEMPLATE] [--timeout S] [--form restricted|broad]... [--jobs N]
                      evaluate a workload program per seed — (Level0Workload seed: N) digest by
                      default — with manytalk run under --reference without the flag (the oracle)
                      and with the flag under --reference and --parallel (each --workers count, 1
@@ -44,6 +44,7 @@ differential ``scripts/check.sh`` runs::
 
     tools/level0_diff.py results --complete-pair ORACLE FLAGGED [--selected-pair ORACLE FLAGGED
         --selection TEXT...] [--jit-stats FILE]... [--jit-count FILE COUNT MIN]...
+        [--jit-sum FILES COUNT MIN]...
                      as --pair, and the flagged files ran every test the oracle's did (a whole
                      suite against a whole suite), or every one the run's selection selects (the
                      soak's); --jit-stats names a MANYTALK_JIT_STATS file of a flagged run with the
@@ -52,14 +53,18 @@ differential ``scripts/check.sh`` runs::
                      --jit-count asks a line for at least MIN of a count a setting moves (flushes,
                      exit_stress), so that a setting dropped or refused is none either, or since
                      slice WS-J3b3 of the entries into code compiled for attempts
-                     (attempt_entries), so that a suite whose attempts ran interpreted is none
+                     (attempt_entries), so that a suite whose attempts ran interpreted is none;
+                     since slice WS-K85 check.sh's exit stress runs in shards, its flagged side
+                     their files (FLAGGED as A.json,B.json), and --jit-sum FILES COUNT MIN asks
+                     the shards' lines summed for a count the suite moves somewhere, not in each
+                     shard (attempt_entries)
     tools/level0_diff.py workloads --form jit ...
                      the workload under --workers N --jit on (each --workers count; 1 and the
                      default by default) against the oracle; no form under --reference, which
                      runs no compiled code (B.8), and no attempt asked of a flagged run, which
                      runs no Level 0 (D.4 (b)): instead each flagged run compiled and entered
                      compiled code; every run starts without JIT_SETTINGS
-    tools/level0_diff.py rows [--manytalk PATH] [--image PATH] [--iterations N] [--row NAME]...
+    tools/level0_diff.py rows [--manytalk PATH] [--image PATH] [--iterations N] [--row NAME]... [--jobs N]
                      ADR-036 E.5's rows — platform_costs' interp rows and WS-J0A's block row —
                      as untimed doits at N iterations (default 20 000) that check their result
                      as the timed ones do and answer their final state, Plain's whole state
@@ -137,6 +142,8 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -567,7 +574,8 @@ def short(counts: list[int]) -> str:
 
 
 def check_jit_stats(paths: list[Path], minimums: list[tuple[Path, str, int]],
-                    ratios: list[tuple[Path, str, str, float]] = ()) -> Report:
+                    ratios: list[tuple[Path, str, str, float]] = (),
+                    sums: list[tuple[list[Path], str, int]] = ()) -> Report:
     """``--jit-stats``: each file's every line counts methods compiled and entries into compiled
     code (JIT_RAN, both above 0), so that a run with the JIT on that ran interpreted — a flag lost,
     a system without executable memory, a quantum that compiled and then stepped the interpreter —
@@ -620,6 +628,27 @@ def check_jit_stats(paths: list[Path], minimums: list[tuple[Path, str, int]],
                                 f"claims did not reach its {den}")
             else:
                 print(f"level0_diff: {display(path)}: {num}/{den} = {a / b:.5f} (at least {least})")
+    # ``--jit-sum FILES COUNT MIN`` (slice WS-K85): a whole suite run in shards, a process and a file
+    # each, counts at least MIN of COUNT over every line of its files: a count the suite moves
+    # somewhere, not in each shard (the attempts' entries, which only the transaction suites move).
+    for group, name, least in sums:
+        total, counted = 0, []
+        for path in group:
+            try:
+                counts = [line.get(name, 0) for line in jit_counts(path.read_text(encoding="utf-8"))]
+            except (OSError, UnicodeDecodeError) as exc:
+                report.disagree(f"{display(path)}: no JIT counts to read ({exc})")
+                continue
+            total += sum(counts)
+            counted += counts
+        label = ", ".join(display(path) for path in group)
+        if total < least:
+            report.disagree(f"{label}: {name}={short(counted)}, summed {total}, under the {least} the run claims: "
+                            + ("its attempts ran no compiled code, so its agreement says nothing of the attempts' "
+                               "(ADR-036 D.3: an attempt run interpreted, the mode refused)" if name in ATTEMPT_RAN
+                               else "a setting it claims did not take effect (dropped, or refused and ignored)"))
+        else:
+            print(f"level0_diff: {label}: {name}={short(counted)}, summed {total} (at least {least})")
     return report
 
 
@@ -660,7 +689,13 @@ def cmd_results(args: argparse.Namespace) -> int:
         if not (re.fullmatch(r"[a-z_]+", num) and re.fullmatch(r"[a-z_]+", den) and 0 < value <= 1):
             raise InputError(f"--jit-ratio {path} {num} {den} {least}: two counts' names and a ratio in (0, 1]")
         ratios.append((Path(path), num, den, value))
-    report.merge(check_jit_stats([path for text in args.jit_stats for path in paths_of(text)], minimums, ratios))
+    sums = []
+    for text, name, least in args.jit_sum:
+        if not re.fullmatch(r"[a-z_]+", name) or not least.isdigit() or int(least) < 1:
+            raise InputError(f"--jit-sum {text} {name} {least}: a count's name and a minimum of 1 or more")
+        sums.append((paths_of(text), name, int(least)))
+    report.merge(check_jit_stats([path for text in args.jit_stats for path in paths_of(text)], minimums, ratios,
+                                 sums))
     return finish(report)
 
 
@@ -674,6 +709,33 @@ def run_command(argv: list[str], timeout: float, env: dict[str, str] | None = No
         raise InputError(f"{' '.join(argv)}: no answer within {timeout:g} s") from exc
     except OSError as exc:
         raise InputError(f"{argv[0]}: {exc}") from exc
+
+
+def in_pool(jobs: int, calls: list) -> Iterator:
+    """The answers of ``calls``, in the calls' order, each as it is asked for (slice WS-K85; its
+    review): at 1 job each call made then, one at a time, so that the caller reports each run's
+    disagreements as it ends, as before ``--jobs``, and an interrupted gate keeps the ones found so
+    far; at N, up to N calls at once from the first answer asked for, each answer handed over when
+    it and the ones before it are in. A call's exception is raised in its turn, the calls not yet
+    started cancelled; so are they when the caller stops asking."""
+    if jobs <= 1:
+        for call in calls:
+            yield call()
+        return
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = [pool.submit(call) for call in calls]
+        try:
+            for future in futures:
+                yield future.result()
+        finally:
+            for future in futures:
+                future.cancel()
+
+
+def jobs_count(text: str) -> int:
+    if not text.isdigit() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a positive count")
+    return int(text)
 
 
 def seed_range(text: str) -> tuple[int, int]:
@@ -780,28 +842,41 @@ def cmd_workloads(args: argparse.Namespace) -> int:
     workers = args.workers or [1, 0]
     forms = forms_of(args)
     scratch = tempfile.TemporaryDirectory(prefix="level0-diff-")
-    stats = Path(scratch.name) / "jit-stats.txt"
-    for seed in range(args.seeds[0], args.seeds[1] + 1):
-        program = WORKLOAD_PROGRAM.replace("{expression}", args.expression.replace("{seed}", str(seed)))
+    seeds = range(args.seeds[0], args.seeds[1] + 1)
+    configurations = {}
+    for seed in seeds:
         # The JIT's form alone: its oracle starts without JIT_SETTINGS too, as every flagged run of it.
-        configurations = [("oracle", ["--reference", "--seed", str(seed)], "oracle-jit" if forms == ["jit"] else None)]
+        configurations[seed] = [("oracle", ["--reference", "--seed", str(seed)],
+                                 "oracle-jit" if forms == ["jit"] else None)]
         for form in forms:
             if form == "jit":
                 # ADR-036 B.8, D.4 (b): never under --reference, never with Level 0.
                 for count in workers:
                     flags = ["--workers", str(count)] if count else ["--parallel"]
-                    configurations.append((" ".join(flags + JIT_FLAGS), flags + JIT_FLAGS, form))
+                    configurations[seed].append((" ".join(flags + JIT_FLAGS), flags + JIT_FLAGS, form))
                 continue
             flag = FORMS[form]
-            configurations.append((f"reference {flag}", ["--reference", flag, "--seed", str(seed)], form))
+            configurations[seed].append((f"reference {flag}", ["--reference", flag, "--seed", str(seed)], form))
             for count in workers:
                 flags = ["--workers", str(count)] if count else ["--parallel"]
-                configurations.append((f"{' '.join(flags)} {flag}", flags + [flag], form))
+                configurations[seed].append((f"{' '.join(flags)} {flag}", flags + [flag], form))
+
+    def run_one(index: int, seed: int, flags: list[str], form: str | None):
+        """One configuration's run (slice WS-K85: each with a stats file of its own, so that
+        ``--jobs`` runs several at once)."""
+        program = WORKLOAD_PROGRAM.replace("{expression}", args.expression.replace("{seed}", str(seed)))
+        argv = common + flags + ["--eval", program]
+        if form in ("jit", "oracle-jit"):
+            return run_with_jit_stats(argv, args.timeout, Path(scratch.name) / f"jit-stats-{index}.txt", {})
+        return run_command(argv, args.timeout), None
+
+    calls = [(seed, flags, form) for seed in seeds for _, flags, form in configurations[seed]]
+    done_runs = iter(in_pool(args.jobs, [lambda i=i, c=c: run_one(i, *c) for i, c in enumerate(calls)]))
+    for seed in seeds:
         answers = {}
-        for name, flags, form in configurations:
-            argv = common + flags + ["--eval", program]
+        for name, flags, form in configurations[seed]:
+            done, totals = next(done_runs)
             if form in ("jit", "oracle-jit"):
-                done, totals = run_with_jit_stats(argv, args.timeout, stats, {})
                 missing = unproven(totals, JIT_RAN) if form == "jit" else []
                 if done.returncode == 0 and missing and not args.allow_vacuous:
                     report.disagree(f"workload seed {seed} under {name}: {', '.join(missing)} not above 0: it ran "
@@ -809,8 +884,6 @@ def cmd_workloads(args: argparse.Namespace) -> int:
                                     f"flag lost, or the interpreter stepping compiled methods)")
                 for setting in ignored_settings(done.stderr):
                     report.disagree(f"workload seed {seed} under {name}: the binary ignored {setting}")
-            else:
-                done = run_command(argv, args.timeout)
             parsed = parse_workload_line(done.stdout) if done.returncode == 0 else None
             if parsed is None:
                 report.disagree(f"workload seed {seed} under {name}: no digest (exit {done.returncode}: "
@@ -860,15 +933,24 @@ def cmd_rows(args: argparse.Namespace) -> int:
     report = Report()
     together: dict[str, dict[str, int]] = {}
     with tempfile.TemporaryDirectory(prefix="level0-diff-") as scratch:
-        stats = Path(scratch) / "jit-stats.txt"
-        for row in args.row or list(JIT_ROWS):
-            doit = JIT_ROWS[row].replace("{n}", str(args.iterations))
-            answers = {}
+        rows = args.row or list(JIT_ROWS)
+        runs_of = {}
+        for row in rows:
             ran = JIT_RAN + (ATTEMPT_RAN if row.startswith("attempt-") else ())
-            runs = [("oracle", ["--reference"], {}, False, ())] + [
+            runs_of[row] = [("oracle", ["--reference"], {}, False, ())] + [
                 (n, f, e, True, ran + each) for n, f, e, each, _ in JIT_ROW_CONFIGURATIONS]
+        calls = [(row, flags, settings) for row in rows for _, flags, settings, _, _ in runs_of[row]]
+        # Each run with a stats file of its own (slice WS-K85), so that ``--jobs`` runs several at once.
+        done_runs = iter(in_pool(args.jobs, [
+            lambda i=i, row=row, flags=flags, settings=settings: run_with_jit_stats(
+                common + flags + ["--eval", JIT_ROWS[row].replace("{n}", str(args.iterations))], args.timeout,
+                Path(scratch) / f"jit-stats-{i}.txt", settings)
+            for i, (row, flags, settings) in enumerate(calls)]))
+        for row in rows:
+            answers = {}
+            runs = runs_of[row]
             for name, flags, settings, flagged, wanted in runs:
-                done, totals = run_with_jit_stats(common + flags + ["--eval", doit], args.timeout, stats, settings)
+                done, totals = next(done_runs)
                 for setting in ignored_settings(done.stderr):
                     report.disagree(f"row {row} under {name}: the binary ignored {setting}")
                 lines = [line for line in done.stdout.splitlines() if line.strip()]
@@ -1111,6 +1193,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     results.add_argument("--jit-ratio", nargs=4, action="append", default=[], metavar=("FILE", "NUM", "DEN", "MIN"),
                          help="each line of a MANYTALK_JIT_STATS file counts NUM at least MIN times DEN (the exit "
                               "stress's exit_stress against entries): a setting's reach (repeatable)")
+    results.add_argument("--jit-sum", nargs=3, action="append", default=[], metavar=("FILES", "COUNT", "MIN"),
+                         help="the lines of MANYTALK_JIT_STATS files (comma-separated: a whole suite run in shards) "
+                              "count at least MIN of COUNT summed (repeatable; slice WS-K85)")
     manytalk = argparse.ArgumentParser(add_help=False)
     manytalk.add_argument("--manytalk", type=Path, default=REPO / "target" / "release" / "manytalk", metavar="PATH",
                           help="the binary (default: target/release/manytalk)")
@@ -1142,6 +1227,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     workloads.add_argument("--timeout", type=float, default=120, metavar="S", help="each run's wall-clock limit")
     workloads.add_argument("--allow-vacuous", action="store_true",
                            help="do not require the flagged runs to have attempted")
+    workloads.add_argument("--jobs", type=jobs_count, default=1, metavar="N",
+                           help="runs at once (default 1); the report in the seeds' order whatever N (slice WS-K85)")
     workloads.add_argument("--form", action="append", choices=[*FORMS, "jit"], metavar="FORM",
                            help="a flagged form, restricted (--level0), broad (--level0=broad) or since slice "
                                 "WS-J1c jit (--jit on under the parallel executor alone), repeatable "
@@ -1156,6 +1243,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     rows.add_argument("--timeout", type=float, default=120, metavar="S", help="each run's wall-clock limit")
     rows.add_argument("--allow-vacuous", action="store_true",
                       help="do not require each flagged run's JIT to have compiled methods")
+    rows.add_argument("--jobs", type=jobs_count, default=1, metavar="N",
+                      help="runs at once (default 1); the report in the rows' order whatever N (slice WS-K85)")
     trace = commands.add_parser("trace", parents=[manytalk],
                                 help="broader Level 0's trace check over the level0-trace binary's logs (ADR-028 K.2)")
     trace.set_defaults(manytalk=REPO / "target" / "l0t" / "release" / "manytalk")
