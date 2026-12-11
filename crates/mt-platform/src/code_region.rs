@@ -21,7 +21,11 @@
 //! then `SEC_COMMIT`, charged to the commit limit whole) and its pages committed as the region
 //! grows ([`CodeRegion::commit`]: `VirtualAlloc` with `MEM_COMMIT` on both views), so that the
 //! commit charge follows the region's usable size, never its reservation; committed pages are never
-//! decommitted (a section's cannot be). Code is written through the writable
+//! decommitted (a section's cannot be). Run on Windows since slice WS-K80W: a page committed
+//! through one view is the section's, committed in the other with that view's protection, and a
+//! growth is charged to the system's commit charge by its size, not to the process's private
+//! bytes (shared commit); the views' page tables, about a 256th of the reservation, are the
+//! process's. Code is written through the writable
 //! view, `FlushInstructionCache` makes each published range of the executable one coherent, both
 //! views are unmapped when dropped (`UnmapViewOfFile`). First the ACG test: a process whose
 //! `ProcessDynamicCodePolicy` prohibits dynamic code (`GetProcessMitigationPolicy`), or a call
@@ -638,7 +642,10 @@ mod imp {
     /// Commits the section's pages from offset `from` to `to` in both views (slice WS-K80):
     /// readable and writable in the writable view, readable and executable in the executable one,
     /// each view's own protection (C.3's W^X unchanged). The section is `SEC_RESERVE`'s, so a
-    /// committed page is charged to the commit limit from then on and never decommitted.
+    /// committed page is charged to the commit limit from then on and never decommitted. The
+    /// first commitment commits the section's pages, which the second finds committed with its
+    /// view's protection already (slice WS-K80W:
+    /// `a_page_committed_through_one_view_is_committed_in_the_other`); it is made all the same.
     pub(super) fn commit(base: usize, write_base: usize, from: usize, to: usize) -> bool {
         let len = to - from;
         // SAFETY: `from..to` lies inside both views of the section `map` made
@@ -851,6 +858,237 @@ mod tests {
         // SAFETY: the executable view is mapped readable and `publish` covered these bytes.
         let read = unsafe { std::slice::from_raw_parts(region.base() as *const u8, code.len()) };
         assert_eq!(read, &code);
+    }
+
+    /// kernel32's calls the Windows tests of slice WS-K80W read the memory's state with.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    mod state {
+        use std::ffi::c_void;
+
+        /// `MEMORY_BASIC_INFORMATION` on x86-64 (48 bytes).
+        #[repr(C)]
+        #[derive(Default)]
+        pub struct Basic {
+            pub base_address: usize,
+            pub allocation_base: usize,
+            pub allocation_protect: u32,
+            pub partition_id: u16,
+            pub region_size: usize,
+            pub state: u32,
+            pub protect: u32,
+            pub kind: u32,
+        }
+
+        /// `PROCESS_MEMORY_COUNTERS_EX`.
+        #[repr(C)]
+        #[derive(Default)]
+        struct Counters {
+            cb: u32,
+            page_fault_count: u32,
+            peak_working_set_size: usize,
+            working_set_size: usize,
+            quota_peak_paged_pool_usage: usize,
+            quota_paged_pool_usage: usize,
+            quota_peak_non_paged_pool_usage: usize,
+            quota_non_paged_pool_usage: usize,
+            pagefile_usage: usize,
+            peak_pagefile_usage: usize,
+            private_usage: usize,
+        }
+
+        /// `PERFORMANCE_INFORMATION`.
+        #[repr(C)]
+        #[derive(Default)]
+        struct Performance {
+            cb: u32,
+            commit_total: usize,
+            commit_limit: usize,
+            commit_peak: usize,
+            physical_total: usize,
+            physical_available: usize,
+            system_cache: usize,
+            kernel_total: usize,
+            kernel_paged: usize,
+            kernel_nonpaged: usize,
+            page_size: usize,
+            handle_count: u32,
+            process_count: u32,
+            thread_count: u32,
+        }
+
+        #[link(name = "kernel32", kind = "raw-dylib")]
+        unsafe extern "system" {
+            /// `SIZE_T VirtualQuery(LPCVOID lpAddress, PMEMORY_BASIC_INFORMATION lpBuffer, SIZE_T
+            /// dwLength)`.
+            fn VirtualQuery(address: *const c_void, buffer: *mut Basic, length: usize) -> usize;
+            /// `LPVOID VirtualAlloc(LPVOID lpAddress, SIZE_T dwSize, DWORD flAllocationType,
+            /// DWORD flProtect)`.
+            fn VirtualAlloc(
+                address: *mut c_void,
+                size: usize,
+                kind: u32,
+                protect: u32,
+            ) -> *mut c_void;
+            /// `HANDLE GetCurrentProcess(void)`.
+            fn GetCurrentProcess() -> *mut c_void;
+            /// `BOOL K32GetProcessMemoryInfo(HANDLE Process, PPROCESS_MEMORY_COUNTERS
+            /// ppsmemCounters, DWORD cb)`.
+            fn K32GetProcessMemoryInfo(
+                process: *mut c_void,
+                counters: *mut Counters,
+                cb: u32,
+            ) -> i32;
+            /// `BOOL K32GetPerformanceInfo(PPERFORMANCE_INFORMATION pPerformanceInformation, DWORD
+            /// cb)`.
+            fn K32GetPerformanceInfo(information: *mut Performance, cb: u32) -> i32;
+        }
+
+        pub const MEM_COMMIT: u32 = 0x1000;
+        pub const MEM_RESERVE: u32 = 0x2000;
+        pub const PAGE_READWRITE: u32 = 0x04;
+        pub const PAGE_EXECUTE_READ: u32 = 0x20;
+
+        /// The state of the page at `address`.
+        pub fn query(address: usize) -> Basic {
+            let mut basic = Basic::default();
+            // SAFETY: a query of the process's own address space into a buffer of the size given.
+            let n =
+                unsafe { VirtualQuery(address as *const c_void, &mut basic, size_of::<Basic>()) };
+            assert_eq!(n, size_of::<Basic>(), "{}", std::io::Error::last_os_error());
+            basic
+        }
+
+        /// Commits `len` bytes at `address` of one view alone.
+        pub fn commit_one_view(address: usize, len: usize, protect: u32) -> bool {
+            // SAFETY: the caller's range lies in a view of a `SEC_RESERVE` section it made; the
+            // commitment changes no byte anybody reads.
+            !unsafe { VirtualAlloc(address as *mut c_void, len, MEM_COMMIT, protect) }.is_null()
+        }
+
+        /// The process's private bytes (`PrivateUsage`) and the system's commit charge in bytes
+        /// (`CommitTotal` times the page size).
+        pub fn charges() -> (usize, usize) {
+            let mut counters = Counters {
+                cb: size_of::<Counters>() as u32,
+                ..Counters::default()
+            };
+            let mut performance = Performance {
+                cb: size_of::<Performance>() as u32,
+                ..Performance::default()
+            };
+            // SAFETY: the process's pseudo-handle and buffers of the sizes their `cb` give.
+            unsafe {
+                assert_ne!(
+                    K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb),
+                    0
+                );
+                assert_ne!(K32GetPerformanceInfo(&mut performance, performance.cb), 0);
+            }
+            (
+                counters.private_usage,
+                performance.commit_total * performance.page_size,
+            )
+        }
+    }
+
+    /// ADR-036's notes of slice WS-K80, the assumption it left to confirm (slice WS-K80W, on the
+    /// administrator's Windows machine): a page committed through one view of a `SEC_RESERVE`
+    /// section is the section's, so the other view finds it committed, with that view's own
+    /// protection — `PAGE_READWRITE` in the writable view, `PAGE_EXECUTE_READ` in the executable
+    /// one — whichever view committed it; `imp::commit`'s second commitment finds the pages
+    /// committed and keeps each view's protection (C.3's W^X), and the pages above stay reserved.
+    #[test]
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn a_page_committed_through_one_view_is_committed_in_the_other() {
+        const CHUNK: usize = 1 << 16;
+        let len = 1 << 20;
+        let (base, write_base) = imp::map(len).expect("a reserved section");
+        let read = |at: usize| {
+            let basic = state::query(at);
+            (basic.state, basic.protect)
+        };
+        let writable = (state::MEM_COMMIT, state::PAGE_READWRITE);
+        let executable = (state::MEM_COMMIT, state::PAGE_EXECUTE_READ);
+        assert_eq!(read(write_base).0, state::MEM_RESERVE);
+        assert_eq!(read(base).0, state::MEM_RESERVE);
+        // The writable view alone commits the first 64 KiB, the executable view alone the next.
+        assert!(state::commit_one_view(
+            write_base,
+            CHUNK,
+            state::PAGE_READWRITE
+        ));
+        assert!(state::commit_one_view(
+            base + CHUNK,
+            CHUNK,
+            state::PAGE_EXECUTE_READ
+        ));
+        let both = |when: &str| {
+            for at in [0, CHUNK] {
+                assert_eq!(
+                    read(write_base + at),
+                    writable,
+                    "{when}: writable view, {at:#x}"
+                );
+                assert_eq!(
+                    read(base + at),
+                    executable,
+                    "{when}: executable view, {at:#x}"
+                );
+            }
+            assert_eq!(
+                read(write_base + 2 * CHUNK).0,
+                state::MEM_RESERVE,
+                "{when}: above"
+            );
+            assert_eq!(
+                read(base + 2 * CHUNK).0,
+                state::MEM_RESERVE,
+                "{when}: above"
+            );
+        };
+        both("each view alone");
+        assert!(imp::commit(base, write_base, 0, 2 * CHUNK));
+        both("both views");
+        imp::write(write_base + CHUNK, &[0xC3]);
+        // SAFETY: the byte just written, committed and readable in the executable view.
+        assert_eq!(unsafe { *((base + CHUNK) as *const u8) }, 0xC3);
+        imp::unmap(base, write_base, len);
+    }
+
+    /// The region's commit charge on Windows (ADR-036 A.4's memory; slice WS-K80W, on the
+    /// administrator's Windows machine): a growth is charged to the system's commit charge by its
+    /// size and not to the process's private bytes — the section's pages are shared commit, as a
+    /// paging-file section's are. Read up to five times, so that another process's allocation
+    /// between the two readings fails no run. The reservation's own charge, printed beside and not
+    /// asserted, is its views' page tables (the process's) and the section's page entries.
+    #[test]
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn a_growth_is_charged_to_the_system_by_its_size_and_not_to_private_bytes() {
+        let mib = 1usize << 20;
+        let growth = 128 * mib;
+        let delta = |a: usize, b: usize| b as isize - a as isize;
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            let (p0, s0) = state::charges();
+            let mut region = CodeRegion::reserve(1 << 30, 64 * mib).expect("1 GiB reserved");
+            let (p1, s1) = state::charges();
+            region.commit(64 * mib + growth).unwrap();
+            let (p2, s2) = state::charges();
+            println!(
+                "1 GiB reserved, 64 MiB committed: private bytes {:+} KiB, system commit {:+} KiB; \
+                 grown by 128 MiB: private bytes {:+} KiB, system commit {:+} KiB",
+                delta(p0, p1) >> 10,
+                delta(s0, s1) >> 10,
+                delta(p1, p2) >> 10,
+                delta(s1, s2) >> 10
+            );
+            let (private, system) = (delta(p1, p2), delta(s1, s2));
+            seen.push((private, system));
+            if private.unsigned_abs() < mib && system.abs_diff(growth as isize) < 4 * mib {
+                return;
+            }
+        }
+        panic!("private bytes and system commit at a growth of {growth} bytes: {seen:?}");
     }
 
     /// A process whose Arbitrary Code Guard prohibits dynamic code is refused the region, with

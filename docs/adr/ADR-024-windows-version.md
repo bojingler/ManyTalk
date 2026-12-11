@@ -2483,7 +2483,10 @@ function) with `MEM_COMMIT` on the writable view (`PAGE_READWRITE`) and on the e
 page, 64 MiB at first, at most the limit; a refused commitment (the commit limit) leaves the region
 its size, full, under the payback rule. The region with its trampolines stays below 4 GiB, the
 unwind table's 32-bit offsets (`--jit-code-limit` at most 4095M). Compiled for Windows and
-reviewed by reading, not yet run there. Windows on arm64 compiles the arm and refuses the region
+reviewed by reading, run there by slice WS-K80W (ADR-036's notes of slice WS-K80): a page
+committed through one view is the section's, and a growth is charged to the system's commit
+charge by its size, not to the process's private bytes (the section's pages are shared). Windows
+on arm64 compiles the arm and refuses the region
 (ADR-036 B.9). The heap's reservation arm gains `Reservation::carved_address`, the address of its
 bump pointer as an integer, for the JIT's view (ADR-036 B.7). macOS's and Linux's builds are
 unchanged: the JIT runs there as before. The protection-change fallback (C.3's second way) is

@@ -233,8 +233,8 @@ D179 ordered after 0.8.1, and two test fixes from 0.8.1's release gate.
   does not fit, up to `--jit-code-limit` (1 GiB by default); a full region decides by a census of
   its live and dead code whether to flush now, grow, or flush once its code has paid for itself.
   Today's suite grows once to 128 MiB and no longer flushes; at a 16 KiB budget it takes 73 s with
-  no error where it took 1 121 s with 47 timeouts. The Windows half and the x86-64 back end's growth
-  are compiled, not yet run.
+  no error where it took 1 121 s with 47 timeouts. On Windows (WS-K80W) the suite grows twice, to
+  256 MiB, and passes at the default, at 16 KiB and at the 4095M ceiling.
 - **Loading classes at run time stays linear** (WS-K81; F20's classes, F21): a class's subclasses
   are appended into an Array with spare room, the global's insertion is one search, and the live
   compiler looks a global up by name. 10 000 classes load in 23 s where they took 62 s, and in the
@@ -377,9 +377,6 @@ Each is recorded in the documents for the stream that next works there:
     of a class's load at application size since WS-K81) and the method cache with hashed method
     dictionaries (F6; L, object layout and image format).
 - **The JIT's growing region, what remains** (WS-K80; D185; ADR-036's notes of the slice):
-  - its Windows half — the section committed as the region grows, the 4 095 MiB ceiling of the
-    unwind table — and the x86-64 back end's growth are compiled and read, not run: the next
-    Windows run takes the growth tests and the suite with the JIT on;
   - a grown region keeps its pages after a flush (resident on macOS, committed on Windows), and
     each worker's inline-cache array grows with the code, about 32 MiB at 1 GiB: giving the pages
     back is planned in the notes, not built;

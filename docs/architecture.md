@@ -314,7 +314,9 @@ See: ADR-036 C.3, B.7; WS-J2a.
   executable, after the test of the process's Arbitrary Code Guard. Since WS-K80 the section is
   reserved at the limit's size and committed as the region grows (`VirtualAlloc` on both views),
   so that its commit charge is the region's size; the limit stays below 4 GiB there (the unwind
-  table's 32-bit offsets). Compiled and reviewed, not yet run on Windows.
+  table's 32-bit offsets). Run on Windows since WS-K80W: a page committed through one view is
+  committed in the other, and a growth is charged to the system's commit charge by its size, not
+  to the process's private bytes.
 - Compiled code reaches a space's words below the reservation's own bump pointer, as the views
   do.
 - The region registers its unwind data — the trampolines' frames, compiled code at the entry's

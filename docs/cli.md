@@ -650,8 +650,11 @@ as code is written. On Windows the region is one section backed by the paging fi
 twice, writable and executable; since slice WS-K80 the section is reserved and its pages committed
 as the region grows, so that its commit charge is the region's size — 64 MiB at first, at most
 the limit and 4 KiB —, beside the heap's (ADR-034 C.6); until then the section was charged whole
-when it was made, 64 MiB. (The Windows half of the growth is compiled and reviewed, not yet run on
-Windows: the next Windows run checks it.) `--jit off` (or `MANYTALK_JIT=off`) makes no region, nor
+when it was made, 64 MiB. The charge is the system's, not the process's private bytes (Task
+Manager's commit size): the section's pages are shared. The reservation adds its page tables to
+the private bytes, about a 256th of the limit (4 MiB at `1G`), and its page entries to the
+system's charge, about a 512th (slice WS-K80W, which ran the Windows half).
+`--jit off` (or `MANYTALK_JIT=off`) makes no region, nor
 does a session under either Level 0 form. The code lives in one region per process (C.1), shared
 by the workers — a method is compiled once, by the first worker that runs it (A.3). **When the
 region is full** — its size, its table (an entry per 256 bytes) or its inline caches' sites — it

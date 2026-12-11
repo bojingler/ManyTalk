@@ -45,7 +45,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   when made; a grown region keeps its pages after a flush, resident on macOS and committed on
   Windows (returning them is a follow-up); each worker's inline-cache array grows with the code
   compiled, about 32 bytes a kilobyte at the suite's density — 2 MiB at 64 MiB, 32 MiB at 1 GiB,
-  for each worker. **The Windows half is compiled and reviewed, not yet run on Windows.**
+  for each worker. The Windows half ran on the administrator's Windows machine (WS-K80W): the unit
+  tests and the suite with the JIT on pass there — grown twice, to 256 MiB, x86-64's code being
+  larger —, at the default, at 16K and at the 4095M ceiling; a page committed through one view is
+  committed in the other, and a growth is charged to the system's commit charge by its size, not
+  to the process's private bytes (the reservation adds its page tables, about a 256th of it).
   `MANYTALK_JIT_STATS`' line gains the steps counted (`steps`), the lookups and compilations a
   full region deferred (`deferred`), one worker's largest inline-cache array in bytes
   (`ic_bytes`), the region's size (`budget`) and its growths (`grows`); `MANYTALK_JIT_CENSUS`
