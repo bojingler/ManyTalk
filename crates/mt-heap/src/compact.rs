@@ -408,13 +408,13 @@ thread_local! {
     static EAGER: std::cell::Cell<Eager> = const { std::cell::Cell::new(Eager::Off) };
     /// What the last compaction this thread led planned and did with its shadows
     /// ([`last_slide`]).
-    static LAST_SLIDE: std::cell::Cell<Option<SlideReadings>> =
-        const { std::cell::Cell::new(None) };
+    static LAST_SLIDE: std::cell::RefCell<Option<SlideReadings>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// What a compaction planned and did with its shadows (D132; the tests, [`last_slide`]).
 #[cfg(test)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SlideReadings {
     /// The plan's answers.
     pub(crate) plan: PlanReadings,
@@ -426,6 +426,22 @@ pub(crate) struct SlideReadings {
     pub(crate) buffered: usize,
     /// The shadows slid in place, their waits done before a buffer was taken.
     pub(crate) in_place: usize,
+    /// The compaction's threads, the leader's among them (slice WS-K84).
+    pub(crate) threads: usize,
+    /// For each thread that ran in the slide's phase, its seat (the leader's 0) and the most
+    /// regions the others slid while it took no step — before its first, between two (a slide, a
+    /// copy back, a turn of its idle wait), or after its last —, by seat (slice WS-K84 and its
+    /// re-review). The run's chain of n ÷ T + k presumes the T threads at the slide side by side,
+    /// which a machine whose processors are all busy may not grant: a thread it stops for a while
+    /// misses the slides of the others meanwhile, and one that never ran in the phase has no entry.
+    pub(crate) stalls: Vec<(usize, usize)>,
+    /// For each thread that slid, its seat, the regions it slid and the nanoseconds its slides
+    /// took, by seat (slice WS-K84's re-review): whether the threads slid alike.
+    pub(crate) rates: Vec<(usize, usize, u64)>,
+    /// The most regions one thread slid.
+    pub(crate) busiest: usize,
+    /// The threads that slid a region.
+    pub(crate) sliders: usize,
 }
 
 /// Sets D132's cap of the compactions this thread leads (the tests), or [`SHADOW_CAP`].
@@ -468,7 +484,7 @@ pub(crate) fn eager_here(eager: Eager) {
 /// What the last compaction this thread led planned and did with its shadows (the tests).
 #[cfg(test)]
 pub(crate) fn last_slide() -> Option<SlideReadings> {
-    LAST_SLIDE.with(std::cell::Cell::get)
+    LAST_SLIDE.with(|l| l.borrow().clone())
 }
 
 /// Quiets the test build's own checks after the compactions this thread leads (the third visit's
@@ -1416,6 +1432,14 @@ struct Lane {
     /// Every slid object's old and new address and its words (measuring build `gc-census`).
     #[cfg(feature = "gc-census")]
     census_moves: Vec<(u64, u64, u64)>,
+    /// In the slide's phase, the regions slid at its first step, at its last, and the most between
+    /// two (slice WS-K84's readings, [`SlideReadings::stalls`]).
+    #[cfg(test)]
+    steps: Option<(usize, usize, usize)>,
+    /// The time its slides took, the regions [`slid`](Self::slid) (slice WS-K84's re-review: the
+    /// threads at a slide sliding alike, [`SlideReadings::rates`]).
+    #[cfg(test)]
+    slide_time: std::time::Duration,
 }
 
 impl Lane {
@@ -1438,6 +1462,10 @@ impl Lane {
             busy: false,
             #[cfg(feature = "gc-census")]
             census_moves: Vec::new(),
+            #[cfg(test)]
+            steps: None,
+            #[cfg(test)]
+            slide_time: std::time::Duration::ZERO,
         }
     }
 
@@ -1559,6 +1587,16 @@ struct Run {
     buffers: Box<[AtomicU32]>,
     /// The deepest so far, in shards by region (no word shared by the slides: `RunShard`).
     longest: Box<[RunShard]>,
+    /// While the slide's phase is open (slice WS-K84's readings, [`SlideReadings::stalls`]).
+    #[cfg(test)]
+    sliding: AtomicBool,
+    /// The regions slid so far.
+    #[cfg(test)]
+    slides: AtomicUsize,
+    /// For each thread that ran in the slide's phase, its seat, the regions slid before its first
+    /// step and the most between two of its steps or after its last.
+    #[cfg(test)]
+    steps: Mutex<Vec<(usize, usize, usize)>>,
 }
 
 /// One compaction, shared by its threads.
@@ -1931,6 +1969,8 @@ impl<'a> Job<'a> {
     /// object's in pieces pushed as work —; then the regions it unblocks whose count reaches zero
     /// are pushed.
     fn slide(&self, lane: &mut Lane, j: usize) {
+        #[cfg(test)]
+        let started = std::time::Instant::now();
         let side = self.side;
         let s = self.holding(j);
         let base = s * REGION_WORDS;
@@ -1974,6 +2014,11 @@ impl<'a> Job<'a> {
             }
         }
         lane.slid += 1;
+        #[cfg(test)]
+        {
+            self.run.slides.fetch_add(1, Ordering::Relaxed);
+            lane.slide_time += started.elapsed();
+        }
         if side.regions[s].shadow.load(Ordering::Relaxed) == IN_PLACE {
             lane.in_place += 1;
         }
@@ -2108,6 +2153,8 @@ impl<'a> Job<'a> {
     /// it writes nothing of the heap and waits for none. Then the regions it unblocks, its read
     /// range read, and the join (a copy back pushed where the region's waits are done).
     fn shadow(&self, lane: &mut Lane, j: usize) {
+        #[cfg(test)]
+        let started = std::time::Instant::now();
         let side = self.side;
         let s = self.holding(j);
         let state = &side.regions[s].shadow;
@@ -2153,6 +2200,11 @@ impl<'a> Job<'a> {
         }
         lane.slid += 1;
         lane.buffered += 1;
+        #[cfg(test)]
+        {
+            self.run.slides.fetch_add(1, Ordering::Relaxed);
+            lane.slide_time += started.elapsed();
+        }
         if large {
             state.fetch_or(SHADOW_LARGE, Ordering::AcqRel);
         }
@@ -2521,6 +2573,8 @@ impl<'a> Job<'a> {
                         break 'wait false;
                     }
                 }
+                #[cfg(test)]
+                self.step(lane);
                 backoff.snooze();
             }
         };
@@ -2528,11 +2582,40 @@ impl<'a> Job<'a> {
         found
     }
 
+    /// Notes a step of `lane`'s thread in the slide's phase (slice WS-K84's readings).
+    #[cfg(test)]
+    fn step(&self, lane: &mut Lane) {
+        if !self.run.sliding.load(Ordering::Relaxed) {
+            return;
+        }
+        let now = self.run.slides.load(Ordering::Relaxed);
+        lane.steps = Some(match lane.steps {
+            None => (now, now, 0),
+            Some((first, last, gap)) => (first, now, gap.max(now - last)),
+        });
+    }
+
     /// One thread's part of a phase: its released waiters and its own work, its donations back, a
     /// steal, and the idle wait, until no thread is busy.
     fn run_phase(&self, lane: &mut Lane) {
+        #[cfg(test)]
+        self.step(lane);
+        self.run_phase_steps(lane);
+        #[cfg(test)]
+        if self.run.sliding.load(Ordering::Relaxed) {
+            self.step(lane);
+            if let Some((first, _, gap)) = lane.steps.take() {
+                lock(&self.run.steps).push((lane.me, first, gap));
+            }
+        }
+    }
+
+    /// [`run_phase`](Self::run_phase)'s loop.
+    fn run_phase_steps(&self, lane: &mut Lane) {
         loop {
             loop {
+                #[cfg(test)]
+                self.step(lane);
                 #[cfg(test)]
                 self.eager_take(lane);
                 if let Some(waiter) = lane.released.pop() {
@@ -3866,6 +3949,12 @@ impl SharedHeap {
                 ready: std::sync::OnceLock::new(),
                 buffers: (0..buffers).map(|_| AtomicU32::new(0)).collect(),
                 longest: (0..RUN_SHARDS).map(|_| RunShard::default()).collect(),
+                #[cfg(test)]
+                sliding: AtomicBool::new(false),
+                #[cfg(test)]
+                slides: AtomicUsize::new(0),
+                #[cfg(test)]
+                steps: Mutex::new(Vec::new()),
             },
             deques: (0..threads).map(|_| Donation::new()).collect(),
             next_seat: AtomicUsize::new(1),
@@ -4100,7 +4189,11 @@ impl SharedHeap {
                 }
             }
             // The slides (A.4), in the order their waits allow.
+            #[cfg(test)]
+            job.run.sliding.store(true, Ordering::Release);
             job.lead_phase(&mut leader.lane, &mut leader.weak);
+            #[cfg(test)]
+            job.run.sliding.store(false, Ordering::Release);
             // The test builds (D132): every shadow of the plan copied back or slid in place, every
             // buffer back in the pool, before the clear poisons the records.
             #[cfg(any(test, feature = "heap-verify"))]
@@ -4178,13 +4271,36 @@ impl SharedHeap {
         let in_place: usize = lanes.iter().map(|l| l.in_place).sum();
         #[cfg(test)]
         LAST_SLIDE.with(|l| {
-            l.set(Some(SlideReadings {
+            *l.borrow_mut() = Some(SlideReadings {
                 plan,
                 run_chain: run_longest(&job.run) as usize,
                 buffers: job.lent.load(Ordering::Relaxed),
                 buffered,
                 in_place,
-            }))
+                threads: job.deques.len(),
+                stalls: {
+                    let mut stalls: Vec<(usize, usize)> = lock(&job.run.steps)
+                        .iter()
+                        .map(|&(seat, first, gap)| (seat, first.max(gap)))
+                        .collect();
+                    stalls.sort_unstable();
+                    stalls
+                },
+                rates: {
+                    let mut rates: Vec<(usize, usize, u64)> = lanes
+                        .iter()
+                        .filter(|l| l.slid > 0)
+                        .map(|l| {
+                            let nanos = u64::try_from(l.slide_time.as_nanos()).unwrap_or(u64::MAX);
+                            (l.me, l.slid, nanos)
+                        })
+                        .collect();
+                    rates.sort_unstable();
+                    rates
+                },
+                busiest: lanes.iter().map(|l| l.slid).max().unwrap_or(0),
+                sliders: lanes.iter().filter(|l| l.slid > 0).count(),
+            })
         });
         #[cfg(not(any(test, feature = "gc-log")))]
         let _ = (plan, in_place);

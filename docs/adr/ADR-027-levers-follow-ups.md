@@ -5,7 +5,9 @@ round's levers one kept — the heap's access path for Windows alone, with D62's
 `--zeroed-semispaces` for Windows alone and off by default —, thin and fat LTO not; ManyTalk 0.2.2
 released on 2026-11-07, verified by the release gate over 1000 seeds on the release machine and,
 from a `git clone`, on the administrator's Windows machine; fat LTO for the Windows build alone
-recorded for a later round ("Verification at the release" at the end). Proposed on 2026-11-06,
+recorded for a later round ("Verification at the release"). Since the administrator's decision
+D187 (2026-12-11) the release profile takes thin LTO on every platform, fat LTO still not (the
+amendment "Thin LTO measured again (D187)" at the end). Proposed on 2026-11-06,
 written in a design round after ManyTalk 0.2.1's release by the administrator's decision D68,
 documents only; its five questions (H) decided as recommended (D69, 2026-11-06). Date: 2026-11-06.
 Spec: §34.4 (each cost measured separately), §29 (one heap, its collector), §28.4 (weak references);
@@ -333,6 +335,9 @@ run*: should thin LTO be kept, ADR-024 D.4's run without the ARMv8.1 atomics on 
 whether the precompiled library's atomics, now imported by LTO, keep their LSE forms (point 8) is
 to be verified there. *Files*: `Cargo.toml`'s two profile lines, ADR-021 E.4 (c)'s note,
 `docs/development.md`'s profile row.
+
+*Amended by D187* (2026-12-11): option (a), thin LTO, measured again and taken; fat LTO not (the
+amendment "Thin LTO measured again (D187)" at the end).
 
 ### C. The kit's fixes and answers (WS-P5.1)
 
@@ -1867,3 +1872,66 @@ applied as a rule — the close's baseline taken on the candidate after the vers
 L.3, slice WS-P6.3) —, its cause deferred with 4b.
 
 *Slice M9.0 (2026-11-08; ADR-028 "Implementation notes (M9.0)"):* nothing changed here.
+
+## Amendment: Thin LTO measured again (D187, 2026-12-11)
+
+Round PF (slices WS-PF4 and WS-PF4L, 2026-12-10 and 11) measured B.3's two forms again on main
+5011ac04, at L0 and L1, on the release machine, the administrator's Windows machine and the Linux
+machine: six release builds a machine, one image, the `interp` rows with the JIT off, the scaling
+rows on 15 workers with the JIT off and on and on one worker with it off, and the suite, five
+rounds alternating, the release machine's first hold in D150's 10 % form and the others under
+D55. The records, every ratio and the builds' SHA-256s: `RESULTS.md`, "Thin and fat LTO measured
+again (WS-PF4, WS-PF4L; D187)".
+
+- **Thin LTO: no row slower on any machine.** `interp`'s geometric mean 0.958 / 0.962 of the base's
+  time on the release machine, 0.973 / 0.971 on the administrator's Windows machine, 0.951 /
+  0.947 on the Linux machine; the suite 0.969 / 0.970, 0.964 / 0.960 and 0.931 / 0.981 (within
+  at L1); the JIT-on rows within about ±2.5 %. The clean build 0.97 to 1.01 times as long, the
+  binary 0.998 to 1.035 times as large. November's rows above 1 + σ inside a transaction (B.3's
+  verdict by A.1 (ii)) did not recur where measured: the 10 and 100 µs bodies inside a
+  transaction, on one worker and on 15, read a gain, within or layout on every machine, none
+  slower (layout: the administrator's Windows machine's 10 µs bodies at window 16, 1.171 / 0.831,
+  D75; the 1 µs bodies and `tx_costs`' owned read were not measured again).
+- **Fat LTO: the same gain on the interpreter and one row slower**, the 10 µs bodies on 15 workers
+  inside one transaction at window 0 (1.050 / 1.039 on the release machine, 1.086 / 1.075 on the
+  administrator's Windows machine; the Linux machine reads it a gain), where it inlines
+  `Scheduler::wait_for_runnable` into `Executor::idle_wait`; its clean build 1.53 to 1.60 times
+  as long.
+- **November's Windows reading is not reproduced**: fat LTO's `interp` 0.760 / 0.754 there (D70)
+  is 0.954 / 0.944 today, thin's 0.842 / 0.834 is 0.973 / 0.971 — the gain belonged to 0.2.2's
+  Windows build, not to the machine. "Fat LTO for the Windows build alone" (D72 item 4, ADR-028's
+  M row 4a) is closed by D187: not taken.
+
+**The administrator's decision D187** (2026-12-11, item 2): `lto = "thin"` in the release profile
+on every platform, in place of B.3's `lto = false`; fat LTO and a Windows-only fat form not. Fat
+LTO would be worth another look only with the idle path's inlining held in the code (an
+`#[inline(never)]` on it, say): a proposal, not measured.
+
+**As built (slice WS-K84):**
+- `[profile.release]`: `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `debug = false`.
+  `profiling` and `bench` inherit it, thin LTO included, so that they profile and measure what
+  ships; `cargo test --release` and the release gate's release tests link with it.
+- `[profile.optimised]` keeps `lto = false`, written out as B.3 asked: a clean build of
+  `manytalk` takes the same 12 s either way, but its test binaries pay thin LTO's link
+  (`mt-conformance`'s `tx_families` and `tx_stress` 9.8 s against 3.9 with `--no-run`).
+- The shipped thin build of ws-k84 is the thin L0 arm's code: same size, 48 bytes apart (the
+  Mach-O header's UUID and the code signature).
+- *B.3's atomics question (ADR-024 D.4, points 5 and 8)*, counted with `otool` in the release
+  binaries: the default build has no load-exclusive/store-exclusive loop with or without thin LTO
+  (`casal` 398 → 485, `ldaddal` 163 → 164, the inlined copies); with D.4's
+  `RUSTFLAGS="-C target-feature=-lse,-rcpc"` thin LTO's build has `ldaxr` 935, `stlxr` 3 005 and
+  no `casal` or `ldaddal` left, where the run without LTO kept the precompiled standard library's
+  20 and 1 (WS-N1.1): on macOS thin LTO compiles the standard library's own functions with the
+  run's features, so D.4's run reaches them there. Not so on the Windows target: the standard
+  library's own functions keep their own attributes under thin LTO, the target's baseline
+  (WS-PF5's symbol-by-symbol comparison of the x86-64 builds; a thin `+lse` probe for
+  `aarch64-pc-windows-msvc` reads `ldaxr` and `stxr` in `Once::call` and `park_timeout`, `casal` and
+  `ldaddal` at its own call site). The atomics inlined into the workspace's code follow the build's
+  features, LTO or not; the standard library's own functions keep the target's baseline, as before
+  D187, and D.4's probe sees both kinds (ADR-024's amendment of 2026-12-11, its A.4 and D.4's
+  points 4, 5 and 8). The run itself (point 5) is the integrator's on the next release candidate.
+- The release gate's step 5, its only steps that judge speed, holds with thin LTO: the rerun of
+  G.5's checks with the JIT off read 10.06× and 10.18× (at least 8×), 8.48× and 8.56× (7×), 2.91×
+  and 2.88× (2.5×) in one hold under D55, the `lto = false` build beside it within 1 %
+  (`RESULTS.md`, "The release gate's step 5 with thin LTO"). Its static part asks for a new
+  baseline anyway, as on main: the next release candidate measures it with thin LTO.

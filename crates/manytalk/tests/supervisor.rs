@@ -761,6 +761,11 @@ fn a_child_that_never_begins_its_stop_is_killed_within_the_bound() {
 /// second half carries a fraction in its `_meta` (slice WS-K63's re-review: the parent's reader
 /// refused one, and the call went untracked).
 fn queued_saves(workspace: &str, count: u32) -> String {
+    queued_saves_in(workspace, count, &["Shape"])
+}
+
+/// [`queued_saves`] with the `n`-th save in `classes[n % classes.len()]`.
+fn queued_saves_in(workspace: &str, count: u32, classes: &[&str]) -> String {
     let mut batch = String::new();
     for n in 0..count {
         let meta = if n < count / 2 {
@@ -768,13 +773,123 @@ fn queued_saves(workspace: &str, count: u32) -> String {
         } else {
             r#","_meta":{"k63":1.5}"#
         };
+        let class = classes[n as usize % classes.len()];
         batch.push_str(&format!(
-            r#"{{"jsonrpc":"2.0","id":{},"method":"tools/call","params":{{"name":"save_method","arguments":{{"workspace":"{workspace}","class":"Shape","side":"instance","source":"k63queued{n} ^ {n}","category":"k63","base":"absent"}}{meta}}}}}"#,
+            r#"{{"jsonrpc":"2.0","id":{},"method":"tools/call","params":{{"name":"save_method","arguments":{{"workspace":"{workspace}","class":"{class}","side":"instance","source":"k63queued{n} ^ {n}","category":"k63","base":"absent"}}{meta}}}}}"#,
             100 + n
         ));
         batch.push('\n');
     }
     batch
+}
+
+/// The classes of the example project the signal test spreads its saves over first (slice WS-K84):
+/// a save's time grows with the methods its class holds — at `opt-level` 1 on the release machine
+/// from about 50 ms to 430 ms over `Shape`'s first 260 (the mean of the first 25 saves 50 ms, of
+/// the last nine 431) —, and over the four classes in turn it grows about a quarter as fast (45
+/// to 75 ms over 200 saves).
+#[cfg(unix)]
+const SHAPE_CLASSES: [&str; 4] = ["Shape", "Rect", "Square", "ShapeCatalog"];
+
+/// The most saves of the signal test's queue one class takes (slice WS-K84's review, S3): a
+/// save's time grows with its class's methods, so a queue of `count` saves over a fixed number of
+/// classes takes time that grows as `count` squared, while `count` grows as the measured save's
+/// time falls — on a quiet release machine 46 ms a save, 804 saves over the four classes and the
+/// child's exit 112 s after the signal, against [`PATIENCE`]'s 180. Twenty a class keep a save
+/// within about a fifth of its first time, and the queue's time near what its count says.
+#[cfg(unix)]
+const QUEUED_A_CLASS: u32 = 20;
+
+/// The classes `count` queued saves go to, [`QUEUED_A_CLASS`] at most each: [`SHAPE_CLASSES`],
+/// then classes `SignalQueue<i>` of the package `Shapes` defined through `define_class` for the
+/// rest (ids from 1 000 000, clear of the queue's).
+#[cfg(unix)]
+fn queue_classes(mcp: &mut Mcp, workspace: &str, count: u32) -> Vec<String> {
+    let mut classes: Vec<String> = SHAPE_CLASSES.iter().map(|c| c.to_string()).collect();
+    let wanted = count.div_ceil(QUEUED_A_CLASS) as usize;
+    for i in 0..wanted.saturating_sub(classes.len()) {
+        let name = format!("SignalQueue{i}");
+        let id = 1_000_000 + i as u32;
+        let definition = format!(
+            "Class {{\\n\\t#name : #{name},\\n\\t#superclass : #IdentityObject,\\n\\t#category : 'Shapes'\\n}}"
+        );
+        let defined = mcp.ask(
+            id,
+            &call(
+                id,
+                "define_class",
+                &format!(
+                    r#"{{"workspace":"{workspace}","package":"Shapes","definition":"{definition}","base":"absent"}}"#
+                ),
+            ),
+        );
+        assert!(defined.contains("\"isError\":false"), "{defined}");
+        classes.push(name);
+    }
+    classes
+}
+
+/// How many saves a round of [`save_time`] times.
+#[cfg(unix)]
+const PROBES: u32 = 16;
+
+/// The rounds of [`PROBES`] saves [`save_time`] times at most.
+#[cfg(unix)]
+const PROBE_ROUNDS: u32 = 2;
+
+/// What [`save_time`] read: the fastest save, the slowest, and the saves timed.
+#[cfg(unix)]
+struct SaveTimes {
+    fastest: Duration,
+    slowest: Duration,
+    probes: u32,
+}
+
+/// The time a `save_method` call takes in this build on this machine (slice WS-K84 and its
+/// re-review), measured since it is no constant: a debug build's save took about half a second at
+/// `opt-level` 0 and takes a tenth of that at 1, the development profile's level since the
+/// administrator's decision D187. [`PROBES`] saves of `k84probe<n> ^ <n>` over [`SHAPE_CLASSES`]
+/// in turn, one at a time (ids 50 on), each timed from its request to its answer, over a second or
+/// two; a second round where the slowest took more than half as long again as the fastest, the
+/// machine's load changing under them. The queue is sized from the fastest: only a time read too
+/// short is safe, the queue then lasting longer, while a load that falls after the probes — the
+/// first seconds of `scripts/check.sh`'s lane T, every lane and four test binaries starting at once
+/// — made a mean read 152 ms a save where the queue then ran at 69 ms or less, and the queue fell
+/// short (WS-K85's timed check, 2026-12-11). A request's own round trip is in each time, a few
+/// milliseconds at most against 45 or more.
+#[cfg(unix)]
+fn save_time(mcp: &mut Mcp, workspace: &str) -> SaveTimes {
+    let mut times = Vec::new();
+    for round in 0..PROBE_ROUNDS {
+        for k in 0..PROBES {
+            let n = round * PROBES + k;
+            let class = SHAPE_CLASSES[n as usize % SHAPE_CLASSES.len()];
+            let id = 50 + n;
+            let started = Instant::now();
+            let answer = mcp.ask(
+                id,
+                &call(
+                    id,
+                    "save_method",
+                    &format!(
+                        r#"{{"workspace":"{workspace}","class":"{class}","side":"instance","source":"k84probe{n} ^ {n}","category":"k84","base":"absent"}}"#
+                    ),
+                ),
+            );
+            times.push(started.elapsed());
+            assert!(answer.contains("\"isError\":false"), "{answer}");
+        }
+        let fastest = times.iter().copied().min().unwrap_or_default();
+        let slowest = times.iter().copied().max().unwrap_or_default();
+        if slowest <= fastest * 3 / 2 {
+            break;
+        }
+    }
+    SaveTimes {
+        fastest: times.iter().copied().min().unwrap_or_default(),
+        slowest: times.iter().copied().max().unwrap_or_default(),
+        probes: times.len() as u32,
+    }
 }
 
 /// Slice WS-K63's review and re-review: calls queued behind the end of the input are all answered
@@ -853,16 +968,26 @@ fn calls_queued_behind_the_end_of_the_input_all_land() {
 
 /// Slice WS-K63's third review: a signal after the end of the input bounds only the time without
 /// progress, so that a child working through its queue finishes — MCP's shutdown over stdio closes
-/// the server's input and sends `SIGTERM` only later. Sixty saves are queued (the second half with
+/// the server's input and sends `SIGTERM` only later. The saves are queued (the second half with
 /// a fraction in their `_meta`) and the input closed; once the first is answered, `SIGTERM`
 /// to the command: it says so, every save is answered without error, the command exits 0, and the
 /// next start recovers nothing and finds every method in the sources. The limit `progress` is its
-/// default (15 s in a debug build): each save answers within it, while the sixty take about twice
-/// as long even at half a second a save, so a count that no answer restarted would stop the child
-/// in the middle of the queue. Thirty were enough until saves took half a second on the release
-/// machine, alone and under `scripts/check.sh`'s load alike (batch AR, 2026-12-08): the queue left
-/// at the signal then fell short of the limit and its quarter, and the test's own precondition
-/// failed.
+/// default (15 s in a debug build): each save answers within it, while the queue takes longer, so
+/// a count that no answer restarted would stop the child in the middle of the queue. Thirty saves
+/// were enough until saves took half a second on the release machine, alone and under
+/// `scripts/check.sh`'s load alike (batch AR, 2026-12-08), sixty until the debug build took
+/// `opt-level` 1 (D187), where a save takes a fifth of that: each time the queue left at the
+/// signal fell short of the limit and its quarter, and the test's own precondition failed. Since
+/// slice WS-K84 the queue is sized from the fastest of the saves timed first ([`save_time`]),
+/// sixty saves at least, and spread over the example's four classes and as many more as keep each
+/// at twenty ([`queue_classes`]), each method found in its class's sources. A load that falls
+/// between the probes and the queue can still leave the queue short (all 16 probes slow at once,
+/// as when every lane of `scripts/check.sh` starts): an attempt whose precondition fails is not
+/// judged, the child let finish, and a second attempt in a fresh copy is sized from the rate the
+/// first ran at up to the signal ([`signal_attempt`]); the test fails if that one is short too,
+/// "the machine's speed changed twice". `MT_SIGNAL_PROBE_MS`, a knob of this test alone, sizes
+/// the first attempt from that time a save instead of the probes: `MT_SIGNAL_PROBE_MS=150`
+/// reproduces WS-K85's check, the first attempt short and the second judged.
 /// Before, the signal stopped the child at once and the saves it had not taken were lost.
 ///
 /// The signal comes [`SIGNAL_AFTER_CLOSE`] after the close (tripled in a debug build, as the
@@ -881,18 +1006,98 @@ fn calls_queued_behind_the_end_of_the_input_all_land() {
 #[cfg(unix)]
 #[test]
 fn a_signal_after_the_end_of_the_input_lets_a_working_child_finish() {
-    let Some(project) = shapes("signal-after-end") else {
+    let forced = std::env::var("MT_SIGNAL_PROBE_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map(Duration::from_millis);
+    let Some(first) = signal_attempt("signal-after-end", forced) else {
         return;
     };
-    let count = 60;
+    let Attempt::Short { per_save, why } = first else {
+        return;
+    };
+    println!(
+        "the first attempt's queue was short, its precondition failed and it is not judged ({why}); \
+         a second attempt sized from the rate it ran at, {} ms a save",
+        per_save.as_millis()
+    );
+    match signal_attempt("signal-after-end-again", Some(per_save)) {
+        Some(Attempt::Judged) => {}
+        Some(Attempt::Short { why, .. }) => panic!(
+            "the machine's speed changed twice: the second attempt, sized from the first's rate \
+             ({} ms a save), was short too: {why}",
+            per_save.as_millis()
+        ),
+        None => unreachable!("the example was there for the first attempt"),
+    }
+}
+
+/// How an attempt of [`a_signal_after_the_end_of_the_input_lets_a_working_child_finish`] ended.
+#[cfg(unix)]
+enum Attempt {
+    /// Its precondition held and every assertion was judged.
+    Judged,
+    /// Its queue was short at the signal: the precondition failed, nothing was judged, and the
+    /// child was let finish. `per_save` is the rate it ran at, a save's time up to the signal.
+    Short { per_save: Duration, why: String },
+}
+
+/// One attempt of the signal test in a fresh copy of the example (`name`): the queue sized from
+/// `rate` where given — a save's time, both the fastest and the slowest — else from the probes
+/// ([`save_time`]); `None` without the example.
+#[cfg(unix)]
+fn signal_attempt(name: &str, rate: Option<Duration>) -> Option<Attempt> {
+    let project = shapes(name)?;
     let lock = project.join("build/mcp.lock");
     let mut mcp = Mcp::start(&project_args(&project));
     mcp.initialize();
     let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
     let workspace = json_string(&opened, "workspace").expect("a handle");
+    let scale = if cfg!(debug_assertions) { 3 } else { 1 };
+    let after_close = SIGNAL_AFTER_CLOSE * scale;
+    let progress = PROGRESS * scale;
+    // The queue, sized from the fastest save timed (slice WS-K84 and its re-review): the signal's
+    // delay and the progress limit with its quarter, twice, at that time each; sixty at least, the
+    // count before. A save that takes longer leaves more work at the signal; twice holds the
+    // precondition while the queue's saves take half the fastest probe's time or more — under
+    // `scripts/check.sh`'s load a fifth more fell short once, the probes' mean at 213 ms a save
+    // and the queue at 167 ms, and half as much again once more, a mean of 152 against 69 ms
+    // (2026-12-11). At most twenty saves a class ([`queue_classes`]) keep the queue's time linear
+    // in its count, and at most half of [`PATIENCE`] at the slowest save timed bounds it the other
+    // way, where the probes caught a quiet moment of a load that then holds: the two agree while
+    // the slowest probe took at most 3.6 times the fastest — beside 16 busy processes 108 ms
+    // against 45, its second round taken.
+    let probed = match rate {
+        Some(time) => SaveTimes {
+            fastest: time,
+            slowest: time,
+            probes: 0,
+        },
+        None => save_time(&mut mcp, &workspace),
+    };
+    let needed = (after_close + progress + progress / 4) * 2;
+    let quick = needed.as_micros() / probed.fastest.as_micros().max(1);
+    let room = (PATIENCE / 2).as_micros() / probed.slowest.as_micros().max(1);
+    let count = quick.min(room).max(60) as u32;
+    let classes = queue_classes(&mut mcp, &workspace, count);
+    let names: Vec<&str> = classes.iter().map(String::as_str).collect();
+    let sized = if probed.probes == 0 {
+        format!("sized from {} ms a save", probed.fastest.as_millis())
+    } else {
+        format!(
+            "a save took {} to {} ms over {} probes",
+            probed.fastest.as_millis(),
+            probed.slowest.as_millis(),
+            probed.probes
+        )
+    };
+    println!(
+        "{name}: {sized}: {count} saves queued over {} classes",
+        classes.len()
+    );
     let stdin = mcp.stdin.as_mut().expect("standard input is open");
     stdin
-        .write_all(queued_saves(&workspace, count).as_bytes())
+        .write_all(queued_saves_in(&workspace, count, &names).as_bytes())
         .unwrap();
     stdin.flush().unwrap();
     mcp.close();
@@ -900,8 +1105,6 @@ fn a_signal_after_the_end_of_the_input_lets_a_working_child_finish() {
     let first = mcp.response(100);
     let first_at = Instant::now();
     assert!(first.contains("\"isError\":false"), "{first}");
-    let scale = if cfg!(debug_assertions) { 3 } else { 1 };
-    let after_close = SIGNAL_AFTER_CLOSE * scale;
     while closed.elapsed() < after_close {
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -914,19 +1117,24 @@ fn a_signal_after_the_end_of_the_input_lets_a_working_child_finish() {
     // The work left at the signal, at its lower bound: since the first answer `answered - 1` more
     // saves ended and at most one is under way, so a save took at least the time since the first
     // answer over `answered`. It must outlast the progress limit by a quarter.
-    let progress = PROGRESS * scale;
     let per_save = first_at.elapsed() / answered.max(1);
     let left = per_save * (count - answered);
-    assert!(
-        left > progress + progress / 4,
-        "the saves queued at the signal must outlast the progress limit ({} ms) by a quarter, else \
-         a deadline the answers did not restart could go unseen: {answered} of {count} answered \
-         {} ms after the close, at least {} ms a save, at least {} ms left",
-        progress.as_millis(),
-        closed.elapsed().as_millis(),
-        per_save.as_millis(),
-        left.as_millis()
-    );
+    if left <= progress + progress / 4 {
+        let why = format!(
+            "the saves queued at the signal must outlast the progress limit ({} ms) by a quarter, \
+             else a deadline the answers did not restart could go unseen: {answered} of {count} \
+             answered {} ms after the close, at least {} ms a save, at least {} ms left",
+            progress.as_millis(),
+            closed.elapsed().as_millis(),
+            per_save.as_millis(),
+            left.as_millis()
+        );
+        // Not judged: the child finishes its queue and stops, as a signal after the end of the
+        // input asks, and nothing of it is asserted.
+        signal(mcp.pid(), "TERM");
+        let _ = mcp.exit_within(PATIENCE);
+        return Some(Attempt::Short { per_save, why });
+    }
     let signalled = Instant::now();
     signal(mcp.pid(), "TERM");
     let (status, lines, errors) = mcp.exit_within(PATIENCE);
@@ -967,13 +1175,21 @@ fn a_signal_after_the_end_of_the_input_lets_a_working_child_finish() {
         !errors.contains("recovered to unit"),
         "a clean stop: {errors}"
     );
-    let source = std::fs::read_to_string(project.join("src/Shapes/Shape.class.st")).unwrap();
+    let sources: Vec<String> = classes
+        .iter()
+        .map(|class| {
+            std::fs::read_to_string(project.join(format!("src/Shapes/{class}.class.st"))).unwrap()
+        })
+        .collect();
     for n in 0..count {
+        let class = n as usize % classes.len();
         assert!(
-            source.contains(&format!("k63queued{n}")),
-            "k63queued{n} is in the sources"
+            sources[class].contains(&format!("k63queued{n}")),
+            "k63queued{n} is in {}'s sources",
+            classes[class]
         );
     }
+    Some(Attempt::Judged)
 }
 
 /// Slice WS-K63's third review: a child that makes no progress after a signal past the end of the

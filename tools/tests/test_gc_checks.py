@@ -123,6 +123,45 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(gc_checks.cargo_totals(lines), (119, 0, 1, 2, True))
         self.assertFalse(gc_checks.cargo_totals(["test result: FAILED. 1 passed; 2 failed; 0 ignored"])[4])
 
+    def test_the_heap_tests_with_the_run_chains_left_out_or_alone(self):
+        # Slice WS-K84's review: the release gate runs the run chain's three tests alone, after its
+        # lanes, and the others in lane 1d beside the stage gates.
+        self.assertEqual(gc_checks.heap_tests_argv(None, None), ["cargo", "test", "-p", "mt-heap"])
+        self.assertEqual(gc_checks.heap_tests_argv(None, 5),
+                         ["cargo", "test", "-p", "mt-heap", "--", "--test-threads", "5"])
+        skip = gc_checks.heap_tests_argv("skip", 5)
+        self.assertEqual(skip[:5], ["cargo", "test", "-p", "mt-heap", "--"])
+        self.assertEqual(skip[5:-2], [w for name in gc_checks.RUN_CHAIN_TESTS for w in ("--skip", name)])
+        self.assertEqual(skip[-2:], ["--test-threads", "5"])
+        only = gc_checks.heap_tests_argv("only", 5)
+        self.assertEqual(only, ["cargo", "test", "-p", "mt-heap", "--lib", "--", *gc_checks.RUN_CHAIN_TESTS,
+                                "--exact", "--test-threads", "1"])
+        self.assertEqual(len(gc_checks.RUN_CHAIN_TESTS), 3)
+        source = (Path(__file__).resolve().parents[2] / "crates/mt-heap/src/shadow_tests.rs").read_text(
+            encoding="utf-8")
+        for name in gc_checks.RUN_CHAIN_TESTS:
+            with self.subTest(name=name):
+                self.assertIn(f"#[test]\nfn {name.split('::')[1]}()", source)
+
+    def test_the_run_chains_tests_alone_must_all_have_run(self):
+        # Slice WS-K84's re-review: an --exact filter that matches nothing runs no test and passes.
+        none = ["running 0 tests", "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 228 filtered out"]
+        passed, what = gc_checks.heap_tests_verdict("only", "1,4", 0, none)
+        self.assertFalse(passed)
+        self.assertIn("0 passed", what)
+        self.assertIn("the run chain's 3 tests must have passed", what)
+        two = ["test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 226 filtered out"]
+        self.assertFalse(gc_checks.heap_tests_verdict("only", "1,4", 0, two)[0])
+        three = ["test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 225 filtered out"]
+        self.assertTrue(gc_checks.heap_tests_verdict("only", "1,4", 0, three)[0])
+        self.assertFalse(gc_checks.heap_tests_verdict("only", "1,4", 101, three)[0])
+        # The other parts as before: a status of 0, every binary ok, one at least.
+        self.assertTrue(gc_checks.heap_tests_verdict("skip", "1,4", 0, none)[0])
+        self.assertTrue(gc_checks.heap_tests_verdict(None, "1,4", 0, three)[0])
+        self.assertFalse(gc_checks.heap_tests_verdict(None, "1,4", 0, [])[0])
+        self.assertFalse(gc_checks.heap_tests_verdict(
+            None, "1,4", 0, ["test result: FAILED. 2 passed; 1 failed; 0 ignored"])[0])
+
     def test_the_threads_described(self):
         self.assertEqual(gc_checks.describe_threads([15, 15, 14, 1]), "15 threads for 2, 14 for 1, 1 for 1")
         self.assertEqual(gc_checks.describe_threads([1, 1]), "1 thread for 2")

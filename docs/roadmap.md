@@ -332,7 +332,8 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
     of a release);
   - WS-P7.2's reverted fix;
   - D60's optimisations (the stack band left out);
-  - LTO's rows (ADR-028 M rows 4a to 4c);
+  - LTO's rows (ADR-028 M rows 4b and 4c; 4a, fat LTO for Windows alone, closed by D187: the
+    release profile takes thin LTO everywhere, fat LTO not);
   - the interpreter-scheduling transients (ADR-029 K row 11);
   - the method cache's key on x86-64, which costs up to about 4 % on loops of hits at
     `--gc-frozen-code off` (D159).

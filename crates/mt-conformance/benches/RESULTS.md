@@ -21999,6 +21999,9 @@ merged with its branch) say about 4 GiB of commit a process. Under the switch th
 
 ### Thin and fat LTO (B.3; the administrator's decisions D64, D69 item 4 (ii) and D70)
 
+*Measured again in December (the administrator's decision D187 took thin LTO): "Thin and fat LTO
+measured again (WS-PF4, WS-PF4L; D187)" below.*
+
 `[profile.release] lto = "thin"` (`measure/lto`) and `lto = "fat"` (`measure/lto-fat`), each with
 `[profile.optimised] lto = false`, onto K′. Both ship to both machines (A.2).
 
@@ -54463,6 +54466,474 @@ and rates of 64 values:
 | 1 ms · 1000 (1000) · 4 workers | futures, ms | 130.0 (130.0) | 15.00 (15.00) | 13.00 (13.00) | 0.867 (0.867) | 1: 0.94–0.94 (0.96–0.96) |
 | 1 ms · 1000 (1000) · 8 workers | futures, ms | 70.00 (69.00) | 11.00 (10.00) | 7.00 (7.00) | 0.636 (0.700) | 1: 0.94–0.94 (0.98–0.98) |
 | 1 ms · 1000 (1000) · 15 workers | futures, ms | 44.00 (45.00) | 8.00 (8.00) | 5.00 (5.00) | 0.625 (0.625) | 1: 0.94–0.94 (1.00–1.00) |
+
+## Thin and fat LTO measured again (WS-PF4, WS-PF4L; D187)
+
+ADR-027 B.3 kept `lto = false` in November ("Thin and fat LTO", above): on the release machine
+both forms had rows above 1 + σ inside a transaction, and only the administrator's Windows machine
+read fat LTO's large gain (`interp` 0.760). Round PF measured both forms again on main 5011ac04
+(0.8.1 and batch AU), on the three machines and at both code layouts, and the administrator chose
+thin LTO for the release profile on every platform (D187; ADR-027's amendment "Thin LTO measured
+again (D187)"). Slice WS-K84 set it (`Cargo.toml`); `[profile.optimised]` keeps `lto = false`,
+written out (below).
+
+**Fixed before any number** (WS-PF4's rule, sent to the integrator on 2026-12-10 at 11:57, before
+any lock; WS-PF4L's the same on 2026-12-11 at 00:12):
+- *The arms.* A `git archive` of 5011ac04 built three times, `lto = false` (the base), `"thin"`
+  and `"fat"`, each at L0 and L1 (L1: `-C metadata=placement-1`, ADR-026 C.1), six release
+  builds, each in a target directory of its own; on Windows with the shipped flags
+  (`+crt-static`, the 8 MiB stack). One image for all, byte-equal on the three machines
+  (`1195e2370c25f6d930f808551c0834eec5629a5b6d669736b3fd5ecf42ba493e`). Every command with the
+  `MANYTALK_*` variables cleared.
+- *The rows.* `interp`: `platform_costs --bench --runs 1 --only interp --executors reference,1
+  --brackets off`, the JIT off. `scal15-off` and `scal15-on`: `family_costs --only scaling
+  --brackets off --workers 15 --bodies 10,100`, the JIT off (`MANYTALK_JIT=off`) and on (its
+  default). `scal1-off`: the same on one worker, 10 µs bodies, the JIT off. `suite`: `manytalk
+  test --parallel --jit on` over the image, its wall seconds.
+- *The form.* A warm-up of every arm, then five rounds, the six arms rotated each round and
+  reversed every other; the bench's own settle and its readings before and after a run as the
+  guard, a run read at 5 % or more marked and run once more, the second used. Medians per arm;
+  each form over the base at each layout; σ the base's relative spread.
+- *The decision.* A ratio is a **gain** at most 0.98 and below 1 − σ at both layouts, **slower**
+  above 1.02 and above 1 + σ at both (flagged to the integrator), **layout** when L0 and L1 lie on
+  opposite sides of 1 (reported, not hunted: D75), else within. A speed-up's ratio is read
+  inverted. The scaling rows' measures: the elapsed time and the inline loop's per iteration of a
+  body (el/L, in/L; ADR-025's rule, each arm sizing L by duration), the speed-up as printed and,
+  on one worker, the cost per invocation (per_inv).
+
+**The builds** (SHA-256 of the binary):
+
+| arm | the release machine (`manytalk`) | the administrator's Windows machine (`manytalk.exe`) | the Linux machine (`manytalk`) |
+|---|---|---|---|
+| `lto = false`, L0 | `d98c72136696e53ff9acf5dea17d1c162d3ff5c861cd298b9448ca0ac004aabd` | `6d5e9bee77e8cc7a273f22867e12a552a4154dca87f2d8fc8a7efafdeffdcca0` | `c79a41bf821f9ebc313c7bd5ffee0ff2d59712b72c7524da4e8b986323becde8` |
+| `lto = false`, L1 | `e284a17bbf0a16af9a0b484146f20be4dfc94c25760a43986430d59a7d761741` | `a388a4dbe7726e33e7bf75b47b5ce351f92c4950e61866f6e51c22187783c54c` | `43adfb2170c752a37e3743822dc2335c0dc6728e5ca0e0a8bbd88c85c738f5e5` |
+| thin, L0 | `f59ebf28755df787fb74a9f3d317009dc5e72852f26a038a016c3759822346c6` | `bc61d70349e740468a1d12a243a6746d4c25cff2c103ed067affe3266ea68ea3` | `8f048ecadbae4aca343a6067ce8766765a3c25c8f1108b8d12aed24c3307ce9a` |
+| thin, L1 | `21780cc4b40b168017adecc869373e8edfe22c36e7a750147e482a95a83de0d0` | `38ca5de3251efeafa3c4ad00590ff25ba463aa7f4a63947b623e5e111a543530` | `f820d6de485c2f835ec00fbba5d74d93c240757c5da3b19782a71a6e829bc08d` |
+| fat, L0 | `0bf2224c841a8d5f2157440f51a5e7e886e0d29e6cf907a5893b0575b6649cc3` | `6dde6ec2696a5f57add9b0ad221700c50086594e51b8268465a803ce96f6b227` | `6c34be78eab58b43a0e1239e862b922aa9b5807ac7f09fb2e40af2b37850c841` |
+| fat, L1 | `54559cb4f7c225952f4e6f307a1877d629282b612e9959b5225fe44711fcdf70` | `99e8aef904f01781771d209d41e162075fbcd913ae5da11924df348b9b63a3c1` | `ba1024e23215a9c48d7bcb5aee29e10c4f39b171aa347be9590f54604838b6c1` |
+
+The clean builds of `manytalk` (L0 / L1, seconds; the release machine's rebuilt byte-equal, CPU
+before 5–15 %; the Windows machine's rebuilt with every size equal and the bytes not, the PE
+stamps, CPU before 0.2–0.4 %; the Linux machine's CPU before 0.0–0.2 %) and the binaries' sizes
+(L0; the code section: `__text` on the release machine, `.text` on the Linux machine):
+
+| | `lto = false` | thin | fat |
+|---|---|---|---|
+| the release machine: clean build | 30.1 / 30.1 s | 29.1 / 29.1 s (0.97) | 46.2 / 46.2 s (1.53) |
+| the administrator's Windows machine: clean build | 40.0 / 39.8 s | 40.5 / 40.5 s (1.01) | 64.1 / 64.0 s (1.60) |
+| the Linux machine: clean build | 27.9 / 27.9 s | 27.9 / 27.6 s (1.00) | 44.7 / 45.3 s (1.60) |
+| the release machine: file; code | 6 984 608 bytes; 4 542 268 | 0.998; 1.031 | 0.913; 0.982 |
+| the administrator's Windows machine: file | 7 513 088 bytes | 1.035 | 1.001 |
+| the Linux machine: file; code | 8 079 856 bytes; 5 532 870 | 1.007; 1.034 | 0.929; 0.995 |
+
+**The holds:**
+- *The release machine.* H1, 2026-12-10 15:37:25–16:29:16, `interp` and `scal15-off`, in D150's
+  10 % form: the background stayed at 4.8–7.8 % (the window server about 15 % of a core, the
+  power monitors about 6 %, a firewall's agent about 13 %), the floor's median 5.86 %; its
+  numbers carry that caveat. H2 (16:41–16:49) was void (a media-analysis service at about 300 %),
+  and the next two tries took no lock (the machine above 10 %). H4, 2026-12-11 00:17:44–00:57:27,
+  `scal15-on` under D55 (the floor's median 3.42 %; 30 runs kept, 7 marked, 2 of them at 10 % or
+  more), void at 00:57:27, when a backup and a media-analysis service took 300 % and more: the
+  `scal1-off` runs it had begun were dropped. H5, 01:24:54–02:07:14, `scal1-off` and `suite` under
+  D55 (the floor's median 2.27 %).
+- *The administrator's Windows machine.* W1 00:14–00:58 (`interp`, `scal15-off`; one run marked),
+  W2 00:59–01:42 (`scal15-on`, `scal1-off`), W3 01:42–02:06 (`suite`), 2026-12-11, all under
+  D55's below-1 % rule for that machine, one run in 120 marked.
+- *The Linux machine.* H1 00:12:31–00:58:40 (`scal15-off`, `scal15-on`), H2 00:58:49–01:48:13
+  (`suite`), H3 01:48:21–02:23:44 (`scal1-off`, `interp`), 2026-12-11, under D55 below 1 %: ten
+  readings of `/proc/stat` a floor, the floors' medians 0.008 %, the worst reading 0.8 %, no run
+  marked. The JIT is built for macOS on ARM64 and Windows on x86-64 only (ADR-036 C.1), so its
+  JIT-on rows measure the interpreter.
+
+### The readings
+
+Each cell is the form's median over the base's at L0 / L1, with its reading; the base's column
+holds its medians (L0 / L1) and σ.
+
+#### The release machine (macOS, ARM64)
+
+*`interp`, the JIT off* (runs 30, non-zero statuses 0, kept marked 5):
+
+| row | measure | `lto = false`, L0 / L1 (σ) | thin, L0 / L1 | fat, L0 / L1 |
+|---|---|---|---|---|
+| Array 1 worker | ms | 438 / 429 (0.013) | 0.932 / 0.967 gain | 0.927 / 0.935 gain |
+| Array reference | ms | 439 / 430 (0.013) | 0.952 / 0.984 within | 0.941 / 0.944 gain |
+| Float 1 worker | ms | 545 / 558 (0.026) | 0.928 / 0.907 gain | 0.941 / 0.901 gain |
+| Float reference | ms | 549 / 558 (0.012) | 0.923 / 0.928 gain | 0.925 / 0.912 gain |
+| Plain 1 worker | ms | 2173 / 2134 (0.009) | 0.952 / 0.973 gain | 0.949 / 0.963 gain |
+| Plain reference | ms | 2182 / 2157 (0.006) | 0.957 / 0.970 gain | 0.958 / 0.967 gain |
+| SmallInteger 1 worker | ms | 326 / 329 (0.021) | 0.954 / 0.970 gain | 0.966 / 0.973 gain |
+| SmallInteger reference | ms | 331 / 330 (0.015) | 0.943 / 0.945 gain | 0.967 / 0.964 gain |
+| garbage 1 worker | ms | 71 / 70 (0.021) | 1.014 / 1.014 within | 0.986 / 0.986 within |
+| garbage reference | ms | 72 / 73 (0.026) | 1.028 / 0.986 layout | 0.986 / 0.973 within |
+| loop 1 worker | ms | 275 / 272 (0.039) | 0.945 / 0.971 within | 0.953 / 0.974 within |
+| loop reference | ms | 273 / 276 (0.013) | 0.963 / 0.953 gain | 0.978 / 0.975 gain |
+| object 1 worker | ms | 264 / 265 (0.021) | 0.962 / 0.966 gain | 0.939 / 0.921 gain |
+| object reference | ms | 268 / 265 (0.021) | 0.951 / 0.955 gain | 0.918 / 0.936 gain |
+| send 1 worker | ms | 500 / 500 (0.015) | 0.952 / 0.950 gain | 0.962 / 0.956 gain |
+| send reference | ms | 499 / 502 (0.019) | 0.984 / 0.964 within | 0.982 / 0.974 within |
+
+Thin's geometric mean over the base, L0 / L1: 1 worker 0.955 / 0.964; reference 0.962 / 0.961; both 0.958 / 0.962.
+Fat's geometric mean over the base, L0 / L1: 1 worker 0.953 / 0.951; reference 0.957 / 0.955; both 0.955 / 0.953.
+
+*The scaling rows on 15 workers, the JIT off* (runs 30, non-zero statuses 0, kept marked 7):
+
+| row | measure | `lto = false`, L0 / L1 (σ) | thin, L0 / L1 | fat, L0 / L1 |
+|---|---|---|---|---|
+| 10 µs, 15 workers, inside, window 0 | el/L | 15.64 / 15.58 (0.014) | 0.957 / 0.957 gain | 1.050 / 1.039 **slower** |
+| 10 µs, 15 workers, inside, window 0 | in/L | 10.16 / 10.16 (0.010) | 0.967 / 0.957 gain | 0.968 / 0.983 within |
+| 10 µs, 15 workers, inside, window 0 | speedup | 0.65 / 0.65 (0.011) | 1.000 / 1.000 within | 0.923 / 0.954 **slower** |
+| 10 µs, 15 workers, inside, window 16 | el/L | 3.38 / 3.4 (0.072) | 0.978 / 0.971 within | 0.943 / 0.988 within |
+| 10 µs, 15 workers, inside, window 16 | in/L | 10.15 / 10.27 (0.011) | 0.965 / 0.940 gain | 0.963 / 0.973 gain |
+| 10 µs, 15 workers, inside, window 16 | speedup | 2.98 / 2.99 (0.078) | 0.997 / 0.977 within | 1.010 / 0.997 layout |
+| 10 µs, 15 workers, outside a transaction (M4) | el/L | 1.01 / 1.01 (0.042) | 0.951 / 0.970 within | 0.951 / 0.980 within |
+| 10 µs, 15 workers, outside a transaction (M4) | in/L | 10.18 / 10.25 (0.014) | 0.957 / 0.945 gain | 0.963 / 0.972 gain |
+| 10 µs, 15 workers, outside a transaction (M4) | speedup | 10.01 / 10.02 (0.044) | 1.014 / 0.991 layout | 1.018 / 1.004 within |
+| 100 µs, 15 workers, inside, window 0 | el/L | 1.094 / 1.083 (0.013) | 0.949 / 0.943 gain | 0.964 / 0.984 within |
+| 100 µs, 15 workers, inside, window 0 | in/L | 0.998 / 1.002 (0.024) | 0.963 / 0.954 gain | 0.969 / 0.973 gain |
+| 100 µs, 15 workers, inside, window 0 | speedup | 0.92 / 0.92 (0.021) | 1.011 / 1.011 within | 0.989 / 1.000 within |
+| 100 µs, 15 workers, inside, window 16 | el/L | 0.116 / 0.115 (0.040) | 0.951 / 0.950 gain | 0.969 / 1.013 layout |
+| 100 µs, 15 workers, inside, window 16 | in/L | 1.002 / 0.993 (0.017) | 0.951 / 0.963 gain | 0.970 / 0.984 within |
+| 100 µs, 15 workers, inside, window 16 | speedup | 8.66 / 8.59 (0.034) | 0.999 / 1.017 layout | 0.998 / 0.986 within |
+| 100 µs, 15 workers, outside a transaction (M4) | el/L | 0.086 / 0.086 (0.024) | 0.949 / 0.955 gain | 0.969 / 0.974 gain |
+| 100 µs, 15 workers, outside a transaction (M4) | in/L | 0.998 / 1.008 (0.008) | 0.965 / 0.944 gain | 0.974 / 0.974 gain |
+| 100 µs, 15 workers, outside a transaction (M4) | speedup | 11.6 / 11.72 (0.018) | 1.006 / 0.990 layout | 1.007 / 0.998 layout |
+
+*The scaling rows on 15 workers, the JIT on* (runs 30, non-zero statuses 0, kept marked 7):
+
+| row | measure | `lto = false`, L0 / L1 (σ) | thin, L0 / L1 | fat, L0 / L1 |
+|---|---|---|---|---|
+| 10 µs, 15 workers, inside, window 0 | el/L | 1.575 / 1.586 (0.016) | 1.017 / 1.004 within | 0.998 / 0.992 within |
+| 10 µs, 15 workers, inside, window 0 | in/L | 0.9958 / 1.003 (0.018) | 1.024 / 1.009 within | 1.026 / 1.017 within |
+| 10 µs, 15 workers, inside, window 0 | speedup | 0.62 / 0.63 (0.022) | 1.032 / 1.016 within | 1.048 / 1.032 gain |
+| 10 µs, 15 workers, inside, window 16 | el/L | 0.2988 / 0.2958 (0.044) | 1.000 / 0.997 within | 0.989 / 0.992 within |
+| 10 µs, 15 workers, inside, window 16 | in/L | 0.9979 / 0.998 (0.023) | 1.020 / 1.015 within | 1.025 / 1.023 **slower** |
+| 10 µs, 15 workers, inside, window 16 | speedup | 3.35 / 3.42 (0.028) | 1.012 / 1.000 within | 1.030 / 1.015 within |
+| 10 µs, 15 workers, outside a transaction (M4) | el/L | 0.09771 / 0.09875 (0.014) | 1.005 / 0.995 layout | 0.997 / 0.994 within |
+| 10 µs, 15 workers, outside a transaction (M4) | in/L | 1.01 / 0.9979 (0.018) | 1.018 / 1.023 within | 1.015 / 1.023 within |
+| 10 µs, 15 workers, outside a transaction (M4) | speedup | 10.18 / 10.11 (0.020) | 1.028 / 1.029 gain | 1.031 / 1.026 gain |
+| 100 µs, 15 workers, inside, window 0 | el/L | 0.1134 / 0.1132 (0.006) | 1.022 / 1.014 within | 1.012 / 1.010 within |
+| 100 µs, 15 workers, inside, window 0 | in/L | 0.09999 / 0.1007 (0.012) | 1.019 / 1.003 within | 1.027 / 1.014 within |
+| 100 µs, 15 workers, inside, window 0 | speedup | 0.88 / 0.89 (0.011) | 1.000 / 0.989 within | 1.011 / 1.000 within |
+| 100 µs, 15 workers, inside, window 16 | el/L | 0.01139 / 0.01131 (0.007) | 0.998 / 1.005 layout | 0.989 / 0.996 within |
+| 100 µs, 15 workers, inside, window 16 | in/L | 0.1003 / 0.1005 (0.011) | 1.015 / 1.013 within | 1.020 / 1.010 within |
+| 100 µs, 15 workers, inside, window 16 | speedup | 8.81 / 8.86 (0.007) | 1.016 / 1.002 within | 1.028 / 1.017 within |
+| 100 µs, 15 workers, outside a transaction (M4) | el/L | 0.008467 / 0.008467 (0.009) | 0.988 / 0.992 within | 1.000 / 0.992 within |
+| 100 µs, 15 workers, outside a transaction (M4) | in/L | 0.1015 / 0.1001 (0.016) | 1.008 / 1.016 within | 1.003 / 1.024 within |
+| 100 µs, 15 workers, outside a transaction (M4) | speedup | 11.95 / 11.82 (0.016) | 1.019 / 1.025 within | 1.008 / 1.036 within |
+
+*The scaling rows on one worker, the JIT off* (runs 30, non-zero statuses 0, kept marked 2):
+
+| row | measure | `lto = false`, L0 / L1 (σ) | thin, L0 / L1 | fat, L0 / L1 |
+|---|---|---|---|---|
+| 10 µs, one worker, inside, window 0 | el/L | 11.29 / 11.34 (0.004) | 0.955 / 0.943 gain | 0.976 / 0.985 within |
+| 10 µs, one worker, inside, window 0 | in/L | 9.93 / 9.9 (0.004) | 0.962 / 0.961 gain | 0.966 / 0.986 within |
+| 10 µs, one worker, inside, window 0 | speedup | 0.88 / 0.87 (0.005) | 1.000 / 1.023 within | 0.989 / 1.000 within |
+| 10 µs, one worker, inside, window 0 | per_inv | 1.35 / 1.45 (0.054) | 0.956 / 0.848 within | 1.081 / 0.972 layout |
+| 10 µs, one worker, inside, window 16 | el/L | 11.32 / 11.41 (0.005) | 0.957 / 0.935 gain | 0.973 / 0.976 gain |
+| 10 µs, one worker, inside, window 16 | in/L | 9.97 / 9.94 (0.006) | 0.956 / 0.953 gain | 0.970 / 0.980 gain |
+| 10 µs, one worker, inside, window 16 | speedup | 0.88 / 0.88 (0.006) | 1.000 / 1.011 within | 1.000 / 0.989 within |
+| 10 µs, one worker, inside, window 16 | per_inv | 1.36 / 1.4 (0.046) | 0.985 / 0.900 within | 1.051 / 0.993 layout |
+| 10 µs, one worker, outside a transaction (M4) | el/L | 10.42 / 10.41 (0.008) | 0.964 / 0.964 gain | 0.966 / 0.978 gain |
+| 10 µs, one worker, outside a transaction (M4) | in/L | 9.93 / 9.91 (0.001) | 0.961 / 0.955 gain | 0.966 / 0.982 within |
+| 10 µs, one worker, outside a transaction (M4) | speedup | 0.95 / 0.95 (0.011) | 1.000 / 1.000 within | 1.000 / 1.011 within |
+| 10 µs, one worker, outside a transaction (M4) | per_inv | 0.49 / 0.52 (0.177) | 1.061 / 1.038 within | 1.020 / 0.904 layout |
+
+*The image suite, `--parallel --jit on`, wall seconds* (runs 30, non-zero statuses 0, kept marked 0):
+
+| arm | median L0 / L1 (s) | over the base, L0 / L1 |
+|---|---|---|
+| `lto = false` | 37.13 / 37.18 (σ 0.003) | |
+| thin | 35.99 / 36.08 | 0.969 / 0.970 gain |
+| fat | 36.02 / 36.00 | 0.970 / 0.968 gain |
+
+#### The administrator's Windows machine (x86-64)
+
+*`interp`, the JIT off* (runs 30, non-zero statuses 0, kept marked 0):
+
+| row | measure | `lto = false`, L0 / L1 (σ) | thin, L0 / L1 | fat, L0 / L1 |
+|---|---|---|---|---|
+| Array 1 worker | ms | 550 / 560 (0.015) | 0.978 / 0.950 gain | 0.947 / 0.925 gain |
+| Array reference | ms | 559 / 563 (0.007) | 0.973 / 0.972 gain | 0.932 / 0.922 gain |
+| Float 1 worker | ms | 929 / 938 (0.012) | 0.936 / 0.920 gain | 0.929 / 0.929 gain |
+| Float reference | ms | 938 / 942 (0.013) | 0.929 / 0.917 gain | 0.923 / 0.928 gain |
+| Plain 1 worker | ms | 2571 / 2558 (0.012) | 0.961 / 0.986 within | 0.928 / 0.930 gain |
+| Plain reference | ms | 2569 / 2591 (0.016) | 0.982 / 0.976 within | 0.940 / 0.925 gain |
+| SmallInteger 1 worker | ms | 409 / 416 (0.025) | 0.988 / 0.971 within | 0.985 / 0.957 within |
+| SmallInteger reference | ms | 415 / 416 (0.012) | 0.993 / 0.988 within | 0.981 / 0.978 within |
+| garbage 1 worker | ms | 71 / 73 (0.050) | 0.972 / 1.014 layout | 0.986 / 0.932 within |
+| garbage reference | ms | 73 / 74 (0.011) | 1.000 / 0.986 within | 0.973 / 0.959 gain |
+| loop 1 worker | ms | 344 / 348 (0.026) | 0.994 / 0.977 within | 0.985 / 0.974 within |
+| loop reference | ms | 353 / 351 (0.101) | 0.983 / 0.991 within | 1.006 / 0.986 layout |
+| object 1 worker | ms | 353 / 350 (0.014) | 0.963 / 0.969 gain | 0.946 / 0.960 gain |
+| object reference | ms | 358 / 356 (0.012) | 0.961 / 0.980 within | 0.950 / 0.947 gain |
+| send 1 worker | ms | 652 / 654 (0.022) | 0.979 / 0.971 within | 0.922 / 0.922 gain |
+| send reference | ms | 660 / 662 (0.017) | 0.976 / 0.964 gain | 0.936 / 0.934 gain |
+
+Thin's geometric mean over the base, L0 / L1: 1 worker 0.971 / 0.969; reference 0.974 / 0.972; both 0.973 / 0.971.
+Fat's geometric mean over the base, L0 / L1: 1 worker 0.953 / 0.941; reference 0.955 / 0.947; both 0.954 / 0.944.
+
+*The scaling rows on 15 workers, the JIT off* (runs 30, non-zero statuses 0, kept marked 0):
+
+| row | measure | `lto = false`, L0 / L1 (σ) | thin, L0 / L1 | fat, L0 / L1 |
+|---|---|---|---|---|
+| 10 µs, 15 workers, inside, window 0 | el/L | 18.29 / 18.35 (0.039) | 0.992 / 0.999 within | 1.086 / 1.075 **slower** |
+| 10 µs, 15 workers, inside, window 0 | in/L | 12.77 / 12.8 (0.008) | 0.991 / 0.984 within | 0.987 / 0.978 within |
+| 10 µs, 15 workers, inside, window 0 | speedup | 0.7 / 0.7 (0.032) | 0.986 / 0.986 within | 0.900 / 0.914 **slower** |
+| 10 µs, 15 workers, inside, window 16 | el/L | 3.603 / 4.321 (0.037) | 1.171 / 0.831 layout | 1.221 / 0.840 layout |
+| 10 µs, 15 workers, inside, window 16 | in/L | 12.73 / 12.78 (0.015) | 0.994 / 0.985 within | 0.985 / 0.980 within |
+| 10 µs, 15 workers, inside, window 16 | speedup | 3.55 / 2.95 (0.043) | 0.859 / 1.186 layout | 0.806 / 1.169 layout |
+| 10 µs, 15 workers, outside a transaction (M4) | el/L | 1.179 / 1.179 (0.027) | 0.978 / 0.989 within | 0.978 / 0.957 within |
+| 10 µs, 15 workers, outside a transaction (M4) | in/L | 12.78 / 12.78 (0.009) | 0.993 / 0.987 within | 0.986 / 0.979 within |
+| 10 µs, 15 workers, outside a transaction (M4) | speedup | 10.82 / 10.8 (0.033) | 1.017 / 1.000 within | 1.010 / 1.042 within |
+| 100 µs, 15 workers, inside, window 0 | el/L | 1.311 / 1.31 (0.004) | 0.984 / 0.982 within | 0.981 / 0.984 within |
+| 100 µs, 15 workers, inside, window 0 | in/L | 1.248 / 1.258 (0.024) | 0.991 / 0.983 within | 0.983 / 0.980 within |
+| 100 µs, 15 workers, inside, window 0 | speedup | 0.95 / 0.96 (0.024) | 1.011 / 1.000 within | 1.000 / 1.000 within |
+| 100 µs, 15 workers, inside, window 16 | el/L | 0.1191 / 0.1191 (0.016) | 1.000 / 0.990 within | 0.996 / 1.000 within |
+| 100 µs, 15 workers, inside, window 16 | in/L | 1.249 / 1.252 (0.005) | 0.989 / 0.983 within | 0.986 / 0.977 within |
+| 100 µs, 15 workers, inside, window 16 | speedup | 10.49 / 10.53 (0.015) | 0.987 / 0.991 within | 0.990 / 0.973 within |
+| 100 µs, 15 workers, outside a transaction (M4) | el/L | 0.09926 / 0.09859 (0.025) | 0.975 / 0.994 within | 0.975 / 0.987 within |
+| 100 µs, 15 workers, outside a transaction (M4) | in/L | 1.253 / 1.256 (0.034) | 0.987 / 0.978 within | 0.980 / 0.979 within |
+| 100 µs, 15 workers, outside a transaction (M4) | speedup | 12.8 / 12.7 (0.038) | 0.998 / 0.987 within | 0.991 / 1.002 layout |
+
+*The scaling rows on 15 workers, the JIT on* (runs 30, non-zero statuses 0, kept marked 0):
+
+| row | measure | `lto = false`, L0 / L1 (σ) | thin, L0 / L1 | fat, L0 / L1 |
+|---|---|---|---|---|
+| 10 µs, 15 workers, inside, window 0 | el/L | 1.051 / 1.085 (0.023) | 0.998 / 1.000 within | 0.991 / 0.952 within |
+| 10 µs, 15 workers, inside, window 0 | in/L | 0.6201 / 0.6207 (0.002) | 0.999 / 0.997 within | 0.998 / 0.996 within |
+| 10 µs, 15 workers, inside, window 0 | speedup | 0.59 / 0.57 (0.026) | 1.000 / 1.000 within | 1.000 / 1.053 within |
+| 10 µs, 15 workers, inside, window 16 | el/L | 0.21 / 0.2467 (0.076) | 1.099 / 0.968 layout | 1.012 / 0.867 layout |
+| 10 µs, 15 workers, inside, window 16 | in/L | 0.6201 / 0.6207 (0.002) | 0.997 / 0.999 within | 0.997 / 0.997 within |
+| 10 µs, 15 workers, inside, window 16 | speedup | 2.96 / 2.52 (0.070) | 0.905 / 1.028 layout | 0.983 / 1.147 layout |
+| 10 µs, 15 workers, outside a transaction (M4) | el/L | 0.06102 / 0.06234 (0.017) | 1.004 / 0.968 layout | 1.000 / 0.979 within |
+| 10 µs, 15 workers, outside a transaction (M4) | in/L | 0.6319 / 0.6325 (0.001) | 1.000 / 0.999 within | 0.997 / 0.996 within |
+| 10 µs, 15 workers, outside a transaction (M4) | speedup | 10.37 / 10.15 (0.017) | 0.992 / 1.035 layout | 0.994 / 1.015 layout |
+| 100 µs, 15 workers, inside, window 0 | el/L | 0.07482 / 0.07444 (0.004) | 0.985 / 0.987 within | 0.967 / 0.977 gain |
+| 100 µs, 15 workers, inside, window 0 | in/L | 0.06195 / 0.0619 (0.002) | 0.998 / 0.998 within | 0.996 / 0.996 within |
+| 100 µs, 15 workers, inside, window 0 | speedup | 0.83 / 0.83 (0.009) | 1.012 / 1.012 within | 1.024 / 1.024 gain |
+| 100 µs, 15 workers, inside, window 16 | el/L | 0.008448 / 0.007925 (0.040) | 0.995 / 1.008 layout | 0.982 / 1.063 layout |
+| 100 µs, 15 workers, inside, window 16 | in/L | 0.0619 / 0.0619 (0.004) | 0.999 / 0.998 within | 0.998 / 0.996 within |
+| 100 µs, 15 workers, inside, window 16 | speedup | 7.31 / 7.81 (0.039) | 1.005 / 0.991 layout | 1.016 / 0.939 layout |
+| 100 µs, 15 workers, outside a transaction (M4) | el/L | 0.005553 / 0.005491 (0.018) | 0.991 / 0.989 within | 0.978 / 0.991 within |
+| 100 µs, 15 workers, outside a transaction (M4) | in/L | 0.06317 / 0.06321 (0.016) | 0.998 / 0.999 within | 0.996 / 0.995 within |
+| 100 µs, 15 workers, outside a transaction (M4) | speedup | 11.38 / 11.55 (0.018) | 1.008 / 1.006 within | 1.018 / 1.000 within |
+
+*The scaling rows on one worker, the JIT off* (runs 30, non-zero statuses 0, kept marked 0):
+
+| row | measure | `lto = false`, L0 / L1 (σ) | thin, L0 / L1 | fat, L0 / L1 |
+|---|---|---|---|---|
+| 10 µs, one worker, inside, window 0 | el/L | 14.88 / 14.95 (0.005) | 0.995 / 0.979 within | 0.971 / 0.968 gain |
+| 10 µs, one worker, inside, window 0 | in/L | 12.65 / 12.63 (0.008) | 0.991 / 0.985 within | 0.976 / 0.975 gain |
+| 10 µs, one worker, inside, window 0 | speedup | 0.85 / 0.84 (0.011) | 1.000 / 1.012 within | 1.000 / 1.012 within |
+| 10 µs, one worker, inside, window 0 | per_inv | 1.75 / 1.84 (0.068) | 1.000 / 0.935 within | 0.949 / 0.962 within |
+| 10 µs, one worker, inside, window 16 | el/L | 14.86 / 14.86 (0.009) | 1.003 / 0.978 layout | 0.976 / 0.970 gain |
+| 10 µs, one worker, inside, window 16 | in/L | 12.63 / 12.68 (0.019) | 0.992 / 0.982 within | 0.979 / 0.972 gain |
+| 10 µs, one worker, inside, window 16 | speedup | 0.85 / 0.85 (0.018) | 0.988 / 1.012 layout | 1.000 / 1.012 within |
+| 10 µs, one worker, inside, window 16 | per_inv | 1.74 / 1.7 (0.120) | 1.080 / 0.953 layout | 1.000 / 0.994 within |
+| 10 µs, one worker, outside a transaction (M4) | el/L | 13.83 / 13.81 (0.006) | 0.983 / 0.981 within | 0.968 / 0.968 gain |
+| 10 µs, one worker, outside a transaction (M4) | in/L | 12.68 / 12.67 (0.010) | 0.982 / 0.980 within | 0.970 / 0.972 gain |
+| 10 µs, one worker, outside a transaction (M4) | speedup | 0.92 / 0.92 (0.008) | 1.000 / 1.000 within | 1.000 / 1.000 within |
+| 10 µs, one worker, outside a transaction (M4) | per_inv | 0.9 / 0.89 (0.083) | 1.022 / 0.978 layout | 0.967 / 0.955 within |
+
+*The image suite, `--parallel --jit on`, wall seconds* (runs 30, non-zero statuses 0, kept marked 0):
+
+| arm | median L0 / L1 (s) | over the base, L0 / L1 |
+|---|---|---|
+| `lto = false` | 45.71 / 45.75 (σ 0.004) | |
+| thin | 44.07 / 43.91 | 0.964 / 0.960 gain |
+| fat | 44.06 / 44.27 | 0.964 / 0.968 gain |
+
+#### The Linux machine (x86-64; every row the interpreter)
+
+*`interp`, the JIT off* (runs 30, non-zero statuses 0, kept marked 0):
+
+| row | measure | `lto = false`, L0 / L1 (σ) | thin, L0 / L1 | fat, L0 / L1 |
+|---|---|---|---|---|
+| Array 1 worker | ms | 719 / 726 (0.022) | 0.957 / 0.963 gain | 0.975 / 0.942 gain |
+| Array reference | ms | 734 / 735 (0.020) | 0.947 / 0.955 gain | 0.956 / 0.947 gain |
+| Float 1 worker | ms | 733 / 685 (0.008) | 0.834 / 0.898 gain | 0.870 / 0.898 gain |
+| Float reference | ms | 751 / 696 (0.014) | 0.822 / 0.908 gain | 0.859 / 0.895 gain |
+| Plain 1 worker | ms | 2873 / 2833 (0.122) | 0.938 / 0.814 within | 0.880 / 0.968 within |
+| Plain reference | ms | 3021 / 2943 (0.052) | 0.935 / 0.961 within | 0.933 / 0.998 within |
+| SmallInteger 1 worker | ms | 528 / 525 (0.020) | 0.960 / 0.962 gain | 0.953 / 0.958 gain |
+| SmallInteger reference | ms | 533 / 532 (0.017) | 0.998 / 0.972 within | 0.964 / 0.979 gain |
+| garbage 1 worker | ms | 129 / 135 (0.041) | 1.016 / 0.985 layout | 1.008 / 0.963 layout |
+| garbage reference | ms | 144 / 143 (0.019) | 0.965 / 0.979 gain | 0.972 / 0.965 gain |
+| loop 1 worker | ms | 438 / 435 (0.114) | 0.973 / 0.986 within | 0.970 / 0.989 within |
+| loop reference | ms | 418 / 447 (0.118) | 1.038 / 0.982 layout | 1.050 / 0.962 layout |
+| object 1 worker | ms | 446 / 449 (0.006) | 0.957 / 0.958 gain | 0.937 / 0.927 gain |
+| object reference | ms | 455 / 450 (0.011) | 0.954 / 0.971 gain | 0.938 / 0.949 gain |
+| send 1 worker | ms | 840 / 853 (0.023) | 0.982 / 0.925 within | 0.988 / 0.940 within |
+| send reference | ms | 854 / 848 (0.117) | 0.968 / 0.956 within | 0.964 / 0.987 within |
+
+Thin's geometric mean over the base, L0 / L1: 1 worker 0.951 / 0.935; reference 0.952 / 0.960; both 0.951 / 0.947.
+Fat's geometric mean over the base, L0 / L1: 1 worker 0.946 / 0.948; reference 0.953 / 0.960; both 0.950 / 0.954.
+
+*The scaling rows on 15 workers, the JIT off* (runs 30, non-zero statuses 0, kept marked 0):
+
+| row | measure | `lto = false`, L0 / L1 (σ) | thin, L0 / L1 | fat, L0 / L1 |
+|---|---|---|---|---|
+| 10 µs, 15 workers, inside, window 0 | el/L | 19.59 / 19.39 (0.008) | 0.960 / 0.981 within | 0.956 / 0.968 gain |
+| 10 µs, 15 workers, inside, window 0 | in/L | 16.11 / 16.08 (0.005) | 0.968 / 0.982 within | 1.004 / 0.996 layout |
+| 10 µs, 15 workers, inside, window 0 | speedup | 0.82 / 0.83 (0.014) | 1.012 / 1.000 within | 1.061 / 1.024 gain |
+| 10 µs, 15 workers, inside, window 16 | el/L | 4.951 / 4.541 (0.101) | 0.853 / 1.029 layout | 0.897 / 1.006 layout |
+| 10 µs, 15 workers, inside, window 16 | in/L | 16.15 / 16.15 (0.006) | 0.977 / 0.977 gain | 1.000 / 0.994 within |
+| 10 µs, 15 workers, inside, window 16 | speedup | 3.27 / 3.58 (0.112) | 1.135 / 0.944 layout | 1.110 / 0.980 layout |
+| 10 µs, 15 workers, outside a transaction (M4) | el/L | 1.333 / 1.328 (0.007) | 0.973 / 0.980 within | 0.984 / 0.987 within |
+| 10 µs, 15 workers, outside a transaction (M4) | in/L | 16.31 / 16.36 (0.016) | 0.957 / 0.952 gain | 0.981 / 0.966 within |
+| 10 µs, 15 workers, outside a transaction (M4) | speedup | 12.28 / 12.32 (0.016) | 0.980 / 0.973 within | 0.987 / 0.980 within |
+| 100 µs, 15 workers, inside, window 0 | el/L | 1.771 / 1.757 (0.011) | 0.964 / 0.978 gain | 0.963 / 0.962 gain |
+| 100 µs, 15 workers, inside, window 0 | in/L | 1.568 / 1.565 (0.007) | 0.980 / 0.984 within | 1.001 / 0.994 layout |
+| 100 µs, 15 workers, inside, window 0 | speedup | 0.89 / 0.89 (0.008) | 1.011 / 1.011 within | 1.034 / 1.034 gain |
+| 100 µs, 15 workers, inside, window 16 | el/L | 0.1376 / 0.1376 (0.129) | 0.961 / 0.961 within | 0.965 / 0.964 within |
+| 100 µs, 15 workers, inside, window 16 | in/L | 1.579 / 1.562 (0.007) | 0.972 / 0.980 within | 0.998 / 0.999 within |
+| 100 µs, 15 workers, inside, window 16 | speedup | 11.51 / 11.37 (0.113) | 1.009 / 1.019 within | 1.031 / 1.026 within |
+| 100 µs, 15 workers, outside a transaction (M4) | el/L | 0.1154 / 0.1154 (0.007) | 0.973 / 0.974 gain | 0.984 / 0.973 within |
+| 100 µs, 15 workers, outside a transaction (M4) | in/L | 1.582 / 1.59 (0.010) | 0.960 / 0.954 gain | 0.984 / 0.972 within |
+| 100 µs, 15 workers, outside a transaction (M4) | speedup | 13.69 / 13.76 (0.011) | 0.984 / 0.980 within | 0.987 / 0.999 within |
+
+*The scaling rows on 15 workers, the JIT on* (runs 30, non-zero statuses 0, kept marked 0):
+
+| row | measure | `lto = false`, L0 / L1 (σ) | thin, L0 / L1 | fat, L0 / L1 |
+|---|---|---|---|---|
+| 10 µs, 15 workers, inside, window 0 | el/L | 19.83 / 19.45 (0.008) | 0.941 / 0.983 within | 0.960 / 0.962 gain |
+| 10 µs, 15 workers, inside, window 0 | in/L | 16.13 / 16.08 (0.006) | 0.983 / 0.985 within | 1.001 / 0.992 layout |
+| 10 µs, 15 workers, inside, window 0 | speedup | 0.81 / 0.82 (0.011) | 1.049 / 1.000 within | 1.049 / 1.037 gain |
+| 10 µs, 15 workers, inside, window 16 | el/L | 4.918 / 4.533 (0.052) | 0.940 / 1.043 layout | 0.979 / 1.063 layout |
+| 10 µs, 15 workers, inside, window 16 | in/L | 16.16 / 16.03 (0.012) | 0.975 / 0.984 within | 1.001 / 1.001 within |
+| 10 µs, 15 workers, inside, window 16 | speedup | 3.28 / 3.55 (0.051) | 1.030 / 0.938 layout | 1.015 / 0.944 layout |
+| 10 µs, 15 workers, outside a transaction (M4) | el/L | 1.333 / 1.328 (0.007) | 0.976 / 0.980 within | 0.996 / 0.975 within |
+| 10 µs, 15 workers, outside a transaction (M4) | in/L | 16.42 / 16.25 (0.008) | 0.947 / 0.958 gain | 0.977 / 0.972 gain |
+| 10 µs, 15 workers, outside a transaction (M4) | speedup | 12.31 / 12.16 (0.008) | 0.968 / 0.994 within | 0.979 / 1.002 layout |
+| 100 µs, 15 workers, inside, window 0 | el/L | 1.781 / 1.771 (0.004) | 0.965 / 0.970 gain | 0.961 / 0.955 gain |
+| 100 µs, 15 workers, inside, window 0 | in/L | 1.566 / 1.565 (0.011) | 0.982 / 0.977 within | 1.006 / 0.991 layout |
+| 100 µs, 15 workers, inside, window 0 | speedup | 0.88 / 0.89 (0.009) | 1.011 / 1.000 within | 1.045 / 1.034 gain |
+| 100 µs, 15 workers, inside, window 16 | el/L | 0.1373 / 0.136 (0.013) | 0.977 / 0.987 within | 0.967 / 0.965 gain |
+| 100 µs, 15 workers, inside, window 16 | in/L | 1.57 / 1.571 (0.032) | 0.984 / 0.976 within | 1.006 / 0.993 layout |
+| 100 µs, 15 workers, inside, window 16 | speedup | 11.53 / 11.55 (0.032) | 1.010 / 0.991 layout | 1.027 / 1.021 within |
+| 100 µs, 15 workers, outside a transaction (M4) | el/L | 0.1152 / 0.1152 (0.010) | 0.975 / 0.975 gain | 0.982 / 0.975 within |
+| 100 µs, 15 workers, outside a transaction (M4) | in/L | 1.585 / 1.585 (0.009) | 0.960 / 0.959 gain | 0.979 / 0.978 gain |
+| 100 µs, 15 workers, outside a transaction (M4) | speedup | 13.81 / 13.74 (0.008) | 0.983 / 0.985 within | 0.996 / 1.007 layout |
+
+*The scaling rows on one worker, the JIT off* (runs 30, non-zero statuses 0, kept marked 0):
+
+| row | measure | `lto = false`, L0 / L1 (σ) | thin, L0 / L1 | fat, L0 / L1 |
+|---|---|---|---|---|
+| 10 µs, one worker, inside, window 0 | el/L | 19.05 / 18.84 (0.121) | 0.822 / 0.975 within | 0.952 / 0.929 within |
+| 10 µs, one worker, inside, window 0 | in/L | 16.15 / 16.18 (0.026) | 0.959 / 0.953 gain | 0.958 / 0.957 gain |
+| 10 µs, one worker, inside, window 0 | speedup | 0.85 / 0.87 (0.115) | 1.059 / 0.977 layout | 1.000 / 1.023 within |
+| 10 µs, one worker, inside, window 0 | per_inv | 1.8 / 1.51 (1.095) | 0.622 / 1.152 layout | 0.933 / 0.788 within |
+| 10 µs, one worker, inside, window 16 | el/L | 18.64 / 18.95 (0.111) | 0.787 / 0.961 within | 0.920 / 0.956 within |
+| 10 µs, one worker, inside, window 16 | in/L | 16.05 / 16.08 (0.110) | 0.798 / 0.975 within | 0.966 / 0.963 within |
+| 10 µs, one worker, inside, window 16 | speedup | 0.87 / 0.85 (0.082) | 0.989 / 1.047 layout | 1.000 / 1.024 within |
+| 10 µs, one worker, inside, window 16 | per_inv | 1.43 / 1.75 (0.669) | 0.965 / 0.697 within | 0.937 / 0.869 within |
+| 10 µs, one worker, outside a transaction (M4) | el/L | 17.36 / 17.21 (0.121) | 0.959 / 0.970 within | 0.874 / 0.912 within |
+| 10 µs, one worker, outside a transaction (M4) | in/L | 16.13 / 16.15 (0.059) | 0.961 / 0.970 within | 0.964 / 0.958 within |
+| 10 µs, one worker, outside a transaction (M4) | speedup | 0.93 / 0.95 (0.130) | 1.011 / 0.989 layout | 1.108 / 1.042 within |
+| 10 µs, one worker, outside a transaction (M4) | per_inv | 0.72 / 0.52 (132.722) | 0.833 / 1.365 layout | nan / 0.173 n/a |
+
+*The image suite, `--parallel --jit on`, wall seconds* (runs 30, non-zero statuses 1, kept marked 0):
+
+| arm | median L0 / L1 (s) | over the base, L0 / L1 |
+|---|---|---|
+| `lto = false` | 100.64 / 96.19 (σ 0.003) | |
+| thin | 93.67 / 94.38 | 0.931 / 0.981 within |
+| fat | 95.19 / 93.71 | 0.946 / 0.974 gain |
+
+On the Linux machine one suite run failed (the base at L0, round 4, on 127 workers):
+`Kernel-Tests.TestRunnerTest>>testTheHygieneKeepsAScriptAnotherProcessInstalledMeanwhile`, an
+assertion, seed 1; its time was in range and it was kept, a load-sensitive test for the backlog.
+Its single-thread rows (`scal1-off`; `interp`'s `Plain`, `loop` and `send`) read in two states
+about 20–25 % apart, the machine's clock ramp (ADR-025), not the lever.
+
+### What the readings say
+
+- **Thin LTO: no row slower on any machine, at either layout.** `interp`'s geometric mean 0.958 /
+  0.962 on the release machine (D150's form), 0.973 / 0.971 on the administrator's Windows
+  machine, 0.951 / 0.947 on the Linux machine; the suite 0.969 / 0.970, 0.964 / 0.960 and 0.931 /
+  0.981 (within at L1: the Linux base itself moved 4.4 % between layouts, from a 32-byte shift of
+  its hot functions); the inline loops about 3 % faster; the JIT-on rows within about ±2.5 %. Its
+  price: the clean build 0.97–1.01 times as long, the binary 0.998–1.035 times as large.
+- **Fat LTO: the same gain on the interpreter** (0.955 / 0.953, 0.954 / 0.944, 0.950 / 0.954) and
+  on the suites (0.968–0.974), **and one row slower**: the 10 µs bodies on 15 workers inside one
+  transaction at window 0, elapsed 1.050 / 1.039 on the release machine and 1.086 / 1.075 on the
+  administrator's Windows machine, its speed-up 0.923 / 0.954 and 0.900 / 0.914 — the row
+  November flagged — where the Linux machine reads it a gain (0.956 / 0.968). A profile of the
+  release machine's base and fat builds at L0 (Time Profiler) shows fat LTO inlining
+  `Scheduler::wait_for_runnable` into `Executor::idle_wait`, and `step<InAttempt>` up from 17.3 %
+  to 19.2 % of the samples. On the release machine the JIT-on run also flags its inline loop at
+  window 16, 1.025 / 1.023. Its price: the clean build 1.53–1.60 times as long.
+- **November's Windows reading is not reproduced.** The same comparison on today's toolchain and
+  the same machine:
+
+| | the administrator's Windows machine, November (0.2.2) | the administrator's Windows machine, today | the release machine, today | the Linux machine, today |
+|---|---|---|---|---|
+| `interp`, fat | 0.760 / 0.754 | 0.954 / 0.944 | 0.955 / 0.953 | 0.950 / 0.954 |
+| `interp`, thin | 0.842 / 0.834 | 0.973 / 0.971 | 0.958 / 0.962 | 0.951 / 0.947 |
+| the suites, fat | 0.795–0.812 | 0.964 / 0.968 | 0.970 / 0.968 | 0.946 / 0.974 |
+| fat's clean build | 1.73 | 1.60 | 1.53 | 1.60 |
+
+  The extra fifth that fat LTO gained on Windows belonged to 0.2.2's Windows build, not to the
+  processor: the same machine now reads what the other two read.
+
+The administrator's decision D187 took thin LTO for the release profile on every platform and
+left fat LTO out (a Windows-only fat form included). Fat LTO would be worth another look only with
+the idle path's inlining held in the code (`#[inline(never)]` on it, say): a proposal, not
+measured.
+
+### The shipped profile, and the other profiles (slice WS-K84)
+
+- `[profile.release] lto = "thin"` builds, from ws-k84's tree at L0, a binary of 6 967 856 bytes
+  that differs from the thin L0 arm above in 48 bytes, the Mach-O header's UUID and the code
+  signature (`ae55ea58be4c00585f6ec208bbaf206a60181e666537521cbb971cacd4c7e195`); its `lto = false`
+  base from int-d186 da4c0f69 is byte-equal to the arm above
+  (`d98c72136696e53ff9acf5dea17d1c162d3ff5c861cd298b9448ca0ac004aabd`).
+- `[profile.profiling]` and the `bench` profile inherit the release profile, thin LTO included,
+  so that they profile and measure what ships.
+- `[profile.optimised]` (ADR-027 B.3) writes `lto = false` out: a clean build of `manytalk` took
+  12.0 / 12.7 s with thin LTO against 12.0 / 12.2 s without, but its test binaries pay thin LTO's
+  link — `mt-conformance`'s `tx_families` and `tx_stress` with `--no-run` 9.8 / 10.3 s against
+  3.9 / 4.0 s (untimed builds beside other work, CPU before 8–27 %).
+
+### The release gate's step 5 with thin LTO (slice WS-K84)
+
+The release gate's only steps that judge speed are step 5's: `tools/baseline_check.py` and, with
+`--with-benches`, its rerun of G.5's checks with the JIT off (D172). Slice WS-K84 ran that rerun on
+the release profile with thin LTO.
+
+**Fixed before any number** (the slice's rule, sent to the integrator on 2026-12-11 at 11:35 and
+accepted at 11:37):
+- *The arms.* THIN is a `git archive` of ws-k84 7a9af091 (thin LTO), BASE of int-d186 da4c0f69
+  (`lto = false`), at L0, each built `cargo build --release -p manytalk` and `cargo bench -p
+  mt-conformance --bench family_costs --no-run` in a target directory of its own; the binaries
+  THIN `ae55ea58be4c00585f6ec208bbaf206a60181e666537521cbb971cacd4c7e195` and BASE
+  `d98c72136696e53ff9acf5dea17d1c162d3ff5c861cd298b9448ca0ac004aabd` (above), each tree building
+  its image.
+- *The row.* The gate's own command in each tree, `MANYTALK_JIT=off cargo bench -p mt-conformance
+  --bench family_costs -- --runs 3 --only scaling --brackets off`, the other `MANYTALK_*`
+  variables cleared; THIN, BASE, THIN, BASE.
+- *The form.* D55's floor (60 s below 5 %), D150's 10 % form after 30 minutes of waiting; CPU read
+  before and after each run, a run at the limit marked and run once more.
+- *The decision.* THIN passes when `baseline_check.py --bench-output` reads its three checks at
+  their limits with every body within ± 10 %. THIN over BASE is data: one layout, no hunt (D75).
+
+**The hold** (2026-12-11, the slice's slot from 13:30): the floor met after 873 s of waiting (the
+machine's own services: a media-analysis burst, then an indexing one), the measuring lock from
+13:44:33 to 14:04:58, under D55. Each run took 268–270 s and none was marked (CPU 2.5–4.7 % before
+and after).
+
+| check (15 workers, the JIT off) | limit | THIN, run 1 | THIN, run 2 | BASE, run 1 | BASE, run 2 |
+|---|---|---|---|---|---|
+| G.5's 10 µs bodies outside a transaction | 8× | 10.06× (body 9.86 µs) | 10.18× (9.77) | 10.04× (10.04) | 10.16× (10.06) |
+| Q.2's 100 µs bodies inside one transaction | 7× | 8.48× (99.2 µs) | 8.56× (100.2) | 8.55× (100.9) | 8.55× (98.3) |
+| G.5's 10 µs bodies inside one transaction | 2.5× (D172) | 2.91× (9.85 µs) | 2.88× (9.69) | 2.87× (9.93) | 2.93× (9.95) |
+
+**Verdict: step 5's checks hold with thin LTO**, every body within its nominal ± 10 % (D171), and
+THIN reads as BASE does, within 1 % on every check. Step 5's static part says "re-measure", as it
+does on int-d186 itself: 234 files under `*.rs`, `Cargo.*`, `corpus/` or `web/` changed since the
+0.8 baseline's commit df19e2d0, so the next release candidate measures its baseline anew, thin LTO
+included.
 
 ## Commands
 

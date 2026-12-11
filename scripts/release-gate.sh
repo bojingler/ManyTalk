@@ -94,8 +94,11 @@
 #      on the release machine; 1, 4, 8, 63, 127 on the owner's Windows machine), never a
 #      constant —, each part under a limit of its own: cargo test -p mt-heap at those counts
 #      (MT_COPY_COUNTS: the copy against its oracle and the property tests, the restore test
-#      among them); the image suite under the reference and the parallel executor at
-#      --gc-threads per count; GC stress (MANYTALK_GC_STRESS=2000) under both at the cores less
+#      among them), the three tests of the shadows' run chain left out and run alone after the
+#      lanes (gc-heap-run-chain; slice WS-K84's reviews: each holds a slide that had its threads
+#      side by side to its bound and needs a slide within it in 10 s, which a machine busy with
+#      the lanes may not grant at 15 threads); the image suite under the reference and the
+#      parallel executor at --gc-threads per count; GC stress (MANYTALK_GC_STRESS=2000) under both at the cores less
 #      one; tools/gc_checks.py aligned, the oracle build's Copier against the parallel copy at
 #      every count under MANYTALK_GC_STRESS=10000, collection by collection, over the suite (less
 #      the tests whose allocation depends on time or settings) and the fixpoint; tools/gc_checks.py
@@ -833,9 +836,10 @@ lane_gc() {
         run_step 1d gc-counts 60 bash -c "$gc_counts_sh" release-gate-gc-counts
         return 0
     fi
-    # cargo test -p mt-heap at every count (MT_COPY_COUNTS), on the stage gates' test threads.
+    # cargo test -p mt-heap at every count (MT_COPY_COUNTS), on the stage gates' test threads, the
+    # run chain's tests left out: they run alone after the lanes (gc-heap-run-chain).
     run_step 1d gc-heap-tests 1800 python3 -B tools/gc_checks.py heap-tests --counts "$gc_counts" \
-        ${stage_threads[@]+"${stage_threads[@]}"}
+        --run-chain skip ${stage_threads[@]+"${stage_threads[@]}"}
     # The image suite under the reference and the parallel executor at each count.
     for count in "${gc_count_list[@]}"; do
         run_step 1d "gc-suite-reference-$count" 900 env MANYTALK_GC_EAGER=1 "$release" test --image "$image" \
@@ -954,6 +958,15 @@ start_lane lane_stage8
 start_lane lane_gc
 start_lane lane_jit_off
 wait_lanes
+
+# Step 1d's run-chain tests of the shadows, at every count, alone: each holds a slide that had its
+# threads side by side to n / T + k + 64 and fails when no slide in 10 s ran within it (slice
+# WS-K84's reviews), so they run with nothing beside them, as check.sh runs the heap's library in
+# its quiet tail.
+if [[ ${#gc_count_list[@]} -gt 0 ]]; then
+    run_step 1d gc-heap-run-chain 600 python3 -B tools/gc_checks.py heap-tests --counts "$gc_counts" \
+        --run-chain only
+fi
 
 # Phase C, the judging in order: each stage gate's differential check, stage plans, matrix checks
 # and ingestion over its runs' files (--part judge), the stage-6 gate first — which writes the

@@ -8,12 +8,15 @@
 //! them; the production cap's chain over a slide of 8 256 regions; and the two seeded defects of
 //! the shadows, each caught.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
 use mt_core::Oop;
 
 use crate::compact::{
     Defect, Eager, PlanReadings, REGION_WORDS, Region, SHADOW_BUFFER_WORDS, SHADOW_CAP,
-    SHADOW_POOL_SHARE, SlidePlan, adversarial_here, eager_here, last_slide, plan_slides,
-    shadow_buffers, shadow_buffers_here, shadow_cap_here, side_table_bytes,
+    SHADOW_POOL_SHARE, SlidePlan, SlideReadings, adversarial_here, eager_here, last_slide,
+    plan_slides, shadow_buffers, shadow_buffers_here, shadow_cap_here, side_table_bytes,
 };
 use crate::compact_tests::{OVERWRITTEN, Snapshot, THIRD_VISIT, by_one_of, compacting, seeded};
 use crate::copy_tests::{Rng, classes, counts};
@@ -554,14 +557,279 @@ fn a_near_whole_slide_s_longest_chain_is_at_most_the_cap_and_two() {
     }
 }
 
+/// How long a run-chain test slides its heap again, waiting for a slide that had its threads side
+/// by side (slice WS-K84 and its review; [`held`]): a slide of its heap takes about a tenth of a
+/// second, and the binary's other tests, which load the machine beside it, are over in two or
+/// three.
+const CHAIN_BUDGET: Duration = Duration::from_secs(10);
+
+/// Held by each run-chain test while it runs, so that the three run one at a time even where the
+/// binary's tests run side by side (`scripts/check.sh` runs the library's binary whole, alone):
+/// each slides at 4 and 15 copy threads, and three at once put 45 threads on the release machine's
+/// 16 processors, where a slide seldom has its threads side by side (slice WS-K84's review, the
+/// second: 0 to 9 of 15 side by side in WS-K85's check, both tests at 15 failed as overloaded).
+static RUN_CHAIN_ALONE: Mutex<()> = Mutex::new(());
+
+/// [`RUN_CHAIN_ALONE`] taken, whatever a test that panicked holding it left.
+fn run_chain_alone() -> MutexGuard<'static, ()> {
+    RUN_CHAIN_ALONE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The seats of the threads at a slide side by side (slice WS-K84 and its reviews): those that
+/// each took a step — a slide, a copy back, a turn of its idle wait — at least every k ÷ 2 regions
+/// the others slid, from the slide's start to its end ([`SlideReadings::stalls`]; at most half a
+/// slider's share, n ÷ S ÷ 2, where that is less, S the threads that can slide at once, T or the
+/// plan's shadows where those are fewer).
+fn seats_side_by_side(slide: &SlideReadings, regions: usize) -> Vec<usize> {
+    let stall = (SHADOW_CAP / 2).min(regions / sliders(slide) / 2).max(1);
+    slide
+        .stalls
+        .iter()
+        .filter(|&&(_, g)| g <= stall)
+        .map(|&(seat, _)| seat)
+        .collect()
+}
+
+/// How many threads were at a slide side by side ([`seats_side_by_side`]), and the longest stall
+/// among them.
+fn side_by_side(slide: &SlideReadings, regions: usize) -> (usize, usize) {
+    let seats = seats_side_by_side(slide, regions);
+    let stall = slide
+        .stalls
+        .iter()
+        .filter(|(seat, _)| seats.contains(seat))
+        .map(|&(_, g)| g)
+        .max()
+        .unwrap_or(0);
+    (seats.len(), stall)
+}
+
+/// How unalike the threads slid (slice WS-K84's re-review): the slowest thread's time a region
+/// over the fastest's, among those that slid [`RATE_REGIONS`] regions or more (1.0 with fewer
+/// than two such).
+fn spread(slide: &SlideReadings) -> f64 {
+    let per_region: Vec<f64> = slide
+        .rates
+        .iter()
+        .filter(|&&(_, slid, _)| slid >= RATE_REGIONS)
+        .map(|&(_, slid, nanos)| nanos as f64 / slid as f64)
+        .collect();
+    let fastest = per_region.iter().copied().fold(f64::INFINITY, f64::min);
+    let slowest = per_region.iter().copied().fold(0.0, f64::max);
+    if per_region.len() < 2 {
+        1.0
+    } else {
+        slowest / fastest
+    }
+}
+
+/// The regions a thread slides at least for its time a region to count in [`spread`] and
+/// [`fastest_share`].
+const RATE_REGIONS: usize = 16;
+
+/// The regions of the slide the fastest thread would slide at the rates the threads slid at
+/// (slice WS-K84's re-review): n × its rate ÷ the rates' sum, over the threads that slid
+/// [`RATE_REGIONS`] or more; n where fewer than two did.
+fn fastest_share(slide: &SlideReadings, regions: usize) -> usize {
+    let rates: Vec<f64> = slide
+        .rates
+        .iter()
+        .filter(|&&(_, slid, nanos)| slid >= RATE_REGIONS && nanos > 0)
+        .map(|&(_, slid, nanos)| slid as f64 / nanos as f64)
+        .collect();
+    if rates.len() < 2 {
+        return regions;
+    }
+    let fastest = rates.iter().copied().fold(0.0, f64::max);
+    (regions as f64 * fastest / rates.iter().sum::<f64>()) as usize
+}
+
+/// Whether the threads slid alike enough for the bound (slice WS-K84's re-review): the fastest
+/// one's share at their rates ([`fastest_share`]) at most n ÷ S + k ÷ 2, half the cap past an
+/// even share.
+fn alike(slide: &SlideReadings, regions: usize) -> bool {
+    fastest_share(slide, regions) <= regions / sliders(slide) + SHADOW_CAP / 2
+}
+
+/// A slide's stalls in ascending order, for the readings.
+fn gaps(slide: &SlideReadings) -> Vec<usize> {
+    let mut gaps: Vec<usize> = slide.stalls.iter().map(|&(_, g)| g).collect();
+    gaps.sort_unstable();
+    gaps
+}
+
+/// S, the threads that can slide at once: T, or the plan's shadows where those are fewer — past
+/// them a thread has no shadow of its own, and whether it came to the slide changes nothing.
+fn sliders(slide: &SlideReadings) -> usize {
+    slide.threads.min(slide.plan.shadows).max(1)
+}
+
+/// The bound on a slide's run chain of `regions` regions (D132; the integrator's ruling on the
+/// independent review's M1): n ÷ T + k + 64 for T threads with a buffer each, the rule as before
+/// slice WS-K84.
+fn run_chain_bound(slide: &SlideReadings, regions: usize) -> usize {
+    regions / slide.threads + SHADOW_CAP + 64
+}
+
+/// Whether a slide had S of its threads side by side ([`side_by_side`], [`sliders`]: all T at 4
+/// and at 15 threads) and sliding alike ([`alike`]), the premise of [`run_chain_bound`] (slice
+/// WS-K84 and its reviews).
+///
+/// The rule presumes the T threads side by side. At `opt-level` 0 a slide took long enough for a
+/// thread the machine had stopped a while to catch up; at 1, the development profile's level since
+/// the administrator's decision D187, it is over sooner, and on a machine whose processors are
+/// busy a thread stopped for a moment misses part of the slide: under 45 % load the run at 15
+/// threads read 770 to 773 against 597, under 97 % 1 283 to 3 842 (and 2 565 to 3 394 against
+/// 1 360 at 4 threads). So the threads at the slide are measured, not assumed. A stall counts from
+/// k ÷ 2 regions on: while one thread stalls the others take its shadows, and a stall of g regions
+/// lengthened the chain by about one and a half g — at 4 of 4 threads stalls of 341 and of 472 to
+/// 486 regions read 1 606, 1 543 and 1 797 against 1 360 (the review's evidence and its own;
+/// n ÷ T ÷ 2 = 520 had counted them present) —, while the bound's slack over a slide side by side
+/// is about 267 regions at 4 threads (1 093 quiet against 1 360). Side by side is not alike: in a
+/// whole run of the library, its other tests beside, 4 threads with stalls of 22 regions at most
+/// ran 1 541 against 1 360, and slides whose slowest thread took 1.4 to 2.2 times the fastest's
+/// time a region ran 1 285 to 1 350, where alike they ran 1 093; so the threads' rates are measured
+/// too. At 15 threads the slowest took 2.2 to 3 times the fastest's quiet, the machine's slower
+/// processors among the 15, and the chain stayed 514: the fastest's share at the rates, not the
+/// spread, is what lengthens it. A slide with fewer than S threads side by side is not held to
+/// n ÷ P + k + 64 for the P that were: under 16 processes keeping the processors busy two threads
+/// side by side, their stalls at most 52 regions, ran 2 631 against n ÷ 2 + k + 64 = 2 400, the
+/// pool a buffer a thread.
+fn held(slide: &SlideReadings, regions: usize) -> bool {
+    side_by_side(slide, regions).0 >= sliders(slide) && alike(slide, regions)
+}
+
+/// Slides a heap again (`slide`, which answers its readings) until a slide had its threads side by
+/// side ([`held`]) and every thread's seat has been side by side in some slide, for at most
+/// [`CHAIN_BUDGET`] (slice WS-K84 and its reviews). A slide that had its threads side by side is
+/// held to [`run_chain_bound`]; some slide's chain must be within it, the first or one in the
+/// budget; and every seat must have been side by side at least once, so that a helper the slide
+/// never wakes, or wakes always late, fails the test. One buffer for the threads never ran within
+/// the bound (2 119 regions or more in 861 readings, quiet and under 16 busy processes), while a
+/// pool of a buffer a thread at 15 threads, with two processes keeping two of the machine's 16
+/// processors busy, ran within it at 1 307 of 1 308 slides, though at only 4 had its 15 threads
+/// side by side — a machine's own background (a backup, an index) holds the second and seldom the
+/// first.
+///
+/// **What this does not catch** (the re-review's, accepted by the integrator): a slide that looks
+/// like a stall — a thread whose steps were k ÷ 2 regions apart or more, or threads sliding unalike
+/// ([`alike`]) — is never held, whatever its chain, so a defect that lengthens the chain at some
+/// slides only, and looks like a stall there, passes: a helper's wake-up lost or late at some slides, a thread waiting inside a step.
+/// A whole run of the library once read 3 586, 2 120 and 1 542 against 1 360 at its first three
+/// slides, all excused, before the fourth was held at 1 093. Such slides are counted, and the
+/// tally — slides, held, excused past the bound — is printed at the end of every test, so that the
+/// check's log shows them. Every slide's readings are printed.
+fn within_the_chain_bound(what: &str, regions: usize, mut slide: impl FnMut() -> SlideReadings) {
+    let start = Instant::now();
+    let mut within = None;
+    let (mut held_at, mut held_slides, mut excused) = (None, 0, Vec::new());
+    let mut seen: Vec<bool> = Vec::new();
+    for attempt in 1.. {
+        let reading = slide();
+        let bound = run_chain_bound(&reading, regions);
+        seen.resize(reading.threads, false);
+        for seat in seats_side_by_side(&reading, regions) {
+            seen[seat] = true;
+        }
+        eprintln!(
+            "{what}, try {attempt}: run {} plan {} uncut {}, {} buffers, {} shadows ({} in a \
+             buffer), gaps {:?}, the busiest slid {}: {}",
+            reading.run_chain,
+            reading.plan.chain,
+            reading.plan.uncut,
+            reading.buffers,
+            reading.plan.shadows,
+            reading.buffered,
+            gaps(&reading),
+            reading.busiest,
+            describe(&reading, regions)
+        );
+        if held(&reading, regions) {
+            assert!(
+                reading.run_chain <= bound,
+                "{what}: the run's chain {} past n / {} + k + 64 = {bound} at a slide that had its \
+                 threads side by side: {reading:?}",
+                reading.run_chain,
+                reading.threads
+            );
+            held_at.get_or_insert(attempt);
+            held_slides += 1;
+        } else if reading.run_chain > bound {
+            excused.push(reading.run_chain);
+        }
+        if reading.run_chain <= bound {
+            within.get_or_insert(attempt);
+        }
+        let every_seat = seen.iter().all(|&s| s);
+        let out = start.elapsed() >= CHAIN_BUDGET;
+        if !(held_at.is_some() && every_seat) && !out {
+            continue;
+        }
+        eprintln!(
+            "{what}: the tally: {attempt} slides, {} held (the first at try {}), {} excused past \
+             the bound {bound} {excused:?}, the first within it at try {}{}",
+            held_slides,
+            held_at.map_or("none".to_string(), |a| a.to_string()),
+            excused.len(),
+            within.map_or("none".to_string(), |a| a.to_string()),
+            if out {
+                format!(", the budget of {} s spent", CHAIN_BUDGET.as_secs())
+            } else {
+                String::new()
+            }
+        );
+        assert!(
+            within.is_some(),
+            "{what}: no slide in {} s ({attempt} slides) ran its chain within n / {} + k + 64 = \
+             {bound}, and none had its threads side by side — a pool short of buffers, or a \
+             machine too busy for the test: {reading:?}",
+            CHAIN_BUDGET.as_secs(),
+            reading.threads
+        );
+        let never: Vec<usize> = (0..seen.len()).filter(|&seat| !seen[seat]).collect();
+        assert!(
+            never.is_empty(),
+            "{what}: the seats {never:?} were never side by side in {attempt} slides over {} s — \
+             a helper the slide does not wake, or wakes late every time",
+            CHAIN_BUDGET.as_secs()
+        );
+        return;
+    }
+}
+
+/// A slide's threads side by side and its bound, for the readings.
+fn describe(slide: &SlideReadings, regions: usize) -> String {
+    let (present, stall) = side_by_side(slide, regions);
+    let bound = run_chain_bound(slide, regions);
+    format!(
+        "{present} of {} side by side (stalls up to {stall} regions, spread {:.2}, the fastest's \
+         share {}), bound n / {} + k + 64 = {bound}, {}{}",
+        slide.threads,
+        spread(slide),
+        fastest_share(slide, regions),
+        slide.threads,
+        if slide.run_chain <= bound {
+            "within"
+        } else {
+            "past"
+        },
+        if held(slide, regions) { " (held)" } else { "" }
+    )
+}
+
 /// **The run's chain** (D132; the integrator's ruling on the independent review's M1): with a
 /// buffer for each of its T copy threads a slide of n = 4 160 regions that A.4 would wait through
 /// in one chain runs its chain of waits — the run's, a buffer's reuse a wait (`Run`) — within
 /// about n ÷ T + k regions (a slack of 64), at 4 and 15 threads, or at the counts `MT_COPY_COUNTS`
 /// lists past one (63 on the administrator's Linux machine), the layout the oracle's. A pool of
-/// one buffer at the same threads is read beside it: about n ÷ 2, the review's finding.
+/// one buffer at the same threads is read beside it: about n ÷ 2, the review's finding. Since
+/// slice WS-K84 the bound is held as [`within_the_chain_bound`] holds it: at a slide that had its
+/// threads side by side, measured, and some slide in [`CHAIN_BUDGET`] within it.
 #[test]
 fn a_near_whole_slide_runs_its_chain_within_n_over_t_and_the_cap_with_a_buffer_a_thread() {
+    let _alone = run_chain_alone();
     let regions = 4096 + 64;
     let expected = oracle(regions, false);
     let threads: Vec<u32> = if std::env::var_os("MT_COPY_COUNTS").is_some() {
@@ -569,41 +837,79 @@ fn a_near_whole_slide_runs_its_chain_within_n_over_t_and_the_cap_with_a_buffer_a
     } else {
         vec![4, 15]
     };
+    let slide = |threads: u32, buffers: Option<usize>| {
+        let _switches = Switches::set(SHADOW_CAP, buffers, Eager::Off, false);
+        let (mut heap, mut roots) = near_whole(compacting(threads), regions, false);
+        let rounds = two_rounds(&mut heap, &mut roots, |heap, roots| {
+            heap.collect(&mut [roots]);
+        });
+        if let Some(d) = rounds[1].difference(&expected[1]) {
+            panic!("{threads} threads, {buffers:?}: {d}");
+        }
+        let slide = last_slide().expect("a compaction ran");
+        assert!(
+            slide.run_chain >= slide.plan.chain.min(regions),
+            "{slide:?}"
+        );
+        slide
+    };
     for threads in threads {
-        for buffers in [None, Some(1)] {
-            let _switches = Switches::set(SHADOW_CAP, buffers, Eager::Off, false);
+        within_the_chain_bound(&format!("run chain: {threads} threads"), regions, || {
+            let reading = slide(threads, None);
+            assert_eq!(
+                reading.buffers,
+                (threads as usize).min(reading.plan.shadows),
+                "{reading:?}"
+            );
+            reading
+        });
+        let one = slide(threads, Some(1));
+        eprintln!(
+            "run chain: {threads} threads, a pool of one buffer (read, not held): run {}, gaps {:?}",
+            one.run_chain,
+            gaps(&one)
+        );
+    }
+}
+
+/// How many slides [`a_pool_of_one_buffer_fails_the_run_chain_bound`] takes at each thread count.
+const M1_SLIDES: usize = 3;
+
+/// M1's defect seeded (slice WS-K84 and its reviews; the integrator's ruling on the independent
+/// review's M1): a pool of one buffer for 4 copy threads, and for 15, the slide of
+/// [`run_chain_bound`]'s test, runs its chain past the bound at every slide, the threads side by
+/// side or not — one buffer's chain is the pool's, the threads idling for it —, so the bound
+/// catches the defect wherever it is held: in 861 readings, quiet and under 16 busy processes, one
+/// buffer ran 2 119 regions or more, against 1 360 at 4 threads and 597 at 15. [`M1_SLIDES`]
+/// slides at each count, each held to it, those whose threads were side by side marked `(held)`.
+#[test]
+fn a_pool_of_one_buffer_fails_the_run_chain_bound() {
+    let _alone = run_chain_alone();
+    let regions = 4096 + 64;
+    let expected = oracle(regions, false);
+    for threads in [4, 15] {
+        for attempt in 1..=M1_SLIDES {
+            let _switches = Switches::set(SHADOW_CAP, Some(1), Eager::Off, false);
             let (mut heap, mut roots) = near_whole(compacting(threads), regions, false);
             let rounds = two_rounds(&mut heap, &mut roots, |heap, roots| {
                 heap.collect(&mut [roots]);
             });
             if let Some(d) = rounds[1].difference(&expected[1]) {
-                panic!("{threads} threads, {buffers:?}: {d}");
+                panic!("one buffer, {threads} threads: {d}");
             }
             let slide = last_slide().expect("a compaction ran");
-            let bound = regions / threads as usize + SHADOW_CAP + 64;
             eprintln!(
-                "run chain: {threads} threads, pool {buffers:?}: run {} plan {} uncut {}, \
-                 {} buffers, {} shadows ({} in a buffer), bound {bound}",
+                "one buffer, {threads} threads, try {attempt}: run {}, gaps {:?}: {}",
                 slide.run_chain,
-                slide.plan.chain,
-                slide.plan.uncut,
-                slide.buffers,
-                slide.plan.shadows,
-                slide.buffered
+                gaps(&slide),
+                describe(&slide, regions)
             );
+            assert_eq!(slide.buffers, 1, "{slide:?}");
             assert!(
-                slide.run_chain >= slide.plan.chain.min(regions),
-                "{slide:?}"
+                slide.run_chain > run_chain_bound(&slide, regions),
+                "M1's defect, one buffer for {threads} threads, must fail the bound {}: {slide:?}",
+                run_chain_bound(&slide, regions)
             );
-            if buffers.is_none() {
-                assert_eq!(slide.buffers, (threads as usize).min(slide.plan.shadows));
-                assert!(
-                    slide.run_chain <= bound,
-                    "{threads} threads: the run's chain {} past n / T + k + 64 = {bound}: \
-                     {slide:?}",
-                    slide.run_chain
-                );
-            }
         }
     }
 }
@@ -670,49 +976,45 @@ fn a_small_heaps_near_whole_slide_has_its_threads_buffers_and_a_chain_within_the
 /// before its second compaction (`RuntimeDiagnostics copyThreads:`'s setting), slides 4 160
 /// regions with a buffer for each: the pool is sized by the start's count or the machine's
 /// maximum, whichever is more, so its run's chain stays within n ÷ T + k + 64 at the raised
-/// count, and the heap is laid out as the oracle lays it.
+/// count, and the heap is laid out as the oracle lays it. Since slice WS-K84 the bound is
+/// [`run_chain_bound`]'s, held as [`within_the_chain_bound`] holds it.
 #[test]
 fn copy_threads_raised_at_run_time_find_their_buffers() {
+    let _alone = run_chain_alone();
     let regions = 4096 + 64;
     let expected = oracle(regions, false);
-    let _switches = Switches::set(SHADOW_CAP, None, Eager::Off, false);
-    let (mut heap, mut roots) = near_whole(compacting(4), regions, false);
-    let raised = heap.copy_threads_maximum().min(15);
-    let rounds = two_rounds(&mut heap, &mut roots, |heap, roots| {
-        if heap.stats().compactions == 1 {
-            // As `RuntimeDiagnostics copyThreads:` does: the setting under the stop, the copy
-            // threads it needs made after it.
-            heap.stop_world(&mut [roots])
-                .set_copy_threads(raised)
-                .unwrap();
-            heap.prepare_copy_threads();
+    let raised = Heap::new(compacting(4)).copy_threads_maximum().min(15);
+    within_the_chain_bound(&format!("raised to {raised}"), regions, || {
+        let _switches = Switches::set(SHADOW_CAP, None, Eager::Off, false);
+        let (mut heap, mut roots) = near_whole(compacting(4), regions, false);
+        let rounds = two_rounds(&mut heap, &mut roots, |heap, roots| {
+            if heap.stats().compactions == 1 {
+                // As `RuntimeDiagnostics copyThreads:` does: the setting under the stop, the copy
+                // threads it needs made after it.
+                heap.stop_world(&mut [roots])
+                    .set_copy_threads(raised)
+                    .unwrap();
+                heap.prepare_copy_threads();
+            }
+            heap.collect(&mut [roots]);
+        });
+        if let Some(d) = rounds[1].difference(&expected[1]) {
+            panic!("raised to {raised}: {d}");
         }
-        heap.collect(&mut [roots]);
+        let slide = last_slide().expect("a compaction ran");
+        assert_eq!(
+            heap.stats().last_planned_threads,
+            raised,
+            "the raised count"
+        );
+        assert_eq!(slide.threads, raised as usize, "{slide:?}");
+        assert_eq!(
+            slide.buffers,
+            (raised as usize).min(slide.plan.shadows),
+            "{slide:?}"
+        );
+        slide
     });
-    if let Some(d) = rounds[1].difference(&expected[1]) {
-        panic!("raised to {raised}: {d}");
-    }
-    let slide = last_slide().expect("a compaction ran");
-    let bound = regions / raised as usize + SHADOW_CAP + 64;
-    eprintln!(
-        "raised to {raised}: {slide:?}, bound {bound}; planned {} threads",
-        heap.stats().last_planned_threads
-    );
-    assert_eq!(
-        heap.stats().last_planned_threads,
-        raised,
-        "the raised count"
-    );
-    assert_eq!(
-        slide.buffers,
-        (raised as usize).min(slide.plan.shadows),
-        "{slide:?}"
-    );
-    assert!(
-        slide.run_chain <= bound,
-        "the run's chain {} past {bound}",
-        slide.run_chain
-    );
 }
 
 /// The near-whole heap compacted twice at one thread, the eager order that slides a shadow at once

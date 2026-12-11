@@ -546,7 +546,8 @@ Evidence).
   its first use after a flush.
 - The heap's header and slot accessors that a shared read crosses crates for are `#[inline]`
   (ADR-019 D.9 "Inlining"), so the barrier's and the bytecodes' code reads the heap without a
-  call, as thin LTO would have it; the release profile keeps `lto = false`.
+  call, as thin LTO would have it; since the administrator's decision D187 the release profile
+  builds with thin LTO as well (ADR-027's amendment "Thin LTO measured again (D187)").
 - A subdivision with a live range grant is decided per access. That decision reads the grant
   table's range index — the range parts of the live grants per target identity hash, ordered by
   first slot, apart from a region's subtree grants — and finds the grants over the slots it

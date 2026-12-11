@@ -1115,6 +1115,13 @@ names):
   build: both pass A.2's 2 % on both machines, but on the release machine both put rows above
   1 + σ, every one inside a transaction, so `lto` stays `false`. The numbers are in `RESULTS.md`'s
   section "The levers' follow-ups (ADR-027): the verdicts".
+
+  *Note (ADR-027's amendment "Thin LTO measured again (D187)"; the administrator's decision D187;
+  slice WS-K84, 2026-12-11):* measured again on the three machines at both layouts, thin LTO reads
+  no row slower and `interp` 0.95 to 0.97 of `lto = false`'s time, so the release profile takes
+  `lto = "thin"` on every platform since D187; fat LTO is still not used. `[profile.optimised]`
+  keeps `lto = false`, written out. The numbers are in `RESULTS.md`'s section "Thin and fat LTO
+  measured again (WS-PF4, WS-PF4L; D187)".
 - (d) **Q.2's levers and WS-F4.3's bottlenecks** (ADR-020; D35 question 7: "levers to M7", no target
   for finer bodies). *Experiment:* `family_costs --only scaling,conflict` rerun on the M7.0 base.
   *Decision:* the administrator set no target for 1 and 10 µs bodies, so the structural levers (a

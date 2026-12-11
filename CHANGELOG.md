@@ -104,8 +104,52 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   today's whole suite the predictor's evictions fall from about 5 800 to 324 under either form, with
   every outcome as before. Level 0 stays advice: a lost lesson costs an attempt, never an answer.
 
+- **The build profiles: the development build optimised at level 1, the release build with thin
+  LTO** (slice WS-K84; the administrator's decision D187, round PF). `[profile.dev] opt-level = 1`,
+  with debug assertions and overflow checks kept and written out, in place of D64's unoptimised
+  debug build: every test binary runs in about 105 s where it took 585, `scripts/check.sh` in
+  about 17 minutes where it took 31 (slice WS-PF1), for a clean debug build of 16 s instead of 8
+  and an incremental one after an interpreter edit of 4.3 s instead of 1.4. `[profile.release]
+  lto = "thin"` on every platform, in place of ADR-027's `lto = false`: measured again at both
+  code layouts on the release machine, the administrator's Windows machine and the Linux machine
+  (slices WS-PF4 and WS-PF4L), the interpreter runs at 0.95 to 0.97 of the time and the image
+  suite at 0.93 to 0.98, no row slower, the clean build 0.97 to 1.01 times as long; fat LTO is not
+  used (a transaction row 4 to 9 % slower on two machines, the build 1.5 to 1.6 times), and
+  November's Windows reading of fat LTO, 0.76, did not recur (0.95). The release gate's step 5
+  holds with it (10.06×, 8.48× and 2.91× against 8×, 7× and 2.5×). `profiling` and `bench`
+  inherit thin LTO; `optimised` keeps `lto = false`, written out (`crates/mt-conformance/benches/
+  RESULTS.md`, "Thin and fat LTO measured again"; ADR-027's amendment; `docs/development.md`, "The
+  build profiles").
+
 ### Fixed
 
+- **Two tests whose bounds assumed an unoptimised debug build** (slice WS-K84, for D187's level
+  1). The supervisor's `a_signal_after_the_end_of_the_input_lets_a_working_child_finish` queued
+  sixty saves to outlast the signal's six seconds; at level 1 they were all answered first. It now
+  times sixteen saves one at a time (thirty-two where their times differ by half or more) and
+  queues twice what the signal's wait and the progress limit need at the fastest save's time,
+  at least sixty, so that a load that falls after the probes leaves the queue long enough, and at
+  most half the test's patience at the slowest; when a load falls all the same between the
+  probes and the queue, the attempt whose queue was short is not judged and a second, sized from
+  the rate the first ran at, is; twenty a class at most over the example's four
+  classes and as many more as it defines: a save's time grows with its class's methods (about
+  50 ms at none to 430 ms at 260 in one class at level 1), and over four classes a quiet run's 804
+  saves had kept the child 112 s past its signal, against a patience of 180. And the sliding
+  compaction's shadow tests held a slide's run chain to n ÷ T + k + 64 for T copy threads, which
+  presumes all T run side by side: on a busy machine at level 1 a stopped thread misses the
+  shorter slide (the run 770 against 597 under 45 % load, up to 3 842 under 97 %). The test builds
+  now read each thread's stalls and its time a region at the slide. A slide whose T threads were
+  side by side, none stalled past k ÷ 2 regions, and slid alike (the fastest's share at their
+  rates at most n ÷ T + k ÷ 2) is held to n ÷ T + k + 64 as before; a test slides again for up to
+  10 s for one and until every thread was side by side once, and fails unless some slide in that
+  time ran within the bound. Slides excused as stalls are not held — a defect that shows only
+  there passes —, and each test prints a tally of its slides, those held and those excused past
+  the bound. With two of the
+  release machine's 16 processors kept busy, a slide at 15 threads had all 15 side by side at
+  under 1 % of slides, and ran within the bound at all but one of 1 308. A new test seeds the
+  review's defect M1, one buffer for four threads and for fifteen, and shows every slide past the
+  bound (2 119 regions or more in 861 readings, quiet and loaded). The three run one at a time,
+  and the release gate runs them alone, after its lanes.
 - **A test that passed by a lucky hash order** (WS-K83).
   `McpEndpointTest>>testARetryWhoseArgumentsComeInAnotherOrderIsTheSameCall`'s precondition, that
   its two argument orders render as two texts, held only where two String keys collide in a

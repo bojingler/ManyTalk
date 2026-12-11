@@ -209,8 +209,12 @@ rustflags = ["-C", "target-feature=+crt-static,+lse", "-C", "link-arg=/STACK:838
 the Visual C++ Redistributable (Context, item 9), which the archive's smoke test checks through the
 executable's imports (E.1); `/STACK:8388608` gives the main thread the 8 MiB macOS gives it (item
 8), so what compiles and runs under the reference executor on macOS has the same room on Windows;
-`+lse` makes the workspace's atomics the instructions the macOS suites run (D.4; the standard
-library's, precompiled, stay the target's default, D.4's point 8). Cargo ignores the tables when
+`+lse` makes the atomics compiled into the workspace's code — its own, and the standard library's
+generic and inline ones instantiated there, the `Atomic*` methods at its call sites — the
+instructions the macOS suites run (D.4); the standard library's own functions (`Once`, thread
+parking, its locks) keep the target's baseline, load-exclusive/store-exclusive, with the release
+profile's thin LTO (D187) or without it (D.4's points 4, 5 and 8 as amended on 2026-12-11).
+Cargo ignores the tables when
 `RUSTFLAGS` is set: `scripts/quickstart-check.sh` already unsets it, and `scripts/package.sh`
 refuses to build on Windows with it set. Alternative: a build script in `crates/manytalk` passing
 the linker argument — it cannot make the runtime static (a target feature of every crate) and
@@ -846,8 +850,16 @@ a run, on the Mac, and none runs on Windows' ARM64:
    14), which no macOS run executes. With `+lse` the ARM64 build uses the ARMv8.1 atomics the macOS
    suites run (`casal`, `ldaddal`; an `--emit asm` probe of the pinned target shows them); its
    acquire loads stay `ldar`, which orders more strongly than macOS's `ldapr`, so nothing proven
-   there is weakened; the standard library's atomics, precompiled, stay the target's default (point
-   8). The floor holds on every machine Windows 11 supports: the atomics are part of ARMv8.1-A, and
+   there is weakened. That holds for the atomics compiled into the workspace's code — the
+   standard library's generic and inline ones among them —; the standard library's own functions
+   keep the target's default (point 8), precompiled, or under the release profile's thin LTO
+   (the administrator's decision D187) compiled again with their own attributes: a probe of a
+   thin `+lse` build for the target, its objects kept with `-C save-temps` (2026-12-11), reads
+   `casal` and `ldaddal` at the call sites of a crate and in the standard library's generic code
+   instantiated there, and `ldaxr`, `ldxr`, `stxr` and `stlxr` in `std::sync::Once`'s `call`,
+   `park_timeout` and the `RwLock`'s contended path. The ARM64 build runs both kinds, LTO or not;
+   the probe sees both. The
+   floor holds on every machine Windows 11 supports: the atomics are part of ARMv8.1-A, and
    every processor on Microsoft's lists is ARMv8.2-A or later — for Windows 11 as first released
    the Snapdragon 850, 7c, 7c Gen 2, 7c+ Gen 3, 8c, 8cx, 8cx Gen 2 and Gen 3, the QCM and QCS6490
    and 5430 and Microsoft SQ1 to SQ3 ("Windows 11 supported Qualcomm processors"), for 24H2 a
@@ -861,8 +873,14 @@ a run, on the Mac, and none runs on Windows' ARM64:
    Mac with `RUSTFLAGS="-C target-feature=-lse,-rcpc"`, in a target directory of its own, compiles
    the workspace's atomics to the same load-exclusive/store-exclusive families and `ldar` as the
    default Windows target, which adds only a `dmb ish` after a sequentially consistent
-   read-modify-write, a barrier that orders more (the same probe; the standard library stays
-   precompiled, which point 8 covers): `cargo test --workspace --release`, both suites,
+   read-modify-write, a barrier that orders more (the same probe; the standard library's own
+   functions, precompiled with macOS's base, which has LSE, kept theirs — 20 `casal` and an
+   `ldaddal` in WS-N1.1's binary —, which point 8 covers; since D187 the release profile's thin
+   LTO, `--release` included, compiles them with the run's `-lse,-rcpc` too on macOS: the release
+   binary has no LSE instruction left, `ldaxr` 935 times and `stlxr` 3 005, and a probe's
+   `Once::call` and `park_timeout` read load-exclusive/store-exclusive with thin LTO and LSE
+   without, ADR-027's last amendment. That is macOS's: on the Windows target `+lse` does not reach
+   those functions, point 4): `cargo test --workspace --release`, both suites,
    `Conformance-LevelZero` under `--level0` on both executors and the stage-6 soak's selection over
    100 parallel seeds. WS-N1.1 runs it once and the integrator again on the release candidate,
    each under the measuring lock. With it a rule in `CONTRIBUTING.md` from WS-N1.1 on: a
@@ -876,7 +894,9 @@ a run, on the Mac, and none runs on Windows' ARM64:
    item 6): link errors are found, and the header names the machine.
 8. **Rust's own guarantee**: `aarch64-pc-windows-msvc` is Tier 1, so the compiler's and the
    standard library's test suites run on it for every change of them — the standard library's
-   atomics, precompiled with the target's defaults, included.
+   atomics, precompiled with the target's defaults, included. With D187's thin LTO the shipped
+   build's standard library keeps them (point 4), so the guarantee covers what ships as before; the
+   workspace's call sites use `+lse`'s, the instructions every macOS run executes.
 
 Both the pin and the run, because each covers what the other cannot: the pin makes what a source
 build in the checkout runs the instruction sequences every macOS run exercises, and the run tests
@@ -2501,3 +2521,30 @@ debuggers and Rust's backtraces use, to see a walk from a helper reach the test
 (`RtlCaptureStackBackTrace` walks code in images alone and stops at the region). The dual mapping
 worked at the first visit, so the protection change stays unbuilt (ADR-036's notes of slice
 WS-J2b).
+
+## Amendment (D187: thin LTO and the standard library's atomics, 2026-12-11)
+
+The administrator's decision D187 put `lto = "thin"` in the release profile (ADR-027's amendment
+of the same day; slice WS-K84). What it changes for the atomics, measured, not assumed (slice
+WS-PF5's symbol-by-symbol comparison of the Windows x86-64 builds; WS-K84's probes on arm64):
+
+- **The workspace's code**: the atomics compiled into it — its own, and the standard library's
+  generic and `#[inline]` ones instantiated there, the `Atomic*` methods at its call sites — follow
+  the build's target features, LTO or not: `casal` and `ldaddal` under A.4's `+lse`.
+- **The standard library's own functions** (`Once`, thread parking, its locks and channels, its
+  internal `Arc`s) keep their own attributes under thin LTO: for `aarch64-pc-windows-msvc` the
+  target's baseline, load-exclusive/store-exclusive, with `+lse` as without (a thin `+lse` build of
+  a probe for the target, its objects kept with `-C save-temps`: `Once::call`, `park_timeout` and
+  the `RwLock`'s contended path read `ldaxr`, `ldxr`, `stxr` and `stlxr`, the probe's own call site
+  `casal` and `ldaddal`); WS-PF5 read the same on x86-64, the standard library's functions alike
+  at every level of the x86-64 baseline. So the ARM64 build runs both kinds, as before D187, and
+  D.4's probe sees both; point 8 covers the standard library's.
+- **macOS, D.4's run** (point 5): there `-lse,-rcpc` under thin LTO does reach the standard
+  library's own functions — the release binary has no LSE instruction left (`ldaxr` 935, `stlxr`
+  3 005), where the build without LTO kept the precompiled library's 20 `casal` and 1 `ldaddal`,
+  and the probe's `Once::call` and `park_timeout` read load-exclusive/store-exclusive with thin LTO
+  and LSE without. The run covers more than before on macOS; it says nothing new of the Windows
+  build's standard library.
+
+A.4's paragraph and D.4's points 4, 5 and 8 say so. The development, test and `optimised`
+profiles, without LTO, keep the precompiled library on every target.
