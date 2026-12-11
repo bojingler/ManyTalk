@@ -328,6 +328,15 @@ fn usage_and_unimplemented_commands() {
             "`--timeout` is not a serve option",
         ),
         (&["test", "-o", "never.json"][..], "`-o` needs `--coverage`"),
+        // Slice WS-K86: `--timings` plans the sessions of `--jobs` above 1 and nothing else.
+        (
+            &["test", "--timings", "t.json"][..],
+            "`--timings` needs `--jobs <n>` above 1",
+        ),
+        (
+            &["test", "--jobs", "0"][..],
+            "`0` is not a job count between 1 and 1024",
+        ),
     ] {
         let refused = manytalk(words);
         assert_eq!(refused.status.code(), Some(2), "{words:?}");

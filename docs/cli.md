@@ -49,7 +49,7 @@ manytalk --help | -h | --version | -V
 | `inspect` | Describes an image (header, segments, classes, primitives, …) or, given a directory, the corpus's packages and their policies | `<image>` or `<corpus-dir>` | ADR-012 §6, ADR-014 §6, ADR-021 G.2 |
 | `verify` | Recompiles the corpus and compares it with the image's header; with `--fixpoint` the bootstrap fixpoint | `<corpus-dir> [<root>…] <image>`, `--project <dir>` | [ADR-021 B.4, B.5](adr/ADR-021-m7-first-outcome.md), ADR-035 B.3 |
 | `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result | `--eval <expression>`, `[--image] <image>` | [ADR-011 A](adr/ADR-011-m2-runtime-interfaces.md) |
-| `test` | Runs the image's SUnit tests, one process per test and seed | `--filter`, `--seeds`, `--coverage -o` | ADR-011 A.1, ADR-022 J row 8 |
+| `test` | Runs the image's SUnit tests, one process per test and seed; with `--jobs N` in N sessions side by side ([below](#sessions-side-by-side---jobs)) | `--filter`, `--seeds`, `--coverage -o`, `--jobs`, `--timings` | ADR-011 A.1, ADR-022 J row 8 |
 | `serve` | Serves the browser tools on 127.0.0.1 and prints their URL; with `--mcp` also the image's MCP endpoint at `/mcp` over Streamable HTTP, with a token of its own ([below](#the-mcp-endpoint-at-mcp)) | `--port`, `--open`, `--sources-dir`, `--token-file`, `--mcp` (with `--mcp-token-file`, `--mcp-tools`, `--watch`, `--approval`) | [ADR-008](adr/ADR-008-web-protocol-and-security.md), ADR-021 D.6, G.4, [ADR-035 C.5, D.3](adr/ADR-035-claude-code-mcp.md) |
 | `mcp` | Serves the image's MCP endpoint over standard input and standard output, for Claude Code or another MCP client; with a project, its image built afresh and its sources root the endpoint's write grant ([below](#mcp)); `mcp header` prints the `Authorization` header of a `serve --mcp` for a client's headers helper | `--project <dir>` or `--image <image>`, `--web-port`, `--token-file`, `--open`, `--browser`, `--trace-file`, `--mcp-tools`, `--watch`, `--approval`, `--list-tools`; `header --token-file <file>` or `header --port <n>` | [ADR-035 C.3, D.3](adr/ADR-035-claude-code-mcp.md), D127 |
 | `convert` | Converts Tonel sources between classic Smalltalk and ManyTalk's defaults | `<dir> [--in-place \| --out <dir>]` | [ADR-012 §7](adr/ADR-012-immutable-temporaries-by-default.md), ADR-014 §6 |
@@ -843,6 +843,8 @@ drops it, silently when another test matches.
 | `--seed <n>`, `--seeds <a>..<b>` | One seed (default 1), or every seed of the range, the worst outcome counted (a parallel soak: `--parallel --seeds 1..1000`) |
 | `--timeout <seconds>` | The wall-clock limit of one test, never scaled for the image |
 | `--test-budget <k>` | In a soak, stops a test's remaining seeds and fails it once its seeds have used k times the per-test limit: 20 by default, 0 for none; no limit, no budget (ADR-022 J row 8, slice WS-D8.1) |
+| `--jobs <n>` | Runs the tests in n sessions side by side, each a process of its own, the tests that declare `<runsAlone>` first and alone (slice WS-K86; [below](#sessions-side-by-side---jobs)): 1 to 1024, 1 by default, one session as without the option; at most twice the machine's hardware threads, a line on standard error saying so |
+| `--timings <file>` | With `--jobs` above 1: the earlier results file (`--coverage -o`'s) whose `duration_ms` plans the sessions; by default the file `-o` names when it exists; without `--jobs` above 1 a usage error (exit 2), since it would change nothing |
 
 It prints one line per test, `Package.Class>>selector ... ok | FAIL: message | ERROR: message`
 (under `--seeds` ending with the seeds run and the test's wall time, `ok [1000 seeds, 12.345 s]`),
@@ -883,6 +885,76 @@ cancellation), a knock-on's first run (`knock_on_of`, `knock_on_process`, `knock
 `knock_on_message`), `slow_at_size` and `steps`, and `run.limits_scale` above 1;
 `tools/conformance_results.py` ingests it. It records the
 executor and the seeds, not the Level 0 flag, so name the file after the run.
+
+#### Sessions side by side (`--jobs`)
+
+`--jobs <n>` (slice WS-K86; the profiling round's item B1, D187) runs the tests in n sessions side
+by side, each a process of its own: on the release machine the image suite's 56.1 s took 16.5 s at
+four and 9.4 s at eight, and under `--parallel` 37.5 s took 10.7 s and 5.9 s (slice WS-K86's hold,
+`crates/mt-conformance/benches/RESULTS.md`). One job, the default, runs every test in the one
+session as before the option, and `scripts/check.sh` and the gates run so: their comparisons —
+collections over a whole run, pass traces between two runs — want one session.
+
+- **The process started** opens its session and selects the tests as one job does, the class asks of
+  slice WS-K64 and the error entries of a failed selection included. It runs first, one at a time in
+  that session with nothing beside them, the tests whose method declares `<runsAlone>` — a test that
+  times itself by the wall clock, or runs under a limit in real time a loaded machine could reach
+  (`TestCase`'s class comment) —, then starts one process of its own binary per session, with the
+  same arguments and `MANYTALK_TEST_SHARD` set, and hands each its share through its standard input:
+  each test by its class's place in the class table, the class's name and the selector. It also
+  reports first the error entries of a failed selection, which run no seed; the summary's `N alone`
+  leaves them out. Each opens a session of its own from the same image and runs its share in name
+  order as one job runs its tests: seeds, limits, budgets, knock-ons and fresh sessions alike, every
+  runtime option and variable its parent's. A session finds the image by its path: one that finds
+  another class at a test's place than the run selected — the file replaced meanwhile — runs none of
+  its tests, says so on standard error, and exits 1, which ends the run as below.
+- **The sessions' count.** At most twice the machine's hardware threads (`available_parallelism`)
+  run side by side; above that `--jobs` runs that many and says so on standard error. Every session
+  holds two of the process's file descriptors for the run, its pipes: under a descriptor limit lower
+  than that and the process's own (`ulimit -n`; macOS's default soft limit is 256), sessions fail to
+  start (`Too many open files`) and are reported as sessions that ended early.
+- **The plan.** A share holds whole test classes, except that a class whose estimate is above the
+  run's total over n is split into its tests (`McpEndpointTest` alone is a third of today's suite);
+  the classes and split tests go longest first to the share with the least planned. The estimates
+  are the `duration_ms` of the results file `--timings` names, else of the file `-o` names when an
+  earlier run left it there; a test the file does not name — a new test, or a file of another
+  selection — counts the median of all the tests the file names, those the run does not select among
+  them, which plan nothing else. Without such a file the tests are dealt out in name order, one to
+  each session in turn. Never more sessions than tests or classes to share; a line on standard error
+  states the plan.
+- **The output** has a run of one job's form: each test's line as its session reports it — so in the
+  order the tests end, not in name order —, the transcript (the first session's, then the others' in
+  the order of their shares), the summary, its `(… , --jobs 8: 3 alone, then 8 sessions side by
+  side)` added, and the reports (`leftover turns`, `fresh sessions`, `knock-ons`, `slow at size`).
+  The results file has the schema and the entries' order of a run of one job, and the exit status is
+  the merged run's.
+- **A session that ends before it reported its share** — a panic (101), a test build's verifier
+  aborting (`SIGABRT`), a signal — is named after the reports with the tests it did not report
+  (`--jobs: session 3 ended with signal 6 before it reported 12 of its 300 tests: …`), or, if it
+  reported them all and then failed, as one that ended after it reported them; the others run to
+  their end, and the command exits with that session's status (a signal's as a shell reports it, 128
+  and its number), writing no results file, as a run in one session that ends so writes none. On
+  Windows, which has no signals, an abort ends a session with an exception code (`exit status
+  -1073740791`), and the command exits 1. Ctrl-C ends the process started and every session alike,
+  the terminal's signal or the console's event reaching them all. A session whose parent ends — its
+  standard input's end — ends at once.
+- **What depends on the session's history.** Outcomes do not, unless a test depends on what ran
+  before it: WS-K86's census ran every test class, and then every test, alone in a session of its
+  own, and each kept the whole run's outcome and message. What a test records beside its outcome
+  may: the leftover-turn report counts turns of image services an earlier test left; a scripted
+  test's pass trace (`checkpoints`) can hold identity hashes and serials an earlier test moved, and
+  an earlier test's leftover turn; and a knock-on — a test that failed at a limit beside what an
+  earlier test of its session left, run once more in a fresh session — happens only when that
+  earlier test shares its session, so the entry's `knock_on_*` fields, the `knock-ons` report and
+  the fresh session the knock-on caused come and go with the plan, the rerun's outcome staying the
+  test's. Compare such data only between runs of one job, or of one plan.
+- **Measuring builds** report per process: each session writes its own report lines and appends to
+  the same files (`MANYTALK_JIT_STATS`, `MANYTALK_GC_LOG`, …), so a count over the run is their sum.
+  Each session sizes its collector's copy threads by its own count-up (D107) on a machine the other
+  sessions keep busy; `--gc-threads` or `MANYTALK_GC_THREADS` skips it. Under `--parallel` every
+  session has the workers `--workers` gives it. `MANYTALK_LEDGER_WATCH` prints its lines after a
+  seed from every session, and its line at the end of the run once for each session: `ledger watch:
+  session K: …` as each ends its share, then the process started's own.
 
 ### `serve`
 
@@ -1373,6 +1445,7 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_GC_STRESS=N` | — | every session, `build`'s boot included | Reported on standard error and ignored unless a whole number (since slice WS-J1c; before it, ignored unseen) | [development.md](development.md#debugging-and-fault-injection) |
 | `MANYTALK_GC_EAGER=1` | — | all four sessions | Any other value is off | ADR-032 B.4, G.4 |
 | `MANYTALK_LEDGER_WATCH` | — | `test` | Any value turns it on | development.md |
+| `MANYTALK_TEST_SHARD` | — | `test` | Set by `test --jobs` for each session it starts, the number of its share from 1 (slice WS-K86); not for people: a process started with it waits for its parent's start line and exits 1 without one; any other value is unset | [`test`](#sessions-side-by-side---jobs) |
 | `MANYTALK_TEST_STEP_BUDGET=N` | — | `test` | The step budget per test at scale 1 (default 200 000 000; slice WS-K77), for the runner's own tests, announced on standard error whenever it applies; reported and ignored unless a whole number above 0 | ADR-011 A.1 |
 | `MANYTALK_SUPERVISED` | — | `mcp`, `serve --project --mcp` | Set by the supervisor for the child it starts, `mcp` or `serve` (slice WS-RJ2); not for people: a process started with it waits for its parent's start line and exits 1 without one; any other value is unset | ADR-035 J.6 |
 | `MANYTALK_SUPERVISOR_LIMITS` | — | `mcp`, `serve --project --mcp` (the supervisor) | `name=seconds` pairs, separated by commas, over the defaults ([`mcp`](#mcp), "Supervision"); a malformed value is reported on standard error and the defaults kept | ADR-035 J.6, J.11 |
@@ -1402,6 +1475,7 @@ any other value names a file the lines are appended to, unset nothing.
 |---|---|---|
 | `MANYTALK_OPEN_STUB=FILE` | every debug build (`debug_assertions`: `cargo build`, `cargo test`), no feature | `serve --open` and `mcp --open` (`--browser on` among them) launch no browser; the URL they would open is appended to the file, one line, created readable by its user alone, a link or anything but a regular file there refused; empty is unset. For the tests, which never open a browser; the shipped (release) binary has no such knob (slice WS-CC3, its review's m2) |
 | `MANYTALK_SUPERVISED_IGNORES_STOP=1` | every debug build, no feature | A supervised child of `mcp` takes no stop from its parent's `stop` line and no death from the end of its pipe after it: it serves on, its health lines going, so that `tests/supervisor.rs` sees the supervisor kill it, idle, after `stop` and release the lock (slice WS-K63); a child nobody kills ends by itself two minutes after its pipe ended; any other value is unset |
+| `MANYTALK_TEST_SHARD_ABORT=N` | every debug build, no feature | The session of `test --jobs`' share N aborts once it reported its first test, so that `tests/test_cmd.rs` sees the run end with that session's status and name the tests it did not report (slice WS-K86); any other value is unset |
 | `MANYTALK_BARRIER_STATS` | `barrier-stats` | Report: one line `barrier-stats: <command line> key=value …` (`serve` reports when it stops cleanly) |
 | `MANYTALK_LEVEL0_STATS` | `level0-stats` | Report: restricted Level 0's per-method table, tab-separated, with a `# totals:` line |
 | `MANYTALK_LEVEL0_TRACE=FILE` | `level0-trace` | Appends the shared cells' accesses in projection order under the reference executor, for `tools/level0_diff.py trace` |

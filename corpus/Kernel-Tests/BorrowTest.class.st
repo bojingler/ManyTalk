@@ -179,6 +179,7 @@ BorrowTest >> millisecondsWithoutPausesToRun: aBlock [
 
 { #category : #tests }
 BorrowTest >> testTenThousandRangeRegistrationsAreQuick [
+	<runsAlone>
 	"ADR-021 E.4 (e), slice WS-A11.1: registering a range costs O(log n) over the region's sorted
 	index of valid ranges — M4 walked every registration of the region, 3.5 s for 2 000 and over
 	80 s for 10 000 registrations —, so 10 000 registrations of one object take about ten times

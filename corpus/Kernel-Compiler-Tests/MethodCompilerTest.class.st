@@ -202,6 +202,7 @@ MethodCompilerTest >> testModelForHasNoEffect [
 
 { #category : #tests }
 MethodCompilerTest >> testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime [
+	<runsAlone>
 	"Slice WS-B8.2: ParserTest's synthetic sources — a comment, a string literal, a quoted symbol
 	and a symbol, each beginning with é, the quoted ones with a doubled quote every 64 bytes —
 	compile in the image to the model of the method the Rust compiler compiles from them

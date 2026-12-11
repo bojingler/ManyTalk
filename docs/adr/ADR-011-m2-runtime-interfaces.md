@@ -4177,3 +4177,73 @@ fresh session. Of the 47 tests that failed alone it is the only one still failin
 passed only within the scaled limits (`slow at size`), the slowest in 174 s, 5 and 15 of them past
 the unscaled step budget. The run takes longer, as the tests main's runner ended at 10 s now
 complete: 1 807 s against 1 109 s with the JIT off, 1 547 s with it on.
+
+## Implementation notes of slice WS-K86 (2026-12-11): the test runner's sessions side by side
+
+The profiling round's item B1 (the administrator's decision D187): `manytalk test --jobs N` runs the
+selection in N sessions side by side, each a process of its own (`manytalk/src/test/jobs.rs`;
+`docs/cli.md`, "Sessions side by side"). One job stays the default, and what it does is unchanged to
+the byte; the checks and gates run one job this round.
+
+- **One binary, two roles.** The process started selects the tests as before and runs first, in its
+  own session and one at a time, the tests whose method declares `<runsAlone>` (below) and the error
+  entries of a failed selection. Then it starts one child per share: its own binary with its own
+  arguments, so that every runtime option and variable is the child's too, and `MANYTALK_TEST_SHARD`
+  set to the share's number (the supervisor's precedent, ADR-035 J.6). The child reads one start
+  line from its standard input — the image, and each test by class-table index, selector, name and
+  category, so that it selects nothing — opens a session of its own from that image and runs its
+  share in name order as one job runs its tests: A.1's limits, the step budget, seeds, soak budgets,
+  knock-ons and fresh sessions alike, each child renewing its own session. It writes one `r` line
+  per test (the aggregate as JSON) and an `e` line at its end (its replacements and transcript); a
+  child whose standard input ends ends at once, so no child outlives its parent. The start line
+  travels through the pipe, never on a command line, whose length every system bounds. Nothing in
+  the spawn and wait paths is Unix's; a signal's status is read under `cfg(unix)` alone, for the
+  report and for the run's exit status (128 plus its number); on Windows a session's abort is an
+  exception code, and the run exits 1. The start line carries each test's class index with the
+  class's qualified name, which the child checks against its image before it runs a test: an image
+  replaced since the parent selected would otherwise run other classes' methods under the parent's
+  names (the review of 70773fe4).
+- **The sessions' count.** At most twice `available_parallelism` sessions side by side (the review
+  of 70773fe4): each holds two of the parent's file descriptors for the run, and `--jobs 1024` met
+  macOS's default soft limit of 256 past about 120 sessions, which then failed to start. Above the
+  cap the run states it on standard error.
+- **The merged run has one job's form.** The lines in the order the tests end, the transcript (the
+  process started first, then the shares'), the summary with `, --jobs N: A alone, then K sessions
+  side by side` (A the `<runsAlone>` tests, not a failed selection's error entries, which the
+  process started reports first too), the reports, the results file's schema with its entries in name order, and the exit
+  status. A child that ends before it reported its share — a panic, a verifying build's abort, a
+  signal — is named after the reports with the tests it did not report; the run ends with its status
+  (128 plus the signal's number) and writes no results file, as one job that ends so writes none.
+- **The plan.** Longest processing time first over test classes from an earlier results file's
+  `duration_ms` (`--timings FILE`, else the file `-o` names), a class above the run's total over N
+  split into its tests (`McpEndpointTest` alone is a third of the suite), a test the file does not
+  name counting the median of those it does; without a file the tests are dealt out in name order. A
+  test the file names that the run does not select still counts in the median. The plan decides the
+  run's time, never its outcome: every share runs its tests in name order.
+- **`<runsAlone>`.** A method pragma like `<expectsBoundaryRejection>`, data for the runner with no
+  effect on the test (TestCase's class comment). Three tests carry it, those that time themselves by
+  the wall clock less the collections' pauses against a bound: `MethodCompilerTest>>
+  testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime`, `ParserTest>>
+  testLongLiteralsParseInTimeLinearInTheirLength` and `BorrowTest>>
+  testTenThousandRangeRegistrationsAreQuick` — the three `scripts/check.sh` and the release gate
+  already single out. The two classes that serve in real time (`HttpServerTest`, `ToolSessionTest`)
+  and `McpEndpointTest`'s helpers wait up to ten seconds of the monotonic clock for an event, not
+  for a bound, and kept their outcomes beside 15 other sessions under the parallel executor on a
+  loaded machine: they run beside.
+- **Order dependence: none found.** Every test class run alone in a session of its own (218), and
+  every test alone (2 431), gave the outcomes and messages of the whole run under the reference
+  executor. What a session's history does change is report data: the pass traces of some entries (28
+  to 177 of 2 431 in the slice's runs, by form and plan: identity hashes, serials, an earlier test's
+  `actorTurnEnded`), `leftover_turns`, the turns an earlier test of the same session left, and the
+  knock-ons, which happen only beside what an earlier test of the same session left, with their
+  `knock_on_*` fields, report and fresh session; a knock-on's outcome is its rerun's, the same under
+  every plan.
+
+Measured on 2026-12-11 in a hold under D55 (`crates/mt-conformance/benches/RESULTS.md`, "WS-K86"),
+the slice's release binary at L0, medians of three rounds: the whole suite under the reference
+executor 56.09 s at one job, 16.47 s at four (3.40×) and 9.41 s at eight (5.96×); under `--parallel`
+37.51 s, 10.70 s (3.51×) and 5.90 s (6.36×); every one of the 30 runs 2 298 passed and 133 skipped.
+The plan's longest share was an eighth of the total at eight: what eight sessions take over the
+ideal 7.0 s is the three tests run alone first, each session's open and the sessions' contention for
+the machine. Untimed, on a machine other work loaded to 100 %, 16 sessions kept every outcome under
+both executors, the JIT on and off.

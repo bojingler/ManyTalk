@@ -102,6 +102,7 @@ target/release/manytalk inspect build/kernel.mtimage            # describe the i
 target/release/manytalk verify corpus build/kernel.mtimage      # prove the image matches the sources: "ok: build/kernel.mtimage matches corpus"
 target/release/manytalk test                                    # the image's SUnit suite, one process per test under the reference executor: every test passes or is skipped, none fails; about two minutes
 target/release/manytalk test --parallel                         # the same suite on cores − 1 worker threads over one shared heap: the same counts
+target/release/manytalk test --jobs 8                          # the same suite in eight sessions side by side, each a process of its own: the same counts and results file, the lines in the order the tests end, the transcript in the sessions' order
 target/release/manytalk serve                                   # serve the browser tools on 127.0.0.1 and print their URL; type stop to stop
 ```
 

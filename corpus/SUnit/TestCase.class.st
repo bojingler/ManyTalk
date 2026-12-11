@@ -32,7 +32,14 @@ method body:
 
 The pragma is data the conformance tools read (tools/conformance_sync.py, manytalk test
 --coverage); it has no effect on the test itself. The test is addressed as
-Package.Class>>selector, so a selector must be defined once in the corpus."
+Package.Class>>selector, so a selector must be defined once in the corpus.
+
+Running alone (slice WS-K86): a test that times itself by the wall clock, or that runs under a
+limit in real time a loaded machine could reach, declares <runsAlone> as the first line of its
+body. manytalk test --jobs N runs such tests first, one at a time in its own session, with no
+other session beside them, and the other tests in N sessions side by side; with one job, the
+default, every test runs alone anyway. Like <conforms:>, the pragma is data for the runner and
+has no effect on the test itself."
 Class {
 	#name : #TestCase,
 	#superclass : #IdentityObject,

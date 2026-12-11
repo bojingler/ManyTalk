@@ -1132,3 +1132,471 @@ fn what_a_test_began_is_cancelled_however_many_creators_settled() {
     }
     let _ = std::fs::remove_dir_all(&project);
 }
+
+/// The probe project of `--jobs` (slice WS-K86): four test classes — passing tests, one writing
+/// to the Transcript, a failure, a skip, and a test that declares `<runsAlone>`.
+const JOBS_FILES: [(&str, &str); 6] = [
+    (
+        "project.st",
+        r#"Project { #name : 'JobsProbe', #sources : 'st' }
+"#,
+    ),
+    (
+        "st/JobsProbe/package.st",
+        r#""The probes of manytalk test --jobs (slice WS-K86)."
+Package { #name : #JobsProbe, #requires : [ #SUnit, #System ] }
+"#,
+    ),
+    (
+        "st/JobsProbe/JobsProbeATest.class.st",
+        r#""Passing tests, one of them writing to the Transcript."
+Class {
+	#name : #JobsProbeATest,
+	#superclass : #TestCase,
+	#category : 'JobsProbe'
+}
+
+{ #category : #tests }
+JobsProbeATest >> testOne [
+	self assert: 3 + 4 equals: 7
+]
+
+{ #category : #tests }
+JobsProbeATest >> testTranscript [
+	Transcript show: 'jobs probe A'; cr
+]
+
+{ #category : #tests }
+JobsProbeATest >> testTwo [
+	self assert: 'ab' , 'c' equals: 'abc'
+]
+"#,
+    ),
+    (
+        "st/JobsProbe/JobsProbeBTest.class.st",
+        r#""A failure, a skip and a pass."
+Class {
+	#name : #JobsProbeBTest,
+	#superclass : #TestCase,
+	#category : 'JobsProbe'
+}
+
+{ #category : #tests }
+JobsProbeBTest >> testFails [
+	self assert: false description: 'the probe fails'
+]
+
+{ #category : #tests }
+JobsProbeBTest >> testPasses [
+	self assert: true
+]
+
+{ #category : #tests }
+JobsProbeBTest >> testSkips [
+	self skip: 'the probe skips'
+]
+"#,
+    ),
+    (
+        "st/JobsProbe/JobsProbeCTest.class.st",
+        r#""A test that runs alone under --jobs, and one that does not."
+Class {
+	#name : #JobsProbeCTest,
+	#superclass : #TestCase,
+	#category : 'JobsProbe'
+}
+
+{ #category : #tests }
+JobsProbeCTest >> testAlone [
+	<runsAlone>
+	self assert: 1 equals: 1
+]
+
+{ #category : #tests }
+JobsProbeCTest >> testBeside [
+	self assert: 2 equals: 2
+]
+"#,
+    ),
+    (
+        "st/JobsProbe/JobsProbeDTest.class.st",
+        r#""Passing tests."
+Class {
+	#name : #JobsProbeDTest,
+	#superclass : #TestCase,
+	#category : 'JobsProbe'
+}
+
+{ #category : #tests }
+JobsProbeDTest >> testD1 [
+	self assert: #(1 2) size equals: 2
+]
+
+{ #category : #tests }
+JobsProbeDTest >> testD2 [
+	self deny: nil notNil
+]
+"#,
+    ),
+];
+
+/// Writes the `--jobs` probe project into a temporary directory and builds its image: the
+/// project's directory, the kernel's and the image, `None` without a corpus.
+fn jobs_image(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
+    let Some(kernel) = repo_root().join("corpus").canonicalize().ok() else {
+        println!("skipped: no corpus directory");
+        return None;
+    };
+    let project = std::env::temp_dir().join(format!("manytalk-test-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&project);
+    for (path, contents) in JOBS_FILES {
+        let path = project.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
+    let built = manytalk(&["build", "--project", p, "--kernel", k]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    let image = project.join("build/JobsProbe.mtimage");
+    Some((project, kernel, image))
+}
+
+/// The lines of the tests in `out`, sorted.
+fn test_lines(out: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = out.lines().filter(|l| l.contains(">>test")).collect();
+    lines.sort_unstable();
+    lines
+}
+
+/// A results file's entries without their `duration_ms`.
+fn entries(path: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(path).unwrap();
+    text.lines()
+        .filter(|l| l.trim_start().starts_with("{\"test\""))
+        .map(|l| {
+            let start = l.find(", \"duration_ms\"").unwrap();
+            let end = l[start + 2..]
+                .find(", ")
+                .map_or(l.len() - 2, |e| start + 2 + e);
+            format!("{}{}", &l[..start], &l[end..])
+        })
+        .collect()
+}
+
+#[test]
+fn jobs_run_the_selection_in_sessions_side_by_side_as_one_job_does() {
+    // Slice WS-K86: `--jobs 3` runs the probe's tests in three sessions side by side, the test
+    // that declares `<runsAlone>` first in the process started; its lines, summary counts,
+    // transcript, results entries (in name order) and exit status are those of one job, and the
+    // summary adds the sessions. Without timings the tests are dealt out; the results file `-o`
+    // names, or `--timings`, plans the next run.
+    let Some((project, kernel, image)) = jobs_image("jobs") else {
+        return;
+    };
+    let one = project.join("one.json");
+    let three = project.join("three.json");
+    let run = |extra: &[&str]| {
+        manytalk(
+            &[
+                &[
+                    "test",
+                    "--image",
+                    image.to_str().unwrap(),
+                    "--filter",
+                    "JobsProbe",
+                ][..],
+                extra,
+            ]
+            .concat(),
+        )
+    };
+    let single = run(&["--coverage", "-o", one.to_str().unwrap()]);
+    let side = run(&["--jobs", "3", "--coverage", "-o", three.to_str().unwrap()]);
+    let (out1, out3) = (stdout(&single), stdout(&side));
+    let context = format!("{out1}\n{}\n{out3}\n{}", stderr(&single), stderr(&side));
+    assert_eq!(single.status.code(), Some(1), "{context}");
+    assert_eq!(side.status.code(), Some(1), "{context}");
+    assert_eq!(test_lines(&out1), test_lines(&out3), "{context}");
+    assert!(
+        out3.contains("JobsProbe.JobsProbeBTest>>testFails ... FAIL: [seed 1] the probe fails"),
+        "{context}"
+    );
+    assert!(
+        out3.contains("JobsProbe.JobsProbeBTest>>testSkips ... skipped: the probe skips"),
+        "{context}"
+    );
+    let counts = "10 tests: 8 passed, 1 failed, 0 errors, 1 skipped";
+    assert!(out1.contains(counts) && out3.contains(counts), "{context}");
+    assert!(
+        out3.contains(", --jobs 3: 1 alone, then 3 sessions side by side)"),
+        "{context}"
+    );
+    assert!(!out1.contains("--jobs"), "{context}");
+    // The test that runs alone runs first, before any session beside it began.
+    let first = out3.lines().find(|l| l.contains(">>test")).unwrap();
+    assert!(
+        first.starts_with("JobsProbe.JobsProbeCTest>>testAlone ... ok"),
+        "{context}"
+    );
+    assert!(out3.contains("transcript:\njobs probe A"), "{context}");
+    assert!(
+        stderr(&side).contains("1 test(s) alone first, then 9 in 3 session(s) side by side, dealt"),
+        "{context}"
+    );
+    assert_eq!(entries(&one), entries(&three), "{context}");
+    assert_eq!(entries(&one).len(), 10);
+    // The file of the last run plans the next one: `-o`'s, or `--timings`'.
+    let again = run(&["--jobs", "3", "--coverage", "-o", three.to_str().unwrap()]);
+    assert!(
+        stderr(&again).contains(&format!("planned from {}", three.display())),
+        "{}",
+        stderr(&again)
+    );
+    // More sessions than the machine's cap (the review of 70773fe4) runs the cap's, here as many
+    // as the tests beside.
+    let many = run(&["--jobs", "1024"]);
+    assert_eq!(many.status.code(), Some(1));
+    assert!(
+        stderr(&many).contains("--jobs 1024: at most ")
+            && stderr(&many).contains("then 9 in 9 session(s) side by side"),
+        "{}",
+        stderr(&many)
+    );
+    assert_eq!(test_lines(&stdout(&many)), test_lines(&out1));
+    let timed = run(&["--jobs", "2", "--timings", one.to_str().unwrap()]);
+    assert_eq!(timed.status.code(), Some(1));
+    assert!(
+        stderr(&timed).contains(&format!("planned from {}", one.display())),
+        "{}",
+        stderr(&timed)
+    );
+    assert_eq!(test_lines(&stdout(&timed)), test_lines(&out1));
+    // An explicit file that cannot be read ends the run before any test; `--timings` without
+    // `--jobs` above 1, or a job count out of range, is a usage error.
+    let missing = project.join("missing.json");
+    let unread = run(&["--jobs", "2", "--timings", missing.to_str().unwrap()]);
+    assert_eq!(unread.status.code(), Some(1));
+    assert!(stderr(&unread).contains("--timings"), "{}", stderr(&unread));
+    assert!(!stdout(&unread).contains(">>test"), "{}", stdout(&unread));
+    for usage in [
+        &["--timings", one.to_str().unwrap()][..],
+        &["--jobs", "1", "--timings", one.to_str().unwrap()],
+        &["--jobs", "0"],
+        &["--jobs", "1025"],
+    ] {
+        let output = run(usage);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{usage:?}: {}",
+            stderr(&output)
+        );
+    }
+    // Under a project the process started builds the image; the sessions open it.
+    let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
+    let built = manytalk(&[
+        "test",
+        "--project",
+        p,
+        "--kernel",
+        k,
+        "--filter",
+        "JobsProbeA",
+        "--jobs",
+        "2",
+    ]);
+    assert_eq!(built.status.code(), Some(0), "{}", stderr(&built));
+    assert!(
+        stdout(&built).contains("3 tests: 3 passed, 0 failed, 0 errors, 0 skipped"),
+        "{}",
+        stdout(&built)
+    );
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn a_session_that_ends_early_ends_the_run_with_its_status() {
+    // Slice WS-K86: a session of `--jobs` that ends before it reported its share — here the debug
+    // knob `MANYTALK_TEST_SHARD_ABORT` aborts the second after its first test — is named with the
+    // tests it did not report; the others run to their end, and the run ends with the session's
+    // status (a signal's as a shell reports it) and writes no results file. A process started as
+    // a session without a parent's start line refuses to run.
+    if !cfg!(debug_assertions) {
+        println!("skipped: the knob is a debug build's");
+        return;
+    }
+    let Some((project, _, image)) = jobs_image("jobs-abort") else {
+        return;
+    };
+    let results = project.join("results.json");
+    let output = common::manytalk_command()
+        .env("MANYTALK_TEST_SHARD_ABORT", "2")
+        .args([
+            "test",
+            "--image",
+            image.to_str().unwrap(),
+            "--filter",
+            "JobsProbe",
+            "--jobs",
+            "2",
+            "--coverage",
+            "-o",
+            results.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let out = stdout(&output);
+    let context = format!("{out}\n{}", stderr(&output));
+    if cfg!(unix) {
+        assert_eq!(output.status.code(), Some(134), "{context}");
+        assert!(
+            out.contains("--jobs: session 2 ended with signal 6"),
+            "{context}"
+        );
+    } else {
+        assert!(!output.status.success(), "{context}");
+        assert!(
+            out.contains("--jobs: session 2 ended with exit status"),
+            "{context}"
+        );
+    }
+    // The nine tests beside the one that runs alone are dealt out in name order: share 2 holds
+    // A>>testTranscript, B>>testFails, B>>testSkips and D>>testD1, and reported the first.
+    assert!(
+        out.contains(
+            "before it reported 3 of its 4 tests: JobsProbe.JobsProbeBTest>>testFails, \
+             JobsProbe.JobsProbeBTest>>testSkips, JobsProbe.JobsProbeDTest>>testD1; no results \
+             file was written"
+        ),
+        "{context}"
+    );
+    assert!(
+        out.contains("JobsProbe.JobsProbeATest>>testTranscript ... ok"),
+        "{context}"
+    );
+    assert!(!results.exists(), "{context}");
+    // The first session's tests all reported.
+    for test in [
+        "ATest>>testOne",
+        "ATest>>testTwo",
+        "BTest>>testPasses",
+        "CTest>>testBeside",
+    ] {
+        assert!(
+            out.contains(&format!("JobsProbe.JobsProbe{test} ... ok")),
+            "{context}"
+        );
+    }
+    let orphan = common::manytalk_command()
+        .env("MANYTALK_TEST_SHARD", "1")
+        .args(["test", "--image", image.to_str().unwrap()])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(orphan.status.code(), Some(1));
+    assert!(
+        stderr(&orphan).contains("no start line"),
+        "{}",
+        stderr(&orphan)
+    );
+    // A session whose image holds another class at a test's class index — the image replaced
+    // since the run selected its tests — runs none of them (the review of 70773fe4).
+    let mut child = common::manytalk_command()
+        .env("MANYTALK_TEST_SHARD", "1")
+        .args(["test", "--image", image.to_str().unwrap()])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = format!(
+        "{{\"image\": {:?}, \"tests\": [{{\"class\": 1, \"class_name\": \"JobsProbe.NoSuchTest\", \
+         \"selector\": \"testOne\", \"name\": \"JobsProbe.NoSuchTest>>testOne\"}}]}}\n",
+        image.to_str().unwrap()
+    );
+    let mut input = child.stdin.take().unwrap();
+    std::io::Write::write_all(&mut input, start.as_bytes()).unwrap();
+    // Held open until the session ended, as a parent holds it.
+    let replaced = child.wait_with_output().unwrap();
+    drop(input);
+    assert_eq!(replaced.status.code(), Some(1));
+    let text = stderr(&replaced);
+    assert!(
+        text.contains("is not the image the run selected its tests in")
+            && text.contains("where the run selected JobsProbe.NoSuchTest")
+            && text.contains("none of this session's tests ran"),
+        "{text}"
+    );
+    assert!(stdout(&replaced).is_empty(), "{}", stdout(&replaced));
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn what_a_test_leaves_is_reported_from_a_session_side_by_side() {
+    // Slice WS-K86: the leftover probes of slice WS-K77 in one of two sessions side by side. The
+    // timings name LeftoverProbeTest's tests at a millisecond each, so OrphanProbeTest's count
+    // their median: each class is 8 ms of 16, at most the fair share of two sessions, so each stays
+    // whole in a session of its own, and LeftoverProbeTest's runs the class in name order as one
+    // job does: its fresh sessions, its knock-on and the line of test8's rerun reach the run's
+    // report.
+    let Some((project, image)) = probe_image("probe-jobs") else {
+        return;
+    };
+    let names = [
+        "test1EndsAtItsLimitBesideAChildIgnoringItsCancellation",
+        "test2FindsNoLeftover",
+        "test3PassesLeavingALiveChild",
+        "test4FindsNoLeftover",
+        "test5PassesLeavingAChildIgnoringItsCancellation",
+        "test6FindsNoLeftover",
+        "test7PassesLeavingATurnThatNeverEnds",
+        "test8AwaitsTheEndOfEverySpinningTurn",
+    ];
+    let entries: Vec<String> = names
+        .iter()
+        .map(|name| {
+            format!("{{\"test\": \"Probe.LeftoverProbeTest>>{name}\", \"duration_ms\": 1}}")
+        })
+        .collect();
+    let timings = project.join("timings.json");
+    std::fs::write(
+        &timings,
+        format!("{{\"results\": [{}]}}", entries.join(", ")),
+    )
+    .unwrap();
+    let (output, out, context) = probe_run(
+        &image,
+        "LeftoverProbeTest",
+        "1",
+        &[],
+        &[],
+        &[
+            "--filter",
+            "OrphanProbeTest",
+            "--jobs",
+            "2",
+            "--timings",
+            timings.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1), "{context}");
+    assert!(
+        out.contains("16 tests: 15 passed, 0 failed, 1 errors"),
+        "{context}"
+    );
+    assert!(out.contains("fresh sessions: 3 — "), "{context}");
+    assert!(
+        out.contains("knock-ons: 1 test(s) failed while"),
+        "{context}"
+    );
+    let knock = line_of(
+        &out,
+        "LeftoverProbeTest>>test8AwaitsTheEndOfEverySpinningTurn",
+        &context,
+    );
+    assert!(
+        knock.contains(" ... ok [a knock-on beside ") && first_run_at_its_limit(&knock),
+        "{knock}\n{context}"
+    );
+    let _ = std::fs::remove_dir_all(&project);
+}

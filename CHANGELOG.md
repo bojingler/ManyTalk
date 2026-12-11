@@ -9,6 +9,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **`manytalk test --jobs N`: the tests in N sessions side by side** (slice WS-K86; the
+  profiling round's item B1, D187; `docs/cli.md`, "Sessions side by side"). The process started
+  selects the tests as before and runs those whose method declares `<runsAlone>` — the three tests
+  that time themselves by the wall clock — first, alone in its session; then N processes of the
+  same binary, each a fresh session from the same image with the same options, run the other
+  tests' shares, planned longest first by test class (a class above the fair share split into its
+  tests) from an earlier results file's `duration_ms` (`--timings FILE`, else the file `-o`
+  names), else dealt out in name order. The lines, transcript, summary, reports, results file
+  (in name order) and exit status have a run of one job's form; a session that ends before it
+  reported its share is named with the tests it did not report and its status ends the run, with
+  no results file. At most twice the machine's hardware threads run side by side (each session
+  holds two file descriptors), and a session checks that its image holds the classes the run
+  selected. On the release machine the suite takes 16.5 s at four and 9.4 s at eight
+  against 56.1 s, under `--parallel` 10.7 s and 5.9 s against 37.5 s. One job stays the default,
+  and the checks and gates run so. Every class alone and every test alone in a session of its own
+  gave the whole run's outcomes: no test depends on running after another.
 - **The suite under varied salts** (WS-K83; the size audit's slice 10,
   `docs/size-sensitivity-audit.md` section 7): the whole suite under the reference executor and
   `--workers 4` with the JIT off, under 128 salts, and with the JIT on under 64, found one test

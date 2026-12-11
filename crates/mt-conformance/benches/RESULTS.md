@@ -53733,6 +53733,50 @@ empty transaction's share per operation; NEW / OLD of the added cost):
   1.108); the empty transaction per attempt, not a decided row, 1.048 at L0 and 0.997 at L1.
 - *R1, not run* (the amendment above).
 
+## WS-K86: `manytalk test --jobs N` (ws-k86 6f2cf163)
+
+The test runner's sessions side by side (ADR-011's notes of slice WS-K86; the administrator's
+decision D187). One arm: the slice's tree, so the rows compare its `--jobs` with its own one job,
+which is the runner before the slice to the byte.
+
+**Fixed before any number** (the slice's rule, sent to the integrator on 2026-12-11 at 11:31; the
+slot moved to 12:05 by the integrator's word at 11:51, before the hold):
+- *The arm.* A `git archive` of 6f2cf163 built `cargo build --release -p manytalk` in a target
+  directory of its own at L0, with the image it builds; every command with the `MANYTALK_*`
+  variables cleared, so the JIT ran its default (on under `--parallel`).
+- *The rows.* The whole image suite, `manytalk test --image IMG`, under the reference executor and
+  under `--parallel` (15 workers), each at `--jobs` 1, 4 and 8; `--jobs` 4 and 8 with `--timings`
+  of a results file of the same form taken untimed before the hold, so that every run planned the
+  same shares.
+- *The form.* A warm-up of every row, then 3 rounds, the six rows rotated each round and reversed
+  every other; the process's wall time read, medians reported; CPU read before and after each run,
+  5 % or more marked and run once more, the second kept; D150's 10 % for the settle guards after 30
+  minutes from the slot's start.
+- *The decision.* Flagged: a run whose counts are not 2 298 passed, 0 failed, 0 errors, 133
+  skipped; a median at `--jobs` 4 or 8 not below `--jobs` 1's of its form; `--jobs` 8 not below 4.
+  Speed-ups reported, not judged.
+
+**The build**: binary `ff00a9e4c09fb3c6bf2ac1d488858094da98659e8735a168b81e8c49d77cc790`, image
+`f265bbdd8b92eec3c7f6faa7bb9f7fce0aa9cd28272b43056f1268efdc7074d1`.
+
+**The hold** (2026-12-11, slot 12:05 to 13:15): D55's floor met at 12:26:05 after 1 263 s of
+waiting, the measuring lock from 12:26:05 to 12:38:44 (759 s; the floor's ten readings, to
+12:26:27, median 3.33 %). 24 runs, 18 timed and 6 warm-ups; 6 marked and run once more, 3 of the
+repeats still marked (round 0's `ref-j1` after it, 4.0/17.4 %, and, under the guards' 10 % from
+12:35, round 1's `ref-j8` and round 2's `par-j4` before them, 8.3 % and 7.0 %), each within its
+row's other rounds; all 30 tries 2 298 passed, 133 skipped, exit 0, no knock-on, no session ended
+early.
+
+| form | `--jobs 1` | `--jobs 4` | `--jobs 8` |
+|---|---|---|---|
+| reference executor | 56.09 s (55.80–56.12) | 16.47 s (16.39–16.76), 3.40× | 9.41 s (9.29–9.68), 5.96× |
+| `--parallel` | 37.51 s (37.44–37.51) | 10.70 s (10.69–10.77), 3.51× | 5.90 s (5.88–5.97), 6.36× |
+
+Nothing flagged. The plan's longest share was 12.5 % of the planned total at eight (9.9 s of 78.9 s
+from the reference executor's file, taken on a loaded machine) and 25 % at four: the shares are
+even, and what is left over the ideal (7.0 s at eight under the reference executor) is the three
+tests that run alone first, each session's open and the sessions' contention for the machine.
+
 ## The JIT column on main (`3c1bf8b0`)
 
 One column beside 0.8.0's §34.4 baseline ("ManyTalk 0.8: the §34.4 baseline" above, WS-P14's

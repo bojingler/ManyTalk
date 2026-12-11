@@ -41,6 +41,10 @@
 //! single-seed run whose test completed a script, the pass trace `tools/level0_diff.py --traces`
 //! compares with the flag and without it for the single-process scripted tests (ADR-022 F.2).
 //!
+//! `--jobs N` (slice WS-K86; [`jobs`]) runs the selection in N sessions side by side, each a
+//! process of this binary that runs its share as above, and merges what they report into one
+//! run's lines, summary, results file and exit status.
+//!
 //! `Transcript` output is asynchronous since M3 (the `Transcript` service actor, ADR-017 J): after
 //! every test — once its trace is read — and before the transcript section, the runner drains
 //! the service ([`Session::drain_transcript`]), so the section holds every test's output, in
@@ -162,8 +166,13 @@ use crate::session::{
     Outcome, PARALLEL_TIMEOUT, RuntimeOptions, STEP_BUDGET, Session, ensure_image,
 };
 
+mod jobs;
+
+/// The most sessions `--jobs` runs side by side (slice WS-K86).
+pub const MAX_JOBS: u32 = 1024;
+
 /// Arguments of `manytalk test`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TestArgs {
     /// `--image PATH`.
     pub image: Option<PathBuf>,
@@ -181,6 +190,27 @@ pub struct TestArgs {
     /// `--project` and `--kernel` (ADR-035 B): the project's image built afresh and its
     /// application's tests run.
     pub project: crate::project::ProjectArgs,
+    /// `--jobs N` (slice WS-K86): the sessions the tests run in side by side, each a process of
+    /// its own ([`jobs`]); 1, the default, runs them all in this process's one session.
+    pub jobs: u32,
+    /// `--timings FILE` (slice WS-K86): the earlier results file `--jobs` plans its sessions from;
+    /// by default the file `-o` names, when it exists.
+    pub timings: Option<PathBuf>,
+}
+
+impl Default for TestArgs {
+    fn default() -> TestArgs {
+        TestArgs {
+            image: None,
+            filters: Vec::new(),
+            coverage: false,
+            output: None,
+            runtime: RuntimeOptions::default(),
+            project: crate::project::ProjectArgs::default(),
+            jobs: 1,
+            timings: None,
+        }
+    }
 }
 
 /// One test method of the image. The class is kept as its class-table index, never as an
@@ -198,6 +228,30 @@ struct TestMethod {
     /// `testSelectors`, the selector this entry is named after, failed or answered what the
     /// selection cannot use. Such an entry runs no seed and is an error.
     unselectable: Option<String>,
+    /// Whether the method the selector finds declares `<runsAlone>` ([`RUNS_ALONE`]; slice
+    /// WS-K86): under `--jobs` above 1 the test runs before the sessions side by side, alone.
+    alone: bool,
+}
+
+/// The pragma of a test that wants the machine as alone (slice WS-K86): it times itself by the
+/// wall clock, or runs under a limit in real time that a loaded machine could reach. Under
+/// `--jobs` above 1 such a test runs first, in this process's session, with no other session
+/// beside it; with one job every test runs alone anyway.
+pub const RUNS_ALONE: &str = "runsAlone";
+
+/// Whether the compiled method `method` declares the pragma `name` (its `PRAGMAS` slot: `nil` or
+/// an Array of `[selector, arguments]` pairs).
+fn declares_pragma(view: &ImageView, method: Oop, name: &str) -> bool {
+    view.slot(method, mt_bytecode::layout::method::PRAGMAS)
+        .map(|pragmas| view.slots(pragmas))
+        .unwrap_or_default()
+        .into_iter()
+        .any(|pragma| {
+            view.slot(pragma, mt_core::layout::pragma_object::SELECTOR)
+                .and_then(|selector| view.text(selector))
+                .as_deref()
+                == Some(name)
+        })
 }
 
 /// The status of one run, least severe first (the order the results schema aggregates by:
@@ -508,8 +562,9 @@ impl Limits {
     }
 
     /// The limits of `options` for the image `session` opened: its class table's classes and
-    /// methods (`ImageView::method_count`), read once.
-    fn of(session: &Session, options: &RuntimeOptions) -> Limits {
+    /// methods (`ImageView::method_count`), read once. `announce`: whether the step budget's test
+    /// knob is stated — once a run, by the process started, never by the sessions of `--jobs`.
+    fn of(session: &Session, options: &RuntimeOptions, announce: bool) -> Limits {
         let (classes, methods) = ImageView::new(&session.heap).map_or((0, 0), |view| {
             let nil = view.nil();
             let classes = view
@@ -525,18 +580,23 @@ impl Limits {
             Err(_) => limits,
             Ok(value) => match value.trim().parse::<u64>() {
                 Ok(budget) if budget > 0 => {
-                    // Visible, so that a value inherited from the environment is never silent.
-                    errln!(
-                        "manytalk test: MANYTALK_TEST_STEP_BUDGET={budget}: the step budget at \
-                         scale 1 is {budget} steps, not {STEP_BUDGET} (a test knob)"
-                    );
+                    // Visible, so that a value inherited from the environment is never silent;
+                    // once a run: the sessions of `--jobs` say nothing (slice WS-K86).
+                    if announce {
+                        errln!(
+                            "manytalk test: MANYTALK_TEST_STEP_BUDGET={budget}: the step budget \
+                             at scale 1 is {budget} steps, not {STEP_BUDGET} (a test knob)"
+                        );
+                    }
                     limits.with_unscaled_budget(budget)
                 }
                 _ => {
-                    errln!(
-                        "manytalk test: MANYTALK_TEST_STEP_BUDGET={value} is no whole number \
-                         above 0; ignored"
-                    );
+                    if announce {
+                        errln!(
+                            "manytalk test: MANYTALK_TEST_STEP_BUDGET={value} is no whole number \
+                             above 0; ignored"
+                        );
+                    }
                     limits
                 }
             },
@@ -684,6 +744,7 @@ fn test_methods(
                     selector: failed.to_string(),
                     category: None,
                     unselectable: Some(message),
+                    alone: false,
                 });
                 continue;
             }
@@ -701,10 +762,11 @@ fn test_methods(
         };
         let understood = understood(&view, &chain);
         for selector in selectors {
-            // The category of the method the selector finds, the class first.
-            let category = understood
-                .get(&selector)
-                .and_then(|method| category_of(&view, *method));
+            // The category of the method the selector finds, the class first, and whether it
+            // declares `<runsAlone>` (slice WS-K86).
+            let method = understood.get(&selector);
+            let category = method.and_then(|method| category_of(&view, *method));
+            let alone = method.is_some_and(|method| declares_pragma(&view, *method, RUNS_ALONE));
             let name = format!("{}.{}>>{selector}", class.package, class.name);
             if keep.test(&name, category.as_deref()) {
                 methods.push(TestMethod {
@@ -713,6 +775,7 @@ fn test_methods(
                     selector,
                     category,
                     unselectable: None,
+                    alone,
                 });
             }
         }
@@ -2061,6 +2124,7 @@ fn results_json(
 }
 
 /// A replacement of the run's session (slice WS-K77), for the summary's report.
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Renewal {
     /// After what: `Package.Class>>selector [seed N]`, a knock-on's first run, or the selection.
     after: String,
@@ -2212,8 +2276,71 @@ impl Runner<'_> {
     }
 }
 
+impl Runner<'_> {
+    /// Runs `test` over `seeds` in the run's session (ADR-022 J row 8's budget, `budget`, of the
+    /// per-test limit times `factor`) and answers its aggregate: a class's failed selection runs
+    /// no seed and is the error (slice WS-K64).
+    fn run_one(
+        &mut self,
+        test: &TestMethod,
+        seeds: &[u64],
+        budget: Option<Duration>,
+        factor: u32,
+    ) -> TestResult {
+        let began = Instant::now();
+        let (runs, spent) = match test.unselectable {
+            // The class's selection failed (slice WS-K64): no seed runs, the entry is the error.
+            Some(_) => (Vec::new(), false),
+            None => run_seeds(
+                seeds,
+                budget,
+                || began.elapsed(),
+                |seed| self.run_seed(test, seed),
+            ),
+        };
+        let mut result = aggregate(&test.name, &runs);
+        if let Some(message) = &test.unselectable {
+            result.message = message.clone();
+        }
+        result.duration = began.elapsed();
+        if spent && let (Some(last), Some(limit)) = (runs.last(), self.limits.timeout) {
+            spend_budget(&mut result, last.seed, factor, limit);
+        }
+        result
+    }
+}
+
+/// The run's results as they come, each test's line printed as it is recorded, and their counts.
+#[derive(Default)]
+struct Tally {
+    results: Vec<TestResult>,
+    passed: usize,
+    failed: usize,
+    errors: usize,
+    skipped: usize,
+}
+
+impl Tally {
+    /// Counts `result`, prints its line (a soak's with its seeds and wall time) and keeps it.
+    fn record(&mut self, result: TestResult, soak: bool) {
+        match result.status {
+            Status::Passed => self.passed += 1,
+            Status::Skipped => self.skipped += 1,
+            Status::Failed => self.failed += 1,
+            Status::Error => self.errors += 1,
+        }
+        outln!("{}", result_line(&result, soak));
+        self.results.push(result);
+    }
+}
+
 /// Runs the command.
 pub fn run(args: &TestArgs) -> ExitCode {
+    // Slice WS-K86: one of the sessions of a parent's `--jobs`, started with its share of the
+    // parent's selection.
+    if let Some(shard) = jobs::shard_number() {
+        return jobs::child(args, shard);
+    }
     if args.coverage && args.output.is_none() {
         errln!("manytalk test: --coverage needs -o <results.json>");
         return ExitCode::from(2);
@@ -2244,7 +2371,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
     };
     session.warn_if_pre_boot("test");
     // Slice WS-K77 (the size audit's F10): the per-test limits, in proportion to the image.
-    let limits = Limits::of(&session, &args.runtime);
+    let limits = Limits::of(&session, &args.runtime, true);
     let started_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -2285,43 +2412,46 @@ pub fn run(args: &TestArgs) -> ExitCode {
         }];
         runner.renew_after("the selection of the test classes".to_string(), "", &left);
     }
-    let mut results: Vec<TestResult> = Vec::with_capacity(tests.len());
-    let (mut passed, mut failed, mut errors, mut skipped) = (0usize, 0usize, 0usize, 0usize);
-    for test in &tests {
-        let began = Instant::now();
-        let (runs, spent) = match test.unselectable {
-            // The class's selection failed (slice WS-K64): no seed runs, the entry is the error.
-            Some(_) => (Vec::new(), false),
-            None => run_seeds(
-                &seeds,
-                budget,
-                || began.elapsed(),
-                |seed| runner.run_seed(test, seed),
-            ),
+    let mut tally = Tally::default();
+    // Slice WS-K86: under `--jobs` above 1 the tests that declare `<runsAlone>` run here first,
+    // the others in sessions side by side, each a process of its own; one job runs every test
+    // here, in name order, as before the option.
+    let sharded = if args.jobs > 1 {
+        let run = jobs::Run {
+            args,
+            image: &image,
+            seeds: &seeds,
+            budget,
+            soak,
         };
-        let mut result = aggregate(&test.name, &runs);
-        if let Some(message) = &test.unselectable {
-            result.message = message.clone();
+        match run.tests(&mut runner, &tests, &mut tally) {
+            Ok(sharded) => Some(sharded),
+            Err(code) => return code,
         }
-        result.duration = began.elapsed();
-        if spent && let (Some(last), Some(limit)) = (runs.last(), runner.limits.timeout) {
-            spend_budget(&mut result, last.seed, args.runtime.test_budget, limit);
+    } else {
+        for test in &tests {
+            let result = runner.run_one(test, &seeds, budget, args.runtime.test_budget);
+            tally.record(result, soak);
         }
-        match result.status {
-            Status::Passed => passed += 1,
-            Status::Skipped => skipped += 1,
-            Status::Failed => failed += 1,
-            Status::Error => errors += 1,
-        }
-        outln!("{}", result_line(&result, soak));
-        results.push(result);
-    }
+        None
+    };
+    let Tally {
+        mut results,
+        passed,
+        failed,
+        errors,
+        skipped,
+    } = tally;
     let session = &mut runner.session;
     session.drain_transcript(runner.limits.timeout.map(|limit| Instant::now() + limit));
-    // The transcripts of the sessions the run replaced come first (slice WS-K77).
+    // The transcripts of the sessions the run replaced come first (slice WS-K77); under `--jobs`
+    // the sessions side by side follow this one's, in the order of their shares (slice WS-K86).
     runner
         .transcript
         .extend_from_slice(&session.reports.transcript.borrow());
+    if let Some(sharded) = &sharded {
+        runner.transcript.extend_from_slice(&sharded.transcript);
+    }
     if !runner.transcript.is_empty() {
         outln!("transcript:");
         outln!("{}", String::from_utf8_lossy(&runner.transcript).trim_end());
@@ -2350,15 +2480,28 @@ pub fn run(args: &TestArgs) -> ExitCode {
     } else {
         String::new()
     };
+    // Slice WS-K86: the sessions side by side.
+    let jobs_summary = sharded
+        .as_ref()
+        .map_or_else(String::new, |sharded| sharded.summary(args.jobs));
     outln!(
-        "{} tests: {passed} passed, {failed} failed, {errors} errors, {skipped} skipped ({:.3} s{seeds_summary}{scale_summary})",
+        "{} tests: {passed} passed, {failed} failed, {errors} errors, {skipped} skipped ({:.3} s{seeds_summary}{scale_summary}{jobs_summary})",
         tests.len(),
         clock.elapsed().as_secs_f64()
     );
+    let mut renewals = std::mem::take(&mut runner.renewals);
+    if let Some(sharded) = &sharded {
+        renewals.extend(sharded.renewals.iter().cloned());
+    }
     for line in leftover_report(&results)
         .into_iter()
-        .chain(session_report(&runner.renewals, &results))
+        .chain(session_report(&renewals, &results))
         .chain(slow_report(&runner.limits, &results))
+        .chain(
+            sharded
+                .iter()
+                .flat_map(|sharded| sharded.broken.iter().cloned()),
+        )
     {
         outln!("{line}");
     }
@@ -2374,6 +2517,15 @@ pub fn run(args: &TestArgs) -> ExitCode {
         );
     }
     session.stop_workers();
+    // A session of `--jobs` that ended before it reported its share ends the run with its status,
+    // and with no results file, as a crash of a run in one session writes none (slice WS-K86).
+    if let Some(status) = sharded.as_ref().and_then(|sharded| sharded.exit) {
+        return ExitCode::from(status);
+    }
+    if sharded.is_some() {
+        // The results in the order of their names, the selection's, as one session lists them.
+        results.sort_by(|a, b| a.name.cmp(&b.name));
+    }
     if let Some(output) = &args.output
         && args.coverage
     {

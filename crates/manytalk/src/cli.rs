@@ -363,6 +363,7 @@ Options:
 pub const TEST_USAGE: &str = "\
 Usage: manytalk test [--image <image>] [--filter <substring>] [--coverage -o <results.json>]
                      [--seed <n> | --seeds <a>..<b>] [--timeout <seconds>] [--test-budget <k>]
+                     [--jobs <n> [--timings <results.json>]]
 
 Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
 directory, else kernel.mtimage next to the executable (the release archive's layout; built
@@ -398,6 +399,13 @@ Options:
   --test-budget <k>          in a soak, stop a test's remaining seeds and fail it once its seeds
                              have used k times the per-test limit (--timeout, 10 s in parallel
                              mode): 20 by default, 0 for none; no limit, no budget
+  --jobs <n>                 run the tests in n sessions side by side, each a process of its
+                             own (default 1: one session, as without the option); the tests
+                             whose method declares <runsAlone> run first, alone; the lines come
+                             as the tests end, the results file in the order of their names
+  --timings <results.json>   with --jobs: plan the sessions from this earlier results file's
+                             duration_ms, longest first (default: the file -o names, when it
+                             exists); without one, the tests are dealt out in name order
   --parallel, --workers <n>  run under the parallel executor (run.mode \"parallel\" in the
                              results file)
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
@@ -1366,6 +1374,21 @@ fn parse_test(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Stri
                 output_flag = flag;
                 test.output = Some(PathBuf::from(value(args, &mut i, "-o")?));
             }
+            "--jobs" => {
+                // Slice WS-K86: the tests in N sessions side by side, each a process of its own
+                // (`test::jobs`).
+                let text = value(args, &mut i, "--jobs")?;
+                test.jobs = u32::try_from(parse_u64(&text)?)
+                    .ok()
+                    .filter(|n| (1..=crate::test::MAX_JOBS).contains(n))
+                    .ok_or_else(|| {
+                        format!(
+                            "`{text}` is not a job count between 1 and {}",
+                            crate::test::MAX_JOBS
+                        )
+                    })?;
+            }
+            "--timings" => test.timings = Some(PathBuf::from(value(args, &mut i, "--timings")?)),
             "--test-budget" => {
                 // ADR-022 J row 8 (slice WS-D8.1): a soak's per-test budget, a multiple of the
                 // per-test limit (`RuntimeOptions::test_budget_limit`); 0 sets none.
@@ -1390,6 +1413,15 @@ fn parse_test(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Stri
             "`{output_flag}` needs `--coverage`: it names the results file `--coverage` writes, \
              and `test` writes none without it"
         ));
+    }
+    // Slice WS-K86: `--timings` plans the sessions of `--jobs` above 1; without them it would
+    // change nothing (slice WS-K25's rule).
+    if test.timings.is_some() && test.jobs <= 1 {
+        return Err(
+            "`--timings` needs `--jobs <n>` above 1: it plans the sessions the tests run in side \
+             by side, and one job runs them all in one"
+                .to_string(),
+        );
     }
     refuse_jit_under_reference(&test.runtime)?;
     refuse_image_with_project(&test.project, test.image.as_deref())?;
@@ -2347,6 +2379,8 @@ mod tests {
                 output: Some(PathBuf::from("r.json")),
                 runtime: RuntimeOptions::default(),
                 project: ProjectArgs::default(),
+                jobs: 1,
+                timings: None,
             })
         );
         assert_eq!(
