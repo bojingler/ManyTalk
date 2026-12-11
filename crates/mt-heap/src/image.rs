@@ -690,8 +690,7 @@ impl Heap {
                 );
                 #[cfg(feature = "frozen-verify")]
                 {
-                    *lock(&state.snapshot) =
-                        Some((0..region.top()).map(|k| region.load(k)).collect());
+                    *lock(&state.snapshot) = Some(crate::verify::Snapshot::of(region));
                     state
                         .table_symbols
                         .store(shared.region_table_symbols(), Ordering::Relaxed);

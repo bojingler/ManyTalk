@@ -59,6 +59,31 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   profiles (opt-level 1), two checks took 280 and 277 s, where 5011ac04's took 31 min; the tail's
   longest runs are now the verifying binary's collector-stress forms, about two minutes each.
 
+- **The verifying builds' heap and region verifiers cost a fraction of their time, the same
+  checks after the same collections** (slice WS-K87; round PF's item D1, D187 (4); ADR-033 G.8 and
+  ADR-034 E.4 as amended; test builds only, nothing shipped changes). WS-PF3 found them at 28 to
+  29 % of the verifying forms' processor time, serially inside the stop, while the stopped workers
+  yielded beside them. The region verifier keeps its bitmaps with its snapshot — built again after
+  a re-take (the load, each re-form) or when the outward list or the list of first words is no
+  longer the one they were built from — and compares the region with the snapshot 64 words at a
+  time; every word is still compared at every check, so that a header changed after the bitmaps
+  were built is caught at its own word. The heap verifier walks the objects twice instead of
+  keeping a list of every shape. Both verifiers' scans run in parts over the collection's threads
+  through the heap's job slot (the stopped workers, the woken copy threads), the fault reported the
+  first a scan in order finds. Building the bitmaps from a corrupted list is a fault where WS-FC4's
+  bitmaps panicked on an index, passed by their slack to the next 64 words, or let an outward
+  entry that is no oop slot (a header, a length word) leave its word unchecked: earlier than and
+  at least as strict as the old fault; a region object past the region's top is one of the heap
+  verifier. Five seeded defects (`MANYTALK_FROZEN_DEFECT` `cached-word`, `cached-header`,
+  `cached-outward`, `cached-two-parts`, `cached-header-outward`) corrupt the region after the
+  bitmaps were kept, each caught at the next collection, the lower of two faults in two parts
+  named under the parallel executor (`tests/frozen.rs`). Timed at L0, release verifying binaries,
+  the base against the slice (`crates/mt-conformance/benches/RESULTS.md`, "WS-K87"): ver-ref
+  84.9 s against 66.7 s, ver-15 93.0 s against 72.2 s (system time 360 s against 78 s),
+  compact-region 96.2 s against 75.8 s, compact-noregion 107.7 s against 101.4 s, jit-verify
+  72.2 s against 51.4 s, every run passing; untimed, the test build's step at opt-level 1 47.9 s
+  against 32.8 s.
+
 - **The JIT's code region grows on its misses up to `--jit-code-limit`, flushes dead code at
   once, and otherwise waits for its code to pay for itself** (slice WS-K80; the size audit's F9;
   the administrator's decision D185; ADR-036 A.4 as amended). A working set whose compiled code

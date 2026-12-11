@@ -505,6 +505,93 @@ fn every_seeded_defect_is_caught_by_its_verifier() {
     }
 }
 
+/// Slice WS-K87 (the test build `frozen-verify`): the region verifier keeps its bitmaps from one
+/// collection to the next, built again only after a re-take of its snapshot or when the lists
+/// they were built from change. A corruption made after they were built, at the first check that
+/// finds them so, is caught by the region verifier at that check: a region word no list names
+/// changed (`cached-word`), an object's header changed, a shape the kept bits no longer match
+/// (`cached-header`), and an outward slot dropped from the list without a re-take
+/// (`cached-outward`: the bits built again, then the slot's word against the snapshot, or the
+/// list's exactness where the word is still the snapshot's).
+#[cfg(feature = "frozen-verify")]
+#[test]
+fn a_corruption_made_after_the_region_verifiers_bits_were_kept_is_caught() {
+    let Some(image) = kernel("cached-defects") else {
+        return;
+    };
+    // Two requested collections at least: the first check builds the bits, the next finds them.
+    let doit = "RuntimeDiagnostics collectGarbage. RuntimeDiagnostics collectGarbage. 3 + 4";
+    for (defect, caught) in [
+        ("cached-word", &["at the load"][..]),
+        ("cached-header", &["at the load"][..]),
+        (
+            "cached-outward",
+            &[
+                "at the load",
+                "refers out of the region and is no outward slot",
+            ][..],
+        ),
+    ] {
+        let (ok, out, err) = run(
+            &image,
+            doit,
+            &["--gc-frozen-code", "on"],
+            &[("MANYTALK_FROZEN_DEFECT", defect)],
+        );
+        assert!(!ok, "the defect {defect} went unnoticed: {out}{err}");
+        assert!(
+            err.contains("frozen-verify (ADR-033 stage C, G.8) after ")
+                && caught.iter().any(|c| err.contains(c)),
+            "the defect {defect} caught by another check: {err}"
+        );
+    }
+    // And without a defect the same doit passes, the region checked after each collection.
+    let (ok, out, err) = run(&image, doit, &["--gc-frozen-code", "on"], &[]);
+    assert!(ok && out.contains('7'), "{out}{err}");
+}
+
+/// The review of slice WS-K87 (D187: the same first fault): a word changed in the first part of the
+/// region verifier's comparison and one in its last, the parts spread over the collection's threads
+/// (four workers stopped beside the leader, the copy threads woken for the round), and the fault
+/// named is the lower word's, as WS-FC4's loop over every word in order named it; and an object's
+/// header put into the outward list, where the comparison would let it change, is named when the
+/// bits are built again from the list.
+#[cfg(feature = "frozen-verify")]
+#[test]
+fn of_two_faults_in_two_parts_the_lower_is_named_and_a_listed_header_is_caught() {
+    let Some(image) = kernel("cached-parts") else {
+        return;
+    };
+    let doit = "RuntimeDiagnostics collectGarbage. RuntimeDiagnostics collectGarbage. 3 + 4";
+    let parallel = ["--gc-frozen-code", "on", "--parallel", "--workers", "4"];
+    let defect = |name| run(&image, doit, &parallel, &[("MANYTALK_FROZEN_DEFECT", name)]);
+    let (ok, out, err) = defect("cached-two-parts");
+    assert!(!ok, "the defect went unnoticed: {out}{err}");
+    let words = err
+        .lines()
+        .find_map(|l| l.strip_prefix("frozen-verify: cached-two-parts changed words "))
+        .unwrap_or_else(|| panic!("the defect's words: {err}"));
+    let (low, high) = words.split_once(" and ").expect("two words");
+    let (low, high): (u64, u64) = (low.parse().unwrap(), high.parse().unwrap());
+    assert!(low + (1 << 15) <= high, "{low} {high}");
+    assert!(
+        err.contains("frozen-verify (ADR-033 stage C, G.8) after ")
+            && err.contains(&format!(": word {low} is "))
+            && !err.contains(&format!("word {high} is ")),
+        "not the lower word named: {err}"
+    );
+    let (ok, out, err) = defect("cached-header-outward");
+    assert!(!ok, "the defect went unnoticed: {out}{err}");
+    assert!(
+        err.contains("frozen-verify (ADR-033 stage C, G.8) after ")
+            && err.contains("no oop slot of the region's objects"),
+        "caught by another check: {err}"
+    );
+    // And without a defect the same doit passes under the same executor.
+    let (ok, out, err) = run(&image, doit, &parallel, &[]);
+    assert!(ok && out.contains('7'), "{out}{err}");
+}
+
 /// The re-compile workload of ADR-033 G.6 and H.9 over the package `package`: every method of its
 /// classes, both sides, saved again from its own source `passes` times through `PackageManager`,
 /// each pass followed by `collect` (a `RuntimeDiagnostics` selector), the region's record after

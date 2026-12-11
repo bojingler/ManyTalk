@@ -993,6 +993,50 @@ fn a_reference_slot_not_rewritten_is_caught_by_the_verifier() {
     heap.collect_by_slide_oracle(&mut [&mut roots]);
 }
 
+/// The review of slice WS-K87 (D187: the same first fault): the heap verifier's slot walk runs in
+/// parts (`SharedHeap::in_parts`); with a bad reference in an object of its first part and one in
+/// an object of its last, it names the lower object's, as the walk in order did.
+#[test]
+fn of_two_bad_references_in_two_parts_the_verifier_names_the_lower() {
+    let mut heap = Heap::new(HeapConfig {
+        initial_words: 1 << 18,
+        max_words: 1 << 19,
+        ..HeapConfig::default()
+    });
+    let pointers = classes(&heap).pointers;
+    let w = heap.worker();
+    let mut roots = RootSet::new();
+    for _ in 0..9000 {
+        let o = heap
+            .alloc(w, &mut roots, AllocRequest::pointers(pointers, 8))
+            .unwrap();
+        roots.push(o);
+    }
+    heap.collect(&mut [&mut roots]);
+    let shared = Arc::clone(heap.shared());
+    shared.verify_heap().expect("a copy leaves a whole heap");
+    let parts = crate::verify::PART_WORDS;
+    let (low, high) = (
+        *roots.oops.iter().min_by_key(|o| shared.index(**o)).unwrap(),
+        *roots.oops.iter().max_by_key(|o| shared.index(**o)).unwrap(),
+    );
+    assert!(
+        shared.index(low) / parts + 1 < shared.index(high) / parts,
+        "{} {}",
+        shared.index(low),
+        shared.index(high)
+    );
+    heap.set_slot(high, 3, Oop::from_address(low.raw() + 8));
+    heap.set_slot(low, 3, Oop::from_address(high.raw() + 8));
+    match shared.verify_heap().unwrap_err() {
+        crate::verify::HeapFault::Reference {
+            holder: Some(holder),
+            ..
+        } => assert_eq!(holder, shared.index(low)),
+        other => panic!("{other}"),
+    }
+}
+
 #[test]
 fn the_verifier_names_a_reference_into_an_object_and_a_header_with_a_gc_bit() {
     // E.4, ADR-033 D.4: the faults a collection must never leave, made by hand.

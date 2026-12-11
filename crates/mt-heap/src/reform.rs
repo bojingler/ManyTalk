@@ -879,7 +879,7 @@ impl SharedHeap {
             .set_floor_extra(crate::frozen::region::floor_extra(reform.new_top));
         #[cfg(feature = "frozen-verify")]
         {
-            *lock(&state.snapshot) = Some((0..region.top()).map(|k| region.load(k)).collect());
+            *lock(&state.snapshot) = Some(crate::verify::Snapshot::of(region));
             state
                 .table_symbols
                 .store(reform.table_symbols, std::sync::atomic::Ordering::Relaxed);

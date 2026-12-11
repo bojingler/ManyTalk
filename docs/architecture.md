@@ -1071,7 +1071,9 @@ removed at an install since — covers the copy's shortfall in B.2's test (G.7, 
   the checks (`MANYTALK_FROZEN_REFORM`);
 - the test build `frozen-verify` runs its verifier — a write guard in every physical store, the
   region against its load's or its last re-form's snapshot, the outward list's exactness, the
-  symbol table's count — and seeded defects of the region and of the re-form;
+  symbol table's count — and seeded defects of the region and of the re-form; since WS-K87 its
+  bitmaps are kept with the snapshot, and both verifiers' scans are spread over the collection's
+  threads through the heap's job slot (the stopped workers and the woken copy threads);
 - as a gate (WS-FC4), `scripts/check.sh`'s verifying binary runs the image suite under GC stress
   with the region formed, and the release gate's step 1d at the machine's counts;
 - the serial oracles know the region: `Copier` (`copier-oracle`) and the layout oracle

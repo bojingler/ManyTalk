@@ -54979,6 +54979,90 @@ does on int-d186 itself: 234 files under `*.rs`, `Cargo.*`, `corpus/` or `web/` 
 0.8 baseline's commit df19e2d0, so the next release candidate measures its baseline anew, thin LTO
 included.
 
+## WS-K87: the verifiers cheaper (ws-k87 cb8e40c5 against int-d186 da4c0f69)
+
+ADR-033 G.8 and ADR-034 E.4 as amended by slice WS-K87: the region verifier keeps its bitmaps
+with its snapshot and compares 64 words at a time, the heap verifier walks the objects twice, and
+both verifiers' scans run in parts over the collection's threads through the heap's job slot; the
+same checks after the same collections. NEW is ws-k87 cb8e40c5 (a3278350 and the review's
+fixes), OLD int-d186 da4c0f69 (main 5011ac04 with D186 and D187), on the release machine at L0;
+the test build only, nothing shipped changes.
+
+**Fixed before any number** (the slice's rule, sent to the integrator at 12:54 and accepted at
+12:55; the slot moved to 16:10 by the integrator, then back to 19:00 after the first try was void):
+- *The arms.* `scripts/check.sh`'s verifying binary, `cargo build --release -p manytalk --features
+  manytalk/barrier-verify,manytalk/heap-verify,manytalk/frozen-verify`, the committed profile, each
+  from a `git archive` in a target directory of its own; one kernel image, byte-equal from both
+  trees.
+- *The rows.* The five verifying forms with WS-PF2's commands (check.sh's), every inherited
+  `MANYTALK_*` variable cleared, `MANYTALK_GC_STRESS=10000`: ver-ref (the reference executor, the
+  region formed), ver-15 (15 workers, `--jit off`), compact-region (15 workers, `--gc-compact
+  always`, the region formed, `--jit off`), compact-noregion (the same at `--gc-frozen-code off`),
+  jit-verify (`--parallel --jit on --gc-compact always`, the region formed, `--timeout 60`), each
+  under `/usr/bin/time -l`.
+- *The form.* A warm-up of each arm (jit-verify), then 3 rounds of the five forms, the arms
+  alternating within each form, OLD first in rounds 0 and 2; CPU read before and after each run,
+  a run read at 5 % or more marked and repeated once, the repeat used; medians of 3. Three rounds,
+  not five to seven: 30 runs of 50 to 110 s fill the 60-minute cap; no run started that would end
+  past 59 min 50 s from the lock or past the slot's end.
+- *The decision.* NEW / OLD of the median wall, user and system time per form; a form whose NEW
+  wall is above 1.02 of OLD's flagged, and any failed test or nonzero exit (a verifier's fault
+  panics). The system column reported, not decided.
+
+**The builds** (SHA-256 of the binary; the image
+`1195e2370c25f6d930f808551c0834eec5629a5b6d669736b3fd5ecf42ba493e`, byte-equal from both trees):
+
+| arm | commit | binary |
+|---|---|---|
+| NEW-L0 | cb8e40c5 | `1cb305487d60136a12b720a332833c003b0b845f4f88a77da23f7431ac46d781` |
+| OLD-L0 | da4c0f69 | `a29e010b6421bfaa3ab309b268159b5397ad6a73348757ea27065eb6ad0f8cc6` |
+
+**The first try, void** (2026-12-11, the slot from 16:10; NEW then a3278350, binary
+`8e27571368904e2f87643bc18879c86c00a82629bf1085564eadeecf74e0e679`, before the review's fixes):
+D55's floor met at 16:11:05 after 64 s of waiting, the measuring lock from 16:11:28 (floor median
+3.0 %); at 16:41 macOS's
+`mediaanalysisd` (300 to 350 %) and `backupd` started, two settle guards in a row found no quiet
+reading, and the driver ended the hold at 16:45:58 as void, the lock released. What ran before
+16:41 — the warm-ups, round 0 and round 1 up to compact-region, every run 2 298 passed and none
+failed — is kept for information, not as a result: NEW / OLD of the wall 0.79 for ver-ref, ver-15
+and compact-region (two runs each), 0.94 for compact-noregion and 0.71 for jit-verify (one each).
+
+**The hold** (2026-12-11, the slot from 19:00, after WS-K85's hold): D55's floor (60 s below
+5 %) met at 19:08:28 after 508 s of waiting, the readings 5 to 10 % until then; the measuring lock
+from 19:08:51 (floor median 2.55 %, 2.1 to 3.0 %) to 19:56:07, 47 min 40 s, under `caffeinate -i`;
+the rule D55's. Every run of both arms 2 298 tests passed, none failed, exit 0, the region checked
+after every collection where it was formed. Marked runs: the warm-up of OLD (8.4 % after it,
+repeated); round 2's ver-15 of OLD (20.4 % after it: macOS's `corespotlightd` and `searchpartyd`
+at 19:44 to 19:45), its repeat itself marked by the reading before it (9.1 %), used as the rule
+says — its wall 93.29 s, the first try's 93.46 s, the median the same with either. Otherwise
+macOS's indexing (`corespotlightd`, `spotlightknowledged`) and `mediaanalysisd` came in single
+10-second samples; the walls of each arm and form lie within 1 % of each other.
+
+**The readings** (medians of 3; seconds of `time -l`; NEW / OLD):
+
+| form | wall OLD | wall NEW | ratio | user OLD | user NEW | ratio | sys OLD | sys NEW | ratio |
+|---|---|---|---|---|---|---|---|---|---|
+| ver-ref | 84.85 | 66.68 | 0.786 | 99.69 | 74.78 | 0.750 | 14.25 | 2.88 | 0.202 |
+| ver-15 | 92.95 | 72.21 | 0.777 | 120.72 | 89.40 | 0.741 | 360.43 | 78.06 | 0.217 |
+| compact-region | 96.17 | 75.77 | 0.788 | 128.06 | 98.47 | 0.769 | 404.01 | 122.86 | 0.304 |
+| compact-noregion | 107.73 | 101.41 | 0.941 | 162.10 | 158.85 | 0.980 | 503.50 | 410.97 | 0.816 |
+| jit-verify | 72.24 | 51.39 | 0.711 | 106.40 | 73.86 | 0.694 | 413.49 | 123.39 | 0.298 |
+
+The walls: ver-ref OLD 84.85, 84.50, 84.94, NEW 66.24, 66.68, 67.14; ver-15 OLD 92.88, 92.95,
+93.29, NEW 72.21, 72.01, 72.70; compact-region OLD 96.17, 96.15, 96.18, NEW 76.26, 75.77, 75.58;
+compact-noregion OLD 107.82, 107.52, 107.73, NEW 101.41, 101.64, 101.35; jit-verify OLD 72.24,
+72.46, 72.20, NEW 51.40, 51.27, 51.39.
+
+**The decision.** No form's NEW wall above 1.02 of OLD's: every verifying form is faster, ver-ref,
+ver-15 and compact-region by about a fifth, jit-verify by 29 %, compact-noregion by 6 %; no test
+failed. The system time falls to a fifth to a third where the region is formed (the stopped
+workers' yields while the leader verified alone, now parts of the check); compact-noregion keeps
+four fifths of it, the held workers' wait through the compaction itself (WS-PF3), which the
+verifiers do not touch. The first try's partial readings agree with these within 1 %.
+
+**Untimed before the hold**: ADR-033's notes of the slice (the five forms, the processor's
+cycles, the test build's step at opt-level 1, the profiles).
+
 ## Commands
 
 ```
