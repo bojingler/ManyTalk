@@ -266,6 +266,13 @@ profiling round PF (D187: the check and the runner faster, no coverage traded).
   the plain suite 56 s at one job, 16.5 s at four, 9.4 s at eight.
 - **Cheaper verifiers** (WS-K87; ADR-033 G.8, ADR-034 E.4): the same checks after the same
   collections at 0.71 to 0.94 of the verifying forms' wall time.
+- **Main on the x86 machines** (WS-AVW, WS-AVL, WS-K88; the administrator's Windows machine and the
+  Linux machine, 128 hardware threads each): a panic of the stop's leader with other workers held
+  now aborts with its fault printed, where it hung (Linux; the Mac with `--jit off`); the check
+  runs on Windows with the temporary directory on another drive, and its interrupt stops every
+  process it started there and on POSIX (HUP and the gate's group KILL included); three tests that
+  assumed the Mac's 16 threads or an unoptimised build hold on 128. The x86-64 baseline stays at
+  Rust's default (D188, after WS-PF5's measurement of v1 to v4).
 
 The [README](../README.md) gives the status in short, a line per release.
 
@@ -275,14 +282,17 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 Before the table's items resume, round PF's second round (D187 (4)): the runtime's findings of the
 profiling round, every program's —
 - trusted slot reads in one locate, with the resized objects' table made weak or a header bit (one
-  slice; the reference suite 0.91 of its time in WS-PF3's prototype; the table a strong root that
-  keeps resized objects alive);
+  slice; the reference suite 0.91 of its time in WS-PF3's prototype on the Mac, 0.86 on the Linux
+  machine at both layouts; the table a strong root that keeps resized objects alive);
 - adaptive parking, the stop's "sense of stress" (ADR-011 A.2, ADR-032 B.1 amended; the system
-  time of long stops down by 92 to 96 % in the prototype, the pauses unchanged);
+  time of long stops down by 92 to 96 % in the prototype on the Mac, the pauses unchanged; on the
+  x86 machines at 127 workers the verifying form's wall 0.85 (Windows) and 0.91 (Linux) of the
+  yielding base, its pauses shorter, no row slower at either layout; the waiters woken one after
+  another by the release and the seat offers, a timed park a safety net only, since Windows rounds
+  every short timeout to about 16 ms; a count of the wakes by timeout, and the stop timed to its
+  close, wake-ups included);
 - an index for `sendersOf:` (about 155 ms a query at 10 000 methods, linear in their number).
 
-WS-PF5 measures the x86-64 baseline levels (v1 to v4) on the administrator's Windows machine, with
-the JIT's options for features detected at run time: measuring only, a proposal to follow.
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
@@ -410,6 +420,17 @@ Each is recorded in the documents for the stream that next works there:
     back is planned in the notes, not built;
   - a stale census (the dead code a collection has not yet freed) can let a region grow where a
     flush would have done, bounded by the limit;
+- **The barrier verifier's log at size** (found again by WS-AVW): the largest worker's log holds
+  about 3.9 M of its 4 194 304 records (93 %) in the gate's verifying forms, at any worker count and
+  since at least 0.8.1; an overflow fails the run. A test that stores more between two forced
+  collections would overflow it: the log sized by the interval, grown, or flushed.
+- **`manytalk test --jobs N --parallel`** (WS-AVL): each session takes the default workers, 127 on
+  a 128-thread machine, so 128 jobs run 16 256 workers; a default divided among the sessions.
+- **The JIT's baseline templates for the bit operations** (D188; WS-PF5): `bitShift:`, `bitAnd:`,
+  `bitOr:`, `bitXor:` (443 000 calls in the suite, through a primitive) and a `highBit` primitive,
+  each within the baseline instruction set.
+- **The executor's idle wait** (WS-AVL): about 6.5 M voluntary context switches a parallel run in
+  every parking mode, the system time parking leaves; a lever of its own.
 - **Round PF's leftovers** (WS-K84, WS-K87): a class's save takes longer the more methods it has
   (about 50 ms with none to 430 ms at 260, at opt-level 1, in interpreted Smalltalk), worth a look
   at application size; the compaction's own `verify_marked` as a phase of its job (about 6 % of a
