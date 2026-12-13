@@ -2548,3 +2548,45 @@ WS-PF5's symbol-by-symbol comparison of the Windows x86-64 builds; WS-K84's prob
 
 A.4's paragraph and D.4's points 4, 5 and 8 say so. The development, test and `optimised`
 profiles, without LTO, keep the precompiled library on every target.
+
+## Amendment (The x86-64 baseline measured (WS-PF5; D188), 2026-12-13)
+
+A.1's binary is built for Rust's default x86-64 baseline (SSE2): nothing in the repository sets
+`target-cpu` or detects features at run time. The administrator asked what x86-64-v2 or v3 would
+gain, with v4 and the JIT, and approved one measurement; slice WS-PF5 took it on the administrator's
+Windows machine (2026-12-11/12), and the administrator kept the baseline (D188).
+
+- **The arms**: release builds with thin LTO (D187) at `-C target-cpu=x86-64-v2`, `-v3`, `-v4` and
+  without, each at layouts L0 and L1 (ADR-026), `+crt-static` and the stack size of A.4 carried in
+  `RUSTFLAGS`, which replaces `.cargo/config.toml`'s flags. One image, byte-equal. The build took
+  41.5 to 42.2 s at every level; the binary grew by 0.3 % (v2), 2.1 % (v3) and 1.2 % (v4).
+- **What the levels compile**: v2 adds 23 `popcnt` in the collector and an inline `roundsd` for
+  `f64::trunc`; v3 adds about 78 000 VEX instructions, `ymm` registers and BMI1/BMI2; v4 adds `zmm`
+  and mask registers. The interpreter's step keeps its code (VEX forms); the collector's copy and
+  the re-form's marking gain vector code. The standard library's own functions keep the target's
+  baseline at every level (the D187 amendment above). L1 moves little on the MSVC link, so v2,
+  which changes 28 instructions outside the mutator, served as the control for placement.
+- **Timed** (D55's floor below 1 %, five rounds, the arms alternating; the ratio to v1 at L0 / L1):
+
+  | Row | v2 | v3 | v4 |
+  |---|---|---|---|
+  | Interpreter rows, geometric mean | 1.004 / 0.999 | 0.981 / 0.981 | 0.991 / 0.981 |
+  | One worker, the interpreter | 1.009 / 1.006 | 0.997 / 0.994 | 0.999 / 1.001 |
+  | 10 µs, 15 workers, window 0, the interpreter | 1.002 / 1.000 | 1.035 / 1.044 | 1.047 / 1.042 |
+  | 15 workers with the JIT, geometric mean | 1.007 / 1.016 | 1.010 / 0.991 | 0.996 / 0.992 |
+  | The image suite, `--parallel --jit on` | 1.014 / 1.020 | 1.006 / 1.005 | 1.006 / 1.007 |
+  | The verifying form at 15 workers | | 0.991 / 0.982 | |
+
+  The collector's pauses (100 MB and 1 GB heaps, 1, 4 and 15 workers) stayed within, the copy bound
+  by memory, not by instructions; placement alone moved single rows by 2 to 3 %.
+- **The JIT** emits its own x86-64 code at the baseline whatever the build's level. Of the features
+  a level or detection at run time would give it, flag-free shifts need a count register its
+  templates never use, the multiply without a flag loses the overflow test, and one masking
+  sequence of the barrier could save under 0.2 % of the suite. Its gaps are templates the baseline
+  allows: `bitShift:`, `bitAnd:` and the like (443 000 calls in the suite, none in the scaling
+  rows) and a `highBit` primitive.
+- **Not chosen**: v3 as the baseline (it would exclude supported Windows 11 machines without AVX2
+  for a mixed result), v4 (Intel's client processors have no AVX-512), a dispatch at run time per
+  kernel, several builds in the archive, and feature detection in the JIT. A profile that shows a
+  kernel that vectorizes reopens the question; the transaction row above, slowed by v3 and by fat
+  LTO alike, wants a look before any such trial.
