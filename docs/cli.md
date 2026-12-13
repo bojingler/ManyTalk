@@ -1444,6 +1444,7 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_JIT_STATS` | — | every command | A file it cannot append to is reported on standard error; unset, nothing is collected | ADR-036 E.5 |
 | `MANYTALK_GC_STRESS=N` | — | every session, `build`'s boot included | Reported on standard error and ignored unless a whole number (since slice WS-J1c; before it, ignored unseen) | [development.md](development.md#debugging-and-fault-injection) |
 | `MANYTALK_GC_EAGER=1` | — | all four sessions | Any other value is off | ADR-032 B.4, G.4 |
+| `MANYTALK_COUNT_UP_BREAK_EVEN=N` | — | all four sessions, where the count-up runs | Reported on standard error and ignored unless a whole number of words from 8 192 to 524 288 (64 KiB to 4 MiB, the sweep's sizes) | ADR-032 D.4; slice WS-K88 |
 | `MANYTALK_LEDGER_WATCH` | — | `test` | Any value turns it on | development.md |
 | `MANYTALK_TEST_SHARD` | — | `test` | Set by `test --jobs` for each session it starts, the number of its share from 1 (slice WS-K86); not for people: a process started with it waits for its parent's start line and exits 1 without one; any other value is unset | [`test`](#sessions-side-by-side---jobs) |
 | `MANYTALK_TEST_STEP_BUDGET=N` | — | `test` | The step budget per test at scale 1 (default 200 000 000; slice WS-K77), for the runner's own tests, announced on standard error whenever it applies; reported and ignored unless a whole number above 0 | ADR-011 A.1 |
@@ -1453,13 +1454,19 @@ declares `<expectsBoundaryRejection>`.
 
 The option wins over its variable. `MANYTALK_JIT_STRESS`, `MANYTALK_JIT_CODE_BUDGET`,
 `MANYTALK_JIT_STATS`, `MANYTALK_JIT_CENSUS`, `MANYTALK_GC_STRESS`, `MANYTALK_GC_EAGER`,
-`MANYTALK_LEDGER_WATCH` and `MANYTALK_TEST_STEP_BUDGET` are debugging aids and test knobs the
-shipped binary reads too (the first four: [the JIT](#the-jit)):
+`MANYTALK_COUNT_UP_BREAK_EVEN`, `MANYTALK_LEDGER_WATCH` and `MANYTALK_TEST_STEP_BUDGET` are
+debugging aids and test knobs the shipped binary reads too (the first four: [the JIT](#the-jit)):
 `MANYTALK_GC_STRESS=N` collects at every N-th allocation of each worker, in either executor, with a
 full world stop each time (`N=1`: at every allocation), turning a missed root into a prompt failure;
 `MANYTALK_GC_EAGER=1` creates the copy threads with the heap instead of after the first collection
 past 32 MiB live (`HeapConfig::copy_threads_at_live_words` 0), so that a check reads the copy at N
-threads on the image's small heap; `MANYTALK_LEDGER_WATCH` prints, after each test seed that ended
+threads on the image's small heap; `MANYTALK_COUNT_UP_BREAK_EVEN=N` fixes the count-up's V₀ at N
+words and runs no sweep, the knee then counted as after a sweep that found it (ADR-032 D.4), so
+that a test reaches the knee's part — a ceiling too small for the knee's copy ends it at `#memory`
+— whatever two threads did against one on the machine that day; that V₀ is also the session's
+break-even for each collection's count (one thread below it, `HeapConfig::copy_break_even_words`),
+as a sweep's would be, so the knob is a test's, not a tuning (`--gc-threads` is the override for a
+start); `MANYTALK_LEDGER_WATCH` prints, after each test seed that ended
 with more live endpoint records than it began with, `ledger watch: <test> [seed n] left k endpoint
 record(s) live …`, and at the end of the run the most actor records that existed at once. The
 harnesses of `crates/manytalk/tests` set `MANYTALK_GC_THREADS` to D.6's count unless the environment

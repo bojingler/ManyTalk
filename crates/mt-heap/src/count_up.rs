@@ -272,6 +272,17 @@ fn ref_stride(salt_permille: u32) -> usize {
 #[cfg(any(test, feature = "count-up-knobs"))]
 pub const NIL_KNOB: &str = "MANYTALK_COUNT_UP_NIL";
 
+/// **The test knob that fixes V₀** (slice WS-K88; read by every build, by `manytalk`'s session
+/// alone): `MANYTALK_COUNT_UP_BREAK_EVEN=<words>`, from [`SWEEP_FIRST_WORDS`] to
+/// [`SWEEP_LAST_WORDS`], sets [`CountUpPlan::break_even_words`]: the sweep is not run and the knee
+/// is counted beyond the cache as after a sweep that found that V₀. For the tests of the knee's part
+/// (`crates/manytalk/tests/run.rs`: a ceiling too small for the knee's copy ends the count-up at
+/// [`Ended::Memory`]), which a sweep left to the machine reached only where two threads beat one by
+/// 10 % that day — on the administrator's Windows machine at `opt-level` 1 beside the binary's
+/// other tests, no size did (WS-AVW, 1 run in 3), and [`Ended::NoBreakEven`] came first. Not a
+/// tuning: `--gc-threads` is the override for a start (D107).
+pub const BREAK_EVEN_KNOB: &str = "MANYTALK_COUNT_UP_BREAK_EVEN";
+
 /// The `nil` knob's value read: `0` or `1`.
 #[cfg(any(test, feature = "count-up-knobs"))]
 fn parse_nil(text: &str) -> Result<bool, String> {
@@ -466,6 +477,12 @@ pub struct CountUpPlan {
     /// WS-R1P.8): **no, as built**, in every shipped build, the empty slots null words; the
     /// measuring knob's (`MANYTALK_COUNT_UP_NIL`) in the measuring build `count-up-knobs`.
     pub nil_stand_in: bool,
+    /// **V₀ fixed, the sweep not run** (slice WS-K88): `None` in every plan
+    /// [`for_machine`](Self::for_machine) makes; the test knob's words
+    /// ([`BREAK_EVEN_KNOB`], read by `manytalk`'s session), within the sweep's sizes, so that a
+    /// test reaches the knee's part of the count-up whatever two threads did against one on the
+    /// machine that day. The knee is then counted as after a sweep that found V₀ (D.4's order).
+    pub break_even_words: Option<usize>,
 }
 
 impl CountUpPlan {
@@ -503,6 +520,7 @@ impl CountUpPlan {
             knee_times: knee_times(),
             ref_stride: ref_stride(salt_permille()),
             nil_stand_in: nil_stand_in(),
+            break_even_words: None,
         }
     }
 
@@ -696,29 +714,33 @@ fn median(runs: &mut [Reading]) -> Reading {
 /// first step, whose knee is D.6's count but for [`Ended::NoBreakEven`]'s 1.
 fn count(plan: &CountUpPlan, probe: &mut impl Probe, result: &mut CountUp) -> Result<Ended, Ended> {
     // First V₀: the doubling sweep, each size's median of `V0_RUNS` runs at one and two
-    // threads, interleaved.
+    // threads, interleaved — or the test knob's V₀, the sweep not run (slice WS-K88).
     let mut words = SWEEP_FIRST_WORDS;
-    let break_even = loop {
-        if probe.elapsed() >= plan.budget {
-            return Err(Ended::Budget);
+    let break_even = if let Some(fixed) = plan.break_even_words {
+        fixed.clamp(SWEEP_FIRST_WORDS, SWEEP_LAST_WORDS)
+    } else {
+        loop {
+            if probe.elapsed() >= plan.budget {
+                return Err(Ended::Budget);
+            }
+            probe.prepare(words)?;
+            let (mut ones, mut twos) = (Vec::new(), Vec::new());
+            for _ in 0..V0_RUNS {
+                ones.push(probe.copy(words, 1)?);
+                twos.push(probe.copy(words, 2)?);
+            }
+            let (one, two) = (median(&mut ones), median(&mut twos));
+            result.sweep.push((one, two));
+            if two.ns_per_word() < one.ns_per_word() * (1.0 - BREAK_EVEN_GAIN) {
+                // V₀ as copied: the graph grows by whole trees, a little past the size asked.
+                break usize::try_from(one.words).unwrap_or(words).max(words);
+            }
+            if words >= SWEEP_LAST_WORDS {
+                result.break_even_words = SWEEP_LAST_WORDS;
+                return Err(Ended::NoBreakEven);
+            }
+            words = (words * 2).min(SWEEP_LAST_WORDS);
         }
-        probe.prepare(words)?;
-        let (mut ones, mut twos) = (Vec::new(), Vec::new());
-        for _ in 0..V0_RUNS {
-            ones.push(probe.copy(words, 1)?);
-            twos.push(probe.copy(words, 2)?);
-        }
-        let (one, two) = (median(&mut ones), median(&mut twos));
-        result.sweep.push((one, two));
-        if two.ns_per_word() < one.ns_per_word() * (1.0 - BREAK_EVEN_GAIN) {
-            // V₀ as copied: the graph grows by whole trees, a little past the size asked.
-            break usize::try_from(one.words).unwrap_or(words).max(words);
-        }
-        if words >= SWEEP_LAST_WORDS {
-            result.break_even_words = SWEEP_LAST_WORDS;
-            return Err(Ended::NoBreakEven);
-        }
-        words = (words * 2).min(SWEEP_LAST_WORDS);
     };
     result.break_even_words = break_even;
     // Two threads beat one from V₀ on: the knee is at least two from here.
@@ -1950,6 +1972,64 @@ mod tests {
             (sweep.ended, sweep.knee, sweep.break_even_words),
             (Ended::Budget, 5, 0)
         );
+    }
+
+    /// Slice WS-K88: the test knob's V₀ (`CountUpPlan::break_even_words`) runs no sweep — even
+    /// where two threads never beat one, which would end the sweep at [`Ended::NoBreakEven`] —, so
+    /// that a ceiling too small for the knee's copy ends the count-up at [`Ended::Memory`] with
+    /// D.6's count whatever the machine's copies did, and an unbounded one counts the knee from two
+    /// threads on that V₀'s copy; a V₀ outside the sweep's sizes is held within them.
+    #[test]
+    fn a_fixed_break_even_runs_no_sweep_and_reaches_the_knees_part() {
+        let fixed = 4 * SWEEP_FIRST_WORDS;
+        let bounded = CountUpPlan {
+            fallback: 5,
+            ceiling_bytes: footprint_bytes(SWEEP_LAST_WORDS),
+            break_even_words: Some(fixed),
+            ..plan(15)
+        };
+        // The fixed cost that ends a sweep at `NoBreakEven` (`no_break_even_counts_one_thread`).
+        let mut probe = Synthetic::new(10_000_000.0, 2.5, 16);
+        let result = decide(&bounded, &mut probe);
+        assert_eq!(
+            (result.ended, result.knee, result.threads),
+            (Ended::Memory, 5, 0)
+        );
+        assert_eq!(result.break_even_words, fixed);
+        assert!(result.sweep.is_empty() && result.steps.is_empty() && result.falls_back());
+        assert!(
+            probe.copies.is_empty(),
+            "nothing copied: {:?}",
+            probe.copies
+        );
+        let mut probe = Synthetic::new(2_000.0, 2.5, 8);
+        let result = decide(
+            &CountUpPlan {
+                budget: Duration::from_secs(3600),
+                break_even_words: Some(fixed),
+                ..plan(15)
+            },
+            &mut probe,
+        );
+        assert_eq!((result.ended, result.knee), (Ended::Knee, 8));
+        assert!(result.sweep.is_empty());
+        assert_eq!(result.break_even_words, fixed);
+        assert_eq!(
+            probe.copies.first().map(|c| c.1),
+            Some(2),
+            "{:?}",
+            probe.copies
+        );
+        for (asked, held) in [(1, SWEEP_FIRST_WORDS), (usize::MAX, SWEEP_LAST_WORDS)] {
+            let result = decide(
+                &CountUpPlan {
+                    break_even_words: Some(asked),
+                    ..bounded.clone()
+                },
+                &mut Synthetic::new(2_000.0, 2.5, 8),
+            );
+            assert_eq!(result.break_even_words, held);
+        }
     }
 
     #[test]

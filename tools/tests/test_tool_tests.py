@@ -7,6 +7,7 @@ it in place of the one discover."""
 from __future__ import annotations
 
 import io
+import os
 import tempfile
 import textwrap
 import unittest
@@ -34,6 +35,18 @@ class ModulesTests(unittest.TestCase):
         self.assertIn("test_tool_tests", tool_tests.modules_of(tool_tests.TESTS))
         self.assertEqual(tool_tests.command("test_machine")[1:],
                          ["-B", "-m", "unittest", "discover", "-s", "tools/tests", "-p", "test_machine.py"])
+
+    def test_a_directory_outside_the_checkout_is_named_by_its_absolute_path(self):
+        # Slice WS-K88: on the administrator's Windows machine the temporary directory lies on
+        # another drive than the checkout, where no relative path leads (os.path.relpath raised).
+        with tempfile.TemporaryDirectory() as tmp:
+            outside = Path(tmp) / "tests"
+            if REPO in outside.resolve().parents:
+                self.skipTest("the temporary directory lies inside the checkout")
+            start = tool_tests.start_of(outside)
+            self.assertEqual(start, Path(os.path.abspath(outside)).as_posix())
+            self.assertTrue(Path(start).is_absolute(), start)
+        self.assertEqual(tool_tests.start_of(REPO / "tools" / "tests"), "tools/tests")
 
     def test_a_package_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:

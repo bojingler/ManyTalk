@@ -424,6 +424,10 @@ impl crate::gc_par::Helpable for MarkJob<'_> {
         self.run(Vec::new(), true);
         true
     }
+
+    fn what(&self) -> &'static str {
+        "a re-form's mark"
+    }
 }
 
 impl SharedHeap {

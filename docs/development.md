@@ -185,7 +185,11 @@ and pass criteria as when they ran one after another.
   timing assertions); P the Python checks, since slice WS-K85 the tools' tests module by module,
   eight at once (`tools/tool_tests.py`; WS-PF1: 148 s one after another, 24 s so; each module run
   alone, so that under Python 3.12 and later a `test*.py` module without a test fails the lane,
-  unittest's exit 5, where the whole discover run passed it); I `lint corpus`
+  unittest's exit 5, where the whole discover run passed it; since slice WS-K88 a test directory
+  outside the checkout, a temporary one on another drive on the administrator's Windows machine, is
+  named by its absolute path, and the gates' step-runner harness starts this interpreter, not
+  `python3`, an app execution alias there that failed to start now and then under the lane's
+  load); I `lint corpus`
   and `Conformance-LevelZero` under the reference executor, deterministic per seed, then (since
   slice WS-Z0) the verifying binary (`barrier-verify`, since slice WS-RC1 `heap-verify`, since
   slice WS-FC4 `frozen-verify`) built under `nice` into `target/barrier-verify`, a target
@@ -223,13 +227,36 @@ and pass criteria as when they ran one after another.
   140 builds per check, all byte-identical, most of them by these tests). A copy, not the file: 45
   of those tests remove their image's directory as they end. The check compares the image's SHA-256
   at its verdict, a failure when a step changed it.
-- **An interrupt** (slice WS-K85's review): SIGINT or SIGTERM to check.sh stops every process the
-  check started and only those — its descendants, taken by their parent ids before any ends, sent
-  SIGTERM, and SIGKILL after 10 s —, then ends check.sh by the same signal. The runs side by side
-  start with SIGINT ignored, as a script's asynchronous commands do, so Ctrl-C alone would have
-  left them running; the process group is not signalled, since it may hold the wrapper that started
-  the check (the measuring lock's), which then finds nothing of the check left. A SIGTERM to
-  check.sh alone during a step of its own (phase 1, 3a, 3b) takes effect when that step ends.
+- **An interrupt** (slice WS-K85's review; slice WS-K88 and its review): SIGINT, SIGHUP or SIGTERM
+  to check.sh stops every process the check started and only those, then ends check.sh by the same
+  signal. On POSIX each run side by side (the lanes, the tail's runs) starts in a process group of
+  its own (`set -m` for its start alone), so a signal to the check's group — a terminal's Ctrl-C or
+  hangup (a closed Terminal, a dropped `ssh -t`), a TERM to the group — reaches check.sh and not
+  the runs, and a run's processes keep its group when their parent ends; the trap takes check.sh's
+  descendants by their parent ids and every member of the runs' groups, all before any ends, sends
+  them SIGTERM, and SIGKILL to what is left once the shell's clock has moved on 2 s (one to two
+  seconds; the shell ended 1.5 to 2.3 s after the TERM beside 16 busy processes on the release
+  machine). A lane's subshell TERMed with check.sh ended at once and left its cargo, test binary and
+  manytalk to init, where the parent ids alone no longer found them (the administrator's Linux
+  machine). The 2 s stay well below the release gate's
+  limiter, its step runner's TERM to the step's group, 5 s, KILL to the group, which holds check.sh
+  and not the runs: the trap has killed them first. A SIGKILL to the group with no signal before it
+  reaches no run. On Windows Git Bash's `ps` reads no parent ids by `-o` and sees few of the check's
+  processes (a native program's children are no Cygwin processes: 6 of 68 on the administrator's
+  machine), so the trap stops the Windows process tree below check.sh's shell and each run's shell,
+  by a Toolhelp snapshot's parent ids (`tools/proctree.py --stop-below`, started by the
+  interpreter's own path: a run's children keep its id when it has ended, each id held to the
+  creation times that tie it to its holder, since Windows reuses ids — a run's from its own start,
+  which check.sh records as its runs start, one query a batch (`--created`), to its end, which a run
+  marks as it exits —; nothing created before check.sh's shell); the gate's step there is a Job
+  Object, whose end ends everything in it. While side_by_side starts and records its runs, a signal
+  is held and taken once they are. The
+  process group is never signalled, since it may hold the wrapper that started the check (the
+  measuring lock's), which then finds nothing of the check left. A SIGTERM to check.sh alone during
+  a step of its own (phase 1, 3a, 3b) takes effect when that step ends.
+  `tools/tests/test_check_interrupt.py` runs the trap over two made-up lanes: a TERM, a TERM with a
+  lane's subshell, and on POSIX a hangup to the group and the gate's limiter over lanes that ignore
+  SIGTERM, each lane's process group read from its processes.
 - **Harness variables**: `MT_TEST_JOBS`, the test binaries at once (default 4);
   `MT_TEST_KERNEL_IMAGE` (slice WS-K85), an absolute path check.sh gives the default build's test
   binaries (lanes T and the solo set, never lane F, whose binaries build their own), and with

@@ -187,6 +187,47 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **A panic of a world stop's leader ends the process at once** (slice WS-K88; found on the
+  administrator's Linux machine). A panic between a round's open and its close — a verifier's
+  fault after a collection, a quiescence round's work — unwound the leader while the other
+  workers waited for a release it would never give, and the session's drop then joined them for
+  ever: every seeded defect of the region verifier at 4, 15 and 127 workers was named and the
+  process hung. Where the JIT compiles (macOS on arm64, Windows on x86-64) the same panic aborted
+  only because the doit's collection ran through a JIT helper's send, an `extern "C"` function
+  that cannot unwind; with `--jit off` the Mac hung as Linux did. Now, with another worker
+  stopped, the leader's panic ends the process in every build, its message printed first and one
+  line naming the stop and the workers it held (`mt-heap: worker 0 panicked inside a
+  collection's round, 3 other workers stopped: …`); a `Heap::stop_world` unwound by a panic
+  likewise. A leader alone (the reference executor) unwinds as before. The heap's unit test aborts
+  three stops in child processes; the region's two-faults test runs under the JIT and without it,
+  each run held to a minute.
+- **`scripts/check.sh` on Windows and under a signal to a lane** (slice WS-K88). Lane P's tool
+  tests named their temporary directory relative to the checkout, which no relative path reaches
+  on another drive (the administrator's machine keeps its temporary files there): it is named by
+  its absolute path. The stage gates' step-runner harness started `python3`, an app execution
+  alias there that failed to start now and then under lane P's load (bash's exit 126): it starts
+  this interpreter, as a gate's Windows branch does. The interrupt's trap read the check's
+  processes with `ps -A -o`, which Git Bash's `ps` lacks, and its view holds few of them (6 of 68):
+  on Windows it now stops the Windows process tree below the check's shell and its runs' shells
+  (`tools/proctree.py --stop-below`, each process id held to the creation times that tie it to its
+  holder, since Windows reuses ids, a run's from its own start to its own end, recorded as it starts
+  and as it exits). On POSIX each
+  run side by side starts in a process group of
+  its own, and the trap — on SIGINT, SIGTERM and now SIGHUP, a terminal's hangup, alike —
+  takes every member of those groups with the shell's descendants, so a lane subshell ended at once
+  by a TERM no longer leaves its cargo, test binary and manytalk running; its SIGKILL follows its
+  SIGTERM within 2 s by the shell's clock, well before the release gate's limiter's SIGKILL to the
+  check's group at 5 s.
+- **Three tests that failed on the x86-64 machines without a defect** (slice WS-K88).
+  `run.rs`'s count-up test ends its 32 MiB ceiling's run at `#memory` whatever two threads did
+  against one: V₀ fixed by a test knob, `MANYTALK_COUNT_UP_BREAK_EVEN`, so no sweep runs (at
+  `opt-level` 1 beside the binary's other tests the sweep found no break-even on the Windows
+  machine, 1 run in 3, and `#noBreakEven` came first, as D.4's order has it). The run-chain tests
+  fail an overloaded machine as overloaded, with the tally and each slide's count, and name a seat
+  never side by side a missing helper only where the other seats were side by side together in at
+  least half the slides (beside 128 busy processes on the Linux machine, "the seats [3] were never
+  side by side" 5 times in 5). And the stage gates' step-runner test (above).
+
 - **Two tests whose bounds assumed an unoptimised debug build** (slice WS-K84, for D187's level
   1). The supervisor's `a_signal_after_the_end_of_the_input_lets_a_working_child_finish` queued
   sixty saves to outlast the signal's six seconds; at level 1 they were all answered first. It now

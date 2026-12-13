@@ -192,6 +192,104 @@ class TreeTests(unittest.TestCase):
             tree.close()
 
 
+class StopBelowTests(unittest.TestCase):
+    """``--stop-below`` (slice WS-K88: check.sh's interrupt on Windows): the processes a shell and
+    its runs started, read from a made-up snapshot on every platform, Windows' reused ids among
+    them (the slice's review, B2 and S1, and its re-review: a run's window from its own start)."""
+
+    # pid, parent, name, creation: the wrapper 10 started the check's shell 20 (created at 100); a
+    # lane's shell 30 (started at 105) ended and left its cargo 31, whose rustc 32 runs on; lane 40
+    # (started at 110) runs a test binary 41; the runner 50 (this tool) under the shell; an older
+    # process 60 whose parent id is a reused 31; 70 an unrelated process; 4 the system's; 33 a child
+    # whose time cannot be read.
+    TABLE = [(10, 1, "bash.exe", 90), (20, 10, "bash.exe", 100), (31, 30, "cargo.exe", 120),
+             (32, 31, "rustc.exe", 130), (40, 20, "bash.exe", 110), (41, 40, "frozen.exe", 140),
+             (50, 20, "python.exe", 200), (60, 31, "old.exe", 50), (70, 1, "other.exe", 150),
+             (4, 0, "System", None), (33, 32, "late.exe", None)]
+    RUNS = [(30, 105), (40, 110)]
+
+    def pids(self, table, runs, ended=None) -> list[int]:
+        return sorted(pid for pid, _, _ in proctree.below(table, 20, runs, me=50, ended=ended))
+
+    def test_the_shell_and_the_runs_descendants_and_nothing_else(self):
+        found = {pid: (name, at) for pid, name, at in proctree.below(self.TABLE, 20, self.RUNS, me=50)}
+        self.assertEqual(sorted(found), [31, 32, 40, 41])
+        self.assertEqual(found[31], ("cargo.exe", 120))
+        # Never the shell, the runner or its ancestors (the wrapper), nothing older than the shell
+        # (60, a reused parent id), nothing that is no one's descendant, nothing unread.
+        for spared in (10, 20, 50, 60, 70, 4, 33):
+            self.assertNotIn(spared, found)
+        # Without runs, the shell's descendants: a live run (40, the shell's child) among them.
+        self.assertEqual(self.pids(self.TABLE, []), [40, 41])
+        self.assertEqual(self.pids(self.TABLE, [(0, 1), (4, 1), (20, 100), (50, 200)]), [40, 41])
+        self.assertEqual(proctree.below(self.TABLE, 99, self.RUNS, me=50), [], "no shell, nothing")
+
+    def test_a_reused_run_id_is_never_taken_and_its_orphans_are(self):
+        # The review's B2: lane 30 ended and Windows gave its id to notepad (300, an unrelated
+        # parent), which started a child of its own: the orphans of 30 (older than notepad) are
+        # taken, notepad and its child never.
+        table = [*self.TABLE, (30, 7, "notepad.exe", 300), (34, 30, "notepad-child.exe", 310)]
+        self.assertEqual(self.pids(table, self.RUNS), [31, 32, 40, 41])
+        # The id held now by a process whose parent is not the shell is no run: held by the test
+        # binary's child, it is taken as that child, and the ended run's orphans by their times;
+        # held by an unrelated process, that process never.
+        table = [*self.TABLE, (30, 41, "helper.exe", 160)]
+        self.assertEqual(self.pids(table, [(30, 105)]), [30, 31, 32, 40, 41])
+        table = [*self.TABLE, (30, 70, "helper.exe", 160)]
+        self.assertEqual(self.pids(table, [(30, 105)]), [31, 32, 40, 41])
+        # The re-review's nits: a holder whose creation time cannot be read closes the id's window
+        # (its child is not taken, nor the old orphans); the shell's own later child holding the
+        # id is taken as the shell's, and the ended run's orphans (older than it) by the window.
+        table = [*self.TABLE, (30, 70, "protected.exe", None), (34, 30, "kid.exe", 170)]
+        self.assertEqual(self.pids(table, [(30, 105)]), [40, 41])
+        table = [*self.TABLE, (30, 20, "bash.exe", 180), (34, 30, "kid.exe", 190)]
+        self.assertEqual(self.pids(table, [(30, 105)]), [30, 31, 32, 34, 40, 41])
+
+    def test_a_runs_window_opens_at_its_own_start(self):
+        # Main's 15:06: an unrelated process held the id 30 after the shell's start (100) and
+        # before the run's (105) and left a child 37 (created at 102) that runs on: never taken,
+        # where a window from the shell's start took it; the run's own orphans are. A run whose
+        # start is not known (check.sh read none) takes nothing by its id.
+        table = [*self.TABLE, (37, 30, "unrelated-child.exe", 102)]
+        self.assertEqual(self.pids(table, [(30, 105)]), [31, 32, 40, 41])
+        self.assertEqual(self.pids(table, [(30, None), (40, None)]), [40, 41])
+        self.assertEqual([proctree.run_arg(a) for a in ("30:105", "30:?", "30", "30:105:200", "30:?:200")],
+                         [(30, 105, None), (30, None, None), (30, None, None), (30, 105, 200), (30, None, 200)])
+
+    def test_a_runs_window_closes_at_its_end(self):
+        # The last look's case 6: run 30 (started at 105) ended at 200 leaving its cargo 31 and
+        # rustc 32 (120, 130); a short-lived unrelated launcher then took the freed id 30, started a
+        # child 44 at 310 and ended, so the id is free again. With the run's end known, 44 (younger
+        # than it) is never taken and the orphans are; without it, the window runs on and takes 44.
+        table = [*self.TABLE, (44, 30, "launched.exe", 310)]
+        self.assertEqual(self.pids(table, [(30, 105, 200), (40, 110, None)]), [31, 32, 40, 41])
+        self.assertEqual(self.pids(table, [(30, 105, None)]), [31, 32, 40, 41, 44])
+        # The holder now closes the window where it came before the end mark (a mark made late).
+        table = [*self.TABLE, (30, 70, "other.exe", 150), (34, 30, "its-child.exe", 160)]
+        self.assertEqual(self.pids(table, [(30, 105, 400)]), [31, 32, 40, 41])
+
+    def test_a_later_round_finds_the_children_of_what_an_earlier_one_ended(self):
+        # S1: round 1 ended cargo 31 (created at 120); it had started a linker 35 meanwhile, which
+        # names it as its parent. With 31 gone, the shell's walk cannot reach 35; the ended list
+        # does. Its id reused by a later process (500) bounds the window.
+        table = [row for row in self.TABLE if row[0] not in (31, 32)] + [(35, 31, "link.exe", 125)]
+        self.assertEqual(self.pids(table, []), [40, 41])
+        self.assertEqual(self.pids(table, [], ended={31: 120}), [35, 40, 41])
+        reused = [*table, (31, 70, "other2.exe", 500), (36, 31, "other2-child.exe", 510)]
+        self.assertEqual(self.pids(reused, [], ended={31: 120}), [35, 40, 41])
+
+    def test_the_option_is_windows_only_and_a_command_needs_its_limit(self):
+        if WINDOWS:
+            self.skipTest("POSIX's refusal")
+        result = subprocess.run([sys.executable, "-B", str(SCRIPT), "--stop-below", "1"], capture_output=True,
+                                text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Windows only", result.stderr)
+        result = subprocess.run([sys.executable, "-B", str(SCRIPT), "--", "true"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--limit is required", result.stderr)
+
+
 class CommandLineTests(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()

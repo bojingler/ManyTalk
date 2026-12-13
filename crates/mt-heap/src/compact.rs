@@ -2739,6 +2739,10 @@ impl Helpable for Job<'_> {
             }
         })
     }
+
+    fn what(&self) -> &'static str {
+        "a compaction"
+    }
 }
 
 /// The roots of a collection's stop visited once as `visit` (ADR-034 A.5), in the copy's order —

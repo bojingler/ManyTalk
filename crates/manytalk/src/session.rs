@@ -359,6 +359,30 @@ fn env_gc_threads() -> Option<u32> {
     })
 }
 
+/// The count-up's V₀ fixed by the test knob (slice WS-K88; ADR-032 D.4):
+/// `MANYTALK_COUNT_UP_BREAK_EVEN=<words>` ([`mt_heap::count_up::BREAK_EVEN_KNOB`]), a whole number
+/// of words from the sweep's first size to its last; the sweep is then not run. Another value is
+/// reported on standard error and ignored. Read once a process, so the report is made once.
+fn env_count_up_break_even() -> Option<usize> {
+    use mt_heap::count_up::{BREAK_EVEN_KNOB, SWEEP_FIRST_WORDS, SWEEP_LAST_WORDS};
+    static READ: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let text = std::env::var(BREAK_EVEN_KNOB).ok()?;
+        let words = text
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|w| (SWEEP_FIRST_WORDS..=SWEEP_LAST_WORDS).contains(w));
+        if words.is_none() {
+            errln!(
+                "manytalk: {BREAK_EVEN_KNOB} ignored: `{text}` is not a count of words from \
+                 {SWEEP_FIRST_WORDS} to {SWEEP_LAST_WORDS} (ADR-032 D.4)"
+            );
+        }
+        words
+    })
+}
+
 /// The ceiling where no function answers the machine's memory (ADR-032 E.8, D.8): 4 GiB, a quarter
 /// of 16 GiB (a judgement).
 pub const FALLBACK_CEILING_BYTES: u64 = 4 << 30;
@@ -1086,9 +1110,11 @@ impl RuntimeOptions {
         // session's own ceiling (the integrator's ruling of 2026-11-13 on the review's M1).
         let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
         let cap = machine.cores().min(processors).saturating_sub(1).max(1);
+        // Slice WS-K88: the test knob's V₀, the sweep not run, where it is set.
         let plan = mt_heap::count_up::CountUpPlan {
             fallback: default_gc_threads() as usize,
             ceiling_bytes: self.heap_ceiling_bytes(),
+            break_even_words: env_count_up_break_even(),
             ..mt_heap::count_up::CountUpPlan::for_machine(cap, machine.cache_bytes)
         };
         let counted = pool(placement);

@@ -197,6 +197,10 @@ impl<T: Send + Sync> crate::gc_par::Helpable for Parts<'_, T> {
             took = true;
         }
     }
+
+    fn what(&self) -> &'static str {
+        "a verifier's scan in parts"
+    }
 }
 
 impl<T> Parts<'_, T> {

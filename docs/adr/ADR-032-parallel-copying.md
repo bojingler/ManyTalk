@@ -3976,3 +3976,47 @@ amended), so `SharedHeap` holds four spaces there too, in its declared order (`r
   default heap's semispaces, region and fourth space (the amendment of slice WS-FC1 above; two
   strides there until WS-FC2).
 
+
+## Implementation notes of slice WS-K88 (ADR-032 A.3's policy over the stop, D.4's test knob; 2026-12-13)
+
+On branch `ws-k88` from main afed6bd7, on the release machine (builds and tests, untimed), from
+13:47; the administrator's Windows and Linux machines' first runs of main (WS-AVW, WS-AVL) found
+both.
+
+**A.3's abort, the whole stop's.** A.3 (slice WS-R1P.1's review, M1) aborts a parallel copy's
+panic, since its other threads wait for a phase's end the unwinding thread would never give; a
+compaction's helpers do the same (ADR-034 A.9). A round's leader had no such rule: a panic between
+the round's open and its close — the region verifier's fault after a collection (ADR-033 G.8), a
+quiescence round's work — unwound to the session's drop, which joined workers still spinning for
+the round's release, and the process hung (WS-AVL: every seeded defect at 4, 15 and 127 workers,
+gdb on the hung process). Where the JIT compiles (macOS on arm64, Windows on x86-64) the same runs
+aborted with "panic in a function that cannot unwind" only because the doit's `RuntimeDiagnostics
+collectGarbage` was a send of compiled code through `mt_jit`'s `helper_send`, an `extern "C"`
+function (read on the release machine from the abort's backtrace); with `--jit off` the release
+machine hung as Linux did. So A.3's rule now holds over the stop: `handshake::or_abort_in_stop`
+runs the leader's part of `Heap::lead` from the open to the close and, with another worker
+stopped, ends the process on a panic in every build — the panic hook's lines first, then
+`mt-heap: worker N panicked inside a collection's round, K other workers stopped: <message>; …
+so the process aborts`, by a write that cannot panic — and `WorldStop`'s drop does the same for a
+panic that unwinds a `Heap::stop_world`. The leader's frame lies inside a JIT helper's, so this
+abort comes first on every platform. A leader alone (the reference executor, one worker, the
+count-up's scratch heap) unwinds as before, as a one-thread copy does under A.3: nothing waits for
+it, and the heap's tests read their checks' panics so (`copy_tests`'
+`a_panic_inside_a_parallel_copy_aborts_the_process` at one thread, `compact_tests`' seeded
+defects under `unwind_here`, `slide_tests`' and `reform`'s `should_panic` tests); no test catches
+a panic with another worker stopped. Tests: `mt-heap`'s
+`a_panic_inside_a_stop_with_another_worker_stopped_aborts` (a collection's round, a quiescence
+round and a world stop, each in a child process held to a minute, SIGABRT and the line), and
+`crates/manytalk/tests/frozen.rs`' two-faults test under `--jit on` and `--jit off`.
+
+**D.4's test knob** (`count_up::BREAK_EVEN_KNOB`, `MANYTALK_COUNT_UP_BREAK_EVEN=<words>`, from
+the sweep's first size to its last; read by every build, by the session alone): V₀ fixed, the
+sweep not run, the knee counted as after a sweep that found it. D.4's order checks whether the
+knee's copy beyond the cache fits only after the sweep found V₀, so `run.rs`'s count-up test,
+which shows a 32 MiB ceiling ending the count-up at `#memory` placed `spread`, reached that path
+only where two threads beat one by 10 % that day: on the Windows machine at `opt-level` 1 beside
+the binary's other tests no size did in 1 run of 3, and the count-up ended at `#noBreakEven`
+first. The session's order is unchanged; the test sets the knob for that run alone, and a unit
+test (`a_fixed_break_even_runs_no_sweep_and_reaches_the_knees_part`) shows the knob's V₀ reaching
+`Memory` under a probe whose sweep would end at `NoBreakEven`. Not a tuning: `--gc-threads` stays
+the override for a start (D107).

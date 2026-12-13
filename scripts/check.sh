@@ -35,7 +35,8 @@
 #         stress in two shards, the verifying binary with the JIT on, the differential (its
 #         level0_diff runs eight at once); then the JIT's pairing;
 #   4. the verdict: every lane's and run's outcome; `all gates passed` only when every one passed.
-# An interrupt (SIGINT, SIGTERM) stops every process the check started, and only those (below).
+# An interrupt (SIGINT, SIGHUP, SIGTERM) stops every process the check started, and only those
+# (below).
 # Each step opens with its start time and closes with its wall time (C5).
 #
 # Since slice WS-J5a the JIT is on by default under the parallel executor (ADR-036 F, D164 (2)):
@@ -60,22 +61,64 @@ step() {
     printf '\n==> %s (%s)\n' "$*" "$(date +%H:%M:%S)"
 }
 
-# An interrupt stops what the check started, and only that (slice WS-K85's review). The runs side
-# by side are asynchronous commands, which a script's shell starts with SIGINT ignored, and so are
-# their children: Ctrl-C would end this shell and leave them running, holding cargo's locks and
-# writing target/check while a wrapper's trap released the measuring lock. The process group is not
-# the check's to signal (it may hold the wrapper that started it), so the trap takes this shell's
-# descendants by their parent ids, all of them before any ends (an ended parent's children pass to
-# init), sends each SIGTERM, gives them ten seconds and sends SIGKILL to any left; then it raises
-# the signal again, with its default action, so that a caller sees the check ended by it.
+# An interrupt stops what the check started, and only that (slice WS-K85's review; slice WS-K88).
+# The runs side by side are asynchronous commands, which a script's shell starts with SIGINT ignored
+# where job control is off: Ctrl-C would end this shell and leave them running, holding cargo's
+# locks and writing target/check while a wrapper's trap released the measuring lock. The process
+# group is not the check's to signal (it may hold the wrapper that started it). So, on POSIX, each
+# run side by side starts in a process group of its own (job control on for its start alone,
+# `set -m`): a signal to this shell's group — a terminal's Ctrl-C, its hangup, a TERM to the group,
+# the release gate's limiter — reaches this shell and not the runs, and a run's processes stay in
+# its group when their parent ends — a TERM to a lane's subshell ended it at once (a subshell's
+# traps are reset) and its cargo, test binary and manytalk passed to init, where a walk by parent
+# ids no longer finds them (slice WS-K88, the administrator's Linux machine). So this shell traps
+# SIGINT, SIGHUP and SIGTERM alike: the trap takes the check's processes — this shell's descendants
+# by their parent ids, and every member of the runs' groups —, all of them before any ends, sends
+# each SIGTERM, gives them at most two seconds in all by the shell's clock and sends SIGKILL to any
+# left, well below the five the release gate's limiter (its step runner's `limit_pl`) waits
+# between its TERM and its KILL to the step's group, which holds this shell and not the runs (a
+# count of looks took 3.5 s on an idle machine, more under load); then it raises the
+# signal again, with its default action, so that a caller sees the check ended by it. A SIGKILL to
+# the group with no signal before it reaches no run. On Windows (Git Bash) the Cygwin view holds
+# only a few of the check's processes (6 of 68 on the administrator's machine: native programs'
+# children are not Cygwin processes) and its ps reads no parent ids by `-o`, so the trap stops the
+# Windows process tree instead, by its parent ids, from this shell and from each run's own shell,
+# whose children keep its id when it has ended, from the run's start on (tools/proctree.py
+# --stop-below; the start recorded as the run starts, --created); the gate's step there is a Job
+# Object, whose end ends every process in it.
+side_groups=()
+side_winpids=()
+side_ends=()
+windows_tree=0
+trap_python=python3
+if [[ -r /proc/$$/winpid ]]; then
+    windows_tree=1
+    # The interpreter by its own path, as a gate's Windows branch takes it: python3 is an app
+    # execution alias on the administrator's machine, which failed to start now and then under load.
+    trap_python=$(python3 -c 'import sys; print(sys.executable)' 2> /dev/null) \
+        || trap_python=python3
+fi
+# The check's processes (POSIX): this shell's descendants by their parent ids and every member of
+# the runs' process groups with theirs, zombies and this shell apart, and the command substitution
+# that runs this function apart with its pipeline (its own pid read as its child's parent).
 descendants() {
-    ps -A -o pid= -o ppid= -o stat= 2> /dev/null | awk -v root="$$" '
-        $3 !~ /^Z/ { parent[$1] = $2 }
+    local self
+    self=$(exec sh -c 'echo $PPID')
+    ps -A -o pid= -o ppid= -o pgid= -o stat= 2> /dev/null \
+        | awk -v root="$$" -v self="$self" -v groups=" ${side_groups[*]-} " '
+        $4 !~ /^Z/ { parent[$1] = $2; group[$1] = $3 }
         END {
-            mark[root] = 1
+            own[self] = 1
             do {
                 more = 0
-                for (p in parent) if (!(p in mark) && (parent[p] in mark)) { mark[p] = 1; more = 1 }
+                for (p in parent) if (!(p in own) && (parent[p] in own)) { own[p] = 1; more = 1 }
+            } while (more)
+            mark[root] = 1
+            for (p in group) if (!(p in own) && index(groups, " " group[p] " ") > 0) mark[p] = 1
+            do {
+                more = 0
+                for (p in parent)
+                    if (!(p in mark) && !(p in own) && (parent[p] in mark)) { mark[p] = 1; more = 1 }
             } while (more)
             for (p in mark) if (p != root) print p
         }' || true
@@ -85,50 +128,155 @@ live() {
     [[ $# -gt 0 ]] || return 0
     ps -o pid= -o stat= -p "$(IFS=,; echo "$*")" 2> /dev/null | awk '$2 !~ /^Z/ { print $1 }' || true
 }
-interrupted() {
-    local signal=$1 round pids alive i
-    trap '' INT TERM
-    printf '\ncheck.sh: SIG%s: stopping every process the check started\n' "$signal" >&2
-    for round in 1 2 3; do
-        # shellcheck disable=SC2046 # one word a pid
-        pids=$(live $(descendants))
-        [[ -n $pids ]] || break
-        # shellcheck disable=SC2086
-        kill -TERM $pids 2> /dev/null || true
-        for i in $(seq 20); do
-            # shellcheck disable=SC2086
-            alive=$(live $pids)
-            [[ -n $alive ]] || break
-            sleep 0.5
-        done
-        if [[ -n $alive ]]; then
-            printf 'check.sh: still running 10 s after SIGTERM, killed: %s\n' "$(echo $alive)" >&2
-            # shellcheck disable=SC2086
-            kill -KILL $alive 2> /dev/null || true
-        fi
+# The Windows process tree below this shell and the runs' shells, stopped (tools/proctree.py
+# --stop-below: one snapshot of the parent ids a round, nothing created before this shell, a run's
+# id held to the times that tie it to its holder); started again where the interpreter did not
+# start (bash's 126 or 127).
+# run_ended FILE (Windows): the time now as Windows counts a process's creation (100 ns since 1601,
+# UTC), into FILE: a run's end, which closes the window in which the trap takes children by its id.
+run_ended() {
+    echo $(($(date +%s%N) / 100 + 116444736000000000)) > "$1" 2> /dev/null || true
+}
+stop_windows_tree() {
+    local roots=() try status=0 i end
+    roots=("$(cat "/proc/$$/winpid" 2> /dev/null || true)")
+    # Each run as PID:START, or PID:START:END once it has ended (side_by_side).
+    for i in ${side_winpids[@]+"${!side_winpids[@]}"}; do
+        end=$(cat "${side_ends[$i]}" 2> /dev/null) || end=
+        roots+=("${side_winpids[$i]}${end:+:$end}")
     done
+    for try in 1 2 3; do
+        status=0
+        "$trap_python" -B tools/proctree.py --stop-below "${roots[@]}" || status=$?
+        [[ $status -eq 126 || $status -eq 127 ]] || break
+    done
+    if [[ $status -ne 0 ]]; then
+        echo "check.sh: tools/proctree.py --stop-below answered $status;" \
+            "the check's processes may run on" >&2 || true
+    fi
+}
+interrupted() {
+    local signal=$1 round pids alive start=$SECONDS
+    trap '' INT HUP TERM
+    # A write that fails (a hung-up terminal's) ends nothing here: set -e holds in the trap.
+    printf '\ncheck.sh: SIG%s: stopping every process the check started\n' "$signal" >&2 || true
+    if [[ $windows_tree -eq 1 ]]; then
+        stop_windows_tree
+    else
+        # SIGTERM to every process the check started, again to what started meanwhile, until the
+        # shell's clock has moved on two seconds (SECONDS counts whole seconds: one to two seconds
+        # of wall time, whatever the machine's load makes of the looks between); then SIGKILL to
+        # whatever runs, as often.
+        for round in 1 2 3; do
+            pids=$(descendants)
+            # shellcheck disable=SC2086 # one word a pid
+            pids=$(live $pids)
+            [[ -n $pids ]] || break
+            # shellcheck disable=SC2086
+            kill -TERM $pids 2> /dev/null || true
+            while [[ $((SECONDS - start)) -lt 2 ]]; do
+                # shellcheck disable=SC2086
+                alive=$(live $pids)
+                [[ -n $alive ]] || break
+                sleep 0.2
+            done
+            [[ $((SECONDS - start)) -lt 2 ]] || break
+        done
+        for round in 1 2 3; do
+            pids=$(descendants)
+            # shellcheck disable=SC2086
+            pids=$(live $pids)
+            [[ -n $pids ]] || break
+            printf 'check.sh: still running 2 s after SIGTERM, killed: %s\n' "$(echo $pids)" \
+                >&2 || true
+            # shellcheck disable=SC2086
+            kill -KILL $pids 2> /dev/null || true
+            sleep 0.2
+        done
+    fi
     trap - "$signal"
     kill -"$signal" $$
 }
 trap 'interrupted INT' INT
+trap 'interrupted HUP' HUP
 trap 'interrupted TERM' TERM
 
 # side_by_side KIND LOG_PREFIX FUNCTION_PREFIX NAME...: the functions FUNCTION_PREFIX$NAME (the name
 # in lower case) side by side, each in a subshell of its own failing at its first failing command
 # (set -e), each into the log LOG_PREFIX$NAME.log, printed whole in the order given as each ends,
-# its verdict after it; the names that failed in `side_failed`.
+# its verdict after it; the names that failed in `side_failed`. Each starts in a process group of
+# its own on POSIX (`set -m` for its start alone; the subshell runs without job control, so its
+# commands stay in its group), its standard input /dev/null, a background group's; on Windows its
+# shell's Windows process id is kept with its creation time (the interrupt's trap, above).
 side_by_side() {
     local kind=$1 prefix=$2 functions=$3
     shift 3
-    local names=("$@") pids=() i status name
+    local names=("$@") pids=() i status name winpid batch=() ends=() held=
+    # The runs started and recorded — their groups, their Windows ids and start times — before an
+    # interrupt is taken: a signal meanwhile is held until they are (slice WS-K88: on Windows a TERM
+    # during the start times' query found no run recorded, and a run's orphans were left).
+    trap 'held=INT' INT
+    trap 'held=HUP' HUP
+    trap 'held=TERM' TERM
     for name in "${names[@]}"; do
-        ( set -e; step_name=; "$functions$(echo "$name" | tr '[:upper:]' '[:lower:]')" ) > "$prefix$name.log" 2>&1 &
+        if [[ $windows_tree -eq 0 ]]; then
+            set -m
+        fi
+        # Windows: a run marks its end as it exits (its EXIT trap), so that its window closes then
+        # and not when side_by_side collects it, in the order given.
+        rm -f "$prefix$name.end"
+        (
+            if [[ $windows_tree -eq 1 ]]; then
+                # shellcheck disable=SC2064 # the file now
+                trap "run_ended '$prefix$name.end'" EXIT
+            fi
+            set -e
+            step_name=
+            "$functions$(echo "$name" | tr '[:upper:]' '[:lower:]')"
+        ) < /dev/null > "$prefix$name.log" 2>&1 &
         pids+=("$!")
+        set +m
+        if [[ $windows_tree -eq 1 ]]; then
+            if winpid=$(cat "/proc/$!/winpid" 2> /dev/null); then
+                batch+=("$winpid")
+                ends+=("$prefix$name.end")
+            fi
+        else
+            side_groups+=("$!")
+        fi
     done
+    # Windows: each run's creation time as it started, one query for them all, so that the trap
+    # takes a run's orphans from its own start on and never an unrelated process's that held its id
+    # before (tools/proctree.py --created; PID:? where unread, which takes nothing by that id), nor
+    # after its end (its EXIT trap's mark; a run killed by a signal is marked as it is collected,
+    # so for a run the trap meets ended and not yet collected the window stays open to its id's
+    # holder now: the seconds between a run's kill and the trap's snapshot).
+    if [[ ${#batch[@]} -gt 0 ]]; then
+        local started
+        if ! started=$("$trap_python" -B tools/proctree.py --created "$(cat "/proc/$$/winpid")" \
+            "${batch[@]}"); then
+            echo "check.sh: the runs' start times were not read; an interrupt takes no orphan of" \
+                "a run that has ended" >&2
+            started=$(printf '%s:? ' "${batch[@]}")
+        fi
+        # shellcheck disable=SC2206 # one word a run
+        side_winpids+=($started)
+        side_ends+=("${ends[@]}")
+    fi
+    trap 'interrupted INT' INT
+    trap 'interrupted HUP' HUP
+    trap 'interrupted TERM' TERM
+    if [[ -n $held ]]; then
+        interrupted "$held"
+    fi
     side_failed=()
     for i in "${!names[@]}"; do
         status=0
         wait "${pids[$i]}" || status=$?
+        # A run that ended without its EXIT trap (a signal) marks its end as it is collected.
+        if [[ $windows_tree -eq 1 && ! -e $prefix${names[$i]}.end ]]; then
+            run_ended "$prefix${names[$i]}.end"
+        fi
         printf '\n---- %s %s (%s) ----\n' "$kind" "${names[$i]}" "$prefix${names[$i]}.log"
         cat "$prefix${names[$i]}.log"
         if [[ $status -ne 0 ]]; then

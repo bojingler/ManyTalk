@@ -721,21 +721,54 @@ fn held(slide: &SlideReadings, regions: usize) -> bool {
 /// slides, all excused, before the fourth was held at 1 093. Such slides are counted, and the
 /// tally — slides, held, excused past the bound — is printed at the end of every test, so that the
 /// check's log shows them. Every slide's readings are printed.
-fn within_the_chain_bound(what: &str, regions: usize, mut slide: impl FnMut() -> SlideReadings) {
+///
+/// **An overloaded machine is told from a missing helper, as far as the slides tell** (slice
+/// WS-K88 and its review, S2): beside 128 busy processes on the administrator's Linux machine 5 runs
+/// of 5 failed "the seats [3] were never side by side in 30 slides" at 8 threads (and 1 to 4 seats
+/// at 63) with no slide held at 4 or 8, and on the release machine beside 16 busy processes the 15
+/// threads' run failed so, while the bound itself held wherever it was held. A seat never side by
+/// side is named a helper the slide does not wake, or wakes late every time, where the machine gave
+/// the others their processors: where in at least half the slides the other seats were side by side
+/// together — at least S of them, or all of them where fewer remain ([`others_together`]) —, which a
+/// quiet machine gives at every slide but the odd one and a helper never woken does not change.
+/// Otherwise the run fails as "overloaded, or helpers woken late", with the tally and each slide's
+/// count, as the bound's own budget fails a run that no slide held. Neither is certain: past the
+/// plan's shadows (63 and 127 threads) the bar is S = 16 of the other T − 1 seats, which a loaded
+/// machine may still give, and a wake that loses a race and comes by a timeout looks like load on
+/// a quiet machine; the test does not measure the machine's load. Either way the run fails; only
+/// the diagnosis differs.
+fn within_the_chain_bound(what: &str, regions: usize, slide: impl FnMut() -> SlideReadings) {
+    within_the_chain_bound_in(what, regions, CHAIN_BUDGET, slide);
+}
+
+/// [`within_the_chain_bound`] over `budget` (the diagnosis's own tests take a short one).
+fn within_the_chain_bound_in(
+    what: &str,
+    regions: usize,
+    budget: Duration,
+    mut slide: impl FnMut() -> SlideReadings,
+) {
     let start = Instant::now();
     let mut within = None;
     let (mut held_at, mut held_slides, mut excused) = (None, 0, Vec::new());
     let mut seen: Vec<bool> = Vec::new();
+    // Each slide's seats side by side, its S and its T, for the diagnosis of a seat never seen.
+    let mut slides: Vec<(Vec<usize>, usize, usize)> = Vec::new();
     for attempt in 1.. {
         let reading = slide();
         let bound = run_chain_bound(&reading, regions);
         seen.resize(reading.threads, false);
-        for seat in seats_side_by_side(&reading, regions) {
+        let seats = seats_side_by_side(&reading, regions);
+        for &seat in &seats {
             seen[seat] = true;
         }
+        let away: Vec<usize> = (0..reading.threads)
+            .filter(|seat| !seats.contains(seat))
+            .collect();
+        slides.push((seats, sliders(&reading), reading.threads));
         eprintln!(
             "{what}, try {attempt}: run {} plan {} uncut {}, {} buffers, {} shadows ({} in a \
-             buffer), gaps {:?}, the busiest slid {}: {}",
+             buffer), gaps {:?}, the busiest slid {}: {}{}",
             reading.run_chain,
             reading.plan.chain,
             reading.plan.uncut,
@@ -744,7 +777,12 @@ fn within_the_chain_bound(what: &str, regions: usize, mut slide: impl FnMut() ->
             reading.buffered,
             gaps(&reading),
             reading.busiest,
-            describe(&reading, regions)
+            describe(&reading, regions),
+            if away.is_empty() || away.len() > 16 {
+                String::new()
+            } else {
+                format!(", away {away:?}")
+            }
         );
         if held(&reading, regions) {
             assert!(
@@ -763,7 +801,7 @@ fn within_the_chain_bound(what: &str, regions: usize, mut slide: impl FnMut() ->
             within.get_or_insert(attempt);
         }
         let every_seat = seen.iter().all(|&s| s);
-        let out = start.elapsed() >= CHAIN_BUDGET;
+        let out = start.elapsed() >= budget;
         if !(held_at.is_some() && every_seat) && !out {
             continue;
         }
@@ -775,7 +813,7 @@ fn within_the_chain_bound(what: &str, regions: usize, mut slide: impl FnMut() ->
             excused.len(),
             within.map_or("none".to_string(), |a| a.to_string()),
             if out {
-                format!(", the budget of {} s spent", CHAIN_BUDGET.as_secs())
+                format!(", the budget of {} s spent", budget.as_secs())
             } else {
                 String::new()
             }
@@ -785,18 +823,123 @@ fn within_the_chain_bound(what: &str, regions: usize, mut slide: impl FnMut() ->
             "{what}: no slide in {} s ({attempt} slides) ran its chain within n / {} + k + 64 = \
              {bound}, and none had its threads side by side — a pool short of buffers, or a \
              machine too busy for the test: {reading:?}",
-            CHAIN_BUDGET.as_secs(),
+            budget.as_secs(),
             reading.threads
         );
         let never: Vec<usize> = (0..seen.len()).filter(|&seat| !seen[seat]).collect();
+        let others = others_together(&slides, &never);
+        assert!(
+            never.is_empty() || 2 * others < attempt,
+            "{what}: the seats {never:?} were never side by side in {attempt} slides over {} s, \
+             while the other seats were side by side together in {others} of them — a helper the \
+             slide does not wake, or wakes late every time",
+            budget.as_secs()
+        );
         assert!(
             never.is_empty(),
-            "{what}: the seats {never:?} were never side by side in {attempt} slides over {} s — \
-             a helper the slide does not wake, or wakes late every time",
-            CHAIN_BUDGET.as_secs()
+            "{what}: overloaded, or helpers woken late: the seats {never:?} were never side by \
+             side in {attempt} slides over {} s, and the other seats were side by side together \
+             in only {others} of them, fewer than half (seats side by side a slide: {:?}) — a \
+             machine too busy for the test, or a wake that comes late (the tally above)",
+            budget.as_secs(),
+            slides
+                .iter()
+                .map(|(seats, ..)| seats.len())
+                .collect::<Vec<_>>()
         );
         return;
     }
+}
+
+/// The slides whose seats outside `never` were side by side together (slice WS-K88): at least S of
+/// them — the threads that can slide at once ([`sliders`]) —, or every one of them where fewer than
+/// S remain. A slide so had the threads the bound presumes, `never`'s seats apart.
+fn others_together(slides: &[(Vec<usize>, usize, usize)], never: &[usize]) -> usize {
+    slides
+        .iter()
+        .filter(|(seats, s, threads)| {
+            let others = seats.iter().filter(|seat| !never.contains(seat)).count();
+            others >= (*s).min(threads.saturating_sub(never.len())).max(1)
+        })
+        .count()
+}
+
+/// A slide of `threads` threads made up for the diagnosis's tests (slice WS-K88): every seat
+/// stepping every few regions but those of `away`, which miss the whole slide, the threads sliding
+/// alike, a run's chain within any bound.
+fn made_up(threads: usize, away: &[usize]) -> SlideReadings {
+    SlideReadings {
+        plan: PlanReadings {
+            chain: 257,
+            shadows: 16,
+            ..PlanReadings::default()
+        },
+        run_chain: 300,
+        buffers: threads,
+        threads,
+        stalls: (0..threads)
+            .map(|seat| (seat, if away.contains(&seat) { 4096 } else { 5 }))
+            .collect(),
+        rates: (0..threads)
+            .filter(|seat| !away.contains(seat))
+            .map(|seat| (seat, 1024, 1_000_000))
+            .collect(),
+        ..SlideReadings::default()
+    }
+}
+
+/// The panic message of `f`, which must panic.
+fn panic_of(f: impl FnOnce()) -> String {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).expect_err("a failure");
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_default()
+}
+
+/// Slice WS-K88: a seat never side by side is named a helper the slide does not wake where the
+/// other seats were side by side together in at least half the slides — a quiet machine and a
+/// helper never woken, at 4 threads and at 63, where 16 of the others are enough —, and the run
+/// fails as overloaded where they were not, as beside 128 busy processes on the administrator's
+/// Linux machine; a seat away at some slides only passes. Slides made up, a short budget.
+#[test]
+fn a_seat_never_side_by_side_is_a_missing_helper_only_where_the_others_were_together() {
+    let regions = 4096 + 64;
+    let budget = Duration::from_millis(300);
+    let pace = || std::thread::sleep(Duration::from_millis(25));
+    for threads in [4, 63] {
+        let what = panic_of(|| {
+            within_the_chain_bound_in("absent", regions, budget, || {
+                pace();
+                made_up(threads, &[3])
+            })
+        });
+        assert!(
+            what.contains("the seats [3] were never side by side")
+                && what.contains("a helper the slide does not wake"),
+            "{threads} threads: {what}"
+        );
+    }
+    let mut slide = 0;
+    let what = panic_of(|| {
+        within_the_chain_bound_in("overloaded", regions, budget, || {
+            pace();
+            slide += 1;
+            made_up(8, &[3, slide % 3, 4 + slide % 4])
+        })
+    });
+    assert!(
+        what.contains("overloaded, or helpers woken late: the seats [3] were never side by side")
+            && what.contains("a machine too busy for the test"),
+        "{what}"
+    );
+    let mut slide = 0;
+    within_the_chain_bound_in("now and then", regions, budget, || {
+        pace();
+        slide += 1;
+        made_up(4, if slide % 2 == 0 { &[] } else { &[3] })
+    });
 }
 
 /// A slide's threads side by side and its bound, for the readings.
@@ -827,6 +970,17 @@ fn describe(slide: &SlideReadings, regions: usize) -> String {
 /// one buffer at the same threads is read beside it: about n ÷ 2, the review's finding. Since
 /// slice WS-K84 the bound is held as [`within_the_chain_bound`] holds it: at a slide that had its
 /// threads side by side, measured, and some slide in [`CHAIN_BUDGET`] within it.
+///
+/// **What the high counts check, and what they do not** (slice WS-K88, from both x86-64 machines'
+/// readings): this slide's plan has 16 shadows, so at 63 and 127 threads S = min(T, shadows) = 16
+/// threads slide at once and the run's chain is the plan's, 257 regions, against bounds of 386 and
+/// 352 (n ÷ T + k + 64, which k + 64 = 320 floors). There they check that the run waits on nothing
+/// the plan does not — no wait of a run or of a buffer's reuse beyond the plan's chain, with T
+/// threads at the slide — and, by [`within_the_chain_bound`]'s every seat, that each of the T
+/// helpers is woken and steps at least every k ÷ 2 regions through the slide, though at most 16 have
+/// a shadow to slide. They do not check that threads past the plan's shadows shorten the chain:
+/// n ÷ T is below the plan's chain there, so a defect that left every thread past the sixteenth
+/// idle would pass the bound, though not the seats' check where the idle threads stop stepping.
 #[test]
 fn a_near_whole_slide_runs_its_chain_within_n_over_t_and_the_cap_with_a_buffer_a_thread() {
     let _alone = run_chain_alone();

@@ -67,8 +67,15 @@ def modules_of(tests: Path) -> list[str]:
 
 
 def start_of(tests: Path) -> str:
-    """The directory discover starts in, from the repository's root: ``tools/tests``."""
-    return Path(os.path.relpath(tests, REPO)).as_posix()
+    """The directory discover starts in, from the repository's root: ``tools/tests``; a directory
+    outside the checkout (the tool's own tests' temporary one) by its absolute path, since no
+    relative path leads from one drive to another on Windows (slice WS-K88: ``os.path.relpath``
+    raised there with the temporary directory on another drive than the checkout)."""
+    tests = Path(os.path.abspath(tests))
+    try:
+        return tests.relative_to(REPO).as_posix()
+    except ValueError:
+        return tests.as_posix()
 
 
 def command(module: str, tests: Path = TESTS) -> list[str]:

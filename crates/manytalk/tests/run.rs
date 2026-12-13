@@ -559,7 +559,10 @@ fn a_materialised_frames_stack_slots_keep_nothing_alive() {
 /// bounds loosely (400 ms: the tests run side by side; the 100 ms budget is the count-up's own) —,
 /// its placement `compact`; a debug binary whose budget ends before the knee's first step (the
 /// tests side by side, a busy machine) keeps D.6's count, placed `spread`, with no step; a ceiling
-/// too small for the copy beyond the cache counts no knee (D.6's count, `#memory`);
+/// too small for the copy beyond the cache counts no knee (D.6's count, `#memory`), V₀ fixed by the
+/// test knob `MANYTALK_COUNT_UP_BREAK_EVEN` so that the count-up reaches the knee's part whatever
+/// the machine's speed (slice WS-K88: a sweep left to a busy machine may find no break-even and end
+/// at `#noBreakEven` first, as D.4's order has it);
 /// `--gc-placement` moves the placement and `--gc-threads` replaces the count-up by the count,
 /// placed `spread`; under the reference executor with a Level 0 form nothing is counted and every
 /// copy is at one thread, the parallel executor counting up as the flag-off reference does.
@@ -572,12 +575,15 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
     let doit = "| r | RuntimeDiagnostics collectGarbage. r := RuntimeDiagnostics copyThreads. \
                 { r at: 1. r at: 2. r at: 3. r at: 4. r at: 5. (r at: 6) size. \
                 (r at: 6) isEmpty or: [ ((r at: 6) first at: 1) = 2 ]. r at: 7 }";
-    let run = |flags: &[&str], counted: bool| -> Vec<String> {
+    let run_with = |flags: &[&str], counted: bool, env: &[(&str, &str)]| -> Vec<String> {
         let mut command = common::manytalk_command();
         if counted {
             command.env_remove("MANYTALK_GC_THREADS");
         }
-        command.env_remove("MANYTALK_GC_PLACEMENT");
+        command
+            .env_remove("MANYTALK_GC_PLACEMENT")
+            .env_remove(mt_heap::count_up::BREAK_EVEN_KNOB)
+            .envs(env.iter().copied());
         let output = command
             .args(["run", "--image", image, "--eval", doit])
             .args(flags)
@@ -591,6 +597,7 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
             .trim_end_matches(')');
         inner.split_whitespace().map(str::to_string).collect()
     };
+    let run = |flags: &[&str], counted: bool| run_with(flags, counted, &[]);
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     for flags in [&[][..], &["--workers", "4"][..]] {
         let r = run(flags, true);
@@ -627,21 +634,31 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
     }
     // The integrator's ruling of 2026-11-13 (the review's M1): a ceiling of 32 MiB holds the
     // sweep's scratch but, on a machine whose copy beyond the cache needs more, not the knee's:
-    // no knee is counted, D.6's count placed `spread`, the reason kept, no step read.
+    // no knee is counted, D.6's count placed `spread`, the reason kept, no step read. Slice
+    // WS-K88: V₀ fixed by the test knob, the sweep not run, since D.4's order checks the knee's
+    // copy only after a sweep that found V₀ — at `opt-level` 1 beside the binary's other tests on
+    // the administrator's Windows machine no size gave two threads their 10 % (1 run in 3), and
+    // the count-up ended at `#noBreakEven` before the ceiling was looked at.
     let topology = mt_platform::topology();
     let plan = mt_heap::count_up::CountUpPlan {
         ceiling_bytes: 32 << 20,
         ..mt_heap::count_up::CountUpPlan::for_machine(15, topology.cache_bytes)
     };
     if !plan.knee_fits() {
-        let bounded = run(&["--heap-limit", "32M"], true);
+        let fixed = (4 * mt_heap::count_up::SWEEP_FIRST_WORDS).to_string();
+        let bounded = run_with(
+            &["--heap-limit", "32M"],
+            true,
+            &[(mt_heap::count_up::BREAK_EVEN_KNOB, &fixed)],
+        );
         assert_eq!(
             (
+                bounded[1].as_str(),
                 bounded[2].as_str(),
                 bounded[4].as_str(),
                 bounded[5].as_str()
             ),
-            ("#spread", "#memory", "0"),
+            (fixed.as_str(), "#spread", "#memory", "0"),
             "{bounded:?}"
         );
         println!("count-up under --heap-limit 32M: {bounded:?}");
