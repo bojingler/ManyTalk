@@ -5,11 +5,12 @@ otherwise forwards to its class's remoteForward:arguments:to:, without a Message
 doesNotUnderstand:. The fixture RemoteStandInFixture answers every forward with the read-only
 record { selector. arguments. standIn }; RemoteStandInUnroutedFixture defines no route. The tests
 check what a stand-in answers itself (class, isKindOf:, respondsTo:, the local printString, oid
-and timeline), what it forwards (an unknown selector with its arguments, perform:, instVarAt:,
-=, also inside Transaction atomic:), its identity by OID and timeline (==, hash, an IdentitySet),
-its crossing of an actor request, a future and a shared cell, the maker's refusals, that
-basicNew of a remote class makes an ordinary resident while the two kernel classes are abstract,
-and the copies (ADR-T01 D.11, the decisions T53 to T57; D174 (3) as amended): a stand-in's
+and timeline, the header queries basicIsInRegion and basicIsShared, false wherever it was made),
+what it forwards (an unknown selector with its arguments, perform:, instVarAt:, basicAt:,
+basicSize, =, also inside Transaction atomic:), its identity by OID and timeline (==, hash, an
+IdentitySet), its crossing of an actor request, a future and a shared cell, the maker's refusals,
+that basicNew of a remote class makes an ordinary resident while the two kernel classes are
+abstract, and the copies (ADR-T01 D.11, the decisions T53 to T57; D174 (3) as amended): a stand-in's
 deepCopy, level1Copy and a local deep copy meeting it go to its class's remoteCopyOf:mode:in: in
 modes #deep, #level1 and #inGraph, one copy per stand-in in a deep copy; an unrouted stand-in's
 copies signal RemoteRouteMissing; a DeepCopyRefused is answered by deepCopyIfRefused:'s block and
@@ -112,6 +113,24 @@ RemoteStandInTest >> testReflectionAndEqualityAreForwarded [
 	self assert: (equal at: 1) equals: #=.
 	self assert: ((equal at: 2) at: 1) == s.
 	self assert: ((s copy) at: 1) equals: #copy
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testTheHeaderQueriesAnswerFromTheStandInsHeader [
+	"basicIsInRegion and basicIsShared read the stand-in's own header (ADR-T01 D.3 as amended
+	2026-12-15): false, a stand-in being immutable, wherever it was made, a shared region's
+	allocation included, and nothing is forwarded; the slot accessors stay forwarded, as instVarAt:
+	is."
+	| s region made |
+	s := self standIn.
+	self assert: s basicIsInRegion == false.
+	self assert: s basicIsShared == false.
+	region := SharedRegion create.
+	made := region allocateDuring: [ self standIn ].
+	self assert: made basicIsInRegion == false.
+	self assert: made basicIsShared == false.
+	self assert: (s basicSize at: 1) equals: #basicSize.
+	self assert: ((s basicAt: 1) at: 1) equals: #basicAt:
 ]
 
 { #category : #tests }

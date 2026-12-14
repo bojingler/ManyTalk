@@ -166,6 +166,13 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   copies mutable objects of several homes consistently itself.
 ### Under the hood
 
+- **A stand-in answers Object's header queries itself** (the administrator's agreement of
+  2026-12-15; ADR-T01 D.3 amended): `basicIsInRegion` and `basicIsShared` join the stand-ins'
+  protocol, read from the stand-in's own header — false, a stand-in being immutable, wherever it
+  was made — instead of being forwarded to the home, which answered for its resident. The slot
+  accessors `basicAt:`, `basicAt:put:`, `basicSize` and `basicResize:` stay forwarded, as
+  `instVarAt:` is: they are the remote object's fields. `RemoteStandInTest` has a new test.
+
 - **Main's batch AT merged; deep copies defer stand-ins** (WS-K74 to WS-K78, version 0.8.1;
   D180; ADR-T01 D.11 amended): main's `deepCopy` is now one walk read in one moment
   (`DeepCopies`), inside one transaction once it reaches an object another execution may write,

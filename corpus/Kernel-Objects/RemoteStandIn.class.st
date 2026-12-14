@@ -14,15 +14,18 @@ big-endian unsigned Integer, modulo 2^30, the resident's too), class (the real c
 header, so that isKindOf:, isMemberOf: and respondsTo: answer truthfully), isNil, notNil, ifNil:,
 ifNotNil:, ifNil:ifNotNil:, isValue (false), isRemote (true), yourself, printOn:, printString,
 displayString and displayOn: (local: the class name and 'remote' with the OID in hex, so that the
-tools and the Transcript need no round trip), oid and timeline, and the copies of ADR-T01 D.11
+tools and the Transcript need no round trip), oid and timeline, Object's header queries
+basicIsInRegion and basicIsShared (from the stand-in's own header: false, a stand-in being
+immutable; ADR-T01 D.3 as amended 2026-12-15), and the copies of ADR-T01 D.11
 (the decisions T53 to T57): deepCopy, level1Copy, deepCopyIn: and deepCopyIfRefused:, which go to
 the stand-in's class as remoteCopyOf: aStandIn mode: aSymbol in: copies (RemoteObject class).
 deepCopy is a local copy with nothing remote left in it, made from one snapshot at the home;
 level1Copy copies the objects of the home and keeps every object outside it as a stand-in; a local
 deep copy that meets a stand-in (deepCopyIn:, once its walk is complete: RemoteDeepCopies) copies a
 deeply immutable remote object in and is refused for a mutable one (DeepCopyRefused), since its one
-pass would read each stand-in at its own revision. Every other message — perform:,
-instVarAt:, = and copy among them — goes to the stand-in's class as remoteForward: aSelector
+pass would read each stand-in at its own revision. Every other message — perform:, instVarAt:,
+the slot accessors basicAt:, basicAt:put:, basicSize and basicResize: (the remote object's fields,
+as instVarAt:'s), = and copy among them — goes to the stand-in's class as remoteForward: aSelector
 arguments: anArray to: aStandIn (RemoteObject class), with no Message and no doesNotUnderstand:.
 Inlined control (ifTrue: and its kin with literal blocks) never sends, so a remote Boolean is
 resolved first."
@@ -75,6 +78,27 @@ RemoteStandIn >> identityHash [
 RemoteStandIn >> class [
 	"The remote object's own class, from the header (ADR-T01 D.3)."
 	<primitive: #objectClass>
+	self primitiveFailed
+]
+
+{ #category : #reflection }
+RemoteStandIn >> basicIsInRegion [
+	"Object's header query, answered from my own header and never asked of the home (ADR-T01
+	D.3 as amended 2026-12-15): a stand-in is immutable (tag 1), no identity object of a region,
+	so false wherever it was made — a deep copy that is no TESSERA copy would answer it as itself,
+	as it answers a value. The resident it names lives in its home's region, which is the home's
+	to know."
+	<primitive: #objectIsInRegion>
+	self primitiveFailed
+]
+
+{ #category : #reflection }
+RemoteStandIn >> basicIsShared [
+	"Object's header query, answered from my own header and never asked of the home (ADR-T01
+	D.3 as amended 2026-12-15): no execution writes a stand-in, which is immutable, so false
+	wherever it was made, a shared region's allocation included; copy and deepCopy never ask it
+	of a stand-in, which copies itself through its class's route."
+	<primitive: #objectIsShared>
 	self primitiveFailed
 ]
 

@@ -302,6 +302,17 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    tessera-hood-copy):* `deepCopy`, `level1Copy`, `deepCopyIn:` and `deepCopyIfRefused:` are the
    protocol's own and no longer answer the stand-in itself: they go to the class side's
    `remoteCopyOf:mode:in:` (D.11), as a forward goes to `remoteForward:arguments:to:`.
+   *Amended 2026-12-15 (the administrator's agreement; the question left for TM8 on 2026-12-09):*
+   `Object`'s header queries `basicIsInRegion` and `basicIsShared` (D178, D180) are the
+   protocol's own, with `Object`'s primitives `objectIsInRegion` and `objectIsShared`, so that
+   they describe the stand-in, as `class` and `identityHash` do, from its own header: false, a
+   stand-in being immutable (tag 1), wherever it was made. Forwarded, they had answered for the
+   resident at its home, an object of the home's region, at the cost of a round trip, and no
+   answer at all while the home could not be reached. No kernel path sends them to a stand-in
+   (`IdentityObject`'s `copy` and the deep copy ask their own receiver, and a stand-in copies
+   through its class's route); a tool or an application's own copy may. The slot accessors
+   `basicAt:`, `basicAt:put:`, `basicSize` and `basicResize:` stay forwarded, as `instVarAt:`
+   is: they read and change the remote object's fields, which only its home holds.
 4. **Identity.** Two stand-ins of one OID are `==` (the `identityEqual` primitive compares their
    OIDs when both have the bit; equal words stay true on the fast path), and their identity hash
    is the OID's, as their resident's is (B.4). A stand-in of the home's own resident that arrives
