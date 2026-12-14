@@ -388,8 +388,9 @@ fn a_seed_of_the_transcript_service_tests_costs_the_same_however_many_ran_before
 
 /// ADR-T01 F row H5: every `manytalk test` run grants the image a scratch data directory of its
 /// own, in the system's temporary directory, and removes it with its files when the run ends —
-/// also when a reader of its output that went away ends it early. The temporary directory is the
-/// test's own here, so that what the run leaves there shows.
+/// also when a reader of its output that went away ends it early; under `--jobs` each session side
+/// by side has one of its own (slice WS-K86's children). The temporary directory is the test's own
+/// here, so that what the run leaves there shows.
 #[test]
 fn a_runs_scratch_data_directory_is_granted_and_removed_at_its_end() {
     let Some(image) = kernel("scratch-data") else {
@@ -397,7 +398,7 @@ fn a_runs_scratch_data_directory_is_granted_and_removed_at_its_end() {
     };
     let temporary = image.parent().unwrap().join("tmp");
     std::fs::create_dir_all(&temporary).unwrap();
-    for executor in [&[][..], &["--parallel"][..]] {
+    for executor in [&[][..], &["--parallel"][..], &["--jobs", "2"][..]] {
         let output = common::manytalk_command()
             .args(
                 [

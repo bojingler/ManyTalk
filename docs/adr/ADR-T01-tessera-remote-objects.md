@@ -1907,7 +1907,14 @@ and stays on the branch until the merge (T29).
   between them as well; a directory per test would need the grant changed between tests, and would
   still be shared by a test's own seeds. So a test names files of its own and removes them —
   `SystemDataTest` works in a directory named after each test and deletes its files before and
-  after — and the run's end removes the whole, whatever a failed test left.
+  after — and the run's end removes the whole, whatever a failed test left. *Amended 2026-12-15
+  (the merge of main d69daec8):* a run is no longer one session. A session the runner opens afresh
+  after a test that left something running (slice WS-K77's `Runner::renew`) is granted the run's
+  directory as the one it replaces was; under `manytalk test --jobs N` (WS-K86) each child, a
+  process with a session of its own, makes a directory of its own, removed at its end, also when
+  its parent's end ends it, so that sessions side by side never meet in a test's files. Before,
+  both sessions had none, and every `data*` primitive failed there (`DATA_NOT_GRANTED`); the
+  scratch directory's test of `crates/manytalk/tests/test_cmd.rs` runs `--jobs 2` too.
 - **The path** (`mt_net::data::DataPath`): `/` between one and four names of one to 128 bytes of
   `[A-Za-z0-9._-]`, never `.` or `..`; the empty path is the directory itself, which a listing
   alone takes. On Windows a name whose part before its first `.` is a device name is refused too

@@ -73,7 +73,10 @@
 //! ([`crate::host::ScratchData`]), granted to the image as `run --data-dir` grants one, and removed
 //! with its files when the run ends — also when a reader of the run's output that went away ends
 //! the process early (slice WS-K7's hook). The run's tests and seeds share it, as they share the
-//! session and the image's other state: a test names its own files and removes them.
+//! session and the image's other state: a test names its own files and removes them. A session
+//! the runner opens afresh (`Runner::renew`, slice WS-K77) is granted the same directory; under
+//! `--jobs` each child has one of its own ([`jobs`]), so that sessions side by side never meet in a
+//! test's files.
 //!
 //! Under either form of the Level 0 flag the runner starts the predictor afresh before each
 //! test's seed (ADR-028 J.4 item 3, R.1; slice WS-L2.3): its lessons last until their method
@@ -2177,6 +2180,10 @@ impl Runner<'_> {
         self.transcript
             .append(&mut self.session.reports.transcript.borrow_mut());
         let fresh = Session::open_with(self.image, false, &options).map_err(|e| e.to_string())?;
+        // ADR-T01 F row H5 (on the branch TESSERA): the fresh session is granted the run's scratch
+        // data directory, as the one it replaces was; the files the run's tests left stay there.
+        let data_root = self.session.settings.data_root.borrow().clone();
+        *fresh.settings.data_root.borrow_mut() = data_root;
         drop(std::mem::replace(&mut self.session, fresh));
         self.idle_since = self.session.interp.ledger.next_actor_serial();
         self.outliving.clear();

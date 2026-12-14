@@ -934,7 +934,10 @@ grants the image a scratch data directory of its own, as `run --data-dir` grants
 temporary directory (`TMPDIR` on Unix, `TEMP` on Windows), made owner-only when the run starts and
 removed with its files when it ends, also when a reader of its output that went away ends it early
 (exit 141); a run stopped by a signal leaves it behind. The run's tests and seeds share it, as they
-share the session, so a test names files of its own and removes them (`SystemDataTest`). Every
+share the session, so a test names files of its own and removes them (`SystemDataTest`); a session
+the run opens afresh after a test (the fresh sessions below) is granted the same directory, and
+under `--jobs` each session side by side has one of its own, removed when that session's process
+ends, also when its parent's end ends it. Every
 failure message names its seed; a deadlock is an `error`; an unhandled `TestSkipped` (`TestCase >> skip:`)
 is `skipped` with its reason; a test stopped by its budget is an `error` naming the budget. After
 each test the `Transcript` service is drained, and what the test began is cancelled: its process

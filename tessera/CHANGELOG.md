@@ -168,6 +168,13 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   copies mutable objects of several homes consistently itself.
 ### Under the hood
 
+- **Main's batches AV and AW merged; the test run's data directory reaches every session**
+  (WS-K80W, WS-K84 to WS-K88, D186 to D188; ADR-T01's notes of slice tessera-hood-data amended):
+  `manytalk test` opens a session afresh after a test that left something running (WS-K77) and,
+  under main's new `--jobs N`, runs sessions side by side in processes of their own (WS-K86).
+  The scratch data directory each run grants (H5) now reaches both: a renewed session keeps the
+  run's, and each `--jobs` session makes one of its own. `scripts/check.sh` takes main's lanes
+  and tail (WS-K85) with TESSERA's tools' tests and plugin check (T36) in them.
 - **A stand-in answers Object's header queries itself** (the administrator's agreement of
   2026-12-15; ADR-T01 D.3 amended): `basicIsInRegion` and `basicIsShared` join the stand-ins'
   protocol, read from the stand-in's own header — false, a stand-in being immutable, wherever it

@@ -679,6 +679,18 @@ pub(super) fn child(args: &TestArgs, shard: u32) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // ADR-T01 F row H5 (on the branch TESSERA): a scratch data directory of the child's own, as a
+    // run of one job has one, so that sessions side by side never meet in a test's files; made
+    // before the session so that it is removed after it, and removed too when the parent's end
+    // ends the child below, which skips every guard's drop.
+    let scratch = match crate::host::ScratchData::create() {
+        Ok(scratch) => scratch,
+        Err(message) => {
+            errln!("manytalk test: {message}");
+            return ExitCode::from(1);
+        }
+    };
+    let scratch_path = scratch.path().to_path_buf();
     // Its parent's end — standard input's end — ends it: no session outlives its run.
     let _ = std::thread::Builder::new()
         .name("test-share-parent".to_string())
@@ -694,6 +706,7 @@ pub(super) fn child(args: &TestArgs, shard: u32) -> ExitCode {
                     Err(_) => break,
                 }
             }
+            let _ = std::fs::remove_dir_all(&scratch_path);
             std::process::exit(1);
         });
     let session = match Session::open_with(&image, false, &args.runtime) {
@@ -703,6 +716,7 @@ pub(super) fn child(args: &TestArgs, shard: u32) -> ExitCode {
             return error.exit_code();
         }
     };
+    *session.settings.data_root.borrow_mut() = Some(scratch.path().to_path_buf());
     // The image is opened by its path: one replaced since the parent selected the tests could
     // hold other classes at the start line's indices, whose methods would run under the parent's
     // names. Every class must be the one the parent named (the review of 70773fe4).
