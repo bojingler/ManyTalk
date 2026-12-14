@@ -1066,7 +1066,9 @@ estimate; F.1).
   WS-RC0 and WS-Z3a runs first), after every
   collection in the tests and under stress: every header valid, every reference slot at an object's
   first word below the top of the active semispace (and the young zone's), the chunk table covering
-  the carved words; before the slide, every reference of a marked object marked.
+  the carved words; before the slide, every reference of a marked object marked. (*Amended
+  2026-12-11 by slice WS-K87*: the same checks, the objects walked twice and the slots'
+  walk spread over the collection's threads; the amendment at the end.)
 - *The roots' records* of A.5, compared at every compaction in every build, and the third visit in
   the test builds.
 - *A bounded model check* of the slides' waits (`stateright`, `compact_model.rs` beside
@@ -3912,3 +3914,21 @@ JIT holds no oop. Slice J1c runs the compaction's checks with the JIT on as a ga
 verifier after every compaction —, and the exit stress runs under GC stress with the frozen code
 region off, where methods move under the code table, both paired with the reference executor's
 outcomes.
+
+## Amendment (slice WS-K87: E.4's heap verifier cheaper, the same checks, 2026-12-11)
+
+E.4's heap verifier (`SharedHeap::verify_heap`) checks what it checked, after the same collections,
+at less cost (WS-PF3 found the verifiers at 28 to 29 % of the verifying forms' processor time,
+serially inside the stop). It walks the objects twice: the first walk checks every header and notes
+the first words, as before; the second reads each object's shape again and checks its slots, where
+a list of every object's shape, kept between the two, cost about a tenth of its time. The region's
+top is read once. The second walk — the frozen region's slots, then the active semispace's — runs
+in parts of 32 768 words, each the objects whose first words lie in it, offered to the collection's
+other threads through the heap's job slot as the copy's job is (ADR-032 B.1, B.3; ADR-033's notes of
+the slice); the first fault of the first part that has one is the fault reported, the one a walk in
+order meets. The walk of the region gains one check, which the parts need: a region object that ends
+past the region's top is a fault ("in the frozen region ends past its top"), where the slots' walk
+read past it before. The slice's review added the test of that order over two parts
+(`of_two_bad_references_in_two_parts_the_verifier_names_the_lower`: a bad reference in an object of
+the first part and one in the last, the lower named) and of the aggregation itself
+(`counted_in_order`); the timed readings of the verifying forms are RESULTS.md's "WS-K87".

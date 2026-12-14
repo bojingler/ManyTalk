@@ -3,9 +3,12 @@
 # `+crt-static` links the C runtime into `manytalk.exe`, so the archive runs on a Windows 11
 # without the Visual C++ Redistributable; `/STACK:8388608` gives the main thread — the reference
 # executor's worker 0, `build`, `verify` and `lint` — the 8 MiB macOS gives it, where the MSVC
-# linker's default is 1 MiB; `+lse` (ARM64 only) compiles the workspace's atomics to the ARMv8.1
-# instructions the macOS suites run, which every processor Windows 11 supports has. Cargo ignores
-# these tables when `RUSTFLAGS` is set.
+# linker's default is 1 MiB; `+lse` (ARM64 only) compiles the atomics in the workspace's code — the
+# standard library's generic and inline ones at its call sites among them — to the ARMv8.1
+# instructions the macOS suites run, which every processor Windows 11 supports has; the standard
+# library's own functions keep the target's baseline, with the release profile's thin LTO or
+# without (D187; ADR-024's amendment of 2026-12-11). Cargo ignores these tables when `RUSTFLAGS`
+# is set.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/STACK:8388608"]
 

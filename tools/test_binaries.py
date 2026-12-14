@@ -38,6 +38,13 @@ This tool runs **the same executables with the same arguments**, several at once
   the Windows timer's under 5 s — run one at a time with nothing else beside them, as ``cargo test``
   ran every binary: ``--select solo`` (check.sh's quiet tail, after its lanes), ``--select shared``
   every other (lane T), ``all`` (the default) the shared first, then the solo ones alone.
+- **Split** (``SHARED_TESTS``, slice WS-K85): the tests of a binary in ``SOLO`` that time nothing —
+  the executor's collector-stress tests, 153 s of its 227 s on a debug build, under hang guards of
+  120 and 300 s alone — run among the shared binaries as a part of their own (``--exact`` and their
+  names, keyed ``…#shared``), the binary's other tests alone (``--exact`` and a ``--skip`` for each
+  of them, keyed as the binary): each test in exactly one part. A named test that no longer runs (a
+  rename) fails the shared part, so that the list stays the tests' names. With ``-- ARGS`` the
+  binary runs whole, alone.
 - **Output**: each binary's standard output and error into a log of its own (``--logs``), printed
   whole when the binary ends, under cargo's own ``Running`` line, so that the check's log names
   every binary and every test and no two binaries' lines interleave; then a summary in cargo's
@@ -70,7 +77,7 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
@@ -88,6 +95,18 @@ SOLO = frozenset({
     "mt-net/test/sync_net", "mt-heap/test/properties", "mt-heap/lib/mt_heap", "mt-sched/lib/mt_sched",
     "mt-platform/lib/mt_platform",
 })
+# The tests of a binary in SOLO that time nothing, run among the shared binaries (module
+# documentation, "Split"), by the binary's key: libtest's exact names.
+SHARED_TESTS = {
+    "mt-interp/test/executor": (
+        "a_lease_granted_to_a_spawned_process_survives_collector_stress",
+        "a_lent_range_survives_collector_stress",
+        "a_shared_storage_lent_exclusively_survives_collector_stress",
+        "borrows_hand_storage_over_between_workers_under_collector_stress",
+        "invocations_run_on_their_drivers_worker_under_collector_stress",
+        "the_symbol_table_grows_under_concurrent_interning_and_collector_stress",
+    ),
+}
 # The order cargo runs its binaries in: the libraries' unit tests, the binaries', the integration
 # tests, then any other test target (cargo sorts its units by package, then target kind and name).
 KIND_ORDER = {"lib": 0, "proc-macro": 0, "bin": 1, "test": 2, "bench": 3, "example": 4}
@@ -106,12 +125,34 @@ class Binary:
     manifest_path: str
     executable: str
     profile: str = "debug"
+    # A part of a split binary (``SHARED_TESTS``): "shared", its named tests among the shared
+    # binaries, or "solo", the rest alone; "" the whole binary.
+    part: str = ""
+    names: tuple[str, ...] = ()
 
     @property
-    def key(self) -> str:
+    def whole_key(self) -> str:
         """The binary's name across builds (its executable's hash changes): ``package/kind/name``,
         ``@release`` after it for a test built without debug assertions (``cargo test --release``)."""
         return f"{self.package}/{self.kind}/{self.name}" + ("" if self.profile == "debug" else f"@{self.profile}")
+
+    @property
+    def key(self) -> str:
+        """The whole key, ``#shared`` after it for a split binary's shared part."""
+        return self.whole_key + ("#shared" if self.part == "shared" else "")
+
+    @property
+    def solo(self) -> bool:
+        """Whether it runs alone: a binary in ``SOLO``, unless its shared part."""
+        return self.whole_key in SOLO and self.part != "shared"
+
+    def part_args(self) -> list[str]:
+        """The arguments that select the part's tests (none for a whole binary)."""
+        if self.part == "shared":
+            return ["--exact", *self.names]
+        if self.part == "solo":
+            return ["--exact", *(arg for name in self.names for arg in ("--skip", name))]
+        return []
 
     @property
     def package_dir(self) -> Path:
@@ -123,16 +164,38 @@ class Binary:
             source = Path(self.src_path).relative_to(self.package_dir).as_posix()
         except ValueError:
             source = Path(self.src_path).as_posix()
-        return f"unittests {source}" if self.kind in ("lib", "proc-macro", "bin") else source
+        label = f"unittests {source}" if self.kind in ("lib", "proc-macro", "bin") else source
+        if self.part == "shared":
+            return f"{label} ({len(self.names)} tests beside the others)"
+        if self.part == "solo":
+            return f"{label} (the rest, alone)"
+        return label
 
     def rerun(self) -> str:
-        """The cargo line that runs this binary alone."""
+        """The cargo line that runs this binary, or this part of it, alone."""
         selector = {"lib": "--lib", "proc-macro": "--lib"}.get(self.kind, f"--{self.kind} {self.name}")
         release = "" if self.profile == "debug" else " --release"
-        return f"cargo test{release} -p {self.package} {selector}"
+        part = f" -- {' '.join(self.part_args())}" if self.part else ""
+        return f"cargo test{release} -p {self.package} {selector}{part}"
 
     def order(self) -> tuple:
-        return (self.package, KIND_ORDER.get(self.kind, 9), self.name, self.profile)
+        return (self.package, KIND_ORDER.get(self.kind, 9), self.name, self.profile, self.part != "shared")
+
+
+def split(binaries: list[Binary], args: list[str]) -> list[Binary]:
+    """Each binary of ``SHARED_TESTS`` as its two parts, the shared one first (module
+    documentation, "Split"); with ``args``, every binary whole."""
+    if args:
+        return list(binaries)
+    out = []
+    for b in binaries:
+        names = SHARED_TESTS.get(b.whole_key)
+        if names and b.whole_key in SOLO:
+            out.append(replace(b, part="shared", names=names))
+            out.append(replace(b, part="solo", names=names))
+        else:
+            out.append(b)
+    return out
 
 
 def binaries_of(messages: str) -> list[Binary]:
@@ -296,6 +359,7 @@ class Runner:
     def _run(self, b: Binary, args: list[str], log_path: Path) -> None:
         started = time.monotonic()
         peak = None
+        args = [*args, *b.part_args()]
         with open(log_path, "wb") as log:
             try:
                 if proctree.WINDOWS:
@@ -322,7 +386,13 @@ class Runner:
                 status = 127
         seconds = time.monotonic() - started
         text = log_path.read_text(encoding="utf-8", errors="replace")
-        outcome = Outcome(b, status, seconds, peak, log_path, counts_of(text), text)
+        counts = counts_of(text)
+        if b.part == "shared" and status == 0 and (counts is None or sum(counts[:3]) != len(b.names)):
+            ran = 0 if counts is None else sum(counts[:3])
+            text += (f"test_binaries: {b.key} ran {ran} of its {len(b.names)} named tests: a test of SHARED_TESTS "
+                     f"was renamed or removed (it runs alone with the rest); name the binary's tests again\n")
+            status = 1
+        outcome = Outcome(b, status, seconds, peak, log_path, counts, text)
         with self.lock:
             self.procs.pop(b.key, None)
             self.finished.append(outcome)
@@ -368,11 +438,12 @@ def show(path: str, root: Path) -> str:
 
 
 def selected(binaries: list[Binary], select: str) -> list[Binary]:
-    """``all``, ``shared`` (every binary not in ``SOLO``) or ``solo`` (those in it)."""
+    """``all``, ``shared`` (every binary not in ``SOLO``, and a split binary's shared part) or
+    ``solo`` (the others)."""
     if select == "shared":
-        return [b for b in binaries if b.key not in SOLO]
+        return [b for b in binaries if not b.solo]
     if select == "solo":
-        return [b for b in binaries if b.key in SOLO]
+        return [b for b in binaries if b.solo]
     return list(binaries)
 
 
@@ -380,8 +451,8 @@ def run(binaries: list[Binary], args: list[str], *, budget: float, jobs: int, un
         logs: Path, out=sys.stdout, known: dict | None = None) -> int:
     """Runs ``binaries``: those not in ``SOLO`` side by side, then those in it one at a time, alone."""
     record = load_record(record_path)
-    shared = [b for b in binaries if b.key not in SOLO]
-    solo = [b for b in binaries if b.key in SOLO]
+    shared = [b for b in binaries if not b.solo]
+    solo = [b for b in binaries if b.solo]
     order = plan(shared, record if known is None else known, budget=budget, jobs=jobs, unknown=unknown)
     alone = plan(solo, record if known is None else known, budget=budget, jobs=1, unknown=unknown)
     order.binaries.extend(alone.binaries)
@@ -412,9 +483,9 @@ def run(binaries: list[Binary], args: list[str], *, budget: float, jobs: int, un
                     outcomes[outcome.binary.key] = outcome
                     report(outcome, root, out)
             for b in list(waiting):
-                if b.key in SOLO and (running or any(w.key not in SOLO for w in waiting)):
+                if b.solo and (running or any(not w.solo for w in waiting)):
                     break
-                if running and any(r.key in SOLO for r in running):
+                if running and any(r.solo for r in running):
                     break
                 if fits(order, running, b):
                     waiting.remove(b)
@@ -534,8 +605,8 @@ def main(argv: list[str] | None = None) -> int:
     if not binaries:
         print(f"test_binaries: {options.messages} names no test executable", file=sys.stderr)
         return 2
-    binaries = selected(binaries, options.select)
     args = options.args[1:] if options.args[:1] == ["--"] else options.args
+    binaries = selected(split(binaries, args), options.select)
     if options.what == "list":
         order = plan(binaries, known, budget=budget, jobs=jobs, unknown=unknown)
         for b in order.binaries:

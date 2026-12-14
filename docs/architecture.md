@@ -314,7 +314,9 @@ See: ADR-036 C.3, B.7; WS-J2a.
   executable, after the test of the process's Arbitrary Code Guard. Since WS-K80 the section is
   reserved at the limit's size and committed as the region grows (`VirtualAlloc` on both views),
   so that its commit charge is the region's size; the limit stays below 4 GiB there (the unwind
-  table's 32-bit offsets). Compiled and reviewed, not yet run on Windows.
+  table's 32-bit offsets). Run on Windows since WS-K80W: a page committed through one view is
+  committed in the other, and a growth is charged to the system's commit charge by its size, not
+  to the process's private bytes.
 - Compiled code reaches a space's words below the reservation's own bump pointer, as the views
   do.
 - The region registers its unwind data — the trampolines' frames, compiled code at the entry's
@@ -558,7 +560,8 @@ Evidence).
   its first use after a flush.
 - The heap's header and slot accessors that a shared read crosses crates for are `#[inline]`
   (ADR-019 D.9 "Inlining"), so the barrier's and the bytecodes' code reads the heap without a
-  call, as thin LTO would have it; the release profile keeps `lto = false`.
+  call, as thin LTO would have it; since the administrator's decision D187 the release profile
+  builds with thin LTO as well (ADR-027's amendment "Thin LTO measured again (D187)").
 - A subdivision with a live range grant is decided per access. That decision reads the grant
   table's range index — the range parts of the live grants per target identity hash, ordered by
   first slot, apart from a region's subtree grants — and finds the grants over the slots it
@@ -1082,7 +1085,9 @@ removed at an install since — covers the copy's shortfall in B.2's test (G.7, 
   the checks (`MANYTALK_FROZEN_REFORM`);
 - the test build `frozen-verify` runs its verifier — a write guard in every physical store, the
   region against its load's or its last re-form's snapshot, the outward list's exactness, the
-  symbol table's count — and seeded defects of the region and of the re-form;
+  symbol table's count — and seeded defects of the region and of the re-form; since WS-K87 its
+  bitmaps are kept with the snapshot, and both verifiers' scans are spread over the collection's
+  threads through the heap's job slot (the stopped workers and the woken copy threads);
 - as a gate (WS-FC4), `scripts/check.sh`'s verifying binary runs the image suite under GC stress
   with the region formed, and the release gate's step 1d at the machine's counts;
 - the serial oracles know the region: `Copier` (`copier-oracle`) and the layout oracle

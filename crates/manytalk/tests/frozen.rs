@@ -27,6 +27,9 @@ fn kernel(name: &str) -> Option<PathBuf> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let image = dir.join("kernel.mtimage");
+    if common::kernel_from_check(&image) {
+        return Some(image);
+    }
     let built = common::manytalk_command()
         .args([
             "build",
@@ -71,6 +74,55 @@ fn run(image: &Path, doit: &str, args: &[&str], env: &[(&str, &str)]) -> (bool, 
         String::from_utf8_lossy(&out.stdout).into_owned(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
     )
+}
+
+/// [`run`] held to `limit`: a run still going then is killed and fails the test as hung (slice
+/// WS-K88: a seeded defect's run hung on Linux).
+#[cfg(feature = "frozen-verify")]
+fn run_within(
+    image: &Path,
+    doit: &str,
+    args: &[&str],
+    env: &[(&str, &str)],
+    limit: std::time::Duration,
+) -> (bool, String, String) {
+    use std::io::Read;
+    let mut command = common::manytalk_command();
+    command
+        .args(["run", "--image", image.to_str().unwrap()])
+        .args(args)
+        .args(["--eval", doit])
+        .env_remove("MANYTALK_GC_FROZEN_CODE")
+        .envs(env.iter().copied())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().expect("the manytalk binary runs");
+    let read = |mut pipe: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = pipe.read_to_end(&mut bytes);
+            String::from_utf8_lossy(&bytes).into_owned()
+        })
+    };
+    let out = read(Box::new(child.stdout.take().unwrap()));
+    let err = read(Box::new(child.stderr.take().unwrap()));
+    let deadline = std::time::Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "{args:?} {env:?}: still running after {} s, killed (a hang): {}",
+                limit.as_secs(),
+                err.join().unwrap()
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    (status.success(), out.join().unwrap(), err.join().unwrap())
 }
 
 /// The region's record, `RuntimeDiagnostics frozenCode`, as the doit printed it:
@@ -500,6 +552,142 @@ fn every_seeded_defect_is_caught_by_its_verifier() {
             "the defect {defect} caught by another check: {err}"
         );
     }
+}
+
+/// Slice WS-K87 (the test build `frozen-verify`): the region verifier keeps its bitmaps from one
+/// collection to the next, built again only after a re-take of its snapshot or when the lists
+/// they were built from change. A corruption made after they were built, at the first check that
+/// finds them so, is caught by the region verifier at that check: a region word no list names
+/// changed (`cached-word`), an object's header changed, a shape the kept bits no longer match
+/// (`cached-header`), and an outward slot dropped from the list without a re-take
+/// (`cached-outward`: the bits built again, then the slot's word against the snapshot, or the
+/// list's exactness where the word is still the snapshot's).
+#[cfg(feature = "frozen-verify")]
+#[test]
+fn a_corruption_made_after_the_region_verifiers_bits_were_kept_is_caught() {
+    let Some(image) = kernel("cached-defects") else {
+        return;
+    };
+    // Two requested collections at least: the first check builds the bits, the next finds them.
+    let doit = "RuntimeDiagnostics collectGarbage. RuntimeDiagnostics collectGarbage. 3 + 4";
+    for (defect, caught) in [
+        ("cached-word", &["at the load"][..]),
+        ("cached-header", &["at the load"][..]),
+        (
+            "cached-outward",
+            &[
+                "at the load",
+                "refers out of the region and is no outward slot",
+            ][..],
+        ),
+    ] {
+        let (ok, out, err) = run(
+            &image,
+            doit,
+            &["--gc-frozen-code", "on"],
+            &[("MANYTALK_FROZEN_DEFECT", defect)],
+        );
+        assert!(!ok, "the defect {defect} went unnoticed: {out}{err}");
+        assert!(
+            err.contains("frozen-verify (ADR-033 stage C, G.8) after ")
+                && caught.iter().any(|c| err.contains(c)),
+            "the defect {defect} caught by another check: {err}"
+        );
+    }
+    // And without a defect the same doit passes, the region checked after each collection.
+    let (ok, out, err) = run(&image, doit, &["--gc-frozen-code", "on"], &[]);
+    assert!(ok && out.contains('7'), "{out}{err}");
+}
+
+/// The review of slice WS-K87 (D187: the same first fault): a word changed in the first part of the
+/// region verifier's comparison and one in its last, the parts spread over the collection's threads
+/// (four workers stopped beside the leader, the copy threads woken for the round), and the fault
+/// named is the lower word's, as WS-FC4's loop over every word in order named it; and an object's
+/// header put into the outward list, where the comparison would let it change, is named when the
+/// bits are built again from the list. Since slice WS-K88 each fault, a panic of the stop's leader
+/// with the other workers stopped, ends the process at once with the stop named (`mt_heap`'s
+/// `handshake::or_abort_in_stop`), under the JIT and without it: the process hung on Linux (the
+/// leader unwound, the session's drop joined workers waiting for the round's release) and aborted
+/// where the JIT compiles only because the doit's collection was a JIT helper's send, which cannot
+/// unwind; each run is held to a minute, so that a hang fails the test instead of the lane.
+#[cfg(feature = "frozen-verify")]
+#[test]
+fn of_two_faults_in_two_parts_the_lower_is_named_and_a_listed_header_is_caught() {
+    let Some(image) = kernel("cached-parts") else {
+        return;
+    };
+    let doit = "RuntimeDiagnostics collectGarbage. RuntimeDiagnostics collectGarbage. 3 + 4";
+    for jit in ["on", "off"] {
+        let parallel = [
+            "--gc-frozen-code",
+            "on",
+            "--parallel",
+            "--workers",
+            "4",
+            "--jit",
+            jit,
+        ];
+        let defect = |name| {
+            let (ok, out, err) = run_within(
+                &image,
+                doit,
+                &parallel,
+                &[("MANYTALK_FROZEN_DEFECT", name)],
+                std::time::Duration::from_secs(60),
+            );
+            // The stop's line names the stop, the workers it held and the verifier's fault.
+            let line = err
+                .lines()
+                .find(|l| l.starts_with("mt-heap: worker "))
+                .unwrap_or_else(|| panic!("--jit {jit}, {name}: no stop's abort: {err}"));
+            assert!(
+                line.contains(" panicked inside a collection's round, ")
+                    && line.contains(" other workers stopped: ")
+                    && line.contains("frozen-verify (ADR-033 stage C, G.8) after ")
+                    && line.contains("so the process aborts")
+                    && !err.contains("panic in a function that cannot unwind"),
+                "--jit {jit}, {name}: not the stop's abort: {err}"
+            );
+            (ok, out, err)
+        };
+        two_faults(&image, doit, &parallel, defect);
+    }
+}
+
+/// [`of_two_faults_in_two_parts_the_lower_is_named_and_a_listed_header_is_caught`]'s checks under
+/// the options `parallel`, `defect` the run of a seeded defect.
+#[cfg(feature = "frozen-verify")]
+fn two_faults(
+    image: &Path,
+    doit: &str,
+    parallel: &[&str],
+    defect: impl Fn(&'static str) -> (bool, String, String),
+) {
+    let (ok, out, err) = defect("cached-two-parts");
+    assert!(!ok, "the defect went unnoticed: {out}{err}");
+    let words = err
+        .lines()
+        .find_map(|l| l.strip_prefix("frozen-verify: cached-two-parts changed words "))
+        .unwrap_or_else(|| panic!("the defect's words: {err}"));
+    let (low, high) = words.split_once(" and ").expect("two words");
+    let (low, high): (u64, u64) = (low.parse().unwrap(), high.parse().unwrap());
+    assert!(low + (1 << 15) <= high, "{low} {high}");
+    assert!(
+        err.contains("frozen-verify (ADR-033 stage C, G.8) after ")
+            && err.contains(&format!(": word {low} is "))
+            && !err.contains(&format!("word {high} is ")),
+        "not the lower word named: {err}"
+    );
+    let (ok, out, err) = defect("cached-header-outward");
+    assert!(!ok, "the defect went unnoticed: {out}{err}");
+    assert!(
+        err.contains("frozen-verify (ADR-033 stage C, G.8) after ")
+            && err.contains("no oop slot of the region's objects"),
+        "caught by another check: {err}"
+    );
+    // And without a defect the same doit passes under the same executor.
+    let (ok, out, err) = run(image, doit, parallel, &[]);
+    assert!(ok && out.contains('7'), "{out}{err}");
 }
 
 /// The re-compile workload of ADR-033 G.6 and H.9 over the package `package`: every method of its

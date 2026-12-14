@@ -9,6 +9,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **`manytalk test --jobs N`: the tests in N sessions side by side** (slice WS-K86; the
+  profiling round's item B1, D187; `docs/cli.md`, "Sessions side by side"). The process started
+  selects the tests as before and runs those whose method declares `<runsAlone>` — the three tests
+  that time themselves by the wall clock — first, alone in its session; then N processes of the
+  same binary, each a fresh session from the same image with the same options, run the other
+  tests' shares, planned longest first by test class (a class above the fair share split into its
+  tests) from an earlier results file's `duration_ms` (`--timings FILE`, else the file `-o`
+  names), else dealt out in name order. The lines, transcript, summary, reports, results file
+  (in name order) and exit status have a run of one job's form; a session that ends before it
+  reported its share is named with the tests it did not report and its status ends the run, with
+  no results file. At most twice the machine's hardware threads run side by side (each session
+  holds two file descriptors), and a session checks that its image holds the classes the run
+  selected. On the release machine the suite takes 16.5 s at four and 9.4 s at eight
+  against 56.1 s, under `--parallel` 10.7 s and 5.9 s against 37.5 s. One job stays the default,
+  and the checks and gates run so. Every class alone and every test alone in a session of its own
+  gave the whole run's outcomes: no test depends on running after another.
 - **The suite under varied salts** (WS-K83; the size audit's slice 10,
   `docs/size-sensitivity-audit.md` section 7): the whole suite under the reference executor and
   `--workers 4` with the JIT off, under 128 salts, and with the JIT on under 64, found one test
@@ -19,6 +35,54 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   audit gives the command a release gate runs.
 
 ### Changed
+
+- **`scripts/check.sh` runs its tail side by side** (slice WS-K85; the profiling round's A1 and
+  A3, the administrator's decision D187: no coverage trade). Every test, form, seed, stress
+  interval, verify form, limit and lane runs as before, with the same assertions; what changed is
+  how they run. After the five lanes the tail runs the test binaries that time themselves alone,
+  then the reference executor's suite alone, then everything else side by side: the parallel
+  executor's suite and legs, the verifying binary's four runs, and the JIT's gates, the exit
+  stress in two shards. A new lane F builds (under `nice`, as lanes L and I do) and runs the
+  measuring and test builds' tests in `target/check-features` beside the other lanes, so nothing
+  relinks `target/debug/manytalk`, and the step that rebuilt the default binary at the end is gone.
+  SIGINT or SIGTERM to the check now stops every process it started, and only those, before it
+  ends by that signal: the runs side by side ignore SIGINT, as a script's background commands do.
+  The tools' tests run module by module, eight at once (`tools/tool_tests.py`);
+  `tools/level0_diff.py workloads` and `rows` take `--jobs N` (the check runs eight), and
+  `results` takes `--jit-sum`, a count summed over a suite's shards. `tools/suite_shards.py` plans
+  the shards by class from the reference run, and refuses fewer classes than shards. The
+  executor's six collector-stress tests, which time nothing, run beside the other binaries
+  (`tools/test_binaries.py`'s `SHARED_TESTS`); the rest of that binary still runs alone. The
+  default build's test binaries copy the check's one image (`MT_TEST_KERNEL_IMAGE`) where each
+  test built its own (WS-PF1 counted about 140 builds of the same bytes per check); the check
+  fails if any step changed that image. On the release machine, quiet and warm, with WS-K84's
+  profiles (opt-level 1), two checks took 280 and 277 s, where 5011ac04's took 31 min; the tail's
+  longest runs are now the verifying binary's collector-stress forms, about two minutes each.
+
+- **The verifying builds' heap and region verifiers cost a fraction of their time, the same
+  checks after the same collections** (slice WS-K87; round PF's item D1, D187 (4); ADR-033 G.8 and
+  ADR-034 E.4 as amended; test builds only, nothing shipped changes). WS-PF3 found them at 28 to
+  29 % of the verifying forms' processor time, serially inside the stop, while the stopped workers
+  yielded beside them. The region verifier keeps its bitmaps with its snapshot — built again after
+  a re-take (the load, each re-form) or when the outward list or the list of first words is no
+  longer the one they were built from — and compares the region with the snapshot 64 words at a
+  time; every word is still compared at every check, so that a header changed after the bitmaps
+  were built is caught at its own word. The heap verifier walks the objects twice instead of
+  keeping a list of every shape. Both verifiers' scans run in parts over the collection's threads
+  through the heap's job slot (the stopped workers, the woken copy threads), the fault reported the
+  first a scan in order finds. Building the bitmaps from a corrupted list is a fault where WS-FC4's
+  bitmaps panicked on an index, passed by their slack to the next 64 words, or let an outward
+  entry that is no oop slot (a header, a length word) leave its word unchecked: earlier than and
+  at least as strict as the old fault; a region object past the region's top is one of the heap
+  verifier. Five seeded defects (`MANYTALK_FROZEN_DEFECT` `cached-word`, `cached-header`,
+  `cached-outward`, `cached-two-parts`, `cached-header-outward`) corrupt the region after the
+  bitmaps were kept, each caught at the next collection, the lower of two faults in two parts
+  named under the parallel executor (`tests/frozen.rs`). Timed at L0, release verifying binaries,
+  the base against the slice (`crates/mt-conformance/benches/RESULTS.md`, "WS-K87"): ver-ref
+  84.9 s against 66.7 s, ver-15 93.0 s against 72.2 s (system time 360 s against 78 s),
+  compact-region 96.2 s against 75.8 s, compact-noregion 107.7 s against 101.4 s, jit-verify
+  72.2 s against 51.4 s, every run passing; untimed, the test build's step at opt-level 1 47.9 s
+  against 32.8 s.
 
 - **The JIT's code region grows on its misses up to `--jit-code-limit`, flushes dead code at
   once, and otherwise waits for its code to pay for itself** (slice WS-K80; the size audit's F9;
@@ -45,7 +109,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   when made; a grown region keeps its pages after a flush, resident on macOS and committed on
   Windows (returning them is a follow-up); each worker's inline-cache array grows with the code
   compiled, about 32 bytes a kilobyte at the suite's density — 2 MiB at 64 MiB, 32 MiB at 1 GiB,
-  for each worker. **The Windows half is compiled and reviewed, not yet run on Windows.**
+  for each worker. The Windows half ran on the administrator's Windows machine (WS-K80W): the unit
+  tests and the suite with the JIT on pass there — grown twice, to 256 MiB, x86-64's code being
+  larger —, at the default, at 16K and at the 4095M ceiling; a page committed through one view is
+  committed in the other, and a growth is charged to the system's commit charge by its size, not
+  to the process's private bytes (the reservation adds its page tables, about a 256th of it).
   `MANYTALK_JIT_STATS`' line gains the steps counted (`steps`), the lookups and compilations a
   full region deferred (`deferred`), one worker's largest inline-cache array in bytes
   (`ic_bytes`), the region's size (`budget`) and its growths (`grows`); `MANYTALK_JIT_CENSUS`
@@ -100,8 +168,93 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   today's whole suite the predictor's evictions fall from about 5 800 to 324 under either form, with
   every outcome as before. Level 0 stays advice: a lost lesson costs an attempt, never an answer.
 
+- **The build profiles: the development build optimised at level 1, the release build with thin
+  LTO** (slice WS-K84; the administrator's decision D187, round PF). `[profile.dev] opt-level = 1`,
+  with debug assertions and overflow checks kept and written out, in place of D64's unoptimised
+  debug build: every test binary runs in about 105 s where it took 585, `scripts/check.sh` in
+  about 17 minutes where it took 31 (slice WS-PF1), for a clean debug build of 16 s instead of 8
+  and an incremental one after an interpreter edit of 4.3 s instead of 1.4. `[profile.release]
+  lto = "thin"` on every platform, in place of ADR-027's `lto = false`: measured again at both
+  code layouts on the release machine, the administrator's Windows machine and the Linux machine
+  (slices WS-PF4 and WS-PF4L), the interpreter runs at 0.95 to 0.97 of the time and the image
+  suite at 0.93 to 0.98, no row slower, the clean build 0.97 to 1.01 times as long; fat LTO is not
+  used (a transaction row 4 to 9 % slower on two machines, the build 1.5 to 1.6 times), and
+  November's Windows reading of fat LTO, 0.76, did not recur (0.95). The release gate's step 5
+  holds with it (10.06×, 8.48× and 2.91× against 8×, 7× and 2.5×). `profiling` and `bench`
+  inherit thin LTO; `optimised` keeps `lto = false`, written out (`crates/mt-conformance/benches/
+  RESULTS.md`, "Thin and fat LTO measured again"; ADR-027's amendment; `docs/development.md`, "The
+  build profiles").
+
 ### Fixed
 
+- **A panic of a world stop's leader ends the process at once** (slice WS-K88; found on the
+  administrator's Linux machine). A panic between a round's open and its close — a verifier's
+  fault after a collection, a quiescence round's work — unwound the leader while the other
+  workers waited for a release it would never give, and the session's drop then joined them for
+  ever: every seeded defect of the region verifier at 4, 15 and 127 workers was named and the
+  process hung. Where the JIT compiles (macOS on arm64, Windows on x86-64) the same panic aborted
+  only because the doit's collection ran through a JIT helper's send, an `extern "C"` function
+  that cannot unwind; with `--jit off` the Mac hung as Linux did. Now, with another worker
+  stopped, the leader's panic ends the process in every build, its message printed first and one
+  line naming the stop and the workers it held (`mt-heap: worker 0 panicked inside a
+  collection's round, 3 other workers stopped: …`); a `Heap::stop_world` unwound by a panic
+  likewise. A leader alone (the reference executor) unwinds as before. The heap's unit test aborts
+  three stops in child processes; the region's two-faults test runs under the JIT and without it,
+  each run held to a minute.
+- **`scripts/check.sh` on Windows and under a signal to a lane** (slice WS-K88). Lane P's tool
+  tests named their temporary directory relative to the checkout, which no relative path reaches
+  on another drive (the administrator's machine keeps its temporary files there): it is named by
+  its absolute path. The stage gates' step-runner harness started `python3`, an app execution
+  alias there that failed to start now and then under lane P's load (bash's exit 126): it starts
+  this interpreter, as a gate's Windows branch does. The interrupt's trap read the check's
+  processes with `ps -A -o`, which Git Bash's `ps` lacks, and its view holds few of them (6 of 68):
+  on Windows it now stops the Windows process tree below the check's shell and its runs' shells
+  (`tools/proctree.py --stop-below`, each process id held to the creation times that tie it to its
+  holder, since Windows reuses ids, a run's from its own start to its own end, recorded as it starts
+  and as it exits). On POSIX each
+  run side by side starts in a process group of
+  its own, and the trap — on SIGINT, SIGTERM and now SIGHUP, a terminal's hangup, alike —
+  takes every member of those groups with the shell's descendants, so a lane subshell ended at once
+  by a TERM no longer leaves its cargo, test binary and manytalk running; its SIGKILL follows its
+  SIGTERM within 2 s by the shell's clock, well before the release gate's limiter's SIGKILL to the
+  check's group at 5 s.
+- **Three tests that failed on the x86-64 machines without a defect** (slice WS-K88).
+  `run.rs`'s count-up test ends its 32 MiB ceiling's run at `#memory` whatever two threads did
+  against one: V₀ fixed by a test knob, `MANYTALK_COUNT_UP_BREAK_EVEN`, so no sweep runs (at
+  `opt-level` 1 beside the binary's other tests the sweep found no break-even on the Windows
+  machine, 1 run in 3, and `#noBreakEven` came first, as D.4's order has it). The run-chain tests
+  fail an overloaded machine as overloaded, with the tally and each slide's count, and name a seat
+  never side by side a missing helper only where the other seats were side by side together in at
+  least half the slides (beside 128 busy processes on the Linux machine, "the seats [3] were never
+  side by side" 5 times in 5). And the stage gates' step-runner test (above).
+
+- **Two tests whose bounds assumed an unoptimised debug build** (slice WS-K84, for D187's level
+  1). The supervisor's `a_signal_after_the_end_of_the_input_lets_a_working_child_finish` queued
+  sixty saves to outlast the signal's six seconds; at level 1 they were all answered first. It now
+  times sixteen saves one at a time (thirty-two where their times differ by half or more) and
+  queues twice what the signal's wait and the progress limit need at the fastest save's time,
+  at least sixty, so that a load that falls after the probes leaves the queue long enough, and at
+  most half the test's patience at the slowest; when a load falls all the same between the
+  probes and the queue, the attempt whose queue was short is not judged and a second, sized from
+  the rate the first ran at, is; twenty a class at most over the example's four
+  classes and as many more as it defines: a save's time grows with its class's methods (about
+  50 ms at none to 430 ms at 260 in one class at level 1), and over four classes a quiet run's 804
+  saves had kept the child 112 s past its signal, against a patience of 180. And the sliding
+  compaction's shadow tests held a slide's run chain to n ÷ T + k + 64 for T copy threads, which
+  presumes all T run side by side: on a busy machine at level 1 a stopped thread misses the
+  shorter slide (the run 770 against 597 under 45 % load, up to 3 842 under 97 %). The test builds
+  now read each thread's stalls and its time a region at the slide. A slide whose T threads were
+  side by side, none stalled past k ÷ 2 regions, and slid alike (the fastest's share at their
+  rates at most n ÷ T + k ÷ 2) is held to n ÷ T + k + 64 as before; a test slides again for up to
+  10 s for one and until every thread was side by side once, and fails unless some slide in that
+  time ran within the bound. Slides excused as stalls are not held — a defect that shows only
+  there passes —, and each test prints a tally of its slides, those held and those excused past
+  the bound. With two of the
+  release machine's 16 processors kept busy, a slide at 15 threads had all 15 side by side at
+  under 1 % of slides, and ran within the bound at all but one of 1 308. A new test seeds the
+  review's defect M1, one buffer for four threads and for fifteen, and shows every slide past the
+  bound (2 119 regions or more in 861 readings, quiet and loaded). The three run one at a time,
+  and the release gate runs them alone, after its lanes.
 - **A test that passed by a lucky hash order** (WS-K83).
   `McpEndpointTest>>testARetryWhoseArgumentsComeInAnotherOrderIsTheSameCall`'s precondition, that
   its two argument orders render as two texts, held only where two String keys collide in a

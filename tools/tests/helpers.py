@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -47,7 +48,11 @@ def run_step_harness(script: Path, calls: str, out: Path, platform: str = "windo
     ``platform`` as the script's ``$platform`` (``windows``: the Windows branch on any machine,
     ADR-024 C.2), ``out`` as its ``$out`` and ``preamble`` before the calls (``part=runs``,
     ``memory_token=…``), in the repository's root as the scripts run; answers the run, whose standard
-    output ends with ``failed=<0|1>``."""
+    output ends with ``failed=<0|1>``. The Windows branch's step runner starts ``$python``, which a
+    gate's Windows branch sets to the interpreter's own path and the harness to this one's (slice
+    WS-K88): unset, bash started ``python3``, on the administrator's machine the Store's app execution
+    alias, which under lane P's load failed to start now and then (bash's exit 126, no runner's line
+    in the step's log)."""
     text = script.read_text(encoding="utf-8")
     parts = []
     for name in ("limit_pl", "redact_pl", "summary_re"):
@@ -59,7 +64,8 @@ def run_step_harness(script: Path, calls: str, out: Path, platform: str = "windo
         if match:
             parts.append(match.group(0))
     program = "\n".join(["set -uo pipefail", f"platform={platform}", 'out="$1"', "dry_run=", "summary=()", "failed=0",
-                         "listed=0", "token_held=", *parts, preamble, calls, 'printf "failed=%s\\n" "$failed"'])
+                         "listed=0", "token_held=", f"python={shlex.quote(Path(sys.executable).as_posix())}", *parts,
+                         preamble, calls, 'printf "failed=%s\\n" "$failed"'])
     # On Windows the program travels in MSYS's quoting (proctree.args): it holds regular expressions
     # that MSYS would glob in an unquoted argument.
     return subprocess.run(proctree.args([BASH, "-c", program, "harness", out.as_posix()]), capture_output=True,

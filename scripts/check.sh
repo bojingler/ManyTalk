@@ -1,31 +1,44 @@
 #!/usr/bin/env bash
 # All repository gates. Run before declaring any change complete (CONTRIBUTING.md).
 #
-# Since slice WS-K22 (the review of the checks, C1 to C5) the same checks run in four phases, side
-# by side where nothing shares what another uses, each check with the flags it had:
+# Since slice WS-K22 (the review of the checks, C1 to C5) the same checks run in phases, side by
+# side where nothing shares what another uses, each check with the flags it had; since slice WS-K85
+# (the profiling round's A1 and A3, D187: no coverage trade) the tail too:
 #   1. serial, failing fast: rustfmt; the workspace's build; the test binaries compiled once
 #      (cargo test --no-run), and export.rs's on the release binary; the release binary; a fresh
-#      image for the image suite's legs;
-#   2. four lanes side by side, each into a log of its own printed whole when it ends —
+#      image, the legs' and the suites', which the default build's test binaries copy where they
+#      would build the same one (MT_TEST_KERNEL_IMAGE; slice WS-K85);
+#   2. five lanes side by side, each into a log of its own printed whole when it ends —
 #      T, the test binaries through tools/test_binaries.py, as many at once as three quarters of
 #      the memory allow (tools/machine.py), then the doc tests; L, every clippy run and rustdoc,
-#      under nice; P, the Python checks; I, `lint corpus`, since slice WS-CC1 the Claude Code
-#      plugin's check (tools/plugin_check.py, which needs the binary; ADR-035 H.5), on the branch
-#      TESSERA the plugin tessera's (tessera/tools/plugin_check.py, T36), and
-#      Conformance-LevelZero under the reference executor, deterministic per seed whatever runs
-#      beside them, then the verifying binary built under nice into target/barrier-verify (slice
-#      WS-Z0's barrier-verify), since slice WS-RC1 with heap-verify as well (ADR-034 E.4), since
-#      slice WS-FC4 with the frozen code region's verifier, frozen-verify (ADR-033 G.8, H.3);
-#   3. the quiet tail, one after another: the test binaries whose tests time themselves, each
-#      alone, the image suite and the legs under the parallel executor, the image suite under the
-#      verifying binary with the frozen region formed — the reference executor and 15 workers
-#      (barrier-verify, ADR-033 B.8), and since slice WS-RC1 --gc-compact always with the heap
-#      verifier after every compaction (ADR-034 E.4), the region verifier after every collection
-#      in all three (slice WS-FC4) — and one leg without the region (`--gc-frozen-code off`), then
-#      the measuring builds' tests, which relink target/debug/manytalk (the lanes' integration
-#      tests and legs run that binary, so nothing relinks it before they end), the region's seeded
-#      defects among them (frozen-verify), and the default build again;
-#   4. the verdict: every lane's and step's outcome; `all gates passed` only when every one passed.
+#      under nice; P, the Python checks, the tools' tests eight modules at once
+#      (tools/tool_tests.py), on the branch TESSERA the TESSERA tools' tests too; I, `lint corpus`,
+#      since slice WS-CC1 the Claude Code plugin's check
+#      (tools/plugin_check.py, which needs the binary; ADR-035 H.5), on the branch TESSERA the
+#      plugin tessera's (tessera/tools/plugin_check.py, T36), and Conformance-LevelZero under the
+#      reference executor, deterministic per seed whatever runs beside them, then the
+#      verifying binary built under nice into target/barrier-verify (slice WS-Z0's barrier-verify),
+#      since slice WS-RC1 with heap-verify as well (ADR-034 E.4), since slice WS-FC4 with the
+#      frozen code region's verifier, frozen-verify (ADR-033 G.8, H.3); since slice WS-K85 F, the
+#      measuring and test builds' tests, built under nice, in a target directory of their own
+#      (target/check-features), the region's seeded defects among them (frozen-verify), so that
+#      nothing relinks target/debug/manytalk while the other lanes run it;
+#   3. the tail —
+#      a. the test binaries whose tests time themselves, each alone, then lane F's runs of such a
+#         binary (the heap's), each alone;
+#      b. the image suite under the reference executor alone, the JIT's oracle;
+#      c. side by side, each suite running its tests one at a time (WS-PF2's hold C: 127.6 s for
+#         what took 674 s one after another): the legs under the parallel executor, the image suite
+#         under the parallel executor, the image suite under the verifying binary with the frozen
+#         region formed — the reference executor and 15 workers (barrier-verify, ADR-033 B.8), and
+#         since slice WS-RC1 --gc-compact always with the heap verifier after every compaction
+#         (ADR-034 E.4), the region verifier after every collection in all three (slice WS-FC4) —
+#         and one run without the region (`--gc-frozen-code off`), and the JIT's gates: the exit
+#         stress in two shards, the verifying binary with the JIT on, the differential (its
+#         level0_diff runs eight at once); then the JIT's pairing;
+#   4. the verdict: every lane's and run's outcome; `all gates passed` only when every one passed.
+# An interrupt (SIGINT, SIGHUP, SIGTERM) stops every process the check started, and only those
+# (below).
 # Each step opens with its start time and closes with its wall time (C5).
 #
 # Since slice WS-J5a the JIT is on by default under the parallel executor (ADR-036 F, D164 (2)):
@@ -37,7 +50,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_CODE_LIMIT MANYTALK_JIT_STATS \
-    MANYTALK_JIT_CENSUS
+    MANYTALK_JIT_CENSUS MT_TEST_KERNEL_IMAGE
 
 step_name=
 step_started=$SECONDS
@@ -50,8 +63,245 @@ step() {
     printf '\n==> %s (%s)\n' "$*" "$(date +%H:%M:%S)"
 }
 
+# An interrupt stops what the check started, and only that (slice WS-K85's review; slice WS-K88).
+# The runs side by side are asynchronous commands, which a script's shell starts with SIGINT ignored
+# where job control is off: Ctrl-C would end this shell and leave them running, holding cargo's
+# locks and writing target/check while a wrapper's trap released the measuring lock. The process
+# group is not the check's to signal (it may hold the wrapper that started it). So, on POSIX, each
+# run side by side starts in a process group of its own (job control on for its start alone,
+# `set -m`): a signal to this shell's group — a terminal's Ctrl-C, its hangup, a TERM to the group,
+# the release gate's limiter — reaches this shell and not the runs, and a run's processes stay in
+# its group when their parent ends — a TERM to a lane's subshell ended it at once (a subshell's
+# traps are reset) and its cargo, test binary and manytalk passed to init, where a walk by parent
+# ids no longer finds them (slice WS-K88, the administrator's Linux machine). So this shell traps
+# SIGINT, SIGHUP and SIGTERM alike: the trap takes the check's processes — this shell's descendants
+# by their parent ids, and every member of the runs' groups —, all of them before any ends, sends
+# each SIGTERM, gives them at most two seconds in all by the shell's clock and sends SIGKILL to any
+# left, well below the five the release gate's limiter (its step runner's `limit_pl`) waits
+# between its TERM and its KILL to the step's group, which holds this shell and not the runs (a
+# count of looks took 3.5 s on an idle machine, more under load); then it raises the
+# signal again, with its default action, so that a caller sees the check ended by it. A SIGKILL to
+# the group with no signal before it reaches no run. On Windows (Git Bash) the Cygwin view holds
+# only a few of the check's processes (6 of 68 on the administrator's machine: native programs'
+# children are not Cygwin processes) and its ps reads no parent ids by `-o`, so the trap stops the
+# Windows process tree instead, by its parent ids, from this shell and from each run's own shell,
+# whose children keep its id when it has ended, from the run's start on (tools/proctree.py
+# --stop-below; the start recorded as the run starts, --created); the gate's step there is a Job
+# Object, whose end ends every process in it.
+side_groups=()
+side_winpids=()
+side_ends=()
+windows_tree=0
+trap_python=python3
+if [[ -r /proc/$$/winpid ]]; then
+    windows_tree=1
+    # The interpreter by its own path, as a gate's Windows branch takes it: python3 is an app
+    # execution alias on the administrator's machine, which failed to start now and then under load.
+    trap_python=$(python3 -c 'import sys; print(sys.executable)' 2> /dev/null) \
+        || trap_python=python3
+fi
+# The check's processes (POSIX): this shell's descendants by their parent ids and every member of
+# the runs' process groups with theirs, zombies and this shell apart, and the command substitution
+# that runs this function apart with its pipeline (its own pid read as its child's parent).
+descendants() {
+    local self
+    self=$(exec sh -c 'echo $PPID')
+    ps -A -o pid= -o ppid= -o pgid= -o stat= 2> /dev/null \
+        | awk -v root="$$" -v self="$self" -v groups=" ${side_groups[*]-} " '
+        $4 !~ /^Z/ { parent[$1] = $2; group[$1] = $3 }
+        END {
+            own[self] = 1
+            do {
+                more = 0
+                for (p in parent) if (!(p in own) && (parent[p] in own)) { own[p] = 1; more = 1 }
+            } while (more)
+            mark[root] = 1
+            for (p in group) if (!(p in own) && index(groups, " " group[p] " ") > 0) mark[p] = 1
+            do {
+                more = 0
+                for (p in parent)
+                    if (!(p in mark) && !(p in own) && (parent[p] in mark)) { mark[p] = 1; more = 1 }
+            } while (more)
+            for (p in mark) if (p != root) print p
+        }' || true
+}
+# live PID...: those of the processes given still running (a zombie, ended, not yet reaped, is not).
+live() {
+    [[ $# -gt 0 ]] || return 0
+    ps -o pid= -o stat= -p "$(IFS=,; echo "$*")" 2> /dev/null | awk '$2 !~ /^Z/ { print $1 }' || true
+}
+# The Windows process tree below this shell and the runs' shells, stopped (tools/proctree.py
+# --stop-below: one snapshot of the parent ids a round, nothing created before this shell, a run's
+# id held to the times that tie it to its holder); started again where the interpreter did not
+# start (bash's 126 or 127).
+# run_ended FILE (Windows): the time now as Windows counts a process's creation (100 ns since 1601,
+# UTC), into FILE: a run's end, which closes the window in which the trap takes children by its id.
+run_ended() {
+    echo $(($(date +%s%N) / 100 + 116444736000000000)) > "$1" 2> /dev/null || true
+}
+stop_windows_tree() {
+    local roots=() try status=0 i end
+    roots=("$(cat "/proc/$$/winpid" 2> /dev/null || true)")
+    # Each run as PID:START, or PID:START:END once it has ended (side_by_side).
+    for i in ${side_winpids[@]+"${!side_winpids[@]}"}; do
+        end=$(cat "${side_ends[$i]}" 2> /dev/null) || end=
+        roots+=("${side_winpids[$i]}${end:+:$end}")
+    done
+    for try in 1 2 3; do
+        status=0
+        "$trap_python" -B tools/proctree.py --stop-below "${roots[@]}" || status=$?
+        [[ $status -eq 126 || $status -eq 127 ]] || break
+    done
+    if [[ $status -ne 0 ]]; then
+        echo "check.sh: tools/proctree.py --stop-below answered $status;" \
+            "the check's processes may run on" >&2 || true
+    fi
+}
+interrupted() {
+    local signal=$1 round pids alive start=$SECONDS
+    trap '' INT HUP TERM
+    # A write that fails (a hung-up terminal's) ends nothing here: set -e holds in the trap.
+    printf '\ncheck.sh: SIG%s: stopping every process the check started\n' "$signal" >&2 || true
+    if [[ $windows_tree -eq 1 ]]; then
+        stop_windows_tree
+    else
+        # SIGTERM to every process the check started, again to what started meanwhile, until the
+        # shell's clock has moved on two seconds (SECONDS counts whole seconds: one to two seconds
+        # of wall time, whatever the machine's load makes of the looks between); then SIGKILL to
+        # whatever runs, as often.
+        for round in 1 2 3; do
+            pids=$(descendants)
+            # shellcheck disable=SC2086 # one word a pid
+            pids=$(live $pids)
+            [[ -n $pids ]] || break
+            # shellcheck disable=SC2086
+            kill -TERM $pids 2> /dev/null || true
+            while [[ $((SECONDS - start)) -lt 2 ]]; do
+                # shellcheck disable=SC2086
+                alive=$(live $pids)
+                [[ -n $alive ]] || break
+                sleep 0.2
+            done
+            [[ $((SECONDS - start)) -lt 2 ]] || break
+        done
+        for round in 1 2 3; do
+            pids=$(descendants)
+            # shellcheck disable=SC2086
+            pids=$(live $pids)
+            [[ -n $pids ]] || break
+            printf 'check.sh: still running 2 s after SIGTERM, killed: %s\n' "$(echo $pids)" \
+                >&2 || true
+            # shellcheck disable=SC2086
+            kill -KILL $pids 2> /dev/null || true
+            sleep 0.2
+        done
+    fi
+    trap - "$signal"
+    kill -"$signal" $$
+}
+trap 'interrupted INT' INT
+trap 'interrupted HUP' HUP
+trap 'interrupted TERM' TERM
+
+# side_by_side KIND LOG_PREFIX FUNCTION_PREFIX NAME...: the functions FUNCTION_PREFIX$NAME (the name
+# in lower case) side by side, each in a subshell of its own failing at its first failing command
+# (set -e), each into the log LOG_PREFIX$NAME.log, printed whole in the order given as each ends,
+# its verdict after it; the names that failed in `side_failed`. Each starts in a process group of
+# its own on POSIX (`set -m` for its start alone; the subshell runs without job control, so its
+# commands stay in its group), its standard input /dev/null, a background group's; on Windows its
+# shell's Windows process id is kept with its creation time (the interrupt's trap, above).
+side_by_side() {
+    local kind=$1 prefix=$2 functions=$3
+    shift 3
+    local names=("$@") pids=() i status name winpid batch=() ends=() held=
+    # The runs started and recorded — their groups, their Windows ids and start times — before an
+    # interrupt is taken: a signal meanwhile is held until they are (slice WS-K88: on Windows a TERM
+    # during the start times' query found no run recorded, and a run's orphans were left).
+    trap 'held=INT' INT
+    trap 'held=HUP' HUP
+    trap 'held=TERM' TERM
+    for name in "${names[@]}"; do
+        if [[ $windows_tree -eq 0 ]]; then
+            set -m
+        fi
+        # Windows: a run marks its end as it exits (its EXIT trap), so that its window closes then
+        # and not when side_by_side collects it, in the order given.
+        rm -f "$prefix$name.end"
+        (
+            if [[ $windows_tree -eq 1 ]]; then
+                # shellcheck disable=SC2064 # the file now
+                trap "run_ended '$prefix$name.end'" EXIT
+            fi
+            set -e
+            step_name=
+            "$functions$(echo "$name" | tr '[:upper:]' '[:lower:]')"
+        ) < /dev/null > "$prefix$name.log" 2>&1 &
+        pids+=("$!")
+        set +m
+        if [[ $windows_tree -eq 1 ]]; then
+            if winpid=$(cat "/proc/$!/winpid" 2> /dev/null); then
+                batch+=("$winpid")
+                ends+=("$prefix$name.end")
+            fi
+        else
+            side_groups+=("$!")
+        fi
+    done
+    # Windows: each run's creation time as it started, one query for them all, so that the trap
+    # takes a run's orphans from its own start on and never an unrelated process's that held its id
+    # before (tools/proctree.py --created; PID:? where unread, which takes nothing by that id), nor
+    # after its end (its EXIT trap's mark; a run killed by a signal is marked as it is collected,
+    # so for a run the trap meets ended and not yet collected the window stays open to its id's
+    # holder now: the seconds between a run's kill and the trap's snapshot).
+    if [[ ${#batch[@]} -gt 0 ]]; then
+        local started
+        if ! started=$("$trap_python" -B tools/proctree.py --created "$(cat "/proc/$$/winpid")" \
+            "${batch[@]}"); then
+            echo "check.sh: the runs' start times were not read; an interrupt takes no orphan of" \
+                "a run that has ended" >&2
+            started=$(printf '%s:? ' "${batch[@]}")
+        fi
+        # shellcheck disable=SC2206 # one word a run
+        side_winpids+=($started)
+        side_ends+=("${ends[@]}")
+    fi
+    trap 'interrupted INT' INT
+    trap 'interrupted HUP' HUP
+    trap 'interrupted TERM' TERM
+    if [[ -n $held ]]; then
+        interrupted "$held"
+    fi
+    side_failed=()
+    for i in "${!names[@]}"; do
+        status=0
+        wait "${pids[$i]}" || status=$?
+        # A run that ended without its EXIT trap (a signal) marks its end as it is collected.
+        if [[ $windows_tree -eq 1 && ! -e $prefix${names[$i]}.end ]]; then
+            run_ended "$prefix${names[$i]}.end"
+        fi
+        printf '\n---- %s %s (%s) ----\n' "$kind" "${names[$i]}" "$prefix${names[$i]}.log"
+        cat "$prefix${names[$i]}.log"
+        if [[ $status -ne 0 ]]; then
+            printf 'check.sh: %s %s FAILED (exit %d)\n' "$kind" "${names[$i]}" "$status"
+            side_failed+=("${names[$i]}")
+        else
+            printf 'check.sh: %s %s passed\n' "$kind" "${names[$i]}"
+        fi
+    done
+}
+
+# Under nice where the system has it: a cold tree's builds would otherwise take every core beside
+# the tests' timing assertions (the review's C4).
+low=()
+if command -v nice > /dev/null 2>&1; then
+    low=(nice)
+fi
+
 check_dir=target/check
 mkdir -p "$check_dir"
+image=target/check-level0/kernel.mtimage
+# The measuring and test builds' tests, in a target directory of their own (slice WS-K85).
+features=target/check-features
 
 # --- 1. Serial, failing fast ---------------------------------------------------------------------
 
@@ -73,26 +323,29 @@ cargo test --release -p manytalk --test export --no-run --message-format=json-re
     >> "$check_dir/test-messages.json"
 
 step "a fresh image for the legs (ADR-022 K.5)"
-./target/debug/manytalk build corpus -o target/check-level0/kernel.mtimage
+./target/debug/manytalk build corpus -o "$image"
+# Slice WS-K85: one image per check. The default build's test binaries copy it where they would
+# build the same one (MT_TEST_KERNEL_IMAGE: an absolute path, since each binary runs in its
+# package's directory; crates/manytalk/tests/common/mod.rs, kernel_from_check), and no step writes
+# it: its digest is compared at the verdict.
+kernel_image=$(python3 -B -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "$image")
+image_digest() {
+    python3 -B -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$image"
+}
+kernel_digest=$(image_digest)
 
-# --- 2. Four lanes side by side ------------------------------------------------------------------
+# --- 2. Five lanes side by side ------------------------------------------------------------------
 
 lane_t() {
     step "cargo test: the test binaries side by side (tools/test_binaries.py; WS-K22, C1)"
-    python3 -B tools/test_binaries.py run --messages "$check_dir/test-messages.json" --select shared \
-        --record target/test-binaries.json --logs "$check_dir/test-binaries"
+    MT_TEST_KERNEL_IMAGE=$kernel_image python3 -B tools/test_binaries.py run --messages "$check_dir/test-messages.json" \
+        --select shared --record target/test-binaries.json --logs "$check_dir/test-binaries"
     step "cargo test --doc"
     cargo test --workspace --doc
     step "lane T done"
 }
 
 lane_l() {
-    # Under nice where the system has it: a cold tree's clippy runs would otherwise take every
-    # core beside the tests' timing assertions (the review's C4).
-    local low=()
-    if command -v nice > /dev/null 2>&1; then
-        low=(nice)
-    fi
     step "cargo clippy (warnings are errors)"
     ${low[@]+"${low[@]}"} cargo clippy --workspace --all-targets --quiet -- -D warnings
 
@@ -221,12 +474,15 @@ lane_p() {
     step "embedded web assets up to date (web/embed.py --check, ADR-021 J.2)"
     python3 web/embed.py --check
 
-    step "conformance tools tests"
-    python3 -B -m unittest discover -s tools/tests
+    # Slice WS-K85: the modules `unittest discover -s tools/tests` loads, each in a process of its
+    # own, eight at once (WS-PF1: 148 s one after another, 24 s so).
+    step "conformance tools tests (tools/tool_tests.py: tools/tests module by module, eight at once)"
+    python3 -B tools/tool_tests.py --jobs 8
 
     # The branch TESSERA: its tools' tests (tessera/tools/tests), the plugin check's among them.
     step "the TESSERA tools' tests (tessera/tools/tests)"
     python3 -B -m unittest discover -s tessera/tools/tests
+
     step "lane P done"
 }
 
@@ -241,8 +497,7 @@ lane_i() {
     # bound. claude plugin validate runs only under MT_PLUGIN_VALIDATE=1, the administrator's
     # opt-in, and is reported skipped otherwise.
     step "the Claude Code plugin (tools/plugin_check.py, ADR-035 H.5)"
-    python3 -B tools/plugin_check.py --manytalk ./target/debug/manytalk \
-        --image target/check-level0/kernel.mtimage
+    python3 -B tools/plugin_check.py --manytalk ./target/debug/manytalk --image "$image"
 
     # The branch TESSERA's decision T36: the plugin `tessera` against the TESSERA project — its
     # manifests at the workspace's version, its references the renderings of tessera/docs/'s
@@ -252,26 +507,21 @@ lane_i() {
     python3 -B tessera/tools/plugin_check.py --manytalk ./target/debug/manytalk
 
     step "Conformance-LevelZero under --level0, the reference executor (ADR-022 K.5)"
-    ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0 \
-        --filter Conformance-LevelZero
+    ./target/debug/manytalk test --image "$image" --level0 --filter Conformance-LevelZero
 
     # Since slice WS-K50 with Example 20 (E-33.6-20), broader Level 0's suffix recovery, which only
     # the release gate's stage-8 step ran under the flag until a change elsewhere broke it there.
     step "Conformance-LevelZero and Example 20 under --level0=broad, the reference executor (ADR-028 N.5; slices WS-D9.1, WS-K50)"
-    ./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0=broad \
+    ./target/debug/manytalk test --image "$image" --level0=broad \
         --filter Conformance-LevelZero --filter Example20Level0SuffixRecovery
 
-    # The quiet tail's verifying binary, in a target directory of its own (no lock shared with the
-    # lanes' cargo runs), under nice as lane L's builds are.
-    local low=()
-    if command -v nice > /dev/null 2>&1; then
-        low=(nice)
-    fi
-    # Since slice WS-RC1 with heap-verify as well (ADR-034 E.4): the heap verifier after every
-    # collection, and the roots' third visit of every compaction, in the quiet tail's runs. Since
-    # slice WS-FC4 with frozen-verify (ADR-033 G.8, H.3): the frozen region's write guard in every
-    # physical store, and after every collection the region against its load's snapshot, the
-    # outward list's exactness and the symbol table's region Symbols.
+    # The tail's verifying binary, in a target directory of its own (no lock shared with the
+    # lanes' cargo runs), under nice as lane L's builds are. Since slice WS-RC1 with heap-verify as
+    # well (ADR-034 E.4): the heap verifier after every collection, and the roots' third visit of
+    # every compaction, in the tail's runs. Since slice WS-FC4 with frozen-verify (ADR-033 G.8,
+    # H.3): the frozen region's write guard in every physical store, and after every collection the
+    # region against its load's snapshot, the outward list's exactness and the symbol table's region
+    # Symbols.
     step "cargo build --release --features barrier-verify,heap-verify,frozen-verify into target/barrier-verify (ADR-033 B.8's and G.8's and ADR-034 E.4's test builds, never shipped)"
     CARGO_TARGET_DIR=target/barrier-verify ${low[@]+"${low[@]}"} cargo build --release -p manytalk \
         --features manytalk/barrier-verify,manytalk/heap-verify,manytalk/frozen-verify --quiet
@@ -279,61 +529,122 @@ lane_i() {
     step "lane I done"
 }
 
-lanes=(T L P I)
-pids=()
-for lane in "${lanes[@]}"; do
-    log=$check_dir/lane-$lane.log
-    # Each lane in a subshell of its own, failing at its first failing command (set -e).
-    ( set -e; step_name=; "lane_$(echo "$lane" | tr 'TLPI' 'tlpi')" ) > "$log" 2>&1 &
-    pids+=("$!")
-done
-step "four lanes side by side: T the test binaries, L clippy and rustdoc, P the Python checks, I the reference legs"
-lane_failed=()
-for i in "${!lanes[@]}"; do
-    status=0
-    wait "${pids[$i]}" || status=$?
-    printf '\n---- lane %s (%s) ----\n' "${lanes[$i]}" "$check_dir/lane-${lanes[$i]}.log"
-    cat "$check_dir/lane-${lanes[$i]}.log"
-    if [[ $status -ne 0 ]]; then
-        printf 'check.sh: lane %s FAILED (exit %d)\n' "${lanes[$i]}" "$status"
-        lane_failed+=("${lanes[$i]}")
-    else
-        printf 'check.sh: lane %s passed\n' "${lanes[$i]}"
-    fi
-done
-if [[ ${#lane_failed[@]} -gt 0 ]]; then
-    step "FAILED: lane(s) ${lane_failed[*]}; the quiet tail does not run"
+# Lane F (slice WS-K85): the measuring and test builds' tests, compiled and run in target/check-features,
+# so that their builds relink no binary the other lanes run (cargo links the manytalk binary an
+# integration test runs into the target directory, with the feature) and they run beside the
+# lanes, not after them. Those of the heap's library and property tests — binaries that time
+# themselves, tools/test_binaries.py's SOLO — are compiled here and run alone in the tail (3a).
+features_cargo() {
+    CARGO_TARGET_DIR=$features cargo "$@"
+}
+# features_build CARGO_TEST_ARGUMENTS...: the tests compiled, not run, under nice as the other
+# lanes' builds are (the review's C4: lane F builds about ten configurations beside lane T's tests
+# that time themselves; WS-K85's review).
+features_build() {
+    CARGO_TARGET_DIR=$features ${low[@]+"${low[@]}"} cargo test "$@" --no-run --quiet
+}
+# features_test CARGO_TEST_ARGUMENTS... [-- TEST_ARGUMENTS...]: the tests built so, then run at the
+# default priority, as lane T's are.
+features_test() {
+    local build=() argument
+    for argument in "$@"; do
+        [[ $argument != -- ]] || break
+        build+=("$argument")
+    done
+    features_build "${build[@]}"
+    features_cargo test "$@"
+}
+
+lane_f() {
+    # ADR-033 G.8, H.3 (slice WS-FC4): the region's test build end to end — the region verifier
+    # under GC stress, the report's garbage mark, and each of the four seeded defects
+    # (MANYTALK_FROZEN_DEFECT) caught by the verifier that names it. First: the lane's longest.
+    step "cargo test --features frozen-verify (the frozen region's verifier and its seeded defects; ADR-033 G.8)"
+    features_test -p manytalk --test frozen --features manytalk/frozen-verify
+
+    step "cargo test --features level0-bound (the census: its unit tests and the fresh test end to end)"
+    features_test -p mt-interp --lib --features mt-interp/level0-bound -- level0_bound
+    features_test -p manytalk --test level0_bound --features manytalk/level0-bound
+
+    step "cargo test --features interp-stats (J0's measuring build's unit tests; slice WS-J0A), mt-interp's"
+    features_test -p mt-interp --lib --features mt-interp/interp-stats -- interp_stats
+
+    step "cargo test --features gc-census (J.3's test against the hand counts)"
+    features_test -p manytalk --test gc_census --features manytalk/gc-census
+
+    step "cargo test --no-run: the heap's feature tests the tail runs alone (3a)"
+    features_build -p mt-heap --lib --features mt-heap/gc-log
+    features_build -p mt-heap --lib --features mt-heap/interp-stats
+    features_build -p mt-heap --lib --features mt-heap/gc-census
+    features_build -p mt-heap --lib --features mt-heap/count-up-knobs,mt-heap/gc-log
+    features_build -p mt-heap --lib --features mt-heap/barrier-verify
+    features_build -p mt-heap --test properties --features mt-heap/heap-verify
+    step "lane F done"
+}
+
+step "five lanes side by side: T the test binaries, L clippy and rustdoc, P the Python checks, I the reference legs, F the feature tests"
+side_by_side lane "$check_dir/lane-" lane_ T L P I F
+if [[ ${#side_failed[@]} -gt 0 ]]; then
+    step "FAILED: lane(s) ${side_failed[*]}; the tail does not run"
     exit 1
 fi
 
-# --- 3. The quiet tail ---------------------------------------------------------------------------
+# --- 3. The tail ---------------------------------------------------------------------------------
 
-# The test binaries whose tests time themselves against an upper bound, one at a time with nothing
-# beside them (tools/test_binaries.py's SOLO; this slice's second check read the count-up's
-# budget spent beside the others), and the image suite under the reference executor, whose three
-# tests that time themselves and two classes that serve in real time want the machine as alone.
+# a. The test binaries whose tests time themselves against an upper bound, one at a time with
+# nothing beside them (tools/test_binaries.py's SOLO; slice WS-K22's second check read the
+# count-up's budget spent beside the others), then lane F's runs of the heap's such binaries.
 step "cargo test: the test binaries that time themselves, each alone (tools/test_binaries.py --select solo)"
-python3 -B tools/test_binaries.py run --messages "$check_dir/test-messages.json" --select solo \
-    --record target/test-binaries.json --logs "$check_dir/test-binaries"
+MT_TEST_KERNEL_IMAGE=$kernel_image python3 -B tools/test_binaries.py run --messages "$check_dir/test-messages.json" \
+    --select solo --record target/test-binaries.json --logs "$check_dir/test-binaries"
 
+step "cargo test --features gc-log (the per-collection record's unit test; since WS-Z1 the knob's)"
+features_cargo test -p mt-heap --lib --features mt-heap/gc-log -- gc_log nursery
+
+step "cargo test --features interp-stats (J0's measuring build's unit tests; slice WS-J0A), mt-heap's"
+features_cargo test -p mt-heap --lib --features mt-heap/interp-stats -- interp_stats
+
+step "cargo test --features gc-census (its unit test)"
+features_cargo test -p mt-heap --lib --features mt-heap/gc-census -- gc_census
+
+step "cargo test --features count-up-knobs (the count-up's knobs and the probe, D108)"
+features_cargo test -p mt-heap --lib --features mt-heap/count-up-knobs,mt-heap/gc-log -- count_up gc_log
+
+step "cargo test --features barrier-verify (B.8's seeded defects, the overflow, B.4's thread test)"
+features_cargo test -p mt-heap --lib --features mt-heap/barrier-verify -- barrier_verify
+
+step "cargo test --features heap-verify (the heap's property tests, the verifier after every collection; ADR-034 E.4)"
+features_cargo test -p mt-heap --test properties --features mt-heap/heap-verify
+
+# b. The whole image suite under the reference executor, alone: its three tests that time
+# themselves and two classes that serve in real time. Since slice WS-J1c with its results file, the
+# oracle of the JIT's differential below.
 step "the whole image suite, the reference executor, on the release binary (WS-K14; the suite's per-test limits need it)"
-# Since slice WS-J1c with its results file, the oracle of the JIT's differential below.
-./target/release/manytalk test --image target/check-level0/kernel.mtimage --coverage -o "$check_dir/reference.json"
+./target/release/manytalk test --image "$image" --coverage -o "$check_dir/reference.json"
 
-# The two Level 0 legs under the parallel executor take the JIT's default (slice WS-J5a): Level 0
-# runs interpreted beside it (ADR-036 D.4 (b)), so they also show the default beside either form.
-step "Conformance-LevelZero under --level0, the parallel executor (ADR-022 K.5)"
-./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0 --parallel \
-    --filter Conformance-LevelZero
+# c. Side by side (slice WS-K85), each run as it ran alone, into a log of its own printed whole as
+# it ends; every run goes whatever another answered.
 
-step "Conformance-LevelZero and Example 20 under --level0=broad, the parallel executor (ADR-028 N.5; slices WS-D9.1, WS-K50)"
-./target/debug/manytalk test --image target/check-level0/kernel.mtimage --level0=broad --parallel \
-    --filter Conformance-LevelZero --filter Example20Level0SuffixRecovery
+tail_legs() {
+    # The two Level 0 legs under the parallel executor take the JIT's default (slice WS-J5a):
+    # Level 0 runs interpreted beside it (ADR-036 D.4 (b)), so they also show the default beside
+    # either form.
+    step "Conformance-LevelZero under --level0, the parallel executor (ADR-022 K.5)"
+    ./target/debug/manytalk test --image "$image" --level0 --parallel --filter Conformance-LevelZero
 
-# Since slice WS-J5a the interpreter's run, `--jit off` stated (the JIT's differential below runs the
-# same suite with the JIT on).
-step "the whole image suite, the parallel executor, the interpreter (--jit off), on the release binary (WS-K14; slice WS-J5a)"
-./target/release/manytalk test --image target/check-level0/kernel.mtimage --parallel --jit off
+    step "Conformance-LevelZero and Example 20 under --level0=broad, the parallel executor (ADR-028 N.5; slices WS-D9.1, WS-K50)"
+    ./target/debug/manytalk test --image "$image" --level0=broad --parallel \
+        --filter Conformance-LevelZero --filter Example20Level0SuffixRecovery
+    step "the legs done"
+}
+
+tail_parallel() {
+    # Since slice WS-J5a the interpreter's run, `--jit off` stated (the JIT's differential below
+    # runs the same suite with the JIT on).
+    step "the whole image suite, the parallel executor, the interpreter (--jit off), on the release binary (WS-K14; slice WS-J5a)"
+    ./target/release/manytalk test --image "$image" --parallel --jit off
+    step "done"
+}
 
 # ADR-033 B.8 (slice WS-Z0; the owner's decisions D101, D102 question 12): no store bypasses the
 # store site. Every collection compares the oop slots the last one left with its snapshot and
@@ -343,26 +654,38 @@ step "the whole image suite, the parallel executor, the interpreter (--jit off),
 # every physical store and its checks after every collection, the heap verifier's too. Since slice
 # WS-J5a the three runs at 15 workers state `--jit off`, the interpreter's runs (the JIT's verify
 # lane below runs the verifying binary with the JIT on).
-step "the image suite under the verifying binary, the region formed, the reference executor, MANYTALK_GC_STRESS=10000 (ADR-033 B.8, G.8)"
-MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
-    --image target/check-level0/kernel.mtimage --gc-frozen-code on
+tail_verify_reference() {
+    step "the image suite under the verifying binary, the region formed, the reference executor, MANYTALK_GC_STRESS=10000 (ADR-033 B.8, G.8)"
+    MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
+        --image "$image" --gc-frozen-code on
+    step "done"
+}
 
-step "the image suite under the verifying binary, the region formed, 15 workers, --jit off, MANYTALK_GC_STRESS=10000 (ADR-033 B.8, G.8)"
-MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
-    --image target/check-level0/kernel.mtimage --workers 15 --gc-frozen-code on --jit off
+tail_verify_workers() {
+    step "the image suite under the verifying binary, the region formed, 15 workers, --jit off, MANYTALK_GC_STRESS=10000 (ADR-033 B.8, G.8)"
+    MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
+        --image "$image" --workers 15 --gc-frozen-code on --jit off
+    step "done"
+}
 
 # ADR-034 E.4 (slice WS-RC1): the sliding compaction under stress, every collection compacting at
 # 15 workers, whose stopped workers take its seats: the check before each slide, the roots'
 # records and third visit, the heap verifier after each compaction, and barrier-verify's
 # comparison across it; since slice WS-FC4 with the region formed and its verifier, and once
 # without it, the opt-out's leg (ADR-033 H.3).
-step "the image suite under --gc-compact always, the region formed, 15 workers, --jit off, MANYTALK_GC_STRESS=10000, the verifiers after every compaction (ADR-034 E.4, ADR-033 G.8)"
-MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
-    --image target/check-level0/kernel.mtimage --workers 15 --gc-compact always --gc-frozen-code on --jit off
+tail_compact_region() {
+    step "the image suite under --gc-compact always, the region formed, 15 workers, --jit off, MANYTALK_GC_STRESS=10000, the verifiers after every compaction (ADR-034 E.4, ADR-033 G.8)"
+    MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
+        --image "$image" --workers 15 --gc-compact always --gc-frozen-code on --jit off
+    step "done"
+}
 
-step "the image suite under --gc-compact always, without the region (--gc-frozen-code off), 15 workers, --jit off, MANYTALK_GC_STRESS=10000 (ADR-034 E.4, ADR-033 H.3)"
-MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
-    --image target/check-level0/kernel.mtimage --workers 15 --gc-compact always --gc-frozen-code off --jit off
+tail_compact_noregion() {
+    step "the image suite under --gc-compact always, without the region (--gc-frozen-code off), 15 workers, --jit off, MANYTALK_GC_STRESS=10000 (ADR-034 E.4, ADR-033 H.3)"
+    MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
+        --image "$image" --workers 15 --gc-compact always --gc-frozen-code off --jit off
+    step "done"
+}
 
 # --- The JIT's gates (ADR-036 B.8, B.11; slice WS-J1c) --------------------------------------------
 # The differential: the image suite, the stage-6 soak's selection over seeds 1..20 and
@@ -379,12 +702,14 @@ MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
 # stress the collections it forced (`gc_stress`); a setting the binary reports ignored fails the
 # run, and a malformed option is the command line's usage error. Beside it each mechanism once, not every
 # product: B.1's exit stress with A.4's flush under a 1M code budget and B.2's collections moving
-# methods (the frozen code region off, MANYTALK_GC_STRESS) in one run of the release binary; and
+# methods (the frozen code region off, MANYTALK_GC_STRESS) in one run of the release binary — since
+# slice WS-K85 in two shards side by side, a process each, planned from the oracle's results by
+# class (tools/suite_shards.py), together the whole suite —; and
 # the verifying binary with the JIT on — B.5's bypass test (barrier-verify: compiled code's stores
 # exit to the interpreter's set_slot there, ADR-033's amendment, so that any other store shows) and
 # the region's write guard (frozen-verify), B.2's GC stress, --gc-compact always and the heap
-# verifier after every collection. Each suite runs its tests one at a time, a core or two, so the
-# three lanes run side by side with nothing else beside them. Where the system gives no executable
+# verifier after every collection. Each suite runs its tests one at a time, a core or two, so they
+# run side by side with the tail's other runs. Where the system gives no executable
 # memory — anything but macOS on arm64 and Windows on x86-64 (slice WS-J2a) — `--jit on` runs
 # interpreted with one notice
 # (C.1): the step prints it and skips, its runs being the parallel executor's again. The soak's
@@ -407,9 +732,7 @@ jit_soak_filters=(
     --filter 'ToolSessionTest>>testOrdersTheAttemptsAsTheirFamiliesTree'
     --filter SharedCacheTest --filter WriteOnceTest --filter PackageManagerTest
 )
-step "the JIT's differential and stresses, --jit on against the reference executor, three lanes side by side (ADR-036 B.8, B.1, A.4, B.2, B.5; slice WS-J1c)"
 jit_dir=$check_dir/jit
-jit_image=target/check-level0/kernel.mtimage
 jit_release=./target/release/manytalk
 rm -rf "$jit_dir"
 mkdir -p "$jit_dir"
@@ -426,145 +749,142 @@ case $jit_system in
     aarch64-apple-darwin | x86_64-pc-windows-msvc) jit_compiles=1 ;;
     *) jit_compiles=0 ;;
 esac
-jit_off=$("${jit_clean[@]}" "$jit_release" run --image "$jit_image" --parallel --jit on --eval nil 2>&1 > /dev/null \
+jit_off=$("${jit_clean[@]}" "$jit_release" run --image "$image" --parallel --jit on --eval nil 2>&1 > /dev/null \
     | grep 'the JIT is off' || true)
+tail_runs=(legs parallel verify_reference verify_workers compact_region compact_noregion)
 if [[ $jit_compiles -eq 0 ]]; then
     echo "check.sh: the JIT's gates skip on this system ($jit_system), where --jit on runs interpreted (the JIT compiles for macOS on arm64 and Windows on x86-64): ${jit_off:-no notice}"
 elif [[ -n $jit_off ]]; then
     echo "check.sh: the JIT's gates FAILED: on $jit_system the JIT must run, and --jit on said: $jit_off"
     exit 1
 else
-    # jit_suite NAME BINARY [VARIABLE=VALUE...] -- OPTIONS...: the image suite with the JIT on, its
-    # results file, its JIT counts and its standard error in $jit_dir, no setting of the JIT or the
-    # collector inherited; a setting the binary reports and ignores fails the run.
-    jit_suite() {
-        local name=$1 binary=$2 settings=()
-        shift 2
-        while [[ $1 != -- ]]; do
-            settings+=("$1")
-            shift
-        done
+    tail_runs+=(jit_stress_1 jit_stress_2 jit_verify jit_differential)
+    # The exit stress's two shards: the oracle's classes by their durations, longest first.
+    python3 -B tools/suite_shards.py plan --tests "$check_dir/reference.json" --shards 2 --out "$jit_dir/stress-plan"
+fi
+
+# jit_suite NAME BINARY [VARIABLE=VALUE...] -- OPTIONS...: the image suite with the JIT on, its
+# results file, its JIT counts and its standard error in $jit_dir, no setting of the JIT or the
+# collector inherited; a setting the binary reports and ignores fails the run.
+jit_suite() {
+    local name=$1 binary=$2 settings=()
+    shift 2
+    while [[ $1 != -- ]]; do
+        settings+=("$1")
         shift
-        printf '%s %s: %s %s test --jit on %s\n' "$(date +%H:%M:%S)" "$name" "${settings[*]-}" "$binary" "$*"
-        local status=0
-        "${jit_clean[@]}" MANYTALK_JIT_STATS="$jit_dir/$name.stats" ${settings[@]+"${settings[@]}"} \
-            "$binary" test --image "$jit_image" --jit on "$@" --coverage -o "$jit_dir/$name.json" \
-            2> "$jit_dir/$name.err" || status=$?
-        cat "$jit_dir/$name.err"
-        if grep -E '^manytalk: MANYTALK_[A-Z0-9_]+ ignored' "$jit_dir/$name.err"; then
-            echo "check.sh: $name: the binary ignored a setting the run claims"
-            status=1
-        fi
-        return $status
-    }
-    jit_lane_stress() {
-        jit_suite stress "$jit_release" MANYTALK_JIT_STRESS=exit MANYTALK_JIT_CODE_BUDGET=1M \
-            MANYTALK_GC_STRESS=10000 -- --parallel --gc-frozen-code off --timeout 60
-    }
-    jit_lane_verify() {
-        jit_suite verify ./target/barrier-verify/release/manytalk MANYTALK_GC_STRESS=10000 -- --parallel \
-            --gc-compact always --gc-frozen-code on --timeout 60
-    }
-    # Each of the lane's runs whatever another answered; the lane fails when one did.
-    jit_lane_differential() {
-        local failed=0
-        jit_suite parallel "$jit_release" -- --parallel || failed=1
-        jit_suite soak "$jit_release" -- --parallel --seeds 1..20 --test-budget 100 "${jit_soak_filters[@]}" \
-            || failed=1
-        python3 -B tools/level0_diff.py workloads --manytalk "$jit_release" --image "$jit_image" \
-            --seeds 1..50 --form jit || failed=1
-        python3 -B tools/level0_diff.py workloads --manytalk "$jit_release" --image "$jit_image" \
-            --seeds 1..50 --form jit --expression '(Level0Workload seed: {seed} kinds: #(#stores #shared #recovered)) digest' \
-            || failed=1
-        python3 -B tools/level0_diff.py rows --manytalk "$jit_release" --image "$jit_image" || failed=1
-        return $failed
-    }
-    jit_lanes=(stress verify differential)
-    jit_pids=()
-    for lane in "${jit_lanes[@]}"; do
-        ( "jit_lane_$lane" ) > "$jit_dir/lane-$lane.log" 2>&1 &
-        jit_pids+=("$!")
     done
-    jit_failed=()
-    for i in "${!jit_lanes[@]}"; do
-        status=0
-        wait "${jit_pids[$i]}" || status=$?
-        printf '\n---- the JIT'"'"'s lane %s (%s) ----\n' "${jit_lanes[$i]}" "$jit_dir/lane-${jit_lanes[$i]}.log"
-        cat "$jit_dir/lane-${jit_lanes[$i]}.log"
-        if [[ $status -ne 0 ]]; then
-            printf 'check.sh: the JIT'"'"'s lane %s FAILED (exit %d)\n' "${jit_lanes[$i]}" "$status"
-            jit_failed+=("${jit_lanes[$i]}")
-        fi
-    done
-    # The pairing, whatever a lane answered, so that a failure names every disagreement.
-    # Each run compiled and entered compiled code; the stress lane's settings moved their counts —
+    shift
+    printf '%s %s: %s %s test --jit on %s\n' "$(date +%H:%M:%S)" "$name" "${settings[*]-}" "$binary" "$*"
+    local status=0
+    "${jit_clean[@]}" MANYTALK_JIT_STATS="$jit_dir/$name.stats" ${settings[@]+"${settings[@]}"} \
+        "$binary" test --image "$image" --jit on "$@" --coverage -o "$jit_dir/$name.json" \
+        2> "$jit_dir/$name.err" || status=$?
+    cat "$jit_dir/$name.err"
+    if grep -E '^manytalk: MANYTALK_[A-Z0-9_]+ ignored' "$jit_dir/$name.err"; then
+        echo "check.sh: $name: the binary ignored a setting the run claims"
+        status=1
+    fi
+    return $status
+}
+# jit_stress SHARD: the exit stress's run over the shard's classes (tools/suite_shards.py's
+# --filter arguments, one a line).
+jit_stress() {
+    local filters=() line
+    while IFS= read -r line; do
+        filters+=("${line%$'\r'}")
+    done < "$jit_dir/stress-plan/shard-$1.args"
+    step "the JIT's exit stress, shard $1 of 2 (ADR-036 B.1, A.4, B.2)"
+    jit_suite "stress-$1" "$jit_release" MANYTALK_JIT_STRESS=exit MANYTALK_JIT_CODE_BUDGET=1M \
+        MANYTALK_GC_STRESS=10000 -- --parallel --gc-frozen-code off --timeout 60 "${filters[@]}"
+    step "done"
+}
+tail_jit_stress_1() {
+    jit_stress 1
+}
+tail_jit_stress_2() {
+    jit_stress 2
+}
+tail_jit_verify() {
+    step "the JIT's verify lane: the verifying binary with the JIT on (ADR-036 B.5, B.2)"
+    jit_suite verify ./target/barrier-verify/release/manytalk MANYTALK_GC_STRESS=10000 -- --parallel \
+        --gc-compact always --gc-frozen-code on --timeout 60
+    step "done"
+}
+# Each of the lane's runs whatever another answered; the lane fails when one did. The workloads'
+# and the rows' runs eight at once (slice WS-K85; tools/level0_diff.py --jobs: the report as at
+# one, each run with its own stats file).
+tail_jit_differential() {
+    local failed=0
+    step "the JIT's differential (ADR-036 B.8)"
+    jit_suite parallel "$jit_release" -- --parallel || failed=1
+    jit_suite soak "$jit_release" -- --parallel --seeds 1..20 --test-budget 100 "${jit_soak_filters[@]}" \
+        || failed=1
+    python3 -B tools/level0_diff.py workloads --manytalk "$jit_release" --image "$image" \
+        --seeds 1..50 --form jit --jobs 8 || failed=1
+    python3 -B tools/level0_diff.py workloads --manytalk "$jit_release" --image "$image" \
+        --seeds 1..50 --form jit --jobs 8 \
+        --expression '(Level0Workload seed: {seed} kinds: #(#stores #shared #recovered)) digest' || failed=1
+    python3 -B tools/level0_diff.py rows --manytalk "$jit_release" --image "$image" --jobs 8 || failed=1
+    step "done"
+    return $failed
+}
+
+step "the tail side by side: ${tail_runs[*]} (slice WS-K85; each suite runs its tests one at a time)"
+mkdir -p "$check_dir/tail"
+side_by_side "the tail's run" "$check_dir/tail/" tail_ "${tail_runs[@]}"
+tail_failed=(${side_failed[@]+"${side_failed[@]}"})
+
+if [[ $jit_compiles -eq 1 && -z $jit_off ]]; then
+    # The pairing, whatever a run answered, so that a failure names every disagreement.
+    # Each run compiled and entered compiled code; the stress's settings moved their counts —
     # at 1M its flushes number in the tens of thousands, at the 64M default one or two, so 1 000
     # tells a lost budget (the review of ee8c30a9, finding 1), the exit stress exits at 0.999 of
     # the entries, so 0.9 tells it reached them (the re-review of ae6551b6), and GC stress in both
-    # lanes that claim it forced collections; the soak ran its whole selection. Since slice
-    # WS-J3b3 each of the four suites' runs entered code compiled for attempts (ADR-036 D.3:
-    # `attempt_entries`): their transaction suites run `InAttempt` code, so a count of 0 tells
-    # attempts run interpreted — the mode's arm of `run_for` lost, its compilation refused —,
-    # whose agreement with the oracle would say nothing of that code.
+    # runs that claim it forced collections; the soak ran its whole selection. Each of these counts
+    # is a process's, so since slice WS-K85 each shard of the exit stress is asked for it, and the
+    # two shards together for the whole suite (--complete-pair). Since slice WS-J3b3 each of the
+    # four suites' runs entered code compiled for attempts (ADR-036 D.3: `attempt_entries`): their
+    # transaction suites run `InAttempt` code, so a count of 0 tells attempts run interpreted — the
+    # mode's arm of `run_for` lost, its compilation refused —, whose agreement with the oracle would
+    # say nothing of that code; the exit stress's shards summed (--jit-sum), since a shard without a
+    # transaction suite enters none.
+    step "the JIT's pairing against the reference executor's run (ADR-036 B.8; tools/level0_diff.py results)"
     status=0
     python3 -B tools/level0_diff.py results \
         --complete-pair "$check_dir/reference.json" "$jit_dir/parallel.json" \
-        --complete-pair "$check_dir/reference.json" "$jit_dir/stress.json" \
+        --complete-pair "$check_dir/reference.json" "$jit_dir/stress-1.json,$jit_dir/stress-2.json" \
         --complete-pair "$check_dir/reference.json" "$jit_dir/verify.json" \
         --selected-pair "$check_dir/reference.json" "$jit_dir/soak.json" "${jit_soak_filters[@]/#--filter/--selection}" \
-        --jit-stats "$jit_dir/parallel.stats,$jit_dir/stress.stats,$jit_dir/verify.stats,$jit_dir/soak.stats" \
-        --jit-count "$jit_dir/stress.stats" flushes 1000 --jit-count "$jit_dir/stress.stats" exit_stress 1 \
-        --jit-ratio "$jit_dir/stress.stats" exit_stress entries 0.9 \
-        --jit-count "$jit_dir/stress.stats" gc_stress 1 --jit-count "$jit_dir/verify.stats" gc_stress 1 \
+        --jit-stats "$jit_dir/parallel.stats,$jit_dir/stress-1.stats,$jit_dir/stress-2.stats,$jit_dir/verify.stats,$jit_dir/soak.stats" \
+        --jit-count "$jit_dir/stress-1.stats" flushes 1000 --jit-count "$jit_dir/stress-2.stats" flushes 1000 \
+        --jit-count "$jit_dir/stress-1.stats" exit_stress 1 --jit-count "$jit_dir/stress-2.stats" exit_stress 1 \
+        --jit-ratio "$jit_dir/stress-1.stats" exit_stress entries 0.9 \
+        --jit-ratio "$jit_dir/stress-2.stats" exit_stress entries 0.9 \
+        --jit-count "$jit_dir/stress-1.stats" gc_stress 1 --jit-count "$jit_dir/stress-2.stats" gc_stress 1 \
+        --jit-count "$jit_dir/verify.stats" gc_stress 1 \
         --jit-count "$jit_dir/parallel.stats" attempt_entries 1 \
-        --jit-count "$jit_dir/stress.stats" attempt_entries 1 \
+        --jit-sum "$jit_dir/stress-1.stats,$jit_dir/stress-2.stats" attempt_entries 1 \
         --jit-count "$jit_dir/verify.stats" attempt_entries 1 \
         --jit-count "$jit_dir/soak.stats" attempt_entries 1 \
         || status=$?
     if [[ $status -ne 0 ]]; then
-        jit_failed+=(pairing)
-    fi
-    if [[ ${#jit_failed[@]} -gt 0 ]]; then
-        echo "check.sh: the JIT's gates FAILED: ${jit_failed[*]}"
-        exit 1
+        echo "check.sh: the JIT's pairing FAILED"
+        tail_failed+=(pairing)
     fi
 fi
 # --- The end of the JIT's gates ------------------------------------------------------------------
 
-step "cargo test --features level0-bound (the census: its unit tests and the fresh test end to end)"
-cargo test -p mt-interp --lib --features mt-interp/level0-bound -- level0_bound
-cargo test -p manytalk --test level0_bound --features manytalk/level0-bound
+# --- 4. The verdict ------------------------------------------------------------------------------
 
-step "cargo test --features gc-log (the per-collection record's unit test; since WS-Z1 the knob's)"
-cargo test -p mt-heap --lib --features mt-heap/gc-log -- gc_log nursery
-
-step "cargo test --features interp-stats (J0's measuring build's unit tests; slice WS-J0A)"
-cargo test -p mt-heap --lib --features mt-heap/interp-stats -- interp_stats
-cargo test -p mt-interp --lib --features mt-interp/interp-stats -- interp_stats
-
-step "cargo test --features gc-census (its unit test and J.3's test against the hand counts)"
-cargo test -p mt-heap --lib --features mt-heap/gc-census -- gc_census
-cargo test -p manytalk --test gc_census --features manytalk/gc-census
-
-step "cargo test --features count-up-knobs (the count-up's knobs and the probe, D108)"
-cargo test -p mt-heap --lib --features mt-heap/count-up-knobs,mt-heap/gc-log -- count_up gc_log
-
-step "cargo test --features barrier-verify (B.8's seeded defects, the overflow, B.4's thread test)"
-cargo test -p mt-heap --lib --features mt-heap/barrier-verify -- barrier_verify
-
-step "cargo test --features heap-verify (the heap's property tests, the verifier after every collection; ADR-034 E.4)"
-cargo test -p mt-heap --test properties --features mt-heap/heap-verify
-
-# ADR-033 G.8, H.3 (slice WS-FC4): the region's test build end to end — the region verifier under
-# GC stress, the report's garbage mark, and each of the four seeded defects
-# (MANYTALK_FROZEN_DEFECT) caught by the verifier that names it.
-step "cargo test --features frozen-verify (the frozen region's verifier and its seeded defects; ADR-033 G.8)"
-cargo test -p manytalk --test frozen --features manytalk/frozen-verify
-
-# The integration tests above leave target/debug/manytalk built with their measuring feature (cargo
-# links the binary each test runs there); the default build again, never a census.
-step "cargo build -p manytalk (the default build again)"
-cargo build -p manytalk --quiet
+# Slice WS-K85: the image the check shares is the one it built.
+if [[ $(image_digest) != "$kernel_digest" ]]; then
+    echo "check.sh: $image changed during the check: a step wrote the image the check shares"
+    tail_failed+=(image)
+fi
+if [[ ${#tail_failed[@]} -gt 0 ]]; then
+    step "FAILED: ${tail_failed[*]}"
+    exit 1
+fi
 
 # D154 (slice WS-K48): the third-party notice's list against the toolchain, one warning line and
 # never a failure: rust-toolchain.toml follows stable, and scripts/package.sh refuses a binary of

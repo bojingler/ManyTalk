@@ -105,6 +105,10 @@ target/release/manytalk test --parallel                         # the same suite
 target/release/manytalk serve                                   # serve the browser tools on 127.0.0.1 and print their URL; type stop to stop
 ```
 
+`manytalk test --jobs 8` runs the same suite in eight sessions side by side, each a process of its
+own: the same counts and results file, the lines in the order the tests end, the transcript in the
+sessions' order ([the CLI reference](docs/cli.md)).
+
 Open the printed URL (it carries the per-launch session token), or start the server with
 `target/release/manytalk serve --open` to have the default browser open it. The page opens on the
 system browser of the live image, which edits it too — save a method, define a package or a class,

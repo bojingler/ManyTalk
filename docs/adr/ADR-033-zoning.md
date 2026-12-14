@@ -2915,6 +2915,12 @@ defects (`MANYTALK_FROZEN_DEFECT`), each caught by its verifier: a store into a 
 guard); an outward slot left out of the list (the heap verifier: a region slot refers outside the
 active semispace after the next copy); the region's `IdTable` entries dropped (the heap verifier's
 `IdTable` check); a region Symbol dropped from the symbol table (the region verifier's count).
+*Amended 2026-12-11 (slice WS-K87; its notes below):* the same checks after the same collections,
+cheaper — the region verifier's bitmaps kept with its snapshot while the lists they were built
+from stand, every word still compared at every check, 64 words at a time; both verifiers' scans
+spread over the collection's threads through the heap's job slot, the fault the one a scan in
+order finds first; three more seeded defects, made after the bitmaps were kept (`cached-word`,
+`cached-header`, `cached-outward`), each caught by the region verifier at the next collection.
 
 **G.9 D.5 for stage C.** The same criteria (i) to (v) against the base, stated per sample beside
 stages I and T (WS-Z3r's readings, their own base 5369a32e). The base is the same commit at two
@@ -5387,3 +5393,152 @@ the JIT on"): `scripts/check.sh`'s verifying binary (`barrier-verify`, `heap-ver
 Seeded for the slice and never committed, `emit_ref_store` storing plainly in the observing builds
 — compiled code's stores past the recorder — was caught at once: "the interval after collection 4:
 3 oop slots changed without a record (a store bypassed the site, ADR-033 B.8)", the run aborting.
+
+## Implementation notes of slice WS-K87 (ADR-033 G.8; ADR-034 E.4; ADR-032 B.1; 2026-12-11)
+
+On branch `ws-k87` from int-d186 da4c0f69: the verifiers made cheaper, the same checks after the
+same collections (round PF's ranked list, its item D1; D187 (4)). WS-PF3's profile of the verifying
+forms found the heap and region verifiers at 28 to 29 % of their processor time, serially inside
+the stop, the region verifier about three fifths of it: it built WS-FC4's three bitmaps (the
+outward slots, the first words, the oop slots) at every collection and compared the region's
+words one at a time.
+
+**What was built.**
+
+- *The bitmaps kept with the snapshot* (`verify::Snapshot`, `verify::RegionBits`). The snapshot
+  holds, beside the words, the bits derived from them: the outward slots, the first words, the oop
+  slots read from the snapshot's headers, and two more — the oop slots outside the list whose
+  snapshot word refers out of the region, and the oop slots that are also first words — with the
+  two lists and the region's base they were built from. **What they rest on**, compared at every
+  check: the snapshot itself (a re-take, the load's and each re-form's, drops the bits with the
+  words), the outward list and the list of first words equal to the kept copies, and the same
+  base; otherwise they are built again before the check. The bits never stand in for a check of
+  the words: every word is compared with the snapshot at every check, so that a header changed
+  after the bits were built is caught at its own word, which comes before every slot of its
+  object, before a stale bit can mislead (the integrator's note on the plan). The first fault is
+  the one WS-FC4's loop finds: the unit test
+  `bits_kept_from_an_earlier_check_catch_what_bits_built_afresh_catch` runs 8 000 synthetic regions
+  (objects of every kind, overflow lengths among them) with one to three corruptions of ten kinds,
+  made after the bits were built, through a transcription of the old loop and through the new
+  check, and requires the same fault text or none from both.
+- *The compare in 64-word chunks* (`first_region_fault`): per chunk a mask of the changed words
+  (each word against the snapshot, HAS_ID free at a first word), the outward bits tested for a
+  reference into the region, and the candidates — an outward slot that refers into the region, a
+  changed word, an oop slot outside the list that refers out, an oop slot that is a first word —
+  checked in order by the old rule for one word (`region_word_fault`), the first that answers
+  reported. A chunk without a candidate costs one pass of loads and XORs.
+- *A list entry or an object past the region's words is a fault* where WS-FC4's bits panicked on
+  an index ("the outward list names word k, past the region's n words", the same for the list of
+  first words, "the object at word k reaches word e, past the region's n words"); the length check
+  comes before the bits are built. *An outward entry that is no oop slot* of the region's objects
+  (a header, a length word, a byte object's word) is a fault there too ("the outward list names
+  word k, no oop slot of the region's objects"; the slice's review): the compare lets an outward
+  slot change, so such an entry would leave its word unchecked, and WS-FC4's loop passed it or
+  named another fault. The building costs nothing at a check that finds the bits kept. The heap
+  verifier's walk of the region checks the same of every region object ("in the frozen region ends
+  past its top"), so that its slots' walk reads no word past the region's top.
+- *The heap verifier walks the objects twice* (ADR-034 E.4's amendment of this slice): the
+  headers first, the slots in a second walk that reads each shape again, where a list of every
+  object's shape cost about a tenth of its time; the region's top read once.
+- *Both scans spread over the collection's threads* (`SharedHeap::in_parts`; ADR-032 B.1 to B.3).
+  The region's compare and the heap verifier's two slot walks (the region's, then the active
+  semispace's) run in parts of 32 768 words, each part the objects whose first words lie in it,
+  published to the heap's job slot as the copy's job is: the other workers take a seat from their
+  safepoint's or their idle wait, the copy threads woken for the round from theirs, the leader
+  scans beside them, no thread is waited for to join, and `retract` waits until no helper is
+  inside before the job leaves the leader's frame. Each part's answer is kept in its place and the
+  first fault of the first part that has one is reported: the parts change which thread scans, not
+  what is checked or which fault is named. Where no thread helps — outside a stop, or the
+  reference executor before its heap made copy threads — the leader scans every part. A helper's
+  panic aborts the process, as in the copy (ADR-032's M1); the faults are values until the leader
+  reports them.
+- *Seeded defects of the kept bits* (`MANYTALK_FROZEN_DEFECT`, made once, at the first check that
+  finds the bits kept, through the space's own store, past the write guard): `cached-word` (a
+  region word no list names), `cached-header` (an object's size one smaller), `cached-outward` (an
+  outward slot dropped from the list, the snapshot kept). `tests/frozen.rs`'
+  `a_corruption_made_after_the_region_verifiers_bits_were_kept_is_caught` requires each to be
+  caught by the region verifier at that collection, and the run without one to pass. Each part of
+  the compare removed alone fails the unit test (HAS_ID free at every word, the exactness check,
+  either extra bitmap, the test of an outward slot), and a cache that ignores the lists fails
+  `cached-outward`.
+- *The first fault over two parts* (the slice's review: no test put faults in two parts, and the
+  aggregation reversed passed every test). `cached-two-parts` changes a word in the first part of
+  the compare and one in its last, `cached-header-outward` puts an object's header into the outward
+  list; `of_two_faults_in_two_parts_the_lower_is_named_and_a_listed_header_is_caught` runs both
+  under the parallel executor with four workers and requires the lower word named and the listed
+  header caught. The unit tests
+  `of_two_faulting_parts_the_lower_fault_is_named_whoever_scanned_them` (a synthetic region of
+  four parts taken by five threads, the fault text WS-FC4's loop names),
+  `the_slot_walks_count_every_part_or_name_the_first_faulting_one` (the two aggregations),
+  `of_two_bad_references_in_two_parts_the_verifier_names_the_lower` (the heap verifier over a heap
+  of three parts), `a_part_from_an_offset_names_its_words_by_their_place_in_the_region` and
+  `an_outward_entry_that_is_no_oop_slot_is_a_fault_when_the_bits_are_built`; either aggregation
+  reversed fails them. `in_parts` also wakes the held idle workers after it publishes, as the
+  compaction does, so that they join from the start.
+
+**Departures.**
+
+1. *The job slot, not threads of the verifier's own*: the brief allowed the spread only if simple
+   and safe. Threads made for the check would be made inside the pause, which ADR-032 B.4 rules
+   out, and would compete with the other workers, which spin and yield on a core throughout the
+   check; the slot is the copy's own mechanism, model-checked (ADR-032 G.4), and its helpers are
+   those workers (B.1's stopped workers, the held idle ones among them) and the copy threads.
+   What it adds is the job (`Parts`: a counter of parts and a cell for each answer) and the
+   leader's publish, wake of the held workers and retract.
+2. *New faults when the bits are built*, all of them from a corrupted list, never from a corrupted
+   word: where WS-FC4's bits panicked on an index (an index past a bitmap), a text in place of the
+   panic; where WS-FC4's bits had slack to the next 64 words (an object reaching past the region's
+   last word but not past its last chunk), a fault where WS-FC4 passed or named a later word; and an
+   outward entry that is no oop slot, a fault where WS-FC4 passed or named another fault. Each is
+   named at the check, before the compare, so it comes earlier than WS-FC4's fault and is as strict
+   or stricter. Everywhere else the texts and the word named are WS-FC4's.
+3. *The barrier verifier's check* (`barrier_verify_check`, ADR-033 B.8, 0.6 % of WS-PF3's
+   samples) is not this slice's.
+
+**Findings.**
+
+- *The other workers' wait was most of the verifying forms' system time.* A worker held in the
+  executor's idle wait (`Executor::idle_wait`) or stopped at its safepoint waits for the round's
+  end by spinning, then yielding, and takes a seat whenever one is offered (ADR-032 B.1); while the
+  leader verified alone, the fourteen other workers yielded throughout (WS-PF3's finding). ver-15's
+  system time, 299 to 363 s for the base (WS-PF2's hold A; untimed here), fell to 28 s with the
+  parts taken by those workers, the processor's cycles to about a quarter.
+- *Untimed readings* (release verifying binaries of the base and the slice from `git archive`s,
+  one image, byte-equal from both trees; wall, user and system seconds of `time -l`, base against
+  slice). The first three beside other slices' work (the walls not comparable), the last two on a
+  quiet machine:
+
+  | form | base | slice |
+  |---|---|---|
+  | ver-ref | 89.3, 101.9, 15.1 | 94.1, 90.2, 3.8 (under the heavier load: 48 % against 17 %) |
+  | ver-15 | 95.5, 113.9, 299.2 | 87.8, 91.9, 27.7 |
+  | compact-noregion | 110.5, 169.6, 466.1 | 102.7, 157.7, 402.9 |
+  | compact-region | 96.0, 133.7, 394.0 | 76.1, 97.1, 118.4 |
+  | jit-verify | 72.5, 107.8, 411.4 | 51.2, 73.9, 124.3 |
+
+  The processor's cycles: ver-ref 456 G against 330 G, ver-15 1 487 G against 405 G,
+  compact-noregion 2 323 G against 2 043 G. compact-noregion keeps most of its system time: with
+  the region off the compaction itself is longer, and the held workers wait through it (WS-PF3),
+  which the verifiers do not touch. The test build's step `cargo test -p manytalk --test frozen
+  --features manytalk/frozen-verify` at opt-level 1, quiet: 47.9 s for the base (15 tests), 32.8 s
+  for the slice (16).
+- *The timed hold* (RESULTS.md, "WS-K87"; release verifying binaries at L0, the slice's arm
+  cb8e40c5 with the review's fixes, three rounds, medians of 3, every run passing): the wall of
+  ver-ref 84.85 s against 66.68 s (0.786), ver-15 92.95 s against 72.21 s (0.777), compact-region
+  96.17 s against 75.77 s (0.788), compact-noregion 107.73 s against 101.41 s (0.941), jit-verify
+  72.24 s against 51.39 s (0.711); the system time 360 s against 78 s for ver-15, 504 s against
+  411 s for compact-noregion. A first try at 16:10 was void (macOS's media analysis and backup
+  from 16:41); its readings before then agree within 1 %.
+- *Profiles* (xctrace's Time Profiler, the slice's code in the release profile with line tables,
+  untimed). ver-15: the verifiers took 29.1 % of the processor's samples at the base (WS-PF3),
+  18.1 % with the bitmaps kept and the compare by chunks, 19.8 % with the parts — the same work,
+  now spread over the other workers: the leader's samples 32.0 k against 25.0 k, the workers'
+  yields 144.6 k against 81.2 k, the run 93 s against 77 s under the profiler. compact-noregion:
+  404 k of its 422 k waiting samples are the idle workers' yields (`Executor::idle_wait`, WS-PF3's
+  finding: the adaptive parking of D187's list), and what is left of the verifiers there runs
+  serially — the check before the slide (`verify_marked` and the list of marked objects, about
+  6 % of the processor's samples, on the compaction's leader between its phases, where the
+  compaction's own job holds the slot), the heap verifier's first walk (about 3 %), and the
+  barrier verifier's check and snapshot (B.8, about 5 %, not this slice's). The first could run as
+  a phase of the compaction's job; the second over the semispace's chunks (the region's objects
+  are found only by walking them); neither is done here.

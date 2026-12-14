@@ -227,14 +227,15 @@ administrator accepted it (D184; [conformance.md](conformance.md), "At 0.8.1's c
   not read.
 
 **On main since 0.8.1** (the CHANGELOG's `[Unreleased]` has each): the size audit's slices that
-D179 ordered after 0.8.1, and two test fixes from 0.8.1's release gate.
+D179 ordered after 0.8.1, two test fixes from 0.8.1's release gate, and the first round after the
+profiling round PF (D187: the check and the runner faster, no coverage traded).
 - **The JIT's code region grows on its misses** (WS-K80; F9; D185): it starts at 64 MiB and doubles,
   nothing moving, when activations of refused methods and recompilations show that the working set
   does not fit, up to `--jit-code-limit` (1 GiB by default); a full region decides by a census of
   its live and dead code whether to flush now, grow, or flush once its code has paid for itself.
   Today's suite grows once to 128 MiB and no longer flushes; at a 16 KiB budget it takes 73 s with
-  no error where it took 1 121 s with 47 timeouts. The Windows half and the x86-64 back end's growth
-  are compiled, not yet run.
+  no error where it took 1 121 s with 47 timeouts. On Windows (WS-K80W) the suite grows twice, to
+  256 MiB, and passes at the default, at 16 KiB and at the 4095M ceiling.
 - **Loading classes at run time stays linear** (WS-K81; F20's classes, F21): a class's subclasses
   are appended into an Array with spare room, the global's insertion is one search, and the live
   compiler looks a global up by name. 10 000 classes load in 23 s where they took 62 s, and in the
@@ -251,11 +252,47 @@ D179 ordered after 0.8.1, and two test fixes from 0.8.1's release gate.
   failure of 0.8.1's first check after its release came from it. The region retirement's count no
   longer overflows in a debug build beside a forced batch.
 
+- **The build profiles** (WS-K84; D187): the development and test builds at opt-level 1 with
+  debug assertions and overflow checks kept (`cargo test` about 105 s where it took 585 s), the
+  release build with thin LTO (the interpreter 0.95 to 0.97 of the base's time, the suite 0.93 to
+  0.98, on the release Mac, the administrator's Windows machine and the Linux machine at both
+  layouts; fat LTO not, November's Windows 0.76 not reproduced). Two tests that assumed the
+  unoptimised build measure their premise now; the release gate's step 5 holds with thin LTO.
+- **The check's shape** (WS-K85; D187): five lanes side by side, then the solo binaries, the
+  reference suite alone and every other form side by side, the exit stress in two shards, one
+  kernel image a check. The same tests as before; with the profiles a quiet check takes about
+  4.7 minutes where it took 31.
+- **`manytalk test --jobs N`** (WS-K86): the suite in N sessions side by side, merged as one job's;
+  the plain suite 56 s at one job, 16.5 s at four, 9.4 s at eight.
+- **Cheaper verifiers** (WS-K87; ADR-033 G.8, ADR-034 E.4): the same checks after the same
+  collections at 0.71 to 0.94 of the verifying forms' wall time.
+- **Main on the x86 machines** (WS-AVW, WS-AVL, WS-K88; the administrator's Windows machine and the
+  Linux machine, 128 hardware threads each): a panic of the stop's leader with other workers held
+  now aborts with its fault printed, where it hung (Linux; the Mac with `--jit off`); the check
+  runs on Windows with the temporary directory on another drive, and its interrupt stops every
+  process it started there and on POSIX (HUP and the gate's group KILL included); three tests that
+  assumed the Mac's 16 threads or an unoptimised build hold on 128. The x86-64 baseline stays at
+  Rust's default (D188, after WS-PF5's measurement of v1 to v4).
+
 The [README](../README.md) gives the status in short, a line per release.
 
 ## What comes next
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
+Before the table's items resume, round PF's second round (D187 (4)): the runtime's findings of the
+profiling round, every program's —
+- trusted slot reads in one locate, with the resized objects' table made weak or a header bit (one
+  slice; the reference suite 0.91 of its time in WS-PF3's prototype on the Mac, 0.86 on the Linux
+  machine at both layouts; the table a strong root that keeps resized objects alive);
+- adaptive parking, the stop's "sense of stress" (ADR-011 A.2, ADR-032 B.1 amended; the system
+  time of long stops down by 92 to 96 % in the prototype on the Mac, the pauses unchanged; on the
+  x86 machines at 127 workers the verifying form's wall 0.85 (Windows) and 0.91 (Linux) of the
+  yielding base, its pauses shorter, no row slower at either layout; the waiters woken one after
+  another by the release and the seat offers, a timed park a safety net only, since Windows rounds
+  every short timeout to about 16 ms; a count of the wakes by timeout, and the stop timed to its
+  close, wake-ups included);
+- an index for `sendersOf:` (about 155 ms a query at 10 000 methods, linear in their number).
+
 
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
@@ -332,7 +369,8 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
     of a release);
   - WS-P7.2's reverted fix;
   - D60's optimisations (the stack band left out);
-  - LTO's rows (ADR-028 M rows 4a to 4c);
+  - LTO's rows (ADR-028 M rows 4b and 4c; 4a, fat LTO for Windows alone, closed by D187: the
+    release profile takes thin LTO everywhere, fat LTO not);
   - the interpreter-scheduling transients (ADR-029 K row 11);
   - the method cache's key on x86-64, which costs up to about 4 % on loops of hits at
     `--gc-frozen-code off` (D159).
@@ -377,18 +415,33 @@ Each is recorded in the documents for the stream that next works there:
     of a class's load at application size since WS-K81) and the method cache with hashed method
     dictionaries (F6; L, object layout and image format).
 - **The JIT's growing region, what remains** (WS-K80; D185; ADR-036's notes of the slice):
-  - its Windows half — the section committed as the region grows, the 4 095 MiB ceiling of the
-    unwind table — and the x86-64 back end's growth are compiled and read, not run: the next
-    Windows run takes the growth tests and the suite with the JIT on;
   - a grown region keeps its pages after a flush (resident on macOS, committed on Windows), and
     each worker's inline-cache array grows with the code, about 32 MiB at 1 GiB: giving the pages
     back is planned in the notes, not built;
   - a stale census (the dead code a collection has not yet freed) can let a region grow where a
     flush would have done, bounded by the limit;
-  - a compacting flush: on the slice's census no run gains more than about 33 ms a flush (the
-    suite's code 0.3 % dead, a doit stream's up to 84 %), so none is planned unless the
-    administrator asks for one (D185); the notes list what moving compiled code would have to fix
-    up.
+- **The barrier verifier's log at size** (found again by WS-AVW): the largest worker's log holds
+  about 3.9 M of its 4 194 304 records (93 %) in the gate's verifying forms, at any worker count and
+  since at least 0.8.1; an overflow fails the run. A test that stores more between two forced
+  collections would overflow it: the log sized by the interval, grown, or flushed.
+- **`manytalk test --jobs N --parallel`** (WS-AVL): each session takes the default workers, 127 on
+  a 128-thread machine, so 128 jobs run 16 256 workers; a default divided among the sessions.
+- **The JIT's baseline templates for the bit operations** (D188; WS-PF5): `bitShift:`, `bitAnd:`,
+  `bitOr:`, `bitXor:` (443 000 calls in the suite, through a primitive) and a `highBit` primitive,
+  each within the baseline instruction set.
+- **The executor's idle wait** (WS-AVL): about 6.5 M voluntary context switches a parallel run in
+  every parking mode, the system time parking leaves; a lever of its own.
+- **Round PF's leftovers** (WS-K84, WS-K87): a class's save takes longer the more methods it has
+  (about 50 ms with none to 430 ms at 260, at opt-level 1, in interpreted Smalltalk), worth a look
+  at application size; the compaction's own `verify_marked` as a phase of its job (about 6 % of a
+  verifying form) and verify_heap's first walk in parts (about 3 %); the run-chain tests excuse a
+  slide whose threads did not run side by side and alike, so a defect that delays a helper only
+  now and then passes them (stated in their comment, tallied in the check's log).
+- **Two tests under load:**
+  `TestRunnerTest>>testTheHygieneKeepsAScriptAnotherProcessInstalledMeanwhile`
+  failed once in 31 suite runs at 127 workers on the Linux machine (WS-PF4L), and
+  `McpEndpointTest>>testTheSeamHasNoSecondPath` timed out once under a profiler (WS-K87); a bounded
+  look (D75) at each.
 - **Level 0's tables at run time** (WS-K82): sized when the session opens, so an application
   loaded into the image later keeps the start-time sizes; growing them on evictions is the option
   left.

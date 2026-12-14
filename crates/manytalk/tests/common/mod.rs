@@ -35,6 +35,33 @@ pub fn command_at(exe: impl AsRef<OsStr>) -> Command {
     command
 }
 
+/// The check's kernel image copied to `image`, answering whether it was (slice WS-K85).
+///
+/// `MT_TEST_KERNEL_IMAGE`, a test-harness variable, names an image `scripts/check.sh` built once
+/// from `corpus/` with this checkout's debug binary before any test runs (WS-PF1 counted about 140
+/// builds of it per check, every one byte-identical). A helper that would build that image — `build
+/// <corpus> -o <image>` and no other option — copies it to `image` instead, the path in its own
+/// directory where it built it, so that what a test writes into its image or beside it stays its
+/// own and the check's file is only read. Unset or empty, each test builds its image as before;
+/// naming no file, it is a test's failure. A test whose subject is the build, or a build of other
+/// sources or options, never asks; check.sh names the image to the default build's test binaries
+/// alone, so that a feature build's tests (lane F) use the image their own binary builds.
+#[allow(dead_code)]
+pub fn kernel_from_check(image: &std::path::Path) -> bool {
+    let Some(shared) = std::env::var_os("MT_TEST_KERNEL_IMAGE").filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    let shared = std::path::PathBuf::from(shared);
+    if let Err(error) = std::fs::copy(&shared, image) {
+        panic!(
+            "MT_TEST_KERNEL_IMAGE={} cannot be copied to {}: {error}",
+            shared.display(),
+            image.display()
+        );
+    }
+    true
+}
+
 /// `manytalk` as [`manytalk_command`] starts it, under a soft limit of `limit` open descriptors
 /// (slice WS-RJ3): on POSIX through `/bin/sh -c 'ulimit -S -n <limit> && exec "$0" "$@"'`, the
 /// arguments added after it reaching the binary, which keeps the shell's process; elsewhere —

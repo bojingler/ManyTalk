@@ -110,6 +110,73 @@ pub(crate) enum RoundKind {
     Collect,
 }
 
+impl RoundKind {
+    /// The round's name in the stop's abort message ([`or_abort_in_stop`]).
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            RoundKind::Quiesce => "a quiescence round",
+            RoundKind::Collect => "a collection's round",
+        }
+    }
+}
+
+/// Runs `f`, the part of a round its leader runs between the round's open and its close, and
+/// **aborts the process when it panics while `stopped` other workers wait for the release**
+/// (slice WS-K88; ADR-032 A.3's policy, which `gc_par::or_abort` and `compact::or_abort` hold over
+/// a copy's and a compaction's helpers, made the whole stop's). A parked worker spins until the
+/// round is released and a held one until it is handed back (step 3 above); an unwinding leader
+/// gives neither, so its panic would leave every other worker spinning — the session's drop then
+/// joins them for ever (WS-AVL: every seeded defect of the region verifier at 4, 15 and 127
+/// workers named its fault and hung) — and a collection's half-made heap cannot be handed back
+/// either. The message names the panic (the panic hook has printed it and its place already), by
+/// a write that cannot panic. A leader alone (`stopped` 0: the reference executor, one worker, a
+/// count-up's scratch heap) unwinds as before: nothing waits for it, and the heap's tests read
+/// their checks' panics so (`copy_tests`, `compact_tests`, `slide_tests`).
+///
+/// It is not the JIT's `extern "C"` helpers that decide it any more: a panic unwinding into one
+/// aborted the process with "panic in a function that cannot unwind" wherever the JIT compiles
+/// (macOS on arm64, Windows on x86-64), the doit's collection being a helper's send, and unwound
+/// into the hang elsewhere (Linux, `--jit off`); the leader's frame is inside the helper's, so this
+/// abort comes first on every platform.
+pub(crate) fn or_abort_in_stop<R>(
+    leader: u32,
+    kind: RoundKind,
+    stopped: usize,
+    f: impl FnOnce() -> R,
+) -> R {
+    if stopped == 0 {
+        return f();
+    }
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(r) => r,
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("a panic without a message");
+            abort_in_stop(leader, kind.name(), stopped, Some(message))
+        }
+    }
+}
+
+/// The stop's abort ([`or_abort_in_stop`]; [`Heap::stop_world`](crate::Heap::stop_world)'s drop):
+/// one line on standard error naming the leader, the stop, the workers it holds and the panic's
+/// message where it is known, by a write that cannot panic (`eprintln!` panics on a closed
+/// standard error, which would unwind into the hang again), then the abort.
+pub(crate) fn abort_in_stop(leader: u32, what: &str, stopped: usize, message: Option<&str>) -> ! {
+    use std::io::Write;
+    let message = message.map_or_else(String::new, |m| format!(": {m}"));
+    let _ = writeln!(
+        std::io::stderr(),
+        "mt-heap: worker {leader} panicked inside {what}, {stopped} other worker{} stopped{message}; \
+         they wait for a release the unwinding would never give, so the process aborts (slice \
+         WS-K88, ADR-032 A.3's policy)",
+        if stopped == 1 { "" } else { "s" }
+    );
+    std::process::abort();
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

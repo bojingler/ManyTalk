@@ -736,9 +736,10 @@ pub(crate) mod region {
         /// (H.9): class indices are never reused.
         pub(crate) rule: OnceLock<super::RuleClasses>,
         /// The region's words as the load or the last re-form left them (the region verifier's
-        /// snapshot, G.8; taken again after each re-form, H.9).
+        /// snapshot, G.8; taken again after each re-form, H.9), with the verifier's bitmaps derived
+        /// from them since slice WS-K87 (`crate::verify::Snapshot`).
         #[cfg(feature = "frozen-verify")]
-        pub(crate) snapshot: Mutex<Option<Box<[u64]>>>,
+        pub(crate) snapshot: Mutex<Option<crate::verify::Snapshot>>,
         /// The nanoseconds the region itself cost the load (`RuntimeDiagnostics frozenCode`'s
         /// `formMillis`, H.1; the review of slice WS-FC1, m2): the rule's walk and the layout
         /// before the heap's relocation copy, the `IdTable`'s region entries and the outward list
@@ -1102,6 +1103,25 @@ pub(crate) mod region {
         /// The reclaim's half: one moved reference in a region slot left at its old address by
         /// the slide (`reform-slide`; the slide's layout oracle).
         ReformSlide,
+        /// Slice WS-K87's three, of the region verifier's bitmaps kept from one check to the
+        /// next, each made once at the first check that finds them built, before it and past the
+        /// write guard; the region verifier catches each. A region word no list names changed
+        /// (`cached-word`: the comparison with the snapshot).
+        CachedWord,
+        /// An object's header changed, its size one less, a shape the kept oop-slot bits no
+        /// longer match (`cached-header`: the comparison, at the header's word).
+        CachedHeader,
+        /// An outward slot dropped from the list without a re-take (`cached-outward`: the bits
+        /// built again from the list, then the comparison or the list's exactness).
+        CachedOutward,
+        /// The review of slice WS-K87, made as the three above: a word changed in the region's
+        /// first part of the comparison and one in its last (`cached-two-parts`: the comparison
+        /// spread over the collection's threads names the lower word), the two words written to
+        /// the standard error.
+        CachedTwoParts,
+        /// An object's header put into the outward list without a re-take (`cached-header-outward`:
+        /// the bits built again from the list name the entry, no oop slot).
+        CachedHeaderOutward,
     }
 
     /// The defect seeded, read once.
@@ -1121,6 +1141,11 @@ pub(crate) mod region {
                 Some("reform-map") => Some(Defect::ReformMap),
                 Some("reform-ids") => Some(Defect::ReformIds),
                 Some("reform-slide") => Some(Defect::ReformSlide),
+                Some("cached-word") => Some(Defect::CachedWord),
+                Some("cached-header") => Some(Defect::CachedHeader),
+                Some("cached-outward") => Some(Defect::CachedOutward),
+                Some("cached-two-parts") => Some(Defect::CachedTwoParts),
+                Some("cached-header-outward") => Some(Defect::CachedHeaderOutward),
                 _ => None,
             },
         )

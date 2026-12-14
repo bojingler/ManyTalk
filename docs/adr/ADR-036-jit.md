@@ -351,7 +351,11 @@ compiles every method of its subset at its first activation.
   density (about 1 KB of code a site: the suite's 116 365 sites in 119 MB). *Memory*: on macOS the
   pages written are the memory; on Windows the section is `SEC_RESERVE`'s and its pages are
   committed as the region grows (C.1's amendment), the commit charge the region's size and a page
-  — at the default cap 1 GiB and 4 KiB —. A grown region keeps its pages after a flush, resident
+  — at the default cap 1 GiB and 4 KiB —: the system's commit charge, not the process's private
+  bytes, the section's pages being shared; the reservation adds its views' page tables to the
+  private bytes and the section's page entries to the system's, together about 0.6 % of the limit
+  (run on Windows by slice WS-K80W, the slice's notes).
+  A grown region keeps its pages after a flush, resident
   on macOS and committed on Windows: the region keeps its size, which its working set asked for,
   and refills it (giving pages back at a flush is a follow-up, the slice's notes). Each worker's
   inline-cache array grows with the sites, 32 bytes a site: about 2 MiB at 64 MiB of the suite's
@@ -783,7 +787,8 @@ ADR-003's and ADR-007's amendments).
   *Since slice WS-K80* (A.4's growth, D185): the region reserves its limit's address space (1 GiB
   by default, `--jit-code-limit`) and starts at 64 MiB usable; on Windows the section is
   `SEC_RESERVE`'s and its pages are committed as the region grows, its commit charge the region's
-  size (ADR-024's amendment; compiled and reviewed, not yet run on Windows).
+  size (ADR-024's amendment; run on Windows by slice WS-K80W, the notes of slice WS-K80: the
+  system's commit charge, not the process's private bytes).
 
 **C.2 macOS on arm64** (Apple's documentation, read on 2026-12-01).
 
@@ -4274,19 +4279,43 @@ format, bytecode or frame layout changed.
 - *Windows* (the integrator's point): the section is `SEC_RESERVE`'s and its pages committed as the
   region grows (`VirtualAlloc` with `MEM_COMMIT` on both views), so that its commit charge follows
   the region's size as macOS's residency follows the code written; about 40 lines in
-  `code_region.rs`. **Compiled, not run**: clippy for `x86_64-pc-windows-msvc` passes and the
-  `cfg(windows)` code was reviewed by reading; the next Windows run checks it — `mt-platform`'s
-  `a_region_grows_within_its_reservation_past_one_gib` (commit through both views, a write past
-  1 GiB read back through the executable view), `mt-jit`'s growth tests, and the suite with the JIT
-  on. One assumption to confirm there: pages committed through one view of a `SEC_RESERVE` section
-  are the section's, so the second `VirtualAlloc` finds them committed; it is made all the same, so
-  that each view's pages carry its own protection.
+  `code_region.rs`. Compiled for `x86_64-pc-windows-msvc` and reviewed by reading in this slice;
+  **run on the administrator's Windows machine by slice WS-K80W** (2026-12-11, main 5011ac04,
+  rustc 1.99.1, untimed, beside another slice's builds), everything passing:
+  - *the unit tests*: `mt-platform`'s six `code_region` tests —
+    `a_region_grows_within_its_reservation_past_one_gib` among them (the commitment through both
+    views, a write past 1 GiB read back through the executable view) —, `mt-jit`'s 43 (the growth
+    and decision tests among them), `mt-interp`'s `tests/jit.rs` 30 (the x86-64 back end's growth
+    under live compiled frames and inline caches, up to the limit and no further, a region of dead
+    doits flushed for a hot set), `manytalk`'s `the_jit_code_limit_is_parsed_and_bounds_the_region`
+    (4095M the largest, 4G refused);
+  - *the image suite* on the release binary, `--parallel --jit on` (63 workers): at the default
+    2 298 passed, 0 failed, 0 errors, 133 skipped (47 s), 19 638 compilations, no flush, **grown
+    twice, to 256 MiB** — x86-64's code is larger, 144 MB where arm64's is 119 MB —, the census
+    live at both fills (9 876 of 9 986 entries at 64 MiB, 18 210 of 18 734 at 128 MiB); under
+    `MANYTALK_JIT_CODE_BUDGET=16K` the same results in 96 s, 52 400 compilations and 14 136
+    flushes; with `--jit-code-limit 4095M` the same results (46 s, grown twice); `--jit-code-limit
+    4096M` a usage error (exit 2: "`4096M` is not a code limit: … from 16K to 4095M (ADR-036
+    A.4)"), and `MANYTALK_JIT_CODE_LIMIT=4096M` reported and ignored, the session at the default;
+  - *the assumption, confirmed* (`a_page_committed_through_one_view_is_committed_in_the_other`,
+    `VirtualQuery` of both views): a page committed through either view is the section's,
+    committed in the other with that view's own protection (`PAGE_READWRITE`,
+    `PAGE_EXECUTE_READ`); the second `VirtualAlloc` finds it committed and changes nothing — kept;
+  - *the commit charge*
+    (`a_growth_is_charged_to_the_system_by_its_size_and_not_to_private_bytes`): a growth by
+    128 MiB raised the system's commit charge by exactly 131 072 KiB (by 262 144 KiB for 256 MiB
+    in a first run) and the process's private bytes by nothing — the section's pages are shared
+    commit, charged to the commit limit, not to the process's private bytes (Task Manager's
+    commit size). The reservation itself charges the process its views' page tables, about a
+    256th of the reservation (4 160 KiB of private bytes for 1 GiB, 8 208 KiB for 2 GiB), and the
+    system the section's page entries, about a 512th: beside the 64 MiB committed, about 6 MiB at
+    the default limit and 24 MiB at 4095M.
 - *Determinism* (the integrator's point): whether and when a method compiles now depends on the
   steps and misses of every worker, as it already depended on which worker ran it first and on
   the flush's stop. The reference executor never compiles (B.8), so no seeded run and no oracle
   moves.
 - *What moving compiled code would have to fix up* (the administrator's question of a compacting
-  flush, for a follow-up's brief; nothing of it built). The region does not fragment — it is
+  flush; nothing of it built, and D186 dropped it). The region does not fragment — it is
   appended to and flushed whole —, but it accumulates code nobody runs any more: methods the
   collector let go (their weak array slots cleared), edited methods' old code, doits run once. A
   compacting flush would slide the live code down and drop the rest. Compiled code itself is
@@ -4320,11 +4349,13 @@ format, bytecode or frame layout changed.
   - the region's accounting: the published end, the payback's bytes and the growth rule's counts.
 
   What it would save is the recompilation of the live code a flush drops, at about 1.2 ns a byte —
-  an upper bound, since live code is compiled again only where it runs again: nothing in the
-  suite and the round robin, which never flush at the default (their code 0.3 % and 0 % dead at
-  the fill); in the 150 000 doits 10.7, 19.1, 27.4, 0.1 and 25.8 MB at its five flushes, 0.1 to
-  33 ms a flush and about 100 ms over the series' 19.5 s (0.5 %); the suite under the 16K knob 181.5 MB over its 13 914 flushes, about 13 KB and 16 µs a flush and 0.22 s over its 73 s (0.3 %), its code never found dead. Milliseconds a flush: no
-  case for a compacting flush on these numbers.
+  an upper bound, since live code is compiled again only where it runs again: nothing in the suite
+  and the round robin, which never flush at the default (their code 0.3 % and 0 % dead at the fill);
+  in the 150 000 doits 10.7, 19.1, 27.4, 0.1 and 25.8 MB at its five flushes, 0.1 to 33 ms a flush
+  and about 100 ms over the series' 19.5 s (0.5 %); the suite under the 16K knob 181.5 MB over its
+  13 914 flushes, about 13 KB and 16 µs a flush and 0.22 s over its 73 s (0.3 %), its code never
+  found dead. Milliseconds a flush: no case for a compacting flush on these numbers, and the
+  administrator dropped it (D186).
 - *The review of b3decb83* (merge after fixes; growth's memory safety, the stamp, the hot path and
   the option held). Fixed in a third commit: a dead-code flush no longer refills the table's
   memory of recompilations (finding 1, A.4); a region its inline caches' sites filled no longer
@@ -4368,5 +4399,59 @@ format, bytecode or frame layout changed.
   grows); `--jit-code-limit 4095M` takes it to Windows' ceiling.
 - *What could not run here*: the x86-64 back end and the Windows half — `SEC_RESERVE`'s commit as
   the region grows, the 4095M ceiling — are compiled (clippy for `x86_64-pc-windows-msvc`) and
-  reviewed by reading, not run; no timed reading was taken (no hold asked), so the before and
-  after rows are counts.
+  reviewed by reading, not run (run since by slice WS-K80W: the *Windows* bullet above); no timed
+  reading was taken (no hold asked), so the before and after rows are counts.
+
+## Implementation notes (slice WS-K85: the gates side by side in the check's tail, 2026-12-11)
+
+The profiling round's A1 (the administrator's decision D187: no coverage trade) moves J1c's gates
+into `scripts/check.sh`'s new tail. Every run, setting, limit and threshold above stays; what
+changes is when the runs start and how many processes the exit stress takes.
+
+- **The order.** The reference executor's whole suite runs alone, as before the oracle. Then the
+  gates' runs start together with the tail's others — the legs and the suite under the parallel
+  executor, the verifying binary's four runs —, each into a log of its own printed whole in a fixed
+  order, every run going whatever another answered, and the pairing after them all. J1c's three
+  lanes become four runs (`stress` in two), the differential's runs keeping their order within it.
+- **The exit stress in two shards.** The stress lane was the gates' longest (199 s at J1c, 156 s in
+  WS-PF2's shape), one process. It now runs as two, each the same command over half of the suite's
+  classes: `tools/suite_shards.py plan` puts each class of the oracle's results file in one shard,
+  the longest first by its summed duration (WS-PF2's runs: 79.0 and 76.3 s of the 155.3 s), each
+  shard's `--filter Package.Class>>` arguments in a file of its own (a filter that would select
+  another class's test is refused). `--complete-pair ORACLE stress-1.json,stress-2.json` pairs the
+  two as one flagged run: every test of the oracle run once, every outcome the oracle's.
+- **The thresholds per process.** J1c's counts are a process's: the flushes a 1M budget forces in
+  what one process compiles, the exits the stress takes of the entries one process makes, the
+  collections GC stress forces in one heap. Each shard is such a process, so each is asked for each
+  count as the one run was — at least 1 000 flushes, one stress exit, stress exits at nine in ten
+  entries or more, one forced collection, and methods compiled and entered (`--jit-stats`) —, not
+  their sum, which would let one shard's count hide the other's loss. `attempt_entries` is the one
+  count asked of the two together (`--jit-sum`, new in `tools/level0_diff.py results`): it asks
+  that the suite's transaction classes entered code compiled for attempts, and a shard without one
+  enters none legitimately. The margins, the one process against each shard (counts, not times:
+  WS-K85's untimed check of 2026-12-11 on the release machine):
+
+  | Count | At least | One process (5011ac04's check) | Shard 1 | Shard 2 |
+  |---|---|---|---|---|
+  | flushes | 1 000 | 28 946 | 12 969 | 15 822 |
+  | exit_stress / entries | 0.9 | 0.99907 | 0.99884 | 0.99927 |
+  | exit_stress | 1 | 2 758 373 421 | 1 345 735 009 | 1 326 514 167 |
+  | gc_stress | 1 | 2 701 | 1 462 | 1 187 |
+  | compiled | 1 | 5 406 973 | 2 414 996 | 2 978 575 |
+  | entries | 1 | 2 760 951 484 | 1 347 294 684 | 1 327 479 210 |
+  | attempt_entries | 1 (summed) | 44 786 386 | 43 731 770 | 1 107 428 (summed 44 839 198) |
+
+  The flushes' margin falls from 29 times the threshold to 13 and 16 times, still an order of
+  magnitude above what a lost budget leaves (one or two at the 64M default); the ratio's stays at
+  0.999; the two shards together compile and flush what the one process did, within a percent
+  (5.39 M against 5.41 M compilations, 28 791 against 28 946 flushes), each in a region of its own.
+  Both shards entered attempts' code in this plan; the sum keeps a plan that puts every
+  transaction class in one shard from failing the other. The shards were planned at 27.8 s each of
+  the reference run's durations (178 classes and 1 895 tests, 40 classes and 536 tests). Two quiet
+  checks at opt-level 1 (WS-K84's profiles) counted the same: 12 905 and 15 998, 12 431 and 16 498
+  flushes; ratios 0.99878 to 0.99932; 1 446 and 1 204, 1 459 and 1 201 forced collections;
+  attempt_entries summed 44 735 112 and 44 788 044. The shards took 98 and 85 s, 96 and 87 s,
+  beside the tail's other runs.
+
+- **The differential's workloads and rows** run eight at once (`--jobs 8`), each run with a stats
+  file of its own, the report as at one (`tools/tests/test_level0_diff.py` compares the two).

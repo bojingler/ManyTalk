@@ -293,10 +293,35 @@ class JitPairingTests(unittest.TestCase):
             self.assertEqual(len(found), 1, out)
             self.assertIn("interpreted.stats: attempt_entries=62 483, 0, under the 1 the run claims: its attempts "
                           "ran no compiled code", found[0])
-        # check.sh's pairing asks it of the parallel, stress, verify and soak runs, each once.
+        # check.sh's pairing asks it of the parallel, verify and soak runs, each once, and since
+        # slice WS-K85 of the stress run's two shards summed (a shard without a transaction suite
+        # enters no attempt's code).
         text = re.sub(r"\\\n\s*", " ", (REPO / "scripts" / "check.sh").read_text(encoding="utf-8"))
         asked = re.findall(r'--jit-count "\$jit_dir/(\w+)\.stats" attempt_entries 1\b', text)
-        self.assertEqual(sorted(asked), ["parallel", "soak", "stress", "verify"])
+        self.assertEqual(sorted(asked), ["parallel", "soak", "verify"])
+        self.assertEqual(re.findall(r'--jit-sum "([^"]+)" attempt_entries 1\b', text),
+                         ["$jit_dir/stress-1.stats,$jit_dir/stress-2.stats"])
+
+    def test_a_count_summed_over_a_suites_shards(self):
+        # Slice WS-K85: --jit-sum asks the lines of several files together for a count.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            oracle = self.write(root, "oracle", ["P.C>>testA"])
+            line = "jit-stats: test --jit on: compiled=9 entries=99 attempt_entries={}\n"
+            one, other = root / "stress-1.stats", root / "stress-2.stats"
+            one.write_text(line.format(0), encoding="utf-8")
+            other.write_text(line.format(41), encoding="utf-8")
+            code, out, _ = run("results", "--pair", str(oracle), str(oracle), "--jit-stats", f"{one},{other}",
+                               "--jit-sum", f"{one},{other}", "attempt_entries", "1")
+            self.assertEqual(code, 0, out)
+            self.assertIn("attempt_entries=0, 41, summed 41 (at least 1)", out)
+            other.write_text(line.format(0), encoding="utf-8")
+            code, out, _ = run("results", "--pair", str(oracle), str(oracle), "--jit-sum", f"{one},{other}",
+                               "attempt_entries", "1")
+            self.assertEqual(code, 1, out)
+            self.assertIn("summed 0, under the 1 the run claims: its attempts ran no compiled code", out)
+            self.assertEqual(run("results", "--pair", str(oracle), str(oracle), "--jit-sum", str(one),
+                                 "attempt_entries", "0")[0], 2)
 
     def test_a_selected_pair_names_the_selected_tests_the_flagged_run_never_ran(self):
         # The review of ee8c30a9: the soak's completeness, over the oracle's tests its selection
@@ -598,6 +623,50 @@ class StandInTests(unittest.TestCase):
             found = disagreements(out)
             self.assertEqual(len([d for d in found if "entries not above 0" in d]), 2, out)
             self.assertEqual(len([d for d in found if "the binary ignored MANYTALK_JIT_CODE_BUDGET" in d]), 2, out)
+
+    def test_runs_at_once_report_as_one_at_a_time(self):
+        # Slice WS-K85: --jobs N runs the workloads' and the rows' runs N at once, each with a stats
+        # file of its own; the report — every line, the disagreements in the seeds' and the rows'
+        # order — is the one at --jobs 1.
+        with tempfile.TemporaryDirectory() as tmp:
+            workloads = self.standin(Path(tmp), WORKLOAD_STANDIN)
+            (Path(tmp) / "rows").mkdir()
+            rows = self.standin(Path(tmp) / "rows", ROWS_STANDIN)
+            for argv in (("workloads", "--manytalk", str(workloads), "--seeds", "1..6"),
+                         ("workloads", "--manytalk", str(workloads), "--seeds", "4..6", "--form", "jit"),
+                         ("rows", "--manytalk", str(rows), "--iterations", "300")):
+                with self.subTest(argv=argv[0:1] + argv[3:]):
+                    one = run(*argv)
+                    several = run(*argv, "--jobs", "4")
+                    self.assertEqual(one[0], 1, one[1])
+                    self.assertEqual(several[:2], one[:2])
+            self.assertEqual(run("workloads", "--manytalk", str(workloads), "--jobs", "0")[0], 2)
+
+    def test_the_pool_hands_each_answer_over_as_it_is_asked_for(self):
+        # The review of WS-K85: the pool collected every run before the first report, so a gate lost
+        # its DISAGREEMENT lines as they came, and on a kill the ones found so far. At 1 job each call
+        # is made when its answer is asked for; at N the answers come in the calls' order, and a
+        # caller that stops asking leaves the calls not yet started uncalled.
+        made: list[int] = []
+        answers = level0_diff.in_pool(1, [lambda i=i: made.append(i) or i for i in range(3)])
+        self.assertEqual(made, [])
+        self.assertEqual(next(answers), 0)
+        self.assertEqual(made, [0])
+        self.assertEqual(list(answers), [1, 2])
+        self.assertEqual(made, [0, 1, 2])
+        self.assertEqual(list(level0_diff.in_pool(4, [lambda i=i: i * i for i in range(9)])), [i * i for i in range(9)])
+
+        def fails():
+            raise level0_diff.InputError("no answer")
+        answers = level0_diff.in_pool(2, [lambda: 1, fails, lambda: 3])
+        self.assertEqual(next(answers), 1)
+        with self.assertRaisesRegex(level0_diff.InputError, "no answer"):
+            next(answers)
+        made.clear()
+        answers = level0_diff.in_pool(1, [lambda i=i: made.append(i) or i for i in range(3)])
+        self.assertEqual(next(answers), 0)
+        answers.close()
+        self.assertEqual(made, [0])
 
     def test_the_rows_compare_each_configuration_with_the_oracle(self):
         # Slice WS-J1c: every row under --reference and the five configurations, each with its

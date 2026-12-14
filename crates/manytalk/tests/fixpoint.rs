@@ -51,6 +51,9 @@ fn kernel(name: &str, extra: &[&str]) -> Option<(PathBuf, PathBuf)> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let image = dir.join("kernel.mtimage");
+    if extra.is_empty() && common::kernel_from_check(&image) {
+        return Some((corpus, image));
+    }
     let mut args = vec![
         "build",
         corpus.to_str().unwrap(),

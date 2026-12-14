@@ -13,20 +13,36 @@ publish = false
 missing_docs = "warn"
 unsafe_code = "deny"
 
-# The release profile ManyTalk 0.1 ships (ADR-021 E.4 c; D37 question 5, "by the rule"; slice
-# WS-P1.2): Cargo's defaults made explicit, the LTO line E.4 (c)'s rule's outcome — `#[inline]` on
-# the heap accessors recovered 109 % of thin LTO's gain on the shared-read rows, so `#[inline]` is
-# built and LTO stays off (`crates/mt-conformance/benches/RESULTS.md`, "E.4's experiments and the
-# release profile"). The `bench` profile inherits it.
+# The development profile: `cargo build`, `cargo test` (the `test` profile inherits it) and
+# `scripts/check.sh`'s debug builds (the administrator's decision D187, in place of D64's
+# unoptimised debug build for the intermediate tests). Level 1 keeps every debug assertion and
+# overflow check, written out here, and runs the debug binary's tests about five times faster
+# (WS-PF1: every test binary 585 → 105 s); a clean build takes about twice as long (8 → 16 s) and
+# an incremental one after an interpreter edit 1.4 → 4.3 s (`docs/development.md`, "The build
+# profiles").
+[profile.dev]
+opt-level = 1
+debug-assertions = true
+overflow-checks = true
+
+# The release profile ManyTalk ships (ADR-021 E.4 c; slice WS-P1.2): one codegen unit since 0.2.1
+# (D64, ADR-026 B.2) and thin LTO across the crates since the administrator's decision D187
+# (ADR-027's amendment "Thin LTO measured again (D187)"). Measured again at both code layouts on
+# the three machines, thin LTO took the interpreter's rows to 0.95–0.97 of `lto = false`'s and the
+# image suite to 0.93–0.98, with no row slower and the clean build 0.97–1.01 times as long; fat
+# LTO is not used: a transaction row 4–9 % slower on two machines and the build 1.5–1.6 times
+# (`crates/mt-conformance/benches/RESULTS.md`, "Thin and fat LTO measured again"). The `bench`
+# profile inherits it.
 [profile.release]
 opt-level = 3
-lto = false
+lto = "thin"
 codegen-units = 1
 debug = false
 
 # The release build with line tables, for the baseline's sample profiles (`cargo build --profile
 # profiling -p manytalk`, into `target/profiling/`): line tables cost binary size, not run time,
-# and stay out of the shipped binary.
+# and stay out of the shipped binary. It inherits everything else, thin LTO included, so that it
+# profiles the release build.
 [profile.profiling]
 inherits = "release"
 debug = "line-tables-only"
@@ -34,7 +50,11 @@ debug = "line-tables-only"
 # The release profile with Cargo's default 16 codegen units, for development's optimised commands
 # (the Pharo sources' tests, the model checks and the stress tests: `cargo test --profile
 # optimised …`, into `target/optimised/`): their build time decides, where the release build and
-# the final checks are decided on execution time (the owner's decision D64; ADR-026 B.2).
+# the final checks are decided on execution time (the administrator's decision D64; ADR-026 B.2).
+# LTO stays off here, written out so that the release profile's thin LTO is not inherited (ADR-027
+# B.3): a clean build of `manytalk` takes the same 12 s either way, but every test binary pays
+# thin LTO's link, two of `mt-conformance`'s 10 s against 4 (slice WS-K84).
 [profile.optimised]
 inherits = "release"
 codegen-units = 16
+lto = false

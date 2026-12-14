@@ -85,16 +85,18 @@ fn the_image_is_found_by_flag_then_environment_then_working_directory_then_next_
     let archive = root.join("archive");
     let exe = install_binary(&archive);
     let image = archive.join("kernel.mtimage");
-    let built = common::manytalk_command()
-        .args([
-            "build",
-            corpus.to_str().unwrap(),
-            "-o",
-            image.to_str().unwrap(),
-        ])
-        .output()
-        .expect("the manytalk binary runs");
-    assert!(built.status.success(), "{}", stderr(&built));
+    if !common::kernel_from_check(&image) {
+        let built = common::manytalk_command()
+            .args([
+                "build",
+                corpus.to_str().unwrap(),
+                "-o",
+                image.to_str().unwrap(),
+            ])
+            .output()
+            .expect("the manytalk binary runs");
+        assert!(built.status.success(), "{}", stderr(&built));
+    }
     // An unrelated working directory: no `build/`, no `corpus/`.
     let elsewhere = root.join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();

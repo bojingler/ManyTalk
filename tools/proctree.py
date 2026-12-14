@@ -42,6 +42,8 @@ Library::
 Command line (the gates' step runner in their Windows branch, ADR-024 C.2)::
 
     tools/proctree.py --limit S [--log FILE] [--name NAME] [--grace S] -- COMMAND...
+    tools/proctree.py --created SHELL RUN...          (Windows)
+    tools/proctree.py --stop-below SHELL [RUN:CREATED[:ENDED]...]     (Windows)
 
 runs COMMAND as a tree — its standard output and error into FILE (truncated), else inherited —,
 stops the tree when S seconds have passed (``NAME: the limit of S s passed; stopping the step``,
@@ -51,6 +53,20 @@ memory N MB (…); exit status E after T s`` to FILE: the tree's peak committed 
 command's, 128 + the signal for one a signal ended, and 255 for a Windows status beyond 255 (an
 exception code, named in hexadecimal in the report). A TERM or an interrupt to the runner stops the
 tree first (POSIX; on Windows the job's kill-on-close does).
+
+``--stop-below SHELL [RUN:CREATED...]`` (Windows; slice WS-K88: ``scripts/check.sh``'s interrupt)
+ends the processes that the Windows process ``SHELL`` and the runs ``RUN`` started, by the parent
+ids of a Toolhelp snapshot (:func:`below`): ``SHELL``'s descendants, a run among them while it runs,
+and the children a run left when it ended, found by its id — each id held to the creation times
+that tie it to its holder, since Windows reuses ids: a run's from its own start, which ``--created
+SHELL RUN...`` prints as each run starts (``RUN:CREATED``, ``RUN:?`` where unknown, which takes
+nothing by that id), to its end where ``:ENDED`` follows —, never ``SHELL`` itself, this runner or
+its ancestors, and nothing created before ``SHELL``; every one of a snapshot ended before the next
+snapshot, each only
+while its handle names the snapshot's creation time, three rounds at most, a later round seeded with
+the processes ended before it (:func:`stop_below`). Git Bash's ``ps`` sees few of them: a native
+program's children are no Cygwin processes. It prints the processes ended by name and exits 0, or
+1 when any was left.
 """
 
 from __future__ import annotations
@@ -368,6 +384,219 @@ def resume_threads(pid: int) -> int:
     return resumed
 
 
+# --- Windows: a tree stopped from outside (check.sh's interrupt; slice WS-K88) -------------------
+
+class _Snapshot:
+    """The kernel32 functions that read every process's parent and creation time and end a process,
+    loaded on first use (Windows only)."""
+    _loaded = None
+
+    TH32CS_SNAPPROCESS = 0x00000002
+    ERROR_BAD_LENGTH = 24
+    PROCESS_TERMINATE = 0x0001
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+    @classmethod
+    def load(cls):
+        if cls._loaded is not None:
+            return cls._loaded
+        import ctypes
+        from ctypes import wintypes as wt
+
+        class ProcessEntry(ctypes.Structure):
+            _fields_ = [("dwSize", wt.DWORD), ("cntUsage", wt.DWORD), ("th32ProcessID", wt.DWORD),
+                        ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wt.DWORD),
+                        ("cntThreads", wt.DWORD), ("th32ParentProcessID", wt.DWORD),
+                        ("pcPriClassBase", wt.LONG), ("dwFlags", wt.DWORD), ("szExeFile", wt.WCHAR * 260)]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateToolhelp32Snapshot.argtypes = [wt.DWORD, wt.DWORD]
+        k32.CreateToolhelp32Snapshot.restype = wt.HANDLE
+        k32.Process32FirstW.argtypes = [wt.HANDLE, ctypes.POINTER(ProcessEntry)]
+        k32.Process32FirstW.restype = wt.BOOL
+        k32.Process32NextW.argtypes = [wt.HANDLE, ctypes.POINTER(ProcessEntry)]
+        k32.Process32NextW.restype = wt.BOOL
+        k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+        k32.OpenProcess.restype = wt.HANDLE
+        times = ctypes.POINTER(ctypes.c_ulonglong)
+        k32.GetProcessTimes.argtypes = [wt.HANDLE, times, times, times, times]
+        k32.GetProcessTimes.restype = wt.BOOL
+        k32.TerminateProcess.argtypes = [wt.HANDLE, wt.UINT]
+        k32.TerminateProcess.restype = wt.BOOL
+        k32.CloseHandle.argtypes = [wt.HANDLE]
+        k32.CloseHandle.restype = wt.BOOL
+        cls._loaded = (ctypes, k32, ProcessEntry)
+        return cls._loaded
+
+
+def windows_processes(times_for: set[int] | None = None) -> list[tuple[int, int, str, int | None]]:
+    """Every process of the machine from one Toolhelp snapshot: its id, its parent's id as Windows
+    recorded it at its start (kept when the parent ends: Windows passes no orphan on), its image's
+    name and its creation time in 100 ns units (``None`` where it cannot be read, and for every
+    process outside ``times_for`` where that is given)."""
+    ctypes, k32, ProcessEntry = _Snapshot.load()
+    # A snapshot taken while processes start and end fast can fail with ERROR_BAD_LENGTH, which
+    # Windows' documentation says to retry (seen under lane P's load: a run's start time unread).
+    for _ in range(50):
+        snapshot = k32.CreateToolhelp32Snapshot(_Snapshot.TH32CS_SNAPPROCESS, 0)
+        if snapshot and snapshot != ctypes.c_void_p(-1).value:
+            break
+        error = ctypes.get_last_error()
+        if error != _Snapshot.ERROR_BAD_LENGTH:
+            raise OSError(error, "CreateToolhelp32Snapshot failed")
+        time.sleep(0.01)
+    else:
+        raise OSError(_Snapshot.ERROR_BAD_LENGTH, "CreateToolhelp32Snapshot failed 50 times")
+    rows = []
+    try:
+        entry = ProcessEntry()
+        entry.dwSize = ctypes.sizeof(entry)
+        more = k32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            rows.append((int(entry.th32ProcessID), int(entry.th32ParentProcessID), str(entry.szExeFile)))
+            more = k32.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        k32.CloseHandle(snapshot)
+    table = []
+    for pid, ppid, name in rows:
+        created = None
+        handle = None if times_for is not None and pid not in times_for else \
+            k32.OpenProcess(_Snapshot.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if handle:
+            start, end, kernel, user = (ctypes.c_ulonglong() for _ in range(4))
+            if k32.GetProcessTimes(handle, ctypes.byref(start), ctypes.byref(end), ctypes.byref(kernel),
+                                   ctypes.byref(user)):
+                created = int(start.value)
+            k32.CloseHandle(handle)
+        table.append((pid, ppid, name, created))
+    return table
+
+
+def runs_created(shell: int, runs: list[int]) -> list[tuple[int, int | None]]:
+    """Windows: each run's creation time as it starts (slice WS-K88's re-review: ``scripts/check.sh``'s
+    side by side records it, so that the interrupt's trap takes a run's orphans only from its own
+    start on), read where the run is the child of ``shell`` in one snapshot; ``None`` where it is
+    not, or its time cannot be read (the trap then takes nothing by that run's id)."""
+    table = {pid: (ppid, c) for pid, ppid, _, c in windows_processes(set(runs))}
+    return [(run, table[run][1] if run in table and table[run][0] == shell else None) for run in runs]
+
+
+def run_arg(text: str) -> tuple[int, int | None, int | None]:
+    """A run as ``--stop-below`` takes it: ``PID:CREATED`` (``runs_created``'s), ``PID:?`` or
+    ``PID``, the last two of unknown start, each with ``:ENDED`` once the run has ended (the time
+    it ended, in creation times' units)."""
+    pid, _, rest = text.partition(":")
+    created, _, ended = rest.partition(":")
+    return int(pid), int(created) if created.isdigit() else None, int(ended) if ended.isdigit() else None
+
+
+Row = tuple[int, int, str, "int | None"]
+
+
+def below(table: list[Row], shell: int, runs: list[tuple[int, int | None, int | None]], me: int,
+          ended: dict[int, int] | None = None) -> list[tuple[int, str, int]]:
+    """The processes of ``table`` (:func:`windows_processes`' rows) that ``shell`` and ``runs`` started,
+    by parent ids, each with its creation time: ``shell``'s descendants — a run still running among
+    them —, and the children a run left when it ended, found by its id, which Windows leaves in its
+    children's rows; never ``shell``, ``me`` or an ancestor of ``me``.
+
+    Windows reuses process ids (slice WS-K88's review, B2), so an id is trusted only with the times
+    that tie it to its holder: nothing created before ``shell`` is taken, nor a child created before
+    its parent; a run (``(pid, its creation time at its start, the time it ended or None)``,
+    :func:`runs_created`, :func:`run_arg`) is taken alive only while its parent is ``shell``, and by
+    its id only its children created from the run's own start on and before its end or the id's
+    holder now, whichever came first; a run whose start is not known, or an id whose holder's age
+    cannot be read, takes nothing by its id.
+    ``ended`` (a process id: its creation time) names the processes an earlier round ended
+    (:func:`stop_below`), whose children born meanwhile are taken the same way, created after the
+    ended process and before its id's new holder. A process whose creation time cannot be read is
+    never taken."""
+    created = {pid: c for pid, _, _, c in table}
+    parent_of = {pid: ppid for pid, ppid, _, _ in table}
+    names = {pid: name for pid, _, name, _ in table}
+    since = created.get(shell)
+    if since is None:
+        return []
+    children: dict[int, list[int]] = {}
+    for pid, ppid, _, _ in table:
+        if pid != ppid:
+            children.setdefault(ppid, []).append(pid)
+    spared, walk = {shell, 0, 4}, me
+    while walk in parent_of and walk not in spared:
+        spared.add(walk)
+        walk = parent_of[walk]
+    # The ids whose children are taken, each with the window of creation times a child of its
+    # holder then had: (id, not before, before or None). A run's window opens at the run's own start
+    # (the re-review: not the shell's, so that the children an unrelated process left that held the
+    # id before the run are never taken) and closes at the run's end, where it is known, or at its
+    # id's holder now, whichever comes first: an unrelated process that took the freed id after the
+    # run, started a child and ended is no holder now, and its child, younger than the run's end, is
+    # never taken (the last look's case 6). The holder now: the run itself, still running, which the
+    # shell's walk takes with its own (the window is then empty), or a process that got the id
+    # since — the shell's own later child among them, whose window still yields the ended run's
+    # orphans. A run of unknown start, or a holder whose creation time cannot be read, closes the
+    # window: nothing is taken by that id. What stays open: a run that has ended and whose end is
+    # not known (check.sh marks it as the run exits, or, killed by a signal, as it is collected),
+    # whose window runs to its id's holder now.
+    roots: list[tuple[int, int, int | None]] = [(shell, since, None)]
+    for run, started, *rest in runs:
+        if run in spared or started is None or (run in names and created[run] is None):
+            continue
+        ends = [at for at in (rest[0] if rest else None, created.get(run)) if at is not None]
+        roots.append((run, max(started, since), min(ends) if ends else None))
+    for pid, at in (ended or {}).items():
+        if pid in spared or (pid in names and created[pid] in (at, None)):
+            continue  # still running (the walk finds it where the shell started it), or unknown
+        roots.append((pid, max(at, since), created.get(pid)))
+    found: list[tuple[int, str, int]] = []
+    seen = set(spared)
+    todo = list(roots)
+    while todo:
+        parent, low, high = todo.pop()
+        for pid in children.get(parent, []):
+            c = created.get(pid)
+            if pid in seen or c is None or c < low or (high is not None and c >= high):
+                continue
+            seen.add(pid)
+            found.append((pid, names[pid], c))
+            todo.append((pid, c, None))
+    return found
+
+
+def stop_below(shell: int, runs: list[tuple[int, int | None, int | None]],
+               rounds: int = 3) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    """Windows: :func:`below` ended, every process of a snapshot before any ends (TerminateProcess:
+    a native program has no SIGTERM), in up to ``rounds`` rounds for what started meanwhile, each
+    later round seeded with the processes ended before it, so that a child one of them started after
+    the snapshot is found by its parent's id; a process is ended only while its handle names the
+    creation time the snapshot read (its id not reused since). Answers the processes ended and
+    those the last round still found."""
+    ctypes, k32, _ = _Snapshot.load()
+    ended: dict[int, int] = {}
+    names: dict[int, str] = {}
+    left: list[tuple[int, str, int]] = []
+    for _ in range(rounds):
+        left = below(windows_processes(), shell, runs, os.getpid(), ended)
+        if not left:
+            break
+        for pid, name, at in left:
+            handle = k32.OpenProcess(_Snapshot.PROCESS_TERMINATE | _Snapshot.PROCESS_QUERY_LIMITED_INFORMATION,
+                                     False, pid)
+            if not handle:
+                continue
+            start, end, kernel, user = (ctypes.c_ulonglong() for _ in range(4))
+            if (k32.GetProcessTimes(handle, ctypes.byref(start), ctypes.byref(end), ctypes.byref(kernel),
+                                    ctypes.byref(user))
+                    and int(start.value) == at and k32.TerminateProcess(handle, 1)):
+                ended[pid] = at
+                names[pid] = name
+            k32.CloseHandle(handle)
+        time.sleep(0.3)
+    else:
+        left = below(windows_processes(), shell, runs, os.getpid(), ended)
+    return [(pid, names[pid]) for pid in ended], [(pid, name) for pid, name, _ in left]
+
+
 # --- the tree ------------------------------------------------------------------------------------
 
 class Tree:
@@ -620,8 +849,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Run a command as a process tree under a wall-clock limit: a process group on POSIX, "
                     "a Job Object on Windows (ADR-024 C.2, item 1).")
-    parser.add_argument("--limit", type=float, required=True, metavar="S",
+    parser.add_argument("--limit", type=float, metavar="S",
                         help="stop the tree after S seconds and exit 124")
+    parser.add_argument("--stop-below", nargs="+", metavar="PID",
+                        help="Windows: end the processes the first PID (a shell, spared) and the runs after it "
+                             "(PID:CREATED, --created's) started")
+    parser.add_argument("--created", type=int, nargs="+", metavar="PID",
+                        help="Windows: print PID:CREATED for each PID after the first (a shell) that is its "
+                             "child, PID:? otherwise")
     parser.add_argument("--log", metavar="FILE",
                         help="the command's standard output and error (truncated), and the runner's report")
     parser.add_argument("--name", default="proctree", help="the name the limit's message begins with")
@@ -629,6 +864,31 @@ def main(argv: list[str] | None = None) -> int:
                         help="POSIX: KILL this long after TERM (default 5)")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="-- COMMAND...")
     args = parser.parse_args(argv)
+    if args.created:
+        if not WINDOWS:
+            parser.error("--created reads the Windows process tree: Windows only")
+        runs = runs_created(args.created[0], args.created[1:])
+        print(" ".join(f"{pid}:{'?' if at is None else at}" for pid, at in runs))
+        return 0
+    if args.stop_below:
+        if not WINDOWS:
+            parser.error("--stop-below reads the Windows process tree: Windows only")
+        try:
+            shell, runs = int(args.stop_below[0]), [run_arg(a) for a in args.stop_below[1:]]
+        except ValueError:
+            parser.error("--stop-below takes a shell's PID, then PID:CREATED[:ENDED], PID:? or PID")
+        ended, left = stop_below(shell, runs)
+        counts: dict[str, int] = {}
+        for _, name in ended:
+            counts[name] = counts.get(name, 0) + 1
+        shown = ", ".join(f"{n} {name}" for name, n in sorted(counts.items())) or "none"
+        print(f"proctree: ended {len(ended)} processes below {shell}: {shown}", file=sys.stderr)
+        if left:
+            print(f"proctree: still running: {' '.join(f'{pid} {name}' for pid, name in left)}", file=sys.stderr)
+            return 1
+        return 0
+    if args.limit is None:
+        parser.error("--limit is required with a command")
     words = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not words:
         parser.error("no command after --")

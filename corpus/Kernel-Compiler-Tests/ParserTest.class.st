@@ -436,6 +436,7 @@ ParserTest >> testQuotedLiteralsAreDecodedFromTheBytes [
 
 { #category : #tests }
 ParserTest >> testLongLiteralsParseInTimeLinearInTheirLength [
+	<runsAlone>
 	"Slice WS-B8.2 (ADR-022's notes): a literal costs time linear in its length whatever its
 	characters. Unquoting the token's decoded String by index — copyFrom:to:, includesSubstring:
 	and do: — was quadratic in the length of a literal holding a non-ASCII character, whose String

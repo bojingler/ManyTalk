@@ -134,6 +134,17 @@ const COPY_THREAD_STACK: usize = 256 << 10;
 /// message names the panic (the panic hook has printed its location already). A copy at one
 /// thread has no helper, and its panic unwinds as the serial copy's always did.
 pub(crate) fn or_abort<R>(who: &str, f: impl FnOnce() -> R) -> R {
+    or_abort_job(COPY, who, f)
+}
+
+/// What a job of the heap's job slot is called in [`or_abort_job`]'s message: a parallel copy's,
+/// the default of [`Helpable::what`].
+const COPY: &str = "a parallel copy";
+
+/// [`or_abort`] for the part `who` runs of the job `what` (slice WS-K88's review): a copy's
+/// message as before; another job's — a verifier's parts, a re-form's mark, a compaction — names
+/// it and that the job's other threads wait for it inside the stop.
+pub(crate) fn or_abort_job<R>(what: &str, who: &str, f: impl FnOnce() -> R) -> R {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(r) => r,
         Err(payload) => {
@@ -144,12 +155,20 @@ pub(crate) fn or_abort<R>(who: &str, f: impl FnOnce() -> R) -> R {
                 .unwrap_or("a panic without a message");
             // A write that cannot panic (the re-check's m8): `eprintln!` panics on a closed
             // standard error, which would unwind out of here and bring the hang back.
-            let _ = writeln!(
-                std::io::stderr(),
-                "mt-heap: a parallel copy's {who} panicked: {message}; the from-space is partly \
-                 forwarded and the copy's other threads wait for it, so the process aborts \
-                 (ADR-032 A.3)"
-            );
+            let _ = if what == COPY {
+                writeln!(
+                    std::io::stderr(),
+                    "mt-heap: a parallel copy's {who} panicked: {message}; the from-space is \
+                     partly forwarded and the copy's other threads wait for it, so the process \
+                     aborts (ADR-032 A.3)"
+                )
+            } else {
+                writeln!(
+                    std::io::stderr(),
+                    "mt-heap: {what}'s {who} panicked: {message}; the job's other threads wait \
+                     for it inside the world stop, so the process aborts (ADR-032 A.3)"
+                )
+            };
             std::process::abort();
         }
     }
@@ -160,6 +179,11 @@ pub(crate) trait Helpable: Sync {
     /// Takes part in the collection's parallel scans until the job is finished; `false` when it
     /// was finished already.
     fn participate(&self) -> bool;
+
+    /// What the job is, for a helper's abort ([`or_abort_job`]): a parallel copy unless named.
+    fn what(&self) -> &'static str {
+        COPY
+    }
 }
 
 /// The heap's one place a collection's `Job` is offered to its helpers, on a cache line of its
@@ -210,7 +234,7 @@ impl JobSlot {
             // zero, and this thread raised `users` before it loaded the pointer (both sequentially
             // consistent), so either it read null or the leader waits for it to leave.
             let job: &dyn Helpable = unsafe { *job };
-            helped = or_abort("helper", || job.participate());
+            helped = or_abort_job(job.what(), "helper", || job.participate());
         }
         self.users.fetch_sub(1, Ordering::SeqCst);
         helped

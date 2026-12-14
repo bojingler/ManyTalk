@@ -14,10 +14,13 @@ Commands::
         processors less one —, the cores less one (GC stress and the determinism test), and the
         oversubscription soak's count, twice the logical processors (--explain: why, on standard
         error)
-    tools/gc_checks.py heap-tests --counts LIST [--test-threads N] [--limit S]
+    tools/gc_checks.py heap-tests --counts LIST [--run-chain skip|only] [--test-threads N] [--limit S]
         cargo test -p mt-heap with MT_COPY_COUNTS=LIST, as G.4 names it (the test profile, its
         debug assertions on): the copy against its oracle (copy_tests) and tests/properties.rs'
-        at_every_count — the restore test among them — at every count, every other test once
+        at_every_count — the restore test among them — at every count, every other test once;
+        --run-chain skip leaves out the three tests of the shadows' run chain (RUN_CHAIN_TESTS),
+        --run-chain only runs them alone, one at a time, and fails unless all three passed (the
+        release gate: the lanes, then alone)
     tools/gc_checks.py aligned --manytalk ORACLE --image IMAGE --out DIR --counts LIST
         --program suite|fixpoint [--corpus DIR] [--stress N] [--gc-compact never|always]
         [--gc-frozen-code on|off] [--jobs N] [--limit S]
@@ -212,22 +215,57 @@ def cargo_totals(lines: list[str]) -> tuple[int, int, int, int, bool]:
     return passed, failed, ignored, binaries, ok
 
 
+# The tests of the sliding compaction's run chain (crates/mt-heap/src/shadow_tests.rs; slice WS-K84
+# and its reviews): each holds a slide that had its threads side by side to n / T + k + 64 and fails
+# when no slide in 10 s ran within it, which a machine busy with the gate's lanes may not grant at
+# 15 threads, so they run alone, after the lanes, as scripts/check.sh runs the heap's library alone.
+RUN_CHAIN_TESTS = (
+    "shadow_tests::a_near_whole_slide_runs_its_chain_within_n_over_t_and_the_cap_with_a_buffer_a_thread",
+    "shadow_tests::copy_threads_raised_at_run_time_find_their_buffers",
+    "shadow_tests::a_pool_of_one_buffer_fails_the_run_chain_bound",
+)
+
+
+def heap_tests_argv(run_chain: str | None, test_threads: int | None) -> list[str]:
+    """``cargo test -p mt-heap``'s command line: every test (``run_chain`` None), all but the run
+    chain's (``skip``), or the run chain's alone, one at a time (``only``)."""
+    argv = ["cargo", "test", "-p", "mt-heap"]
+    tail: list[str] = []
+    if run_chain == "skip":
+        for name in RUN_CHAIN_TESTS:
+            tail += ["--skip", name]
+    elif run_chain == "only":
+        argv.append("--lib")
+        tail += [*RUN_CHAIN_TESTS, "--exact", "--test-threads", "1"]
+        test_threads = None
+    if test_threads:
+        tail += ["--test-threads", str(test_threads)]
+    return argv + (["--", *tail] if tail else [])
+
+
 def cmd_heap_tests(args: argparse.Namespace) -> int:
     listed = ",".join(str(n) for n in args.counts)
     say(f"the machine: {counts_of(machine.facts()).why}")
-    argv = ["cargo", "test", "-p", "mt-heap"]
-    if args.test_threads:
-        argv += ["--", "--test-threads", str(args.test_threads)]
+    argv = heap_tests_argv(args.run_chain, args.test_threads)
     env = dict(os.environ, **{COUNTS_KNOB: listed})
     status, lines = stream(argv, env, args.limit)
+    passed, what = heap_tests_verdict(args.run_chain, listed, status, lines)
+    say(f"passed: {what}" if passed else f"FAILED: {what} (exit {status})")
+    return 0 if passed else 1
+
+
+def heap_tests_verdict(run_chain: str | None, listed: str, status: int, lines: list[str]) -> tuple[bool, str]:
+    """Whether ``cargo test -p mt-heap`` passed, and what it ran: its status 0, every binary ``ok``
+    and one at least; with ``run_chain`` ``only`` exactly the run chain's tests passed
+    (RUN_CHAIN_TESTS: an ``--exact`` filter that matches none, its tests moved or renamed, runs
+    nothing and passes; slice WS-K84's re-review)."""
     passed, failed, ignored, binaries, ok = cargo_totals(lines)
-    what = (f"cargo test -p mt-heap at {listed} copy threads ({COUNTS_KNOB}): {passed} passed, "
-            f"{failed} failed, {ignored} ignored in {binaries} test binaries")
-    if status != 0 or not ok or binaries == 0:
-        say(f"FAILED: {what} (exit {status})")
-        return 1
-    say(f"passed: {what}")
-    return 0
+    part = {None: "", "skip": ", the run chain's tests left out", "only": ", the run chain's tests alone"}
+    what = (f"cargo test -p mt-heap at {listed} copy threads ({COUNTS_KNOB}){part[run_chain]}: "
+            f"{passed} passed, {failed} failed, {ignored} ignored in {binaries} test binaries")
+    if run_chain == "only" and passed != len(RUN_CHAIN_TESTS):
+        return False, f"{what}; the run chain's {len(RUN_CHAIN_TESTS)} tests must have passed"
+    return status == 0 and ok and binaries > 0, what
 
 
 # --- reading a run -----------------------------------------------------------------------------
@@ -698,6 +736,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     counts.add_argument("--explain", action="store_true", help="why, on standard error")
     heap = commands.add_parser("heap-tests", help="cargo test -p mt-heap at the counts")
     heap.add_argument("--counts", type=parse_counts, required=True)
+    heap.add_argument("--run-chain", choices=("skip", "only"),
+                      help="leave out the run chain's tests (skip) or run them alone (only)")
     heap.add_argument("--test-threads", type=positive)
     heap.add_argument("--limit", type=float, default=3000.0, help="the wall-clock limit in seconds")
     run = argparse.ArgumentParser(add_help=False)

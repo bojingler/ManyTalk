@@ -167,13 +167,14 @@ class ReleaseGateScriptTests(unittest.TestCase):
         # the two aligned comparisons, the two determinism tests and the soak, and since slice
         # WS-RC1 the compaction's eight (ADR-034 E.4); since slice WS-FC4 (ADR-033 H.3) the ten
         # comparisons and determinism tests again without the frozen region (-off) and the four
-        # verifier runs; steps 1, 1b and 1c each their runs and their judging (slice WS-K22); step 0
-        # since WS-FC4 five builds.
-        self.assertEqual(len(steps["1d"]), 30 + 2 * len(counts.copies))
+        # verifier runs; since slice WS-K84's review the run chain's tests alone after the lanes;
+        # steps 1, 1b and 1c each their runs and their judging (slice WS-K22); step 0 since WS-FC4
+        # five builds.
+        self.assertEqual(len(steps["1d"]), 31 + 2 * len(counts.copies))
         # Step 0 since slice WS-K48 the third-party notice's list first (D154); since slice WS-J5a
         # the four runs with --jit off (the fault-injection soak's since its review) and step 3's
         # check of the JIT's default.
-        self.assertEqual(sum(len(v) for v in steps.values()), 32 + 30 + 2 * len(counts.copies))
+        self.assertEqual(sum(len(v) for v in steps.values()), 32 + 31 + 2 * len(counts.copies))
         # Exactly the runs JIT_OFF_RUNS names state --jit off; every other runs as the release ships.
         self.assertEqual({(number, name) for number, parts in steps.items() for name, rest in parts
                           if " --jit off" in rest}, JIT_OFF_RUNS)
@@ -366,7 +367,13 @@ class ReleaseGateScriptTests(unittest.TestCase):
         image = f"{out}/kernel.mtimage"
         release, oracle = "./target/release/manytalk", "./target/oracle/release/manytalk"
         self.assertEqual(command_of(steps, "1d", "gc-heap-tests"),
-                         (1800, f"python3 -B tools/gc_checks.py heap-tests --counts {listed}{threads_passed()}"))
+                         (1800, f"python3 -B tools/gc_checks.py heap-tests --counts {listed} --run-chain skip"
+                                f"{threads_passed()}"))
+        # The run chain's tests alone, after the lanes (slice WS-K84's review).
+        self.assertEqual(command_of(steps, "1d", "gc-heap-run-chain"),
+                         (600, f"python3 -B tools/gc_checks.py heap-tests --counts {listed} --run-chain only"))
+        self.assertLess(text.index("wait_lanes\n\n"), text.index("run_step 1d gc-heap-run-chain"))
+        self.assertLess(text.index("run_step 1d gc-heap-run-chain"), text.index("run_step 1 stage6-judge"))
         for count in counts.copies:
             with self.subTest(count=count):
                 self.assertEqual(command_of(steps, "1d", f"gc-suite-reference-{count}"),
@@ -464,7 +471,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
                  "run_step 3 statement-reference ", "run_step 5 baseline 120", "run_step 2 fixpoint",
                  "run_step 6 quickstart", "run_step 4 browser-checks", "start_lane lane_stage6",
                  "start_lane lane_stage7", "start_lane lane_stage8", "start_lane lane_gc",
-                 "start_lane lane_jit_off", "wait_lanes\n\n",
+                 "start_lane lane_jit_off", "wait_lanes\n\n", "run_step 1d gc-heap-run-chain",
                  "run_step 1 stage6-judge", "run_step 1b stage7-judge", "run_step 1c stage8-judge",
                  "run_step 3 statement-matrix", "run_step 7 check", "run_step 9 package",
                  "run_step 5 baseline 3600"]

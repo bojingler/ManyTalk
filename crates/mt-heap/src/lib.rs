@@ -2679,7 +2679,9 @@ impl Heap {
     /// `cause` says why, for the threshold; `request` the words of the allocation that found the
     /// space full, carried into the round for ADR-034 B.2's switch, 0 for a requested collection),
     /// runs `f`, releases everyone. Answers `true` when this call led a collection and `false` when
-    /// it parked through another requester's round instead (the caller re-evaluates).
+    /// it parked through another requester's round instead (the caller re-evaluates). A panic
+    /// between the round's open and its close, other workers stopped, ends the process, its
+    /// message printed first (slice WS-K88; `handshake::or_abort_in_stop`).
     pub(crate) fn lead(
         &mut self,
         roots: &mut [&mut dyn Roots],
@@ -2710,35 +2712,42 @@ impl Heap {
         }
         let slots = self.shared.slots();
         let (epoch, others) = self.shared.handshake.open(me, kind, &slots);
-        // ADR-032 B.4: a collection wakes the copy threads its seats need beyond the stopped
-        // workers before it waits for them, so that the wake overlaps the stop.
-        let round = if kind == RoundKind::Collect {
-            self.shared
-                .copiers
-                .wake(self.shared.copy_threads_wanted(cause, others.len()))
-        } else {
-            self.shared.copiers.wake(0)
-        };
-        self.shared.handshake.wait_parked(&others);
-        self.publish_tlab();
-        if kind == RoundKind::Collect {
-            // At most the leader, the stopped workers and the woken copy threads (the review's
-            // finding m2): a leader that copies alone lays the heap out at one thread's chunk.
-            let threads = self
-                .shared
-                .collection_threads(cause)
-                .min(1 + others.len() + round.woken);
-            self.shared
-                .collect_world(roots, &others, cause, threads, request);
-        }
-        // The copy threads woken for the round park again (also on a panic's unwinding).
-        drop(round);
-        f(self, roots);
-        self.refresh();
-        // ADR-032 E.3, F item 3: the collection's work between rounds is posted before the round
-        // closes, so that the next leader's cancellation, which follows the close, sees it.
-        let posted = kind == RoundKind::Collect && self.shared.post_pages();
         let stopped = others.len();
+        // Slice WS-K88: from the open to the close the other workers wait for this leader, so a
+        // panic in between ends the process, its message printed first; a leader alone unwinds
+        // (`handshake::or_abort_in_stop`).
+        let posted = handshake::or_abort_in_stop(me, kind, stopped, || {
+            // ADR-032 B.4: a collection wakes the copy threads its seats need beyond the stopped
+            // workers before it waits for them, so that the wake overlaps the stop.
+            let round = if kind == RoundKind::Collect {
+                self.shared
+                    .copiers
+                    .wake(self.shared.copy_threads_wanted(cause, others.len()))
+            } else {
+                self.shared.copiers.wake(0)
+            };
+            self.shared.handshake.wait_parked(&others);
+            self.publish_tlab();
+            if kind == RoundKind::Collect {
+                // At most the leader, the stopped workers and the woken copy threads (the
+                // review's finding m2): a leader that copies alone lays the heap out at one
+                // thread's chunk.
+                let threads = self
+                    .shared
+                    .collection_threads(cause)
+                    .min(1 + others.len() + round.woken);
+                self.shared
+                    .collect_world(roots, &others, cause, threads, request);
+            }
+            // The copy threads woken for the round park again (also on a panic's unwinding).
+            drop(round);
+            f(self, roots);
+            self.refresh();
+            // ADR-032 E.3, F item 3: the collection's work between rounds is posted before the
+            // round closes, so that the next leader's cancellation, which follows the close,
+            // sees it.
+            kind == RoundKind::Collect && self.shared.post_pages()
+        });
         self.shared.handshake.close(epoch, &others);
         // ADR-032 B.4: once a collection's live words pass the mark, the copy threads are created,
         // after the round, never inside one.
@@ -2859,16 +2868,21 @@ impl Heap {
         let slots = self.shared.slots();
         let (epoch, others) = {
             let (epoch, others) = self.shared.handshake.open(me, RoundKind::Quiesce, &slots);
-            self.shared.handshake.wait_parked(&others);
+            // Slice WS-K88 (its review's nit): from the open on the others wait for this leader,
+            // so a panic before the stop is handed out ends the process too.
+            handshake::or_abort_in_stop(me, RoundKind::Quiesce, others.len(), || {
+                self.shared.handshake.wait_parked(&others);
+                self.publish_tlab();
+            });
             (epoch, others.iter().map(|s| s.id()).collect::<Vec<u32>>())
         };
-        self.publish_tlab();
         self.stopping = true;
         WorldStop {
             heap: self,
             epoch,
             slots,
             others,
+            unwinding: std::thread::panicking(),
         }
     }
 
@@ -2913,12 +2927,17 @@ impl Heap {
 /// its own round; [`Heap::alloc_with`] asserts it in debug builds). Dropping it releases the
 /// round: the leader's writes happen before every other worker's next step (ADR-015 H2/H7: the
 /// release store of `released`, acquired by the parked workers; the `HELD → IDLE` exchange for
-/// idle ones).
+/// idle ones). A panic that unwinds it while other workers are stopped ends the process instead
+/// of releasing them into metadata half rewritten (slice WS-K88, as a round's leader's panic does:
+/// `handshake::or_abort_in_stop`); a leader alone unwinds.
 pub struct WorldStop<'h> {
     heap: &'h mut Heap,
     epoch: u64,
     slots: Vec<Arc<WorkerSlot>>,
     others: Vec<u32>,
+    /// Whether the thread was unwinding already when the stop began (a drop's stop), so that only
+    /// a panic inside the stop ends the process.
+    unwinding: bool,
 }
 
 impl Deref for WorldStop<'_> {
@@ -3058,6 +3077,16 @@ impl std::error::Error for SettingRefused {}
 
 impl Drop for WorldStop<'_> {
     fn drop(&mut self) {
+        // Slice WS-K88: a panic inside the stop, other workers stopped, ends the process; the
+        // panic hook has printed its message.
+        if !self.others.is_empty() && !self.unwinding && std::thread::panicking() {
+            handshake::abort_in_stop(
+                self.heap.worker.0,
+                "a world stop (Heap::stop_world)",
+                self.others.len(),
+                None,
+            );
+        }
         self.heap.stopping = false;
         self.heap.refresh();
         let others: Vec<&WorkerSlot> = self
@@ -4378,5 +4407,128 @@ mod tests {
         let last = lock(&hooks.seen).last().cloned().unwrap();
         assert!(last.contains(&(5, true)) && last.contains(&(9, false)));
         assert!(roots.iter().all(|&o| heap.contains(o)));
+    }
+
+    /// The child's switch of [`a_panic_inside_a_stop_with_another_worker_stopped_aborts`]: the
+    /// stop its probe panics in (test code's own variable; the library reads none).
+    const STOP_PANIC_PROBE: &str = "MT_HEAP_STOP_PANIC_PROBE";
+
+    /// Roots whose tracing panics: a fault inside a collection's round.
+    struct Panicking;
+
+    impl Roots for Panicking {
+        fn trace(&mut self, _visit: Visit, _visitor: &mut dyn FnMut(&mut Oop)) {
+            panic!("seeded: a panic while the collection traces its roots");
+        }
+    }
+
+    /// The probe: worker 0 of a heap of two panics inside `stop` — a collection's round (its roots'
+    /// tracing), a quiescence round's work, a world stop —, worker 1 idle on a thread of its own and
+    /// held by the stop, unless `alone`, where no other worker is attached.
+    fn stop_panic_probe(stop: &str, alone: bool) {
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            workers: 2,
+            ..HeapConfig::default()
+        });
+        if !alone {
+            let mut other = Arc::clone(heap.shared()).attach(WorkerId(1));
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut roots = RootSet::new();
+                other.idle(&mut [&mut roots], || {
+                    tx.send(()).unwrap();
+                    loop {
+                        std::thread::park();
+                    }
+                });
+            });
+            rx.recv().unwrap();
+        }
+        let mut mine = RootSet::new();
+        match stop {
+            "collection" => heap.collect(&mut [&mut Panicking]),
+            "quiescence" => heap.quiesce(&mut [&mut mine], |_, _| {
+                panic!("seeded: a panic in a quiescence round's work")
+            }),
+            "world stop" => {
+                let _stop = heap.stop_world(&mut [&mut mine]);
+                panic!("seeded: a panic inside a world stop");
+            }
+            _ => unreachable!("{stop}"),
+        }
+    }
+
+    /// Slice WS-K88 (WS-AVL's hang): a panic of a stop's leader while another worker is stopped
+    /// ends the process at once — a child process each, which must end by the abort's signal well
+    /// within a minute instead of hanging —, with the stop, the workers it held and, inside a
+    /// round, the panic's message named on standard error; a leader alone unwinds, as before.
+    #[test]
+    fn a_panic_inside_a_stop_with_another_worker_stopped_aborts() {
+        if let Ok(stop) = std::env::var(STOP_PANIC_PROBE) {
+            stop_panic_probe(&stop, false);
+            return;
+        }
+        for stop in ["collection", "quiescence", "world stop"] {
+            let caught = std::panic::catch_unwind(|| stop_panic_probe(stop, true));
+            assert!(caught.is_err(), "{stop}: alone, the panic unwinds");
+        }
+        for (stop, named, message) in [
+            (
+                "collection",
+                "a collection's round",
+                Some("while the collection traces its roots"),
+            ),
+            (
+                "quiescence",
+                "a quiescence round",
+                Some("in a quiescence round's work"),
+            ),
+            ("world stop", "a world stop (Heap::stop_world)", None),
+        ] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "tests::a_panic_inside_a_stop_with_another_worker_stopped_aborts",
+                    "--exact",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(STOP_PANIC_PROBE, stop)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            let status = loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break status;
+                }
+                if std::time::Instant::now() > deadline {
+                    let _ = child.kill();
+                    panic!("{stop}: the process hung instead of aborting");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            };
+            let mut stderr = String::new();
+            std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+            assert!(!status.success(), "{stop}: {status:?}\n{stderr}");
+            #[cfg(unix)]
+            assert_eq!(
+                std::os::unix::process::ExitStatusExt::signal(&status),
+                Some(6),
+                "{stop}: aborted (SIGABRT)\n{stderr}"
+            );
+            let line = stderr
+                .lines()
+                .find(|l| l.starts_with("mt-heap: worker 0 panicked inside "))
+                .unwrap_or_else(|| panic!("{stop}: no abort line\n{stderr}"));
+            assert!(
+                line.contains(&format!("inside {named}, 1 other worker stopped"))
+                    && line.contains("so the process aborts")
+                    && message.is_none_or(|m| line.contains(m)),
+                "{stop}: {line}"
+            );
+        }
     }
 }
