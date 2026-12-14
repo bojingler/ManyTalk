@@ -118,6 +118,10 @@ browser tools.
   or a `Bag`, a dictionary's key or value), so also after the one transaction in which ManyTalk
   walks a graph that reaches a shared object (D180). Inside an application's own
   `Transaction atomic:` such a copy is refused (`insideTransaction`).
+- **A copy made while `allocateDuring:` selects a shared region** is the region's, whichever kind
+  it is (`deepCopy`, `level1Copy`, or a deep copy of a shared graph that holds stand-ins): as
+  ManyTalk allocates a deep copy where its caller allocates (D180), TESSERA allocates its own
+  bookkeeping for the copy there too.
 - **Classes match strictly** (T55): the copying image needs each class of the graph under the
   same name, with the same instance variables in the same order.
 - **What is refused** signals `DeepCopyRefused`, with its `reason`, its `subject` and

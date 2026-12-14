@@ -4,7 +4,7 @@ Outside any transaction. Mode #deep, a stand-in's deepCopy (T53): one strict que
 
 Classes are matched strictly (T55): a snapshot names each class with its instance-variable names, which must be this image's, else #classMissing or #shapeDiffers; a fetched closure's class is found by its class OID (C of [4, name], T14) and checked by its field count, as staging decodes. The fetches of one copy share the staged-byte bound (TesseraProfile stagedBytes), past which #tooLarge, as is a snapshot past the result bound. A home without a route, or one that answers anything but its answer, is #unreachable, transient. Each refusal is a DeepCopyRefused with its reason, a subject that is a value (a TesseraQualifiedReference, a class name, a size) and whether a retry may help (T56).
 
-One copier serves one deep copy: it keeps itself in the deep copy's dictionary under that dictionary (copies at: copies, where RemoteStandIn >> deepCopyIn: reads the mark of a level1 copy, which never asks a route), so that every stand-in the copy meets decodes into the same objects, per timeline, and the copy keeps the originals' sharing.
+One copier serves one deep copy: it keeps itself in the deep copy's dictionary under that dictionary (copies at: copies, where RemoteStandIn >> deepCopyIn: reads the mark of a level1 copy, which never asks a route), so that every stand-in the copy meets decodes into the same objects, per timeline, and the copy keeps the originals' sharing. I am allocated where the deep copy is, as its map and its copies are (D180): while allocateDuring: selects a shared region, I, my decoders and the copies are the region's objects, so neither I nor they hold an ordinary block, which no object of a shared region may hold (§4.14.5, BoundaryViolation): a decoder asks me for an object of another home by message (outsideObjectOf:timeline:).
 
 Inside a transaction a stand-in's object is asked for by a TesseraCopyRead. In a TESSERA turn — a request's evaluation or a strict query's — a stand-in reaches only what was staged for the attempt (§1.2 rule 7): the turn answers the staged copy of a declared deeply immutable object, which is deep-copied as a local object, or rejects the turn as any send to the object would (#notStaged, the turn's UndeclaredRead or CrossHomeTransaction). In any other transaction, an application's Transaction atomic: around a deep copy, the object's home cannot be asked, sends to actors being refused there: #insideTransaction, permanent; the copy succeeds outside the transaction."
 Class {
@@ -115,9 +115,9 @@ TesseraCopier >> copyOf: aStandIn mode: aSymbol [
 
 { #category : #decoding }
 TesseraCopier >> decoderOf: aTimeline [
-	"The decoder of this copy's objects of aTimeline."
+	"The decoder of this copy's objects of aTimeline, which asks me for an object of another home it does not hold (outsideObjectOf:timeline:)."
 	^ decoders at: aTimeline ifAbsent: [
-		decoders at: aTimeline put: (TesseraSnapshotDecoder classes: classes outside: [ :oid | self outsideObjectOf: oid timeline: aTimeline ]) ]
+		decoders at: aTimeline put: (TesseraSnapshotDecoder classes: classes copier: self timeline: aTimeline) ]
 ]
 
 { #category : #snapshots }

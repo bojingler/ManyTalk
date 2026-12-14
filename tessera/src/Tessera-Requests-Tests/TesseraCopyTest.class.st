@@ -1,4 +1,4 @@
-"Copies of remote objects (ADR-T01 D.11; the decisions T53 to T57; TesseraCopier), one image: each test reserves its own timeline and opens shops (TesseraShopFixture roots) at homes the identity authority creates, as TesseraRequestsTest does. A stand-in's deepCopy is a local copy of one snapshot, not remote, unchanged by later requests, with the originals' sharing and cycles; an immutable object of another home is copied in and a mutable one refused; level1Copy keeps the objects of other homes as stand-ins of their classes; a local graph holding stand-ins resolves the deeply immutable ones and refuses a mutable one, and so does the deep copy of a shared graph (D180, main's WS-K75), whose walk runs inside one transaction and defers the stand-ins it meets (RemoteDeepCopies): their routes are asked once the walk is complete, outside the transaction, and each copy is put in every place the graph held the stand-in — a slot, a member of an equality Set, a Bag or an IdentitySet, a key or a value of a dictionary; a snapshot past the result bound and a home without a route are refused, the second as transient; a class of another shape or missing is refused; inside a turn a stand-in of another home, sent deepCopy or met by a deep copy's walk, is the turn's UndeclaredRead."
+"Copies of remote objects (ADR-T01 D.11; the decisions T53 to T57; TesseraCopier), one image: each test reserves its own timeline and opens shops (TesseraShopFixture roots) at homes the identity authority creates, as TesseraRequestsTest does. A stand-in's deepCopy is a local copy of one snapshot, not remote, unchanged by later requests, with the originals' sharing and cycles; an immutable object of another home is copied in and a mutable one refused; level1Copy keeps the objects of other homes as stand-ins of their classes; a local graph holding stand-ins resolves the deeply immutable ones and refuses a mutable one, and so does the deep copy of a shared graph (D180, main's WS-K75), whose walk runs inside one transaction and defers the stand-ins it meets (RemoteDeepCopies): their routes are asked once the walk is complete, outside the transaction, and each copy is put in every place the graph held the stand-in — a slot, a member of an equality Set, a Bag or an IdentitySet, a key or a value of a dictionary; while allocateDuring: selects a shared region every kind of copy is made and is the region's, the copier and its decoders with it; a snapshot past the result bound and a home without a route are refused, the second as transient; a class of another shape or missing is refused; inside a turn a stand-in of another home, sent deepCopy or met by a deep copy's walk, is the turn's UndeclaredRead."
 Class {
 	#name : #TesseraCopyTest,
 	#superclass : #TestCase,
@@ -313,4 +313,37 @@ TesseraCopyTest >> testInsideATurnAGraphsStandInIsAskedAfterTheWalk [
 	self assert: control equals: 2.
 	reason := [ Tessera atomicOn: root requestId: (session requestId: 'b1') do: [ (Array with: (Set new add: other; yourself) with: other) deepCopy ] ] on: TesseraRejected do: [ :e | e return: e reason ].
 	self assert: reason equals: 9
+]
+
+{ #category : #tests }
+TesseraCopyTest >> testUnderASharedRegionsAllocationTheCopiesAreTheRegions [
+	"D180 (the copies are allocated where the caller allocates) with ADR-T01 D.11: while allocateDuring: selects a shared region, the deep copy of a shared graph holding a stand-in, a stand-in's deepCopy, a resident's snapshot copy and its level1Copy are made, and are the region's objects; the copier, its decoders and the deep copy's map are the region's too, so none of them may hold an ordinary block (§4.14.5, BoundaryViolation). A refusal is the same as anywhere."
+	| other item region shared copy own snapshot level1 refusal |
+	other := self openShop.
+	item := self on: other request: 'o1' send: #publishNew:count: with: { 'catalog'. 3 }.
+	self on: root request: 'r1' send: #stock:count: with: { 'widget'. 5 }.
+	region := SharedRegion create.
+	shared := region allocateDuring: [ Array with: item with: item ].
+	copy := region allocateDuring: [ shared deepCopy ].
+	self assert: copy basicIsShared description: 'the graph''s copy is the region''s'.
+	self deny: (self isLeftover: (copy at: 1)) description: 'the immutable object is copied in'.
+	self assert: (copy at: 1) basicIsShared description: 'its copy too'.
+	self assert: (copy at: 1) count = 3 description: 'with its state'.
+	self assert: (copy at: 2) == (copy at: 1) description: 'once'.
+	own := region allocateDuring: [ item deepCopy ].
+	self deny: own isRemote description: 'a stand-in''s deepCopy'.
+	self assert: own basicIsShared description: 'the region''s'.
+	self assert: own count = 3 description: 'with its state'.
+	snapshot := region allocateDuring: [ root deepCopy ].
+	self assert: snapshot basicIsShared description: 'a snapshot copy, the region''s'.
+	self assert: (snapshot item: 'widget') basicIsShared description: 'every object of it'.
+	self assert: (snapshot countOf: 'widget') = 5 description: 'with its state'.
+	self on: root request: 'r2' send: #keep: with: { other }.
+	level1 := region allocateDuring: [ root level1Copy ].
+	self assert: level1 basicIsShared description: 'a level1 copy, the region''s'.
+	self assert: level1 kept == other description: 'keeping the object of another home as a stand-in'.
+	refusal := self refusalOf: [ region allocateDuring: [ root deepCopy ] ].
+	self assert: refusal notNil description: 'a deep copy reaching a mutable object of another home'.
+	self assert: refusal reason = #mutableRemoteOfOtherHome description: 'is refused as anywhere'.
+	self assert: refusal subject names: other
 ]

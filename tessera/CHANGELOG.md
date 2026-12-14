@@ -158,11 +158,13 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   walk is complete; so does the deep copy of a shared graph (D180, main's WS-K75), whose walk runs
   inside one transaction and asks the routes after it, wherever the graph holds the stand-ins —
   a slot, a member of a `Set` or a `Bag`, a dictionary's key or value. Classes match strictly by
-  name and instance variables.
+  name and instance variables. Every kind of copy is also made while `allocateDuring:` selects a
+  shared region, and is then the region's: the copier and its decoders, allocated there with the
+  copy, hold no block, which no object of a shared region may hold (`BoundaryViolation` before).
   Refusals are `DeepCopyRefused` with a reason, a subject and whether a retry may help;
   `deepCopyIfRefused:` answers a block instead. New: `TesseraCopier`, `TesseraSnapshotDecoder`,
   `TesseraCopyRead` (a copy inside an application's own transaction is refused,
-  `insideTransaction`), `TesseraCopyTest` (14 tests), SNAP-01; the guide says how an application
+  `insideTransaction`), `TesseraCopyTest` (15 tests), SNAP-01; the guide says how an application
   copies mutable objects of several homes consistently itself.
 ### Under the hood
 

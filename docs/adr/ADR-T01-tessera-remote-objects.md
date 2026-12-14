@@ -447,7 +447,13 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
      (`mutableRemoteInLocalGraph`), the staged copy inside a turn, `insideTransaction` inside an
      application's transaction. A level1 copy walks with `RemoteLevel1Copies`, which defers
      nothing and keeps each stand-in as itself. The maps are dictionaries in every other respect,
-     so the copier's entry under `copies` is kept in them too.
+     so the copier's entry under `copies` is kept in them too. The copies, the map and the copier
+     are allocated where the caller allocates (D180): while `allocateDuring:` selects a shared
+     region, all three are the region's, and an object of a shared region may hold no ordinary
+     block (§4.14.5, `BoundaryViolation`). So the copier holds none: its decoders, one per
+     timeline, hold the copier and the timeline and ask it by message for an object of another
+     home they do not hold (`outsideObjectOf:timeline:`; amended 2026-12-15, when the decoders'
+     block was found to refuse every copy under a shared region's allocation).
    - **Classes** are matched strictly when a snapshot is decoded (T55): by name, with the
      instance-variable names in order; a class missing or of another shape refuses the copy. A
      fetched closure carries no names: its classes are found by class OID (T14) and checked by
