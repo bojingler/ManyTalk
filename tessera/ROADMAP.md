@@ -140,13 +140,11 @@ batch reruns run in the model; the implementation keeps `maxBatch = 1`.
   set (hood item H14: `Transaction recordReads`, `readObjects`), and the history format's version
   5, which carries it and types `publicationObservation` (done). The models and the oracle follow
   apart (T27).
-- **What the history format cannot yet decide** (among the 36 histories slice 5q's export, in
-  the format's version 5, writes for the first time): `shop-2` lacks
-  the fixture's request `republish:` (TesseraAwaitingTest's flag test of an unpublished object),
-  and a range the identity authority reserved to a home outside that home's log is in no history,
-  so a `NotYetPublished` naming that home for an OID of it is rejected (TesseraLookupTest's OID
-  of a range no record holds). For the checker written apart (T27): the request and its rule, and
-  the authority's reservations in the format, or the case's home committing the range.
+- **What the history format could not decide** (done, slice tessera-checker-gaps, 2026-12-15):
+  the format's version 6 carries the identity authority's further reservations as events, so that
+  an OID of a range the home's log does not hold resolves to the home it was reserved to, and
+  `shop-2` names the request `republish:`; the simulated runs write it, and the checker written
+  apart reads it (T27).
 - **The cost of a publication**: a turn that publishes 9,999 objects takes about 8 s in the image
   (0.7 ms an object, linear), past a test's step budget, so the dependency bound's case scales the
   bound (slice 5q). Measured apart for 2,500 small objects: building the versions about 86 µs an
@@ -179,7 +177,10 @@ Then machines beyond one, with addresses beyond loopback.
 Main is merged in, and one full check passes on the exact tree. The branch also delivers:
 - the hood as separate commits, each with its ADR amendment;
 - ADR-T01 and the decisions T1 onward, listed for their ADR and D numbers;
-- the extension's tests in `scripts/check.sh` under both executors;
+- the extension's tests in `scripts/check.sh` under both executors, added by the merge itself:
+  main's check cannot run them before (the administrator, 2026-12-15); until then every push of
+  the branch runs them from the files under the reference executor, the parallel one and two
+  workers;
 - the hood's entries from [CHANGELOG.md](CHANGELOG.md), copied into ManyTalk's changelog;
 - the `tessera` plugin beside `manytalk`.
 

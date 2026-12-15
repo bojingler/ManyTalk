@@ -127,8 +127,8 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   Address a home with the world's
   `invoke:operation:node:home:at:replyTo:`, `homeOf:home:` and `checkpoint:home:at:`; the
   world's selectors that name no home, and the helpers above, mean the home opened first.
-  `historyLines` then writes the format's version 3, which names every home, each invocation's
-  and each entry's. A voter compacts its log only through a cut every home's copy covers.
+  `historyLines` then names every home, each invocation's and each entry's (the format names them
+  since its version 3). A voter compacts its log only through a cut every home's copy covers.
   `TesseraSeveralHomesTest` is the example;
 - host several groups on the same three machines (T50, a gate configuration beyond
   `P0-default-22`'s one group): a subclass answers `groupCount` with more than one, and the
@@ -355,9 +355,10 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   machine signs them, and `aspect` nil ends it. `TesseraMisstatedSupplierTest` is the example;
 - check the replicas: `digests` is every live replica's state digest, equal once they applied the
   same prefix (§2.2); `historyLines` is the run as the checker's history, in the format's
-  version 2 for one home (version 3 for several), with the log from its first entry (the world
-  keeps what a compaction drops), so a run that retires, closes and compacts goes to the checker
-  too.
+  version 6 (each group and home named, the identity authority's further reservations among its
+  events), with the log from its first entry (the world keeps what a compaction drops), so a run
+  that retires, closes and compacts goes to the checker too. A case that has the authority reserve
+  a further range itself does it with `reserve:number:for:`, so that the history carries it.
 
 A run is a function of its seed and its script, under both executors, so a failure repeats.
 TESSERA's decisive test (§8) is `TesseraGroupTest >> testTheDecisiveTest`. The history goes to

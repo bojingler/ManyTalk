@@ -258,9 +258,10 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   `TesseraDeposedLeaderQueryTest`. A supplier that misstates its lineage or timeline:
   `TesseraMisstatingWorld`'s `{ #misstate. node. home. aspect }` (`TesseraMisstatedSupplierTest`).
 - **Check**: `digests` (every live replica's state digest), `outboxAt:`, `homeOf:`;
-  `historyLines` is the run as the checker's history, in the format's version 2 for one home and
-  version 3 for several (each invocation and entry naming its home), the log from its first
-  entry (the world keeps what a compaction drops).
+  `historyLines` is the run as the checker's history, in the format's version 6 (each group,
+  home, invocation and entry named; the identity authority's further reservations as events, so
+  a case reserves a further range with `reserve:number:for:`), the log from its first entry (the
+  world keeps what a compaction drops).
 
 A run is a function of its seed (`seed`) and its script, under both executors, so a failure
 repeats. TESSERA's decisive test (§8) is `TesseraGroupTest >> testTheDecisiveTest`.

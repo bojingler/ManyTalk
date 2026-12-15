@@ -166,6 +166,18 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   `TesseraCopyRead` (a copy inside an application's own transaction is refused,
   `insideTransaction`), `TesseraCopyTest` (15 tests), SNAP-01; the guide says how an application
   copies mutable objects of several homes consistently itself.
+- **The history format's version 6, and every history decided** (slice tessera-checker-gaps,
+  2026-12-15; §1.2 rule 5 L440, §7.2 L2262; §1.1.3 L311–L312, §7.2 L2208): the format carries the
+  identity authority's further reservations as `reservation` events, so that an OID of a range the
+  home's log does not hold resolves to the home it was reserved to, and `shop-2` names the request
+  `republish:`. The simulated world notes each further range the authority reserves
+  (`TesseraWorld noteReservation:`: a leader's, which the world carries, and a case's own through
+  `TesseraGroupCase reserve:number:for:`), and `historyLines` writes version 6; a node's caller
+  across processes stays at version 5. The checker written apart (T27) reads version 6, checks the
+  events against the header and the logs, and models `republish:`, with 15 new fixtures. It now
+  accepts every one of the 201 simulated cases' histories (`export_histories.py --every`), where
+  it decided 199 before.
+
 ### Under the hood
 
 - **Main's batch AX merged (D189: WS-K89 to WS-K92)**: the MCP endpoint waits for an event
