@@ -1861,6 +1861,15 @@ fn serve_body(
         .readmit(process)
         .map_err(|error| error.to_string())?;
     progress.enter(Phase::Serving);
+    // Slice WS-K89 (ADR-035's amendment): the endpoint waits for its input without polling; every
+    // line the channel queues, and the input's end, signals its process (weakly: a rewind's next
+    // image has a scheduler of its own, and the waker goes at the end of serving).
+    let waker_sched = Arc::downgrade(&session.sched);
+    channel.input.set_waker(Some(Box::new(move || {
+        if let Some(sched) = waker_sched.upgrade() {
+            sched.signal_event(pid);
+        }
+    })));
     // ADR-021 D.5: from now on an unhandled error's report goes to the Transcript, which the
     // endpoint keeps and standard error shows.
     session.settings.report_to_transcript.set(true);
@@ -1877,6 +1886,9 @@ fn serve_body(
                 Ended::Input | Ended::Output => STOP_AFTER_INPUT,
             };
             stop = Some((ended, Instant::now() + limit));
+            // Slice WS-K89: a signal and a broken output end the input without a line, so no
+            // waker ran; the waiting endpoint is told here, at the slice that saw it.
+            session.sched.signal_event(pid);
         }
         let now = Instant::now();
         let until = match stop {
@@ -1906,6 +1918,7 @@ fn serve_body(
         crate::serve::deliver_reports(&mut session, &mut deliveries);
     };
 
+    channel.input.set_waker(None);
     let deadline = stop.map_or_else(|| Instant::now() + STOP_AFTER_INPUT, |(_, at)| at);
     // The listener, sent #stop by the carrier, closes its connections and terminates; it is
     // waited for within the stop's limit alone, since nothing of it is kept.

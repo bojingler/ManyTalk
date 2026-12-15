@@ -130,6 +130,24 @@ McpStdio >> isEmpty [
 ]
 
 { #category : #inbox }
+McpStdio >> looksEmpty [
+	"isEmpty, which allocates nothing while no line waits (the endpoint's backstop, McpEndpoint >> probe:; slice WS-K89)."
+	^ self isEmpty
+]
+
+{ #category : #inbox }
+McpStdio >> watchPuts [
+	"Nothing to register (the inbox protocol of McpEndpoint >> serveInbox:; slice WS-K89): the host signals the serving process itself whenever its line channel queues a line or the input ends (manytalk mcp's body, channel::Inbox::set_waker)."
+	^ self
+]
+
+{ #category : #inbox }
+McpStdio >> unwatchPuts [
+	"Nothing to withdraw (watchPuts)."
+	^ self
+]
+
+{ #category : #inbox }
 McpStdio >> next [
 	"The line isEmpty found, or the end mark (an Integer, no String) once the input has ended."
 	| item |

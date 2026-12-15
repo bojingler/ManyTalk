@@ -2,7 +2,7 @@
 Class {
 	#name : #EvaluatorRequest,
 	#superclass : #IdentityObject,
-	#instVars : [ 'task', 'id', 'operation', 'generation', 'purpose' ],
+	#instVars : [ 'task', 'observation', 'id', 'operation', 'generation', 'purpose' ],
 	#category : 'Web-Tools'
 }
 
@@ -14,6 +14,8 @@ EvaluatorRequest class >> task: aTask id: anId operation: aString generation: an
 { #category : #initialization }
 EvaluatorRequest >> setTask: aTask id: anId operation: aString generation: anInteger purpose: aStringOrNil [
 	task := aTask.
+	"Slice WS-K89: the reply future taken once — isAnswered looks at it without allocating, and a session that waits for events watches it."
+	observation := aTask observation.
 	id := anId.
 	operation := aString.
 	generation := anInteger.
@@ -24,6 +26,12 @@ EvaluatorRequest >> setTask: aTask id: anId operation: aString generation: anInt
 EvaluatorRequest >> task [
 	"The Task the actor request answered; its observation is the reply future."
 	^ task
+]
+
+{ #category : #accessing }
+EvaluatorRequest >> observation [
+	"The reply future (task observation), taken once."
+	^ observation
 ]
 
 { #category : #accessing }
@@ -63,7 +71,7 @@ EvaluatorRequest >> isTestRun [
 { #category : #testing }
 EvaluatorRequest >> isAnswered [
 	"Whether the evaluator's turn has ended — answered, failed or cancelled: a Level 0 observation of the reply future."
-	^ task observation isPending not
+	^ observation isPending not
 ]
 
 { #category : #printing }

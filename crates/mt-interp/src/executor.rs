@@ -721,6 +721,13 @@ impl<'vm> Executor<'vm> {
 
     /// One scheduling decision of the loop of ADR-011 A.1.
     fn run_one(&mut self) -> Progress {
+        // Slice WS-K89 (`mt_authority::watch`, "The choke point"): every store of a cell's value
+        // that the runs before this one made was announced once the value was visible.
+        debug_assert_eq!(
+            mt_authority::watch::unannounced(),
+            0,
+            "a cell's value was stored and never announced (mt_authority::watch::published)"
+        );
         self.ran = None;
         self.sched.fire_timers();
         // Region retirement (ADR-018 G.3): a batch when enough forgotten processes or reclaimed

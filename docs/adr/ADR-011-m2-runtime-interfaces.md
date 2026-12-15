@@ -4341,3 +4341,50 @@ environment); `interp.rs`'s `a_callable_without_a_shared_environment_builds_one_
 and six slots), `every_invocation_reads_a_shared_environment_and_a_store_into_it_faults` (a seeded
 store) and `every_reader_of_a_shared_environments_process_slot_answers_another_process`;
 `safe_callable_environments.rs` (the environment's shape, which callables carry one, no allocation).
+
+## Amendment (slice WS-K89: a process's events — watched cells and the wait for an event, 2026-12-15)
+
+The administrator's decision D189 (round GC0's M0): the MCP endpoint and its workspaces' sessions
+wait for their inputs without polling (ADR-035's notes of the slice). The WS-C notes above foresaw
+the primitive ("a `sharedAwaitChange` parking until a cell's version changes would replace the
+loops"); it is built as a count of events per process, so that one wait covers many inputs. No
+wait reason, process record, bytecode or image format changes.
+
+- **B.1, the event count.** Every process slot carries an event count (`mt_sched::ProcessSlot`'s
+  `events`, zero at the spawn). `Scheduler::signal_event(pid)` raises it and wakes the process —
+  queued if `Waiting`, the wake left for its next park otherwise, from any thread (`WokenBy::Signal`,
+  a moot wake keeping `wake_pending` as a completion's does). `Scheduler::wake_all` raises the count
+  of every waiter it wakes, so that a settlement a process watches is an event too; the wake itself
+  is unchanged. The count is read by `processEventCount` and compared by `processAwaitEvent`.
+- **B.2, the wait.** `processAwaitEvent` (`Processor awaitEventAfter: aCount forMillis: ms`)
+  answers `true` at once when the count is not `aCount`, else parks on `WaitReason::Sleep` (B.3's
+  timer, wait kind `#sleep`, never part of a deadlock) and its re-executed send answers `true` on a
+  changed count — withdrawing the timer (`Scheduler::cancel_timer`) —, `false` at the deadline, and
+  parks again on a spurious wake. A waiter reads the count, looks at its inputs, and waits with the
+  count it read: a signal after the look ends the wait, and one whose wake a park in between
+  consumed is still seen, which `wake_pending` alone could not promise.
+- **Watched cells.** `sharedWatchCell` (`SharedReference >> watchAt:`, `SharedQueue >>
+  watchPuts`, `watchTakes`) registers the active process for a cell or every cell of a storage in
+  `mt_authority::watch`'s registry — keyed by the session's shared heap and the storage's identity
+  hash (ADR-001), so that the registry holds no reference a collection must trace; a collision
+  between two storages is a spurious signal —; every publication of a value into the cell signals
+  it (ADR-019's note of the slice: the choke point). Registering again changes nothing;
+  `sharedUnwatchCell` and `processUnwatchAll` withdraw registrations, and the scheduler withdraws
+  a process's when it settles (`Scheduler::note_watching`, `watch::unwatch_process`), so that a
+  pid's next life inherits none; a dropped session's go at the next registration. A storage with a
+  registration carries the `WATCHED` bit of its `STATE` word (ADR-019's note), so that a
+  publication into a storage nobody watches costs one sequentially consistent load of that word,
+  lock-free and exact, whatever else the operating-system process watches; one into a watched
+  storage takes the registry's lock. The slice's two holds (2026-12-15; `RESULTS.md`, "WS-K89")
+  found the cost within noise at L0 and L1: family_costs' scaling rows inside `Transaction
+  atomic:` at 15 workers and at one, with no watcher and with twenty watched storages registered
+  in the measured process, and seven of the eight interpreter rows (`Plain` not measured: the Mac
+  slept during the second hold).
+- **Watched settlements.** `futureWatch` (`Future >> watchSettlement`) registers the active process
+  once among the waiters of the producer's record, the registration `futureValue` makes before it
+  parks, without the park.
+- **C.4.** The six rows `sharedWatchCell`, `sharedUnwatchCell`, `processUnwatchAll`,
+  `processEventCount`, `futureWatch` (process state) and `processAwaitEvent` (suspension), each
+  forbidden inside a transaction and a barrier for Level 0 (`corpus/PRIMITIVES.md`).
+- **Not changed.** `SharedQueue >> next` and `nextPut:` still wait by `Processor yield`; a consumer
+  of several inputs waits with the count instead.

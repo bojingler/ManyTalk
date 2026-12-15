@@ -1326,7 +1326,8 @@ pub mod cancellation_description {
 /// state and whose remaining bits are the version, attempt or lease id (ADR-006).
 pub mod shared_storage_object {
     /// SmallInteger: `readonly_count` in the low [`READONLY_COUNT_BITS`] bits,
-    /// [`EXCLUSIVE_ACTIVE`] and [`PENDING_EXTERNAL`] above (§4.16.6; ADR-006 anti-starvation).
+    /// [`EXCLUSIVE_ACTIVE`] and [`PENDING_EXTERNAL`] above (§4.16.6; ADR-006 anti-starvation), and
+    /// since slice WS-K89 [`WATCHED`] above them.
     pub const STATE: usize = 0;
     /// SmallInteger: the pid of the managing principal (the holder of the control), or `nil`.
     pub const MANAGER: usize = 1;
@@ -1345,6 +1346,11 @@ pub mod shared_storage_object {
     /// [`STATE`] bit: an external writer waits for the grant to end, so a re-grant must not
     /// starve it.
     pub const PENDING_EXTERNAL: i64 = 1 << (READONLY_COUNT_BITS + 1);
+    /// [`STATE`] bit (slice WS-K89; ADR-019's note of the slice): a process may watch a cell of
+    /// the storage (`mt_authority::watch`), so a store's announcement takes the registry's lock;
+    /// clear, it costs the one load of this word. Set and cleared under the registry's lock; no
+    /// grant reads it (every grant's test masks its own bits).
+    pub const WATCHED: i64 = 1 << (READONLY_COUNT_BITS + 2);
     /// Low bits of an orec word holding its state.
     pub const OREC_STATE_BITS: u32 = 2;
     /// Mask of the orec state.
@@ -1870,6 +1876,10 @@ mod tests {
         assert_eq!(EXCLUSIVE_ACTIVE & READONLY_COUNT_MASK, 0);
         assert_eq!(
             PENDING_EXTERNAL & (READONLY_COUNT_MASK | EXCLUSIVE_ACTIVE),
+            0
+        );
+        assert_eq!(
+            WATCHED & (READONLY_COUNT_MASK | EXCLUSIVE_ACTIVE | PENDING_EXTERNAL),
             0
         );
         let mut states = vec![OREC_UNLOCKED, OREC_TX_LOCKED, OREC_GRANTED];

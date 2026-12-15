@@ -405,6 +405,12 @@ McpApproval >> boardRecord [
 	^ { number. kind. workspaceHandle. workspaceNumber. tool. message. self choices asArray asReadOnlyCopy. askedWall. askedWall + self class lifetimeMillis. #pending. nil } asReadOnlyCopy
 ]
 
+{ #category : #accessing }
+McpApproval >> expires [
+	"When I expire, on the monotonic clock (the endpoint keeps the earliest of its approvals', McpEndpoint >> approvalsDue; slice WS-K89)."
+	^ expires
+]
+
 { #category : #testing }
 McpApproval >> isExpired [
 	^ SystemClock monotonicMillis >= expires

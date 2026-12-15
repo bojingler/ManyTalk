@@ -202,6 +202,13 @@ McpCall >> isProgressDue: anIntervalMillis [
 ]
 
 { #category : #progress }
+McpCall >> progressDueAt: anIntervalMillis [
+	"When, on the monotonic clock, a progress notification falls due (isProgressDue:), or nil when the call asked for none or has not reached its session: what the endpoint waits until when nothing else comes (McpEndpoint >> nextDeadline; slice WS-K89)."
+	(progressToken notNil and: [ sent notNil ]) ifFalse: [ ^ nil ].
+	^ lastProgress + anIntervalMillis
+]
+
+{ #category : #progress }
 McpCall >> noteProgress [
 	"A progress notification was sent now; answers its count."
 	lastProgress := SystemClock monotonicMillis.

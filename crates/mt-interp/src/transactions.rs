@@ -919,8 +919,10 @@ pub fn replay_undo(heap: &Heap, entries: &[UndoEntry]) {
                     heap.set_word(object, slot, word);
                 }
             }
+            // Slice WS-K89: through the choke point, announced (a watcher may have seen the
+            // undone value).
             (Location::Cell { storage, index }, Undone::Oop(old)) => {
-                heap.set_slot_seqcst(storage, shared_storage_object::value_slot(index), old)
+                mt_authority::shared::restore_value(heap, storage, index, old)
             }
             // A binding is shared storage, which the attempt buffers and never logs (D.4).
             (Location::Binding { binding }, Undone::Oop(old)) => {

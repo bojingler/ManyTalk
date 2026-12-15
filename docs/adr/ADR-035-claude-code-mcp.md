@@ -10001,3 +10001,126 @@ alone), and `calls_queued_behind_the_end_of_the_input_all_land`. The two signal 
 22, its five signal tests (slice WS-K62's among them) being macOS's and Linux's. The unit tests (the
 limits, the tracker's unkeyed lines, the message reader) passed. A signal after the end of the
 input on Windows — a console event — has no test.
+
+## Implementation notes of slice WS-K89 (M0: the endpoint waits without polling, 2026-12-15)
+
+Slice WS-K89 (the administrator's decision D189; round GC0's measure M0) on branch `ws-k89` from
+main d69daec8. Until now `McpEndpoint >> serveFrom:` (stdio) and `McpHttp >> serveRound` (HTTP)
+slept `pollMillis`, 20 ms, whenever a round found nothing to do, and every open workspace's durable
+session did the same (`McpChannel >> hasInput:`, `ToolSession >> serveDetached`). WS-GC1 measured a
+quiet image at four workers with the JIT on: 91.5 wake-ups a second, 26 s of CPU an hour for the
+poll, 2.3 GB of garbage and 128 collections an hour, about 1 850 words a round, most of it the
+closures and Contexts of `serveTasks`' scans.
+
+**The cheap part.** `serveTasks` returns at once while no task and no approval is kept, and scans
+the approvals only once the earliest of their expiries and browser holds has passed
+(`approvalsDue`, dropped by `keep:`, `drop:how:`, `holdFor:approval:` and the tests'
+`approvalNumbered:`; a deadline kept too early costs a scan, none is kept too late).
+
+**The wait.** A round reads the process's event count first (`Processor eventCount`), looks at
+every input, and with nothing to do waits for an event or its next deadline
+(`awaitEventAfter:over:`, `Processor awaitEventAfter:forMillis:`), parked in the runtime on
+`WaitReason::Sleep` (wait kind `#sleep`, as the poll's sleep was). An event is a signal, which
+raises the count and wakes the process; the wait compares the count with the one read before the
+look, so that a signal after the look ends it at once and a signal whose wake another park of the
+round consumed (`wake_pending`, ADR-011 B.2) is still seen. The runtime's half is ADR-011's
+amendment of the slice (the event count, the watched cells, `processAwaitEvent`, `futureWatch`) and
+ADR-019's note (the choke point every store of a cell's value passes). Every input signals:
+
+| Input | Signalled by |
+|---|---|
+| stdio's lines and the input's end | the line channel's feeder, with the queue locked (`channel::Inbox::set_waker`, set by the body for the serving process); a signal's or a broken output's end, which queues nothing, by the host loop at the slice that sees it |
+| HTTP's inbox — a connection task's message, `#cancel`, `#gone`, `#delete`, the listener's `#end` | its put, a many-producer queue's, published by its transaction's commit (`McpHttp >> serve`: `inbox watchPuts`) |
+| the Transcript's pieces, the change records, the browser page's cancels and answers | their queues' puts, each queue watched before its producer holds it (`start`, `adoptBrowserCancels`, `adoptBrowserApprovals`) |
+| a workspace's replies and pushes, its notices (the watch tasks' completion), its evaluation's pid (a cancel waiting to be handed), a test run's tests done, the request queue's room | the outbox's, the notice queue's puts, control cells 3 and 5, the request queue's takes (`McpWorkspace >> watchQueues`, in the endpoint's process before the front process holds a reference) |
+| a workspace's front process's end (retired, cancelled, failed) | its settlement (`Future >> watchSettlement`; ADR-011's `wake_all` raises the waiters' counts) |
+
+The deadlines are `nextDeadline`'s: the host's floor while this process serves read-only (K.7's
+two seconds), the approvals' (`approvalsDue`), each task's deadline or purge (`McpTask >> dueAt`),
+each workspace's idle close when nothing of it runs, a call's limit unless it is being cancelled,
+an evaluation's next progress notification (`McpCall >> progressDueAt:`), a closing workspace's
+grace. Everything else a slice does follows an event.
+
+**The backstop and its canary** (the integrator's condition 1 of 2026-12-15). No wait lasts longer than `backstopMillis`,
+1 s: a signal that never came — a store path that published without announcing — delays a request
+by a second at most. A timeout of a wait its deadline bounded is a deadline's (on the monotonic clock never before it; on
+the reference executor's virtual clock as soon as nothing else can run): the round looks again. Any
+other timeout is the backstop's, which looks at every input without allocating (`probe:`: inlined
+loops alone, a queue's two counters read without a transaction, `SharedQueue >> looksEmpty`, the
+reply futures taken once, `EvaluatorRequest >> observation`),
+and work found there ends the wait; when the event count has not moved by the end of the round
+that took it — a late signal, from a publication on another worker between its release and its
+announcement, has moved it —, it was a missed wake: counted (`missedWakes`) and named on the
+Transcript, which `manytalk mcp` copies to standard error. The tests' loops and the measuring runs
+require it to stay zero (`McpEndpointTest >> loopOver:until:`). A quiet image therefore wakes once a
+second, allocating nothing.
+
+**The workspaces' sessions** (the integrator's message of 2026-12-15, slice WS-K92's finding). A durable `ToolSession`
+over a connection that signals its input (`McpChannel >> signalsInput`; `ToolSession >>
+waitsForEvents`) waits the same way: its slice reads the count, and with no request on the channel
+it waits (`awaitEvent`, its own backstop and canary) for the channel's requests, the listener's
+requests, the actors its evaluator shares, its evaluator's answers (each forwarded request's future
+watched) and every queue its pump takes (`watched:`); detached, for the same or its grace's end,
+which is no deadline while an evaluation it forwarded runs. Every queue it watches is kept in one
+list (`watchedQueues`), from which its backstop's look takes the queues (`probe`), so that the
+slice and the look cannot drift apart. A slice that delivered an answer looks again before it
+waits, as the endpoint's busy round does. A browser tab's session polls its socket as before.
+
+**Figures** (WS-GC1's form: a quiet image with one workspace open, its 900 s between two browse
+calls, the replay driver over `manytalk mcp` on the gc-timeline measuring build; WS-GC1's binary
+over d69daec8's corpus against the slice's, four images side by side, untimed, 2026-12-15; the
+slice's build before the review's fixes — the `WATCHED` bit, the withdrawal at a process's end —,
+which change no idle path):
+
+| | reference, before | reference, after | 4 workers JIT on, before | after |
+|---|---|---|---|---|
+| wake-ups of the image a second | 36.7 | 1.2 | 89.8 | 2.0 |
+| the image's CPU an hour | 31.7 s | 2.8 s | 75.1 s | 39.2 s |
+| words allocated in the 900 s | 60.1 M | 0 | 76.5 M | 0 |
+| collections an hour | 100 | 0 | 128 | 0 |
+
+The wake-ups left are the backstops', the endpoint's and the workspace's session's, once a second
+each; the CPU left at four workers is the parallel executors' idle slice (2 ms, Rust, no Smalltalk
+runs; WS-GC1's 43 s an hour). No missed wake in any run.
+
+**Latency** (WS-GC1's replays, `--workers 4 --jit on`, WS-GC1's binary against the slice's final
+build, side by side, untimed, 2026-12-15 09:14–09:18, the Mac awake on AC — no sleep in
+`pmset -g log` from its full wake at 09:11:47 —, D150's form: the administrator at the Mac, the
+total CPU 12.6 % before and 7.2 % after; a first run at 07:31 fell into the Mac's sleep with its
+lid closed and is void): every request answered, no error, no missed wake, the latency lower in
+every replay — TESSERA's recorded sequence (200 calls, its gaps capped at 2 s) p50 40.0 →
+18.3 ms, p90 65.4 → 42.8 ms; the browse mix (100 calls a second apart) p50 22.5 → 10.1 ms, p90
+121.3 → 97.8 ms; the edit mix p50 40.5 → 21.5 ms, p90 64.2 → 46.1 ms; the eval mix p50 60.8 →
+11.9 ms, p90 93.9 → 48.7 ms: a reply no longer waits for the endpoint's or the session's next
+20 ms poll. The cost of the announcement on the hot paths, measured in two holds,
+is within noise (ADR-019's note of the slice; `RESULTS.md`, "WS-K89").
+
+**Tests.** Each input's signal, on the reference executor's virtual clock, where a wait nothing
+signals lasts to its deadline the moment nothing else can run (`McpEndpointTest >> loopOver:until:`
+drives the round, `serveRoundOf:`, and the wait apart and refuses a wait that ended at a deadline or
+the backstop; `backstopEnds:` ends such a wait): `testTheLoopWaitsForTheHostsLine`,
+`testTheLoopEndsAtTheInputsEnd`, `testTheLoopWaitsForTheTranscript`,
+`testTheLoopWaitsForAChangeRecordAndANotice`, `testTheLoopWaitsForAWorkspacesReply`,
+`testTheLoopHandsACancelWhenTheEvaluationsPidIsRecorded`,
+`testTheLoopForgetsAClosedWorkspaceWhenItsFrontProcessEnds`, `testTheLoopTakesThePagesAnswerBySignal`,
+`testTheNextDeadlineNamesEveryTimeSource`, `testAQuietLoopsBackstopFindsNothing`,
+`testAWorkspacesSessionWaitsForItsRequestAndItsEvaluatorsAnswer` (the session's own waits, through
+`ToolSession >> backstopEnds:`, and its retirement when closed during an evaluation),
+`testAWorkspacesSessionsBackstopLooksAtEveryQueueItsSliceTakes`; `McpHttpTest >>
+testTheCarriersLoopWaitsForAnExchangeAndTheEnd` (a many-producer put, the listener's end);
+`SharedQueueTest`'s two watch tests (an ordinary and a committed put, a take); the runtime's in
+Rust: `mt-authority`'s choke point over its six paths and the order (a reversed `write_cell` fails
+it), the registry's purge, the `WATCHED` bit's life (set, cleared by the last withdrawal, a stale
+one cleared by the next store); `mt-facilities`' a watcher's registrations withdrawn at its end; `mt-sched`'s count, signal and withdrawn timer; `mt-facilities`'
+`tests/events.rs` (a put ends a wait of 100 s at 50 ms, a deadline, an unwatched put, a signal whose
+wake a sleep consumed, cells watched one by one or whole); the channel's waker with the queue held;
+and `crates/manytalk/tests/mcp.rs`, whose every run that exits refuses the canary's line on
+standard error.
+
+**What still waits by polling** (left for later slices): a browser tab's session (`stepIfInput`'s
+`hasInput:` on its socket, `pollTimeoutMillis`, while a tab is open); an HTTP exchange's connection
+task while its reply is awaited (`McpHttpExchange >> await`, the socket's close every 20 ms) and a
+connection task's wait for a request head (`ConnectionTask >> awaitRequestHead`); `awaitClosing`'s
+10 ms at the stop; the host loop's 20 ms slices and the executors' idle slices (20 ms, 2 ms
+parallel), which run no Smalltalk; the floor's look every two seconds while this process serves
+read-only (K.8's design).

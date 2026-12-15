@@ -55256,6 +55256,136 @@ Q.2's 100 µs bodies inside, window 16, 8.61× → 8.78× and 8.62× → 8.74× 
 bodies inside, window 16, 2.89× → 3.28× and 2.90× → 3.26× (at least 2.5× in 0.8). Every check
 holds on both arms; D38's row moves up by 13 % with the slice, the other two by at most 2 %.
 
+## WS-K89: a cell's store announced, a waiter's event counted (ws-k89 against main d69daec8)
+
+ADR-019's note and ADR-011's amendment of slice WS-K89 (the administrator's decision D189, M0):
+every store of a shared cell's value ends with `mt_authority::watch::published`, one sequentially
+consistent load of the storage's `STATE` word when nobody watches it (its `WATCHED` bit clear,
+whatever else the process watches), and `Scheduler::wake_all` raises each
+waiter's event count, one atomic add on the slot it looks up anyway. The rows that store cells
+most and wake futures' waiters most are the scaling rows inside `atomic:`; the interpreter rows
+show the rest of the path. The integrator's condition 3 of 2026-12-15: within noise.
+
+**Fixed before any number** (the slice's rule, sent to the integrator at 01:05 and accepted; two
+holds of 60 minutes, H1 at 06:05 and H2 at 07:15, by the integrator's word at 01:32; the base
+arms WS-K90's builds of d69daec8, their SHA-256s checked, by the integrator's word at 01:29):
+- *The arms.* BASE main d69daec8, K89 ws-k89's final commit, each a release build of a `git
+  archive` in a tree of its own at L0 and L1 (L1: `-C metadata=placement-1`, ADR-026 C.1), each
+  with the image its tree builds; every inherited `MANYTALK_*` variable cleared.
+- *No JIT rows.* Compiled code never stores a cell inline: a storage object is `Tag::RUNTIME`, a
+  barrier miss in every template, and cells are reached only through the `sharedAt` and
+  `sharedAtPut` primitives and the commit, all Rust; the JIT-off rows measure the same path.
+- *The rows.* (A) `family_costs --only scaling --brackets off`, `MANYTALK_JIT=off`: scal15 at 15
+  workers, bodies 10 and 100, scal1 at one worker, body 10 (WS-K91's form); (A2, the review's
+  point 3) scal15-w20, scal15 with `--watched 20`: twenty watched queues registered in the
+  measured process before every doit, none the rows' own — the served image's case —, which the
+  base build, without `watchPuts`, skips; (B) `platform_costs`' eight `interp` rows, their doits
+  verbatim, `manytalk run --reference --eval`, the doit's own milliseconds.
+- *The form.* WS-J3b1's driver as WS-K90 and WS-K91 adapted it (D164 (8): D55's floor first, D150's
+  form after 30 minutes of waiting; MEASURING taken with O_EXCL; a settle guard before each
+  command, a reading after; a run read at 5 % or more marked and run once more, the second used).
+  Each row a warm-up of every arm and five rounds, the four arms rotated each round and reversed
+  every other; the 60-minute cap, a row that does not fit deferred, never stretched.
+- *Two holds, three rounds* (the integrator's word at 02:29, before any number): H1 scal15-off then
+  scal15-w20, H2 scal1-off then the interp rows, deferred if they do not fit; every row three
+  rounds, as WS-K87's long rows, since five did not fit two holds. **A departure from the form**
+  (the integrator's word at 02:28): scal15-w20 runs no warm-up — its arms have just run
+  scal15-off with the same binaries and images, the commands differing only by `--watched 20` —,
+  so that the two rows fit one hold (16 and 12 runs of about 108 s).
+- *The decision.* K89 / BASE per row (per body for scal15) and layout, medians of the rounds with
+  their ranges: above 1.02 at both layouts with ranges apart is a regression, reported before anything
+  else; above it at one layout only a layout swing (D75), reported, one bounded look at most;
+  anything else within noise.
+
+**The arms.** BASE: WS-K90's builds of d69daec8, `manytalk` d102755a… (L0) and 0f24cfca… (L1),
+the image f265bbdd… (both); K89: ws-k89 401efcd1, the commit `scripts/check.sh` passed on at
+06:06:24, `manytalk` 8951eaba… (L0) and 7ac1846f… (L1), the image e21e3ebf… (both); the scaling
+rows' driver family_costs from K89-L0's tree, d1605fb5…. Every SHA-256 named to the integrator
+before the lock.
+
+**H1** (2026-12-15, MEASURING 06:29:30–06:55:15, D55's rule, the floor's median 2.22 %; the
+load over the hold a median of 13 % — the runs' own image —; one run read at 6.7 % after it
+marked and repeated): scal15-off, then scal15-w20 without its warm-up, three rounds of the four
+arms, each run about 47 s. The bench's elapsed milliseconds over L, the iterations of a body (D171:
+L calibrated per arm), the median of three with the range in brackets; K89/BASE of the medians:
+
+| row | body | operation | measure | BASE L0 | K89 L0 | K89/BASE L0 | BASE L1 | K89 L1 | K89/BASE L1 |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|
+| scal15-off | 10 µs | inside, window 0 | elapsed ÷ L | 14.82 (14.71–14.87) | 14.71 (14.64–14.86) | 0.993 | 14.93 (14.78–14.96) | 14.83 (14.72–14.96) | 0.993 |
+| scal15-off | 10 µs | inside, window 16 | elapsed ÷ L | 3.308 (3.26–3.33) | 3.272 (3.226–3.327) | 0.989 | 3.288 (3.26–3.34) | 3.288 (3.24–3.288) | 1.000 |
+| scal15-off | 10 µs | outside a transaction (M4) | elapsed ÷ L | 0.9709 (0.9519–0.9808) | 0.9519 (0.9434–0.9903) | 0.980 | 0.9615 (0.9515–0.9615) | 0.9519 (0.9423–0.9904) | 0.990 |
+| scal15-off | 100 µs | inside, window 0 | elapsed ÷ L | 1.012 (1.004–1.015) | 1.007 (1.003–1.01) | 0.994 | 1.015 (1.009–1.022) | 1.013 (1.012–1.018) | 0.998 |
+| scal15-off | 100 µs | inside, window 16 | elapsed ÷ L | 0.1089 (0.1083–0.1092) | 0.1092 (0.1086–0.1102) | 1.003 | 0.1089 (0.1089–0.1092) | 0.1089 (0.1083–0.1092) | 1.000 |
+| scal15-off | 100 µs | outside a transaction (M4) | elapsed ÷ L | 0.08123 (0.08123–0.08144) | 0.08123 (0.08096–0.08123) | 1.000 | 0.08144 (0.08049–0.08217) | 0.08217 (0.08049–0.08217) | 1.009 |
+| scal15-w20 | 10 µs | inside, window 0 | elapsed ÷ L | 14.78 (14.73–14.89) | 14.81 (14.73–14.9) | 1.002 | 14.84 (14.83–16.01) | 14.73 (14.71–14.89) | 0.993 |
+| scal15-w20 | 10 µs | inside, window 16 | elapsed ÷ L | 3.226 (3.175–3.269) | 3.272 (3.269–3.301) | 1.014 | 3.282 (3.25–3.308) | 3.301 (3.301–3.311) | 1.006 |
+| scal15-w20 | 10 µs | outside a transaction (M4) | elapsed ÷ L | 0.9423 (0.932–0.9623) | 0.9712 (0.9709–1.01) | 1.031 | 0.9519 (0.9519–0.9903) | 0.9515 (0.9515–1.049) | 1.000 |
+| scal15-w20 | 100 µs | inside, window 0 | elapsed ÷ L | 1.007 (1.005–1.007) | 1.011 (1.007–1.013) | 1.005 | 1.018 (1.012–1.02) | 1.007 (1.005–1.01) | 0.989 |
+| scal15-w20 | 100 µs | inside, window 16 | elapsed ÷ L | 0.1092 (0.1083–0.1095) | 0.1083 (0.1083–0.1092) | 0.991 | 0.1092 (0.1089–0.1098) | 0.1092 (0.1076–0.1098) | 1.000 |
+| scal15-w20 | 100 µs | outside a transaction (M4) | elapsed ÷ L | 0.0803 (0.08004–0.08123) | 0.08123 (0.08123–0.08217) | 1.012 | 0.08144 (0.08123–0.08239) | 0.08096 (0.08049–0.08123) | 0.994 |
+
+Within noise. Nothing is slower than BASE by more than 2 % at both layouts; one row is at one
+layout — scal15-w20's 10 µs outside a transaction, 1.031 at L0, 1.000 at L1, its L0 ranges just
+apart (0.932–0.9623 against 0.9709–1.010) on timings that move in steps of a millisecond over
+runs of about 100 ms — a layout swing (D75), reported, not looked into (the integrator's word).
+With twenty watched queues registered in the measured process (scal15-w20) the rows inside
+`Transaction atomic:` are where they are without (scal15-off): the announcement's load of a
+storage's `STATE` word and `wake_all`'s count cost nothing these rows show.
+
+**H2** (2026-12-15, MEASURING 07:03:23–07:30:35, D55's rule, the floor's median 2.35 %). **The
+Mac slept from 07:22:29** — its lid closed on battery, which `caffeinate -i` does not hold
+(`pmset -g log`: Software Sleep 07:22:29, Clamshell Sleep 07:23:07, maintenance sleeps and dark
+wakes until a full wake at 09:11:47) —, and by the integrator's word every run that overlaps
+07:22:29 or later is void: the rows whose runs all ended before it are kept, the rest recorded as
+deferred under the rule, not run again. Before the sleep: the load a median of 7 % (3–15 %), 16
+runs read at 5 % or more after them marked and repeated once, the repeat used (29 more after
+07:22:29, dark wakes most likely). scal1-off, three rounds of the four arms, each run about 38 s,
+with `µs an invocation`, (elapsed − inline) / K, beside the elapsed time:
+
+| row | body | operation | measure | BASE L0 | K89 L0 | K89/BASE L0 | BASE L1 | K89 L1 | K89/BASE L1 |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|
+| scal1-off | 10 µs | inside, window 0 | elapsed ÷ L | 10.76 (10.74–10.83) | 10.7 (10.66–10.75) | 0.994 | 10.87 (10.8–10.88) | 10.71 (10.69–10.74) | 0.986 |
+| scal1-off | 10 µs | inside, window 0 | µs an invocation | 1.25 (1.23–1.34) | 1.15 (1.14–1.23) | 0.920 | 1.35 (1.24–1.36) | 1.22 (1.19–1.23) | 0.904 |
+| scal1-off | 10 µs | inside, window 16 | elapsed ÷ L | 10.78 (10.7–10.81) | 10.78 (10.74–10.79) | 1.000 | 10.81 (10.8–10.84) | 10.74 (10.68–10.77) | 0.994 |
+| scal1-off | 10 µs | inside, window 16 | µs an invocation | 1.26 (1.23–1.32) | 1.24 (1.17–1.26) | 0.984 | 1.3 (1.26–1.35) | 1.25 (1.23–1.28) | 0.962 |
+| scal1-off | 10 µs | outside a transaction (M4) | elapsed ÷ L | 10.09 (10.04–10.11) | 10.16 (10.13–10.2) | 1.008 | 10.07 (10.01–10.09) | 10.12 (10.06–10.18) | 1.005 |
+| scal1-off | 10 µs | outside a transaction (M4) | µs an invocation | 0.55 (0.54–0.56) | 0.61 (0.52–0.62) | 1.109 | 0.55 (0.5–0.56) | 0.59 (0.52–0.61) | 1.073 |
+
+then `platform_costs`' interpreter rows under the reference executor, three rounds, the doit's own
+milliseconds — seven of the eight: **Plain: not measured, the Mac slept (lid closed on battery)**,
+its runs from 07:22:27 on void, deferred under the rule:
+
+| row | layout | BASE median (min–max) | K89 median (min–max) | K89/BASE | ranges | marked (BASE, K89) | runs |
+|---|---|---:|---:|---:|---|---|---|
+| loop | L0 | 260 ms (259-260) | 259 ms (258-259) | 0.996 | overlap | 0, 0 | 3, 3 |
+| loop | L1 | 259 ms (259-259) | 259 ms (258-261) | 1.000 | overlap | 0, 0 | 3, 3 |
+| send | L0 | 478 ms (478-480) | 480 ms (479-482) | 1.004 | overlap | 0, 0 | 3, 3 |
+| send | L1 | 481 ms (480-484) | 479 ms (479-480) | 0.996 | overlap | 0, 1 | 3, 3 |
+| SmallInteger | L0 | 309 ms (309-309) | 311 ms (310-313) | 1.006 | apart | 0, 0 | 3, 3 |
+| SmallInteger | L1 | 309 ms (309-309) | 310 ms (310-310) | 1.003 | apart | 0, 0 | 3, 3 |
+| Float | L0 | 491 ms (490-504) | 505 ms (499-507) | 1.029 | overlap | 0, 0 | 3, 3 |
+| Float | L1 | 494 ms (490-495) | 496 ms (495-508) | 1.004 | overlap | 0, 0 | 3, 3 |
+| object | L0 | 251 ms (248-252) | 248 ms (247-249) | 0.988 | overlap | 0, 0 | 3, 3 |
+| object | L1 | 249 ms (248-250) | 249 ms (248-250) | 1.000 | overlap | 0, 0 | 3, 3 |
+| Array | L0 | 410 ms (409-412) | 418 ms (407-422) | 1.020 | overlap | 1, 0 | 3, 3 |
+| Array | L1 | 408 ms (405-409) | 412 ms (412-413) | 1.010 | apart | 0, 1 | 3, 3 |
+| garbage | L0 | 66 ms (66-67) | 69 ms (67-69) | 1.045 | overlap | 0, 0 | 3, 3 |
+| garbage | L1 | 68 ms (67-69) | 68 ms (67-68) | 1.000 | overlap | 2, 1 | 3, 3 |
+
+Within noise. scal1-off's elapsed times are within 1 % (1.008 and 1.005 outside a transaction,
+0.986 to 1.000 inside); its per-invocation figure outside a transaction rises from 0.55 to 0.61 µs
+(L0) and 0.59 µs (L1), with ranges that overlap at both layouts (0.54–0.56 against 0.52–0.62; 0.50–
+0.56 against 0.52–0.61) — a difference of two elapsed times a hundredth apart, divided by K —;
+inside a transaction it falls (0.92, 0.90). Of the seven interpreter rows measured none is above
+1.02 at both layouts: Float 1.029 and garbage 1.045 at L0 with ranges that overlap, 1.004 and
+1.000 at L1; SmallInteger's ranges are apart at 1.006 and 1.003, below the limit. No row is
+flagged; Plain was not measured.
+
+**The integrator's condition 3: within noise.** Neither the announcement of a cell's store — one
+load of the storage's `STATE` word, with twenty watched storages registered in the process or
+none — nor the event count `wake_all` raises shows in the rows inside `Transaction atomic:` or in
+the seven interpreter rows measured, at either layout.
+
 ## Commands
 
 ```

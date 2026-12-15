@@ -290,12 +290,15 @@ mod tests {
         // read). Slice WS-K76 (the size audit's F7, F17): `globalBoundClasses`, the classes bound
         // to their names in one pass, `linkedClassesByName` and `linkedClassNamed`, the linked
         // classes sorted by name, managed reads (transactional), each admitted inside a
-        // speculative attempt, the first with its `InAttempt` function.
+        // speculative attempt, the first with its `InAttempt` function. Slice WS-K89 (ADR-011's
+        // amendment): the six rows of a process's events — `sharedWatchCell`, `sharedUnwatchCell`,
+        // `processUnwatchAll`, `processEventCount`, `futureWatch` (process state) and
+        // `processAwaitEvent` (a suspension) —, every one forbidden.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 295);
+        assert_eq!(entries.len(), 301);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -304,7 +307,7 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 42),
-                ("forbidden", 88),
+                ("forbidden", 94),
                 ("transactional", 165),
             ])
         );
@@ -332,9 +335,12 @@ mod tests {
                 ("collectionRun", T),
                 ("footprintUnion", F),
                 ("futureState", F),
+                ("futureWatch", F),
                 ("leaseReturn", T),
                 ("leaseState", F),
                 ("leaseTemporaryFootprints", T),
+                ("processEventCount", F),
+                ("processUnwatchAll", F),
                 ("processYield", T),
                 ("reductionRun", T),
                 ("regionGrants", F),
@@ -343,6 +349,8 @@ mod tests {
                 ("sharedAwaitAt", T),
                 ("sharedAwaitAtPut", T),
                 ("sharedStorageCreate", F),
+                ("sharedUnwatchCell", F),
+                ("sharedWatchCell", F),
                 ("taskCancel", F),
                 ("taskPriority", F),
                 ("taskSetPriority", F),

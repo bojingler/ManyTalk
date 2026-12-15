@@ -79,10 +79,13 @@ McpHttp >> serve [
 	"Run the endpoint over my inbox until the end of serving, then stop it — every workspace closed, its evaluation cancelled — and end every exchange still waiting. Should I fail, the listener is stopped too, so that no request waits on an endpoint that is gone. The entry of manytalk serve --mcp's endpoint process."
 	| var ended |
 	ended := false.
+	"Slice WS-K89: every put on my inbox — a connection task's message or cancel, the listener's end — signals my process, which waits without polling (serveRound)."
+	inbox watchPuts.
 	[ self startEndpoint.
 	  [ self serveRound ] whileTrue.
 	  ended := true ] ensure: [
 		endpoint stop.
+		inbox unwatchPuts.
 		self endExchanges.
 		ended ifFalse: [ [ listener send: #stop ] on: Error do: [ :error | error return: nil ] ] ].
 	^ nil
@@ -98,15 +101,20 @@ McpHttp >> startEndpoint [
 
 { #category : #serving }
 McpHttp >> serveRound [
-	"One round: the inbox's items taken, a slice of the endpoint served, a park when there was nothing to do. False at the end of serving. The browser page's answers to the endpoint's approvals queued before an item are taken before it (slice WS-MC5): the listener queues an answer before the tab is told it was taken, so the model's repeated call after the user answered finds the answer (McpEndpoint >> matchingApprovalOf:), where until 0.7.0 a call that came in the same round was asked again, approvalPending."
-	| var any |
+	"One round: the inbox's items taken, a slice of the endpoint served, a wait for an event or the endpoint's next deadline when there was nothing to do (slice WS-K89: McpEndpoint >> awaitEventAfter:over:, my process's event count read before anything is looked at; until 0.8.1 a park of 20 ms). False at the end of serving. The browser page's answers to the endpoint's approvals queued before an item are taken before it (slice WS-MC5): the listener queues an answer before the tab is told it was taken, so the model's repeated call after the user answered finds the answer (McpEndpoint >> matchingApprovalOf:), where until 0.7.0 a call that came in the same round was asked again, approvalPending."
+	| var any epoch |
+	epoch := Processor eventCount.
 	any := false.
 	[ inbox isEmpty ] whileFalse: [ | item |
 		any := true.
 		item := inbox next.
 		endpoint serveBrowserAnswers.
 		(self take: item) ifFalse: [ ^ false ] ].
-	(endpoint serveSlice or: [ any ]) ifFalse: [ SystemClock sleepMillis: McpEndpoint pollMillis ].
+	(endpoint serveSlice or: [ any ]) ifTrue: [
+		endpoint judgeBackstop.
+		^ true ].
+	endpoint judgeBackstop.
+	endpoint awaitEventAfter: epoch over: inbox.
 	^ true
 ]
 

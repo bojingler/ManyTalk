@@ -85,6 +85,9 @@ enum Queued {
     TooLong(usize),
 }
 
+/// What the input runs when a line is queued or the input ends ([`Inbox::set_waker`]).
+pub type Waker = Box<dyn Fn() + Send + Sync>;
+
 /// The channel's input: the lines the reader thread queued.
 pub struct Inbox {
     lines: Mutex<VecDeque<Queued>>,
@@ -92,6 +95,9 @@ pub struct Inbox {
     output_broken: Arc<AtomicBool>,
     termination: Option<&'static AtomicBool>,
     taken: AtomicU64,
+    /// Slice WS-K89 (ADR-035's amendment): signals the serving process, which waits for its input
+    /// without polling, whenever a line is queued or the reader's input ends.
+    waker: Mutex<Option<Waker>>,
 }
 
 impl Inbox {
@@ -150,11 +156,41 @@ impl Inbox {
         self.taken.load(Ordering::Relaxed)
     }
 
-    fn push(&self, queued: Queued) {
-        self.lines
+    /// Sets what runs whenever a line is queued or the reader's input ends — the signal of the
+    /// process that serves the endpoint, its event count raised (`mt_sched::Scheduler::
+    /// signal_event`; slice WS-K89) —, or none. A line queued before is the serving process's first
+    /// look's. The stop's other causes — a signal, a broken output — reach the process through
+    /// the host loop, which sees them between its slices (`crate::mcp`).
+    pub fn set_waker(&self, waker: Option<Waker>) {
+        *self.waker.lock().unwrap_or_else(PoisonError::into_inner) = waker;
+    }
+
+    /// Runs the waker, if any.
+    fn wake(&self) {
+        if let Some(waker) = self
+            .waker
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push_back(queued);
+            .as_ref()
+        {
+            waker();
+        }
+    }
+
+    /// Queues `queued` and runs the waker with the queue still locked, so that whoever finds the
+    /// line ([`take`](Self::take)) finds it signalled: the endpoint's backstop counts a line it
+    /// finds unsignalled as a lost wake (slice WS-K89).
+    fn push(&self, queued: Queued) {
+        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        lines.push_back(queued);
+        self.wake();
+    }
+
+    /// Ends the input (the reader's end), and runs the waker.
+    fn end(&self) {
+        let _lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        self.end_of_input.store(true, Ordering::Release);
+        self.wake();
     }
 }
 
@@ -355,6 +391,7 @@ impl Channel {
                 output_broken: Arc::clone(&broken),
                 termination,
                 taken: AtomicU64::new(0),
+                waker: Mutex::new(None),
             },
             output: Outbox {
                 sender: Mutex::new(Some(sender)),
@@ -401,10 +438,7 @@ impl Feeder {
 
     /// Ends the input: the reader's end.
     pub fn end(&self) {
-        self.channel
-            .input
-            .end_of_input
-            .store(true, Ordering::Release);
+        self.channel.input.end();
     }
 }
 
@@ -439,7 +473,7 @@ fn read_lines<R: Read>(reader: R, inbox: &Inbox, traced: Option<&Arc<Trace>>) {
             Ok(None) | Err(_) => break,
         }
     }
-    inbox.end_of_input.store(true, Ordering::Release);
+    inbox.end();
 }
 
 /// One read of [`read_line`].
@@ -561,6 +595,35 @@ mod tests {
                 line => lines.push(line),
             }
         }
+    }
+
+    #[test]
+    fn every_line_queued_and_the_inputs_end_run_the_waker_with_the_line_already_there() {
+        // Slice WS-K89: the serving process waits for its input without polling; the feeder
+        // signals it for every line, an overlong line's place and the end — a blank line, which
+        // is never queued, signals nothing —, and a line is in the queue when its signal runs.
+        let (channel, feeder) = Channel::fed(Sink::default(), None, None);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&seen);
+        let input = Arc::clone(&channel);
+        // The waker runs with the queue locked: what it records is the queue's length then.
+        channel.input.set_waker(Some(Box::new(move || {
+            let queued = input.input.lines.try_lock().map(|_| ()).is_err();
+            observed.lock().unwrap().push(queued);
+        })));
+        feeder.line(b"{\"a\":1}\n".to_vec());
+        feeder.line(b"   \n".to_vec());
+        feeder.too_long(MAX_LINE + 1);
+        feeder.end();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [true, true, true],
+            "a line, an overlong line's place and the end; each with the queue held"
+        );
+        assert_eq!(channel.input.take(), Line::Text(b"{\"a\":1}".to_vec()));
+        channel.input.set_waker(None);
+        feeder.line(b"{}".to_vec());
+        assert_eq!(seen.lock().unwrap().len(), 3, "no waker, nothing runs");
     }
 
     #[test]

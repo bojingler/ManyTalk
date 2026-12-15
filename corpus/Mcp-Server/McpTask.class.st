@@ -180,6 +180,13 @@ McpTask >> isPastDeadline [
 ]
 
 { #category : #testing }
+McpTask >> dueAt [
+	"When, on the monotonic clock, the endpoint next has something to do for me without an event (McpEndpoint >> nextDeadline; slice WS-K89): my deadline while I am not terminal — a watch task's ten minutes, an approval's lifetime —, my purge once terminal (isStale)."
+	ended isNil ifTrue: [ ^ deadline ].
+	^ ended + self class keepMillis
+]
+
+{ #category : #testing }
 McpTask >> isStale [
 	"Whether a terminal task was kept past keepMillis and may be purged."
 	^ ended notNil and: [ SystemClock monotonicMillis - ended >= self class keepMillis ]

@@ -396,6 +396,46 @@ pub(crate) fn observe_cancelled_producer(
 }
 
 /// `Future >> state`: `#pending`, `#completed`, `#failed` or `#cancelled`.
+/// `Future >> watchSettlement` (`futureWatch`, slice WS-K89): `true` when the handle is terminal;
+/// otherwise the active process is registered, once, among the waiters of the producer's record —
+/// whose settlement wakes it and raises its event count (`mt_sched::Scheduler::wake_all`), so that
+/// its `processAwaitEvent` ends — and `false`. The registration is the one a `value` makes before
+/// it parks ([`park_while_pending`]), without the park: a producer that settled between the state
+/// read and the registration answers `true`. Fails for a receiver that is no `Future`, outside
+/// the scheduler, and for a pending handle without a record, as `futureValue` does.
+pub fn future_watch(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let future = call.receiver(process);
+    if !is_future(interp, heap, future) || interp.sched.events_of(Pid(process.pid)).is_none() {
+        return fail();
+    }
+    let pending = interp.outcome_symbols().pending;
+    if handle_state(heap, future)? != pending {
+        return ret(interp.boolean(true));
+    }
+    let Some(idx) = rt_int(heap, future, fo::CHILD)
+        .ok()
+        .and_then(ChildIdx::unpack)
+    else {
+        // As `futureValue` (`park_while_pending`): the producer settled on another worker between
+        // the two reads, or the handle is malformed — pending without a record —, which fails.
+        interp.ledger.settlement_barrier();
+        if handle_state(heap, future)? == pending {
+            return fail();
+        }
+        return ret(interp.boolean(true));
+    };
+    if interp.ledger.push_waiter_once(idx, Pid(process.pid)) {
+        ret(interp.boolean(false))
+    } else {
+        ret(interp.boolean(true))
+    }
+}
+
 pub fn future_state(
     interp: &mut Interpreter,
     heap: &mut Heap,

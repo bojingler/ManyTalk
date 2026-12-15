@@ -2181,6 +2181,9 @@ impl<'a> Tx<'a> {
                 .orec(index as usize)
                 .store(released.to_word(), Ordering::SeqCst);
         }
+        // Slice WS-K89: every cell announced after every release, so that a watcher the
+        // announcement wakes reads the committed value.
+        announce(heap, &self.redo.entries);
         Ok(Committed::Written { wv })
     }
 
@@ -2362,6 +2365,8 @@ impl Tx<'_> {
                 .store(released.to_word(), Ordering::SeqCst);
         }
         self.redo.locks.clear();
+        // Slice WS-K89: announced after every release, as a commit's are.
+        announce(heap, &self.redo.entries[redo.clone()]);
         Ok(redo.len())
     }
 
@@ -2436,13 +2441,25 @@ impl Tx<'_> {
     }
 }
 
+/// Announces every cell of `entries` a write-back stored (slice WS-K89; [`crate::watch`]): after
+/// the commit's or the release's last orec release, so that a watcher the announcement signals
+/// reads the new value. Allocation-free.
+fn announce(heap: &SharedHeap, entries: &[RedoEntry]) {
+    for entry in entries {
+        if let Location::Cell { storage, index } = entry.location {
+            crate::watch::published(heap, storage, index);
+        }
+    }
+}
+
 /// D.5 step 4 for one redo entry, under its held orec: the value into a cell, a binding's
 /// `VALUE` or a pointer slot, a unit whole into its byte or word object (the bytes past a byte
 /// object's end left zero), each one sequentially consistent store.
 fn write_back(heap: &SharedHeap, entry: &RedoEntry) {
     match (entry.location, entry.unit) {
+        // Slice WS-K89: through the choke point, announced after the release ([`announce`]).
         (Location::Cell { storage, index }, _) => {
-            heap.set_slot_seqcst(storage, so::value_slot(index), entry.value)
+            shared::store_value(heap, storage, index, entry.value, true)
         }
         (Location::Binding { binding }, _) => {
             heap.set_slot_seqcst(binding, global_binding::VALUE, entry.value)
@@ -3632,8 +3649,13 @@ pub fn validate_contribution(
 /// application of D, ADR-020 C.6).
 fn write_in_place(heap: &SharedHeap, entry: &RedoEntry) {
     match (entry.location, entry.unit) {
+        // Slice WS-K89: through the choke point and announced at once — no orec is held. The
+        // store is not sequentially consistent, so the announcement's load of `STATE` might pass
+        // it; no registration can race with it all the same: the object is the attempt's own,
+        // which no other process reaches before the commit (Attempt::owns).
         (Location::Cell { storage, index }, _) => {
-            heap.set_slot(storage, so::value_slot(index), entry.value)
+            shared::store_value(heap, storage, index, entry.value, false);
+            crate::watch::published(heap, storage, index);
         }
         (Location::Binding { binding }, _) => {
             heap.set_slot(binding, global_binding::VALUE, entry.value)
@@ -8790,5 +8812,127 @@ mod tests {
             }
         }
         assert!(met.iter().all(|&n| n > 0), "every case met: {met:?}");
+    }
+
+    /// What a watcher's signals saw ([`watched`]): the cell's orec and value at each.
+    type Seen = Arc<std::sync::Mutex<Vec<(Orec, Oop)>>>;
+
+    /// Slice WS-K89 (`crate::watch`): a watcher of cell `index` of `s` whose signals record what a
+    /// reader woken by each would read at that moment — the cell's orec and value.
+    fn watched(heap: &Heap, s: Oop, index: usize) -> (Arc<crate::watch::tests::Recorder>, Seen) {
+        let recorder = crate::watch::tests::Recorder::new();
+        // Room reserved: the probe runs inside a store's allocation-free step (D.6).
+        let seen = Arc::new(std::sync::Mutex::new(Vec::with_capacity(8)));
+        drop(seen.lock().unwrap());
+        let shared_heap = Arc::clone(heap.shared());
+        let log = Arc::clone(&seen);
+        *recorder.probe.lock().unwrap() = Some(Box::new(move || {
+            let orec = shared::load_orec(&shared_heap, s, index).unwrap();
+            let value = shared_heap.slot_seqcst(s, so::value_slot(index));
+            log.lock().unwrap().push((orec, value));
+        }));
+        crate::watch::watch(heap, s, index, 1, recorder.weak());
+        (recorder, seen)
+    }
+
+    #[test]
+    fn every_store_path_of_a_cell_reaches_the_choke_point_once_the_value_is_visible() {
+        // Slice WS-K89 (`crate::watch`, "The choke point"; ADR-019's note of the slice): the six
+        // paths that store a cell's value — an ordinary write, a grant holder's write, a commit,
+        // Level 0's release, a fold in place, a rollback's undo — each announce it once, after the
+        // value is visible: the reader a signal wakes reads the new value and no held orec. Had a
+        // path signalled before its release, that reader would have met the hold or the old value,
+        // looked again at nothing new and waited: the wake lost.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 6);
+        let watchers: Vec<_> = (0..6).map(|i| watched(&heap, s, i)).collect();
+        let check = |i: usize, path: &str, expected: Oop, granted: bool| {
+            let (recorder, seen) = &watchers[i];
+            assert_eq!(recorder.count(), 1, "{path}: one announcement");
+            let (orec, value) = seen.lock().unwrap()[0];
+            assert_eq!(
+                value, expected,
+                "{path}: the new value is visible at the signal"
+            );
+            match orec {
+                Orec::Unlocked(_) => assert!(!granted, "{path}"),
+                Orec::Granted(_) => assert!(granted, "{path}: a grant's cell stays granted"),
+                Orec::TxLocked(_) => panic!("{path}: signalled before the release"),
+            }
+            assert_eq!(
+                crate::watch::unannounced(),
+                0,
+                "{path}: nothing left unannounced"
+            );
+        };
+        // 1. An ordinary write.
+        shared::write_cell(&heap, s, 0, int(10)).unwrap();
+        check(0, "write_cell", int(10), false);
+        // 2. A grant holder's write in place.
+        set_orec(&heap, s, 1, Orec::Granted(3));
+        shared::write_granted_cell(&heap, s, 1, int(11)).unwrap();
+        check(1, "write_granted_cell", int(11), true);
+        set_orec(&heap, s, 1, Orec::Unlocked(0));
+        // 3. A commit.
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        tx.write(&heap, cell(s, 2), int(12)).unwrap();
+        assert!(matches!(
+            tx.commit(&tables, &heap),
+            Ok(Committed::Written { .. })
+        ));
+        check(2, "commit", int(12), false);
+        // 4. Level 0's release of a segment.
+        let mut b = Record::new(2);
+        let mut tx = b.tx();
+        tx.write(&heap, cell(s, 3), int(13)).unwrap();
+        let end = tx.redo.len();
+        assert_eq!(tx.release_level0(&tables, &heap, 0..end, 0..0), Ok(1));
+        check(3, "release_level0", int(13), false);
+        // 5. A fold's entry applied in place.
+        let entry = RedoEntry {
+            location: cell(s, 4),
+            value: int(14),
+            unit: None,
+            hash: heap.ident_hash(s),
+            shadows: EMPTY,
+            locked: 0,
+        };
+        write_in_place(&heap, &entry);
+        check(4, "write_in_place", int(14), false);
+        // 6. A rollback's undo (`mt-interp`'s `replay_undo` calls it).
+        shared::restore_value(&heap, s, 5, int(15));
+        check(5, "restore_value", int(15), false);
+        for (recorder, _) in &watchers {
+            crate::watch::unwatch_all(1, &recorder.weak());
+        }
+    }
+
+    #[test]
+    fn a_store_nobody_watches_signals_nobody_and_a_withdrawn_watch_ends() {
+        // Slice WS-K89: a cell's watcher is signalled for its own cell or, registered for every
+        // cell, for each; a withdrawn registration is signalled no more.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let s = storage(&mut heap, &mut roots, 3);
+        let (one, _) = watched(&heap, s, 1);
+        let every = crate::watch::tests::Recorder::new();
+        crate::watch::watch(&heap, s, crate::watch::ANY_CELL, 2, every.weak());
+        shared::write_cell(&heap, s, 0, int(1)).unwrap();
+        shared::write_cell(&heap, s, 1, int(2)).unwrap();
+        assert_eq!((one.count(), every.count()), (1, 2));
+        crate::watch::unwatch(&heap, s, 1, 1, &one.weak());
+        shared::write_cell(&heap, s, 1, int(3)).unwrap();
+        assert_eq!((one.count(), every.count()), (1, 3), "withdrawn");
+        assert_eq!(crate::watch::watched_by(2, &every.weak()), 1);
+        crate::watch::unwatch_all(2, &every.weak());
+        assert_eq!(crate::watch::watched_by(2, &every.weak()), 0);
+        shared::write_cell(&heap, s, 2, int(4)).unwrap();
+        assert_eq!(every.count(), 3);
+        assert_eq!(crate::watch::unannounced(), 0);
     }
 }

@@ -783,6 +783,16 @@ See: ADR-011, "Implementation notes (M2 exit)".
 - **A held join.** A join held at `#scopeJoinParked` whose step goes on without arriving there again
   — the owner's cancellation accepted, the scope settled — leaves the list too; a scope's join that
   any other wake reaches parks at the hold again.
+- **Events** (slice WS-K89; ADR-011's amendment). Every process slot counts the signals its
+  process was sent (`Scheduler::signal_event`): a publication into a shared cell it watches
+  (`mt_authority::watch`, keyed by the storage's identity hash, signalled after the value is
+  visible — ADR-019's note: one store function, one announcement; a store into a storage nobody
+  watches pays one load of its `STATE` word, whose `WATCHED` bit marks a watched one), a
+  settlement it watches
+  (`wake_all` raises each waiter's count), its host's input. `processAwaitEvent` parks on a sleep
+  until the count moves or the deadline passes, comparing the count its caller read before it
+  looked at its inputs, so that a process with many inputs waits without polling and loses no
+  signal to a park in between.
 
 #### Hand-overs, shared state and code modification
 
@@ -3934,6 +3944,29 @@ WS-MC2).
   for the whole run, and a run its cap or a cancel ends answers with the counts so far.
 - **Schedules.** In a served image `runSchedule:during:` skips: a schedule script is runtime-wide
   (ADR-011 A.1) and would steer the listener and every session.
+
+#### Waiting without polling
+
+The endpoint's loop (`serveFrom:`, `McpHttp >> serveRound`) and each workspace's durable session
+(`ToolSession` over an `McpChannel`) wait for an event or their next deadline instead of sleeping
+20 ms between rounds (D189's M0; slice WS-K89; ADR-035's notes of the slice):
+
+- **The protocol.** A round reads the process's event count, looks at every input, and with
+  nothing to do waits with the count it read (`Processor awaitEventAfter:forMillis:`).
+- **The signals.** Each input is a queue or a cell the waiter watches (`SharedQueue >> watchPuts`,
+  registered before its producer holds it), a future it watches (`Future >> watchSettlement`, a
+  workspace's front process and a session's evaluator answers), or the host's line channel, whose
+  feeder signals the serving process.
+- **The deadlines** are the endpoint's `nextDeadline` — idle closes, call limits, progress,
+  approvals, tasks, closing graces, the floor while read-only — and a session's grace.
+- **The backstop.** No wait lasts over a second; a backstop wake looks at every input without
+  allocating, and work it finds that no signal announced is a missed wake, counted and named on the
+  Transcript. A quiet image with a workspace open wakes about twice a second (the endpoint's and
+  the session's backstops) and allocates nothing; until 0.8.1 it woke 37 to 90 times a second and
+  allocated 240 to 306 million words an hour (ADR-035's notes of the slice).
+
+A browser tab's session and an HTTP exchange's connection task still poll their sockets, and an
+idle parallel executor still looks for work every 2 ms.
 
 #### The stdio host
 

@@ -104,6 +104,24 @@ SharedReference >> awaitAt: index put: anObject [
 	^ BoundaryViolation signal: 'the value is not admissible for repeated sharing: only values, shared objects and protocol objects may be stored'
 ]
 
+{ #category : #watching }
+SharedReference >> watchAt: anIndexOrNil [
+	"Register the active process as a watcher of cell anIndexOrNil (1-based), or of every cell for nil (slice WS-K89; ADR-011 B.1 as amended): every later publication of a value into it — an ordinary write, a commit's, a grant holder's, a rollback's — signals the process, raising its event count once the value is visible (Processor eventCount, awaitEventAfter:forMillis:). Registering again changes nothing; unwatchAt: and Processor unwatchAll withdraw it, and the process's end does. Answers the receiver. Look at the cell after this, never before: a value published meanwhile is then seen or signalled. An index outside 1..size signals SubscriptOutOfBounds; outside the scheduler the primitive fails (primitiveFailed); inside a transaction TransactionEffectError."
+	<primitive: #sharedWatchCell>
+	(anIndexOrNil isNil or: [ anIndexOrNil isInteger and: [ anIndexOrNil between: 1 and: self size ] ])
+		ifTrue: [ ^ self primitiveFailed ].
+	^ SubscriptOutOfBounds signalFor: anIndexOrNil
+]
+
+{ #category : #watching }
+SharedReference >> unwatchAt: anIndexOrNil [
+	"Withdraw the active process's registration of cell anIndexOrNil (watchAt:), if any. Answers the receiver. An index outside 1..size signals SubscriptOutOfBounds; outside the scheduler the primitive fails."
+	<primitive: #sharedUnwatchCell>
+	(anIndexOrNil isNil or: [ anIndexOrNil isInteger and: [ anIndexOrNil between: 1 and: self size ] ])
+		ifTrue: [ ^ self primitiveFailed ].
+	^ SubscriptOutOfBounds signalFor: anIndexOrNil
+]
+
 { #category : #accessing }
 SharedReference >> size [
 	"The number of cells."

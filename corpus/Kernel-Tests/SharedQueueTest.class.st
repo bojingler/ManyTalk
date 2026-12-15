@@ -7,7 +7,11 @@ checks of new: and on:. Since M5 (WS-C6.1; ADR-019 H.3): the operations of a cal
 transaction are one atomic step; new:producers:consumers: and the AtomicSharedQueue it answers —
 the mode recorded in the storage and followed by on:, many producers losing nothing and keeping
 their own order, many consumers taking every element once, both sides at once —, and a polling
-next of many consumers that runs again when the element arrives (scripted)."
+next of many consumers that runs again when the element arrives (scripted). Since slice WS-K89:
+a consumer that watches its queue's puts (watchPuts) is signalled by every put — an ordinary one
+and a many-producer queue's put, which its transaction's commit publishes —, a producer that
+watches its takes by every take, so that each waits for its side without polling
+(Processor awaitEventAfter:forMillis:)."
 Class {
 	#name : #SharedQueueTest,
 	#superclass : #TestCase,
@@ -254,4 +258,45 @@ SharedQueueTest >> testArgumentsAreChecked [
 	self should: [ SharedQueue on: (SharedStorage size: 2 initial: 0) ] raise: InvalidArgument.
 	self should: [ SharedQueue on: 3 ] raise: InvalidArgument.
 	self assert: 16 equals: SharedQueue new capacity
+]
+
+{ #category : #tests }
+SharedQueueTest >> testAWatchedQueuesPutsSignalItsConsumer [
+	"Slice WS-K89: an ordinary put and a many-producer put — committed by its transaction, signalled after the commit — each end the consumer's wait for an event; the consumer's wait of a long while ends at the put, 50 ms into it on the reference executor's virtual clock."
+	| plain plainRef atomic atomicRef |
+	plain := SharedQueue new: 4.
+	plainRef := plain reference.
+	atomic := SharedQueue new: 4 producers: #many consumers: #one.
+	atomicRef := atomic reference.
+	plain watchPuts.
+	atomic watchPuts.
+	[ | epoch second |
+	epoch := Processor eventCount.
+	Task execute: [ SystemClock sleepMillis: 50. (SharedQueue on: plainRef) nextPut: 1 ].
+	self assert: (Processor awaitEventAfter: epoch forMillis: 3600000).
+	self assert: 1 equals: plain next.
+	second := Processor eventCount.
+	Task execute: [ SystemClock sleepMillis: 50. (SharedQueue on: atomicRef) nextPut: 2 ].
+	self assert: (Processor awaitEventAfter: second forMillis: 3600000).
+	self assert: 2 equals: atomic next.
+	self deny: (Processor awaitEventAfter: Processor eventCount forMillis: 10) description: 'nothing more was put' ]
+		ensure: [
+			plain unwatchPuts.
+			atomic unwatchPuts ]
+]
+
+{ #category : #tests }
+SharedQueueTest >> testAWatchedQueuesTakesSignalItsProducer [
+	"Slice WS-K89: a producer of a full queue that watches its takes learns of the room by a signal."
+	| queue ref |
+	queue := SharedQueue new: 1.
+	ref := queue reference.
+	queue nextPut: 1.
+	queue watchTakes.
+	[ | epoch |
+	epoch := Processor eventCount.
+	Task execute: [ SystemClock sleepMillis: 50. (SharedQueue on: ref) next ].
+	self assert: (Processor awaitEventAfter: epoch forMillis: 3600000).
+	self deny: queue isFull ]
+		ensure: [ queue unwatchTakes ]
 ]

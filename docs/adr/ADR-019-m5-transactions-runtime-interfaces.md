@@ -4674,3 +4674,56 @@ is unchanged (J.5 as WS-K72 has it).
   `deepCopySnapshotIn:` (and its overrides), `deepCopyAdoptedIn:`, `keepsMembersInDeepCopy:`,
   `keepsEntriesInDeepCopy:`, `SnapshotCopies`, `Object >> isOwnedByCaller`, `objectIsOwned`,
   `mt_authority::holds_as_own`.
+
+## Note (slice WS-K89: one choke point for a cell's publication, 2026-12-15)
+
+ADR-011's amendment of the slice lets a process watch a cell and be signalled at every publication
+of a value into it. **Every store of a cell's value goes through `mt_authority::shared::
+store_value`**, and is announced by **`mt_authority::watch::published`** once a reader sees it —
+the two calls are one choke point split by the release that sits between them:
+
+- an ordinary write (`shared::write_cell`, the `Plain` mode's): stored under its `TxLocked(0)`,
+  announced after the release;
+- a grant holder's write in place (`write_granted_cell`): its orec stays `Granted`, announced once
+  stored;
+- a commit (`Tx::commit`, D.5) and Level 0's release of a segment (`Tx::release_level0`): every
+  entry written back, every orec released, then every cell announced (`tm::announce`), so that a
+  watcher woken by the signal reads the committed value — had the signal come before a release,
+  the woken reader would meet the hold or the old value, look again at nothing new and wait, the
+  wake lost (the integrator's condition 4);
+- a fold's entry in place (`tm::write_in_place`, ADR-020 C.6) and a rollback's undo
+  (`shared::restore_value`, which `mt-interp`'s `replay_undo` calls): stored and announced at once,
+  no orec being held.
+
+`shared::initialise` stores a fresh storage's cells, which nobody can have registered, and announces
+nothing. In debug builds every store counts as unannounced on its thread until its announcement,
+and the executor asserts at every pick that none is left (`watch::unannounced`), so that a store
+path added without its announcement fails the tests rather than losing a wake; `tm::tests::
+every_store_path_of_a_cell_reaches_the_choke_point_once_the_value_is_visible` enumerates the six
+paths and checks, at each signal, that the reader sees the new value and no held orec. One choke
+point in a single function was not possible without restructuring the commit's write-back: the
+value is stored under the orec and announced after the release, a commit's after every release.
+**The `WATCHED` bit** (the review of the slice): a storage some process watches carries bit 32 of
+its `STATE` word (`shared_storage_object::WATCHED`, above `readonly_count`'s 30 bits,
+`EXCLUSIVE_ACTIVE` and `PENDING_EXTERNAL`; the word is a SmallInteger of 62 bits, so the bit was
+free). The registry sets it under its lock at a registration and clears it at the storage's last
+withdrawal, or at the first announcement that finds no registration left — a watcher that ended
+without withdrawing, whose registrations its scheduler removed by pid —, each with a
+compare-exchange loop that keeps the other bits, as every change of `STATE` is made. An
+announcement loads the word once, sequentially consistent, after the value's own sequentially
+consistent store or release (Dekker's pairing with the registration's set bit and the waiter's
+later look), and with the bit clear answers at once: a store into a storage nobody watches costs
+that one load, exact and lock-free, however many storages the operating-system process watches.
+The in-place write of a fold stores without sequential consistency; no registration can race with
+it, the object being the attempt's own until the commit. What else reads `STATE`: the writers'
+grant check (`state_permits_write`), the shared primitives' fast path (`has_grants`), the grants'
+acceptances and returns (`update_state`) and the access queues' `PENDING_EXTERNAL`
+(`grants::mark_pending_external`) — each masks or keeps its own bits, none compares the whole word
+—, and the image writer, which copies the word: a snapshot taken while a storage was watched keeps
+the bit, which the storage's next announcement clears. The slice's holds measured the cost
+(2026-12-15; `crates/mt-conformance/benches/RESULTS.md`, "WS-K89"): within noise at both layouts —
+family_costs' scaling rows inside `Transaction atomic:` at 15 workers, without a watcher and with
+twenty watched storages registered in the measured process, and at one worker, K89/BASE between
+0.98 and 1.016 but for one row at one layout (1.031 at L0, 1.000 at L1), and seven of the eight
+interpreter rows, none above 1.02 at both layouts (`Plain` not measured: the Mac slept during the
+second hold).

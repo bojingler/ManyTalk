@@ -49,6 +49,13 @@ Future >> isPending [
 	^ self state == #pending
 ]
 
+{ #category : #watching }
+Future >> watchSettlement [
+	"Whether I am settled already; otherwise register the active process, once, so that my settlement signals it — raises its event count and wakes it (slice WS-K89; Processor eventCount, awaitEventAfter:forMillis:) — and answer false. A process that waits for several inputs without polling watches the futures among them so. Fails outside the scheduler and inside a transaction (TransactionEffectError)."
+	<primitive: #futureWatch>
+	self primitiveFailed
+]
+
 { #category : #testing }
 Future >> isCompleted [
 	^ self state == #completed

@@ -67,6 +67,26 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   a transaction on 15 workers take 12 % less (D38's check 2.89× → 3.28×), and no scaling row is
   slower. `SafeCallable` gains a sixth slot, `ENVIRONMENT`, without a runtime-layout change: an
   earlier image's five-slot callables read as having none (ADR-005's amendment).
+- **The MCP endpoint and its workspaces wait without polling** (slice WS-K89; the administrator's
+  decision D189, round GC0's M0; ADR-035's notes of the slice, ADR-011's amendment, ADR-019's
+  note). `McpEndpoint >> serveFrom:`, `McpHttp >> serveRound` and an MCP workspace's durable
+  session slept 20 ms whenever a round found nothing to do; each now reads its process's event
+  count, looks at its inputs and waits for an event or its next deadline, parked in the runtime.
+  Every input signals the waiter: a watched queue's or cell's publication (`SharedReference >>
+  watchAt:`, `SharedQueue >> watchPuts`, `watchTakes`), a watched settlement (`Future >>
+  watchSettlement`), `manytalk mcp`'s line channel; the wait is `Processor
+  awaitEventAfter:forMillis:` with `eventCount`. Six new rows, each forbidden in a transaction:
+  `sharedWatchCell`, `sharedUnwatchCell`, `processUnwatchAll`, `processEventCount`,
+  `processAwaitEvent`, `futureWatch`. Every store of a shared cell's value goes through one
+  store function and is announced after its release (`mt_authority::shared::store_value`,
+  `watch::published`); a store into a storage nobody watches costs one load of its `STATE` word,
+  whose new `WATCHED` bit marks a watched storage. A one-second backstop looks
+  at every input without allocating and counts work no signal announced (`missedWakes`, named on
+  the Transcript). `serveTasks` scans nothing without a task or an approval, and the approvals only
+  once the earliest of their deadlines passed. A quiet image with a workspace open wakes about
+  twice a second (37 and 90 times before) and allocates nothing (240 and 306 million words an hour
+  before); the replays' median latency falls by 47 to 80 % (TESSERA's sequence 40.0 → 18.3 ms);
+  the timed holds find the hot paths' cost within noise.
 - **`scripts/check.sh` runs its tail side by side** (slice WS-K85; the profiling round's A1 and
   A3, the administrator's decision D187: no coverage trade). Every test, form, seed, stress
   interval, verify form, limit and lane runs as before, with the same assertions; what changed is

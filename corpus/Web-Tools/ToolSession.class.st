@@ -42,12 +42,14 @@ The page's views and several writers (ADR-035 K.2, K.3; the administrator's deci
 
 Files changed on disk, and a second process (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5). With a sources writer, every code change (codeChangingOperations: code.save, code.removeMethod, code.removeProtocol, code.defineClass, code.removeClass, code.definePackage, code.removePackage) first asks it (refusesChange:args:id:, SourcesWriter >> refusalForTargets:): in a process that serves the project read-only — another process holds the project's lock — it is refused readOnly, naming the writing process; a change of a target whose file changed on disk since the image read or wrote it is refused conflict { files } until the file is taken in or is the image's again, before any effect. While a tab is connected its pump has the writer poll the files every two seconds (pollDiskIfDue; a one-way message), so that a change on disk reaches the views that registered it, as a change of the writer disk (changes.changed's kinds methodOnDisk, classOnDisk, packageOnDisk). code.diskChanges { paths? } answers what differs — { files: [{ path, hash, targets: [{ key, kind, class, side, selector, state, disk, category, image, base }] }], readOnly } —, and code.loadFromDisk { files: [{ path, hash, keep? }] } — the page's Load from disk…, the MCP endpoint's adopt_changes after the user's approval — takes the disk's versions in through PackageManager under my rules (B.5's refusals) and the writer disk, the files as the caller saw them (hash) or not at all (changedAgain), a target changed in both kept as the image's where keep names it (and then written over the file); since slice WS-K45 the packages' records first, then the classes, then the methods saved, then those removed, then the classes removed; a package's record — its package.st's requirements and comment — is taken in as a redefinition through the manager's checks (adoptPackage:path:application:: an unknown requirement or a cycle refused with the manager's text and left untaken, never half applied; a package added or removed on disk, a changed policy or #globals not taken in, each with its sentence), and a file past the poll's limit is not taken in (refused: restart from the files). session.attached carries readOnly. Since slice WS-MV10 (K.7's take-over) a connected tab's pump also reads the writer's floor after each poll and pushes session.floor { readOnly, before } when it changed (pushFloorIfChanged): readOnly null once this process took writing over from a writer that ended, else the process that writes now.
 
-The standing grants (the administrator's decision D145; slice WS-MV7). An overwrite's approval asked for a Claude Code session carries a third choice — replace, and don't ask again for this session —, which approvals.answer takes as #grant; approvals.list and approvals.subscribe answer the grants in force beside the approvals (standingGrants, describeGrant:), the approval events add granted and grantEnded, and approvals.revoke { grant } hands the listener the user's Revoke with my session's id (revokeGrant:id:, HttpServer >> revokeGrant:presenting:), taken from a live tab alone."
+The standing grants (the administrator's decision D145; slice WS-MV7). An overwrite's approval asked for a Claude Code session carries a third choice — replace, and don't ask again for this session —, which approvals.answer takes as #grant; approvals.list and approvals.subscribe answer the grants in force beside the approvals (standingGrants, describeGrant:), the approval events add granted and grantEnded, and approvals.revoke { grant } hands the listener the user's Revoke with my session's id (revokeGrant:id:, HttpServer >> revokeGrant:presenting:), taken from a live tab alone.
+
+Waiting for events (slice WS-K89; the administrator's decision D189, round GC0's M0; ADR-035's notes of the slice). A durable session made over a connection that signals its input — an MCP workspace's McpChannel (signalsInput) — waits for events rather than polling its connection every pollTimeoutMillis (waitsForEvents, decided at serveAs:token:queue:control:): a slice reads my process's event count first, and with no message waiting waits for an event or my next deadline (awaitEvent, nextDeadline) — the channel's requests, the listener's, the shared actors, my evaluator's answers (each forwarded request's future watched), every queue my pump takes (watched:); detached, the grace's end too. No wait lasts over backstopMillis; a backstop wake looks without allocating (probe) and counts work no signal announced (missedWakes). A browser tab's session polls its socket as before."
 
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord', 'epoch', 'eventWaits', 'missedWakes', 'suspect', 'backstopEnds', 'watchedQueues' ],
 	#category : 'Web-Tools'
 }
 
@@ -67,6 +69,12 @@ ToolSession class >> ownStateSelectors [
 { #category : #'instance creation' }
 ToolSession class >> on: aWebSocketConnection [
 	^ self basicNew setConnection: aWebSocketConnection
+]
+
+{ #category : #constants }
+ToolSession class >> backstopMillis [
+	"The longest wait for an event of a session that waits for events (slice WS-K89; awaitEvent): its look at its inputs then allocates nothing, and work it finds is a missed wake, counted (missedWakes). The MCP endpoint's is the same (McpEndpoint class >> backstopMillis)."
+	^ 1000
 ]
 
 { #category : #constants }
@@ -477,10 +485,14 @@ ToolSession >> run [
 
 { #category : #running }
 ToolSession >> stepIfInput [
-	"Handle one message when one is waiting within pollTimeoutMillis (the poll parks the task); true to go on."
-	^ (connection hasInput: self class pollTimeoutMillis)
-		ifTrue: [ self step ]
-		ifFalse: [ true ]
+	"Handle one message when one is waiting within pollTimeoutMillis (the poll parks the task); true to go on. Since slice WS-K89 a durable session over a connection that signals its input (McpChannel) does not poll: with no message waiting it waits for an event or its next deadline (awaitEvent) and goes on."
+	self waitsForEvents ifFalse: [
+		^ (connection hasInput: self class pollTimeoutMillis)
+			ifTrue: [ self step ]
+			ifFalse: [ true ] ].
+	connection hasInput ifTrue: [ ^ self step ].
+	self awaitEvent.
+	^ true
 ]
 
 { #category : #running }
@@ -572,6 +584,14 @@ ToolSession >> serveAs: aNumber token: aSessionToken queue: aSharedQueue control
 	"Slice WS-E9.2: the evaluator hands me the references of the actors its evaluations answer
 	(lifecycle.actors), its first message after its init turn."
 	actorQueue := SharedQueue new: self class keptActorsLimit.
+	"Slice WS-K89: a session over a connection that signals its input (an MCP workspace's McpChannel) waits for events, not polling: what it takes is watched before a producer holds it, or looked at after."
+	(connection notNil and: [ connection respondsTo: #signalsInput ]) ifTrue: [
+		eventWaits := Array new: 3 withAll: 0.
+		missedWakes := 0.
+		watchedQueues := OrderedCollection new.
+		connection watchInput.
+		self watched: requests.
+		self watched: actorQueue ].
 	evaluatorReference send: #shareActorsThrough: with: actorQueue reference
 ]
 
@@ -670,20 +690,26 @@ ToolSession >> pendingAnswers [
 ToolSession >> serveSlice [
 	"One round of a durable session: attached, push the queued transcript text and code changes, deliver the evaluator's answers that are ready, take the listener's requests and handle one message when one is waiting within the poll slice (a park); detached, deliver and take, retire once the grace period has passed with no evaluation running, and otherwise wait one poll slice. Answers false once the session has retired."
 	retired == true ifTrue: [ ^ false ].
+	"Slice WS-K89: the event count read before anything is looked at (awaitEvent)."
+	self waitsForEvents ifTrue: [ epoch := Processor eventCount ].
 	connection isNil
 		ifTrue: [ self serveDetached ]
 		ifFalse: [ self serveAttached ].
+	self judgeBackstop.
 	^ retired ~~ true
 ]
 
 { #category : #'durable sessions' }
 ToolSession >> serveAttached [
-	"An attached slice (serveSlice)."
+	"An attached slice (serveSlice). Since slice WS-K89 a slice that delivered an answer of my evaluator does not wait for an event when no message is waiting: the next slice looks at everything first, as the MCP endpoint's round that did something (McpEndpoint >> serveFrom:)."
+	| count |
 	self pump ifFalse: [ ^ self detach ].
+	count := answers size.
 	self deliverAnswers.
 	self takeSharedActors.
 	self takeRequests.
 	connection isNil ifTrue: [ ^ self ].
+	(answers size ~= count and: [ self waitsForEvents and: [ connection hasInput not ] ]) ifTrue: [ ^ self ].
 	self stepIfInput ifFalse: [ self detach ]
 ]
 
@@ -695,7 +721,108 @@ ToolSession >> serveDetached [
 	self takeRequests.
 	connection isNil ifFalse: [ ^ self ].
 	(self isEvaluating not and: [ self isRunningTests not and: [ self graceHasPassed ] ]) ifTrue: [ ^ self retire ].
+	"Slice WS-K89: a session that waits for events waits for its evaluator's answer, the listener's request or the grace's end."
+	self waitsForEvents ifTrue: [ ^ self awaitEvent ].
 	SystemClock sleepMillis: self class pollTimeoutMillis
+]
+
+{ #category : #'waiting for events' }
+ToolSession >> waitsForEvents [
+	"Whether I wait for events rather than poll (slice WS-K89): a durable session made over a connection that signals its input — an MCP workspace's McpChannel (signalsInput; serveAs:token:queue:control: decides) —, whose every other input I watch (watched:). A browser tab's session polls its socket as before."
+	^ eventWaits notNil
+]
+
+{ #category : #'waiting for events' }
+ToolSession >> watched: aSharedQueue [
+	"aSharedQueue, its puts watched by my process when I wait for events (slice WS-K89): made by me and watched before I hand its reference to its producer, and kept with every other queue I watch (watchedQueues), which the backstop's look takes from the same list (probe), so that the two never drift apart."
+	self waitsForEvents ifTrue: [
+		aSharedQueue watchPuts.
+		watchedQueues add: aSharedQueue ].
+	^ aSharedQueue
+]
+
+{ #category : #'waiting for events' }
+ToolSession >> watchedQueues [
+	"The queues I watch (watched:): the listener's requests, the shared actors, and every queue my pump takes — the transcript's, the code changes', the stream's, each view's, the activity's, the approvals' —, or nil when I poll."
+	^ watchedQueues
+]
+
+{ #category : #'waiting for events' }
+ToolSession >> awaitEvent [
+	"Wait until an event or my next deadline (slice WS-K89; the MCP endpoint's awaitEventAfter:over: for a workspace's session): epoch is my event count from the start of the slice, and every input I take signals me — the channel's requests, the listener's requests, the actors my evaluator shares, my evaluator's answers (their futures watched), every queue pump takes. The wait lasts backstopMillis at most; a backstop wake that finds work (probe) is judged after the next slice (judgeBackstop). Allocates nothing while it waits."
+	| due |
+	due := self nextDeadline.
+	[ | now |
+	now := SystemClock monotonicMillis.
+	(due notNil and: [ now >= due ])
+		ifTrue: [ false ]
+		ifFalse: [
+			(Processor awaitEventAfter: epoch forMillis: (due isNil ifTrue: [ self class backstopMillis ] ifFalse: [ (due - now) min: self class backstopMillis ]))
+				ifTrue: [
+					eventWaits at: 1 put: (eventWaits at: 1) + 1.
+					false ]
+				ifFalse: [
+					"A wait the deadline bounded ended at it (McpEndpoint >> awaitEventAfter:over:)."
+					(due notNil and: [ due - now <= self class backstopMillis ])
+						ifTrue: [
+							eventWaits at: 2 put: (eventWaits at: 2) + 1.
+							false ]
+						ifFalse: [
+							eventWaits at: 3 put: (eventWaits at: 3) + 1.
+							self probe
+								ifTrue: [
+									suspect := epoch.
+									false ]
+								ifFalse: [ backstopEnds ~~ true ] ] ] ] ] whileTrue
+]
+
+{ #category : #'waiting for events' }
+ToolSession >> nextDeadline [
+	"The earliest moment on the monotonic clock at which I have something to do without an event, or nil (slice WS-K89): the end of the grace period while detached and nothing I forwarded runs — an evaluation's or a test run's end is an event (forward:), after which the grace counts again —, the stream's next flush while it is subscribed."
+	| var due |
+	due := nil.
+	(connection isNil and: [ detachedAt notNil and: [ self isEvaluating not and: [ self isRunningTests not ] ] ])
+		ifTrue: [ due := detachedAt + graceMillis ].
+	streamSubscribed == true ifTrue: [ | flush |
+		flush := streamFlushed isNil ifTrue: [ SystemClock monotonicMillis ] ifFalse: [ streamFlushed + self class streamFlushMillis ].
+		due := due isNil ifTrue: [ flush ] ifFalse: [ due min: flush ] ].
+	^ due
+]
+
+{ #category : #'waiting for events' }
+ToolSession >> probe [
+	"Whether an input a signal announces has work for me (slice WS-K89), looked at without allocating: the channel's input, every queue I watch (watchedQueues: the listener's requests, the shared actors, every queue my pump takes, each view's included), an answer of my evaluator."
+	(connection notNil and: [ connection hasInput ]) ifTrue: [ ^ true ].
+	1 to: watchedQueues size do: [ :index | (watchedQueues at: index) looksEmpty ifFalse: [ ^ true ] ].
+	^ answers notEmpty and: [ answers first isAnswered ]
+]
+
+{ #category : #'waiting for events' }
+ToolSession >> judgeBackstop [
+	"After the slice that followed a backstop's find (awaitEvent): when my event count is still what it was before that wait, no signal came for the work found — a missed wake, counted and named on the Transcript (missedWakes)."
+	suspect isNil ifTrue: [ ^ self ].
+	Processor eventCount = suspect ifTrue: [
+		missedWakes := missedWakes + 1.
+		Transcript show: 'mcp workspace session: a backstop wake found work no signal announced (', missedWakes printString, ' so far)'; cr ].
+	suspect := nil
+]
+
+{ #category : #'waiting for events' }
+ToolSession >> eventWaits [
+	"How my waits for events ended (slice WS-K89): { by an event. at a deadline. at the backstop }, or nil when I poll."
+	^ eventWaits isNil ifTrue: [ nil ] ifFalse: [ eventWaits copy ]
+]
+
+{ #category : #'waiting for events' }
+ToolSession >> backstopEnds: aBoolean [
+	"Whether a backstop wake that finds nothing ends the wait (a test's: on the reference executor's virtual clock a wait nothing signals would otherwise go on at once, while nothing else runs) rather than waiting again, as serving does (McpEndpoint >> backstopEnds:)."
+	backstopEnds := aBoolean
+]
+
+{ #category : #'waiting for events' }
+ToolSession >> missedWakes [
+	"How many backstop wakes found work no signal announced (judgeBackstop), or nil when I poll."
+	^ missedWakes
 ]
 
 { #category : #'durable sessions' }
@@ -810,6 +937,8 @@ ToolSession >> forward: aRequestText op: op args: args id: id [
 	given := args at: 'purpose' ifAbsent: [ nil ].
 	purpose := (given isKindOf: String) ifTrue: [ given ] ifFalse: [ nil ].
 	answers add: (EvaluatorRequest task: task id: id operation: op generation: generation purpose: purpose).
+	"Slice WS-K89: the turn's end signals a session that waits for events. The answer, true when the turn has ended already, is not needed: the slice's next look (deliverAnswers, probe) sees an answer that came before the registration."
+	self waitsForEvents ifTrue: [ answers last observation watchSettlement ].
 	(op = 'eval.evaluate' or: [ op = 'test.run' ]) ifTrue: [ self noteActivity: #evaluationStarted ]
 ]
 
@@ -2376,7 +2505,7 @@ ToolSession >> sendText: aString [
 ToolSession >> subscribeTranscript [
 	"Switch transcript.output events on (ADR-017 J): create this session's queue once and subscribe its reference with the Transcript service, which offers it every later piece of output."
 	subscribed ifTrue: [ ^ self ].
-	queue isNil ifTrue: [ queue := SharedQueue new: self class transcriptQueueCapacity ].
+	queue isNil ifTrue: [ queue := self watched: (SharedQueue new: self class transcriptQueueCapacity) ].
 	subscribed := true.
 	Transcript subscribe: queue reference
 ]
@@ -4184,7 +4313,7 @@ ToolSession >> removePackage: args id: id [
 ToolSession >> subscribeChanges [
 	"code.subscribe (ADR-021 C.7; ADR-014 section 5's first planned subscriber): create this session's change queue once and subscribe its reference with SystemChangeNotifier, which offers it every later SystemChange while it has room — the notifier's turns are the queue's one producer, the session its one consumer; run pushes each as a code.changed event between two polls."
 	changesSubscribed ifTrue: [ ^ self ].
-	changeQueue isNil ifTrue: [ changeQueue := SharedQueue new: self class changeQueueCapacity ].
+	changeQueue isNil ifTrue: [ changeQueue := self watched: (SharedQueue new: self class changeQueueCapacity) ].
 	changesSubscribed := true.
 	SystemChangeNotifier subscribe: changeQueue reference
 ]
@@ -4240,7 +4369,7 @@ ToolSession >> subscribeStream: args id: id [
 	life := args at: 'life' ifAbsent: [ nil ].
 	(life isNil or: [ life isInteger ]) ifFalse: [
 		^ self replyError: id tag: 'badRequest' text: 'life must be the Integer changes.subscribe answered with the seq' ].
-	stream isNil ifTrue: [ stream := SharedQueue new: self class changeQueueCapacity ].
+	stream isNil ifTrue: [ stream := self watched: (SharedQueue new: self class changeQueueCapacity) ].
 	streamSubscribed == true ifTrue: [ SystemChangeNotifier unsubscribe: stream reference ].
 	streamSubscribed := true.
 	answer := SystemChangeNotifier subscribeCountingGaps: stream reference since: since life: life.
@@ -4941,7 +5070,7 @@ ToolSession >> viewNamed: aViewName [
 	"My ToolView named aViewName, made the first time with its queue — changeQueueCapacity notices — and its dependent."
 	views isNil ifTrue: [ views := Dictionary new ].
 	^ views at: aViewName ifAbsentPut: [ | queue |
-		queue := SharedQueue new: self class changeQueueCapacity.
+		queue := self watched: (SharedQueue new: self class changeQueueCapacity).
 		ToolView named: aViewName dependent: (self dependentOfView: aViewName queue: queue) queue: queue ]
 ]
 
@@ -5142,7 +5271,7 @@ ToolSession class >> activityQueueCapacity [
 ToolSession >> subscribeActivity: id [
 	"activity.subscribe → true (ADR-035 K.3; slice WS-MV2): this session's activity queue (activityQueueCapacity records) handed to the listener actor in a one-way message (HttpServer >> subscribeActivity:) and true answered at once — the listener subscribes it in its next turn, so what happens before that turn is not heard (the wording since slice WS-MV3b, WS-MV2's review) —; from then on the listener puts on it what happens to the server's sessions — a tab's session or an MCP workspace opened or closed, an evaluation or a test run started, ended or cancelled — and counts what it has no room for, and run pushes each as an activity event (activityOutput:). What the Processes view hears between its samples. unavailable without a listener."
 	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor: no activity to hear' ].
-	activityQueue isNil ifTrue: [ activityQueue := SharedQueue new: self class activityQueueCapacity ].
+	activityQueue isNil ifTrue: [ activityQueue := self watched: (SharedQueue new: self class activityQueueCapacity) ].
 	[ listener send: #subscribeActivity: with: activityQueue reference ]
 		on: Error
 		do: [ :error | ^ self replyError: id tag: 'unavailable' text: 'the listener actor takes no subscription: ', (self failureText: error) ].
@@ -5193,7 +5322,7 @@ ToolSession class >> approvalQueueCapacity [
 ToolSession >> subscribeApprovals: id [
 	"approvals.subscribe → { approvals } (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b): this session's approvals queue (approvalQueueCapacity changes) handed to the listener actor (HttpServer >> subscribeApprovals:, a one-way message), then the approvals pending now (pendingApprovals, a request the listener answers after the subscription, the same sender's messages in order): every change after them comes as an approval event — { kind: asked, approval }, { kind: answered, approval, decision, session }, { kind: settled, approval, how }, { kind: gap, lost } and, since slice WS-MV7 (the administrator's decision D145), { kind: granted, grant }, { kind: grantEnded, grant, how } (approvalOutput:) —, so that the page lists what the MCP endpoint asks the user and the grants in force (the answer's grants, as approvals.list's). unavailable without a listener."
 	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor: no approvals to show' ].
-	approvalQueue isNil ifTrue: [ approvalQueue := SharedQueue new: self class approvalQueueCapacity ].
+	approvalQueue isNil ifTrue: [ approvalQueue := self watched: (SharedQueue new: self class approvalQueueCapacity) ].
 	[ listener send: #subscribeApprovals: with: approvalQueue reference ]
 		on: Error
 		do: [ :error | ^ self replyError: id tag: 'unavailable' text: 'the listener actor takes no subscription: ', (self failureText: error) ].

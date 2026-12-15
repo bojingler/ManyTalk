@@ -246,3 +246,38 @@ McpHttpTest >> workspaceIn: aSession id: anId [
 	"A workspace opened in the legacy session aSession: its handle."
 	^ (((Json parse: (self call: 'open_workspace' arguments: '{}' id: anId in: aSession)) at: 'result') at: 'structuredContent') at: 'workspace'
 ]
+
+{ #category : #tests }
+McpHttpTest >> testTheCarriersLoopWaitsForAnExchangeAndTheEnd [
+	"M0 (slice WS-K89; D189): the HTTP carrier's loop (serveRound) finds nothing to do and waits; a connection task's message, put 50 ms later on the many-producer inbox — its transaction's commit publishing it —, signals it, and the reply reaches the exchange's queue; the listener's #end, put while it waits, signals it too and ends serving. No wait ends at a deadline or the backstop."
+	| inbox inboxReference http reply replyReference text |
+	inbox := SharedQueue new: 8 producers: #many consumers: #one.
+	inboxReference := inbox reference.
+	http := McpHttp inbox: inbox profile: #all.
+	inbox watchPuts.
+	http startEndpoint.
+	http endpoint backstopMillis: 3600000.
+	http endpoint backstopEnds: true.
+	reply := SharedQueue new: 8.
+	replyReference := reply reference.
+	text := self modernCall.
+	[ | var going counts |
+	Task execute: [
+		SystemClock sleepMillis: 50.
+		(SharedQueue on: inboxReference) nextPut: (McpHttpItem kind: #request exchange: 'e-wait' text: text session: nil reply: replyReference modern: true) ].
+	[ reply isEmpty ] whileTrue: [ self assert: http serveRound ].
+	self assert: #response equals: reply next kind.
+	Task execute: [
+		SystemClock sleepMillis: 50.
+		(SharedQueue on: inboxReference) nextPut: (McpHttpItem kind: #end) ].
+	going := true.
+	1 to: 100 do: [ :round | going ifTrue: [ going := http serveRound ] ].
+	self deny: going.
+	counts := http endpoint wakeCounts.
+	self assert: (counts at: 1) >= 2.
+	self assert: #(0 0) equals: (counts copyFrom: 2 to: 3).
+	self assert: 0 equals: http endpoint missedWakes ]
+		ensure: [
+			inbox unwatchPuts.
+			http endpoint stop ]
+]

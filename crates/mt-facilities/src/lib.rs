@@ -62,6 +62,7 @@
 
 mod actors;
 mod endpoints;
+mod events;
 pub mod failure;
 mod futures;
 mod projection;
@@ -141,6 +142,38 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ManagedReadWrite,
         shared::control_reference,
     ),
+    // A process's events (slice WS-K89; ADR-011 B.1, C.4 as amended): watched cells, the event
+    // count and the wait for an event or a deadline, each forbidden inside a transaction.
+    entry_tx(
+        "sharedWatchCell",
+        E::ProcessState,
+        TxClass::Forbidden,
+        events::watch_cell,
+    ),
+    entry_tx(
+        "sharedUnwatchCell",
+        E::ProcessState,
+        TxClass::Forbidden,
+        events::unwatch_cell,
+    ),
+    entry_tx(
+        "processUnwatchAll",
+        E::ProcessState,
+        TxClass::Forbidden,
+        events::unwatch_all,
+    ),
+    entry_tx(
+        "processEventCount",
+        E::ProcessState,
+        TxClass::Forbidden,
+        events::event_count,
+    ),
+    entry_tx(
+        "processAwaitEvent",
+        E::Suspension,
+        TxClass::Forbidden,
+        events::await_event,
+    ),
     // Transfer units (§4.17)
     entry("transferUnitDefine", E::Authority, transfer::unit_define),
     entry("transferUnitUnseal", E::Authority, transfer::unit_unseal),
@@ -153,6 +186,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         futures::future_state,
     ),
     entry("futureValue", E::Suspension, futures::future_value),
+    // Slice WS-K89: a settlement that signals the watching process (forbidden in a transaction,
+    // as the lifecycle observations are).
+    entry_tx(
+        "futureWatch",
+        E::ProcessState,
+        TxClass::Forbidden,
+        futures::future_watch,
+    ),
     entry("futureException", E::Suspension, futures::future_exception),
     entry(
         "futureAwaitOutcome",
@@ -449,8 +490,11 @@ mod tests {
         // `callbackLeaseGranted` since WS-F3.6, `scopedResultState` since the scoped results
         // observed per fork (E.7 as amended), `actorDefaultMailboxCapacity` since slice A14, and
         // the four rows of shared storage's waiting forms and shared regions since slice M5.0
-        // (ADR-019 O), and since slice WS-MV6 `actorMessageSelector`, the turn's selector.
-        assert_eq!(PRIMITIVES.len(), 67);
+        // (ADR-019 O), since slice WS-MV6 `actorMessageSelector`, the turn's selector, and since
+        // slice WS-K89 the six rows of a process's events (ADR-011's amendment): `futureWatch`,
+        // `sharedWatchCell`, `sharedUnwatchCell`, `processUnwatchAll`, `processEventCount`,
+        // `processAwaitEvent`.
+        assert_eq!(PRIMITIVES.len(), 73);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());

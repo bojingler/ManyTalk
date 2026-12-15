@@ -2163,6 +2163,18 @@ impl Ledger {
         self.with_child_mut(idx, |r| r.waiters.push(pid)).is_some()
     }
 
+    /// As [`push_waiter`](Self::push_waiter), but a `pid` already among the waiters is not
+    /// recorded twice (slice WS-K89: `futureWatch`, which a process repeats while it waits for
+    /// events, registers once).
+    pub fn push_waiter_once(&self, idx: ChildIdx, pid: Pid) -> bool {
+        self.with_child_mut(idx, |r| {
+            if !r.waiters.as_slice().contains(&pid) {
+                r.waiters.push(pid);
+            }
+        })
+        .is_some()
+    }
+
     /// Marks the child as having run (the executor, at its first pick).
     pub fn mark_running(&self, idx: ChildIdx) {
         self.with_child(idx, |r| {
