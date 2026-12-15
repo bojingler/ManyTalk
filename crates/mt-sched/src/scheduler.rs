@@ -1129,7 +1129,7 @@ pub struct Scheduler {
     /// The virtual clock's reading in milliseconds ([`Clock::Virtual`]).
     virtual_millis: AtomicU64,
     /// The zero of the monotonic clock ([`Clock::Monotonic`]).
-    origin: Instant,
+    pub(crate) origin: Instant,
     next_pid: Padded<AtomicU64>,
     live: Padded<AtomicUsize>,
     /// Pids forgotten and not yet taken by a retirement batch (ADR-018 G.3).
@@ -1161,6 +1161,9 @@ pub struct Scheduler {
     /// [`Scheduler::shared`], ended and joined when the scheduler is dropped (`timer_thread`).
     #[cfg(windows)]
     timer_thread: timer_thread::TimerThread,
+    /// The idle trigger's quiet (ADR-032 E.10; slice WS-K92; `crate::quiet`), boxed, `None` while
+    /// the trigger is off ([`Scheduler::with_idle`]).
+    pub(crate) quiet: Option<Box<crate::quiet::Quiet>>,
 }
 
 /// What a successful claim through a helper entry hands its taker (ADR-022 C.3 H10 step 2;
@@ -1279,6 +1282,7 @@ impl Scheduler {
             }),
             #[cfg(windows)]
             timer_thread: timer_thread::TimerThread::new(),
+            quiet: None,
         };
         sched.warm_locks();
         sched
@@ -1361,6 +1365,10 @@ impl Scheduler {
             self.idle = IdleWorkers::new(self.deques.len());
             self.pass_logs = Self::pass_logs_for(self.deques.len());
             self.runs = Self::runs_for(self.deques.len());
+            // ADR-032 E.10: the idle trigger's quiet counts the secondary pool's workers too.
+            if let Some(setting) = self.idle_setting() {
+                self = self.with_idle(Some(setting));
+            }
         }
         self
     }

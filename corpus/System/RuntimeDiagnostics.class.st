@@ -202,7 +202,17 @@ methods replaced since the load or the last re-form, and what only they reached,
 and the code installed since is folded into the region, so that later collections copy neither;
 then the collection copies as collectGarbage does. A ceiling's pressure re-forms it too, where
 the region's garbage would make the heap compact. collections, heap and compactions count the
-semispaces alone."
+semispaces alone.
+
+The idle trigger (ADR-032 E.10; slice WS-K92, the administrator's decision D189): a served image
+(manytalk serve, manytalk mcp; --gc-idle elsewhere) collects once when it has been quiet for a
+while, so that the next request does not meet the stop. idleTrigger answers its counts, the
+read-only { on. collections. waits. backstops. backstopWaits. unworthy. unfit. pendingTurns.
+deferred. lastPredictedMicros. lastMicros. longestPredictedMicros. longestMicros }: whether it is
+on, its collections and those a process waited for, the memory backstop's compactions and their
+waits, the quiet gaps it declined (not worthwhile, the predicted pause past the bound, an actor's
+turn pending), the decisions a timer put off, and the last and the longest idle collection's
+predicted pause and pause in microseconds. Counts only; collections counts its collections too."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -658,6 +668,22 @@ RuntimeDiagnostics class >> heap [
 	heap's pages (B.2), and the most copy threads copyThreads: takes, the processors the process may
 	use less one. Counts only, never an address."
 	<primitive: #heapStats>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> idleTrigger [
+	"The idle trigger's counts, a read-only record { on. collections. waits. backstops.
+	backstopWaits. unworthy. unfit. pendingTurns. deferred. lastPredictedMicros. lastMicros.
+	longestPredictedMicros. longestMicros } (ADR-032 E.10; §29.1, §31; slice WS-K92): whether the
+	trigger is on (manytalk --gc-idle, MANYTALK_GC_IDLE, or the command's default: on under serve
+	and mcp); its collections, and those a process waited for — it became runnable, its sleep's
+	deadline passed or its worker took it, during the stop —; the memory backstop's compactions and
+	their waits; the quiet gaps it declined because they were not worthwhile, because the predicted
+	pause passed the bound, or because an actor's turn was pending; the decisions a timer due
+	within the predicted pause put off; and the last idle collection's predicted pause and pause,
+	and the longest one's, in microseconds (Integers). All 0 with the trigger off. Counts only."
+	<primitive: #idleTriggerStats>
 	self primitiveFailed
 ]
 

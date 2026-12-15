@@ -9,6 +9,25 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **The idle trigger: one collection when an image has been quiet** (slice WS-K92, round GC0's
+  M1, the administrator's decision D189; ADR-032 E.10; `docs/cli.md`, "The idle trigger"). Once no
+  worker has stepped a process, no process is runnable and no request is in progress for 0.5 s,
+  and no actor's turn is pending, the idle worker that claims the quiet gap collects the heap if
+  the words allocated since the last collection reach half the heap rule's budget, or a tenth of
+  the live words where the predicted pause is 10 ms or more (the administrator's ruling), and the
+  predicted pause (the live words times the idle collections' pause per word, or the fastest
+  recent collection's where that is less) is within 100 ms: once a gap, an ordinary stop, a
+  requested collection to the rule. After 180 s of the same gap a requested compaction gives an
+  idle semispace of 64 MiB or more back. `--gc-idle`, or `MANYTALK_GC_IDLE`, sets it —
+  `off`, `on` (`500:half+grown10@10:100:180`) or
+  `<T ms>:<quarter|half|grown10[@ms][+…]>:<fits ms>[:once][:<backstop s>]` —; it is on under
+  `serve` and `mcp` and off under `run`, `test` and `verify --fixpoint`. `manytalk mcp`'s and
+  `serve --project --mcp`'s supervisor tells its child how many of the client's requests it owes
+  an answer (`{"requests": n}`), the trigger's "request in progress". An image that polls is
+  never quiet for 0.5 s, so the trigger has its effect with the endpoint that waits without
+  polling (WS-K89). Nothing is added to the allocation path; `RuntimeDiagnostics idleTrigger`
+  answers its counts, and `gc-log` records its collections under the cause `idle`.
+
 - **`manytalk test --jobs N`: the tests in N sessions side by side** (slice WS-K86; the
   profiling round's item B1, D187; `docs/cli.md`, "Sessions side by side"). The process started
   selects the tests as before and runs those whose method declares `<runsAlone>` — the three tests

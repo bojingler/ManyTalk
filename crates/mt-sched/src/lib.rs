@@ -113,10 +113,13 @@
 //!   ([`Scheduler::worker_counts`]) and, per process, the workers running it, its speculative
 //!   attempts and its structured operations' members — never which worker runs what.
 
+// ADR-032 E.10 (slice WS-K92, round GC0's M1): the idle trigger's quiet, kept by the scheduler.
+pub mod quiet;
 pub mod schedule;
 mod scheduler;
 
 pub use mt_core::Xorshift64Star;
+pub use quiet::{IdleDue, IdleKind, IdleOutcome, IdleReport, IdleSetting};
 pub use schedule::{
     Arrival, Checkpoint, ScheduleError, ScheduleProgress, ScheduleScript, ValidatedScript,
 };

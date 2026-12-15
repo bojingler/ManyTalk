@@ -1156,6 +1156,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("compactionSet", E::Diagnostics, system::compaction_set),
     // ADR-033 stage C, H.1 (slice WS-FC1): the frozen code region's read-only record.
     entry("frozenCodeStats", E::Diagnostics, system::frozen_code_stats),
+    // ADR-032 E.10 (slice WS-K92): the idle trigger's counts, read-only.
+    entry(
+        "idleTriggerStats",
+        E::Diagnostics,
+        system::idle_trigger_stats,
+    ),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     entry("clockMonotonicMillis", E::External, system::host_operation),
     entry("clockSleepMillis", E::Suspension, system::clock_sleep),
@@ -1925,10 +1931,31 @@ mod tests {
         // `resignalAs:`'s; slice WS-K72's `objectIsShared`, the test of `copy` and `deepCopy` for
         // a receiver another execution may write (D178); slice WS-K76's `globalBoundClasses`,
         // `linkedClassesByName` and `linkedClassNamed`, the tools' walks of the globals and the
-        // class list linear at size (the size audit's F7, F17).
+        // class list linear at size (the size audit's F7, F17); slice WS-K92's
+        // `idleTriggerStats`, the idle trigger's counts (ADR-032 E.10).
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2 + 3 + 1 + 3
+            137 + 20
+                + 13
+                + 12
+                + 3
+                + 1
+                + 1
+                + 4
+                + 2
+                + 2
+                + 1
+                + 1
+                + 6
+                + 2
+                + 2
+                + 1
+                + 5
+                + 2
+                + 3
+                + 1
+                + 3
+                + 1
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

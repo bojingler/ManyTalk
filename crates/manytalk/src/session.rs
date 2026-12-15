@@ -467,6 +467,31 @@ fn env_gc_compact() -> Option<mt_heap::Compaction> {
     })
 }
 
+/// `--gc-idle`'s and `MANYTALK_GC_IDLE`'s value (ADR-032 E.10; slice WS-K92): `off`, `on` or
+/// `<T ms>:<quarter|half|grown10[@ms][+…]>:<fits ms>[:once][:<backstop s>]`
+/// ([`mt_sched::IdleSetting::parse`]); `Ok(None)` is off.
+pub fn parse_gc_idle(text: &str) -> Result<Option<mt_sched::IdleSetting>, String> {
+    mt_sched::IdleSetting::parse(text).map_err(|e| format!("{e} (ADR-032 E.10)"))
+}
+
+/// The environment's setting of the idle trigger (ADR-032 E.10: the option first), read by the
+/// session alone: `MANYTALK_GC_IDLE=SETTING`, the form of round GC0's prototype knob. A value that
+/// is no setting is reported on standard error and ignored. Read once a process.
+fn env_gc_idle() -> Option<Option<mt_sched::IdleSetting>> {
+    static READ: std::sync::OnceLock<Option<Option<mt_sched::IdleSetting>>> =
+        std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let text = std::env::var("MANYTALK_GC_IDLE").ok()?;
+        match parse_gc_idle(&text) {
+            Ok(setting) => Some(setting),
+            Err(e) => {
+                errln!("manytalk: MANYTALK_GC_IDLE ignored: {e}");
+                None
+            }
+        }
+    })
+}
+
 /// Whether a session's load forms the frozen code region when neither `--gc-frozen-code` nor
 /// `MANYTALK_GC_FROZEN_CODE` says (ADR-033 stage C, H.3, H.4; slices WS-FC1, WS-FC4): on, the
 /// administrator's decision D136, `--gc-frozen-code off` the opt-out. Off from slice WS-FC1 until
@@ -819,6 +844,17 @@ pub struct RuntimeOptions {
     /// code region grows up to. Without it `MANYTALK_JIT_CODE_LIMIT`, then
     /// [`mt_interp::JIT_DEFAULT_LIMIT`] ([`RuntimeOptions::jit_code_size`]).
     pub jit_code_limit: Option<usize>,
+    /// `--gc-idle off|on|SETTING` (ADR-032 E.10; slice WS-K92, round GC0's M1; `None` when not
+    /// given): the idle trigger — a collection of the global heap once the image has been quiet
+    /// for T, worthwhile and fitting, once a gap, and the memory backstop —, `Some(None)` off.
+    /// Without it `MANYTALK_GC_IDLE`, then the command's default
+    /// ([`idle_default`](Self::idle_default); [`RuntimeOptions::gc_idle`]).
+    pub gc_idle: Option<Option<mt_sched::IdleSetting>>,
+    /// Whether the idle trigger is on when neither `--gc-idle` nor `MANYTALK_GC_IDLE` says — the
+    /// command's rule, not a flag, as [`clock`](Self::clock) is (ADR-032 E.10): on for `manytalk
+    /// serve` and `manytalk mcp`, whose images wait for requests in real time; off for `run`,
+    /// `test` and `verify --fixpoint`, whose collection points stay where allocation puts them.
+    pub idle_default: bool,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
     /// of `manytalk build`: a test device, deterministic), the monotonic clock for `manytalk
@@ -852,6 +888,8 @@ impl Default for RuntimeOptions {
             gc_frozen_code: None,
             jit: None,
             jit_code_limit: None,
+            gc_idle: None,
+            idle_default: false,
             clock: Clock::Virtual,
         }
     }
@@ -976,6 +1014,16 @@ impl RuntimeOptions {
     /// `MANYTALK_GC_COMPACT`, else `auto`, the default since slice WS-RC2.
     pub fn gc_compact(&self) -> mt_heap::Compaction {
         self.gc_compact.or_else(env_gc_compact).unwrap_or_default()
+    }
+
+    /// The idle trigger's setting (ADR-032 E.10: the option first): `--gc-idle`, else
+    /// `MANYTALK_GC_IDLE`, else [`mt_sched::IdleSetting::DEFAULT`] where the command turns it on
+    /// ([`idle_default`](Self::idle_default)); `None` off.
+    pub fn gc_idle(&self) -> Option<mt_sched::IdleSetting> {
+        match self.gc_idle.or_else(env_gc_idle) {
+            Some(setting) => setting,
+            None => self.idle_default.then_some(mt_sched::IdleSetting::DEFAULT),
+        }
     }
 
     /// Whether the session's load forms the frozen code region (ADR-033 stage C, H.3: the option
@@ -1500,6 +1548,8 @@ impl Session {
         if let Some(workers) = options.secondary_pool {
             scheduler = scheduler.with_secondary_pool(workers);
         }
+        // ADR-032 E.10 (slice WS-K92): the idle trigger, over every worker thread.
+        scheduler = scheduler.with_idle(options.gc_idle());
         // Shared so that on Windows its sleeps on the monotonic clock end through its timer
         // thread, not on the system's tick (ADR-026 B.4); elsewhere `Arc::new`.
         let sched = scheduler.shared();

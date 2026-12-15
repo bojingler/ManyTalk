@@ -1275,9 +1275,12 @@ fn entries(path: &Path) -> Vec<String> {
         .filter(|l| l.trim_start().starts_with("{\"test\""))
         .map(|l| {
             let start = l.find(", \"duration_ms\"").unwrap();
+            // The duration is the entry's last field: to its closing brace, whether a comma
+            // follows the entry or, the file's last, none does (the last test's milliseconds
+            // leaked into the comparison when the two runs took different times).
             let end = l[start + 2..]
                 .find(", ")
-                .map_or(l.len() - 2, |e| start + 2 + e);
+                .map_or_else(|| l.rfind('}').unwrap(), |e| start + 2 + e);
             format!("{}{}", &l[..start], &l[end..])
         })
         .collect()

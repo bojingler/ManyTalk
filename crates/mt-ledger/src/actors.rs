@@ -1280,6 +1280,22 @@ impl Ledger {
         Ok(())
     }
 
+    /// Whether an actor has a turn pending (ADR-032 E.10; slice WS-K92, the idle trigger's quiet):
+    /// a message queued, or a sender waiting for room, behind a turn that has not ended — work
+    /// accepted that no process runs yet. An actor's active turn alone is none (a turn that waits
+    /// is a process that waits, which the scheduler sees), nor is a terminated actor. A scan of
+    /// the table, each record under its lock: once a quiet gap, never on a scheduling decision.
+    pub fn has_pending_turns(&self) -> bool {
+        let slots = self.actors.read();
+        slots.entries.iter().any(|slot| {
+            slot.record.as_ref().is_some_and(|record| {
+                let actor = lock(record);
+                actor.state != ActorState::Terminated
+                    && !(actor.queue.is_empty() && actor.pending.is_empty())
+            })
+        })
+    }
+
     /// Visits every oop the actor table holds, naming the collectable records to `ephemerons`
     /// when it takes ephemeron roots (ADR-023 D.4).
     pub(crate) fn trace_actors(
@@ -1769,9 +1785,13 @@ mod tests {
         };
         assert_eq!((start.idx, start.pid), (first, Pid(10)));
         assert_eq!(ledger.actor_of(first), Some(aid));
+        // ADR-032 E.10 (slice WS-K92): an active turn alone is no pending turn; a queued
+        // message is.
+        assert!(!ledger.has_pending_turns());
         let (second, a2) = send(&ledger, aid, 11, 3).unwrap();
         let (third, a3) = send(&ledger, aid, 12, 2).unwrap();
         assert_eq!((a2, a3), (Accepted::Queued, Accepted::Queued));
+        assert!(ledger.has_pending_turns());
         assert_eq!(ledger.with_actor(aid, |r| r.queue.len()), Some(2));
         // The active turn is not counted, and a stale index changes nothing.
         assert_eq!(ledger.turn_ended(aid, second), TurnEnd::Stale);
@@ -1785,10 +1805,15 @@ mod tests {
             panic!("FIFO");
         };
         assert_eq!(next.idx, third);
+        assert!(
+            !ledger.has_pending_turns(),
+            "the last message active, none queued"
+        );
         settle(&ledger, third);
         assert_eq!(ledger.turn_ended(aid, third), TurnEnd::Idle);
         assert_eq!(ledger.with_actor(aid, |r| r.turns), Some(3));
         assert_eq!(ledger.idle_actors(), Ok(()));
+        assert!(!ledger.has_pending_turns());
     }
 
     #[test]

@@ -676,6 +676,20 @@ Every option and environment variable below is listed with its value, default an
   semispace ahead of the next copy and gives pages back after a shrink (`HeapConfig::pages`, the
   session's), cancelled and joined before every collection's round. `gc-log`'s
   `threshold_after_words` is the logical threshold L + B.
+- **The idle trigger** (ADR-032 E.10; D189; slice WS-K92; `mt_sched::quiet`,
+  `Executor::collect_if_quiet`, `mt_heap::IdleReading`). `--gc-idle` (or `MANYTALK_GC_IDLE`), on
+  by default under `serve` and `mcp` only, collects the heap once when the image has been quiet
+  for T — no worker stepping a process, no runnable process, no request in progress (the MCP
+  supervisor's `{"requests": n}` word to its child), no pending actor turn —, worthwhile and
+  fitting, once a quiet gap, and after 180 s of the same gap gives a large idle semispace back with
+  a requested compaction. `run` and `test` keep it off, so a test's collections stay where its
+  allocations put them; a test that wants it passes `--gc-idle 100:grown10:50:0` (`run.rs`'s
+  `the_idle_trigger_collects_once_a_quiet_gap`). An image that polls is never quiet for T: the
+  trigger has its effect with an endpoint that waits without polling. `RuntimeDiagnostics
+  idleTrigger` (`Scheduler::idle_report`) counts its collections, the waits on them (a process
+  woken during the stop), its backstops, the gaps it declined and the last and longest predicted
+  pause against the pause; `gc-log` records its collections under the cause `idle` with
+  `idle_predicted_ns` and `idle_waited`.
 - **Ledger watch.** `MANYTALK_LEDGER_WATCH=1 manytalk test ...` prints, after each test seed,
   `ledger watch: <test> [seed n] left k endpoint record(s) live (pending, ready, abandoned)` when
   the seed ended with more live endpoint records than it began with — how a test that leaks a

@@ -979,6 +979,82 @@ ahead within the room left (ADR-034 C.6, ADR-024 B.6 as amended).
 - *The placement feature* (ADR-025's amendment) puts its second semispace a stride above the first
   (`space/placement.rs`); the larger constant flows through unchanged.
 
+**E.10 The idle trigger** *(added 2026-12-15 by the administrator's decision D189; slice WS-K92,
+round GC0's M1; the notes of slice WS-K92 below)*. E.2 places every collection where allocation
+crosses the budget, so in an interactive image the words one request leaves make a later request
+meet the stop: at the default heap 35 in 1 000 of the administrator's MCP requests, at 1 GiB a
+stop of 41 to 80 ms (ADR-031's notes of slice WS-GC1). Beside the rule, one collection of the
+global heap when the image has been quiet for a while:
+
+- *Quiet*: no worker stepping a process — a worker is busy from a scheduling decision that found
+  work to the next that found none, so an idle worker's wake, the parallel executor's 2 ms slice,
+  is no work —, no runnable process and no request in progress, for T (0.5 s); then, read once
+  the gap is due, no pending actor turn (a message queued, or a sender waiting for room, behind a
+  turn). A request in progress is the host's count: `manytalk mcp`'s and `serve --project
+  --mcp`'s supervising process tells its child how many of the client's requests the image owes
+  an answer, a request waiting for nothing the scheduler sees (an approval in the client's
+  dialog) included.
+- *Worthwhile*: the words allocated since the last collection — exactly, the TLABs' published
+  tops, not E.1's chunk-granular A, of which a worker's first allocation after a collection carves
+  a whole TLAB — reach half of B, or a tenth of L where the predicted pause is 10 ms or more (the
+  administrator's ruling of 2026-12-15 on three rules simulated over TESSERA's sequence with M0:
+  "half" alone, WS-GC1's M1A; "half or grown 10 %", the brief's; and this one. At the default heap
+  a stop is 0.4 to 0.8 ms, and the growth test bought 0.5 fewer stops inside a thousand requests
+  for nine times the collections; at 1 GiB it removed a third of them for about 1 s of CPU an
+  hour. The figures are in the notes of slice WS-K92).
+- *Fits*: the predicted pause, L times the median pause per copied word of the last three idle
+  collections, is at most 100 ms. An idle copy is the fastest kind (a copy inside a request is
+  slower per word, 0.6 to 0.9 ns against 0.31 to 0.35 ns at 1 GiB, WS-GC1), so the in-request
+  copies' rate would keep a large heap unfit for good before its first idle collection, at 110 to
+  290 million live words every decision. Before the first, an idle-copy default stands in: 2.64 ns
+  a word at one thread (E.6's one-thread copy) over the threads the collection would copy with,
+  0.33 ns at eight, round GC0's idle copies at 1 GiB (the review's S3). And the fastest of the last
+  three collections of any cause the trigger saw at its decisions takes the idle rates' place where
+  it is less: idle rates read under a load that has passed would otherwise predict past the bound
+  for ever, no idle collection running to correct them (slice WS-K92's first replays, beside two
+  checks, read 85 ns a word at the default heap and planned two copy threads at 1 GiB). On a
+  machine whose copy is slower than the default the first idle collection may pass the bound
+  once; it then measures the rate.
+- *Once a gap*: a gap, from the image turning quiet to its turning busy again, is decided once by
+  one worker — a collection, or none because it is not worthwhile, does not fit, or a turn is
+  pending. The collection leaves nothing allocated, so the next needs the image busy and
+  allocating again. A timer due within the predicted pause puts the decision off within the gap.
+- *The memory backstop*: after 180 s quiet, where the idle semispace holds 64 MiB or more of
+  touched pages (E.3's give-back's least amount) and the setting is not ADR-034's `never`, one
+  requested compaction (ADR-034 B.4), which gives those pages back. Its quiet runs on its own
+  clock, from the start of the last gap that followed work that allocated words or a request in
+  progress (the review's S1): a wake that allocates nothing — a periodic timer's, the endpoint's
+  backstop wake of WS-K89, a workspace's — ends a gap but not the backstop's quiet. It is decided
+  once a clock. It has no fits bound: after minutes of quiet a request that meets it is rare, and
+  it waits the stop's length. Its price is B.4's: the next copy touches those pages first, inside
+  its own stop.
+- *Where it runs*: the executor's idle path, under both executors, asks the scheduler
+  (`mt_sched::quiet`); the worker that claims the gap leads an ordinary stop of A.3 with its
+  interpreter's roots, no process in hand, as the deadlock report's quiescence does. To the rule
+  the collection is a requested one (E.4): kept out of r̂, its pause in ĉ and in D92's share, B
+  moved only through L. A process that becomes runnable during the stop waits as at any stop; the
+  trigger reads inside the round whether a wake was queued, a sleep's deadline passed or a worker
+  took a process after its last look (the gap moved), and counts those waits. Its counts —
+  collections, waits, the backstop's, the gaps not worthwhile, unfit or with a turn pending, the
+  decisions put off, the last and the longest idle collection's predicted pause and pause — are
+  `RuntimeDiagnostics idleTrigger`'s (primitive `idleTriggerStats`; the review's S2), and the
+  measuring build `gc-log` records each idle collection under the cause `idle` with
+  `idle_predicted_ns` and `idle_waited`. A worker that finds another's round came first while it
+  waited to lead gives the decision up rather than stop the image again at once.
+- *The surface*: `--gc-idle off|on|SETTING`, SETTING
+  `<T ms>:<quarter|half|grown10[@ms][+…]>:<fits ms>[:once][:<backstop s>]`, `MANYTALK_GC_IDLE` in
+  its absence (WS-GC1's prototype knob's form), `on` being
+  `500:half+grown10@10:100:180`; on by default under `serve` and `mcp`, off under `run`, `test` and
+  `verify --fixpoint`, whose collection points stay where allocation and E.7's counts put them.
+- *Its cost*: nothing on the allocation path; with the trigger on one relaxed load per scheduling
+  decision and a few loads per idle slice; at a gap's decision the ledger's scan of its actors,
+  the chunk table's sum and the rule's lock. Off, nothing. An image that wakes on its own — a
+  poll — is never quiet for T, and the trigger then does nothing: M1 has its effect with M0, the
+  endpoint that waits without polling (WS-K89), and not without it.
+- *What a program sees*: when a collection happens, which §29 leaves to the implementation — a
+  weak reference cleared, a Symbol dropped, `RuntimeDiagnostics collections` counting one more —,
+  only under the two commands that turn it on, or where it is asked for.
+
 ### F. What else the build carries or leaves (item 6; the administrator's to decide, question 10)
 
 1. **Stale stack slots** (WS-P8.0c's finding): materialising a frame copies its temporaries into the
@@ -4020,3 +4096,153 @@ first. The session's order is unchanged; the test sets the knob for that run alo
 test (`a_fixed_break_even_runs_no_sweep_and_reaches_the_knees_part`) shows the knob's V₀ reaching
 `Memory` under a probe whose sweep would end at `NoBreakEven`. Not a tuning: `--gc-threads` stays
 the override for a start (D107).
+
+## Implementation notes of slice WS-K92 (ADR-032 E.10, the idle trigger; D189; 2026-12-15)
+
+On branch `ws-k92` from main d69daec8, on the release machine (builds, tests and replays
+untimed).
+
+**What is built.** `mt_sched::quiet` keeps the quiet beside the scheduler, boxed and present only
+with a setting: one busy flag a worker thread (the secondary pool's included), a busy count, the
+host's requests in progress, when the image last turned quiet, the gap's serial and the gaps the
+ordinary trigger and the backstop decided, the last three idle pauses per word and the counts
+(`IdleReport`). `Executor::run_one` reports each scheduling decision (`note_pick`: one relaxed
+load unless the worker's state changes, nothing with the trigger off); `Executor::idle_wait`, the
+idle path of both executors, looks first (`collect_if_quiet`): the cheap test (`idle_due`), the
+claim (a compare-and-swap of the gap's mark), the ledger's scan (`Ledger::has_pending_turns`),
+the heap's reading (`Heap::idle_reading`: L, B, the exact words allocated since — the chunk
+table's published tops above the copy's top, this worker's TLAB published first —, the idle
+semispace's marks), worthwhile and fits (`IdleSetting`), a timer due within the prediction, the
+image still quiet, then `Heap::collect_idle`, a requested collection (or, for the backstop, a
+requested compaction) whose `inside` reads in the round whether a process waited
+(`Scheduler::idle_waited`). `manytalk`: `--gc-idle` and `MANYTALK_GC_IDLE`
+(`RuntimeOptions::gc_idle`, `idle_default` set by `serve` and `mcp`); the supervisor's
+`{"requests": n}` control line (`requests_word`, sent on a change between none and some, before
+the line that makes a request; over HTTP from the proxy's tracker), which the child's
+demultiplexer keeps and the `mcp` and `serve` bodies hand to the scheduler between two slices.
+
+**Why it is safe.** The collection is one §29 allows at any point (a stop-the-world moving
+collection); the leader holds no process, and its interpreter's roots are the ones its idle wait
+lends to every collection, which trace the scheduler's, the ledger's and the world's state once per
+collection. The other workers are stopped as at every stop (A.3), a host thread between two slices
+as for any collection a pool worker leads. Nothing changes for `run`, `test` and `verify
+--fixpoint` unless asked for, so no test's collection counts, weak references or seeded collection
+points move.
+
+**Tests.** `mt-sched`'s `quiet` tests: the setting's forms and refusals; the worthwhile tests and
+the ruling's `grown10@10`; the prediction's idle rates, the last collection's and the fallback; a
+gap due after T and decided once, given back and due again, a busy worker ending the gap, a claim
+that fails once a worker turned busy; a request in progress holding the quiet off and the quiet
+counting from its end; the backstop after its own quiet, once a gap, wanted only with the pages
+and a collector that gives them back; a wake or a passed deadline during the stop counted as a
+wait; off keeping nothing. `mt-heap`'s `idle` tests: the reading's exact words and A afresh after
+the idle collection, which `inside` reads; the backstop's compaction giving the idle semispace
+back, a copy under `never`. `mt-ledger`: a queued message is a pending turn, an active turn alone
+none. `manytalk`: the child told the requests in progress and its demultiplexer keeping them;
+`run.rs`'s `the_idle_trigger_collects_once_a_quiet_gap` (both executors, off by default under
+`run`, the knob and its refusal) and `the_idle_triggers_backstop_compacts_once_a_long_quiet_gap`.
+
+**The review** (2026-12-15, of 1a44e278; the core — the quiet, the requested stop, once a gap by a
+compare-and-swap, no loop, the surface — found sound and safe). Fixed: *S1*, the backstop's quiet
+reset by every wake, the endpoint's and the workspaces' backstop wakes of WS-K89 among them, so it
+never came due: it now runs on its own clock (above; `Scheduler::note_activity`, tested with a
+periodic wake that allocates nothing, which lets it come due, and with one that allocates or has a
+request, which keeps restarting it). *S2*, the counts readable only by tests:
+`RuntimeDiagnostics idleTrigger` and `gc-log`'s idle records. *S3*, fits off for good at large
+heaps before the first idle collection: the idle-copy default per thread. *Nit 3*, a process a
+worker took between the last look and its busy mark waited uncounted: the wait's test inside the
+round reads the busy count and the gap too. *Nit 4*, a worker that parked through another's round
+while it waited to lead collected again at once: it gives up (`Heap::collect_idle` answers
+`None`). *Nit 8*, getting-started's `--gc-idle on` under `test`. Noted, unchanged: *nit 6*, a
+pending turn declines its gap for good, so an actor whose turn waits on something outside with
+messages queued behind it keeps every gap declined — such an image is not quiet as E.10 reads
+quiet; *nit 7*, a decision put off for a timer gives the gap back, so each idle worker looks again
+at each idle slice (a claim, the ledger's scan, the chunk table's sum) until the timer fires, at
+most the predicted pause, 100 ms.
+
+**The worthwhile rule** (the administrator's ruling of 2026-12-15, over WS-GC1's simulation of
+TESSERA's 6 601 calls and of the agent mixes with M0, four workers with the JIT on; per thousand
+requests: stops inside a request and their ms; collections an hour and their CPU):
+
+| Heap, workload | half (GC1's M1A) | half or grown 10 % | half, or grown 10 % at ≥ 10 ms (default) |
+|---|---|---|---|
+| default, TESSERA | 3.3, 1.9 ms; 7.2/h, 29 ms/h | 2.8, 1.6 ms; 61/h, 247 ms/h | 3.3, 1.9 ms; 7.2/h, 29 ms/h |
+| default, TESSERA scaled | 549, 328 ms; 83/h, 347 ms/h | 537, 321 ms; 129/h, 530 ms/h | as half |
+| 1 GiB, TESSERA | 0, 0; 0.0/h, 13 ms/h | 0, 0; 0.6/h, 208 ms/h | as half or grown 10 % |
+| 1 GiB, TESSERA scaled | 3.8, 174 ms; 1.7/h, 634 ms/h | 2.5, 116 ms; 4.6/h, 1 670 ms/h | as half or grown 10 % |
+| default, browse / edit / eval | 4.7 / 4.9 / 0 | 0.1 / 4.6 / 0, 56–67/h | as half |
+| 1 GiB, browse / edit / eval | 0 / 0 / 0, 32–78 ms/h | 0 / 0.1 / 0, 172–398 ms/h | as half or grown 10 % |
+
+At the default heap a stop is 0.4 to 0.8 ms, so the growth test's half a stop fewer in a thousand
+requests did not pay for nine times the collections; at 1 GiB, where a stop is 41 to 80 ms, it
+removes a third of the stops inside requests for about 1 s of CPU an hour. The 10 ms is the
+knob's parameter (`grown10@N`).
+
+**Readings** (untimed, the measuring copy `k92-measure`: GC1's collection timeline copied from
+ws-gc1, not merged; M0 stood in for by GC1's quiet credit, ws-gc1 48e7720c and 89b70fe5, its
+quiet read as GC1's prototype read it — no request in progress for T, no worker busy at the
+decision —, since the endpoint and every open workspace's session poll every 20 ms; four workers,
+the JIT on; GC1's driver `tools/mcp_replay.py` and its reading `tools/mcp_gc_sim.py baseline`,
+copied to the slice's scratch).
+
+*R1, under load* (2026-12-15 01:05 to 01:20, six replays side by side beside two full checks;
+stops inside a request / quiet / idle, of the 200 requests of the administrator's tools 1000 to
+1199, gaps capped at 10 s):
+
+| Arm | inside / quiet / idle | collections/h | the trigger | predicted ÷ actual |
+|---|---|---|---|---|
+| M0 (the stand-in), trigger off | 5 / 2 / 0 | 28 | — | — |
+| M0 + the default | 1 / 0 / 25 | 103 | 25 collections, 85 gaps not worthwhile | median 1.00 (0.06–18) |
+| M0 + half or grown 10 % | 1 / 0 / 69 | 278 | 69, 40 not worthwhile | median 1.00 (0.33–4.9) |
+
+GC1's prototypes over the same requests on a quiet machine: today 8 / 31 / 0, M0's placement
+6 / 1 / 0, M0 + M1A 2 / 0 / 9. No request arrived during an idle collection. Under the load some
+idle copies ran at 85 ns a word against 3 to 5 quiet, which put the default's prediction past
+10 ms and turned the growth test on; and at 1 GiB the start's count-up, reading the loaded
+machine, chose two copy threads (stops of 160 to 995 ms), so every one of the 1 GiB arms'
+decisions was unfit and none collected. That second reading is why the rate now takes the fastest
+recent collection where it is less than the idle median: a rate read under a load, or the
+in-request copies' before the first idle collection, would otherwise keep the trigger unfit for
+good, no idle collection running to correct it.
+
+
+*R2, WS-K89's endpoint* (2026-12-15 08:32 to 08:39, untimed; the merge `k92-r2` of ws-k92
+7b47e55e and ws-k89 401efcd1 with the timeline, the real M0, no stand-in; `--gc-threads 8`, so
+the count-up's mood is out of it; seven replays side by side). No floor: none came in the hour
+before — the release machine, on its battery, was in maintenance sleeps and dark wakes from
+07:23 to 09:11, which `caffeinate -i` did not hold off — and the integrator took the replays
+untimed. The machine slept again 08:39 to 09:08 and the drivers were stopped at the cap, so the
+runs cover the first 74 of the 170 requests of the administrator's tools (seed 9, gaps capped at
+10 s) and 50 of the 100 of `evalbig` at 1 GiB (seed 31); about five minutes awake. The counts:
+
+| Arm | stops inside a request | idle collections | waits | requests during one | not worthwhile / deferred | predicted ÷ actual, median (range) | idle pause, median / longest |
+|---|---|---|---|---|---|---|---|
+| default heap, off | 2 | 0 | — | — | — | — | — |
+| default heap, the default | 0 | 3 | 0 | 0 | 283 / 0 | 6.8 (0.48–53) | 1.9 / 12.9 ms |
+| default heap, half or grown 10 % | 0 | 34 | 0 | 0 | 252 / 0 | 2.3 (0.16–30) | 1.8 / 13.8 ms |
+| 1 GiB, off | 7 | 0 | — | — | — | — | — |
+| 1 GiB, the default | 3 | 13 | 0 | 0 | 123 / 268 | 1.28 (0.53–1.90) | 82 / 110 ms |
+| 1 GiB, half | 3 | 6 | 0 | 0 | 144 / 34 | 1.56 (0.55–2.01) | 83 / 98 ms |
+
+No idle collection had a process waiting, and no request arrived during one; none was unfit.
+The stops inside a request fell from 2 to 0 at the default heap and from 7 to 3 at 1 GiB (their
+ms from 37.8 to 9.5 a request under the default, 5.5 under half), the stops left being those of
+the evaluations that allocate more than the budget, as WS-GC1 found. The pauses are not a timing
+reading — three 1 GiB arms of eight copy threads each and the sleeps' dark wakes beside them:
+each 1 GiB idle collection copied the same 134 million words in 42 to 48 or in 80 to 93 ms, by
+turns, and the prediction (the median of the last three idle rates, or the fastest recent
+collection's) followed a turn late; one of the 13 took 110 ms against 84 predicted, past the
+100 ms bound, so the bound is the prediction's and not a promise the stop keeps under a
+contended machine. At the default heap the ratio is the seed's: the first prediction, 330 ps a
+word at eight threads, read 36 µs for a 1.9 ms stop — the stop's fixed part, which a pause per
+word does not carry, is all of a small heap's stop and harmless below the bound. With WS-K89's
+endpoint each of its 1 s wakes ends a gap, so a quiet image decides about once a second (the
+not-worthwhile counts: a claim, the ledger's scan, the chunk table's sum each), and the
+endpoint's timer, due within an 85 ms prediction about one second in twelve, puts decisions off
+(nit 7's looks: 268 in the default's run).
+
+*The backstop under WS-K89's endpoint*: the seventh replay, `evalbig` at 1 GiB, 8 requests 14 s
+apart, `--gc-idle 500:half:100:10` (the backstop at 10 s). It came due once, its own clock
+reading 11.3 s of quiet while the gap's read 0.52 s (the 1 s wakes; the review's S1), and
+compacted the 134 million words in 91.6 ms (44 predicted, the copy's rate), no process waiting;
+it did not come again, the idle semispace given back and no collection touching it after.

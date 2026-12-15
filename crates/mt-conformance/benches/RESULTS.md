@@ -55386,6 +55386,70 @@ load of the storage's `STATE` word, with twenty watched storages registered in t
 none — nor the event count `wake_all` raises shows in the rows inside `Transaction atomic:` or in
 the seven interpreter rows measured, at either layout.
 
+## WS-K92: the idle trigger over WS-GC1's replays (untimed; ws-k92 7b47e55e)
+
+No timed row: ADR-032 E.10's trigger (D189) read through WS-GC1's driver and simulator
+(`tools/mcp_replay.py`, `tools/mcp_gc_sim.py`, copied to the slice's scratch), the counts being
+what E.10 asks for — stops inside a request, waits during idle collections, collections an hour,
+GC CPU, the predicted against the actual pause. The notes of slice WS-K92 in ADR-032 carry the
+reasoning; this section keeps the figures.
+
+**The simulation** (WS-GC1's model of TESSERA's 6 601 calls and the agent mixes, M0's placement,
+four workers, the JIT on; per thousand requests: stops inside a request and their ms;
+collections an hour and their CPU). It settled the worthwhile rule (the administrator's ruling
+of 2026-12-15: half, or grown 10 % where the prediction is 10 ms or more):
+
+| Heap, workload | half (GC1's M1A) | half or grown 10 % | the default |
+|---|---|---|---|
+| default, TESSERA | 3.3, 1.9 ms; 7.2/h, 29 ms/h | 2.8, 1.6 ms; 61/h, 247 ms/h | as half |
+| default, TESSERA scaled | 549, 328 ms; 83/h, 347 ms/h | 537, 321 ms; 129/h, 530 ms/h | as half |
+| 1 GiB, TESSERA | 0, 0; 0.0/h, 13 ms/h | 0, 0; 0.6/h, 208 ms/h | as grown 10 % |
+| 1 GiB, TESSERA scaled | 3.8, 174 ms; 1.7/h, 634 ms/h | 2.5, 116 ms; 4.6/h, 1 670 ms/h | as grown 10 % |
+
+**R1** (2026-12-15 01:05 to 01:20, under load: six replays side by side beside two full checks;
+the measuring copy `k92-measure`, M0 stood in for by WS-GC1's quiet credit; the administrator's
+tools 1000 to 1199, seed 9, gaps capped at 10 s; stops inside a request / quiet / idle):
+
+| Arm | inside / quiet / idle | ms inside per 1 000 | collections/h | trigger: collections, not worthwhile | predicted ÷ actual, median (range) |
+|---|---|---|---|---|---|
+| M0 (stand-in), off | 5 / 2 / 0 | 86.1 | 28 | — | — |
+| M0 + the default | 1 / 0 / 25 | 5.3 | 103 | 25, 85 | 1.00 (0.06–18) |
+| M0 + half or grown 10 % | 1 / 0 / 69 | 5.8 | 278 | 69, 40 | 1.00 (0.33–4.9) |
+
+WS-GC1's prototypes over the same requests on a quiet machine: today 8 / 31 / 0, M0's placement
+6 / 1 / 0, M0 + M1A 2 / 0 / 9. No request arrived during an idle collection. The 1 GiB arms
+(`evalbig`, 120 requests, seed 31) read nothing of the trigger: the start's count-up, reading the
+loaded machine, chose two copy threads, and every decision was unfit (stops of 160 to 995 ms);
+the rate's fix (the fastest recent collection where it is below the idle median) and the
+default rate per copy thread followed (the review's S3).
+
+**R2** (2026-12-15 08:32 to 08:39, untimed, no floor on the integrator's word: the machine, on
+its battery, was in maintenance sleeps and dark wakes from 07:23 to 09:11, slept again 08:39 to
+09:08, and the drivers were stopped at the cap; the merge `k92-r2` of ws-k92 7b47e55e and ws-k89
+401efcd1 with the timeline — the real M0 —, `--gc-threads 8`, seven replays side by side; the
+first 74 of the tools' 170 requests and 50 of `evalbig`'s 100 at 1 GiB; the load 6.2 % before,
+3.9 % after):
+
+| Arm | inside a request | idle | waits | requests during one | not worthwhile / deferred | predicted ÷ actual, median (range) | idle pause, median / longest |
+|---|---|---|---|---|---|---|---|
+| default heap, off | 2 | 0 | — | — | — | — | — |
+| default heap, the default | 0 | 3 | 0 | 0 | 283 / 0 | 6.8 (0.48–53) | 1.9 / 12.9 ms |
+| default heap, half or grown 10 % | 0 | 34 | 0 | 0 | 252 / 0 | 2.3 (0.16–30) | 1.8 / 13.8 ms |
+| 1 GiB, off | 7 | 0 | — | — | — | — | — |
+| 1 GiB, the default | 3 | 13 | 0 | 0 | 123 / 268 | 1.28 (0.53–1.90) | 82 / 110 ms |
+| 1 GiB, half | 3 | 6 | 0 | 0 | 144 / 34 | 1.56 (0.55–2.01) | 83 / 98 ms |
+
+No idle collection had a process waiting or a request arriving; none was unfit. One of the 13
+idle collections of the default's 1 GiB arm took 110 ms against 84 predicted, past the 100 ms
+bound; the 1 GiB idle copies of the same 134 million words took 42 to 48 or 80 to 93 ms by turns
+(three such arms of eight copy threads side by side), so no timing conclusion is drawn. The
+backstop under WS-K89's endpoint (a seventh replay, `evalbig` at 1 GiB, 8 requests 14 s apart,
+the backstop at 10 s): due once on its own clock (11.3 s against the gap's 0.52 s), a compaction
+of 134 million words in 91.6 ms, no process waiting.
+
+Records: the slice's scratch, `runs/r1-*`, `runs/r2-*` (each run's timeline, `gc-log`, requests),
+`r1-report.md`, `r2-report.md`, `matrix-seq3.md`, `matrix-mixes3.md`.
+
 ## Commands
 
 ```

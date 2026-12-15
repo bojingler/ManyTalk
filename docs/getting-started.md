@@ -1165,7 +1165,13 @@ target/release/manytalk run --heap-fixed 64M --eval '3 + 4'
 ```
 
 [The command line](cli.md) lists these options beside the collector's others, `--gc-threads`,
-`--gc-placement`, `--gc-compact` and `--gc-frozen-code`, with their environment variables.
+`--gc-placement`, `--gc-compact`, `--gc-frozen-code` and `--gc-idle`, with their environment
+variables. `--gc-idle` is the idle trigger (ADR-032 E.10): a served image (`serve`, `mcp`) collects
+once when it has been quiet for half a second, so that the next request does not meet the stop;
+`--gc-idle off` turns it off, `--gc-idle on` turns it on for `run`. Under `test` it changes little:
+the reference executor's virtual clock ends a sleep as soon as nothing else can run, so the image
+is quiet in real time only while it waits for a file or a socket. `RuntimeDiagnostics idleTrigger`
+counts what it did.
 
 **The frozen code region** (ADR-033's stage C; the administrator's decisions D135 and D136). At
 the load of `run`, `test`, `serve`, `verify --fixpoint` and `mcp` the image's code — its methods

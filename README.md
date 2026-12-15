@@ -80,7 +80,8 @@ the [roadmap](docs/roadmap.md), the administrator's decisions are in
   instead, so that a ceiling holds a live set up to about 98 % of itself (since 0.5; ADR-034); the
   image's code lies in a region no collection copies or traces (since 0.6; ADR-033's stage C);
   under the seeded reference executor a collection falls at the same point of a run at any thread
-  count, so a seed repeats.
+  count, so a seed repeats. A served image collects once when it has been quiet for a while, so
+  that the next request does not meet the stop (ADR-032 E.10, unreleased).
 - **Headless by default.** The image serves its own browser-based tools and, since 0.7 (a preview
   in 0.6), an MCP server through which Claude Code works in the live image beside you (ADR-035).
 
@@ -120,7 +121,7 @@ files ([Getting started](docs/getting-started.md), section 7). A reload keeps th
 evaluation still running answers afterwards, and the workspace's text and the browser's selection
 come back. `run`, `test` and `serve` take `--level0` to run restricted Level 0 and
 `--level0=broad` to run broader Level 0, each off by default, and `--gc-threads`, `--heap-limit`,
-`--heap-fixed`, `--gc-compact` and `--gc-frozen-code` for the collector ([Getting
+`--heap-fixed`, `--gc-compact`, `--gc-frozen-code` and `--gc-idle` for the collector ([Getting
 started](docs/getting-started.md), sections 11 to 13); every command takes `--project <dir>` for an
 application project of your own (section 7), and `manytalk mcp --project <dir>` serves its image to
 Claude Code ([Developing applications with Claude Code](docs/claude-code.md)); [the command

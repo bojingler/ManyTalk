@@ -1207,6 +1207,7 @@ fn child(args: &ServeArgs) -> ExitCode {
         progress: Arc::new(crate::mcp::HostProgress::default()),
         restarted: crate::supervisor::restarted_word(start),
         floor: link.control.floor.clone(),
+        requests: Arc::clone(&link.control.requests),
     };
     // Health from the child's first moment — the journal's recovery, the build and the load
     // included —, as `manytalk mcp`'s child reports it (the review's M3).
@@ -1264,6 +1265,9 @@ struct ServeChild {
     restarted: Option<String>,
     /// The parent's word on the floor (ADR-035 K.7; slice WS-MV10).
     floor: crate::takeover::FloorFeed,
+    /// The parent's word on the `POST /mcp` requests the image owes an answer (ADR-032 E.10;
+    /// slice WS-K92): the idle trigger's "request in progress".
+    requests: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// How [`serve_with`] serves: alone — the command's own process, holding the project's lock in
@@ -1347,8 +1351,11 @@ fn serve_with(
         .map(|_| crate::mcp::OwnImage(image.clone()));
     // Sleeps in real time (ADR-011 notes "WS-K3"): the listener's accept is always pending,
     // and the virtual clock advances only when no service operation is.
+    // ADR-032 E.10 (slice WS-K92): the idle trigger on by default, the image waiting for its
+    // requests in real time.
     let options = RuntimeOptions {
         clock: Clock::Monotonic,
+        idle_default: true,
         ..args.runtime.clone()
     };
     phase(crate::mcp::Phase::Loading);
@@ -1578,6 +1585,13 @@ fn serve_with(
                 Ok(Err(_)) => {}
                 Err(error) => break Ended::Failed(format!("cannot send #stop: {error}")),
             }
+        }
+        // ADR-032 E.10 (slice WS-K92): a supervised child's requests in progress, the parent's
+        // word, for the idle trigger, between two slices.
+        if let Some(child) = child {
+            session
+                .sched
+                .set_requests_in_progress(child.requests.load(Ordering::Acquire));
         }
         let ran = session
             .executor()

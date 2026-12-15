@@ -996,6 +996,15 @@ fn parse_runtime_flag(
                 "--gc-frozen-code",
             )?)?);
         }
+        // ADR-032 E.10 (slice WS-K92): the idle trigger, handed to the session's scheduler
+        // (`RuntimeOptions::gc_idle`); `MANYTALK_GC_IDLE` when it is absent.
+        "--gc-idle" => {
+            runtime.gc_idle = Some(crate::session::parse_gc_idle(&value(
+                args,
+                i,
+                "--gc-idle",
+            )?)?);
+        }
         // ADR-036 B.1 (slice WS-J1a): the session's compiled code, on by default under the
         // parallel executor since slice WS-J5a; `MANYTALK_JIT` when it is absent. `on` needs the
         // parallel executor (`refuse_jit_under_reference`, checked once the options are read).

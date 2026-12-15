@@ -1113,6 +1113,20 @@ nothing counted on the allocation path (ADR-032 E, F item 3; D92, D94; WS-R1P.3;
 - **A fixed heap.** `--heap-fixed` holds the heap at a size instead, the rule inert, for runs whose
   collection points must not depend on it.
 
+- **The idle trigger** (ADR-032 E.10; D189; WS-K92). Beside the rule, one collection when the
+  image has been quiet for T (0.5 s): no worker stepping a process, no runnable process, no request
+  in progress (the host's count; under `manytalk mcp` the supervisor's word), no pending actor turn.
+  It runs when the words allocated since the last collection reach half the budget, or a tenth of
+  the live words where a pause of 10 ms or more is predicted, and the predicted pause (the live
+  words times the idle collections' pause per word, or the fastest recent collection's where that
+  is less; before the first idle collection an idle copy's default per copy thread) fits within
+  100 ms, once a quiet gap; after 180 s quiet since the last gap that followed allocation or a
+  request, a requested compaction gives a large idle semispace back. `RuntimeDiagnostics
+  idleTrigger` answers its counts. The scheduler keeps the quiet (a worker busy from
+  a decision that found work to one that found none, read with one load a decision), and the idle
+  worker that claims a gap leads an ordinary stop, a requested collection to the rule. On by
+  default under `serve` and `mcp` (`--gc-idle`), off under `run`, `test` and `verify --fixpoint`.
+
 **Touching ahead and giving back:**
 
 - Between rounds copy thread 0 touches the idle semispace ahead of the copy that will fill it — up

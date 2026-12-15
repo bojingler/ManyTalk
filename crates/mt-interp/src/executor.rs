@@ -126,7 +126,7 @@ use mt_process::{
     DropCause, FrameKind, Level0Phase, Level0Ref, Level0State, Level0Table, NativeKind, Process,
     Termination, WaitReason,
 };
-use mt_sched::{Reach, Scheduler, SlotState};
+use mt_sched::{IdleKind, IdleOutcome, IdleSetting, Reach, Scheduler, SlotState};
 
 use crate::runtime::{rt_set_slot, small};
 use crate::structured::ResultRule;
@@ -433,8 +433,10 @@ impl<'vm> Executor<'vm> {
     }
 
     /// Waits for work with the interpreter's roots lent (another worker may collect meanwhile);
-    /// `true` when work is there.
+    /// `true` when work is there. First, the idle trigger's look (ADR-032 E.10): a quiet gap's
+    /// collection, when one is due ([`collect_if_quiet`](Self::collect_if_quiet)).
     fn idle_wait(&mut self) -> bool {
+        self.collect_if_quiet();
         let sched = Arc::clone(&self.sched);
         let interp: &mut Interpreter = self.interp;
         let mut roots: [&mut dyn Roots; 1] = [interp];
@@ -449,6 +451,95 @@ impl<'vm> Executor<'vm> {
         };
         self.heap
             .idle(&mut roots, || sched.wait_for_runnable(slice))
+    }
+
+    /// The idle trigger (ADR-032 E.10; slice WS-K92, round GC0's M1), on this worker's idle path,
+    /// with no process in hand: when the image has been quiet for T
+    /// (`Scheduler::idle_due`), this worker claims the gap's decision — one worker decides a gap
+    /// — and decides it once: no collection while an actor's turn is pending (the ledger's scan),
+    /// or when the words allocated since the last collection are not worthwhile, or the predicted
+    /// pause passes the fits bound; otherwise, the image still quiet, one collection of the global
+    /// heap, an ordinary stop of A.3 that this worker leads with its interpreter's roots, as the
+    /// deadlock report's quiescence does. A timer due within the predicted pause puts the decision
+    /// off (the gap given back). The gap's backstop, after its own quiet, is a requested compaction
+    /// that gives the idle semispace back where the heap holds one worth it. Inside the stop the
+    /// executor reads whether a process became runnable or a timer passed meanwhile: a process
+    /// that waited for the idle collection, as at any stop, counted (`Scheduler::idle_report`).
+    /// A few loads when nothing is due.
+    fn collect_if_quiet(&mut self) {
+        let Some(due) = self.sched.idle_due() else {
+            return;
+        };
+        let Some(setting) = self.sched.idle_setting() else {
+            return;
+        };
+        if !self.sched.claim_idle(due) {
+            return;
+        }
+        let reading = self.heap.idle_reading();
+        // The backstop's clock (the review's S1): a gap that followed allocation or a request
+        // restarts it; a wake that allocated nothing does not.
+        self.sched.note_activity(&reading);
+        if self.interp.ledger.has_pending_turns() {
+            self.sched.note_idle(IdleOutcome::PendingTurn);
+            return;
+        }
+        let backstop = due.kind == IdleKind::Backstop;
+        let predicted = IdleSetting::predicted(&reading, self.sched.idle_ps_per_word(&reading));
+        if backstop {
+            if !IdleSetting::backstop_wanted(&reading) {
+                self.sched.note_idle(IdleOutcome::NoBackstop);
+                return;
+            }
+        } else if !setting.worthwhile(&reading, predicted) {
+            self.sched.note_idle(IdleOutcome::Unworthy);
+            return;
+        } else if predicted > setting.fits {
+            self.sched.note_idle(IdleOutcome::Unfit);
+            return;
+        }
+        if self
+            .sched
+            .until_next_timer()
+            .is_some_and(|until| until <= predicted)
+        {
+            self.sched.release_idle(due);
+            self.sched.note_idle(IdleOutcome::Deferred);
+            return;
+        }
+        // The image turned busy since the look: the gap is over, its decision with it.
+        if !self.sched.still_quiet(due.gap) {
+            return;
+        }
+        let sched = Arc::clone(&self.sched);
+        let interp: &mut Interpreter = self.interp;
+        let mut roots: [&mut dyn Roots; 1] = [interp];
+        // A wake queued, a sleep's deadline passed or a worker turned busy during the stop: a
+        // process waited (read inside the round).
+        let collected = self
+            .heap
+            .collect_idle(&mut roots, backstop, predicted, |_| {
+                sched.idle_waited(due.gap)
+            });
+        // Another worker's round came first: give up, the image has just stopped (nit 4).
+        let Some(collected) = collected else {
+            return;
+        };
+        self.sched.note_collected(self.heap.shared().collections());
+        if backstop {
+            self.sched.note_idle(IdleOutcome::Backstopped {
+                actual: collected.pause,
+                waited: collected.inside,
+            });
+        } else {
+            self.sched
+                .note_idle_pause(collected.pause, collected.live_words);
+            self.sched.note_idle(IdleOutcome::Collected {
+                predicted,
+                actual: collected.pause,
+                waited: collected.inside,
+            });
+        }
     }
 
     /// The scheduler.
@@ -733,7 +824,11 @@ impl<'vm> Executor<'vm> {
         // Region retirement (ADR-018 G.3): a batch when enough forgotten processes or reclaimed
         // actors are pending; a few relaxed loads otherwise.
         self.interp.retire_settled(false);
-        let Some(pid) = self.sched.pick(self.worker) else {
+        let picked = self.sched.pick(self.worker);
+        // ADR-032 E.10 (slice WS-K92): the idle trigger's quiet reads whether this worker found
+        // work — one relaxed load unless its state changed, nothing with the trigger off.
+        self.sched.note_pick(self.worker, picked.is_some());
+        let Some(pid) = picked else {
             if self.pool_worker {
                 self.idle_wait();
                 return Progress::Idle;

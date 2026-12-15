@@ -290,15 +290,16 @@ mod tests {
         // read). Slice WS-K76 (the size audit's F7, F17): `globalBoundClasses`, the classes bound
         // to their names in one pass, `linkedClassesByName` and `linkedClassNamed`, the linked
         // classes sorted by name, managed reads (transactional), each admitted inside a
-        // speculative attempt, the first with its `InAttempt` function. Slice WS-K89 (ADR-011's
-        // amendment): the six rows of a process's events — `sharedWatchCell`, `sharedUnwatchCell`,
-        // `processUnwatchAll`, `processEventCount`, `futureWatch` (process state) and
-        // `processAwaitEvent` (a suspension) —, every one forbidden.
+        // speculative attempt, the first with its `InAttempt` function. Slice WS-K92 (ADR-032
+        // E.10): `idleTriggerStats`, the idle trigger's counts, a diagnostic. Slice WS-K89
+        // (ADR-011's amendment): the six rows of a process's events — `sharedWatchCell`,
+        // `sharedUnwatchCell`, `processUnwatchAll`, `processEventCount`, `futureWatch` (process
+        // state) and `processAwaitEvent` (a suspension) —, every one forbidden.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 301);
+        assert_eq!(entries.len(), 302);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -306,7 +307,7 @@ mod tests {
         assert_eq!(
             classes,
             BTreeMap::from([
-                ("diagnostic", 42),
+                ("diagnostic", 43),
                 ("forbidden", 94),
                 ("transactional", 165),
             ])

@@ -677,6 +677,10 @@ pub struct Body {
     /// read-only body that is told it writes opens the project's journal, then the host's floor;
     /// one told of a new writer names it.
     pub floor: crate::takeover::FloorFeed,
+    /// The supervisor's word on the client's requests the image owes an answer (ADR-032 E.10;
+    /// slice WS-K92): handed to the scheduler between two slices, the idle trigger's "request in
+    /// progress". None owed without a supervisor.
+    pub requests: Arc<std::sync::atomic::AtomicUsize>,
     /// The runtime flags.
     pub runtime: RuntimeOptions,
     /// Under a supervisor, after a restart: why the image restarted, the host's word `restarted`
@@ -995,6 +999,7 @@ fn child(args: &McpArgs) -> ExitCode {
             notices: args.notices.clone(),
             read_only,
             floor: crate::takeover::FloorFeed::default(),
+            requests: Arc::default(),
             runtime: args.runtime.clone(),
             restarted: crate::supervisor::restarted_word(start),
         })
@@ -1718,9 +1723,11 @@ fn serve_body(
         return Ok(Service::Exit(stopped_before_serving(ended)));
     }
     progress.enter(Phase::Loading);
-    // Sleeps in real time (ADR-011 notes "WS-K3"), as under `serve`.
+    // Sleeps in real time (ADR-011 notes "WS-K3"), as under `serve`, and the idle trigger on by
+    // default (ADR-032 E.10; slice WS-K92).
     let options = RuntimeOptions {
         clock: Clock::Monotonic,
+        idle_default: true,
         ..config.runtime.clone()
     };
     let mut session =
@@ -1896,6 +1903,11 @@ fn serve_body(
             Some((_, deadline)) => deadline.min(now + SLICE),
             None => now + SLICE,
         };
+        // ADR-032 E.10 (slice WS-K92): the supervisor's word on the requests in progress, the
+        // idle trigger's, between two slices.
+        session
+            .sched
+            .set_requests_in_progress(config.requests.load(std::sync::atomic::Ordering::Acquire));
         let outcome = session.run(pid, None, Some(until));
         progress.slice_ended(session.heap.collections());
         // ADR-035 K.7 (slice WS-MV10): the supervisor's word on the floor, between two slices.
