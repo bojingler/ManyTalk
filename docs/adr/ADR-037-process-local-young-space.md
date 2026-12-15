@@ -1,11 +1,11 @@
 # ADR-037: A process-local young space: ADR-030's level one revisited on today's heap — one local space per allocation domain, an escape test at the store site, escapes in place, non-moving local collections, every global stop taking the local spaces
 
 Status: **Proposed** (draft of 2026-12-15; the administrator's decision D191, "Yes, please start
-M3."). Written by slice WS-Y0, round GC0's design round; documents only, no code changed. This
-draft is phase 1: the design's outline and the prototype's plan (J), sent to the administrator
-before the prototype is built. Phase 2 builds the prototype on a measuring branch that never
-merges and fills K with its readings and a recommendation. Nothing is built on main before the
-administrator's word on the design (D191).
+M3."). Written by slice WS-Y0, round GC0's design round; documents only, no code changed. Phase
+1 wrote the design's outline and the prototype's plan (J); phase 2 (the same day) built the
+prototype on the measuring branch ws-y0-proto, which never merges, and filled K with its readings
+and a recommendation. Nothing is built on main before the administrator's word on the design
+(D191).
 Date: 2026-12-15
 Spec: §1.3, §2.2, §3.3, §4.10, §6.8, §6.9, §7, §15, §16.7, §17, §22 to §26, §27.6.8, §28.3, §28.5,
 §29, §29.1, §34.4. ADR-002, -005, -011 (WS-K91's amendment), -015, -018, -019, -020, -022, -023,
@@ -361,12 +361,22 @@ whole (J.3).
 | An ID, a value's completion | the object escapes (C.4) |
 | Reflection across processes | the target domain freezes (C.4) |
 | A process's end | its result escapes; its LX chunks become F (C.4) |
+| *Found by phase 2's I1 checker* (K.2), each closed on ws-y0-proto: | |
+| An actor's message at `accept_message` (its three sites) | escapes at the accept |
+| An actor's record: its reference, name, behaviour, reporter and environment (`accept_actor`, the init turn's behaviour, `declareEnvironment:`) | each escapes before the ledger holds it |
+| A structured scope's record (`accept_scope`): its callable, receiver, inputs, bindings and minimal failures | each escapes when the record is accepted |
+| A new process's roots (the structured spawn, `spawn_invocation`, the host's spawn) | escape before it is scheduled |
+| A process's remains: its result and its exceptions, `TestSkipped` held by the world and a parked process | escape at the process's true end (its settlement), not at its `Done` step |
+| `basicResize`'s object | escapes (the world table names it) |
+| A structured invocation's process (ADR-018 G.4) | allocates global: a parked invocation held a plain `BlockClosure` and `Context` |
+| A primitive whose effect category is not Pure, ImmutableRead, ManagedReadWrite or Unclassified | allocates global while it runs (B.2's audit not yet done; K.1) |
 
 ### H. Interactions
 
 - **Transactions and Level 0** (ADR-019, -020, -022, -028): the domain freezes at an attempt's
-  entry (`atomicRun` unaudited, D.2's default; E.5 weighs collecting at the attempt's end instead), the attempt's chunks are labelled in the
-  semispace as today, and local allocation resumes after its commit or abort. Level 0's shells
+  entry (`atomicRun` unaudited, D.2's default; E.5 weighs collecting at the attempt's end
+  instead), the attempt's chunks are labelled in the semispace as today, and local allocation
+  resumes after its commit or abort. Level 0's shells
   allocate attempt-labelled; a domain with live Level 0 slots or an open chain allocates global.
   The prototype refuses `--level0` with the local space, as ADR-030 H.3 did before its R3.
 - **The JIT** (ADR-036): `emit_ref_store` emits C.3's predicate and branches to `miss` on its
@@ -494,7 +504,182 @@ and the default and the executors that engage the space (questions 3 and 4 below
 
 ### K. The readings and the recommendation
 
-*Filled by phase 2.*
+Phase 2, 2026-12-15, on the measuring branch ws-y0-proto (never merged): the feature
+`local-space` (macOS), the knob `MANYTALK_LOCAL=off|test|addr|on` with `MANYTALK_LOCAL_BUDGET`
+(KiB), `MANYTALK_LOCAL_ATTEMPT=collect|persist|inplace` and `MANYTALK_LOCAL_FOOTPRINT`
+(budgets); the checkers `MANYTALK_LOCAL_VERIFY` (I1 and the hole check) and
+`MANYTALK_LOCAL_POISON`; the counts `MANYTALK_LOCAL_REPORT` and `MANYTALK_LOCAL_LOG`. The commits
+named: 7bbd7ea4 (the first whole form), b39c1640 (HA's and HB's arms), 8d5da9d9 (the bitmaps),
+027d9d58 (HC's arms). Untimed figures come from builds under `nice` with the machine busy; the
+timed ones from three holds (K.5; `crates/mt-conformance/benches/RESULTS.md`, "WS-Y0").
+
+**K.1 What was built, and where it departs from J.1.**
+
+- *Departure (1): local chunks inside the active semispace*, not A's space 3. A chunk is carved
+  off the semispace's bump pointer, granule-aligned (4 KiB) with a granule of padding, its words
+  credited to the threshold at the carve and debited when they turn global; a table of one u32 a
+  granule names the domain (0: global), bit 31 marking a chunk that holds an escaped object. The
+  test reads the value's granule entry, a load, where A.4 compares the value's address with
+  space 3's range. *Its cost*, read in HB (the JIT): the table's load against A.4's address test
+  (the `addr` configuration, nothing local) is 0 to 0.75 ns a compiled store (storeRef: test +1.75
+  ns at both layouts, addr +1.75 and +1.0); under the interpreter the two are equal within the
+  noise (HA). *What the separate space would have bought*: that 0 to 0.75 ns; chunks carved back
+  to back without a padding granule; no credit and debit against the global threshold, so the heap
+  rule and E.10's idle trigger read global words by construction — the credit is what K.4's
+  footprint finding is about —; compaction (ADR-034) composing without the prototype's clearing
+  after a slide; a reservation of its own, sized by domains × budget. *What it would cost*: that
+  reservation and its address test on Windows (J.6), and at every stop (E.3 (a)) a copy out of
+  space 3 instead of a flip that takes the chunks with the semispace. The prototype chose the
+  semispace to build faster, not on a finding.
+- *Departure (2): "in doubt, global" by effect category*, in place of B.2's audit: a primitive
+  whose category is not Pure, ImmutableRead, ManagedReadWrite or Unclassified allocates global
+  while it runs. The words it leaves global (the suite at 1 MiB): 1.25 M of 179.5 M, 0.70 %
+  (diagnostics 0.75 M, authority 0.23 M, process state 0.13 M, independent creation 0.11 M,
+  suspension 19 K, reflective modification 14 K, external 75); the recorded MCP session 0.25 %;
+  the heavy session 12.8 K words.
+- *A domain's key* is a key of its process, reset when a process is re-armed, not its pid: pids
+  are reused, and a domain keyed by pid was ended by a later process's end. A domain ends where
+  its process is done (its settlement), not at its `Done` step, after which a future's
+  settlement runs on.
+- *The attempt's entry* (D.3, E.5): the flag "nothing local since the last freeze" is kept in the
+  domain across attaches and set by a global stop, and the entry's collection marks the survivors
+  global in place (persist + collect). Until b39c1640 the flag was lost at every attach: 32 742 of
+  the suite's 33 653 local collections were entry collections, 29 308 of them marking nothing.
+  `inplace` (no collection, the chunks frozen whole) took the suite's local collections from 303
+  to 87 ms but turned 9.26 M words global (0.22 M with collect) and added 3 threshold stops; E.5's
+  T-local was parked by the administrator (D192).
+- *The line map* (D.2): per-chunk pinned-line bitmaps kept by the escape walk (8d5da9d9). Until
+  then a collection re-read every escaped range of its domain, up to its list's 65 536, about 0.5
+  ms a collection in a big evaluation, whether per chunk or from one sorted list (b39c1640). With
+  no list to overflow, D.3's whole freeze follows when the domain's pinned words pass the bound.
+- *The footprint bound* (027d9d58): D.3's whole freeze also when a domain's chunk words pass 8
+  budgets after a collection (K.4); the number is a knob for the build to tune, not a finding.
+- Not built, as J.6 planned: space 3's own reservation, compaction with local chunks (the
+  prototype clears the granule table after a slide), Level 0 with the local space (no domain
+  is attached under `--level0`), weak objects and ephemerons local, E.3 (a').
+
+**K.2 Correctness.**
+
+- The image suite (2 319 passed, 135 skipped) is identical to the base build's under
+  `--reference`, `--parallel --jit off` and `--parallel --jit on`, at 256 KiB, 1 MiB and 4 MiB, at
+  every commit above.
+- Stress (64 KiB, poisoned recycled lines, the I1 checker at every local collection and every
+  domain's end, the hole check from b39c1640 on): no violation in 19 runs of the suite over the
+  three executors (7bbd7ea4 6, b39c1640 3, 8d5da9d9 5, 027d9d58 5), nor in check.sh's JIT soak
+  selection over seeds 1 to 20 (1 068 tests, `--parallel`, the JIT on and off; 8d5da9d9 and
+  027d9d58).
+- One MCP test (`testTheSeamHasNoSecondPath`) timed out at 10 s in 3 of 4 parallel stress runs on
+  7bbd7ea4 and passed alone 4 of 4 under the same settings: the roadmap's "tests under load".
+- Determinism (ADR-032 C.3): a deterministic doit run twice under the reference executor gives
+  the same 1 415 local collections (survivors, live words, chunks, words since) and the same
+  global stops. The whole suite is no such test: the base build's own runs differ in 95 of 223
+  stops' copied words.
+- *The I1 checker's findings* are G's added rows; two bugs came with them: the pid as a domain's
+  key, and a domain ending at `Done`.
+- *The latent pinning bug and the hole check.* Reviewing the line map (b39c1640) found that a
+  range of escaped objects joined across two adjacent chunks pinned the first chunk's lines only.
+  It cannot happen in the prototype: every chunk is carved with a granule of padding, so no two
+  chunks touch (300 000 small arrays escaping one by one, the trigger, give no failure under the
+  old map). That is why neither the I1 checker, which reads references and not lines, nor the
+  poisoning saw it; a space carving its chunks back to back would meet it. The hole check, under
+  `MANYTALK_LOCAL_VERIFY` at every local collection and independent of the map's code, fails when
+  any word of a survivor, an escaped object or an inherited pin lies in a hole the collection hands
+  to the allocator.
+
+**K.3 The four questions.**
+
+- *E.1 Copy or mark at the live bound: mark.* The heavy session's 557 bound freezes (7bbd7ea4)
+  turned 278 M words (2.2 GB) global in place, none copied. WS-GC3's census model, given the
+  prototype's 8 KiB size cut (`MANYTALK_M3_SIZE_CUT=1024`, the same six evaluations, order and 1
+  GB), gives per big evaluation 0 global stops and 0 hiccups, 347 local collections — the
+  prototype's 4 515 / 13 exactly —, 4.43 M escaped words (4.51 M without the cut) and nothing
+  frozen; the build reproduces the model without the cut (4 611 local collections, 31.9 ms, 4.42
+  M, 1.88 M frozen, against WS-GC3's 4 897, 29.9 ms, 4.51 M, 1.80 M). The size cut is not what
+  separated prototype and model; large local objects are not the build's main question.
+- *E.2 Which sites go local*: every allocation of the attached process under its own tag outside
+  attempts, but objects above 1 024 words, a structured invocation's, leases', weak objects and
+  the excluded classes. The words each rule leaves global (the suite at 1 MiB, 179.5 M words):
+  the size cut 3.3 % (1 988 objects), attempts 1.8 %, invocations 1.3 %, the effect rule 0.70 %,
+  another tag 0.48 %, no domain attached 0.13 %, leases 0.05 %; local 92.2 %. The data-building
+  session's 289 M words left global are the size cut's (639 objects of about 3.6 MB: the
+  dictionary's growing arrays and the queries' collected values).
+- *E.3 A requested collection takes the local spaces (a)*: the suite's about 150 requested stops
+  stay, 63 against 69 ms (untimed); every stop took the local chunks (the suite's 173 stops 14.2
+  M chunk words, 82 K a stop). The escapes (a') would have saved after a stop were not counted.
+- *E.4 A local collection's fixed cost*: untimed on 8d5da9d9, p50 1.6 µs, an empty collection
+  about 1.2 µs, p99 0.17 ms; the suite's 4 328 collections 50 ms in all (7bbd7ea4: 33 653
+  collections, 289 ms). HB's suite, which would have timed it, did not fit (K.5).
+
+**K.4 The workloads, untimed** (base against M3 at 1 MiB; each replay pair run side by side, so
+latency is not compared).
+
+- The suite: threshold stops 67 to 5 (`--reference`), 65 to 6 (`--parallel` JIT off), 63 to 6
+  (JIT on); 7 with the footprint bound; the requested ones about 150 either way.
+- The recorded sequence (W1, the default heap): global stops 26 to 1 (25 idle stops to none: E.10
+  counts global words), in-request 1.67 to 0 per 1 000; 136 local collections, 0.022 ms a request
+  (8d5da9d9), p99 0.32 ms, longest 0.41 ms. At 1 GB: 8 to 6 stops, none inside requests either way.
+- The heavy session (W2): read with its setup (the ballast's 14 evaluations and the driver's three
+  requested collections), 200 to 145 in-request stops per 1 000; the replay phase alone, 100 to 0,
+  and hiccups over 50 ms in 3 of 13 big evaluations to none. The first reading counted requests
+  the workload does not make; the report reads the replay phase alone since. Local pauses per big
+  evaluation: 94 ms (7bbd7ea4), 175 ms (b39c1640), 16.2 ms (8d5da9d9), 10.1 ms with the footprint
+  bound (longest 0.07 ms); WS-GC3's model with the cut 7.1 ms. 14.1 M escapes, about 41 ns a walk.
+- The data-building session (W3): in-request stops 67 to 47 per 1 000 with the footprint bound
+  (027d9d58), local 0.20 ms a request, longest 0.3 ms. Without the bound (8d5da9d9) the reading was
+  33 — biased: the domain's sparse pins kept up to 17.3 M words of chunks (135 budgets), credited
+  to the threshold at the carve and hidden from the heap rule while they lasted. WS-GC3's model
+  read 250 to 13 on a larger run of its own, not this one.
+- *A domain's footprint needs a bound of its own.* D.3 bounds pinned words, not chunk words; with
+  8 budgets the largest domains held 1.2 M words (W2, W3) instead of 3.6 M and 17.3 M. A build may
+  instead debit a chunk's pinned lines as they are pinned; with A's separate space the question is
+  the reservation's.
+
+**K.5 The timed readings** (the release machine; the rule fixed first and accepted by the
+integrator at 12:47; arms from `git archive`s at L0 and L1; RESULTS.md has the builds, the times
+and every ratio).
+
+- *HA, the interpreter* (MEASURING 19:45:07–19:58:46 under D150's form, the floor coming after
+  macOS's media analysis; the store rows first by a change made mid-hold for the time left,
+  recorded with the hold): storeRef, test against base +2.3 ns a store (1.010 at both layouts),
+  addr the same, M3 1.010 and 1.021, every range overlapping base's; storeOld within 1.5 %; object
+  and Array under M3 1.044 / 1.028 and 1.039 / 1.027 (Array apart at both layouts, above 1.03 at
+  L0 alone); garbage under M3 0.71 / 0.70. Not measured: Plain, loop, send, SmallInteger, Float,
+  ifNotNil, the suite.
+- *HB, the JIT* (`run --workers 1 --jit on`; MEASURING 20:47:39–21:13:42 under D150's form): the
+  test +1.75 ns a store on storeRef (1.028 at both layouts, ranges apart), storeOld +2.0 / +1.5 ns;
+  addr +1.75 / +1.0 ns; M3 storeRef 1.032 at both layouts, ranges apart — **the escape test's
+  price under the rule: about 2 ns a compiled store**; M3 object 1.079 / 1.062 and Array 1.073 /
+  1.053, apart — the price of the route and the local collections in allocation-heavy compiled
+  code, 6 to 8 %; garbage 0.62 / 0.62; Plain, loop, send and SmallInteger within ±4 %, overlapping.
+  Not measured: Float, ifNotNil, the suite.
+- *HC, the heavy 1 GB session* (MEASURING 21:32:22–22:07:38 under D55's floor; 027d9d58's
+  gc-timeline builds at L0; medians of five): in-request global stops 100 to 0 per 1 000;
+  **hiccups over 50 ms inside requests, 3 a run (15 in 15 runs, 23 % of the big evaluations), to
+  none in any run**; local pauses 3.98 ms a request, p99 0.044 ms, longest 0.06 ms; the longest
+  global stop 99 to 67 ms, outside requests; the requests' latency p50 19.3 against 19.5 ms, p95
+  10.60 against 11.17 s (+5.4 %), their sum 50.2 against 52.5 s (+4.6 %): the big evaluations pay
+  about 5 % for their escapes and the route.
+- In every hold `pmset -g log` showed no sleep or wake in the lock's window, the machine on AC.
+
+**K.6 The recommendation.**
+
+*Build M3*, ADR-030 D's level one in this ADR's form, with phase 2's amendments: the domain keyed
+by its process and ended at its settlement; persist + collect at an attempt's entry (E.5 parked,
+D192); per-chunk pinned-line bitmaps; a footprint bound beside D.3's (a knob, its number the
+build's); G's added escapes; the I1 checker and the hole check in the heap verifier; and A's
+separate space 3 rather than the prototype's chunks in the semispace — its test saves 0 to 0.75 ns
+a compiled store, which alone would not decide it, but it keeps the global heap's words honest by
+construction where the semispace needed a credit and a debit, and K.4's footprint bias came from
+exactly that. What it buys, measured: the heavy session's hiccups over 50 ms from 23 % of its big
+evaluations to none, with local pauses under 0.1 ms; global stops inside the recorded sequence's
+requests from 1.7 per 1 000 to none, and its idle stops from 25 to 1; the suite's threshold stops
+from 67 to 5–7. What it costs: about 2 ns a compiled store (3 % of a store-bound loop) and 1 %
+under the interpreter; 6 to 8 % on allocation-heavy compiled code and 3 to 4 % interpreted; about
+5 % on a big evaluation's latency; garbage-heavy code runs 30 to 38 % faster. Before the build:
+B.2's audit of the hot primitives (the effect rule leaves 0.7 % global and is a stopgap), the
+holds' unmeasured rows (rebooked by the integrator), and, if wanted, J.4's hour on x86-64. The
+not-engaged form (F.3): `test` is the predicate with nothing local, +1.75 ns a compiled store,
+the price of a build that keeps the test where the space is off.
 
 ## Consequences
 

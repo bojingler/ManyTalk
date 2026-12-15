@@ -55450,6 +55450,143 @@ of 134 million words in 91.6 ms, no process waiting.
 Records: the slice's scratch, `runs/r1-*`, `runs/r2-*` (each run's timeline, `gc-log`, requests),
 `r1-report.md`, `r2-report.md`, `matrix-seq3.md`, `matrix-mixes3.md`.
 
+## WS-Y0: a process-local young space, the prototype's holds (ws-y0-proto b39c1640 and 027d9d58)
+
+ADR-037's phase 2 (the administrator's decision D191): a prototype of a process-local young space
+on the measuring branch ws-y0-proto, never merged. Four configurations of one build (the feature
+`local-space`) and the default build: **base** (the default build), **test**
+(`MANYTALK_LOCAL=test`: the escape test's predicate at every store, nothing local), **addr**
+(`MANYTALK_LOCAL=addr`: ADR-037 A.4's address form of the value test, nothing local: what a
+separate space's test costs against `test`'s granule-table load), **m3** (`MANYTALK_LOCAL=on`,
+`MANYTALK_LOCAL_BUDGET=1024`: the whole design at 1 MiB), on the release machine at L0 and L1.
+ADR-037 K holds the untimed counts and the reading of these numbers.
+
+**Fixed before any number** (the slice's rule, sent to the integrator and accepted on 2026-12-15
+at 12:47; changes on the integrator's word recorded with their times):
+- *The arms.* Each a `git archive` of ws-y0-proto built `cargo build --release -p manytalk` in a
+  tree of its own (`--features local-space` for test, addr and m3; `gc-timeline` added for HC),
+  at L0 and L1 (L1: `RUSTFLAGS=-C metadata=placement-1`), each tree building its own image
+  (byte-equal across all arms); every command without other `MANYTALK_*` variables. The commit
+  moved from 7bbd7ea4 to b39c1640 at 13:17 (its attempt flag kept across attaches, the default
+  since), HC's two arms to 8d5da9d9 at 13:28 and to 027d9d58 at 14:41 (pinned-line bitmaps; the
+  footprint bound), each after its stress runs passed.
+- *The rows.* HA: `platform_costs`' nine `interp` rows verbatim and two store rows (`storeRef`:
+  4 000 000 stores of a local `Message` into a local Array; `storeOld`: the same with a class),
+  `manytalk run --reference --eval`, the doit's own milliseconds, base/test/addr/m3 × L0/L1; then
+  the image suite's wall under `--reference`, base/m3 × L0/L1. HB: the same rows under
+  `manytalk run --workers 1 --jit on`, then the suite under `--parallel --jit on`. HC: WS-GC1's
+  heavy 1 GB session (`tools/mcp_replay.py --mix evalbig`, 30 requests, seed 41, log-normal gaps
+  of median 2.99 s and sigma 0.72, a 1 024 MiB ballast, `--workers 4 --jit on`), base and m3 on
+  the gc-timeline arms at L0, read on the replay phase's requests.
+- *The form.* WS-K90's driver adapted (the slice's own, outside the repository): D164 (8) — D55's
+  floor first, D150's 10 % form after 30 minutes of waiting in the slot —, MEASURING and HOLD with
+  O_EXCL, a floor of ten readings, a settle guard before every command and a reading after it, a run
+  read at the rule's limit or more marked and run once more, the second used; a warm-up of every
+  configuration, then five rounds, rotated and reversed every other; at most 60 minutes and the
+  slot's deadline, a command that does not fit recorded as deferred; the driver under `caffeinate
+  -i`, on AC with the lid open, `pmset -g log` read for sleeps in each lock's window.
+- *The decision.* Per row and layout the ratio of medians to base. A row whose test/base or
+  m3/base lies above 1.03 at both layouts with ranges that do not overlap is reported as the
+  escape test's or the design's price (not a regression); at one layout only, a layout swing
+  (D75); HC's hiccups over 50 ms inside requests are the headline.
+
+**The builds** (SHA-256 of the binary; in every arm the image
+`e8ccc0af94da1209ff886ff6d835c460e3bbba8217b6c2658ec8d83a63bbd298`):
+
+| arm | commit | features | binary |
+|---|---|---|---|
+| base-L0 | b39c1640 | – | `b76cfd887d8faacf79d5d78b8a26ac4c6fbc5b7b5571afd46779c36a1e3537af` |
+| base-L1 | b39c1640 | – | `8e5da6031e673ad32b5094d6738ff115a7e33554581bd8d45de96823cd51fcd7` |
+| loc-L0 | b39c1640 | local-space | `dae04201934939d3e83204c5c640f36b1d7caf4acc63f8c2b648ba3524b13e82` |
+| loc-L1 | b39c1640 | local-space | `1d90395d4e4ff0ff11d712df4384ebc3ca610c978e7776359f2214709a744f42` |
+| base-tl-L0 | 027d9d58 | gc-timeline | `237d47f3bdcabad3eccc391552f9a345d828e19f0403e31828817900cfcc4c6d` |
+| loc-tl-L0 | 027d9d58 | local-space,gc-timeline | `5b5ed49674540f526b69daf50136524011ff05af8614febf5a13f06a26097005` |
+
+(HC's tl arms before the last change, 8d5da9d9: base-tl
+`237d47f3bdcabad3…`, byte-equal to 027d9d58's, loc-tl `cf70b05c5f348e35…`.)
+
+**The holds** (2026-12-15; the Mac slept 17:35–18:48 during the administrator's move, before
+the slots):
+- *HA*, slot 19:00: macOS's media analysis (`mediaanalysisd` at about 290 %) kept the machine at
+  about 24 % until 19:29; MEASURING 19:33:05–19:36:17 under D150's form (floor median 4.88 %);
+  the driver stopped at 19:36:14 to put the store rows first — the rule's order was loop, send,
+  SmallInteger, Float, object, Array, garbage, Plain, ifNotNil, storeRef, storeOld; the new one
+  storeRef, storeOld, object, Array, garbage, Plain, loop, send, SmallInteger, Float, ifNotNil —
+  for the time left (about 5.3 s a run with its readings), after only the loop row's warm-up and
+  three rounds had been seen, not from any result (those runs kept apart, never pooled); two more
+  restarts without a lock, for the driver (a schedule line of another day read as a slot; its
+  30-minute clock counted from the slot's start, 19:00, as D164 (8) has it); MEASURING
+  19:45:07–19:58:46 under D150's form (floor median 4.98 %), 40 runs marked and rerun. Measured:
+  storeRef, storeOld, object, Array, garbage (3–4 rounds). Not measured: Plain, loop, send,
+  SmallInteger, Float, ifNotNil and the suite.
+- *HB*, slot 20:15: floor readings 5.0–14.6 % (Little Snitch, kernel_task, top, macmon and an
+  idle MCP image); the driver restarted at 20:34 at nice 0 (it had been started at nice 5);
+  MEASURING 20:47:39–21:13:42 under D150's form (floor median 4.56 %); `mediaanalysisd` back at
+  20:59:36, one failed settle guard at 21:00:37; 109 runs marked and rerun. Measured: storeRef,
+  storeOld, object, Array, garbage, Plain, loop, send, SmallInteger. Not measured: Float,
+  ifNotNil and the suite.
+- *HC*, slot 21:30 (the administrator's grant of 20:57 for tonight, D150's form after 5 minutes,
+  not needed): D55's floor met at 21:32:22 after 141 s (median 2.66 %), MEASURING
+  21:32:22–22:07:38, nothing marked, nothing deferred.
+- In each window `pmset -g log` showed no Sleep, DarkWake or Wake; the machine on AC throughout.
+
+**HA, the interpreter** (`manytalk run --reference`; the doit's ms, the median of the rounds with
+min–max, the ratio to base):
+
+| row | layout | base | test | addr | m3 |
+|---|---|---:|---:|---:|---:|
+| storeRef | L0 | 863 (853–880) | 872 (865–881) 1.010 | 874 (868–879) 1.013 | 872 (869–924) 1.010 |
+| storeRef | L1 | 858 (851–869) | 867 (866–878) 1.010 | 870 (860–879) 1.014 | 876 (869–882) 1.021 |
+| storeOld | L0 | 873 (862–885) | 875 (870–881) 1.002 | 875 (863–882) 1.002 | 873 (869–889) 1.000 |
+| storeOld | L1 | 861 (852–880) | 873 (864–889) 1.014 | 865 (861–877) 1.005 | 874 (868–881) 1.015 |
+| object | L0 | 250 (248–255) | 252 (250–253) 1.008 | 250 (250–254) 1.000 | 261 (257–341) 1.044 apart |
+| object | L1 | 250 (248–259) | 252 (252–254) 1.008 | 254 (251–259) 1.016 | 257 (255–264) 1.028 |
+| Array | L0 | 409 (405–413) | 414 (411–420) 1.012 | 410 (409–415) 1.002 | 425 (422–427) 1.039 apart |
+| Array | L1 | 408 (407–410) | 416 (408–419) 1.020 | 415 (412–421) 1.017 apart | 419 (414–425) 1.027 apart |
+| garbage (4 rounds) | L0 | 67.5 (67–69) | 68 (68–69) 1.007 | 69 (69–70) 1.022 | 48 (48–48) 0.711 apart |
+| garbage (3 rounds) | L1 | 69 (67–69) | 69 (68–73) 1.000 | 69 (67–73) 1.000 | 48 (48–48) 0.696 apart |
+
+**HB, the JIT** (`manytalk run --workers 1 --jit on`; the same form):
+
+| row | layout | base | test | addr | m3 |
+|---|---|---:|---:|---:|---:|
+| storeRef | L0 | 248 (246–251) | 255 (253–255) 1.028 apart | 255 (252–257) 1.028 apart | 256 (252–256) 1.032 apart |
+| storeRef | L1 | 248 (248–250) | 255 (252–256) 1.028 apart | 252 (251–255) 1.016 apart | 256 (254–270) 1.032 apart |
+| storeOld | L0 | 249 (244–251) | 257 (255–259) 1.032 apart | 254 (251–254) 1.020 | 255 (252–257) 1.024 apart |
+| storeOld | L1 | 249 (246–252) | 255 (254–255) 1.024 apart | 254 (251–255) 1.020 | 254 (254–258) 1.020 apart |
+| object | L0 | 127 (126–128) | 130 (130–131) 1.024 apart | 131 (130–133) 1.031 apart | 137 (135–139) 1.079 apart |
+| object | L1 | 128 (125–129) | 131 (130–133) 1.023 apart | 131 (129–131) 1.023 | 136 (134–138) 1.062 apart |
+| Array | L0 | 151 (150–152) | 154 (153–154) 1.020 apart | 153 (153–155) 1.013 apart | 162 (160–163) 1.073 apart |
+| Array | L1 | 152 (150–152) | 154 (153–155) 1.013 apart | 155 (154–157) 1.020 apart | 160 (158–161) 1.053 apart |
+| garbage | L0 | 58 (57–59) | 58 (58–59) 1.000 | 58 (57–59) 1.000 | 36 (35–36) 0.621 apart |
+| garbage | L1 | 58 (57–59) | 59 (58–59) 1.017 | 58 (57–59) 1.000 | 36 (35–37) 0.621 apart |
+| Plain | L0 | 553 (549–557) | 555 (551–562) 1.004 | 554 (553–555) 1.002 | 554 (550–557) 1.002 |
+| Plain | L1 | 554 (550–559) | 552 (551–553) 0.996 | 555 (555–559) 1.002 | 552 (549–555) 0.996 |
+| loop | L0 | 25 (24–25) | 24 (24–24) 0.960 | 24 (24–25) 0.960 | 24 (24–25) 0.960 |
+| loop | L1 | 24 (24–24) | 25 (24–25) 1.042 | 24 (24–24) 1.000 | 24 (24–25) 1.000 |
+| send | L0 | 36 (35–37) | 35 (35–36) 0.972 | 35 (34–37) 0.972 | 35 (35–36) 0.972 |
+| send | L1 | 36 (35–36) | 35 (34–36) 0.972 | 35 (35–36) 0.972 | 35 (35–36) 0.972 |
+| SmallInteger | L0 | 33 (32–33) | 33 (32–33) 1.000 | 32 (32–34) 0.970 | 32 (32–33) 0.970 |
+| SmallInteger | L1 | 32 (31–33) | 33 (32–33) 1.031 | 32 (32–32) 1.000 | 32 (31–33) 1.000 |
+
+**HC, the heavy 1 GB session** (the replay phase's 30 requests, 13 of them big evaluations;
+medians of five runs a configuration):
+
+| | base | m3 |
+|---|---|---|
+| global stops inside requests, per 1 000 | 100 (3 of 30, in every run) | 0 (in every run) |
+| hiccups over 50 ms inside requests | 3 a run (15 in 15 runs: 23 % of the big evaluations) | 0 |
+| longest global stop | 99 ms | 67 ms (outside requests) |
+| local pauses a request; p99; longest | – | 3.98 ms; 0.044 ms; 0.06 ms |
+| request latency p50 / p95 / sum | 19.3 ms / 10.60 s / 50.2 s | 19.5 ms / 11.17 s / 52.5 s |
+
+*The rule's verdicts.* HA: no row above 1.03 at both layouts with ranges apart (object and Array
+under m3 above 1.03 at L0 alone, layout swings by the rule). HB: m3 on storeRef (1.032, 1.032)
+and on object (1.079, 1.062) and Array (1.073, 1.053), ranges apart — the design's price, about 2
+ns a compiled store and 6 to 8 % on allocation-heavy compiled code —; test on storeOld above 1.03
+at L0 alone. HC: the hiccups go from 23 % of the big evaluations to none; the big evaluations'
+latency rises about 5 %.
+
 ## Commands
 
 ```

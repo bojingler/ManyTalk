@@ -9,6 +9,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **ADR-037 (Proposed): a process-local young space, prototyped and measured** (slice WS-Y0, the
+  administrator's decision D191; documents only on main). ADR-030's level one revisited on
+  today's heap: one local space per process, an escape test at the store site with escapes in
+  place, non-moving local collections with line recycling, a live bound, every global stop taking
+  the local spaces. A prototype on a measuring branch that never merges answered its four
+  questions and was timed (`crates/mt-conformance/benches/RESULTS.md`, "WS-Y0"): on the heavy
+  1 GB MCP session the global stops over 50 ms inside requests went from 23 % of the big
+  evaluations to none, local pauses never above 0.06 ms, at about 2 ns a compiled store and 5 %
+  on a big evaluation's latency. E.5's alternative, collecting at an attempt's end, is parked
+  (D192). K recommends building it with phase 2's amendments; the administrator decides.
+
 - **The idle trigger: one collection when an image has been quiet** (slice WS-K92, round GC0's
   M1, the administrator's decision D189; ADR-032 E.10; `docs/cli.md`, "The idle trigger"). Once no
   worker has stepped a process, no process is runnable and no request is in progress for 0.5 s,
