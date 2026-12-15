@@ -146,3 +146,96 @@ TesseraSessionCloseTest >> testTheCallersCloseOnItsStatement [
 	self assert: signalled.
 	self assert: deployment outboxItems isEmpty
 ]
+
+{ #category : #helpers }
+TesseraSessionCloseTest >> coverage [
+	"The home's certified coverage and range closures (TesseraHome coverageReport; TM6's slice 6a)."
+	^ (deployment home request: #coverageReport) observation value
+]
+
+{ #category : #helpers }
+TesseraSessionCloseTest >> closedAtTheAuthority: aSession [
+	"aSession closed at the identity authority at its caller's request, answered with the authority's certification of it (type 2)."
+	^ (deployment authority request: #closeSession:requestedBy: with: aSession session with: aSession caller) observation value
+]
+
+{ #category : #tests }
+TesseraSessionCloseTest >> testACertificationOfOneSessionIsARangeOfOne [
+	"§1.5 L820 (TM6's slice 6a; v1.6 L2090 puts it in 0a): a certification of one session closes it as the range of one, and the home records [session, session] as certified coverage, one range closure holding the session alone."
+	| s closed report |
+	s := yves session.
+	closed := self close: (TesseraSessionClose session: s requester: xena caller statement: (self closedAtTheAuthority: yves)).
+	self assert: closed kind equals: #closed.
+	report := self coverage.
+	self assert: report first equals: { { s. s } }.
+	self assert: report last size equals: 1.
+	self assert: (report last first at: 1) equals: { { s. s } }.
+	self assert: (report last first at: 2) equals: closed revision
+]
+
+{ #category : #tests }
+TesseraSessionCloseTest >> testACertifiedRangeClosesSessionsTheHomeNeverSaw [
+	"§1.5 'Certified coverage' (TM6's slice 6a): the authority's certification of a range [low, high], presented by anyone with a close of one session of it, closes at the home every session of the range, those it never saw among them; a key of any of them that never ran answers ClosedSession, a completed one its exact result, and the range is the home's certified coverage."
+	| zara done low high range closed |
+	zara := deployment sessionFor: 'zara'.
+	done := self deliver: #submit: session: yves token: 'order-1'.
+	self assert: done isCommitted.
+	{ yves. xena. zara } do: [ :each | self closedAtTheAuthority: each ].
+	low := { yves session. xena session. zara session } inject: yves session into: [ :a :b | a min: b ].
+	high := { yves session. xena session. zara session } inject: yves session into: [ :a :b | a max: b ].
+	range := (deployment authority request: #certificationFrom:to: with: low with: high) observation value.
+	closed := self close: (TesseraSessionClose session: xena session requester: nil statement: range).
+	self assert: closed kind equals: #closed.
+	self assert: (self deliver: #lookUp: session: zara token: 'z-1') kind equals: #closedSession.
+	self assert: (self deliver: #submit: session: xena token: 'x-1') kind equals: #closedSession.
+	self assert: (self deliver: #submit: session: yves token: 'order-1') receipt equals: done receipt.
+	self assert: (self deliver: #lookUp: session: yves token: 'order-2') kind equals: #closedSession.
+	self assert: self coverage first equals: { { low. high } }
+]
+
+{ #category : #tests }
+TesseraSessionCloseTest >> testARangeLeavesAnEarlierClosureAndTheSameCertificationChangesNothing [
+	"§1.5 (TM6's slice 6a): a session the home closed earlier, here at its caller's request once the home recorded it, keeps its closure and its delay when a certified range that holds it closes the rest — the new range closure holds the others alone —; and the same certification presented again changes nothing (§7.3 'Present the same certification again')."
+	| first low high range closed revision |
+	self assert: (self deliver: #submit: session: yves token: 'order-1') isCommitted.
+	first := self close: (TesseraSessionClose session: yves session requester: yves caller statement: nil).
+	self assert: first kind equals: #closed.
+	{ yves. xena } do: [ :each | self closedAtTheAuthority: each ].
+	low := yves session min: xena session.
+	high := yves session max: xena session.
+	range := (deployment authority request: #certificationFrom:to: with: low with: high) observation value.
+	closed := self close: (TesseraSessionClose session: yves session requester: nil statement: range).
+	self assert: closed revision equals: first revision.
+	self assert: self coverage last size equals: 1.
+	self assert: (self coverage last first at: 1) equals: { { xena session. xena session } }.
+	revision := self revision.
+	self assert: (self close: (TesseraSessionClose session: xena session requester: nil statement: range)) kind equals: #closed.
+	self assert: self revision equals: revision
+]
+
+{ #category : #tests }
+TesseraSessionCloseTest >> testTheAuthorityCertifiesOnlyARangeOfClosedSessions [
+	"§1.5 L820, L3225 (TM6's slice 6a): the authority refuses to certify a range that holds a session still open, or an ID it has not issued; a range of closed sessions it certifies, a statement of type 3 naming it."
+	| range |
+	self closedAtTheAuthority: yves.
+	self should: [ (deployment authority request: #certificationFrom:to: with: (yves session min: xena session) with: (yves session max: xena session)) observation value ] raise: Error.
+	self should: [ (deployment authority request: #certificationFrom:to: with: yves session with: (yves session max: xena session) + 1) observation value ] raise: Error.
+	range := TesseraStatement fromSigned: (deployment authority request: #certificationFrom:to: with: yves session with: yves session) observation value.
+	self assert: range statementType equals: 3.
+	self assert: range body asArray equals: { yves session. yves session }
+]
+
+{ #category : #tests }
+TesseraSessionCloseTest >> testCoverageAndRangeClosuresSurviveARecoveryFromACheckpoint [
+	"§5.1 (TM6's slice 6a): the range closures and the certified coverage are applied state, in a checkpoint's content (positions 26 and 27): a replica recovered from the checkpoint holds the same, answers ClosedSession for a key of a session the range closed, and has the same state digest."
+	| low high range replica |
+	{ yves. xena } do: [ :each | self closedAtTheAuthority: each ].
+	low := yves session min: xena session.
+	high := yves session max: xena session.
+	range := (deployment authority request: #certificationFrom:to: with: low with: high) observation value.
+	self assert: (self close: (TesseraSessionClose session: xena session requester: nil statement: range)) kind equals: #closed.
+	replica := TesseraHome spawnWith: deployment configuration log: deployment log.
+	self assert: (replica request: #recoverFrom: with: (deployment home request: #checkpointBytes) observation value) observation value equals: self revision.
+	self assert: (replica request: #coverageReport) observation value equals: self coverage.
+	self assert: (replica request: #stateDigest) observation value equals: (deployment home request: #stateDigest) observation value
+]

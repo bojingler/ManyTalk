@@ -113,7 +113,8 @@ a log or a history knows them.
   transition; GEN 65 the home's opening; OBV 66 a logged observation; BLK 68 an allocation block;
   NOP 69; TCK 70 a tick; CKC 71 a checkpoint's content; CPT 72 a checkpoint cut; INC 73 an
   inclusion record; RET 74 a retirement; SCL 75 a session's close; SRT 76 a session's compaction;
-  RSV 79 a further range of the home's reservations (TM4's slice 4f5).
+  RSC 78 a certified range's close and coverage (TM6's slice 6a); RSV 79 a further range of the
+  home's reservations (TM4's slice 4f5).
 - **An entry** (`TesseraLogEntry`) is seven fields: group, term, index, home, type, payload,
   checksum. The types are §2.1's eighteen, then the port's: 19 AllocationBlock, 20
   AuthorityRecord, 21 RangeReservation.

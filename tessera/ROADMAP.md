@@ -154,8 +154,24 @@ batch reruns run in the model; the implementation keeps `maxBatch = 1`.
 
 ## TM6: Phase 0c
 
-- Certified coverage, retired ranges, horizons and pins.
-- The outbox lifecycle against the test journal and the test recipient.
+Reclamation at scale and the outbox (§7.1 L2036), claimed as Phase 0c's step (T61); `CodeControl`
+gets a milestone of its own after TM7. The administrator's decisions T61 to T64 set its scope: one
+run of each half across processes (T62), §7.6's outbox cases in the gate (T63), Appendix A's counts
+without a scaling clause scaled in the suites with one run at the profile's count (T64). Slices:
+
+- **6.0** main's batch with D190 merged.
+- **6a** runs and certified coverage (done 2026-12-15: `TesseraIdRuns`, RSC, the coverage of one
+  session that v1.6 puts in 0a; the authority certifies a range of closed sessions).
+- **6b** the authority's open and closed runs, expiry as its clock advances, its bound on open
+  sessions, the wire's records for a close and a certification.
+- **6c** a home asks the authority for certifications (at its interval, past its count, at a new
+  leader's readiness).
+- **6d** retired ranges, the horizon and pins; the session-retirement records and their bound.
+- **6e** the bound on open sessions at a home.
+- **6f** the history format's version 7 and its checker, written apart (T27).
+- **6g, 6h** the test journal and recipient, and the outbox lifecycle at the home.
+- **6i** the outbox quota across a group's homes; **6j** §7.6's outbox cases; **6k** the runs
+  across processes; **6l** the models; **6z** the close-out and the conformance report.
 
 ## TM7: the security layer
 

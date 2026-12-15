@@ -80,3 +80,9 @@ TesseraHomeEntries class >> publicationHome: aHome revision: aRevision [
 	"OBP [77, homeId, revision]: an observation of publication (§2.3, 'Observations of publication'; TM5's slice 5e1), a logged observation that records its revision alone (§2.1: 'An observation of publication records its revision alone'), which edition 16's OBS, of kinds 1 and 2, has no form for; log type strictObservation. The answers are read from the state at that revision, and whether an OID is spent is a function of the committed prefix through it (§1.1.1), so a checker holding the log finds them again; every replica applies it as one revision, and it takes the home's slot of serialized admission as a state-dependent entry."
 	^ { 77. aHome. aRevision }
 ]
+
+{ #category : #records }
+TesseraHomeEntries class >> rangeCloseHome: aHome low: aLow high: aHigh evidence: someBytes [
+	"RSC [78, homeId, low, high, evidence]: the SessionClose of a certified range and its coverage (§1.5, 'Monotonic IDs, retired ranges, and horizons', 'Certified coverage'; TM6's slice 6a), evidence H of the certification's signed bytes — a statement of type 3 naming [low, high], or one of type 2 naming one session, the range of one (§1.5: a certification of one session is a range of one, recorded as coverage in the same way). Log type sessionControl; it takes the slot of serialized admission. The port's own record (T17)."
+	^ { 78. aHome. aLow. aHigh. someBytes }
+]

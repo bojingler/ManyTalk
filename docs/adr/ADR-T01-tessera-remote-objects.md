@@ -4707,3 +4707,33 @@ delivery is answered by an evaluation made before it arrived. Not modelled: an a
 publication past its deadline and is staged again, home batches, the other query failures, lookups
 at the identity authority, deletion, the queue bound and other keys. Its questions on the text are
 findings 16 to 19.
+
+## Implementation notes of TM6 (Phase 0c; from 2026-12-15)
+
+The milestone's design is the TESSERA session's TM6 design note (2026-12-15), its questions answered
+by the administrator as recommended (T61 to T64: TM6 claims Phase 0c's step, `CodeControl` after
+TM7; one run of each half across processes; §7.6's outbox cases in TM6, in 0c's gate since v1.6's
+second draft; Appendix A's counts without a scaling clause scaled in the suites, with one run at the
+profile's count). Its six findings against the text are answered by v1.6's second draft (above).
+Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
+
+- **Slice 6a, runs and certified coverage** (§1.5, 'Monotonic IDs, retired ranges, and horizons',
+  'Certified coverage'; L820; 2026-12-15). Sets of session IDs are `TesseraIdRuns`: sorted,
+  disjoint, never touching runs, with union, intersection, difference and a binary search, checked
+  against sets of single IDs on 300 seeded rounds. A certification closes a range: one of type 3
+  names [low, high], one of type 2 the range of its one session (L820: a certification of one
+  session is a range of one, recorded as coverage in the same way; v1.6 L2090 puts that in 0a, which
+  the port's 0a lacked). The leader commits RSC [78, homeId, low, high, evidence] unless the
+  certified coverage holds the range already (the same certification again changes nothing);
+  applying it closes the sessions of the range that no closure or marker holds yet as one closure of
+  runs, `{ runs. revision. baseline }`, and joins the range to the coverage, both in the checkpoint
+  (CKC positions 26 and 27) and the state digest. A session closed before keeps its closure and its
+  delay. The INC that includes a range closure sets its baseline as it does a closure's. Every
+  reader of a session's closure asks `sessionClosureOf:`. Until retired ranges (6d), the sessions a
+  range closure closed compact one by one as a session closed alone does where the closure holds one
+  session or the home recorded the session; the others wait for 6d. SCL keeps kind 1, a caller's
+  close; its kind 2 is no longer written and still applies from older logs. The identity authority
+  certifies a range of closed sessions (`certificationFrom:to:`, type 3, fence [2, high]), refusing
+  one that holds an open session or an ID it has not issued (L3225) — the authority's side of 6b,
+  built here for the tests. The history format writes an RSC of one session as that session's close,
+  the record versions 2 to 6 know; an RSC of more sessions needs the format's version 7 (6f).

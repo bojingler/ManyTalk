@@ -9,6 +9,20 @@ and commands, the branch's hood items H1 to H14 —, which goes into ManyTalk's 
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
 
+## TM6 — Phase 0c, in progress (from 2026-12-15)
+
+Reclamation at scale and the outbox (TESSERA v1.6 §7.1, L2036), in the slices of TM6's design (the
+administrator's decisions T61 to T64; ROADMAP.md).
+
+- **Runs and certified coverage** (slice 6a; §1.5, L820): sets of session IDs kept as runs
+  (`TesseraIdRuns`, checked against single IDs on seeded rounds); a certification closes a range —
+  one of type 3 names it, one of type 2 is the range of its one session — as RSC [78, …], which
+  closes the range's sessions that are not closed yet, those the home never saw among them, as one
+  closure of runs, and records the range as the home's certified coverage, in the checkpoint and the
+  digest; the same certification again changes nothing, and a session closed before keeps its
+  closure. The identity authority certifies a range of closed sessions and refuses one that holds an
+  open session or an ID not issued. This builds the coverage of one session that v1.6 puts in 0a.
+
 ## Since TM5
 
 What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Left open by TM5'.

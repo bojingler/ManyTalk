@@ -272,7 +272,7 @@ TesseraHistoryWriter >> version: anInteger [
 
 { #category : #records }
 TesseraHistoryWriter >> recordOfVersion2: aPayload [
-	"Version 2's records of the entries version 1 did not know (record:). A retired key is named by its digest, H of its KEY's canonical bytes, as the RET names it, and by the key itself where a completion of the log holds it."
+	"Version 2's records of the entries version 1 did not know (record:). A retired key is named by its digest, H of its KEY's canonical bytes, as the RET names it, and by the key itself where a completion of the log holds it. A range's closure (RSC, 78; TM6's slice 6a) of one session, which a certification of that session commits, is written as that session's close, the record versions 2 to 6 know; a range of more sessions has no record before the format's version 7 (TM6's later slices)."
 	| code |
 	code := aPayload first.
 	code = 70 ifTrue: [ ^ self object: { 'committed' -> (aPayload at: 3). 'reading' -> (aPayload at: 4) } ].
@@ -286,6 +286,7 @@ TesseraHistoryWriter >> recordOfVersion2: aPayload [
 				{ 'disposition' -> (each last = 1 ifTrue: [ 'wasCommitted' ] ifFalse: [ 'wasRejected' ]) }) ])) } ].
 	code = 75 ifTrue: [ ^ self object: { 'control' -> 'close'. 'session' -> (aPayload at: 3) } ].
 	code = 76 ifTrue: [ ^ self object: { 'control' -> 'compact'. 'session' -> (aPayload at: 3). 'disposition' -> ((aPayload at: 4) = 2 ifTrue: [ 'hadAdmissions' ] ifFalse: [ 'noAdmissions' ]) } ].
+	(code = 78 and: [ (aPayload at: 3) = (aPayload at: 4) ]) ifTrue: [ ^ self object: { 'control' -> 'close'. 'session' -> (aPayload at: 3) } ].
 	code = 79 ifTrue: [ ^ self object: { 'kind' -> ((aPayload at: 3) = 1 ifTrue: [ 'oids' ] ifFalse: [ 'effectIds' ]). 'number' -> (aPayload at: 5). 'range' -> (self value: { aPayload at: 6. aPayload at: 7 }) } ].
 	^ TesseraEncodingError new signal: 'no record of the history format for code ' , code printString
 ]

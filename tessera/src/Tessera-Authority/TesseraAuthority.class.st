@@ -594,3 +594,15 @@ TesseraAuthority >> rangeOfOid: anOid [
 		(range at: 1) = #oids and: [ (range at: 2) = home and: [ serial between: (range at: 4) and: (range at: 5) ] ] ] ifNone: [ ^ nil ].
 	^ { home. found at: 4. found at: 5 } asReadOnlyCopy
 ]
+
+{ #category : #sessions }
+TesseraAuthority >> certificationFrom: low to: high [
+	"My statement that every session of [low, high] is closed at the authority (type 3, R9.3: body [low, high], fence [2, high]; §1.5, 'Monotonic IDs, retired ranges, and horizons'; TM6's slice 6a). I certify a range only where every ID in it is a session I issued and closed: one not yet issued, or one still open, is refused (§1.5 L820; a certification of a range that contains an open session is a broken variant, L3225). It serves whoever presents it to a home, which closes on it the sessions of the range it has not closed and records the range as certified coverage."
+	self checkAvailable.
+	(low <= high and: [ low >= 1001 and: [ high < nextSession ] ]) ifFalse: [
+		^ TesseraAuthorityRefused new signal: 'the range ' , low printString , ' to ' , high printString , ' holds an ID not issued' ].
+	(low to: high) do: [ :each |
+		((sessions at: each ifAbsent: [ nil ]) ifNil: [ #open ] ifNotNil: [ :held | held at: 2 ]) = #closed ifFalse: [
+			^ TesseraAuthorityRefused new signal: 'session ' , each printString , ' is open at the authority' ] ].
+	^ self statementOfType: 3 fence: { 2. high } body: { low. high }
+]

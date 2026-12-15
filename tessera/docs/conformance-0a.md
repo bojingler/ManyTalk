@@ -145,9 +145,9 @@ lifecycle against the journal and the recipient.
 
 **Since TESSERA v1.6** (2026-12-05), L2090 places in 0a the coverage of a range of one session that
 a close on the authority's certification records (L820); this report was written under v1.5, which
-left all certified coverage to 0c. The port records no coverage yet, so this report does not claim
-it: TM6's first slice builds it ([ROADMAP.md](../ROADMAP.md), TM6), and the report's next version
-claims it.
+left all certified coverage to 0c. TM6's slice 6a builds it (2026-12-15): a certification of one
+session now closes the range of one and records it as certified coverage
+([ROADMAP.md](../ROADMAP.md), TM6). This report's next version claims it.
 
 **Since its second draft** (2026-12-15), v1.6 also bounds the sessions open at a home and at the
 authority, with the refusal `LimitExceeded(openSessions)` (L616, L812, L1092) and the case 'Open
