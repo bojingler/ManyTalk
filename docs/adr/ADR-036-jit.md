@@ -4473,10 +4473,13 @@ The arm64 template uses only forms the golden encodings already cover. x86-64's 
 (`tools/x64_golden_check.py`: 108 goldens and the listing's instructions match, clang and
 llvm-objdump). The template tests compare each selector's template with `special_model` over
 `special_values`, which now holds nil's word (`SPECIAL_NIL`, in `Ctx::nil`), a second reference and
-two deferred words, both operand orders. arm64's run on the Mac and pass. The run of x86-64's
-against the model has not happened yet: on the slice's day neither the administrator's Windows
-machine nor the Linux machine answered. Until it runs, the x86-64 template is checked as bytes
-only (the golden listing and clang). What the slice changed of x86-64 is this one template's body.
+two deferred words, both operand orders. arm64's run on the Mac and pass. x86-64's ran against
+the model on 2026-12-15, at the slice's head, on both x86 machines, and passed. On the
+administrator's Windows machine (the Win64 convention) that was
+`the_special_selector_templates_compute_as_the_interpreter`, beside the golden listing and the
+unwinding tests, and `tests/jit.rs` with the identity doits under the JIT. On the Linux machine
+(the System V convention) it was a scratch test, never committed, in an mmap'd region: 715 064
+operand pairs over the 14 selectors. What the slice changed of x86-64 is this one template's body.
 Its registers are the ones the template clobbered before (`r10`, and `rax`, `rdx`, `r11` by the
 contract above): the trampolines, the unwind data and the calling convention are unchanged.
 

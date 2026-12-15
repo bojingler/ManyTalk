@@ -477,8 +477,6 @@ Each is recorded in the documents for the stream that next works there:
   machine on mains, its pauses against the 100 ms bound (one untimed idle copy took 110 ms against
   84 predicted); a fixed part of a stop in the prediction; a margin where the machine is
   contended; the cheap decision each of the endpoint's 1 s wakes now costs.
-- **The x86-64 template of `== nil`** (WS-K93): checked as bytes against the golden listing; its
-  run against the interpreter's model waits for an x86-64 machine (ADR-036's notes).
 - **A planner crash, once** (2026-12-15, a check's `build --project`): a segmentation fault in the
   compiler's binding analysis while it read a list whose memory was invalid, in one thread,
   before any heap existed; the path has no `unsafe`, and 144 reruns passed. If it recurs, a
