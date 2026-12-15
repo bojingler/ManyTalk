@@ -1,0 +1,336 @@
+# 7. Syntax, sources, image, the in-image compiler
+
+ManyTalk's syntax is standard Smalltalk-80/ANSI first (decision D6): every extension is a shortcut
+defined by its desugaring to a standard form. Temporaries are immutable by default, every
+boundary-crossing operation takes its capture and authority plan as a value, class-side state is
+sealed after its class's initialisation, and every compound code modification of the tools goes
+through one writer. The image carries its own compiler, which reproduces the Rust compiler's output
+byte for byte. ADR-004 (syntax), ADR-005 (bytecode and image), ADR-012, ADR-013, ADR-014 and
+ADR-021 B, C and F govern this part.
+
+## Standard Smalltalk first
+
+Method and block arguments are immutable bindings. An immutable local is a binding block
+`[:x | ...] value: expr`, which the compiler inlines like `ifTrue:`.
+
+The compiler inlines the control messages a classic Smalltalk compiler inlines, with literal
+blocks: the `ifTrue:` family, `and:` and `or:`, the `while` forms and `repeat`, `to:do:`, the
+binding blocks and, since slice WS-K90, the `ifNil:` family — `ifNil:`, `ifNotNil:`,
+`ifNil:ifNotNil:`, `ifNotNil:ifNil:` — as in Pharo and VisualWorks (ADR-004's amendment). An
+inlined `ifNil:` form is an identity test with nil, `dup pushNil sendSpecial ==` and a jump, and
+sends no message, so an override of these selectors is reached only by a send with a block held
+in a variable or by `perform:`. The not-nil arm's parameter binds the receiver as a binding block's
+parameter does: `x ifNotNil: [:y | body]` is `(x == nil) ifTrue: [nil] ifFalse: [[:y | body] value:
+x]`, `x` evaluated once. The form allocates nothing: before the slice each such site made a
+closure and materialised its frame's context, a third of the suite's allocated words under the
+reference executor and about two thirds of an idle MCP endpoint's polling. Since slice WS-K93
+(the administrator's decision D190, ADR-004's amendment) identity is the VM's: the runtime answers
+`==` and `~~` before any lookup for every receiver, no class but `Object` may define either (both
+compilers and the install primitive refuse it), and nil, true and false are the one instance of
+their class each, which take no subclass. So the special selector's fast path, in the interpreter
+and in both JIT templates, answers the nil test of every immediate and reference without a send;
+two different references, neither nil, ask `identityEqual`.
+
+## Immutable temporaries
+
+Temporaries are immutable by default (ADR-012):
+
+- `| x |` is an assign-once binding: one assignment statement at its declaring level, before any
+  read or capture; it is `[:x | rest] value: expr` at that statement.
+- `| x := expr |` is an initialised binding.
+- Only `| var y |` is a mutable cell.
+
+The compiler enforces the rule (`mt_compiler::bindings`). It records bindings as `#binding` slots
+written only by `popBindTemporary` and imports them by copy (`#immutableBinding` in manifests), so
+captures of bindings need no snapshot plan. A captured binding is never rebound: a re-executed
+inlined block that would rebind one compiles as a real block.
+
+**Classic code** loads under the package policy `#temporaries : #classic`, or is converted by
+`manytalk convert`, whose result compiles to the classic bytecode up to the reclassification.
+`manytalk lint` reports plan entries that name bindings, or names the block does not capture.
+
+## Capture and authority plans
+
+Capture and authority plans are values (ADR-013). Every boundary-crossing operation has a plain
+form and one `under:` form: `futureUnder:`, `Task execute:under:`, `asSafeCallableUnder:`, and
+from M4 `fork:under:` and the parallel collection operations. The corpus passes every plan with
+`under:`; `manytalk lint` rewrites a keyword-per-facet selector.
+
+- **Building a plan.** The argument is a `CapturePlan` composed with `,` from snapshot names,
+  `BorrowRequest`s and `AllocationRequest`s, or built with a cascade (`CapturePlan build:`).
+- **The snapshot shorthand.** A literal Symbol array is resolved against the compiler's capture
+  manifest at compile time. Both compilers compile such a literal in the `under:` position to a
+  capture-plan literal (`mt_bytecode::Literal::CapturePlan`, pushed by `pushLiteral`; no
+  bytecode, verifier or image format change): the completed plan that its standard form
+  `CapturePlan snapshotting: #(…)` answers, built once by the lowering and taken by the façades
+  as it is. No plan is built at the establishment (ADR-022 J row 3; WS-B8.1).
+- **Properties.** A plan is inert, validated whole before acceptance, determines the ledger
+  reservation, and is never read from a scope or a process.
+- **Independent operations** take snapshot names only (since M2): futures, tasks, generators and
+  safe callables reject borrow and allocation requests with `InvalidCapture` before acceptance
+  (§4.21.2). The runtime resolves the `CapturePlan` value itself
+  (`mt_interp::capture::resolve_plan`).
+- **Invocation environments** (ADR-011 D.1 and its amendment of slice WS-K91). A safe callable's
+  read-only template records `(level, index, value)` per capture; an invocation runs in an
+  environment of synthetic `Context`s, one per captured scope level. A template that snapshots a
+  cell gets a fresh environment per invocation (§6.9.4's private cells), as a one-shot callable
+  (a child's, a fork's) does. A template of immutable bindings only — the common case since
+  temporaries are assign-once bindings (ADR-012) — gets one environment, built with the template
+  (`safe_callable.ENVIRONMENT`), read-only and of no process, which every invocation shares,
+  across processes and workers, allocating nothing: the verifier's manifest rule guarantees no
+  code stores into it, and no reflection reaches it (§6.8.2, §6.9.7).
+
+## Sealed class-side state
+
+Class variables, class-side instance variables and the global bindings are bound during their
+class's initialisation — the boot phase for the corpus — and sealed afterwards (`Smalltalk
+bootstrapSeal`; ADR-014). Their reads are therefore plain loads and need no versioned-cell
+protocol. A `var` class variable (`'var Armed'`) stays a shared versioned cell.
+
+- **The sealed state is an H1 tag.** A sealed binding is tag 1, which the access barrier already
+  refuses to write (`ImmutableError`).
+- **A class side is sealed** when its metaclass's declarations record is, which the class-side
+  store path checks before the ADR-011 E.3 validation.
+- **The declarations record** holds `{ name. form }` pairs, the form `var`, `local`, `dynamic` or
+  `once`; a constant has no entry, and a class-side variable is a cell exactly when a pair names
+  it `var` (runtime layout version 8; M7.0; ADR-021 F.1; the forms WS-B7.1).
+
+**Every rebinding is code modification** (§28.3). `Smalltalk at:put:` advances the
+code-modification epoch and is refused inside a transaction. The class-definition primitives of
+ADR-021 C.3 (WS-A11.1) define a class at run time in four steps:
+
+1. the new class is answered unbound and unsealed;
+2. its class-side `initialize` stores into its fresh bindings;
+3. `classSeal` seals them;
+4. `classBind` publishes the subclasses links and the name, last.
+
+A class's `SUBCLASSES` Array holds its direct subclasses in link order, then nil spare room
+(WS-K81; the size audit's F20). A publication stores the new class at the count under the world
+stop, or, when the Array is full, moves the entries into one of twice the count allocated before
+the stop. Nothing unlinks: a removal and a new version leave the old class linked. `subclasses`
+answers a fresh exact copy of the counted entries, and a saved image holds exact Arrays
+(`mt_boot::save_heap`), so the spare room never shows.
+
+An existing class is never unsealed; a header change beyond comment, category, package and added
+class variables is a new version.
+
+**Lookups and walks that stay linear in the image** (WS-K76; the size audit's F7, F17):
+
+- **The globals table** keeps its keys sorted by name in byte order. The builder writes them so,
+  and `globalAtPut` and `classBind` insert at the sorted place. Each key is the interned Symbol
+  of its name, one key a name. A completed Symbol made by `Symbol basicNew:` is bound as the
+  interned Symbol it is `==` to, and an uncompleted, mutable one is refused. The interpreter's
+  lookups are binary searches: `Smalltalk at:`, `includesKey:` and `bindingAt:`, `at:ifAbsent:`
+  (one search where it made two), and `Interpreter::global`, which the runtime's own signals
+  read. Since WS-K81 so are the live compiler's (F21): `mt_boot::ImageView::global_binding`, and
+  the compiler's scope `mt_boot::ImageGlobals` asks the table for each name a compilation meets
+  instead of a copy of every name. The insertion still shifts the later entries, one shift under
+  the stop (F20).
+- **`Smalltalk boundClasses`** answers the classes bound to their own names in one pass (the
+  primitive `globalBoundClasses`). The tools' walks of `Smalltalk keys`, with a lookup per key,
+  were quadratic in the globals.
+- **`Smalltalk allClasses`** answers the runtime's list of the linked classes sorted by name
+  (`mt_interp::class_order`; the primitive `linkedClassesByName`). It holds class indices, so it
+  needs no root, in `World` under a lock never held across a safepoint. It is kept per
+  code-modification epoch and class-table length. Every publication, new version and rebinding
+  advances the epoch, and a class's name is written once, when its class object is made.
+- **`classNamed:`** of a name no global binds searches the same list (`linkedClassNamed:`) where
+  it walked every class.
+
+**Mutable system state** lives behind services, which are actors from M3, reached through sealed
+class variables: `Transcript` and `SystemChangeNotifier` (WS-E4), `PackageManager` (WS-C8.1).
+
+## The class-side forms
+
+`local`, `dynamic` and `once` are shortcuts over facilities (ADR-021 F.1, §4.9.1; WS-B7.1). They are
+markers before the name in `#classVars`, `#classInstVars` and the classic definition string, with an
+optional `:= rule`: a block, a literal or a parenthesised expression (`'local Cache := [ Dictionary
+new ]'`, `'dynamic Current := nil'`, `'once Default := [ self new ]'`; `mt_syntax::tonel`'s
+grammar). Each is a constant binding holding a facility:
+
+| Form | Facility |
+|---|---|
+| `local` | `ProcessLocal` |
+| `dynamic` | `DynamicBinding` |
+| `once` | `WriteOnce` (WS-C8.1) |
+
+**Desugaring** (D6, standard Smalltalk first). The Rust compiler desugars the plain name to the
+facility's protocol:
+
+- a read is the binding followed by `value`;
+- a store is the binding, the value and `value:`;
+- a store into a `dynamic` is a compile error; `Current value: x during: [ ... ]` binds an extent
+  and reaches the facility itself.
+
+The shortcut and the standard form compile to the same bytecode
+(`crates/mt-compiler/tests/forms.rs`, the golden cases).
+
+**Binding the facilities.** A class-side method that the boot planner generates with its source
+text from the header, `initializeDeclaredBindings` (category `class initialization`), binds them:
+`Cache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable`, the block a safe callable
+because the rule runs in the accessing process. `Smalltalk bootstrapClasses` runs it before the
+class-side `initialize`. A subclass gets one for its own slot of an inherited class-side instance
+variable. It is the one method compiled without the desugaring, so the fixpoint recompiles it from
+its source to the same bytecode.
+
+**Reflection** respects the forms: `classVarNamed:` and `classVarNamed:put:` compile in the
+class's scope, whose forms the image's record supplies (`mt_boot::live::class_context`).
+
+## Shared facilities
+
+Beside the manager, `Kernel-Shared` holds the facilities of D19's forms (ADR-021 F.1, F.2):
+
+- **`WriteOnce`**, the once form's cell. It is unbound until a first store, which wins by one
+  `Transaction atomic:` of read-check-store; the rule is evaluated in the reading process, inside
+  the attempt when there is one; a later store fails with `ImmutableError`. A private region-0
+  marker makes `nil` bindable (ADR-019 K.1 realised in the facility; the untracked bound read
+  deferred).
+- **`SharedCache`**, a cache over buckets of immutable chains with any number of writers. A fill
+  is one linearizable write that may be lost but never leaves a bucket inconsistent; inside a
+  transaction it is deferred to the commit (K.2).
+
+## Packages, declarations and the image format
+
+- **Package records** (ADR-021 C.1). `Smalltalk packages` is a read-only Array of `Package`
+  values — name, requirements, the two policies, the comment — lowered from the manifests and
+  sealed with `SystemDictionary`'s class side. `compilerCompile` compiles under the class's
+  package's temporaries policy from them.
+- **The boot planner's refusals.** It refuses a third direct subclass of `Object`
+  (`BootErrorKind::Branch`, F.7) and a second class without a superclass (WS-K10).
+- **Declarations** (value classes, escape schemas) are data in the Tonel class header, loaded
+  through privileged primitives.
+
+The image format carries:
+
+- a header: format version, hash salt, corpus content hash;
+- a protected-metadata segment: class table, region/subdivision tables, `IdTable` and generator
+  state, value descriptors, equality domains, escape-schema descriptors, code-modification epoch;
+- the heap;
+- the symbol table.
+
+## The one writer
+
+Every compound code modification the tools make is one request to the `PackageManager` actor
+(ADR-021 C.1, C.2, C.6; WS-C8.1): `PackageManager apply: aCodeChange`. The manager is the third
+system service, spawned in the boot phase, bound to its sealed class variable `Service` and idle in
+the saved image.
+
+- **The requests.** `CodeChange` is a value hierarchy: `MethodSave`, `MethodRemoval`,
+  `PackageDefinition`, `PackageRemoval`, `ClassSave`, `ClassUpdate` and `ClassRemoval` (the class
+  changes WS-C8.2's).
+- **One writer.** The manager's turn is ADR-011's structured-op lock: one writer, non-reentrant
+  turns in acceptance order, so two tools' changes never interleave.
+- **Inside a transaction** the request is refused before effect (ADR-019 H.4).
+
+A method save:
+
+1. compiles through `Compiler compile:in:classified:`;
+2. is refused as `stale` when the method changed after the epoch the requester read it at — the
+   epoch of its last change, which `SystemChangeNotifier lastChangeEpochOf:side:selector:` answers
+   for every announced writer;
+3. installs through `Behavior >> addSelector:withMethod:`, the primitive refusing the protected
+   selectors of a value class;
+4. answers a `CodeChangeResult` (`kind`, `className`, `side`, `selector`, `category`, `epoch`,
+   `warnings`).
+
+**A refusal** is a `CodeChangeRefusal` value — `compileFailed`, `stale`, `refused` (with a
+`reason` and the `properties` it concerns), `unavailable`, `notFound` — signalled as
+`CodeChangeRefused` by `apply:` or handed to the block of `apply:ifRefused:`; the image is as it
+was. The browser's `code.save` and `code.removeMethod` (`ToolSession`, WS-E8.1) are one `apply:`
+each.
+
+**The primitives stay individually atomic** (§28.3), so a direct `addSelector:withMethod:` outside
+the manager stays legal. Every change the manager applies is published to `SystemChangeNotifier`
+as the direct path publishes it: the package operations as `#packageDefined` and
+`#packageRemoved` (C.7), and a package's redefinition in place (its requirements and comment,
+ADR-035 K.4 item 3) as `#packageChanged` (WS-K42).
+
+The class changes the manager applies — a class defined at run time, the classifier, new versions,
+removal — and the browser that sends every change are described in
+[part 10](web-tools-and-mcp.md).
+
+## The in-image compiler
+
+The image carries the compiler as kernel code mirroring the Rust crates class by class (ADR-021 B.1;
+`corpus/Kernel-Compiler`; WS-B6, slices B6.1 to B6.3). `Compiler compile:in:classified:`, the
+browser's save, compiles in the image on `MethodCompiler`. Its Rust twin
+`primCompile:in:classified:` (`compilerCompile`) remains for the tests that compare the two, and
+doits stay on the Rust path (D37, question 13).
+
+### The front end
+
+| Class | Role |
+|---|---|
+| `Scanner` | the token classes of `mt_syntax::lexer` over the UTF-8 bytes of the source |
+| `NumberParts` | numeric literals exactly as the Rust lowering builds them (floats, decimals) |
+| `Parser` | the permissive grammar of `mt_syntax::parser`, into a `ProgramNode` tree |
+| `PolicyRules` | ADR-004's seven rejections with `mt_compiler`'s messages, as `PolicyError` |
+| `ClassDefinitionReader` | a Tonel class header into a `ClassDefinition` value |
+
+- **The tree's nodes** are `MethodNode`, `DoItNode`, `SequenceNode`, `ReturnNode`,
+  `AssignmentNode`, `SendNode`, `CascadeNode`, `BlockNode`, `LiteralNode`, `LiteralArrayNode`,
+  `BraceArrayNode`, `VariableNode`, `TemporaryNode` with its ADR-012 form, and `PragmaNode`. They
+  carry Rust-style byte spans and are identity objects built once and only read.
+- **The errors** are `PolicyError`, with `ParseError` and `CompileError` beside it.
+- **The models** are the interface between the front end and the back end: `MethodModel`,
+  `BlockModel`, `ManifestModel`, `TempDecl`, `PragmaModel`, `PrimitiveModel`, `BindingReference`.
+  They are values mirroring `mt_bytecode::model` field by field, naming classes and bindings
+  instead of holding heap objects, printed in the disassembler's format over the opcode table
+  `Bytecodes`.
+- **`ClassDefinitionReader`** reads a header, never a file (B.6), into a `ClassDefinition` with
+  its `VariableDeclaration`s, `EscapeSchemaDefinition` and `ExportProjectionDefinition`. It reads
+  the declaration grammar of `mt_syntax::tonel` with its refusals and positions.
+
+Every method of every class in the image parses and passes the policy in the image, and every
+header the browser renders reads back (the headers leg of B.4).
+
+### The back end
+
+The back end mirrors `mt_compiler` and `mt_bytecode::verifier`:
+
+- **`ScopeAnalyser`** is the class context of a class or metaclass as
+  `mt_boot::live::class_context` builds it: the instance variables of the chain root first, behind
+  the sixteen runtime slots of a class object for a class side or a class-like receiver; the class
+  variables with their declaring classes; Smalltalk's globals; the primitive table's effects. It
+  reads every class-side name's form from its declaring class's declarations record
+  (`Class >> classSideDeclarations`, an immutable read of the metaclass's `{ name. form }` pairs).
+- **`BindingRules`** decides ADR-012 §2's verdicts under `#immutable` and `#classic`.
+- **`CodeGenerator`** (with `CodeScope` and `ManifestBuilder`) emits bytecode version 2 exactly as
+  `mt_compiler::codegen` does: the special selectors, the inlined control forms (the `ifNil:`
+  family since slice WS-K90) and binding blocks with their loop-capture exclusions, cascades,
+  brace arrays, pragmas and primitives, `maxStack`, the capture manifests of §6.8.3. It enforces
+  ADR-004's policy at the generator's points.
+- **The class-side forms** are desugared in the image as `mt_compiler` desugars them:
+  `CodeGenerator` reads and stores a `local`, `dynamic` or `once` name through its facility's
+  `value` and `value:`, refuses a store into a `dynamic` one, lets `value:during:` reach a
+  `dynamic` facility, and compiles the generated `initializeDeclaredBindings` plainly.
+- **`BytecodeVerifier`** applies the Rust verifier's rules with its messages.
+- **`BoundaryRules`** gives slice A13's warnings.
+
+**Assembly.** The façade `MethodCompiler` answers a `MethodModel` with no effect
+(`modelFor:in:policy:`), or assembles it into a `CompiledMethod` installed nowhere through the
+privileged primitive `compiledMethodAssemble`. That primitive re-verifies the model with
+`mt_bytecode::verify_method`, the verifier of record, and lowers it through the boot's live
+lowering, Symbols interned and bindings resolved to the image's own binding objects. Five
+immutable reads reflect an installed method: `methodBytecodes`, `methodLiterals`, `methodHeader`,
+`methodTemps`, `methodDisassemble`.
+
+### The fixpoint
+
+The bootstrap fixpoint is the proof of D2 that in-image recompilation yields byte-identical
+bytecode (ADR-021 B.4, B.5):
+
+- **Per package.** `Recompiler fixpointReportFor:` recompiles every method of a package in the
+  image and compares each model with the installed method in B.4's order (`manytalk verify
+  <corpus> <image> --fixpoint --package P`). `scripts/check.sh` runs it over `Kernel-Objects` with
+  the debug binary.
+- **The whole corpus.** `Recompiler fixpointReport` walks every package in load order and compiles
+  its methods as the callbacks of one plain `parallelCollect:` over `{ class. selector. source }`
+  triples, then compares them serially in B.4's order. The callbacks capture nothing owned, lend
+  nothing and answer values: a `MethodModel` and its boundary warnings' texts (B.5).
+- **The result.** Every method of the corpus, the generated ones included, reaches the fixpoint
+  with no difference (`manytalk verify <corpus> <image> --fixpoint [--parallel]`, the release
+  gate's step 2).
+- **The headers leg** reads every class's header as the browser renders it — the forms and rules
+  of its class-side declarations and its own export projection included — back into a
+  `ClassDefinition` equal to what the class answers reflectively.

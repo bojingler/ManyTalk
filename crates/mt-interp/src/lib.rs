@@ -2297,6 +2297,19 @@ impl Interpreter {
         self.well_known.get(position).copied().flatten()
     }
 
+    /// Whether `index` is `UndefinedObject`'s, `True`'s or `False`'s: a class with exactly one
+    /// instance — nil, true, false — which no primitive multiplies (the administrator's decision
+    /// D190 (2), about 09:42: "Yes this would even be mandatory as there are only one instance of
+    /// each class by definition."): `basicNew`, `basicNew:` and `fromFields:` refuse it,
+    /// `shallowCopy` answers the receiver itself, and the image loader refuses an image that
+    /// carries a second instance (`mt_heap`'s `validate`). The `== nil` fast paths rely on it.
+    pub fn is_singleton_class(&self, index: ClassIndex) -> bool {
+        use mt_core::layout::well_known_classes as wk;
+        [wk::UNDEFINED_OBJECT, wk::TRUE_CLASS, wk::FALSE_CLASS]
+            .into_iter()
+            .any(|position| self.well_known_class(position) == Some(index))
+    }
+
     /// Seals the class side of the class object `class` from the host, outside every process —
     /// `bindingsSeal`'s effect on a class, which only the boot process may ask for (ADR-014 §1) —
     /// for `manytalk build --project`'s load step (ADR-035 B.7, the administrator's decision D119

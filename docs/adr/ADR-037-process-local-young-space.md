@@ -1,0 +1,534 @@
+# ADR-037: A process-local young space: ADR-030's level one revisited on today's heap — one local space per allocation domain, an escape test at the store site, escapes in place, non-moving local collections, every global stop taking the local spaces
+
+Status: **Proposed** (draft of 2026-12-15; the administrator's decision D191, "Yes, please start
+M3."). Written by slice WS-Y0, round GC0's design round; documents only, no code changed. This
+draft is phase 1: the design's outline and the prototype's plan (J), sent to the administrator
+before the prototype is built. Phase 2 builds the prototype on a measuring branch that never
+merges and fills K with its readings and a recommendation. Nothing is built on main before the
+administrator's word on the design (D191).
+Date: 2026-12-15
+Spec: §1.3, §2.2, §3.3, §4.10, §6.8, §6.9, §7, §15, §16.7, §17, §22 to §26, §27.6.8, §28.3, §28.5,
+§29, §29.1, §34.4. ADR-002, -005, -011 (WS-K91's amendment), -015, -018, -019, -020, -022, -023,
+-028, -030 (D), -030A, -031 (the notes of WS-GC1 to WS-GC3, on their branches), -032 (E.10), -033
+(B, G), -034, -036 (B.1, B.2, B.5, B.7); the administrator's decisions D84, D93, D101, D135, D189,
+D190, D191.
+
+## Context
+
+**The administrator's words.** D191 (2026-12-15, about 10:02): "Yes, please start M3." On the
+escape test (2026-12-14): "In doubt (and the compiler should know) we just don't touch these
+objects and leave it to the stop-the-world collector." D189's hypothesis, which WS-GC3 read: "The
+combination of measures will also lead to a reduced global live pool that tends to collect
+faster." D93 (2026-11-11): "Yes, a shorter stop is acceptable in place of no stop at all."
+
+**What round GC0 measured** (ADR-031's notes of WS-GC1, WS-GC2 and WS-GC3, on their branches;
+untimed census and simulation; M3 is WS-GC3's variant P: every allocation of a step under the
+domain's own tags outside attempts, an attempt's entry freezing the domain, the live bound of
+ADR-030 D.4, a budget of 1 MiB):
+
+| Workload | Today | M3 | Local collections | Longest local pause |
+|---|---|---|---|---|
+| The administrator's recorded sequence (6 601 MCP calls), default heap: global stops inside requests a thousand | 33.4 | 0.15 (with M0 and M1: 0) | 0.65 a request | 0.09 ms |
+| The same with 1 GB live | 0.24 | 0 | as above | as above |
+| Big evaluations at 1 GB: global stops a big evaluation; hiccups over 50 ms | 0.31; 31 % | 0; none | 377 a big evaluation (30 ms) | 5.2 ms |
+| A session building its own data (76 M words live): stops inside requests a thousand | 250 | 13 | about 8 a request | 0.36 ms |
+| The image suite, reference executor: threshold stops (their ms); requested stops | 97 (52); 154 | 4 (2.4); 154 | 1 560 (74 ms of CPU) | 1.0 ms |
+
+Its costs: an MCP request makes about 8 600 tested stores (1.4 µs at 0.16 ns), 72 escaping stores
+and 1 400 promoted words (the largest walk 8 194 words); the suite 30.8 M tested stores (4.9 ms),
+185 000 escaping stores, 4.4 M promoted words and 4 113 freezes at an attempt's entry; a big
+evaluation promoted 4.5 M words (its elements stored into its frozen result) and froze 1.8 M. Of
+the 1 MiB variants, ADR-030 D.1's site list leaves 12 % of an MCP session's words global, routing
+every site 1.2 %. **The global live pool does not shrink**: at today's real stops the words local
+at that moment are 0.3 % of those copied (p50) in the recorded sequence and 0.1 % in the suite and
+the data-building session, since what requests keep escapes by construction; a big evaluation's
+in-flight data is frozen by the live bound before any global stop. So M3 makes global stops
+rarer, not shorter: a stop stays the live set's copy, 0.5 to 0.8 ms at the default heap and 25 to
+55 ms with 0.6 to 1 GB live. WS-GC3's model copied (survivors and promotions at 2.6 ns a word) and
+assumed a local collection's fixed cost of 20 µs; it named six points a prototype must settle
+first, four of which are this record's questions (E).
+
+**What changed since ADR-030 D was written and parked** (D84, D93). The collector is ADR-032's
+parallel stop-the-world copy with E's heap rule and, since D189, E.10's idle trigger; ADR-034
+compacts in place under a ceiling; every store of an oop slot passes one store site, shipped as a
+no-op and checked by the bypass test (ADR-033 B, D101); the image's code and completed values lie
+in the frozen code region, which nothing stores into (ADR-033 G, D135); the JIT emits every
+reference store through `emit_ref_store` (ADR-036 B.5) and holds no oop in a register across a GC
+point (B.2); the MCP endpoint waits for events (WS-K89), `ifNil:` and its kin are inlined (WS-K90),
+a safe callable over immutable bindings shares one environment (WS-K91, ADR-011's amendment) and
+the idle trigger collects in quiet gaps (WS-K92). Zoning's stages I and T are not built (D135).
+
+**What this record is.** ADR-030's level one, alone, on today's heap: its unit (A), its
+allocation route (B), its escape test (C), its collection (D), the four questions of D191 (E),
+its cost (F), what escapes (G), its interactions (H), the honest expectation (I), the prototype
+(J) and, after it, the readings (K). Level two, a concurrent global collector, stays parked (D93);
+I.3 says what level one leaves to it.
+
+## Decision
+
+### A. The unit, its budget, its memory
+
+**A.1 The unit: the allocation domain** — a process, or an actor across its turns (ADR-030 D.1;
+D84's answer "Process or actor"; WS-GC3's domains). Not a worker: processes migrate between
+workers and a worker runs many processes in quanta (ADR-015 H1). Per process alone would end an
+actor's space with each turn, so that the state a turn leaves in its actor escapes at every turn;
+per domain keeps it local across turns, the actor's record among the domain's roots. A process's
+domain ends with it; an actor's lives with the actor.
+
+**A.2 The budget**: the words a domain allocates locally between two of its local collections.
+*Recommended* 1 MiB. WS-GC3's grid: local collections a request in the recorded sequence 2.6 at
+256 KiB, 0.66 at 1 MiB, 0.16 at 4 MiB; in the reference suite 6 730 (288 ms of CPU), 1 560 (74 ms),
+308 (15 ms). A domain's chunks grow lazily — the first 32 KiB, doubling to the budget, as a
+worker's TLABs grow today (`next_chunk_words`) — so a short process holds little. **The live
+bound** stays ADR-030 D.4's four budgets (D.3).
+
+**A.3 Memory.** A domain holds its free lines (at most a budget), its survivors and its escaped
+objects, at most the live bound before it freezes (D.3). An MCP session holds about ten domains,
+seven of them actors (WS-GC3): about 10 MiB at 1 MiB, 40 MiB at 4 MiB; the global semispace's
+mean falls from 11 to 3 MiB. The local spaces count in the ceiling, `--heap-limit` and
+`--heap-fixed`. A parked domain keeps its space until it next runs or the next global stop takes
+it (E.3).
+
+**A.4 Where it lies: a fourth space.** The local spaces are chunks of one space of their own at
+`base + 3·SPACE_STRIDE`: `locate`'s mask already decodes four spaces (the semispaces 0 and 1, the
+frozen region 2, an empty 3; ADR-033 G.2). The space has a chunk table of its own — a chunk's
+owner (a domain) and its kind: **L** (plain local), **LX** (holding an escaped object) or **F**
+(frozen: global in place) —, per chunk a mark bitmap and an escaped bitmap (a bit per two words)
+and a line map (128-byte lines, ADR-030 I.2). *Not taken*: ADR-030 I's level-one chunks inside the
+semispaces, where the value's half of the test needs a kind table's load and local recycling mixes
+with the global carve and the chunk table's append-only order. The space closes ADR-033 A.2's
+numbering for zones, which are not built (D135); the count-up's scratch heap stays at
+`base + 4·SPACE_STRIDE`.
+
+### B. Allocation: which sites go local (question 2)
+
+**B.1 The route: global unless the site says local** (the administrator's "in doubt … leave it to
+the stop-the-world collector"; ADR-030 D.1). An allocation goes local only when the domain's own
+process makes it under its home or default-lease tag (`alloc_stack` empty), outside an attempt
+(ADR-030 M.1), for no explicit lease or region, at an audited site, and below a size (8 KiB, a
+judgement: a larger object goes global, so a hole never has to fit it).
+
+**B.2 The sites.** ADR-030 D.1's list — `basicNew`, `basicNew:`, a `BlockClosure`, the `Context`
+of a frame, the number boxes, `PushConsArray` and the value constructors — and the primitives the
+audit finds safe. WS-GC3: D.1's list leaves 12 % of an MCP session's words global, every site 1.2
+%; the difference is the string, printing and collection primitives, which the audit takes first,
+in the census's ranking by site. The audit's form is ADR-030 D.2's registry column `escape`:
+`Safe` (stores only through the store site, hands no reference to Rust memory or another domain;
+its allocations may go local), `EscapeArgs` (the receiver's and arguments' closures escape before
+it runs), `Freeze` (the domain freezes first; the default for every primitive not audited).
+
+**B.3 Never local**: Symbols, code, method dictionaries and class definitions; weak objects and
+ephemerons (ADR-030 N.1's level-one clearing is a later choice; ADR-023 A.4 allows a later
+clearing); a safe callable with its template and, since WS-K91, its shared environment, built
+global where `safeCallableCreate` and `structured_callable` build them, so that a frame of another
+process may point into it (ADR-011's amendment of WS-K91); the runtime's records and the
+facilities' objects; an attempt's allocations, in its labelled chunks as today; Level 0's shells.
+
+### C. The escape test
+
+**C.1 The invariant I1** (ADR-030 D.2): a plain local object of a domain is referenced only from
+that domain's frames, value stack and rooted locals, its own plain local objects and its records;
+an escaped object's referents are escaped or global. *Global* means the semispace, the frozen
+region, an escaped object, and an F chunk.
+
+**C.2 Escapes in place, never by copying.** An escaped object stays where it is and is marked: its
+escaped bit set, its chunk LX. A copy at the escape would leave the domain's own frames and local
+objects naming the old copy, and once escaped an object may be on another domain's value stack,
+so an escaped object moves only in a stop (identity is the VM's, D190; §2.2). *General knowledge,
+labelled so*: promotion by copying at the store (Doligez and Leroy's heaps for ML) relies on
+immutable objects; thread-local heaps for Java (Domani and others, 2002) mark objects global in
+place. **The walk** sets the bit on the value and on every plain local object of the domain it
+reaches, follows weak slots too (their referents escape), allocates nothing (a pre-reserved
+stack) and on overflow freezes the domain.
+
+**C.3 Which stores test.** Every store of a reference into a heap slot passes the store site
+(D101; ADR-033 B.1's three physical stores); the test is the site's post-write half, with the
+local space in the young zone's place of ADR-033 B.3: **the value is a plain local object of the
+running domain and the holder is not** → the slow path.
+
+- *Inline*: (i) the value outside space 3 → done (one subtraction, a shift and a branch, as
+  B.3's; an immediate whose bits fall in the range goes on, and the out-of-line path tests
+  `is_reference` first); (ii) the holder in space 3 with its chunk's entry (this domain, L) →
+  done (a load and a compare); else the out-of-line path.
+- *Out of line* (ADR-033 B.4's may-nots: no allocation, safepoint, lock a leader holds, Smalltalk
+  or unwind): the value escaped or not this domain's (an F chunk, another domain's escaped
+  object) → done; the holder a plain object of this domain in an LX chunk (its escaped bit clear)
+  → done; else the walk.
+- *The running domain*: a field of the worker's interpreter state, set at a quantum's start for
+  the whole quantum, primitives and settlement included; a register of compiled code's context.
+  Another domain never reads a domain's escaped bits: its decision rests on the chunk's owner,
+  set before any reference into the chunk exists.
+
+**C.4 The Rust paths that move a reference** (ADR-030 D.2's channels). The boundary engine's
+crossings — a fork's, a future's, a scope's and a collection's arguments and captures, actors'
+messages and replies (§15), `validate_result`, failure export (§7) — walk the value before it
+becomes visible to another process; a process's end (`Executor::settle`) walks its result, and a
+process's domain then frees its L chunks and turns its LX chunks into F (an actor's lives on);
+an ID (`objectId`) and a value's completion (§1.3, a completed value crossing in O(1) without a
+walk) escape their object; reflection across processes (a debugger's frames, `suspendedContext`,
+the web tools' and MCP's inspectors of another process's objects) freezes the target domain
+(D.2's default).
+
+**C.5 Where the test is omitted** (the administrator's "the compiler should know"). The bytecode
+is unchanged (bytecode 2): the interpreter tests at the site at run time. Compiled code omits the
+test only where the compiler knows the answer: a store of an immediate, `nil`, `true`, `false` or
+a literal of the method (all global); a store into a holder the same compiled run allocated with
+no GC point between (ADR-033 B.9, ADR-036 B.5), whose route then decides: local, no test; global,
+the value's half alone. Nothing else without §4.10's verified construction (ADR-036 B.4's form):
+a value just loaded from a global holder is global or escaped by I1, a later lever.
+
+### D. A local collection (question 4: its fixed cost)
+
+**D.1 When**: at an allocation site, a GC point, when the domain's local words since its last
+collection reach the budget. Never at a store: the slow path walks or freezes, it never collects.
+
+**D.2 How** (ADR-030 D.4, non-moving; the domain's own process alone waits):
+
+1. *Roots*: the domain's `Process` (frames, value stack, handlers, bindings), the actor's record
+   for an actor, the worker's `scratch` and the allocation's lent roots, read through a read-only
+   visitor of the existing `Roots` walks (no slot rewritten).
+2. *Mark*: from each root reference into this domain's L and LX chunks, a plain object is marked
+   and scanned; escaped, foreign and global objects are not entered (their referents are escaped
+   or global by I1). No weak object is local (B.3), so no weak pass.
+3. *Recycle in place*: per chunk the line map is rebuilt (a line is free when no marked or
+   escaped object overlaps it), the holes listed with a filler header each (so that the space
+   stays parsable for the verifiers), a wholly free chunk returned to the pool, the marks cleared.
+   The allocator's fast path stays a bump against a limit, the limit a hole's end; the next hole
+   is its slow path.
+
+**D.3 The live bound**: when the marked and escaped words pass four budgets, the domain
+**freezes**: its chunks become F (global in place, O(chunks)), counted in the global heap's
+words, and the domain goes on in a fresh chunk. A freeze also follows an attempt's entry, an
+unaudited primitive (B.2), a reflective read (C.4) and a walk's overflow; each is counted by cause.
+
+**D.4 Its fixed cost**: the roots' walk over one domain, the bitmaps' clearing (8 KiB a MiB of
+chunk), the line maps and the pool. WS-GC3 assumed 20 µs; the suite's 1 560 local collections
+would spend 31 ms on it beside the 74 ms modelled, so it decides whether M3 costs the suite
+throughput. The prototype reads it (J.3).
+
+**D.5 Why non-moving.** In-place escapes pin objects (C.2): a copying local collection would leave
+every chunk holding an escaped object to the global heap, and escapes run 72 a request and 185 000
+in the suite; marking recycles around them at the line. And ADR-036 B.7 ("objects move only inside
+a stop") stays true, so compiled code's contract does not change. The price: fragmentation inside a
+domain's chunks, which the live bound bounds and the next global stop removes (E.3), and a
+hole-bumping slow path.
+
+### E. The four questions (D191)
+
+**E.1 Copying or marking a big evaluation's data once the live bound freezes it.** WS-GC3's copy
+model promoted 4.5 M words a big evaluation: each element stored into the frozen result was copied
+out with its closure. Under C.2 that store's escape sets bits: the walk visits the element's
+closure and copies nothing; the escaped elements pin lines of the domain's chunks until the bound
+freezes them too. The freeze itself: *recommended* in place (F chunks, O(chunks)); the alternative
+is a tenuring copy of the domain's survivors into the semispace at that local collection, 1.8 M
+words a big evaluation (about 5 ms on one thread at ADR-032 E.6's rate), which frees space 3 and
+leaves no F chunk but moves plain objects at a GC point (ADR-036 B.7 amended). The prototype reads
+per big evaluation the words escaped after the freeze, the walks' time, the lines pinned, the
+freezes, the local collections and their longest pause, and the F words the next global stop
+copies; the copying alternatives are derived from the same counts.
+
+**E.2 Which allocation sites go local**: B. The prototype routes D.1's list and the audited
+primitives, and counts the words each site leaves global and the freezes by cause, so that the
+audit's remainder is visible.
+
+**E.3 Whether a requested collection takes the local spaces too.** *Recommended* **(a): every
+global stop takes them**, requested, threshold, idle or the save's alike: its copy treats space 3
+as one more from-space, every reached local object, plain or escaped, is copied into the global
+to-space, and every local chunk is freed after it; the escaped bits and F chunks go with it, and
+a requested collection keeps its meaning (a full collection, ADR-023's contract over every weak
+slot). *The alternative* **(a')**: a domain's plain survivors copied into fresh chunks of its own
+(its label kept, as an attempt's is, ADR-032 A.4), only escaped objects into the global space, so
+that a domain's in-flight data stays local across a stop and its later stores into that data
+escape nothing. *Not recommended* (b): the local spaces as roots, left in place, which needs every
+domain's trace inside the stop and gains nothing over (a'). Beside them, ADR-033 C.3's young
+stage in this form: `RuntimeDiagnostics collectLocalGarbage` (D6: a class-side selector beside
+`collectGarbage`), the sender's domain alone, offered only on a reading. The prototype builds (a)
+and counts what each stop takes from space 3 and the escapes after it that (a') would have saved.
+The suite's 154 requested stops stay under every form.
+
+**E.4 A local collection's fixed cost**: D.4, read in holds (J.3).
+
+**E.5 The option T-local: collecting at an attempt's end instead of freezing at its entry** (the
+administrator's question of 2026-12-15: "Wouldn't it make more sense collecting on a transaction
+commit than on a start?"). *Recorded, not recommended now; parked by the administrator's decision
+D192.*
+
+*The option.* No freeze at an attempt's entry (H's first item): the attempt allocates in its
+domain's local space, and the domain records a mark at the entry (its chunk count and top). *An
+abort or a retry* (ADR-019 B.6, B.7) resets the domain to the mark: what was allocated since is
+dead by definition, so no collection runs; the attempt's stores into the domain's older local
+objects come back from the undo log (C.2), each restore through the escape test (C.3), since the
+holder may have escaped since. *A commit* (D.5) publishes only what its write-back stores: each
+buffered value stored into a shared location escapes by C.3's walk, as any store does; the rest of
+the attempt's allocation stays local for the domain's next collection.
+
+*What exists already.* Today's attempt is most of T-local in the global heap. Its allocations go
+to its own label (ADR-032 A.4, ADR-019 B.8); a rollback discards the label without a collection
+(the next stop drops it); every store into an owned object outside the innermost label takes an
+undo entry (C.2). T-local moves the label into the domain's chunks, and replaces "the label becomes
+committed state" with "the write-back's values escape".
+
+*The counts* (phase 2, untimed: J's prototype at 1 MiB with the entry's flag kept, ws-y0-proto
+9cbbac4f's counting fields; G.5's scaling rows are family_costs' doit inside `Transaction atomic:`
+at K = 10 000, 100 000 and 200 000 on 1 and 15 workers):
+
+| | suite `--reference` | suite `--parallel --jit on` | G.5's scaling rows |
+|---|---|---|---|
+| words allocated inside transaction attempts | 3.19 M (1.8 % of 179.5 M) | 3.27 M | 80 K to 1.6 M an attempt |
+| committed words / published by the write-back | 3.05 M / 12 596 (0.41 %; 1 504 objects, largest 1 032) | 3.06 M / 12 706 | all / 0 |
+| undo entries: the domain's older objects / other older objects; shared writes (redo) | 465 / 162; 19 348 | 465 / 162; 20 270 | 0 / 0; 0 |
+| the entry freeze (the flag kept): collections, their time, words turned global | 3 441, 42.3 ms, 216 769 | 3 445, 40.8 ms, 216 944 | 1, 3.5 µs, 20 |
+| rollbacks, the words a reset would drop (largest) | 661, 69 384 (3 468) | 1 146, 152 674 (3 468) | 0 |
+| `atomicNested:` layer discards | 43 | 43 | 0 |
+
+Under Level 0 the prototype attaches no domain: the restricted suite allocates 11.7 M words in
+shells, the broad one 13.0 M in shells and 0.23 M in chains. Of J.2's MCP workloads only the
+recorded sequence enters attempts (4 400 words in 600 requests). G.5's attempts publish nothing (no
+shared write; the result goes back to the doit), and keep their whole allocation live until the
+commit, so that from K = 100 000 on they pass D.3's live bound at 1 MiB and freeze there anyway.
+
+*The hard parts.*
+
+- *Level 0's speculation* (ADR-022, -028). A shell is a process of its own, so its domain is its
+  own (A.1); a dropped speculation resets to the mark as an abort does, and a deferred word is a
+  store not yet made, which escapes nothing until it is admitted and written back. The chain's
+  segments (ADR-028 B.4) keep their own undo logs: a segment's release is a commit for it, its
+  undo a rollback. The hard case is a speculative value another shell reads before admission:
+  today both labels lie in the global heap; under T-local the value must escape at that read (a
+  load by another domain's process, C.4), which walks speculative state that may yet be dropped.
+- *Closed children and families* (ADR-018, ADR-020 B.2, D.4). A child runs in its own process and
+  domain and cannot see the parent's local objects: what it receives (the closure, its captures,
+  the collection) escapes at its start, as the boundary engine's walk does today (C.4). Today a
+  child's chunks are relabelled into the parent's label at the hand-in; a domain's chunks belong
+  to one process, so under T-local the child's result escapes at the hand-in (a store into the
+  parent's record) and what it reaches becomes global in place, the rest dying with the child's
+  domain. A family's in-flight results stay global, as today.
+- *An `atomicNested:` layer's abort* (ADR-020 B.2). Each open layer records its own mark (a stack
+  of marks on the domain); the layer's discard resets to its mark and replays the layer's undo
+  segment, and the outer attempt's allocations below the mark survive.
+- *A global stop inside an attempt* (E.3 (a)). The stop copies the domain's survivors into the
+  global to-space, and a later rollback must still discard the attempt's: the copy has to route
+  the objects above the mark into a to-space chunk under the attempt's label (E.3 (a') for the
+  attempt's part), which makes the stop read every open attempt's marks.
+- *The JIT's attempt code* (ADR-036). Compiled code inside an attempt reaches the same owned-store
+  and shared-write helpers (the counts are equal under both executors); allocation stays a helper
+  call (B.1), so the mark is the helper's to keep; the inline store predicate (C.3) is unchanged;
+  ADR-036's attempt entries record the mark beside the entry checkpoint.
+
+*Why not now.* On these counts T-local keeps local the 1.7 % of the suite's allocation that the
+entry freeze sends global, saves 42 ms of entry collections over the whole suite, and publishes
+0.41 % of the committed words; the MCP workloads hardly enter attempts, and G.5's attempts freeze
+at the bound either way. Its hard parts each touch a load-bearing layout (ADR-019's undo, ADR-020's
+labels and layers, ADR-022's speculation, ADR-032's copy). *Recommended* for the build: the entry
+freeze with the flag kept in the domain (persist + collect: a collection at the entry turns the
+survivors global in place, as D.3's freeze does). T-local stays recorded with its
+counts, to be taken up when an application builds its data inside attempts — a share of its
+allocation well above the suite's 1.8 %, which the counting fields read.
+
+### F. Its cost
+
+**F.1 Per store.** The test runs at every store through the site. WS-GC3 counted 8 600 tested
+stores an MCP request, 1.4 µs at 0.16 ns, and 30.8 M in the suite, 4.9 ms. ADR-033's spike
+(`spikes/gc-barrier`, arm64, a tight loop) read +0.130 to +0.167 ns a store for a test of one
+word; C.3 adds the holder's chunk entry, a load, when the value is local. *Under the interpreter*
+the site sits in `set_slot` behind `write_slot`, `rt_set_slot` and `write_temp`, and a step costs
+11 to 23 ns (WS-J0A), so a store-heavy step pays a few per cent at most. *Under the JIT* the
+predicate is inline and its slow path leaves by `miss` to the interpreter, which stores through the
+site (the form `emit_ref_store` already has for the test builds); compiled code three times as fast
+triples the share (ADR-033 B.10: about 1 % at the most).
+
+**F.2 Escapes and local collections.** 72 escaping stores a request, 1 400 words walked (the
+largest 8 194); the suite 185 000 and 4.4 M words. Local collections: 0.02 ms of CPU a request;
+the suite 74 ms against 52 ms of threshold stops removed: a latency measure, not a throughput
+one (WS-GC3). F's numbers are modelled until J reads them.
+
+**F.3 Not engaged.** Whether the space can be switched off at run time (`--gc-local`, a name for
+the build), and what the switch costs where it is off — a mode specialisation (ADR-030 J.4 (a)) or a
+test per store —, is the build's question; the prototype reads the base, the test alone and the
+whole (J.3).
+
+### G. What escapes
+
+| Channel | What happens |
+|---|---|
+| A store into a shared or older object: the semispace's, an escaped object, an F chunk's, another domain's escaped object | the test's walk (C.3) |
+| The frozen code region | nothing stores into it (ADR-033 G.4), so no region slot names a local object; its outward list is unchanged |
+| A send's result crossing processes, a future's result, a fork's and a scope's arguments, collections' members | the boundary engine's walk (C.4) |
+| Actors' mail and replies (§15) | the same; an actor's own state stays in its domain (A.1) |
+| Transactions' write sets (§16, §17) | none exist locally: the domain freezes at an attempt's entry (ADR-030 M.1, WS-GC3's P), so a commit's write-back and a rollback store global values only |
+| Safe callables and their environments (WS-K91) | built global (B.3); a local collection does not assume that a frame's outer context is its own domain's |
+| Weak references and ephemerons | allocated global (B.3); a local referent stored into one escapes and is cleared by a global stop (ADR-023 A.4) |
+| An ID, a value's completion | the object escapes (C.4) |
+| Reflection across processes | the target domain freezes (C.4) |
+| A process's end | its result escapes; its LX chunks become F (C.4) |
+
+### H. Interactions
+
+- **Transactions and Level 0** (ADR-019, -020, -022, -028): the domain freezes at an attempt's
+  entry (`atomicRun` unaudited, D.2's default; E.5 weighs collecting at the attempt's end instead), the attempt's chunks are labelled in the
+  semispace as today, and local allocation resumes after its commit or abort. Level 0's shells
+  allocate attempt-labelled; a domain with live Level 0 slots or an open chain allocates global.
+  The prototype refuses `--level0` with the local space, as ADR-030 H.3 did before its R3.
+- **The JIT** (ADR-036): `emit_ref_store` emits C.3's predicate and branches to `miss` on its
+  slow path; the worker's context carries the running domain and space 3's chunk table; allocation
+  stays a helper call, a GC point (B.1, B.2); B.7 holds as written (D.5); the bypass test and the
+  region's write guard run with the JIT on as today.
+- **The parallel copying stop** (ADR-032): it takes space 3 (E.3); its heap rule reads L, A and
+  B on the global words, local allocation being no carve while escaped and F words are; the
+  count-up and the thread counts are unchanged; local collections fall at exact counts of a
+  domain's local words, so the reference executor's collection points stay per seed (ADR-032
+  C.1). **The
+  idle trigger** (E.10) reads the global words alone and becomes a backstop: WS-GC3 found one idle
+  collection in 48 hours of the recorded sequence under M3 with M0 and M1. **Compaction**
+  (ADR-034) cannot slide space 3 into the semispace: the prototype refuses `--gc-compact always`
+  and a ceiling with the local space; the build chooses between a copy of space 3 into the
+  semispace before the slide and space 3 as roots of it. **Zoning** (ADR-033): the local space does
+  what stages I and T were for without a remembered set or cards — an escape walks instead of
+  recording —, as the store site's post-write half; stage C composes unchanged (space 2).
+- **The verifiers**: the heap verifier gains I1 (no reference from a global, escaped or foreign
+  object into a plain local object; no marked or escaped object in a free line); GC stress takes a
+  local collection at every N-th allocation and poisons freed lines (ADR-030 L.3); the bypass
+  test and the region verifier are unchanged.
+- **Image save** (ADR-005): the save's collection is a global stop and empties the local spaces
+  (E.3), so an image never holds one; `manytalk build` and the boot run without them; image format
+  1, bytecode 2 and runtime layout 10 unchanged, the side tables never saved.
+- **The scheduler**: a domain's chunk list belongs to its process's (or actor's) record; the worker
+  attaches its current chunk at a quantum's start and publishes its top at the end (the attempt
+  frames' pattern in `alloc.rs`), so a migration or a steal moves the record and nothing else; a
+  parked domain keeps its space (A.3); an actor's domain lives between turns.
+- **§29**: "All retained references participate in relocation": only global stops relocate, as
+  today, and local collections relocate nothing; "one tracing domain": ADR-030 N.5's argument holds
+  (a partition of the work, not of reachability).
+
+### I. The honest expectation (ADR-030 C's form)
+
+**I.1 What it buys.** Collections of a request's or an evaluation's own garbage stop only its own
+process, for at most a few milliseconds; global stops become rare: inside requests of the recorded
+sequence 33 in a thousand to 0.15, and to none with the polling fix and the idle trigger already on
+main (D189); a heavy 1 GB evaluation's hiccups over 50 ms from 31 % to none, replaced by local
+collections of at most 5.2 ms; the reference suite's threshold stops from 97 to 4; the global
+collector's CPU in the recorded sequence from 509 ms an hour to about 1 ms (WS-GC3, modelled).
+
+**I.2 What it costs.** A test at every reference store (F.1) and a walk at every escape (F.2);
+local collections' CPU, more than the global stops they replace in a throughput run (the suite: 74
+against 52 ms); about a budget of memory a domain (A.3); a second allocation route, a registry
+column audited primitive by primitive, a fourth space in the collector, the verifiers and the
+gates' legs.
+
+**I.3 What it does not do.** A global stop is as long as today's: the live set's copy, 0.5 to 0.8
+ms at the default heap and 25 to 55 ms with 0.6 to 1 GB live, whoever built the set; data kept
+across requests is global by construction; requested collections stay (the suite's 154); attempts
+gain nothing (the scaling rows allocate inside them). **What level one leaves to level two**
+(ADR-030 E, a concurrent global collector, parked by D93): the stop's length on large live sets,
+which only a collector that marks beside the mutators shortens.
+
+**I.4 The sentence for the README, should it be built**: "Each process collects its own
+short-lived objects without stopping the others; the stop-the-world collector runs rarely, for
+what processes share and keep."
+
+### J. The prototype (phase 2; branch `ws-y0-proto`, a measuring branch that never merges)
+
+**J.1 What is built** — the least that answers E and prices the test on real code. One commit at
+two settings (WS-Z3a's pattern): the branch's default build is the base, a feature `local-space`
+builds the prototype, and a knob selects the arm: **base**, **test** (the predicate at every store,
+every allocation global: the test's own cost) and **M3** (the whole), with the budget at 256 KiB,
+1 MiB or 4 MiB. On macOS (Windows compiles it off). ws-gc3's tools (`mcp_replay.py`, `m3_sim.py`,
+the census) merged in for the reading.
+
+1. Space 3, its chunk table, bitmaps, line maps, holes and pool (A.4); the domains' records and
+   the worker's local frame attached per quantum (H, the scheduler); B.1's route at D.1's sites and
+   the audited hot primitives (B.2), the audit's verdicts written into the notes.
+2. The test in the store site and the walk (C.2, C.3); the crossings and settlement (C.4); the
+   freezes by cause (D.3).
+3. The local collection (D.2, D.3), its phases (roots, mark, recycle, clear), survivors, holes and
+   pinned lines in `gc-log`.
+4. Every global stop takes space 3 (E.3 (a)); the rule's readings on the global words (H); per
+   stop, the words taken from space 3 and the later escapes (a') would have saved.
+5. The JIT's predicate in `emit_ref_store` on arm64, the slow path by `miss` (F.1).
+6. Correctness on the branch: the image suite under both executors and the stage-6 soak's
+   selection over seeds 1 to 20 with the heap verifier's I1 check and GC stress's local
+   collections, the JIT on and off; the reference executor's run twice a seed with equal
+   collection sequences (ADR-032 C.3's test, local collections included). Refused with the local
+   space: `--level0`, `--gc-compact always`, a ceiling, `--zeroed-semispaces`.
+
+**J.2 The workloads** (WS-GC3's four): (W1) the administrator's recorded sequence: replays of its
+tools at four workers with the JIT on, the default heap and 1 GB, and `m3_sim.py`'s sequence fed
+with the prototype's real local collections, escapes and global stops in place of the model's;
+(W2) the heavy 1 GB evaluations (WS-GC1's H1 session, 13 big evaluations in 30 requests); (W3) the
+session building its own data (release run to 76 M words); (W4) the image suite under the
+reference executor and `--parallel` with the JIT off and on. Beside them the guard rows (ADR-032
+G.3) for the per-store cost.
+
+**J.3 What is timed, and what stays untimed.** *Timed*, in holds under the mac-hold skill (booked,
+D55's rule first and D150's form after 30 minutes, D164 (8); the MEASURING lock; the release
+machine on AC and `pmset -g log` read for sleeps in the hold's window; arms from git archives;
+both layouts, L0 and L1; medians of five, ADR-031 J.4):
+
+- H1, about 60 min: the per-store cost: the guard rows (the interpreter's store-heavy, `loop` and
+  `SmallInteger` rows, `family_costs --only scaling`), base, test and M3 at 1 MiB, the JIT off and
+  on.
+- H2, about 60 min: the suite's wall time and CPU (W4), base, test and M3; in the same runs the
+  local collections' pauses from `gc-log`, whose survivor-free ones give the fixed cost (E.4).
+- H3, about 45 min: the heavy 1 GB session (W2), base and M3: hiccups over 50 ms inside requests,
+  the local pauses' p99 and longest, the requests' latency.
+
+*Untimed*: every count — tested stores, escapes and walk sizes, freezes by cause, the words each
+site leaves global, local collections and survivors, pinned lines, F words, what each global stop
+takes from space 3, the memory's peak —, W1's and W3's simulation, and the correctness runs.
+
+**J.4 The machines.** The release machine alone is planned. The x86-64 machines are not needed for
+E's four answers; one hold of about an hour there (the guard rows, base, test and M3) would give
+the predicate's cost under the JIT's x86-64 templates and at many threads (ADR-033's spike read a
+checked mark at +0.27 ns there against +0.40 on the release machine). Main's and the
+administrator's call; not assumed.
+
+**J.5 The estimate**: about 5 to 6 working days — the build about 3 (size L, as WS-Z3a and WS-Z3b
+together: the space and the domains, the test and the walk, the local collection, the stop's take,
+the JIT's predicate, the verifiers), the untimed runs and the simulation about 1, the three holds
+about 1 (bookings and the quiet floor permitting), K's readings and the recommendation half a day.
+
+**J.6 What the prototype leaves to the build's amendment**: compaction with space 3 (H), Windows'
+reservation arm, weak objects and ephemerons local, Level 0 with the local space, the not-engaged
+form's cost (F.3), the audit beyond the hot primitives, (a') of E.3 unless (a)'s counts ask for it,
+and the default and the executors that engage the space (questions 3 and 4 below).
+
+### K. The readings and the recommendation
+
+*Filled by phase 2.*
+
+## Consequences
+
+- Should it be built, a process's own garbage is collected by that process alone, and the
+  stop-the-world collector runs for what processes share and keep: rarer stops, as long as today's.
+- Every reference store pays a test where it is engaged; ADR-033's store site gets its post-write
+  body, and the JIT's helper emits it.
+- The collector gains a fourth space, a registry column and an invariant (I1) that the verifiers
+  check; "in doubt, global" keeps every unaudited path on today's collector.
+
+## Amendments to earlier records (should it be built; each by the slice that builds it)
+
+- **ADR-030**: D is revisited here (a note; the record stays parked, D84, D93).
+- **ADR-033**: B's post-write half takes C.3's predicate (the local space in the young zone's
+  place); A.2's numbering's space 3 taken.
+- **ADR-036**: B.5's `emit_ref_store` emits the predicate; B.7 unchanged (D.5).
+- **ADR-032**: E's readings on the global words; the copy takes space 3 (E.3); E.10 on the global
+  words.
+- **ADR-034**: compaction with space 3 (H).
+- **ADR-011**: WS-K91's note answered: shared environments are built global (B.3).
+- **ADR-015**: rows for the local space (written by its domain's running worker alone), the chunk
+  owner's publication before any reference into a chunk, and the escape's bits before the store
+  that publishes the reference.
+- **ADR-005**: no change (H).
+
+## Open questions (the administrator's; with the prototype's readings)
+
+1. **The unit and the budget**: the allocation domain (A.1), 1 MiB (A.2)?
+2. **Escapes in place and non-moving local collections** (C.2, D.5), the freeze in place (E.1)?
+3. **Every global stop takes the local spaces** (E.3 (a)), and whether `collectLocalGarbage` is
+   offered?
+4. **Which executors engage it**: *recommended* both, the reference executor's local collections
+   falling at exact counts, with one gate leg run with the space off as the differential's oracle;
+   and the default (on everywhere after a go/no-go like the JIT's, D164 (2), or under `serve` and
+   `mcp` alone)?
+5. **The per-store cost's tolerance** (ADR-030 open question 7's form; D100's reporting form
+   otherwise)?

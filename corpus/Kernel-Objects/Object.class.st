@@ -8,7 +8,11 @@ are protected operations (§1.7.4): the runtime answers from the value descripto
 dispatches to a replaceable method, so an ordinary override of = or hash in a value class is
 rejected before effect (§28.3). For values, == is representation identity and implies =; equal
 values of different classes or representations are not == (§1.1). Identity classes may define additional equality within the
-identity branch by overriding = and hash; == and identityHash stay protected everywhere.
+identity branch by overriding = and hash; == and identityHash stay protected everywhere. Since the
+administrator's decision D190 (slice WS-K93) identity is the VM's: the runtime answers == and ~~
+before any lookup for every receiver, so no class but me defines either — both compilers refuse
+such a method (#identityDefinition) and addSelector:withMethod: refuses to install one
+(ProtectedSemanticsError) —, and my own two are what the browsers show, never what a send runs.
 
 Reflective access (instVarAt:, instVarAt:put:, basicAt:, basicAt:put:) goes through the access
 barrier like every other access (ADR-002): a completed value and a read-only literal array
@@ -46,7 +50,9 @@ Object >> == anObject [
 	"Answer whether the receiver and the argument are the same object (spec §1.1). For a value
 	receiver the primitive answers representation identity: the same class with identical
 	completed representations, so 1 == 1.0 and 0.0 == -0.0 are false while two separately built
-	(1/2)s are identical (§1.2). Across the two branches it answers false."
+	(1/2)s are identical (§1.2). Across the two branches it answers false. Since the administrator's
+	decision D190 the runtime answers every send of == itself, before any lookup, with this
+	primitive's computation; no class but Object defines == (ADR-004's amendment of slice WS-K93)."
 	<primitive: #identityEqual>
 	self primitiveFailed
 ]
@@ -67,6 +73,8 @@ Object >> ~= anObject [
 
 { #category : #comparing }
 Object >> ~~ anObject [
+	"The negation of ==, which the runtime answers itself before any lookup since the
+	administrator's decision D190, as it answers a send of me (ADR-004's amendment of slice WS-K93)."
 	^ (self == anObject) not
 ]
 

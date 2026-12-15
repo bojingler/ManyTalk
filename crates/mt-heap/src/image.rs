@@ -9,6 +9,7 @@
 
 use std::sync::atomic::Ordering;
 
+use mt_core::layout::{special_objects, well_known_classes};
 use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Oop, OopKind, WorkerId};
 
 use crate::alloc::WorkerState;
@@ -558,7 +559,9 @@ impl Heap {
             .into_iter()
             .chain(class_oops)
             .chain(persisted.iter().copied());
-        validate(words, &chunks, saved_base, nil, roots, &ids)?;
+        validate(
+            words, &chunks, saved_base, nil, image_root, &classes, roots, &ids,
+        )?;
 
         let config = HeapConfig {
             hash_salt,
@@ -872,12 +875,17 @@ fn all_ascii(body: &[u64], len: usize) -> bool {
 /// a value with other bytes. An ephemeron (format kind 5, ADR-023 D.1, D.6) is validated as a
 /// pointer object — every slot a reference to an object start, an immediate or `nil` — and must be
 /// in the identity branch, since it is never a value's; and no header carries the collector's
-/// bits, the forwarding bit or the GC mark, which a copy writes in its from-space only.
+/// bits, the forwarding bit or the GC mark, which a copy writes in its from-space only. Since slice
+/// WS-K93 (the administrator's decision D190 (2)) no object of the well-known classes of nil, true
+/// and false is any but nil, true or false.
+#[allow(clippy::too_many_arguments)]
 fn validate(
     words: &[u64],
     chunks: &[Chunk],
     base: u64,
     nil: Oop,
+    image_root: Oop,
+    classes: &ClassTable,
     roots: impl Iterator<Item = Oop>,
     ids: &IdTable,
 ) -> Result<(), ImageError> {
@@ -922,6 +930,41 @@ fn validate(
         }
         Ok(())
     };
+    // The administrator's decision D190 (2): nil, true and false are the one instance of their
+    // class each — the `== nil` fast paths answer false for every other reference on that ground,
+    // and `basicNew`, `fromFields:` and the copies never make a second —, so an image that carries
+    // another object of one of the three classes is refused. The classes are the special-objects
+    // array's (the image root) well-known entries `UNDEFINED_OBJECT`, `TRUE_CLASS` and
+    // `FALSE_CLASS`, as `Interpreter::is_singleton_class` names them; their one instance is the
+    // metadata's nil and the array's `TRUE` and `FALSE`. An image whose root holds no such entry (a
+    // test heap's) has nothing to check.
+    let slot_of = |o: Oop, k: usize| -> Option<Oop> {
+        let i = index_of(o)?;
+        let shape = shape_at(words, i)?;
+        (shape.format == Format::Pointers && k < shape.len)
+            .then(|| Oop::from_raw(words[i + shape.body_offset + k]))
+    };
+    let well_known = |k: usize| -> Option<ClassIndex> {
+        let class = slot_of(slot_of(image_root, special_objects::WELL_KNOWN_CLASSES)?, k)?;
+        classes
+            .iter()
+            .find(|(_, r)| class.is_reference() && r.class_object == class)
+            .map(|(i, _)| i)
+    };
+    let singletons: Vec<(ClassIndex, Oop)> = [
+        (well_known_classes::UNDEFINED_OBJECT, Some(nil)),
+        (
+            well_known_classes::TRUE_CLASS,
+            slot_of(image_root, special_objects::TRUE),
+        ),
+        (
+            well_known_classes::FALSE_CLASS,
+            slot_of(image_root, special_objects::FALSE),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(k, one)| Some((well_known(k)?, one?)))
+    .collect();
     for c in chunks {
         let mut i = c.start;
         while i < c.top {
@@ -930,6 +973,15 @@ fn validate(
                 for &w in &words[i + shape.body_offset..i + shape.total_words()] {
                     check(Oop::from_raw(w), "dangling slot reference")?;
                 }
+            }
+            let class = shape.header.class_index();
+            if singletons
+                .iter()
+                .any(|&(c, o)| c == class && index_of(o) != Some(i))
+            {
+                return Err(ImageError::Corrupt(
+                    "a second instance of nil's, true's or false's class (D190)",
+                ));
             }
             i += shape.total_words();
         }

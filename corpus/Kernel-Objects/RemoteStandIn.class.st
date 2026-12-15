@@ -8,9 +8,8 @@ class side is the one maker; basicNew never makes one.
 
 A send to a stand-in is looked up here only, with no walk to a superclass, so a stand-in inherits
 nothing: what Object or RemoteObject define or come to define does not change what it answers. My
-methods run with the stand-in as their receiver: == and ~~ (two stand-ins of one OID and timeline
-are identical, compared by their bodies), hash and identityHash (the OID's last four bytes as a
-big-endian unsigned Integer, modulo 2^30, the resident's too), class (the real class, from the
+methods run with the stand-in as their receiver: hash and identityHash (the OID's last four bytes
+as a big-endian unsigned Integer, modulo 2^30, the resident's too), class (the real class, from the
 header, so that isKindOf:, isMemberOf: and respondsTo: answer truthfully), isNil, notNil, ifNil:,
 ifNotNil:, ifNil:ifNotNil:, isValue (false), isRemote (true), yourself, printOn:, printString,
 displayString and displayOn: (local: the class name and 'remote' with the OID in hex, so that the
@@ -30,7 +29,12 @@ arguments: anArray to: aStandIn (RemoteObject class), with no Message and no doe
 Inlined control (ifTrue: and its kin with literal blocks) never sends, so a remote Boolean is
 resolved first. Since main's slice WS-K90 ifNil:, ifNotNil: and their two-argument forms with
 literal blocks are inlined too, an identity test with nil, which a stand-in never is: my three
-answer as that test does and run for a block held in a variable and for perform:."
+answer as that test does and run for a block held in a variable and for perform:.
+
+Identity is the virtual machine's (the administrator's decision D190): the runtime answers == and
+~~ before any lookup, for a stand-in as for every receiver, so I define neither. Two stand-ins of
+one OID and timeline are identical, compared by their bodies (ADR-T01 D.4), and a stand-in is
+identical to nothing else."
 Class {
 	#name : #RemoteStandIn,
 	#superclass : #RemoteObject,
@@ -45,20 +49,6 @@ RemoteStandIn class >> for: aClass oid: aByteArray timeline: anInteger [
 	decided at the home. Its identity hash is the OID's (TESSERA edition 16 R5.4)."
 	<primitive: #standInNew>
 	^ InvalidArgument signal: 'RemoteStandIn for:oid:timeline: takes a subclass of RemoteObject other than RemoteStandIn, an OID of 16 bytes as a ByteArray and an Integer timeline 0 <= t < 2^64 (ADR-T01 D.1)'
-]
-
-{ #category : #comparing }
-RemoteStandIn >> == anObject [
-	"Whether anObject is a stand-in of the same remote object: its OID and its timeline equal
-	mine, whatever the two objects' words (ADR-T01 D.4); a stand-in is identical to nothing
-	else."
-	<primitive: #identityEqual>
-	self primitiveFailed
-]
-
-{ #category : #comparing }
-RemoteStandIn >> ~~ anObject [
-	^ (self == anObject) not
 ]
 
 { #category : #comparing }

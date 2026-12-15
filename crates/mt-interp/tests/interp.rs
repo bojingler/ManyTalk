@@ -3049,6 +3049,141 @@ fn processes_blocks_and_reflection_primitives() {
     assert_eq!(log[8], w.true_oop());
 }
 
+/// The administrator's decision D190 (slice WS-K93): `==` and `~~` are the runtime's, answered
+/// before any lookup for every receiver — here a receiver whose lookup is its own dictionary
+/// alone (`Confined`, a second root, the analogue of a remote stand-in: its own `==` and `~~`
+/// installed by hand, as no compiler would, and a `doesNotUnderstand:` that "forwards" every
+/// miss). The special selector, a literal send of either and `perform:` answer identity; nil's fast
+/// path answers the pair false; neither method of the class is reached, nor is the forwarder,
+/// which a miss reaches.
+#[test]
+fn identity_is_answered_before_the_lookup_of_a_class_whose_lookup_is_its_own() {
+    let mut w = World::new();
+    w.global_instance("C1", "Confined");
+    w.global_instance("C2", "Confined");
+    for selector in ["==", "~~"] {
+        w.install(
+            "Confined",
+            false,
+            &method(
+                "Confined",
+                selector,
+                &["o"],
+                &[],
+                vec![sym("reached")],
+                &[pl(0), ret()],
+            ),
+        );
+    }
+    w.install(
+        "Confined",
+        false,
+        &method(
+            "Confined",
+            "doesNotUnderstand:",
+            &["m"],
+            &[],
+            vec![sym("forwarded")],
+            &[pl(0), ret()],
+        ),
+    );
+    script(
+        &mut w,
+        "confined",
+        &[],
+        &[],
+        vec![
+            glob("C1"),
+            glob("C2"),
+            sym("log:"),
+            sym("=="),
+            sym("~~"),
+            sym("foo"),
+            sym("perform:with:"),
+        ],
+        &cat(&[
+            logged(&[pg(0), pg(0), sp(S::Identical)], 2),
+            logged(&[pg(0), pg(1), sp(S::Identical)], 2),
+            logged(&[pg(0), pg(1), sp(S::NotIdentical)], 2),
+            logged(&[pg(0), pg(0), sp(S::NotIdentical)], 2),
+            logged(&[pg(0), pnil(), sp(S::Identical)], 2),
+            logged(&[pnil(), pg(0), sp(S::NotIdentical)], 2),
+            logged(&[pg(0), pg(0), send(3, 1)], 2),
+            logged(&[pg(0), pg(1), send(4, 1)], 2),
+            logged(&[ps(), pl(3), pg(0), send(6, 2)], 2),
+            logged(&[ps(), pl(4), ps(), send(6, 2)], 2),
+            logged(&[pg(0), send(5, 0)], 2),
+            vec![pnil(), ret()],
+        ]),
+    );
+    let (_, log) = w.script("confined");
+    let (t, f) = (w.true_oop(), w.false_oop());
+    assert_eq!(&log[..10], &[t, f, t, f, f, t, t, t, f, f]);
+    assert!(w.is_symbol(log[10], "forwarded"), "a miss is forwarded");
+}
+
+/// D190 (2), slice WS-K93: nil, true and false are the one instance of their class each — in the
+/// mini image three identity classes, so their tag is no value's and the class test of
+/// `shallowCopy` is what answers them. The primitive itself, named by a method of each class,
+/// answers the receiver; `basicNew` and `basicNew:` fail on the three classes (the method's
+/// fallback answers its marker) and still instantiate another class.
+#[test]
+fn nil_true_and_false_are_neither_copied_nor_instantiated() {
+    let mut w = World::new();
+    for class in ["UndefinedObject", "True", "False"] {
+        w.install(
+            class,
+            false,
+            &prim_method(
+                class,
+                "primCopy",
+                &[],
+                &[],
+                vec![sym("copyFailed")],
+                &[pl(0), ret()],
+                "shallowCopy",
+            ),
+        );
+    }
+    script(
+        &mut w,
+        "singletons",
+        &[],
+        &[],
+        vec![
+            sym("primCopy"),
+            sym("log:"),
+            glob("UndefinedObject"),
+            glob("True"),
+            glob("False"),
+            sym("basicNew"),
+            sym("basicNew:"),
+            int(2),
+            glob("TestObject"),
+            sym("class"),
+        ],
+        &cat(&[
+            logged(&[pnil(), send(0, 0), pnil(), sp(S::Identical)], 1),
+            logged(&[ptrue(), send(0, 0), ptrue(), sp(S::Identical)], 1),
+            logged(&[pfalse(), send(0, 0), pfalse(), sp(S::Identical)], 1),
+            logged(&[pg(2), send(5, 0)], 1),
+            logged(&[pg(3), send(5, 0)], 1),
+            logged(&[pg(4), send(5, 0)], 1),
+            logged(&[pg(2), pl(7), send(6, 1)], 1),
+            logged(&[pg(3), pl(7), send(6, 1)], 1),
+            logged(&[pg(8), send(5, 0), send(9, 0), pg(8), sp(S::Identical)], 1),
+            vec![pnil(), ret()],
+        ]),
+    );
+    let (_, log) = w.script("singletons");
+    let t = w.true_oop();
+    assert_eq!(&log[..3], &[t, t, t], "the primitive answers the receiver");
+    for (k, entry) in log[3..8].iter().enumerate() {
+        assert!(w.is_symbol(*entry, "cannotInstantiate"), "refusal {k}");
+    }
+    assert_eq!(log[8], t, "another class instantiates");
+}
+
 #[test]
 fn class_instance_variables_are_class_side_state_of_a_protected_class_object() {
     let mut w = World::new();

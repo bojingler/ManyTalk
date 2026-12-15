@@ -469,8 +469,9 @@ they are ready, the later rebasing. M8's shared files are in ADR-022 L.7, M7's i
   primitive, the in-image compiler's install, a future `become:`, save or compiled store — refuses
   an object of tag 1, and one of tag 0 unless the lowering is building it, so that no compiled
   method or block, inner object, Symbol or read-only literal changes after its method exists for
-  anyone else. The frozen code region (`--gc-frozen-code on`; `docs/architecture.md`, "The shared
-  heap") has no store barrier and rests on the rule; the region verifier's write guard
+  anyone else. The frozen code region (`--gc-frozen-code on`;
+  [the architecture's part 5](architecture/heap-and-collector.md#the-frozen-code-region)) has no
+  store barrier and rests on the rule; the region verifier's write guard
   (`frozen-verify`) fails a writer that breaks it.
 - **The command line's page** (the administrator, 2026-11-19; slice WS-D2): a change that adds,
   removes or changes a `manytalk` command, an option, an environment variable the binary reads, or

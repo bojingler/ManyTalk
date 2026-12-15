@@ -1637,8 +1637,12 @@ const WEAK_INSTANCE_VARIABLES_REFUSED: &str = "#type #weak takes no named instan
 /// The classes that take no subclass in M8, by their names, with their refusals (ADR-023 A.6;
 /// slice WS-W1.1): the twin of `mt_syntax::tonel::UNSUBCLASSABLE_CLASSES` and the texts of its
 /// `unsubclassable_message`, after `superclass: ` — the boot planner, the Tonel reader and the
-/// in-image `ClassDefinitionReader` refuse the same classes with the same texts.
-const UNSUBCLASSABLE_CLASSES: [(&str, &str); 2] = [
+/// in-image `ClassDefinitionReader` refuse the same classes with the same texts. Since slice
+/// WS-K93 (the administrator's decision D190 (4)) `UndefinedObject`, `True` and `False` too: nil,
+/// true and false are the one instance of their class each. Recognised by name as the two are,
+/// so a superclass given as the class or as its Symbol is refused alike, and so is a new version
+/// of an existing class (a migration) re-parented under one of them.
+const UNSUBCLASSABLE_CLASSES: [(&str, &str); 5] = [
     (
         "WeakArray",
         "WeakArray takes no subclass in M8 (ADR-023 A.6): its shape turns #weak with slice WS-W2.1, which a subclass would not follow; keep a WeakArray in an instance variable, as WeakIdentitySet does",
@@ -1647,7 +1651,23 @@ const UNSUBCLASSABLE_CLASSES: [(&str, &str); 2] = [
         "Ephemeron",
         "Ephemeron takes no subclass in M8 (ADR-023 A.6): its shape turns #ephemeron with slice WS-W2.2, which a subclass would not follow; keep Ephemerons in an instance variable, as WeakIdentityKeyDictionary does",
     ),
+    (
+        "UndefinedObject",
+        "UndefinedObject takes no subclass (D190): nil, true and false are the one instance of their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own",
+    ),
+    (
+        "True",
+        "True takes no subclass (D190): nil, true and false are the one instance of their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own",
+    ),
+    (
+        "False",
+        "False takes no subclass (D190): nil, true and false are the one instance of their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own",
+    ),
 ];
+
+/// The classes whose one instance each is nil, true and false (the administrator's decision D190):
+/// `classDefine` refuses their names, so no new version of them is made (slice WS-K93).
+const SINGLETON_CLASS_NAMES: [&str; 3] = ["UndefinedObject", "True", "False"];
 
 /// Parses and validates the shape of a `ClassDefinition` argument (ADR-021 C.3, the keys of the
 /// Tonel header): the problems the primitive decides before the host lowers anything — the
@@ -1805,7 +1825,8 @@ fn parse_definition(
             "superclass: Object has exactly three direct subclasses, ValueObject, IdentityObject and RemoteObject (§1; ADR-021 F.7; ADR-T01 B.1, T10): define the class under one of them".into(),
         );
     }
-    // ADR-023 A.6 (slice WS-W1.1): `WeakArray` and `Ephemeron` take no subclass in M8. They are
+    // ADR-023 A.6 (slice WS-W1.1): `WeakArray` and `Ephemeron` take no subclass in M8, and since
+    // slice WS-K93 (D190 (4)) `UndefinedObject`, `True` and `False` none at all. They are
     // recognised by the name in the superclass's NAME slot — the kernel's class or a version of
     // it, which keeps the name —, never by a well-known index, which would be a layout change.
     if let Ok(superclass_name) = rt_slot(heap, spec.superclass, class_object::NAME)
@@ -1820,6 +1841,19 @@ fn parse_definition(
         return Err(
             "superclass: a class of a privileged equality domain cannot be subclassed at run time (§1.8)".into(),
         );
+    }
+    // The administrator's decision D190 (slice WS-K93, its review's finding 1): nil's, true's and
+    // false's classes take no new version either. A version is a fresh class under the name,
+    // which is not the class of nil, true or false: `basicNew` would make its instances, and they
+    // would answer the version's protocol (`isNil`) while the identity test takes them for other
+    // objects. `PackageManager` refuses a new version of any kernel class for every tool; this
+    // refuses these three names to every caller, a test's class merely named after another
+    // kernel class staying definable (`SystemChangeNotifierTest`'s `Behavior`).
+    if SINGLETON_CLASS_NAMES.contains(&spec.name.as_str()) {
+        return Err(format!(
+            "name: #{} takes no new version (D190): nil, true and false are the one instance of their class each, by definition, and a version's instances would answer as they do while the identity test takes them for other objects",
+            spec.name
+        ));
     }
     // C.3's "a Symbol not bound in Smalltalk", read with C.5: the name of a new version is bound
     // to the class it replaces when the version is defined, and `classBind` rebinds it last;
@@ -3687,4 +3721,25 @@ pub fn weak_stats(
     ];
     let record = super::ownership::read_only_record(interp, heap, process, &values)?;
     Ok(PrimResult::Return(record))
+}
+
+#[cfg(test)]
+mod tests {
+    /// The run-time definition's twin of ADR-023 A.6's list (slices WS-W1.1 and WS-K93, D190 (4)):
+    /// the same names, in the same order, with the Tonel reader's texts word for word.
+    #[test]
+    fn the_unsubclassable_classes_are_the_tonel_readers() {
+        let names: Vec<&str> = super::UNSUBCLASSABLE_CLASSES
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+        assert_eq!(names, mt_syntax::tonel::UNSUBCLASSABLE_CLASSES);
+        for (name, text) in super::UNSUBCLASSABLE_CLASSES {
+            assert_eq!(
+                mt_syntax::tonel::unsubclassable_message(name).as_deref(),
+                Some(text),
+                "{name}"
+            );
+        }
+    }
 }

@@ -851,13 +851,26 @@ pub enum InstanceShape {
 /// makes weak. Every reader refuses such a class with [`unsubclassable_message`]'s text: this one,
 /// the boot planner (`mt_boot::plan`), the in-image `ClassDefinitionReader`
 /// (`corpus/Kernel-Compiler`) and the run-time definition (`classDefine`'s `parse_definition` in
-/// `mt-interp`, which keeps its own copy of the two names). The shells over them,
+/// `mt-interp`, which keeps its own copy of the names). The shells over them,
 /// `WeakIdentitySet` and `WeakIdentityKeyDictionary`, may be subclassed.
-pub const UNSUBCLASSABLE_CLASSES: [&str; 2] = ["WeakArray", "Ephemeron"];
+///
+/// Since slice WS-K93 (the administrator's decision D190 (4), about 09:59: "Yes, we should not
+/// allow subclasses of UndefinedObject, True and False and we should state why. One can still
+/// clone that to another tree.") `UndefinedObject`, `True` and `False` take none either, for
+/// ever: nil, true and false are the one instance of their class each, and a subclass's instance
+/// would inherit their protocol (`isNil`, `ifTrue:`) while the inlined sites and the identity
+/// test take it for another object. `Boolean` stays open.
+pub const UNSUBCLASSABLE_CLASSES: [&str; 5] =
+    ["WeakArray", "Ephemeron", "UndefinedObject", "True", "False"];
 
 /// ADR-023 A.6's refusal of a class whose superclass is named `superclass`, or `None` when the
 /// superclass takes subclasses ([`UNSUBCLASSABLE_CLASSES`]).
 pub fn unsubclassable_message(superclass: &str) -> Option<String> {
+    if matches!(superclass, "UndefinedObject" | "True" | "False") {
+        return Some(format!(
+            "{superclass} takes no subclass (D190): nil, true and false are the one instance of their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own"
+        ));
+    }
     let (shape, slice, shell, held) = match superclass {
         "WeakArray" => ("#weak", "WS-W2.1", "WeakIdentitySet", "a WeakArray"),
         "Ephemeron" => (
@@ -1915,7 +1928,8 @@ fn class_header(
         None => return header.error("missing header key #superclass (write nil for the root)"),
         Some(_) => header.optional_name("superclass")?,
     };
-    // ADR-023 A.6 (slice WS-W1.1): `WeakArray` and `Ephemeron` take no subclass in M8.
+    // ADR-023 A.6 (slice WS-W1.1): `WeakArray` and `Ephemeron` take no subclass in M8; since
+    // slice WS-K93 (D190 (4)) `UndefinedObject`, `True` and `False` take none.
     if let Some(message) = superclass.as_deref().and_then(unsubclassable_message) {
         return header.error(message);
     }
@@ -3038,12 +3052,22 @@ Registry >> count [ ^ count ]
                 .unwrap()
                 .contains("turns #ephemeron with slice WS-W2.2")
         );
+        // D190 (4), slice WS-K93: nil's, true's and false's classes, with the reason; the
+        // run-time definition's twin (`mt-interp`'s `UNSUBCLASSABLE_CLASSES`) and
+        // `ClassDefinitionReader class >> unsubclassableMessageFor:` give this text.
+        assert_eq!(
+            unsubclassable_message("True").unwrap(),
+            "True takes no subclass (D190): nil, true and false are the one instance of their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own"
+        );
         // The shells over them are ordinary collections, and the two classes themselves read.
         for (name, superclass) in [
             ("MyWeakSet", "WeakIdentitySet"),
             ("MyWeakTable", "WeakIdentityKeyDictionary"),
             ("WeakArray", "ArrayedCollection"),
             ("Ephemeron", "IdentityObject"),
+            ("MyBoolean", "Boolean"),
+            ("UndefinedObject", "ValueObject"),
+            ("True", "Boolean"),
         ] {
             let read = class(&format!(
                 "Class {{ #name : #{name}, #superclass : #{superclass} }}"

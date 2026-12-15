@@ -236,6 +236,10 @@ TransactionReadObjectsFixture and TransactionReadObjectsWords: Transaction recor
 readObjects, an attempt's owned reads — what is answered and what is not, the order, the layers,
 a retry and an abort, a moving collection, twenty thousand objects, the family refusal and an
 actor's turn.
+Slice WS-K93 (D190, identity is the VM's) adds IdentityTest: == and ~~ answered before any lookup
+by perform: and super, the nil test of every kind of operand, nil, true and false the one instance
+of their class each, == and ~~ installed in Object alone, and no subclass of the three classes; it
+replaces WS-K90's IdentityOverrideFixture, an override of == that the policy now refuses.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

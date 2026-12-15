@@ -301,6 +301,13 @@ of round GC0 that D189 took.
   Replayed with the endpoint waiting for events, no process waited during an idle collection,
   and at 1 GiB the time stopped inside requests fell from 37.8 to 9.5 ms a request (untimed, on
   a machine that slept in parts).
+- **Identity is the VM's** (WS-K93; D190; ADR-004's amendment): the runtime answers `==` and `~~`
+  before any lookup for every receiver, `perform:` and compiled code included; no class but
+  `Object` may define either, and nil, true and false are one instance each, their classes taking
+  no subclass and no new version. The `== nil` fast path is back in both executors (`o == nil`
+  0.81 of its time interpreted, 0.22 compiled).
+- **The architecture in ten parts** (WS-D3): [architecture.md](architecture.md) is an index, each
+  part a file of its own, the heap and the collector a part of their own (part 5).
 
 The [README](../README.md) gives the status in short, a line per release.
 
@@ -470,6 +477,10 @@ Each is recorded in the documents for the stream that next works there:
   machine on mains, its pauses against the 100 ms bound (one untimed idle copy took 110 ms against
   84 predicted); a fixed part of a stop in the prediction; a margin where the machine is
   contended; the cheap decision each of the endpoint's 1 s wakes now costs.
+- **A planner crash, once** (2026-12-15, a check's `build --project`): a segmentation fault in the
+  compiler's binding analysis while it read a list whose memory was invalid, in one thread,
+  before any heap existed; the path has no `unsafe`, and 144 reruns passed. If it recurs, a
+  memory-safety fault on the planner's path or a miscompilation: its crash report is kept.
 - **A compile error inside a closure inside an inlined loop** (WS-K90's review): a debug build's
   code generator underflows its loop depth on that error path (`1 to: 3 do: [ :i | 3 ifNotNil: [
   :v | v := 4. [ v ] ] ]`); a release build reports the error as it should.
@@ -546,6 +557,12 @@ Each is recorded in the documents for the stream that next works there:
   on the administrator's Windows machine, on 0.8.0's tree too, with the JIT on and off: its branch
   for fewer than 4 workers assumes that no member runs while the test asks, which two workers do
   not keep. A fix of the test.
+- **A class moved to another package over MCP** (found by TESSERA, 2026-12-15): `define_class` with
+  another `#package` writes the new file and asks for the old one to be removed by hand, since the
+  sources writer deletes no file; removing it makes the project diverge, and the next write waits
+  for an `adopt_changes` that does not say what a removed file whose class now lives elsewhere
+  does. The move should delete the old file itself, as the image knows the class moved, or
+  `adopt_changes` should say that such a removal changes nothing.
 - **An MCP reconnect:** after a client's reconnect, an old server's supervisor was seen alive for
   over a minute; WS-K63's bound starts at the end of its input, which the client may not have
   closed. To be told apart (the supervisor's standard input) when it is next seen.
@@ -572,16 +589,11 @@ Each is recorded in the documents for the stream that next works there:
   baseline staying 0.8.0's (D182), measured again with the next release outside the 0.8 series.
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
-- **Overriding `==` and `~~`** (WS-K90's review): nothing refuses a method of these names, and the
-  interpreter's fast path for `== nil` skipped such an override where the JIT sent it, so it was
-  taken out. Whether defining them becomes a policy error, as Pharo and VisualWorks treat them,
-  which would let the fast path return in both executors (about 35 ns a test), and whether
-  `basicNew` is refused on `UndefinedObject`, `True` and `False`, is the administrator's decision.
-- **A process-local young space** (WS-GC3): the one measure of round GC0 that removes a heavy
-  evaluation's long pauses inside its request (ADR-030's level one, parked). Whether a design
-  round opens, with a prototype for its four questions — copying or marking a big evaluation's
-  frozen data, which allocation sites go local, whether a requested collection takes the local
-  spaces, a local collection's fixed cost — is the administrator's decision.
+- **A process-local young space** (D191; [ADR-037](adr/ADR-037-process-local-young-space.md),
+  Proposed): its prototype runs on a measuring branch for the four questions — copying or marking
+  a big evaluation's frozen data, which allocation sites go local, whether a requested collection
+  takes the local spaces, a local collection's fixed cost — and the escape test's cost a store;
+  whether it is built is the administrator's decision on the readings.
 - **The decision queue:** no question in it is open. Its thirteen items are decided
   ([decisions.md](decisions.md), "The decision queue").
 

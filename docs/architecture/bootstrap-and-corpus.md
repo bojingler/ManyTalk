@@ -1,0 +1,154 @@
+# 9. Bootstrap phases and the ManyTalk-native corpus
+
+The image is built from the corpus's Tonel sources in three phases: Rust lowering, an in-image boot
+that runs the corpus's own initialisation, and self-hosting, reached as the in-image compiler and
+its fixpoint. Build-time initialisation lives in the corpus, so no run initialises anything at its
+start. The corpus is ManyTalk-native: kernel protocols written for the runtime's facilities, under
+the well-known class and method names.
+[ADR-009](../adr/ADR-009-bootstrap-phases-and-native-corpus.md) governs the phases (accepted
+2026-10-17); ADR-021 B governs self-hosting and ADR-021 E the baseline.
+
+## The three phases
+
+Each phase hands a heap to the next:
+
+1. **Rust lowering** (`mt-boot`). The corpus is read, compiled and lowered into a pre-boot heap:
+   classes, methods, literals, descriptors, escape schemas, globals, special objects. Nothing in
+   this phase runs Smalltalk, so the instances bound to the packages' `#globals` have `nil`
+   fields.
+2. **In-image boot** (`manytalk build`, ADR-009 phase 2). The interpreter starts on that heap and
+   sends `Smalltalk bootstrap` from a privileged shared-region process, whose allocations carry
+   `IMAGE_SHARED_TAG` and are readable by every later process. The corpus method initialises the
+   globals (`bootstrapGlobals`), runs the class-side `initialize` methods (`bootstrapClasses`)
+   and checks the image (`bootstrapCheck`). The boot process is dropped and the image is saved
+   with the `BOOTED` flag.
+3. **Self-hosting** (M7; ADR-021 B.3, B.4), reached as a **mechanism and a fixpoint**. The
+   in-image compiler (`Kernel-Compiler`, [part 7](syntax-sources-image.md#the-in-image-compiler))
+   compiles every method the tools install: the browser's save, a class defined at run time, a new
+   version ([part 10](web-tools-and-mcp.md)). The bootstrap fixpoint recompiles
+   every method of the corpus in the image, the generated ones included, to the bytecode `build`
+   installed, byte for byte: 0 differences (`manytalk verify <corpus> <image> --fixpoint
+   --parallel`, the release gate's step 2).
+
+Build-time initialisation therefore lives in the corpus, never in Rust, and never at run start:
+`run`, `test` and `serve` initialise nothing.
+
+**Phase 3's limits.** `manytalk build` keeps the Rust lowering of phase 1 to build the image (the
+administrator's decision D37, question 14: the fixpoint only, a self-hosted build deferred,
+ADR-009's phase 3 amended), and doits stay on the Rust compiler (question 13). Parcels (M10) will
+be the first build-time users of the in-image path. ADR-021 was accepted as built (D39), its
+sixteen questions decided by D37.
+
+## The corpus
+
+The corpus is ManyTalk-native rather than an import of a standard library:
+
+- kernel protocols adopt shared storage, values, safe callables, structured concurrency, actors
+  and transactions as the milestones deliver them (the per-milestone table is in
+  `corpus/README.md`);
+- methods are written to be Level 0-friendly: pure or immutable-read wherever possible,
+  barrier-free hot paths, stated effects;
+- class concepts are reconsidered under the well-known class and method names, so existing
+  application code keeps working;
+- classic behaviour the kernel deliberately lacks is logged in `docs/compatibility-plan.md` for a
+  deferred compatibility parcel rather than built into the kernel.
+
+## The library's everyday protocol
+
+Three primitives serve selectors the corpus cannot write alone (WS-L1a; D174;
+`docs/library-audit.md`, L1a), and a fourth is `copy`'s test for a shared receiver (WS-K72; D178;
+"Copies" under the shared regions). They are appended at the end of the table, so that no row's
+index moves.
+
+- **`objectIsInRegion`** (WS-K75; D180), `Object >> basicIsInRegion`, answers whether an object
+  is an identity object whose tag names a region's subdivision — the caller's, another
+  execution's, region 0's or a shared region's —, a header read with no authority asked:
+  `deepCopy` copies such an object (unless its class opts out) and answers every other one as
+  itself, its read failing at the barrier when the caller may not read it. It takes the row of
+  `objectIsOwned` (WS-L1a, WS-K73's `mt_authority::holds_as_own`), never released, which asked
+  whether the caller held the object as its own. `deepCopy` keeps sharing and cycles through
+  `DeepCopies` ("Deep copies" under the shared regions). The hashed collections, the weak ones
+  included, rebuild from their members' copies, whose hashes are their own.
+- **`objectIsShared`** (WS-K72; D178), `Object >> basicIsShared`, answers whether an object is
+  region 0's or a live shared region's (`mt_authority::shares`): `copy` takes such an object's
+  copy inside `Transaction atomic:`, and `deepCopy` walks its whole graph inside one.
+- **`exceptionEnclosingSelectors`**, for ANSI's `isNested`, reads the exception selectors of the
+  handler frames below the active handler, stopping where the outer search stops (an abort
+  boundary; a task scope's for an `Error`).
+- **`exceptionResumeEvaluating`**, ANSI's `resignalAs:`, is `exceptionResume`'s unwind with
+  `Pending::Resume { evaluate: true }`, in three steps: the frames above the `HandlerRun` frame
+  are dropped and their cleanups run; the `HandlerRun` frame is popped without a value, its
+  handler armed again by `prune_handlers`; the replacement's signal block is invoked over the
+  waiting `signal`, whose value becomes the block's.
+
+`Random` (xoshiro128**, SmallInteger arithmetic only) binds `entropyBytes` itself;
+`schedulerSeed` answers a LargeInteger past the SmallIntegers.
+
+## The primitive table and the versions
+
+- **Versions.** `manytalk version` prints the image format, bytecode and runtime layout versions
+  beside the workspace version (ADR-021 G.2).
+- **Placeholder rows.** A placeholder row always fails. It says that it is a placeholder
+  (`PrimitiveEntry::placeholder`), never its function's address, which a linker may fold with
+  another's (WS-K61); `corpus/PRIMITIVES.md` marks such rows. ADR-021's rows of B.2, C.3, D.3, E.1
+  and E.4 (h) began as sixteen placeholders for WS-B6 and WS-A11 (M7.0; ADR-021 K).
+- **`compilerCompile`** is `Compiler compile: aString in: aBehavior classified: aSymbol`, the
+  method twin of `compilerEvaluate` over `mt_boot::compile_method_into_image`. It compiles a method
+  in a class's scope through the boot's own lowering and installs nothing, equal slot by slot to
+  what `build` installed (`crates/manytalk/tests/compile.rs`); the browser's save (WS-E8.1)
+  started from it.
+- **The declarations record's pairs** (F.1) are read by `mt-core`'s constant and shape,
+  `mt-boot`'s lowering, and `mt-interp`'s class-side store and `bindingsSeal` paths.
+- **Notifications and tool operations.** `SystemChange` has the six kinds of C.7, and
+  `ToolSession` the eighteen operation names of D.1, D.3, D.5 and D.7 (`diag.workers` and
+  `lifecycle.actors` cut, D37).
+
+## Defining classes at run time
+
+The runtime gives the one-writer path and the inspectors what they need (ADR-021 C.3, C.8, L.12,
+D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A11.1"):
+
+- **`mt_boot::define_class`** generalises `define_value_class` to a class of any kind — identity,
+  value or abstract value — validated completely before anything is created.
+- **The `classDefine` primitive** (`mt-interp/src/primitives/system.rs`) parses an Array of header
+  pairs, refuses `Object` and a privileged-domain superclass, publishes the class-table entries
+  under the world stop and answers the class unbound and unsealed.
+- **The class side** gets the generated `initializeDeclaredBindings` that the boot would generate
+  from the same header (`mt_boot::declared`, B7.1's text). The `ProcessLocal`, `DynamicBinding`
+  and `WriteOnce` facilities that method would bind are built into region 0 from the rules — a
+  literal, or a block as the safe callable `asSafeCallable` makes — so it never runs at run time.
+
+| Primitive | What it does |
+|---|---|
+| `classSeal` | seals the bindings, re-using `bindingsSeal`'s mechanism |
+| `classBind` | links and binds in one publication (a new version rebinds) |
+| `classUpdate` | applies the ordinary header changes in place |
+| `globalBinding` | answers the binding objects the literal frames hold |
+| `globalRemove` | removes a name under `globalAtPut`'s protocol |
+| `behaviorMethodDictionary`, `behaviorSubclasses` | snapshots: read one published version |
+| `objectId` | observes ADR-001's lazy ID |
+| `ownerOf` | answers an object's domain |
+| `tagBudget` | counts the tag space |
+
+- `classUpdate` regenerates the method for an added `local`, `dynamic` or `once` class variable.
+- `Heap::collect` keeps the longest pause, the live words and the roots of the last collection
+  for `collections`, and a lease record names its region in `RuntimeDiagnostics leases`.
+- `AuthorityTables` keeps a sorted index of each region's valid range registrations, so that
+  §4.13.4's disjointness test costs O(log n).
+
+## The §34.4 baseline
+
+The performance baseline (ADR-021 E) measures every §34.4 category on a release candidate, at both
+code layouts, with D39's checks. It lives in `crates/mt-conformance/benches/RESULTS.md`:
+
+- **The baseline is the last section naming it.** The release gate's step 5
+  (`tools/baseline_check.py`) reads the last level-2 section whose heading names the §34.4
+  baseline. The section names its commit, and a later change to code, corpus or web makes the
+  step ask for a re-measure.
+- **Sections of data never name it.** Level 0's numbers behind `--level0` and `--level0=broad`,
+  other machines and the studies are data, not checks; their headings do not name the baseline,
+  which stays the flag-off one of the release machine (ADR-022 G.1; G.4 and G.5's go/no-go
+  tables, ADR-028 L.3 and L.5 for broader Level 0's).
+- **The studies** include the platform study (ADR-025; D54, measuring only), the platform levers
+  (ADR-026; D60, D61), the levers' follow-ups (ADR-027; D68 to D71), the Level 0 levers
+  (ADR-029), and the collector's rounds (ADR-031, ADR-032, ADR-034).

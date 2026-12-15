@@ -103,6 +103,31 @@ MethodCompilerTest >> testCompilesAClassSideMethodInTheMetaclassScope [
 ]
 
 { #category : #tests }
+MethodCompilerTest >> testNoClassButObjectDefinesIdentity [
+	"The administrator's decision D190 (slice WS-K93): a method == or ~~ in a class other than
+	Object, a metaclass included, is the policy error #identityDefinition of both compilers — the
+	Rust path (Compiler primCompile:in:classified:, the live compiler's) and mine (Compiler
+	compile:in:classified:, the browser's save) — with the same text at the pattern; compiled for
+	Object it is a method like any other (compiled here, installed nowhere)."
+	#('== anObject ^ true' '~~ anObject ^ false') do: [ :source |
+		| selector |
+		selector := (source copyFrom: 1 to: 2) asSymbol.
+		{ MethodCompilerTest. MethodCompilerTest class. Object class. UndefinedObject } do: [ :behavior |
+			| rust mine error |
+			rust := self errorTextOf: [ Compiler primCompile: source in: behavior classified: #comparing ].
+			mine := self errorTextOf: [ MethodCompiler compile: source in: behavior classified: #comparing ].
+			self assert: rust isString description: source , ' compiled on the Rust path in ' , behavior name.
+			self assert: mine equals: rust.
+			self assert: rust equals: '1:1: ' , selector , ' cannot be defined in ' , behavior name , ': == and ~~ are the runtime''s identity, answered before any lookup, and only Object defines them (D190)'.
+			error := [ MethodCompiler modelFor: source in: behavior. nil ] on: PolicyError do: [ :e | e return: e ].
+			self assert: #identityDefinition equals: error rule.
+			self assert: (PolicyError definitionRules includes: error rule).
+			self assert: (source copyFrom: error start + 1 to: error end) equals: (source copyFrom: 1 to: 11) ].
+		self assert: (Compiler primCompile: source in: Object classified: #comparing) selector equals: selector.
+		self assert: (MethodCompiler compile: source in: Object classified: #comparing) selector equals: selector ]
+]
+
+{ #category : #tests }
 MethodCompilerTest >> testCompileErrorsAreTheRustPathsCompilationErrors [
 	"The same CompilationError with the same text as the Rust path, Compiler
 	primCompile:in:classified: (compilerCompile); Compiler compile:in:classified: answers mine

@@ -238,9 +238,10 @@ Level0OperandTest >> testAnIdentityComparisonIsResolvedFirst [
 
 { #category : #tests }
 Level0OperandTest >> testANilIdentityTestIsResolvedFirst [
-	"Slice WS-K90: sum == nil, the test an inlined ifNil: makes, sends == for a deferred operand —
-	the special selector's fast path takes equal words and two immediates only — so the send
-	resolves it and answers false."
+	"Slice WS-K90: sum == nil, the test an inlined ifNil: makes, takes the slow path for a deferred
+	operand — the special selector's fast path takes equal words, two immediates and, since slice
+	WS-K93 (D190), nil against an immediate or a reference, never a deferred word — so the slow
+	path resolves it and answers false."
 	self deny: (self resolvedAnswerOf: #nilIdentityAs: as: 'operand14')
 ]
 

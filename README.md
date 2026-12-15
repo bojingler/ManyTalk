@@ -211,7 +211,9 @@ not trust.
   in `claude-code/` — setup on macOS and Windows, attaching to a running image, the workflow, the
   tools, security and permissions, troubleshooting, recovery —, and the plugin's check and evals
 - [Development guide](docs/development.md) — build, test, repository map, work streams
-- [Architecture](docs/architecture.md) — load-bearing layouts, kept consistent with the ADRs
+- [Architecture](docs/architecture.md) — load-bearing layouts, kept consistent with the ADRs: an
+  index of ten parts in `docs/architecture/`, the heap and the collector
+  ([part 5](docs/architecture/heap-and-collector.md)) among them
 - [Architecture decision records](docs/adr/README.md)
 - [Roadmap](docs/roadmap.md) — where things stand, what comes next and in which order, what is
   done

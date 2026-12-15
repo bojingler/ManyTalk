@@ -326,6 +326,11 @@ pub struct KnownSelectors {
     /// `remoteForward:arguments:to:`, sent to a stand-in's class for every selector the
     /// stand-ins' protocol does not define (ADR-T01 D.2; the decision T10; `send_at`).
     pub remote_forward: Oop,
+    /// `==`: answered by the runtime before any lookup, for every receiver (the administrator's
+    /// decision D190; `Interpreter::identity_send`).
+    pub identical: Oop,
+    /// `~~`: as [`identical`](Self::identical), negated (D190).
+    pub not_identical: Oop,
     /// `var`, not a selector: the form Symbol of a mutable class-side binding in a metaclass's
     /// declarations record (`class_object::FORM_VAR`; ADR-021 F.1, runtime layout version 8),
     /// which the class-side store path compares by identity (`runtime::declares_var`).
@@ -346,6 +351,16 @@ impl KnownSelectors {
     /// Looks every selector up in the symbol table of `interp.special`.
     pub fn resolve(heap: &Heap, interp: &Interpreter) -> KnownSelectors {
         let find = |name: &str| find_symbol(heap, interp, name).unwrap_or(Oop::NULL);
+        // `==` and `~~` as the special-selectors array holds them — the Symbols `sendSpecial`
+        // sends, one object with the interned ones in every image —, else the symbol table's.
+        let special_selector = |s: mt_bytecode::SpecialSelector, name: &str| {
+            special(heap, interp, special_objects::SPECIAL_SELECTORS)
+                .ok()
+                .filter(|array| array.is_reference() && *array != interp.nil)
+                .and_then(|array| rt_slot(heap, array, s.index() as usize).ok())
+                .filter(|symbol| symbol.is_reference() && *symbol != interp.nil)
+                .unwrap_or_else(|| find(name))
+        };
         KnownSelectors {
             does_not_understand: find("doesNotUnderstand:"),
             handles: find("handles:"),
@@ -356,6 +371,8 @@ impl KnownSelectors {
             new: find("new"),
             at_put: find("at:put:"),
             remote_forward: find("remoteForward:arguments:to:"),
+            identical: special_selector(mt_bytecode::SpecialSelector::Identical, "=="),
+            not_identical: special_selector(mt_bytecode::SpecialSelector::NotIdentical, "~~"),
             var_form: find(class_object::FORM_VAR),
             handle_symbols: HANDLE_SYMBOLS.map(find),
         }
@@ -373,6 +390,8 @@ impl KnownSelectors {
             &mut self.new,
             &mut self.at_put,
             &mut self.remote_forward,
+            &mut self.identical,
+            &mut self.not_identical,
             &mut self.var_form,
         ] {
             visitor(s);

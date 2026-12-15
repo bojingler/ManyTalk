@@ -64,6 +64,63 @@ fn statements_after_return() {
 }
 
 #[test]
+fn identity_is_defined_by_object_alone() {
+    // The administrator's decision D190 (slice WS-K93): the runtime answers `==` and `~~` before
+    // any lookup, so a method of either selector is refused in every class but `Object` — its
+    // metaclass and every other metaclass included —, first among the method's errors, at the
+    // pattern; `Kernel-Compiler`'s `CodeGenerator` refuses it with the same text
+    // (`MethodCompilerTest >> testNoClassButObjectDefinesIdentity`). A send of either, and a
+    // longer binary selector, stay what they were.
+    let rule = PolicyRule::IdentityDefinition;
+    for source in ["== anObject ^ true", "~~ anObject ^ false"] {
+        for (name, meta) in [
+            ("Point", false),
+            ("Point", true),
+            ("Object", true),
+            ("UndefinedObject", false),
+            ("ProtoObject", false),
+        ] {
+            let context = ClassContext::empty(name, meta);
+            let error = compile_method_source(source, &context, &PermissiveGlobals).unwrap_err();
+            assert_eq!(
+                error.kind,
+                CompileErrorKind::Policy(rule),
+                "{source} {name}"
+            );
+            assert_eq!(error.span.slice(source), &source[..11]);
+            let class = if meta {
+                format!("{name} class")
+            } else {
+                name.to_string()
+            };
+            assert_eq!(
+                error.message,
+                format!(
+                    "{} cannot be defined in {class}: == and ~~ are the runtime's identity, \
+                     answered before any lookup, and only Object defines them (D190)",
+                    &source[..2]
+                )
+            );
+        }
+        compile_method_source(
+            source,
+            &ClassContext::empty("Object", false),
+            &PermissiveGlobals,
+        )
+        .unwrap();
+    }
+    policy("== x ^ 1. 2", rule, "== x");
+    policy("~~ x <primitive: 60> ^ 1", rule, "~~ x");
+    assert_eq!(rule.name(), "identity definition");
+    compile_method_source(
+        "same: x ^ self == x | (x ~~ self)",
+        &class(),
+        &PermissiveGlobals,
+    )
+    .unwrap();
+}
+
+#[test]
 fn return_in_brace_array() {
     policy("foo ^ { 1. ^ 2 }", PolicyRule::ReturnInBraceArray, "^ 2");
     policy("foo ^ { ^ 2 }", PolicyRule::ReturnInBraceArray, "^ 2");

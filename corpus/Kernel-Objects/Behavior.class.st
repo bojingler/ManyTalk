@@ -63,7 +63,8 @@ Behavior >> new: anInteger [
 Behavior >> basicNew [
 	"Allocate an instance in the selected allocation domain (§4.12.2); for a concrete value
 	class the result is construction storage until complete is sent. Fails for an abstract
-	class and for a class with an indexed part."
+	class, for a class with an indexed part and for UndefinedObject, True and False, the one
+	instance of each of which is nil, true and false (the administrator's decision D190)."
 	<primitive: #basicNew>
 	^ self error: 'cannot instantiate ', self name
 ]
@@ -641,7 +642,8 @@ Behavior class >> privateIn: aBehavior addSelector: aSymbol withMethod: aCompile
 	"aBehavior privateAddSelector: aSymbol withMethod: aCompiledMethod without a message to
 	aBehavior (slice WS-K44): the behaviorModifyOf primitive runs the install row,
 	behaviorInstallMethod, on aBehavior as its receiver — the same refusals (D141's ancestry, the
-	protected selectors of a value class, TransactionEffectError), the same world stop and epoch
+	protected selectors of a value class, == and ~~ outside Object since D190,
+	TransactionEffectError), the same world stop and epoch
 	advance, nothing announced —, so that a class side that overrides addSelector:withMethod: or
 	its private and announcing forms keeps no tool's install from being made. PackageManager's
 	sequences call me under their own record; the announcing in:addSelector:withMethod: (System)

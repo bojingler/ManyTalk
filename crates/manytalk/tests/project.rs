@@ -396,7 +396,12 @@ fn the_load_step_runs_the_applications_initialize_unprivileged() {
         ],
     );
     let built = run(&["build", "--project", p, "--kernel", k]);
-    assert!(built.status.success(), "{}", text(&built.stderr));
+    assert!(
+        built.status.success(),
+        "{}: {}",
+        built.status,
+        text(&built.stderr)
+    );
     let ran = run(&[
         "run",
         "--project",

@@ -2083,3 +2083,34 @@ strongly, so that **D.1**'s keys and a weak object's referents in the region are
 their new addresses by the weak pass and the ephemerons' forwarding —, and **D.3**'s settlement
 drops a region Symbol only the table holds, as it drops a semispace one, counting it among
 `symbolsDropped`; a region Symbol something else reaches is kept at its new address.
+
+## Amendment (slice WS-K93: A.6's list gains nil's, true's and false's classes, 2026-12-15)
+
+The administrator's decision D190 (4), about 09:59: "Yes, we should not allow subclasses of
+UndefinedObject, True and False and we should state why. One can still clone that to another
+tree." A.6's list of classes that take no subclass gains `UndefinedObject`, `True` and `False`.
+Unlike `WeakArray` and `Ephemeron`, whose refusal is M8's, theirs holds for good: nil, true and
+false are the one instance of their class each (D190 (2)). A subclass's instance would inherit
+`isNil` or `ifTrue:` answering as nil or a Boolean, while every inlined site and the identity test
+take it for another object. A class that wants their protocol copies it into a hierarchy of its
+own.
+
+The three twins name the five classes in one order, each refusal with one text, which states why:
+
+- `mt_syntax::tonel::UNSUBCLASSABLE_CLASSES` with `unsubclassable_message`, which the Tonel reader
+  and the boot planner give;
+- `mt-interp`'s `primitives/system.rs` `UNSUBCLASSABLE_CLASSES`, which `classDefine` gives after
+  `superclass: `;
+- `ClassDefinitionReader class >> unsubclassableMessageFor:`.
+
+The text, for `True`: "True takes no subclass (D190): nil, true and false are the one instance of
+their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as
+nil or a Boolean, while every inlined site and the identity test take it for another object; a
+class that wants their protocol copies it into a hierarchy of its own". The classes are recognised
+by name, as A.6 recognises the two, so the class object or its Symbol is refused alike. So is a
+new version of an existing class re-parented under one of them, and so are `PackageManager`'s and
+MCP's `define_class` and a load from disk, which reach `classDefine`. No primitive changes an
+existing class's superclass. `classDefine` also refuses the three names, so no new version of
+the three classes is made (the slice's review; ADR-004's amendment). `Boolean` stays open. A unit test in `system.rs` holds the run-time
+twin to the Tonel reader's names and texts. ADR-004's amendment of the slice lists the tests of
+every path.

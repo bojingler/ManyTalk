@@ -85,7 +85,10 @@ ClassDefinitionReader class >> weakInstanceVariablesMessage [
 ClassDefinitionReader class >> unsubclassableMessageFor: aSuperclassNameOrNil [
 	"ADR-023 A.6's refusal of a class whose superclass is named aSuperclassNameOrNil, or nil:
 	tonel::unsubclassable_message's text for WeakArray and Ephemeron, which take no subclass in
-	M8 and are recognised by their names (tonel::UNSUBCLASSABLE_CLASSES; slice WS-W1.1)."
+	M8 and are recognised by their names (tonel::UNSUBCLASSABLE_CLASSES; slice WS-W1.1), and since
+	slice WS-K93 for UndefinedObject, True and False, which take none (the administrator's decision
+	D190 (4): nil, true and false are the one instance of their class each). Boolean stays open."
+	(#(#UndefinedObject #True #False) includes: aSuperclassNameOrNil) ifTrue: [ ^ aSuperclassNameOrNil asString , ' takes no subclass (D190): nil, true and false are the one instance of their class each, by definition; a subclass''s instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own' ].
 	aSuperclassNameOrNil == #WeakArray ifTrue: [ ^ 'WeakArray takes no subclass in M8 (ADR-023 A.6): its shape turns #weak with slice WS-W2.1, which a subclass would not follow; keep a WeakArray in an instance variable, as WeakIdentitySet does' ].
 	aSuperclassNameOrNil == #Ephemeron ifTrue: [ ^ 'Ephemeron takes no subclass in M8 (ADR-023 A.6): its shape turns #ephemeron with slice WS-W2.2, which a subclass would not follow; keep Ephemerons in an instance variable, as WeakIdentityKeyDictionary does' ].
 	^ nil
@@ -843,7 +846,8 @@ ClassDefinitionReader >> classDefinitionFrom: pairs comment: leadingComment [
 	name := self pairs: pairs requiredName: #name.
 	(self pairs: pairs has: #superclass) ifFalse: [ ^ self headerError: 'missing header key #superclass (write nil for the root)' ].
 	superclassName := self pairs: pairs optionalName: #superclass.
-	"ADR-023 A.6 (slice WS-W1.1): WeakArray and Ephemeron take no subclass in M8."
+	"ADR-023 A.6 (slice WS-W1.1): WeakArray and Ephemeron take no subclass in M8; since slice
+	WS-K93 (D190 (4)) UndefinedObject, True and False take none."
 	(self class unsubclassableMessageFor: superclassName) ifNotNil: [ :refusal | ^ self headerError: refusal ].
 	kind := self kindFrom: pairs.
 	type := self typeFrom: pairs.

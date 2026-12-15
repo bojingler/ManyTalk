@@ -139,7 +139,7 @@ ClassDefinitionReaderTest >> testTheWeakShapesAreReadAndTheSubclassesOfTheWeakCl
 		mentions: 'a value class cannot have the #type weak'.
 	self assertError: 'Class { #name : #A, #superclass : #ValueObject, #kind : #value, #type : #ephemeron }'
 		mentions: 'a value class cannot have the #type ephemeron'.
-	#(#WeakArray #Ephemeron) do: [ :superclass |
+	#(#WeakArray #Ephemeron #UndefinedObject #True #False) do: [ :superclass |
 		#('' ', #type : #variable' ', #instVars : [ ''extra'' ]') do: [ :rest |
 			| error |
 			error := self errorOf: 'Class { #name : #Mine, #superclass : #' , superclass , rest , ' }'.
@@ -148,7 +148,11 @@ ClassDefinitionReaderTest >> testTheWeakShapesAreReadAndTheSubclassesOfTheWeakCl
 	self assert: (ClassDefinitionReader unsubclassableMessageFor: #WeakArray)
 		equals: 'WeakArray takes no subclass in M8 (ADR-023 A.6): its shape turns #weak with slice WS-W2.1, which a subclass would not follow; keep a WeakArray in an instance variable, as WeakIdentitySet does'.
 	self assert: ((ClassDefinitionReader unsubclassableMessageFor: #Ephemeron) includesSubstring: 'turns #ephemeron with slice WS-W2.2').
-	#( #(MyWeakSet WeakIdentitySet) #(MyWeakTable WeakIdentityKeyDictionary) #(WeakArray ArrayedCollection) #(Ephemeron IdentityObject) ) do: [ :pair |
+	"D190 (4), slice WS-K93: nil's, true's and false's classes take no subclass, with the Tonel
+	reader's text (tonel::unsubclassable_message), which says why."
+	self assert: (ClassDefinitionReader unsubclassableMessageFor: #True)
+		equals: 'True takes no subclass (D190): nil, true and false are the one instance of their class each, by definition; a subclass''s instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own'.
+	#( #(MyWeakSet WeakIdentitySet) #(MyWeakTable WeakIdentityKeyDictionary) #(WeakArray ArrayedCollection) #(Ephemeron IdentityObject) #(MyBoolean Boolean) #(True Boolean) #(UndefinedObject ValueObject) ) do: [ :pair |
 		self assert: (self read: 'Class { #name : #' , (pair at: 1) , ', #superclass : #' , (pair at: 2) , ' }') superclassName equals: (pair at: 2).
 		self assert: (ClassDefinitionReader unsubclassableMessageFor: (pair at: 2)) isNil ].
 	self assert: (ClassDefinitionReader unsubclassableMessageFor: nil) isNil

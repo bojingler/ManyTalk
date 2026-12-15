@@ -55,6 +55,39 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **Identity is the VM's** (slice WS-K93; the administrator's decision D190; ADR-004's amendment,
+  ADR-036's notes, ADR-023's amendment). The runtime answers `==` and `~~` before any lookup, for
+  every receiver: the special selector, a send of either, every `perform:` form and the JIT's
+  helper alike. A class whose lookup is its own, or that understands neither selector, answers
+  identity too. No class but `Object` may define either. Both compilers refuse such a method,
+  `Object class` included, as the policy error `#identityDefinition`
+  (`PolicyRule::IdentityDefinition`), and `addSelector:withMethod:` refuses to install one with
+  `ProtectedSemanticsError`. That covers the build, the live compiler, the browser, MCP and a load
+  from disk; `IdentityOverrideFixture` is gone.
+
+  The `== nil` fast path returns in the interpreter and in both JIT templates (arm64, x86-64):
+  nil against any other immediate or reference answers false without a send. An identity fast path
+  asks `identityEqual` for two different references, neither of them nil.
+
+  nil, true and false are the one instance of their class each. `basicNew` and `basicNew:` refuse
+  `UndefinedObject`, `True` and `False` with the Error an abstract class's `basicNew` signals
+  ("cannot instantiate True"). `fromFields:` refuses them with `ValueConstructionError`. Every copy
+  answers the receiver, and the image loader refuses an image that carries a second instance.
+
+  The three classes take no subclass, with a refusal that says why: the Tonel reader, the boot
+  planner, `ClassDefinitionReader` and `classDefine` (`primDefine:`, `PackageManager`, MCP's
+  `define_class`, a new version re-parented there). `Boolean` stays open. Nor do they take a new
+  version: `classDefine` refuses the three names. No warning was added for
+  defining the `ifNil:` family.
+
+  Untimed on the release machine (ADR-004's amendment), per iteration:
+
+  - `ifNotNil` row: 0.96 of main's time interpreted, 0.80 compiled;
+  - an `== nil` test of a heap object or a SmallInteger: about 0.81 interpreted, 0.23 compiled;
+  - `~~ nil`: 0.43 interpreted, 0.10 compiled;
+  - rows without an identity test, one-argument sends among them: unchanged within about 2 %, run
+    to run.
+
 - **The compiler inlines `ifNil:`, `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:`** (slice
   WS-K90; the administrator's decision D189, round GC0's measure; ADR-004's amendment). With
   literal blocks and a receiver other than `super`, the form is an identity test with nil — `dup
@@ -68,9 +101,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   parallel executor, an MCP edit session 40 % fewer, an idle MCP endpoint's polling about 64 %
   fewer (126 to 42 collections an hour); timed, the suite's wall falls 1.2 to 1.7 % under both
   executors and an `ifNotNil:` loop over objects takes 0.60 of its time, the other `interp` rows
-  unchanged (`RESULTS.md`, "WS-K90"). The test of a non-nil receiver is a send of `==`, so an
-  override of `==` is reached as by any `== nil`, under both executors alike; a nil fast path of
-  `==` waits for the administrator's decision on such overrides (ADR-036's notes). Code browsing
+  unchanged (`RESULTS.md`, "WS-K90"). The test of a non-nil receiver is a send of `==`; since
+  slice WS-K93 (above) no class overrides `==` and the nil test is a fast path in both executors.
+  Code browsing
   names the four as inlined selectors (`ToolSession class >> inlinedSelectors`, now checked against
   `CodeGenerator class >> inlinedSelectors`). `platform_costs`' `interp` gained the row `ifNotNil`,
   and `tools/level0_diff.py rows` the same loop.
@@ -254,6 +287,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   inherit thin LTO; `optimised` keeps `lto = false`, written out (`crates/mt-conformance/benches/
   RESULTS.md`, "Thin and fat LTO measured again"; ADR-027's amendment; `docs/development.md`, "The
   build profiles").
+- **`docs/architecture.md` is an index of ten parts** (slice WS-D3; the administrator, 2026-12-15),
+  one file each in `docs/architecture/`, named by subject: the layers, the object header,
+  ownership and authority, processes and the scheduler, **the heap and the collector** (part 5,
+  new), transactions, syntax, sources and the image, Level 0, the bootstrap and the corpus, and
+  the web tools and MCP. The heap part gathers the shared heap with its collector, the weak
+  references and the heap on Windows, which were spread over the processes' part and the platform
+  layer, and opens with an overview of the heap's spaces, the one collector and the designs
+  parked or Proposed. The paragraphs moved unchanged but for their links and the pointers left
+  where they were; the index gives each part's sections and what it holds.
 
 ### Fixed
 
@@ -896,349 +938,80 @@ each with its SHA-256 beside it.
 ## [0.8.0] - 2026-12-07
 
 ManyTalk 0.8, the JIT's release (ADR-036; the administrator's decisions D163, D164 and D167): a
-baseline JIT compiles each method and block, at its first activation, into arm64 code on macOS and
-x86-64 code on Windows, onto the interpreter's own frames — its sends and returns through inline
-caches, its blocks, and code inside a transaction's attempt —, the answers, exceptions and step
-counts the interpreter's. **It is on by default under the parallel executor** (`--parallel`,
-`--workers N`; D164 (2)), and `--jit off` is the opt-out. Every session command's default executor
-is still the reference executor, which never compiles: a plain `manytalk run`, `test`, `serve` or
-`mcp` stays interpreted, and so does the Claude Code plugin's server. The interpreter itself takes
-about 0.70 of its time on `Plain`'s loop, and the problems 0.7.0's known limits named in the MCP
-commands are fixed. The language, Level 0's two forms (which run interpreted) and the collector are
-0.7's. For macOS on Apple Silicon and Windows 11 on x86_64, with image format 1, bytecode 2 and
-runtime layout 10 as in 0.7. Built with rustc 1.99.1 (58cf8f9c3 2026-10-13) on both platforms; the
-archives `manytalk-0.8.0-macos-arm64.tar.gz` and `manytalk-0.8.0-windows-x86_64.zip`, which replace
-0.7.0's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
-`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents,
-each with its SHA-256 beside it.
+baseline JIT compiles each method and block at its first activation into arm64 code on macOS and
+x86-64 code on Windows, onto the interpreter's own frames, with the interpreter's answers,
+exceptions and step counts. It is on by default under the parallel executor (`--parallel`,
+`--workers N`; D164 (2)), `--jit off` the opt-out; the reference executor, every session command's
+default, never compiles. The interpreter itself takes about 0.70 of its time on `Plain`'s loop, and
+0.7.0's known problems of the MCP commands are fixed. The language, Level 0's two forms and the
+collector as in 0.7. For macOS on Apple Silicon and Windows 11 on x86_64, with image format 1,
+bytecode 2 and runtime layout 10; built with rustc 1.99.1; the archives replaced 0.7.0's (D45).
 
 ### Added
 
-- **The JIT** (ADR-036; slices WS-J1a to WS-J3b3). `run`, `test`, `serve`, `mcp` and `verify
-  --fixpoint` take `--jit on|off` (and `MANYTALK_JIT`). A session with the JIT runs each method and
-  block, at its first activation, as machine code compiled from its bytecodes by templates on the
-  interpreter's own frame records and value stack: temporaries and instance variables through
-  ADR-002's check inline, literals and sealed globals, the special selectors' SmallInteger and
-  identity cases, jumps with their polls, closures' creation and the outer temporaries' stores. A
-  send tries its worker's inline cache and enters the callee's code, a miss going through the
-  interpreter's own send; a return goes on in its caller's code. Inside a transaction's attempt a
-  method runs code compiled for the attempt (D.3), which compares the code-modification epoch at its
-  sends, backward jumps and sealed global reads and makes an owned store inline into an object the
-  attempt allocated, through the interpreter's store with its undo entry otherwise. `thisContext`, a
-  non-local return and the global stores stay the interpreter's, and every exit leaves an
-  interpreter frame at its `pc`, the interpreter going on there. The code lives in one region per
-  process shared by the workers, compiled once; a full region (`MANYTALK_JIT_CODE_BUDGET`, 64M by
-  default) is flushed whole in a world stop. On macOS on arm64 the region is a `MAP_JIT` mapping,
-  W^X per thread; on Windows on x86-64 one section mapped writable for the compiler and executable
-  for the workers, with unwind data registered, refused with a notice under Arbitrary Code Guard.
-  Elsewhere the session runs interpreted. With the JIT on, one worker, on the release machine
-  `Plain`'s loop takes about 0.29 of its interpreted time, `send` 0.08, json 0.40 and the compiler
-  0.50, and inside one attempt `Plain` 0.31 and the compiler 0.53; on the administrator's Windows
-  machine, at its two layouts, `loop` 0.049 and 0.052, `send` 0.067 and 0.069, `Plain` 0.30, json
-  0.40, the compiler 0.52 and `Float` 0.768 and 0.825 (the JIT-off build at the first layout reading
-  slower, a layout's swing that row had shown before), and inside one attempt `Plain` 0.33 and 0.32
-  and the compiler 0.54 and 0.55, `tx_costs`' attempts of 1 000 operations 0.31 to 0.71 (slice
-  WS-W7; `crates/mt-conformance/benches/RESULTS.md`, the J sections).
-  `MANYTALK_JIT_STATS` writes the JIT's counts as a command returns; `MANYTALK_JIT_STRESS=exit`, a
-  test setting, exits at every entry point. A new crate, `mt-jit`, holds the arm64 and x86-64
-  encoders and templates (ADR-007); the process's stacks and frame record are `#[repr(C)]` in every
-  build (ADR-003's amendment), the runtime layout's number unchanged.
-- **The JIT's correctness runs as gates of `scripts/check.sh`** (ADR-036 B.8, B.11; slices WS-J1c,
-  WS-J3b3): the image suite, the stage-6 soak's selection, the Level 0 workloads and E.5's rows —
-  five of them inside an attempt — under the JIT, paired outcome by outcome with the reference
-  executor's by `tools/level0_diff.py`; the exit stress with the flush and moving collections; the
-  verifying binary with the JIT on; each run having compiled and entered code, attempts' code
-  among it. `MANYTALK_GC_STRESS` that is no whole number is now reported and ignored.
-- **The release gate runs the release as it ships, the JIT on by default** (ADR-036 F; slice
-  WS-J5a; `docs/conformance.md`, "The gate with the JIT on"): its parallel runs that state no
-  `--jit` run compiled code, four runs keep the parallel interpreter beside them — the stage-6
-  soak's selection and the fault-injection soak's, in the fault-injection build, over seeds 1 to
-  min(N, 100), the fixpoint and the statement, each at `--jit off` —, and step 3's `jit-default`
-  checks that the default compiled where the JIT compiles and that the reference executor and
-  `--jit off` did not. The release gate and the stage-5 and stage-6 gates unset the JIT's settings
-  at their start.
-- **`THIRD-PARTY-NOTICES.txt` in the repository, beside `LICENSE`** (the administrator's decision
-  D161; slice WS-K52): both release targets' notice in one file, which `scripts/check.sh` keeps
-  equal to what `tools/third_party_notices.py` writes. Each archive still carries its own target's.
-- The readings, numbers only, in `crates/mt-conformance/benches/RESULTS.md` (nothing of them ships):
-  where the interpreter's time goes, with the measuring build `interp-stats` (WS-J0A, D163); J0's
-  spike of a baseline JIT, which read go by ADR-036 E.6 (WS-J0C; D167); the JIT's guard rows with it
-  off and its readings with it on, on both machines (J1a to J3b3, WS-W4 to WS-W6). The design
-  records since 0.7.0: ADR-036, the JIT (Accepted, D167), its amendments of ADR-002, -003, -005,
-  -007, -011, -015, -019, -020, -022, -024 and -028, and the slices' notes.
+- **The JIT** (ADR-036; slices WS-J1a to WS-J3b3; the crate `mt-jit`): `--jit on|off` and
+  `MANYTALK_JIT` for `run`, `test`, `serve`, `mcp` and `verify --fixpoint`. Templates over the
+  interpreter's frame records compile slot access with ADR-002's check inline, the special
+  selectors' SmallInteger and identity cases, jumps and closures; sends go through a per-worker
+  inline cache, returns go on in the caller's code, and code inside a transaction's attempt is
+  compiled for the attempt. `thisContext`, non-local returns and global stores stay the
+  interpreter's. One code region per process (`MANYTALK_JIT_CODE_BUDGET`, 64M), W^X on macOS, a
+  dual-mapped section on Windows. On one worker `Plain` takes about 0.29 of its interpreted time,
+  `send` 0.08, the compiler about 0.50 (`RESULTS.md`, the J sections).
+- **The JIT's correctness as gates of `scripts/check.sh`** (ADR-036 B.8, B.11), paired outcome by
+  outcome with the reference executor (`tools/level0_diff.py`), and **the release gate run as the
+  release ships**, the JIT on by default (ADR-036 F; WS-J5a).
+- `THIRD-PARTY-NOTICES.txt` in the repository beside `LICENSE` (D161).
 
 ### Changed
 
-- **The JIT is on by default under the parallel executor** (ADR-036 F, the administrator's decision
-  D164 (2); slice WS-J5a). `--jit` defaults to `on` wherever `--parallel` or `--workers N` runs the
-  parallel executor; `--jit off` or `MANYTALK_JIT=off` turns it off. Every session command's default
-  executor is still the reference executor, which never compiles: a plain `manytalk run`, `test`,
-  `serve` or `mcp` stays interpreted, without an error or a notice, and so does the Claude Code
-  plugin's server, which passes no runtime option; `--jit on` beside the reference executor stays a
-  usage error. The one notice that the JIT is off is given where the session asked for it (`--jit
-  on`, `MANYTALK_JIT=on`) or where a system the JIT is built for refused it; where this build makes
-  no JIT (Linux, Windows on arm64) the default runs interpreted without it. **Its memory:** each
-  parallel session that does not opt out makes the JIT's code region before anything runs, 64 MiB
-  of address space (`MANYTALK_JIT_CODE_BUDGET`) and 4 KiB of trampolines; on macOS the pages are
-  committed as code is written, on Windows the region is one section backed by the paging file and
-  mapped twice, charged to the commit limit whole when it is made — about 64 MiB of commit charge a
-  parallel session beside the heap's. `--jit off` makes no region, nor does a session under either
-  Level 0 form, which compiles nothing (`docs/cli.md`, "The JIT").
-- **A cheaper interpreter step** (ADR-036 question 7 (b), the administrator's decision D164 (7);
-  slice WS-T0): each worker keeps the places of the bytecodes it ran last while no collection has
-  moved them, and the decode is inlined into the step. On the release machine `Plain`'s loop takes
-  0.70 of its time, the compiler 0.74, json 0.72 and the reference suite's ten heaviest tests 0.73;
-  on the administrator's Windows machine `Plain`, the compiler and json 0.83, 0.83 and 0.80; no row
-  is slower. The bytecode, the image format and the frame record are unchanged.
-- **The ownership test inside an attempt made cheap** (slice WS-J3a; ADR-019 B.8, C.2 and ADR-020
-  A.5 amended): an attempt continues in the chunk it left when it is attached again, and the test
-  tries the range of its last hit first, so that an attempt's own cost over the same loop outside
-  falls from 45 % to 1.6 % on `Plain` and from 37 % to 2.6 % on the compiler.
-- **`String >> at:` costs constant time a character in a loop over a String with characters beyond
-  ASCII** (slice WS-K54): each worker remembers its last position in the last few such Strings it
-  read, where every `at:` decoded from the first byte, a quadratic loop that took 30 % of the
-  reference suite's ten heaviest tests.
-- **The Claude Code guide says that the plugin's server runs the reference executor, and how to have
-  more workers** (the administrator's decision D170; slice WS-CC4): `image_info`'s `executor` and
-  `workers` say which runs; the guide's section 5.2 gives an entry of one's own with `--workers N`
-  or `--parallel`, which bring the JIT, and the workflow skill teaches Claude the same steps. No
-  manifest, option or behaviour of the plugin changed.
-- **`docs/web-tools.md` in two parts, with a screenshot of each tab** (slice WS-K57): *Using the
-  tools* for the page's user, one section per tab, and *Reference* for developers. The archives
-  carry the seven screenshots with `docs/` (about 6 MB).
-- **The §34.4 checks' bodies are sized by their duration** (the administrator's decision D171;
-  slice WS-J5b; ADR-018 G.5, ADR-020 Q.2, ADR-021 D38). G.5's "1, 10 and 100 µs" bodies were fixed
-  iteration counts, G.5's interpreted rate of M4: T0's interpreter ran a "10 µs" body in 5.19 µs
-  and the JIT in 0.51 µs, so that the release gate's three checks read 2.55×, 2.00× and 0.34× with
-  the JIT (8.80×, 7.28× and 3.55× without it) with nothing regressed. `family_costs` now chooses
-  the iterations per body before its timed runs, in the same binary, JIT setting and worker count,
-  so that each body takes its nominal duration within ±5 %, and prints L and the body's measured
-  duration beside each speed-up; `tools/baseline_check.py` fails a check from 0.8 on whose recorded
-  body lies outside its nominal ± 10 %. The ratified criteria stay 8× and 7×; D38's, 5× (D46) as
-  D171 left it, is 2.5× for the 0.8 series by D172 (below).
-- **The §34.4 checks bind with the JIT off** (the administrator's go/no-go of ADR-036 F, D172;
-  slice WS-J5c). The JIT stays on by default. The release gate's three checks measure the runtime's
-  parallel machinery and bind with `MANYTALK_JIT=off`, the JIT-on readings recorded beside them. On
-  the candidate df19e2d0, 15 workers, the JIT off and on, the bench's `scaling` rows read G.5's
-  10 µs bodies outside a transaction at 10.19× and 7.20× (at least 8×) and Q.2's 100 µs bodies
-  inside one at 8.66× and 8.31× (at least 7×); D38's 10 µs bodies inside one read 3.02× and 3.27×
-  in the cold doits, and 2.93× with the JIT off in the bench row that step 5 reruns. From 0.8 on
-  `tools/baseline_check.py` reads each check's first number in the last checks table, the JIT-off
-  arm's, the JIT-on arm's in parentheses beside it; its `--with-benches` reruns the bench with
-  `MANYTALK_JIT=off` and without the caller's other `MANYTALK_JIT*`, `MANYTALK_GC_STRESS` or
-  `MANYTALK_GC_FROZEN_CODE`, and fails on the release machine a bench whose header names another
-  arm or none. D38's check is 2.5× for the 0.8 series (known limits below).
-- **0.8.0's §34.4 baseline** (slice WS-P14; ADR-021 E; D164 (8)), measuring only, in
-  `crates/mt-conformance/benches/RESULTS.md`'s sections "ManyTalk 0.8: the §34.4 baseline (release
-  candidate df19e2d0)" and its idle rows': every category in two arms, the JIT on as it ships and
-  `MANYTALK_JIT=off`, at both code layouts, beside 0.7.0's; the rows no JIT setting reaches (the
-  in-process ones, the reference executor's, Level 0's idle rows) read once. Measured on the night
-  of 2026-12-06 under D55's quiet rule, Level 0's idle rows in D150's form. Two bounded looks
-  (D75) after its first hold: D38's lower ratio is the check's composition, not a regression, and
-  G.5's with the JIT on is each element's entry into compiled code (known limits below).
-  `tools/baseline_check.py` passes on it.
-- The staged-conformance statement is ManyTalk 0.8's, its scope 0.7's: `StagedConformance current`
-  answers the version `'0.8.0'`.
-- **The plugin's workflow skill says what a made-up `client` does** (the administrator,
-  2026-12-06): `open_workspace` drops an id that is not the session's without an error (`client`
-  null, `clientRefused` false, kept as built by D166), so the workspace is a writer of its own and
-  is never offered "don't ask again"; a missing grant is diagnosed from the answer's `client`.
+- **The JIT is on by default under the parallel executor** (D164 (2)): about 64 MiB of address
+  space for its code region a parallel session (commit charge on Windows); a Level 0 session and
+  `--jit off` make none.
+- **A cheaper interpreter step** (D164 (7); WS-T0): `Plain` at 0.70 of its time on the release
+  machine, 0.83 on Windows; no row slower.
+- **The ownership test inside an attempt made cheap** (WS-J3a): an attempt's own cost over the same
+  loop falls from 45 % to 1.6 % on `Plain`; **`String >> at:` in constant time a character** over
+  non-ASCII Strings (WS-K54).
+- **The §34.4 checks' bodies are sized by their duration** (D171), and **the checks bind with the
+  JIT off** (D172), the JIT-on readings recorded beside them; D38's check is 2.5× for the 0.8
+  series. 0.8.0's §34.4 baseline in `RESULTS.md` (WS-P14).
+- The Claude Code guide says that the plugin's server runs the reference executor and how to get
+  more workers (D170); `docs/web-tools.md` in two parts with screenshots (WS-K57).
 
 ### Removed
 
-- Support for 0.7.x: only the current series, 0.8.x, is supported (the administrator's decision
-  D45).
+- Support for 0.7.x (D45).
 
 ### Fixed
 
-- **0.7.0's known limit, the MCP commands' problems** (the administrator's decision D160; slice
-  WS-MC5): a method whose source begins with a comment is written to a Tonel file the next start
-  reads (since 0.1.0: the writer took the pattern as the source's first words, and the next start
-  failed until the file was repaired by hand), the writer refuses to write a file whose new text
-  would not read back, and a start that meets an unreadable file names the definition; the browser
-  tab of the plugin's `browser` option outlives a rewind and a restart, the image serving the page
-  again on the same port under the same token; the guide names all four options for a command-line
-  plugin install; `save_method`, `define_class` and `define_package` say `"absent"` in quotes for a
-  new target's `base`; a checkpoint's label right after a turn's end closes a unit of its own, and
-  `image_info`'s journal lists the last units with their labels; an answer in the browser page
-  reaches the model's repeated call.
-- **`manytalk test` honours a test class's `isAbstract` and `testSelectors`**, as the MCP tool
-  `run_tests` does (slice WS-K64): a class that narrows itself to its own tests no longer runs its
-  inherited ones, nor an abstract class's tests in it. The kernel's 2,139 tests are unchanged.
-- **A `manytalk mcp` whose input ended no longer waits without end for an idle image that never
-  stops** (slice WS-K63): such an image is killed 5 s later as a hung one (the supervisor's new
-  limits `stop` and `progress`, `MANYTALK_SUPERVISOR_LIMITS`), the calls queued before the end still
-  finishing while each answers within 5 s.
-- **On macOS, a read of a network connection shut in both directions answers the bytes still
-  buffered**, then end of file, as on Windows (slice WS-K55).
-- **On Windows, a release build no longer takes `afterCommit` for a primitive it lacks** (slice
-  WS-K61): the primitive table told a placeholder by its function's address, which the linker had
-  folded with `afterCommit`'s; dispatch was right, `manytalk inspect` and the release statement test
-  were not.
-- Tests: nine tests of `CapturePlanTest`, `ActorTest` and `ActorMailboxTest` read their ledger
-  baseline once the session-wide counts hold still, instead of depending on what earlier tests left
-  running (slices WS-K58, WS-K58b); `manytalk mcp`'s `SIGHUP` test fails at once, saying so, where
-  `SIGHUP` is ignored (slice WS-K62); `HttpServerTest`'s listener actor binds a port the system
-  chooses, where a fixed 8799 met another run of the suite binding it at the same moment — the
-  release gate's three reference runs, side by side in its phase B, reach the test within seconds
-  of each other — or a throw-away server of the same range (slice WS-J5a); `manytalk mcp`'s test
-  of a signal after the end of the input signals 2 s after closing the input (6 s in a debug build)
-  and checks that the saves still queued then outlast the progress limit, so that a deadline the
-  answers did not restart would fail it, where under load its signal could reach the parent before
-  the parent's reader had read the end (slice WS-J5a). The product is unchanged: such a signal is
-  still taken as one before the end (a known limit below).
+- **0.7.0's MCP problems** (D160; WS-MC5): a method whose source begins with a comment is written
+  to a Tonel file the next start reads (wrong since 0.1.0), and the writer refuses text that would
+  not read back; the browser tab outlives a rewind; checkpoints close their own unit.
+- `manytalk test` honours `isAbstract` and `testSelectors` (WS-K64); a `manytalk mcp` whose input
+  ended no longer waits forever for a hung image (WS-K63); on macOS a read of a socket shut both
+  ways answers the buffered bytes (WS-K55); several tests made independent of their neighbours.
 
 ### Security
 
-- **The token files of a killed or crashed server are removed at the next start** (0.7.0's known
-  limit; slice WS-K53), rather than left holding a token no server accepts, which `manytalk mcp
-  header --port` handed a client for whatever then listened on the port. Each token file has a
-  holder record in `~/.manytalk/tokens/` that its server holds the system's lock on; every `serve`
-  and `manytalk mcp --web-port` start removes the files of servers that are gone and names them, and
-  `manytalk mcp header` refuses a dead server's token, exit 1
-  ([docs/cli.md](docs/cli.md#token-files-a-kill-leaves), [SECURITY.md](SECURITY.md)).
-
-### Specification
-
-- None consumed since 0.7.0; the specification and the matrix's 311 rows are 0.7.0's. Pending as
-  then: F-34.3-194's reference to "§3.1 item 3", which does not exist, waits for the administrator's
-  next revision of the Foundation (D35, D36); the row is tested unconditionally.
+- **A killed or crashed server's token files are removed at the next start** (WS-K53), and
+  `manytalk mcp header` refuses a dead server's token.
 
 ### Known limits
 
-- **What the JIT leaves to the interpreter** (ADR-036): the reference executor, every session
-  command's default, never compiles, nor does a Level 0 session, either form (D.4 (b));
-  `thisContext`, non-local returns and the global stores run in the interpreter, compiled code
-  exiting to it there. Only macOS on arm64 and Windows on x86-64 compile; a Linux, macOS x86-64 or
-  Windows arm64 build runs interpreted. A workload whose code outgrows the region's budget flushes
-  and compiles again and again, each flush a world stop.
-- **Rows the JIT reads slower**: inside an attempt the empty transaction reads 1.073 of its time
-  before J3b compiled attempts on arm64 (1.056 and 1.038 at the two layouts, read again on a quiet
-  night for 0.8.0's §34.4 baseline) and 1.032 and 1.005 on x86-64 (slice WS-W7) — an entry into
-  compiled code and an exit an attempt. `SharedStorage`'s write outside any attempt, 1.062 at one
-  layout in J3b3's reading, reads 1.004 and 1.025 there: not reproduced. With the JIT on against
-  off at both layouts the baseline also reads `(Task execute: [ i ]) value` 1.06 and 1.08 and the
-  collector's burst inside one transaction 1.06 and 1.09, callbacks into blocks each entered anew;
-  and 60 values with the JIT on, 50 with it off, lie beyond 0.7.0's range slower or in neither
-  direction, named in the baseline's "Rows beyond 0.7.0's range": none of these traced (D75). Half
-  of the `Float` row's time completes the boxed result as a value whose hash goes through big
-  integers, a fix of its own outside the JIT.
-- **What the JIT's gates leave**: `scripts/check.sh` asks each JIT lane for at least one entry into
-  compiled attempt code, which catches attempts run interpreted, not the loss of one kind of attempt
-  among tens of thousands of entries.
-- **The §34.4 checks bind with the JIT off** (D172; above): they measure the runtime's parallel
-  machinery — its forks, transactions and joins —, and the JIT-on readings stand beside them as
-  data: a cost the JIT alone adds to a check's row shows there, not in the release gate's verdict.
-- **G.5's 10 µs bodies outside a transaction read 7.20× with the JIT on**, under the 8× that binds
-  the JIT off (10.19×; D172). Each `parallelCollect:` element starts interpreted, then pays six
-  helper sends and three entries into compiled code, about 0.9 µs more an element on one worker;
-  the JIT on against off reads 1.07 on 1 worker, 1.22 on 8, 1.34 on 12 and 1.35 on 15. It is not
-  compilation (the warm operations read the same) nor the efficiency cores. The entry cost per
-  element into compiled code is the next JIT slice.
-- **A parallel callback costs more with the JIT** (ADR-036 E.6): about 0.1 µs more an invocation,
-  1.2 to 1.3 times the JIT off's (`tx_costs g5`, the explicit scheduling overhead), above E.6's
-  1.05 for any row — the entry into compiled code and the exit, each invocation (D172).
-- **Which sends Level 0 tries follows the image's layout** (both forms; ADR-022 H.2, H.3), as in
-  0.7: a method is tried only where its worker's predictor holds a record of it, in sets that two
-  other methods' lessons can hold until one of them changes or `RuntimeDiagnostics
-  resetLevelZeroPredictor` runs; the answers are unchanged.
-- **The method cache**, as in 0.7 (ADR-026's notes of WS-SC1; D159): on x86-64 at
-  `--gc-frozen-code off` its key costs up to about 4 % on loops of hits (at `on`, the default, those
-  loops run faster than 0.6.0's); under the reference executor with a Level 0 form every collection
-  still copies at one thread; the cache is emptied at every collection; `--level0`'s idle cost on
-  the `Plain` row read 0.92 to 1.95 points above 0.6.0's.
-- **The MCP commands' guards are a mistake guard, not a sandbox** (D143; `SECURITY.md`), as in 0.7:
-  an evaluation runs arbitrary code in the image, and the approval dialog holds only where no Claude
-  Code `Elicitation` hook or SDK callback answers it — the browser page's approval is the answer no
-  hook can give (D142). What an evaluation keeps is stated (D149): a message of a service's own
-  protocol sent past its class side carries whatever words its sender writes, an evaluation may add
-  methods to the kernel classes trusted by their class, and a class-side `initialize` the package
-  manager runs may still notify a forged package record. Under one writer name two sessions working
-  at once replace each other's code unasked (D146).
-- **What the MCP commands leave to a restart or to the user**: `run_tests` is the application's
-  quick check; kernel tests need `manytalk test`'s fresh process. A package added or removed on
-  disk, and a change of a package's policies or `#globals`, are taken in by a restart from the files
-  alone. A take-over recovers nothing of the killed writer's unfinished session. A server that
-  outlives a `/mcp` Reconnect leaves the new one read-only until it ends. A token file written by
-  0.7.0 or earlier, whose server cannot be told, is left and named. A termination signal that
-  reaches `manytalk mcp` before its reader of standard input has seen the input's end — the client
-  closing the input and signalling at once, or a loaded machine delaying the reader — is taken as a
-  signal before the end: the image is told to stop at once and given 350 ms (1000 ms in a debug
-  build), and calls queued behind the one under way are not answered; MCP's shutdown, which waits
-  between the close and the signal, finishes the queue (slice WS-J5a's rehearsal).
-- **On Windows, what the journal's access and the files' stamps leave** (ADR-035 J.8, K.8), as in
-  0.7: a process that opened `build/journal/` before a start's check keeps what it opened, and
-  whoever may rename `build/` may replace it after the check: a project folder other accounts may
-  write stays theirs to change. On FAT or exFAT the journal stays every user's to read, said on
-  standard error; under a console code page other than 850 the system programs' accented letters
-  come out wrong; a file rewritten to the same size with its time set back on purpose, or a clock
-  that runs behind, can hide a change until the next.
-- **The frozen code region, as in 0.6** (ADR-033 H.5; D138): rung 10's churn may make one collection
-  more with the region; on the administrator's Linux machine its longest pause passes 50 ms at `on`
-  in runs whose count-up chose 8 copy threads; on Windows under the reference executor the churn
-  commits 0.9 to 2.1 GiB more than at `off`, within the ceiling (D124). New code is folded in only
-  at a re-form, so a session that installs code and never meets one copies it at every collection.
-  `--gc-frozen-code off` is the way back for such a workload.
-- **Where the heap compacts, its pauses are longer than a copy's** (ADR-034), as in 0.6: 2.0 to 2.9
-  times the copy at the count-up's threads on the release machine, 1.0 to 3.0 times on the x86-64
-  machines; at the default ceiling no counted sample compacts (D104). A run of objects larger than
-  two regions each still waits in one chain.
-- **On Windows** (as in 0.6): the switch's decommit of 45 to 59 M words takes 16.5 to 30.6 ms of its
-  pause on the administrator's Windows machine, and the commit cap's give-backs pay that rate; the
-  commit charge may pass the ceiling inside a copy, a compaction or a re-form's stop by bounded
-  amounts, the stop's end holding it within the ceiling again (ADR-034 C.6).
-- **A copy chunk for every open attempt's label** (ADR-032 A.4; as in 0.6): a thousand open attempts
-  carve about 500 MiB at a 1 GiB ceiling and make `auto` compact where the copy would fit (D118).
-- **Every collection stops the world**, its pause growing with the live heap: a copy of 1 GiB at the
-  cores less one paused 18 to 44 ms on the machines read. Zoning's stages I and T are not built
-  (D135); the concurrent collector stays parked (D93).
-- **The count-up's choice on large heaps and its cost** (D107 to D109; as in 0.6): from about half a
-  GiB live give `--gc-threads` the cores less one; a start on a busy machine counts up short. Every
-  start of `run`, `test`, `serve`, `verify --fixpoint` and `mcp` pays about 11 ms for it on the
-  release machine and 27 and 34 ms on the administrator's Windows and Linux machines; `--gc-threads`
-  skips it.
-- **Memory.** A session's heap may grow to its ceiling, a quarter of physical memory by default,
-  before an allocation fails; `--heap-limit` bounds it. The reference executor sizes its heap for
-  one thread's pause, so it holds more than the parallel executor for the same program; a parallel
-  session's JIT adds its code region (above).
-- **What 0.8 leaves out** (the staged-conformance statement, `docs/conformance.md`), as 0.7, each
-  refused before effect with its test: replay, public `become:`, unrestricted native integration,
-  describers, persisted non-quiescent images, parcels, a debugger, platforms other than macOS on
-  Apple Silicon and Windows on x86_64, and remote access. Stage 9's row stays `missing`. An
-  application project overrides nothing of the kernel (D119, D121).
-- **What Level 0 gains and costs**, as in 0.6: broader Level 0 gains on several independent pure
-  sends separated by stores inside one method (3.05× for four and 4.84× for eight of 100 µs on 15
-  workers, as measured for 0.3), not on loops, collections or work inside a transaction (ADR-028
-  G.4; D81); the chain's bounds are constants: eight segments, 4 096 log entries, 65 536 owner steps
-  with a buffered write.
-- On Windows a write blocked on a peer that stopped reading ends at its send timeout, at most 30 s;
-  the x86_64 archive under ARM64 Windows' emulation is not supported. The tag budget: about 1.3
-  hours of allocating parallel callbacks on 15 workers without a full collection exhausts it. Weak
-  structures hold every entry strongly in class-side state and globals, shared regions, lent storage
-  and inside a transaction; nothing is finalized.
-- The browser's edits live in the running image unless `serve --sources-dir` or `--project` writes
-  them back; a new version of a class with subclasses is refused (D37, question 12); an actor an
-  earlier evaluation spawned is listed but closed only by that evaluation or by itself (D50).
-- The archives are unsigned, the macOS one not notarised (D37, question 15) and the Windows one
-  subject to SmartScreen and Smart App Control (D52): the README says what to do.
-- `SECURITY.md`'s known limits: whoever holds the session token — or, for `/mcp`, the MCP token —
-  controls the image; an authenticated user can spawn tasks and actors until the ledger and the
-  actor table are full; an actor something still reaches, a busy actor and two actors in a request
-  cycle stay; any code of the image may change the collector's settings at run time (D120); no TLS.
-- **D38's check, 10 µs bodies inside one transaction, is 2.5× for the 0.8 series** on the release
-  machine (D172 as amended, by D38's own rule: the bench row that step 5 reruns read 2.93× with the
-  JIT off, its runs 2.85 to 3.08× — the cold doits 3.02× —; less D38's margin, about 0.83 (5× under
-  6.04×), that is 2.43×, rounded to the half: 2.5×). From 0.9 on the check is 5× again unless a new
-  decision says otherwise; 5× stays the target of the tuning round, and the administrator's 8× is
-  closed (D46). Nothing regressed: T0 made an iteration outside a transaction 1.7 times cheaper,
-  not its cost inside one, so a 10 µs body (D171) now takes about 100 iterations where 0.7.0's took
-  50, and the operation inside the transaction follows L on both binaries; 0.7.0's own binary reads
-  4.28× at 100 iterations, and read 5.92× at 50 only because its slower interpreter filled 10 µs
-  with them.
-- A test of `mt-heap`'s, `auto_tests`'
-  `a_request_that_fits_after_the_collection_it_leads_is_served_beside_refilling_workers`, hung once
-  under the machine's load and passed on its rerun: a race of the test, it seems, not yet looked
-  into.
+The limits 0.8.1's entry carries over, as they were: what the JIT leaves to the interpreter (the
+reference executor and Level 0 never compile; only macOS on arm64 and Windows on x86-64 compile),
+the rows the JIT reads slower (an attempt's entry, callbacks entered anew), what the JIT's gates
+leave, and the method cache's costs. The rest as in 0.7: the MCP commands' guards are a mistake
+guard, not a sandbox (D143, D149); a termination signal that reaches `manytalk mcp` before its
+reader has seen the input's end is taken as one before the end, and the calls queued behind the one
+under way are not answered (MCP's shutdown, which waits, finishes them); every collection stops the
+world, compaction's pauses run 2 to 3 times a copy's, and the frozen code region folds new code in
+only at a re-form; what 0.8 leaves out is the staged-conformance statement's
+(`docs/conformance.md`). G.5's JIT-on reading below 8× and Level 0's predictor following the
+image's layout were lifted in 0.8.1.
+
+The release's full entry is in its tag: `git show v0.8.0:CHANGELOG.md`.
 
 ### TESSERA (branch)
 
@@ -1302,7 +1075,7 @@ which add `THIRD-PARTY-NOTICES.txt` (D154), replaced 0.6.0's (D45).
 - The MCP commands' problems the administrator's walkthrough found (D155, D160) — among them a
   method whose source begins with a comment, written to a Tonel file the next start could not read
   (since 0.1.0) — and the token files a crash or `SIGKILL` left were fixed in 0.8.0 (WS-MC5,
-  WS-K53). The limits that still hold are in 0.8.0's entry.
+  WS-K53). The limits that still hold are in 0.8.1's and 0.8.0's entries.
 
 The release's full entry is in its tag: `git show v0.7.0:CHANGELOG.md`.
 
@@ -1422,7 +1195,8 @@ The archives `manytalk-0.5.0-macos-arm64.tar.gz` and `manytalk-0.5.0-windows-x86
 
 - Where the heap compacts, its pauses are longer than a copy's (ADR-034; D104). A heap that slid
   nearly whole waited in one long chain and a leftover wake-up could pass a scripted checkpoint
-  (D128), both fixed in 0.6.0 (D132, WS-K28). The limits that still hold are in 0.8.0's entry.
+  (D128), both fixed in 0.6.0 (D132, WS-K28). The limits that still hold are in 0.8.1's and 0.8.0's
+  entries.
 
 The release's full entry is in its tag: `git show v0.5.0:CHANGELOG.md`.
 
@@ -1473,7 +1247,8 @@ ADR-031 and ADR-032 were accepted as built (the administrator's decision D111).
 ### Known limits
 
 - One broad Level 0 test's ordering check failed one seed of 1000 in the Windows gate, the test's
-  assumption (D111); fixed in 0.5.0 (WS-K19). The limits that still hold are in 0.8.0's entry.
+  assumption (D111); fixed in 0.5.0 (WS-K19). The limits that still hold are in 0.8.1's and 0.8.0's
+  entries.
 
 The release's full entry is in its tag: `git show v0.4.0:CHANGELOG.md`.
 
@@ -1505,7 +1280,7 @@ bytecode 2 and runtime layout 10 as in 0.2. The archives `manytalk-0.3.0-macos-a
 
 - `--level0`'s idle cost, about 3 % against ADR-022 G.5's 2 %, was accepted for 0.3.0 alone (D76,
   D77); 0.4.0 reads +3.29 %, to be read again in the tuning after the collector and the JIT (D82).
-  The limits that still hold are in 0.8.0's entry.
+  The limits that still hold are in 0.8.1's and 0.8.0's entries.
 
 The release's full entry is in its tag: `git show v0.3.0:CHANGELOG.md`.
 
@@ -1585,7 +1360,7 @@ format 1 and bytecode 2. The archives `manytalk-0.2.0-macos-arm64.tar.gz` and
 ### Known limits
 
 - Broader Level 0 was left out (in 0.3.0), and a short sleep on Windows lasted the system's 15.6 ms
-  tick (resolved in 0.2.1). The limits that still hold are in 0.8.0's entry.
+  tick (resolved in 0.2.1). The limits that still hold are in 0.8.1's and 0.8.0's entries.
 
 The release's full entry is in its tag: `git show v0.2.0:CHANGELOG.md`.
 
