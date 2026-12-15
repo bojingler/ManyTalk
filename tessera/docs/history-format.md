@@ -637,18 +637,22 @@ again (§1.5). Once its session is closed, a key with no completion is never adm
 
 ## How the histories are made
 
-A simulated world's `historyLines` writes version 5 for every run (slice 5q); until then it wrote
-version 4 for a run whose homes are open in more than one group (the cases of
-`TesseraSeveralGroupsTest` and the others built on `TesseraSeveralGroupsCase`; slice 5j), version
-3 for a run of several homes in one group (the cases of `TesseraSeveralHomesTest`) and version 2
-for a run of one. `historyLinesOfVersion:` writes the version it is told, version 3 and below of
-a world of several groups its first group alone. In versions 4 and 5 each group in which a home
-is open is written with its voters, its homes and
-its whole committed log, the entries a compaction dropped among them. The shop of the simulated
-cases (`TesseraShopFixture`) is written as `shop-2` from version 2 and as `shop-1` in version 1.
-Across processes, a node's caller writes version 5 since slice 5q, for one home as for a
-deployment of several (`TesseraNodeCaller writeHistory:configurations:entries:`; TM5's slice 5i3);
-until then version 2 for one home and version 3 for several.
+A simulated world's `historyLines` writes version 6 for every run (slice tessera-checker-gaps): the
+world notes each further range the identity authority reserves (a leader's request for one, which
+the world carries to the authority, and a case's own reservation through
+`TesseraGroupCase>>reserve:number:for:`) and writes it as a `reservation` event. From slice 5q it
+wrote version 5 for every run; until then version 4 for a run whose homes are open in more than one
+group (the cases of `TesseraSeveralGroupsTest` and the others built on `TesseraSeveralGroupsCase`;
+slice 5j), version 3 for a run of several homes in one group (the cases of
+`TesseraSeveralHomesTest`) and version 2 for a run of one. `historyLinesOfVersion:` writes the
+version it is told, version 3 and below of a world of several groups its first group alone. In
+versions 4 to 6 each group in which a home is open is written with its voters, its homes and its
+whole committed log, the entries a compaction dropped among them. The shop of the simulated cases
+(`TesseraShopFixture`) is written as `shop-2` from version 2 and as `shop-1` in version 1. Across
+processes, a node's caller writes version 5 since slice 5q, for one home as for a deployment of
+several (`TesseraNodeCaller writeHistory:configurations:entries:`; TM5's slice 5i3); until then
+version 2 for one home and version 3 for several. It stays at version 5: the caller does not see the
+authority's further reservations, which version 6 would have to carry.
 
 `python3 tessera/tools/export_histories.py`, from the repository's root, builds the project's
 image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and writes each history
