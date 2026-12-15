@@ -167,7 +167,7 @@ const TEST_CLASSES: &[(&str, &str)] = &[
     ),
     (
         "Counter",
-        "Class { #name : #Counter, #superclass : #IdentityObject, #instVars : [ 'count' ], #classVars : [ 'var Default' ], #classInstVars : [ 'var instances' ] }\nCounter >> increment [ count := (count ifNil: [ 0 ]) + 1. ^ count ]\nCounter class >> default [ ^ Default ifNil: [ Default := self new ] ]\nCounter class >> noteInstance [ instances := (instances ifNil: [ 0 ]) + 1. ^ instances ]",
+        "Class { #name : #Counter, #superclass : #IdentityObject, #instVars : [ 'count' ], #classVars : [ 'var Default' ], #classInstVars : [ 'var instances' ] }\nCounter >> increment [ count := (count ifNil: [ 0 ]) + 1. ^ count ]\nCounter class >> default [ ^ Default ifNil: [ Default := self new ] ]\nCounter class >> noteInstance [ instances := (instances ifNil: [ 0 ]) + 1. ^ instances ]\nCounter >> resetter [ ^ [ Default := nil ] ]",
     ),
     (
         "Literals",
@@ -218,8 +218,9 @@ fn builds_and_reloads_a_small_kernel() {
     assert_eq!(report.stats.classes, plan.classes.len());
     assert_eq!(report.stats.methods, plan.methods.len());
     assert_eq!(
-        report.stats.blocks, 5,
-        "ifNil: blocks are closures, plus the two nested ones"
+        report.stats.blocks, 3,
+        "the reset block storing the class variable and the two nested ones; ifNil:'s literal \
+         blocks are inlined (ADR-004's amendment of slice WS-K90)"
     );
     assert_eq!(report.stats.large_integers, 4);
     assert_eq!(report.stats.floats, 1);

@@ -55063,6 +55063,111 @@ verifiers do not touch. The first try's partial readings agree with these within
 **Untimed before the hold**: ADR-033's notes of the slice (the five forms, the processor's
 cycles, the test build's step at opt-level 1, the profiles).
 
+## WS-K90: the `ifNil:` family inlined (ws-k90 b4fd9b30 against main d69daec8)
+
+ADR-004's amendment of slice WS-K90 (the administrator's decision D189): the compiler inlines
+`ifNil:`, `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:` with literal blocks as an identity
+test with nil (`dup pushNil sendSpecial ==` and a jump; a send of `==` for a non-nil receiver). NEW
+is ws-k90 b4fd9b30 (after the review's fixes: the interpreter's nil fast path of `==`, built and
+measured untimed earlier, taken out), OLD main d69daec8, on the release machine at L0 and L1.
+
+**Untimed, before the hold** (gc-log builds of the two trees, 2026-12-15 00:23–00:38; words carved
+between collections from the collections' records, the run's last tail not counted unless a final
+collection closes it):
+
+| Workload | OLD words | NEW words | NEW / OLD | Threshold collections | All collections |
+|---|---:|---:|---:|---|---|
+| the image suite, `--reference` (2 298 passed, both) | 297 266 148 | 201 526 089 | 0.678 | 109 → 72 | 264 → 227 |
+| the suite, `--parallel --jit off` | 257 545 459 | 186 400 261 | 0.724 | 94 → 66 | 246 → 217 |
+| the suite, `--parallel --jit on` | 258 472 631 | 186 813 977 | 0.723 | 93 → 65 | 245 → 216 |
+| MCP edit session, 100 requests, 0.5 s gaps, `--workers 4 --jit on`, a final collection | 15 356 304 | 9 290 826 | 0.605 | 8 → 5 | 11 → 8 |
+| MCP quiet, 600 s, the same options: budgets carved by the polling | 21 × 2 394 K | 7 × 2 375 K | 0.33 | 21 → 7 | 26 → 12 |
+
+The quiet runs' polling: 84–88 K words/s on OLD (WS-GC2: 82.6 K), 28–32 K words/s on NEW, the
+range the last collection's tail; 126 against 42 threshold collections an hour. No MCP request
+failed in any run (108 a session in the edit runs, 9 in the quiet ones).
+
+**Fixed before any number** (the slice's rule, sent to the integrator and accepted on 2026-12-15 at
+about 00:56, with the optional row (C) added then; the slot moved to 04:55 on the integrator's
+word):
+- *The arms.* Each a `git archive` built `cargo build --release -p manytalk` in a tree of its own,
+  at L0 and L1 (L1: `RUSTFLAGS=-C metadata=placement-1`), each tree building its own image (byte-
+  equal across the layouts); every command without `MANYTALK_*` variables, under `--reference`
+  for (A) and (B).
+- *The rows.* (A) `platform_costs`' nine `interp` rows, their doits verbatim (`loop`, `send`,
+  `SmallInteger`, `Float`, `object`, `Array`, `garbage`, `Plain` and the slice's `ifNotNil`),
+  `manytalk run --reference --eval`, the doit's own milliseconds; (B) the image suite's wall,
+  `manytalk test --reference`, its summary's seconds; (C), if it fits, the suite under `--parallel
+  --jit on`. NEW's corpus has four more tests (one running a report 2 000 times), six more golden cases of `CodeGeneratorTest` and
+  two Level 0 tests that skip without the flag: (B) and (C) carry that difference.
+- *The form.* WS-J3b1's driver (`tmp/agents/k90/hold.py`): D164 (8) — D55's floor first, D150's
+  form after 30 minutes of waiting —, the measuring lock and HOLD taken with O_EXCL, a floor of ten
+  readings, a settle guard before every command and a reading after it, a run read at 5 % or more
+  before or after marked and run once more, both kept, the second used; a warm-up of every arm,
+  then five rounds, the four arms rotated each round and reversed every other; at most 60 minutes,
+  a command that does not fit recorded as deferred.
+- *The decision.* NEW / OLD of the medians per row and layout. A row other than `ifNotNil`, or a
+  suite, above 1.03 at both layouts with ranges that do not overlap flagged as a regression; at one
+  layout only a layout swing (D75), reported. `ifNotNil`: the gain reported; at or above 1.00 at
+  either layout flagged.
+
+**The builds** (SHA-256 of the binary):
+
+| arm | commit | binary |
+|---|---|---|
+| OLD-L0 | d69daec8 | `d102755a8dca8ee24a6be75f64698a34c56249c91547a27a9a4ecefbe1879799` |
+| OLD-L1 | d69daec8 | `0f24cfca555e64a18d2b84bbae29b98ad59f4d634d79dc6ee9aa8ba3fd3482d4` |
+| NEW-L0 | b4fd9b30 | `3559c94e9f2f5b8dcc1860aae35d4c4431c1299b47db8e5e6084438771a753cf` |
+| NEW-L1 | b4fd9b30 | `c897f3a17a68b6bfdfdbe20cf18305e8ec81ed602ee5ec772752aa2f3d1ff49d` |
+
+The images: OLD `f265bbdd8b92eec3c7f6faa7bb9f7fce0aa9cd28272b43056f1268efdc7074d1`, NEW
+`358b5d753d6f30ab3161963e2c8d707783b5bcc5f11a75800f8b3fba4854df03`.
+
+**The hold** (2026-12-15, the slice's slot from 04:55, booked in the schedule): D55's floor met at
+04:56:05 after 65 s of waiting, the measuring lock from 04:56:28 to 05:52:09 (3 364 s; the floor's
+ten readings median 2.39 %, 2.1–2.8 %), no relaxed reading. (A), (B) and (C) all ran, a warm-up of
+every arm and five rounds each, nothing deferred. 22 tries read 5 % or more before or after their
+run and were repeated once (Spotlight and `mediaanalysisd` came and went: the load through the hold
+had a median of 8.0 %, range 3–16 %, of which the run itself, one core of sixteen, is about 6 %);
+three second tries were still marked and used, as the rule has it — NEW-L0's suite in round 1
+(2.6 / 13.9 %), NEW-L1's in round 4 (5.6 / 2.9 %) and NEW-L1's `--parallel --jit on` suite in
+round 2 (5.7 / 2.5 %). One unmarked run stands out, NEW-L0's `send` in round 2 (645 ms against
+471–475 in the others); the medians do not move.
+
+| row | layout | OLD median (min–max) | NEW median (min–max) | NEW / OLD | ranges |
+|---|---|---:|---:|---:|---|
+| `loop` | L0 | 255 ms (254–256) | 255 ms (254–256) | 1.000 | overlap |
+| `loop` | L1 | 255 ms (254–256) | 255 ms (255–256) | 1.000 | overlap |
+| `send` | L0 | 474 ms (473–474) | 474 ms (471–645) | 1.000 | overlap |
+| `send` | L1 | 477 ms (472–478) | 475 ms (473–477) | 0.996 | overlap |
+| `SmallInteger` | L0 | 307 ms (307–308) | 308 ms (306–310) | 1.003 | overlap |
+| `SmallInteger` | L1 | 308 ms (307–311) | 308 ms (306–311) | 1.000 | overlap |
+| `Float` | L0 | 492 ms (485–496) | 496 ms (495–502) | 1.008 | overlap |
+| `Float` | L1 | 488 ms (486–496) | 491 ms (486–492) | 1.006 | overlap |
+| `object` | L0 | 247 ms (247–249) | 247 ms (246–247) | 1.000 | overlap |
+| `object` | L1 | 246 ms (245–246) | 246 ms (246–248) | 1.000 | overlap |
+| `Array` | L0 | 402 ms (399–410) | 402 ms (399–403) | 1.000 | overlap |
+| `Array` | L1 | 403 ms (399–409) | 402 ms (401–407) | 0.998 | overlap |
+| `garbage` | L0 | 66 ms (65–66) | 67 ms (66–68) | 1.015 | overlap |
+| `garbage` | L1 | 66 ms (66–67) | 67 ms (66–68) | 1.015 | overlap |
+| `Plain` | L0 | 2 045 ms (2 019–2 058) | 2 013 ms (1 986–2 020) | 0.984 | overlap |
+| `Plain` | L1 | 2 031 ms (2 025–2 055) | 2 008 ms (2 004–2 037) | 0.989 | overlap |
+| `ifNotNil` | L0 | 1 922 ms (1 921–1 928) | 1 156 ms (1 140–1 165) | 0.601 | apart |
+| `ifNotNil` | L1 | 1 928 ms (1 911–1 940) | 1 155 ms (1 141–1 170) | 0.599 | apart |
+| suite, `--reference` | L0 | 54.21 s (53.97–54.28) | 53.35 s (53.18–53.53) | 0.984 | apart |
+| suite, `--reference` | L1 | 53.97 s (53.84–54.03) | 53.33 s (53.26–53.59) | 0.988 | apart |
+| suite, `--parallel --jit on` | L0 | 36.02 s (35.85–36.11) | 35.46 s (35.31–35.50) | 0.984 | apart |
+| suite, `--parallel --jit on` | L1 | 36.03 s (35.88–36.12) | 35.44 s (35.36–35.57) | 0.983 | apart |
+
+**The readings.** Nothing is flagged: no row other than `ifNotNil` exceeds 1.03 at either layout
+(the highest, `garbage`, 1.015 at both, one millisecond of 66 with overlapping ranges). `ifNotNil`
+takes 0.60 of OLD's time at both layouts: 480 ns an iteration against 289 ns, 417 ns over `loop`
+against 225 ns — the closure, the context and the sends of `ifNotNil:` and `cull:` gone (and OLD's
+eight collections of the row), the send of `==` to a heap receiver kept; the 225 ns over `loop`
+include the row's `at:` and `\\` (about 145 ns, untimed) and the increment. The suite's wall falls
+1.2 to 1.7 % under both executors with ranges apart, with NEW running four tests and six golden
+cases more. ADR-004's amendment of slice WS-K90 records these numbers.
+
 ## Commands
 
 ```

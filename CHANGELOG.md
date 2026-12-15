@@ -36,6 +36,25 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **The compiler inlines `ifNil:`, `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:`** (slice
+  WS-K90; the administrator's decision D189, round GC0's measure; ADR-004's amendment). With
+  literal blocks and a receiver other than `super`, the form is an identity test with nil — `dup
+  pushNil sendSpecial ==` and a jump, no new bytecode —, the not-nil arm's parameter a binding of
+  the enclosing scope, as in Pharo and VisualWorks; `Kernel-Compiler` mirrors it and the
+  whole-corpus fixpoint holds. What a program sees change: an override of these selectors is
+  reached only by a send with a block held in a variable or by `perform:`, and `UndefinedObject
+  basicNew` (construction storage) is no longer taken for nil by them. Each such site made a
+  closure and materialised a context before: the suite allocates 32 % fewer words under the
+  reference executor (297 M to 202 M, 109 to 72 threshold collections) and 28 % fewer under the
+  parallel executor, an MCP edit session 40 % fewer, an idle MCP endpoint's polling about 64 %
+  fewer (126 to 42 collections an hour); timed, the suite's wall falls 1.2 to 1.7 % under both
+  executors and an `ifNotNil:` loop over objects takes 0.60 of its time, the other `interp` rows
+  unchanged (`RESULTS.md`, "WS-K90"). The test of a non-nil receiver is a send of `==`, so an
+  override of `==` is reached as by any `== nil`, under both executors alike; a nil fast path of
+  `==` waits for the administrator's decision on such overrides (ADR-036's notes). Code browsing
+  names the four as inlined selectors (`ToolSession class >> inlinedSelectors`, now checked against
+  `CodeGenerator class >> inlinedSelectors`). `platform_costs`' `interp` gained the row `ifNotNil`,
+  and `tools/level0_diff.py rows` the same loop.
 - **`scripts/check.sh` runs its tail side by side** (slice WS-K85; the profiling round's A1 and
   A3, the administrator's decision D187: no coverage trade). Every test, form, seed, stress
   interval, verify form, limit and lane runs as before, with the same assertions; what changed is

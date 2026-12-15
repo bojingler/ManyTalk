@@ -2905,7 +2905,8 @@ ToolSessionTest >> assertNoToolFollowsBriefly: aSource in: aSession package: aPa
 
 { #category : #'support - class editing' }
 ToolSessionTest >> briefStepsOf: aSelector [
-	"The steps of the short check beyond its definition, description, save and removal that the row of aSelector needs, the step where it misled the tools before slice WS-K44 (WS-K44b): the protocols for the method dictionary's and the protocols' selectors, an inspection for the slots, a method's removal for the removals and includesSelector: (which a removal asks), a header defined again for the update and the shape."
+	"The steps of the short check beyond its definition, description, save and removal that the row of aSelector needs, the step where it misled the tools before slice WS-K44 (WS-K44b): the protocols for the method dictionary's and the protocols' selectors, an inspection for the slots, a method's removal for the removals and includesSelector: (which a removal asks), a header defined again for the update and the shape; and since slice WS-K90 for ifNil: and ifNotNil: the sends that reach their lie and the literal sites that do not (assertTheNilRow:liesOnlyWhenSentTo:)."
+	(#(#ifNil: #ifNotNil:) includes: aSelector) ifTrue: [ ^ #(#sent) ].
 	(#(#methodDictionary #protocols #protocolOf: #selectorsInProtocol:) includes: aSelector) ifTrue: [ ^ #(#protocols) ].
 	aSelector == #allInstanceVariableNames ifTrue: [ ^ #(#inspect) ].
 	(#(#includesSelector: #removeSelector: #primRemoveSelector: #privateRemoveSelector:) includes: aSelector) ifTrue: [ ^ #(#removal) ].
@@ -2929,10 +2930,24 @@ ToolSessionTest >> briefStep: aStep of: aSource class: aClass name: aName in: aS
 		reply := self ask: aSession op: 'code.removeMethod' args: (self args: { 'class'. aName. 'side'. 'instance'. 'selector'. 'k44Triple' }).
 		self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
 		^ self deny: (Behavior includesSelector: #k44Triple in: aClass) description: aSource ].
+	aStep == #sent ifTrue: [ ^ self assertTheNilRow: aSource liesOnlyWhenSentTo: aClass ].
 	aStep == #again ifTrue: [
 		reply := self ask: aSession op: 'code.defineClass' args: (self args: { 'package'. aPackage. 'definition'. aHeader. 'comment'. 'Another comment.' }).
 		^ self assert: ((reply includesKey: 'result') and: [ ((reply at: 'result') at: 'change') = 'classChanged' and: [ (Behavior commentOf: aClass) = 'Another comment.' ] ]) description: aSource , ': ' , (Json render: reply) ].
 	^ self error: 'no brief step ', aStep printString
+]
+
+{ #category : #'support - class editing' }
+ToolSessionTest >> assertTheNilRow: aSource liesOnlyWhenSentTo: aClass [
+	"The rows ifNil: and ifNotNil: since slice WS-K90 (ADR-004's amendment): with literal blocks either is an identity test with nil that sends nothing, so the class side's lie is reached only by a send — here with the block held in a variable, where it lies — and a literal site, a tool's or the application's, is not misled. The tools' own nil tests of a class stay == nil (ADR-035's WS-K44 notes); this step shows the row is no vacuous one: its override is in effect for every send."
+	| selector block |
+	selector := (Parser parseMethod: aSource) selector.
+	block := [ #ran ].
+	selector == #ifNil: ifTrue: [
+		self assert: #ran equals: (aClass ifNil: block) for: aSource.
+		^ self assert: (aClass ifNil: [ #ran ]) == aClass description: aSource ].
+	self assert: nil equals: (aClass ifNotNil: block) for: aSource.
+	self assert: #ran equals: (aClass ifNotNil: [ #ran ]) for: aSource
 ]
 
 { #category : #'support - class editing' }
@@ -3668,6 +3683,9 @@ ToolSessionTest >> testNamesTheSpecialAndTheInlinedSelectors [
 	result := self references: 'code.senders' of: 'ifTrue:'.
 	self assert: 'inlined' equals: (result at: 'kind').
 	self assert: ((result at: 'note') includesSubstring: 'inlines #ifTrue:').
+	result := self references: 'code.senders' of: 'ifNotNil:'.
+	self assert: 'inlined' equals: (result at: 'kind').
+	self assert: ((result at: 'note') includesSubstring: 'inlines #ifNotNil:').
 	result := self references: 'code.implementors' of: 'ifTrue:'.
 	self assert: 'inlined' equals: (result at: 'kind').
 	self assert: ((self addressesIn: result) includes: 'True instance ifTrue:').
@@ -3691,7 +3709,7 @@ ToolSessionTest >> testNamesTheSpecialAndTheInlinedSelectors [
 
 { #category : #'tests - references' }
 ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms [
-	"ToolSession inlinedSelectors is the code generator's list (slice WS-E9.1): each selector's inline form — a literal block where the form takes one —, compiled in the image (Compiler compile:in:classified:, nothing installed), leaves no literal of it in the method's frame or its blocks', where the same selector sent to a variable is in the frame; and the special selectors are the fourteen of sendSpecial."
+	"ToolSession inlinedSelectors is the code generator's list (slice WS-E9.1; since slice WS-K90's review equal to CodeGenerator class >> inlinedSelectors, outside which the generator inlines nothing): each selector's inline form — a literal block where the form takes one —, compiled in the image (Compiler compile:in:classified:, nothing installed), leaves no literal of it in the method's frame or its blocks', where the same selector sent to a variable is in the frame; and the special selectors are the fourteen of sendSpecial."
 	| inline sent |
 	inline := Dictionary new.
 	inline
@@ -3712,7 +3730,11 @@ ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms [
 		at: #value:value: put: 'p: x ^ [ :a :b | a ] value: x value: x';
 		at: #value:value:value: put: 'p: x ^ [ :a :b :c | a ] value: x value: x value: x';
 		at: #value:value:value:value: put: 'p: x ^ [ :a :b :c :d | a ] value: x value: x value: x value: x';
-		at: #valueWithArguments: put: 'p: x ^ [ :a :b | a ] valueWithArguments: #(1 2)'.
+		at: #valueWithArguments: put: 'p: x ^ [ :a :b | a ] valueWithArguments: #(1 2)';
+		at: #ifNil: put: 'p: x ^ x ifNil: [ 1 ]';
+		at: #ifNotNil: put: 'p: x ^ x ifNotNil: [ :a | a ]';
+		at: #ifNil:ifNotNil: put: 'p: x ^ x ifNil: [ 1 ] ifNotNil: [ :a | a ]';
+		at: #ifNotNil:ifNil: put: 'p: x ^ x ifNotNil: [ :a | a ] ifNil: [ 1 ]'.
 	sent := Dictionary new.
 	sent
 		at: #ifTrue: put: 'p: x q: y ^ x ifTrue: y';
@@ -3732,8 +3754,14 @@ ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms [
 		at: #value:value: put: 'p: x q: y ^ x value: y value: y';
 		at: #value:value:value: put: 'p: x q: y ^ x value: y value: y value: y';
 		at: #value:value:value:value: put: 'p: x q: y ^ x value: y value: y value: y value: y';
-		at: #valueWithArguments: put: 'p: x q: y ^ x valueWithArguments: y'.
+		at: #valueWithArguments: put: 'p: x q: y ^ x valueWithArguments: y';
+		at: #ifNil: put: 'p: x q: y ^ x ifNil: y';
+		at: #ifNotNil: put: 'p: x q: y ^ x ifNotNil: y';
+		at: #ifNil:ifNotNil: put: 'p: x q: y ^ x ifNil: y ifNotNil: y';
+		at: #ifNotNil:ifNil: put: 'p: x q: y ^ x ifNotNil: y ifNil: y'.
 	self assert: (ToolSession inlinedSelectors asArray sorted: [ :a :b | a <= b ]) equals: (inline keys asArray sorted: [ :a :b | a <= b ]).
+	"Complete, not only right: the code generator's own list, outside which it inlines nothing (slice WS-K90's review)."
+	self assert: (ToolSession inlinedSelectors asArray sorted: [ :a :b | a <= b ]) equals: (CodeGenerator inlinedSelectors asArray sorted: [ :a :b | a <= b ]).
 	ToolSession inlinedSelectors do: [ :selector |
 		self deny: (self literalFramesOf: (Compiler compile: (inline at: selector) in: ToolSessionEditFixture classified: #checks) include: selector) description: selector printString , ' is sent where the compiler should inline it'.
 		self assert: (self literalFramesOf: (Compiler compile: (sent at: selector) in: ToolSessionEditFixture classified: #checks) include: selector) description: selector printString , ' sent to a variable is not in the frame' ].

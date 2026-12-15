@@ -91,6 +91,12 @@
 //!   `whileTrue:`, `whileFalse:`, `whileTrue`, `whileFalse`, `repeat` and `to:do:` with
 //!   literal blocks compile to jumps, as in every classic Smalltalk compiler; `to:do:`
 //!   answers its receiver, the `while` forms answer nil, `repeat` never completes.
+//! - `ifNil:`, `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:` with literal blocks (the
+//!   not-nil arm without a parameter or with one, the receiver's binding) and a receiver other
+//!   than `super` compile to `dup pushNil sendSpecial ==` and jumps, as in Pharo and VisualWorks
+//!   (ADR-004's amendment of slice WS-K90): an identity test with nil, no message sent, so an
+//!   override of these selectors is not reached from such a site; a missing arm answers the
+//!   receiver. Non-literal arguments and other arities are ordinary sends.
 //! - Binding blocks (`[:x | ...] value: e`, the `value:`-family up to four arguments and
 //!   `valueWithArguments:` of a literal array) are inlined with their parameters as
 //!   immutable bindings of the enclosing scope, initialised by `popBindTemporary`.

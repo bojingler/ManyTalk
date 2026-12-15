@@ -16,8 +16,9 @@ temporaries declared, the initialisers, the statements with a sequence's returns
 statements, a send's selector before its receiver and arguments, a binding block's arguments before
 its body), so that the first violation reported is the Rust compiler's. A store into a parameter is
 named by its slot kind: a parameter of a real block or of the method is an argument, a parameter of
-an inlined binding block ([:b | b := 2] value: 1, valueWithArguments: of a literal array) or of an
-inlined to:do: body is a binding; the exclusion by which a parameter a closure captures inside a
+an inlined binding block ([:b | b := 2] value: 1, valueWithArguments: of a literal array), of an
+inlined to:do: body or, since slice WS-K90, of an inlined ifNotNil: arm (x ifNotNil: [:v | v := 2])
+is a binding; the exclusion by which a parameter a closure captures inside a
 loop makes the form an ordinary send only changes that word, and is left to the back end. The
 assign-once rule of plain temporaries (ADR-012 §2) is not mine: a store into a temporary is
 BindingRules' decision (slice WS-B6.2), whatever the temporary's form.
@@ -189,7 +190,7 @@ PolicyRules >> checkAssignment: anAssignmentNode [
 		^ self violate: #cannotStoreIntoReservedWord problem: 'cannot store into ' , target name asString at: target ].
 	kind := self kindOf: target name.
 	kind == #argument ifTrue: [ ^ self refuseStoreInto: target as: 'argument' ].
-	kind == #binding ifTrue: [ ^ self refuseStoreInto: target as: 'binding (a binding-block parameter or loop variable)' ].
+	kind == #binding ifTrue: [ ^ self refuseStoreInto: target as: 'binding (a binding-block parameter, an ifNotNil: parameter or a loop variable)' ].
 	self checkExpression: anAssignmentNode value
 ]
 
@@ -224,7 +225,9 @@ PolicyRules >> checkInlinedSend: aSendNode [
 	"Whether the send is one of the forms the code generator inlines (Compiler::inline_form),
 	checked as the generator compiles it: the conditionals and and:/or: with literal blocks
 	without parameters, the while-forms and repeat, to:do: with its loop variable a binding,
-	the binding blocks of the value:-family and valueWithArguments: of a literal array."
+	the binding blocks of the value:-family and valueWithArguments: of a literal array, and the
+	ifNil:-family to any receiver but super, its nil arms without parameters and its not-nil arms
+	without or with one, a binding, the arms in source order (slice WS-K90)."
 	| selector receiver arguments |
 	selector := aSendNode selector.
 	receiver := aSendNode receiver.
@@ -262,7 +265,26 @@ PolicyRules >> checkInlinedSend: aSendNode [
 		(array isLiteralArrayNode and: [ self isLiteralBlock: receiver arity: array elements size ]) ifFalse: [ ^ false ].
 		self checkInlinedBlock: receiver parametersAs: #binding.
 		^ true ].
+	((CodeGenerator nilTestSelectors includes: selector) and: [ aSendNode isSuperSend not ]) ifTrue: [
+		(self areNilTestArms: arguments of: selector) ifFalse: [ ^ false ].
+		self checkExpression: receiver.
+		arguments do: [ :each | self checkInlinedBlock: each parametersAs: #binding ].
+		^ true ].
 	^ false
+]
+
+{ #category : #checking }
+PolicyRules >> areNilTestArms: arguments of: aSelector [
+	"Whether the arguments of an ifNil:-family send are arms the code generator inlines: a nil
+	arm a literal block without parameters, a not-nil arm one without or with one (CodeGenerator
+	nilArmOf:, notNilArmOf:)."
+	| nilArm notNilArm |
+	nilArm := [ :each | self isLiteralBlock: each arity: 0 ].
+	notNilArm := [ :each | each isBlockNode and: [ each numArgs <= 1 ] ].
+	aSelector == #ifNil: ifTrue: [ ^ nilArm value: arguments first ].
+	aSelector == #ifNotNil: ifTrue: [ ^ notNilArm value: arguments first ].
+	aSelector == #ifNil:ifNotNil: ifTrue: [ ^ (nilArm value: arguments first) and: [ notNilArm value: (arguments at: 2) ] ].
+	^ (notNilArm value: arguments first) and: [ nilArm value: (arguments at: 2) ]
 ]
 
 { #category : #checking }

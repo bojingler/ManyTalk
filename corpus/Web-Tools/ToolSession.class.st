@@ -295,8 +295,8 @@ ToolSession class >> methodListLimitMaximum [
 
 { #category : #constants }
 ToolSession class >> inlinedSelectors [
-	"The selectors the code generator compiles inline, with no send and so no literal naming them, where their receiver or argument is a literal block of the form it takes (mt_compiler's inline_shape, CodeGenerator >> inlineShapeOf:): the conditionals, the loops with to:do:, and a literal block's value, value:, … and valueWithArguments: of a literal Array (a binding block, ADR-004). code.senders names them as such; ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms compiles each inline form and finds no literal of it."
-	^ #(#ifTrue: #ifFalse: #ifTrue:ifFalse: #ifFalse:ifTrue: #and: #or: #whileTrue: #whileFalse: #whileTrue #whileFalse #repeat #to:do: #value #value: #value:value: #value:value:value: #value:value:value:value: #valueWithArguments:)
+	"The selectors the code generator compiles inline, with no send and so no literal naming them, where their receiver or argument is a literal block of the form it takes (mt_compiler's inline_shape, CodeGenerator >> inlineShapeOf:): the conditionals, the loops with to:do:, a literal block's value, value:, … and valueWithArguments: of a literal Array (a binding block, ADR-004), and since slice WS-K90 the ifNil:-family (ADR-004's amendment). code.senders names them as such; ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms compiles each inline form and finds no literal of it, and checks the list against CodeGenerator class >> inlinedSelectors, the code generator's own."
+	^ #(#ifTrue: #ifFalse: #ifTrue:ifFalse: #ifFalse:ifTrue: #and: #or: #whileTrue: #whileFalse: #whileTrue #whileFalse #repeat #to:do: #value #value: #value:value: #value:value:value: #value:value:value:value: #valueWithArguments: #ifNil: #ifNotNil: #ifNil:ifNotNil: #ifNotNil:ifNil:)
 ]
 
 { #category : #constants }

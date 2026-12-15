@@ -4054,7 +4054,9 @@ exact names:
   selectors `sendSpecial` sends (`Bytecodes specialSelectors`, mt_bytecode's `SpecialSelector`),
   `inlined` for `ToolSession class >> inlinedSelectors` — the eighteen selectors mt_compiler's
   `inline_shape` and `CodeGenerator >> inlineShapeOf:` compile inline where a literal block is
-  their receiver or argument —, `ordinary` otherwise, with `note` (`selectorNoteOf:operation:`)
+  their receiver or argument, twenty-two since slice WS-K90 added the `ifNil:` family (ADR-004's
+  amendment), the list checked against `CodeGenerator class >> inlinedSelectors`, outside which the
+  generator inlines nothing —, `ordinary` otherwise, with `note` (`selectorNoteOf:operation:`)
   the browser's sentence for the first two.
 - **The menu** (`web/mt-browser.js`, `web/style.css`, the embedded `WebAssets` regenerated):
   **Method ▾** in the selectors' tool bar and a selector's context menu (the right button,

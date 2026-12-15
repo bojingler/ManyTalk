@@ -1066,7 +1066,8 @@ about 1.0×, its first store waiting for the first send (`crates/mt-conformance/
 `collect:`, `select:`, `inject:into:`, `detect:`, `timesRepeat:`, a block passed as an argument)
 ends the chain where it is created, so most collection code ends its chain at its first block, while
 `ifTrue:`, `ifFalse:`, `ifTrue:ifFalse:`, `ifFalse:ifTrue:`, `and:`, `or:`, `whileTrue:`,
-`whileFalse:`, `repeat` and `to:do:`, which the compilers inline, stay inside a segment (L.2) —;
+`whileFalse:`, `repeat`, `to:do:`, `ifNil:`, `ifNotNil:` and their two-argument forms, which the
+compilers inline, stay inside a segment (L.2) —;
 results stored into objects, since a speculative result lives only on the stack of the method that
 sent it and `box at: 1 put: 12000 factorial` waits for its send (H.1); and work inside `Transaction
 atomic:`, where nothing speculates and which closes the chain first (I.4). The attempts themselves

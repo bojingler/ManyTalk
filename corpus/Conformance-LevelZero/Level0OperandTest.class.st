@@ -2,8 +2,8 @@
 operands, collection elements, and reflection'; 'receiver interception alone is insufficient';
 ADR-022 D.3, F.6, K.3): one test per kind of operand a deferred reference may meet — a receiver,
 an argument, a primitive operand, ==, identityHash, a store into an instance variable, an
-outer-temporary store, a block capture, a return, a non-local return, thisContext, printOn: and a
-conditional jump. Each runs a class-side body in a task named for its role (Level0Case >>
+outer-temporary store, a block capture, a return, a non-local return, thisContext, printOn:, a
+conditional jump and, since slice WS-K90, == nil and an inlined ifNil:ifNotNil:. Each runs a class-side body in a task named for its role (Level0Case >>
 run:as:): between its two notes the body issues a pure send, whose result is a deferred reference,
 and uses that result in the operation of its kind. Each test asserts that the region's passes show
 the attempt issued and then resolved (#level0Issued before #level0Resolving, the resolution an
@@ -46,6 +46,26 @@ Level0OperandTest class >> primitiveOperandAs: aRole [
 	ending := self begin: aRole.
 	sum := Level0Fixture sumTo: 100.
 	answer := 1 + sum.
+	self end: ending.
+	^ answer
+]
+
+{ #category : #bodies }
+Level0OperandTest class >> nilIdentityAs: aRole [
+	| ending sum answer |
+	ending := self begin: aRole.
+	sum := Level0Fixture sumTo: 100.
+	answer := sum == nil.
+	self end: ending.
+	^ answer
+]
+
+{ #category : #bodies }
+Level0OperandTest class >> inlinedNilTestAs: aRole [
+	| ending sum answer |
+	ending := self begin: aRole.
+	sum := Level0Fixture sumTo: 100.
+	answer := sum ifNil: [ 0 ] ifNotNil: [ :value | value + 1 ].
 	self end: ending.
 	^ answer
 ]
@@ -214,6 +234,21 @@ Level0OperandTest >> testAnIdentityComparisonIsResolvedFirst [
 	"§25.2 'identity comparisons' (ADR-022 D.3): sum == 5050 compares the value, not the deferred
 	word, and answers true."
 	self assert: (self resolvedAnswerOf: #identityAs: as: 'operand04')
+]
+
+{ #category : #tests }
+Level0OperandTest >> testANilIdentityTestIsResolvedFirst [
+	"Slice WS-K90: sum == nil, the test an inlined ifNil: makes, sends == for a deferred operand —
+	the special selector's fast path takes equal words and two immediates only — so the send
+	resolves it and answers false."
+	self deny: (self resolvedAnswerOf: #nilIdentityAs: as: 'operand14')
+]
+
+{ #category : #tests }
+Level0OperandTest >> testAnInlinedNilTestIsResolvedFirst [
+	"Slice WS-K90 (ADR-004's amendment): sum ifNil: [ 0 ] ifNotNil: [ :value | value + 1 ], inlined
+	as an identity test with nil, tests the value, binds it and answers 5051."
+	self assert: 5051 equals: (self resolvedAnswerOf: #inlinedNilTestAs: as: 'operand15')
 ]
 
 { #category : #tests }

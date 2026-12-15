@@ -1690,7 +1690,7 @@ mod tests {
                     "Class { #name : #ClassDescription, #superclass : #Behavior, #instVars : [ 'organization' ] }",
                     "Class { #name : #Class, #superclass : #ClassDescription, #instVars : [ 'name', 'classPool' ] }\nClass >> name [ ^ name ]",
                     "Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract }",
-                    "Class { #name : #Registry, #superclass : #IdentityObject, #instVars : [ 'entries' ], #classVars : [ 'Default' ], #classInstVars : [ 'instanceCount' ] }\nRegistry class >> default [ ^ Default ifNil: [ Default := self new ] ]\nRegistry class >> noteInstance [ instanceCount := (instanceCount ifNil: [ 0 ]) + 1. ^ instanceCount ]\nRegistry >> entries [ ^ entries ]",
+                    "Class { #name : #Registry, #superclass : #IdentityObject, #instVars : [ 'entries' ], #classVars : [ 'Default' ], #classInstVars : [ 'instanceCount' ] }\nRegistry class >> default [ ^ Default ifNil: [ Default := self new ] ]\nRegistry class >> noteInstance [ instanceCount := (instanceCount ifNil: [ 0 ]) + 1. ^ instanceCount ]\nRegistry >> entries [ ^ entries ]\nRegistry >> resetter [ ^ [ Default := nil ] ]",
                 ],
                 &[],
             ),
@@ -1875,7 +1875,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         );
 
         // Methods: all compiled, with the right contexts.
-        assert_eq!(plan.summary.methods, 17);
+        assert_eq!(plan.summary.methods, 18);
         assert_eq!(plan.summary.class_side_methods, 5);
         assert_eq!(plan.summary.extension_methods, 2);
         let z = plan
@@ -1942,14 +1942,16 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         assert_eq!(plan.summary.packages, 2);
         assert_eq!(plan.summary.classes, 10);
         assert_eq!(plan.summary.value_classes, 4);
-        assert_eq!(plan.summary.blocks, 2);
+        // `resetter`'s block; `ifNil:`'s literal blocks are inlined (ADR-004's amendment of slice
+        // WS-K90).
+        assert_eq!(plan.summary.blocks, 1);
         assert!(plan.summary.literals > 0 && plan.summary.bytecode_bytes > 0);
         assert_eq!(plan.summary.symbols, plan.symbols.len());
         assert_eq!(plan.summary.errors, 0);
         let text = plan.summary.to_string();
         assert!(
             text.starts_with(
-                "2 packages, 10 classes (4 value classes), 17 methods (5 class-side, 2 extensions)"
+                "2 packages, 10 classes (4 value classes), 18 methods (5 class-side, 2 extensions)"
             ),
             "{text}"
         );

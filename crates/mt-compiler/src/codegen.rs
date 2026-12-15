@@ -20,6 +20,14 @@
 //!   literal zero-argument block arguments; `whileTrue:`, `whileFalse:`, `whileTrue`,
 //!   `whileFalse`, `repeat` with literal zero-argument block receivers (and arguments);
 //!   `to:do:` with a literal one-argument block whose loop variable no closure captures.
+//! - `ifNil:`, `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:` with literal block
+//!   arguments — the nil arm without parameters, the not-nil arm without or with one — and a
+//!   receiver other than `super` (ADR-004's amendment of slice WS-K90): the receiver is tested
+//!   with `== nil` (`dup pushNil sendSpecial ==` and a conditional jump) and no message is sent.
+//!   The not-nil arm's parameter binds the receiver as a [`TempKind::Binding`] slot, the standard
+//!   form being `(x == nil) ifTrue: [ nil ] ifFalse: [ [ :y | body ] value: x ]` with `x`
+//!   evaluated once, so the binding-block rule below applies to it; a missing arm answers the
+//!   receiver, as `Object >> ifNil:` and `UndefinedObject >> ifNotNil:` do.
 //! - A literal block receiver sent `value`, `value:` … `value:value:value:value:` or
 //!   `valueWithArguments:` of a literal array, with matching arity, is a *binding block*:
 //!   its parameters become immutable [`TempKind::Binding`] slots of the enclosing scope
@@ -246,6 +254,21 @@ enum InlineForm<'a> {
         block: &'a BlockNode,
         args: BindingArgs<'a>,
     },
+    /// `ifNil:`, `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:`: an identity test of the
+    /// receiver with nil (`== nil`), never a send of the message; the arms in source order.
+    IfNil {
+        receiver: &'a Expression,
+        first: NilArm<'a>,
+        second: Option<NilArm<'a>>,
+    },
+}
+
+/// One arm of an inlined `ifNil:` form: the block and whether it runs when the receiver is nil.
+/// A not-nil arm's parameter, if it has one, is bound to the receiver.
+#[derive(Clone, Copy)]
+struct NilArm<'a> {
+    block: &'a BlockNode,
+    when_nil: bool,
 }
 
 /// Slots introduced by an inlined block.
@@ -1015,7 +1038,9 @@ impl<'a> Compiler<'a> {
         {
             let what = match kind {
                 TempKind::Argument => "argument",
-                _ => "binding (a binding-block parameter or loop variable)",
+                _ => {
+                    "binding (a binding-block parameter, an ifNotNil: parameter or a loop variable)"
+                }
             };
             return Err(CompileError::policy(
                 PolicyRule::CannotStoreIntoArgument,
@@ -1554,6 +1579,9 @@ impl<'a> Compiler<'a> {
                 then, otherwise, ..
             } => vec![*then, *otherwise],
             InlineForm::BindingBlock { block, .. } => vec![*block],
+            InlineForm::IfNil { first, second, .. } => std::iter::once(first.block)
+                .chain(second.map(|arm| arm.block))
+                .collect(),
             InlineForm::While { .. } | InlineForm::Repeat { .. } | InlineForm::ToDo { .. } => {
                 Vec::new()
             }
@@ -1670,7 +1698,52 @@ impl<'a> Compiler<'a> {
                     args: BindingArgs::Literals(items, *span),
                 }
             }
+            // `super ifNil: [ … ]` stays a super send: inlined, `super` would be a value.
+            ("ifNil:", 1) if !is_super(receiver) => InlineForm::IfNil {
+                receiver,
+                first: self.nil_arm(&arguments[0])?,
+                second: None,
+            },
+            ("ifNotNil:", 1) if !is_super(receiver) => InlineForm::IfNil {
+                receiver,
+                first: self.not_nil_arm(&arguments[0])?,
+                second: None,
+            },
+            ("ifNil:ifNotNil:", 2) if !is_super(receiver) => InlineForm::IfNil {
+                receiver,
+                first: self.nil_arm(&arguments[0])?,
+                second: Some(self.not_nil_arm(&arguments[1])?),
+            },
+            ("ifNotNil:ifNil:", 2) if !is_super(receiver) => InlineForm::IfNil {
+                receiver,
+                first: self.not_nil_arm(&arguments[0])?,
+                second: Some(self.nil_arm(&arguments[1])?),
+            },
             _ => return None,
+        })
+    }
+
+    /// The nil arm of an `ifNil:` form: a literal block without parameters.
+    fn nil_arm<'b>(&self, argument: &'b Expression) -> Option<NilArm<'b>> {
+        Some(NilArm {
+            block: literal_block(argument, 0)?,
+            when_nil: true,
+        })
+    }
+
+    /// The not-nil arm of an `ifNil:` form: a literal block without parameters or with one, the
+    /// receiver's binding — `x ifNotNil: [ :y | body ]` is `[ :y | body ] value: x` when `x` is
+    /// not nil, so the parameter follows the binding-block rule (inside a loop, a parameter a
+    /// closure captures makes the form a send).
+    fn not_nil_arm<'b>(&self, argument: &'b Expression) -> Option<NilArm<'b>> {
+        let block = match argument {
+            Expression::Block(block) if block.arguments.len() <= 1 => block,
+            _ => return None,
+        };
+        self.binding_block(block)?;
+        Some(NilArm {
+            block,
+            when_nil: false,
         })
     }
 
@@ -1797,6 +1870,11 @@ impl<'a> Compiler<'a> {
                 };
                 args_capture || block(b)
             }
+            InlineForm::IfNil {
+                receiver,
+                first,
+                second,
+            } => expr(receiver) || block(first.block) || second.is_some_and(|arm| block(arm.block)),
         }
     }
 
@@ -1909,7 +1987,81 @@ impl<'a> Compiler<'a> {
             InlineForm::Repeat { body } => self.repeat(body, span),
             InlineForm::ToDo { start, limit, body } => self.compile_to_do(start, limit, body, span),
             InlineForm::BindingBlock { block, args } => self.bind(block, args, span),
+            InlineForm::IfNil {
+                receiver,
+                first,
+                second,
+            } => self.nil_test(receiver, first, second, span),
         }
+    }
+
+    /// `x ifNil: [a]`, `x ifNotNil: [:y | b]` and the two-armed forms, the arms in source order:
+    ///
+    /// ```text
+    /// <x> dup pushNil sendSpecial == jumpIfFalse L  (jumpIfTrue: the first arm is not-nil's)
+    ///     <first arm>  jump E                      (the jump only with a second arm)
+    /// L:  <second arm>
+    /// E:
+    /// ```
+    ///
+    /// A nil arm pops the receiver and leaves its block's value; a not-nil arm binds the receiver
+    /// to its parameter (`popBindTemporary`) or pops it, and leaves its block's value; a missing
+    /// arm leaves the receiver itself, as `Object >> ifNil:` and `UndefinedObject >> ifNotNil:`
+    /// answer `self`. The test is the `==` special selector, so it answers what `x == nil`
+    /// answers — the identity the corpus's own methods dispatch on — and sends no message.
+    fn nil_test(
+        &mut self,
+        receiver: &Expression,
+        first: NilArm<'_>,
+        second: Option<NilArm<'_>>,
+        span: Span,
+    ) -> Result<Flow> {
+        if self.expression(receiver)? == Flow::Diverges {
+            return Ok(Flow::Diverges);
+        }
+        self.emit(Instruction::Dup);
+        self.emit(Instruction::PushNil);
+        self.emit(Instruction::SendSpecial(SpecialSelector::Identical));
+        let jump = self.emit_jump(if first.when_nil {
+            Instruction::JumpIfFalse
+        } else {
+            Instruction::JumpIfTrue
+        });
+        // The receiver is on the stack at both arms' entry.
+        let depth = self.depth();
+        let first_flow = self.nil_test_arm(first)?;
+        let jump_to_end = match second {
+            Some(_) if first_flow == Flow::Value => Some(self.emit_jump(Instruction::Jump)),
+            _ => None,
+        };
+        self.set_depth(depth);
+        self.patch_jump(jump, span)?;
+        let second_flow = match second {
+            Some(arm) => self.nil_test_arm(arm)?,
+            None => Flow::Value,
+        };
+        if let Some(jump_to_end) = jump_to_end {
+            self.patch_jump(jump_to_end, span)?;
+        }
+        if first_flow == Flow::Value || second_flow == Flow::Value {
+            self.set_depth(depth);
+            Ok(Flow::Value)
+        } else {
+            self.set_depth(depth - 1);
+            Ok(Flow::Diverges)
+        }
+    }
+
+    /// One arm of [`Compiler::nil_test`], entered with the receiver on the stack.
+    fn nil_test_arm(&mut self, arm: NilArm<'_>) -> Result<Flow> {
+        let frame = self.begin_inlined(arm.block, TempKind::Binding)?;
+        match frame.params.first() {
+            Some(slot) => self.emit(Instruction::PopBindTemporary(*slot)),
+            None => self.emit(Instruction::Pop),
+        }
+        let flow = self.inlined_body(arm.block, &frame, false);
+        self.end_inlined();
+        flow
     }
 
     /// `cond ifTrue: [then] ifFalse: [otherwise]` and the one-armed forms (the missing arm

@@ -2803,6 +2803,21 @@ ADR-021 B, C and F govern this part.
 Method and block arguments are immutable bindings. An immutable local is a binding block
 `[:x | ...] value: expr`, which the compiler inlines like `ifTrue:`.
 
+The compiler inlines the control messages a classic Smalltalk compiler inlines, with literal
+blocks: the `ifTrue:` family, `and:` and `or:`, the `while` forms and `repeat`, `to:do:`, the
+binding blocks and, since slice WS-K90, the `ifNil:` family — `ifNil:`, `ifNotNil:`,
+`ifNil:ifNotNil:`, `ifNotNil:ifNil:` — as in Pharo and VisualWorks (ADR-004's amendment). An
+inlined `ifNil:` form is an identity test with nil, `dup pushNil sendSpecial ==` and a jump, and
+sends no message, so an override of these selectors is reached only by a send with a block held
+in a variable or by `perform:`. The not-nil arm's parameter binds the receiver as a binding block's
+parameter does: `x ifNotNil: [:y | body]` is `(x == nil) ifTrue: [nil] ifFalse: [[:y | body] value:
+x]`, `x` evaluated once. The form allocates nothing: before the slice each such site made a
+closure and materialised its frame's context, a third of the suite's allocated words under the
+reference executor and about two thirds of an idle MCP endpoint's polling. The test of a non-nil
+receiver is a send of `==` (the special selector's fast path answers equal words and two
+immediates only), in the interpreter and in compiled code alike, so an override of `==` is reached
+as by any `== nil` (ADR-036's notes of slice WS-K90 hold a nil fast path as the follow-up).
+
 ### Immutable temporaries
 
 Temporaries are immutable by default (ADR-012):
@@ -3059,9 +3074,10 @@ The back end mirrors `mt_compiler` and `mt_bytecode::verifier`:
   (`Class >> classSideDeclarations`, an immutable read of the metaclass's `{ name. form }` pairs).
 - **`BindingRules`** decides ADR-012 §2's verdicts under `#immutable` and `#classic`.
 - **`CodeGenerator`** (with `CodeScope` and `ManifestBuilder`) emits bytecode version 2 exactly as
-  `mt_compiler::codegen` does: the special selectors, the inlined control forms and binding blocks
-  with their loop-capture exclusions, cascades, brace arrays, pragmas and primitives, `maxStack`,
-  the capture manifests of §6.8.3. It enforces ADR-004's policy at the generator's points.
+  `mt_compiler::codegen` does: the special selectors, the inlined control forms (the `ifNil:`
+  family since slice WS-K90) and binding blocks with their loop-capture exclusions, cascades,
+  brace arrays, pragmas and primitives, `maxStack`, the capture manifests of §6.8.3. It enforces
+  ADR-004's policy at the generator's points.
 - **The class-side forms** are desugared in the image as `mt_compiler` desugars them:
   `CodeGenerator` reads and stores a `local`, `dynamic` or `once` name through its facility's
   `value` and `value:`, refuses a store into a `dynamic` one, lets `value:during:` reach a

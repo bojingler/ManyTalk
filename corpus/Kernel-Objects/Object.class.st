@@ -116,16 +116,22 @@ Object >> notNil [
 
 { #category : #testing }
 Object >> ifNil: aBlock [
+	"A send with a literal block compiles to an identity test with nil, never reaching me (ADR-004's
+	amendment of slice WS-K90); I run for a block held in a variable and for perform:."
 	^ self
 ]
 
 { #category : #testing }
 Object >> ifNotNil: aBlock [
+	"A send with a literal block compiles to an identity test with nil, never reaching me (ADR-004's
+	amendment of slice WS-K90); I run for a block held in a variable and for perform:."
 	^ aBlock cull: self
 ]
 
 { #category : #testing }
 Object >> ifNil: nilBlock ifNotNil: notNilBlock [
+	"A send with a literal block compiles to an identity test with nil, never reaching me (ADR-004's
+	amendment of slice WS-K90); I run for a block held in a variable and for perform:."
 	^ notNilBlock cull: self
 ]
 
@@ -209,6 +215,8 @@ Object >> isEmptyOrNil [
 
 { #category : #testing }
 Object >> ifNotNil: notNilBlock ifNil: nilBlock [
+	"A send with a literal block compiles to an identity test with nil, never reaching me (ADR-004's
+	amendment of slice WS-K90); I run for a block held in a variable and for perform:."
 	^ notNilBlock cull: self
 ]
 

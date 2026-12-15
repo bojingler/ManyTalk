@@ -266,6 +266,12 @@ JIT_ROWS = {
                         "{ n. x size. x first. x last }"),
     "Plain": row_doit(*PLAIN_ROW),
     "block": row_doit("b var x", "x := 0. b := [ :k | k ].", "{n}", "x := b value: i", "x = n", "{ n. x }"),
+    # Slice WS-K90: the inlined nil test over an Array of objects and nils, platform_costs' row.
+    "ifNotNil": row_doit("a var x",
+                         "x := 0. a := Array new: 16. "
+                         "1 to: 16 by: 2 do: [ :k | a at: k put: Message basicNew ].",
+                         "{n}", "(a at: i \\\\ 16 + 1) ifNotNil: [ :e | x := x + 1 ]",
+                         "x = (n // 2)", "{ n. x. (a collect: [ :e | e class ]) asArray }"),
     # ADR-036 D.3's mode (slice WS-J3b3): the loops inside one attempt, in WS-J0A's form.
     "attempt-Plain": attempt_doit(*PLAIN_ROW),
     "attempt-loop": attempt_doit(*LOOP_ROW),
