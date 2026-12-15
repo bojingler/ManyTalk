@@ -239,33 +239,56 @@ impl Interpreter {
         child.tag_credit = true;
     }
 
-    /// Allocates the one-shot `SafeCallable` of a structured child over `built` (§6.9.3; as
-    /// `childCreate`'s): the block is read from `interp.scratch[closure_slot]`, so it may move.
+    /// Allocates the `SafeCallable` of a structured child over `built` (§6.9.3; as
+    /// `childCreate`'s) — a fork's one-shot callable, or a collection's or reduction's common one
+    /// every invocation enters: with `shares` (slice WS-K91; `capture::ResolvedPlan::
+    /// shares_environment`, a template of immutable bindings only) the latter's one shared
+    /// environment is built now, beside the template, which every invocation then runs in
+    /// (`primitives::blocks::build_environment`). The block is read from
+    /// `interp.scratch[closure_slot]`, so it may move.
     fn structured_callable(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         closure_slot: usize,
         built: capture::BuiltTemplate,
+        shares: bool,
     ) -> Result<Oop, VmError> {
         let mark = self.scratch.len();
         self.scratch.push(built.receiver);
         self.scratch.push(built.template);
         self.scratch.push(built.names);
-        let class = self.require_class(w::SAFE_CALLABLE)?;
-        let callable = self.alloc(
-            heap,
-            process,
-            AllocRequest::pointers(class, mt_core::layout::safe_callable::SLOT_COUNT)
-                .with_tag(Tag::RUNTIME),
-        );
-        let (receiver, template, names) = (
-            self.scratch[mark],
-            self.scratch[mark + 1],
-            self.scratch[mark + 2],
-        );
+        let callable = (|| -> Result<Oop, VmError> {
+            let environment = if shares {
+                crate::primitives::build_environment(self, heap, process, None, mark + 1, true)?
+            } else {
+                Oop::NULL
+            };
+            self.scratch.push(if environment.is_null() {
+                self.nil
+            } else {
+                environment
+            });
+            let class = self.require_class(w::SAFE_CALLABLE)?;
+            self.alloc(
+                heap,
+                process,
+                AllocRequest::pointers(class, mt_core::layout::safe_callable::SLOT_COUNT)
+                    .with_tag(Tag::RUNTIME),
+            )
+        })();
+        let roots = (self.scratch.len() == mark + 4).then(|| {
+            (
+                self.scratch[mark],
+                self.scratch[mark + 1],
+                self.scratch[mark + 2],
+                self.scratch[mark + 3],
+            )
+        });
         self.scratch.truncate(mark);
         let callable = callable?;
+        let (receiver, template, names, environment) =
+            roots.ok_or(VmError::Layout("the safe callable's parts were not rooted"))?;
         let closure = self.scratch[closure_slot];
         let cb = rt_slot(
             heap,
@@ -279,6 +302,7 @@ impl Interpreter {
         rt_set_slot(heap, callable, sc::RECEIVER, receiver)?;
         rt_set_slot(heap, callable, sc::ARITY, arity)?;
         rt_set_slot(heap, callable, sc::CAPTURE_NAMES, names)?;
+        rt_set_slot(heap, callable, sc::ENVIRONMENT, environment)?;
         Ok(callable)
     }
 
@@ -875,7 +899,7 @@ fn fork_blocks(
                 return Err(VmError::Layout("a structured template rejected a return"));
             }
         };
-        let callable = interp.structured_callable(heap, process, mark + i, built)?;
+        let callable = interp.structured_callable(heap, process, mark + i, built, false)?;
         interp.scratch.push(callable);
     }
     // scratch[callables + i] is the callable of block i.
@@ -2827,7 +2851,13 @@ fn admit_positions(
             return Err(VmError::Layout("a structured template rejected a return"));
         }
     };
-    let callable = interp.structured_callable(heap, process, closure_slot, built)?;
+    let callable = interp.structured_callable(
+        heap,
+        process,
+        closure_slot,
+        built,
+        plan.shares_environment(),
+    )?;
     interp.scratch.push(callable);
     let callable_slot = interp.scratch.len() - 1;
     // Each leaf is crossing data for the invocation that takes it (§7.1, F.2).

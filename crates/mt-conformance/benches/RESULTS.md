@@ -55168,6 +55168,94 @@ include the row's `at:` and `\\` (about 145 ns, untimed) and the increment. The 
 1.2 to 1.7 % under both executors with ranges apart, with NEW running four tests and six golden
 cases more. ADR-004's amendment of slice WS-K90 records these numbers.
 
+## WS-K91: a safe callable over immutable bindings shares one environment (ws-k91 against main d69daec8)
+
+ADR-011 D.1's amendment of slice WS-K91 (round GC0's measures, D189): a callable whose template
+holds immutable bindings only runs every invocation in one read-only environment built with its
+template, where D.1 built one synthetic `Context` per captured scope level per invocation — G.5's
+callback captures `l`, two contexts a body inside `Transaction atomic:`, one outside. NEW is ws-k91
+9aec6fe0, OLD main d69daec8, on the release machine.
+
+**Untimed, before the hold** (release binaries of both commits, G.5's operation over K = 100 000
+bodies of L = 10, a fixed 8 GiB heap so that no collection falls inside it; the words the active
+semispace carved meanwhile, `RuntimeDiagnostics heap`'s fourth element, chunk tails included; the
+JIT on and off read alike; collections at the default heap):
+
+| operation | workers | OLD words a body | NEW words a body | OLD collections a run | NEW collections a run |
+|---|---:|---:|---:|---:|---:|
+| inside `Transaction atomic:` | 1 | 40.2 | 8.2 | 1 | 0 |
+| inside `Transaction atomic:` | 15 | 40.9 | 8.9 | 1 | 0 |
+| outside a transaction | 1 | 20.4 | 6.6 | 0 | 0 |
+| outside a transaction | 15 | 24.9 | 11.2 (15 workers' chunk tails) | 0 | 0 |
+
+**Fixed before any number** (the slice's rule, sent to the integrator at 00:37 and accepted at
+00:42; the holds split by the rule's own clause after the smoke at 00:52):
+- *The arms.* Release builds of `git archive`s of each commit, each tree with its own target
+  directory, at L0 and at L1 (`RUSTFLAGS="-C metadata=placement-1"`, ADR-026 C.1), each with the
+  image its tree builds (the corpora differ by the slice's tests); every inherited `MANYTALK_*`
+  variable cleared, `MANYTALK_JIT` set per row. SHA-256: OLD-L0 `f6152d6c…`, OLD-L1 `be15ef5c…`,
+  NEW-L0 `0662ed88…`, NEW-L1 `fa1c3be8…`; images OLD `f265bbdd…`, NEW `8023a54f…`; one
+  `family_costs` binary (OLD's tree) drives every arm.
+- *The rows* (WS-PF5's form): scal15 = `family_costs --only scaling --brackets off --workers 15
+  --bodies 10,100 --settle-limit 30`, scal1 = the same at `--workers 1 --bodies 10`, each under
+  `MANYTALK_JIT=off` and `on`; the bench's own medians of 3 and its calibration of L per arm (D171).
+- *The form.* Per row a warm-up of every arm, then five rounds, the arms rotated each round and
+  reversed every other; a whole row inside one hold; H1 the scal15 rows, H2 the scal1 rows.
+- *The quiet rule*, D164 (8): D55's floor (60 s below 5 % total CPU) before MEASURING, D150's form
+  only after 30 minutes of waiting, recorded; a settle guard before each run and a reading after; a
+  run read at 5 % or more marked and run once more, the second kept.
+- *The flag.* NEW slower than OLD by more than 2 % and more than the rounds' σ at both layouts.
+- *§34.4's checks* (E.3, D38, D172) read from scal15 on each arm: G.5's 10 µs bodies outside a
+  transaction on 15 workers (at least 8×), Q.2's 100 µs bodies inside, window 16 (at least 7×),
+  D38's 10 µs bodies inside, window 16 (at least 2.5× in 0.8).
+
+**The holds** (D164 (8), D55's form both times, no D150 fallback; `caffeinate -i` from the
+start of each wait):
+
+| hold | rows | floor met | MEASURING | floor median | tries | marked, run again | kept marked | load through the hold (median) |
+|---|---|---|---|---:|---:|---:|---:|---:|
+| H1 | scal15-off, scal15-on | 02:47:45, after 164 s | 02:48:08–03:31:43 | 2.96 % | 52 | 7 | 3 (scal15-on, OLD-L0 round 1 and OLD-L1 rounds 2 and 4, read at 5.3–7.5 %) | 13 % |
+| H2 | scal1-off, scal1-on | 03:56:05, after 65 s | 03:56:28–04:27:38 | 2.45 % | 51 | 4 | 1 (scal1-on, NEW-L0 round 4, 7.0 % before it) | 8 % |
+
+Every row complete: a warm-up of every arm and five rounds each, no run with a non-zero status.
+Medians of the five rounds (each run the bench's median of 3); the elapsed time is per iteration
+of L (L calibrated per arm, D171; the arms' inline loops agree within 1.5 %), σ the larger relative
+spread of the two arms:
+
+| row | body | operation | speed-up OLD → NEW, L0 | L1 | NEW / OLD elapsed per L, L0 (σ) | L1 (σ) |
+|---|---|---|---:|---:|---:|---:|
+| scal1-off | 10 µs | inside, window 0 | 0.89× → 0.90× | 0.89× → 0.89× | 0.995 (0.006) | 0.989 (0.004) |
+| scal1-off | 10 µs | inside, window 16 | 0.88× → 0.90× | 0.89× → 0.89× | 0.978 (0.004) | 0.987 (0.007) |
+| scal1-off | 10 µs | outside a transaction (M4) | 0.95× → 0.95× | 0.95× → 0.95× | 0.993 (0.005) | 0.996 (0.005) |
+| scal1-on | 10 µs | inside, window 0 | 0.85× → 0.87× | 0.86× → 0.87× | 0.981 (0.005) | 0.988 (0.006) |
+| scal1-on | 10 µs | inside, window 16 | 0.86× → 0.87× | 0.86× → 0.87× | 0.981 (0.006) | 0.989 (0.004) |
+| scal1-on | 10 µs | outside a transaction (M4) | 0.96× → 0.96× | 0.96× → 0.96× | 0.996 (0.004) | 0.993 (0.004) |
+| scal15-off | 10 µs | inside, window 0 | 0.64× → 0.66× | 0.64× → 0.66× | 0.956 (0.016) | 0.970 (0.014) |
+| scal15-off | 10 µs | inside, window 16 | 2.89× → 3.28× | 2.90× → 3.26× | 0.882 (0.011) | 0.881 (0.010) |
+| scal15-off | 10 µs | outside a transaction (M4) | 10.07× → 10.14× | 9.98× → 10.18× | 0.998 (0.013) | 0.970 (0.010) |
+| scal15-off | 100 µs | inside, window 0 | 0.92× → 0.92× | 0.92× → 0.92× | 0.996 (0.004) | 0.996 (0.007) |
+| scal15-off | 100 µs | inside, window 16 | 8.61× → 8.78× | 8.62× → 8.74× | 0.985 (0.008) | 0.983 (0.008) |
+| scal15-off | 100 µs | outside a transaction (M4) | 11.48× → 11.44× | 11.41× → 11.49× | 1.000 (0.007) | 1.000 (0.001) |
+| scal15-on | 10 µs | inside, window 0 | 0.63× → 0.66× | 0.64× → 0.66× | 0.959 (0.009) | 0.968 (0.008) |
+| scal15-on | 10 µs | inside, window 16 | 3.41× → 3.81× | 3.54× → 3.81× | 0.912 (0.016) | 0.929 (0.015) |
+| scal15-on | 10 µs | outside a transaction (M4) | 10.47× → 10.60× | 10.51× → 10.63× | 0.989 (0.018) | 0.984 (0.012) |
+| scal15-on | 100 µs | inside, window 0 | 0.88× → 0.88× | 0.88× → 0.88× | 1.003 (0.006) | 0.997 (0.004) |
+| scal15-on | 100 µs | inside, window 16 | 8.91× → 9.17× | 9.12× → 9.19× | 0.982 (0.006) | 0.982 (0.005) |
+| scal15-on | 100 µs | outside a transaction (M4) | 12.18× → 12.19× | 12.27× → 12.21× | 1.000 (0.007) | 1.009 (0.008) |
+
+**No row is flagged**: NEW is nowhere slower than OLD by more than 2 % and σ at both layouts. The
+operation inside a transaction gains where the environments were most of its allocation: G.5's 10
+µs bodies inside, window 16, on 15 workers take 12 % less (JIT off; 9 % and 7 % with the JIT on),
+the run no longer collecting inside its attempt; on one worker an invocation inside costs 1.10 and
+1.20 µs instead of 1.29 and 1.30 (JIT off, L0 and L1; with the JIT on 1.50 and 1.46 instead of
+1.64 and 1.59). Outside a transaction, and for the 100 µs bodies, the rows read alike within 2 %.
+
+**§34.4's checks** on the binding arm, the JIT off (D172), at L0 and L1, OLD → NEW: G.5's 10 µs
+bodies outside a transaction on 15 workers 10.07× → 10.14× and 9.98× → 10.18× (at least 8×);
+Q.2's 100 µs bodies inside, window 16, 8.61× → 8.78× and 8.62× → 8.74× (at least 7×); D38's 10 µs
+bodies inside, window 16, 2.89× → 3.28× and 2.90× → 3.26× (at least 2.5× in 0.8). Every check
+holds on both arms; D38's row moves up by 13 % with the slice, the other two by at most 2 %.
+
 ## Commands
 
 ```

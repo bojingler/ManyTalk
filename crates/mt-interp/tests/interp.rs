@@ -2575,6 +2575,235 @@ fn safe_callables_run_with_a_fresh_environment_from_the_template() {
     }
 }
 
+/// The two blocks of [`safe_callables_run_with_a_fresh_environment_from_the_template`] and their
+/// runners, plus `tempOf:` (`c tempAt: 1`): `scBlock` reads its outer `t`, `scBlock2` assigns it.
+fn safe_callable_scripts(w: &mut World) {
+    script(
+        w,
+        "scBlock",
+        &[],
+        &["t"],
+        vec![
+            int(0),
+            block(
+                &["a"],
+                &[],
+                vec![],
+                &[pt(0), pot(1, 0), sp(S::Plus), retb()],
+            ),
+        ],
+        &[pl(0), pst(0), blk(1), ret()],
+    );
+    script(
+        w,
+        "scBlock2",
+        &[],
+        &["t"],
+        vec![
+            int(0),
+            block(
+                &["a"],
+                &[],
+                vec![],
+                &[pot(1, 0), pt(0), sp(S::Plus), psot(1, 0), pot(1, 0), retb()],
+            ),
+        ],
+        &[pl(0), pst(0), blk(1), ret()],
+    );
+    script(
+        w,
+        "runSc2:",
+        &["sc"],
+        &[],
+        vec![int(5), sym("value:")],
+        &[
+            pt(0),
+            pl(0),
+            send(1, 1),
+            pt(0),
+            pl(0),
+            send(1, 1),
+            sp(S::Plus),
+            ret(),
+        ],
+    );
+    script(
+        w,
+        "tempOf:",
+        &["c"],
+        &[],
+        vec![int(1), sym("tempAt:")],
+        &[pt(0), pl(0), send(1, 1), ret()],
+    );
+}
+
+/// A hand-built `SafeCallable` of `slots` slots over the block of `method_selector` with the
+/// one-entry template `(1, 0, initial)`, runtime-protected as the safe-callable rows require.
+fn hand_built_callable(w: &mut World, method_selector: &str, slots: usize, initial: i64) -> Handle {
+    let script_class = w.oop(w.classes["Script"].class);
+    let sel_h = w.intern(method_selector);
+    let selector = w.oop(sel_h);
+    let method = w
+        .interp
+        .as_ref()
+        .unwrap()
+        .lookup_method(&w.heap, script_class, selector)
+        .unwrap()
+        .unwrap();
+    let compiled_block = w
+        .heap
+        .slot(method, mt_bytecode::layout::method::LITERALS_START + 1);
+    let cb = w.hold_oop(compiled_block);
+    let template = w.instance("Array", 3);
+    let t = w.oop(template);
+    w.heap.set_slot(t, 0, Oop::small_integer(1).unwrap());
+    w.heap.set_slot(t, 1, Oop::small_integer(0).unwrap());
+    w.heap.set_slot(t, 2, Oop::small_integer(initial).unwrap());
+    // The World's `SafeCallable` declares four slots; the indexed part makes up the rest.
+    let callable = w.instance("SafeCallable", slots - 4);
+    let c = w.oop(callable);
+    w.heap.set_tag(c, Tag::RUNTIME);
+    let (cb_oop, t) = (w.oop(cb), w.oop(template));
+    w.heap.set_slot(c, safe_callable::COMPILED_BLOCK, cb_oop);
+    w.heap.set_slot(c, safe_callable::TEMPLATE, t);
+    w.heap
+        .set_slot(c, safe_callable::ARITY, Oop::small_integer(1).unwrap());
+    callable
+}
+
+/// A hand-built shared environment (slice WS-K91, `build_environment`'s `shared` form): one
+/// read-only synthetic `Context`, `PROCESS` nil, holding `value` in its slot 0.
+fn hand_built_environment(w: &mut World, value: i64) -> Handle {
+    use mt_core::layout::context;
+    let environment = w.instance("Context", 1);
+    let e = w.oop(environment);
+    w.heap
+        .set_slot(e, context::FRAME_ID, Oop::small_integer(-1).unwrap());
+    w.heap
+        .set_slot(e, context::GENERATION, Oop::small_integer(0).unwrap());
+    w.heap
+        .set_slot(e, context::NAMED_SLOTS, Oop::small_integer(value).unwrap());
+    w.heap.set_tag(e, Tag::VALUE);
+    environment
+}
+
+/// Runs `runner` on a fresh `Script` with `argument` as its argument (read after the receiver's
+/// allocation: the World runs under collector stress).
+fn run_with_callable(w: &mut World, runner: &str, argument: Handle) -> Step {
+    let receiver = w.instance("Script", 0);
+    let (r, a) = (w.oop(receiver), w.oop(argument));
+    let mut process = w.spawn(r, "Script", runner, &[a]);
+    w.interp.as_mut().unwrap().run(&mut w.heap, &mut process)
+}
+
+#[test]
+fn a_callable_without_a_shared_environment_builds_one_per_invocation() {
+    // Slice WS-K91 (ADR-005's amendment): a callable of five slots — an image of an earlier
+    // binary's, a hand-built heap's — has no ENVIRONMENT slot and reads as having none; one of six
+    // with `nil` there is every callable over a snapshotted cell. Both build a fresh environment
+    // per invocation, so scBlock2's assignment reaches neither the template nor the next
+    // invocation: (10 + 5) + (10 + 5).
+    let mut w = World::new();
+    safe_callable_scripts(&mut w);
+    w.finish();
+    for slots in [5, 6] {
+        let callable = hand_built_callable(&mut w, "scBlock2", slots, 10);
+        let c = w.oop(callable);
+        assert_eq!(w.heap.len(c), slots);
+        assert_eq!(
+            run_with_callable(&mut w, "runSc2:", callable),
+            Step::Done(Oop::small_integer(30).unwrap()),
+            "{slots} slots"
+        );
+    }
+}
+
+#[test]
+fn every_invocation_reads_a_shared_environment_and_a_store_into_it_faults() {
+    // Slice WS-K91: a callable whose ENVIRONMENT slot holds an environment runs every invocation
+    // in it, building none: scBlock's `a + t` reads t = 42 there, invocation after invocation.
+    // The rule never gives a callable whose block assigns an outer binding a shared environment
+    // (`capture::ResolvedPlan::shares_environment`, the verifier's manifest rule); seeded with one
+    // here, scBlock2's `t := t + a` faults on the read-only environment instead of reaching the
+    // next invocation: the run ends with the store's error and the environment keeps 10.
+    use mt_core::layout::context;
+    let mut w = World::new();
+    safe_callable_scripts(&mut w);
+    script(
+        &mut w,
+        "runSc:",
+        &["sc"],
+        &[],
+        vec![int(8), sym("value:")],
+        &[pt(0), pl(0), send(1, 1), ret()],
+    );
+    w.finish();
+    let callable = hand_built_callable(&mut w, "scBlock", 6, 0);
+    let environment = hand_built_environment(&mut w, 42);
+    let (c, e) = (w.oop(callable), w.oop(environment));
+    w.heap.set_slot(c, safe_callable::ENVIRONMENT, e);
+    for _ in 0..3 {
+        assert_eq!(
+            run_with_callable(&mut w, "runSc:", callable),
+            Step::Done(Oop::small_integer(50).unwrap())
+        );
+    }
+    let writer = hand_built_callable(&mut w, "scBlock2", 6, 0);
+    let seeded = hand_built_environment(&mut w, 10);
+    let (c, e) = (w.oop(writer), w.oop(seeded));
+    w.heap.set_slot(c, safe_callable::ENVIRONMENT, e);
+    let step = run_with_callable(&mut w, "runSc2:", writer);
+    // `StoreOuterTemporary` through the mode: the read-only context answers `Immutable`, which
+    // the store reports as a broken layout — the run ends, nothing leaks.
+    assert_eq!(
+        step,
+        Step::Error(mt_interp::VmError::Layout("outer temporary store")),
+        "a store into the shared environment faults"
+    );
+    let e = w.oop(seeded);
+    assert_eq!(
+        w.heap.slot(e, context::NAMED_SLOTS),
+        Oop::small_integer(10).unwrap()
+    );
+}
+
+#[test]
+fn every_reader_of_a_shared_environments_process_slot_answers_another_process() {
+    // Slice WS-K91: a shared environment's PROCESS is nil — it belongs to no process. No closure
+    // or frame has it as its own context, so none of these reaches it; each answers "another
+    // process's" for it, the direction that refuses: the home check of a non-local return
+    // (Foreign), the live frame a context denotes (none), and a `Context` primitive, which takes
+    // a runtime-protected context only and so fails for the read-only environment.
+    let mut w = World::new();
+    safe_callable_scripts(&mut w);
+    w.finish();
+    let environment = hand_built_environment(&mut w, 7);
+    let receiver = w.instance("Script", 0);
+    let (r, e) = (w.oop(receiver), w.oop(environment));
+    let process = w.spawn(r, "Script", "tempOf:", &[e]);
+    // Re-read: the spawn allocated.
+    let e = w.oop(environment);
+    let interp = w.interp.as_ref().unwrap();
+    assert_eq!(
+        interp.home_status(&w.heap, &process, e).unwrap(),
+        mt_interp::blocks::HomeStatus::Foreign
+    );
+    assert_eq!(
+        interp.live_frame_of_context(&w.heap, &process, e).unwrap(),
+        None
+    );
+    let step = run_with_callable(&mut w, "tempOf:", environment);
+    let Step::Done(answer) = step else {
+        panic!("tempOf: {step:?}");
+    };
+    let failed = w.intern("outOfBounds");
+    assert_eq!(
+        answer,
+        w.oop(failed),
+        "contextTempAt refuses the environment"
+    );
+}
+
 #[test]
 fn cancellation_runs_cleanups_and_is_masked_while_a_cleanup_runs() {
     let mut w = World::new();

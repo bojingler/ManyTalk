@@ -2857,6 +2857,15 @@ from M4 `fork:under:` and the parallel collection operations. The corpus passes 
   safe callables reject borrow and allocation requests with `InvalidCapture` before acceptance
   (§4.21.2). The runtime resolves the `CapturePlan` value itself
   (`mt_interp::capture::resolve_plan`).
+- **Invocation environments** (ADR-011 D.1 and its amendment of slice WS-K91). A safe callable's
+  read-only template records `(level, index, value)` per capture; an invocation runs in an
+  environment of synthetic `Context`s, one per captured scope level. A template that snapshots a
+  cell gets a fresh environment per invocation (§6.9.4's private cells), as a one-shot callable
+  (a child's, a fork's) does. A template of immutable bindings only — the common case since
+  temporaries are assign-once bindings (ADR-012) — gets one environment, built with the template
+  (`safe_callable.ENVIRONMENT`), read-only and of no process, which every invocation shares,
+  across processes and workers, allocating nothing: the verifier's manifest rule guarantees no
+  code stores into it, and no reflection reaches it (§6.8.2, §6.9.7).
 
 ### Sealed class-side state
 

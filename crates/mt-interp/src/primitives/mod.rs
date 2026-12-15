@@ -85,6 +85,9 @@ pub(crate) use system::seal_class_side_by_host;
 /// The activation of a one-shot callable for a process other than the running one, which
 /// structured execution shares with `childCreate` (ADR-018 E.3, F.3).
 pub(crate) use blocks::activate_safe_callable_for;
+/// The environment of a safe callable's template, built once for a structured operation's common
+/// callable over immutable bindings only (slice WS-K91).
+pub(crate) use blocks::build_environment;
 
 /// How a primitive ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

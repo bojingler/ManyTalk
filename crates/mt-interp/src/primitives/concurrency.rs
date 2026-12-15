@@ -1206,8 +1206,9 @@ pub fn child_create(
             ));
         }
     };
-    // 2. The one-shot environment: the same object as a safe callable (D.1).
-    let callable = allocate_safe_callable(interp, heap, process, call, built)?;
+    // 2. The one-shot environment: the same object as a safe callable (D.1), activated once, so
+    // it builds its environment then and shares none (slice WS-K91).
+    let callable = allocate_safe_callable(interp, heap, process, call, built, false)?;
     let mark = interp.scratch.len();
     interp.scratch.push(callable);
     // 3. Admission (G): the hook before the reservation and before the handle.

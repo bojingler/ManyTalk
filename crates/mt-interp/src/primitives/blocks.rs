@@ -412,9 +412,9 @@ pub fn safe_callable_num_args(
     ret(rt_slot(heap, callable, safe_callable::ARITY)?)
 }
 
-/// Builds a fresh private environment from the template (one synthetic `Context` per captured
-/// scope level, chained through `OUTER`, `HOME` nil so no non-local return can target it) and
-/// pushes the block activation over the callable and its `nargs` arguments. An independent
+/// Pushes the block activation over the callable and its `nargs` arguments, in the callable's
+/// shared environment when it has one ([`safe_callable::ENVIRONMENT`]; slice WS-K91), else in a
+/// fresh private environment built from the template ([`build_environment`]). An independent
 /// child's entry activation is this function on a one-shot template (ADR-011 D.1).
 pub(crate) fn activate_safe_callable(
     interp: &mut Interpreter,
@@ -432,67 +432,25 @@ pub(crate) fn activate_safe_callable_for(
     heap: &mut Heap,
     process: &mut Process,
     nargs: usize,
-    mut creator: Option<&mut Process>,
+    creator: Option<&mut Process>,
 ) -> Result<(), VmError> {
     let base = process.stack.len() - nargs;
     let callable = process.stack[base - 1];
-    let template = rt_slot(heap, callable, safe_callable::TEMPLATE)?;
-    let entries = if template.is_null() || template == interp.nil {
-        0
-    } else {
-        heap.len(template) / safe_callable_template::PLACEHOLDER_STRIDE
+    // Slice WS-K91: a callable over immutable bindings only runs every invocation in the one
+    // read-only environment built at its construction — nothing is allocated here.
+    let outer = match shared_environment(interp, heap, callable)? {
+        Some(environment) => environment,
+        None => {
+            let template = rt_slot(heap, callable, safe_callable::TEMPLATE)?;
+            let mark = interp.scratch.len();
+            interp.scratch.push(template);
+            let built = build_environment(interp, heap, process, creator, mark, false);
+            interp.scratch.truncate(mark);
+            built?
+        }
     };
-    let mut levels = 0usize;
-    let mut width: Vec<usize> = Vec::new();
-    for e in 0..entries {
-        let level = rt_int(heap, template, e * 3)? as usize;
-        let index = rt_int(heap, template, e * 3 + 1)? as usize;
-        if level == 0 {
-            return Err(VmError::Layout("safe callable template level 0"));
-        }
-        levels = levels.max(level);
-        if width.len() < level {
-            width.resize(level, 0);
-        }
-        width[level - 1] = width[level - 1].max(index + 1);
-    }
-    let class = interp.require_class(well_known_classes::CONTEXT)?;
-    let mark = interp.scratch.len();
-    // Outermost first so each level can point at the one outside it.
-    for level in (0..levels).rev() {
-        let request = AllocRequest::pointers(class, context::NAMED_SLOTS + width[level])
-            .with_tag(Tag::RUNTIME);
-        let ctx = match creator.as_deref_mut() {
-            Some(creator) => {
-                let mut roots: [&mut dyn Roots; 2] = [creator, &mut *process];
-                interp.alloc_rooted(heap, &mut roots, request)?
-            }
-            None => interp.alloc(heap, process, request)?,
-        };
-        rt_set_slot(heap, ctx, context::PROCESS, process.object)?;
-        if let Some(&outer) = interp.scratch.get(mark..).and_then(|s| s.last()) {
-            rt_set_slot(heap, ctx, context::OUTER, outer)?;
-        }
-        rt_set_slot(heap, ctx, context::FRAME_ID, small(-1))?;
-        rt_set_slot(heap, ctx, context::GENERATION, small(0))?;
-        interp.scratch.push(ctx);
-    }
-    // scratch[mark + k] is the context for level `levels - k`.
+    // Re-read: building the environment allocated (each allocation a GC point).
     let callable = process.stack[base - 1];
-    let template = rt_slot(heap, callable, safe_callable::TEMPLATE)?;
-    for e in 0..entries {
-        let level = rt_int(heap, template, e * 3)? as usize;
-        let index = rt_int(heap, template, e * 3 + 1)? as usize;
-        let value = rt_slot(heap, template, e * 3 + 2)?;
-        let ctx = interp.scratch[mark + levels - level];
-        rt_set_slot(heap, ctx, context::NAMED_SLOTS + index, value)?;
-    }
-    let outer = if levels == 0 {
-        Oop::NULL
-    } else {
-        interp.scratch[mark + levels - 1]
-    };
-    interp.scratch.truncate(mark);
     let code = rt_slot(heap, callable, safe_callable::COMPILED_BLOCK)?;
     let receiver = rt_slot(heap, callable, safe_callable::RECEIVER)?;
     let num_args = rt_int(heap, code, block::NUM_ARGS)?;
@@ -516,6 +474,128 @@ pub(crate) fn activate_safe_callable_for(
     crate::interp_stats::count(crate::interp_stats::Counter::BlockActivations);
     process.push_frame(frame);
     Ok(())
+}
+
+/// The shared environment of `callable` (slice WS-K91), or `None` when its invocations build their
+/// own: the slot is `nil`, or the object predates it — a callable of five slots, hand-built or
+/// of an image an earlier binary wrote (ADR-005's amendment of WS-K91), reads as having none.
+/// Only the runtime fills the slot ([`allocate_safe_callable`], `structured_callable`); a
+/// `SafeCallable` no runtime made is refused before an activation ([`is_safe_callable`], WS-K34).
+fn shared_environment(
+    interp: &Interpreter,
+    heap: &Heap,
+    callable: Oop,
+) -> Result<Option<Oop>, VmError> {
+    if heap.len(callable) <= safe_callable::ENVIRONMENT {
+        return Ok(None);
+    }
+    let environment = rt_slot(heap, callable, safe_callable::ENVIRONMENT)?;
+    Ok((!environment.is_null() && environment != interp.nil).then_some(environment))
+}
+
+/// Builds the environment of the template at `interp.scratch[template_slot]`: one synthetic
+/// `Context` per captured scope level, chained through `OUTER`, `HOME` nil so that no non-local
+/// return can target it, each captured value at its `(level, index)`. Answers the innermost
+/// context, `Oop::NULL` for a template that captures nothing (nothing is allocated). Every
+/// allocation is a GC point: the template is re-read from the scratch slot, `creator` (a child's
+/// creator, the running process) and `process` stay rooted.
+///
+/// - `shared == false`: an invocation's fresh private environment (§6.9.4), `PROCESS` the
+///   invoking `process`, as an activation has built one since M2.
+/// - `shared == true` (slice WS-K91; [`capture::ResolvedPlan::shares_environment`]): the
+///   environment every invocation of a callable over immutable bindings only runs in, built once
+///   at construction beside the template, in the same allocation frame — inside a transaction's
+///   attempt in its chunks, so that a retry or an abort discards it with the callable and its
+///   template and a commit keeps it with them (§6.9.10, ADR-019 C.11). `PROCESS` stays `nil`: it
+///   belongs to no process, and every reader of that slot answers "another process's" for it
+///   (`home_status`, `live_frame_of_context`; `foreign_cells` and the `Context` primitives'
+///   `foreign_context` too, except for a process without a `Process` object, the boot's, which
+///   they answer "not foreign" before reading the slot) — though none reaches it, no closure or
+///   frame having it as its own context. Once filled, each context is tagged read-only
+///   (`Tag::VALUE`, as the template is): every store into it then faults (`rt_set_slot`,
+///   `StoreOuterTemporary` through the mode, the compiled store's tag test), so that a store the
+///   verifier's rule would have to have missed ends with an error instead of reaching the other
+///   invocations. The read-only tag replaces the runtime-protected one, so the environment's
+///   safety also rests on no program reaching it: a later optimisation that built closures over a
+///   frame's `outer` (clean blocks) would find it refused as forged (`is_runtime_closure`).
+pub(crate) fn build_environment(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    mut creator: Option<&mut Process>,
+    template_slot: usize,
+    shared: bool,
+) -> Result<Oop, VmError> {
+    let template = interp.scratch[template_slot];
+    let entries = if template.is_null() || template == interp.nil {
+        0
+    } else {
+        heap.len(template) / safe_callable_template::PLACEHOLDER_STRIDE
+    };
+    let mut levels = 0usize;
+    let mut width: Vec<usize> = Vec::new();
+    for e in 0..entries {
+        let level = rt_int(heap, template, e * 3)? as usize;
+        let index = rt_int(heap, template, e * 3 + 1)? as usize;
+        if level == 0 {
+            return Err(VmError::Layout("safe callable template level 0"));
+        }
+        levels = levels.max(level);
+        if width.len() < level {
+            width.resize(level, 0);
+        }
+        width[level - 1] = width[level - 1].max(index + 1);
+    }
+    if levels == 0 {
+        return Ok(Oop::NULL);
+    }
+    let class = interp.require_class(well_known_classes::CONTEXT)?;
+    let mark = interp.scratch.len();
+    let built = (|| -> Result<Oop, VmError> {
+        // Outermost first so each level can point at the one outside it.
+        for level in (0..levels).rev() {
+            let mut request = AllocRequest::pointers(class, context::NAMED_SLOTS + width[level])
+                .with_tag(Tag::RUNTIME);
+            if shared {
+                // A structure of the callable, as its template is (ADR-018 C.2): never charged
+                // to an allocation lease.
+                request = request.for_runtime();
+            }
+            let ctx = match creator.as_deref_mut() {
+                Some(creator) => {
+                    let mut roots: [&mut dyn Roots; 2] = [creator, &mut *process];
+                    interp.alloc_rooted(heap, &mut roots, request)?
+                }
+                None => interp.alloc(heap, process, request)?,
+            };
+            if !shared {
+                rt_set_slot(heap, ctx, context::PROCESS, process.object)?;
+            }
+            if let Some(&outer) = interp.scratch.get(mark..).and_then(|s| s.last()) {
+                rt_set_slot(heap, ctx, context::OUTER, outer)?;
+            }
+            rt_set_slot(heap, ctx, context::FRAME_ID, small(-1))?;
+            rt_set_slot(heap, ctx, context::GENERATION, small(0))?;
+            interp.scratch.push(ctx);
+        }
+        // scratch[mark + k] is the context for level `levels - k`.
+        let template = interp.scratch[template_slot];
+        for e in 0..entries {
+            let level = rt_int(heap, template, e * 3)? as usize;
+            let index = rt_int(heap, template, e * 3 + 1)? as usize;
+            let value = rt_slot(heap, template, e * 3 + 2)?;
+            let ctx = interp.scratch[mark + levels - level];
+            rt_set_slot(heap, ctx, context::NAMED_SLOTS + index, value)?;
+        }
+        if shared {
+            for k in 0..levels {
+                heap.set_tag(interp.scratch[mark + k], Tag::VALUE);
+            }
+        }
+        Ok(interp.scratch[mark + levels - 1])
+    })();
+    interp.scratch.truncate(mark);
+    built
 }
 
 /// `BlockClosure >> asSafeCallableUnder:` (and `asSafeCallable`, ADR-013; §6.9.3, §6.9.6,
@@ -551,6 +631,8 @@ pub fn safe_callable_create(
             );
         }
     };
+    // Slice WS-K91: a template of immutable bindings only gets its one shared environment now.
+    let shares = plan.shares_environment();
     let built = match capture::build_template(
         interp,
         heap,
@@ -587,38 +669,61 @@ pub fn safe_callable_create(
             );
         }
     };
-    ret(allocate_safe_callable(interp, heap, process, call, built)?)
+    ret(allocate_safe_callable(
+        interp, heap, process, call, built, shares,
+    )?)
 }
 
 /// Allocates the `SafeCallable` over a built template (§6.9.3): the compiled block, the
-/// read-only `(level, index, value)` template, the validated receiver, the arity and the capture
-/// names. `childCreate` uses the same object as the one-shot environment of an independent child
-/// (ADR-011 D.1): its entry activation is [`activate_safe_callable`]. The receiver of `call` is
-/// the block; the template's oops are rooted here across the allocation.
+/// read-only `(level, index, value)` template, the validated receiver, the arity, the capture
+/// names and — with `shares`, for a template of immutable bindings only — the shared environment
+/// built from it now (slice WS-K91; [`build_environment`]), `nil` otherwise. `childCreate` uses the
+/// same object, without `shares`, as the one-shot environment of an independent child (ADR-011
+/// D.1): its entry activation is [`activate_safe_callable`]. The receiver of `call` is the block;
+/// the template's oops are rooted here across the allocations.
 pub(crate) fn allocate_safe_callable(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
     built: capture::BuiltTemplate,
+    shares: bool,
 ) -> Result<Oop, VmError> {
     let mark = interp.scratch.len();
     interp.scratch.push(built.receiver);
     interp.scratch.push(built.template);
     interp.scratch.push(built.names);
-    let class = interp.require_class(well_known_classes::SAFE_CALLABLE)?;
-    let callable = interp.alloc(
-        heap,
-        process,
-        AllocRequest::pointers(class, safe_callable_object::PLACEHOLDER_SLOT_COUNT)
-            .with_tag(Tag::RUNTIME),
-    )?;
-    let (receiver, template, names) = (
-        interp.scratch[mark],
-        interp.scratch[mark + 1],
-        interp.scratch[mark + 2],
-    );
+    let callable = (|| -> Result<Oop, VmError> {
+        let environment = if shares {
+            build_environment(interp, heap, process, None, mark + 1, true)?
+        } else {
+            Oop::NULL
+        };
+        interp.scratch.push(if environment.is_null() {
+            interp.nil
+        } else {
+            environment
+        });
+        let class = interp.require_class(well_known_classes::SAFE_CALLABLE)?;
+        interp.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(class, safe_callable_object::PLACEHOLDER_SLOT_COUNT)
+                .with_tag(Tag::RUNTIME),
+        )
+    })();
+    let roots = (interp.scratch.len() == mark + 4).then(|| {
+        (
+            interp.scratch[mark],
+            interp.scratch[mark + 1],
+            interp.scratch[mark + 2],
+            interp.scratch[mark + 3],
+        )
+    });
     interp.scratch.truncate(mark);
+    let callable = callable?;
+    let (receiver, template, names, environment) =
+        roots.ok_or(VmError::Layout("the safe callable's parts were not rooted"))?;
     let closure = call.receiver(process);
     let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
     let arity = rt_slot(heap, cb, block::NUM_ARGS)?;
@@ -632,6 +737,7 @@ pub(crate) fn allocate_safe_callable(
         safe_callable_object::PLACEHOLDER_CAPTURE_NAMES,
         names,
     )?;
+    rt_set_slot(heap, callable, safe_callable::ENVIRONMENT, environment)?;
     Ok(callable)
 }
 

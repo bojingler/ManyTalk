@@ -85,6 +85,35 @@ fn arithmetic_prints_seven() {
 }
 
 #[test]
+fn the_images_safe_callables_answer_after_the_round_trip() {
+    // Slice WS-K91 (ADR-005's amendment): the callables the boot phase made for the class sides'
+    // `local` and `once` rules have six slots since the slice; saved by `build` and loaded by
+    // `run`, `Exception`'s `local Tags` rule still makes the table a tag is kept in. A callable
+    // over immutable bindings made at run time shares its environment across a collection and
+    // the parallel executor's workers.
+    let Some(image) = kernel("safe-callables") else {
+        return;
+    };
+    expect(&image, "| e | e := Error new. e tag: 42. e tag", "42");
+    expect(
+        &image,
+        "| l c | l := 40. c := [ :x | x + l ] asSafeCallable. RuntimeDiagnostics collectGarbage. c value: 2",
+        "42",
+    );
+    let output = manytalk(&[
+        "run",
+        "--workers",
+        "4",
+        "--eval",
+        "| l c | l := 1. c := [ :x | x + l ] asSafeCallable. ((1 to: 1000) parallelCollect: [ :i | c value: i ]) inject: 0 into: [ :a :b | a + b ]",
+        "--image",
+        image.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "501500\n");
+}
+
+#[test]
 fn strings_and_collections() {
     let Some(image) = kernel("collections") else {
         return;

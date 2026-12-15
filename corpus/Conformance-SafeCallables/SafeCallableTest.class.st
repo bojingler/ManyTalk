@@ -316,3 +316,88 @@ SafeCallableTest >> testInvocationArityIsChecked [
 	self assert: (callable value: #ok) == #ok.
 	self assert: (callable valueWithArguments: #(#ok)) == #ok
 ]
+
+{ #category : #tests }
+SafeCallableTest >> testOneCallableAnswersAlikeFromEveryProcess [
+	<conforms: 'F-34.3-148'>
+	<conforms: 'F-34.3-149'>
+	| base step zero shared private expected total futures |
+	"Slice WS-K91 (ADR-011 D.1's amendment): a callable whose template holds immutable bindings
+	only runs every invocation in one read-only environment the runtime built with the template;
+	one with a snapshotted cell builds its own per invocation (§6.9.4). Physically shared or not,
+	the environments stay separate logically (§6.8.2): both callables, their captures two scopes
+	deep, answer alike invoked in turn, from a parallel collection's invocations on every worker
+	(whose common callable shares its environment too), from a reduction's, and from many
+	futures at once — and the private cell's increments stay in their invocation."
+	base := 1000.
+	step := 7.
+	zero := 0.
+	shared := #(1) inject: nil into: [ :unused :each | [ :x | x * step + base + each ] asSafeCallable ].
+	private := #(1) inject: nil into: [ :unused :each |
+		| var offset |
+		offset := 0.
+		[ :x | offset := offset + 1. x * step + base + each + offset - 1 ] asSafeCallableUnder: #(offset) ].
+	expected := ((1 to: 300) collect: [ :x | x * step + base + 1 ]) asArray.
+	total := expected inject: 0 into: [ :sum :each | sum + each ].
+	self assert: expected equals: ((1 to: 300) collect: [ :x | shared value: x ]) asArray.
+	self assert: expected equals: ((1 to: 300) collect: [ :x | private value: x ]) asArray.
+	self assert: expected equals: ((1 to: 300) parallelCollect: [ :x | shared value: x ]) asArray.
+	self assert: expected equals: ((1 to: 300) parallelCollect: [ :x | private value: x ]) asArray.
+	self assert: expected equals: ((1 to: 300) parallelCollect: [ :x | x * step + base + 1 ]) asArray.
+	self assert: total equals: (expected parallelReduceFixed: [ :a :b | a + b + zero ] initial: 0).
+	futures := (1 to: 8) collect: [ :k |
+		[ (1 to: 300) inject: 0 into: [ :sum :x | sum + (shared value: x) + (private value: x) ] ] future ].
+	futures do: [ :each | self assert: total * 2 equals: each value ]
+]
+
+{ #category : #tests }
+SafeCallableTest >> testAnInvocationsFramesReadAsAnyOthers [
+	<conforms: 'F-34.3-153'>
+	| scale log walker raiser resumer guarded through walked caught stack |
+	"Slice WS-K91: what reads an invocation's frames — a walk through Context >> sender and the
+	activation's reflection, a handler outside the invocation for an exception signalled in it,
+	the test runner's stack of that signal, a resumption into the body, an unwinding through it
+	running its ensure: block, a non-local return through it to a live home and one to a dead
+	home — reads a callable that shares its environment (all of these capture scale, an
+	immutable binding) as one that builds its own (§6.9.5, §6.9.7)."
+	scale := 3.
+	log := SharedStorage size: 1 initial: 0.
+	walker := [ :outer |
+		| var context var depth |
+		depth := 0.
+		context := thisContext.
+		[ context notNil and: [ context ~~ outer ] ] whileTrue: [ depth := depth + 1. context := context sender ].
+		{ depth > 0. context == outer. thisContext tempNames. (thisContext tempAt: 1) == outer. thisContext method isKindOf: CompiledBlock. scale } ] asSafeCallable.
+	walked := walker value: thisContext.
+	self assert: { true. true. #(#scale). true. true. 3 } equals: walked.
+	self assert: walked equals: (walker value: thisContext).
+	raiser := [ :x | x > 0 ifTrue: [ Error signal: 'scaled ', (x * scale) printString ]. x * scale ] asSafeCallable.
+	caught := [ raiser value: 2 ] on: Error do: [ :e | e return: e messageText ].
+	self assert: 'scaled 6' equals: caught.
+	self assert: 0 equals: (raiser value: 0).
+	stack := [ raiser value: 2 ] on: Error do: [ :e | e return: (TestRunner stackTextOf: e in: self) ].
+	self assert: (stack includesSubstring: 'testAnInvocationsFramesReadAsAnyOthers').
+	resumer := [ (Notification signal: 'ask') ifNil: [ -1 ] ifNotNil: [ :answer | answer * scale ] ] asSafeCallable.
+	self assert: 21 equals: ([ resumer value ] on: Notification do: [ :notification | notification resume: 7 ]).
+	guarded := [ [ Error signal: 'unwound' ] ensure: [ log at: 1 put: scale ] ] asSafeCallable.
+	self assert: 'unwound' equals: ([ guarded value ] on: Error do: [ :e | e return: e messageText ]).
+	self assert: 3 equals: (log at: 1).
+	through := [ :aBlock | aBlock value * scale ] asSafeCallable.
+	self assert: #returned equals: (self returnThrough: through).
+	self should: [ through value: self deadReturnBlock ] raise: CannotReturn.
+	self assert: 12 equals: (through value: [ 4 ])
+]
+
+{ #category : #helpers }
+SafeCallableTest >> returnThrough: aCallable [
+	"A non-local return from the argument block, through the callable's activation, to this
+	method's live activation."
+	aCallable value: [ ^ #returned ].
+	^ #notReturned
+]
+
+{ #category : #helpers }
+SafeCallableTest >> deadReturnBlock [
+	"A block whose home activation has returned: its ^ cannot return (§6.8.8)."
+	^ [ ^ #dead ]
+]

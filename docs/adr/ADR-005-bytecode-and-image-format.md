@@ -308,6 +308,30 @@ WS-B3: `Context >> tempAt:put:` had refused argument slots only and now reads th
 - **Primitives.** The kernel table has 128 + 12 + 12 entries — `classTableIncludes`, a §31
   diagnostic, joins it — and the facilities' table 27, with `taskPriority` and `taskSetPriority`.
 
+## Amendment of slice WS-K91 (2026-12-15): `safe_callable.ENVIRONMENT`, appended at layout 10
+
+Beside `task_object.PRIORITY`, and like it without a version change, though for a reason of its
+own: **`safe_callable.ENVIRONMENT`** (slot 5, `SLOT_COUNT` 6) holds the one read-only environment
+of a callable over immutable bindings only, or `nil` (ADR-011's amendment of slice WS-K91). It is
+appended, so no other index moves. Unlike a `Task`, an image does contain `SafeCallable`s: the
+image builder makes one for each class-side `local` or `once` declaration's rule
+(`mt_boot::declared`), nine in the kernel image, each over a block that captures nothing — an empty
+template, so an environment never arises there and the slot holds `nil`. `RUNTIME_LAYOUT_VERSION`
+stays 10 because neither binary misreads the other's image:
+
+- **an earlier binary** reading an image of this slice's finds six slots where it reads five and
+  ignores the sixth: it reads slots 0 to 4 only, and checks only that the capture names' slot 4
+  exists (`safeCallableCaptureNames`);
+- **this binary** reading an earlier image's five-slot callable reads a missing slot 5 as "no
+  shared environment" (`primitives::blocks::shared_environment` asks the object's length first),
+  and every invocation builds its environment from the template as before — for those callables
+  none, the template being empty.
+
+Checked both ways on the slice's release binaries: each ran the other's kernel image through the
+safe-callable, process-local, write-once and declared-binding tests, all passing; `interp.rs`'s
+`a_callable_without_a_shared_environment_builds_one_per_invocation` runs a five-slot callable. The
+kernel image grows by the nine slots (72 bytes). Bytecode 2 and image format 1 are unchanged.
+
 ## Implementation notes (runtime layout version 3: ADR-016 §2–3, 2026-10-18)
 
 `mt_core::layout::RUNTIME_LAYOUT_VERSION` is **3**; the bytecode version stays 2 and the image

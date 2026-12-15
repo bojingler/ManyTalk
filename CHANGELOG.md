@@ -55,6 +55,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   names the four as inlined selectors (`ToolSession class >> inlinedSelectors`, now checked against
   `CodeGenerator class >> inlinedSelectors`). `platform_costs`' `interp` gained the row `ifNotNil`,
   and `tools/level0_diff.py rows` the same loop.
+- **A safe callable over immutable bindings shares one environment** (slice WS-K91; round GC0's
+  measures, D189; ADR-011 D.1's amendment). An invocation built one synthetic `Context` per
+  captured scope level every time — three quarters of the scaling rows' allocation. A callable
+  whose template holds immutable bindings only (no snapshotted cell) now gets one read-only
+  environment, built with its template, which every invocation runs in, from any process or
+  worker: `asSafeCallable`'s and a parallel collection's or reduction's common callable. Callables
+  with a snapshotted cell, and one-shot ones, build a private environment per invocation as before
+  (§6.9.4). G.5's operation carves 8.2 words a body inside `Transaction atomic:` instead of 40.2,
+  6.6 outside instead of 20.4, and no longer collects once a run inside; its 10 µs bodies inside
+  a transaction on 15 workers take 12 % less (D38's check 2.89× → 3.28×), and no scaling row is
+  slower. `SafeCallable` gains a sixth slot, `ENVIRONMENT`, without a runtime-layout change: an
+  earlier image's five-slot callables read as having none (ADR-005's amendment).
 - **`scripts/check.sh` runs its tail side by side** (slice WS-K85; the profiling round's A1 and
   A3, the administrator's decision D187: no coverage trade). Every test, form, seed, stress
   interval, verify form, limit and lane runs as before, with the same assertions; what changed is

@@ -1721,7 +1721,7 @@ group = "Safe callables"
 text = "each invocation receiving distinct private mutable capture cells"
 source = "spec/foundation_specification.md:8541"
 stage = 1
-tests = ["Conformance-SafeCallables.SafeCallableTest>>testEachInvocationReceivesPrivateCells"]
+tests = ["Conformance-SafeCallables.SafeCallableTest>>testEachInvocationReceivesPrivateCells", "Conformance-SafeCallables.SafeCallableTest>>testOneCallableAnswersAlikeFromEveryProcess"]
 status = "passing"
 
 [[requirement]]
@@ -1730,7 +1730,7 @@ group = "Safe callables"
 text = "repeated invocation starting from the established template"
 source = "spec/foundation_specification.md:8542"
 stage = 1
-tests = ["Conformance-SafeCallables.SafeCallableTest>>testRepeatedInvocationStartsFromTemplate"]
+tests = ["Conformance-SafeCallables.SafeCallableTest>>testOneCallableAnswersAlikeFromEveryProcess", "Conformance-SafeCallables.SafeCallableTest>>testRepeatedInvocationStartsFromTemplate"]
 status = "passing"
 
 [[requirement]]
@@ -1766,7 +1766,7 @@ group = "Safe callables"
 text = "reflection unable to recover source cells or omitted activation contents"
 source = "spec/foundation_specification.md:8546"
 stage = 1
-tests = ["Conformance-SafeCallables.SafeCallableTest>>testReflectionCannotRecoverSourceCellsOrOmittedBindings"]
+tests = ["Conformance-SafeCallables.SafeCallableTest>>testAnInvocationsFramesReadAsAnyOthers", "Conformance-SafeCallables.SafeCallableTest>>testReflectionCannotRecoverSourceCellsOrOmittedBindings"]
 status = "passing"
 
 [[requirement]]
@@ -1784,7 +1784,7 @@ group = "Safe callables"
 text = "transactional construction being discarded on retry or abort"
 source = "spec/foundation_specification.md:8548"
 stage = 5
-tests = ["Conformance-SafeCallables.ConformanceTransactionalCallableTest>>testACallableBuiltInARetriedAttemptIsDiscarded", "Conformance-SafeCallables.ConformanceTransactionalCallableTest>>testACallableBuiltInAnAbortedAttemptIsDiscarded"]
+tests = ["Conformance-SafeCallables.ConformanceTransactionalCallableTest>>testACallableBuiltInARetriedAttemptIsDiscarded", "Conformance-SafeCallables.ConformanceTransactionalCallableTest>>testACallableBuiltInAnAbortedAttemptIsDiscarded", "Conformance-SafeCallables.ConformanceTransactionalCallableTest>>testASharedEnvironmentLivesAndDiesWithItsTemplate"]
 status = "passing"
 
 [[requirement]]

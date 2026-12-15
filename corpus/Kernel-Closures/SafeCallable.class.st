@@ -6,7 +6,10 @@ synchronously in the invoking process (§6.9.5): the invocation uses the caller'
 bindings, handlers, process-local state, cancellation state, transaction domain, allocation
 domain and authority; it creates no child, scope, transaction or turn. Each invocation gets a
 fresh private environment initialised from my template (§6.9.4); assignments never reach the
-template, the source cells or other invocations.
+template, the source cells or other invocations. When my template holds immutable bindings only
+— no snapshotted cell, nothing an invocation may assign — the runtime builds that environment
+once, read-only, with the template, and every invocation runs in it (§6.8.2: logically separate,
+physically one; ADR-011 D.1's amendment of slice WS-K91): invoking me then allocates nothing.
 
 My protected representation (§6.9.2) holds no source closure, activation, handler stack or
 continuation; reflection exposes my arity and capture names only (§6.9.7). Shareability is not

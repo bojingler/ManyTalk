@@ -157,3 +157,41 @@ ConformanceTransactionalCallableTest >> testAFailureCarryingACallableOfTheAborte
 	self assert: caught callable == before.
 	self assert: 4 equals: caught callable value
 ]
+
+{ #category : #tests }
+ConformanceTransactionalCallableTest >> testASharedEnvironmentLivesAndDiesWithItsTemplate [
+	<conforms: 'F-34.3-155'>
+	| base var kept var seen committed before |
+	"Slice WS-K91 (ADR-011 D.1's amendment; §6.9.10, ADR-019 C.11): a callable over immutable
+	bindings gets its one shared environment as it is built, in the same allocation as its
+	template — inside an attempt in the attempt's chunks. Built in an attempt that commits, it is
+	kept with the callable and answers after the commit and a collection; built in one that
+	aborts after invoking it, it leaves with the handle; built before, it is invoked inside
+	attempts that abort and commit and answers after them. (testACallableBuiltInARetriedAttemptIsDiscarded's
+	callable, over the binding seen, is one too: the retried attempt's leaves with its attempt,
+	the committed one's answers 2.)"
+	base := 40.
+	committed := Transaction atomic: [ | two | two := 2. [ :x | x + base + two ] asSafeCallable ].
+	RuntimeDiagnostics collectGarbage.
+	self assert: 43 equals: (committed value: 1).
+	kept := nil.
+	seen := [ Transaction atomic: [
+			| three callable |
+			three := 3.
+			callable := [ :x | x + base + three ] asSafeCallable.
+			kept := callable.
+			Error signal: (callable value: 1) printString ] ]
+		on: Error
+		do: [ :e | e return: e messageText ].
+	self assert: '44' equals: seen.
+	self assert: kept isNil.
+	before := [ :x | x + base ] asSafeCallable.
+	seen := [ Transaction atomic: [ Error signal: (before value: 5) printString ] ]
+		on: Error
+		do: [ :e | e return: e messageText ].
+	self assert: '45' equals: seen.
+	self assert: 46 equals: (Transaction atomic: [ before value: 6 ]).
+	RuntimeDiagnostics collectGarbage.
+	self assert: 47 equals: (before value: 7).
+	self assert: 43 equals: (committed value: 1)
+]
