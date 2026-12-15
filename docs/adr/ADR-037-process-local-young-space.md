@@ -250,7 +250,8 @@ The suite's 154 requested stops stay under every form.
 
 **E.5 The option T-local: collecting at an attempt's end instead of freezing at its entry** (the
 administrator's question of 2026-12-15: "Wouldn't it make more sense collecting on a transaction
-commit than on a start?"). *Recorded, not recommended now.*
+commit than on a start?"). *Recorded, not recommended now; parked by the administrator's decision
+D192.*
 
 *The option.* No freeze at an attempt's entry (H's first item): the attempt allocates in its
 domain's local space, and the domain records a mark at the entry (its chunk count and top). *An
