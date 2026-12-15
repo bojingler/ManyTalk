@@ -248,6 +248,82 @@ The suite's 154 requested stops stay under every form.
 
 **E.4 A local collection's fixed cost**: D.4, read in holds (J.3).
 
+**E.5 The option T-local: collecting at an attempt's end instead of freezing at its entry** (the
+administrator's question of 2026-12-15: "Wouldn't it make more sense collecting on a transaction
+commit than on a start?"). *Recorded, not recommended now.*
+
+*The option.* No freeze at an attempt's entry (H's first item): the attempt allocates in its
+domain's local space, and the domain records a mark at the entry (its chunk count and top). *An
+abort or a retry* (ADR-019 B.6, B.7) resets the domain to the mark: what was allocated since is
+dead by definition, so no collection runs; the attempt's stores into the domain's older local
+objects come back from the undo log (C.2), each restore through the escape test (C.3), since the
+holder may have escaped since. *A commit* (D.5) publishes only what its write-back stores: each
+buffered value stored into a shared location escapes by C.3's walk, as any store does; the rest of
+the attempt's allocation stays local for the domain's next collection.
+
+*What exists already.* Today's attempt is most of T-local in the global heap. Its allocations go
+to its own label (ADR-032 A.4, ADR-019 B.8); a rollback discards the label without a collection
+(the next stop drops it); every store into an owned object outside the innermost label takes an
+undo entry (C.2). T-local moves the label into the domain's chunks, and replaces "the label becomes
+committed state" with "the write-back's values escape".
+
+*The counts* (phase 2, untimed: J's prototype at 1 MiB with the entry's flag kept, ws-y0-proto
+9cbbac4f's counting fields; G.5's scaling rows are family_costs' doit inside `Transaction atomic:`
+at K = 10 000, 100 000 and 200 000 on 1 and 15 workers):
+
+| | suite `--reference` | suite `--parallel --jit on` | G.5's scaling rows |
+|---|---|---|---|
+| words allocated inside transaction attempts | 3.19 M (1.8 % of 179.5 M) | 3.27 M | 80 K to 1.6 M an attempt |
+| committed words / published by the write-back | 3.05 M / 12 596 (0.41 %; 1 504 objects, largest 1 032) | 3.06 M / 12 706 | all / 0 |
+| undo entries: the domain's older objects / other older objects; shared writes (redo) | 465 / 162; 19 348 | 465 / 162; 20 270 | 0 / 0; 0 |
+| the entry freeze (the flag kept): collections, their time, words turned global | 3 441, 42.3 ms, 216 769 | 3 445, 40.8 ms, 216 944 | 1, 3.5 µs, 20 |
+| rollbacks, the words a reset would drop (largest) | 661, 69 384 (3 468) | 1 146, 152 674 (3 468) | 0 |
+| `atomicNested:` layer discards | 43 | 43 | 0 |
+
+Under Level 0 the prototype attaches no domain: the restricted suite allocates 11.7 M words in
+shells, the broad one 13.0 M in shells and 0.23 M in chains. Of J.2's MCP workloads only the
+recorded sequence enters attempts (4 400 words in 600 requests). G.5's attempts publish nothing (no
+shared write; the result goes back to the doit), and keep their whole allocation live until the
+commit, so that from K = 100 000 on they pass D.3's live bound at 1 MiB and freeze there anyway.
+
+*The hard parts.*
+
+- *Level 0's speculation* (ADR-022, -028). A shell is a process of its own, so its domain is its
+  own (A.1); a dropped speculation resets to the mark as an abort does, and a deferred word is a
+  store not yet made, which escapes nothing until it is admitted and written back. The chain's
+  segments (ADR-028 B.4) keep their own undo logs: a segment's release is a commit for it, its
+  undo a rollback. The hard case is a speculative value another shell reads before admission:
+  today both labels lie in the global heap; under T-local the value must escape at that read (a
+  load by another domain's process, C.4), which walks speculative state that may yet be dropped.
+- *Closed children and families* (ADR-018, ADR-020 B.2, D.4). A child runs in its own process and
+  domain and cannot see the parent's local objects: what it receives (the closure, its captures,
+  the collection) escapes at its start, as the boundary engine's walk does today (C.4). Today a
+  child's chunks are relabelled into the parent's label at the hand-in; a domain's chunks belong
+  to one process, so under T-local the child's result escapes at the hand-in (a store into the
+  parent's record) and what it reaches becomes global in place, the rest dying with the child's
+  domain. A family's in-flight results stay global, as today.
+- *An `atomicNested:` layer's abort* (ADR-020 B.2). Each open layer records its own mark (a stack
+  of marks on the domain); the layer's discard resets to its mark and replays the layer's undo
+  segment, and the outer attempt's allocations below the mark survive.
+- *A global stop inside an attempt* (E.3 (a)). The stop copies the domain's survivors into the
+  global to-space, and a later rollback must still discard the attempt's: the copy has to route
+  the objects above the mark into a to-space chunk under the attempt's label (E.3 (a') for the
+  attempt's part), which makes the stop read every open attempt's marks.
+- *The JIT's attempt code* (ADR-036). Compiled code inside an attempt reaches the same owned-store
+  and shared-write helpers (the counts are equal under both executors); allocation stays a helper
+  call (B.1), so the mark is the helper's to keep; the inline store predicate (C.3) is unchanged;
+  ADR-036's attempt entries record the mark beside the entry checkpoint.
+
+*Why not now.* On these counts T-local keeps local the 1.7 % of the suite's allocation that the
+entry freeze sends global, saves 42 ms of entry collections over the whole suite, and publishes
+0.41 % of the committed words; the MCP workloads hardly enter attempts, and G.5's attempts freeze
+at the bound either way. Its hard parts each touch a load-bearing layout (ADR-019's undo, ADR-020's
+labels and layers, ADR-022's speculation, ADR-032's copy). *Recommended* for the build: the entry
+freeze with the flag kept in the domain (persist + collect: a collection at the entry turns the
+survivors global in place, as D.3's freeze does). T-local stays recorded with its
+counts, to be taken up when an application builds its data inside attempts — a share of its
+allocation well above the suite's 1.8 %, which the counting fields read.
+
 ### F. Its cost
 
 **F.1 Per store.** The test runs at every store through the site. WS-GC3 counted 8 600 tested
@@ -288,7 +364,7 @@ whole (J.3).
 ### H. Interactions
 
 - **Transactions and Level 0** (ADR-019, -020, -022, -028): the domain freezes at an attempt's
-  entry (`atomicRun` unaudited, D.2's default), the attempt's chunks are labelled in the
+  entry (`atomicRun` unaudited, D.2's default; E.5 weighs collecting at the attempt's end instead), the attempt's chunks are labelled in the
   semispace as today, and local allocation resumes after its commit or abort. Level 0's shells
   allocate attempt-labelled; a domain with live Level 0 slots or an open chain allocates global.
   The prototype refuses `--level0` with the local space, as ADR-030 H.3 did before its R3.
