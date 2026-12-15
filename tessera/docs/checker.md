@@ -5,19 +5,19 @@ the implementation"; the branch's decision T27): the oracle of §7.2 and the exe
 §7.8, in Rust, from the specification (`spec/TESSERA_foundation_specification.md`, edition 16's
 `spec/TESSERA-A1-edition-16.md`, and for the status answers 8 and 9 the port's edition MT-1,
 [edition.md](edition.md) §2, decision T40) and the history format
-([history-format.md](history-format.md), versions 1 to 5) alone. Its authors read no line of the
+([history-format.md](history-format.md), versions 1 to 6) alone. Its authors read no line of the
 Smalltalk. It lives in `crates/mt-conformance`:
 
 | File | What |
 |---|---|
 | `tests/tessera_support/json.rs` | a JSON reader of its own (ADR-007: no JSON crate) |
-| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 5, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
+| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 6, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
 | `tests/tessera_support/tce.rs` | edition 16's `TCE-1` (R1), R2's values and R6's `KEY`, `BIND` and `QUERY` with their declared dependencies, for receipts (R7), read observations (R8) and retirements |
 | `tests/tessera_support/sha384.rs` | edition 16's `H` (R0), SHA-384, for the digests of keys, bindings and queries |
-| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, in version 3 for each home of the group and the log that binds them, in version 4 for each group's log, and in version 5 each completion's dependency set |
-| `tests/tessera_support/oracle/shop2.rs` | `shop-2`: the shelves each home's log publishes, in every group, and what a turn or a query that reaches them gives (§1.1.3, §1.1.4, §1.2) |
+| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, in version 3 for each home of the group and the log that binds them, in version 4 for each group's log, in version 5 each completion's dependency set, and in version 6 the identity authority's reservations as events |
+| `tests/tessera_support/oracle/shop2.rs` | `shop-2`: the shelves each home's log publishes, in every group, and what a turn or a query that reaches them gives (§1.1.3, §1.1.4, §1.2), with version 6's `republish:` |
 | `tests/tessera_oracle.rs` | the oracle on the fixtures, and on a directory of gate histories |
-| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-v5-*` for version 5's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
+| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-v5-*` for version 5's, `*-v6-*` for version 6's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
 | `tests/tessera_model.rs` | the executable model of §7.8 for 0a, on `stateright` |
 | `tests/tessera_staging_model.rs` | the executable model of §7.8's staging progress (L2785–L2806) and its staging faults, on `stateright` (TM5) |
 | `tests/tessera_query_model.rs` | the executable model of §7.8's queries with declared dependencies and the joined query after a publication (L2803, L2804) and their faults, on `stateright` (TM5) |
@@ -34,8 +34,12 @@ of publication (§1.2 rule 5); and from slice 5j, with version 4, several groups
 'Several groups'), each group's log checked as version 3's is, and the operation specification
 `shop-2` (from version 2, a home alone in its group running it), whose turns and queries read,
 test and store into objects of other homes, declared or not (§1.1.3, §1.1.4, §1.2 rules 2, 5 and
-7; below, '`shop-2` and several groups'); and from the port's slice 5q, with version 5, each
-completion's dependency set (TESSERA v1.6 §1.3 L567, §2.1 L905; below, 'The dependency set').
+7; below, '`shop-2` and several groups'); from the port's slice 5q, with version 5, each
+completion's dependency set (TESSERA v1.6 §1.3 L567, §2.1 L905; below, 'The dependency set'); and
+from slice tessera-checker-gaps, with version 6, the identity authority's further reservations as
+events, by which an OID resolves to its home whether or not that home's log holds its range
+(§1.1.1, §1.1.2, §1.2 rule 5), and `shop-2`'s `republish:` (§1.1.3; below, 'Reservations and
+`republish:`').
 A history whose `operations` names another specification, or a home of one, is refused as
 unsupported: the oracle cannot compute its results again (§7.2, L2114).
 
@@ -268,7 +272,10 @@ recorded part is taken, and what the specification fixes of it is checked.
   the attempt began would therefore still be found"). A range is shown reserved by the `seq` of
   the first entry of its home seen committed that holds it (its `rangeReservation`) or allocates
   from it (a block); the header's first ranges are shown by no entry of their own. The same holds
-  of a strict query's failure, from the query's invocation.
+  of a strict query's failure, from the query's invocation. In version 6 a home's ranges are the
+  header's first and those of the identity authority's `reservation` events, whatever its log
+  holds, and an event's `seq` shows when its range was reserved (below, 'Reservations and
+  `republish:`').
 
 ## Several homes (version 3)
 
@@ -432,13 +439,66 @@ L905 and L907). On every completion, committed or rejected (check `dependencies`
   holds the count, the items or `kept` the format leaves open, so the root is not required.
   `shop-2`'s `labelOf:`, `sumOfLabelsIn:`, `firstOf:`, `sumAlong:`, `relabel:`,
   `publishHolderOf:` and `keepFirstOf:` of a shelf the home has published name that shelf;
-  `isImmutable:` of a published object of the home, and `testIfMarked:` while something is kept,
-  name the object whose flag they test.
+  `isImmutable:` and version 6's `republish:` of a published object of the home, and
+  `testIfMarked:` while something is kept, name the object whose flag they test (§1.2 rule 2: a
+  turn tests the object it sends `publishDeeplyImmutable` to).
 
 **The refusal `LimitExceeded(dependencySet)`** (§2.5 row 1: a request is refused naming a bound it
 passes; Appendix A L3268) stands only at a home whose log publishes more than 10,000 objects: a
 dependency set holds published objects of the turn's own home, so at a smaller home none passes the
 bound (check `not-admitted`).
+
+## Reservations and `republish:` (version 6)
+
+**Version 6** (slice tessera-checker-gaps; the format's 'What version 6 changes from version 5')
+is version 5 with the event `reservation`, a further range the identity authority reserved to a
+home, and `shop-2`'s `republish:`. The reader refuses the event before version 6, and in version 6
+one numbered below 2 (a home's first range, number 1, is the header's `oids` and `effectIds`), one
+whose `what` is neither `oids` nor `effectIds`, and one whose range is not `[low, high]` with
+`low` ≤ `high`. It refuses a version above 6.
+
+**The identity authority's reservations** (TESSERA v1.6 §1.1.1 'Reservations are monotone';
+check `reservation`), by home and kind: each listed home's first is the header's; the events:
+
+- one event per range (the format: "the authority answering a number it already reserved again
+  ... writes none"): a number the home holds, the header's or an earlier event's, named again is
+  a defect, and named with another range one that §1.1.1 forbids besides;
+- numbered 2, 3, … in order after the header's first, per home and kind (an event for a home the
+  header does not list is noted, its numbers from 2);
+- disjoint from the home's other ranges of that kind, the header's first among them (the format
+  writes every range as serials of the home's key, so two homes' ranges never meet);
+- a `rangeReservation` entry names the header's first or a range an event with a smaller `seq`
+  reserved to its home under the same number (a home takes a range the authority has reserved to
+  it), and a home's log may pass a number over (the format: "a home's log need not hold every
+  range reserved to it"; before version 6 the log's numbers run 2, 3, … in order). That a block
+  lies in ranges reserved before it then follows from the home's own check (`reservation`: every
+  block inside the ranges its log took before it).
+
+**The home of an OID** (the format's 'OIDs and reservations'; §1.1.2: "the range reservation
+record resolves any OID to its home"; §1.2 rule 5 L440, 'Looked up at once', §7.2 L2262): an OID is
+of the home whose range holds it, the header's first or an event's, whatever its log holds. A
+`NotYetPublished` or `ObjectGone` naming another home `B` needs the OID in `B`'s first range or in
+one an event reserved to `B` before the reply that records the decision (check `range`): the
+lookup that names `B` is answered before the evaluation that uses it. One naming the turn's own
+home needs the OID in no range of another home reserved before the key's first delivery that
+could run it was invoked, by its event, or for a header's first range by its home's first entry
+seen committed that allocates from it or names it (check `range`), as in version 3. This decides
+the history version 5 could not: an OID of a range only the authority's record holds, `B`'s log
+never taking it, named for `B`.
+
+**`republish: x`** (the format's `shop-2`; §1.1.3 'No in-place conversion' and 'The same in every
+home', L311–L312, L329; §1.1.4 L352; §7.2 L2208, L2349–L2352) sends `publishDeeplyImmutable` to
+`x`, which needs `x`'s flag and reads none of its state, so it is decided as the flag test is:
+`x` deeply immutable, of the home or staged so under a declaration of either kind, commits with
+`x` as its result and no instruction, and publishes nothing; `x` published mutable,
+`ImmutabilityViolation` (4) naming `x`, of the home or of another home declared for reading or
+for testing, never `CrossHomeTransaction`; of another home declared for neither, `UndeclaredRead`
+(9); nothing published under the OID, `NotYetPublished` or `ObjectGone` naming it, decided as
+'Rejections naming another home' and 'The home of an OID' above say. It allocates nothing, so it
+is never refused with `AllocationExhausted`, and a published object of the home it is sent to is
+in its dependency set. Before version 6 it is no operation of `shop-2`.
+
+## What the fixtures cover
 
 The fixtures cover L2118, L2119, L2120, L2121–L2129, L2131 and L2132, §7.2's requirements
 L2136–L2140, and these broken variants of L2435–L2462: a read evaluated too early, validation before
@@ -575,6 +635,24 @@ with no close in the log, a stale read answering a state its revision does not h
 minimum, and one of a query that would store; and the reader's refusals of a `close` or `closed` in
 version 1, a stale read without its `minimum`, and malformed `shop-1` counts, and an unknown
 operation specification refused as unsupported.
+
+For version 6 (slice tessera-checker-gaps) they cover `NotYetPublished` naming home 3 for an OID
+of a range that only the identity authority's event reserves to it, home 3's log never taking it,
+and a later range its log takes passing that number over; a range reserved while two attempts
+stage, named for home 3 by one and for the turn's own home by the other (either lookup's order is
+possible); version 4's two groups written as version 6; and `republish:` of another home's
+catalogue declared for testing alone and for reading (committed, answering it), of another home's
+root declared either way (4), undeclared (9), of the home's own blob (committed) and root (4), of
+an OID of the other home declared for testing and never given out (10, on its observation) and of
+one of the home's own block (10, its state). And these seeded defects: the OID named for home 3
+with no reservation of its range, and with its range reserved after the reply that records the
+decision; the turn's own home named for an OID of a range an event reserved to home 3 before the
+request; a `rangeReservation` before its event; an event numbered out of order, one overlapping
+the header's first range, and one range given two events; `republish:` of the home's mutable root
+committed, of another home's declared mutable root recorded 3, and one that publishes an object;
+and the reader's refusal of the event in version 5 (a fixture), and in version 6 of one numbered 0
+or 1, of another `what`, of a range that is not `[low, high]` with `low` ≤ `high`, without a
+range or a home, and of version 7.
 
 ## What the model checks
 
@@ -811,6 +889,25 @@ and dependency assumptions.
     whether a store into `kept` or a label allocates, the format leaves open.
   - A query's failure naming another home is decided as a turn's rejection, without the check that
     its observation follows the query's delivery (a query has no key whose deliveries it joins).
+  - Version 6, "a reservation with a smaller `seq` than the reply that records a decision about
+    it": the reply is the first `committed` or `rejected` reply to a delivery of the key, and where
+    the history holds none, the completion's own entry, which also follows the decision; for a
+    query's failure, its reply. The header's first ranges carry no time and hold at every
+    position, as in versions 3 to 5; when they were reserved is shown, for a rejection that names
+    the turn's own home, by their home's first entry that allocates from one or names it.
+  - Version 6: an event's `seq` is taken to follow the authority's reservation promptly, so that a
+    reservation the decision rested on comes before the reply in the history. The `time` of an
+    event is the reader's and not checked.
+  - Version 6: a home's log may hold its ranges under numbers that skip some, since it "need not
+    hold every range reserved to it", where the format's record `rangeReservation` (from version
+    2) says the ranges are numbered "2, 3, … in order"; the log's numbers are checked against the
+    events, and in order only before version 6. A repeat in the log of a number it holds still
+    names the same range and changes nothing.
+  - Version 6, `republish:`: a request alone, as the format defines it; as a query it is refused
+    as unsupported, since §1.1.3 'Context' has the publishing primitives stop with
+    `MutationRequiresRequest` outside a turn while §1.1.4 has a query that tests a flag fail as a
+    turn would be rejected, and which comes first is not said. It allocates nothing (§1.1.3: it
+    answers its receiver or aborts), so a refusal `AllocationExhausted` of it is a defect.
 
 ## Not yet checked
 
@@ -871,9 +968,10 @@ and dependency assumptions.
   the history shows only from its home's entry that holds it or allocates from it; so a rejection
   naming the turn's own home for an OID of another home's range that no entry shows reserved
   before the key's first delivery is accepted (the lookup may have preceded the reservation), and
-  one naming another home is accepted for a range of it whatever its position. The lookup, its
-  answer's revision at the authority home, and a cache of the range reservation record are not in
-  the format. A send to an OID of no range that the binding does not declare keeps rule 7's
+  one naming another home is accepted for a range of it whatever its position (before version 6;
+  version 6's events show when each further range was reserved, above). The lookup, its answer's
+  revision at the authority home, and a cache of the range reservation record are not in the
+  format. A send to an OID of no range that the binding does not declare keeps rule 7's
   `UndeclaredRead` where its upper half names another home of the history, and the turn's own
   home's rule otherwise. That an attempt which declared an OID published at
   the other home is not rejected (L2251, L2253: the fetch names the answer's revision) is a
@@ -906,6 +1004,13 @@ and dependency assumptions.
   - that `changed` is not empty where an evaluation stored.
   - the charge toward the transition bound (`dependencyCharge`, L567), which the format does not
     carry.
+- Of version 6's reservations: that the events are complete (a range reserved and never written
+  leaves its OIDs of no home, and a rejection naming its home is then found wrong); when a home's
+  first ranges were reserved, beyond its first entry that allocates from one; the lookup at the
+  authority, its answer and a leader's cache of ranges, which are not in the format; and that a
+  further reservation was asked for at the profile's threshold (§1.1.1) or answered at all, which
+  §2.5 states as progress. The ranges of effect IDs are checked for their numbers, disjointness and
+  `rangeReservation` entries, and resolve nothing.
 - Log-free reads are not in the format. A stale answer's revision shows that its entry had
   committed before the reply was received; the oracle does not use that to order strict responses,
   since a stale read stands outside every order. Which replica answered a stale read, and whether it
