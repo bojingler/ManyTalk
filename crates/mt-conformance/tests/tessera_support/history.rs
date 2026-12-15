@@ -1,4 +1,4 @@
-//! The history reader: `tessera/docs/history-format.md`, versions 1 to 5, into Rust values.
+//! The history reader: `tessera/docs/history-format.md`, versions 1 to 6, into Rust values.
 //! Malformed input is an error naming its line, and so is what the history's version does not
 //! know: an entry type, a status answer or a field of another version.
 //!
@@ -41,6 +41,14 @@
 //! `publicationObservation` (L900), and a `strictObservation` is a status lookup or a read; and
 //! `notAdmitted` may carry `"LimitExceeded(dependencySet)"` (Appendix A L3268). Versions 1 to 4
 //! know none of these. Everything else is version 4's.
+//!
+//! Version 6 (slice tessera-checker-gaps) adds the event `reservation`: every range numbered 2 or
+//! later that the identity authority reserves to a home during the run, the header's `oids` and
+//! `effectIds` staying a home's first (TESSERA v1.6 §1.1.1, §1.1.2: the range reservation record
+//! resolves an OID to its home), with the home, the kind of ID (`what`, `"oids"` or
+//! `"effectIds"`), the reservation's number among the home's of that kind (2 or more) and its
+//! serials `[low, high]`, `low` ≤ `high`; and `shop-2`'s request `republish:`. Versions 1 to 5
+//! know no `reservation`, and version 6 none numbered 1. Everything else is version 5's.
 //!
 //! The header's `operations` names the operation specification, `stock-1`, `shop-1` or (from
 //! version 2) `shop-2`, and its `initial` the starting state, read by the specification:
@@ -507,12 +515,12 @@ pub enum Record {
 }
 
 /// An entry of the committed log: in version 3 the group's log, each entry of one home; in
-/// versions 4 and 5 one group's log, which `group` names, its `index` and `term` that group's.
+/// versions 4 to 6 one group's log, which `group` names, its `index` and `term` that group's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub index: u64,
     pub term: u64,
-    /// Versions 4 and 5: the group whose log holds the entry; `None` in versions 1 to 3.
+    /// Versions 4 to 6: the group whose log holds the entry; `None` in versions 1 to 3.
     pub group: Option<u64>,
     pub home: u64,
     pub revision: u64,
@@ -541,6 +549,16 @@ pub enum Body {
     },
     Fault,
     Entry(Entry),
+    /// Version 6: the identity authority reserved a further range to a home (TESSERA v1.6
+    /// §1.1.1): the home, the kind of ID, the reservation's number among the home's of that kind
+    /// (2 or more, the header's first ranges being number 1), and its serials of the home's key,
+    /// `low` ≤ `high`.
+    Reservation {
+        home: u64,
+        kind: RangeKind,
+        number: u64,
+        range: (u64, u64),
+    },
 }
 
 /// An event with its `seq` and its line in the file.
@@ -605,10 +623,10 @@ pub struct GroupSpec {
 /// `effect_ids` are the one home's, and `homes` is empty. In version 3 `homes` holds every home,
 /// in the order they opened, and those fields are empty (`""`, 0, `Initial::Unknown`, `None`)
 /// until the oracle makes the history of one home, whose header gives them as that home's. In
-/// versions 4 and 5 `groups` holds every group, and `homes` is empty and `voters` 0 as well.
+/// versions 4 to 6 `groups` holds every group, and `homes` is empty and `voters` 0 as well.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The format's version, 1 to 5.
+    /// The format's version, 1 to 6.
     pub version: u64,
     /// The operation specification: `stock-1`, `shop-1`, or a name the checker does not know.
     pub operations: String,
@@ -620,7 +638,7 @@ pub struct Header {
     pub profile: Profile,
     /// Version 3: every home the run opened in the group, in the order they opened.
     pub homes: Vec<HomeSpec>,
-    /// Versions 4 and 5: every group the run opened, in the order of their IDs.
+    /// Versions 4 to 6: every group the run opened, in the order of their IDs.
     pub groups: Vec<GroupSpec>,
 }
 
@@ -1457,7 +1475,7 @@ fn homes(j: &Json) -> R<Vec<HomeSpec>> {
     Ok(out)
 }
 
-/// Version 4's and 5's `groups`: at least one, each with its `group`, its `voters` and its
+/// The `groups` of versions 4 to 6: at least one, each with its `group`, its `voters` and its
 /// `homes` as version 3 gives them, in the order of their IDs, no group twice and no home in two
 /// groups (a home is served by one group, §1.1.2).
 fn groups(j: &Json) -> R<Vec<GroupSpec>> {
@@ -1508,15 +1526,15 @@ fn header(j: &Json) -> R<Header> {
         return Err("the header's \"format\" is not \"tessera-history\"".into());
     }
     let version = uint(j, "version")?;
-    if !(1..=5).contains(&version) {
+    if !(1..=6).contains(&version) {
         return Err(format!(
-            "the header's \"version\" is {version}, not 1, 2, 3, 4 or 5"
+            "the header's \"version\" is {version}, not 1, 2, 3, 4, 5 or 6"
         ));
     }
     let p = field(j, "profile")?;
-    // Version 3 gives each home's in `homes`, and versions 4 and 5 each group's in `groups` (in
+    // Version 3 gives each home's in `homes`, and versions 4 to 6 each group's in `groups` (from
     // version 5 whatever the run's shape, one home in one group included), and none of them has
-    // these; versions 1 and 2 have no `homes`, and only versions 4 and 5 have `groups`.
+    // these; versions 1 and 2 have no `homes`, and only versions 4 to 6 have `groups`.
     if version >= 3 {
         let per = if version >= 4 {
             "of its \"groups\""
@@ -1617,6 +1635,40 @@ fn header(j: &Json) -> R<Header> {
     })
 }
 
+/// Version 6's event `reservation`: `{"home", "what": "oids" | "effectIds", "number", "range":
+/// [low, high]}`, a further range the identity authority reserved to the home, its number 2 or
+/// more among the home's of that kind (the first is the header's), its serials those of the
+/// home's key with `low` ≤ `high` (the format's 'Events'). Its `time` is for the reader. What the
+/// numbers and ranges must be of each other and of the header's first ranges, and the log's
+/// `rangeReservation` entries of them, is the oracle's to check, which names the event.
+fn reservation(j: &Json) -> R<Body> {
+    let at = |e: String| format!("reservation: {e}");
+    let kind = match string(j, "what").map_err(at)?.as_str() {
+        "oids" => RangeKind::Oids,
+        "effectIds" => RangeKind::EffectIds,
+        other => {
+            return Err(at(format!(
+                "\"what\" is {other:?}, not \"oids\" or \"effectIds\""
+            )));
+        }
+    };
+    let number = uint(j, "number").map_err(at)?;
+    if number < 2 {
+        return Err(at(format!(
+            "\"number\" is {number}: an event reserves a further range, numbered 2 or more (the \
+             first is the header's \"oids\" and \"effectIds\")"
+        )));
+    }
+    Ok(Body::Reservation {
+        home: uint(j, "home").map_err(at)?,
+        kind,
+        number,
+        range: range(j, "range")
+            .map_err(at)?
+            .ok_or_else(|| at("\"range\" is not [low, high], low <= high".into()))?,
+    })
+}
+
 fn event(j: &Json, version: u64) -> R<(u64, Body)> {
     let seq = uint(j, "seq")?;
     let body = match string(j, "kind")?.as_str() {
@@ -1699,9 +1751,16 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
             attempt: ident(j, "attempt")?,
         },
         "fault" => Body::Fault,
+        "reservation" if version >= 6 => reservation(j)?,
+        "reservation" => {
+            return Err(format!(
+                "an event of kind \"reservation\", which version {version} of the format does not \
+                 know (version 6)"
+            ));
+        }
         "entry" => {
             let kind = string(j, "type")?;
-            // Versions 4 and 5: every entry names the group whose log holds it.
+            // Versions 4 to 6: every entry names the group whose log holds it.
             let group = match (j.get("group"), version >= 4) {
                 (_, true) => Some(uint(j, "group")?),
                 (None, false) => None,
