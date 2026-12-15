@@ -287,6 +287,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   inherit thin LTO; `optimised` keeps `lto = false`, written out (`crates/mt-conformance/benches/
   RESULTS.md`, "Thin and fat LTO measured again"; ADR-027's amendment; `docs/development.md`, "The
   build profiles").
+- **`docs/architecture.md` is an index of ten parts** (slice WS-D3; the administrator, 2026-12-15),
+  one file each in `docs/architecture/`, named by subject: the layers, the object header,
+  ownership and authority, processes and the scheduler, **the heap and the collector** (part 5,
+  new), transactions, syntax, sources and the image, Level 0, the bootstrap and the corpus, and
+  the web tools and MCP. The heap part gathers the shared heap with its collector, the weak
+  references and the heap on Windows, which were spread over the processes' part and the platform
+  layer, and opens with an overview of the heap's spaces, the one collector and the designs
+  parked or Proposed. The paragraphs moved unchanged but for their links and the pointers left
+  where they were; the index gives each part's sections and what it holds.
 
 ### Fixed
 

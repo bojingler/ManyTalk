@@ -1312,7 +1312,8 @@ Beside the statement, the known limits of 0.8:
   `manytalk`, its setup, attaching to a running image, the workflow, security, troubleshooting and
   recovery.
 - [architecture.md](architecture.md) and [adr/](adr/README.md) — the load-bearing layouts and the
-  decisions behind them.
+  decisions behind them; the architecture is an index of ten parts in `architecture/`, the heap
+  and the collector ([part 5](architecture/heap-and-collector.md)) among them.
 - [conformance.md](conformance.md) — how the specification's required tests become matrix rows,
   the staged-conformance statement and the release gate.
 - [programming-model/](programming-model/README.md) — the §33.6 examples with their narratives, and

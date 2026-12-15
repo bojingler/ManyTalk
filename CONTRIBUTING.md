@@ -20,13 +20,14 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 - **Work streams** own crates and corpus packages; see
   [docs/development.md](docs/development.md). Cross-stream interfaces are fixed by ADRs first.
 - **Architecture decision records** in `docs/adr/` record every load-bearing decision with
-  status Proposed, Accepted or Superseded. Changing a layout described in
-  [docs/architecture.md](docs/architecture.md) requires a new or amended ADR.
+  status Proposed, Accepted or Superseded. Changing a layout described in the architecture
+  ([docs/architecture.md](docs/architecture.md), an index of its ten parts in
+  `docs/architecture/`) requires a new or amended ADR.
 - **Documentation is part of done.** A change that adds behaviour updates the relevant
   documents in the same change: `README.md` status, `CHANGELOG.md`, `docs/roadmap.md`,
-  `docs/decisions.md` for an administrator's decision, `docs/architecture.md`, rustdoc, corpus class
-  comments, and `docs/cli.md` for a command, an option, an environment variable or a measuring
-  feature's command-line effect. Generated documents
+  `docs/decisions.md` for an administrator's decision, the architecture part that describes it
+  (`docs/architecture/`), rustdoc, corpus class comments, and `docs/cli.md` for a command, an
+  option, an environment variable or a measuring feature's command-line effect. Generated documents
   (`docs/coverage.md`) are never hand-edited.
 
 ## Gates

@@ -1,0 +1,242 @@
+# 3. Ownership and authority
+
+Authority is a function of (current logical process, storage tag, operation), never of the
+reference. Every object carries its subdivision's tag in H1 from allocation; the authority tables
+map tags to regions, grants and leases, and one access barrier per logical location checks each
+access against the process's cached tag sets before it touches contents. Because another process
+is refused before it reads, private storage needs no fences: ownership pays for the memory model.
+[ADR-002](../adr/ADR-002-ownership-and-access-barrier.md) governs it, with ADR-018 (leases and
+footprints) and [ADR-015](../adr/ADR-015-memory-model-race-freedom-through-ownership.md) (the memory
+model); the terms are the [glossary](../glossary.md)'s.
+
+## The authority structures
+
+Runtime-protected structures reference each other by id, never by address:
+
+- `Domain = Process(pid) | Actor(aid) | Shared | Escrow | Discarded | Runtime`; an `aid` is an
+  actor table slot and its generation (M4 slice 0).
+- `Region { domain, root_sub, sealed, escrow, grant_tree, range_grants }`
+- `Subdivision { region, parent, children, kind: Registered | Fresh(LeaseIdx) | Default(Pid) }`
+- `Footprint = Sub(id) | Range { obj, first, len, layout_ver } | Union(..)`
+- `Lease { kind: Exclusive | ReadOnly | Alloc { dest, delegable, quota, fresh_sub }, footprint,
+  principal, issuer, lifetime, state, grant_class: Ordinary | TransactionLocal(age),
+  ledger links, wait_queue }`
+- `SharedRef { region, RW | RO }`, `TransferUnit { region }`,
+  `Endpoint { state, recipient_domain, unit, disposition }`
+
+**Subdivisions.** A fresh-storage footprint is one subdivision per allocation lease. Allocating
+under the lease writes its id into H1, so the footprint grows only by fresh allocation. It is
+parented under the issuing lease's subdivision at creation, so a return consolidates by ending
+(ADR-018 C.4). A `Default` subdivision is a structured child's default allocation lease, created
+at its first allocation (ADR-018 A9.1).
+
+**Regions.** A region is a logical ownership domain, never a root set (ADR-002 amendment):
+
+- membership is the subdivision tag each object carries from allocation;
+- region state is one table entry, so transfer and discard touch no object;
+- liveness is ordinary reachability, so the collector reclaims unreachable members of a region
+  or a sealed unit at any time;
+- escrow publication validates only what the root reaches, and explicit registrations are the
+  one structure that keeps members alive.
+
+## The authority tables and the tag budget
+
+The tables hold regions, subdivisions and footprints by id in maps, each with a high-water mark
+(ADR-018 A.7, M4.0).
+
+- **Retired tags.** A tag below the mark without a record is retired. It belongs to no region and
+  keeps one bit, the kind of its former owner, so retirement changes no verdict. A freed
+  footprint keeps one validity bit.
+- **The tag budget** counts the tags issued and the tag credits admissions hold. An image lineage
+  holds at most 2³² − 3 tags at once.
+- **Batches of reserved subdivision records** (ADR-021 E.4 f; ADR-002's amendment; WS-A11.5).
+  Each worker's thread takes 64 tags at a time under one write lock. A structured child's default
+  lease takes its record from its worker's batch without the lock. Such a record answers a lookup
+  by tag as one of the map does, moves into the map before anything would change it, and ends and
+  retires in its slot under the read lock. The budget counts the batches' unused tags as
+  reserved, neither issued nor available.
+- **The tag census** (ADR-022 J row 5; ADR-002's amendment; WS-A12.3). A retired tag awaits a
+  census: every full collection after a session's first retirement batch notes each survivor's
+  tag in a bitmap over the issued range. The tables free the retired tags it proves absent —
+  their bits cleared, every authority cache flushed inside the collection's round — and issue them
+  again before the mark grows, the mark coming down over the free tags at its top.
+- **Batches and the census.** A batch's retired slots and unused tags return once the batch has
+  left the tables; no tag inside a batch the tables hold is freed. The budget counts the tags
+  returned (`reissued`) and the tags held below the mark, against which an admission's credit is
+  checked.
+
+## The access barrier
+
+Each process carries an `AuthorityContext { home_domain, alloc_stack, leases, cache_rd[16],
+cache_wr[16] }`. The two caches are per-operation tag sets: a hit means "this tag may be read" or
+"may be written", which makes the fast path two loads and one compare.
+
+**One access barrier per logical location** dispatches on the H1 tag:
+
+| H1 tag | Access |
+|---|---|
+| value | reads allowed, writes rejected |
+| runtime-protected | rejected outside trusted primitives |
+| shared region | the versioned-cell protocol ([part 6](transactions.md)) |
+| private region | tag-set probe (two loads, one compare), then direct access |
+
+A miss refills the sets in one cold call and re-executes the bytecode. The slow path walks
+subdivision → region → grant tree → the process's leases, and fails with `OwnershipError` before
+touching contents. The barrier costs 2.2–2.4 % in dispatch-bound interpreter code (ADR-002
+Evidence).
+
+**The caches** (ADR-021 E.4 a, c; WS-P1.2):
+
+- The sets are direct-mapped, a tag's way `tag & 15`. Collisions are rare: the measuring build
+  (`--features barrier-stats`, never shipped; each context remembering the last 8 tags of each way
+  since its flush) counted them on at most 0.000 49 % of the probes over the suite, G.5's program,
+  the stage-6 soak's selection and a browser session. The other misses are a tag's first use and
+  its first use after a flush.
+- The heap's header and slot accessors that a shared read crosses crates for are `#[inline]`
+  (ADR-019 D.9 "Inlining"), so the barrier's and the bytecodes' code reads the heap without a
+  call, as thin LTO would have it; since the administrator's decision D187 the release profile
+  builds with thin LTO as well (ADR-027's amendment "Thin LTO measured again (D187)").
+- A subdivision with a live range grant is decided per access. That decision reads the grant
+  table's range index — the range parts of the live grants per target identity hash, ordered by
+  first slot, apart from a region's subtree grants — and finds the grants over the slots it
+  touches in O(log n) (ADR-022 J row 4; WS-A12.2; measured by `family_costs`' `parks`).
+
+## What primitives may read and write
+
+- **Arguments through the barrier.** A primitive reads a caller-supplied object through the
+  barrier too. The argument Arrays that `perform:withArguments:`, both `valueWithArguments:`,
+  `fromFields:` and an actor send spread are read with the process's authority
+  (`primitives::read_arguments`), so a retained alias cannot launder contents through a trusted
+  read (ADR-002 notes, ADR-017 review fixes).
+- **Application storage.** More generally, a primitive that receives application storage, as its
+  receiver, as an argument or through them, authorizes each read and write under the calling
+  process's authority before its first effect. The trusted accessors serve runtime-protected
+  objects and completed values, and storage that is fresh or already authorized. The host has no
+  authority context, so a host primitive authorizes what the host will read (ADR-002, WS-K1).
+- **Positive identity.** What a trusted primitive reads or writes *through* — a class's method
+  dictionary, a control's registrations, a closure's block and outer context, a handle's record
+  index — it takes by positive identity, never by class, shape or length. Any method may name any
+  primitive, and `basicNew:` makes an instance of any class with chosen slots (WS-K33, WS-K34;
+  §28.2, §28.3).
+
+What counts as positive identity:
+
+- a behavior, only when the class table records it (`Interpreter::is_recorded_behavior`);
+- compiled code, contexts and the runtime's capabilities (controls, shared regions, lease, task,
+  cancellation, transfer-receiver, scope, shared-reference and actor handles, safe callables),
+  only when runtime-protected, as only the runtime's constructors allocate them;
+- a failure description, only as the encoder completed it.
+
+## Closures and method installation
+
+The rule takes a closure's block and outer context each as the runtime's. What binds them as the
+pair the closure was made over is that **a closure's slots are written by the runtime alone**
+(WS-K40; §6.8.1, §6.8.4):
+
+- `createBlock` fills them, and `shallowCopy` copies the three as they are.
+- `instVarAt:put:` and `basicAt:put:` refuse a `BlockClosure` with `OwnershipError`, as for
+  runtime-protected storage. The string builder and `exceptionSignal` fail into their methods
+  (`Interpreter::is_closure`). A closure is its creator's own object, and the barrier alone
+  admits those stores.
+- No receiver-variable store reaches a closure, without a check per store, because **a method is
+  installed only in the class it was compiled for or a subclass of it** (D141; §28.3, active
+  storage safety). `behaviorInstallMethod`, which every install path reaches, refuses another with
+  `InvalidArgument`.
+
+Every method a receiver runs, a super send's too, was therefore compiled for an ancestor of its
+class; the verifier bounds its receiver-variable indices by that class's instance variables; and
+`BlockClosure`, `IdentityObject` and `Object` declare none. The rule keeps a closure's copy, given
+another context of its own process, from writing that context's argument slots (which
+`Context >> tempAt:put:` refuses) and from returning from a live activation it was never given a
+block of. No layout changed: ADR-005's closure keeps its three slots. A new writer of program
+objects, and a new install path, keeps the rule.
+
+## The rule for future writers
+
+A trusted writer refuses an object of tag 1, and an object of tag 0 unless the lowering is
+building it. So nothing writes a compiled method or block, its inner objects, a Symbol or a
+read-only literal once the method exists for anyone else (ADR-033 G.4, H.3; WS-FC1).
+
+- The frozen code region (`--gc-frozen-code on`;
+  [part 5](heap-and-collector.md#the-frozen-code-region)) rests on this rule: it has no store
+  barrier, and a store into it would leave a slot outside its outward list.
+- Every new writer keeps the rule: a primitive, the in-image compiler's install (which writes the
+  method dictionary, never the method), M10's `become:` and save, the JIT's compiled stores.
+- The region verifier's write guard (`frozen-verify`) fails a writer that breaks it; it is a gate
+  of `scripts/check.sh` and of the release gate (WS-FC4).
+
+## The quiescence handshake
+
+Suspending authority through retained aliases (§4.15.6) uses a **quiescence handshake**:
+
+1. the grant is marked pending;
+2. every worker executing an affected principal flushes its authority cache at its next
+   safepoint;
+3. the grant becomes active.
+
+The same handshake serves transfer acceptance, registration, sealing and GC. Boundary validation
+(§7) runs under the acceptance lock and the handshake, so mutation cannot invalidate it.
+
+## Transaction-local grants
+
+Inside a transaction (M6; ADR-020 H.2, H.5, H.7, I; WS-A10.2), a plan admitted inside an attempt
+grants with the same compound acceptance, but its borrows and allocation leases are
+*transaction-local*:
+
+- **Class and holders.** They are of class `TransactionLocal(age)`, the transaction's, held by
+  the invocations (`Holder::Invocation`), each per-position grant knowing its position. A
+  member's default allocation lease excludes transaction-locally too, without a lease record.
+- **Exclusion.** Such a grant excludes for real: the holder and its delegates are admitted,
+  another execution of the same transaction meets `OwnershipError`, and an external one that only
+  it refuses waits for its return and revalidates (§4.16.6).
+- **Return.** The family's owner returns the grants: a member's at its establishment, after the
+  merge or the discard; the operation's at its end; an abandoned operation's once every member
+  has stopped. They never return at a re-execution. A member's explicit return of one is deferred
+  to its establishment, and an explicit return of an ordinary lease stays refused inside an
+  attempt.
+- **Inspection.** Ordinary inspection never shows them; `RuntimeDiagnostics leases` answers
+  `#transactionLocal` with the transaction.
+
+## The memory model
+
+Ownership pays for the memory model (ADR-015). Owned and actor-owned storage, completed values
+and sealed bindings are accessed with plain loads and stores (relaxed single-word atomics, no
+fence, no log), because another process is refused before it touches the contents (§4.2). Only
+shared cells use sequentially consistent operations (§3.3–3.4).
+
+Privacy belongs to the logical process, not the thread. A process, its authority or an actor turn
+moves between workers only through a synchronizing hand-over, each a release on one side and an
+acquire on the other, once per hand-over:
+
+- the scheduler's queue;
+- a handshake round;
+- borrow and lease acceptance and settlement;
+- escrow publication and claim;
+- the mailbox;
+- the code-modification boundary.
+
+## Attempt modes
+
+Transactions and Level 0 add their logging, validation and guards only inside an attempt, by
+mode-specialised dispatch instead of a test per access (ADR-015 §4, as amended by ADR-019,
+ADR-022 and ADR-028). `Interpreter::run_for` picks a process's mode once per quantum, and every
+function a step reaches — the barrier's slot, byte and word accesses, the send, a primitive's
+instantiation — is compiled once per mode.
+
+| Mode | What runs in it |
+|---|---|
+| `Plain` | ordinary execution |
+| `InAttempt` | a transaction's attempt (M5; ADR-019 C.1) |
+| `Level0` | the continuation in a session under `--level0` (M8.0; [part 8](level0.md)) |
+| `Speculative` | a helper running a speculative attempt (M8.0) |
+| `Level0Chain` | a process with an open chain under `--level0=broad` (M9.0; ADR-028 B.5; WS-L2.1) |
+
+- **Guarded access.** The barrier's `dispatch` tests the access mode's constant
+  `AccessMode::GUARDED` first. It is false for `Plain` and `InAttempt`, whose instantiations the
+  compiler compiles without the guarded branch, and true for the `Speculative` mode's access
+  (WS-L1.1). That access reaches only what any process reads plainly — completed values, read-only
+  identity objects, sealed bindings (ADR-015 §1) — and the attempt's own allocations, tracking
+  nothing.
+- **The chain's mode** (`Mode::CHAIN`) is the one `run_level0` dispatches to. Its access is the
+  transactions' `AttemptAccess` over the chain's record: an owned store logged and a shared one
+  buffered ([part 8](level0.md)).

@@ -1,0 +1,469 @@
+# 5. The heap and the collector
+
+One `SharedHeap` serves every worker. Its collector is one stop-the-world collector whose copy the
+stopped workers and the heap's copy threads run together (D93; ADR-032, decided by D94; WS-R1P.1;
+ManyTalk 0.4), under ADR-032 E's heap rule and ceiling (WS-R1P.3). Sliding compaction (ADR-034;
+WS-RC0 to WS-RC4; ManyTalk 0.5, F.3) and the frozen code region (ADR-033 stage C; D135, D136;
+WS-FC1 onwards; ManyTalk 0.6, H.3) are built and on by default; both came before the JIT's design
+round (D99, D102; the engine plan's rows RZ and RC).
+
+The heap's spaces are two semispaces of atomic words, reserved at their maximum size, and the
+frozen code region, in which a session's load lays the code out and which no collection touches.
+Beside the heap rule, the idle trigger runs one collection when the image has been quiet
+(ADR-032 E.10; D189; WS-K92). The copy itself clears the weak structures.
+[ADR-032](../adr/ADR-032-parallel-copying.md), [ADR-033](../adr/ADR-033-zoning.md) and
+[ADR-034](../adr/ADR-034-sliding-compaction.md) govern the collector, and
+[ADR-023](../adr/ADR-023-weak-references.md) the weak references.
+
+**Designed, not built** (the collector work stream R): a concurrent collector (ADR-030, parked by
+D84) — a non-moving one with a level one in an execution context and a global, partial level two,
+recycling garbage in place, the forced collection the only stop — and its alternative, concurrent
+marking (ADR-030A, parked by D93). Zoning by age and by provenance (ADR-033) is Proposed, its
+prototypes read on a branch that never merges; only its stage C, the frozen code region, is built.
+ADR-037, the young space's design round (D191), is Proposed.
+
+## Semispaces, handles and the store site
+
+- **Semispaces.** Two semispaces of atomic words are reserved at their maximum size, so a word never
+  moves and every access is a single-word atomic (§3.2). Their virtual bases lie `SPACE_STRIDE`,
+  4 TiB, apart (ADR-032 E.9; WS-R1P.3), and a session's heap reserves its ceiling per semispace
+  ([below](#the-heap-rule-and-the-ceiling)); a refused reservation is answered, never an abort.
+- **Mappings on macOS and Linux.** Each semispace is a fresh anonymous mapping
+  (`mt_platform::Mapping`: `mmap` and `munmap`; D130; WS-K30), backed as its pages are touched and
+  returned whole when the heap is dropped, so that a heap made after another pays the first touch
+  of what it touches alone. The loader's from-space, which the image is decoded into and copied from
+  once, is one too; the heap's other blocks (the class table among them) stay the allocator's.
+- **On Windows** the semispaces are the reservation [below](#the-heap-on-windows).
+- **Shared cells and region 0** (`var` class variables, class-side cells, region-0 objects) run the
+  versioned protocol over their orecs, every access of it SeqCst (§3.3; ADR-019 D.2; WS-T2.2 for
+  region 0; [part 6](transactions.md#shared-locations)).
+- **Worker handles.** Each worker holds a `Heap` handle with its own TLAB, attempt chunks,
+  identity-hash stream and ID block.
+
+**The store site** (ADR-033 B; D101; WS-Z0). Every store of an oop slot passes one function,
+`SharedHeap::store_site`, which the three physical stores call — `set_slot`, `set_slot_seqcst` and
+a `compare_exchange_slot` that takes — and through them the interpreter's, the primitives', the
+shared protocol's, a commit's and a rollback's stores. It is the contract that a young zone's check
+and a concurrent marker's half would fill and that the JIT takes (B.9). It ships as a no-op: its
+body is behind features no shipped build enables (the census's store hook, and `barrier-verify`,
+the test in `scripts/check.sh` that no store bypasses it), so the shipped machine code is the same
+as without it.
+
+## Collection rounds
+
+An allocation that finds the space above the threshold leads a round of the safepoint handshake
+(`mt_heap::handshake`):
+
+1. the leader sets every other worker's attention word;
+2. it waits until each slot is `PARKED`, or takes an `IDLE` slot to `HELD`;
+3. it copies the live graph, tracing the roots the parked workers *lent* in place;
+4. it releases the round.
+
+- **The tag census.** The copy also takes the tag census the heap's collection hooks ask for
+  (`mt_heap::CollectionHooks`: every survivor's tag noted where the copy reads its header, the
+  authority tables reading the bitmap before the release; ADR-022 J row 5; WS-A12.3;
+  [part 3](ownership-and-authority.md#the-authority-tables-and-the-tag-budget)).
+- **Waiting.** Every wait of a round spins 256 looks and then yields its thread between looks,
+  never sleeping, so a worker the system has descheduled gets a core back (ADR-011 amendment at
+  M4's close).
+- **Other rounds.** Authority quiescence is the same round without a copy. A code modification
+  (§28.3) rewrites its method dictionary or the globals table inside such a round, a *world stop*
+  (ADR-015 H7).
+
+## The parallel copy
+
+The copy is `mt_heap`'s `gc_par` (ADR-032 A to C; D94; WS-R1P.1). The leader offers a collection's
+seats — k − 1 for k copying threads, chosen per collection by the count-up
+([below](#the-count-up); WS-R1P.4) — through the heap's job slot:
+
+- **Seats.** The stopped workers take them first, a parked one from its safepoint's spin and a held
+  idle one from its managed wait, whose thread the leader unparks. Then come the heap's **copy
+  threads**, parked between collections and woken by the leader before it waits for the workers to
+  park. The count-up makes them at the session's start, or `--gc-threads` after the round of the
+  first collection past 32 MiB live.
+- **No waiting for seats.** The copy never waits for a seat, so under the reference executor, whose
+  only worker leads, the copy threads are its helpers.
+- **Work.** Threads claim objects by a compare-and-swap of their header, scan from private stacks,
+  hand work to idle threads through donation deques, and end each scan phase on one busy count. An
+  attempt label's open chunk is shared by the threads, so its ranges stay as few as the serial
+  copy's.
+- **Only the stops change.** Allocation, stores and the safepoint poll are as without it (A.1).
+- **Where collections fall.** The threshold, the TLAB size and `RuntimeDiagnostics collections`'
+  `lastLiveWords` read the words the copy counted, not the to-space's top with its chunk tails, so
+  a collection falls at the same word of a program at any thread count (C.3).
+
+**One-thread copies.** An image's save and its load copy at one thread, the same code with no
+helper, so a heap and its restored image lay their objects out alike.
+
+**Serial copies under Level 0.** Under the reference executor with a Level 0 form every copy runs at
+one thread, so that a seed repeats: a copy's layout reaches Level 0's decisions
+(`HeapConfig::serial_copies`; ADR-032 question 2's scope as amended on 2026-11-12). A run-time
+change of the copy threads is refused there (`SettingRefused::SerialCopies`), while a compaction
+takes the collection's threads, its layout being its one-thread layout at any count (ADR-034 A.8,
+question 7). The method cache, which Level 0's candidacy reads, chooses a set by the selector's
+identity hash, two ways a set, so which entries it holds does not depend on where objects lie
+(ADR-026 B.5 as amended, D153).
+
+**Oracles and verifiers:**
+
+- the serial copy, `Copier`, stays in the tests as the oracle the copy is checked against and is
+  not shipped; Windows' reservation arm runs the same parallel copy, each copying thread reading the
+  to-space through a view of its own (ADR-032 F item 4; WS-R1P.2);
+- the tests and the never-shipped build `heap-verify` run a heap verifier after every collection
+  (WS-RC0);
+- they hold the layout oracle of sliding compaction (ADR-034 E.4; `mt_heap::slide_oracle`): a
+  serial compaction in place, the roots visited twice in its stop and the two visits' records
+  compared, the survivors slid down in address order, whose heap ADR-034's parallel compaction must
+  equal.
+
+## Sliding compaction
+
+Under `--gc-compact always` every full and requested collection compacts the active semispace in
+place, in the copy's round and on its job, its stopped workers and copy threads helping (ADR-034 A,
+B.1; WS-RC1; `mt_heap::compact`):
+
+1. **a parallel mark** into a bitmap of live words: an object claimed by an atomic or of its first
+   word's bit, a deferred ephemeron key's header settled at its claim, bounded marking stacks with
+   a rescan after an overflow;
+2. **a summary** that gives each region of 2 048 words its destination by a prefix sum and each
+   block of 64 its offset, so that new(A) is three loads and a popcount, with no forwarding word;
+3. **the roots visited twice** in the stop — to mark, then to rewrite — their records compared in
+   every build;
+4. **the slide**: the regions slid in the order their waits allow, each object's references
+   rewritten as it moves; the dense prefix below the first dead word moves nothing.
+
+The survivors lie from the base in address order with no gap, the layout oracle's at any thread
+count, and the collections fall where the copy's fall. The side tables, 2.2 % of the semispace, are
+made at the first compaction. An image's save copies.
+
+**Shadow slides** bound the chains of those waits (ADR-034 A.4 as amended; D132; WS-RC6):
+
+- **The plan**, one sweep, makes a region whose chain would pass 256 regions a shadow where its
+  write range fits two regions.
+- **The shadow pool** holds a buffer of two regions for each copy thread the heap may run with (the
+  start's count or the machine's most for a run-time setting, whichever is more), at most a 128th
+  of its memory, made and counted with the side tables.
+- **Sliding a shadow.** A thread with no other work takes a shadow, lowest first, with a buffer of
+  the pool, slides it into the buffer waiting for none, and once its own waits are done copies it
+  back and returns the buffer. A shadow whose waits end first slides in place.
+- **Bounds.** The cap bounds the plan's chains; the pool's buffer a thread bounds the run's, about
+  n ÷ T + 256 regions for n regions slid at T threads, where too few buffers would leave about
+  n ÷ (B + 1). A heap that slides nearly whole does not wait in one chain, and the layout is
+  unchanged. Regions of objects larger than two regions are never shadowed and still chain.
+
+## When the heap compacts
+
+See: ADR-034 B, C; WS-RC2.
+
+| `--gc-compact` | Behaviour |
+|---|---|
+| `auto` (the default) | compacts the full collections whose copy would not fit under the ceiling |
+| `never` | keeps the copy under half the ceiling |
+| `always` | compacts every full collection under C′ |
+
+- **`--gc-compact auto`'s test** is B.2's, at the collection's start, in touched pages: the active
+  semispace's, the larger of the idle one's and the carved words with the copy's tails, and the side
+  tables'.
+- **C′** is the ceiling less the side tables, about 0.978 of it. The threshold under `auto` is
+  bounded by C′ from the start (D116; WS-RC2d), so that a heap whose live words pass about a
+  quarter of the ceiling compacts at E's floor of twice them instead of collecting more often.
+- **Copying, switching, returning.** A heap copies while its threshold stays within the copying
+  bound (half the ceiling less the chunks' tails, an open label's chunk among them), its pages
+  ADR-032's. The pause that places E's threshold, or the live words and the leading request, past
+  it **switches** the heap's pages: the idle semispace's are given back in every pause while the
+  heap compacts, the side tables kept. A full collection that copies with E's threshold and its
+  request back within the copying bound **returns**.
+- **Side tables.** They are given back on the return and whenever a collection leaves the heap
+  copying. Where they are refused, the collection copies within its reservation, its round at the
+  copying bound.
+
+**On request and at run time:**
+
+- `RuntimeDiagnostics collectGarbageCompacting` compacts on request and gives the idle semispace's
+  pages, the active one's above the threshold and the side tables' back;
+  `RuntimeDiagnostics compactions` reports the compactions (B.4).
+- The setting and the copy threads' count change while the session runs
+  (`RuntimeDiagnostics compactionSetting:` and `copyThreads:`, the web tools' System reporter;
+  WS-E10.2). Each is kept in force beside the heap rule, changed inside a world stop and read by
+  the next collection from its start (`mt_heap::WorldStop::set_compaction`, `set_copy_threads`;
+  ADR-034 B.1 and ADR-032 B, D.4 as amended).
+
+## The frozen code region
+
+Under `--gc-frozen-code on` (or `MANYTALK_GC_FROZEN_CODE=on`; on by default since WS-FC4) a
+session's load lays the code out in a region no collection touches (ADR-033 stage C, G.1 to G.8, H;
+D133, D135, D136; WS-FC1; `mt_heap::frozen`):
+
+- **Selection.** The load runs G.1's rule over the saved words: every compiled method and block,
+  their inner objects and read-only literals that are no binding, every Symbol, `nil`, `true`,
+  `false` and every completed value — about 13 MiB of the kernel image's 13.9, 94.8 %.
+- **Placement.** It lays the selection out at `base + 2·SPACE_STRIDE`, a mapping of exactly its
+  words (`mt_platform::Mapping`) filled once, each selected object's from-space header forwarding
+  there, so that the load's copy answers it at its region address.
+- **Untouched.** No collection copies, marks or traces the region, requested ones and compactions
+  included. Wherever the collector meets a reference it first asks whether it lies in the region's
+  stride (`space::in_region_range`, a precise range) and leaves it as it is.
+- **Alignment.** The stride is found by masking a semispace's base down to `2·SPACE_STRIDE`, so a
+  heap that forms the region has its base aligned so, as the default base is, and no heap's
+  semispace reaches past that boundary (both asserted; the review of WS-FC1, m1).
+
+**The outward list.** The region's slots that refer out of it — the methods' `CLASS` slots and the
+bindings, about 19 500 on the kernel image — form the outward list, made at the load and roots of
+every collection. The copy forwards them and stores the new address back (the collector's own
+store, inside the stop); the compaction marks and rewrites them.
+
+- **Reachability.** A referent or key in the region counts as reached, a Symbol in it is kept, and
+  its objects' `IdTable` entries are carried over unchanged.
+- **No barrier.** Nothing else stores into it (G.4;
+  [part 3](ownership-and-authority.md#the-rule-for-future-writers)), so it needs no barrier and the
+  list changes only at a re-form.
+- **`locate`** masks four spaces (`SharedHeap` declared `repr(C)` so that `active` stays within an
+  acquire load's reach), and the count-up's scratch heap lies four strides up, whether a session
+  forms the region or not.
+- **The heap rule's floor** counts the region's words with the live ones, so that collections fall
+  where they fall without it. A ceiling and a fixed heap count them once, B.2's test and `never`'s
+  twice-live check on the ceiling less them, as they stand (G.2).
+
+**Garbage in the region.** Code compiled after the load lives in the ordinary heap until a re-form
+folds it in. A replaced method stays in the region as floating garbage, bounded by the region's
+words (G.6). **What only dead region code names** — a removed global's value, a class no table
+names — stays reached through the outward list until a re-form or the next load (the review's m3;
+read as none on G.6's workloads).
+
+## The re-form
+
+`RuntimeDiagnostics collectCodeGarbage` asks for a re-form, and a collection under a ceiling tries
+one where an estimate of the region's garbage — the words of the region's methods replaced or
+removed at an install since — covers the copy's shortfall in B.2's test (G.7, H.9; D136; WS-FC3;
+`mt_heap::reform`). It runs in one stop before the collection's copy:
+
+1. **a full mark** from the roots at the collection's threads (the leader and the helpers that take
+   the seats of the heap's job slot), the region traced and the outward list no root, every object
+   that holds oops traced strongly but the symbol table's array, so that the mark is a superset of
+   what the copy reaches;
+2. **the fold-in's selection**: G.1's rule run from the methods the class table's method
+   dictionaries hold over the marked semispace (never a binding, an object of a tag above 1 or an
+   open attempt's), what fits the reservation;
+3. **the region's slide** by ADR-034 A.3's formula over its range (64-word blocks, a dense prefix)
+   in A.4's one-thread order;
+4. **the selection copied** above the slid top, its semispace headers forwarding there;
+5. **the copy**, its `fwd`, batched claims, weak pass and symbol table mapping every reference into
+   the region through the slide (`Region::map`, held for that copy alone), its roots the new
+   region's slots that refer out of it;
+6. **after it**: the `IdTable`'s region entries at their new keys, the outward list remade, the
+   floor and the bounds on the region's new words, the pages above its new top given back.
+
+- **Declining.** Under a ceiling the copy must pass B.2's test with the region's garbage counted,
+  else the re-form is declined and the collection runs as it would have.
+- **Size.** The region is reserved at four times its load's words, at least 64 MiB of address
+  space; a fold-in past it folds what fits.
+- **Saving.** A heap with the region does not save (`ImageError::FrozenRegion`, G.5): only
+  `manytalk build` saves, from a heap no load gave a region, and a running image's save, which
+  would thaw it, is M10's.
+- **Diagnostics.** `RuntimeDiagnostics frozenCode` reads the region (`{ setting. words. objects.
+  outwardSlots. formMillis. loadMillis. reforms. declined. reclaimedWords. foldedWords. lastReform
+  }`: the region's own cost at the load, the whole load's time, the re-forms); `collections`, `heap`
+  and `compactions` count the semispaces alone.
+- **On Windows** the region is a reservation of its own on the reservation arm, committed up to its
+  words as the load and each re-form's fold fill it and given back above a re-form's new top, its
+  commit counted once in the heap's commit charge under the ceiling (ADR-024 B.6, ADR-034 C.6;
+  D124, D125; WS-FC2).
+
+**Builds and gates** (G.8, H.9):
+
+- the measuring build `frozen-knobs` reports the region (`MANYTALK_FROZEN_REPORT`; the floor's
+  alternative read on the semispace's own L retired by D138) and re-forms every n-th collection for
+  the checks (`MANYTALK_FROZEN_REFORM`);
+- the test build `frozen-verify` runs its verifier — a write guard in every physical store, the
+  region against its load's or its last re-form's snapshot, the outward list's exactness, the
+  symbol table's count — and seeded defects of the region and of the re-form; since WS-K87 its
+  bitmaps are kept with the snapshot, and both verifiers' scans are spread over the collection's
+  threads through the heap's job slot (the stopped workers and the woken copy threads);
+- as a gate (WS-FC4), `scripts/check.sh`'s verifying binary runs the image suite under GC stress
+  with the region formed, and the release gate's step 1d at the machine's counts;
+- the serial oracles know the region: `Copier` (`copier-oracle`) and the layout oracle
+  (`MANYTALK_SLIDE_ORACLE`) leave it in place and take its outward list among the roots, and after a
+  re-form `Copier` maps its references through the slide as the parallel copy does, so the release
+  gate's aligned comparisons and determinism tests run at both settings.
+
+## The heap rule and the ceiling
+
+Each collection places the next as a budget B above the copy's top, read from its own readings,
+nothing counted on the allocation path (ADR-032 E, F item 3; D92, D94; WS-R1P.3; `mt_heap::rule`):
+
+- **The budget.** The full collections' allocation rate (the words carved over the mutators' time,
+  the mean of three intervals) and every collection's pause per live word (the median of three)
+  give the budget that keeps the pauses at 2.5 % of the time. It is at least the floor of twice the
+  live words and the initial threshold, and at most the threshold's bound. A smaller budget waits
+  for four quiet intervals and halves at most. Requested collections never grow it.
+- **Time.** Under the reference executor time is counts — the steps the executor adds once a
+  quantum, κ = 0.11 steps per copied word for the pause — so its collection points repeat per seed
+  at any copy-thread count. The parallel executor's rule reads the wall clock.
+- **The ceiling** is the heap's memory over both semispaces, a quarter of physical memory by
+  default (`--heap-limit` sets it, above the quarter or below). Each semispace reserves the
+  ceiling. The threshold's bound is half of it under `--gc-compact never` and C′ under `auto` and
+  `always` (ADR-034 B.1, B.3, C.1; D116), the pause per live word read per method (C.2).
+- **Out of memory.** At the bound, a request that still does not fit after a collection is out of
+  memory, counted from the copy's top.
+- **A fixed heap.** `--heap-fixed` holds the heap at a size instead, the rule inert, for runs whose
+  collection points must not depend on it.
+
+- **The idle trigger** (ADR-032 E.10; D189; WS-K92). Beside the rule, one collection when the
+  image has been quiet for T (0.5 s): no worker stepping a process, no runnable process, no request
+  in progress (the host's count; under `manytalk mcp` the supervisor's word), no pending actor turn.
+  It runs when the words allocated since the last collection reach half the budget, or a tenth of
+  the live words where a pause of 10 ms or more is predicted, and the predicted pause (the live
+  words times the idle collections' pause per word, or the fastest recent collection's where that
+  is less; before the first idle collection an idle copy's default per copy thread) fits within
+  100 ms, once a quiet gap; after 180 s quiet since the last gap that followed allocation or a
+  request, a requested compaction gives a large idle semispace back. `RuntimeDiagnostics
+  idleTrigger` answers its counts. The scheduler keeps the quiet (a worker busy from
+  a decision that found work to one that found none, read with one load a decision), and the idle
+  worker that claims a gap leads an ordinary stop, a requested collection to the rule. On by
+  default under `serve` and `mcp` (`--gc-idle`), off under `run`, `test` and `verify --fixpoint`.
+
+**Touching ahead and giving back:**
+
+- Between rounds copy thread 0 touches the idle semispace ahead of the copy that will fill it — up
+  to the live words, their growth since the last collection and the copy's tails, no growth
+  expected after a requested collection (F item 3 as amended by D138; WS-FC6) — and gives its
+  pages back after a shrink (`madvise`, Windows' decommit). A collection's leader cancels and joins
+  that work before it opens the round.
+- While the heap compacts nothing is touched ahead of the idle semispace; the side tables are
+  touched ahead instead. A shrink's give-back runs inside the pause, as it does in every pause of a
+  switched heap whose threshold lies within the copying bound, for the return (ADR-034 C.5; D113).
+- On the return, after a requested compaction and after any collection that leaves the heap
+  copying, the side tables' pages are given back and the tables kept, so that the next compaction
+  pays the first touch of its share alone (WS-RC2c). That holds on macOS and Linux, and on Windows'
+  reservation arm, whose tables are reservations of their own committed ahead of the mark and
+  decommitted (WS-RC3); elsewhere they are freed.
+
+## The count-up
+
+At every start of `run`, `test`, `serve` and `verify --fixpoint`, before the image loads, the
+session counts its copy threads up on a scratch heap of its own (`mt_heap::count_up`), copied by the
+shipped copy (ADR-032 D.3 to D.6; D95; WS-R1P.4):
+
+1. a doubling sweep from 64 KiB to 4 MiB at one and at two threads finds V₀, the smallest copy two
+   threads do faster than one;
+2. a copy beyond the largest cache the machine reports (`Topology::cache_bytes` and a quarter more,
+   at least V₀), so that the knee reflects memory rather than cache, runs at 2, 4, 8 threads and on
+   to the cores less one;
+3. it stops at the first step that gains less than 5 %, the knee, within a budget of 100 ms looked
+   at before each step (D97; the start waits for it, D96).
+
+- **Footprint.** On Linux the scratch heap alone is advised for huge pages
+  (`madvise(MADV_HUGEPAGE)`), which cuts its first touches. Its footprint stays under the session's
+  own heap ceiling and its copy at most 256 MiB.
+- **Fallback.** Where the copy beyond the cache does not fit, or the count-up cannot count (one
+  core, a refused scratch heap, the budget spent before the knee's first step), the knee is D.6's
+  count, placed `spread`.
+- **Placement.** Each step creates its copy threads, placed as `--gc-placement` says: `compact`
+  with the count-up, a slice's cores, then the next slice's, by affinity on Linux and Windows and by
+  the QoS class on macOS; on both around the start thread's processor, whose core no copy thread
+  takes. Those of the knee stay and are lent to the session's heap (`CopyPool`).
+- **Per collection.** Each collection copies with one thread below V₀ of the last live words L and
+  with min(knee, ⌊L ÷ V₀⌋) above it. L is an exact count, so the count follows the program and
+  moves no collection point.
+- **No memory.** Nothing is kept between starts. `--gc-threads` replaces the count-up, and the
+  reference executor with a Level 0 form copies at one thread without one. Windows' reservation arm
+  counts up and places alike (WS-R1P.2).
+
+**When to override it.** `--gc-threads <n>` (or `MANYTALK_GC_THREADS`) sets the count and skips the
+count-up:
+
+- **A start on a busy machine** counts up as it finds the machine, and nothing counts again later
+  (D107: "a busy machine results in a different tune-in as the machine can well also stay busy. So
+  a CLI override would be a better idea to handle this.").
+- **Large live heaps** (D108, D109). The knee is read on a copy of some tens of MiB and stopped
+  mostly at 8 to 32 on the three machines read, while a churn over 1 GiB live (rung 10) paused far
+  less at the cores less one than under the default (WS-P9.1, WS-P9.2; RESULTS.md's sections on the
+  collector's build on each machine). So the documents advise `--gc-threads` with the cores less
+  one from about half a GiB live: a reading of three machines, not a default.
+
+**The scratch graph and the measuring builds:**
+
+- The scratch graph is trees of small objects with pages of 1 000 slots among their leaves, and a
+  share of its words in salt, very small objects of 0 to 3 slots scattered among the pages and
+  leaves (`count_up::SALT_PERMILLE`, 0 as shipped; D105, D108; WS-R1P.7, WS-R1P.8). The measuring
+  build sets the share at run time with `MANYTALK_COUNT_UP_SALT`.
+- A probe that tries the next count up on a session's own full collections stays in the measuring
+  build `count-up-knobs` (`MANYTALK_GC_PROBE=1`) and is not shipped (D108, D109; WS-R1P.9): its
+  one-collection comparison was flattered by a heap's growth and deflated by a collection's place
+  in a loop.
+
+**The observer** compares every full collection over 64 MiB live with the count-up's rate and
+reports a mismatch when 4 of the last 8 read past 2.5 times the count-up's prediction
+(`count_up::OBSERVER_FACTOR`, set from WS-P9.1's readings; `RuntimeDiagnostics copyThreads`,
+`gc-log`). It changes nothing during a run, and a count chosen too low reads as on time to it.
+
+## Weak references
+
+The corpus's weak structures are cleared by the copy itself (ADR-023; WS-W1.1, WS-W2.1, WS-W2.2,
+WS-W2.3; runtime layout version 10):
+
+| Structure | Over | Format |
+|---|---|---|
+| `WeakIdentitySet` | `WeakArray` (`#type : #weak`) | the weak format, kind 4 |
+| `WeakIdentityKeyDictionary` | `Ephemeron` (`#type : #ephemeron`) | kind 5 |
+
+The copier records every weak object and ephemeron it moves and leaves their slots. Once the roots
+are traced and the scan has drained, it asks the collection's **weak policy** for the treatment of
+each one's own H1 tag (ADR-023 B.2; `mt_heap::weak`, the tables' `AuthorityTables::weak_treatment`
+behind the hooks' `weak_policy`):
+
+| H1 tag | Treatment |
+|---|---|
+| the runtime's own tables (tag 0) | allocation-weak |
+| region 0, every shared region | strong |
+| a process's or an actor's region, while lent or inside an attempt | strong |
+| any other process's or actor's region | application-weak |
+
+- **Lent or inside an attempt** means while a grant or a structured operation's default allocation
+  lease lends the region, or while its domain is inside a transaction attempt; the processes the
+  collection traces report it themselves.
+- **Application-weak** clears an identity referent nothing else reaches to `nil`, a value never (a
+  store refuses one, decided by the referent's header branch: D47).
+- **Strong** forwards the slots as a pointer object's, so the referents live exactly as they would.
+- **No access cost.** The policy is computed afresh at every collection, and no access path,
+  barrier or cache changes.
+
+**Ephemerons** (D.1). An ephemeron whose key the copy has not reached waits — the first deferral on
+a key sets the GC mark of its from-space header and threads the waiters through its H1 — and is
+released when the copy reaches the key, each at most once. Those still waiting when the scan drains
+are cleared, key and value part together, so a value that reaches its own key keeps nothing alive.
+The weak pass then clears the weak slots whose referents did not survive.
+
+**The runtime's own weak structures** (WS-W2.3):
+
+- the symbol table
+  ([part 4](processes-and-scheduler.md#hand-overs-shared-state-and-code-modification); D.3);
+- the actor table, whose idle, unheld records the ledger names to the copy as **ephemeron roots**:
+  each record's reference the key, its behaviour, name, reporter and environment the value part
+  (`mt_heap::EphemeronRoots`, settled after the fixpoint). The collection that finds an idle actor
+  unreached passes it to `#terminated` and reclaims its record (D.4), and a spawn that finds the
+  table full collects once before it refuses.
+
+Nothing is finalized (Companion §1.4). An image's load holds every weak object but tag 0's, and
+every ephemeron, strongly (D.6). A heap without weak objects pays no measurable cost for them; the
+costs of weak arrays, ephemerons and the symbol table's pass are in ADR-023's notes of slices W2.1,
+W2.2 and W2.3.
+
+## The heap on Windows
+
+The heap's semispaces are reserved and committed ahead of use, since
+Windows' process heap would charge a heap's whole reservation at once (ADR-011 A.2's note):
+
+- The reservation carves, committing up to a carve's end and beyond before it moves its own bump
+  pointer. Every heap operation borrows the words carved below that pointer once, through a view
+  that is `&Space` off Windows, so that no word access calls into `mt-platform` (ADR-024 B.6's
+  note, ADR-027 B.1).
+- The collector's copy keeps a view per copying thread, taken again whenever an index another
+  thread carved reaches it, and commits its to-space ahead by a chunk's tail a thread and a label
+  (ADR-032 F item 4; WS-R1P.2).
+- On the reservation's arm the heap's commit charge is held within its ceiling: a pause past it
+  gives back the excess alone, and a copy commits ahead only within the room left (ADR-034 C.6,
+  D124; WS-RC4).
+- The Windows build's run-time option `--zeroed-semispaces`, off by default, gives a process
+  zeroed semispaces instead, half the ceiling each, the ceiling's commit from the heap's creation
+  (ADR-027 B.2; ADR-034 C.6, D125).
