@@ -412,7 +412,7 @@ TesseraHomeTest >> testTheImmutableFlagIsLoggedAndRebuilt [
 
 { #category : #helpers }
 TesseraHomeTest >> chargeOfLastTransition [
-	"The transition charge of R5.5, recomputed from the log's last entry, a transition of no effects: its binding, the dependency charge of its dependency set — the objects its expected versions record (TESSERA v1.6 §1.3 L567; slice 5q; until then the dependencies the binding declared) —, its outcome and each version it records."
+	"The transition charge of R5.5, recomputed from the log's last entry, a transition of no effects: its binding, the dependency charge of its dependency set — the objects its expected versions record (TESSERA v1.6 §1.3 L571; slice 5q; until then the dependencies the binding declared) —, its outcome and each version it records."
 	| transition |
 	transition := self lastTransition.
 	self assert: (transition at: 6) isEmpty.
@@ -788,7 +788,7 @@ TesseraHomeTest >> testAFullOutboxRefusesOnlyEffectProducingMutations [
 
 { #category : #'tests - outbox quota' }
 TesseraHomeTest >> testTheConfigurationCarriesTheBoundsOfAGateRun [
-	"A configuration starts with the profile's outbox quota and maxBatch (Appendix A: 32 MiB, 1), with no cache of verified objects and facts (§1.2 rule 8; TM5's slice 5f) and with the profile's bound of a dependency set (Appendix A L3268: 10,000; slice 5q); a gate run scales the first, and each copying method changes what it sets alone (copyWith:), the cache's room and the dependency set's bound among them. maxBatch is carried as a parameter (§7.1), and a value other than 1 is refused: home batches (§1.2) are not built."
+	"A configuration starts with the profile's outbox quota and maxBatch (Appendix A: 32 MiB, 1), with no cache of verified objects and facts (§1.2 rule 8; TM5's slice 5f) and with the profile's bound of a dependency set (Appendix A L3282: 10,000; slice 5q); a gate run scales the first, and each copying method changes what it sets alone (copyWith:), the cache's room and the dependency set's bound among them. maxBatch is carried as a parameter (§7.1), and a value other than 1 is refused: home batches (§1.2) are not built."
 	| scaled cached bounded |
 	self assert: configuration outboxQuota equals: TesseraProfile outboxQuota.
 	self assert: configuration maxBatch equals: 1.
@@ -879,13 +879,13 @@ TesseraHomeTest >> testAHomeWhoseClassDefinesWhatTheWalkSendsDoesNotOpen [
 
 { #category : #helpers }
 TesseraHomeTest >> dependenciesOfLastTransition [
-	"The OIDs of the last transition's dependency set, as its expected versions record them (TRN's ninth field, { oid. C(TCE(OBJ)) } each; TESSERA v1.6 §1.3 L567, slice 5q)."
+	"The OIDs of the last transition's dependency set, as its expected versions record them (TRN's ninth field, { oid. C(TCE(OBJ)) } each; TESSERA v1.6 §1.3 L571, slice 5q)."
 	^ (self lastTransition at: 9) collect: [ :pair | pair first ]
 ]
 
 { #category : #'tests - dependencies' }
 TesseraHomeTest >> testATurnRecordsEachObjectItReadOnce [
-	"TESSERA v1.6 §1.3 L567, §2.1 L905 (slice 5q): a request that reads three items twice each and stores into nothing records its dependency set — the shop, its items' Dictionary and the three items, each once — with the version it read."
+	"TESSERA v1.6 §1.3 L571, §2.1 L911 (slice 5q): a request that reads three items twice each and stores into nothing records its dependency set — the shop, its items' Dictionary and the three items, each once — with the version it read."
 	| answer dependencies read |
 	self submit: #stock:count: with: { 'a'. 1 } token: 't1'.
 	self submit: #stock:count: with: { 'b'. 2 } token: 't2'.
@@ -903,7 +903,7 @@ TesseraHomeTest >> testATurnRecordsEachObjectItReadOnce [
 
 { #category : #'tests - dependencies' }
 TesseraHomeTest >> testARejectedTurnRecordsItsDependencies [
-	"TESSERA v1.6 §1.3 L567–568, §7.2 L2175 (slice 5q): a turn recorded as rejected changes no object and records its dependency set as a commit does — the shop, its Dictionary and the two items it read before it failed —, since the binding and the dependencies are borne by every outcome."
+	"TESSERA v1.6 §1.3 L571–572, §7.2 L2182 (slice 5q): a turn recorded as rejected changes no object and records its dependency set as a commit does — the shop, its Dictionary and the two items it read before it failed —, since the binding and the dependencies are borne by every outcome."
 	| rejected transition |
 	self submit: #stock:count: with: { 'a'. 1 } token: 't1'.
 	self submit: #stock:count: with: { 'b'. 2 } token: 't2'.
@@ -917,7 +917,7 @@ TesseraHomeTest >> testARejectedTurnRecordsItsDependencies [
 
 { #category : #'tests - dependencies' }
 TesseraHomeTest >> testADependencySetAtItsBoundCommitsAndOnePastIsRefused [
-	"Appendix A L3268, §7.2 L2174 (TESSERA v1.6; slice 5q): a configuration carries the profile's bound of 10,000 objects; a dependency set at the bound commits, and with one object more the attempt is refused NotAdmitted(LimitExceeded(dependencySet)), nothing recorded against its key. The bound is scaled to 100 here, as a run may scale it (reopenWithDependencySet:): the shop, the Array it keeps and 98 items of it read. At the profile's bound the case would publish 9,999 objects in one turn, some 8 seconds in the image and past a test's step budget under manytalk test."
+	"Appendix A L3282, §7.2 L2181 (TESSERA v1.6; slice 5q): a configuration carries the profile's bound of 10,000 objects; a dependency set at the bound commits, and with one object more the attempt is refused NotAdmitted(LimitExceeded(dependencySet)), nothing recorded against its key. The bound is scaled to 100 here, as a run may scale it (reopenWithDependencySet:): the shop, the Array it keeps and 98 items of it read. At the profile's bound the case would publish 9,999 objects in one turn, some 8 seconds in the image and past a test's step budget under manytalk test."
 	| committed refused |
 	self assert: TesseraProfile dependencySet equals: 10000.
 	self assert: configuration dependencySet equals: TesseraProfile dependencySet.
@@ -937,7 +937,7 @@ TesseraHomeTest >> testADependencySetAtItsBoundCommitsAndOnePastIsRefused [
 
 { #category : #'tests - dependencies' }
 TesseraHomeTest >> testAnObjectStoredIntoIsADependencyAndOnePublishedIsNot [
-	"TESSERA v1.6 §1.3 L567 (slice 5q): an object a turn read and stored into is in its dependency set once — reserving an item reads and stores into the shop (its count sold) and the item, and reads the Dictionary —; an object the turn publishes is not, since it expects no version: adding an item reads the shop and stores into the Dictionary, and the new item is no dependency."
+	"TESSERA v1.6 §1.3 L571 (slice 5q): an object a turn read and stored into is in its dependency set once — reserving an item reads and stores into the shop (its count sold) and the item, and reads the Dictionary —; an object the turn publishes is not, since it expects no version: adding an item reads the shop and stores into the Dictionary, and the new item is no dependency."
 	| item reserved added restocked |
 	self submit: #stock:count: with: { 'a'. 5 } token: 't1'.
 	item := (self query: #item: with: { 'a' }) result oid.
@@ -956,7 +956,7 @@ TesseraHomeTest >> testAnObjectStoredIntoIsADependencyAndOnePublishedIsNot [
 
 { #category : #helpers }
 TesseraHomeTest >> reopenWithDependencySet: aCount [
-	"Replace the test's home by one over a fresh log, its configuration the same but for a dependency set's bound of aCount objects, as a run may scale it (TesseraHomeConfiguration withDependencySet:; Appendix A L3268): the same home, reservations and root."
+	"Replace the test's home by one over a fresh log, its configuration the same but for a dependency set's bound of aCount objects, as a run may scale it (TesseraHomeConfiguration withDependencySet:; Appendix A L3282): the same home, reservations and root."
 	configuration := configuration withDependencySet: aCount.
 	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
 	home := TesseraHome spawnWith: configuration log: log.
@@ -965,7 +965,7 @@ TesseraHomeTest >> reopenWithDependencySet: aCount [
 
 { #category : #'tests - dependencies' }
 TesseraHomeTest >> testAnObjectWhoseFlagIsTestedIsADependency [
-	"TESSERA v1.6 §1.3 L567 (slice 5q): an object of the home whose flag a turn tests is in its dependency set, though the test reads nothing of it — the home answers it from its table (TesseraHome isDeeplyImmutable:in:) —, whether the flag is set or not: a frozen catalogue and a mutable item, each tested by isImmutable:. Found by the checker written apart (T27), whose rule for shop-2's testIfMarked: a history of TesseraLookupTest broke."
+	"TESSERA v1.6 §1.3 L571 (slice 5q): an object of the home whose flag a turn tests is in its dependency set, though the test reads nothing of it — the home answers it from its table (TesseraHome isDeeplyImmutable:in:) —, whether the flag is set or not: a frozen catalogue and a mutable item, each tested by isImmutable:. Found by the checker written apart (T27), whose rule for shop-2's testIfMarked: a history of TesseraLookupTest broke."
 	| frozen item testedFrozen testedItem |
 	frozen := (self submit: #publishNew:count: with: { 'catalog'. 3 } token: 't1') value.
 	self submit: #stock:count: with: { 'a'. 5 } token: 't2'.

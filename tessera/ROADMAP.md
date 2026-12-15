@@ -41,26 +41,26 @@ Appendix B are beyond this plan's horizon.
   the entries (5e5a), and more than one request to a home, each naming whole attempts in the
   order of positions, as many as fit, with `k` at 478 and a configuration value and each
   attempt's round reported (5e5b), and the fetch window, up to 16 fetches of a staging at once
-  within the bound, a root too large for its share fetched again (5e5c, L2280), and more than a
+  within the bound, a root too large for its share fetched again (5e5c, L2287), and more than a
   request holding, an attempt awaiting more OIDs than `k` named `k` at a time with each next
   request at once, and a staging's turn after a reply costing as many steps as its homes, not its
-  OIDs (5e5c, L2286), and further waits — one begun while another home holds a fetch back, an
+  OIDs (5e5c, L2293), and further waits — one begun while another home holds a fetch back, an
   attempt ahead that begins to wait later named first, an answer from before a commit deciding no
-  later key — and a chain behind a lagging replica awaited once (5e6, L2281, L2283, L2285, L2288;
+  later key — and a chain behind a lagging replica awaited once (5e6, L2288, L2290, L2292, L2295;
   v1.6 describes these cases with a lagging replica and moves their collected members to §7.5),
   and the leader's optional cache of verified objects and facts, off by default, which changes no
   outcome and no count toward the bound, spares from early shedding an attempt whose declaration
-  it holds, and loses what a rise of the floor refuses (5f, L2195, L2196, L2221, L2242, L2297),
+  it holds, and loses what a rise of the floor refuses (5f, L2202, L2203, L2228, L2249, L2304),
   and an answer that a rise of the floor drops named again by the next request (5g, v1.6's 'A
-  second wait in the same pass', L2282). §7.5's cases of collected members (L2572 to L2575) are
-  not run: deletion is disabled at the gate (ADR-T01, finding 8); L2259's cache of ranges is not
+  second wait in the same pass', L2289). §7.5's cases of collected members (L2581 to L2584) are
+  not run: deletion is disabled at the gate (ADR-T01, finding 8); L2266's cache of ranges is not
   built. §7.8's staging model runs on
   `stateright`, written apart from the implementation, with every staging fault of its list
   found. A strict query declares what it reads at other homes and is staged as a request is
-  (5h1, L2298–L2302), and an evaluation of it serves only the joined deliveries that arrived
+  (5h1, L2305–L2309), and an evaluation of it serves only the joined deliveries that arrived
   before every changeable fact it relied on was requested, the others staged afresh (5h2,
-  L2315–L2327), and §7.2's remaining query and staging cases run (5h3, L2303–L2309, L2330).
-  §7.8's query model, written apart as well, checks the query cases (L2803, L2804). A node
+  L2322–L2334), and §7.2's remaining query and staging cases run (5h3, L2310–L2316, L2337).
+  §7.8's query model, written apart as well, checks the query cases (L2815, L2816). A node
   process runs a replica of each home of its group (5i1) and stages across them, with lookups at
   the authority's process (5i2); a staged read, an observation and a lookup commit across
   processes through a leader's crash, the checker accepting the history (5i3). TM5 claims Phase
@@ -128,8 +128,8 @@ batch reruns run in the model; the implementation keeps `maxBatch = 1`.
 
 - **Several groups across processes**, and fetches from another node's replica (T52: TM5 runs
   one case across processes).
-- **L2259's cache of ranges** (above).
-- **TESSERA v1.6** (2026-12-05), in slices: 5k, L2281's added assertion (done) and L2285's repeat
+- **L2266's cache of ranges** (above).
+- **TESSERA v1.6** (2026-12-05), in slices: 5k, L2288's added assertion (done) and L2292's repeat
   without a collection (done in 5m); 5l, an observation that follows an observation where nothing
   else waits, the NoOp dropped (done); 5m, routing by range reservation records, a lookup's range
   dropped when the floor refuses its answer, early shedding only for ranges the leader holds (done);

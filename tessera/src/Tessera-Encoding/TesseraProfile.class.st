@@ -116,7 +116,7 @@ TesseraProfile class >> waitingAttemptsPerKey [
 
 { #category : #'elapsed time' }
 TesseraProfile class >> tickIntervalMicros [
-	"Appendix A, Elapsed-time evidence: the tick interval, 60 seconds, in microseconds. A gate run that scales T_retire scales it with it (L3292)."
+	"Appendix A, Elapsed-time evidence: the tick interval, 60 seconds, in microseconds. A gate run that scales T_retire scales it with it (L3306)."
 	^ 60000000
 ]
 
@@ -134,7 +134,7 @@ TesseraProfile class >> checkpointCopies [
 
 { #category : #retirement }
 TesseraProfile class >> retireMicros [
-	"Appendix A, T_retire: 24 hours, in microseconds, from a completion's verified inclusion in a qualifying manifest to its earliest retirement (§1.5 condition 3). Gate runs may scale it to no less than 60 seconds and must report the value used (L3291)."
+	"Appendix A, T_retire: 24 hours, in microseconds, from a completion's verified inclusion in a qualifying manifest to its earliest retirement (§1.5 condition 3). Gate runs may scale it to no less than 60 seconds and must report the value used (L3305)."
 	^ 86400000000
 ]
 
@@ -152,13 +152,13 @@ TesseraProfile class >> retirementBatch [
 
 { #category : #sessions }
 TesseraProfile class >> sessionLifetimeMicros [
-	"Appendix A, Session lifetime T_session: at most 7 days open, in microseconds on the identity authority's own clock, from a session's issuance to its closure there, which the authority certifies to homes (§1.5). Gate runs may scale it to no less than 60 seconds and must report the value used (L3296)."
+	"Appendix A, Session lifetime T_session: at most 7 days open, in microseconds on the identity authority's own clock, from a session's issuance to its closure there, which the authority certifies to homes (§1.5). Gate runs may scale it to no less than 60 seconds and must report the value used (L3310)."
 	^ 604800000000
 ]
 
 { #category : #sessions }
 TesseraProfile class >> dispositionPeriodMicros [
-	"Appendix A, Session dispositions: the disposition period, 30 days in microseconds, measured as T_retire is (§1.5), from the anchor of a compaction's commit; a home keeps the record of a compaction at least so long, within the disposition bound. Gate runs may scale it to no less than 60 seconds and must report the value used (L3295)."
+	"Appendix A, Session dispositions: the disposition period, 30 days in microseconds, measured as T_retire is (§1.5), from the anchor of a compaction's commit; a home keeps the record of a compaction at least so long, within the disposition bound. Gate runs may scale it to no less than 60 seconds and must report the value used (L3309)."
 	^ 2592000000000
 ]
 
@@ -297,7 +297,7 @@ TesseraProfile class >> leasesPerGroup [
 
 { #category : #leases }
 TesseraProfile class >> grantsPerTransition [
-	"Appendix A, Leases: at most 3 grants in one transition of the authority (§6.4.3, L1689; §7.6 L2691)."
+	"Appendix A, Leases: at most 3 grants in one transition of the authority (§6.4.3, L1696; §7.6 L2703)."
 	^ 3
 ]
 
@@ -363,7 +363,7 @@ TesseraProfile class >> stagingCacheBytes [
 
 { #category : #transition }
 TesseraProfile class >> dependencySet [
-	"Appendix A, Dependency set: at most 10,000 objects in a turn's dependency set (TESSERA v1.6 §1.3 L567, A L3268); passing it is NotAdmitted(LimitExceeded(dependencySet)), the port's name for the bound (slice 5q)."
+	"Appendix A, Dependency set: at most 10,000 objects in a turn's dependency set (TESSERA v1.6 §1.3 L571, A L3282); passing it is NotAdmitted(LimitExceeded(dependencySet)), the port's name for the bound (slice 5q)."
 	^ 10000
 ]
 

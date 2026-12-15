@@ -2,8 +2,8 @@
 //! tessera-checker; the branch's decision T27).
 //!
 //! Each fixture under `tests/fixtures/tessera/` is a small history in the format of
-//! `tessera/docs/history-format.md`, written for one case of §7.2's oracle paragraph (L2116–L2132)
-//! or one of the broken variants of L2435–L2462 that one home in Phase 0a can show, (`*-v2-*`,
+//! `tessera/docs/history-format.md`, written for one case of §7.2's oracle paragraph (L2123–L2139)
+//! or one of the broken variants of L2442–L2469 that one home in Phase 0a can show, (`*-v2-*`,
 //! slice tessera-history-v2) for each check that the format's version 2 adds from §1.5 and §1.1.1,
 //! and (slice tessera-history-v2b) for the operation specification `shop-1` (`*-shop-1*`), the
 //! invocation `close` (§1.4, §1.5) and stale reads (`*-stale-*`, §2.3), and (`*-v3-*`, slice
@@ -11,7 +11,7 @@
 //! its observations of publication (§2.3) among it from TM5's slice 5e1 and from slice 5e2 the
 //! rejections at another home that rest on them (§1.2 rule 5), (`*-v4-*`, slice 5j) for several
 //! groups and `shop-2`, (`*-v5-*`, slice tessera-oracle-v5) for version 5's dependency set
-//! (TESSERA v1.6 §1.3 L567, §2.1 L905), and (`*-v6-*`, slice tessera-checker-gaps) for version
+//! (TESSERA v1.6 §1.3 L571, §2.1 L911), and (`*-v6-*`, slice tessera-checker-gaps) for version
 //! 6's reservations as events (§1.1.1, §1.1.2, §1.2 rule 5) and `shop-2`'s `republish:`
 //! (§1.1.3); each test asserts that
 //! the oracle accepts it, or rejects it naming the check and the event
@@ -77,26 +77,26 @@ macro_rules! reject {
 }
 
 accept! {
-    // §7.2 L2112, L2136-L2138: the race, a joined retry, a read, a rejection, a replenishment.
+    // §7.2 L2119, L2143-L2145: the race, a joined retry, a read, a rejection, a replenishment.
     race_and_retry: "a-race-and-retry.jsonl",
-    // §0.2's legal uncertainty schedule (L2138).
+    // §0.2's legal uncertainty schedule (L2145).
     uncertainty_of_0_2: "a-uncertainty-0-2.jsonl",
-    // L2118.
+    // L2125.
     unknown_full_then_committed: "a-l2135-unknown-full-committed.jsonl",
-    // L2119.
+    // L2126.
     unknown_after_closed_retired_and_session_retired: "a-l2136-unknown-after-statuses.jsonl",
-    // L2120, both outcomes of the later attempt, and HadAdmissions of another key.
+    // L2127, both outcomes of the later attempt, and HadAdmissions of another key.
     excluded_entry_then_committed: "a-l2137-excluded-then-committed.jsonl",
     excluded_entry_then_rejected: "a-l2137-excluded-then-rejected.jsonl",
     had_admissions_of_another_key: "a-l2137-had-admissions-of-another-key.jsonl",
-    // L2124, both histories.
+    // L2131, both histories.
     closed_then_session_retired: "a-l2141-closed-then-session-retired.jsonl",
     session_retired_first: "a-l2141-only-session-retired.jsonl",
-    // L2126.
+    // L2133.
     overlapping_lookups: "a-l2143-overlapping-lookups.jsonl",
-    // L2128.
+    // L2135.
     unrecorded_then_committed: "a-l2145-unrecorded-then-committed.jsonl",
-    // L2131: a refused delivery and an admitted one with another attempt ID.
+    // L2138: a refused delivery and an admitted one with another attempt ID.
     refused_and_committed: "a-l2148-refused-and-committed.jsonl",
     // §1.2's home batches at maxBatch = 2.
     batch_of_two: "a-batch-of-two.jsonl",
@@ -127,9 +127,9 @@ accept! {
     v3_retirement_and_close_at_one_home: "a-v3-retire-close-one-home.jsonl",
     // Version 3, §2.3 'Observations of publication' (TM5's slice 5e1): observations of
     // publication between a home's completion and strict read, two in a row, none answering a
-    // caller; a tick and the other home's entries not counted (L948), each home's slot its own.
+    // caller; a tick and the other home's entries not counted (L954), each home's slot its own.
     v3_publication_observations: "a-v3-publication-observations.jsonl",
-    // Version 3, TESSERA v1.6 §2.3 L948 'Within two entries', §7.2 L2275: two observations of
+    // Version 3, TESSERA v1.6 §2.3 L954 'Within two entries', §7.2 L2282: two observations of
     // publication in a row where nothing waits for the slot, a tick and another home's completion
     // between them; a request reaching an idle home just after its observation began, answered
     // by the next; a NoOp of a failing query between two, work that waited; a ready attempt that
@@ -145,7 +145,7 @@ accept! {
     v3_unpublished_by_range: "a-v3-unpublished-by-range.jsonl",
     v3_unpublished_in_a_later_range: "a-v3-unpublished-in-a-later-range.jsonl",
     v4_shop_2_flag_in_no_range: "a-v4-shop-2-flag-in-no-range.jsonl",
-    // Version 3, §1.2 rule 5 (TM5's slice 5e2), L2249-L2252 across homes: NotYetPublished at one
+    // Version 3, §1.2 rule 5 (TM5's slice 5e2), L2256-L2259 across homes: NotYetPublished at one
     // home naming the other home and its observation of publication, a retry and a delayed
     // delivery answered alike after the OID is published; NotYetPublished before the other home's
     // change of leader and ObjectGone after (§1.1.1 'Spent OIDs'), one declared for testing alone;
@@ -180,12 +180,12 @@ accept! {
     v4_shop_2_chain_of_links: "a-v4-shop-2-chain-of-links.jsonl",
     v4_shop_2_leaves_and_holders: "a-v4-shop-2-leaves-and-holders.jsonl",
     v4_shop_2_holder_and_link_refusals: "a-v4-shop-2-holder-and-link-refusals.jsonl",
-    // Version 5 (TM5's slice 5q; TESSERA v1.6 §1.3 L567, §2.1 L905): one home in one group, each
+    // Version 5 (TM5's slice 5q; TESSERA v1.6 §1.3 L571, §2.1 L911): one home in one group, each
     // completion naming the root with the version it read, which changes after a completion that
-    // changes it; two read-only rejections naming one version (L568: as a commit does).
+    // changes it; two read-only rejections naming one version (L572: as a commit does).
     v5_one_home: "a-v5-one-home.jsonl",
     // Version 5: two groups, a rejection at one of a send to the other's object naming no
-    // dependency; observations of publication typed publicationObservation (L900).
+    // dependency; observations of publication typed publicationObservation (L906).
     v5_two_groups: "a-v5-two-groups.jsonl",
     v5_publication_observations: "a-v5-publication-observations.jsonl",
     // Version 5, shop-2: what a shop reads, tests and stores into of its own in each dependency
@@ -197,55 +197,55 @@ accept! {
     v5_unpublished_details: "a-v5-unpublished-details.jsonl",
     // Version 6 (slice tessera-checker-gaps; the format's 'OIDs and reservations'): an OID of a
     // range only the identity authority's event reserves to home 3, its log never holding it,
-    // NotYetPublished naming home 3 (TESSERA v1.6 §1.2 rule 5, §7.2 L2262 'Looked up at once');
+    // NotYetPublished naming home 3 (TESSERA v1.6 §1.2 rule 5, §7.2 L2269 'Looked up at once');
     // a later range the log takes, passing one over; a range reserved while two attempts stage,
     // named for home 3 by one and for the turn's own home by the other ('The lookup', 'The
     // decision'); a_v4_two_groups written as version 6, its first ranges the header's.
     v6_unpublished_reserved_elsewhere: "a-v6-unpublished-reserved-elsewhere.jsonl",
     v6_reserved_during_the_attempt: "a-v6-reserved-during-the-attempt.jsonl",
     v6_two_groups: "a-v6-two-groups.jsonl",
-    // shop-2's republish: (version 6; §1.1.3 'No in-place conversion', L311-L312, L329; §7.2
-    // L2208, L2349-L2352): a deeply immutable object of either home answered unchanged, a
+    // shop-2's republish: (version 6; §1.1.3 'No in-place conversion', L315-L316, L333; §7.2
+    // L2215, L2356-L2359): a deeply immutable object of either home answered unchanged, a
     // published mutable one ImmutabilityViolation in every home, undeclared UndeclaredRead, and
     // NotYetPublished at the other home and at the turn's own.
     v6_shop_2_republish: "a-v6-shop-2-republish.jsonl",
 }
 
 reject! {
-    // L2121.
+    // L2128.
     closed_session_after_committed: "r-l2138-closed-after-committed.jsonl" => StatusOrder at 9,
     committed_after_closed_session: "r-l2138-committed-after-closed.jsonl" => Admission at 8,
-    // L2122.
+    // L2129.
     committed_after_retired_request: "r-l2139-committed-after-retired.jsonl" => StatusOrder at 12,
     changed_receipt: "r-l2139-changed-receipt.jsonl" => Receipt at 8,
     changed_reason: "r-l2139-changed-reason.jsonl" => Response at 11,
     disposition_not_the_completions: "r-l2139-wrong-disposition.jsonl" => Disposition at 12,
-    // L2123.
+    // L2130.
     closed_session_after_session_retired: "r-l2140-closed-after-session-retired.jsonl" => StatusOrder at 13,
     no_admissions_answered_where_one_was: "r-l2140-no-admissions-answered.jsonl" => Disposition at 17,
     no_admissions_recorded_where_one_was: "r-l2140-no-admissions-recorded.jsonl" => Disposition at 14,
     disposition_after_none: "r-l2140-disposition-after-none.jsonl" => Disposition at 13,
-    // L2125.
+    // L2132.
     refused_attempt_executes: "r-l2142-refused-attempt-executes.jsonl" => Admission at 8,
-    // L2127.
+    // L2134.
     committed_after_retired_request_received: "r-l2144-committed-after-retired-received.jsonl" => StatusOrder at 16,
-    // L2129.
+    // L2136.
     unrecorded_after_committed_received: "r-l2146-unrecorded-after-committed.jsonl" => StatusOrder at 8,
     lookup_executes_its_request: "r-l2146-lookup-executes.jsonl" => Admission at 4,
     mutating_attempt_answered_unrecorded: "r-l2146-mutating-unrecorded.jsonl" => Unrecorded at 5,
-    // L2131.
+    // L2138.
     every_delivery_refused_and_recorded: "r-l2148-every-delivery-refused.jsonl" => Admission at 10,
-    // L2132.
+    // L2139.
     object_gone_not_spent: "r-l2149-gone-not-spent.jsonl" => Spent at 4,
     not_yet_published_but_spent: "r-l2149-not-yet-published-spent.jsonl" => Spent at 5,
     not_yet_published_but_published: "r-l2149-not-yet-published-published.jsonl" => Spent at 7,
-    // §7.2's requirements L2136-L2140.
+    // §7.2's requirements L2143-L2147.
     both_buyers_win: "r-both-buyers-win.jsonl" => Outcome at 9,
     read_sees_the_original_stock: "r-read-sees-original-stock.jsonl" => RealTime at 12,
     retry_reserves_twice: "r-duplicate-application.jsonl" => DuplicateApplication at 10,
     sale_without_its_instruction: "r-outbox-missing-instruction.jsonl" => Outbox at 7,
     rejection_that_enqueues: "r-rejection-enqueues.jsonl" => Outcome at 4,
-    // The broken variants of L2435-L2462 that one home in Phase 0a can show.
+    // The broken variants of L2442-L2469 that one home in Phase 0a can show.
     variant_read_evaluated_too_early: "r-v-read-too-early.jsonl" => Read at 11,
     variant_validated_before_the_inherited_prefix: "r-v-inherited-prefix.jsonl" => Outcome at 12,
     variant_transient_refusal_recorded: "r-v-transient-recorded.jsonl" => Outcome at 7,
@@ -309,19 +309,19 @@ reject! {
     v3_completion_before_home_create: "r-v3-completion-before-create.jsonl" => Placement at 5,
     v3_other_declared_answered_committed: "r-v3-conflict-answered-committed.jsonl" => Binding at 13,
     v3_closed_session_at_the_other_home: "r-v3-closed-at-other-home.jsonl" => StatusOrder at 13,
-    // Version 3, TESSERA v1.6 §2.3 L948 'Within two entries': two observations of publication of
+    // Version 3, TESSERA v1.6 §2.3 L954 'Within two entries': two observations of publication of
     // one home in a row while an attempt of the home that reached the leader first, on one
     // channel (§6.5.4), was ready; a NoOp between two that confirms no query, made to make room
-    // (§7.2 L2275).
+    // (§7.2 L2282).
     v3_observations_while_ready: "r-v3-observations-while-ready.jsonl" => Publication at 14,
     v3_entry_to_make_room: "r-v3-entry-to-make-room.jsonl" => Publication at 9,
     // Version 3, §1.2 rule 5 (TM5's slice 5e2): a rejection naming the other home that rests on
     // no observation of publication there, on one after it in the log, or on one committed
     // before its delivery was invoked; for an OID published at or before the observation, spent
-    // and named NotYetPublished, not spent and named ObjectGone (§1.1.1, L2132); for an OID the
+    // and named NotYetPublished, not spent and named ObjectGone (§1.1.1, L2139); for an OID the
     // binding does not declare (rule 7: UndeclaredRead) or in no range reserved to the home
     // named (TESSERA v1.6 §1.2 rule 5 'The decision'); an OID found spent and published
-    // afterwards (L2250); a home the header does not list. Naming the turn's own home: for an
+    // afterwards (L2257); a home the header does not list. Naming the turn's own home: for an
     // OID of a range that another home's entry showed reserved before the delivery, or ObjectGone
     // for an OID of no range that the home's state holds.
     v3_rests_on_no_observation: "r-v3-rests-on-no-observation.jsonl" => Observed at 7,
@@ -387,12 +387,12 @@ reject! {
         "r-v4-shop-2-link-holding-mutable-committed.jsonl" => Outcome at 6,
     v4_shop_2_holder_of_mutable_recorded_4:
         "r-v4-shop-2-holder-of-mutable-recorded-4.jsonl" => Outcome at 6,
-    // Version 5, the dependency set (§1.3 L567, §2.1 L905 and L907; the format): an object
+    // Version 5, the dependency set (§1.3 L571, §2.1 L911 and L913; the format): an object
     // changed and not named; an object the completion publishes, one of another home and an OID
     // under which nothing is published named; an object named twice, and out of order; a version
     // that differs with no change between; a sale that reads the count naming nothing; shop-2's
     // labelOf: not naming its own blob; and LimitExceeded(dependencySet) at a home of one object
-    // (Appendix A L3268, §2.5 row 1).
+    // (Appendix A L3282, §2.5 row 1).
     v5_changed_not_a_dependency: "r-v5-changed-not-a-dependency.jsonl" => Dependencies at 4,
     v5_dependency_it_publishes: "r-v5-dependency-it-publishes.jsonl" => Dependencies at 4,
     v5_dependency_of_another_home:
@@ -426,7 +426,7 @@ reject! {
     v6_reservation_overlaps: "r-v6-reservation-overlaps.jsonl" => Reservation at 5,
     v6_reservation_given_twice: "r-v6-reservation-given-twice.jsonl" => Reservation at 6,
     // shop-2's republish: (version 6): a published mutable object answered unchanged (§1.1.3,
-    // it is 4); one of another home recorded CrossHomeTransaction (L312: it is 4, not 3); a
+    // it is 4); one of another home recorded CrossHomeTransaction (L316: it is 4, not 3); a
     // deeply immutable one answered unchanged that publishes an object (it publishes nothing).
     v6_shop_2_republish_mutable_committed:
         "r-v6-shop-2-republish-mutable-committed.jsonl" => Outcome at 6,
@@ -457,7 +457,7 @@ malformed! {
     // Version 4 (slice 5j), §1.1.2: a home listed in two groups.
     v4_home_in_two_groups: "m-v4-home-in-two-groups.jsonl" at line 1,
     // Version 5 (slice 5q): an observation of publication typed strictObservation (TESSERA v1.6
-    // L900), and a completion without its dependencies.
+    // L906), and a completion without its dependencies.
     v5_publication_as_strict_observation:
         "m-v5-publication-as-strict-observation.jsonl" at line 4,
     v5_completion_without_dependencies: "m-v5-completion-without-dependencies.jsonl" at line 5,
@@ -479,7 +479,7 @@ fn v2_header_t_retire_too_short() {
 }
 
 /// The header names an operation specification the checker does not know: the history is read,
-/// and refused as one it cannot decide, at no event (§7.2, L2114: the results are computed again).
+/// and refused as one it cannot decide, at no event (§7.2, L2121: the results are computed again).
 #[test]
 fn an_unknown_operation_specification_is_unsupported() {
     use tessera_support::history::History;
@@ -501,7 +501,7 @@ fn an_unknown_operation_specification_is_unsupported() {
     );
 }
 
-/// L2131, L2177: one envelope with one attempt ID on two connections — the key runs once, and the
+/// L2138, L2184: one envelope with one attempt ID on two connections — the key runs once, and the
 /// oracle reports the sender's reuse and nothing against the home.
 #[test]
 fn reused_attempt_id_is_the_senders_fault() {
@@ -515,7 +515,7 @@ fn reused_attempt_id_is_the_senders_fault() {
     );
 }
 
-/// TESSERA v1.6 §2.3 L948: two observations of publication in a row while an attempt of the
+/// TESSERA v1.6 §2.3 L954: two observations of publication in a row while an attempt of the
 /// home, sent before a key decided earlier but on a channel of its own, perhaps waited ready —
 /// accepted, with a note, since the format shows no delivery's arrival.
 #[test]
@@ -530,7 +530,7 @@ fn perhaps_ready_attempt_is_a_note() {
     );
 }
 
-/// L2132, L2250: from two runs with one committed prefix — an evaluation took and burned X in one
+/// L2139, L2257: from two runs with one committed prefix — an evaluation took and burned X in one
 /// of them and not in the other — the same answers about X, NotYetPublished before the change of
 /// leader and ObjectGone after.
 #[test]
@@ -764,7 +764,7 @@ fn what_version_3_and_the_others_do_not_know_names_its_line() {
              \"response\": {{\"kind\": \"notAdmitted\", \"reason\": \"{reason}\"}}}}"
         )
     };
-    // §2.1 L903: "An observation of publication records its revision alone".
+    // §2.1 L909: "An observation of publication records its revision alone".
     let publication = "{\"seq\": 1, \"kind\": \"entry\", \"index\": 1, \"term\": 1, \"home\": 2, \
                        \"type\": \"strictObservation\", \"revision\": 1, \"record\": \
                        {\"observation\": \"publication\"}}";
@@ -1188,7 +1188,7 @@ fn dependency_set_of(listed: u64, named: u64) -> (String, u64, u64) {
     (lines.join("\n") + "\n", 6, 8)
 }
 
-/// Appendix A L3268 (a dependency set of at most 10,000 objects), §7.2 L2174 (a turn with its
+/// Appendix A L3282 (a dependency set of at most 10,000 objects), §7.2 L2181 (a turn with its
 /// dependency set at its bound commits), §2.5 row 1 (a refusal names a bound the request passes):
 /// at a home that publishes 10,003 objects, a completion naming 10,000 of them is accepted, one
 /// naming 10,001 is rejected; and the refusal `LimitExceeded(dependencySet)` there is accepted,

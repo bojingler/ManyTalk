@@ -81,28 +81,28 @@ one home in one group in version 2, of several homes in one group in version 3, 
 groups in version 4.
 
 **What version 5 changes from version 4** (TM5's follow-up slice 5q: the dependency set,
-TESSERA v1.6 §1.3 L567, §2.1 L905; and slice 5o's entry type, L900):
+TESSERA v1.6 §1.3 L571, §2.1 L911; and slice 5o's entry type, L906):
 
 - **The layout is version 4's, whatever the run's shape**: `"version": 5`, the header's `groups`,
   every entry naming its group. A run of one home in one group is one group of one home: version
   5 has no `home`, `homes`, `voters`, `operations` or `initial` at the header's top, and no
   `installation`.
-- **A `mutationCompletion` carries `dependencies`**, its dependency set (§1.3 L567): `[{"oid",
+- **A `mutationCompletion` carries `dependencies`**, its dependency set (§1.3 L571): `[{"oid",
   "version"}, ...]`, each published object of the completion's own home that its evaluation read,
   tested or stored into, once, in the order of their OIDs' bytes; `version` is the hex of
-  `C(TCE(OBJ))` of the version the evaluation read, the object's expected version (§2.1, L905).
+  `C(TCE(OBJ))` of the version the evaluation read, the object's expected version (§2.1, L911).
   It is always present, `[]` where the evaluation read no published object of its home. A
-  rejected request's completion carries its dependency set as a committed one's does (L568). Not
+  rejected request's completion carries its dependency set as a committed one's does (L572). Not
   in it: what the evaluation published (a completion's `published`), and objects of other homes,
   staged or not (the binding's `declared` names those it declared). Every object of `changed`
   is in it, since the evaluation stored into it. The version of an object is the one the home's
   prefix gave it: two dependencies on one object with no completion between them that changed it
   name the same `version`.
 - **A refusal**: `notAdmitted` with `"LimitExceeded(dependencySet)"`, a dependency set past its
-  bound of 10,000 objects (Appendix A L3268; the reason's spelling is the port's, as for the other
+  bound of 10,000 objects (Appendix A L3282; the reason's spelling is the port's, as for the other
   bounds), nothing recorded.
 - **An observation of publication** is an entry of type `publicationObservation` (TESSERA v1.6
-  L900: the type `PublicationObservation`), its record `{"observation": "publication"}` as in
+  L906: the type `PublicationObservation`), its record `{"observation": "publication"}` as in
   versions 3 and 4, where its type was `strictObservation`. In version 5 a `strictObservation`
   is a status lookup or a read.
 - Everything else is version 4's.
@@ -115,7 +115,7 @@ histories version 5 could not decide, tessera/ROADMAP.md 'Left open by TM5'):
   header's `oids` and `effectIds` stay a home's first (number 1). A home's OIDs and effect IDs are
   those of the ranges reserved to it, whether or not its log holds them yet:
   the authority's range reservation record is what resolves an OID to its home (§1.1.2, §1.2 rule
-  5, L440), and a home records a `rangeReservation` entry only for a range it takes. Below,
+  5, L444), and a home records a `rangeReservation` entry only for a range it takes. Below,
   'OIDs and reservations'.
 - **`shop-2` gains the request `republish: x`** (below), `publishDeeplyImmutable` sent to `x`.
 - `"version": 6`. Everything else is version 5's.
@@ -146,7 +146,7 @@ entry also carries `time`, the simulated time it happened at, for the reader; th
 - `operations` names the operation specification, `stock-1` or `shop-1` (below), and `initial` its
   starting state in that specification's form: `{"count": n}` for `stock-1`, `{"items": {label:
   count, ...}}` for `shop-1` (each count a non-negative Integer; `{}` for a shop with no items). A
-  checker computes every result again from the specification (§7.2, L2114), so it refuses a history
+  checker computes every result again from the specification (§7.2, L2121), so it refuses a history
   whose `operations` it does not know as one it cannot decide, without reading its `initial`.
 - `voters` is the group's size (1 in a one-replica run); `maxBatch` the batch bound (§7.1).
 - `profile` gives the allocation values in force; a gate run may shrink them (Appendix A).
@@ -281,7 +281,7 @@ answered `outcomeUnknown` (§1.4, rule 5: "`Unavailable(reason)` ... is not a su
   session at a home', and for a `close`, §1.5); in version 3 also `"UnstagedDependency"` (§1.2
   rules 3 and 6: a declared dependency not staged, an attempt shed early among them) and
   `"LimitExceeded(stagedBytes)"` (§1.2 rule 6: the declared dependencies do not fit the staged-byte
-  bound); in version 5 also `"LimitExceeded(dependencySet)"` (Appendix A L3268). It says that
+  bound); in version 5 also `"LimitExceeded(dependencySet)"` (Appendix A L3282). It says that
   this delivery proposed nothing and will not execute (§1.4). A reason that §1.4 requires
   recorded is never a refusal.
 - `bindingNotRetained`, `malformed`, `unauthorized`. `bindingNotRetained` means what `notAdmitted`
@@ -346,9 +346,9 @@ among others, `withhold`, `authority`, `suspend` and `damageCheckpoint`), with `
 
 **`entry`**: an entry of the group's committed log, in log order, written once it is known to be
 committed. The log is evidence where §7.2 says the oracle decides from the committed prefix (an
-OID spent at a revision, §1.1.1, L2132; the revision a status names), for checking the stock and
+OID spent at a revision, §1.1.1, L2139; the revision a status names), for checking the stock and
 the outbox, and in version 2 for the conditions of a retirement and a compaction (§1.5). It is
-never a source of expected answers (§7.2, L2114). In version 2 the entries are the home's whole
+never a source of expected answers (§7.2, L2121). In version 2 the entries are the home's whole
 committed log from its first entry: a harness whose nodes compact their log during the run
 fetches the entries during the run as well as at its end, merging them by index, so that the
 compaction loses none.
@@ -372,7 +372,7 @@ compaction loses none.
   SessionRetiredHadAdmissions; in version 2 also the port's edition MT-1's 8
   RetiredRequestWasCommitted and 9 RetiredRequestWasRejected (`edition.md` §2, decision T40:
   edition 16's 4 carries no disposition). Since slice 5o the port writes 4 for a retired request
-  (TESSERA v1.6 L905: the answer names the status alone, and the disposition is the key's
+  (TESSERA v1.6 L911: the answer names the status alone, and the disposition is the key's
   retirement, the `retirement` record that names it); a reader still reads 8 and 9 in histories
   written before. A read's `query` is the hex of `H(TCE(QUERY))`, R8's
   subject, and its `result` an outcome as a completion's is.
@@ -409,7 +409,7 @@ compaction loses none.
 - `strictObservation` in versions 3 and 4, besides a status lookup and a read, and
   `publicationObservation` from version 5: `{"observation": "publication"}` (OBP, §2.3
   'Observations of publication'; TM5's slice 5e1), an observation of publication — since slice 5o
-  of log type `PublicationObservation` (TESSERA v1.6 L900), which versions 3 and 4 write as
+  of log type `PublicationObservation` (TESSERA v1.6 L906), which versions 3 and 4 write as
   `strictObservation` —, which
   records its revision alone, the entry's `revision` (§2.1). Its answers travel to the homes that
   asked and are not in the log; a reader finds them from the prefix through the entry: an OID is
@@ -421,7 +421,7 @@ compaction loses none.
   where no other work waited for the slot (a ready attempt, or a transition of the home's own
   control work, which then goes first), and the home makes no entry between them to make room for
   it; while work waits, there is at most one of them for every two of those entries, and one more
-  (§2.3 L948 'Within two entries', 'Coalesced'; TESSERA v1.6). Until the port's slice 5l a home
+  (§2.3 L954 'Within two entries', 'Coalesced'; TESSERA v1.6). Until the port's slice 5l a home
   that held a request just after an observation, with nothing else ready, committed a `noOp`
   first, as the fourteenth draft of v1.5 required; histories written since have none there.
 
@@ -448,12 +448,12 @@ it. Effect IDs are written the same way. The header's `oids` and `effectIds` are
 home's key. The key does not make an OID an object of that home: an OID is of the home whose
 range holds it, by the header's first reservations and the `rangeReservation` entries (§1.1.2,
 the range reservation record resolves an OID to its home), and an OID that no range holds is of
-no home (§1.2 rule 5, L440 to L443; ADR-T01 finding 10). A reader resolves an OID to its home by
+no home (§1.2 rule 5, L444 to L447; ADR-T01 finding 10). A reader resolves an OID to its home by
 those ranges; the port routes by them since its slice 5m. From version 6 the ranges are the header's
 first reservations and those of the `reservation` events, which the `rangeReservation` entries
 repeat: an OID is of the home a reservation with a smaller `seq` than the reply that
 records a decision about it reserved it to, whether or not that home's log holds the range (the
-authority's record decides, §1.2 rule 5 L440, 'Looked up at once', §7.2 L2262). The reply that
+authority's record decides, §1.2 rule 5 L444, 'Looked up at once', §7.2 L2269). The reply that
 records a decision is the first `reply` that answers the key committed or rejected; where no
 caller saw one, the completion entry that records it.
 
@@ -591,13 +591,13 @@ operation of `shop-1` is one of `shop-2`, with the same results.
   the request declares for neither reading nor testing, `UndeclaredRead` (reason 9); for nothing
   published under the OID, `NotYetPublished` or `ObjectGone`.
 - **`republish: x`** (a request, never a query; version 6): sends `publishDeeplyImmutable` to `x`
-  and answers what it answers (§1.1.3, 'No in-place conversion', L311 to L312; L329; L352). `x`
+  and answers what it answers (§1.1.3, 'No in-place conversion', L315 to L316; L333; L356). `x`
   deeply immutable, of the home or staged so: `x` unchanged, and the turn commits, publishing
   nothing. `x` a published mutable object, of the home or of another home declared for reading or
-  for testing: `ImmutabilityViolation` (reason 4) naming `x`, in every home (L312: not
+  for testing: `ImmutabilityViolation` (reason 4) naming `x`, in every home (L316: not
   `CrossHomeTransaction`). `x` of another home declared for neither: `UndeclaredRead` (reason 9).
   Nothing published under `x`'s OID: `NotYetPublished` or `ObjectGone` (reasons 10, 11) naming it,
-  as for `isImmutable:` (§7.2 L2208): for another home's, at the revision of the observation the
+  as for `isImmutable:` (§7.2 L2215): for another home's, at the revision of the observation the
   attempt's request made; for the turn's own home, decided from its state.
 - **`countAt: shop of: label`** (request): `shop`'s count of `label`, `shop` another home's root,
   a mutable object: `UndeclaredRead` (reason 9) where undeclared, `CrossHomeTransaction`

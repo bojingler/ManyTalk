@@ -63,14 +63,14 @@ machinery of mechanism 3. What 0b adds:
   configuration.
 - **Machine trust**: under TS-0 a supplier's answer is taken by its structure and its machine's
   identity. The staging and query models each show, as a variant, what falls when machine trust
-  fails (§7.8 L2781).
+  fails (§7.8 L2793).
 
 ## Clock-rate and staging assumptions
 
 0a's (the timer's rate bound 1.01, ε = 0.01, the leases), and the staging deadline on the leader's
 monotonic timer, 10 s from the start of each pass of an attempt's staging, scaled in the cases the
 profile lists. A place is held no longer than the deadline while its attempt is still fetching
-(§7.8 L2794, L2795), as the staging model checks in every reachable state and
+(§7.8 L2806, L2807), as the staging model checks in every reachable state and
 `TesseraStagingTimeTest` asserts of each run.
 
 ## Models and checkers
@@ -82,12 +82,12 @@ mt-conformance` ([checker.md](checker.md)).
   one staging home, two supplier homes and the identity authority, with places, the queue, the
   deadline, rises of the floor, probes, the cache, a change of leader, publications and
   reservations as events. It checks in every reachable state what [checker.md](checker.md) lists
-  (L2788–L2802), and progress for every key under weak fairness. §7.1's third first run is among
-  its cases: every staging place taken (L2795), invalidated evidence (L2791) and a read chosen by
-  local state (L2789). Each staging fault of L2841–L2851 and L2863–L2867, and further faults of
-  L2877–L2918, is a switch whose run yields a counterexample. Its 19 tests pass in 15 s.
-- **The query model** (`tessera_query_model.rs`): queries with declared dependencies (L2803) and
-  the joined query after a publication (L2804), every combination of its switches, its faults
+  (L2800–L2814), and progress for every key under weak fairness. §7.1's third first run is among
+  its cases: every staging place taken (L2807), invalidated evidence (L2803) and a read chosen by
+  local state (L2801). Each staging fault of L2853–L2865 and L2877–L2881, and further faults of
+  L2891–L2932, is a switch whose run yields a counterexample. Its 19 tests pass in 15 s.
+- **The query model** (`tessera_query_model.rs`): queries with declared dependencies (L2815) and
+  the joined query after a publication (L2816), every combination of its switches, its faults
   seeded. Its 10 tests pass in 15 s.
 - **The oracle of §7.2 in the history format's version 3** ([history-format.md](history-format.md)):
   each home checked over its own entries and invocations, the homes bound by one log; declared
@@ -147,14 +147,14 @@ the recipient.
 The differences [profile.md](profile.md) lists, among them those above; across processes, one group
 and one case. What the oracle cannot see is named in [checker.md](checker.md), 'Not yet checked':
 the requests for observations of publication and their answers are in no entry, so their timing
-(L948, L949) is checked by the models and the simulated cases, not in histories; a strict query's
+(L954, L955) is checked by the models and the simulated cases, not in histories; a strict query's
 `NotYetPublished` naming another home is not decided. This report's runs are those of v1.5's
 fourteenth draft; its line numbers cite v1.6 (2026-12-05), in the repository, whose changes the port
 takes in slices 5k to 5q (ROADMAP, 'Left open by TM5'). Among them, the administrator's eighteenth
-draft of v1.5 moves the parts of L2281, L2282 and L2285 that need a collected member to the deletion
+draft of v1.5 moves the parts of L2288, L2289 and L2292 that need a collected member to the deletion
 gate (§7.5), and asks two things of 0b that the runs above did not show: that a member reached
 through another home's closure is fetched at the revision of the answer that showed it published
-(L2281), which slice 5k's assertion shows, and L2285's repeat without the collection, at most one
+(L2288), which slice 5k's assertion shows, and L2292's repeat without the collection, at most one
 wait at the identity authority and one at the object's home, which slice 5m's routing shows
 (`TesseraLookedUpRangeTest`). Its nineteenth draft lets an observation of publication follow another
 where no other work waits for the slot, and so forbids the NoOp that the port committed at an idle
@@ -165,19 +165,19 @@ without being looked up at the identity authority as §1.2 rule 5 requires (find
 routes by range reservation records — the ranges its home's state holds, the directory's records of
 every home's first reservation, and the ranges the authority's answers named, which the leader
 caches — and looks up an OID that none holds; a rejection for an OID in no range names the turn's
-own home and the revision its evaluation read (L443). A rise of the floor that refuses a lookup's
-answer takes the range cached from it, and the OIDs routed by it are looked up again (L452, L2263);
-early shedding looks only at objects of a known range (L480). Until slice 5n a fact's charge that
+own home and the revision its evaluation read (L447). A rise of the floor that refuses a lookup's
+answer takes the range cached from it, and the OIDs routed by it are looked up again (L456, L2270);
+early shedding looks only at objects of a known range (L484). Until slice 5n a fact's charge that
 took what staging counted past the staged-byte bound refused nothing, so a closure that filled the
 bound beside an OID under which nothing is published was admitted; slice 5n refuses it
-`LimitExceeded(stagedBytes)` in either order of the answer and the closure (L457, L2198). Slice
+`LimitExceeded(stagedBytes)` in either order of the answer and the closure (L461, L2205). Slice
 5o logs a retired request's status as edition 16's answer 4, an observation of publication as a
-`PublicationObservation` (L900, L905), and runs L2266 and L2269 in one group as L2112 makes them
+`PublicationObservation` (L906, L911), and runs L2273 and L2276 in one group as L2119 makes them
 (`TesseraFailingHomeTest`). Until slice 5q a transition recorded
 the expected versions of the objects it changed alone, and charged the dependencies its binding
 declared, since the runtime kept no read set (the profile's difference 4); slice 5q records the
 turn's dependency set, each published object of its home it read, tested or stored into, with the
-version it read, charges it, refuses a set past 10,000 objects (L567, L905, L3268, L2174), and has
+version it read, charges it, refuses a set past 10,000 objects (L571, L911, L3282, L2181), and has
 every replica check it; the history format's version 5 carries it. The case at that bound runs
 with the bound scaled to 100 objects, which a run may do and reports (the configuration's
 `dependencySet`): at 10,000 it would publish 9,999 objects in one turn, past a test's step budget.

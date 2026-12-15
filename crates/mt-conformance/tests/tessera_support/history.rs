@@ -22,7 +22,7 @@
 //! dependencies (R6, §1.2 rule 2); the entry type `placementControl` with the record
 //! `homeCreate`, a home's creation (§2.1), where versions 1 and 2 write `installation`; and (TM5's
 //! slice 5e1) the `strictObservation` record `{"observation": "publication"}`, an observation of
-//! publication, which records its revision alone (§2.1 L903, §2.3 'Observations of publication').
+//! publication, which records its revision alone (§2.1 L909, §2.3 'Observations of publication').
 //! Version 3 has no `installation`, and versions 1 and 2 have none of version 3's fields or
 //! records. Every other record, response and field means in version 3 what it means in version 2.
 //!
@@ -32,14 +32,14 @@
 //! one of the header's, whose `index` and `term` are that group's. Versions 1 to 3 know neither.
 //! Everything else is version 3's.
 //!
-//! Version 5 (TM5's slice 5q: the dependency set, TESSERA v1.6 §1.3 L567, §2.1 L905) writes
+//! Version 5 (TM5's slice 5q: the dependency set, TESSERA v1.6 §1.3 L571, §2.1 L911) writes
 //! version 4's layout for every shape, one home in one group included, and has no header's
 //! `home`, `homes`, `voters`, `operations` or `initial` and no `installation`; every
 //! `mutationCompletion` carries `dependencies`, its dependency set, each a published object of the
 //! completion's own home with the checksum `C(TCE(OBJ))` (edition 16 R0, R3) of the version its
 //! evaluation read, `[]` where it read none; an observation of publication is an entry of type
-//! `publicationObservation` (L900), and a `strictObservation` is a status lookup or a read; and
-//! `notAdmitted` may carry `"LimitExceeded(dependencySet)"` (Appendix A L3268). Versions 1 to 4
+//! `publicationObservation` (L906), and a `strictObservation` is a status lookup or a read; and
+//! `notAdmitted` may carry `"LimitExceeded(dependencySet)"` (Appendix A L3282). Versions 1 to 4
 //! know none of these. Everything else is version 4's.
 //!
 //! Version 6 (slice tessera-checker-gaps) adds the event `reservation`: every range numbered 2 or
@@ -377,7 +377,7 @@ pub struct EffectRecord {
     pub instruction: Value,
 }
 
-/// One member of a completion's dependency set (version 5; TESSERA v1.6 §1.3 L567, §2.1 L905): a
+/// One member of a completion's dependency set (version 5; TESSERA v1.6 §1.3 L571, §2.1 L911): a
 /// published object of the completion's own home that its evaluation read, tested or stored into,
 /// and its expected version, the checksum `C(TCE(OBJ))` of the version the evaluation read
 /// (edition 16 R0: `C` is the first 16 bytes of `H`; R3).
@@ -414,11 +414,11 @@ pub enum Observation {
         result: Value,
     },
     /// Version 3 (TM5's slice 5e1): an observation of publication, the log record OBP (§2.3
-    /// 'Observations of publication', L938-L950), which records its revision alone (§2.1 L903:
+    /// 'Observations of publication', L944-L956), which records its revision alone (§2.1 L909:
     /// "An observation of publication records its revision alone"), the entry's `revision`. Its
-    /// answers travel to the homes that asked and are not in the log (§2.3 L950). Versions 3 and
+    /// answers travel to the homes that asked and are not in the log (§2.3 L956). Versions 3 and
     /// 4 write it as a `strictObservation`, version 5 as a `publicationObservation` (TESSERA v1.6
-    /// L900: the type `PublicationObservation`).
+    /// L906: the type `PublicationObservation`).
     Publication,
 }
 
@@ -1036,7 +1036,7 @@ fn response(r: &Json, version: u64) -> R<Response> {
                      know"
                 ));
             }
-            // Version 5's refusal for the bound of the dependency set (Appendix A L3268).
+            // Version 5's refusal for the bound of the dependency set (Appendix A L3282).
             if reason == DEPENDENCY_SET_REFUSAL && version < 5 {
                 return Err(format!(
                     "notAdmitted with {reason:?}, which version {version} of the format does not \
@@ -1162,15 +1162,15 @@ const V2_TYPES: &[&str] = &[
 /// `installation`, and has no `installation`.
 const V3_TYPE: &str = "placementControl";
 
-/// The entry type version 5 adds: an observation of publication (TESSERA v1.6 L900), which
+/// The entry type version 5 adds: an observation of publication (TESSERA v1.6 L906), which
 /// versions 3 and 4 write as a `strictObservation`.
 const V5_TYPE: &str = "publicationObservation";
 
-/// Version 5's refusal of a delivery whose dependency set passes its bound (Appendix A L3268),
+/// Version 5's refusal of a delivery whose dependency set passes its bound (Appendix A L3282),
 /// as the format spells it.
 pub const DEPENDENCY_SET_REFUSAL: &str = "LimitExceeded(dependencySet)";
 
-/// A completion's `dependencies` (version 5; TESSERA v1.6 §1.3 L567, §2.1 L905): always present,
+/// A completion's `dependencies` (version 5; TESSERA v1.6 §1.3 L571, §2.1 L911): always present,
 /// `[]` where the evaluation read no published object of its home; each `{"oid", "version"}`, the
 /// OID as the hex of its 16 bytes and the version as the hex of `C(TCE(OBJ))`, 16 bytes (edition
 /// 16 R0, R3). Versions 1 to 4 do not know it. The order and the uniqueness the format requires
@@ -1293,7 +1293,7 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
                 dependencies: dependencies(r, version)?,
             }
         }
-        // Version 5 (TESSERA v1.6 L900): the record is versions 3's and 4's.
+        // Version 5 (TESSERA v1.6 L906): the record is versions 3's and 4's.
         "publicationObservation" => match string(r, "observation")?.as_str() {
             "publication" => Record::StrictObservation(Observation::Publication),
             other => {
@@ -1328,12 +1328,12 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
                         }
                     },
                 },
-                // §2.3 L950: "The entry records its revision", and nothing else of it is logged.
+                // §2.3 L956: "The entry records its revision", and nothing else of it is logged.
                 "publication" if (3..5).contains(&version) => Observation::Publication,
                 "publication" if version >= 5 => {
                     return Err(format!(
                         "an observation of publication typed strictObservation, which version \
-                         {version} of the format types publicationObservation (TESSERA v1.6 L900)"
+                         {version} of the format types publicationObservation (TESSERA v1.6 L906)"
                     ));
                 }
                 "publication" => {

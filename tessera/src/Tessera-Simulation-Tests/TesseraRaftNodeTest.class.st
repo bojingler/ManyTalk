@@ -1,4 +1,4 @@
-"TesseraRaftNode against Raft as TESSERA §2.1 relies on it, three voters stepped by hand: messages wait in order until delivered (to a node that is not down), timeouts come when a test says. One leader per term; an entry commits once a majority holds it and reaches the followers; a leader without a majority commits nothing; a stale log cannot win an election; a follower's conflicting suffix is replaced by the leader's; an earlier term's entry is not committed by counting alone (§7.8, L2951); a store that fails its checksum silences its node; a restarted voter does not vote twice in a term; a follower that lags behind its peers' compacted logs gets the leader's checkpoint, and a voter restarted over a compacted store starts at its base (TM4's slice 4b2); a voter rebuilt after a damaged entry keeps its term and vote and grants no second vote in its term, and one whose record of its term and vote does not verify is not rebuilt and votes no more under its membership, the other two electing and committing without it (§7.3 L2468, §2.1 L886; TESSERA v1.6, slice 5p). TesseraRaftNodeOverFilesTest runs every case over file stores."
+"TesseraRaftNode against Raft as TESSERA §2.1 relies on it, three voters stepped by hand: messages wait in order until delivered (to a node that is not down), timeouts come when a test says. One leader per term; an entry commits once a majority holds it and reaches the followers; a leader without a majority commits nothing; a stale log cannot win an election; a follower's conflicting suffix is replaced by the leader's; an earlier term's entry is not committed by counting alone (§7.8, L2965); a store that fails its checksum silences its node; a restarted voter does not vote twice in a term; a follower that lags behind its peers' compacted logs gets the leader's checkpoint, and a voter restarted over a compacted store starts at its base (TM4's slice 4b2); a voter rebuilt after a damaged entry keeps its term and vote and grants no second vote in its term, and one whose record of its term and vote does not verify is not rebuilt and votes no more under its membership, the other two electing and committing without it (§7.3 L2475, §2.1 L892; TESSERA v1.6, slice 5p). TesseraRaftNodeOverFilesTest runs every case over file stores."
 Class {
 	#name : #TesseraRaftNodeTest,
 	#superclass : #TestCase,
@@ -155,7 +155,7 @@ TesseraRaftNodeTest >> testAStoreThatFailsItsChecksumSilencesItsNode [
 
 { #category : #tests }
 TesseraRaftNodeTest >> testAnEarlierTermsEntryIsNotCommittedByCountingAlone [
-	"§7.8's fault (L2951): node 1 holds an entry of term 1 alone; node 2 wins term 2 with node 3 and stops; node 1, which never heard of term 2, loses its campaign for it and wins term 3, and copies the term-1 entry to node 3 — a majority holds it, and it is still not committed until an entry of term 3 is."
+	"§7.8's fault (L2965): node 1 holds an entry of term 1 alone; node 2 wins term 2 with node 3 and stops; node 1, which never heard of term 2, loses its campaign for it and wins term 3, and copies the term-1 entry to node 3 — a majority holds it, and it is still not committed until an entry of term 3 is."
 	self elect: 1.
 	down addAll: #(2 3).
 	self propose: #[11] at: 1.
@@ -254,7 +254,7 @@ TesseraRaftNodeTest >> testALaggingFollowerGetsTheLeadersCheckpoint [
 
 { #category : #helpers }
 TesseraRaftNodeTest >> rebuild: anId [
-	"A stop after a checksum failure and a rebuild from the peers (§2.1, L886): the node crashes, its store as storage kept it (reopenStoreOf:) is rebuilt — its log emptied, its term and vote kept where their record verifies, the rebuild refused (TesseraStoreRefused) where it does not —, and a new incarnation starts over it."
+	"A stop after a checksum failure and a rebuild from the peers (§2.1, L892): the node crashes, its store as storage kept it (reopenStoreOf:) is rebuilt — its log emptied, its term and vote kept where their record verifies, the rebuild refused (TesseraStoreRefused) where it does not —, and a new incarnation starts over it."
 	| incarnation |
 	(nodes at: anId) crash.
 	self reopenStoreOf: anId.
@@ -287,7 +287,7 @@ TesseraRaftNodeTest >> voteOfTwoForThreeInTermTwo [
 
 { #category : #tests }
 TesseraRaftNodeTest >> testARebuiltVoterKeepsItsVoteAndGrantsNoSecondInItsTerm [
-	"§7.3 L2468, §2.1 L886 (TESSERA v1.6, slice 5p): node 2 votes for node 3 in term 2 (voteOfTwoForThreeInTermTwo); then its acknowledged entry is damaged, and it stops and is rebuilt from its peers, its log emptied. Node 1 asks for its vote in term 2, its log ahead of node 2's empty one: refused, since a rebuild restores the log and state alone, and the rebuilt voter keeps the term and vote whose record verifies."
+	"§7.3 L2475, §2.1 L892 (TESSERA v1.6, slice 5p): node 2 votes for node 3 in term 2 (voteOfTwoForThreeInTermTwo); then its acknowledged entry is damaged, and it stops and is rebuilt from its peers, its log emptied. Node 1 asks for its vote in term 2, its log ahead of node 2's empty one: refused, since a rebuild restores the log and state alone, and the rebuilt voter keeps the term and vote whose record verifies."
 	| replies |
 	self voteOfTwoForThreeInTermTwo.
 	self damageEntry: 1 of: (stores at: 2).
@@ -302,7 +302,7 @@ TesseraRaftNodeTest >> testARebuiltVoterKeepsItsVoteAndGrantsNoSecondInItsTerm [
 
 { #category : #tests }
 TesseraRaftNodeTest >> testAVoterWhoseVoteRecordFailsIsNotRebuiltAndVotesNoMore [
-	"§7.3 L2468, §2.1 L886 (TESSERA v1.6, slice 5p): node 2 votes for node 3 in term 2 (voteOfTwoForThreeInTermTwo); then the record of its term and vote is damaged. Its rebuild is refused (TesseraStoreRefused), its store staying stopped: it may have cast a vote it no longer knows of, so it votes no more under its membership and rejoins only as a new voter, by a change of configuration, which Phase 0 leaves to its operator. Nodes 1 and 3 elect a leader without it and commit."
+	"§7.3 L2475, §2.1 L892 (TESSERA v1.6, slice 5p): node 2 votes for node 3 in term 2 (voteOfTwoForThreeInTermTwo); then the record of its term and vote is damaged. Its rebuild is refused (TesseraStoreRefused), its store staying stopped: it may have cast a vote it no longer knows of, so it votes no more under its membership and rejoins only as a new voter, by a change of configuration, which Phase 0 leaves to its operator. Nodes 1 and 3 elect a leader without it and commit."
 	| position |
 	self voteOfTwoForThreeInTermTwo.
 	self damageVoteOf: 2.

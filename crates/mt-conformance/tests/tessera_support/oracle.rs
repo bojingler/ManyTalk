@@ -1,4 +1,4 @@
-//! The oracle of TESSERA §7.2 (L2112–L2133) for one home, the operation specifications `stock-1`,
+//! The oracle of TESSERA §7.2 (L2119–L2140) for one home, the operation specifications `stock-1`,
 //! `shop-1` and `shop-2` of `tessera/docs/history-format.md`, and the durable-status order of §1.4;
 //! for version 3 of the format, several homes in one group (§1.1.2), the same for each home and the
 //! checks of the group's log that binds them ([`check`]); for version 4, several groups, the same
@@ -7,8 +7,8 @@
 //! **What it takes as given.** The operation specification, the invocations with their keys,
 //! bindings and arguments, and the committed log as the evidence that §7.2 lets it use: the order
 //! of the home's transitions (each entry advances the home revision by one), what was published
-//! and allocated, and so what is spent at a revision (§1.1.1, L2132). It never takes a logged
-//! answer as an expected result (L2114): every outcome, read, status and receipt is computed again
+//! and allocated, and so what is spent at a revision (§1.1.1, L2139). It never takes a logged
+//! answer as an expected result (L2121): every outcome, read, status and receipt is computed again
 //! from the operation specification over the log's order and compared with what the log records
 //! and with what each caller received. Where the specification leaves a part open (the detail of
 //! a `shop-1` rejection it does not fix, the OID a new object is published under), the recorded
@@ -24,7 +24,7 @@
 //! it (§0.1). Positions are chosen greedily in order of invocation, the earliest that real time
 //! allows, which finds a placement whenever one exists, the constraints being of the form "after".
 //! `NotAdmitted` and `OutcomeUnknown` stand outside the order and are checked against rules 5 and
-//! 6 of §1.4 (L2116): a refused delivery never runs, and a refusal never carries a reason that
+//! 6 of §1.4 (L2123): a refused delivery never runs, and a refusal never carries a reason that
 //! §1.4 requires recorded.
 //!
 //! **What version 2 of the format lets it check besides** (§1.5, §1.1.1, Appendix A): that each
@@ -51,7 +51,7 @@
 //! An observation of publication (TM5's slice 5e1; §2.3 'Observations of publication') advances
 //! its home's revision, changes no state and answers no caller, its answers being in no entry;
 //! among the entries that take the home's slot of serialized admission two may follow each other
-//! where no other work waits (TESSERA v1.6 §2.3 L948 'Within two entries'), and the oracle rejects
+//! where no other work waits (TESSERA v1.6 §2.3 L954 'Within two entries'), and the oracle rejects
 //! an entry made between them to make room, and two in a row while one channel's order shows a
 //! ready attempt of the home waiting. From TM5's slice 5e2 a completion recorded
 //! `NotYetPublished` or `ObjectGone` naming another home and a position there is decided from that
@@ -59,7 +59,7 @@
 //! to that home (TESSERA v1.6 §1.1.2) and declared by the binding; the position is an observation
 //! of publication of that home, committed before the completion and after a delivery that could
 //! run the key; nothing is published under the OID there through it; the reason is 11 exactly
-//! where the prefix through it shows the OID spent (§1.1.1, L2132); and an OID found spent is never
+//! where the prefix through it shows the OID spent (§1.1.1, L2139); and an OID found spent is never
 //! published there later. One naming the turn's own home for an OID of no range its state holds is
 //! `NotYetPublished`, and the OID is of no range the history shows reserved to another home before
 //! the key's first delivery (TESSERA v1.6 §1.2 rule 5 'An OID that no home holds').
@@ -72,8 +72,8 @@
 //! gives is decided from what the request declared and what the object's home's log shows of it,
 //! as §1.1.3, §1.1.4's table and §1.2's rules 2, 5 and 7 say ([`shop2`]).
 //!
-//! **What version 5 adds** (TM5's slice 5q; TESSERA v1.6 §1.3 L567, §2.1 L905 and L907, Appendix
-//! A L3268): each completion's dependency set, "each published object of the turn's own home that
+//! **What version 5 adds** (TM5's slice 5q; TESSERA v1.6 §1.3 L571, §2.1 L911 and L913, Appendix
+//! A L3282): each completion's dependency set, "each published object of the turn's own home that
 //! it read, tested, or stored into, counted once", with the version that it read
 //! ([`Oracle::dependency_set`]): each object once, in the format's order, at most 10,000; each a
 //! published object of the home in the state the evaluation read, so neither one the completion
@@ -155,7 +155,7 @@ pub enum Check {
     Unrecorded,
     /// A refusal with a reason that §1.4 requires recorded.
     NotAdmitted,
-    /// `NotYetPublished` or `ObjectGone` that the committed prefix contradicts (§1.1.1, L2132).
+    /// `NotYetPublished` or `ObjectGone` that the committed prefix contradicts (§1.1.1, L2139).
     Spent,
     /// A logged observation whose answer is not the one at its position.
     Observation,
@@ -186,9 +186,9 @@ pub enum Check {
     Placement,
     /// Version 3: an entry of the home's slot made between two of its observations of
     /// publication to make room for the second, a `NoOp` that confirms no strict query of the
-    /// home, in the term of both (TESSERA v1.6 §2.3 L948 'Within two entries': "Where no other
+    /// home, in the term of both (TESSERA v1.6 §2.3 L954 'Within two entries': "Where no other
     /// work waits, an observation follows an observation, and the leader makes no entry between
-    /// them to make room for it"; §7.2 L2275).
+    /// them to make room for it"; §7.2 L2282).
     Publication,
     /// Version 3 (TM5's slice 5e2): `NotYetPublished` or `ObjectGone` naming another home that
     /// rests on no observation of publication there as §1.2 rule 5 requires: the position named is
@@ -203,7 +203,7 @@ pub enum Check {
     /// the OID, or naming the turn's own home for an OID of a range that the history shows
     /// reserved to another home before the key's first delivery that could run it.
     Range,
-    /// Version 5 (TM5's slice 5q; TESSERA v1.6 §1.3 L567, §2.1 L905 and L907, Appendix A L3268):
+    /// Version 5 (TM5's slice 5q; TESSERA v1.6 §1.3 L571, §2.1 L911 and L913, Appendix A L3282):
     /// a completion's dependency set that is not one: an object named twice or out of the
     /// format's order, past the bound, not a published object of the home before the completion,
     /// without an object the completion changed, or without one that its operation reads or
@@ -274,7 +274,7 @@ impl fmt::Display for Finding {
 }
 
 /// The oracle's verdict: the history is accepted when nothing is rejected. Notes report what is
-/// legal and worth saying, such as a sender that reused an attempt ID (L2131).
+/// legal and worth saying, such as a sender that reused an attempt ID (L2138).
 #[derive(Clone, Debug, Default)]
 pub struct Verdict {
     pub rejections: Vec<Finding>,
@@ -1402,10 +1402,10 @@ fn record_type(r: &Record) -> &'static str {
 }
 
 /// Whether an entry takes its home's slot of serialized admission (§1.2), and so is one of the
-/// home's state-dependent entries that §2.3 counts for observations of publication (L948: "The
+/// home's state-dependent entries that §2.3 counts for observations of publication (L954: "The
 /// entries counted are the home's state-dependent entries, those that take its slot of serialized
 /// admission"): a completion, a strict observation of every kind, a `NoOp` and a session's close,
-/// as the format's version 3 lists them. A compaction, a tick (L948: "Ticks are not counted"), an
+/// as the format's version 3 lists them. A compaction, a tick (L954: "Ticks are not counted"), an
 /// allocation block, a checkpoint's control, a retirement, a reservation and a home's creation do
 /// not take it.
 fn takes_the_slot(r: &Record) -> bool {
@@ -1424,7 +1424,7 @@ fn declares_nothing(b: &Binding) -> bool {
 }
 
 /// Among a home's entries that take its slot: its last observation of publication, where only
-/// `NoOp`s followed it, with those `NoOp`s, each with its `seq` (§2.3 L948).
+/// `NoOp`s followed it, with those `NoOp`s, each with its `seq` (§2.3 L954).
 type Since<'h> = (&'h Entry, Vec<(u64, &'h Entry)>);
 
 /// The state, for a finding.
@@ -1515,7 +1515,7 @@ const INCLUSION_LAG_MICROS: u64 = 3_600_000_000;
 /// Appendix A: up to 256 records per control entry.
 const CONTROL_RECORDS: usize = 256;
 
-/// Appendix A L3268: a dependency set of at most 10,000 objects. The header does not carry it, and
+/// Appendix A L3282: a dependency set of at most 10,000 objects. The header does not carry it, and
 /// the format's version 5 names this bound ("a dependency set past its bound of 10,000 objects").
 const DEPENDENCY_SET: usize = 10_000;
 
@@ -1618,7 +1618,7 @@ struct Oracle<'h> {
     oid_ranges_from: Vec<u64>,
     /// Version 3: the home's observations of publication in a row among the entries of its slot,
     /// in one term: the first's revision, the second's, their term, and the second's `seq` (§2.3
-    /// L948).
+    /// L954).
     in_a_row: Vec<(u64, u64, u64, u64)>,
     status_obs: HashMap<Key, Vec<u64>>,
     read_obs: HashMap<u64, (QueryRef, Value)>,
@@ -1635,7 +1635,7 @@ struct Oracle<'h> {
     learned: Vec<(NodeKey, Oid, u64)>,
     /// Version 5: each object's version that the last completion naming it among its dependencies
     /// read, with that completion's revision, until a completion changes the object (TESSERA v1.6
-    /// §2.1 L905, L907).
+    /// §2.1 L911, L913).
     versions_read: HashMap<Oid, ([u8; 16], u64)>,
     /// The stale answers' recovery lineages, with each reply's `seq`.
     lineages: Vec<(u64, u64)>,
@@ -1714,7 +1714,7 @@ impl<'h> Oracle<'h> {
         if matches!(hd.initial, Initial::Unknown) {
             let msg = format!(
                 "the operation specification {:?} is not one the checker knows (stock-1, shop-1, \
-                 shop-2): it cannot compute the results again (§7.2, L2114)",
+                 shop-2): it cannot compute the results again (§7.2, L2121)",
                 hd.operations
             );
             self.reject(Check::Unsupported, None, msg);
@@ -1821,7 +1821,7 @@ impl<'h> Oracle<'h> {
         for (seq, msg) in wrong {
             self.reject(Check::Delivery, Some(seq), msg);
         }
-        // A sender that reused an attempt ID for two deliveries of one key (L2131, L2177): the
+        // A sender that reused an attempt ID for two deliveries of one key (L2138, L2184): the
         // sender's fault, not the home's.
         let mut by_attempt: HashMap<(&Key, &str), Vec<&Delivery>> = HashMap::new();
         for d in &self.deliveries {
@@ -1878,7 +1878,7 @@ impl<'h> Oracle<'h> {
     /// Spent at a position (§1.1.1), from the committed prefix through it alone: published at or
     /// below it, or in an allocation block committed at or below it in a term earlier than the
     /// term of the entry at the position. Abandoned incarnations do not appear in the format;
-    /// nothing of a leader's allocation is used (L2061, L2132). `None` where the position is
+    /// nothing of a leader's allocation is used (L2068, L2139). `None` where the position is
     /// outside the log. From version 3 a block holds the OIDs of the home's own ranges alone,
     /// those whose upper half names the home (the format's 'Several homes'): an OID of another
     /// home's range, or of none, is in no block of this home whatever its serial.
@@ -1961,7 +1961,7 @@ impl<'h> Oracle<'h> {
         let mut created: Option<u64> = None;
         // Among the home's entries that take its slot of serialized admission: its last
         // observation of publication, where only NoOps followed it, with those NoOps and their
-        // `seq` (§2.3 L948).
+        // `seq` (§2.3 L954).
         let mut since_publication: Option<Since<'h>> = None;
         let log = self.log.clone();
         for (raw, e) in log {
@@ -2107,9 +2107,9 @@ impl<'h> Oracle<'h> {
                 Record::StrictObservation(Observation::Read { query, result }) => {
                     self.read_obs.insert(r, (query.clone(), result.clone()));
                 }
-                // Version 3: an observation of publication records its revision alone (§2.1 L903)
+                // Version 3: an observation of publication records its revision alone (§2.1 L909)
                 // and changes no state. Its answers, read from the state at its revision and the
-                // committed prefix through it (§2.3 L950, §1.1.1 'Spent OIDs'), go to the homes
+                // committed prefix through it (§2.3 L956, §1.1.1 'Spent OIDs'), go to the homes
                 // that asked and are in no entry and no reply of this home, so no response of the
                 // home is placed at it.
                 Record::StrictObservation(Observation::Publication) => {}
@@ -2198,7 +2198,7 @@ impl<'h> Oracle<'h> {
 
     /// Version 3, for an entry of the home that takes its slot of serialized admission (a
     /// completion, a strict observation of any kind, a `NoOp`, a session's close: the format's
-    /// list). TESSERA v1.6 §2.3 L948 'Within two entries': the leader's next state-dependent entry,
+    /// list). TESSERA v1.6 §2.3 L954 'Within two entries': the leader's next state-dependent entry,
     /// while it holds a request, is an observation of publication "unless its preceding
     /// state-dependent entry was one and other work waits for the slot: a ready attempt, or a
     /// transition of the home's own control work, which then goes first. Where no other work
@@ -2212,7 +2212,7 @@ impl<'h> Oracle<'h> {
     /// proposed where a failing query's observation would stand (§2.3 'A failure is ordered as a
     /// result is'), and none could answer a query invoked after it was seen committed; with
     /// batches (`maxBatch` above 1) one may confirm the members of a batch, and nothing is
-    /// checked. Ticks and the entries of other homes are not counted (L948). Returns what follows
+    /// checked. Ticks and the entries of other homes are not counted (L954). Returns what follows
     /// for the next entry of the slot.
     fn within_two_entries(
         &mut self,
@@ -2240,10 +2240,10 @@ impl<'h> Oracle<'h> {
                                  strict query of the home (none was invoked before it that it \
                                  could answer, §2.3 'A failure is ordered as a result is'): an \
                                  entry made to make room for the second observation, which the \
-                                 leader does not make (§2.3 L948 'Within two entries': \"Where \
+                                 leader does not make (§2.3 L954 'Within two entries': \"Where \
                                  no other work waits, an observation follows an observation, and \
                                  the leader makes no entry between them to make room for it\"; \
-                                 §7.2 L2275)",
+                                 §7.2 L2282)",
                                 self.h.header.home, n.revision, first.revision, e.revision, e.term
                             );
                             self.reject(Check::Publication, Some(nseq), msg);
@@ -2281,7 +2281,7 @@ impl<'h> Oracle<'h> {
     }
 
     /// Version 3: two observations of publication of the home in a row, in one term (TESSERA
-    /// v1.6 §2.3 L948; §7.2 L2274), while a ready attempt of the home waited for the slot, which
+    /// v1.6 §2.3 L954; §7.2 L2281), while a ready attempt of the home waited for the slot, which
     /// would then have gone first. The leader chose the second once the first was committed and
     /// applied (§1.2 'Serialized admission': "The next entry waits until its predecessor is
     /// committed and applied"), so after the evaluation of every entry of the group's log before
@@ -2344,7 +2344,7 @@ impl<'h> Oracle<'h> {
                          delivery of key {known} (seq {bound}), which a completion at or before \
                          revision {p1} answered: unless its delivery reached the leader later \
                          than that one, its attempt was ready when the leader chose the second \
-                         observation, and went first (TESSERA v1.6 §2.3 L948 'Within two \
+                         observation, and went first (TESSERA v1.6 §2.3 L954 'Within two \
                          entries'). The format shows no delivery's arrival."
                     ),
                 ));
@@ -2416,7 +2416,7 @@ impl<'h> Oracle<'h> {
                      completion, at index {idx}, precedes the first observation (index {i1}), \
                      and the leader chose the second only once the first was committed and \
                      applied (§1.2 'Serialized admission'); key {k2} was decided only after the \
-                     second. A ready attempt goes first (TESSERA v1.6 §2.3 L948 'Within two \
+                     second. A ready attempt goes first (TESSERA v1.6 §2.3 L954 'Within two \
                      entries': the next entry is an observation \"unless its preceding \
                      state-dependent entry was one and other work waits for the slot\")",
                     d2.seq, d1.key, d1.home, d1.seq, d2.caller, d2.connection, d1.key
@@ -3071,7 +3071,7 @@ impl<'h> Oracle<'h> {
     }
 
     /// The format's name of an entry's type in this history: version 5 types an observation of
-    /// publication `publicationObservation` (TESSERA v1.6 L900).
+    /// publication `publicationObservation` (TESSERA v1.6 L906).
     fn type_name(&self, r: &Record) -> &'static str {
         match r {
             Record::StrictObservation(Observation::Publication) if self.h.header.version >= 5 => {
@@ -3082,13 +3082,13 @@ impl<'h> Oracle<'h> {
     }
 
     /// Version 5 (TM5's slice 5q): a completion's dependency set, its `dependencies` (TESSERA
-    /// v1.6 §1.3 L567: "each published object of the turn's own home that it read, tested, or
+    /// v1.6 §1.3 L571: "each published object of the turn's own home that it read, tested, or
     /// stored into, counted once, which its entry records with the version that it read"; §2.1
-    /// L905: a mutation completion records its dependencies, which are its dependency set,
-    /// expected versions and changes; L568: a rejection bears them as a commit does). Checked:
+    /// L911: a mutation completion records its dependencies, which are its dependency set,
+    /// expected versions and changes; L572: a rejection bears them as a commit does). Checked:
     ///
     /// - each object once, in the order of the OIDs' bytes (the format), and no more than
-    ///   Appendix A's 10,000 objects (L3268; a turn past it is refused, nothing recorded);
+    ///   Appendix A's 10,000 objects (L3282; a turn past it is refused, nothing recorded);
     /// - each a published object of the home in the state the evaluation read, the prefix before
     ///   the completion's revision: not one the completion publishes, nor an object of another
     ///   home ("An object staged from another home is not in it"), nor an OID under which nothing
@@ -3096,7 +3096,7 @@ impl<'h> Oracle<'h> {
     /// - every object of `changed` among them, since the evaluation stored into it;
     /// - its version the one the home's prefix gave the object: the version an earlier completion
     ///   read of it, where no completion between them (the earlier one included) changed it
-    ///   (§2.1 L907: an unexpected version mismatch is a consistency fault). The format records
+    ///   (§2.1 L913: an unexpected version mismatch is a consistency fault). The format records
     ///   no version at a publication, so a first read is not compared;
     /// - what the operation specification reads or tests, where the receiver is the home's root:
     ///   a published object of the home in every outcome of a request that reads the home's own
@@ -3121,7 +3121,7 @@ impl<'h> Oracle<'h> {
             if w[0].oid == w[1].oid {
                 findings.push(format!(
                     "the dependencies of key {key} at revision {r} name {} twice: the dependency \
-                     set counts each object once (§1.3 L567; the format)",
+                     set counts each object once (§1.3 L571; the format)",
                     w[1].oid
                 ));
             } else if w[0].oid > w[1].oid {
@@ -3135,7 +3135,7 @@ impl<'h> Oracle<'h> {
         if deps.len() > DEPENDENCY_SET {
             findings.push(format!(
                 "key {key} at revision {r} records a dependency set of {} objects, past \
-                 Appendix A's bound of {DEPENDENCY_SET} (L3268): the turn is refused with \
+                 Appendix A's bound of {DEPENDENCY_SET} (L3282): the turn is refused with \
                  LimitExceeded(dependencySet) and nothing is recorded (§1.3)",
                 deps.len()
             ));
@@ -3152,25 +3152,25 @@ impl<'h> Oracle<'h> {
                 .filter(|h| *h != home);
             let why = if c.published.contains(&x) {
                 "an object the completion publishes: what the evaluation published is not in its \
-                 dependency set (the format; §1.3 L567: a published object that it read, tested \
+                 dependency set (the format; §1.3 L571: a published object that it read, tested \
                  or stored into)"
                     .to_string()
             } else if let Some(other) = self.foreign.get(&x).copied().or(other_range) {
                 format!(
                     "an object of home {other}: the dependency set holds objects of the turn's own \
-                     home, and \"an object staged from another home is not in it\" (§1.3 L567)"
+                     home, and \"an object staged from another home is not in it\" (§1.3 L571)"
                 )
             } else if let Some(p) = self.published.get(&x) {
                 format!(
                     "published at revision {p} of the home, after the state the evaluation read \
                      (through revision {}): the dependency set holds published objects (§1.3 \
-                     L567)",
+                     L571)",
                     r - 1
                 )
             } else {
                 format!(
                     "nothing is published under it at the home through revision {}: the \
-                     dependency set holds published objects of the home (§1.3 L567)",
+                     dependency set holds published objects of the home (§1.3 L571)",
                     r - 1
                 )
             };
@@ -3183,7 +3183,7 @@ impl<'h> Oracle<'h> {
                 findings.push(format!(
                     "key {key} at revision {r} changes {x}, which its dependencies do not name: \
                      an object that the evaluation stored into is in its dependency set, with \
-                     the version it read (§1.3 L567, §2.1 L905; the format: \"Every object of \
+                     the version it read (§1.3 L571, §2.1 L911; the format: \"Every object of \
                      changed is in it\")"
                 ));
             }
@@ -3196,7 +3196,7 @@ impl<'h> Oracle<'h> {
                     "dependency {} of key {key} at revision {r} names version {}; the completion \
                      at revision {at} read version {} of it, and no completion between them \
                      changed it: the version of an object is the one the home's prefix gave it \
-                     (the format; §2.1 L905, L907: an unexpected version mismatch is a \
+                     (the format; §2.1 L911, L913: an unexpected version mismatch is a \
                      consistency fault)",
                     d.oid,
                     hex(&d.version),
@@ -3214,7 +3214,7 @@ impl<'h> Oracle<'h> {
         {
             findings.push(format!(
                 "key {key} at revision {r} records no dependency; {}'s {} {what}, held by a \
-                 published object of the home's own, which is in the dependency set (§1.3 L567)",
+                 published object of the home's own, which is in the dependency set (§1.3 L571)",
                 self.h.header.operations, c.binding.selector
             ));
         }
@@ -3223,7 +3223,7 @@ impl<'h> Oracle<'h> {
                 findings.push(format!(
                     "key {key} at revision {r}: {}'s {} {what} {x}, a published object of the \
                      home's own at the serialization point, which its dependencies do not name \
-                     (§1.3 L567: each published object of the turn's own home that it read, \
+                     (§1.3 L571: each published object of the turn's own home that it read, \
                      tested or stored into)",
                     self.h.header.operations, c.binding.selector
                 ));
@@ -3286,7 +3286,7 @@ impl<'h> Oracle<'h> {
     }
 
     /// `NotYetPublished` or `ObjectGone` recorded for a receiver the prefix shows published, if it
-    /// is: reported as a fact the committed prefix contradicts (§1.1.1, L2132).
+    /// is: reported as a fact the committed prefix contradicts (§1.1.1, L2139).
     fn unpublished_where_published(
         &mut self,
         s: Option<u64>,
@@ -3306,7 +3306,7 @@ impl<'h> Oracle<'h> {
             "ObjectGone"
         };
         let msg = format!(
-            "{name} for the receiver {}, which the prefix shows published at revision {} (§1.1.1, L2132)",
+            "{name} for the receiver {}, which the prefix shows published at revision {} (§1.1.1, L2139)",
             binding.receiver,
             self.published
                 .get(&binding.receiver)
@@ -3760,7 +3760,7 @@ impl<'h> Oracle<'h> {
     /// is wrong, if it is: its detail names the OID qualified by the timeline, the home, and the
     /// position of the fact, which is the home's state at the serialization point (§1.2, rule 5),
     /// the revision before the entry or the entry's own; the prefix through that position decides
-    /// spent (§1.1.1, L2132). From version 3 an OID of no range that the state there holds is in
+    /// spent (§1.1.1, L2139). From version 3 an OID of no range that the state there holds is in
     /// none of the home's blocks, so it is `NotYetPublished`, and it is not of a range that the
     /// history shows reserved to another home before `start`, the first invocation of a delivery
     /// that could run the key (TESSERA v1.6 §1.2 rule 5 'An OID that no home holds';
@@ -4021,8 +4021,8 @@ impl<'h> Oracle<'h> {
     /// that could have run the key was invoked (at `start`: its request is sent after the
     /// attempt's staging began); nothing is published under `x` in `B`'s state through `p`; and
     /// the reason is 11 exactly where the prefix of `B` through `p` shows `x` spent (§1.1.1,
-    /// L2132). An OID spent there is never published at `B` afterwards (§1.1.1 'Spent OIDs',
-    /// L2250).
+    /// L2139). An OID spent there is never published at `B` afterwards (§1.1.1 'Spent OIDs',
+    /// L2257).
     #[allow(clippy::too_many_arguments)]
     fn foreign_claim(
         &self,
@@ -4181,7 +4181,7 @@ impl<'h> Oracle<'h> {
                 let msg = format!(
                     "{what}: {name} for OID {x}, which home {home} published at revision {q}, at \
                      or before the observation's revision {p}, where the rejection says nothing \
-                     is published (§1.1.1, L2132)"
+                     is published (§1.1.1, L2139)"
                 );
                 out.push((Check::Spent, None, msg));
                 return out;
@@ -4199,7 +4199,7 @@ impl<'h> Oracle<'h> {
             let msg = format!(
                 "{what}: {name} for OID {x}, under which nothing is published at home {home} \
                  through revision {p}; the prefix through it {why} term {}, the term of the \
-                 observation (§1.1.1 'Spent OIDs', L2132)",
+                 observation (§1.1.1 'Spent OIDs', L2139)",
                 at.term
             );
             out.push((Check::Spent, None, msg));
@@ -4208,7 +4208,7 @@ impl<'h> Oracle<'h> {
             let msg = format!(
                 "OID {x}, which {what} found spent at home {home} at revision {p}, published there \
                  at revision {q}: if nothing is published under an OID at a position where it is \
-                 spent, nothing ever will be (§1.1.1 'Spent OIDs'; §7.2 L2250)"
+                 spent, nothing ever will be (§1.1.1 'Spent OIDs'; §7.2 L2257)"
             );
             out.push((Check::NeverPublished, Some(pseq), msg));
         }
@@ -4463,8 +4463,8 @@ impl<'h> Oracle<'h> {
                                 let msg = format!(
                                     "NotAdmitted({reason}) at a home whose whole log publishes \
                                      {objects} object(s): a dependency set holds published \
-                                     objects of the turn's own home (§1.3 L567), so none here \
-                                     passes Appendix A's bound of {DEPENDENCY_SET} (L3268), and a \
+                                     objects of the turn's own home (§1.3 L571), so none here \
+                                     passes Appendix A's bound of {DEPENDENCY_SET} (L3282), and a \
                                      request is refused with LimitExceeded naming a bound it \
                                      passes (§2.5, row 1)"
                                 );
@@ -5297,7 +5297,7 @@ impl<'h> Oracle<'h> {
             let msg = if requests_with_binding > 0 {
                 format!(
                     "every delivery of key {key} presenting its binding was refused, and the key is recorded at revision \
-                     {crev} (§1.4, rule 6; §7.2, L2131)"
+                     {crev} (§1.4, rule 6; §7.2, L2138)"
                 )
             } else if lookups > 0 {
                 format!(

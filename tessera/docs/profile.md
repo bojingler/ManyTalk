@@ -27,7 +27,7 @@ version 3 published changes.
 
 ## What version 3 changes
 
-Version 3 enables the dependency set (TESSERA v1.6 §1.3 L567, §2.1 L905; slice 5q): a turn's
+Version 3 enables the dependency set (TESSERA v1.6 §1.3 L571, §2.1 L911; slice 5q): a turn's
 dependency set is each published object of its own home that it read, tested or stored into,
 once, which its entry records with the version it read, and the dependency charge counts it,
 where version 2 counted the dependencies its binding declared. The row `Dependency set` (10,000
@@ -168,7 +168,7 @@ record is ADR-T01 (its section G, and the notes of each milestone).
    column, through a pause and a charge of the step limit (T47). Until the security layer,
    reflection on the home's own activations can find the turn's key and lift its limit
    (ADR-019 B.12's known limit).
-4. **Dependencies.** Since version 3 a turn's dependency set (§1.3 L567) is the own home's
+4. **Dependencies.** Since version 3 a turn's dependency set (§1.3 L571) is the own home's
    published objects whose contents its evaluation read, as the kernel records them
    (`Transaction recordReads`, `readObjects`; hood item H14), or that it stored into
    (`Transaction writtenObjects`, H2), each once, with the version it read; a storage array
@@ -257,36 +257,36 @@ staged-byte bound, the staging places and the staging deadline of a home's confi
 profile's 10 s scaled by a tenth, with §7.2's reply times of 4 s and 2 s scaled alike to 0.4 s and
 0.2 s, a supplier slower than the deadline at 2 s, and an attempt queue of nine positions;
 `TesseraProbeTest`: a deadline of 1 s and an attempt queue of nine positions;
-`TesseraObservationLoadTest`, §7.2 L2273 and L2274: the loaded home's attempt queue of nine
+`TesseraObservationLoadTest`, §7.2 L2280 and L2281: the loaded home's attempt queue of nine
 positions and its tick interval of 128 ms at a rate bound of 101/100, the staging homes' deadline of
 100 ms, so that ten deadlines are a second, a restock every four ticks as the load, ten keys in
-L2273, and 24 keys from each of two homes in L2274 in place of a thousand;
-`TesseraObservationRoundsTest`, §7.2 L2276–L2279: the staging home's attempt queue of 24 positions
+L2280, and 24 keys from each of two homes in L2281 in place of a thousand;
+`TesseraObservationRoundsTest`, §7.2 L2283–L2286: the staging home's attempt queue of 24 positions
 in place of 1,024 and `k` of 6 in place of 478 (`withObservationOids:`), so that the large binding
 declares six OIDs in place of the 370 the binding bound holds, its deadline 250 ms, the object's
-home's followers acknowledging 300 ms late, and 24 new attempts taking freed positions in L2279;
-`TesseraFetchWindowTest`, §1.2 rule 6 and §7.2 L2280: a deadline of 1 s, a staged-byte bound of
-16 KiB where a blob of 6 or 9 KiB must not fit a share, and in L2280 `k` of 40 with a large binding
-of 40 OIDs, more than the fetch window of 16, which is not scaled, and in L2198 a bound that holds
+home's followers acknowledging 300 ms late, and 24 new attempts taking freed positions in L2286;
+`TesseraFetchWindowTest`, §1.2 rule 6 and §7.2 L2287: a deadline of 1 s, a staged-byte bound of
+16 KiB where a blob of 6 or 9 KiB must not fit a share, and in L2287 `k` of 40 with a large binding
+of 40 OIDs, more than the fetch window of 16, which is not scaled, and in L2205 a bound that holds
 the closure's count and one fact charge but one byte; `TesseraMoreThanARequestTest`,
-§7.2 L2286, at the gate staging scale with `k` of 40 in place of 478 (`withObservationOids:`), so
+§7.2 L2293, at the gate staging scale with `k` of 40 in place of 478 (`withObservationOids:`), so
 that 60 objects in place of 600 are more than a request holds, an attempt ahead of the key whose
 binding declares 30 OIDs, three quarters of a request as 360 are of 478, and the profile's staging
 deadline of 10 s in place of the 1 s of the cases beside it, so that the key's one pass outlasts
 the holds of B's observations and up to four requests; at the profile's `k` its runs passed in the
 live image but not within the reference executor's step budget; `TesseraFurtherWaitTest`, §7.2
-L2281, L2283 and L2288, at the gate staging scale with the profile's staging deadline of 10 s;
-`TesseraChainBehindALaggingReplicaTest`, §7.2 L2285: a deadline of 1 s, the profile's 10 s scaled
+L2288, L2290 and L2295, at the gate staging scale with the profile's staging deadline of 10 s;
+`TesseraChainBehindALaggingReplicaTest`, §7.2 L2292: a deadline of 1 s, the profile's 10 s scaled
 by a tenth, and the followers of the chain's first home acknowledging 2.5 s late, so that its
-entries are slower than the deadline; `TesseraCacheTest`, §7.2 L2195, L2196, L2221, L2242 and L2297:
+entries are slower than the deadline; `TesseraCacheTest`, §7.2 L2202, L2203, L2228, L2249 and L2304:
 a deadline of 1 s and a cache of 3 MiB, the profile's 12 MiB at the gate staging scale).
 One configuration
 goes beyond `P0-default-22`'s one group (T50): `TesseraSeveralGroupsTest`'s simulated world hosts
 two groups of three voters on the same three machines, so that a supplier's group can be down while
 the staging home's is not; its second group's voters hold no leases, since the identity authority's
-genesis names one group. The default profile's one group runs those cases too, as v1.6's L2112
-makes them: `TesseraFailingHomeTest` holds back the observations of B alone (L2266, L2269), and
-`TesseraStagingTimeTest` and `TesseraProbeTest` silence B's suppliers alone (L2232, L2236–L2241).
+genesis names one group. The default profile's one group runs those cases too, as v1.6's L2119
+makes them: `TesseraFailingHomeTest` holds back the observations of B alone (L2273, L2276), and
+`TesseraStagingTimeTest` and `TesseraProbeTest` silence B's suppliers alone (L2239, L2243–L2248).
 Across processes, `staging_across_homes` (TM5's slice 5i3) runs two homes of one group at the
 profile's staging values, under leases of 20 s.
 `TesseraLookedUpRangeTest` scales ranges and blocks as `TesseraFurtherRangeTest` does.
