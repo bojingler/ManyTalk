@@ -28,7 +28,9 @@ the slot accessors basicAt:, basicAt:put:, basicSize and basicResize: (the remot
 as instVarAt:'s), = and copy among them — goes to the stand-in's class as remoteForward: aSelector
 arguments: anArray to: aStandIn (RemoteObject class), with no Message and no doesNotUnderstand:.
 Inlined control (ifTrue: and its kin with literal blocks) never sends, so a remote Boolean is
-resolved first."
+resolved first. Since main's slice WS-K90 ifNil:, ifNotNil: and their two-argument forms with
+literal blocks are inlined too, an identity test with nil, which a stand-in never is: my three
+answer as that test does and run for a block held in a variable and for perform:."
 Class {
 	#name : #RemoteStandIn,
 	#superclass : #RemoteObject,
@@ -180,16 +182,19 @@ RemoteStandIn >> notNil [
 
 { #category : #testing }
 RemoteStandIn >> ifNil: aBlock [
+	"As the inlined identity test with nil answers (main's slice WS-K90): a stand-in is not nil."
 	^ self
 ]
 
 { #category : #testing }
 RemoteStandIn >> ifNotNil: aBlock [
+	"As the inlined identity test with nil answers (main's slice WS-K90): a stand-in is not nil."
 	^ aBlock cull: self
 ]
 
 { #category : #testing }
 RemoteStandIn >> ifNil: nilBlock ifNotNil: notNilBlock [
+	"As the inlined identity test with nil answers (main's slice WS-K90): a stand-in is not nil."
 	^ notNilBlock cull: self
 ]
 

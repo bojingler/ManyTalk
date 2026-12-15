@@ -27,9 +27,10 @@
 //! **The block's index.** The blocks of a method are counted from 1 in one order: depth first,
 //! each code's literal frame in literal order, a block before the blocks nested in it — the order
 //! `CompiledMethod >> disassembly` lists them and `CompiledMethod >> blocks` answers them. A
-//! literal block of an inlined form (`ifTrue:`, a binding block, a loop body) is no block: it
-//! compiled to control flow. The compiler never shares a block literal between two slots
-//! (`mt_compiler::codegen`'s `literal_index`), so every block has one index.
+//! literal block of an inlined form (`ifTrue:`, since main's slice WS-K90 `ifNil:` and its kin, a
+//! binding block, a loop body) is no block: it compiled to control flow. The compiler never shares
+//! a block literal between two slots (`mt_compiler::codegen`'s `literal_index`), so every block has
+//! one index.
 //!
 //! **Rebuilding.** [`method_clean_block_at_copying`] makes a closure of a clean block over a
 //! fresh environment holding the given values: one synthetic `Context` per scope level the

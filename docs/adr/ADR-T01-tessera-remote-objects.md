@@ -293,7 +293,11 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    inspector asks, `oid`, `timeline`, `home`, `isRemote`. **Everything else is forwarded**, whatever
    `Object` or `RemoteObject` define or come to define: a stand-in inherits nothing. Inlined
    control (`ifTrue:` and kin with literal blocks) never sends, so a remote Boolean is resolved
-   first. *Amended 2026-12-08 (the merge of main 8fba2299, WS-L1a's `deepCopy`; D174 (3), which
+   first. *Amended 2026-12-15 (the merge of main's batch AX, D189's slice WS-K90):* `ifNil:`,
+   `ifNotNil:` and their two-argument forms with literal blocks are inlined too, an identity test
+   with nil; the protocol's own three answer as that test does, a stand-in never being nil, and
+   run only for a block held in a variable or under `perform:`. *Amended 2026-12-08 (the merge of
+   main 8fba2299, WS-L1a's `deepCopy`; D174 (3), which
    names `RemoteStandIn` among the protocol objects a deep copy answers as themselves):* the
    protocol also answers `deepCopy` and `deepCopyIn:` with the stand-in itself, so that a deep copy
    shares a stand-in, as the receiver and as a referent, and sends nothing to the home (an unrouted
