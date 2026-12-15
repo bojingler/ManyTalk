@@ -118,8 +118,8 @@ a log or a history knows them.
 - **An entry** (`TesseraLogEntry`) is seven fields: group, term, index, home, type, payload,
   checksum. The types are §2.1's eighteen, then the port's: 19 AllocationBlock, 20
   AuthorityRecord, 21 RangeReservation.
-- **The identity authority's journal** (`TesseraAuthority`), records 80 to 89: AGEN, AHOM, AINC,
-  ARNG, ASES, ACLS, AGRT, ACLK, ALIF, ARSZ.
+- **The identity authority's journal** (`TesseraAuthority`), records 80 to 90: AGEN, AHOM, AINC,
+  ARNG, ASES, ACLS, AGRT, ACLK, ALIF, ARSZ, ABND (the bound on open sessions, TM6's slice 6b).
 - **The wires between processes** (`TesseraWire`, `TesseraPeerWire`, `TesseraAuthorityWire`): a
   caller's deliveries and a home's answers, the voters' messages, and a node's requests to the
   identity authority, each a frame of its length, the payload and `C`.

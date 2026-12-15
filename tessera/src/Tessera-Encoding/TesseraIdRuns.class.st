@@ -1,9 +1,9 @@
-"I am a set of IDs - session IDs, at first - kept as runs (TM6's slice 6a; TESSERA v1.6 §1.5, 'Monotonic IDs, retired ranges, and horizons': coverage, the closures a range makes and the retired ranges join what touches, and a range may hold 100,000 sessions a home never saw). My runs are sorted, disjoint and never touching, each { low. high } with low <= high, read-only; I am immutable, and two of me with the same runs are =. union:, difference: and intersection: answer new sets, walking the sorted runs once; includes: is a binary search; size counts the IDs. My canonical form (tce) is [[low, high], ...] in order, as the home's records and checkpoint carry it."
+"I am a set of IDs - session IDs, at first - kept as runs (TM6's slice 6a; TESSERA v1.6 §1.5, 'Monotonic IDs, retired ranges, and horizons': coverage, the closures a range makes and the retired ranges join what touches, and a range may hold 100,000 sessions a home never saw). My runs are sorted, disjoint and never touching, each { low. high } with low <= high, read-only; I am immutable, and two of me with the same runs are =. union:, difference: and intersection: answer new sets, walking the sorted runs once; includes: is a binary search; size counts the IDs. My canonical form (tce) is [[low, high], ...] in order, as the home's records and checkpoint carry it. I live in Tessera-Encoding, beside the other values every package shares, since the identity authority keeps the sessions closed at the authority as runs too (TM6's slice 6b)."
 Class {
 	#name : #TesseraIdRuns,
 	#superclass : #IdentityObject,
 	#instVars : [ 'runs' ],
-	#category : 'Tessera-Homes'
+	#category : 'Tessera-Encoding'
 }
 
 { #category : #'instance creation' }

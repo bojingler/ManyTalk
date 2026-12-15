@@ -22,6 +22,12 @@ administrator's decisions T61 to T64; ROADMAP.md).
   digest; the same certification again changes nothing, and a session closed before keeps its
   closure. The identity authority certifies a range of closed sessions and refuses one that holds an
   open session or an ID not issued. This builds the coverage of one session that v1.6 puts in 0a.
+- **The identity authority certifies ranges** (slice 6b; §1.5, L811, L812): it keeps its closed
+  sessions as runs, closes every session whose lifetime has ended before it answers any act, issues
+  no session while 100,000 are open (`LimitExceeded(openSessions)`, a count the suites scale),
+  certifies a range only of closed sessions, and answers the runs closed at or above an ID, each its
+  own type-3 statement; its wire carries a close at the authority and a request for those runs. A
+  close of a session already closed is answered with its certification, whoever asks.
 
 ## Since TM5
 

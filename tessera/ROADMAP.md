@@ -163,7 +163,7 @@ without a scaling clause scaled in the suites with one run at the profile's coun
 - **6a** runs and certified coverage (done 2026-12-15: `TesseraIdRuns`, RSC, the coverage of one
   session that v1.6 puts in 0a; the authority certifies a range of closed sessions).
 - **6b** the authority's open and closed runs, expiry as its clock advances, its bound on open
-  sessions, the wire's records for a close and a certification.
+  sessions, the wire's records for a close and a certification (done 2026-12-15).
 - **6c** a home asks the authority for certifications (at its interval, past its count, at a new
   leader's readiness).
 - **6d** retired ranges, the horizon and pins; the session-retirement records and their bound.

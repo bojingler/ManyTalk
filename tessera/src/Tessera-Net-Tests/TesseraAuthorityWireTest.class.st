@@ -116,3 +116,30 @@ TesseraAuthorityWireTest >> testALookupCrossesTheWire [
 	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 9. 2. 17. { { oid. 2 } }. #[1] }) ] raise: TesseraFrameError.
 	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 9. 2. 17. { { oid. { 2. 9. 3 } } }. #[1] }) ] raise: TesseraFrameError
 ]
+
+{ #category : #tests }
+TesseraAuthorityWireTest >> testACloseAndTheClosedRunsCrossTheWire [
+	"Records 3 and 4 (TM6's slice 6b): a close at the authority [3, caller, session] answered [3, statement], and a request for the runs closed there [4, low, limit] answered [4, statements, more]; read-only at every level, and their malformed forms refused."
+	| var request var answer |
+	request := TesseraAuthorityWire requestFrom: (TesseraAuthorityWire closeRequest: 'alice' session: 1004).
+	self assert: request first equals: #close:.
+	self assert: (request at: 2) first equals: { 'alice' utf8Encoded. 1004 }.
+	self assert: (self isDeeplyReadOnly: request).
+	request := TesseraAuthorityWire requestFrom: (TesseraAuthorityWire runsRequest: 1001 limit: 64).
+	self assert: request first equals: #runs:.
+	self assert: (request at: 2) first equals: #(1001 64).
+	self assert: (self isDeeplyReadOnly: request).
+	answer := TesseraAuthorityWire answerFrom: (TesseraAuthorityWire closedBytes: #[3 3]).
+	self assert: answer equals: { #closed. #[3 3] }.
+	answer := TesseraAuthorityWire answerFrom: (TesseraAuthorityWire runsBytes: { #[1]. #[2] } more: true).
+	self assert: answer first equals: #runs.
+	self assert: (answer at: 2) equals: { #[1]. #[2] }.
+	self assert: (answer at: 3).
+	self assert: (self isDeeplyReadOnly: answer).
+	self deny: ((TesseraAuthorityWire answerFrom: (TesseraAuthorityWire runsBytes: #() more: false)) at: 3).
+	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: { 3. #[1]. #[1] }) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: { 4. 1001 }) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 4. { 5 }. true }) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 4. #(). 1 }) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 3. 7 }) ] raise: TesseraFrameError
+]

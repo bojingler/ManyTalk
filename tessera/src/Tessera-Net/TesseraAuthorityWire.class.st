@@ -1,4 +1,4 @@
-"I am the wire form of what a node says to the identity authority's process and what it answers (TM4's slice 4f4; Phase 0's single authority, §6.4.1, reached across processes), class side only: canonical encodings (TCE-1) of the port's own arrays, each a frame's payload (TesseraFrames). A request is [1] for the deployment's facts, [2, caller] for a session issued to a caller (its name's UTF-8 bytes), [5, holder, group, request] for a voter's lease (§6.4.3; holder a machine ID, request its 16-byte request ID), or [8, home, incarnation, kind, number] for a further range of a home's reservations by its number (kind 1 OIDs, 2 effect IDs; TM4's slice 4f5, §1.1.1). An answer is [1, deployment, timeline, home, [oidLow, oidHigh], [effectLow, effectHigh], credential, floor, groupNumber, servingEpoch, machines, leaseMillis] for the facts every node of the deployment builds its home's configuration and its lease holder from; [2, statement] for a session (type 1); [6, request, statement] for a lease the authority granted (type 13), which may come on the connection long after its request, since a request waits for a transition; [8, kind, number, low, high] for a further range; or [7, request or null, text] for a refusal, the lease request it refuses or null, and the authority's reason as UTF-8 bytes. Records 3 and 4 (a session's close and its certification) are kept free. What is decoded is read-only at every level (readOnly:), so that it crosses to an actor; a payload that is none of these, or whose fields are not of their kinds, is a TesseraFrameError."
+"I am the wire form of what a node says to the identity authority's process and what it answers (TM4's slice 4f4; Phase 0's single authority, §6.4.1, reached across processes), class side only: canonical encodings (TCE-1) of the port's own arrays, each a frame's payload (TesseraFrames). A request is [1] for the deployment's facts, [2, caller] for a session issued to a caller (its name's UTF-8 bytes), [3, caller, session] for a close of the caller's session at the authority, [4, low, limit] for the runs of sessions closed at the authority at or above low, at most limit of them (TM6's slice 6b, §1.5), [5, holder, group, request] for a voter's lease (§6.4.3; holder a machine ID, request its 16-byte request ID), [8, home, incarnation, kind, number] for a further range of a home's reservations by its number (kind 1 OIDs, 2 effect IDs; TM4's slice 4f5, §1.1.1), or [9, home, token, oids] for a staging leader's lookup (TM5's slice 5i2). An answer is [1, deployment, timeline, home, [oidLow, oidHigh], [effectLow, effectHigh], credential, floor, groupNumber, servingEpoch, machines, leaseMillis] for the facts every node of the deployment builds its home's configuration and its lease holder from; [2, statement] for a session (type 1); [3, statement] for a close, the authority's certification that the session is closed there (type 2); [4, statements, more] for the closed runs, each its own type-3 statement, in order, and whether more remain past the last; [6, request, statement] for a lease the authority granted (type 13), which may come on the connection long after its request, since a request waits for a transition; [8, kind, number, low, high] for a further range, with the home it is for as a sixth field where it names it (TM5's slice 5i1); [9, home, token, pairs, credential] for a lookup; or [7, request or null, text] for a refusal, the lease request it refuses or null, and the authority's reason as UTF-8 bytes. What is decoded is read-only at every level (readOnly:), so that it crosses to an actor; a payload that is none of these, or whose fields are not of their kinds, is a TesseraFrameError."
 Class {
 	#name : #TesseraAuthorityWire,
 	#superclass : #IdentityObject,
@@ -7,11 +7,14 @@ Class {
 
 { #category : #answers }
 TesseraAuthorityWire class >> answerFrom: someBytes [
-	"What an answer says, read-only at every level: { #facts. facts } (the eleven or twelve fields factsBytes: takes), { #session. statement }, { #grant. request. statement }, { #range. kind. number. { low. high } }, with the home it is for as a fifth element where the answer names it (rangeBytes:number:range:home:; TM5's slice 5i1), { #lookedUp. home. token. { { oid. { home. low. high } or nil } }. credential } (lookedUpBytes:token:answers:credential:; TM5's slice 5i2, the range record since TESSERA v1.6's slice 5m), or { #refused. request or nil. text (a String) }."
+	"What an answer says, read-only at every level: { #facts. facts } (the eleven or twelve fields factsBytes: takes), { #session. statement }, { #closed. statement } for a close at the authority (closedBytes:; TM6's slice 6b), { #runs. statements. more } for the runs closed at the authority (runsBytes:more:; TM6's slice 6b), { #grant. request. statement }, { #range. kind. number. { low. high } }, with the home it is for as a fifth element where the answer names it (rangeBytes:number:range:home:; TM5's slice 5i1), { #lookedUp. home. token. { { oid. { home. low. high } or nil } }. credential } (lookedUpBytes:token:answers:credential:; TM5's slice 5i2, the range record since TESSERA v1.6's slice 5m), or { #refused. request or nil. text (a String) }."
 	| structure |
 	structure := self structureOf: someBytes.
 	(structure first = 1 and: [ structure size = 12 or: [ structure size = 13 ] ]) ifTrue: [ ^ self readOnly: { #facts. self factsFrom: structure allButFirst } ].
 	(structure first = 2 and: [ structure size = 2 and: [ (structure at: 2) class == ByteArray ] ]) ifTrue: [ ^ self readOnly: { #session. structure at: 2 } ].
+	(structure first = 3 and: [ structure size = 2 and: [ (structure at: 2) class == ByteArray ] ]) ifTrue: [ ^ self readOnly: { #closed. structure at: 2 } ].
+	(structure first = 4 and: [ structure size = 3 and: [ (structure at: 2) isArray and: [ ((structure at: 2) allSatisfy: [ :each | each class == ByteArray ]) and: [ (structure at: 3) == true or: [ (structure at: 3) == false ] ] ] ] ]) ifTrue: [
+		^ self readOnly: { #runs. structure at: 2. structure at: 3 } ].
 	(structure first = 6 and: [ structure size = 3 and: [ (structure at: 2) class == ByteArray and: [ (structure at: 3) class == ByteArray ] ] ]) ifTrue: [ ^ self readOnly: { #grant. structure at: 2. structure at: 3 } ].
 	(structure first = 8 and: [ (structure size = 5 or: [ structure size = 6 and: [ (structure at: 6) isInteger ] ]) and: [ (#(1 2) includes: (structure at: 2)) and: [ (structure at: 3) isInteger and: [ self isRange: { structure at: 4. structure at: 5 } ] ] ] ]) ifTrue: [
 		^ self readOnly: { #range. #(#oids #effectIds) at: (structure at: 2). structure at: 3. { structure at: 4. structure at: 5 } } , (structure size = 6 ifTrue: [ { structure at: 6 } ] ifFalse: [ #() ]) ].
@@ -100,11 +103,15 @@ TesseraAuthorityWire class >> refusedBytes: aRequestOrNil text: aString [
 
 { #category : #requests }
 TesseraAuthorityWire class >> requestFrom: someBytes [
-	"{ selector. its arguments } of a request, read-only: #deployment with none, #session: with the caller's bytes, #lease: with { holder. group. request }, #range: with { home. incarnation. kind. number } (kind #oids or #effectIds), #lookUp: with { home. token. oids } (lookUpRequest:; TM5's slice 5i2)."
+	"{ selector. its arguments } of a request, read-only: #deployment with none, #session: with the caller's bytes, #close: with { caller. session } (closeRequest:session:; TM6's slice 6b), #runs: with { low. limit } (runsRequest:limit:; TM6's slice 6b), #lease: with { holder. group. request }, #range: with { home. incarnation. kind. number } (kind #oids or #effectIds), #lookUp: with { home. token. oids } (lookUpRequest:; TM5's slice 5i2)."
 	| structure |
 	structure := self structureOf: someBytes.
 	(structure first = 1 and: [ structure size = 1 ]) ifTrue: [ ^ #(#deployment #()) ].
 	(structure first = 2 and: [ structure size = 2 and: [ (structure at: 2) class == ByteArray ] ]) ifTrue: [ ^ self readOnly: { #session:. { structure at: 2 } } ].
+	(structure first = 3 and: [ structure size = 3 and: [ (structure at: 2) class == ByteArray and: [ (structure at: 3) isInteger ] ] ]) ifTrue: [
+		^ self readOnly: { #close:. { { structure at: 2. structure at: 3 } } } ].
+	(structure first = 4 and: [ structure size = 3 and: [ (structure at: 2) isInteger and: [ (structure at: 3) isInteger ] ] ]) ifTrue: [
+		^ self readOnly: { #runs:. { { structure at: 2. structure at: 3 } } } ].
 	(structure first = 5 and: [ structure size = 4 and: [ (structure at: 2) class == ByteArray and: [ (structure at: 3) isInteger and: [ (structure at: 4) class == ByteArray ] ] ] ]) ifTrue: [
 		^ self readOnly: { #lease:. { structure allButFirst } } ].
 	(structure first = 8 and: [ structure size = 5 and: [ (structure allButFirst allSatisfy: [ :each | each isInteger ]) and: [ #(1 2) includes: (structure at: 4) ] ] ]) ifTrue: [
@@ -188,4 +195,28 @@ TesseraAuthorityWire class >> isOid: anObject [
 TesseraAuthorityWire class >> isRangeRecord: aStructure [
 	"Whether aStructure is the record of a reservation a lookup answers, { home. low. high }: three Integers, the serials low to high of that home's OIDs (TesseraAuthority rangeOfOid:; TESSERA v1.6, slice 5m)."
 	^ aStructure isArray and: [ aStructure size = 3 and: [ (aStructure allSatisfy: [ :each | each isInteger ]) and: [ (aStructure at: 2) <= (aStructure at: 3) ] ] ]
+]
+
+{ #category : #requests }
+TesseraAuthorityWire class >> closeRequest: aCallerName session: aSession [
+	"A request that the authority close aSession at the authority at its caller's request (§1.5; TM6's slice 6b): [3, caller, session], the caller's name as UTF-8 bytes, as a session request names it (sessionRequest:). Answered with its certification (closedBytes:), or refused."
+	^ TesseraTce encode: { 3. self bytesOf: aCallerName. aSession }
+]
+
+{ #category : #requests }
+TesseraAuthorityWire class >> runsRequest: aLow limit: aCount [
+	"A request for the runs of sessions closed at the authority at or above aLow, at most aCount of them (§1.5; TM6's slices 6b and 6c): [4, low, limit]. Answered with their type-3 statements and whether more remain (runsBytes:more:), or refused; the authority's loop answers no more than TesseraProfile certifiedRunsPerAnswer."
+	^ TesseraTce encode: { 4. aLow. aCount }
+]
+
+{ #category : #answers }
+TesseraAuthorityWire class >> closedBytes: aStatement [
+	"The answer to a close at the authority: [3, statement], the authority's certification that the session is closed there (type 2; TM6's slice 6b)."
+	^ TesseraTce encode: { 3. aStatement }
+]
+
+{ #category : #answers }
+TesseraAuthorityWire class >> runsBytes: someStatements more: aBoolean [
+	"The answer to a request for closed runs: [4, statements, more], each statement the authority's certification of one run (type 3), in order, and whether more runs remain past the last (TM6's slice 6b)."
+	^ TesseraTce encode: { 4. someStatements asArray. aBoolean }
 ]

@@ -4737,3 +4737,26 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   one that holds an open session or an ID it has not issued (L3225) — the authority's side of 6b,
   built here for the tests. The history format writes an RSC of one session as that session's close,
   the record versions 2 to 6 know; an RSC of more sessions needs the format's version 7 (6f).
+
+- **Slice 6b, the identity authority certifies ranges** (§1.5 L811, L812, L820, L2532, L3225;
+  2026-12-15). The authority keeps the sessions open there by ID with caller and issue reading, in
+  the order of issue, and the sessions closed there as runs (`TesseraIdRuns`, moved to
+  Tessera-Encoding, which every package requires). Before any act answers, and whenever its clock
+  moves, it closes every open session whose lifetime has ended, oldest first (ACLS each): issue
+  readings grow with the IDs and T_session is one for all, so the first session not expired ends the
+  walk, which costs what it closes (measured: a scan of 10,000 open sessions took 22 ms, of 100,000
+  would take about 220 ms per act). `closeExpiredAt:` answers the certifications of what its own
+  move of the clock closed. While as many sessions are open as its bound allows (Appendix A L3311:
+  100,000; ABND [90, bound] scales it for the suites, T64), it issues none:
+  `TesseraOpenSessionsExceeded`, LimitExceeded(openSessions), nothing recorded. It certifies a range
+  only of closed sessions it issued (type 3, fence [2, high], TS-STMT-01's form) and answers
+  `closedRunsFrom:limit:` — the maximal closed runs at or above an ID, each its own type-3
+  statement, with whether more remain (`TesseraProfile certifiedRunsPerAnswer`, 64, the port's). The
+  port's decision: a closed session's caller is no longer kept, so a close of a session already
+  closed is answered with its certification, whoever asks — a statement that serves whoever presents
+  it (L820); another caller's close of an open session is still refused. The authority's wire gains
+  records 3, a close at the authority answered [3, statement], and 4, a request for runs answered
+  [4, statements, more]; its process loop moves the authority's clock to its reading before it
+  issues, closes or answers runs, so that a session past its lifetime neither counts against the
+  bound nor is answered open. One run at the profile's 100,000 is a gate run apart (10,000 issues
+  took 0.9 s in the image).

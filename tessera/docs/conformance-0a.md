@@ -151,8 +151,10 @@ session now closes the range of one and records it as certified coverage
 
 **Since its second draft** (2026-12-15), v1.6 also bounds the sessions open at a home and at the
 authority, with the refusal `LimitExceeded(openSessions)` (L616, L812, L1092) and the case 'Open
-sessions at their bounds' (L2531); the bound at a home is §1.4's, so 0a's (L2089). The port has
-neither bound yet, so this report does not claim them either: TM6 builds them.
+sessions at their bounds' (L2531); the bound at a home is §1.4's, so 0a's (L2089). TM6's slice 6b
+builds the bound at the authority (2026-12-15: no session is issued while 100,000 are open there, a
+count the suites scale), and slice 6e the bound at a home. This report claims neither: its next
+version does, once both are built.
 
 ## Unresolved limitations
 

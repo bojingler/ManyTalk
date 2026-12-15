@@ -372,3 +372,15 @@ TesseraProfile class >> classesPerQuery [
 	"The port's own (MT-P0-1; ADR-T01 D.11, the decision T54): at most 256 OIDs in one query of their classes (TesseraRecords classesSelector), which keeps the QUERY well within the binding bound (bindingBound, 8 KiB; an OID's reference takes 18 bytes); a level1 copy asks again for more."
 	^ 256
 ]
+
+{ #category : #sessions }
+TesseraProfile class >> certifiedRunsPerAnswer [
+	"The port's own (not Appendix A's; TM6's slice 6b): at most 64 runs closed at the identity authority in one answer to a home that asks which sessions it may close (closedRunsFrom:limit:), each run its own type-3 statement of about 4 KiB under TS-1, so that an answer stays well inside one frame; a home that is told more remain asks again from past the last run."
+	^ 64
+]
+
+{ #category : #sessions }
+TesseraProfile class >> openSessionsAtTheAuthority [
+	"Appendix A, Open sessions (L3311): at most 100,000 open at the identity authority (§1.5 L812): while that many are open there it issues no session, refusing the request with LimitExceeded(openSessions) and recording nothing. The figure bounds the retired ranges a home can hold. The suites scale it, and one gate run holds it at this count (decision T64; TM6's slice 6b)."
+	^ 100000
+]

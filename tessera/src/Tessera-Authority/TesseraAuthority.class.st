@@ -1,14 +1,16 @@
-"I am TESSERA's identity authority in Phase 0 (§1.1.1, §6.4.1), a single instance: the behaviour of an actor, each request one of my turns, answered with integers, byte strings, symbols and read-only arrays, or a plain object that a simulated world steps or a process's loop serves (TesseraAuthorityLoop; TM4's slice 4f4). I issue home IDs that are never reused (createHome), each home's allocation incarnations (incarnationOf:, abandonIncarnationOf: for a clone or a restore), and ranges of OID serials and effect-ID serials to a home and its current incarnation (reserveOidsFor:incarnation:, reserveEffectIdsFor:incarnation:): a reservation is recorded before it is answered and is never withdrawn, shrunk, moved or given out again, so the set of reserved ranges only grows (§1.1.1, 'Reservations are monotone'), and homeOfOid: answers the home whose reserved range holds an OID, or nil when none does. A home's further ranges are keyed (TM4's slice 4f5; 4f's Q12): range:of:for:incarnation: answers the range of a kind with that number for the home's incarnation — its first the one its configuration holds —, reserving it when it is the next and answering the recorded one to a repeat, so that a lost answer, or two leaders asking in turn, never reserve a range twice; its size is Appendix A's (2^20 OIDs, 2^16 effect IDs), or what rangeSizes: set for a gate run, which reports it. rangesOf: answers a home's first two ranges, factsOfHome: what every node of a deployment builds its home's configuration and its lease holder from, and ensureGenesisHome makes the deployment's home and its first reservations, each only while missing (TM4's slice 4f4). I issue sessions (issueSessionTo:) and close them at their caller's request (closeSession:requestedBy:), each by a statement I sign as the authority through the trust seam (edition 16, R9.3, types 1 and 2); and as the issuer I certify machine credentials out of band, at initialization (Phase 0a), with the floor that accepts them. Every session is issued with the maximum open lifetime T_session (§1.5 'Session lifetime'; TesseraProfile sessionLifetimeMicros, 7 days, which a gate run scales to no less than 60 seconds with sessionLifetime: and reports), measured on my own clock from its issuance; I close a session when its lifetime ends (closeExpiredAt:), and my statement that a session is closed at the authority (type 2; certificationOf:) is the certification on which every home closes it, recorded there or not (TM4's slice 4d).
+"I am TESSERA's identity authority in Phase 0 (§1.1.1, §6.4.1), a single instance: the behaviour of an actor, each request one of my turns, answered with integers, byte strings, symbols and read-only arrays, or a plain object that a simulated world steps or a process's loop serves (TesseraAuthorityLoop; TM4's slice 4f4). I issue home IDs that are never reused (createHome), each home's allocation incarnations (incarnationOf:, abandonIncarnationOf: for a clone or a restore), and ranges of OID serials and effect-ID serials to a home and its current incarnation (reserveOidsFor:incarnation:, reserveEffectIdsFor:incarnation:): a reservation is recorded before it is answered and is never withdrawn, shrunk, moved or given out again, so the set of reserved ranges only grows (§1.1.1, 'Reservations are monotone'), and homeOfOid: answers the home whose reserved range holds an OID, or nil when none does. A home's further ranges are keyed (TM4's slice 4f5; 4f's Q12): range:of:for:incarnation: answers the range of a kind with that number for the home's incarnation — its first the one its configuration holds —, reserving it when it is the next and answering the recorded one to a repeat, so that a lost answer, or two leaders asking in turn, never reserve a range twice; its size is Appendix A's (2^20 OIDs, 2^16 effect IDs), or what rangeSizes: set for a gate run, which reports it. rangesOf: answers a home's first two ranges, factsOfHome: what every node of a deployment builds its home's configuration and its lease holder from, and ensureGenesisHome makes the deployment's home and its first reservations, each only while missing (TM4's slice 4f4). I issue sessions (issueSessionTo:) and close them at their caller's request (closeSession:requestedBy:), each by a statement I sign as the authority through the trust seam (edition 16, R9.3, types 1 and 2); and as the issuer I certify machine credentials out of band, at initialization (Phase 0a), with the floor that accepts them. Every session is issued with the maximum open lifetime T_session (§1.5 'Session lifetime'; TesseraProfile sessionLifetimeMicros, 7 days, which a gate run scales to no less than 60 seconds with sessionLifetime: and reports), measured on my own clock from its issuance; I close a session when its lifetime ends, and my statement that a session is closed at the authority (type 2; certificationOf:) is the certification on which every home closes it, recorded there or not (TM4's slice 4d).
+
+I keep the sessions open at the authority by ID, each with its caller and the reading of its issue, in the order of their issue, and the sessions closed at the authority as runs of IDs (TesseraIdRuns; TM6's slice 6b): a closed session's caller is no longer kept, and a close of a session already closed is answered with its certification, whoever asks, since that statement serves whoever presents it (§1.5 L820). Before I answer any act, and whenever my clock moves, I close every open session whose lifetime has ended, oldest first, each recorded (ACLS), so that no answer of mine shows a session open past its lifetime (§1.5 L811; expireSessions); closeExpiredAt: moves my clock to a reading and answers the certifications of the sessions that closed by it. I issue no session while as many are open as Appendix A allows (TesseraProfile openSessionsAtTheAuthority, 100,000, which a gate run scales with openSessionsBound: and reports; openSessionCount), and refuse the request with LimitExceeded(openSessions) (TesseraOpenSessionsExceeded), issuing and recording nothing (L812, L2532). I certify a range [low, high] only where every ID in it is a session I issued and closed (certificationFrom:to:, type 3, fence [2, high], body [low, high], the form of edition 16's TS-STMT-01; L820, L3225), and I answer the maximal runs closed at or above an ID, at most as many as asked (TesseraProfile certifiedRunsPerAnswer for a home), each its own type-3 statement, with whether more remain (closedRunsFrom:limit:), from which a home learns what it may close (TM6's slice 6c).
 
 I grant the leases of fencing mechanism 3 (§6.4.3; Appendix A, Leases; TM4's slice 4f1) to the voters of my lineage's one group, which my genesis numbers 1 and lists by machine ID (TS-STMT-04's form, node-1 to node-3 by default). A voter asks with requestLease:at: { holder. group. request }, its 16-byte request ID fixed at its first sending: a new request waits in one queue in arrival order (#waiting), and so does its repeat, keeping its place; a request already granted is answered with the recorded grant's statement (L1697), unless the grant is older than Δ_guard on my clock, when a repeat is refused (the TESSERA session's decision on 4f's Q1: request IDs are unique for the holder's life, from a boot nonce and a counter). proposeGrantsAt: fixes the next transition's grants — waiting requests in arrival order, at most one per scope (holder × group, L1694, L2703) and at most TesseraProfile grantsPerTransition (3, L3316) — and answers its token, or nil while none waits or one is outstanding; commitGrants:at: records them and only then answers { holder. request. statement } for each, one statement per holder, never a batch (L2000): type 13, subject [null, null, group], fence [7, servingEpoch], body [holder, request, duration in milliseconds] (R9.3). A request that arrives while a transition is outstanding waits for the next (L1696, L2702); a crash between proposal and commit gives nothing out ('whole or not at all', L2702). lastGrantReading and guardEndsAt (the last grant + Δ_guard, L1685) serve restoration and a run's oracle; lineageMechanisms: answers #(2 3) for my lineage (L2542).
 
-Every act that changes my state is one record of my journal (TesseraAuthorityJournal), appended and made durable before I answer it (L1560, L1562, L3318), and my state is what replaying the journal rebuilds (start): the genesis AGEN [80, deployment, lineage, mechanisms, servingEpoch, groupNumber, machines, leaseMillis], written at my first start, then AHOM [81, home], AINC [82, home, incarnation], ARNG [83, kind (1 OIDs, 2 effect IDs), home, incarnation, low, high, requestKey], the request key a further range's number or nil, ASES [84, session, caller, reading], ACLS [85, session, reading], AGRT [86, reading, servingEpoch, grants], each grant [holder, group, request, leaseMillis], ACLK [87, reading], written when my clock has gone a minute past its last recorded reading, ALIF [88, sessionLifetimeMicros] and ARSZ [89, oidRangeSize, effectRangeSize]. Waiting requests and an outstanding proposal are not recorded: a crash forgets them, and the voters ask again. My clock is a monotonic reading in microseconds that only grows, the readings I am given (on a simulated group the world's time; across processes the authority process's timer), and after a restart it starts from the largest reading my journal holds: time stands still while I am down, so Δ_guard then waits longer in real time, which is safe, and sessions expire later by the downtime, during which no session expiry is certified anyway (L3318). setDeployment: keeps a journal in memory of my own; setDeployment:machines:lease:journal: takes one a world or a process keeps. My lineage and timeline are 1, the production timeline of Phase 0, and my serving epoch is 1.
+Every act that changes my state is one record of my journal (TesseraAuthorityJournal), appended and made durable before I answer it (L1560, L1562, L3318), and my state is what replaying the journal rebuilds (start): the genesis AGEN [80, deployment, lineage, mechanisms, servingEpoch, groupNumber, machines, leaseMillis], written at my first start, then AHOM [81, home], AINC [82, home, incarnation], ARNG [83, kind (1 OIDs, 2 effect IDs), home, incarnation, low, high, requestKey], the request key a further range's number or nil, ASES [84, session, caller, reading], ACLS [85, session, reading], AGRT [86, reading, servingEpoch, grants], each grant [holder, group, request, leaseMillis], ACLK [87, reading], written when my clock has gone a minute past its last recorded reading, ALIF [88, sessionLifetimeMicros], ARSZ [89, oidRangeSize, effectRangeSize] and ABND [90, openSessionsBound] (TM6's slice 6b). Waiting requests and an outstanding proposal are not recorded: a crash forgets them, and the voters ask again. My clock is a monotonic reading in microseconds that only grows, the readings I am given (on a simulated group the world's time; across processes the authority process's timer), and after a restart it starts from the largest reading my journal holds: time stands still while I am down, so Δ_guard then waits longer in real time, which is safe, and sessions expire later by the downtime, during which no session expiry is certified anyway (L3318). setDeployment: keeps a journal in memory of my own; setDeployment:machines:lease:journal: takes one a world or a process keeps. My lineage and timeline are 1, the production timeline of Phase 0, and my serving epoch is 1.
 
 A simulated world stops me and starts me again in place, so that the references to me stay good (TM4's slice 4f3; §7.2 L2378, §7.6 L2698, L2702): crash detaches my journal, what it holds staying, forgets what waits and what is outstanding, and refuses every act with TesseraAuthorityUnavailable until restart (checkAvailable), which starts me on my journal's store under its writer's next incarnation (TesseraAuthorityJournal reopened) and replays it; isStopped says which. What only inspects me (my clock, my journal, the counts, the trust and lease values a world already holds) stays answered while I am down. leaseFacts answers what a world needs of my genesis to hold my leases: { groupNumber. servingEpoch. machines. leaseDuration. leaseGuard }. addToOutstanding: is a broken variant for the tests (§7.6 L2706, its first): a request that arrives while a transition is outstanding is added to it, which the run's oracle must catch."
 Class {
 	#name : #TesseraAuthority,
 	#superclass : #IdentityObject,
-	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'sessions', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding', 'rangeSizes' ],
+	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'openSessions', 'openOrder', 'closedSessions', 'openSessionsBound', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding', 'rangeSizes' ],
 	#category : 'Tessera-Authority'
 }
 
@@ -29,12 +31,13 @@ TesseraAuthority >> abandonIncarnationOf: aHome [
 
 { #category : #sessions }
 TesseraAuthority >> closeSession: aSession requestedBy: aCallerIdentity [
-	"Closed at the authority at its caller's request (§1.5), recorded (ACLS), answered with my certification that it is closed (type 2, certificationOf:), on which every home closes it."
+	"Closed at the authority at its caller's request (§1.5), recorded (ACLS), answered with my certification that it is closed (type 2, certificationOf:), on which every home closes it. An open session is closed only at its caller's request; one already closed is answered with its certification, whoever asks, since I no longer keep its caller and the statement serves whoever presents it (§1.5 L820; TM6's slice 6b); one never issued is refused."
 	| held |
 	self checkAvailable.
-	held := sessions at: aSession ifAbsent: [ ^ TesseraAuthorityRefused new signal: 'no session ' , aSession printString ].
-	(held at: 1) = aCallerIdentity ifFalse: [ ^ TesseraAuthorityRefused new signal: 'session ' , aSession printString , ' is another caller''s' ].
-	(held at: 2) = #open ifTrue: [ self record: { 85. aSession. clock } ].
+	held := openSessions at: aSession ifAbsent: [ nil ].
+	held ifNotNil: [ :open |
+		(open at: 1) = aCallerIdentity ifFalse: [ ^ TesseraAuthorityRefused new signal: 'session ' , aSession printString , ' is another caller''s' ].
+		self record: { 85. aSession. clock } ].
 	^ self certificationOf: aSession
 ]
 
@@ -84,9 +87,11 @@ TesseraAuthority >> issueCredentialFor: aMachineId roles: someRoles publicKey: a
 
 { #category : #sessions }
 TesseraAuthority >> issueSessionTo: aCallerIdentity [
-	"A new session of aCallerIdentity, by its statement of issuance (type 1): body [sessionId, callerIdentity]. It is open for T_session from now on my clock (§1.5 'Session lifetime'), recorded (ASES) before it is answered."
+	"A new session of aCallerIdentity, by its statement of issuance (type 1): body [sessionId, callerIdentity]. It is open for T_session from now on my clock (§1.5 'Session lifetime'), recorded (ASES) before it is answered. Refused with LimitExceeded(openSessions) (TesseraOpenSessionsExceeded), nothing issued or recorded, while as many sessions are open at the authority as the bound allows (§1.5 L812, L2532; TM6's slice 6b); the sessions whose lifetime has ended are closed first (checkAvailable)."
 	| session |
 	self checkAvailable.
+	openSessions size >= openSessionsBound ifTrue: [
+		^ TesseraOpenSessionsExceeded new signal: 'LimitExceeded(openSessions): ' , openSessionsBound printString , ' sessions are open at the authority' ].
 	session := nextSession.
 	self record: { 84. session. aCallerIdentity. clock }.
 	^ self statementOfType: 1 fence: { 2. session } body: { session. aCallerIdentity }
@@ -126,8 +131,11 @@ TesseraAuthority >> setDeployment: aDeployment [
 
 { #category : #sessions }
 TesseraAuthority >> stateOfSession: aSession [
+	"#open while aSession is open at the authority, #closed once it is closed there, #unknown for an ID never issued."
 	self checkAvailable.
-	^ (sessions at: aSession ifAbsent: [ ^ #unknown ]) at: 2
+	(openSessions includesKey: aSession) ifTrue: [ ^ #open ].
+	(closedSessions includes: aSession) ifTrue: [ ^ #closed ].
+	^ #unknown
 ]
 
 { #category : #trust }
@@ -139,25 +147,25 @@ TesseraAuthority >> statementOfType: aType fence: aFence body: aBody [
 
 { #category : #sessions }
 TesseraAuthority >> certificationOf: aSession [
-	"My statement that aSession is closed at the authority (type 2, R9.3): body [sessionId], fence [2, sessionId]. It serves whoever presents it to a home, and the home closes the session on it, recorded there or not (§1.5 'On the identity authority's certification'). Refused while the session is open, or was never issued."
-	| record |
+	"My statement that aSession is closed at the authority (type 2, R9.3): body [sessionId], fence [2, sessionId]. It serves whoever presents it to a home, and the home closes the session on it, recorded there or not (§1.5 'On the identity authority's certification'); the home takes it for the range of one (TM6's slice 6a). Refused while the session is open, or was never issued."
 	self checkAvailable.
-	record := sessions at: aSession ifAbsent: [ ^ TesseraAuthorityRefused new signal: 'no session ' , aSession printString ].
-	(record at: 2) = #closed ifFalse: [ ^ TesseraAuthorityRefused new signal: 'session ' , aSession printString , ' is open at the authority' ].
+	(closedSessions includes: aSession) ifFalse: [
+		^ TesseraAuthorityRefused new signal: ((openSessions includesKey: aSession)
+			ifTrue: [ 'session ' , aSession printString , ' is open at the authority' ]
+			ifFalse: [ 'no session ' , aSession printString ]) ].
 	^ self statementOfType: 2 fence: { 2. aSession } body: { aSession }
 ]
 
 { #category : #sessions }
 TesseraAuthority >> closeExpiredAt: aMicros [
-	"My clock reads aMicros (advanceTo:). Close every open session whose T_session has ended, measured on my clock from its issuance (§1.5 'Session lifetime': the authority closes the session at the authority when that lifetime ends), each recorded (ACLS), and answer my certification of each (certificationOf:), in the order of their IDs, for the homes."
-	| expired |
+	"My clock reads aMicros (advanceTo:), which closes every open session whose T_session has ended, measured on my clock from its issuance (§1.5 'Session lifetime': the authority closes the session at the authority when that lifetime ends), each recorded (ACLS; expireSessions). Answers my certification of each session this closed (certificationOf:), in the order of their IDs, for the homes."
+	| before ids |
+	before := closedSessions.
 	self checkAvailable.
 	self advanceTo: aMicros.
-	expired := (sessions keys select: [ :each | | held |
-		held := sessions at: each.
-		(held at: 2) = #open and: [ (held at: 3) + sessionLifetime <= clock ] ]) asArray sorted: [ :a :b | a <= b ].
-	expired do: [ :each | self record: { 85. each. clock } ].
-	^ (expired collect: [ :each | self certificationOf: each ]) asArray asReadOnlyCopy
+	ids := OrderedCollection new.
+	(closedSessions difference: before) do: [ :run | run first to: run last do: [ :each | ids add: each ] ].
+	^ (ids collect: [ :each | self certificationOf: each ]) asArray asReadOnlyCopy
 ]
 
 { #category : #sessions }
@@ -194,7 +202,10 @@ TesseraAuthority >> setDeployment: aDeployment machines: someMachineIds lease: a
 	reservations := OrderedCollection new.
 	nextSerials := Dictionary new.
 	nextSession := 1001.
-	sessions := Dictionary new.
+	openSessions := Dictionary new.
+	openOrder := OrderedCollection new.
+	closedSessions := TesseraIdRuns empty.
+	openSessionsBound := TesseraProfile openSessionsAtTheAuthority.
 	clock := 0.
 	clockRecorded := 0.
 	sessionLifetime := TesseraProfile sessionLifetimeMicros.
@@ -244,6 +255,7 @@ TesseraAuthority >> apply: aRecord [
 	number = 87 ifTrue: [ ^ self observe: (aRecord at: 2) ].
 	number = 88 ifTrue: [ sessionLifetime := aRecord at: 2. ^ self ].
 	number = 89 ifTrue: [ rangeSizes := { aRecord at: 2. aRecord at: 3 } asReadOnlyCopy. ^ self ].
+	number = 90 ifTrue: [ openSessionsBound := aRecord at: 2. ^ self ].
 	^ TesseraLogFault new signal: 'no authority record ' , number printString
 ]
 
@@ -272,20 +284,20 @@ TesseraAuthority >> applyRange: aRecord [
 
 { #category : #journal }
 TesseraAuthority >> applySession: aRecord [
-	"ASES [84, session, caller, reading]: issued, open from reading on."
+	"ASES [84, session, caller, reading]: issued, open from reading on, the newest in the order of issue."
 	| session |
 	session := aRecord at: 2.
-	sessions at: session put: { aRecord at: 3. #open. aRecord at: 4 }.
+	openSessions at: session put: { aRecord at: 3. aRecord at: 4 } asReadOnlyCopy.
+	openOrder addLast: session.
 	nextSession := nextSession max: session + 1.
 	self observe: (aRecord at: 4)
 ]
 
 { #category : #journal }
 TesseraAuthority >> applyClose: aRecord [
-	"ACLS [85, session, reading]: closed at the authority."
-	| held |
-	held := sessions at: (aRecord at: 2).
-	sessions at: (aRecord at: 2) put: { held at: 1. #closed. held at: 3 }.
+	"ACLS [85, session, reading]: closed at the authority, its ID joining the closed runs; the order of issue drops it when it reaches the front (expireSessions)."
+	openSessions removeKey: (aRecord at: 2) ifAbsent: [ nil ].
+	closedSessions := closedSessions union: (TesseraIdRuns from: (aRecord at: 2) to: (aRecord at: 2)).
 	self observe: (aRecord at: 3)
 ]
 
@@ -311,9 +323,10 @@ TesseraAuthority >> observe: aReading [
 
 { #category : #clock }
 TesseraAuthority >> advanceTo: aReading [
-	"My clock reads aReading (a monotonic reading: an earlier one is ignored); once it has gone a minute past its last recorded reading, ACLK records it, so that a restart loses at most a minute of my time."
+	"My clock reads aReading (a monotonic reading: an earlier one is ignored); once it has gone a minute past its last recorded reading, ACLK records it, so that a restart loses at most a minute of my time. The sessions whose lifetime has ended by then are closed (expireSessions; TM6's slice 6b)."
 	clock := clock max: aReading.
 	clock - clockRecorded >= 60000000 ifTrue: [ self record: { 87. clock } ].
+	self expireSessions.
 	^ clock
 ]
 
@@ -461,8 +474,9 @@ TesseraAuthority >> isStopped [
 
 { #category : #'crash and restart' }
 TesseraAuthority >> checkAvailable [
-	"Refuse the act about to run while I am down (§7.2 L2378: while the authority is away, new sessions and ranges are refused); nothing is recorded."
-	stopped ifTrue: [ ^ TesseraAuthorityUnavailable new signal: 'unavailable: the identity authority is down' ]
+	"Refuse the act about to run while I am down (§7.2 L2378: while the authority is away, new sessions and ranges are refused); nothing is recorded. Otherwise close the sessions whose lifetime has ended on my clock before the act answers (expireSessions; §1.5 L811; TM6's slice 6b)."
+	stopped ifTrue: [ ^ TesseraAuthorityUnavailable new signal: 'unavailable: the identity authority is down' ].
+	self expireSessions
 ]
 
 { #category : #leases }
@@ -597,12 +611,57 @@ TesseraAuthority >> rangeOfOid: anOid [
 
 { #category : #sessions }
 TesseraAuthority >> certificationFrom: low to: high [
-	"My statement that every session of [low, high] is closed at the authority (type 3, R9.3: body [low, high], fence [2, high]; §1.5, 'Monotonic IDs, retired ranges, and horizons'; TM6's slice 6a). I certify a range only where every ID in it is a session I issued and closed: one not yet issued, or one still open, is refused (§1.5 L820; a certification of a range that contains an open session is a broken variant, L3225). It serves whoever presents it to a home, which closes on it the sessions of the range it has not closed and records the range as certified coverage."
+	"My statement that every session of [low, high] is closed at the authority (type 3, R9.3: body [low, high], fence [2, high], the form of edition 16's TS-STMT-01; §1.5, 'Monotonic IDs, retired ranges, and horizons'; TM6's slices 6a and 6b). I certify a range only where every ID in it is a session I issued and closed: one not yet issued, or one still open, is refused (§1.5 L820; a certification of a range that contains an open session is a broken variant, L3225). It serves whoever presents it to a home, which closes on it the sessions of the range it has not closed and records the range as certified coverage."
+	| range |
 	self checkAvailable.
 	(low <= high and: [ low >= 1001 and: [ high < nextSession ] ]) ifFalse: [
 		^ TesseraAuthorityRefused new signal: 'the range ' , low printString , ' to ' , high printString , ' holds an ID not issued' ].
-	(low to: high) do: [ :each |
-		((sessions at: each ifAbsent: [ nil ]) ifNil: [ #open ] ifNotNil: [ :held | held at: 2 ]) = #closed ifFalse: [
-			^ TesseraAuthorityRefused new signal: 'session ' , each printString , ' is open at the authority' ] ].
+	range := TesseraIdRuns from: low to: high.
+	(closedSessions includesAll: range) ifFalse: [
+		^ TesseraAuthorityRefused new signal: 'session ' , (range difference: closedSessions) first printString , ' is open at the authority' ].
 	^ self statementOfType: 3 fence: { 2. high } body: { low. high }
+]
+
+{ #category : #sessions }
+TesseraAuthority >> expireSessions [
+	"Close every open session whose lifetime has ended on my clock, oldest first, each recorded (ACLS) (§1.5 L811; TM6's slice 6b). The open sessions are kept in the order of their issue (openOrder), and their issue readings only grow with it, as my clock does, and T_session is one for all of them: so the first open session that has not expired ends the walk, and a walk costs what it closes, not a scan of every open session. An ID closed at its caller's request leaves the order when it reaches the front."
+	[ openOrder notEmpty and: [ (openSessions includesKey: openOrder first) not ] ] whileTrue: [ openOrder removeFirst ].
+	[ openOrder notEmpty and: [ ((openSessions at: openOrder first) at: 2) + sessionLifetime <= clock ] ] whileTrue: [
+		self record: { 85. openOrder removeFirst. clock }.
+		[ openOrder notEmpty and: [ (openSessions includesKey: openOrder first) not ] ] whileTrue: [ openOrder removeFirst ] ]
+]
+
+{ #category : #sessions }
+TesseraAuthority >> closedRunsFrom: low limit: aCount [
+	"The maximal runs of sessions closed at the authority at or above low, in order, the first cut to start at low, at most aCount of them, each my statement that it is closed (type 3, certificationFrom:to:'s form): { statements. more }, more true while further runs remain above the last (§1.5, 'Monotonic IDs, retired ranges, and horizons'; TM6's slice 6b). A home names the first ID past its horizon and asks again from past the last run while more remain (TM6's slice 6c); a home asks for at most TesseraProfile certifiedRunsPerAnswer. An open session splits the runs: nothing certifies it (L865, L3225)."
+	| runs statements |
+	self checkAvailable.
+	aCount >= 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: 'at least one run is asked for' ].
+	runs := low >= nextSession
+		ifTrue: [ #() ]
+		ifFalse: [ (closedSessions intersection: (TesseraIdRuns from: (low max: 1001) to: nextSession - 1)) runs ].
+	statements := ((runs first: (runs size min: aCount)) collect: [ :each |
+		self statementOfType: 3 fence: { 2. each last } body: { each first. each last } ]) asArray asReadOnlyCopy.
+	^ { statements. runs size > aCount } asReadOnlyCopy
+]
+
+{ #category : #sessions }
+TesseraAuthority >> openSessionsBound: aCount [
+	"A gate run's bound on the sessions open at the authority (Appendix A L3311: 100,000, TesseraProfile openSessionsAtTheAuthority; decision T64: the suites scale it, and one gate run holds the profile's count), recorded (ABND), for the requests from now on: the sessions already open stay open. Answers it."
+	self checkAvailable.
+	aCount >= 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: 'the bound lets at least one session be open' ].
+	self record: { 90. aCount }.
+	^ openSessionsBound
+]
+
+{ #category : #sessions }
+TesseraAuthority >> openSessionCount [
+	"How many sessions are open at the authority now, as the bound counts them (openSessionsBound:); an inspection, answered while I am down too."
+	^ openSessions size
+]
+
+{ #category : #sessions }
+TesseraAuthority >> closedRuns [
+	"The sessions closed at the authority, as their runs [[low, high], ...] in order (TesseraIdRuns tce), read-only, so that they cross actors: an inspection, answered while I am down too."
+	^ closedSessions tce
 ]

@@ -494,3 +494,107 @@ TesseraAuthorityTest >> testTheDeploymentsHomesAreMadeOnceAndTravelInItsFacts [
 	self assert: #facts equals: answer first.
 	self assert: facts equals: answer last
 ]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testClosedRunsSplitAtAnOpenSessionAndOnlyClosedRangesAreCertified [
+	"§1.5 L820, L865, L3225 (TM6's slice 6b): the authority answers the maximal runs closed at or above an ID, each its own type-3 statement, as many as asked with whether more remain; an open session splits them, and a range that holds it, or an ID not issued, is not certified. A close of a session already closed is answered with its certification, whoever asks."
+	| authority ids answer bodies cut range |
+	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
+	ids := (1 to: 5) collect: [ :each | (TesseraStatement fromSigned: (authority issueSessionTo: 'caller-A' utf8Encoded)) body first ].
+	{ 1. 2. 4. 5 } do: [ :each | authority closeSession: (ids at: each) requestedBy: 'caller-A' utf8Encoded ].
+	self assert: authority closedRuns equals: { { ids first. ids at: 2 }. { ids at: 4. ids last } }.
+	answer := authority closedRunsFrom: ids first limit: TesseraProfile certifiedRunsPerAnswer.
+	bodies := answer first collect: [ :each | | statement |
+		statement := TesseraStatement fromSigned: each.
+		self assert: statement statementType equals: 3.
+		self assert: statement fence asArray equals: { 2. statement body last }.
+		statement body asArray ].
+	self assert: bodies asArray equals: { { ids first. ids at: 2 }. { ids at: 4. ids last } }.
+	self deny: answer last.
+	cut := authority closedRunsFrom: (ids at: 2) limit: 1.
+	self assert: ((cut first collect: [ :each | (TesseraStatement fromSigned: each) body asArray ]) asArray) equals: { { ids at: 2. ids at: 2 } }.
+	self assert: cut last.
+	self assert: (authority closedRunsFrom: ids last + 1 limit: 64) first isEmpty.
+	self should: [ authority certificationFrom: ids first to: ids last ] raise: TesseraAuthorityRefused.
+	self should: [ authority certificationFrom: (ids at: 4) to: ids last + 1 ] raise: TesseraAuthorityRefused.
+	self should: [ authority closedRunsFrom: ids first limit: 0 ] raise: TesseraAuthorityRefused.
+	range := TesseraStatement fromSigned: (authority certificationFrom: (ids at: 4) to: ids last).
+	self assert: range body asArray equals: { ids at: 4. ids last }.
+	self assert: (authority stateOfSession: (ids at: 3)) equals: #open.
+	self assert: (authority stateOfSession: ids last + 1) equals: #unknown.
+	self assert: (TesseraStatement fromSigned: (authority closeSession: ids first requestedBy: 'caller-B' utf8Encoded)) body asArray equals: { ids first }.
+	self should: [ authority closeSession: (ids at: 3) requestedBy: 'caller-B' utf8Encoded ] raise: TesseraAuthorityRefused
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testAtItsBoundTheAuthorityIssuesNoSessionUntilOneCloses [
+	"§1.5 L812, §7.3 L2532 (the authority's half; TM6's slice 6b): with as many sessions open as its bound allows (scaled to 3 here, decision T64; ABND recorded), a request for a session is refused with LimitExceeded(openSessions) and nothing is issued or recorded; once one closes, a session is issued. The bound and the runs survive a restart."
+	| store authority ids size issued |
+	store := self memoryStore.
+	authority := self authorityOn: store incarnation: 1 machines: 3.
+	self assert: TesseraProfile openSessionsAtTheAuthority equals: 100000.
+	self should: [ authority openSessionsBound: 0 ] raise: TesseraAuthorityRefused.
+	self assert: (authority openSessionsBound: 3) equals: 3.
+	ids := (1 to: 3) collect: [ :each | (TesseraStatement fromSigned: (authority issueSessionTo: 'caller-A' utf8Encoded)) body first ].
+	self assert: authority openSessionCount equals: 3.
+	size := authority journal size.
+	self should: [ authority issueSessionTo: 'caller-B' utf8Encoded ] raise: TesseraOpenSessionsExceeded.
+	self assert: authority journal size equals: size.
+	authority crash.
+	authority restart.
+	self assert: authority openSessionCount equals: 3.
+	self should: [ authority issueSessionTo: 'caller-B' utf8Encoded ] raise: TesseraOpenSessionsExceeded.
+	authority closeSession: (ids at: 2) requestedBy: 'caller-A' utf8Encoded.
+	issued := (TesseraStatement fromSigned: (authority issueSessionTo: 'caller-B' utf8Encoded)) body first.
+	self assert: issued equals: ids last + 1.
+	self assert: authority openSessionCount equals: 3.
+	authority crash.
+	authority restart.
+	self assert: authority closedRuns equals: { { ids at: 2. ids at: 2 } }.
+	self assert: (authority stateOfSession: issued) equals: #open
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testAnExpiredSessionClosesBeforeTheNextActAnswers [
+	"§1.5 L811 (TM6's slice 6b): the authority closes an open session whose lifetime has ended before it answers its next act, whatever the act, so that no answer shows it open past its lifetime: here a lifetime shortened under it, which closes the session at the next act (ACLS at the clock's reading), its runs then certified; and a lease act that moves the clock closes what expired by then, which closeExpiredAt: at that reading then no longer answers. A restart replays the closures."
+	| store authority first second size closures |
+	store := self memoryStore.
+	authority := self authorityOn: store incarnation: 1 machines: 3.
+	authority closeExpiredAt: 1000000.
+	first := (TesseraStatement fromSigned: (authority issueSessionTo: 'caller-A' utf8Encoded)) body first.
+	authority closeExpiredAt: 120000000.
+	second := (TesseraStatement fromSigned: (authority issueSessionTo: 'caller-A' utf8Encoded)) body first.
+	self assert: (authority stateOfSession: first) equals: #open.
+	authority sessionLifetime: 60000000.
+	size := authority journal size.
+	self assert: (authority stateOfSession: first) equals: #closed.
+	self assert: authority journal size equals: size + 1.
+	self assert: authority journal records last asArray equals: { 85. first. 120000000 }.
+	self assert: (authority stateOfSession: second) equals: #open.
+	self assert: ((TesseraStatement fromSigned: ((authority closedRunsFrom: first limit: 64) first first)) body asArray) equals: { first. first }.
+	authority requestLease: (self request: 1 id: 1) at: 180000000.
+	self assert: (authority stateOfSession: second) equals: #closed.
+	closures := authority closeExpiredAt: 180000000.
+	self assert: closures isEmpty.
+	authority crash.
+	authority restart.
+	self assert: authority closedRuns equals: { { first. second } }.
+	self assert: authority openSessionCount equals: 0
+]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testTheAuthoritysRangeCertificationHasTheFormOfTSSTMT01 [
+	"Edition 16's TS-STMT-01 is the certification of the sessions 1001 to 2000 (type 3, fence [2, 2000], body [1001, 2000]); with those thousand sessions issued and closed, the authority's certification of the range has that type, fence and body (TM6's slice 6b; its deployment, signer and signature are its own, TesseraTrustTest checks the record's bytes against the vector's), and the closed runs from 1001 are that one range."
+	| authority statement runs |
+	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
+	1 to: 1000 do: [ :each | authority issueSessionTo: 'caller-A' utf8Encoded ].
+	1001 to: 2000 do: [ :each | authority closeSession: each requestedBy: 'caller-A' utf8Encoded ].
+	statement := TesseraStatement fromSigned: (authority certificationFrom: 1001 to: 2000).
+	self assert: statement statementType equals: 3.
+	self assert: statement fence asArray equals: #(2 2000).
+	self assert: statement body asArray equals: #(1001 2000).
+	runs := authority closedRunsFrom: 1001 limit: 64.
+	self assert: runs first size equals: 1.
+	self assert: (TesseraStatement fromSigned: runs first first) body asArray equals: #(1001 2000).
+	self deny: runs last
+]

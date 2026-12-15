@@ -86,15 +86,19 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   `T_retire` no less than 60 s) and report them; a completion then retires on its own, and a
   lookup of it answers `#retiredRequest` (§1.5); `ask: #inclusionLags` is the lag measured
   (`{ largest. measured. waiting }`, in simulated milliseconds);
-- close a session at a node (`close:at:` with a `TesseraSessionClose`): a caller's request, or
-  the identity authority's certification relayed (requester `nil`); scale the authority's
-  `T_session` (`sessionLifetime:`, no less than 60 s) and report it, and read its clock from the
-  world's time (`closeExpiredAt:`, which answers the certifications of the sessions whose
-  lifetime ended); a key of a closed session that never ran answers `#closedSession` (§1.4
-  rule 4, §1.5); scale the disposition period and bound in `configure:`
-  (`withDispositionsFor:bound:`, the period no less than 60 s) and report them: a closed
-  session is compacted `T_retire` after its closure's inclusion, and its keys answer
-  `#sessionRetired` with their `disposition` (§1.4 rule 1);
+- close a session at a node (`close:at:` with a `TesseraSessionClose`): a caller's request, or the
+  identity authority's certification relayed (requester `nil`); scale the authority's `T_session`
+  (`sessionLifetime:`, no less than 60 s) and report it, and read its clock from the world's time
+  (`closeExpiredAt:`, which moves the authority's clock and answers the certifications of the
+  sessions that closed by it: since TM6's slice 6b the authority closes an expired session before
+  any act of it answers, so a lease act that moves its clock closes them too); ask the authority for
+  the runs closed at or above an ID (`closedRunsFrom:limit:`) or the certification of a closed range
+  (`certificationFrom:to:`), and scale its bound on open sessions (`openSessionsBound:`, Appendix
+  A's 100,000) and report it; a key of a closed session that never ran answers `#closedSession`
+  (§1.4 rule 4, §1.5); scale the disposition period and bound in `configure:`
+  (`withDispositionsFor:bound:`, the period no less than 60 s) and report them: a closed session is
+  compacted `T_retire` after its closure's inclusion, and its keys answer `#sessionRetired` with
+  their `disposition` (§1.4 rule 1);
 - shrink each voter's store (`storeQuota`, Appendix A's Q scaled, 64 MiB by default) to reach
   the storage classes' shares (§2.4): normal entries an eighth of Q, reclamation control 10%,
   readiness 5%, each from its own; past its share a write is answered `#notAdmitted`

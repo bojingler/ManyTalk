@@ -284,3 +284,31 @@ TesseraAuthorityLoopTest >> testALookupIsAnsweredUnderTheAuthoritysCredential [
 	self assert: (answer at: 5) = (facts at: 6) description: 'under the authority''s own credential'.
 	self assert: ((TesseraCredential fromSigned: (answer at: 5)) hasRoleKind: 2 scope: nil) description: 'in the role of identity authority'
 ]
+
+{ #category : #tests }
+TesseraAuthorityLoopTest >> testACloseAtTheAuthorityAndTheClosedRunsAreAnswered [
+	"TM6's slice 6b, records 3 and 4 of the authority's wire: a caller closes its session at the authority's process and is answered with its certification (type 2); another caller's close of an open session is refused; the runs closed at or above an ID come back as type-3 statements, at most the profile's count however many are asked, with whether more remain."
+	| socket var answer first second certification run |
+	socket := NetSocket connectToPort: self port timeoutMillis: 2000.
+	TesseraFrames write: (TesseraAuthorityWire sessionRequest: 'alice') on: socket.
+	first := (TesseraStatement fromSigned: (TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000)) last) body first.
+	TesseraFrames write: (TesseraAuthorityWire sessionRequest: 'alice') on: socket.
+	second := (TesseraStatement fromSigned: (TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000)) last) body first.
+	TesseraFrames write: (TesseraAuthorityWire closeRequest: 'alice' session: first) on: socket.
+	answer := TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000).
+	self assert: answer first equals: #closed.
+	certification := TesseraStatement fromSigned: answer last.
+	self assert: certification statementType equals: 2.
+	self assert: certification body asArray equals: { first }.
+	TesseraFrames write: (TesseraAuthorityWire closeRequest: 'bob' session: second) on: socket.
+	self assert: (TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000)) first equals: #refused.
+	TesseraFrames write: (TesseraAuthorityWire runsRequest: first limit: 1000) on: socket.
+	answer := TesseraAuthorityWire answerFrom: (TesseraFrames readFrom: socket timeout: 3000).
+	self assert: answer first equals: #runs.
+	self assert: (answer at: 2) size equals: 1.
+	run := TesseraStatement fromSigned: (answer at: 2) first.
+	self assert: run statementType equals: 3.
+	self assert: run body asArray equals: { first. first }.
+	self deny: (answer at: 3).
+	socket close
+]
