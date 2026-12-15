@@ -132,6 +132,10 @@ authority for the certification of closed runs of sessions, and closes them by r
   measured; one it had compacted stays compacted. A range that closes nothing new is still an entry
   (the coverage changes), and the same range again is not committed. In version 6 such an entry of
   one session was written as that session's `close`, and one of more sessions could not be written.
+  In version 7 every closure on the identity authority's certification is a `closeRange`, one of a
+  single session `[s, s]` (§1.5 L820: a certification of one session is a range of one); a caller's
+  close is a `close`. A range the coverage already holds whole is not committed again; one it holds
+  in part is, closing the part not yet closed and covering the whole.
 - **A closure need not follow a delivery.** The home asks the identity authority itself, at an
   interval and after a count of closures (§1.5 L870), and closes the ranges the answer certifies: a
   `closeRange` entry may have no `close` invocation before it. The certification itself is not in
@@ -429,23 +433,23 @@ compaction loses none.
   (§1.1.2): `root` its root's OID, `published` the OIDs it published, the root among them. It is
   the home's first entry other than its allocation blocks.
 - `strictObservation` in versions 3 and 4, besides a status lookup and a read, and
-  `publicationObservation` from version 5: `{"observation": "publication"}` (OBP, §2.3
-  'Observations of publication'; TM5's slice 5e1), an observation of publication — since slice 5o
-  of log type `PublicationObservation` (TESSERA v1.6 L906), which versions 3 and 4 write as
-  `strictObservation` —, which
-  records its revision alone, the entry's `revision` (§2.1). Its answers travel to the homes that
-  asked and are not in the log; a reader finds them from the prefix through the entry: an OID is
-  published there if the home's creation or a completion at or before the entry published it, and
-  spent if nothing is published under it and its serial lies in an allocation block of a term
-  earlier than the entry's (§1.1.1, 'Spent OIDs'). It takes the home's slot of serialized
-  admission, as a `mutationCompletion`, the other observations, a `noOp` and a session's close
-  (`sessionControl` close) do. An observation of publication follows another of its home's only
-  where no other work waited for the slot (a ready attempt, or a transition of the home's own
-  control work, which then goes first), and the home makes no entry between them to make room for
-  it; while work waits, there is at most one of them for every two of those entries, and one more
-  (§2.3 L954 'Within two entries', 'Coalesced'; TESSERA v1.6). Until the port's slice 5l a home
-  that held a request just after an observation, with nothing else ready, committed a `noOp`
-  first, as the fourteenth draft of v1.5 required; histories written since have none there.
+  `publicationObservation` from version 5: `{"observation": "publication"}` (OBP, §2.3 'Observations
+  of publication'; TM5's slice 5e1), an observation of publication — since slice 5o of log type
+  `PublicationObservation` (TESSERA v1.6 L906), which versions 3 and 4 write as `strictObservation`
+  —, which records its revision alone, the entry's `revision` (§2.1). Its answers travel to the
+  homes that asked and are not in the log; a reader finds them from the prefix through the entry: an
+  OID is published there if the home's creation or a completion at or before the entry published it,
+  and spent if nothing is published under it and its serial lies in an allocation block of a term
+  earlier than the entry's (§1.1.1, 'Spent OIDs'). It takes the home's slot of serialized admission,
+  as a `mutationCompletion`, the other observations, a `noOp` and a session's close
+  (`sessionControl` close, and from version 7 `closeRange`) do. An observation of publication
+  follows another of its home's only where no other work waited for the slot (a ready attempt, or a
+  transition of the home's own control work, which then goes first), and the home makes no entry
+  between them to make room for it; while work waits, there is at most one of them for every two of
+  those entries, and one more (§2.3 L954 'Within two entries', 'Coalesced'; TESSERA v1.6). Until the
+  port's slice 5l a home that held a request just after an observation, with nothing else ready,
+  committed a `noOp` first, as the fourteenth draft of v1.5 required; histories written since have
+  none there.
 
 `revision` is the home revision the entry advanced the home to: every entry of the home advances
 it by one.
