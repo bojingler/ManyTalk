@@ -3772,6 +3772,8 @@ object costs one 40-byte allocation per invocation). G.4's other levers — a pe
 cache, sharding the authority tables' lock, per-worker reservation caches, parallel copying —
 were not needed either: the judgement of a result, the tables and the collector were not in the
 profile's top entries after the changes above.
+(Since slice WS-K91, ADR-011's amendment governs: G.5's callback, over the immutable binding `l`,
+runs every invocation in one shared, read-only environment, built with the template, of no process.)
 
 *What remains* on 15 workers (profile after): the interpretation itself — the bytecode fetch
 through the barrier (`bytes_trusted`) is a quarter of a worker's step time, inline and in an

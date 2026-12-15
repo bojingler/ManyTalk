@@ -97,6 +97,8 @@ McpWorkspace >> spawnWith: aWriterOrNil [
 	sessionNumber := number.
 	sessionHandle := handle.
 	sessionName := name.
+	"Watched before the front process holds a reference (slice WS-K89): whatever it puts is signalled."
+	self watchQueues.
 	task := Task execute: [
 		McpWorkspace
 			serveNumber: sessionNumber
@@ -108,7 +110,9 @@ McpWorkspace >> spawnWith: aWriterOrNil [
 			control: controlReference
 			sourcesWriter: aWriterOrNil ].
 	observation := task observation.
-	cancellation := task cancellation
+	cancellation := task cancellation.
+	"Slice WS-K89: the front process's settlement — retired, cancelled, failed — signals the endpoint. The answer, true when it has settled already, is not needed: the endpoint's next round looks at hasEnded after this, so a settlement before the registration is seen there."
+	observation watchSettlement
 ]
 
 { #category : #accessing }
@@ -348,6 +352,38 @@ McpWorkspace >> approvalTask [
 { #category : #tasks }
 McpWorkspace >> approvalTask: anMcpTaskOrNil [
 	approvalTask := anMcpTaskOrNil
+]
+
+{ #category : #watching }
+McpWorkspace >> watchQueues [
+	"Register the active process — the endpoint's, which opens me — as the watcher of what my session and the registry put for it (slice WS-K89; SharedReference >> watchAt:): a reply or push on the outbox, a notice, the running evaluation's pid (control cell 3, which a cancel waits for), a test run's tests done (5), and the room a full request queue gets back (a cancel that waits for it); spawnWith: watches the front process's settlement too (Future >> watchSettlement). Every one signals the endpoint, which waits without polling."
+	outbox watchPuts.
+	noticeQueue watchPuts.
+	requests watchTakes.
+	#(3 5) do: [ :index | control watchAt: index ]
+]
+
+{ #category : #watching }
+McpWorkspace >> unwatchQueues [
+	"Withdraw watchQueues, once the endpoint forgot me (closed and my front process ended or cancelled); the settlement's registration ends with the settlement."
+	outbox unwatchPuts.
+	noticeQueue unwatchPuts.
+	requests unwatchTakes.
+	#(3 5) do: [ :index | control unwatchAt: index ]
+]
+
+{ #category : #watching }
+McpWorkspace >> hasInput [
+	"Whether something my session or the registry put waits for the endpoint — a reply or push, a notice, the front process's end —, looked at without allocating (the endpoint's backstop, McpEndpoint >> probe:; slice WS-K89)."
+	outbox looksEmpty ifFalse: [ ^ true ].
+	(closed not and: [ noticeQueue looksEmpty not ]) ifTrue: [ ^ true ].
+	^ self hasEnded
+]
+
+{ #category : #watching }
+McpWorkspace >> requestsHaveRoom [
+	"Whether the request queue takes another request (a cancel handed to the session)."
+	^ requests isFull not
 ]
 
 { #category : #lifecycle }

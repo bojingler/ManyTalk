@@ -243,6 +243,25 @@ fn inlining_decisions() {
             "foo ^ [ :a | a ] valueWithArguments: #(1)",
             "valueWithArguments:",
         ),
+        // ADR-004's amendment of slice WS-K90: the ifNil: family with literal blocks.
+        ("foo ^ x ifNil: [ 1 ]", "ifNil:"),
+        ("foo ^ x ifNotNil: [ 1 ]", "ifNotNil:"),
+        ("foo ^ x ifNotNil: [ :a | a ]", "ifNotNil:"),
+        (
+            "foo ^ x ifNil: [ 1 ] ifNotNil: [ :a | a ]",
+            "ifNil:ifNotNil:",
+        ),
+        ("foo ^ x ifNil: [ 1 ] ifNotNil: [ 2 ]", "ifNil:ifNotNil:"),
+        (
+            "foo ^ x ifNotNil: [ :a | a ] ifNil: [ 1 ]",
+            "ifNotNil:ifNil:",
+        ),
+        ("foo ^ x ifNotNil: [ 2 ] ifNil: [ 1 ]", "ifNotNil:ifNil:"),
+        ("foo ^ self ifNil: [ 1 ]", "ifNil:"),
+        (
+            "foo 1 to: 3 do: [ :i | x ifNotNil: [ :a | y := a + i ] ]",
+            "ifNotNil:",
+        ),
     ];
     for (source, selector) in inlined {
         let method = compile(source);
@@ -282,6 +301,35 @@ fn inlining_decisions() {
         ),
         ("foo [ [ :a | [ a ] ] value: 1 ] repeat", "value:"),
         ("foo 1 to: 3 do: [ :i | [ :a | [ a ] ] value: i ]", "value:"),
+        // The ifNil: family: a non-literal argument, a wrong arity, a `super` receiver (inlined,
+        // `super` would be a value), a not-nil parameter a closure captures inside a loop.
+        ("foo: b ^ x ifNil: b", "ifNil:"),
+        ("foo: b ^ x ifNotNil: b", "ifNotNil:"),
+        ("foo ^ x ifNil: [ :a | a ]", "ifNil:"),
+        ("foo ^ x ifNotNil: [ :a :b | a ]", "ifNotNil:"),
+        ("foo: b ^ x ifNil: [ 1 ] ifNotNil: b", "ifNil:ifNotNil:"),
+        (
+            "foo: b ^ x ifNil: b ifNotNil: [ :a | a ]",
+            "ifNil:ifNotNil:",
+        ),
+        (
+            "foo: b ^ x ifNotNil: [ :a | a ] ifNil: b",
+            "ifNotNil:ifNil:",
+        ),
+        (
+            "foo ^ x ifNotNil: [ :a | a ] ifNil: [ :a | a ]",
+            "ifNotNil:ifNil:",
+        ),
+        ("foo ^ super ifNil: [ 1 ]", "ifNil:"),
+        ("foo ^ super ifNotNil: [ :a | a ]", "ifNotNil:"),
+        (
+            "foo [ x ifNotNil: [ :a | y add: [ a ] ] ] repeat",
+            "ifNotNil:",
+        ),
+        (
+            "foo 1 to: 3 do: [ :i | x ifNil: [ 0 ] ifNotNil: [ :a | y add: [ a ] ] ]",
+            "ifNil:ifNotNil:",
+        ),
     ];
     for (source, selector) in not_inlined {
         let method = compile(source);
@@ -620,6 +668,57 @@ fn temporaries_are_bindings_by_default() {
     );
 }
 
+/// ADR-004's amendment of slice WS-K90: the ifNil: family compiles to an identity test with nil
+/// (`dup pushNil sendSpecial ==` and a conditional jump), the not-nil arm's parameter a binding
+/// slot bound to the receiver, a missing arm leaving the receiver as the answer.
+#[test]
+fn the_ifnil_family_is_an_identity_test_with_nil() {
+    use Instruction::*;
+    use mt_bytecode::SpecialSelector;
+    let test = [Dup, PushNil, SendSpecial(SpecialSelector::Identical)];
+    let method = compile("foo ^ x ifNotNil: [ :v | v ]");
+    let code = instructions(&method.bytecodes);
+    assert_eq!(code[0], PushReceiverVariable(0));
+    assert_eq!(code[1..4], test);
+    assert!(matches!(code[4], JumpIfTrue(_)), "{code:?}");
+    assert_eq!(
+        code[5..],
+        [PopBindTemporary(0), PushTemporary(0), ReturnMethod]
+    );
+    assert_eq!(method.temps[0].kind, TempKind::Binding);
+    assert_eq!(method.temps[0].name, "v");
+    // ifNil: alone: the nil arm drops the receiver; past it the receiver is the answer.
+    let code = instructions(&compile("foo ^ x ifNil: [ 3 ]").bytecodes);
+    assert_eq!(code[1..4], test);
+    assert!(matches!(code[4], JumpIfFalse(_)), "{code:?}");
+    assert_eq!(code[5], Pop);
+    assert_eq!(code[7..], [ReturnMethod]);
+    // Both arms, in source order: ifNotNil:ifNil: runs its not-nil arm first.
+    let code = instructions(&compile("foo ^ x ifNotNil: [ 1 ] ifNil: [ 2 ]").bytecodes);
+    assert!(matches!(code[4], JumpIfTrue(_)), "{code:?}");
+    assert_eq!(code[5], Pop);
+    assert!(matches!(code[7], Jump(_)), "{code:?}");
+    assert_eq!(code[8], Pop);
+    let code = instructions(&compile("foo ^ x ifNil: [ 1 ] ifNotNil: [ :v | v ]").bytecodes);
+    assert!(matches!(code[4], JumpIfFalse(_)), "{code:?}");
+    assert_eq!(code[8], PopBindTemporary(0));
+    // No closure, no send of the selector, in a block too: the block's own manifest is unchanged.
+    let method = compile("foo: c ^ c do: [ :each | each ifNotNil: [ :v | x add: v ] ]");
+    let inner = block(&method, 0);
+    assert!(inner.literals.iter().all(|l| l.as_block().is_none()));
+    assert!(
+        !inner
+            .literals
+            .iter()
+            .any(|l| matches!(l, Literal::Symbol(s) if s == "ifNotNil:"))
+    );
+    assert_eq!(inner.temps[1].kind, TempKind::Binding);
+    // thisContext inside the arm is the enclosing frame's: the method has no block literal.
+    let method = compile("foo ^ x ifNotNil: [ :v | thisContext ]");
+    assert!(method.literals.iter().all(|l| l.as_block().is_none()));
+    assert!(instructions(&method.bytecodes).contains(&PushThisContext));
+}
+
 /// A captured binding is never rebound (§6.8.4): an inlined block that runs more than once
 /// per activation and declares a binding a closure captures becomes a real block.
 #[test]
@@ -656,6 +755,14 @@ fn reexecuted_inlined_blocks_with_captured_bindings_are_real_sends() {
             "foo [ x ] whileTrue: [ [ :a | | t | t := a. x add: [ t ] ] value: y ]",
             "value:",
         ),
+        (
+            "foo [ x ] whileTrue: [ y ifNotNil: [ :a | | t | t := a. x add: [ t ] ] ]",
+            "ifNotNil:",
+        ),
+        (
+            "foo 1 to: 3 do: [ :i | y ifNil: [ | t := i | x add: [ t ] ] ]",
+            "ifNil:",
+        ),
     ];
     for (source, selector) in real {
         let method = compile(source);
@@ -676,6 +783,14 @@ fn reexecuted_inlined_blocks_with_captured_bindings_are_real_sends() {
         (
             "foo [ x ] whileTrue: [ x do: [ :e | | t | t := e. y add: [ t ] ] ]",
             "whileTrue:",
+        ),
+        (
+            "foo ^ y ifNotNil: [ :a | | t | t := a. [ t ] ]",
+            "ifNotNil:",
+        ),
+        (
+            "foo [ x ] whileTrue: [ y ifNotNil: [ :a | | t | t := a. x add: t ] ]",
+            "ifNotNil:",
         ),
     ];
     for (source, selector) in inlined {

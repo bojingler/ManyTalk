@@ -797,6 +797,16 @@ See: ADR-011, "Implementation notes (M2 exit)".
 - **A held join.** A join held at `#scopeJoinParked` whose step goes on without arriving there again
   — the owner's cancellation accepted, the scope settled — leaves the list too; a scope's join that
   any other wake reaches parks at the hold again.
+- **Events** (slice WS-K89; ADR-011's amendment). Every process slot counts the signals its
+  process was sent (`Scheduler::signal_event`): a publication into a shared cell it watches
+  (`mt_authority::watch`, keyed by the storage's identity hash, signalled after the value is
+  visible — ADR-019's note: one store function, one announcement; a store into a storage nobody
+  watches pays one load of its `STATE` word, whose `WATCHED` bit marks a watched one), a
+  settlement it watches
+  (`wake_all` raises each waiter's count), its host's input. `processAwaitEvent` parks on a sleep
+  until the count moves or the deadline passes, comparing the count its caller read before it
+  looked at its inputs, so that a process with many inputs waits without polling and loses no
+  signal to a park in between.
 
 #### Hand-overs, shared state and code modification
 
@@ -1116,6 +1126,20 @@ nothing counted on the allocation path (ADR-032 E, F item 3; D92, D94; WS-R1P.3;
   memory, counted from the copy's top.
 - **A fixed heap.** `--heap-fixed` holds the heap at a size instead, the rule inert, for runs whose
   collection points must not depend on it.
+
+- **The idle trigger** (ADR-032 E.10; D189; WS-K92). Beside the rule, one collection when the
+  image has been quiet for T (0.5 s): no worker stepping a process, no runnable process, no request
+  in progress (the host's count; under `manytalk mcp` the supervisor's word), no pending actor turn.
+  It runs when the words allocated since the last collection reach half the budget, or a tenth of
+  the live words where a pause of 10 ms or more is predicted, and the predicted pause (the live
+  words times the idle collections' pause per word, or the fastest recent collection's where that
+  is less; before the first idle collection an idle copy's default per copy thread) fits within
+  100 ms, once a quiet gap; after 180 s quiet since the last gap that followed allocation or a
+  request, a requested compaction gives a large idle semispace back. `RuntimeDiagnostics
+  idleTrigger` answers its counts. The scheduler keeps the quiet (a worker busy from
+  a decision that found work to one that found none, read with one load a decision), and the idle
+  worker that claims a gap leads an ordinary stop, a requested collection to the rule. On by
+  default under `serve` and `mcp` (`--gc-idle`), off under `run`, `test` and `verify --fixpoint`.
 
 **Touching ahead and giving back:**
 
@@ -2817,6 +2841,21 @@ ADR-021 B, C and F govern this part.
 Method and block arguments are immutable bindings. An immutable local is a binding block
 `[:x | ...] value: expr`, which the compiler inlines like `ifTrue:`.
 
+The compiler inlines the control messages a classic Smalltalk compiler inlines, with literal
+blocks: the `ifTrue:` family, `and:` and `or:`, the `while` forms and `repeat`, `to:do:`, the
+binding blocks and, since slice WS-K90, the `ifNil:` family — `ifNil:`, `ifNotNil:`,
+`ifNil:ifNotNil:`, `ifNotNil:ifNil:` — as in Pharo and VisualWorks (ADR-004's amendment). An
+inlined `ifNil:` form is an identity test with nil, `dup pushNil sendSpecial ==` and a jump, and
+sends no message, so an override of these selectors is reached only by a send with a block held
+in a variable or by `perform:`. The not-nil arm's parameter binds the receiver as a binding block's
+parameter does: `x ifNotNil: [:y | body]` is `(x == nil) ifTrue: [nil] ifFalse: [[:y | body] value:
+x]`, `x` evaluated once. The form allocates nothing: before the slice each such site made a
+closure and materialised its frame's context, a third of the suite's allocated words under the
+reference executor and about two thirds of an idle MCP endpoint's polling. The test of a non-nil
+receiver is a send of `==` (the special selector's fast path answers equal words and two
+immediates only), in the interpreter and in compiled code alike, so an override of `==` is reached
+as by any `== nil` (ADR-036's notes of slice WS-K90 hold a nil fast path as the follow-up).
+
 ### Immutable temporaries
 
 Temporaries are immutable by default (ADR-012):
@@ -2856,6 +2895,15 @@ from M4 `fork:under:` and the parallel collection operations. The corpus passes 
   safe callables reject borrow and allocation requests with `InvalidCapture` before acceptance
   (§4.21.2). The runtime resolves the `CapturePlan` value itself
   (`mt_interp::capture::resolve_plan`).
+- **Invocation environments** (ADR-011 D.1 and its amendment of slice WS-K91). A safe callable's
+  read-only template records `(level, index, value)` per capture; an invocation runs in an
+  environment of synthetic `Context`s, one per captured scope level. A template that snapshots a
+  cell gets a fresh environment per invocation (§6.9.4's private cells), as a one-shot callable
+  (a child's, a fork's) does. A template of immutable bindings only — the common case since
+  temporaries are assign-once bindings (ADR-012) — gets one environment, built with the template
+  (`safe_callable.ENVIRONMENT`), read-only and of no process, which every invocation shares,
+  across processes and workers, allocating nothing: the verifier's manifest rule guarantees no
+  code stores into it, and no reflection reaches it (§6.8.2, §6.9.7).
 
 ### Sealed class-side state
 
@@ -3073,9 +3121,10 @@ The back end mirrors `mt_compiler` and `mt_bytecode::verifier`:
   (`Class >> classSideDeclarations`, an immutable read of the metaclass's `{ name. form }` pairs).
 - **`BindingRules`** decides ADR-012 §2's verdicts under `#immutable` and `#classic`.
 - **`CodeGenerator`** (with `CodeScope` and `ManifestBuilder`) emits bytecode version 2 exactly as
-  `mt_compiler::codegen` does: the special selectors, the inlined control forms and binding blocks
-  with their loop-capture exclusions, cascades, brace arrays, pragmas and primitives, `maxStack`,
-  the capture manifests of §6.8.3. It enforces ADR-004's policy at the generator's points.
+  `mt_compiler::codegen` does: the special selectors, the inlined control forms (the `ifNil:`
+  family since slice WS-K90) and binding blocks with their loop-capture exclusions, cascades,
+  brace arrays, pragmas and primitives, `maxStack`, the capture manifests of §6.8.3. It enforces
+  ADR-004's policy at the generator's points.
 - **The class-side forms** are desugared in the image as `mt_compiler` desugars them:
   `CodeGenerator` reads and stores a `local`, `dynamic` or `once` name through its facility's
   `value` and `value:`, refuses a store into a `dynamic` one, lets `value:during:` reach a
@@ -3923,6 +3972,29 @@ WS-MC2).
   for the whole run, and a run its cap or a cancel ends answers with the counts so far.
 - **Schedules.** In a served image `runSchedule:during:` skips: a schedule script is runtime-wide
   (ADR-011 A.1) and would steer the listener and every session.
+
+#### Waiting without polling
+
+The endpoint's loop (`serveFrom:`, `McpHttp >> serveRound`) and each workspace's durable session
+(`ToolSession` over an `McpChannel`) wait for an event or their next deadline instead of sleeping
+20 ms between rounds (D189's M0; slice WS-K89; ADR-035's notes of the slice):
+
+- **The protocol.** A round reads the process's event count, looks at every input, and with
+  nothing to do waits with the count it read (`Processor awaitEventAfter:forMillis:`).
+- **The signals.** Each input is a queue or a cell the waiter watches (`SharedQueue >> watchPuts`,
+  registered before its producer holds it), a future it watches (`Future >> watchSettlement`, a
+  workspace's front process and a session's evaluator answers), or the host's line channel, whose
+  feeder signals the serving process.
+- **The deadlines** are the endpoint's `nextDeadline` — idle closes, call limits, progress,
+  approvals, tasks, closing graces, the floor while read-only — and a session's grace.
+- **The backstop.** No wait lasts over a second; a backstop wake looks at every input without
+  allocating, and work it finds that no signal announced is a missed wake, counted and named on the
+  Transcript. A quiet image with a workspace open wakes about twice a second (the endpoint's and
+  the session's backstops) and allocates nothing; until 0.8.1 it woke 37 to 90 times a second and
+  allocated 240 to 306 million words an hour (ADR-035's notes of the slice).
+
+A browser tab's session and an HTTP exchange's connection task still poll their sockets, and an
+idle parallel executor still looks for work every 2 ms.
 
 #### The stdio host
 

@@ -3217,6 +3217,46 @@ pub fn heap_stats(
     Ok(PrimResult::Return(record))
 }
 
+/// `RuntimeDiagnostics class >> idleTrigger` (ADR-032 E.10; §29.1, §31; slice WS-K92, the
+/// review's S2): the idle trigger's counts, a read-only record `{ on. collections. waits.
+/// backstops. backstopWaits. unworthy. unfit. pendingTurns. deferred. lastPredictedMicros.
+/// lastMicros. longestPredictedMicros. longestMicros }` — whether the trigger is on (`--gc-idle`,
+/// `MANYTALK_GC_IDLE`, the command's default); its collections and those a process waited for
+/// (became runnable, its sleep's deadline passed, or its worker turned busy, during the stop); the
+/// backstop's compactions and their waits; the quiet gaps it declined, not worthwhile, the
+/// predicted pause past the bound, an actor's turn pending; the decisions a timer due within the
+/// predicted pause put off; the last idle collection's predicted pause and pause and the longest
+/// one's, in microseconds (an idle collection of a small heap takes a fraction of a millisecond).
+/// All 0 with the trigger off (`Scheduler::idle_report`). Counts only. Diagnostics: runs inside a
+/// transaction unrolled back.
+pub fn idle_trigger_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let report = interp.sched.idle_report();
+    let count = |n: u64| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let micros = |d: std::time::Duration| small(i64::try_from(d.as_micros()).unwrap_or(i64::MAX));
+    let values = [
+        interp.boolean(interp.sched.idle_setting().is_some()),
+        count(report.collections),
+        count(report.waits),
+        count(report.backstops),
+        count(report.backstop_waits),
+        count(report.unworthy),
+        count(report.unfit),
+        count(report.pending_turns),
+        count(report.deferred),
+        micros(report.last_predicted),
+        micros(report.last_actual),
+        micros(report.longest_predicted),
+        micros(report.longest_actual),
+    ];
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
 /// `RuntimeDiagnostics class >> frozenCode` (ADR-033 stage C, H.1; §29.1, §31; slice WS-FC1): the
 /// frozen code region the session's load formed, a read-only record `{ setting. words. objects.
 /// outwardSlots. formMillis. loadMillis. reforms. declined. reclaimedWords. foldedWords. lastReform

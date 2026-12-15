@@ -234,6 +234,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-threads N` | 1 to 4 096 (0 in the build `copier-oracle`) | the count-up | `MANYTALK_GC_THREADS` | all four | use | The threads each collection copies with; skips the count-up; changeable while the session runs ([at run time](#the-copy-threads)) | ADR-032 B, D.4, D.6; D107, D109 |
 | `--gc-placement NAME` | `compact`, `spread` or `none` | `compact` with the count-up, `spread` without | `MANYTALK_GC_PLACEMENT` | all four | measure | Where the copy threads go | ADR-032 D.3 |
 | `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
+| `--gc-idle SETTING` | `off`, `on` or `<T ms>:<quarter\|half\|grown10[@ms][+…]>:<fits ms>[:once][:<backstop s>]` | `on` (`500:half+grown10@10:100:180`) under `serve` and `mcp`, `off` under `run`, `test` and `verify --fixpoint` | `MANYTALK_GC_IDLE` | all four and `mcp` | use | The idle trigger: one collection of the heap once the image has been quiet for T, worthwhile and fitting, once a quiet gap, and the memory backstop ([the idle trigger](#the-idle-trigger)) | [ADR-032 E.10](adr/ADR-032-parallel-copying.md); D189 |
 | `--gc-frozen-code on\|off` | `on` or `off` | `on` (since slice WS-FC4; D136) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)) | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
 | `--jit on\|off` | `on` or `off` | `on` under the parallel executor (since slice WS-J5a, the candidate of J5's go/no-go; D164 (2)); the reference executor, every command's default, never compiles | `MANYTALK_JIT` | all four and `mcp`, `on` under the parallel executor alone | use | Whether the session runs bytecodes as compiled code between sends, arm64 on macOS and x86-64 on Windows, inside a transaction's attempt too ([the JIT](#the-jit)); `off` the opt-out; beside `--level0` (either form) accepted, and nothing compiled | [ADR-036](adr/ADR-036-jit.md); D164, D167 |
 | `--jit-code-limit <size>` | a size with `K`, `M` or `G` (powers of 1024), from `16K` to `1024G` (on Windows `4095M`) | `1G` | `MANYTALK_JIT_CODE_LIMIT` | all four and `mcp`, with the JIT on | use | The size the JIT's code region grows up to from its first 64 MiB, below `1G` lowering the default and above it raising it; at the limit a full region waits for its payback alone ([the JIT](#the-jit)); beside `MANYTALK_JIT_CODE_BUDGET` the region keeps the budget's fixed size | [ADR-036](adr/ADR-036-jit.md) A.4; D185 |
@@ -524,6 +525,46 @@ words, with the threshold past half the ceiling, and with pages a compaction tou
 setting in force. Under the reference executor with a Level 0 form, a session started under `auto`
 copies at one thread, and `always` set at run time compacts at one thread too (the session's
 count); a session started under `always` compacts with the count it found.
+
+### The idle trigger
+
+**`--gc-idle SETTING`** ([ADR-032 E.10](adr/ADR-032-parallel-copying.md); the administrator's
+decision D189; slice WS-K92, round GC0's M1) collects the heap once when the image has been quiet
+for a while, so that the next request does not meet the stop the words left before it would force
+(`mt_sched::quiet`, `Executor::collect_if_quiet`). Without it `MANYTALK_GC_IDLE=SETTING`, then the
+command's default: on under `serve` and `mcp`, whose images wait for requests in real time, off
+under `run`, `test` and `verify --fixpoint`, whose collections stay where allocation puts them.
+Another value is a usage error, exit status 2.
+
+- **Quiet** — no worker stepping a process (an idle worker's wake every 2 ms is none), no runnable
+  process, no request in progress, for T; and then no actor with a message queued or a sender
+  waiting behind a turn. A request in progress is the supervisor's word: `mcp` and `serve
+  --project --mcp` count the client's requests the image owes an answer, an approval waiting in
+  the client's dialog included. An image that wakes on its own — a poll, a periodic timer — is
+  never quiet for long; `serve`'s listener and the browser tools' connections accept and poll in
+  slices of 250 and 20 ms today, so there the trigger has nothing to do.
+- **Worthwhile** — the words allocated since the last collection reach a share of the heap rule's
+  budget (`quarter`, `half`) or a tenth of the live words (`grown10`; `grown10@N` only where the
+  predicted pause is N ms or more); several joined by `+`, any of them passes. The default's
+  `half+grown10@10` gives a large heap, whose stop a request would feel, the eager growth test, and
+  spares a small one, whose stop is under a millisecond, the collections it would cost.
+- **Fits** — the predicted pause, the live words times the pause per word of the last three idle
+  collections (before the first, an idle copy's default: 2.64 ns over the copy threads) or of the
+  fastest recent collection, whichever is less, is at most `fits ms`.
+- **Once a gap** — a quiet gap, from the image turning quiet to its turning busy again, is decided
+  once: one collection, or none. A timer due within the predicted pause puts the decision off.
+  `:once`, round GC0's prototype's word, may be written and changes nothing.
+- **The memory backstop** — after `backstop s` (default 180) quiet, counted from the last gap that
+  followed allocation or a request (a wake that allocates nothing does not restart it), where the
+  idle semispace holds 64 MiB or more and `--gc-compact` is not `never`, one requested compaction
+  gives its pages back (`RuntimeDiagnostics collectGarbageCompacting`'s); `0` for none.
+
+`on` is `500:half+grown10@10:100:180`. The collection is an ordinary stop: a requested one to the
+heap rule (ADR-032 E.4), led by the idle worker that decided it, a process that becomes runnable
+during it waiting as at any stop. The measuring build `gc-log` records it under the cause `idle`
+(the backstop's under `compacting`), with `idle_predicted_ns=` and `idle_waited=`;
+`RuntimeDiagnostics idleTrigger` answers its counts. Nothing is added to the allocation path; with
+the trigger on, a scheduling decision reads one flag.
 
 ### The frozen code region
 
@@ -1525,6 +1566,7 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_GC_PLACEMENT` | `--gc-placement` | all four sessions | Reported and ignored | ADR-032 D.3 |
 | `MANYTALK_GC_COMPACT` | `--gc-compact` | all four sessions | Reported and ignored (`budget` too since slice WS-RC2d) | ADR-034 B.1, B.3 |
 | `MANYTALK_GC_FROZEN_CODE` | `--gc-frozen-code` | all four sessions and `mcp` | Reported and ignored | ADR-033 H.3 |
+| `MANYTALK_GC_IDLE` | `--gc-idle` | all four sessions and `mcp` | Reported and ignored | ADR-032 E.10 |
 | `MANYTALK_JIT` | `--jit` | all four sessions and `mcp`, under the parallel executor (`off` its opt-out from the default `on`, since slice WS-J5a; ignored under the reference executor) | Reported and ignored | ADR-036 B.1, B.8 |
 | `MANYTALK_JIT_STRESS=exit` | — | all four sessions and `mcp` with the JIT on | Any other value is reported and ignored | ADR-036 B.1 |
 | `MANYTALK_JIT_CODE_BUDGET` | — | all four sessions and `mcp` with the JIT on | Reported and ignored (the region then starts at `64M` and grows, slice WS-K80) | ADR-036 A.4 |
@@ -1686,6 +1728,10 @@ What a session runs with, read from inside it (`corpus/System/RuntimeDiagnostics
   ([getting-started.md](getting-started.md#13-the-collector));
 - `RuntimeDiagnostics compactions` — the compactions and the `--gc-compact` setting in force;
 - `RuntimeDiagnostics collections` — the collections' count and pauses;
+- `RuntimeDiagnostics idleTrigger` (slice WS-K92) — the idle trigger's counts: on or off, its
+  collections and the waits on them, the backstop's, the gaps it declined and the decisions put
+  off, the last and the longest idle collection's predicted pause and pause in microseconds
+  ([the idle trigger](#the-idle-trigger));
 - `RuntimeDiagnostics heap` (slice WS-E10.2) — the ceiling (`--heap-limit`) or the fixed heap
   (`--heap-fixed`), the threshold, the carved and touched words, the last pause, the session's wall
   time, the copy threads and V₀ in force and `auto`'s switch; `RuntimeDiagnostics seed` — `--seed`;

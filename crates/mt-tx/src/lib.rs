@@ -386,7 +386,11 @@ mod tests {
         // Slice WS-K76 (the size audit's F7, F17): `globalBoundClasses`, the classes bound
         // to their names in one pass, `linkedClassesByName` and `linkedClassNamed`, the linked
         // classes sorted by name, managed reads (transactional), each admitted inside a
-        // speculative attempt, the first with its `InAttempt` function.
+        // speculative attempt, the first with its `InAttempt` function. Slice WS-K92 (ADR-032
+        // E.10): `idleTriggerStats`, the idle trigger's counts, a diagnostic. Slice WS-K89
+        // (ADR-011's amendment): the six rows of a process's events — `sharedWatchCell`,
+        // `sharedUnwatchCell`, `processUnwatchAll`, `processEventCount`, `futureWatch` (process
+        // state) and `processAwaitEvent` (a suspension) —, every one forbidden.
         // On the branch TESSERA, slice tessera-hood-tx-float (ADR-T01 F rows H2, H9):
         // `transactionWrittenObjects`, process state, and `floatIeeeBytes` and
         // `floatFromIeeeBytes`, pure — all three transactional —, the two of H9 in the kernel
@@ -412,7 +416,7 @@ mod tests {
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 322);
+        assert_eq!(entries.len(), 329);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -420,8 +424,8 @@ mod tests {
         assert_eq!(
             classes,
             BTreeMap::from([
-                ("diagnostic", 42),
-                ("forbidden", 97),
+                ("diagnostic", 43),
+                ("forbidden", 103),
                 ("transactional", 183),
             ])
         );
@@ -449,9 +453,12 @@ mod tests {
                 ("collectionRun", T),
                 ("footprintUnion", F),
                 ("futureState", F),
+                ("futureWatch", F),
                 ("leaseReturn", T),
                 ("leaseState", F),
                 ("leaseTemporaryFootprints", T),
+                ("processEventCount", F),
+                ("processUnwatchAll", F),
                 ("processYield", T),
                 ("reductionRun", T),
                 ("regionGrants", F),
@@ -460,6 +467,8 @@ mod tests {
                 ("sharedAwaitAt", T),
                 ("sharedAwaitAtPut", T),
                 ("sharedStorageCreate", F),
+                ("sharedUnwatchCell", F),
+                ("sharedWatchCell", F),
                 ("taskCancel", F),
                 ("taskPriority", F),
                 ("taskSetPriority", F),

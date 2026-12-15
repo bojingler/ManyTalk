@@ -66,7 +66,10 @@
 //!   are (`support::Bracketer`: a run read at the marking level repeated, `--tries N`, kept marked
 //!   when every try was), its brackets listed after each table; `--brackets off` runs them back
 //!   to back as before; `--bodies 1,10,100` measures those bodies alone (each a body's µs; all
-//!   by default), so that a lever set can run the section a body a command.
+//!   by default), so that a lever set can run the section a body a command. Since slice WS-K89
+//!   `--watched N` has every doit of the section register N watched queues first, none of them
+//!   the row's own (`SharedQueue >> watchPuts`, ADR-011's amendment of the slice), as an image
+//!   serving MCP does: a build without the watch skips them.
 //! - `conflict` (`manytalk run`): the same with every body also incrementing one shared counter
 //!   (full conflict, serial by construction), 50 000 bodies of 10 µs, sized as `scaling`'s are
 //!   (the increment beyond them). The `recovery` and `heap` sections' "10 µs" bodies (in-process,
@@ -211,6 +214,10 @@ fn flags(workers: Option<u32>, window: Option<u32>) -> Vec<String> {
     }
     flags
 }
+
+/// `--watched N` (slice WS-K89): how many watched queues every doit of `scaling` and `conflict`
+/// registers before its timed region; 0 by default, the doit then as before.
+static WATCHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// One warm-up run of every doit, then `runs` rounds that run each once in turn (so that they
 /// share the machine's state); answers per doit, per value it answers, the median over the
@@ -723,13 +730,35 @@ fn g5(l: u64, k: u64, inside: bool, conflict: bool) -> String {
         "total = (results inject: 0 into: [ :a :b | a + b ])"
     };
     let inline = inline_loop(l, k);
-    format!(
+    let doit = format!(
         "| k l t0 inline t1 results elapsed total c | k := {k}. l := {l}. \
          c := SharedStorage size: 1 initial: 0. t0 := SystemClock monotonicMillis. \
          total := {inline}. \
          inline := SystemClock monotonicMillis - t0. t1 := SystemClock monotonicMillis. \
          results := {op}. elapsed := SystemClock monotonicMillis - t1. \
          ({check}) ifFalse: [ Error signal: 'G.5 check' ]. {{ inline. elapsed }}"
+    );
+    watched_first(&doit)
+}
+
+/// `doit` with `--watched N` queues registered first (slice WS-K89): N queues of four, each
+/// watched by the doit's process and kept alive until its end, none of them stored into by the
+/// rows — an MCP-serving image's watchers, so that a store's announcement meets a registry that
+/// is not empty. A build without `watchPuts` (one before the slice) registers none.
+fn watched_first(doit: &str) -> String {
+    let n = WATCHED.load(Ordering::Relaxed);
+    if n == 0 {
+        return doit.to_string();
+    }
+    let body = doit
+        .strip_prefix("| ")
+        .and_then(|rest| rest.split_once(" | "))
+        .map(|(temps, rest)| (temps.to_string(), rest.to_string()));
+    let (temps, rest) = body.expect("a doit that declares its temporaries");
+    format!(
+        "| {temps} watched | watched := (1 to: {n}) collect: [ :i | SharedQueue new: 4 ]. \
+         ((watched at: 1) respondsTo: #watchPuts) ifTrue: [ watched do: [ :q | q watchPuts ] ]. \
+         {rest}"
     )
 }
 
@@ -1842,6 +1871,9 @@ fn heap_costs(args: &Args) {
 
 fn main() {
     let args = Args::parse();
+    if let Some(n) = args.option("watched") {
+        WATCHED.store(n.parse().expect("--watched N"), Ordering::Relaxed);
+    }
     support::header(
         "ADR-020 Q: what closed child transactions cost (mt-conformance bench `family_costs`)",
         &args,

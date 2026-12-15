@@ -91,6 +91,9 @@ pub(crate) use system::seal_class_side_by_host;
 /// The activation of a one-shot callable for a process other than the running one, which
 /// structured execution shares with `childCreate` (ADR-018 E.3, F.3).
 pub(crate) use blocks::activate_safe_callable_for;
+/// The environment of a safe callable's template, built once for a structured operation's common
+/// callable over immutable bindings only (slice WS-K91).
+pub(crate) use blocks::build_environment;
 
 /// How a primitive ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1220,6 +1223,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("compactionSet", E::Diagnostics, system::compaction_set),
     // ADR-033 stage C, H.1 (slice WS-FC1): the frozen code region's read-only record.
     entry("frozenCodeStats", E::Diagnostics, system::frozen_code_stats),
+    // ADR-032 E.10 (slice WS-K92): the idle trigger's counts, read-only.
+    entry(
+        "idleTriggerStats",
+        E::Diagnostics,
+        system::idle_trigger_stats,
+    ),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     // ADR-T01 F row H13 (slice tessera-hood-clock, branch TESSERA; T43, T46): microseconds since
     // the machine's boot on a clock that counts through sleep; an external effect, as the
@@ -2011,7 +2020,7 @@ mod tests {
         // a receiver another execution may write (D178).
         // Slice WS-K76's `globalBoundClasses`, `linkedClassesByName` and `linkedClassNamed`, the
         // tools' walks of the globals and the class list linear at size (the size audit's F7,
-        // F17).
+        // F17); slice WS-K92's `idleTriggerStats`, the idle trigger's counts (ADR-032 E.10).
         // On the branch TESSERA: slice tessera-hood-tx-float's two of a Float's IEEE bytes
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
         // tessera-hood-standin's three of the stand-in (ADR-T01 D.1-D.3), `standInNew`,
@@ -2025,8 +2034,28 @@ mod tests {
         // `dataAppend`, `dataRead`, `dataSize`, `dataList`, `dataDelete`, `dataReplace` and
         // `dataTruncate`, among them too; slice tessera-hood-clock's one of the clock that counts
         // through sleep (ADR-T01 F row H13), `clockContinuousMicros`, among them too.
-        const MAIN_ROWS: usize =
-            137 + 20 + 13 + 12 + 3 + 1 + 1 + 4 + 2 + 2 + 1 + 1 + 6 + 2 + 2 + 1 + 5 + 2 + 3 + 1 + 3;
+        const MAIN_ROWS: usize = 137
+            + 20
+            + 13
+            + 12
+            + 3
+            + 1
+            + 1
+            + 4
+            + 2
+            + 2
+            + 1
+            + 1
+            + 6
+            + 2
+            + 2
+            + 1
+            + 5
+            + 2
+            + 3
+            + 1
+            + 3
+            + 1;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const CLEAN_BLOCK_ROWS: usize = 3;

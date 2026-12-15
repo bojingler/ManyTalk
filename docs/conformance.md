@@ -2776,8 +2776,9 @@ grant's). Both rows are interleaving rows with an `sunit` leg each, flagged `lev
 **The rows that are not rows** (F.6, K.3), the gate's checks beside the matrix, each a class of the
 package: `Level0OperandTest` (§25.2's operand kinds, one test each — a receiver, an argument, a
 primitive operand, `==`, `identityHash`, a store, an outer-temporary store, a block capture, a
-return, a non-local return, `thisContext`, `printOn:`, a conditional jump: the operation resolves
-first and sees the value where it stands), `Level0BarrierTest` (one test per row of E.1's
+return, a non-local return, `thisContext`, `printOn:`, a conditional jump and, since slice WS-K90,
+`== nil` and an inlined `ifNil:ifNotNil:`: the operation resolves first and sees the value where
+it stands), `Level0BarrierTest` (one test per row of E.1's
 fifteen: the live attempt resolved before the operation's effect, before `#childAccepted`,
 `#atomicEntered`, `#sharedWriteBeforeAcceptance` or a note where the operation passes one; row 13
 the cancellation's drop and rewind, row 14 an actor turn's end), `Level0ProgressTest` (a thrashing

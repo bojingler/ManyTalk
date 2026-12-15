@@ -228,7 +228,8 @@ administrator accepted it (D184; [conformance.md](conformance.md), "At 0.8.1's c
 
 **On main since 0.8.1** (the CHANGELOG's `[Unreleased]` has each): the size audit's slices that
 D179 ordered after 0.8.1, two test fixes from 0.8.1's release gate, and the first round after the
-profiling round PF (D187: the check and the runner faster, no coverage traded).
+profiling round PF (D187: the check and the runner faster, no coverage traded), and the measures
+of round GC0 that D189 took.
 - **The JIT's code region grows on its misses** (WS-K80; F9; D185): it starts at 64 MiB and doubles,
   nothing moving, when activations of refused methods and recompilations show that the working set
   does not fit, up to `--jit-code-limit` (1 GiB by default); a full region decides by a census of
@@ -273,6 +274,33 @@ profiling round PF (D187: the check and the runner faster, no coverage traded).
   process it started there and on POSIX (HUP and the gate's group KILL included); three tests that
   assumed the Mac's 16 threads or an unoptimised build hold on 128. The x86-64 baseline stays at
   Rust's default (D188, after WS-PF5's measurement of v1 to v4).
+- **Round GC0, the collector's stops inside requests** (WS-GC1 to WS-GC3, measuring only; D189):
+  how often a stop of the world lands inside an MCP request, on the timestamps of 6 601 recorded
+  calls and on the suite, and what each measure removes at what cost. The polling fix with an
+  idle trigger takes them from 33 to 3.5 a thousand requests at the default heap and to none at
+  1 GB; a process-local young space (ADR-030's level one) to 0.15, and with the two to none, a
+  heavy evaluation's pauses over 50 ms from 31 % to none. It makes the global stops rarer, not
+  shorter: what requests keep escapes by construction. Frame-local allocation and immediate
+  floats would reach 0.3 % of the words or less.
+- **The MCP endpoint waits for an event** (WS-K89; D189; ADR-011's amendment, ADR-019's note,
+  ADR-035's notes): an event count per process and `processAwaitEvent`, watched cells and futures,
+  every cell store announced at one choke point after its release, a storage's watched bit keeping
+  an unwatched store at one load. The endpoint, the HTTP carrier and a workspace's session wait for
+  their inputs, with a backstop of 1 s whose canary names a missed wake. Quiet, an endpoint with a
+  workspace wakes 1.2 to 2 times a second instead of 37 to 90 and allocates nothing; the replays'
+  median latency falls by 47 to 80 %; no timed row is slower.
+- **`ifNil:` and its family inlined** (WS-K90; D189; ADR-004's amendment) by both compilers, with
+  the bytecodes there were: the suite carves 32 % fewer words (109 to 72 collections), an MCP edit
+  session 40 % fewer, an `ifNotNil:` loop takes 0.60 of its time and the suite's wall 0.98.
+- **A safe callable's environment shared** (WS-K91; D189; ADR-011 D.1's amendment): over
+  immutable bindings, one read-only environment for every invocation; G.5's operation carves 8.2
+  words a body inside a transaction instead of 40.2, and D38's row reads 3.28× where it read 2.89×.
+- **The idle trigger** (WS-K92; D189; ADR-032 E.10): `serve` and `mcp` collect in a quiet gap when
+  the collection is worthwhile and its predicted pause fits (`--gc-idle`, `MANYTALK_GC_IDLE`), with
+  a backstop after minutes of quiet; its counts are in `RuntimeDiagnostics` and the gc-log.
+  Replayed with the endpoint waiting for events, no process waited during an idle collection,
+  and at 1 GiB the time stopped inside requests fell from 37.8 to 9.5 ms a request (untimed, on
+  a machine that slept in parts).
 
 The [README](../README.md) gives the status in short, a line per release.
 
@@ -430,18 +458,34 @@ Each is recorded in the documents for the stream that next works there:
   `bitOr:`, `bitXor:` (443 000 calls in the suite, through a primitive) and a `highBit` primitive,
   each within the baseline instruction set.
 - **The executor's idle wait** (WS-AVL): about 6.5 M voluntary context switches a parallel run in
-  every parking mode, the system time parking leaves; a lever of its own.
+  every parking mode, the system time parking leaves; a lever of its own. Since WS-K89 the parallel
+  executors' idle slice of 2 ms is an idle endpoint's main cost, about 39 s of processor time an
+  hour at four workers.
+- **The remaining pollers** (WS-K89): a browser tab's session (`hasInput:` every 20 ms),
+  `McpHttpExchange >> await` (every 20 ms an exchange in flight), `ConnectionTask >>
+  awaitRequestHead`, `McpEndpoint >> awaitClosing` (at a stop only), the host loop's 20 ms slices,
+  the floor's look every 2 s while read-only and `SharedQueue`'s yielding `next` and `nextPut:`;
+  each can wait on the event count.
+- **The idle trigger's follow-ups** (WS-K92; ADR-032 E.10's notes): a timed reading on a quiet
+  machine on mains, its pauses against the 100 ms bound (one untimed idle copy took 110 ms against
+  84 predicted); a fixed part of a stop in the prediction; a margin where the machine is
+  contended; the cheap decision each of the endpoint's 1 s wakes now costs.
+- **A compile error inside a closure inside an inlined loop** (WS-K90's review): a debug build's
+  code generator underflows its loop depth on that error path (`1 to: 3 do: [ :i | 3 ifNotNil: [
+  :v | v := 4. [ v ] ] ]`); a release build reports the error as it should.
 - **Round PF's leftovers** (WS-K84, WS-K87): a class's save takes longer the more methods it has
   (about 50 ms with none to 430 ms at 260, at opt-level 1, in interpreted Smalltalk), worth a look
   at application size; the compaction's own `verify_marked` as a phase of its job (about 6 % of a
   verifying form) and verify_heap's first walk in parts (about 3 %); the run-chain tests excuse a
   slide whose threads did not run side by side and alike, so a defect that delays a helper only
   now and then passes them (stated in their comment, tallied in the check's log).
-- **Two tests under load:**
+- **Tests under load:**
   `TestRunnerTest>>testTheHygieneKeepsAScriptAnotherProcessInstalledMeanwhile`
-  failed once in 31 suite runs at 127 workers on the Linux machine (WS-PF4L), and
-  `McpEndpointTest>>testTheSeamHasNoSecondPath` timed out once under a profiler (WS-K87); a bounded
-  look (D75) at each.
+  failed once in 31 suite runs at 127 workers on the Linux machine (WS-PF4L),
+  `McpEndpointTest>>testTheSeamHasNoSecondPath` timed out once under a profiler (WS-K87), and
+  `SharedCopyTest>>testDeepCopiesOfSharedCollectionsUnderCommitsKeepTheirInvariants` and
+  `CorpusParseTest>>testParsesClassGroup15` reached their 10 s in the check's verifying forms at
+  15 workers beside two other checks (WS-K91), each passing alone; a bounded look (D75) at each.
 - **Level 0's tables at run time** (WS-K82): sized when the session opens, so an application
   loaded into the image later keeps the start-time sizes; growing them on evictions is the option
   left.
@@ -528,6 +572,16 @@ Each is recorded in the documents for the stream that next works there:
   baseline staying 0.8.0's (D182), measured again with the next release outside the 0.8 series.
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
+- **Overriding `==` and `~~`** (WS-K90's review): nothing refuses a method of these names, and the
+  interpreter's fast path for `== nil` skipped such an override where the JIT sent it, so it was
+  taken out. Whether defining them becomes a policy error, as Pharo and VisualWorks treat them,
+  which would let the fast path return in both executors (about 35 ns a test), and whether
+  `basicNew` is refused on `UndefinedObject`, `True` and `False`, is the administrator's decision.
+- **A process-local young space** (WS-GC3): the one measure of round GC0 that removes a heavy
+  evaluation's long pauses inside its request (ADR-030's level one, parked). Whether a design
+  round opens, with a prototype for its four questions — copying or marking a big evaluation's
+  frozen data, which allocation sites go local, whether a requested collection takes the local
+  spaces, a local collection's fixed cost — is the administrator's decision.
 - **The decision queue:** no question in it is open. Its thirteen items are decided
   ([decisions.md](decisions.md), "The decision queue").
 

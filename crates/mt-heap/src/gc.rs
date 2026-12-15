@@ -1649,6 +1649,16 @@ impl SharedHeap {
             .saturating_add(state.touched[1 - a].max(state.touch_planned[1 - a]))
     }
 
+    /// The idle semispace's touched or planned words, as the heap's marks hold them (E.3's marks;
+    /// [`touched_words`](Self::touched_words)'s other half): what a requested compaction gives
+    /// back first (ADR-034 B.4), the idle trigger's memory backstop's reading (ADR-032 E.10;
+    /// slice WS-K92, `crate::idle`). Read under the rule's lock, never folding.
+    pub(crate) fn idle_touched_words(&self) -> usize {
+        let state = lock(&self.rule.state);
+        let idle = 1 - self.active.load(Ordering::Acquire);
+        state.touched[idle].max(state.touch_planned[idle])
+    }
+
     /// The most copy threads a run-time setting takes (slice WS-E10.2, the review's m2): the
     /// processors the process may use less one (`available_parallelism`, a cgroup's quota
     /// honoured), at least one, at most [`MAX_COPY_THREADS`]. The start's count, `--gc-threads`'
@@ -2889,6 +2899,7 @@ impl SharedHeap {
                 labelled_words: labelled_words as u64,
                 slowdown_permille: observed.map(|o| o.slowdown_permille),
                 mismatch: observed.is_some_and(|o| o.mismatch),
+                idle: None,
                 #[cfg(feature = "count-up-knobs")]
                 probe: probed,
                 #[cfg(feature = "count-up-knobs")]

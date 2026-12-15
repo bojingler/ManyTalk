@@ -109,7 +109,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::io::{BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, ExitCode, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -455,6 +455,10 @@ pub(crate) struct ChildControl {
     /// The parent's word on the floor, `{"floor":…}` (ADR-035 K.7; slice WS-MV10): the writer
     /// ended and this child writes now, or another process writes, named so.
     pub floor: crate::takeover::FloorFeed,
+    /// The parent's word on the client's requests the image owes an answer, `{"requests": n}`
+    /// (ADR-032 E.10; slice WS-K92): the idle trigger's "request in progress", which the body
+    /// hands to its scheduler between two slices.
+    pub requests: Arc<AtomicUsize>,
 }
 
 /// A child's link to its parent: its framed standard output, the start line, its controls.
@@ -569,6 +573,13 @@ fn demultiplex<R: Read>(
                         // ADR-035 K.7 (slice WS-MV10): the parent took writing over, or names a
                         // new writer; read as fail-safe as the start line.
                         control.floor.put(read_only_word(floor));
+                    } else if let Some(requests) = value.get("requests") {
+                        // ADR-032 E.10 (slice WS-K92): the requests the image owes an answer.
+                        let n = requests
+                            .as_int()
+                            .and_then(|n| usize::try_from(n).ok())
+                            .unwrap_or(0);
+                        control.requests.store(n, Ordering::Release);
                     }
                 }
                 Some(Frame::Health(_)) | None => {}
@@ -711,6 +722,8 @@ pub(crate) fn mcp_child(
     };
     // The parent's word on the floor while the body serves (ADR-035 K.7; slice WS-MV10).
     body.floor = link.control.floor.clone();
+    // ADR-032 E.10 (slice WS-K92): the parent's word on the requests in progress.
+    body.requests = Arc::clone(&link.control.requests);
     body.page = PageLine(Some(link.out.clone()));
     let progress = Arc::new(HostProgress::default());
     report_health(&link.out, &progress, ReadyExtra::default());
@@ -839,6 +852,9 @@ struct Running {
     secret: Vec<u8>,
     /// What its private listener answers it with (`serve`; empty for `mcp`).
     greeting: Vec<u8>,
+    /// Whether the child was last told that it owes the client answers (`{"requests": n}`;
+    /// ADR-032 E.10, slice WS-K92): a child starts owing none.
+    told_requests: bool,
 }
 
 impl Running {
@@ -856,6 +872,18 @@ impl Running {
 
     fn control(&self, value: &Value) {
         self.send(CONTROL, json::render(value).as_bytes());
+    }
+
+    /// Tells the child how many of the client's requests it owes an answer (`{"requests": n}`;
+    /// ADR-032 E.10, slice WS-K92) when that changes between none and some: its idle trigger's
+    /// "request in progress", which includes a request that waits for nothing its scheduler sees
+    /// (an approval in the client's dialog, the browser page's answer). Sent before the line that
+    /// makes a request, so that the child reads it first.
+    fn tell_requests(&mut self, tracker: &Tracker) {
+        if let Some((owes, word)) = requests_word(tracker, self.told_requests) {
+            self.told_requests = owes;
+            self.control(&word);
+        }
     }
 
     /// Closes the child's standard input: its stop.
@@ -931,6 +959,7 @@ fn spawn_child(
             .and_then(Value::as_str)
             .map(|g| g.as_bytes().to_vec())
             .unwrap_or_default(),
+        told_requests: false,
     };
     running.control(&Value::object([("start", start.clone())]));
     Ok(running)
@@ -2033,7 +2062,10 @@ impl Parent {
                 Ok(Event::Client(Read1::Line(line))) => {
                     if stopping.is_none() {
                         match self.tracker.client_line(&line, running.generation, now) {
-                            ClientLine::Child => running.send(MESSAGE, &line),
+                            ClientLine::Child => {
+                                running.tell_requests(&self.tracker);
+                                running.send(MESSAGE, &line);
+                            }
                             ClientLine::Withdrawn(id) => errln!(
                                 "manytalk mcp: the client's answer to the image's request {id}, which was withdrawn, is taken for no question"
                             ),
@@ -2043,6 +2075,7 @@ impl Parent {
                 Ok(Event::Client(Read1::TooLong(length))) => {
                     if stopping.is_none() {
                         self.tracker.client_too_long();
+                        running.tell_requests(&self.tracker);
                         running.send(TOO_LONG, length.to_string().as_bytes());
                     }
                 }
@@ -2065,6 +2098,7 @@ impl Parent {
                             if self.tracker.child_message(&message, now) {
                                 let _ = client.output.write_line(&message);
                             }
+                            running.tell_requests(&self.tracker);
                         }
                         Frame::Health(line) => self.watch.health(&line, now),
                         Frame::Control(control) => {
@@ -2646,6 +2680,13 @@ pub(crate) fn serve_http(
                 let _ = state.tracker.hold(serving, now);
                 state.tracker.check(now)
             });
+            // ADR-032 E.10 (slice WS-K92): the `POST /mcp` requests the child owes an answer.
+            if let Some((owes, word)) =
+                proxy.update(|state| requests_word(&state.tracker, running.told_requests))
+            {
+                running.told_requests = owes;
+                running.control(&word);
+            }
             match check {
                 Check::Fine => {}
                 Check::Probe(why) => {
@@ -3303,6 +3344,17 @@ fn forward(
     let _ = inbound.join();
 }
 
+/// The `{"requests": n}` control line due to a child last told `told` (whether it owes answers;
+/// ADR-032 E.10, slice WS-K92), `None` while that stays: n the requests in flight and the lines
+/// answered unkeyed ([`Tracker::owes_answers`]), and whether it owes any.
+fn requests_word(tracker: &Tracker, told: bool) -> Option<(bool, Value)> {
+    let owes = tracker.owes_answers();
+    (owes != told).then(|| {
+        let n = tracker.requests.len() + tracker.unkeyed;
+        (owes, Value::object([("requests", Value::count(n))]))
+    })
+}
+
 /// A child's status as the command's exit code: its code, or 1 for one a signal ended.
 fn exit_code_of(status: Option<ExitStatus>) -> ExitCode {
     match status.and_then(|status| status.code()) {
@@ -3348,6 +3400,65 @@ mod tests {
             crate::takeover::floor_line(None),
             Value::object([("floor", Value::object([("writes", Value::Bool(true))]))])
         );
+    }
+
+    /// ADR-032 E.10 (slice WS-K92): the child is told when it comes to owe the client answers and
+    /// when it owes none, not at every request, and its demultiplexer keeps the count for the
+    /// body; a notification and a cancelled request owe nothing.
+    #[test]
+    fn the_child_is_told_the_requests_in_progress() {
+        let t0 = Instant::now();
+        let mut tracker = Tracker::new(limits(), Duration::from_secs(1500));
+        let mut told = false;
+        let mut tell = |tracker: &Tracker| {
+            requests_word(tracker, told).map(|(owes, word)| {
+                told = owes;
+                json::render(&word)
+            })
+        };
+        assert_eq!(tell(&tracker), None, "a child starts owing none");
+        tracker.client_line(
+            &line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
+            1,
+            t0,
+        );
+        assert_eq!(tell(&tracker), None, "a notification is answered by nobody");
+        tracker.client_line(&line(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"evaluate","arguments":{"workspace":"w1","source":"1"}}}"#), 1, t0);
+        assert_eq!(tell(&tracker).as_deref(), Some(r#"{"requests":1}"#));
+        tracker.client_line(
+            &line(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#),
+            1,
+            t0,
+        );
+        assert_eq!(tell(&tracker), None, "still owing");
+        assert!(tracker.child_message(&line(r#"{"jsonrpc":"2.0","id":2,"result":{}}"#), t0));
+        assert_eq!(tell(&tracker), None, "one still owed");
+        assert!(tracker.child_message(&line(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#), t0));
+        assert_eq!(tell(&tracker).as_deref(), Some(r#"{"requests":0}"#));
+        tracker.client_line(&line(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"evaluate","arguments":{"workspace":"w1","source":"1"}}}"#), 1, t0);
+        assert_eq!(tell(&tracker).as_deref(), Some(r#"{"requests":1}"#));
+        tracker.client_line(
+            &line(
+                r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}"#,
+            ),
+            1,
+            t0,
+        );
+        assert_eq!(
+            tell(&tracker).as_deref(),
+            Some(r#"{"requests":0}"#),
+            "cancelled"
+        );
+        // The child's side: the demultiplexer keeps the parent's count.
+        let (started, _start) = mpsc::channel();
+        let control = ChildControl::default();
+        demultiplex(
+            &b"c {\"requests\":2}\nc {\"stop\":\"input\"}\n"[..],
+            None,
+            &started,
+            &control,
+        );
+        assert_eq!(control.requests.load(Ordering::Acquire), 2);
     }
 
     #[test]

@@ -9,6 +9,25 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **The idle trigger: one collection when an image has been quiet** (slice WS-K92, round GC0's
+  M1, the administrator's decision D189; ADR-032 E.10; `docs/cli.md`, "The idle trigger"). Once no
+  worker has stepped a process, no process is runnable and no request is in progress for 0.5 s,
+  and no actor's turn is pending, the idle worker that claims the quiet gap collects the heap if
+  the words allocated since the last collection reach half the heap rule's budget, or a tenth of
+  the live words where the predicted pause is 10 ms or more (the administrator's ruling), and the
+  predicted pause (the live words times the idle collections' pause per word, or the fastest
+  recent collection's where that is less) is within 100 ms: once a gap, an ordinary stop, a
+  requested collection to the rule. After 180 s of the same gap a requested compaction gives an
+  idle semispace of 64 MiB or more back. `--gc-idle`, or `MANYTALK_GC_IDLE`, sets it —
+  `off`, `on` (`500:half+grown10@10:100:180`) or
+  `<T ms>:<quarter|half|grown10[@ms][+…]>:<fits ms>[:once][:<backstop s>]` —; it is on under
+  `serve` and `mcp` and off under `run`, `test` and `verify --fixpoint`. `manytalk mcp`'s and
+  `serve --project --mcp`'s supervisor tells its child how many of the client's requests it owes
+  an answer (`{"requests": n}`), the trigger's "request in progress". An image that polls is
+  never quiet for 0.5 s, so the trigger has its effect with the endpoint that waits without
+  polling (WS-K89). Nothing is added to the allocation path; `RuntimeDiagnostics idleTrigger`
+  answers its counts, and `gc-log` records its collections under the cause `idle`.
+
 - **`manytalk test --jobs N`: the tests in N sessions side by side** (slice WS-K86; the
   profiling round's item B1, D187; `docs/cli.md`, "Sessions side by side"). The process started
   selects the tests as before and runs those whose method declares `<runsAlone>` — the three tests
@@ -36,6 +55,57 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **The compiler inlines `ifNil:`, `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:`** (slice
+  WS-K90; the administrator's decision D189, round GC0's measure; ADR-004's amendment). With
+  literal blocks and a receiver other than `super`, the form is an identity test with nil — `dup
+  pushNil sendSpecial ==` and a jump, no new bytecode —, the not-nil arm's parameter a binding of
+  the enclosing scope, as in Pharo and VisualWorks; `Kernel-Compiler` mirrors it and the
+  whole-corpus fixpoint holds. What a program sees change: an override of these selectors is
+  reached only by a send with a block held in a variable or by `perform:`, and `UndefinedObject
+  basicNew` (construction storage) is no longer taken for nil by them. Each such site made a
+  closure and materialised a context before: the suite allocates 32 % fewer words under the
+  reference executor (297 M to 202 M, 109 to 72 threshold collections) and 28 % fewer under the
+  parallel executor, an MCP edit session 40 % fewer, an idle MCP endpoint's polling about 64 %
+  fewer (126 to 42 collections an hour); timed, the suite's wall falls 1.2 to 1.7 % under both
+  executors and an `ifNotNil:` loop over objects takes 0.60 of its time, the other `interp` rows
+  unchanged (`RESULTS.md`, "WS-K90"). The test of a non-nil receiver is a send of `==`, so an
+  override of `==` is reached as by any `== nil`, under both executors alike; a nil fast path of
+  `==` waits for the administrator's decision on such overrides (ADR-036's notes). Code browsing
+  names the four as inlined selectors (`ToolSession class >> inlinedSelectors`, now checked against
+  `CodeGenerator class >> inlinedSelectors`). `platform_costs`' `interp` gained the row `ifNotNil`,
+  and `tools/level0_diff.py rows` the same loop.
+- **A safe callable over immutable bindings shares one environment** (slice WS-K91; round GC0's
+  measures, D189; ADR-011 D.1's amendment). An invocation built one synthetic `Context` per
+  captured scope level every time — three quarters of the scaling rows' allocation. A callable
+  whose template holds immutable bindings only (no snapshotted cell) now gets one read-only
+  environment, built with its template, which every invocation runs in, from any process or
+  worker: `asSafeCallable`'s and a parallel collection's or reduction's common callable. Callables
+  with a snapshotted cell, and one-shot ones, build a private environment per invocation as before
+  (§6.9.4). G.5's operation carves 8.2 words a body inside `Transaction atomic:` instead of 40.2,
+  6.6 outside instead of 20.4, and no longer collects once a run inside; its 10 µs bodies inside
+  a transaction on 15 workers take 12 % less (D38's check 2.89× → 3.28×), and no scaling row is
+  slower. `SafeCallable` gains a sixth slot, `ENVIRONMENT`, without a runtime-layout change: an
+  earlier image's five-slot callables read as having none (ADR-005's amendment).
+- **The MCP endpoint and its workspaces wait without polling** (slice WS-K89; the administrator's
+  decision D189, round GC0's M0; ADR-035's notes of the slice, ADR-011's amendment, ADR-019's
+  note). `McpEndpoint >> serveFrom:`, `McpHttp >> serveRound` and an MCP workspace's durable
+  session slept 20 ms whenever a round found nothing to do; each now reads its process's event
+  count, looks at its inputs and waits for an event or its next deadline, parked in the runtime.
+  Every input signals the waiter: a watched queue's or cell's publication (`SharedReference >>
+  watchAt:`, `SharedQueue >> watchPuts`, `watchTakes`), a watched settlement (`Future >>
+  watchSettlement`), `manytalk mcp`'s line channel; the wait is `Processor
+  awaitEventAfter:forMillis:` with `eventCount`. Six new rows, each forbidden in a transaction:
+  `sharedWatchCell`, `sharedUnwatchCell`, `processUnwatchAll`, `processEventCount`,
+  `processAwaitEvent`, `futureWatch`. Every store of a shared cell's value goes through one
+  store function and is announced after its release (`mt_authority::shared::store_value`,
+  `watch::published`); a store into a storage nobody watches costs one load of its `STATE` word,
+  whose new `WATCHED` bit marks a watched storage. A one-second backstop looks
+  at every input without allocating and counts work no signal announced (`missedWakes`, named on
+  the Transcript). `serveTasks` scans nothing without a task or an approval, and the approvals only
+  once the earliest of their deadlines passed. A quiet image with a workspace open wakes about
+  twice a second (37 and 90 times before) and allocates nothing (240 and 306 million words an hour
+  before); the replays' median latency falls by 47 to 80 % (TESSERA's sequence 40.0 → 18.3 ms);
+  the timed holds find the hot paths' cost within noise.
 - **`scripts/check.sh` runs its tail side by side** (slice WS-K85; the profiling round's A1 and
   A3, the administrator's decision D187: no coverage trade). Every test, form, seed, stress
   interval, verify form, limit and lane runs as before, with the same assertions; what changed is

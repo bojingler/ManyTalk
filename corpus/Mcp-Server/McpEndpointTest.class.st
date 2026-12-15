@@ -1634,11 +1634,12 @@ McpEndpointTest >> testARunsDeadlineIsRenewedAtEachTestsEndAndCapped [
 McpEndpointTest >> testTheCapEndsARunWithItsPartialCounts [
 	"m3 of the review (ADR-035 E.4): when the cap of a whole run passes — here 300 ms while the armed fixture's third test parks within its own limit —, the run is cancelled and answered with a tool error saying so whose partial carries the counts so far; the parked test is gone and the workspace goes on."
 	| handle var response error partial |
+	"The parked test's own limit is the largest the endpoint takes (1 500 s, 150 000 ms here), so that the cap always wins: the cap is 300 ms of the real clock, the parked test's limit runs on the reference executor's virtual clock, which this loop moves a millisecond a slice (serveSleepingUntil:) — since slice WS-K89 made a quiet slice cheap, a release build serves tens of slices a real millisecond, and a limit of 10 000 ms fired before the cap."
 	endpoint millisPerSecond: 100; testsCapSeconds: 3.
 	handle := self open: 'capped'.
 	self removeFixtureSelector: #mcpRunTestsChange.
 	McpRunTestsFixture arm.
-	[ self callAsync: 'run_tests' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpRunTestsFixture'; at: 'timeoutSeconds' put: 100; yourself) id: 923.
+	[ self callAsync: 'run_tests' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpRunTestsFixture'; at: 'timeoutSeconds' put: 1500; yourself) id: 923.
 	  self serveSleepingUntil: [ (transport responseTo: 923) notNil ].
 	  response := (transport responseTo: 923) at: 'result' ]
 		ensure: [
@@ -3827,4 +3828,263 @@ McpEndpointTest >> testAWriteWithoutItsBaseIsToldTheStringAbsent [
 	self assert: ((self text: refused) includesSubstring: 'remove_method needs the argument base: the base method_source answered').
 	self deny: ((self text: refused) includesSubstring: 'absent') ]
 		ensure: [ self removeFixtureSelector: #mcpNoBase ]
+]
+
+{ #category : #'support - waiting' }
+McpEndpointTest >> waitingInbox [
+	"A queue of the host's lines for the endpoint's own loop (slice WS-K89), watched by this process — the endpoint's —, the endpoint's backstop an hour and ending its wait: on the reference executor's virtual clock a wait ends at a signal or, once nothing else can run, at a deadline or the backstop, which loopOver:until: refuses."
+	| inbox |
+	inbox := SharedQueue new: 16.
+	inbox watchPuts.
+	endpoint backstopMillis: 3600000.
+	endpoint backstopEnds: true.
+	^ inbox
+]
+
+{ #category : #'support - waiting' }
+McpEndpointTest >> loopOver: anInbox until: aBlock [
+	"The endpoint's own loop over anInbox — serveFrom:'s round (serveRoundOf:) and, when it found nothing to do, its wait (awaitEventAfter:over:) — until aBlock answers true after a round: every wait ended at a signal, none at a deadline or the backstop, and no wake was missed (slice WS-K89), so the input the test started signalled the endpoint. Answers how many waits there were."
+	| var waits |
+	waits := 0.
+	1 to: 2000 do: [ :round | | epoch outcome |
+		epoch := Processor eventCount.
+		outcome := endpoint serveRoundOf: anInbox.
+		self deny: outcome == #ended description: 'the input ended'.
+		aBlock value ifTrue: [
+			self assert: 0 equals: endpoint missedWakes.
+			^ waits ].
+		outcome == #idle ifTrue: [ | before after |
+			before := endpoint wakeCounts.
+			endpoint awaitEventAfter: epoch over: anInbox.
+			after := endpoint wakeCounts.
+			waits := waits + 1.
+			self assert: (before at: 2) = (after at: 2) description: 'a wait ended at a deadline: ', self state.
+			self assert: (before at: 3) = (after at: 3) description: 'a wait ended at the backstop: ', self state ] ].
+	self fail: 'the awaited condition never held: ', self state
+]
+
+{ #category : #'tests - waiting' }
+McpEndpointTest >> testTheLoopWaitsForTheHostsLine [
+	"M0 (slice WS-K89; D189): the loop finds nothing to do and waits; a line the host puts 50 ms later signals it, and it answers."
+	| inbox reference line |
+	inbox := self waitingInbox.
+	reference := inbox reference.
+	line := Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: 4711; at: 'method' put: 'server/discover'; at: 'params' put: (Dictionary new at: '_meta' put: self meta; yourself); yourself).
+	[ Task execute: [ SystemClock sleepMillis: 50. (SharedQueue on: reference) nextPut: line ].
+	self assert: (self loopOver: inbox until: [ (transport responseTo: 4711) notNil ]) >= 1 ]
+		ensure: [ inbox unwatchPuts ]
+]
+
+{ #category : #'tests - waiting' }
+McpEndpointTest >> testTheLoopEndsAtTheInputsEnd [
+	"Slice WS-K89: the end of the input, put while the loop waits, signals it, and the round answers false."
+	| inbox reference var ended |
+	inbox := self waitingInbox.
+	reference := inbox reference.
+	ended := false.
+	[ Task execute: [ SystemClock sleepMillis: 50. (SharedQueue on: reference) nextPut: McpWorkspace endMark ].
+	1 to: 100 do: [ :round | ended ifFalse: [ ended := (endpoint serveFrom: inbox) not ] ].
+	"The round that took the end mark answered false: one wait before it, ended by the signal."
+	self assert: ended.
+	self assert: 1 equals: (endpoint wakeCounts at: 1).
+	self assert: #(0 0) equals: (endpoint wakeCounts copyFrom: 2 to: 3) ]
+		ensure: [ inbox unwatchPuts ]
+]
+
+{ #category : #'tests - waiting' }
+McpEndpointTest >> testTheLoopWaitsForTheTranscript [
+	"Slice WS-K89: what another process writes to the Transcript reaches the endpoint's buffer by a signal, not by a look every 20 ms."
+	| inbox |
+	inbox := self waitingInbox.
+	[ Task execute: [ SystemClock sleepMillis: 50. Transcript show: 'mcp wake k89' ].
+	self assert: (self loopOver: inbox until: [ (endpoint transcriptBuffer textSince: 0) includesSubstring: 'mcp wake k89' ]) >= 1 ]
+		ensure: [ inbox unwatchPuts ]
+]
+
+{ #category : #'tests - waiting' }
+McpEndpointTest >> testTheLoopWaitsForAChangeRecordAndANotice [
+	"Slice WS-K89: another writer's change of a method a workspace read comes as a change record and as the workspace's notice, each a put that signals the endpoint."
+	self removeFixtureSelector: #mcpWakeNotice.
+	[ | handle inbox |
+	self browserChange: 'mcpWakeNotice ^ 1'.
+	handle := self open: 'wake'.
+	self sourceOf: #mcpWakeNotice in: handle.
+	inbox := self waitingInbox.
+	[ Task execute: [
+		SystemClock sleepMillis: 50.
+		ChangeJournal writer: 'browser session 99' during: [
+			McpEndpointFixture addSelector: #mcpWakeNotice withMethod: (Compiler compile: 'mcpWakeNotice ^ 2' in: McpEndpointFixture classified: nil) ] ].
+	self assert: (self loopOver: inbox until: [ (endpoint workspaceAt: handle) hasPendingNotices ]) >= 1 ]
+		ensure: [ inbox unwatchPuts ] ]
+		ensure: [ self removeFixtureSelector: #mcpWakeNotice ]
+]
+
+{ #category : #'tests - waiting' }
+McpEndpointTest >> testTheLoopWaitsForAWorkspacesReply [
+	"Slice WS-K89: a call sent to a workspace's session is answered when its reply's put on the outbox signals the endpoint."
+	| handle inbox |
+	handle := self open: 'reply'.
+	inbox := self waitingInbox.
+	[ self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: '3 + 4'; yourself) id: 4712.
+	self loopOver: inbox until: [ (transport responseTo: 4712) notNil ].
+	self assert: '7' equals: ((self structured: ((transport responseTo: 4712) at: 'result')) at: 'printString') ]
+		ensure: [ inbox unwatchPuts ]
+]
+
+{ #category : #'tests - waiting' }
+McpEndpointTest >> testTheLoopHandsACancelWhenTheEvaluationsPidIsRecorded [
+	"Slice WS-K89: the client's cancel of an evaluation that has not recorded its pid yet waits for it; the evaluator's write of control cell 3 signals the endpoint, which hands the cancel then — the evaluation sleeps two hours, past the endpoint's backstop, so that only the signal can end it in time."
+	| handle inbox |
+	handle := self open: 'cancel'.
+	inbox := self waitingInbox.
+	[ self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'SystemClock sleepMillis: 7200000. 1'; at: 'timeoutSeconds' put: 1500; yourself) id: 4713.
+	self send: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'method' put: 'notifications/cancelled'; at: 'params' put: (Dictionary new at: 'requestId' put: 4713; at: 'reason' put: 'the test'; yourself); yourself).
+	self loopOver: inbox until: [ endpoint isQuiet and: [ (endpoint workspaceAt: handle) evaluationPid isNil ] ].
+	self assert: (transport responseTo: 4713) isNil ]
+		ensure: [ inbox unwatchPuts ]
+]
+
+{ #category : #'tests - waiting' }
+McpEndpointTest >> testTheLoopForgetsAClosedWorkspaceWhenItsFrontProcessEnds [
+	"Slice WS-K89: a closed workspace's front process retires; its settlement, which the endpoint watches (Future >> watchSettlement), signals the endpoint, which forgets the workspace — no wait for the grace's deadline."
+	| handle inbox |
+	handle := self open: 'closing'.
+	inbox := self waitingInbox.
+	[ self callAsync: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: handle; yourself) id: 4714.
+	self loopOver: inbox until: [ (transport responseTo: 4714) notNil and: [ endpoint closingCount = 0 ] ] ]
+		ensure: [ inbox unwatchPuts ]
+]
+
+{ #category : #'tests - waiting' }
+McpEndpointTest >> testTheLoopTakesThePagesAnswerBySignal [
+	"Slice WS-K89 (D142's page): the page's answer to an approval, which the listener puts on the endpoint's queue while the loop waits, signals the endpoint, which decides the approval for the model's retry."
+	| a b |
+	self withPage.
+	a := self open: 'theirs'.
+	b := self open: 'mine'.
+	self removeFixtureSelector: #mcpWakePage.
+	[ | first number listenerReference inbox |
+	self browserChange: 'mcpWakePage ^ 1'.
+	first := self call: 'save_method' arguments: (self saveArguments: 'mcpWakePage ^ 2' in: b base: (self baseOf: #mcpWakePage in: b)).
+	number := ((self structured: first) at: 'error') at: 'approval'.
+	inbox := self waitingInbox.
+	listenerReference := listener reference.
+	[ Task execute: [
+		SystemClock sleepMillis: 50.
+		(listenerReference request: #answerApproval:decision:presenting: withArguments: { number. #yes. ToolSessionListenerFixture liveTabId }) value ].
+	self assert: (self loopOver: inbox until: [ (endpoint approvalNumbered: number) decision == #yes ]) >= 1 ]
+		ensure: [ inbox unwatchPuts ] ]
+		ensure: [ self removeFixtureSelector: #mcpWakePage ]
+]
+
+{ #category : #'tests - waiting' }
+McpEndpointTest >> testTheNextDeadlineNamesEveryTimeSource [
+	"Slice WS-K89: what falls due without an event is in nextDeadline — none in an idle endpoint without workspaces; a workspace's idle close; an evaluation's limit; an approval's expiry —, so that the loop's wait ends on time."
+	| handle due |
+	self assert: endpoint nextDeadline isNil.
+	handle := self open: 'deadline'.
+	due := endpoint nextDeadline.
+	self assert: due equals: (endpoint workspaceAt: handle) lastUsed + McpEndpoint idleMillis.
+	self assert: due > SystemClock monotonicMillis
+]
+
+{ #category : #'tests - waiting' }
+McpEndpointTest >> testAQuietLoopsBackstopFindsNothing [
+	"Slice WS-K89 (the backstop): with nothing to do and a workspace open, the loop's backstop wakes look at every input and find nothing — no missed wake. That the look allocates nothing the quiet image's measurement shows (words an hour)."
+	| inbox |
+	inbox := SharedQueue new: 4.
+	inbox watchPuts.
+	[ self open: 'quiet'.
+	endpoint backstopMillis: 10.
+	endpoint backstopEnds: true.
+	1 to: 5 do: [ :i | endpoint serveFrom: inbox ].
+	self deny: (endpoint probe: inbox).
+	self assert: (endpoint wakeCounts at: 3) >= 1.
+	self assert: 0 equals: endpoint missedWakes ]
+		ensure: [ inbox unwatchPuts ]
+]
+
+{ #category : #'tests - waiting' }
+McpEndpointTest >> testAWorkspacesSessionWaitsForItsRequestAndItsEvaluatorsAnswer [
+	"Slice WS-K89 (the integrator's message of 2026-12-15: the workspaces' sessions wait as the endpoint does): an MCP workspace's durable session over its McpChannel, served here in this process, waits for events — a request the endpoint puts on its inbox 50 ms later, then its evaluator's answer to an evaluation that sleeps 50 ms (the Task's settlement, Future >> watchSettlement) — and every wait ends at a signal, none at a deadline or the backstop, with no missed wake; closed while an evaluation runs, it waits for the evaluation's end and retires."
+	| inbox outbox inboxReference session var replies |
+	inbox := SharedQueue new: 16.
+	outbox := SharedQueue new: 16.
+	inboxReference := inbox reference.
+	session := ToolSession on: (McpChannel inbox: inboxReference outbox: outbox reference).
+	session beWorkspace: 'wk89test' named: 'k89'.
+	session graceMillis: 0.
+	session
+		serveAs: 990000 + (self identityHash \\ 9973)
+		token: SessionToken generate
+		queue: (SharedQueue new: 16)
+		control: (SharedStorage size: 11 initial: nil).
+	session backstopEnds: true.
+	self assert: #(0 0 0) equals: session eventWaits.
+	replies := OrderedCollection new.
+	[ | var rounds |
+	Task execute: [
+		SystemClock sleepMillis: 50.
+		(SharedQueue on: inboxReference) nextPut: '{"id": 1, "op": "session.ping", "args": {}}' ].
+	rounds := 0.
+	[ replies isEmpty and: [ rounds < 200 ] ] whileTrue: [
+		rounds := rounds + 1.
+		self assert: session serveSlice.
+		self assert: (session eventWaits at: 3) = 0 description: 'the request: ', session eventWaits printString, ' ', replies printString.
+		[ outbox isEmpty ] whileFalse: [ replies add: (Json parse: outbox next) ] ].
+	self assert: 'pong' equals: ((replies detect: [ :each | (each at: 'id' ifAbsent: [ nil ]) = 1 ]) at: 'result').
+	inbox nextPut: '{"id": 2, "op": "eval.evaluate", "args": {"source": "SystemClock sleepMillis: 50. 3 + 4"}}'.
+	rounds := 0.
+	[ (replies anySatisfy: [ :each | (each at: 'id' ifAbsent: [ nil ]) = 2 ]) or: [ rounds >= 400 ] ] whileFalse: [
+		rounds := rounds + 1.
+		self assert: session serveSlice.
+		self assert: (session eventWaits at: 3) = 0 description: 'the answer: ', session eventWaits printString, ' ', replies printString.
+		[ outbox isEmpty ] whileFalse: [ replies add: (Json parse: outbox next) ] ].
+	self assert: '7' equals: (((replies detect: [ :each | (each at: 'id' ifAbsent: [ nil ]) = 2 ]) at: 'result') at: 'printString').
+	self assert: (session eventWaits at: 1) >= 2.
+	self assert: #(0 0) equals: (session eventWaits copyFrom: 2 to: 3).
+	"Closed while an evaluation runs: detached, it waits for the evaluation's end — its grace no deadline meanwhile, so no spin, which on the virtual clock would never let the evaluation's sleep end — and retires."
+	inbox nextPut: '{"id": 3, "op": "eval.evaluate", "args": {"source": "SystemClock sleepMillis: 50. 6 * 7"}}'.
+	inbox nextPut: McpWorkspace endMark.
+	rounds := 0.
+	[ rounds < 50 and: [ session serveSlice ] ] whileTrue: [ rounds := rounds + 1 ].
+	self assert: rounds < 50 description: 'the detached session did not retire: ', session eventWaits printString.
+	self deny: session isEvaluating ]
+		ensure: [ session finish ].
+	self assert: 0 equals: session missedWakes
+]
+
+{ #category : #'tests - waiting' }
+McpEndpointTest >> testAWorkspacesSessionsBackstopLooksAtEveryQueueItsSliceTakes [
+	"Slice WS-K89 (the review's point 4): the backstop's look (ToolSession >> probe) and the slice take the same inputs — every queue the session's slice takes (the listener's requests, the shared actors) or its pump takes (the transcript's, the code changes', the stream's, each view's, the activity's, the approvals') is one it watches, kept in watchedQueues, the list probe looks at —, so that the two cannot drift apart; a put on a view's queue, which the look once missed, makes it answer true."
+	| inbox outbox session |
+	inbox := SharedQueue new: 16.
+	outbox := SharedQueue new: 64.
+	session := ToolSession on: (McpChannel inbox: inbox reference outbox: outbox reference).
+	session beWorkspace: 'wk89probe' named: 'k89p'.
+	session graceMillis: 0.
+	session
+		serveAs: 991000 + (self identityHash \\ 997)
+		token: SessionToken generate
+		queue: (SharedQueue new: 16)
+		control: (SharedStorage size: 11 initial: nil).
+	[ | watched names |
+	session subscribeTranscript.
+	session subscribeChanges.
+	session subscribeStream: Dictionary new id: 1.
+	session viewNamed: 'k89view'.
+	session subscribeActivity: 2.
+	session subscribeApprovals: 3.
+	watched := session watchedQueues.
+	names := #('requests' 'actorQueue' 'queue' 'changeQueue' 'stream' 'activityQueue' 'approvalQueue').
+	names do: [ :name | | each |
+		each := session instVarNamed: name.
+		each isNil ifFalse: [
+			self assert: (watched anySatisfy: [ :queue | queue == each ]) description: name, ' is taken but not watched' ] ].
+	session views do: [ :view |
+		self assert: (watched anySatisfy: [ :queue | queue == view queue ]) description: 'a view''s queue is taken but not watched' ].
+	self assert: (watched size >= 5).
+	(session views at: 'k89view') queue nextPut: #k89.
+	self assert: session probe ]
+		ensure: [ session finish ]
 ]

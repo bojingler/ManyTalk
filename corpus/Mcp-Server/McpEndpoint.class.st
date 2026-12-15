@@ -24,11 +24,13 @@ The browser page's approval (the administrator's decision D142; slice WS-MV3b; A
 
 A package's record through the tools (slice WS-K42; ADR-035 K.4 item 3: define_package of an existing package). define_package on the base list_packages answered redefines the package — its requirements and its comment, an argument absent keeping the record's (code.definePackage's redefine) —: the base checked (refusesBase:of:for:) and compared again in the manager's turn, the expectation of a package carrying its comment; another writer's record replaced only on the user's word, the dialog showing the record's difference (proposedRecordOf:for:); a kernel package refused under a project, an unknown requirement and a cycle refused by the manager. Its record is #packageChanged, which the notices of the workspaces that registered the package carry with the record and its new base (addPackageVersionOf:), as a definition's do; the journal's line says redefines, and a replay redefines again. Under a project the application's packages — image_info's applicationPackages, run_tests' default — are the sources writer's names, which a definition through the tools extends and a removal shrinks at once (SourcesWriter >> noteApplicationPackage:, forgetApplicationPackage:); the notifier's set, which the host's setup names (D143), stays as it is: a package defined at run time is no package the image was built with, so never the image's own code whatever the set says.
 
+Waiting (slice WS-K89; the administrator's decision D189, round GC0's M0; ADR-035's notes of the slice). A round that finds nothing to do waits for an event or my next deadline (awaitEventAfter:over:, nextDeadline), parked in the runtime, where until 0.8.1 it slept 20 ms: my event count is read before the round looks at anything, and every input I take is watched — the carrier's inbox (McpStdio's lines signal through the host), the Transcript's and the change records' queues, the browser tabs' queues, each workspace's queues, control cells and front process's settlement (McpWorkspace >> watchQueues) — so that a put after the look ends the wait. No wait lasts over backstopMillis; a backstop wake looks at every input without allocating (probe:) and counts work no signal announced (missedWakes, judgeBackstop).
+
 Stopping (stop): every workspace closed — its evaluation cancelled —, the subscriptions withdrawn. Process-owned."
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits', 'approvalsDue', 'backstop', 'wakes', 'missedWakes', 'suspect', 'backstopEnds' ],
 	#category : 'Mcp-Server'
 }
 
@@ -134,9 +136,9 @@ McpEndpoint class >> instructionsLimit [
 ]
 
 { #category : #constants }
-McpEndpoint class >> pollMillis [
-	"How long serve: parks when a slice found nothing to do."
-	^ 20
+McpEndpoint class >> backstopMillis [
+	"The longest my loop waits for an event before it looks at its inputs anyway (slice WS-K89; the administrator's decision D189, the integrator's condition 1): a signal that never came — a store path that published without announcing — delays a request by this much at most. The look costs a wake and allocates nothing; a look that finds work is counted (missedWakes) and named on the Transcript. Until 0.8.1 the loop slept 20 ms (pollMillis) whenever a slice found nothing to do."
+	^ 1000
 ]
 
 { #category : #configuring }
@@ -239,6 +241,9 @@ McpEndpoint >> setTransport: aTransport [
 	serverRequests := 0.
 	approvalCount := 0.
 	approveIn := #any.
+	backstop := self class backstopMillis.
+	wakes := Array new: 3 withAll: 0.
+	missedWakes := 0.
 	started := false
 ]
 
@@ -317,7 +322,8 @@ McpEndpoint >> browserHoldMillis: anInteger [
 
 { #category : #testing }
 McpEndpoint >> approvalNumbered: anInteger [
-	"The approval I keep under the page's number anInteger, or nil (for the tests)."
+	"The approval I keep under the page's number anInteger, or nil (for the tests). A test may change it — expire it at once (McpApproval >> expireNow) —, so the deadline I keep of my approvals is dropped, to be taken again (approvalsDue; slice WS-K89)."
+	approvalsDue := nil.
 	^ approvals values detect: [ :each | each number = anInteger ] ifNone: [ nil ]
 ]
 
@@ -376,6 +382,18 @@ McpEndpoint >> testsCapSeconds [
 ]
 
 { #category : #configuring }
+McpEndpoint >> backstopMillis: anInteger [
+	"The longest wait of my loop for an event (backstopMillis by default); the tests lengthen it, so that a wake within it is a signal's."
+	backstop := anInteger
+]
+
+{ #category : #configuring }
+McpEndpoint >> backstopEnds: aBoolean [
+	"Whether a backstop wake that finds nothing ends the wait (the tests: on the reference executor's virtual clock a wait nothing signals would otherwise go on at once, while nothing else runs) rather than waiting again, as serving does without allocating."
+	backstopEnds := aBoolean
+]
+
+{ #category : #configuring }
 McpEndpoint >> timeoutMaximum: anInteger [
 	"The most seconds evaluate's timeoutSeconds may ask (E.4: 1 500 under stdio, 240 over HTTP)."
 	timeoutMaximum := anInteger
@@ -394,9 +412,12 @@ McpEndpoint >> start [
 	listener isNil ifFalse: [
 		self adoptBrowserCancels.
 		self adoptBrowserApprovals ].
+	"Slice WS-K89: each queue watched before its producer holds it, so that every put signals me."
 	transcriptQueue := SharedQueue new: 256.
+	transcriptQueue watchPuts.
 	Transcript subscribe: transcriptQueue reference.
 	changeQueue := SharedQueue new: changeQueueCapacity.
+	changeQueue watchPuts.
 	SystemChangeNotifier subscribeCountingGaps: changeQueue reference.
 	self startJournal
 ]
@@ -413,6 +434,10 @@ McpEndpoint >> stop [
 	self withdrawBrowserApprovals.
 	Transcript unsubscribe: transcriptQueue reference.
 	SystemChangeNotifier unsubscribe: changeQueue reference.
+	transcriptQueue unwatchPuts.
+	changeQueue unwatchPuts.
+	browserCancels isNil ifFalse: [ browserCancels unwatchPuts ].
+	missedWakes > 0 ifTrue: [ Transcript show: 'mcp endpoint: ', missedWakes printString, ' backstop wakes found work no signal announced'; cr ].
 	started := false
 ]
 
@@ -424,26 +449,153 @@ McpEndpoint >> serve: anInboxReference [
 
 { #category : #serving }
 McpEndpoint >> serveInbox: anInbox [
-	"The loop over anInbox, anything that answers isEmpty and next — a SharedQueue of the host's lines (serve:), or the stdio carrier itself (McpStdio, WS-MC1b): its messages taken, a slice served between them, parked when there was nothing to do, a clean stop at the end of the input."
+	"The loop over anInbox, anything that answers isEmpty and next — a SharedQueue of the host's lines (serve:), or the stdio carrier itself (McpStdio, WS-MC1b): its messages taken, a slice served between them, a wait for an event when there was nothing to do (slice WS-K89: anInbox watchPuts — a queue watched, the stdio carrier's host signalling by itself), a clean stop at the end of the input."
+	anInbox watchPuts.
 	self start.
-	[ [ self serveFrom: anInbox ] whileTrue ] ensure: [ self stop ]
+	[ [ self serveFrom: anInbox ] whileTrue ] ensure: [
+		self stop.
+		anInbox unwatchPuts ]
 ]
 
 { #category : #serving }
 McpEndpoint >> serveFrom: anInbox [
-	"One round of serve:: false at the end of the input. The browser page's answers queued before a message are taken before it (slice WS-MC5), as McpHttp >> serveRound takes them: a repeated call after the user answered finds the answer."
+	"One round of serve:: false at the end of the input. The browser page's answers queued before a message are taken before it (slice WS-MC5), as McpHttp >> serveRound takes them: a repeated call after the user answered finds the answer. Since slice WS-K89 (M0; ADR-035's amendment) a round that found nothing to do waits for an event or the next deadline (awaitEventAfter:over:) instead of sleeping pollMillis: my event count is read before anything is looked at, so that whatever comes after the look ends the wait at once."
+	| epoch outcome |
+	epoch := Processor eventCount.
+	outcome := self serveRoundOf: anInbox.
+	outcome == #ended ifTrue: [ ^ false ].
+	outcome == #idle ifTrue: [ self awaitEventAfter: epoch over: anInbox ].
+	^ true
+]
+
+{ #category : #serving }
+McpEndpoint >> serveRoundOf: anInbox [
+	"serveFrom:'s round without its wait (slice WS-K89; the tests wait apart, McpEndpointTest >> loopOver:until:): the messages taken, a slice served; #ended at the end of the input or a restart, #busy when there was something to do, #idle when there was nothing — when serveFrom: waits."
 	| var any |
 	any := false.
 	[ anInbox isEmpty ] whileFalse: [ | item |
 		item := anInbox next.
-		(item isKindOf: String) ifFalse: [ ^ false ].
+		(item isKindOf: String) ifFalse: [ ^ #ended ].
 		any := true.
 		self serveBrowserAnswers.
 		self receive: item.
 		"A rewind_image ends this image's serving (slice WS-RJ1): the lines not taken stay with the host for the next image."
-		restartRequest isNil ifFalse: [ ^ false ] ].
-	(self serveSlice or: [ any ]) ifFalse: [ SystemClock sleepMillis: self class pollMillis ].
-	^ true
+		restartRequest isNil ifFalse: [ ^ #ended ] ].
+	any := self serveSlice or: [ any ].
+	self judgeBackstop.
+	^ any ifTrue: [ #busy ] ifFalse: [ #idle ]
+]
+
+{ #category : #waiting }
+McpEndpoint >> awaitEventAfter: anEpoch over: anInbox [
+	"Wait until an event or my next deadline (slice WS-K89; M0 of round GC0, the administrator's decision D189), parked in the runtime (Processor awaitEventAfter:forMillis:) where until 0.8.1 the loop slept 20 ms and looked again: anEpoch is my event count before the round looked at anything, and every input I take signals me when something is put — anInbox (the host's line channel, a watched queue), the Transcript's and the change records' queues, the browser tabs' cancels and answers, each workspace's outbox, notices, control cells, request room and front process's settlement (McpWorkspace >> watchQueues, spawnWith:). My deadlines are nextDeadline's. The wait lasts backstopMillis at most: a wake without a signal before the deadline looks at every input without allocating (probe:), and work found there — which a signal should have announced — ends the wait, marked for judgeBackstop. Allocates nothing while it waits."
+	| due |
+	due := self nextDeadline.
+	[ | now |
+	now := SystemClock monotonicMillis.
+	(due notNil and: [ now >= due ])
+		ifTrue: [ false ]
+		ifFalse: [
+			(Processor awaitEventAfter: anEpoch forMillis: (due isNil ifTrue: [ backstop ] ifFalse: [ (due - now) min: backstop ]))
+				ifTrue: [
+					wakes at: 1 put: (wakes at: 1) + 1.
+					false ]
+				ifFalse: [
+					"A wait the deadline bounded ended at it (on the monotonic clock never before it; on the reference executor's virtual clock as soon as nothing else can run): the round looks again."
+					(due notNil and: [ due - now <= backstop ])
+						ifTrue: [
+							wakes at: 2 put: (wakes at: 2) + 1.
+							false ]
+						ifFalse: [
+							wakes at: 3 put: (wakes at: 3) + 1.
+							(self probe: anInbox)
+								ifTrue: [
+									suspect := anEpoch.
+									false ]
+								ifFalse: [ backstopEnds ~~ true ] ] ] ] ] whileTrue
+]
+
+{ #category : #waiting }
+McpEndpoint >> judgeBackstop [
+	"After the round that followed a backstop's find (awaitEventAfter:over:): when my event count is still what it was before that wait, no signal came for the work found — a missed wake, counted and named on the Transcript (missedWakes); a signal merely late — a publication on another worker between its release and its announcement — has raised the count by now."
+	suspect isNil ifTrue: [ ^ self ].
+	Processor eventCount = suspect ifTrue: [
+		missedWakes := missedWakes + 1.
+		Transcript show: 'mcp endpoint: a backstop wake found work no signal announced (', missedWakes printString, ' so far)'; cr ].
+	suspect := nil
+]
+
+{ #category : #waiting }
+McpEndpoint >> probe: anInbox [
+	"Whether any input a signal announces has work for me (slice WS-K89): anInbox, the Transcript's and the change records' queues, the browser tabs' queues, each open workspace's outbox, notices, end, a cancel that can be handed now and a test run's progress, each closing workspace's outbox and end. Looked at without allocating — no block is made, every loop inlined —, since the backstop runs it in a quiet image every backstopMillis. Deadlines are not looked at here: they end the wait by themselves."
+	anInbox looksEmpty ifFalse: [ ^ true ].
+	(transcriptQueue notNil and: [ transcriptQueue looksEmpty not ]) ifTrue: [ ^ true ].
+	(changeQueue notNil and: [ changeQueue looksEmpty not ]) ifTrue: [ ^ true ].
+	(browserCancels notNil and: [ browserCancels looksEmpty not ]) ifTrue: [ ^ true ].
+	(browserAnswers notNil and: [ browserAnswers looksEmpty not ]) ifTrue: [ ^ true ].
+	1 to: workspaces size do: [ :index |
+		(self probeWorkspace: (workspaces at: index)) ifTrue: [ ^ true ] ].
+	1 to: closing size do: [ :index | | workspace |
+		workspace := (closing at: index) at: 1.
+		(workspace outbox looksEmpty not or: [ workspace hasEnded ]) ifTrue: [ ^ true ] ].
+	^ false
+]
+
+{ #category : #waiting }
+McpEndpoint >> probeWorkspace: aWorkspace [
+	"Whether an open workspace has work a signal announces (probe:): its outbox, notices or end (McpWorkspace >> hasInput), its call's cancel that the evaluation's pid and the request queue's room now let me hand (handCancelOf:), its test run's tests done that changed (serveTestRun:)."
+	| call |
+	aWorkspace hasInput ifTrue: [ ^ true ].
+	call := aWorkspace current.
+	call isNil ifTrue: [ ^ false ].
+	(call cancelling notNil and: [ call isCancelHanded not and: [ aWorkspace evaluationPid notNil and: [ aWorkspace requestsHaveRoom ] ] ]) ifTrue: [ ^ true ].
+	^ call kind == #tests and: [ aWorkspace testsDone notNil and: [ aWorkspace testsDone ~= call testsDone ] ]
+]
+
+{ #category : #waiting }
+McpEndpoint >> nextDeadline [
+	"The earliest moment on the monotonic clock at which something of mine falls due without an event, or nil for none (slice WS-K89): a look at the host's floor while this process serves the project read-only (checkFloorIfDue), the approvals' expiries and browser holds (approvalsDue), each task's deadline or purge (McpTask >> dueAt), each open workspace's idle close when nothing of it runs, its call's limit (unless it is already being cancelled) and an evaluation's next progress notification, each closing workspace's grace. Everything else a slice does follows an event that signals me."
+	| var due |
+	due := nil.
+	floorWords isNil ifFalse: [
+		due := self earlier: (floorChecked isNil ifTrue: [ SystemClock monotonicMillis ] ifFalse: [ floorChecked + self class floorCheckMillis ]) than: due ].
+	approvals isEmpty ifFalse: [ due := self earlier: self approvalsDue than: due ].
+	tasks isEmpty ifFalse: [
+		tasks valuesDo: [ :each | due := self earlier: each dueAt than: due ] ].
+	workspaces do: [ :each | | call |
+		(each isClosed or: [ each isBusy ]) ifFalse: [ due := self earlier: each lastUsed + idleMillis than: due ].
+		call := each current.
+		call isNil ifFalse: [
+			call cancelling isNil ifTrue: [ due := self earlier: call deadline than: due ].
+			call kind == #evaluate ifTrue: [ due := self earlier: (call progressDueAt: progressMillis) than: due ] ] ].
+	closing do: [ :pair | due := self earlier: (pair at: 2) + 1 than: due ].
+	^ due
+]
+
+{ #category : #waiting }
+McpEndpoint >> earlier: aMillisOrNil than: anotherMillisOrNil [
+	"The earlier of two moments, either nil for none."
+	aMillisOrNil isNil ifTrue: [ ^ anotherMillisOrNil ].
+	anotherMillisOrNil isNil ifTrue: [ ^ aMillisOrNil ].
+	^ aMillisOrNil min: anotherMillisOrNil
+]
+
+{ #category : #waiting }
+McpEndpoint >> closingCount [
+	"How many closed workspaces wait for their front process's end (serveClosing; for the tests)."
+	^ closing size
+]
+
+{ #category : #waiting }
+McpEndpoint >> wakeCounts [
+	"How my waits ended (slice WS-K89): { by an event. at a deadline. at the backstop }."
+	^ wakes copy
+]
+
+{ #category : #waiting }
+McpEndpoint >> missedWakes [
+	"How many backstop wakes found work that no signal announced (judgeBackstop): zero, or a store path or an input that does not signal me."
+	^ missedWakes
 ]
 
 { #category : #serving }
@@ -1051,6 +1203,7 @@ McpEndpoint >> nextSessionNumber [
 McpEndpoint >> adoptBrowserCancels [
 	"Give the listener serving browser tabs on this image (manytalk mcp --web-port) a queue for the cancels of my workspaces' evaluations (WS-MC1a's departure 12, m5 of its review; slice WS-MC1b): a tab's Cancel… of a workspace's evaluation (server.cancelEvaluation) reaches the listener, which holds no workspace, and the listener puts the pid on this queue — its one producer the listener's turns, its one consumer me (serveBrowserCancels) —, so that I, the one producer of the workspace's request queue, hand the cancel to the workspace's session, and the session cancels its own evaluation, as a tab's session cancels its own (ADR-011 C.5)."
 	browserCancels := SharedQueue new: 16.
+	browserCancels watchPuts.
 	[ (listener request: #adoptMcpCancels: with: browserCancels reference) value ] on: Error do: [ :error | error return: nil ]
 ]
 
@@ -1088,6 +1241,7 @@ McpEndpoint >> takeBrowserCancel: aPid [
 McpEndpoint >> adoptBrowserApprovals [
 	"Give the listener serving browser tabs on this image a queue for the page's answers to my approvals (the administrator's decision D142; slice WS-MV3b), as adoptBrowserCancels gives one for the cancels: the listener takes an answer only from a live tab presenting its session id (HttpServer >> answerApproval:decision:presenting:) and puts { number. #yes or #no. the tab's session number } on it, its one producer the listener's turns, its one consumer me (serveBrowserAnswers)."
 	browserAnswers := SharedQueue new: 16.
+	browserAnswers watchPuts.
 	[ (listener request: #adoptMcpApprovals: with: browserAnswers reference) value ] on: Error do: [ :error | error return: nil ]
 ]
 
@@ -1096,6 +1250,7 @@ McpEndpoint >> withdrawBrowserApprovals [
 	"At my stop: the listener's board forgets my approvals — the page withdraws them —, and takes no answer for me any more."
 	(listener isNil or: [ browserAnswers isNil ]) ifTrue: [ ^ self ].
 	[ (listener request: #adoptMcpApprovals: with: nil) value ] on: Error do: [ :error | error return: nil ].
+	browserAnswers unwatchPuts.
 	browserAnswers := nil
 ]
 
@@ -1176,6 +1331,8 @@ McpEndpoint >> serveClosing [
 		[ workspace outbox isEmpty ] whileFalse: [ workspace outbox next ].
 		(workspace hasEnded or: [ SystemClock monotonicMillis > (pair at: 2) ]) ifTrue: [
 			workspace hasEnded ifFalse: [ workspace cancelTask ].
+			"Slice WS-K89: forgotten, its inputs no longer signal me."
+			workspace unwatchQueues.
 			closing remove: pair ] ]
 ]
 
@@ -4071,6 +4228,7 @@ McpEndpoint >> holdFor: aCall approval: anApproval [
 	"A 2026-07-28 retry whose dialog said continue (--approve-in browser; slice WS-MV3b): held in flight for the browser page's answer, which settles it at once (takeBrowserAnswer:), up to browserHoldMillis, after which it is answered with another InputRequiredResult for the same approval (serveTasks). Answers #refused: nothing more is done for the call now."
 	anApproval call: aCall.
 	anApproval holdUntil: SystemClock monotonicMillis + (browserHold ifNil: [ self class browserHoldMillis ]).
+	approvalsDue := nil.
 	^ #refused
 ]
 
@@ -4085,6 +4243,7 @@ McpEndpoint >> keep: anApproval [
 	approveIn == #browser ifTrue: [ anApproval beBrowserOnly ].
 	listener isNil ifFalse: [ anApproval beServedByPage ].
 	approvals at: anApproval nonce put: anApproval.
+	approvalsDue := nil.
 	listener isNil ifFalse: [
 		[ listener send: #approvalAsked: with: anApproval boardRecord ] on: Error do: [ :error | error return: nil ] ].
 	^ anApproval
@@ -4095,6 +4254,7 @@ McpEndpoint >> drop: anApproval how: aSymbol [
 	"Forget anApproval — #applied, #declined, #expired, #withdrawn, #closed — and withdraw it from the page (slice WS-MV3b) and, since slice WS-MV9, from the client (withdrawRequestOf:how:). Nothing for one I no longer keep."
 	(approvals includesKey: anApproval nonce) ifFalse: [ ^ self ].
 	approvals removeKey: anApproval nonce.
+	approvalsDue := nil.
 	self withdrawRequestOf: anApproval how: aSymbol.
 	(listener notNil and: [ anApproval isServedByPage ]) ifTrue: [
 		[ listener send: #approvalSettled:how: with: anApproval number with: aSymbol ] on: Error do: [ :error | error return: nil ] ]
@@ -4505,29 +4665,45 @@ McpEndpoint >> cancelTask: aTask [
 
 { #category : #tasks }
 McpEndpoint >> serveTasks [
-	"My slice's tasks (slice WS-MV3): a watch task completed with its workspace's notices once there are any, or empty after ten minutes; an approval task past its ten minutes ended, nothing written; a legacy approval's call past its time answered so; approvals past their time forgotten; tasks ended an hour ago purged. Answers whether anything happened."
+	"My slice's tasks (slice WS-MV3): a watch task completed with its workspace's notices once there are any, or empty after ten minutes; an approval task past its ten minutes ended, nothing written; a legacy approval's call past its time answered so; approvals past their time forgotten; tasks ended an hour ago purged. Answers whether anything happened. Since slice WS-K89 (M0's cheap part) nothing is looked at while no task and no approval is kept, and the approvals are scanned only once the earliest of their deadlines has passed (approvalsDue), which I keep rather than scanning them every slice."
 	| var busy |
+	(tasks isEmpty and: [ approvals isEmpty ]) ifTrue: [ ^ false ].
 	busy := false.
-	tasks values do: [ :each |
-		(each isTerminal not and: [ each kind == #watch ]) ifTrue: [ (self serveWatchTask: each) ifTrue: [ busy := true ] ].
-		(each isTerminal not and: [ each kind == #approval and: [ each isPastDeadline ] ]) ifTrue: [
-			busy := true.
-			self expireApprovalTask: each ] ].
-	(approvals values select: [ :each | each isExpired ]) do: [ :each |
-		self drop: each how: #expired.
-		(each call notNil and: [ calls includes: each call ]) ifTrue: [
-			busy := true.
-			self fail: each call tag: 'approvalTimedOut' text: 'the user did not answer the approval within ten minutes: nothing was written' ] ].
-	"A 2026-07-28 retry held for the browser page past browserHoldMillis is asked again, the approval kept (slice WS-MV3b)."
-	(approvals values select: [ :each | each holdUntil notNil and: [ SystemClock monotonicMillis >= each holdUntil ] ]) do: [ :each | | call |
-		call := each call.
-		each call: nil.
-		each holdUntil: nil.
-		(call notNil and: [ calls includes: call ]) ifTrue: [
-			busy := true.
-			self askByRetry: each for: call ] ].
-	(tasks values select: [ :each | each isStale ]) do: [ :each | tasks removeKey: each taskId ifAbsent: [ nil ] ].
+	tasks isEmpty ifFalse: [
+		tasks values do: [ :each |
+			(each isTerminal not and: [ each kind == #watch ]) ifTrue: [ (self serveWatchTask: each) ifTrue: [ busy := true ] ].
+			(each isTerminal not and: [ each kind == #approval and: [ each isPastDeadline ] ]) ifTrue: [
+				busy := true.
+				self expireApprovalTask: each ] ] ].
+	(approvals notEmpty and: [ SystemClock monotonicMillis >= self approvalsDue ]) ifTrue: [
+		approvalsDue := nil.
+		(approvals values select: [ :each | each isExpired ]) do: [ :each |
+			self drop: each how: #expired.
+			(each call notNil and: [ calls includes: each call ]) ifTrue: [
+				busy := true.
+				self fail: each call tag: 'approvalTimedOut' text: 'the user did not answer the approval within ten minutes: nothing was written' ] ].
+		"A 2026-07-28 retry held for the browser page past browserHoldMillis is asked again, the approval kept (slice WS-MV3b)."
+		(approvals values select: [ :each | each holdUntil notNil and: [ SystemClock monotonicMillis >= each holdUntil ] ]) do: [ :each | | call |
+			call := each call.
+			each call: nil.
+			each holdUntil: nil.
+			(call notNil and: [ calls includes: call ]) ifTrue: [
+				busy := true.
+				self askByRetry: each for: call ] ] ].
+	tasks isEmpty ifFalse: [
+		(tasks values select: [ :each | each isStale ]) do: [ :each | tasks removeKey: each taskId ifAbsent: [ nil ] ] ].
 	^ busy
+]
+
+{ #category : #tasks }
+McpEndpoint >> approvalsDue [
+	"The earliest moment on the monotonic clock at which one of my approvals expires or its browser hold ends, nil without approvals (slice WS-K89): taken once and kept until an approval is kept, dropped or held, or the tests reach one (approvalNumbered:), so that serveTasks scans my approvals only once it has passed. A deadline kept too early costs one scan; none is ever kept too late, since every change that makes one earlier drops it."
+	approvalsDue isNil ifTrue: [
+		approvals isEmpty ifTrue: [ ^ nil ].
+		approvals valuesDo: [ :each | | due |
+			due := each holdUntil isNil ifTrue: [ each expires ] ifFalse: [ each expires min: each holdUntil ].
+			(approvalsDue isNil or: [ due < approvalsDue ]) ifTrue: [ approvalsDue := due ] ] ].
+	^ approvalsDue
 ]
 
 { #category : #tasks }

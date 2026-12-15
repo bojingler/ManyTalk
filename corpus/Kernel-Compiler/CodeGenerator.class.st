@@ -4,9 +4,10 @@ class context (ScopeAnalyser) under a temporaries policy, and answers a MethodMo
 BlockModels — the model the Rust compiler produces for the same source, which the bootstrap
 fixpoint proves (B.4). I keep a stack of real scopes (CodeScope: the method and every block that
 becomes a closure), each owning its slot table, literal frame, code, stack-depth and capture
-bookkeeping; inlined blocks (the ifTrue:-family, and:/or:, the while-forms, repeat, to:do: and the
-binding blocks of the value:-family and valueWithArguments: of a literal array, ADR-004) open no
-scope: their parameters and temporaries become slots of the enclosing real scope, visible through a
+bookkeeping; inlined blocks (the ifTrue:-family, and:/or:, the while-forms, repeat, to:do:, the
+binding blocks of the value:-family and valueWithArguments: of a literal array, ADR-004, and since
+slice WS-K90 the ifNil:-family, an identity test with nil whose not-nil arm binds the receiver to
+its parameter, ADR-004's amendment) open no scope: their parameters and temporaries become slots of the enclosing real scope, visible through a
 frame pushed for the inlined body. Variable resolution walks frames innermost-first and scopes
 innermost-first; a hit level scopes out is an outer access, and every scope between the use and the
 owner records the dependency for its manifest (§6.8.3, ManifestBuilder). Inlining is decided by
@@ -815,7 +816,7 @@ CodeGenerator >> assignment: aTargetNode value: aValueNode forEffect: aBoolean [
 			^ #value ].
 	(kind == #temp and: [ (binding at: 4) ~~ #temporary ]) ifTrue: [
 		^ self policy: #cannotStoreIntoArgument
-			problem: 'cannot store into ' , ((binding at: 4) == #argument ifTrue: [ 'argument' ] ifFalse: [ 'binding (a binding-block parameter or loop variable)' ]) , ' ' , aTargetNode name asString , ': arguments are immutable bindings (ADR-004, §6.8.4)'
+			problem: 'cannot store into ' , ((binding at: 4) == #argument ifTrue: [ 'argument' ] ifFalse: [ 'binding (a binding-block parameter, an ifNotNil: parameter or a loop variable)' ]) , ' ' , aTargetNode name asString , ': arguments are immutable bindings (ADR-004, §6.8.4)'
 			at: aTargetNode ].
 	depth := self depth.
 	(self expression: aValueNode) == #diverges ifTrue: [ self setDepth: depth. ^ #diverges ].
@@ -1114,8 +1115,9 @@ CodeGenerator >> inlineFormOf: aSendNode [
 	unless inlining it would rebind a captured binding (ADR-012, §6.8.4). A form is an Array:
 	{ #ifTrue. cond. then }, { #ifFalse. cond. otherwise }, { #ifTrueIfFalse. cond. then.
 	otherwise }, { #and. cond. then }, { #or. cond. otherwise }, { #while. cond. bodyOrNil.
-	whileTrue }, { #repeat. body }, { #toDo. start. limit. body } or { #bindingBlock. block.
-	#expressions | #literals. arguments }."
+	whileTrue }, { #repeat. body }, { #toDo. start. limit. body }, { #bindingBlock. block.
+	#expressions | #literals. arguments } or { #ifNil. receiver. firstArm. secondArmOrNil }, an
+	arm being { block. whenNil } and the arms in source order (slice WS-K90)."
 	| form |
 	form := self inlineShapeOf: aSendNode.
 	form isNil ifTrue: [ ^ nil ].
@@ -1128,6 +1130,7 @@ CodeGenerator >> inlineShapeOf: aSendNode [
 	"The shape before the rebinding check (Compiler::inline_shape)."
 	| sel receiver arguments |
 	sel := aSendNode selector.
+	(self class inlinedSelectors includes: sel) ifFalse: [ ^ nil ].
 	receiver := aSendNode receiver.
 	arguments := aSendNode arguments.
 	sel == #ifTrue: ifTrue: [ ^ (self literalBlock: arguments first arity: 0) ifNil: [ nil ] ifNotNil: [ :then | Array with: #ifTrue with: receiver with: then ] ].
@@ -1172,7 +1175,56 @@ CodeGenerator >> inlineShapeOf: aSendNode [
 		block := self literalBlock: receiver arity: array elements size.
 		(block notNil and: [ self isBindingBlock: block ]) ifFalse: [ ^ nil ].
 		^ Array with: #bindingBlock with: block with: #literals with: array ].
+	"The ifNil:-family (slice WS-K90); super ifNil: [ ... ] stays a super send: inlined, super
+	would be a value."
+	((self class nilTestSelectors includes: sel) and: [ aSendNode isSuperSend not ]) ifTrue: [
+		| first second |
+		first := (sel == #ifNil: or: [ sel == #ifNil:ifNotNil: ])
+			ifTrue: [ self nilArmOf: arguments first ]
+			ifFalse: [ self notNilArmOf: arguments first ].
+		first isNil ifTrue: [ ^ nil ].
+		arguments size = 1 ifTrue: [ ^ Array with: #ifNil with: receiver with: first with: nil ].
+		second := sel == #ifNil:ifNotNil:
+			ifTrue: [ self notNilArmOf: (arguments at: 2) ]
+			ifFalse: [ self nilArmOf: (arguments at: 2) ].
+		second isNil ifTrue: [ ^ nil ].
+		^ Array with: #ifNil with: receiver with: first with: second ].
 	^ nil
+]
+
+{ #category : #inlining }
+CodeGenerator class >> inlinedSelectors [
+	"Every selector inlineShapeOf: may compile inline, and no other: it answers nil at once for a
+	selector not listed, so the list cannot fall behind the forms (ToolSession class >>
+	inlinedSelectors is checked against it; slice WS-K90's review). The conditionals, and:/or:,
+	the while-forms, repeat, to:do:, the binding blocks' value-family and valueWithArguments:, and
+	the ifNil:-family (nilTestSelectors)."
+	^ #(#ifTrue: #ifFalse: #ifTrue:ifFalse: #ifFalse:ifTrue: #and: #or: #whileTrue: #whileFalse: #whileTrue #whileFalse #repeat #to:do: #value #value: #value:value: #value:value:value: #value:value:value:value: #valueWithArguments: #ifNil: #ifNotNil: #ifNil:ifNotNil: #ifNotNil:ifNil:)
+]
+
+{ #category : #inlining }
+CodeGenerator class >> nilTestSelectors [
+	"The selectors compiled as an identity test with nil when their arguments are literal blocks
+	(ADR-004's amendment of slice WS-K90; Compiler::inline_shape)."
+	^ #(#ifNil: #ifNotNil: #ifNil:ifNotNil: #ifNotNil:ifNil:)
+]
+
+{ #category : #inlining }
+CodeGenerator >> nilArmOf: aNode [
+	"The nil arm of an ifNil: form, { block. true }, when the node is a literal block without
+	parameters, else nil (Compiler::nil_arm)."
+	^ (self literalBlock: aNode arity: 0) ifNil: [ nil ] ifNotNil: [ :block | Array with: block with: true ]
+]
+
+{ #category : #inlining }
+CodeGenerator >> notNilArmOf: aNode [
+	"The not-nil arm of an ifNil: form, { block. false }, when the node is a literal block without
+	parameters or with one, the receiver's binding — x ifNotNil: [ :y | body ] is [ :y | body ]
+	value: x when x is not nil, so the parameter follows the binding-block rule (inside a loop, a
+	parameter a closure captures makes the form a send) —, else nil (Compiler::not_nil_arm)."
+	(aNode isBlockNode and: [ aNode arguments size <= 1 ]) ifFalse: [ ^ nil ].
+	(self isBindingBlock: aNode) ifFalse: [ ^ nil ].
+	^ Array with: aNode with: false
 ]
 
 { #category : #inlining }
@@ -1199,6 +1251,10 @@ CodeGenerator >> reexecutedBlocksOf: aForm [
 	(kind == #ifTrue or: [ kind == #and or: [ kind == #ifFalse or: [ kind == #or ] ] ]) ifTrue: [ ^ Array with: (aForm at: 3) ].
 	kind == #ifTrueIfFalse ifTrue: [ ^ Array with: (aForm at: 3) with: (aForm at: 4) ].
 	kind == #bindingBlock ifTrue: [ ^ Array with: (aForm at: 2) ].
+	kind == #ifNil ifTrue: [
+		^ (aForm at: 4) isNil
+			ifTrue: [ Array with: ((aForm at: 3) at: 1) ]
+			ifFalse: [ Array with: ((aForm at: 3) at: 1) with: ((aForm at: 4) at: 1) ] ].
 	^ #()
 ]
 
@@ -1275,6 +1331,10 @@ CodeGenerator >> formCaptures: aForm names: nameArray inClosure: aBoolean [
 		^ (self blockCaptures: (aForm at: 2) names: nameArray inClosure: aBoolean)
 			or: [ (aForm at: 3) notNil and: [ self blockCaptures: (aForm at: 3) names: nameArray inClosure: aBoolean ] ] ].
 	kind == #repeat ifTrue: [ ^ self blockCaptures: (aForm at: 2) names: nameArray inClosure: aBoolean ].
+	kind == #ifNil ifTrue: [
+		^ (self expressionCaptures: (aForm at: 2) names: nameArray inClosure: aBoolean)
+			or: [ (self blockCaptures: ((aForm at: 3) at: 1) names: nameArray inClosure: aBoolean)
+			or: [ (aForm at: 4) notNil and: [ self blockCaptures: ((aForm at: 4) at: 1) names: nameArray inClosure: aBoolean ] ] ] ].
 	kind == #toDo ifTrue: [
 		^ (self expressionCaptures: (aForm at: 2) names: nameArray inClosure: aBoolean)
 			or: [ (self expressionCaptures: (aForm at: 3) names: nameArray inClosure: aBoolean)
@@ -1352,6 +1412,7 @@ CodeGenerator >> inline: aForm at: aNode [
 	kind == #while ifTrue: [ ^ self whileLoop: (aForm at: 2) body: (aForm at: 3) whileTrue: (aForm at: 4) at: aNode ].
 	kind == #repeat ifTrue: [ ^ self repeat: (aForm at: 2) at: aNode ].
 	kind == #toDo ifTrue: [ ^ self toDo: (aForm at: 2) limit: (aForm at: 3) body: (aForm at: 4) at: aNode ].
+	kind == #ifNil ifTrue: [ ^ self nilTest: (aForm at: 2) first: (aForm at: 3) second: (aForm at: 4) at: aNode ].
 	^ self bind: (aForm at: 2) argsKind: (aForm at: 3) args: (aForm at: 4) at: aNode
 ]
 
@@ -1497,6 +1558,49 @@ CodeGenerator >> bind: aBlockNode argsKind: aKind args: anArgs at: aNode [
 	frame := self beginInlined: aBlockNode paramKind: #binding.
 	(frame at: 1) reverseDo: [ :slot | self emit: #popBindTemporary a: slot ].
 	flow := self inlinedBody: aBlockNode frame: frame forEffect: false.
+	self endInlined.
+	^ flow
+]
+
+{ #category : #'inline forms' }
+CodeGenerator >> nilTest: aReceiverNode first: firstArm second: secondArmOrNil at: aNode [
+	"x ifNil: [a], x ifNotNil: [:y | b] and the two-armed forms, the arms in source order
+	(Compiler::nil_test; ADR-004's amendment of slice WS-K90): the receiver, dup pushNil
+	sendSpecial == and a jump over the first arm — jumpIfFalse when it is the nil arm, jumpIfTrue
+	when it is the not-nil arm —, a jump over the second arm when there is one. A nil arm pops the
+	receiver, a not-nil arm binds it to its parameter or pops it, and a missing arm leaves the
+	receiver as the answer, as Object >> ifNil: and UndefinedObject >> ifNotNil: answer self. No
+	message is sent: the test answers what x == nil answers."
+	| jump depth firstFlow jumpToEnd secondFlow |
+	(self expression: aReceiverNode) == #diverges ifTrue: [ ^ #diverges ].
+	self emit: #dup.
+	self emit: #pushNil.
+	self emit: #sendSpecial a: (Bytecodes specialSelectorIndexOf: #==).
+	jump := self emitJump: ((firstArm at: 2) ifTrue: [ #jumpIfFalse ] ifFalse: [ #jumpIfTrue ]).
+	depth := self depth.
+	firstFlow := self nilTestArm: firstArm.
+	jumpToEnd := (secondArmOrNil notNil and: [ firstFlow == #value ]) ifTrue: [ self emitJump: #jump ] ifFalse: [ nil ].
+	self setDepth: depth.
+	self patchJump: jump at: aNode.
+	secondFlow := secondArmOrNil isNil ifTrue: [ #value ] ifFalse: [ self nilTestArm: secondArmOrNil ].
+	jumpToEnd isNil ifFalse: [ self patchJump: jumpToEnd at: aNode ].
+	(firstFlow == #value or: [ secondFlow == #value ]) ifTrue: [
+		self setDepth: depth.
+		^ #value ].
+	self setDepth: depth - 1.
+	^ #diverges
+]
+
+{ #category : #'inline forms' }
+CodeGenerator >> nilTestArm: anArm [
+	"One arm of nilTest:first:second:at:, entered with the receiver on the stack: a parameter binds
+	it (popBindTemporary), else it is popped; the block's value is left (Compiler::nil_test_arm)."
+	| frame flow |
+	frame := self beginInlined: (anArm at: 1) paramKind: #binding.
+	(frame at: 1) isEmpty
+		ifTrue: [ self emit: #pop ]
+		ifFalse: [ self emit: #popBindTemporary a: (frame at: 1) first ].
+	flow := self inlinedBody: (anArm at: 1) frame: frame forEffect: false.
 	self endInlined.
 	^ flow
 ]

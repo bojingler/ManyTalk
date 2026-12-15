@@ -28,6 +28,24 @@ McpChannel >> hasInput: milliseconds [
 ]
 
 { #category : #receiving }
+McpChannel >> hasInput [
+	"Whether a request, or the end, is waiting now (slice WS-K89): no park."
+	^ open not or: [ inbox looksEmpty not ]
+]
+
+{ #category : #receiving }
+McpChannel >> signalsInput [
+	"Whether my session may wait for events instead of polling me (slice WS-K89; ToolSession >> waitsForEvents): every request the endpoint puts on my inbox signals the session's process once it watches it (watchInput)."
+	^ true
+]
+
+{ #category : #receiving }
+McpChannel >> watchInput [
+	"Watch my inbox's puts from the active process — my session's (slice WS-K89)."
+	inbox watchPuts
+]
+
+{ #category : #receiving }
 McpChannel >> receiveMessage [
 	"The next request as a text frame, or nil once the end mark is read or I am closed."
 	| item |

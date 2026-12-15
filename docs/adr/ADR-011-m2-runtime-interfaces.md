@@ -4247,3 +4247,144 @@ The plan's longest share was an eighth of the total at eight: what eight session
 ideal 7.0 s is the three tests run alone first, each session's open and the sessions' contention for
 the machine. Untimed, on a machine other work loaded to 100 %, 16 sessions kept every outcome under
 both executors, the JIT on and off.
+
+## Amendment of slice WS-K91 (2026-12-15): a safe callable over immutable bindings shares one environment
+
+The administrator's decision D189 (round GC0's measures): D.1's activation built one synthetic
+`Context` per captured scope level on every invocation — three quarters of the words of
+`family_costs`' scaling rows (WS-GC2's census: G.5's body captures `l`, two contexts of 12 and 14
+words a body inside `Transaction atomic:`, one outside). Since this slice a callable whose
+template holds **immutable bindings only** carries one environment, built with its template, and
+every invocation runs in it; every other callable keeps D.1's environment per invocation.
+
+- **The rule** (`capture::ResolvedPlan::shares_environment`): the plan captures at least one
+  binding and snapshots no cell — every entry an immutable binding (an argument, an assign-once or
+  initialised temporary, ADR-012 §1). Decided once, at construction, for the callables invoked
+  repeatedly: `asSafeCallable`/`asSafeCallableUnder:` (`safeCallableCreate`) and a collection's or
+  a reduction's common callable (`structured_callable`, F.2). One-shot callables — `childCreate`'s,
+  a fork's — and every template with a snapshotted cell build theirs per invocation as before
+  (§6.9.4's private cells, F-34.3-037, F-34.3-039, F-34.3-148).
+- **Why nothing writes it.** Its slots are the outer slots the block's manifest names. Only
+  `StoreOuterTemporary` of the block or of a block nested in it stores into one. The verifier, which
+  every compiled block the runtime runs has passed (ADR-005), refuses a store into an argument or
+  binding slot, own or outer, and requires a manifest to list exactly the outer slots the block and
+  its nested blocks use, a `#mutableCell` exactly for a `var` temporary. No `#mutableCell`, so no
+  store. No program reaches the environment otherwise: no `Context` primitive answers an outer
+  context, `instVarAt:` refuses runtime-protected objects, and a closure's outer context is always
+  a frame's own (`create_block`), never the environment.
+- **Why sharing is allowed** (§6.8.2: "the runtime may share code, immutable metadata, and other
+  representation components" if the semantics of separate logical environments hold; §6.9.7:
+  environments may be represented lazily if reflection keeps them separate). An immutable binding
+  reads the same in each logical environment (§6.8.4), and the environment's identity is not
+  observable: reflection during an invocation sees its own activation (`thisContext`, its `tempAt:`
+  and `tempNames`, its senders), a fresh frame context each time, whose `OUTER` no primitive
+  answers.
+- **Where it lives.** `safe_callable::ENVIRONMENT`, an appended slot 5 (`SLOT_COUNT` 6): the
+  innermost context, or `nil`. A callable without the slot reads as having none
+  (`primitives::blocks::shared_environment`), so the five-slot callables of an image an earlier
+  binary wrote, and hand-built ones, take the per-invocation path. No layout-version change: ADR-005's
+  amendment of this slice.
+- **The environment** (`primitives::blocks::build_environment`, `shared`): D.1's contexts, built
+  right after the template from the same scratch slot, `for_runtime` (never charged to a lease, as
+  the template is not). `PROCESS` stays `nil` — it belongs to no process —, so every reader of that
+  slot answers "another process's" for it: `home_status` (`Foreign`), `live_frame_of_context`
+  (none), `foreign_cells` and the `Context` primitives' ownership check (`foreign_context`) — the
+  last two except for a process without a `Process` object, the boot's, which they answer "not
+  foreign" before reading the slot; none reaches it, but the direction is the refusing one. Once
+  filled, each context is tagged read-only (`Tag::VALUE`, like the template): a store the rule above
+  would have had to miss faults — `rt_set_slot`'s completed-value check, `StoreOuterTemporary`
+  through the mode (`Immutable`, a broken layout), the compiled store's tag test sending it there —
+  and ends the run rather than reaching another invocation; a `Context` primitive, which takes a
+  runtime-protected context only, fails for it. The read-only tag replaces the runtime-protected
+  one, so the environment's safety also rests on no program reaching it: a later optimisation that
+  built closures over a frame's `outer` (clean blocks) would be refused as forged
+  (`Interpreter::is_runtime_closure`) and would have to admit these contexts explicitly.
+- **Transactions** (§6.9.10, ADR-019 C.8, C.11). The environment is allocated in the allocation
+  frame the template is: inside an attempt in its chunks, so that a retry or an abort discards it
+  with the callable and its template and a commit keeps it with them; built before an attempt, it
+  is older than the attempt and only read in it. Invocations read it with plain loads, as they read
+  the template: no read-set entry, no undo entry, nothing to validate or roll back. A member of a
+  transactional family reads an environment its owner's attempt allocated, as it reads the
+  callable.
+- **Processes and workers.** Several processes, on several workers, run in one environment at once,
+  read-only: its slots are written before the callable is published, by its constructor, as the
+  template's are. A frame of process B can therefore point into an environment its creator A
+  allocated: a future process-local young space (WS-GC3's M3) must publish the environment
+  together with the callable, and must not assume that a frame's `outer` is its own process's
+  storage. A collection moves it at a stop (ADR-032) like any object; it is traced from the
+  callable and from every frame's `outer`. Level 0's outer-read guard (ADR-022 B.2) admits its
+  slots by the block's manifest (an immutable binding), as it admitted the attempt-owned private
+  environment. The JIT's templates read outer temporaries through `frame.outer` as before.
+
+The census (untimed, release binaries of main d69daec8 and of the slice, G.5's operation over
+K = 100 000 bodies, a fixed 8 GiB heap so that no collection falls inside it, the words the active
+semispace carved, chunk tails included; the JIT on and off alike): inside `Transaction atomic:`
+40.2 → 8.2 words a body on one worker and 40.9 → 8.9 on 15; outside 20.4 → 6.6 and 24.9 → 11.2 (15
+workers' chunk tails); at the default heap the run inside an attempt collects once before and never
+after. 20 000 direct invocations of a callable over two bindings two scopes deep carve no word;
+its twin over a snapshotted cell 524 288. Timed (`crates/mt-conformance/benches/RESULTS.md`,
+"WS-K91", two holds at L0 and L1, the JIT off and on): no scaling row is slower; G.5's 10 µs
+bodies inside a transaction, window 16, on 15 workers take 12 % less (D38's check 2.89× →
+3.28×), an invocation inside on one worker 1.10 µs instead of 1.29, and §34.4's three checks hold
+on both arms.
+
+Tests: `SafeCallableTest >> testOneCallableAnswersAlikeFromEveryProcess` (shared and private
+callables, captures two scopes deep, in turn, from a parallel collection's and a reduction's
+invocations and from eight futures at once; run at 4 and 15 workers and under `MANYTALK_GC_STRESS`),
+`testAnInvocationsFramesReadAsAnyOthers` (a walk through `sender` and the activation's reflection, a
+handler outside, `TestRunner`'s stack of the signal, a resumption, an `ensure:` unwinding, a
+non-local return through it to a live home and to a dead one),
+`ConformanceTransactionalCallableTest >> testASharedEnvironmentLivesAndDiesWithItsTemplate` (built in
+a committing and an aborting attempt, built before and invoked in both; the retry leg is
+`testACallableBuiltInARetriedAttemptIsDiscarded`'s, whose callable over `seen` shares its
+environment); `interp.rs`'s `a_callable_without_a_shared_environment_builds_one_per_invocation` (five
+and six slots), `every_invocation_reads_a_shared_environment_and_a_store_into_it_faults` (a seeded
+store) and `every_reader_of_a_shared_environments_process_slot_answers_another_process`;
+`safe_callable_environments.rs` (the environment's shape, which callables carry one, no allocation).
+
+## Amendment (slice WS-K89: a process's events — watched cells and the wait for an event, 2026-12-15)
+
+The administrator's decision D189 (round GC0's M0): the MCP endpoint and its workspaces' sessions
+wait for their inputs without polling (ADR-035's notes of the slice). The WS-C notes above foresaw
+the primitive ("a `sharedAwaitChange` parking until a cell's version changes would replace the
+loops"); it is built as a count of events per process, so that one wait covers many inputs. No
+wait reason, process record, bytecode or image format changes.
+
+- **B.1, the event count.** Every process slot carries an event count (`mt_sched::ProcessSlot`'s
+  `events`, zero at the spawn). `Scheduler::signal_event(pid)` raises it and wakes the process —
+  queued if `Waiting`, the wake left for its next park otherwise, from any thread (`WokenBy::Signal`,
+  a moot wake keeping `wake_pending` as a completion's does). `Scheduler::wake_all` raises the count
+  of every waiter it wakes, so that a settlement a process watches is an event too; the wake itself
+  is unchanged. The count is read by `processEventCount` and compared by `processAwaitEvent`.
+- **B.2, the wait.** `processAwaitEvent` (`Processor awaitEventAfter: aCount forMillis: ms`)
+  answers `true` at once when the count is not `aCount`, else parks on `WaitReason::Sleep` (B.3's
+  timer, wait kind `#sleep`, never part of a deadlock) and its re-executed send answers `true` on a
+  changed count — withdrawing the timer (`Scheduler::cancel_timer`) —, `false` at the deadline, and
+  parks again on a spurious wake. A waiter reads the count, looks at its inputs, and waits with the
+  count it read: a signal after the look ends the wait, and one whose wake a park in between
+  consumed is still seen, which `wake_pending` alone could not promise.
+- **Watched cells.** `sharedWatchCell` (`SharedReference >> watchAt:`, `SharedQueue >>
+  watchPuts`, `watchTakes`) registers the active process for a cell or every cell of a storage in
+  `mt_authority::watch`'s registry — keyed by the session's shared heap and the storage's identity
+  hash (ADR-001), so that the registry holds no reference a collection must trace; a collision
+  between two storages is a spurious signal —; every publication of a value into the cell signals
+  it (ADR-019's note of the slice: the choke point). Registering again changes nothing;
+  `sharedUnwatchCell` and `processUnwatchAll` withdraw registrations, and the scheduler withdraws
+  a process's when it settles (`Scheduler::note_watching`, `watch::unwatch_process`), so that a
+  pid's next life inherits none; a dropped session's go at the next registration. A storage with a
+  registration carries the `WATCHED` bit of its `STATE` word (ADR-019's note), so that a
+  publication into a storage nobody watches costs one sequentially consistent load of that word,
+  lock-free and exact, whatever else the operating-system process watches; one into a watched
+  storage takes the registry's lock. The slice's two holds (2026-12-15; `RESULTS.md`, "WS-K89")
+  found the cost within noise at L0 and L1: family_costs' scaling rows inside `Transaction
+  atomic:` at 15 workers and at one, with no watcher and with twenty watched storages registered
+  in the measured process, and seven of the eight interpreter rows (`Plain` not measured: the Mac
+  slept during the second hold).
+- **Watched settlements.** `futureWatch` (`Future >> watchSettlement`) registers the active process
+  once among the waiters of the producer's record, the registration `futureValue` makes before it
+  parks, without the park.
+- **C.4.** The six rows `sharedWatchCell`, `sharedUnwatchCell`, `processUnwatchAll`,
+  `processEventCount`, `futureWatch` (process state) and `processAwaitEvent` (suspension), each
+  forbidden inside a transaction and a barrier for Level 0 (`corpus/PRIMITIVES.md`).
+- **Not changed.** `SharedQueue >> next` and `nextPut:` still wait by `Processor yield`; a consumer
+  of several inputs waits with the count instead.

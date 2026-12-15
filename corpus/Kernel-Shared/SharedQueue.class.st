@@ -164,6 +164,12 @@ SharedQueue >> isEmpty [
 ]
 
 { #category : #testing }
+SharedQueue >> looksEmpty [
+	"Consumer side (slice WS-K89): isEmpty's two counters read one after the other, each one linearizable read, never inside a transaction of mine — an AtomicSharedQueue's isEmpty reads them in one —, so that a consumer's look allocates nothing (a waiter's backstop, McpEndpoint >> probe:). A put it misses is the next look's."
+	^ self writeCount = self readCount
+]
+
+{ #category : #testing }
 SharedQueue >> notEmpty [
 	^ self isEmpty not
 ]
@@ -215,6 +221,30 @@ SharedQueue >> peek [
 	read := self readCount.
 	self writeCount = read ifTrue: [ ^ nil ].
 	^ reference at: (read \\ capacity) + 1
+]
+
+{ #category : #watching }
+SharedQueue >> watchPuts [
+	"Consumer side (slice WS-K89): every later put signals the active process — the write counter's publication, once the element is in (SharedReference >> watchAt:) —, so that a consumer with several inputs waits for all of them without polling (Processor awaitEventAfter:forMillis:). Register before handing the reference to a producer, or look at the queue after this."
+	reference watchAt: capacity + 2
+]
+
+{ #category : #watching }
+SharedQueue >> unwatchPuts [
+	"Withdraw watchPuts."
+	reference unwatchAt: capacity + 2
+]
+
+{ #category : #watching }
+SharedQueue >> watchTakes [
+	"Producer side (slice WS-K89): every later take signals the active process — the read counter's publication —, so that a producer of a full queue learns of its room without polling."
+	reference watchAt: capacity + 1
+]
+
+{ #category : #watching }
+SharedQueue >> unwatchTakes [
+	"Withdraw watchTakes."
+	reference unwatchAt: capacity + 1
 ]
 
 { #category : #printing }

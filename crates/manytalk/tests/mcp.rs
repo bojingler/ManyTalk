@@ -330,6 +330,13 @@ impl Mcp {
         }
         let lines = self.stdout.lock().unwrap().clone();
         let errors = self.stderr.lock().unwrap().clone();
+        // Slice WS-K89 (ADR-035's notes): the backstop's canary — a wake that found work no
+        // signal announced, which the endpoint and a workspace's session name on the Transcript —
+        // never fires.
+        assert!(
+            !errors.contains("no signal announced"),
+            "a missed wake:\n{errors}"
+        );
         (status, lines, errors)
     }
 

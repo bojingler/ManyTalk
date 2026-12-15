@@ -26,22 +26,30 @@ UndefinedObject >> notNil [
 
 { #category : #testing }
 UndefinedObject >> ifNil: aBlock [
+	"A send with a literal block compiles to an identity test with nil, never reaching me (ADR-004's
+	amendment of slice WS-K90); I run for a block held in a variable and for perform:."
 	^ aBlock value
 ]
 
 { #category : #testing }
 UndefinedObject >> ifNotNil: aBlock [
+	"A send with a literal block compiles to an identity test with nil, never reaching me (ADR-004's
+	amendment of slice WS-K90); I run for a block held in a variable and for perform:."
 	^ self
 ]
 
 { #category : #testing }
 UndefinedObject >> ifNil: nilBlock ifNotNil: notNilBlock [
+	"A send with a literal block compiles to an identity test with nil, never reaching me (ADR-004's
+	amendment of slice WS-K90); I run for a block held in a variable and for perform:."
 	^ nilBlock value
 ]
 
 { #category : #testing }
 UndefinedObject >> ifNotNil: notNilBlock ifNil: nilBlock [
-	"Pharo's order of ifNil:ifNotNil: (slice WS-L1a)."
+	"Pharo's order of ifNil:ifNotNil: (slice WS-L1a). A send with literal blocks compiles to an
+	identity test with nil, never reaching me (ADR-004's amendment of slice WS-K90); I run for a
+	block held in a variable and for perform:."
 	^ nilBlock value
 ]
 

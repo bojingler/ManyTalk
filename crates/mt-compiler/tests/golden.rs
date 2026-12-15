@@ -158,7 +158,7 @@ const CASES: &[Case] = &[
     ),
     case(
         "inlined block temporaries and a closure inside inlined code",
-        "nested: a ^ a ifTrue: [ | t | t := 1. t ifNil: [ 2 ] ] ifFalse: [ 3 ]",
+        "nested: a ^ a ifTrue: [ | t | t := 1. t ifEmpty: [ 2 ] ] ifFalse: [ 3 ]",
     ),
     case(
         "while loops and repeat",
@@ -191,6 +191,28 @@ const CASES: &[Case] = &[
     case(
         "nested closures with outer access two levels out and a non-local return",
         "search: aCollection | found | found := nil. aCollection do: [ :each | each isNil ifFalse: [ aCollection do: [ :inner | inner = each ifTrue: [ found := inner. ^ found ] ] ] ]. ^ found",
+    ),
+    // ADR-004's amendment of slice WS-K90: the ifNil: family with literal blocks is an identity
+    // test with nil, the arms in source order; what stays a send; the loop exclusions.
+    case(
+        "ifNil: forms inlined as an identity test with nil",
+        "nilTests: a | r | r := a ifNil: [ 1 ]. r := a ifNotNil: [ :v | v + 1 ]. r := a ifNotNil: [ 2 ]. r := a ifNil: [ 3 ] ifNotNil: [ :v | v + r ]. r := a ifNotNil: [ :v | v ] ifNil: [ 4 ]. ^ r",
+    ),
+    case(
+        "ifNil: forms with returns and for effect",
+        "nilReturns: a a ifNil: [ ^ 0 ]. a ifNotNil: [ :v | x := v ]. ^ a ifNotNil: [ :v | ^ v ] ifNil: [ ^ 1 ]",
+    ),
+    case(
+        "ifNil: forms that are not inlined",
+        "nilSends: aBlock | r | r := x ifNil: aBlock. r := x ifNotNil: [ :a :b | a ]. r := x ifNil: [ :a | a ]. r := super ifNil: [ 1 ]. r := x ifNil: [ 1 ] ifNotNil: aBlock. r := x ifNotNil: aBlock ifNil: [ 2 ]. ^ r",
+    ),
+    case(
+        "ifNotNil: parameter captured inside a loop is a real send",
+        "nilInLoop: q | out | out := OrderedCollection new. q do: [ :e | e ifNotNil: [ :v | out add: [ v ] ] ]. 1 to: 3 do: [ :i | (q at: i) ifNotNil: [ :v | out add: v ]. (q at: i) ifNotNil: [ :v | out add: [ v ] ] ]. ^ out",
+    ),
+    case(
+        "thisContext inside an inlined ifNotNil: is the method frame",
+        "contextNil: a ^ a ifNotNil: [ :v | thisContext ]",
     ),
     case("thisContext", "context ^ thisContext"),
     case(
@@ -271,6 +293,10 @@ const CASES: &[Case] = &[
     immutable(
         "ADR-012 conditional inside a loop with a captured binding is a real send",
         "keep: q | out | out := OrderedCollection new. [ q isEmpty ] whileFalse: [ q next > 0 ifTrue: [ | e | e := q next. out add: [ e ] ] ]. ^ out",
+    ),
+    immutable(
+        "ADR-012 ifNotNil: arm binding captured inside a loop is a real send",
+        "keepNil: q | out | out := OrderedCollection new. [ q isEmpty ] whileFalse: [ q next ifNotNil: [ :v | | t | t := v * 2. out add: [ t ] ] ]. ^ out",
     ),
     immutable(
         "ADR-012 loop body binding not captured stays inlined",

@@ -431,7 +431,7 @@ method Point>>diverge:
        12 returnMethod
 
 === inlined block temporaries and a closure inside inlined code
-nested: a ^ a ifTrue: [ | t | t := 1. t ifNil: [ 2 ] ] ifFalse: [ 3 ]
+nested: a ^ a ifTrue: [ | t | t := 1. t ifEmpty: [ 2 ] ] ifFalse: [ 3 ]
 ---
 method Point>>nested:
   arguments 1 temporaries 2 max-stack 2
@@ -439,7 +439,7 @@ method Point>>nested:
   literals
     0 1
     1 <block>
-    2 #ifNil:
+    2 #ifEmpty:
     3 3
   code
         0 pushTemporary 0                     ; a
@@ -450,7 +450,7 @@ method Point>>nested:
        10 popStoreTemporary 1                 ; t
        12 pushTemporary 1                     ; t
        14 createBlock 1 0                     ; block 1
-       17 send 2 1                            ; #ifNil:
+       17 send 2 1                            ; #ifEmpty:
        20 jump 2                              ; -> 25
        23 pushLiteral 3                       ; 3
        25 returnMethod
@@ -943,6 +943,317 @@ method Point>>search:
            19 pushNil
            20 returnBlock
 
+=== ifNil: forms inlined as an identity test with nil
+nilTests: a | r | r := a ifNil: [ 1 ]. r := a ifNotNil: [ :v | v + 1 ]. r := a ifNotNil: [ 2 ]. r := a ifNil: [ 3 ] ifNotNil: [ :v | v + r ]. r := a ifNotNil: [ :v | v ] ifNil: [ 4 ]. ^ r
+---
+method Point>>nilTests:
+  arguments 1 temporaries 5 max-stack 3
+  temps a(argument) r(temporary) v(binding) v(binding) v(binding)
+  literals
+    0 1
+    1 2
+    2 3
+    3 4
+  code
+        0 pushTemporary 0                     ; a
+        2 dup
+        3 pushNil
+        4 sendSpecial 12                      ; #==
+        6 jumpIfFalse 3                       ; -> 12
+        9 pop
+       10 pushLiteral 0                       ; 1
+       12 popStoreTemporary 1                 ; r
+       14 pushTemporary 0                     ; a
+       16 dup
+       17 pushNil
+       18 sendSpecial 12                      ; #==
+       20 jumpIfTrue 8                        ; -> 31
+       23 popBindTemporary 2                  ; v
+       25 pushTemporary 2                     ; v
+       27 pushLiteral 0                       ; 1
+       29 sendSpecial 0                       ; #+
+       31 popStoreTemporary 1                 ; r
+       33 pushTemporary 0                     ; a
+       35 dup
+       36 pushNil
+       37 sendSpecial 12                      ; #==
+       39 jumpIfTrue 3                        ; -> 45
+       42 pop
+       43 pushLiteral 1                       ; 2
+       45 popStoreTemporary 1                 ; r
+       47 pushTemporary 0                     ; a
+       49 dup
+       50 pushNil
+       51 sendSpecial 12                      ; #==
+       53 jumpIfFalse 6                       ; -> 62
+       56 pop
+       57 pushLiteral 2                       ; 3
+       59 jump 8                              ; -> 70
+       62 popBindTemporary 3                  ; v
+       64 pushTemporary 3                     ; v
+       66 pushTemporary 1                     ; r
+       68 sendSpecial 0                       ; #+
+       70 popStoreTemporary 1                 ; r
+       72 pushTemporary 0                     ; a
+       74 dup
+       75 pushNil
+       76 sendSpecial 12                      ; #==
+       78 jumpIfTrue 7                        ; -> 88
+       81 popBindTemporary 4                  ; v
+       83 pushTemporary 4                     ; v
+       85 jump 3                              ; -> 91
+       88 pop
+       89 pushLiteral 3                       ; 4
+       91 popStoreTemporary 1                 ; r
+       93 pushTemporary 1                     ; r
+       95 returnMethod
+
+=== ifNil: forms with returns and for effect
+nilReturns: a a ifNil: [ ^ 0 ]. a ifNotNil: [ :v | x := v ]. ^ a ifNotNil: [ :v | ^ v ] ifNil: [ ^ 1 ]
+---
+method Point>>nilReturns:
+  arguments 1 temporaries 3 max-stack 3
+  temps a(argument) v(binding) v(binding)
+  literals
+    0 0
+    1 1
+  code
+        0 pushTemporary 0                     ; a
+        2 dup
+        3 pushNil
+        4 sendSpecial 12                      ; #==
+        6 jumpIfFalse 4                       ; -> 13
+        9 pop
+       10 pushLiteral 0                       ; 0
+       12 returnMethod
+       13 pop
+       14 pushTemporary 0                     ; a
+       16 dup
+       17 pushNil
+       18 sendSpecial 12                      ; #==
+       20 jumpIfTrue 6                        ; -> 29
+       23 popBindTemporary 1                  ; v
+       25 pushTemporary 1                     ; v
+       27 storeReceiverVariable 0
+       29 pop
+       30 pushTemporary 0                     ; a
+       32 dup
+       33 pushNil
+       34 sendSpecial 12                      ; #==
+       36 jumpIfTrue 5                        ; -> 44
+       39 popBindTemporary 2                  ; v
+       41 pushTemporary 2                     ; v
+       43 returnMethod
+       44 pop
+       45 pushLiteral 1                       ; 1
+       47 returnMethod
+
+=== ifNil: forms that are not inlined
+nilSends: aBlock | r | r := x ifNil: aBlock. r := x ifNotNil: [ :a :b | a ]. r := x ifNil: [ :a | a ]. r := super ifNil: [ 1 ]. r := x ifNil: [ 1 ] ifNotNil: aBlock. r := x ifNotNil: aBlock ifNil: [ 2 ]. ^ r
+---
+method Point>>nilSends:
+  arguments 1 temporaries 2 max-stack 3
+  temps aBlock(argument) r(temporary)
+  literals
+    0 #ifNil:
+    1 <block>
+    2 #ifNotNil:
+    3 <block>
+    4 <block>
+    5 <block>
+    6 #ifNil:ifNotNil:
+    7 <block>
+    8 #ifNotNil:ifNil:
+  code
+        0 pushReceiverVariable 0
+        2 pushTemporary 0                     ; aBlock
+        4 send 0 1                            ; #ifNil:
+        7 popStoreTemporary 1                 ; r
+        9 pushReceiverVariable 0
+       11 createBlock 1 0                     ; block 1
+       14 send 2 1                            ; #ifNotNil:
+       17 popStoreTemporary 1                 ; r
+       19 pushReceiverVariable 0
+       21 createBlock 3 0                     ; block 3
+       24 send 0 1                            ; #ifNil:
+       27 popStoreTemporary 1                 ; r
+       29 pushSelf
+       30 createBlock 4 0                     ; block 4
+       33 superSend 0 1                       ; #ifNil:
+       36 popStoreTemporary 1                 ; r
+       38 pushReceiverVariable 0
+       40 createBlock 5 0                     ; block 5
+       43 pushTemporary 0                     ; aBlock
+       45 send 6 2                            ; #ifNil:ifNotNil:
+       48 popStoreTemporary 1                 ; r
+       50 pushReceiverVariable 0
+       52 pushTemporary 0                     ; aBlock
+       54 createBlock 7 0                     ; block 7
+       57 send 8 2                            ; #ifNotNil:ifNil:
+       60 popStoreTemporary 1                 ; r
+       62 pushTemporary 1                     ; r
+       64 returnMethod
+  block 1 depth 1
+    arguments 2 temporaries 2 max-stack 1 nlr false
+    temps a(argument) b(argument)
+    manifest (none)
+    literals
+    code
+          0 pushTemporary 0                     ; a
+          2 returnBlock
+  block 3 depth 1
+    arguments 1 temporaries 1 max-stack 1 nlr false
+    temps a(argument)
+    manifest (none)
+    literals
+    code
+          0 pushTemporary 0                     ; a
+          2 returnBlock
+  block 4 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+      0 1
+    code
+          0 pushLiteral 0                       ; 1
+          2 returnBlock
+  block 5 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+      0 1
+    code
+          0 pushLiteral 0                       ; 1
+          2 returnBlock
+  block 7 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+      0 2
+    code
+          0 pushLiteral 0                       ; 2
+          2 returnBlock
+
+=== ifNotNil: parameter captured inside a loop is a real send
+nilInLoop: q | out | out := OrderedCollection new. q do: [ :e | e ifNotNil: [ :v | out add: [ v ] ] ]. 1 to: 3 do: [ :i | (q at: i) ifNotNil: [ :v | out add: v ]. (q at: i) ifNotNil: [ :v | out add: [ v ] ] ]. ^ out
+---
+method Point>>nilInLoop:
+  arguments 1 temporaries 4 max-stack 4
+  temps q(argument) out(temporary) i(binding) v(binding)
+  literals
+    0 OrderedCollection (global)
+    1 #new
+    2 <block>
+    3 #do:
+    4 1
+    5 3
+    6 #at:
+    7 #add:
+    8 <block>
+    9 #ifNotNil:
+  code
+        0 pushGlobal 0                        ; OrderedCollection (global)
+        2 send 1 0                            ; #new
+        5 popStoreTemporary 1                 ; out
+        7 pushTemporary 0                     ; q
+        9 createBlock 2 0                     ; block 2
+       12 send 3 1                            ; #do:
+       15 pop
+       16 pushLiteral 4                       ; 1
+       18 dup
+       19 popBindTemporary 2                  ; i
+       21 pushTemporary 2                     ; i
+       23 pushLiteral 5                       ; 3
+       25 sendSpecial 8                       ; #<=
+       27 jumpIfFalse 49                      ; -> 79
+       30 pushTemporary 0                     ; q
+       32 pushTemporary 2                     ; i
+       34 send 6 1                            ; #at:
+       37 dup
+       38 pushNil
+       39 sendSpecial 12                      ; #==
+       41 jumpIfTrue 9                        ; -> 53
+       44 popBindTemporary 3                  ; v
+       46 pushTemporary 1                     ; out
+       48 pushTemporary 3                     ; v
+       50 send 7 1                            ; #add:
+       53 pop
+       54 pushTemporary 0                     ; q
+       56 pushTemporary 2                     ; i
+       58 send 6 1                            ; #at:
+       61 createBlock 8 0                     ; block 8
+       64 send 9 1                            ; #ifNotNil:
+       67 pop
+       68 pushTemporary 2                     ; i
+       70 pushLiteral 4                       ; 1
+       72 sendSpecial 0                       ; #+
+       74 popBindTemporary 2                  ; i
+       76 jumpBackward 58                     ; -> 21
+       79 pop
+       80 pushTemporary 1                     ; out
+       82 returnMethod
+  block 2 depth 1
+    arguments 1 temporaries 2 max-stack 3 nlr false
+    temps e(argument) v(binding)
+    manifest out (mutable cell, level 1, index 1)
+    literals
+      0 <block>
+      1 #add:
+    code
+          0 pushTemporary 0                     ; e
+          2 dup
+          3 pushNil
+          4 sendSpecial 12                      ; #==
+          6 jumpIfTrue 11                       ; -> 20
+          9 popBindTemporary 1                  ; v
+         11 pushOuterTemporary 1 1              ; out
+         14 createBlock 0 0                     ; block 0
+         17 send 1 1                            ; #add:
+         20 returnBlock
+    block 0 depth 2
+      arguments 0 temporaries 0 max-stack 1 nlr false
+      manifest v (immutable binding, level 1, index 1)
+      literals
+      code
+            0 pushOuterTemporary 1 1              ; v
+            3 returnBlock
+  block 8 depth 1
+    arguments 1 temporaries 1 max-stack 2 nlr false
+    temps v(argument)
+    manifest out (mutable cell, level 1, index 1)
+    literals
+      0 <block>
+      1 #add:
+    code
+          0 pushOuterTemporary 1 1              ; out
+          3 createBlock 0 0                     ; block 0
+          6 send 1 1                            ; #add:
+          9 returnBlock
+    block 0 depth 2
+      arguments 0 temporaries 0 max-stack 1 nlr false
+      manifest v (immutable binding, level 1, index 0)
+      literals
+      code
+            0 pushOuterTemporary 1 0              ; v
+            3 returnBlock
+
+=== thisContext inside an inlined ifNotNil: is the method frame
+contextNil: a ^ a ifNotNil: [ :v | thisContext ]
+---
+method Point>>contextNil:
+  arguments 1 temporaries 2 max-stack 3
+  temps a(argument) v(binding)
+  literals
+  code
+        0 pushTemporary 0                     ; a
+        2 dup
+        3 pushNil
+        4 sendSpecial 12                      ; #==
+        6 jumpIfTrue 3                        ; -> 12
+        9 popBindTemporary 1                  ; v
+       11 pushThisContext
+       12 returnMethod
+
 === thisContext
 context ^ thisContext
 ---
@@ -1075,28 +1386,23 @@ method Point class>>x:y:
 count instanceCount := (instanceCount ifNil: [ 0 ]) + 1. ^ instanceCount
 ---
 method Point class>>count
-  arguments 0 temporaries 0 max-stack 2
+  arguments 0 temporaries 0 max-stack 3
   literals
-    0 <block>
-    1 #ifNil:
-    2 1
+    0 0
+    1 1
   code
         0 pushReceiverVariable 0
-        2 createBlock 0 0                     ; block 0
-        5 send 1 1                            ; #ifNil:
-        8 pushLiteral 2                       ; 1
-       10 sendSpecial 0                       ; #+
-       12 popStoreReceiverVariable 0
-       14 pushReceiverVariable 0
-       16 returnMethod
-  block 0 depth 1
-    arguments 0 temporaries 0 max-stack 1 nlr false
-    manifest (none)
-    literals
-      0 0
-    code
-          0 pushLiteral 0                       ; 0
-          2 returnBlock
+        2 dup
+        3 pushNil
+        4 sendSpecial 12                      ; #==
+        6 jumpIfFalse 3                       ; -> 12
+        9 pop
+       10 pushLiteral 0                       ; 0
+       12 pushLiteral 1                       ; 1
+       14 sendSpecial 0                       ; #+
+       16 popStoreReceiverVariable 0
+       18 pushReceiverVariable 0
+       20 returnMethod
 
 === primitive with effect from the table
 basicAt: index <primitive: #basicAt module: #Kernel> ^ self primitiveFailed
@@ -1116,30 +1422,26 @@ method Point>>basicAt:
 foo <primitive: #foo effect: #external error: ec> <conforms: 'F-1.2-003'> ec ifNotNil: [ ^ self error: ec ]. ^ nil
 ---
 method Point>>foo
-  arguments 0 temporaries 1 max-stack 2
+  arguments 0 temporaries 1 max-stack 3
   temps ec(temporary)
   primitive #foo effect external error ec
   pragma <conforms: 'F-1.2-003'>
   literals
-    0 <block>
-    1 #ifNotNil:
+    0 #error:
   code
         0 pushTemporary 0                     ; ec
-        2 createBlock 0 0                     ; block 0
-        5 send 1 1                            ; #ifNotNil:
-        8 pop
-        9 pushNil
-       10 returnMethod
-  block 0 depth 1
-    arguments 0 temporaries 0 max-stack 2 nlr true
-    manifest ec (mutable cell, level 1, index 0); self
-    literals
-      0 #error:
-    code
-          0 pushSelf
-          1 pushOuterTemporary 1 0              ; ec
-          4 send 0 1                            ; #error:
-          7 returnNonLocal
+        2 dup
+        3 pushNil
+        4 sendSpecial 12                      ; #==
+        6 jumpIfTrue 8                        ; -> 17
+        9 pop
+       10 pushSelf
+       11 pushTemporary 0                     ; ec
+       13 send 0 1                            ; #error:
+       16 returnMethod
+       17 pop
+       18 pushNil
+       19 returnMethod
 
 === unclassified primitive
 bar <primitive: 'bar' module: 'Mod'> ^ nil
@@ -1509,6 +1811,61 @@ method Point>>keep:
             0 pushOuterTemporary 1 0              ; e
             3 returnBlock
 
+=== ADR-012 ifNotNil: arm binding captured inside a loop is a real send
+keepNil: q | out | out := OrderedCollection new. [ q isEmpty ] whileFalse: [ q next ifNotNil: [ :v | | t | t := v * 2. out add: [ t ] ] ]. ^ out
+---
+method Point>>keepNil:
+  arguments 1 temporaries 2 max-stack 2
+  temps q(argument) out(binding)
+  literals
+    0 OrderedCollection (global)
+    1 #new
+    2 #isEmpty
+    3 #next
+    4 <block>
+    5 #ifNotNil:
+  code
+        0 pushGlobal 0                        ; OrderedCollection (global)
+        2 send 1 0                            ; #new
+        5 popBindTemporary 1                  ; out
+        7 pushTemporary 0                     ; q
+        9 send 2 0                            ; #isEmpty
+       12 jumpIfTrue 15                       ; -> 30
+       15 pushTemporary 0                     ; q
+       17 send 3 0                            ; #next
+       20 createBlock 4 0                     ; block 4
+       23 send 5 1                            ; #ifNotNil:
+       26 pop
+       27 jumpBackward 23                     ; -> 7
+       30 pushNil
+       31 pop
+       32 pushTemporary 1                     ; out
+       34 returnMethod
+  block 4 depth 1
+    arguments 1 temporaries 2 max-stack 2 nlr false
+    temps v(argument) t(binding)
+    manifest out (immutable binding, level 1, index 1)
+    literals
+      0 2
+      1 <block>
+      2 #add:
+    code
+          0 pushTemporary 0                     ; v
+          2 pushLiteral 0                       ; 2
+          4 sendSpecial 2                       ; #*
+          6 popBindTemporary 1                  ; t
+          8 pushOuterTemporary 1 1              ; out
+         11 createBlock 1 0                     ; block 1
+         14 send 2 1                            ; #add:
+         17 returnBlock
+    block 1 depth 2
+      arguments 0 temporaries 0 max-stack 1 nlr false
+      manifest t (immutable binding, level 1, index 1)
+      literals
+      code
+            0 pushOuterTemporary 1 1              ; t
+            3 returnBlock
+
 === ADR-012 loop body binding not captured stays inlined
 sumTo: n | var sum | sum := 0. 1 to: n do: [ :i | | t | t := i * i. sum := sum + t ]. ^ sum
 ---
@@ -1632,173 +1989,141 @@ method Point>>fillAt:put:
 current ^ DynamicCurrent ifNil: [ 0 ]
 ---
 method Point>>current
-  arguments 0 temporaries 0 max-stack 2
+  arguments 0 temporaries 0 max-stack 3
   literals
     0 Point.DynamicCurrent (class variable)
     1 #value
-    2 <block>
-    3 #ifNil:
+    2 0
   code
         0 pushGlobal 0                        ; Point.DynamicCurrent (class variable)
         2 send 1 0                            ; #value
-        5 createBlock 2 0                     ; block 2
-        8 send 3 1                            ; #ifNil:
-       11 returnMethod
-  block 2 depth 1
-    arguments 0 temporaries 0 max-stack 1 nlr false
-    manifest (none)
-    literals
-      0 0
-    code
-          0 pushLiteral 0                       ; 0
-          2 returnBlock
+        5 dup
+        6 pushNil
+        7 sendSpecial 12                      ; #==
+        9 jumpIfFalse 3                       ; -> 15
+       12 pop
+       13 pushLiteral 2                       ; 0
+       15 returnMethod
 
 === ADR-021 F.1 dynamic class variable read (standard form)
 current ^ DynamicCurrent value ifNil: [ 0 ]
 ---
 method Point>>current
-  arguments 0 temporaries 0 max-stack 2
+  arguments 0 temporaries 0 max-stack 3
   literals
     0 Point.DynamicCurrent (class variable)
     1 #value
-    2 <block>
-    3 #ifNil:
+    2 0
   code
         0 pushGlobal 0                        ; Point.DynamicCurrent (class variable)
         2 send 1 0                            ; #value
-        5 createBlock 2 0                     ; block 2
-        8 send 3 1                            ; #ifNil:
-       11 returnMethod
-  block 2 depth 1
-    arguments 0 temporaries 0 max-stack 1 nlr false
-    manifest (none)
-    literals
-      0 0
-    code
-          0 pushLiteral 0                       ; 0
-          2 returnBlock
+        5 dup
+        6 pushNil
+        7 sendSpecial 12                      ; #==
+        9 jumpIfFalse 3                       ; -> 15
+       12 pop
+       13 pushLiteral 2                       ; 0
+       15 returnMethod
 
 === ADR-021 F.1 once class variable read and store in value position (shortcut)
 default ^ OnceDefault ifNil: [ OnceDefault := self ]
 ---
 method Point>>default
-  arguments 0 temporaries 0 max-stack 2
+  arguments 0 temporaries 0 max-stack 3
   literals
     0 Point.OnceDefault (class variable)
     1 #value
-    2 <block>
-    3 #ifNil:
+    2 #value:
   code
         0 pushGlobal 0                        ; Point.OnceDefault (class variable)
         2 send 1 0                            ; #value
-        5 createBlock 2 0                     ; block 2
-        8 send 3 1                            ; #ifNil:
-       11 returnMethod
-  block 2 depth 1
-    arguments 0 temporaries 0 max-stack 2 nlr false
-    manifest self
-    literals
-      0 Point.OnceDefault (class variable)
-      1 #value:
-    code
-          0 pushGlobal 0                        ; Point.OnceDefault (class variable)
-          2 pushSelf
-          3 send 1 1                            ; #value:
-          6 returnBlock
+        5 dup
+        6 pushNil
+        7 sendSpecial 12                      ; #==
+        9 jumpIfFalse 7                       ; -> 19
+       12 pop
+       13 pushGlobal 0                        ; Point.OnceDefault (class variable)
+       15 pushSelf
+       16 send 2 1                            ; #value:
+       19 returnMethod
 
 === ADR-021 F.1 once class variable read and store in value position (standard form)
 default ^ OnceDefault value ifNil: [ OnceDefault value: self ]
 ---
 method Point>>default
-  arguments 0 temporaries 0 max-stack 2
+  arguments 0 temporaries 0 max-stack 3
   literals
     0 Point.OnceDefault (class variable)
     1 #value
-    2 <block>
-    3 #ifNil:
+    2 #value:
   code
         0 pushGlobal 0                        ; Point.OnceDefault (class variable)
         2 send 1 0                            ; #value
-        5 createBlock 2 0                     ; block 2
-        8 send 3 1                            ; #ifNil:
-       11 returnMethod
-  block 2 depth 1
-    arguments 0 temporaries 0 max-stack 2 nlr false
-    manifest self
-    literals
-      0 Point.OnceDefault (class variable)
-      1 #value:
-    code
-          0 pushGlobal 0                        ; Point.OnceDefault (class variable)
-          2 pushSelf
-          3 send 1 1                            ; #value:
-          6 returnBlock
+        5 dup
+        6 pushNil
+        7 sendSpecial 12                      ; #==
+        9 jumpIfFalse 7                       ; -> 19
+       12 pop
+       13 pushGlobal 0                        ; Point.OnceDefault (class variable)
+       15 pushSelf
+       16 send 2 1                            ; #value:
+       19 returnMethod
 
 === ADR-021 F.1 local class-side instance variable (shortcut)
 bump localTally := (localTally ifNil: [ 0 ]) + 1. ^ localTally
 ---
 method Point class>>bump
-  arguments 0 temporaries 0 max-stack 3
+  arguments 0 temporaries 0 max-stack 4
   literals
     0 #value
-    1 <block>
-    2 #ifNil:
-    3 1
-    4 #value:
+    1 0
+    2 1
+    3 #value:
   code
         0 pushReceiverVariable 1
         2 pushReceiverVariable 1
         4 send 0 0                            ; #value
-        7 createBlock 1 0                     ; block 1
-       10 send 2 1                            ; #ifNil:
-       13 pushLiteral 3                       ; 1
-       15 sendSpecial 0                       ; #+
-       17 send 4 1                            ; #value:
-       20 pop
-       21 pushReceiverVariable 1
-       23 send 0 0                            ; #value
-       26 returnMethod
-  block 1 depth 1
-    arguments 0 temporaries 0 max-stack 1 nlr false
-    manifest (none)
-    literals
-      0 0
-    code
-          0 pushLiteral 0                       ; 0
-          2 returnBlock
+        7 dup
+        8 pushNil
+        9 sendSpecial 12                      ; #==
+       11 jumpIfFalse 3                       ; -> 17
+       14 pop
+       15 pushLiteral 1                       ; 0
+       17 pushLiteral 2                       ; 1
+       19 sendSpecial 0                       ; #+
+       21 send 3 1                            ; #value:
+       24 pop
+       25 pushReceiverVariable 1
+       27 send 0 0                            ; #value
+       30 returnMethod
 
 === ADR-021 F.1 local class-side instance variable (standard form)
 bump localTally value: (localTally value ifNil: [ 0 ]) + 1. ^ localTally value
 ---
 method Point class>>bump
-  arguments 0 temporaries 0 max-stack 3
+  arguments 0 temporaries 0 max-stack 4
   literals
     0 #value
-    1 <block>
-    2 #ifNil:
-    3 1
-    4 #value:
+    1 0
+    2 1
+    3 #value:
   code
         0 pushReceiverVariable 1
         2 pushReceiverVariable 1
         4 send 0 0                            ; #value
-        7 createBlock 1 0                     ; block 1
-       10 send 2 1                            ; #ifNil:
-       13 pushLiteral 3                       ; 1
-       15 sendSpecial 0                       ; #+
-       17 send 4 1                            ; #value:
-       20 pop
-       21 pushReceiverVariable 1
-       23 send 0 0                            ; #value
-       26 returnMethod
-  block 1 depth 1
-    arguments 0 temporaries 0 max-stack 1 nlr false
-    manifest (none)
-    literals
-      0 0
-    code
-          0 pushLiteral 0                       ; 0
-          2 returnBlock
+        7 dup
+        8 pushNil
+        9 sendSpecial 12                      ; #==
+       11 jumpIfFalse 3                       ; -> 17
+       14 pop
+       15 pushLiteral 1                       ; 0
+       17 pushLiteral 2                       ; 1
+       19 sendSpecial 0                       ; #+
+       21 send 3 1                            ; #value:
+       24 pop
+       25 pushReceiverVariable 1
+       27 send 0 0                            ; #value
+       30 returnMethod
 
 === ADR-021 F.1 initializeDeclaredBindings binds the facilities themselves
 initializeDeclaredBindings LocalCache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable. DynamicCurrent := DynamicBinding default: nil. OnceDefault := WriteOnce rule: [ self new ] asSafeCallable. localTally := ProcessLocal default: nil

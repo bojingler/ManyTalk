@@ -666,8 +666,15 @@ pub mod safe_callable {
     pub const ARITY: usize = 3;
     /// Array of Symbols: the names of the captured bindings, in template order (§6.9.7).
     pub const CAPTURE_NAMES: usize = 4;
+    /// The shared environment (slice WS-K91; ADR-011 D.1's amendment): the innermost of the
+    /// read-only synthetic `Context`s built once from a template that holds immutable bindings
+    /// only, which every invocation activates over; `nil` for every other callable, whose
+    /// invocations each build a fresh environment from the template (§6.9.4). Appended without a
+    /// layout-version change (ADR-005's amendment of WS-K91): a callable without the slot — a
+    /// hand-built heap's, an image of an earlier binary's — reads as having none.
+    pub const ENVIRONMENT: usize = 5;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 5;
+    pub const SLOT_COUNT: usize = 6;
 }
 
 /// `Exception` instances: the corpus `#instVars : [ 'messageText', 'signalContext', 'cause' ]`
@@ -910,7 +917,8 @@ pub mod association_object {
 
 /// The capture template of a `SafeCallable` ([`safe_callable::TEMPLATE`]): a flat `Array` of
 /// `(scope level, slot index, value)` triples, one per captured outer binding; a fresh
-/// environment is built from it on every invocation (§6.9.4).
+/// environment is built from it on every invocation (§6.9.4), or once, at construction, for a
+/// template of immutable bindings only ([`safe_callable::ENVIRONMENT`]; slice WS-K91).
 pub mod safe_callable_template {
     /// Entries per captured binding.
     pub const STRIDE: usize = 3;
@@ -1368,7 +1376,8 @@ pub mod cancellation_description {
 /// state and whose remaining bits are the version, attempt or lease id (ADR-006).
 pub mod shared_storage_object {
     /// SmallInteger: `readonly_count` in the low [`READONLY_COUNT_BITS`] bits,
-    /// [`EXCLUSIVE_ACTIVE`] and [`PENDING_EXTERNAL`] above (§4.16.6; ADR-006 anti-starvation).
+    /// [`EXCLUSIVE_ACTIVE`] and [`PENDING_EXTERNAL`] above (§4.16.6; ADR-006 anti-starvation), and
+    /// since slice WS-K89 [`WATCHED`] above them.
     pub const STATE: usize = 0;
     /// SmallInteger: the pid of the managing principal (the holder of the control), or `nil`.
     pub const MANAGER: usize = 1;
@@ -1387,6 +1396,11 @@ pub mod shared_storage_object {
     /// [`STATE`] bit: an external writer waits for the grant to end, so a re-grant must not
     /// starve it.
     pub const PENDING_EXTERNAL: i64 = 1 << (READONLY_COUNT_BITS + 1);
+    /// [`STATE`] bit (slice WS-K89; ADR-019's note of the slice): a process may watch a cell of
+    /// the storage (`mt_authority::watch`), so a store's announcement takes the registry's lock;
+    /// clear, it costs the one load of this word. Set and cleared under the registry's lock; no
+    /// grant reads it (every grant's test masks its own bits).
+    pub const WATCHED: i64 = 1 << (READONLY_COUNT_BITS + 2);
     /// Low bits of an orec word holding its state.
     pub const OREC_STATE_BITS: u32 = 2;
     /// Mask of the orec state.
@@ -1917,6 +1931,10 @@ mod tests {
         assert_eq!(EXCLUSIVE_ACTIVE & READONLY_COUNT_MASK, 0);
         assert_eq!(
             PENDING_EXTERNAL & (READONLY_COUNT_MASK | EXCLUSIVE_ACTIVE),
+            0
+        );
+        assert_eq!(
+            WATCHED & (READONLY_COUNT_MASK | EXCLUSIVE_ACTIVE | PENDING_EXTERNAL),
             0
         );
         let mut states = vec![OREC_UNLOCKED, OREC_TX_LOCKED, OREC_GRANTED];

@@ -256,6 +256,7 @@ pub mod shared;
 mod shared_tables;
 pub mod tables;
 pub mod tm;
+pub mod watch;
 
 /// The `barrier-stats` measuring build's counters (ADR-021 E.4 a, slice WS-P1.2): the barrier's
 /// protected accesses and its slow-path entries by cause, reported at exit by `manytalk` when

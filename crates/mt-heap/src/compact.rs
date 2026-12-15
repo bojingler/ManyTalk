@@ -4493,6 +4493,7 @@ impl SharedHeap {
                 labelled_words: labelled_words as u64,
                 slowdown_permille: None,
                 mismatch: false,
+                idle: None,
                 #[cfg(feature = "count-up-knobs")]
                 probe: None,
                 #[cfg(feature = "count-up-knobs")]

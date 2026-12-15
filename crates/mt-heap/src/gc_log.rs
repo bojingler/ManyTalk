@@ -72,6 +72,10 @@ pub struct GcRecord {
     /// Whether the observer reports a mismatch after it: at least 4 of the last 8 observed
     /// collections past `count_up::OBSERVER_FACTOR`.
     pub mismatch: bool,
+    /// The idle trigger's collection (ADR-032 E.10; slice WS-K92): its predicted pause in
+    /// nanoseconds and whether a process waited for it (became runnable, or its sleep's deadline
+    /// passed, during the stop); `None` for every other collection.
+    pub idle: Option<(u64, bool)>,
     /// The probe's reading when this collection was one (the owner's decision D108; slice
     /// WS-R1P.9; with the measuring build `count-up-knobs` and `MANYTALK_GC_PROBE=1`,
     /// `count_up::GcProbe`).
@@ -315,6 +319,9 @@ thread_local! {
     /// The cause a requested collection this thread leads is recorded under, while a [`Label`]
     /// lives (slice WS-P8.0d).
     static LABEL: Cell<Option<&'static str>> = const { Cell::new(None) };
+    /// The place of the record this thread appended last (slice WS-K92): the idle trigger's
+    /// amendment finds its own collection's record, whatever another heap of the process records.
+    static LAST: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 /// While it lives, every requested collection its thread leads is recorded under its cause in
@@ -348,10 +355,25 @@ pub(crate) fn cause(cause: &'static str) -> &'static str {
 
 /// Appends one collection's record; the world is still stopped, but the pause was already read.
 pub(crate) fn record(record: GcRecord) {
-    RECORDS
+    let mut records = RECORDS.lock().unwrap_or_else(|e| e.into_inner());
+    records.push(record);
+    LAST.with(|last| last.set(Some(records.len() - 1)));
+}
+
+/// Amends the record this thread appended last — inside the idle trigger's round, its
+/// collection's — with its prediction and whether a process waited for it (ADR-032 E.10; slice
+/// WS-K92).
+pub(crate) fn amend_idle(predicted_ns: u64, waited: bool) {
+    let Some(at) = LAST.with(Cell::take) else {
+        return;
+    };
+    if let Some(record) = RECORDS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push(record);
+        .get_mut(at)
+    {
+        record.idle = Some((predicted_ns, waited));
+    }
 }
 
 /// The records so far, a copy (for tests).
@@ -439,6 +461,13 @@ pub fn line(n: usize, r: &GcRecord) -> String {
         line.push_str(&format!(
             " slowdown_permille={slowdown} mismatch={}",
             u8::from(r.mismatch)
+        ));
+    }
+    // ADR-032 E.10 (slice WS-K92): the idle trigger's prediction and whether a process waited.
+    if let Some((predicted, waited)) = r.idle {
+        line.push_str(&format!(
+            " idle_predicted_ns={predicted} idle_waited={}",
+            u8::from(waited)
         ));
     }
     #[cfg(feature = "count-up-knobs")]

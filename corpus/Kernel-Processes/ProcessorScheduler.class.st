@@ -36,6 +36,27 @@ ProcessorScheduler >> checkCancellation [
 	self primitiveFailed
 ]
 
+{ #category : #events }
+ProcessorScheduler >> eventCount [
+	"The active process's event count (slice WS-K89; ADR-011 B.1 as amended): how many signals it was sent — a publication into a cell it watches (SharedReference >> watchAt:), its host's input (manytalk mcp's line channel). Read it before looking at the inputs, and wait with awaitEventAfter:forMillis: when nothing is to be done. Fails outside the scheduler."
+	<primitive: #processEventCount>
+	self primitiveFailed
+]
+
+{ #category : #events }
+ProcessorScheduler >> awaitEventAfter: aCount forMillis: someMillis [
+	"Wait until the active process's event count is no longer aCount — true — or someMillis passed on the scheduler's clock — false —, parked meanwhile (wait kind #sleep, a cancellation point; slice WS-K89): the wait without polling of a process that read aCount (eventCount) before it found nothing to do among its inputs, so that a signal after that look ends it at once and none is lost. Fails outside the scheduler, for arguments that are no non-negative SmallIntegers, and inside a transaction (TransactionEffectError)."
+	<primitive: #processAwaitEvent>
+	self primitiveFailed
+]
+
+{ #category : #events }
+ProcessorScheduler >> unwatchAll [
+	"Withdraw every registration of the active process as a watcher (SharedReference >> watchAt:). Answers how many there were."
+	<primitive: #processUnwatchAll>
+	self primitiveFailed
+]
+
 { #category : #printing }
 ProcessorScheduler >> printOn: aStream [
 	aStream nextPutAll: 'Processor'

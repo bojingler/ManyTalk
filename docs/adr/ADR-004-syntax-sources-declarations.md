@@ -241,3 +241,112 @@ as the rule (ambiguous in the classic string: `local Cache := Transcript foo`), 
 on an instance variable. The boot planner refuses a third direct subclass of `Object`
 (`BootErrorKind::Branch`); the reader's default kind stays `Identity`. `#exportDescriber` is a
 known header key kept as data (`ClassDef::export_describer`), as ADR-016's amendment intended.
+
+## Amendment (slice WS-K90: the `ifNil:` family inlined, 2026-12-15)
+
+The administrator's decision D189 (round GC0's measures): the compiler inlines `ifNil:`,
+`ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:` as it inlines `ifTrue:` (the Decision's
+binding-block paragraph, and "Reader and compiler notes"). The list of inlined forms is now: the
+`ifTrue:` family, `and:`, `or:`, the `while` forms, `repeat`, `to:do:`, the binding blocks of the
+`value:` family and `valueWithArguments:` of a literal array, and the `ifNil:` family.
+
+**The forms.** With literal block arguments — a nil arm (`ifNil:`'s) without parameters, a not-nil
+arm (`ifNotNil:`'s) without a parameter or with one — and a receiver other than `super`. Everything
+else stays a send: a block held in a variable, `perform:`, a nil arm with a parameter, a not-nil
+arm with two, `super ifNil: [ … ]` (inlined, `super` would be a value, refused by the policy), and,
+by the rules above, a not-nil arm inside a loop whose parameter a closure captures (the
+binding-block rule) and an arm re-executed in a loop that declares a binding a closure captures
+(ADR-012's amendment). The capture analysis asks the same `inline_form`, so "is this block a
+closure?" keeps one answer.
+
+**The standard form** (D6). `x ifNotNil: [:y | body]` is `(x == nil) ifTrue: [nil] ifFalse:
+[[:y | body] value: x]` with `x` evaluated once; `x ifNil: [a]` is `(x == nil) ifTrue: [a]
+ifFalse: [x]`; the two-armed forms join the two. The not-nil arm's parameter is therefore a
+binding block's parameter: a `TempKind::Binding` slot of the enclosing scope bound by
+`popBindTemporary`, which a store into is `CannotStoreIntoArgument` with the binding's wording.
+
+**The code**, no new bytecode (ADR-005, the image format, the JIT's templates and Level 0's
+candidacy rules unchanged; a method's summary follows its code, so an inlined form's method counts
+one send fewer and no block): `<x> dup pushNil sendSpecial == jumpIfFalse|jumpIfTrue L`, the
+first arm, `jump E` when there is a second, `L:` the second arm, `E:` — the arms in source order, the jump
+`jumpIfFalse` over a first nil arm and `jumpIfTrue` over a first not-nil arm. A nil arm pops the
+receiver; a not-nil arm binds it or pops it; a missing arm leaves the receiver as the form's value,
+as `Object >> ifNil:` and `UndefinedObject >> ifNotNil:` answer `self`. `Kernel-Compiler`'s
+`CodeGenerator` (`nilTest:first:second:at:`) and `PolicyRules` (`areNilTestArms:of:`) mirror it,
+and the whole-corpus fixpoint holds (10 097 methods, 10 833 blocks, 0 differences, at the slice's
+last commit).
+
+**Why the semantics allow it.**
+- *The corpus.* The four selectors are implemented by `Object` (`ifNil:` answers `self`, the
+  others `notNilBlock cull: self`) and `UndefinedObject` (`nilBlock value`, `ifNotNil:` answers
+  `self`) and by nothing else: no proxy, no `doesNotUnderstand:` forwarder, no root but `Object`.
+  The inlined form answers what those methods answer for every receiver whose `==` is
+  `Object`'s, `cull:` of a block of no or one parameter included. The test is the `==` special
+  selector: its fast path answers equal words (identical) and two immediates (not), and every
+  other pair is a send of `==`, in the interpreter and in compiled code alike — for a receiver of
+  the corpus `identityEqual` (representation identity, §1.1), which a second completed
+  `UndefinedObject` would pass as `UndefinedObject`'s methods would dispatch it, and which resolves
+  a deferred reference of Level 0 as the send did.
+- *The specification* says nothing of these selectors (no section, no conformance row). §28.3's
+  "dispatch assumptions are validated resources" is answered as for `ifTrue:`, `to:do:` and the
+  binding blocks: an inlined form is a control structure of the language, not a dispatch, in every
+  classic Smalltalk compiler (Pharo, VisualWorks, Squeak inline the same four).
+- *What a program sees change:* an override of the four selectors is not reached from a literal
+  site, only by a send with a block held in a variable or by `perform:` — the one change, as for
+  an override of `ifTrue:` or `to:do:`. The one such override in the corpus is a test fixture's:
+  `ToolSessionTest >> reflectiveOverrides`' class-side lies `ifNil: aBlock ^ aBlock value` and
+  `ifNotNil: aBlock ^ nil`, which show that no tool follows them. Literal sites no longer reach
+  them; the tools' own nil tests of a class stay `== nil` (ADR-035's WS-K44 notes), and the short
+  check's new step (`assertTheNilRow:liesOnlyWhenSentTo:`) shows that each lie is in effect for a
+  send and that a literal site is not misled. Inside an arm `thisContext` is the enclosing frame,
+  and a failure's logical stack has no `Object >> ifNotNil:` and no block activation for the arm.
+  An override of `==` or `~~` (no corpus class has one; the review's probe made one, now
+  `IdentityOverrideFixture`) is reached by the inlined test as by any `== nil`: such an object that
+  answers `== nil` true is taken for nil, under both executors alike
+  (`ObjectProtocolTest >> testAnOverrideOfIdentityIsWhatBothExecutorsSend`). Whether defining `==`
+  or `~~` becomes a policy error is the administrator's open item (main, 2026-12-15).
+- *Two side effects that help:* ADR-017's WS-MV6 note — an argument of a program's own class whose
+  `ifNotNil:` runs code in a service's turn — no longer applies at literal sites; and ADR-022's
+  drop of attempts at `ifNil:ifNotNil:` → `cull:` → `blockNumArgs` no longer happens there.
+
+**The cost and the gain.** A non-nil receiver's test is a send of `==` answered by the
+`identityEqual` primitive, about 35 ns on the release machine (untimed), since nil is a heap
+object and the fast path answers equal words and two immediates only; nil's own test is the fast
+path. Before, every such site made a closure, materialised its frame's context and sent
+`ifNotNil:` and `cull:`. Untimed, words carved and collections on the release machine (gc-log
+builds of main d69daec8 and of the slice):
+
+| Workload | Words before | Words after | Change | Threshold collections | All collections |
+|---|---|---|---|---|---|
+| the image suite, reference executor (2 298 passed either way) | 297.3 M | 201.5 M | −32.2 % | 109 → 72 | 264 → 227 |
+| the suite, `--parallel --jit off` (15 workers) | 257.5 M | 186.4 M | −27.6 % | 94 → 66 | 246 → 217 |
+| the suite, `--parallel --jit on` | 258.5 M | 186.8 M | −27.7 % | 93 → 65 | 245 → 216 |
+| an MCP edit session (WS-GC1's driver: 100 requests, 0.5 s gaps, `--workers 4 --jit on`, a final collection) | 15.4 M | 9.3 M | −39.5 % | 8 → 5 | 11 → 8 |
+| an idle MCP endpoint's polling (600 s quiet, the same options) | 84–88 K words/s | 28–32 K words/s | about −64 % | 21 → 7 in the 600 s (126 → 42 an hour) | — |
+
+(Words carved between collections, from the collections' records; the polling's rate is bounded
+by its last collection's tail.) No request of the MCP sessions failed. Timed, in a hold under the
+measuring rules on 2026-12-15 (MEASURING 04:56:28–05:52:09, D55's floor, five rounds; main
+d69daec8 against the slice's b4fd9b30 at L0 and L1; `crates/mt-conformance/benches/RESULTS.md`,
+"WS-K90"): `platform_costs`' new `interp` row `ifNotNil` takes 0.60 of main's time at both layouts
+(480 ns an iteration against 289 ns), the eight other rows 0.984 to 1.015, none flagged, and the
+image suite's wall 0.984 and 0.988 of main's under the reference executor and 0.984 and 0.983
+under `--parallel --jit on`, ranges apart, with the slice running four tests more.
+
+**`True basicNew` and `UndefinedObject basicNew`.** Construction storage of `UndefinedObject`
+(`UndefinedObject basicNew`) prints as nil and answers `isNil` true, but is neither `==` nor `=`
+to nil: it is not nil's representation (§1.1). Sent, `ifNil:` dispatched it to `UndefinedObject`'s
+methods; inlined, the form takes it for a non-nil receiver — as an inlined `ifTrue:` takes `True
+basicNew` for a non-Boolean (`mustBeBoolean`). Nothing in the corpus makes one;
+`ObjectProtocolTest >> testTheNilIdentityTestOfEveryKindOfOperand` pins the behaviour. Whether
+`basicNew` should refuse on `UndefinedObject`, `True` and `False` is the administrator's separate
+item (main, 2026-12-15).
+
+**A nil fast path of `==`, the follow-up.** The slice built one in the interpreter (nil's word
+against an immediate or a reference of another class than `UndefinedObject` answered without the
+send; the administrator's word, main, 2026-12-15) and took it out after its review: against an
+object whose class overrides `==` the interpreter then answered differently from the JIT's
+compiled `==`, which sends. Once the administrator has decided whether defining `==` or `~~` is a
+policy error, such a fast path can go into both executors — the interpreter's `special_fast_path`
+and the JIT's `sendSpecial ==` templates with their golden listings (ADR-036's notes of the
+slice) —, saving most of the 35 ns a test.

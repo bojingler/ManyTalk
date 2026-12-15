@@ -16,8 +16,10 @@
 //!   (`Object >> yourself`), SmallInteger and Float arithmetic (a Float is boxed: its sum
 //!   allocates), a small object's allocation (`Message basicNew`, two slots) and an Array's
 //!   (`Array new: 16`), a loop allocating garbage until it has collected many times (`Array new:
-//!   1000`, the collections and their pauses from `RuntimeDiagnostics collections`) — and
-//!   `tx_costs`' `Plain` loop verbatim (C.1's dispatch-bound loop); ns per iteration and, over the
+//!   1000`, the collections and their pauses from `RuntimeDiagnostics collections`) —,
+//!   `tx_costs`' `Plain` loop verbatim (C.1's dispatch-bound loop) and, since slice WS-K90,
+//!   `ifNotNil:` over an Array of objects and nils (`ifNotNil`, the inlined nil test: a heap
+//!   receiver's `==` a send of the special selector); ns per iteration and, over the
 //!   empty loop, ns per operation (S1, S5). `sched_costs --only strings` runs beside it in the
 //!   driver's set of the additions. `--pads a,b,…` runs the rows at those environment sizes
 //!   (`MT_PAD`, D.6).
@@ -371,6 +373,25 @@ fn interp_rows(args: &Args) -> Vec<InterpRow> {
             n: 1_000_000,
             doit: PLAIN.to_string(),
             per_op: false,
+        },
+        // Slice WS-K90: the ifNil: family's test, an identity test with nil since the slice
+        // inlined it — a heap receiver's `==` the special selector's send, nil its fast path —,
+        // before it a send of `ifNotNil:`, a closure and a `cull:`.
+        InterpRow {
+            label: "ifNotNil",
+            what: "`(a at: i \\\\ 16 + 1) ifNotNil: [ :e | x := x + 1 ]` over eight objects and \
+                   eight nils: the nil test (inlined since slice WS-K90), an `at:`, an increment",
+            n: n4,
+            doit: timed_loop(
+                "a var x",
+                "x := 0. a := Array new: 16. \
+                 1 to: 16 by: 2 do: [ :k | a at: k put: Message basicNew ].",
+                n4,
+                "(a at: i \\\\ 16 + 1) ifNotNil: [ :e | x := x + 1 ]",
+                "x = (n // 2)",
+                "",
+            ),
+            per_op: true,
         },
     ]
 }

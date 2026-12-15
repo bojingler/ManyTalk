@@ -4455,3 +4455,25 @@ changes is when the runs start and how many processes the exit stress takes.
 
 - **The differential's workloads and rows** run eight at once (`--jobs 8`), each run with a stats
   file of its own, the report as at one (`tools/tests/test_level0_diff.py` compares the two).
+
+## Implementation notes (slice WS-K90: the inlined `ifNil:` family, 2026-12-15)
+
+ADR-004's amendment of slice WS-K90 compiles `ifNil:`, `ifNotNil:` and their two-argument forms
+with literal blocks to `dup pushNil sendSpecial ==` and a conditional jump. The JIT compiles the
+form through its existing templates — `dup`, `pushNil`, `sendSpecial ==`, the jumps,
+`popBindTemporary` — and nothing in `mt-jit` changed: the differential's rows gained the
+`ifNotNil` row (`platform_costs`' new `interp` row, an Array of eight objects and eight nils),
+which passes in all five configurations, the exit stress, the 16K budget and GC stress among them.
+
+**The follow-up, after the administrator's decision on overrides of `==` (main, 2026-12-15):**
+a test of a heap or immediate operand against nil is a send of `==` (the template's fast path, A.5,
+takes equal words and two immediates only), about 35 ns a test on the release machine (untimed,
+the slice's measurement under the reference executor), the one cost per site the inlined form
+adds. The slice built a nil fast path in the interpreter alone — nil's word against an immediate
+or a reference whose class index is not `UndefinedObject`'s answered without the send — and took
+it out after its review, since against a class that overrides `==` the interpreter then answered
+otherwise than this template, which sends (`ObjectProtocolTest >>
+testAnOverrideOfIdentityIsWhatBothExecutorsSend` holds both to the send). Once the administrator
+has decided whether defining `==` or `~~` is a policy error, the fast path goes into both: the
+interpreter's `special_fast_path` and a header load of the class index in the arm64 and x86-64
+`sendSpecial ==` templates, with their golden listings and the Windows machine's runs.

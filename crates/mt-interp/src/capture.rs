@@ -8,7 +8,11 @@
 //! environment from it on every call (`primitives::blocks::activate_safe_callable`), and an
 //! independent child's entry activation is the same activation on a one-shot template: a fresh
 //! environment per invocation (§6.8.2), invocation-private cells (F-34.3-037), no copying of
-//! referents (F-34.3-038), reflection seeing only the imported bindings (F-34.3-041).
+//! referents (F-34.3-038), reflection seeing only the imported bindings (F-34.3-041). Since slice
+//! WS-K91 a repeatedly invoked callable whose template holds immutable bindings only
+//! ([`ResolvedPlan::shares_environment`]) carries one read-only environment built with the
+//! template, which every invocation runs in: a separate logical environment each, one physical
+//! one (§6.8.2, §6.9.7; ADR-011 D.1's amendment).
 //!
 //! Snapshot capture is the only policy in M2; a plan that borrows or allocates fails with
 //! [`PlanError::Borrowing`] / [`PlanError::Allocating`] (borrow and allocation requests are
@@ -74,6 +78,33 @@ pub struct ResolvedPlan {
     pub references_self: bool,
     /// A lexical non-local return exists in the block or a nested block.
     pub has_nlr: bool,
+}
+
+impl ResolvedPlan {
+    /// Whether every invocation of a callable over this plan's template may run in one shared,
+    /// read-only environment built once (slice WS-K91; ADR-011 D.1's amendment): the template
+    /// captures at least one binding and every capture is an immutable binding — no snapshotted
+    /// cell, whose invocation-private copy an invocation may assign (§6.9.4, F-34.3-037,
+    /// F-34.3-039).
+    ///
+    /// Why nothing then writes the environment: its slots are the outer slots the manifest names,
+    /// and only `StoreOuterTemporary` of the block or a block nested in it stores into an outer
+    /// slot. The verifier, which every compiled block the runtime runs has passed (ADR-005), admits
+    /// no store into an argument or binding slot, own or outer, and a manifest lists exactly the
+    /// outer slots the block and its nested blocks use, a `#mutableCell` exactly for a `var`
+    /// temporary; the entries here are that manifest's. No program reaches the environment
+    /// otherwise: no `Context` primitive answers an outer context, `instVarAt:` refuses
+    /// runtime-protected objects, and a closure's outer context is always a frame's own context.
+    /// Its identity is therefore unobservable, and one physical environment is the separate
+    /// logical environments §6.8.2 and §6.9.7 ask for: an immutable binding reads the same in
+    /// each (§6.8.4).
+    pub fn shares_environment(&self) -> bool {
+        !self.entries.is_empty()
+            && self
+                .entries
+                .iter()
+                .all(|&(.., policy)| policy == Policy::Immutable)
+    }
 }
 
 /// Why a plan does not resolve (the corpus signals `InvalidCapture`).

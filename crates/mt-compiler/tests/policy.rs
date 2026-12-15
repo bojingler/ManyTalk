@@ -108,6 +108,20 @@ fn stores_into_arguments_and_bindings() {
     assert!(err.message.contains("argument a"), "{}", err.message);
     let err = error("foo ^ [ :b | b := 2 ] value: 1");
     assert!(err.message.contains("binding"), "{}", err.message);
+    // An inlined ifNotNil: arm's parameter is a binding of the enclosing scope (ADR-004's
+    // amendment of slice WS-K90); the arm as a real closure's argument is an argument.
+    policy("foo ^ x ifNotNil: [ :v | v := 2 ]", rule, "v");
+    policy("foo ^ x ifNil: [ 1 ] ifNotNil: [ :v | v := 2 ]", rule, "v");
+    policy("foo ^ x ifNotNil: [ :v | v := 2 ] ifNil: [ 1 ]", rule, "v");
+    let err = error("foo ^ x ifNotNil: [ :v | v := 2 ]");
+    assert!(
+        err.message
+            .contains("binding (a binding-block parameter, an ifNotNil: parameter"),
+        "{}",
+        err.message
+    );
+    let err = error("foo: b ^ super ifNotNil: [ :v | v := 2 ]");
+    assert!(err.message.contains("argument v"), "{}", err.message);
     // A temporary of an inlined block is bound by its own statement (ADR-012), a `var` one
     // is a mutable cell.
     compile_method_source(

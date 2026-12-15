@@ -363,13 +363,38 @@ pub fn write_cell(heap: &Heap, storage: Oop, i: usize, value: Oop) -> Result<u64
     // D.6: the hold allocates nothing; debug builds assert it.
     #[cfg(debug_assertions)]
     let zone = mt_core::no_alloc::NoAllocZone::enter();
-    heap.set_slot_seqcst(storage, so::value_slot(i), value);
+    store_value(heap, storage, i, value, true);
     let clock = GVC.load(Ordering::SeqCst);
     let version = clock.max(old) + 1;
     heap.set_slot_seqcst(storage, orec_slot, Orec::Unlocked(version).to_oop());
+    // Slice WS-K89: announced once the release made the value visible.
+    crate::watch::published(heap, storage, i);
     #[cfg(debug_assertions)]
     drop(zone);
     Ok(version)
+}
+
+/// The one store of a cell's value (slice WS-K89; [`crate::watch`], "The choke point"): every
+/// path that publishes a value into cell `i` of `storage` stores it here — sequentially consistent
+/// with `seqcst`, as an ordinary write, a commit's write-back and an undo store it, plain as a fold
+/// in place stores the writer's own — and announces it with [`crate::watch::published`] once a
+/// reader sees it. In debug builds the store counts as unannounced until then. Allocation-free.
+#[inline]
+pub fn store_value(heap: &SharedHeap, storage: Oop, i: usize, value: Oop, seqcst: bool) {
+    if seqcst {
+        heap.set_slot_seqcst(storage, so::value_slot(i), value);
+    } else {
+        heap.set_slot(storage, so::value_slot(i), value);
+    }
+    crate::watch::stored();
+}
+
+/// A rollback's restore of cell `i` of `storage` to `old` (ADR-019 C.2; `mt-interp`'s
+/// `replay_undo`): stored through the choke point and announced at once — no orec is held for an
+/// undone in-place write — so that a watcher that saw the undone value looks again (slice WS-K89).
+pub fn restore_value(heap: &SharedHeap, storage: Oop, i: usize, old: Oop) {
+    store_value(heap, storage, i, old, true);
+    crate::watch::published(heap, storage, i);
 }
 
 // ─────────────── region 0's locations under their orecs (ADR-019 D.1, D.2, D.7) ───────────────
@@ -908,7 +933,10 @@ pub fn write_granted_cell(
     if !cell_ok(heap, storage, i) {
         return Err(CellError::Bounds);
     }
-    heap.set_slot_seqcst(storage, so::value_slot(i), value);
+    store_value(heap, storage, i, value, true);
+    // Slice WS-K89: the orec stays `Granted`; the value is visible to the holder now, and to
+    // every reader of a granted cell (`CellRead::Granted`).
+    crate::watch::published(heap, storage, i);
     Ok(())
 }
 

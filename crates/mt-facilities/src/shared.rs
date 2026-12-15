@@ -200,7 +200,7 @@ pub fn storage_create(
 }
 
 /// The storage behind a `SharedReference` receiver, or `None` for anything else.
-fn reference_storage(interp: &Interpreter, heap: &Heap, reference: Oop) -> Option<Oop> {
+pub(crate) fn reference_storage(interp: &Interpreter, heap: &Heap, reference: Oop) -> Option<Oop> {
     // Slice WS-K34: the runtime's own reference (runtime-protected), never a `basicNew`
     // look-alike whose STORAGE and MODE slots would name any object to write as shared cells.
     if !is_well_known(interp, heap, reference, w::SHARED_REFERENCE)
@@ -218,7 +218,7 @@ fn is_read_only(heap: &Heap, reference: Oop) -> bool {
 }
 
 /// The 0-based cell index of the 1-based corpus `index`, or `None` when out of bounds.
-fn cell_index(heap: &Heap, storage: Oop, index: Oop) -> Option<usize> {
+pub(crate) fn cell_index(heap: &Heap, storage: Oop, index: Oop) -> Option<usize> {
     let index = index.small_integer_value()?;
     let size = cells::cell_count(heap, storage)?;
     if index < 1 || index as usize > size {

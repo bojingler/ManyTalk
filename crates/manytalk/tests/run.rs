@@ -85,6 +85,35 @@ fn arithmetic_prints_seven() {
 }
 
 #[test]
+fn the_images_safe_callables_answer_after_the_round_trip() {
+    // Slice WS-K91 (ADR-005's amendment): the callables the boot phase made for the class sides'
+    // `local` and `once` rules have six slots since the slice; saved by `build` and loaded by
+    // `run`, `Exception`'s `local Tags` rule still makes the table a tag is kept in. A callable
+    // over immutable bindings made at run time shares its environment across a collection and
+    // the parallel executor's workers.
+    let Some(image) = kernel("safe-callables") else {
+        return;
+    };
+    expect(&image, "| e | e := Error new. e tag: 42. e tag", "42");
+    expect(
+        &image,
+        "| l c | l := 40. c := [ :x | x + l ] asSafeCallable. RuntimeDiagnostics collectGarbage. c value: 2",
+        "42",
+    );
+    let output = manytalk(&[
+        "run",
+        "--workers",
+        "4",
+        "--eval",
+        "| l c | l := 1. c := [ :x | x + l ] asSafeCallable. ((1 to: 1000) parallelCollect: [ :i | c value: i ]) inject: 0 into: [ :a :b | a + b ]",
+        "--image",
+        image.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "501500\n");
+}
+
+#[test]
 fn strings_and_collections() {
     let Some(image) = kernel("collections") else {
         return;
@@ -1173,4 +1202,102 @@ fn the_class_list_primitive_answers_a_class_bound_at_run_time() {
          bound size - before size. named == class. Smalltalk allClasses = bound }",
         "#(false false false true 1 true true)",
     );
+}
+
+#[test]
+fn the_idle_trigger_collects_once_a_quiet_gap() {
+    // ADR-032 E.10 (slice WS-K92, round GC0's M1): a program that allocates, then sleeps — no
+    // runnable process, no request — gets one idle collection in the sleep once T has passed, and
+    // none in a second sleep with nothing carved since (once a gap, worthwhile again only after
+    // allocation); under both executors. Off — `run`'s default, `--gc-idle off` — none.
+    // `MANYTALK_GC_IDLE` stands in for the option, an unusable value reported and ignored; an
+    // unusable option is a usage error.
+    let Some(image) = kernel("gc-idle") else {
+        return;
+    };
+    let image = image.to_str().unwrap();
+    // `RuntimeDiagnostics idleTrigger` (the review's S2): on, its collections, and the second
+    // gap declined as not worthwhile.
+    let doit = "| a b c t | 1 to: 3000 do: [ :i | Array new: 100 ]. \
+                a := RuntimeDiagnostics collections first. SystemClock sleepMillis: 600. \
+                b := RuntimeDiagnostics collections first. SystemClock sleepMillis: 600. \
+                c := RuntimeDiagnostics collections first. t := RuntimeDiagnostics idleTrigger. \
+                { b - a. c - b. t first. t at: 2. (t at: 6) >= 1. (t at: 11) > 0 }";
+    let run = |before: &[&str], env: Option<&str>| {
+        let mut command = common::manytalk_command();
+        command
+            .args(before)
+            .args(["run", "--image", image, "--eval", doit]);
+        command.env_remove("MANYTALK_GC_IDLE");
+        if let Some(value) = env {
+            command.env("MANYTALK_GC_IDLE", value);
+        }
+        let output = command.output().expect("the manytalk binary runs");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{before:?}: {}",
+            stderr(&output)
+        );
+        (stdout(&output).trim().to_string(), stderr(&output))
+    };
+    let on = ["--gc-idle", "100:grown10:50:0"];
+    let collected = "#(1 0 true 1 true true)";
+    let none = "#(0 0 false 0 false false)";
+    assert_eq!(run(&on, None).0, collected, "the reference executor");
+    let parallel = [&on[..], &["--workers", "2"]].concat();
+    assert_eq!(run(&parallel, None).0, collected, "the parallel executor");
+    assert_eq!(run(&[], None).0, none, "run's default is off");
+    assert_eq!(run(&["--gc-idle", "off"], None).0, none);
+    assert_eq!(
+        run(&[], Some("100:grown10:50:0")).0,
+        collected,
+        "the knob stands in for the option"
+    );
+    assert_eq!(
+        run(&["--gc-idle", "off"], Some("100:grown10:50:0")).0,
+        none,
+        "the option first"
+    );
+    let (ignored, said) = run(&[], Some("soon"));
+    assert_eq!(ignored, none);
+    assert!(said.contains("MANYTALK_GC_IDLE ignored"), "{said}");
+    let refused = manytalk(&["--gc-idle", "soon", "run", "--image", image, "--eval", "1"]);
+    assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
+    assert!(
+        stderr(&refused).contains("not an idle trigger's setting"),
+        "{}",
+        stderr(&refused)
+    );
+}
+
+#[test]
+fn the_idle_triggers_backstop_compacts_once_a_long_quiet_gap() {
+    // ADR-032 E.10 (slice WS-K92): after the backstop's quiet in a gap whose ordinary decision found
+    // nothing worth collecting, an idle semispace of 64 MiB or more is given back by one requested
+    // compaction (ADR-034 B.4) — once a gap — and never under `--gc-compact never`, whose
+    // collections copy and give nothing back.
+    let Some(image) = kernel("gc-idle-backstop") else {
+        return;
+    };
+    let image = image.to_str().unwrap();
+    // About 76 MiB live, copied once, so that the idle semispace holds its pages.
+    let doit = "| big a b c | big := Array new: 10000000. RuntimeDiagnostics collectGarbage. \
+                a := RuntimeDiagnostics compactions first. SystemClock sleepMillis: 1500. \
+                b := RuntimeDiagnostics compactions first. SystemClock sleepMillis: 1500. \
+                c := RuntimeDiagnostics compactions first. { b - a. c - b. big size }";
+    let run = |extra: &[&str]| {
+        let output = manytalk(
+            &[
+                &["--gc-idle", "100:half:100:1"][..],
+                extra,
+                &["run", "--image", image, "--eval", doit],
+            ]
+            .concat(),
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        stdout(&output).trim().to_string()
+    };
+    assert_eq!(run(&[]), "#(1 0 10000000)", "one backstop, once a gap");
+    assert_eq!(run(&["--gc-compact", "never"]), "#(0 0 10000000)");
 }

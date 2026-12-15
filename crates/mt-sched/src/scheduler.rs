@@ -231,6 +231,14 @@ pub struct ProcessSlot {
     state: AtomicU8,
     /// A wake that arrived while the process was `Running`, consumed by the next `park`.
     wake_pending: AtomicBool,
+    /// The process's events (slice WS-K89): how many signals it was sent
+    /// ([`Scheduler::signal_event`]) — a watched cell's publication, a host's input —, which
+    /// `processAwaitEvent` compares with the count its caller read before it looked at its inputs,
+    /// so that no signal is lost to a park that consumed `wake_pending`. Starts at zero.
+    events: AtomicU64,
+    /// Whether the process registered a watch (`mt_authority::watch`; [`Scheduler::note_watching`]):
+    /// its settlement then withdraws its registrations, so that the pid's next life inherits none.
+    watching: AtomicBool,
     /// The band: the process's base priority (§6.6, §8.11.6). Changed by
     /// [`Scheduler::set_band`]; read by every push, so a process is queued in the band it has
     /// when it becomes runnable.
@@ -276,6 +284,8 @@ impl ProcessSlot {
             *s.process.get_mut().unwrap_or_else(PoisonError::into_inner) = None;
             s.state.store(SlotState::Running as u8, Ordering::Relaxed);
             s.wake_pending.store(false, Ordering::Relaxed);
+            s.events.store(0, Ordering::Relaxed);
+            s.watching.store(false, Ordering::Relaxed);
             s.band.store(band, Ordering::Relaxed);
             s.queue_at.store(AT_NONE, Ordering::Relaxed);
             s.counted.store(true, Ordering::Relaxed);
@@ -309,6 +319,8 @@ impl ProcessSlot {
             kind,
             state: AtomicU8::new(SlotState::Running as u8),
             wake_pending: AtomicBool::new(false),
+            events: AtomicU64::new(0),
+            watching: AtomicBool::new(false),
             band: AtomicU8::new(band),
             pool,
             queue_at: AtomicU32::new(AT_NONE),
@@ -378,6 +390,11 @@ enum WokenBy {
     /// publication of `Waiting` and the park's look at the flag.
     #[cfg(windows)]
     TimerThread,
+    /// A signal of the process's events (slice WS-K89; [`Scheduler::signal_event`]), from any
+    /// thread — a worker that published a watched cell, a host's input thread —: a moot wake
+    /// leaves the flag, as a completion's does, since the signal may come from a thread that is
+    /// not the executor's.
+    Signal,
 }
 
 /// A point inside [`Scheduler::park`] or a wake where a test holds its thread ([`pause`]), so that
@@ -1112,7 +1129,7 @@ pub struct Scheduler {
     /// The virtual clock's reading in milliseconds ([`Clock::Virtual`]).
     virtual_millis: AtomicU64,
     /// The zero of the monotonic clock ([`Clock::Monotonic`]).
-    origin: Instant,
+    pub(crate) origin: Instant,
     next_pid: Padded<AtomicU64>,
     live: Padded<AtomicUsize>,
     /// Pids forgotten and not yet taken by a retirement batch (ADR-018 G.3).
@@ -1144,6 +1161,9 @@ pub struct Scheduler {
     /// [`Scheduler::shared`], ended and joined when the scheduler is dropped (`timer_thread`).
     #[cfg(windows)]
     timer_thread: timer_thread::TimerThread,
+    /// The idle trigger's quiet (ADR-032 E.10; slice WS-K92; `crate::quiet`), boxed, `None` while
+    /// the trigger is off ([`Scheduler::with_idle`]).
+    pub(crate) quiet: Option<Box<crate::quiet::Quiet>>,
 }
 
 /// What a successful claim through a helper entry hands its taker (ADR-022 C.3 H10 step 2;
@@ -1262,6 +1282,7 @@ impl Scheduler {
             }),
             #[cfg(windows)]
             timer_thread: timer_thread::TimerThread::new(),
+            quiet: None,
         };
         sched.warm_locks();
         sched
@@ -1344,6 +1365,10 @@ impl Scheduler {
             self.idle = IdleWorkers::new(self.deques.len());
             self.pass_logs = Self::pass_logs_for(self.deques.len());
             self.runs = Self::runs_for(self.deques.len());
+            // ADR-032 E.10: the idle trigger's quiet counts the secondary pool's workers too.
+            if let Some(setting) = self.idle_setting() {
+                self = self.with_idle(Some(setting));
+            }
         }
         self
     }
@@ -2132,15 +2157,21 @@ impl Scheduler {
     /// [`service_completed`](Self::service_completed) instead, whose wake leaves the flag (§27.1;
     /// ADR-011 notes "WS-K5").
     pub fn wake(&self, pid: Pid) -> bool {
-        self.wake_by(pid, WokenBy::Executor)
+        self.wake_by(pid, WokenBy::Executor, false)
     }
 
     /// [`wake`](Self::wake) on `by`'s behalf: a moot wake clears `wake_pending` only when it is
     /// the reference executor's own ([`WokenBy`]).
-    fn wake_by(&self, pid: Pid, by: WokenBy) -> bool {
+    /// With `event` the process's event count rises first (slice WS-K89): a wait list's wake
+    /// ([`wake_all`](Self::wake_all)) and a signal ([`signal_event`](Self::signal_event)), on the
+    /// one look-up of the slot.
+    fn wake_by(&self, pid: Pid, by: WokenBy, event: bool) -> bool {
         let Some(slot) = self.slot(pid) else {
             return false;
         };
+        if event {
+            slot.events.fetch_add(1, Ordering::SeqCst);
+        }
         slot.wake_pending.store(true, Ordering::Release);
         if slot.transition(SlotState::Waiting, SlotState::Runnable) {
             slot.wake_pending.store(false, Ordering::Release);
@@ -2174,13 +2205,15 @@ impl Scheduler {
     }
 
     /// Drains `waiters` and wakes every one (B.3). Allocates nothing: the order of
-    /// simultaneous wakes is drawn from the seed by an in-place shuffle.
+    /// simultaneous wakes is drawn from the seed by an in-place shuffle. Since slice WS-K89 each
+    /// waiter's event count rises first: a settlement a process watched (`futureWatch`) ends its
+    /// `processAwaitEvent`, whatever park the wake meets — the wake itself is unchanged.
     pub fn wake_all(&self, waiters: &mut WaitList) {
         if self.is_reference() && waiters.len() > 1 {
             lock(&self.rng).shuffle(waiters.as_mut_slice());
         }
         for pid in waiters.drain() {
-            self.wake(pid);
+            self.wake_by(pid, WokenBy::Executor, true);
         }
     }
 
@@ -2680,6 +2713,10 @@ impl Scheduler {
         let Some(slot) = self.slot(pid) else {
             return;
         };
+        // Slice WS-K89: a process that watched withdraws its registrations as it ends.
+        if slot.watching.swap(false, Ordering::AcqRel) {
+            mt_authority::watch::unwatch_process(pid.0, std::ptr::from_ref(self).cast::<()>());
+        }
         let was_live = slot.state() != SlotState::Terminal && slot.counted.load(Ordering::Acquire);
         *lock(&slot.process) = process;
         slot.wake_pending.store(false, Ordering::Release);
@@ -2940,6 +2977,59 @@ impl Scheduler {
         self.idle.rouse_all();
     }
 
+    // --- events (slice WS-K89) ---
+
+    /// Signals process `pid` (slice WS-K89; ADR-011 B.1 as amended): its event count rises by one
+    /// and the process is woken — a `Waiting` one queued, a running or queued one left the wake
+    /// for its next park, from whatever thread the signal comes (`WokenBy::Signal`). The count
+    /// rises before the wake, so that a re-executed `processAwaitEvent` the wake starts reads it.
+    /// `false` when `pid` has no process slot (it ended). Allocation-free, as a settlement's wake.
+    pub fn signal_event(&self, pid: Pid) -> bool {
+        let Some(slot) = self.slot(pid) else {
+            return false;
+        };
+        if slot.kind != SlotKind::Process {
+            return false;
+        }
+        drop(slot);
+        self.wake_by(pid, WokenBy::Signal, true);
+        true
+    }
+
+    /// Notes that process `pid` registered a watch (slice WS-K89; `sharedWatchCell`): its settlement
+    /// withdraws its registrations ([`terminal`](Self::terminal)).
+    pub fn note_watching(&self, pid: Pid) {
+        if let Some(slot) = self.slot(pid) {
+            slot.watching.store(true, Ordering::Release);
+        }
+    }
+
+    /// Process `pid`'s event count ([`signal_event`](Self::signal_event)), or `None` without a
+    /// process slot.
+    pub fn events_of(&self, pid: Pid) -> Option<u64> {
+        self.slot(pid)
+            .map(|slot| slot.events.load(Ordering::SeqCst))
+    }
+
+    /// Withdraws one pending timer of `pid` at `deadline` (slice WS-K89): a `processAwaitEvent`
+    /// that an event ended before its deadline takes its timer back, so that it fires no spurious
+    /// wake later. A timer already fired or taken (Windows' timer thread) is no error.
+    /// Allocation-free (`BinaryHeap::retain` rebuilds in place).
+    pub fn cancel_timer(&self, pid: Pid, deadline: Deadline) {
+        let mut timers = lock(&self.timers);
+        let mut found = false;
+        timers.retain(|Reverse((at, of))| {
+            if !found && *of == pid && *at == deadline {
+                found = true;
+                return false;
+            }
+            true
+        });
+        if found {
+            self.timer_count.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
     // --- services and timers (B.3) ---
 
     /// Records that `pid` waits for the completion of service operation `id`. A completion
@@ -2995,7 +3085,7 @@ impl Scheduler {
                 }
             }
         };
-        self.wake_by(pid, WokenBy::ServicePool);
+        self.wake_by(pid, WokenBy::ServicePool, false);
         lock(&self.services).waiting.remove(&id);
         Some(pid)
     }
@@ -3074,7 +3164,7 @@ impl Scheduler {
             };
             match next {
                 Some(Reverse((_, pid))) => {
-                    self.wake_by(pid, by);
+                    self.wake_by(pid, by, false);
                     #[cfg(windows)]
                     if by == WokenBy::TimerThread {
                         self.timer_thread.in_hand.fetch_sub(1, Ordering::SeqCst);
@@ -4130,6 +4220,18 @@ impl Scheduler {
                 process.authority.flush();
             }
         }
+    }
+}
+
+/// A watched cell's publication signals its watcher through its session's scheduler (slice
+/// WS-K89; `mt_authority::watch`).
+impl mt_authority::watch::EventSink for Scheduler {
+    fn signal(&self, pid: u64) -> bool {
+        self.signal_event(Pid(pid))
+    }
+
+    fn holds(&self, pid: u64) -> bool {
+        self.slot(Pid(pid)).is_some()
     }
 }
 
@@ -5192,6 +5294,49 @@ mod tests {
             Parked::Waiting,
             "no spurious wake at the next park"
         );
+    }
+
+    #[test]
+    fn a_signal_counts_an_event_and_wakes_and_a_cancelled_timer_never_fires() {
+        // Slice WS-K89 (ADR-011's amendment): a signal raises the count and wakes a sleeper —
+        // whose timer the woken wait withdraws —; a signal while it runs is counted and left for
+        // its next park; a wait list's wake raises the count too.
+        let sched = reference(1);
+        let pid = spawn_n(&sched, 1, 1)[0];
+        assert_eq!(sched.events_of(pid), Some(0));
+        assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+        let p = sched.take(pid).unwrap();
+        let deadline = sched.deadline_in(1000);
+        assert_eq!(
+            sched.park(pid, p, WaitReason::Sleep(deadline)),
+            Parked::Waiting
+        );
+        assert_eq!(sched.pending_timers(), 1);
+        assert!(sched.signal_event(pid));
+        assert_eq!(sched.events_of(pid), Some(1));
+        assert_eq!(sched.slot(pid).unwrap().state(), SlotState::Runnable);
+        sched.cancel_timer(pid, deadline);
+        assert_eq!(sched.pending_timers(), 0, "withdrawn");
+        assert!(!sched.advance_to_next_timer(), "nothing left to fire");
+        // Running: counted, and the wake is kept for the next park.
+        assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+        let p = sched.take(pid).unwrap();
+        assert!(sched.signal_event(pid));
+        assert_eq!(sched.events_of(pid), Some(2));
+        assert_eq!(
+            sched.park(pid, p, WaitReason::Sleep(sched.deadline_in(1000))),
+            Parked::WokenMeanwhile
+        );
+        // A wait list's wake raises the count of each waiter it wakes.
+        assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+        let p = sched.take(pid).unwrap();
+        let _ = sched.park(pid, p, WaitReason::Sleep(sched.deadline_in(10)));
+        let mut waiters = WaitList::new();
+        waiters.push(pid);
+        sched.wake_all(&mut waiters);
+        assert_eq!(sched.events_of(pid), Some(3));
+        assert!(!sched.signal_event(Pid(999)), "no such process");
+        assert_eq!(sched.events_of(Pid(999)), None);
     }
 
     #[test]

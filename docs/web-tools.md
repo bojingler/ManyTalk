@@ -2324,8 +2324,9 @@ protocol }] }`:
   < > <= >= = ~= == ~~`, ADR-005: no literal names them, so their senders are not found by
   literals), `inlined` for those the compiler compiles inline where a literal block is their
   receiver or argument (`ifTrue:` and its kin, `and:`, `or:`, the `while` loops, `repeat`, `to:do:`,
-  a literal block's `value` family and `valueWithArguments:`; `ToolSession class >>
-  inlinedSelectors`), `ordinary` otherwise;
+  a literal block's `value` family and `valueWithArguments:`, and since slice WS-K90 `ifNil:`,
+  `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:`; `ToolSession class >> inlinedSelectors`),
+  `ordinary` otherwise;
 - `note` the sentence the browser shows over the list for the first two and `null` for the third;
 - `total` is how many methods there are and `methods` at most `limit` of them (100 when absent, 1
   to 1000) from the 1-based position `from` on (1 when absent; none past the last);

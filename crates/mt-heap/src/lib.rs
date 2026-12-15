@@ -169,6 +169,9 @@ pub mod gc_log;
 mod gc_par;
 pub mod guard;
 mod handshake;
+// ADR-032 E.10 (slice WS-K92, round GC0's M1): the idle trigger's reading of the heap and its
+// collection.
+mod idle;
 mod ids;
 mod image;
 #[cfg(feature = "interp-stats")]
@@ -220,6 +223,7 @@ pub use gc::LEVEL0_BOUND_IN_GC;
 pub use gc::{GcStats, RootSet, Roots, Visit};
 pub use gc_par::{CopyPool, MAX_COPY_THREADS};
 pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
+pub use idle::{IdleCollected, IdleReading};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
 pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};
 pub use roots::{
