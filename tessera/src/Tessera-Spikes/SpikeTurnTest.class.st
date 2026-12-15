@@ -8,9 +8,7 @@ Class {
 { #category : #fixtures }
 SpikeTurnTest >> newHome [
 	"A home actor over a fresh log actor, its stock 10."
-	| log |
-	log := (Actor spawn: SpikeLog) reference.
-	^ (Actor spawn: SpikeHome with: (ActorSpec build: [ :spec | spec name: 'spike home'; arguments: log ])) reference
+	^ self newHomeOver: (Actor spawn: SpikeLog) reference
 ]
 
 { #category : #tests }
@@ -24,9 +22,16 @@ SpikeTurnTest >> testAOneMebibyteChangeCrossesTheAbort [
 
 { #category : #tests }
 SpikeTurnTest >> testAnActorSendInsideTheTurnsTransactionIsRefused [
+	"The home's send to its log inside the turn's transaction is refused before effect. The log
+	takes no message from the home here, so the test asks it for its size afterwards: that request
+	runs after the log's first turn, which builds its behaviour, so no turn of the test's actors is
+	left running when it ends (a test run reports a turn left over, slice WS-K79)."
+	| log |
+	log := (Actor spawn: SpikeLog) reference.
 	self
-		assert: (self newHome request: #tryActorSendInTransaction) observation value
-		equals: #refused
+		assert: ((self newHomeOver: log) request: #tryActorSendInTransaction) observation value
+		equals: #refused.
+	self assert: (log request: #size) observation value equals: 0
 ]
 
 { #category : #tests }
@@ -49,4 +54,10 @@ SpikeTurnTest >> testTheTurnLeavesItsTransactionAndAppliesTheChange [
 	self assert: (answer at: 3) equals: 1.
 	self assert: (answer at: 4) equals: 4.
 	self assert: (answer at: 5) = 7 description: 'the result came out of the aborted attempt'
+]
+
+{ #category : #fixtures }
+SpikeTurnTest >> newHomeOver: aLogReference [
+	"A home actor over the log actor aLogReference names, its stock 10."
+	^ (Actor spawn: SpikeHome with: (ActorSpec build: [ :spec | spec name: 'spike home'; arguments: aLogReference ])) reference
 ]

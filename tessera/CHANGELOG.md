@@ -168,6 +168,13 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   copies mutable objects of several homes consistently itself.
 ### Under the hood
 
+- **Main's batch AX merged (D189: WS-K89 to WS-K92)**: the MCP endpoint waits for an event
+  instead of polling, both compilers inline `ifNil:` and its kin on literal blocks, a safe
+  callable over immutable bindings shares one environment, and `serve` and `mcp` collect in quiet
+  gaps. The hood adds no store into shared cells (WS-K89 announces every one) and uses no safe
+  callable; a stand-in's own `ifNil:`, `ifNotNil:` and `ifNil:ifNotNil:` answer as the inlined
+  identity test does (ADR-T01 D.3 amended). `SpikeTurnTest` waits for its log actor, so that no
+  turn of it is left running under two workers (WS-K79's report).
 - **Main's batches AV and AW merged; the test run's data directory reaches every session**
   (WS-K80W, WS-K84 to WS-K88, D186 to D188; ADR-T01's notes of slice tessera-hood-data amended):
   `manytalk test` opens a session afresh after a test that left something running (WS-K77) and,
