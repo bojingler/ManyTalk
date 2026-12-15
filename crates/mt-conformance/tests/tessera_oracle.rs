@@ -13,7 +13,8 @@
 //! groups and `shop-2`, (`*-v5-*`, slice tessera-oracle-v5) for version 5's dependency set
 //! (TESSERA v1.6 §1.3 L571, §2.1 L911), and (`*-v6-*`, slice tessera-checker-gaps) for version
 //! 6's reservations as events (§1.1.1, §1.1.2, §1.2 rule 5) and `shop-2`'s `republish:`
-//! (§1.1.3); each test asserts that
+//! (§1.1.3), and (`*-v7-*`, slice tessera-checker-v7) for version 7's closure of a certified range
+//! of sessions (§1.5 L820, L853 to L855); each test asserts that
 //! the oracle accepts it, or rejects it naming the check and the event
 //! (`seq`) the case states, and for an `m-*` history that the reader refuses it naming its line.
 //! `generate.py` beside them writes them (receipts need edition 16's encoding). `gate/` holds
@@ -209,6 +210,14 @@ accept! {
     // published mutable one ImmutabilityViolation in every home, undeclared UndeclaredRead, and
     // NotYetPublished at the other home and at the turn's own.
     v6_shop_2_republish: "a-v6-shop-2-republish.jsonl",
+    // Version 7 (slice tessera-checker-v7; TESSERA v1.6 §1.5 L820, L853 to L855, §1.4 rule 4):
+    // a range of sessions the home never saw closed with no close invoked, its keys ClosedSession
+    // at its bounds and a key outside it Unrecorded, a closed answer standing at the range, a range
+    // of one; a session closed alone before a range compacted from its own close's inclusion (L854:
+    // it keeps that closure); the same range again and a wider one, which restart nothing.
+    v7_close_range_unseen: "a-v7-close-range-unseen.jsonl",
+    v7_compaction_from_own_close: "a-v7-compaction-from-own-close.jsonl",
+    v7_same_range_again: "a-v7-same-range-again.jsonl",
 }
 
 reject! {
@@ -433,6 +442,20 @@ reject! {
     v6_shop_2_republish_cross_home_recorded_3:
         "r-v6-shop-2-republish-cross-home-recorded-3.jsonl" => Outcome at 6,
     v6_shop_2_republish_publishes: "r-v6-shop-2-republish-publishes.jsonl" => Outcome at 9,
+    // Version 7, §1.5 condition 4 and L856: a session the range first closed compacted on an
+    // inclusion before the range's, and one the wider range first closed on the narrower one's.
+    v7_compaction_before_the_range_delay:
+        "r-v7-compaction-before-the-range-delay.jsonl" => Compaction at 13,
+    v7_compaction_from_the_narrower_range:
+        "r-v7-compaction-from-the-narrower-range.jsonl" => Compaction at 12,
+    // Version 7, §1.5 'Closing a session', §1.4 rule 4 and its order: a key admitted under a
+    // session after a range that holds it; ClosedSession and closed for a session outside the
+    // range; ClosedSession for a compacted session that a later range holds.
+    v7_admitted_after_the_range: "r-v7-admitted-after-the-range.jsonl" => Admission at 5,
+    v7_closed_outside_the_range: "r-v7-closed-outside-the-range.jsonl" => StatusOrder at 6,
+    v7_close_answered_outside_the_range:
+        "r-v7-close-answered-outside-the-range.jsonl" => Unexplained at 5,
+    v7_closed_after_compaction: "r-v7-closed-after-compaction.jsonl" => StatusOrder at 13,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -463,6 +486,8 @@ malformed! {
     v5_completion_without_dependencies: "m-v5-completion-without-dependencies.jsonl" at line 5,
     // Version 6's event reservation in a version 5 history.
     v5_reservation_event: "m-v5-reservation-event.jsonl" at line 4,
+    // Version 7's session control closeRange in a version 6 history.
+    v6_close_range: "m-v6-close-range.jsonl" at line 4,
 }
 
 /// Appendix A: a gate run scales `T_retire` to no less than 60 seconds; the header's finding names
@@ -900,7 +925,7 @@ fn what_version_4_and_the_others_do_not_know_names_its_line() {
 /// carry `dependencies`, each an OID and a version of 16 bytes (`C`, edition 16 R0); an
 /// observation of publication is a `publicationObservation` whose record is version 3's. Version 4
 /// knows neither the entry type, nor `dependencies`, nor the refusal
-/// `LimitExceeded(dependencySet)`; no version is above 6.
+/// `LimitExceeded(dependencySet)`; no version is above 7.
 #[test]
 fn what_version_5_and_the_others_do_not_know_names_its_line() {
     use tessera_support::history::History;
@@ -942,7 +967,7 @@ fn what_version_5_and_the_others_do_not_know_names_its_line() {
         (at_top("\"voters\": 3"), 1),
         (at_top("\"operations\": \"stock-1\""), 1),
         (at_top("\"initial\": {\"count\": 0}"), 1),
-        (v5.replacen("\"version\": 5", "\"version\": 7", 1), 1),
+        (v5.replacen("\"version\": 5", "\"version\": 8", 1), 1),
         (
             format!("{}}}", &v5[..v5.find(", \"groups\"").expect("groups")]),
             1,
@@ -1027,7 +1052,8 @@ fn what_version_5_and_the_others_do_not_know_names_its_line() {
 /// The reader (slice tessera-checker-gaps): version 6 is version 5 with the event `reservation`,
 /// `{"home", "what": "oids" | "effectIds", "number", "range": [low, high]}`, a further range, its
 /// number 2 or more (the first is the header's) and `low` ≤ `high` (the format's 'Events');
-/// version 5 knows no such event, and every version 5 history reads as before.
+/// version 5 knows no such event, and every version 5 history reads as before; no version is above
+/// 7.
 #[test]
 fn what_version_6_and_the_others_do_not_know_names_its_line() {
     use tessera_support::history::{Body, History};
@@ -1059,7 +1085,7 @@ fn what_version_6_and_the_others_do_not_know_names_its_line() {
             format!("{v6}\n{}\n", good.replacen(", \"home\": 2", "", 1)),
             2,
         ),
-        (v6.replacen("\"version\": 6", "\"version\": 7", 1), 1),
+        (v6.replacen("\"version\": 6", "\"version\": 8", 1), 1),
     ];
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
@@ -1075,6 +1101,88 @@ fn what_version_6_and_the_others_do_not_know_names_its_line() {
             ..
         }
     ));
+}
+
+/// The reader (slice tessera-checker-v7): version 7 is version 6 with the `sessionControl`
+/// record `{"control": "closeRange", "range": [low, high]}`, `low` ≤ `high` (the format's 'What
+/// version 7 changes from version 6'); version 6 knows no such record, every version 6 history
+/// reads as before, and no version is above 7.
+#[test]
+fn what_version_7_and_the_others_do_not_know_names_its_line() {
+    use tessera_support::history::{Body, History, Record};
+    let header = |name: &str| -> String {
+        std::fs::read_to_string(fixture(name))
+            .expect("a fixture")
+            .lines()
+            .next()
+            .expect("a header")
+            .to_string()
+    };
+    let v7 = header("a-v7-close-range-unseen.jsonl");
+    let v6 = header("a-v6-unpublished-reserved-elsewhere.jsonl");
+    let control = |record: &str| {
+        format!(
+            "{{\"seq\": 1, \"kind\": \"entry\", \"index\": 1, \"term\": 1, \"group\": 1, \
+             \"home\": 2, \"type\": \"sessionControl\", \"revision\": 1, \"record\": {record}}}"
+        )
+    };
+    let range = |r: &str| control(&format!("{{\"control\": \"closeRange\"{r}}}"));
+    let good = range(", \"range\": [5, 9]");
+    let cases = [
+        (format!("{v6}\n{good}\n"), 2),
+        (format!("{v7}\n{}\n", range(", \"range\": [9, 5]")), 2),
+        (format!("{v7}\n{}\n", range(", \"range\": []")), 2),
+        (format!("{v7}\n{}\n", range(", \"range\": [5]")), 2),
+        (format!("{v7}\n{}\n", range(", \"range\": [-1, 5]")), 2),
+        (format!("{v7}\n{}\n", range(", \"session\": 5")), 2),
+        (v7.replacen("\"version\": 7", "\"version\": 8", 1), 1),
+    ];
+    for (text, line) in cases {
+        let err = History::parse(&text).expect_err(&text);
+        assert_eq!(err.line, line, "{err}");
+    }
+    for (ok, record) in [
+        (good.clone(), Record::SessionCloseRange { range: (5, 9) }),
+        (
+            range(", \"range\": [12, 12]"),
+            Record::SessionCloseRange { range: (12, 12) },
+        ),
+        (
+            control("{\"control\": \"close\", \"session\": 5}"),
+            Record::SessionClose { session: 5 },
+        ),
+    ] {
+        let h = History::parse(&format!("{v7}\n{ok}\n")).unwrap_or_else(|e| panic!("{ok}: {e}"));
+        assert!(
+            matches!(&h.events[0].body, Body::Entry(e) if e.record == record),
+            "{ok}"
+        );
+    }
+    let reservation = "{\"seq\": 1, \"time\": 0, \"kind\": \"reservation\", \"home\": 2, \
+                       \"what\": \"oids\", \"number\": 2, \"range\": [1048577, 2097152]}";
+    History::parse(&format!("{v7}\n{reservation}\n")).unwrap_or_else(|e| panic!("{e}"));
+    History::parse(&format!(
+        "{v6}\n{}\n",
+        control("{\"control\": \"close\", \"session\": 5}")
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Version 7 (§1.5 L854, §7.3 step 10, L2526): the same range closed again changes nothing and is
+/// accepted, with a note naming the entry, since the format says the port does not commit it; a
+/// range that adds to the coverage, the wider one and a range of one, is not noted.
+#[test]
+fn v7_the_same_range_again_is_noted() {
+    let v = verdict("a-v7-same-range-again.jsonl");
+    let noted: Vec<Option<u64>> = v
+        .notes
+        .iter()
+        .filter(|f| f.check == Check::Closure)
+        .map(|f| f.seq)
+        .collect();
+    assert_eq!(noted, vec![Some(7)], "{v}");
+    let v = verdict("a-v7-close-range-unseen.jsonl");
+    assert!(v.accepted() && v.notes.is_empty(), "{v}");
 }
 
 /// A version 5 history of one shop-1 home: its creation, a price list of `listed` objects, a
@@ -1248,7 +1356,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 190, "the fixtures generate.py writes");
+    assert_eq!(n, 200, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

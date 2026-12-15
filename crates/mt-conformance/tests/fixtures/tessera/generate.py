@@ -8,7 +8,9 @@ and stale reads (§2.3); and (slice tessera-checker-v3) histories of version 3, 
 group (§1.1.2), written by `Group`, each home with its own revision, keys, receipts and blocks; and
 (TM5's slice 5e1) version 3's observations of publication (§2.3 'Observations of publication'),
 and (TM5's slice 5e2) the rejections NotYetPublished and ObjectGone at one home that name another
-home and the revision of an observation of publication there (§1.2 rule 5).
+home and the revision of an observation of publication there (§1.2 rule 5); and the later versions'
+fixtures (`*-v4-*` to `*-v7-*`), each section below naming its slice, version 7's (slice
+tessera-checker-v7) the closure of a certified range of sessions (§1.5).
 
 A history is written in version 1 unless it holds an entry or an invocation that only version 2
 knows (`V2_TYPES`, `close`), or asks for version 2: then its header is version 2's, with the
@@ -1804,7 +1806,8 @@ class Group:
     opened without a group is of group 1), each completion's `dependencies` and the entry type
     `publicationObservation`. With `version` 6 (slice tessera-checker-gaps), version 5's and the
     identity authority's further reservations (number 2 onward) as `reservation` events, a home's
-    first staying the header's."""
+    first staying the header's. With `version` 7 (slice tessera-checker-v7), version 6's and the
+    `sessionControl` record `closeRange`, the closure of a certified range of sessions."""
 
     def __init__(self, version=None):
         self.version = version
@@ -2113,6 +2116,20 @@ class Group:
 
     def close(self, home: int, session: int) -> tuple[int, int]:
         return self.entry(home, "sessionControl", {"control": "close", "session": session})
+
+    def close_range(self, home: int, low: int, high: int) -> tuple[int, int]:
+        """Version 7: the closure of the certified range of sessions [low, high] at the home (RSC,
+        §1.5 L853 to L855)."""
+        return self.entry(home, "sessionControl", {"control": "closeRange", "range": [low, high]})
+
+    def compact(self, home: int, session: int, disposition: str) -> tuple[int, int]:
+        """A compaction of the session at the home (SRT, §1.5 'Compacting a closed session'), with
+        the disposition it records; the fixture waits T_retire itself."""
+        return self.entry(
+            home,
+            "sessionControl",
+            {"control": "compact", "session": session, "disposition": disposition},
+        )
 
     def new_term(self, *homes: int):
         """A change of leader: a fault for the reader, the next term, and each home's block of it
@@ -4234,6 +4251,220 @@ def m_v5_reservation_event(g: Group):
     g.home(2)
     g.open(2)
     g.mark("line", g.reserve(2, "oids", SECOND) + 1)
+
+# ----- slice tessera-checker-v7: version 7, the closure of a certified range of sessions --------
+
+
+def v7(g: Group):
+    """Makes `g` a version 7 history (slice tessera-checker-v7): version 6's, with the
+    `sessionControl` record `closeRange` (TESSERA v1.6 §1.5 L820, L853 to L855)."""
+    g.version = 7
+
+
+# Half a T_retire and a little more: two of them, with an inclusion's 0.1 s between, credit
+# T_retire after the rate bound 1.01; one does not (§1.5 'Credited time').
+HALF_SPAN = RETIRE_SPAN // 2
+
+
+def one_stock(g: Group) -> Home:
+    """Version 7, home 2 of group 1, stock-1, opened."""
+    v7(g)
+    h = g.home(2)
+    g.open(2)
+    return h
+
+
+def lookup_closed(g: Group, h: Home, conn: int, session: int, retired: bool = False) -> int:
+    """A lookup of a gap token of `session` at home 2, its observation and its reply: ClosedSession
+    (R8's 3), or where `retired` SessionRetired with NoAdmissions (6); returns the reply's seq."""
+    k = key("dave", session, f"gap-{session}")
+    attempt = f"g-{session}"
+    g.invoke(2, "dave", conn, attempt, "lookup", k, binding3("sellOneFor:", [k["token"]], h.root))
+    g.status(2, k, 6 if retired else 3)
+    response = (
+        {"kind": "sessionRetired", "disposition": "noAdmissions"}
+        if retired
+        else {"kind": "closedSession"}
+    )
+    return g.reply(conn, attempt, response)
+
+
+def closed_alone_then_range(g: Group, alone: int) -> Home:
+    """Home 2: carol's close of her session `alone` at her request, on a statement of issuance
+    (the home has no record of it), then its verified inclusion and half T_retire; the range
+    [5, 9], which the home asks the authority for itself (§1.5 L870), with no close invoked; its
+    inclusion and half T_retire again: T_retire is credited since the first inclusion and not
+    since the range's."""
+    h = one_stock(g)
+    g.close_request(2, "carol", 3, "c-1", alone, False)
+    g.close(2, alone)
+    g.reply(3, "c-1", {"kind": "closed"})
+    g.include(2)
+    g.tick(2, HALF_SPAN)
+    g.close_range(2, 5, 9)
+    g.include(2)
+    g.tick(2, HALF_SPAN)
+    return h
+
+
+@fixture3
+def a_v7_close_range_unseen(g: Group):
+    """TESSERA v1.6 §1.5 'Evidence for closing a session at a home' (L820), L853 to L855, §1.4 rule
+    4: bob's session 6 is recorded by a replenishment; the home then closes the certified range
+    [5, 9], sessions it never saw among them, with no close invoked for it but the authority's
+    certified close of session 8 (a closed answer stands at the range). Gap tokens of sessions 5
+    and 9, the range's bounds, and of bob's session 6 are ClosedSession, a request of session 7 is
+    answered ClosedSession, bob's completed key its receipt, and a key of session 10, outside the
+    range, Unrecorded. The authority's close of session 8 again finds it closed and commits nothing
+    more; its certified close of session 12 alone is the range [12, 12] (L820: a range of one)."""
+    h = one_stock(g)
+    kb, bb = key("bob", 6, "restock-b"), binding3("replenish:", [1], h.root)
+    g_request(g, 2, "bob", 1, "b-1", kb, bb, ("committed", 1, []))
+    g.close_request(2, "authority", 4, "c-1", 8, True)
+    g.close_range(2, 5, 9)
+    g.reply(4, "c-1", {"kind": "closed"})
+    for conn, session in ((5, 5), (6, 9), (7, 6)):
+        lookup_closed(g, h, conn, session)
+    k7 = key("erin", 7, "order-e")
+    g.invoke(2, "erin", 8, "e-1", "request", k7, binding3("sellOneFor:", ["order-e"], h.root))
+    g.status(2, k7, 3)
+    g.reply(8, "e-1", {"kind": "closedSession"})
+    g.invoke(2, "bob", 1, "b-2", "lookup", kb, bb)
+    g.status(2, kb, 1)
+    g.reply(1, "b-2", g.resp(2, kb))
+    k10 = key("dave", 10, "gap-10")
+    g.invoke(2, "dave", 9, "g-10", "lookup", k10, binding3("sellOneFor:", ["gap-10"], h.root))
+    _, r = g.status(2, k10, 0)
+    g.reply(9, "g-10", {"kind": "unrecorded", "revision": r})
+    g.close_request(2, "authority", 4, "c-2", 8, True)
+    g.reply(4, "c-2", {"kind": "closed"})
+    g.close_request(2, "authority", 4, "c-3", 12, True)
+    g.close_range(2, 12, 12)
+    g.reply(4, "c-3", {"kind": "closed"})
+
+
+@fixture3
+def a_v7_compaction_from_own_close(g: Group):
+    """§1.5 L854 ("A session already closed there ... keeps that closure and the delay that runs
+    from it"), condition 4 ("since verified inclusion ... of the SessionClose transition that first
+    closed the session"): carol's session 6, closed alone, then the certified range [5, 9] that
+    holds it; session 6 compacted with NoAdmissions once T_retire is credited since the inclusion
+    of its own close, though not since the range's, and a key of it SessionRetired; session 7,
+    which the range first closed, still ClosedSession. A home that measured from the range would
+    compact later, which no rule of the history forbids (compare
+    r_v7_compaction_before_the_range_delay)."""
+    h = closed_alone_then_range(g, 6)
+    g.compact(2, 6, "noAdmissions")
+    lookup_closed(g, h, 5, 6, retired=True)
+    lookup_closed(g, h, 6, 7)
+
+
+@fixture3
+def r_v7_compaction_before_the_range_delay(g: Group):
+    """§1.5 condition 4, L856 ("each measured from verified inclusion of the SessionClose that first
+    covered that ID"): a_v7_compaction_from_own_close with carol's session 4, outside the range,
+    closed alone in place of session 6: the range [5, 9] first closes session 6, and its compaction
+    comes once T_retire is credited since an inclusion before the range, not since the range's."""
+    closed_alone_then_range(g, 4)
+    g.mark("reject", g.compact(2, 6, "noAdmissions")[0])
+
+
+def range_again(g: Group) -> Home:
+    """Home 2: the range [5, 9], its inclusion and half T_retire; the same range again, and the
+    wider range [3, 12] that contains it; their inclusion and half T_retire again."""
+    h = one_stock(g)
+    g.close_range(2, 5, 9)
+    g.include(2)
+    g.tick(2, HALF_SPAN)
+    g.close_range(2, 5, 9)
+    g.close_range(2, 3, 12)
+    g.include(2)
+    g.tick(2, HALF_SPAN)
+    return h
+
+
+@fixture3
+def a_v7_same_range_again(g: Group):
+    """§1.5 L854 ("Closing a certified range again, or a wider range that contains it, therefore
+    restarts nothing"), L855, §7.3 step 10 (L2526: "Present the same certification again: nothing
+    may change"): the range [5, 9], then the same range again and the wider [3, 12]; session 7
+    compacted with NoAdmissions once T_retire is credited since the first range's inclusion, not
+    since the later ones'; session 11, which [3, 12] first closed, still ClosedSession. The same
+    range again changes nothing, which the specification allows: the oracle notes it, since the
+    format says it is not committed."""
+    h = range_again(g)
+    g.compact(2, 7, "noAdmissions")
+    lookup_closed(g, h, 5, 11)
+    lookup_closed(g, h, 6, 7, retired=True)
+
+
+@fixture3
+def r_v7_compaction_from_the_narrower_range(g: Group):
+    """§1.5 condition 4, L856: a_v7_same_range_again's session 11 compacted where its session 7 is:
+    the wider range [3, 12] first closed session 11, and T_retire is not credited since its
+    inclusion."""
+    range_again(g)
+    g.mark("reject", g.compact(2, 11, "noAdmissions")[0])
+
+
+@fixture3
+def r_v7_admitted_after_the_range(g: Group):
+    """§1.5 'Closing a session' ("Committing SessionClose(sessionId) forbids the home from admitting
+    any new request key under sessionId"), L853 ("The range may include sessions the home never
+    saw"): a key of session 7, which the home never saw, admitted after the range [5, 9] closed
+    it."""
+    h = one_stock(g)
+    g.close_range(2, 5, 9)
+    k, b = key("erin", 7, "restock-e"), binding3("replenish:", [1], h.root)
+    g.invoke(2, "erin", 1, "e-1", "request", k, b)
+    g.mark("reject", g.complete(2, k, b, ("committed", 1, []))[0])
+    g.reply(1, "e-1", g.resp(2, k))
+
+
+@fixture3
+def r_v7_closed_outside_the_range(g: Group):
+    """§1.4 rule 4: a gap token of session 10 answered ClosedSession where the range [5, 9] is the
+    home's one closure: no close and no range closed session 10 (r_v_closed_while_open has the
+    shape with no closure at all)."""
+    h = one_stock(g)
+    g.close_range(2, 5, 9)
+    g.mark("reject", lookup_closed(g, h, 1, 10))
+
+
+@fixture3
+def r_v7_close_answered_outside_the_range(g: Group):
+    """§1.5 'Closing a session', the format's `closed`: the authority's certified close of session
+    10 answered closed where the log closes only the range [5, 9] (r_v2_closed_without_close has
+    the shape with no closure at all)."""
+    one_stock(g)
+    g.close_request(2, "authority", 1, "c-1", 10, True)
+    g.close_range(2, 5, 9)
+    g.mark("reject", g.reply(1, "c-1", {"kind": "closed"}))
+
+
+@fixture3
+def r_v7_closed_after_compaction(g: Group):
+    """§1.4's order ("SessionRetired is final"), the format's version 7 ("one it had compacted stays
+    compacted"): carol's session 6 closed alone and compacted; the range [5, 9] then holds it, and
+    a gap token of session 6 is answered ClosedSession."""
+    h = one_stock(g)
+    g.close_request(2, "carol", 3, "c-1", 6, False)
+    g.close(2, 6)
+    g.reply(3, "c-1", {"kind": "closed"})
+    g.include(2)
+    g.tick(2, RETIRE_SPAN)
+    g.compact(2, 6, "noAdmissions")
+    g.close_range(2, 5, 9)
+    g.mark("reject", lookup_closed(g, h, 1, 6))
+
+
+@fixture3
+def m_v6_close_range(g: Group):
+    """The reader: a session control closeRange, which version 7 adds, in a version 6 history."""
+    v6(g)
+    g.home(2)
+    g.open(2)
+    g.mark("line", g.close_range(2, 5, 9)[0] + 1)
 
 
 def m_v2_invocation_home(h: Hist):

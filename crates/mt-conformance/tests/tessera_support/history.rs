@@ -1,4 +1,4 @@
-//! The history reader: `tessera/docs/history-format.md`, versions 1 to 6, into Rust values.
+//! The history reader: `tessera/docs/history-format.md`, versions 1 to 7, into Rust values.
 //! Malformed input is an error naming its line, and so is what the history's version does not
 //! know: an entry type, a status answer or a field of another version.
 //!
@@ -49,6 +49,13 @@
 //! `"effectIds"`), the reservation's number among the home's of that kind (2 or more) and its
 //! serials `[low, high]`, `low` ≤ `high`; and `shop-2`'s request `republish:`. Versions 1 to 5
 //! know no `reservation`, and version 6 none numbered 1. Everything else is version 5's.
+//!
+//! Version 7 (TM6's slice 6c) adds the `sessionControl` record `{"control": "closeRange",
+//! "range": [low, high]}`, `low` ≤ `high`: the closure of a certified range of sessions (RSC;
+//! TESSERA v1.6 §1.5 'Evidence for closing a session at a home', L820, 'Monotonic IDs, retired
+//! ranges, and horizons', L853 to L855), which may follow no `close` invocation (the home asks the
+//! identity authority itself, L870). Versions 1 to 6 know no `closeRange`. Everything else is
+//! version 6's.
 //!
 //! The header's `operations` names the operation specification, `stock-1`, `shop-1` or (from
 //! version 2) `shop-2`, and its `initial` the starting state, read by the specification:
@@ -483,6 +490,13 @@ pub enum Record {
     SessionClose {
         session: u64,
     },
+    /// Version 7: `sessionControl` `closeRange`, the closure of a certified range of sessions
+    /// `[low, high]` (RSC; §1.5 'Evidence for closing a session at a home', L820, L853 to L855):
+    /// it closes every session of the range that the home had neither closed nor compacted, and
+    /// records the whole range as certified coverage.
+    SessionCloseRange {
+        range: (u64, u64),
+    },
     /// Version 2: `sessionControl` `compact` (§1.5 'Compacting a closed session').
     SessionCompact {
         session: u64,
@@ -514,13 +528,13 @@ pub enum Record {
     },
 }
 
-/// An entry of the committed log: in version 3 the group's log, each entry of one home; in
-/// versions 4 to 6 one group's log, which `group` names, its `index` and `term` that group's.
+/// An entry of the committed log: in version 3 the group's log, each entry of one home; from
+/// version 4 one group's log, which `group` names, its `index` and `term` that group's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub index: u64,
     pub term: u64,
-    /// Versions 4 to 6: the group whose log holds the entry; `None` in versions 1 to 3.
+    /// From version 4: the group whose log holds the entry; `None` in versions 1 to 3.
     pub group: Option<u64>,
     pub home: u64,
     pub revision: u64,
@@ -622,11 +636,11 @@ pub struct GroupSpec {
 /// The header. In versions 1 and 2 `operations`, `home`, `initial` and the profile's `oids` and
 /// `effect_ids` are the one home's, and `homes` is empty. In version 3 `homes` holds every home,
 /// in the order they opened, and those fields are empty (`""`, 0, `Initial::Unknown`, `None`)
-/// until the oracle makes the history of one home, whose header gives them as that home's. In
-/// versions 4 to 6 `groups` holds every group, and `homes` is empty and `voters` 0 as well.
+/// until the oracle makes the history of one home, whose header gives them as that home's. From
+/// version 4 `groups` holds every group, and `homes` is empty and `voters` 0 as well.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The format's version, 1 to 6.
+    /// The format's version, 1 to 7.
     pub version: u64,
     /// The operation specification: `stock-1`, `shop-1`, or a name the checker does not know.
     pub operations: String,
@@ -638,7 +652,7 @@ pub struct Header {
     pub profile: Profile,
     /// Version 3: every home the run opened in the group, in the order they opened.
     pub homes: Vec<HomeSpec>,
-    /// Versions 4 to 6: every group the run opened, in the order of their IDs.
+    /// From version 4: every group the run opened, in the order of their IDs.
     pub groups: Vec<GroupSpec>,
 }
 
@@ -1368,6 +1382,16 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
             "close" => Record::SessionClose {
                 session: uint(r, "session")?,
             },
+            "closeRange" if version >= 7 => Record::SessionCloseRange {
+                range: range(r, "range")?
+                    .ok_or("a closed range is a range of sessions [low, high], low <= high")?,
+            },
+            "closeRange" => {
+                return Err(format!(
+                    "a session control \"closeRange\", which version {version} of the format does \
+                     not know (version 7)"
+                ));
+            }
             "compact" => Record::SessionCompact {
                 session: uint(r, "session")?,
                 disposition: disposition(r)?.ok_or(
@@ -1475,7 +1499,7 @@ fn homes(j: &Json) -> R<Vec<HomeSpec>> {
     Ok(out)
 }
 
-/// The `groups` of versions 4 to 6: at least one, each with its `group`, its `voters` and its
+/// The `groups` of versions 4 to 7: at least one, each with its `group`, its `voters` and its
 /// `homes` as version 3 gives them, in the order of their IDs, no group twice and no home in two
 /// groups (a home is served by one group, §1.1.2).
 fn groups(j: &Json) -> R<Vec<GroupSpec>> {
@@ -1526,15 +1550,15 @@ fn header(j: &Json) -> R<Header> {
         return Err("the header's \"format\" is not \"tessera-history\"".into());
     }
     let version = uint(j, "version")?;
-    if !(1..=6).contains(&version) {
+    if !(1..=7).contains(&version) {
         return Err(format!(
-            "the header's \"version\" is {version}, not 1, 2, 3, 4, 5 or 6"
+            "the header's \"version\" is {version}, not 1, 2, 3, 4, 5, 6 or 7"
         ));
     }
     let p = field(j, "profile")?;
-    // Version 3 gives each home's in `homes`, and versions 4 to 6 each group's in `groups` (from
+    // Version 3 gives each home's in `homes`, and versions 4 to 7 each group's in `groups` (from
     // version 5 whatever the run's shape, one home in one group included), and none of them has
-    // these; versions 1 and 2 have no `homes`, and only versions 4 to 6 have `groups`.
+    // these; versions 1 and 2 have no `homes`, and only versions 4 to 7 have `groups`.
     if version >= 3 {
         let per = if version >= 4 {
             "of its \"groups\""
@@ -1760,7 +1784,7 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
         }
         "entry" => {
             let kind = string(j, "type")?;
-            // Versions 4 to 6: every entry names the group whose log holds it.
+            // Versions 4 to 7: every entry names the group whose log holds it.
             let group = match (j.get("group"), version >= 4) {
                 (_, true) => Some(uint(j, "group")?),
                 (None, false) => None,
