@@ -1,4 +1,4 @@
-# The history format of TESSERA's gate runs (version 5)
+# The history format of TESSERA's gate runs (version 6)
 
 The image's gate runs (milestone TM2 onward) write what happened in each run as a **history**, and
 a checker written apart from the implementation reads it (TESSERA §7.1: "a checker written
@@ -9,7 +9,7 @@ and this format, never from the Smalltalk.
 ## Versions
 
 The header's `version` names the version a history is written in. The checker reads versions 1
-to 5, and refuses in a history what its version does not know. A history keeps the meaning of its
+to 6, and refuses in a history what its version does not know. A history keeps the meaning of its
 version: nothing below changes a record, a response or a field of an earlier version.
 
 **What version 2 changes from version 1** (milestone TM4: retirement, session closure and
@@ -107,8 +107,20 @@ TESSERA v1.6 §1.3 L567, §2.1 L905; and slice 5o's entry type, L900):
   is a status lookup or a read.
 - Everything else is version 4's.
 
-Since slice 5q every history the port writes is of version 5 (below, 'How the histories are
-made').
+**What version 6 changes from version 5** (slice tessera-checker-gaps, 2026-12: the two
+histories version 5 could not decide, tessera/ROADMAP.md 'Left open by TM5'):
+
+- **The identity authority's reservations are events**: `reservation` (below, 'Events'), every
+  range the authority reserves to a home during the run, its first ones included. A home's OIDs
+  and effect IDs are those of the ranges reserved to it, whether or not its log holds them yet:
+  the authority's range reservation record is what resolves an OID to its home (§1.1.2, §1.2 rule
+  5, L440), and a home records a `rangeReservation` entry only for a range it takes. Below,
+  'OIDs and reservations'.
+- **`shop-2` gains the request `republish: x`** (below), `publishDeeplyImmutable` sent to `x`.
+- `"version": 6`. Everything else is version 5's.
+
+Since slice tessera-checker-gaps every history the port writes is of version 6 (below, 'How the
+histories are made'); until then of version 5.
 
 **In every version** the header's `operations` names one of the operation specifications below,
 `stock-1`, `shop-1` or (from version 2) `shop-2`, and `initial` is that specification's starting
@@ -316,6 +328,21 @@ changes it finds (§2.1). A simulated case may name other faults it injects (the
 among others, `withhold`, `authority`, `suspend` and `damageCheckpoint`), with `node` a voter or
 `null`. A checker must not rely on these either.
 
+**`reservation`** (version 6): the identity authority reserved a range to a home (§1.1.1).
+
+```json
+{"seq": 12, "time": 4000, "kind": "reservation", "home": 2, "what": "oids", "number": 2,
+ "range": [10001, 20000]}
+```
+
+- `home` is the home the range is reserved to, `what` is `"oids"` or `"effectIds"`, `range` the
+  serials `[low, high]` of the home's key, `low` ≤ `high`, and `number` the reservation's number
+  among the home's of that kind, from 1 (the first, which the header's `oids` and `effectIds`
+  repeat), as a `rangeReservation` entry numbers it.
+- A reservation made before the run's first other event has `time` 0 and comes first in `seq`.
+- A `rangeReservation` entry names a range a `reservation` event with a smaller `seq` reserved to
+  its home under the same number; a home's log need not hold every range reserved to it.
+
 **`entry`**: an entry of the group's committed log, in log order, written once it is known to be
 committed. The log is evidence where §7.2 says the oracle decides from the committed prefix (an
 OID spent at a revision, §1.1.1, L2132; the revision a status names), for checking the stock and
@@ -419,7 +446,11 @@ home's key. The key does not make an OID an object of that home: an OID is of th
 range holds it, by the header's first reservations and the `rangeReservation` entries (§1.1.2,
 the range reservation record resolves an OID to its home), and an OID that no range holds is of
 no home (§1.2 rule 5, L440 to L443; ADR-T01 finding 10). A reader resolves an OID to its home by
-those ranges; the port routes by them since its slice 5m.
+those ranges; the port routes by them since its slice 5m. From version 6 the ranges are those of
+the `reservation` events, which the header's first reservations and the `rangeReservation`
+entries repeat: an OID is of the home a reservation with a smaller `seq` than the reply that
+records a decision about it reserved it to, whether or not that home's log holds the range (the
+authority's record decides, §1.2 rule 5 L440, 'Looked up at once', §7.2 L2262).
 
 ## Several groups (version 4)
 
@@ -554,6 +585,15 @@ operation of `shop-1` is one of `shop-2`, with the same results.
   where it was staged deeply immutable, `false` where staged mutable; for `x` of another home that
   the request declares for neither reading nor testing, `UndeclaredRead` (reason 9); for nothing
   published under the OID, `NotYetPublished` or `ObjectGone`.
+- **`republish: x`** (request; version 6): sends `publishDeeplyImmutable` to `x` and answers
+  what it answers (§1.1.3, 'No in-place conversion', L311 to L312; L329; L352). `x` deeply
+  immutable, of the home or staged so: `x` unchanged, and the turn commits, publishing nothing.
+  `x` a published mutable object, of the home or of another home declared for reading or for
+  testing: `ImmutabilityViolation` (reason 4) naming `x`, in every home (L312: not
+  `CrossHomeTransaction`). `x` of another home declared for neither: `UndeclaredRead` (reason 9).
+  Nothing published under `x`'s OID: `NotYetPublished` or `ObjectGone` (reasons 10, 11) naming
+  it, as for `isImmutable:` (§7.2 L2208): for another home's, at the revision of the observation
+  the attempt's request made; for the turn's own home, decided from its state.
 - **`countAt: shop of: label`** (request): `shop`'s count of `label`, `shop` another home's root,
   a mutable object: `UndeclaredRead` (reason 9) where undeclared, `CrossHomeTransaction`
   (reason 3) where declared.
