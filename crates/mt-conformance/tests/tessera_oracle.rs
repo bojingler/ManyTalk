@@ -214,10 +214,12 @@ accept! {
     // a range of sessions the home never saw closed with no close invoked, its keys ClosedSession
     // at its bounds and a key outside it Unrecorded, a closed answer standing at the range, a range
     // of one; a session closed alone before a range compacted from its own close's inclusion (L854:
-    // it keeps that closure); the same range again and a wider one, which restart nothing.
+    // it keeps that closure); the same range again and a wider one, which restart nothing; a
+    // range closed at one home, the other admitting a key of it (§1.1.2).
     v7_close_range_unseen: "a-v7-close-range-unseen.jsonl",
     v7_compaction_from_own_close: "a-v7-compaction-from-own-close.jsonl",
     v7_same_range_again: "a-v7-same-range-again.jsonl",
+    v7_range_at_one_home: "a-v7-range-at-one-home.jsonl",
 }
 
 reject! {
@@ -1356,7 +1358,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 200, "the fixtures generate.py writes");
+    assert_eq!(n, 201, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

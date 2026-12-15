@@ -4360,6 +4360,22 @@ def a_v7_compaction_from_own_close(g: Group):
 
 
 @fixture3
+def a_v7_range_at_one_home(g: Group):
+    """§1.1.2, §1.5 ("A session is open at a home until the home closes it", §1.4 'Open sessions';
+    a home closes on the certification it holds, L813): home 2 closes the certified range [5, 9];
+    home 3, which holds no certification of it, still admits erin's key of session 7 after that,
+    while a gap token of session 7 at home 2 is ClosedSession."""
+    v7(g)
+    h2, h3 = g.home(2), g.home(3)
+    g.open(2)
+    g.open(3)
+    g.close_range(2, 5, 9)
+    k, b = key("erin", 7, "restock-e"), binding3("replenish:", [1], h3.root)
+    g_request(g, 3, "erin", 1, "e-1", k, b, ("committed", 1, []))
+    lookup_closed(g, h2, 2, 7)
+
+
+@fixture3
 def r_v7_compaction_before_the_range_delay(g: Group):
     """§1.5 condition 4, L856 ("each measured from verified inclusion of the SessionClose that first
     covered that ID"): a_v7_compaction_from_own_close with carol's session 4, outside the range,
