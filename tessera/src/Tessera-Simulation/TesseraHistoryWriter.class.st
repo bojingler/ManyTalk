@@ -265,8 +265,8 @@ TesseraHistoryWriter >> value: aValue [
 
 { #category : #initialization }
 TesseraHistoryWriter >> version: anInteger [
-	"Write the format's version anInteger, 1 to 5 (version 2 TM4's slice 4g, version 3 TM5's slice 5a4, version 4 TM5's follow-up slice 5j, version 5 slice 5q)."
-	(#(1 2 3 4 5) includes: anInteger) ifFalse: [ ^ TesseraEncodingError new signal: 'no history format version ' , anInteger printString ].
+	"Write the format's version anInteger, 1 to 6 (version 2 TM4's slice 4g, version 3 TM5's slice 5a4, version 4 TM5's follow-up slice 5j, version 5 slice 5q, version 6 slice tessera-checker-gaps: the authority's further reservations as events)."
+	(#(1 2 3 4 5 6) includes: anInteger) ifFalse: [ ^ TesseraEncodingError new signal: 'no history format version ' , anInteger printString ].
 	version := anInteger
 ]
 
@@ -353,14 +353,15 @@ TesseraHistoryWriter >> homeOf: aConfiguration [
 
 { #category : #writing }
 TesseraHistoryWriter >> timedPairsFor: aHistory log: aLog [
-	"The invocations, replies, drops and faults of a run as { time. order. pairs } each, in the order of their simulated time and, at one time, of their record (eventPairs:, faultPairs:): the events of every version between the header and the entries."
+	"The invocations, replies, drops and faults of a run as { time. order. pairs } each, in the order of their simulated time and, at one time, of their record (eventPairs:, faultPairs:): the events of every version between the header and the entries. From version 6 the authority's further reservations too (reservationPairs:)."
 	| timed |
 	timed := OrderedCollection new.
 	aHistory doWithIndex: [ :each :i | | pairs |
 		pairs := self eventPairs: each.
 		pairs ifNotNil: [ timed add: { each first. i. pairs } ] ].
 	aLog doWithIndex: [ :each :i |
-		(each at: 2) = #fault ifTrue: [ timed add: { each first. aHistory size + i. self faultPairs: each } ] ].
+		(each at: 2) = #fault ifTrue: [ timed add: { each first. aHistory size + i. self faultPairs: each } ].
+		((each at: 2) = #reservation and: [ version >= 6 ]) ifTrue: [ timed add: { each first. aHistory size + i. self reservationPairs: each } ] ].
 	^ timed asArray sorted: [ :a :b | a first < b first or: [ a first = b first and: [ (a at: 2) <= (b at: 2) ] ] ]
 ]
 
@@ -431,4 +432,10 @@ TesseraHistoryWriter >> detail: aDetail [
 	"A rejection's or a query failure's detail as the format writes it: a value (structure:), or, for the reasons whose detail is a list of its elements — 5 [qualified reference, homeId], 10 and 11 [qualified reference, homeId, position] (edition 16 R7) —, an array of them, each written as a value is. Until slice 5q such a detail was refused, in every version, so that no history of a run with one could be written."
 	(aDetail isArray and: [ aDetail notEmpty and: [ aDetail first isArray ] ]) ifTrue: [ ^ self array: (aDetail collect: [ :each | self structure: each ]) ].
 	^ self structure: aDetail
+]
+
+{ #category : #writing }
+TesseraHistoryWriter >> reservationPairs: aLogLine [
+	"{ time. #reservation. home. kind. number. low. high } (TesseraWorld noteReservation:): the pairs of a reservation event, the format's version 6."
+	^ { 'kind' -> 'reservation'. 'home' -> (aLogLine at: 3). 'what' -> (aLogLine at: 4) asString. 'number' -> (aLogLine at: 5). 'range' -> (self value: { aLogLine at: 6. aLogLine at: 7 }) }
 ]

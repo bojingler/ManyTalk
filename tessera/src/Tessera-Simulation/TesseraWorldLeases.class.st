@@ -391,7 +391,7 @@ TesseraWorldLeases >> broken: aVariant at: aNode [
 
 { #category : #ranges }
 TesseraWorldLeases >> rangeRequestArrives: anEvent [
-	"{ #rangeRequest. replica. incarnation. { home. kind. number } } at the authority: the range of that number for the home's first incarnation (TesseraAuthority range:of:for:incarnation:), sent back to the replica that asked as { #rangeGrant. replica. incarnation. { kind. number. range } } after a network delay; withheld (withholdRanges:), or refused — the authority down, a number past the next —, noted with the replica's node and lost."
+	"{ #rangeRequest. replica. incarnation. { home. kind. number } } at the authority: the range of that number for the home's first incarnation (TesseraAuthority range:of:for:incarnation:), sent back to the replica that asked as { #rangeGrant. replica. incarnation. { kind. number. range } } after a network delay; withheld (withholdRanges:), or refused — the authority down, a number past the next —, noted with the replica's node and lost. A range granted is noted in the world's log as the authority's reservation (TesseraWorld noteReservation:, once per range), for the history's reservation events."
 	| request range |
 	request := anEvent at: 4.
 	withholdsRanges ifTrue: [ ^ log add: { world now. #rangeWithheld. (anEvent at: 2) first. request } asReadOnlyCopy ].
@@ -401,6 +401,7 @@ TesseraWorldLeases >> rangeRequestArrives: anEvent [
 			log add: { world now. #rangeRefused. (anEvent at: 2) first. e messageText } asReadOnlyCopy.
 			e return: nil ].
 	range isNil ifTrue: [ ^ self ].
+	world noteReservation: { request first. request at: 2. request at: 3. range first. range last } asReadOnlyCopy.
 	world schedule: { #rangeGrant. anEvent at: 2. anEvent at: 3. { request at: 2. request at: 3. range } asReadOnlyCopy } asReadOnlyCopy after: self delay
 ]
 

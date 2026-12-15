@@ -458,12 +458,12 @@ TesseraLookupTest >> testAnOidUnderAPlacedHomesKeyOutsideItsReservationsIsNotYet
 
 { #category : #tests }
 TesseraLookupTest >> testAnOidOfARangeNoRecordHoldsIsLookedUpAtOnceAndAwaitsItsHome [
-	"§7.2 L2262, 'Looked up at once', its repeat; §1.2 rule 5, 'An OID that no home holds', L440 (TESSERA v1.6, slice 5m): a home B opens in the first group, and the authority then reserves B a further range, which the deployment's directory does not record — it holds each home's first reservation — and neither A's cache nor its state holds. A key at A declares the first home's catalogue, whose supplier on the stager's machine is held back, and an OID of that further range under which nothing is published, and sends to it. The lookup is sent when the staging begins and names B with the range; while the supplier is still held back, the attempt fetches the OID from B — the catalogue's fetch left it a share of the bound (TesseraStaging readsInWorkUpTo:) — and awaits B. Once the supplier answers, the key is recorded Rejected(NotYetPublished) naming the OID and B, at the revision of B's observation. A second key that sends to another OID of the range routes it by the range A's leader cached from the answer (TesseraRangeCache): no second lookup is made, and B's observation decides it."
+	"§7.2 L2262, 'Looked up at once', its repeat; §1.2 rule 5, 'An OID that no home holds', L440 (TESSERA v1.6, slice 5m): a home B opens in the first group, and the authority then reserves B a further range, which the deployment's directory does not record — it holds each home's first reservation — and neither A's cache nor its state holds. A key at A declares the first home's catalogue, whose supplier on the stager's machine is held back, and an OID of that further range under which nothing is published, and sends to it. The lookup is sent when the staging begins and names B with the range; while the supplier is still held back, the attempt fetches the OID from B — the catalogue's fetch left it a share of the bound (TesseraStaging readsInWorkUpTo:) — and awaits B. Once the supplier answers, the key is recorded Rejected(NotYetPublished) naming the OID and B, at the revision of B's observation. A second key that sends to another OID of the range routes it by the range A's leader cached from the answer (TesseraRangeCache): no second lookup is made, and B's observation decides it. The run's history carries the further range as the authority's reservation event (the format's version 6), so that the checker written apart finds the OIDs B's (slice tessera-checker-gaps)."
 	| catalogue home further oid other queued response followUp |
 	catalogue := self publishCatalogue.
 	home := self unheldHome.
 	self openHome: (self homeConfigurationOf: home inGroup: ((self ask: #groupNames) at: 1)).
-	further := (authority request: #reserveOidsFor:incarnation: with: home with: 1) observation value.
+	further := self reserve: #oids number: 2 for: home.
 	oid := self oidOf: home serial: further first.
 	other := self oidOf: home serial: further first + 1.
 	self fault: { #slowSupplier. self supplierOfFirstHome. configuration home. 600. 0 } asReadOnlyCopy.
@@ -478,5 +478,6 @@ TesseraLookupTest >> testAnOidOfARangeNoRecordHoldsIsLookedUpAtOnceAndAwaitsItsH
 	followUp := self submitToSecond: (self atSecond: #labelOf: with: { other } reading: { other } testing: #() token: 'o3' attempt: 1).
 	self assert: followUp isRecordedAs: (self unpublished: #NotYetPublished oid: other oid home: home position: (self publicationRevisionsOf: home) last).
 	self assert: 1 equals: self lookupsAnswered.
-	self assert: (self askSecondGroupHome: second home selector: #requesterReport) first >= 2 description: 'B was not asked for the second key'
+	self assert: (self askSecondGroupHome: second home selector: #requesterReport) first >= 2 description: 'B was not asked for the second key'.
+	self assert: (self historyLines anySatisfy: [ :each | each includesSubstring: '"kind":"reservation","home":' , home printString , ',"what":"oids","number":2,"range":[' , further first printString , ',' , further last printString , ']' ]) description: 'the further range is in no reservation event'
 ]

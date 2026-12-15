@@ -379,3 +379,12 @@ TesseraGroupCase >> assertNotYetPublished: aResponse oid: anOid [
 	revisions := self publicationRevisionsOf: configuration home.
 	self assert: (revisions anySatisfy: [ :each | aResponse outcome = (TesseraTce encode: (self unpublished: #NotYetPublished oid: anOid home: configuration home position: each)) ]) description: 'another rejection: ' , aResponse outcomeRecord printString
 ]
+
+{ #category : #helpers }
+TesseraGroupCase >> reserve: aKind number: aNumber for: aHome [
+	"The range of aKind (#oids or #effectIds) numbered aNumber, 2 or more, that the identity authority reserves to aHome's first incarnation now (TesseraAuthority range:of:for:incarnation:), as { low. high }, noted in the world's log so that the run's history carries it as a reservation event (TesseraWorld noteReservation:; the history format's version 6) — a range a home's leader takes through the world is noted there by the world itself."
+	| range |
+	range := (authority request: #range:of:for:incarnation: withArguments: { aNumber. aKind. aHome. 1 }) observation value.
+	(world request: #noteReservation: with: { aHome. aKind. aNumber. range first. range last } asReadOnlyCopy) observation value.
+	^ range
+]

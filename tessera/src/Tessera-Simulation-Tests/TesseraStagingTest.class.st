@@ -392,7 +392,7 @@ TesseraStagingTest >> testAnOidWithNothingPublishedAwaitsAnObservation [
 
 { #category : #tests }
 TesseraStagingTest >> testTheHistoryOfVersionFiveCarriesTheDependencySets [
-	"Slice 5q (TESSERA v1.6 §1.3 L567–568, §2.1 L900, L905): a run is written in the history format's version 5, in version 4's layout. A turn at the second home that reads only what was staged from the first home — the catalogue and the members of its closure — has no dependency, since objects of other homes are not in a dependency set; a turn that stocks the second home's shop has the shop among its dependencies, with the version it read; a turn rejected NotYetPublished carries its dependency set too; and the observation of publication at the first home is an entry of type publicationObservation."
+	"Slice 5q (TESSERA v1.6 §1.3 L567–568, §2.1 L900, L905): a run written in the history format's version 5 (historyLinesOfVersion:; since slice tessera-checker-gaps a run is written in version 6, which is version 5's with the authority's further reservations), in version 4's layout. A turn at the second home that reads only what was staged from the first home — the catalogue and the members of its closure — has no dependency, since objects of other homes are not in a dependency set; a turn that stocks the second home's shop has the shop among its dependencies, with the version it read; a turn rejected NotYetPublished carries its dependency set too; and the observation of publication at the first home is an entry of type publicationObservation."
 	| catalogue sum stocked unpublished rejected lines completion |
 	catalogue := self publishCatalogue.
 	sum := self submitToSecond: (self atSecond: #sumOfLabelsIn: with: { catalogue } reading: { catalogue } testing: #() token: 'v1').
@@ -402,7 +402,7 @@ TesseraStagingTest >> testTheHistoryOfVersionFiveCarriesTheDependencySets [
 	unpublished := TesseraOids oidOfHome: configuration home serial: configuration highSerial.
 	rejected := self submitToSecond: (self atSecond: #labelOf: with: { self standInOf: unpublished } reading: { self standInOf: unpublished } testing: #() token: 'v3').
 	self assert: (rejected notNil and: [ rejected isRejected ]) description: 'not rejected: ' , rejected printString.
-	lines := self historyLines.
+	lines := self historyLinesOfVersion: 5.
 	self assert: (lines first includesSubstring: '"version":5').
 	self assert: (lines first includesSubstring: '"groups":[{"group":1,"voters":3,"homes":[{"home":').
 	completion := [ :token | lines detect: [ :each | (each includesSubstring: '"type":"mutationCompletion"') and: [ each includesSubstring: '"token":"' , token , '"' ] ] ].

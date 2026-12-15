@@ -492,8 +492,8 @@ TesseraWorld >> committedLog [
 
 { #category : #inspecting }
 TesseraWorld >> historyLines [
-	"The run as a history in the format of tessera/docs/history-format.md, one JSON line each, read-only: for the checker written apart (T27). Since slice 5q every run is written in the format's version 5, which names each group and each home, and carries each completion's dependency set (historyLinesOfVersion:). Until then a run of one home was written in version 2, one of several homes in one group in version 3 (TM5's slice 5a4), and one whose homes are open in more than one group in version 4 (TM5's follow-up slice 5j)."
-	^ self historyLinesOfVersion: 5
+	"The run as a history in the format of tessera/docs/history-format.md, one JSON line each, read-only: for the checker written apart (T27). Since slice tessera-checker-gaps every run is written in the format's version 6, version 5's with the identity authority's further reservations as events (noteReservation:); since slice 5q it was version 5, which names each group and each home, and carries each completion's dependency set (historyLinesOfVersion:). Until then a run of one home was written in version 2, one of several homes in one group in version 3 (TM5's slice 5a4), and one whose homes are open in more than one group in version 4 (TM5's follow-up slice 5j)."
+	^ self historyLinesOfVersion: 6
 ]
 
 { #category : #homes }
@@ -1384,4 +1384,13 @@ TesseraWorld >> committedLogOfGroup: aGroupNumber [
 TesseraWorld >> rangeOf: anOid replyTo: aQueue [
 	"The record { home. low. high } of the first reservation the static directory records that holds anOid, or nil (TesseraDirectory rangeOf:): the records of range reservations a leader routes a declared OID by, as the deployment distributes them in Phase 0 (§1.1.2; §1.2 rule 5, L440; TESSERA v1.6, slice 5m)."
 	(SharedQueue on: aQueue) nextPut: (directory rangeOf: anOid)
+]
+
+{ #category : #leases }
+TesseraWorld >> noteReservation: aRecord [
+	"Note in my log, at the present time, that the identity authority reserved a home a further range: aRecord is { home. kind. number. low. high }, kind #oids or #effectIds and number 2 or more (a home's first range is its configuration's). The history writes it as a reservation event (the format's version 6), so that the checker resolves an OID to the home a range was reserved to whether or not that home's log holds the range (§1.1.2; §1.2 rule 5, L440; §7.2 L2262). A range already noted, which the authority answers again for a lost answer or a second leader, is noted once."
+	| noted |
+	noted := log detect: [ :each | (each at: 2) = #reservation and: [ (each copyFrom: 3 to: 5) = (aRecord copyFrom: 1 to: 3) ] ] ifNone: [ nil ].
+	noted ifNotNil: [ ^ self ].
+	log add: ({ time. #reservation } , aRecord) asReadOnlyCopy
 ]
