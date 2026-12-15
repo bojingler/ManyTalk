@@ -110,9 +110,10 @@ TESSERA v1.6 §1.3 L567, §2.1 L905; and slice 5o's entry type, L900):
 **What version 6 changes from version 5** (slice tessera-checker-gaps, 2026-12: the two
 histories version 5 could not decide, tessera/ROADMAP.md 'Left open by TM5'):
 
-- **The identity authority's reservations are events**: `reservation` (below, 'Events'), every
-  range the authority reserves to a home during the run, its first ones included. A home's OIDs
-  and effect IDs are those of the ranges reserved to it, whether or not its log holds them yet:
+- **The identity authority's further reservations are events**: `reservation` (below, 'Events'),
+  every range numbered 2 or later that the authority reserves to a home during the run; the
+  header's `oids` and `effectIds` stay a home's first (number 1). A home's OIDs and effect IDs are
+  those of the ranges reserved to it, whether or not its log holds them yet:
   the authority's range reservation record is what resolves an OID to its home (§1.1.2, §1.2 rule
   5, L440), and a home records a `rangeReservation` entry only for a range it takes. Below,
   'OIDs and reservations'.
@@ -337,9 +338,9 @@ among others, `withhold`, `authority`, `suspend` and `damageCheckpoint`), with `
 
 - `home` is the home the range is reserved to, `what` is `"oids"` or `"effectIds"`, `range` the
   serials `[low, high]` of the home's key, `low` ≤ `high`, and `number` the reservation's number
-  among the home's of that kind, from 1 (the first, which the header's `oids` and `effectIds`
-  repeat), as a `rangeReservation` entry numbers it.
-- A reservation made before the run's first other event has `time` 0 and comes first in `seq`.
+  among the home's of that kind, 2 or more (the first is the header's `oids` and `effectIds`), as
+  a `rangeReservation` entry numbers it. One event per range: the authority answering a number it
+  already reserved again (a lost answer, a second leader asking) writes none.
 - A `rangeReservation` entry names a range a `reservation` event with a smaller `seq` reserved to
   its home under the same number; a home's log need not hold every range reserved to it.
 
@@ -446,9 +447,9 @@ home's key. The key does not make an OID an object of that home: an OID is of th
 range holds it, by the header's first reservations and the `rangeReservation` entries (§1.1.2,
 the range reservation record resolves an OID to its home), and an OID that no range holds is of
 no home (§1.2 rule 5, L440 to L443; ADR-T01 finding 10). A reader resolves an OID to its home by
-those ranges; the port routes by them since its slice 5m. From version 6 the ranges are those of
-the `reservation` events, which the header's first reservations and the `rangeReservation`
-entries repeat: an OID is of the home a reservation with a smaller `seq` than the reply that
+those ranges; the port routes by them since its slice 5m. From version 6 the ranges are the header's
+first reservations and those of the `reservation` events, which the `rangeReservation` entries
+repeat: an OID is of the home a reservation with a smaller `seq` than the reply that
 records a decision about it reserved it to, whether or not that home's log holds the range (the
 authority's record decides, §1.2 rule 5 L440, 'Looked up at once', §7.2 L2262).
 
