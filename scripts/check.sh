@@ -12,11 +12,11 @@
 #      T, the test binaries through tools/test_binaries.py, as many at once as three quarters of
 #      the memory allow (tools/machine.py), then the doc tests; L, every clippy run and rustdoc,
 #      under nice; P, the Python checks, the tools' tests eight modules at once
-#      (tools/tool_tests.py), on the branch TESSERA the TESSERA tools' tests too; I, `lint corpus`,
-#      since slice WS-CC1 the Claude Code plugin's check
+#      (tools/tool_tests.py); I, `lint corpus`, since slice WS-CC1 the Claude Code plugin's check
 #      (tools/plugin_check.py, which needs the binary; ADR-035 H.5), on the branch TESSERA the
-#      plugin tessera's (tessera/tools/plugin_check.py, T36), and Conformance-LevelZero under the
-#      reference executor, deterministic per seed whatever runs beside them, then the
+#      plugin tessera's (tessera/tools/plugin_check.py, T36) and the TESSERA tools' tests, and
+#      Conformance-LevelZero under the reference executor, deterministic per seed whatever runs
+#      beside them, then the
 #      verifying binary built under nice into target/barrier-verify (slice WS-Z0's barrier-verify),
 #      since slice WS-RC1 with heap-verify as well (ADR-034 E.4), since slice WS-FC4 with the
 #      frozen code region's verifier, frozen-verify (ADR-033 G.8, H.3); since slice WS-K85 F, the
@@ -479,10 +479,6 @@ lane_p() {
     step "conformance tools tests (tools/tool_tests.py: tools/tests module by module, eight at once)"
     python3 -B tools/tool_tests.py --jobs 8
 
-    # The branch TESSERA: its tools' tests (tessera/tools/tests), the plugin check's among them.
-    step "the TESSERA tools' tests (tessera/tools/tests)"
-    python3 -B -m unittest discover -s tessera/tools/tests
-
     step "lane P done"
 }
 
@@ -505,6 +501,11 @@ lane_i() {
     # in the project's image (built over this binary into a scratch directory).
     step "the TESSERA plugin (tessera/tools/plugin_check.py, T36)"
     python3 -B tessera/tools/plugin_check.py --manytalk ./target/debug/manytalk
+
+    # Its tools' tests (tessera/tools/tests), the plugin check's among them: here, beside the check
+    # they test, since lane P runs only tools/tests, module by module (WS-K85's test_tool_tests).
+    step "the TESSERA tools' tests (tessera/tools/tests)"
+    python3 -B -m unittest discover -s tessera/tools/tests
 
     step "Conformance-LevelZero under --level0, the reference executor (ADR-022 K.5)"
     ./target/debug/manytalk test --image "$image" --level0 --filter Conformance-LevelZero
