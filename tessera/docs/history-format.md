@@ -120,8 +120,8 @@ histories version 5 could not decide, tessera/ROADMAP.md 'Left open by TM5'):
 - **`shop-2` gains the request `republish: x`** (below), `publishDeeplyImmutable` sent to `x`.
 - `"version": 6`. Everything else is version 5's.
 
-Since slice tessera-checker-gaps every history the port writes is of version 6 (below, 'How the
-histories are made'); until then of version 5.
+Since slice tessera-checker-gaps every history a simulated run writes is of version 6, and a
+node's caller across processes still writes version 5 (below, 'How the histories are made').
 
 **In every version** the header's `operations` names one of the operation specifications below,
 `stock-1`, `shop-1` or (from version 2) `shop-2`, and `initial` is that specification's starting
@@ -398,7 +398,9 @@ compaction loses none.
 - `rangeReservation` (RSV, §1.1.1): `{"kind": "oids" | "effectIds", "number": n, "range": [low,
   high]}`, a further range the identity authority reserved to the home, by serial, `low` ≤ `high`.
   The ranges of a kind are numbered 2, 3, … in order, the header's being 1; an entry that names a
-  number already held again names the same range, and changes nothing.
+  number already held again names the same range, and changes nothing. In version 6 each names a
+  range a `reservation` event reserved earlier; the events may run ahead of the log (a range the
+  authority reserved that the home has not yet taken), never the reverse.
 
 `record` by `type`, from version 3 on:
 - `placementControl`: `{"control": "homeCreate", "root", "published"}`, the home's creation
@@ -451,7 +453,9 @@ those ranges; the port routes by them since its slice 5m. From version 6 the ran
 first reservations and those of the `reservation` events, which the `rangeReservation` entries
 repeat: an OID is of the home a reservation with a smaller `seq` than the reply that
 records a decision about it reserved it to, whether or not that home's log holds the range (the
-authority's record decides, §1.2 rule 5 L440, 'Looked up at once', §7.2 L2262).
+authority's record decides, §1.2 rule 5 L440, 'Looked up at once', §7.2 L2262). The reply that
+records a decision is the first `reply` that answers the key committed or rejected; where no
+caller saw one, the completion entry that records it.
 
 ## Several groups (version 4)
 
@@ -586,15 +590,15 @@ operation of `shop-1` is one of `shop-2`, with the same results.
   where it was staged deeply immutable, `false` where staged mutable; for `x` of another home that
   the request declares for neither reading nor testing, `UndeclaredRead` (reason 9); for nothing
   published under the OID, `NotYetPublished` or `ObjectGone`.
-- **`republish: x`** (request; version 6): sends `publishDeeplyImmutable` to `x` and answers
-  what it answers (§1.1.3, 'No in-place conversion', L311 to L312; L329; L352). `x` deeply
-  immutable, of the home or staged so: `x` unchanged, and the turn commits, publishing nothing.
-  `x` a published mutable object, of the home or of another home declared for reading or for
-  testing: `ImmutabilityViolation` (reason 4) naming `x`, in every home (L312: not
+- **`republish: x`** (a request, never a query; version 6): sends `publishDeeplyImmutable` to `x`
+  and answers what it answers (§1.1.3, 'No in-place conversion', L311 to L312; L329; L352). `x`
+  deeply immutable, of the home or staged so: `x` unchanged, and the turn commits, publishing
+  nothing. `x` a published mutable object, of the home or of another home declared for reading or
+  for testing: `ImmutabilityViolation` (reason 4) naming `x`, in every home (L312: not
   `CrossHomeTransaction`). `x` of another home declared for neither: `UndeclaredRead` (reason 9).
-  Nothing published under `x`'s OID: `NotYetPublished` or `ObjectGone` (reasons 10, 11) naming
-  it, as for `isImmutable:` (§7.2 L2208): for another home's, at the revision of the observation
-  the attempt's request made; for the turn's own home, decided from its state.
+  Nothing published under `x`'s OID: `NotYetPublished` or `ObjectGone` (reasons 10, 11) naming it,
+  as for `isImmutable:` (§7.2 L2208): for another home's, at the revision of the observation the
+  attempt's request made; for the turn's own home, decided from its state.
 - **`countAt: shop of: label`** (request): `shop`'s count of `label`, `shop` another home's root,
   a mutable object: `UndeclaredRead` (reason 9) where undeclared, `CrossHomeTransaction`
   (reason 3) where declared.
