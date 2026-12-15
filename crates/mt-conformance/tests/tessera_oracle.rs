@@ -10,8 +10,10 @@
 //! tessera-checker-v3) for what version 3, several homes in one group (§1.1.2), lets it check,
 //! its observations of publication (§2.3) among it from TM5's slice 5e1 and from slice 5e2 the
 //! rejections at another home that rest on them (§1.2 rule 5), (`*-v4-*`, slice 5j) for several
-//! groups and `shop-2`, and (`*-v5-*`, slice tessera-oracle-v5) for version 5's dependency set
-//! (TESSERA v1.6 §1.3 L567, §2.1 L905); each test asserts that
+//! groups and `shop-2`, (`*-v5-*`, slice tessera-oracle-v5) for version 5's dependency set
+//! (TESSERA v1.6 §1.3 L567, §2.1 L905), and (`*-v6-*`, slice tessera-checker-gaps) for version
+//! 6's reservations as events (§1.1.1, §1.1.2, §1.2 rule 5) and `shop-2`'s `republish:`
+//! (§1.1.3); each test asserts that
 //! the oracle accepts it, or rejects it naming the check and the event
 //! (`seq`) the case states, and for an `m-*` history that the reader refuses it naming its line.
 //! `generate.py` beside them writes them (receipts need edition 16's encoding). `gate/` holds
@@ -193,6 +195,20 @@ accept! {
     // reasons 5, 10 and 11 is R7's array, the reference written as one, in a rejection and in a
     // query failure alike.
     v5_unpublished_details: "a-v5-unpublished-details.jsonl",
+    // Version 6 (slice tessera-checker-gaps; the format's 'OIDs and reservations'): an OID of a
+    // range only the identity authority's event reserves to home 3, its log never holding it,
+    // NotYetPublished naming home 3 (TESSERA v1.6 §1.2 rule 5, §7.2 L2262 'Looked up at once');
+    // a later range the log takes, passing one over; a range reserved while two attempts stage,
+    // named for home 3 by one and for the turn's own home by the other ('The lookup', 'The
+    // decision'); a_v4_two_groups written as version 6, its first ranges the header's.
+    v6_unpublished_reserved_elsewhere: "a-v6-unpublished-reserved-elsewhere.jsonl",
+    v6_reserved_during_the_attempt: "a-v6-reserved-during-the-attempt.jsonl",
+    v6_two_groups: "a-v6-two-groups.jsonl",
+    // shop-2's republish: (version 6; §1.1.3 'No in-place conversion', L311-L312, L329; §7.2
+    // L2208, L2349-L2352): a deeply immutable object of either home answered unchanged, a
+    // published mutable one ImmutabilityViolation in every home, undeclared UndeclaredRead, and
+    // NotYetPublished at the other home and at the turn's own.
+    v6_shop_2_republish: "a-v6-shop-2-republish.jsonl",
 }
 
 reject! {
@@ -394,6 +410,29 @@ reject! {
     // Edition 16 R7: a query failure NotYetPublished whose detail is the reference alone.
     v5_query_failure_detail_a_reference:
         "r-v5-query-failure-detail-a-reference.jsonl" => Unexplained at 8,
+    // Version 6, the format's 'OIDs and reservations' (TESSERA v1.6 §1.2 rule 5, §1.1.2): an OID
+    // no event reserves named for home 3; one whose range is reserved after the reply recording
+    // the decision; the turn's own home named for an OID of home 3's range reserved, by an event
+    // alone, before the request.
+    v6_unpublished_unreserved: "r-v6-unpublished-unreserved.jsonl" => Range at 7,
+    v6_reserved_after_the_reply: "r-v6-reserved-after-the-reply.jsonl" => Range at 7,
+    v6_own_home_for_reserved_range: "r-v6-own-home-for-reserved-range.jsonl" => Range at 7,
+    // Version 6, the format's 'Events', §1.1.1: a rangeReservation before the event reserving its
+    // range; a further reservation numbered out of order, one overlapping the header's first,
+    // and one range given two events.
+    v6_range_reservation_without_event:
+        "r-v6-range-reservation-without-event.jsonl" => Reservation at 5,
+    v6_reservation_out_of_order: "r-v6-reservation-out-of-order.jsonl" => Reservation at 5,
+    v6_reservation_overlaps: "r-v6-reservation-overlaps.jsonl" => Reservation at 5,
+    v6_reservation_given_twice: "r-v6-reservation-given-twice.jsonl" => Reservation at 6,
+    // shop-2's republish: (version 6): a published mutable object answered unchanged (§1.1.3,
+    // it is 4); one of another home recorded CrossHomeTransaction (L312: it is 4, not 3); a
+    // deeply immutable one answered unchanged that publishes an object (it publishes nothing).
+    v6_shop_2_republish_mutable_committed:
+        "r-v6-shop-2-republish-mutable-committed.jsonl" => Outcome at 6,
+    v6_shop_2_republish_cross_home_recorded_3:
+        "r-v6-shop-2-republish-cross-home-recorded-3.jsonl" => Outcome at 6,
+    v6_shop_2_republish_publishes: "r-v6-shop-2-republish-publishes.jsonl" => Outcome at 9,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -422,6 +461,8 @@ malformed! {
     v5_publication_as_strict_observation:
         "m-v5-publication-as-strict-observation.jsonl" at line 4,
     v5_completion_without_dependencies: "m-v5-completion-without-dependencies.jsonl" at line 5,
+    // Version 6's event reservation in a version 5 history.
+    v5_reservation_event: "m-v5-reservation-event.jsonl" at line 4,
 }
 
 /// Appendix A: a gate run scales `T_retire` to no less than 60 seconds; the header's finding names
@@ -859,7 +900,7 @@ fn what_version_4_and_the_others_do_not_know_names_its_line() {
 /// carry `dependencies`, each an OID and a version of 16 bytes (`C`, edition 16 R0); an
 /// observation of publication is a `publicationObservation` whose record is version 3's. Version 4
 /// knows neither the entry type, nor `dependencies`, nor the refusal
-/// `LimitExceeded(dependencySet)`; no version is above 5.
+/// `LimitExceeded(dependencySet)`; no version is above 6.
 #[test]
 fn what_version_5_and_the_others_do_not_know_names_its_line() {
     use tessera_support::history::History;
@@ -901,7 +942,7 @@ fn what_version_5_and_the_others_do_not_know_names_its_line() {
         (at_top("\"voters\": 3"), 1),
         (at_top("\"operations\": \"stock-1\""), 1),
         (at_top("\"initial\": {\"count\": 0}"), 1),
-        (v5.replacen("\"version\": 5", "\"version\": 6", 1), 1),
+        (v5.replacen("\"version\": 5", "\"version\": 7", 1), 1),
         (
             format!("{}}}", &v5[..v5.find(", \"groups\"").expect("groups")]),
             1,
@@ -981,6 +1022,59 @@ fn what_version_5_and_the_others_do_not_know_names_its_line() {
         without_deps.replacen("\"group\": 1", "\"group\": 2", 1)
     ))
     .unwrap_or_else(|e| panic!("a completion of version 4 without dependencies: {e}"));
+}
+
+/// The reader (slice tessera-checker-gaps): version 6 is version 5 with the event `reservation`,
+/// `{"home", "what": "oids" | "effectIds", "number", "range": [low, high]}`, a further range, its
+/// number 2 or more (the first is the header's) and `low` ≤ `high` (the format's 'Events');
+/// version 5 knows no such event, and every version 5 history reads as before.
+#[test]
+fn what_version_6_and_the_others_do_not_know_names_its_line() {
+    use tessera_support::history::{Body, History};
+    let text = std::fs::read_to_string(fixture("a-v6-unpublished-reserved-elsewhere.jsonl"))
+        .expect("a fixture");
+    let v6 = text.lines().next().expect("a header");
+    let v5 = v6.replacen("\"version\": 6", "\"version\": 5", 1);
+    let event = |fields: &str| {
+        format!("{{\"seq\": 1, \"time\": 0, \"kind\": \"reservation\", \"home\": 2{fields}}}")
+    };
+    let good = event(", \"what\": \"oids\", \"number\": 2, \"range\": [1048577, 2097152]");
+    let with = |what: &str, number: u64, range: &str| {
+        event(&format!(
+            ", \"what\": \"{what}\", \"number\": {number}, \"range\": {range}"
+        ))
+    };
+    let cases = [
+        (format!("{v5}\n{good}\n"), 2),
+        (format!("{v6}\n{}\n", with("blocks", 2, "[1, 2]")), 2),
+        (format!("{v6}\n{}\n", with("oids", 1, "[1, 1048576]")), 2),
+        (format!("{v6}\n{}\n", with("effectIds", 0, "[1, 2]")), 2),
+        (format!("{v6}\n{}\n", with("oids", 2, "[5, 4]")), 2),
+        (format!("{v6}\n{}\n", with("oids", 2, "[]")), 2),
+        (
+            format!("{v6}\n{}\n", event(", \"what\": \"oids\", \"number\": 2")),
+            2,
+        ),
+        (
+            format!("{v6}\n{}\n", good.replacen(", \"home\": 2", "", 1)),
+            2,
+        ),
+        (v6.replacen("\"version\": 6", "\"version\": 7", 1), 1),
+    ];
+    for (text, line) in cases {
+        let err = History::parse(&text).expect_err(&text);
+        assert_eq!(err.line, line, "{err}");
+    }
+    let h = History::parse(&format!("{v6}\n{good}\n")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(
+        h.events[0].body,
+        Body::Reservation {
+            home: 2,
+            number: 2,
+            range: (1_048_577, 2_097_152),
+            ..
+        }
+    ));
 }
 
 /// A version 5 history of one shop-1 home: its creation, a price list of `listed` objects, a
@@ -1154,7 +1248,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 175, "the fixtures generate.py writes");
+    assert_eq!(n, 190, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

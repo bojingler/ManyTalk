@@ -33,6 +33,11 @@
 //! the recorded `NotYetPublished` or `ObjectGone` that names the object as that claim and decides
 //! it from the home's log, and otherwise requires the publication in the log, before the turn's
 //! entry where the two homes share a group.
+//!
+//! **`republish:`** (version 6) sends `publishDeeplyImmutable` to an object, which needs its flag
+//! and nothing else (§1.1.3 'No in-place conversion', 'The same in every home'): it is decided as
+//! the flag test is, the receiver answered unchanged where it is deeply immutable and
+//! `ImmutabilityViolation` where it is published mutable, in the home and in another alike.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -41,8 +46,8 @@ use super::super::history::{
     Binding, Body, Declared, DeclaredKind, Entry, History, Key, Oid, Outcome, Query, Record, Value,
 };
 use super::{
-    Check, HomeFacts, Oracle, QueryOutcome, RequestOutcome, Sent, State, covered, describe,
-    home_of, ids_of,
+    Check, HomeFacts, Oracle, QueryOutcome, RequestOutcome, Reserved, Sent, State, covered,
+    describe, home_of, ids_of,
 };
 
 /// An object of a publication's graph: its home, the revision of the transition that published
@@ -191,14 +196,16 @@ pub(super) fn may_publish(selector: &str) -> bool {
 }
 
 /// The `shop-2` requests that allocate nothing (§1.1.1, §2.5: never refused with
-/// `AllocationExhausted`): its reads and flag tests, which store nothing. Whether a store into
-/// `kept` or a label allocates, the format leaves open.
+/// `AllocationExhausted`): its reads and flag tests, which store nothing, and version 6's
+/// `republish:`, which publishes nothing (§1.1.3: it answers its receiver unchanged or aborts).
+/// Whether a store into `kept` or a label allocates, the format leaves open.
 pub(super) const ALLOCATE_NOTHING: &[&str] = &[
     "labelOf:",
     "sumOfLabelsIn:",
     "firstOf:",
     "sumAlong:",
     "isImmutable:",
+    "republish:",
     "countAt:of:",
     "testIfMarked:",
     "labelOfKept",
@@ -246,6 +253,12 @@ pub(super) struct World {
     /// The group's deliveries of keyed requests, to every home, in order of invocation
     /// ([`Sent`]: TESSERA v1.6 §2.3 L948, what arrived before what on one channel).
     pub sent: Vec<Sent>,
+    /// Version 6: the ranges of OIDs that the identity authority reserved to each home, a listed
+    /// home's first the header's, and the further ones, of a listed home or not, as the history's
+    /// `reservation` events show them, each with its event's `seq` (the format's 'OIDs and
+    /// reservations': from version 6 they resolve an OID to its home, whether or not that home's
+    /// log holds the range); `None` before version 6, where a home's [`HomeFacts::ranges`] do.
+    pub authority: Option<BTreeMap<u64, Vec<Reserved>>>,
 }
 
 impl World {
@@ -1009,6 +1022,33 @@ impl<'h> Oracle<'h> {
         Ok(Done::Graph { keep_root: false })
     }
 
+    /// `republish: x` (version 6): `publishDeeplyImmutable` sent to `x`, which answers what the
+    /// primitive answers (§1.1.3 'No in-place conversion', L311 to L312; L329; §1.1.4 L352). It
+    /// needs `x`'s flag and reads none of its state, so it is decided as the flag test is
+    /// ([`Mode::Test`]; §1.2 rule 2: a turn tests the object it sends `publishDeeplyImmutable`
+    /// to): `x` deeply immutable, of the home or staged so under either kind of declaration, is
+    /// answered unchanged and the turn commits, publishing nothing; `x` published mutable, of the
+    /// home or of another home declared for reading or for testing, `ImmutabilityViolation` (4)
+    /// naming `x` in every home (L312: not `CrossHomeTransaction`); of another home declared for
+    /// neither, `UndeclaredRead` (9); nothing published under `x`'s OID, `NotYetPublished` or
+    /// `ObjectGone` (10, 11) as the flag test gives them (§7.2 L2208). The format defines it as a
+    /// request alone: as a query (§1.1.3 'Context': the publishing primitives stop with
+    /// `MutationRequiresRequest` outside a turn, while §1.1.4 has a query that tests a flag fail
+    /// as a turn would be rejected) it is refused as unsupported.
+    fn republish(&self, x: &Value, t: &Turn) -> Result<Done, Stop> {
+        if t.query {
+            return Err(Stop::Unsupported(
+                "republish: as a query, which the format defines as a request alone".into(),
+            ));
+        }
+        let x = self.target(x)?;
+        if self.access(&x, Mode::Test, t)?.flag {
+            Ok(Done::Names(x))
+        } else {
+            Err(self.naming(4, &x))
+        }
+    }
+
     /// `relabel: x` (and `relabelKept`, as it does to the kept shelf): reads `x`'s contents and
     /// stores `"relabelled"` into its label, both sends to `x` (§1.1.4; the format): the read
     /// decides an object of another home (3, 9, 10, 11), the store a deeply immutable one (4, or a
@@ -1103,6 +1143,8 @@ impl<'h> Oracle<'h> {
             ("isImmutable:", [x]) => Ok(Done::Value(bool_of(
                 self.access(&self.target(x)?, Mode::Test, t)?.flag,
             ))),
+            // Version 6 adds it to shop-2 (the format's 'What version 6 changes').
+            ("republish:", [x]) if self.h.header.version >= 6 => self.republish(x, t),
             ("countAt:of:", [shop, Value::Str(_)]) => {
                 let shop = self.target(shop)?;
                 self.access(&shop, Mode::Read, t)?;

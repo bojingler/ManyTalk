@@ -82,6 +82,17 @@
 //! specification reads or tests of the home's own. A refusal `LimitExceeded(dependencySet)` stands
 //! only at a home whose log publishes more objects than the bound.
 //!
+//! **What version 6 adds** (slice tessera-checker-gaps; the format's 'OIDs and reservations';
+//! TESSERA v1.6 §1.1.1, §1.1.2, §1.2 rule 5): the identity authority's further reservations as
+//! events ([`Authority`]), one per range, each home's numbered 2, 3, … per kind in order after the
+//! header's first, disjoint; a `rangeReservation` names the header's first or a range an earlier
+//! event reserved to its home under the same number, and the log may pass a number over. An OID
+//! is of the home whose first range or event's range holds it: a rejection naming another home
+//! needs a range of that home, the header's or one an event made before the reply that records
+//! the decision, whether or not its log holds the range; one naming the turn's own home needs an
+//! OID of no other home's range shown reserved before the key's first delivery. And `shop-2`'s
+//! `republish:`, `publishDeeplyImmutable` sent to an object ([`shop2`]).
+//!
 //! **Stale reads** (§2.3) stand outside every order: each answer is checked against the state at
 //! the revision it names, which the committed log holds, in the home's timeline and the run's one
 //! recovery lineage, no lower than a minimum position given and in its lineage and timeline. A
@@ -389,9 +400,38 @@ fn check_group(h: &History) -> Verdict {
             .collect(),
         ..World::default()
     };
+    // Version 6: the identity authority's reservations, by home and kind: each listed home's
+    // first, the header's, and those its events show.
+    let mut authority = Authority::default();
+    if hd.version >= 6 {
+        for (s, _, _) in &homes {
+            authority.first(s.home, s.oids, s.effect_ids);
+        }
+    }
     for ev in &h.events {
         let seq = ev.seq;
         match &ev.body {
+            Body::Reservation {
+                home,
+                kind,
+                number,
+                range,
+            } => {
+                if !listed.contains(home) {
+                    v.notes.push(Finding {
+                        check: Check::Reservation,
+                        seq: Some(seq),
+                        message: format!(
+                            "a reservation to home {home}, which the header's homes do not list \
+                             {listed:?}: it resolves the OIDs of its range to that home all the \
+                             same (§1.1.2)"
+                        ),
+                    });
+                }
+                for msg in authority.reserve(seq, *home, *kind, *number, *range) {
+                    reject(&mut v, Check::Reservation, seq, msg);
+                }
+            }
             Body::Invoke {
                 caller,
                 connection,
@@ -527,6 +567,11 @@ fn check_group(h: &History) -> Verdict {
                     continue;
                 };
                 events.push(ev.clone());
+                if hd.version >= 6 {
+                    for msg in authority.entry(seq, e) {
+                        reject(&mut v, Check::Reservation, seq, msg);
+                    }
+                }
                 let (oids, effects) = ids_of(e);
                 world.add(seq, e, &oids);
                 for (ids, first_by, what) in [
@@ -556,6 +601,9 @@ fn check_group(h: &History) -> Verdict {
             }
             Body::Dropped { .. } | Body::Fault => {}
         }
+    }
+    if hd.version >= 6 {
+        world.authority = Some(authority.oids());
     }
     let subs: Vec<(u64, Option<u64>, History)> = homes
         .iter()
@@ -798,8 +846,12 @@ struct Reserved {
     /// The `seq` of the home's first entry seen committed that holds the range (its
     /// `rangeReservation`) or allocates from it (a block): the authority had reserved it by then,
     /// since it "records it durably before the home that it names allocates from it" (§1.1.1),
-    /// and before the home's state holds it. `None` where no entry shows it.
+    /// and before the home's state holds it. `None` where no entry shows it. In version 6, of a
+    /// range a `reservation` event made, that event's `seq`, which shows it exactly.
     shown: Option<u64>,
+    /// Version 6: the `seq` of the identity authority's `reservation` event that made the range;
+    /// `None` for the header's first and before version 6.
+    event: Option<u64>,
 }
 
 impl HomeFacts {
@@ -811,6 +863,7 @@ impl HomeFacts {
                 lo: first.0,
                 hi: first.1,
                 shown: None,
+                event: None,
             }],
             ..HomeFacts::default()
         }
@@ -831,6 +884,7 @@ impl HomeFacts {
                     lo: *lo,
                     hi: *hi,
                     shown: Some(seq),
+                    event: None,
                 }),
             },
             Record::AllocationBlock {
@@ -886,16 +940,222 @@ fn home_of(oid: &Oid) -> u64 {
 /// "the range reservation record resolves any OID to its home". The format gives each home's
 /// ranges as serials of that home, so a range of home `H` holds the OIDs whose upper half is `H`
 /// and whose serial lies in it; an OID's bits alone do not name its home (the administrator's
-/// answer to the port's finding 10), its serial outside every range of `H` being in none.
+/// answer to the port's finding 10), its serial outside every range of `H` being in none. Before
+/// version 6 the ranges are those the history shows of a listed home (the header's first and its
+/// `rangeReservation`s); from version 6 the header's first and those of the identity authority's
+/// `reservation` events, whatever its home's log holds ([`range_before`]).
 fn range_of(w: &World, oid: &Oid) -> Option<(u64, Reserved)> {
+    range_before(w, oid, None)
+}
+
+/// [`range_of`], and in version 6 among the header's first reservations and those whose event
+/// comes before `before` where it is given: the format's 'OIDs and reservations', "an OID is of
+/// the home a reservation with a smaller `seq` than the reply that records a decision about it
+/// reserved it to". The header's first ranges carry no time and hold at every position, as in
+/// versions 3 to 5.
+fn range_before(w: &World, oid: &Oid, before: Option<u64>) -> Option<(u64, Reserved)> {
     let home = home_of(oid);
     let serial = oid.serial();
-    w.homes
-        .get(&home)?
-        .ranges
+    reserved_to(w, home)
         .iter()
+        .filter(|r| match (&w.authority, before) {
+            (Some(_), Some(b)) => r.number == 1 || r.event.is_some_and(|s| s < b),
+            _ => true,
+        })
         .find(|r| (r.lo..=r.hi).contains(&serial))
         .map(|r| (home, *r))
+}
+
+/// The ranges of OIDs reserved to `home` that the history shows: in version 6 the header's first
+/// and the identity authority's events, before it the home's header and log.
+fn reserved_to(w: &World, home: u64) -> &[Reserved] {
+    match &w.authority {
+        Some(a) => a.get(&home).map_or(&[], Vec::as_slice),
+        None => w.homes.get(&home).map_or(&[], |f| f.ranges.as_slice()),
+    }
+}
+
+/// Version 6 (slice tessera-checker-gaps): the identity authority's reservations, by home and
+/// kind, in order of number: a listed home's first (number 1) the header's, and the further ones
+/// as the history's `reservation` events show them, each with its event's `seq` (the format's
+/// 'Events', 'OIDs and reservations'; TESSERA v1.6 §1.1.1 'Reservations are monotone').
+/// [`check_group`] checks the events and the log's `rangeReservation` entries against them.
+#[derive(Default)]
+struct Authority {
+    by: HashMap<(u64, RangeKind), Vec<Reserved>>,
+}
+
+impl Authority {
+    /// A listed home's first reservations, number 1 of each kind, the header's `oids` and
+    /// `effectIds` (the format: "the first is the header's"). The time of their reservation is
+    /// shown, as in versions 3 to 5, by the home's first entry seen committed that allocates from
+    /// one ([`Authority::entry`]).
+    fn first(&mut self, home: u64, oids: (u64, u64), effect_ids: (u64, u64)) {
+        for (kind, (lo, hi)) in [(RangeKind::Oids, oids), (RangeKind::EffectIds, effect_ids)] {
+            self.by.entry((home, kind)).or_default().push(Reserved {
+                number: 1,
+                lo,
+                hi,
+                shown: None,
+                event: None,
+            });
+        }
+    }
+
+    /// The reservation of `home`'s kind `kind` numbered `number`, the header's or an event's.
+    fn numbered(&self, home: u64, kind: RangeKind, number: u64) -> Option<Reserved> {
+        self.by
+            .get(&(home, kind))?
+            .iter()
+            .find(|r| r.number == number)
+            .copied()
+    }
+
+    /// An event reserving `range` to `home` under `number`, 2 or more (the reader refuses 1), and
+    /// why it is wrong, if it is: a number the home holds already, the header's first or an
+    /// earlier event's (the format: "One event per range: the authority answering a number it
+    /// already reserved again ... writes none"; §1.1.1: a reservation is never withdrawn, shrunk,
+    /// moved or given out again); its number not the next of the home's of that kind (the
+    /// format: numbered "2 or more", "as a `rangeReservation` entry numbers it", 2, 3, … in
+    /// order); a range overlapping another of the home's key of that kind (§1.1.1: the authority
+    /// reserves disjoint ranges). A home the header does not list has no first known, so its
+    /// events are numbered from 2.
+    fn reserve(
+        &mut self,
+        seq: u64,
+        home: u64,
+        kind: RangeKind,
+        number: u64,
+        range: (u64, u64),
+    ) -> Vec<String> {
+        let name = kind_name(kind);
+        let held = self.by.entry((home, kind)).or_default();
+        let (lo, hi) = range;
+        let mut out = Vec::new();
+        if let Some(r) = held.iter().find(|r| r.number == number) {
+            let by = match r.event {
+                Some(at) => format!("the event at seq {at}"),
+                None => "the header".to_string(),
+            };
+            let moved = if (r.lo, r.hi) == range {
+                String::new()
+            } else {
+                format!(
+                    " as [{}, {}] (§1.1.1: a reservation is never withdrawn, shrunk, moved or \
+                     given out again)",
+                    r.lo, r.hi
+                )
+            };
+            out.push(format!(
+                "reservation {number} of {name} to home {home}, {range:?}, which {by} reserved \
+                 already{moved}: the format writes one event per range, none where the identity \
+                 authority answers a number it already reserved again"
+            ));
+            return out;
+        }
+        let last = held.iter().map(|r| r.number).max().unwrap_or(1);
+        if number != last + 1 {
+            out.push(format!(
+                "reservation {number} of {name} to home {home}, where the reservations before it \
+                 end at number {last}: a home's further reservations of a kind are numbered 2, \
+                 3, … in order, the header's first being 1 (the format's 'Events')"
+            ));
+            return out;
+        }
+        if let Some(r) = held.iter().find(|r| r.lo <= hi && lo <= r.hi) {
+            out.push(format!(
+                "reservation {number} of {name} to home {home}, {range:?}, overlaps its \
+                 reservation {}, [{}, {}]: the identity authority reserves disjoint ranges \
+                 (§1.1.1)",
+                r.number, r.lo, r.hi
+            ));
+            return out;
+        }
+        held.push(Reserved {
+            number,
+            lo,
+            hi,
+            shown: Some(seq),
+            event: Some(seq),
+        });
+        out
+    }
+
+    /// An entry of the log, seen committed at `seq`, against the reservations: why it is wrong, if
+    /// it is. A `rangeReservation` names a range that the header gives (number 1) or that an event
+    /// with a smaller `seq` reserved to its home under the same number (the format's 'Events'; a
+    /// home takes a range the authority has reserved to it, §1.1.1). An allocation block, or the
+    /// `rangeReservation` that names it, shows the header's first range of its home reserved by
+    /// its `seq`. That a block lies in ranges reserved before it follows: the home's oracle holds
+    /// every block inside the ranges its log took before it ([`Oracle::block_reserved`]), each of
+    /// which an event before it reserved.
+    fn entry(&mut self, seq: u64, e: &Entry) -> Vec<String> {
+        let mut out = Vec::new();
+        match &e.record {
+            Record::RangeReservation {
+                kind,
+                number,
+                range,
+            } => {
+                let name = kind_name(*kind);
+                match self.numbered(e.home, *kind, *number) {
+                    Some(r) if (r.lo, r.hi) == *range => self.show(seq, e.home, *kind, *range),
+                    Some(r) => out.push(format!(
+                        "a rangeReservation of home {} names reservation {number} of {name} as \
+                         {range:?}, which {} reserved as [{}, {}]: the entry names the range \
+                         reserved to its home under the same number (the format's 'Events'; \
+                         §1.1.1)",
+                        e.home,
+                        match r.event {
+                            Some(at) => format!("the identity authority's event at seq {at}"),
+                            None => "the header".to_string(),
+                        },
+                        r.lo,
+                        r.hi
+                    )),
+                    None => out.push(format!(
+                        "a rangeReservation of home {} names reservation {number} of {name}, \
+                         {range:?}, which no reservation event before it reserved to the home: a \
+                         home takes a range the identity authority has reserved to it, and the \
+                         entry names one that an event with a smaller seq reserved under the same \
+                         number (the format's 'Events'; §1.1.1)",
+                        e.home
+                    )),
+                }
+            }
+            Record::AllocationBlock {
+                serials, effects, ..
+            } => {
+                for (part, kind) in [(serials, RangeKind::Oids), (effects, RangeKind::EffectIds)] {
+                    if let Some(range) = *part {
+                        self.show(seq, e.home, kind, range);
+                    }
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// Marks each range of `home`'s kind `kind` overlapping `range`, whose reservation no entry
+    /// had shown yet, shown reserved by `seq` (§1.1.1: the authority records a reservation before
+    /// the home's state holds it and before the home allocates from it).
+    fn show(&mut self, seq: u64, home: u64, kind: RangeKind, (lo, hi): (u64, u64)) {
+        for r in self.by.entry((home, kind)).or_default() {
+            if r.lo <= hi && lo <= r.hi {
+                r.shown.get_or_insert(seq);
+            }
+        }
+    }
+
+    /// The ranges of OIDs by home, for [`World::authority`].
+    fn oids(&self) -> BTreeMap<u64, Vec<Reserved>> {
+        self.by
+            .iter()
+            .filter(|((_, kind), _)| *kind == RangeKind::Oids)
+            .map(|((home, _), v)| (*home, v.clone()))
+            .collect()
+    }
 }
 
 struct Completion {
@@ -1345,9 +1605,13 @@ struct Oracle<'h> {
     cuts: HashSet<u64>,
     /// The verified inclusions in qualifying manifests so far, in log order.
     inclusions: Vec<Inclusion>,
-    /// The home's reservations so far, by kind, in order of number from 1 (version 2).
+    /// The home's reservations so far, by kind, in the order its state took them (version 2),
+    /// with each one's number: 1, 2, … before version 6; in version 6 the identity authority's
+    /// numbers, of which the log need not hold every one (the format's 'Events').
     oid_ranges: Vec<(u64, u64)>,
     effect_ranges: Vec<(u64, u64)>,
+    oid_numbers: Vec<u64>,
+    effect_numbers: Vec<u64>,
     /// The revision from which the home's state holds each of `oid_ranges`: 0 for the header's,
     /// a `rangeReservation`'s own revision for the others (TESSERA v1.6 §1.2 rule 5 'The
     /// decision': "Where the home's applied state there holds a range that contains the OID").
@@ -1402,6 +1666,8 @@ impl<'h> Oracle<'h> {
             oid_ranges: h.header.profile.oids.into_iter().collect(),
             effect_ranges: h.header.profile.effect_ids.into_iter().collect(),
             oid_ranges_from: h.header.profile.oids.iter().map(|_| 0).collect(),
+            oid_numbers: h.header.profile.oids.iter().map(|_| 1).collect(),
+            effect_numbers: h.header.profile.effect_ids.iter().map(|_| 1).collect(),
             in_a_row: Vec::new(),
             status_obs: HashMap::new(),
             read_obs: HashMap::new(),
@@ -1533,7 +1799,9 @@ impl<'h> Oracle<'h> {
                     ),
                 },
                 Body::Entry(e) => self.log.push((ev.seq, e)),
-                Body::Dropped { .. } | Body::Fault => {}
+                // Version 6: the identity authority's reservations are the group's to check
+                // ([`check_group`]); a home's history holds none.
+                Body::Dropped { .. } | Body::Fault | Body::Reservation { .. } => {}
             }
         }
         let mut wrong = Vec::new();
@@ -2414,7 +2682,9 @@ impl<'h> Oracle<'h> {
     /// A further range of the home's reservations (§1.1.1: reservations are monotone, disjoint,
     /// never withdrawn, moved or given out again). The format numbers them per kind from 2, the
     /// header's first range being 1; a repeat of a held number changes nothing and names the
-    /// same range.
+    /// same range. In version 6 the number is the identity authority's, whose event the group's
+    /// check matches ([`Authority::entry`]), and the log need not hold every range reserved to
+    /// the home (the format's 'Events'), so a number may be passed over.
     fn reservation(
         &mut self,
         seq: u64,
@@ -2424,21 +2694,22 @@ impl<'h> Oracle<'h> {
         range: (u64, u64),
     ) {
         let s = Some(seq);
-        let held = match kind {
-            RangeKind::Oids => &self.oid_ranges,
-            RangeKind::EffectIds => &self.effect_ranges,
+        let (held, numbers) = match kind {
+            RangeKind::Oids => (&self.oid_ranges, &self.oid_numbers),
+            RangeKind::EffectIds => (&self.effect_ranges, &self.effect_numbers),
         };
         let n = held.len() as u64;
         let name = kind_name(kind);
-        let finding = if (1..=n).contains(&number) {
-            let existing = held[(number - 1) as usize];
+        let in_order = self.h.header.version < 6;
+        let finding = if let Some(i) = numbers.iter().position(|&m| m == number) {
+            let existing = held[i];
             (existing != range).then(|| {
                 format!(
                     "reservation {number} of {name} as {range:?}, held as {existing:?}: a reservation is never withdrawn, \
                      shrunk, moved or given out again (§1.1.1)"
                 )
             })
-        } else if number == n + 1 {
+        } else if number == n + 1 || !in_order {
             let overlapping = held
                 .iter()
                 .position(|&(lo, hi)| range.0 <= hi && lo <= range.1);
@@ -2446,16 +2717,19 @@ impl<'h> Oracle<'h> {
                 Some(m) => Some(format!(
                     "reservation {number} of {name}, {range:?}, overlaps reservation {}, {:?}: the identity authority \
                      reserves disjoint ranges (§1.1.1)",
-                    m + 1,
-                    held[m]
+                    numbers[m], held[m]
                 )),
                 None => {
                     match kind {
                         RangeKind::Oids => {
                             self.oid_ranges.push(range);
+                            self.oid_numbers.push(number);
                             self.oid_ranges_from.push(revision);
                         }
-                        RangeKind::EffectIds => self.effect_ranges.push(range),
+                        RangeKind::EffectIds => {
+                            self.effect_ranges.push(range);
+                            self.effect_numbers.push(number);
+                        }
                     }
                     None
                 }
@@ -2997,9 +3271,13 @@ impl<'h> Oracle<'h> {
                 before,
                 State::Shop2 { kept, .. } if !matches!(kept, Kept::Nil | Kept::Unknown)
             );
+            // Version 6's republish: sends publishDeeplyImmutable to `x`, which tests its flag
+            // (§1.2 rule 2: a turn "tests the object when it ... sends publishDeeplyImmutable to
+            // it").
             if shelf && X_READS.contains(&selector) {
                 required.push((*oid, "reads"));
-            } else if selector == "isImmutable:" || (selector == "testIfMarked:" && something_kept)
+            } else if matches!(selector, "isImmutable:" | "republish:")
+                || (selector == "testIfMarked:" && something_kept)
             {
                 required.push((*oid, "tests the flag of"));
             }
@@ -3575,7 +3853,9 @@ impl<'h> Oracle<'h> {
     /// invoked (`start`), as an entry of that home seen committed before then shows: its
     /// `rangeReservation`, or a block from it (§1.1.1: the authority records a reservation
     /// before the home allocates from it, and a reservation is never withdrawn). A range that no
-    /// entry shows so early may have been reserved after the lookup, and is not judged.
+    /// entry shows so early may have been reserved after the lookup, and is not judged. In
+    /// version 6 the identity authority's `reservation` event shows when it was reserved, whether
+    /// or not that home's log holds the range.
     fn own_range_error(
         &self,
         oid: Oid,
@@ -3586,18 +3866,26 @@ impl<'h> Oracle<'h> {
             return None;
         }
         let here = self.h.header.home;
-        let (home, range) = range_of(self.facts?, &oid)?;
+        let w = self.facts?;
+        let (home, range) = range_of(w, &oid)?;
         let (shown, start) = (range.shown?, start?);
         if home == here || shown >= start {
             return None;
         }
+        let evidence = if range.event.is_some() {
+            format!("its reservation event is at seq {shown}")
+        } else {
+            format!(
+                "home {home}'s entry seen committed at seq {shown} holds that range or allocates \
+                 from it (§1.1.1)"
+            )
+        };
         Some((
             Check::Range,
             format!(
                 "it names the turn's own home {here} for OID {oid}, of range {} [{}, {}] of home \
                  {home}, which the identity authority had reserved before the key's first \
-                 delivery that could run it was invoked (seq {start}): home {home}'s entry seen \
-                 committed at seq {shown} holds that range or allocates from it (§1.1.1). The \
+                 delivery that could run it was invoked (seq {start}): {evidence}. The \
                  leader finds the OID's home from the range reservation record or a lookup made \
                  after the attempt's staging began, so the rejection names home {home} and rests \
                  on its observation of publication; only an OID in no range reserved to any home \
@@ -3677,6 +3965,7 @@ impl<'h> Oracle<'h> {
         let start = self.first_runnable_invocation(key, binding);
         let declared = binding.declared.as_deref().unwrap_or(&[]);
         let what = format!("the completion of key {key} at seq {seq}");
+        let decided = Some(self.decision_seen(key, seq));
         let found = self.foreign_claim(
             x,
             reason,
@@ -3685,11 +3974,29 @@ impl<'h> Oracle<'h> {
             declared,
             Some(e.index),
             start,
+            decided,
             &what,
         );
         for (check, at, msg) in found {
             self.reject(check, at.or(Some(seq)), msg);
         }
+    }
+
+    /// Version 6: the `seq` of the reply that records the decision of `key`, completed at the
+    /// entry of `seq`: the first reply to a delivery of the key answered `Committed` or
+    /// `Rejected`, and where none was received, the completion's own entry, which also follows the
+    /// decision (the format's 'OIDs and reservations': "an OID is of the home a reservation with a
+    /// smaller `seq` than the reply that records a decision about it reserved it to").
+    fn decision_seen(&self, key: &Key, seq: u64) -> u64 {
+        self.deliveries
+            .iter()
+            .filter(|d| d.key().is_some_and(|(k, _, _)| k == key))
+            .filter_map(|d| match &d.reply {
+                Some((s, Response::Committed { .. } | Response::Rejected { .. })) => Some(*s),
+                _ => None,
+            })
+            .min()
+            .unwrap_or(seq)
     }
 
     /// Why a `NotYetPublished` or `ObjectGone` (`reason`) for `x`, its detail naming another home
@@ -3706,7 +4013,9 @@ impl<'h> Oracle<'h> {
     /// names `B` "only where the OID lies in a range reserved to it"), the header's first or one
     /// that a `rangeReservation` of `B` shows wherever it stands in `B`'s log, since the identity
     /// authority records a reservation before `B`'s state holds it, and may have before the
-    /// lookup that named `B` (§1.1.1); `B`'s
+    /// lookup that named `B` (§1.1.1), and in version 6 one that a `reservation` event made
+    /// before `decided`, the reply that records the decision (the format's 'OIDs and
+    /// reservations': the lookup that names `B` is answered before the evaluation); `B`'s
     /// entry at revision `p` is an observation of publication, committed before the turn's entry
     /// (at `index`) where the two homes share a group's log, and seen committed after a delivery
     /// that could have run the key was invoked (at `start`: its request is sent after the
@@ -3724,6 +4033,7 @@ impl<'h> Oracle<'h> {
         declared: &[Declared],
         index: Option<u64>,
         start: Option<u64>,
+        decided: Option<u64>,
         what: &str,
     ) -> Vec<(Check, Option<u64>, String)> {
         let mut out = Vec::new();
@@ -3776,16 +4086,38 @@ impl<'h> Oracle<'h> {
             out.push((Check::Unsupported, None, msg));
             return out;
         };
-        if range_of(w, &x).is_none_or(|(of, _)| of != home) {
-            let ranges: Vec<String> = there
-                .ranges
+        if range_before(w, &x, decided).is_none_or(|(of, _)| of != home) {
+            let ranges: Vec<String> = reserved_to(w, home)
                 .iter()
                 .map(|r| format!("{} [{}, {}]", r.number, r.lo, r.hi))
                 .collect();
+            // Version 6: reserved to `B`, but by an event after the decision's reply.
+            if let (Some(d), Some(_)) = (decided, &w.authority)
+                && let Some((of, r)) = range_of(w, &x)
+                && of == home
+                && let Some(at) = r.event
+            {
+                let msg = format!(
+                    "{what}: {name} names home {home} for OID {x}, of its reservation {} [{}, {}], \
+                     which the identity authority's event at seq {} made after the reply that \
+                     records the decision (seq {d}): an OID is of the home that a reservation with \
+                     a smaller seq than that reply reserved it to (the format's 'OIDs and \
+                     reservations'), and the lookup that names a home is answered before the \
+                     evaluation that uses it (§1.2 rule 5 'The lookup', 'Looked up at once')",
+                    r.number, r.lo, r.hi, at
+                );
+                out.push((Check::Range, None, msg));
+                return out;
+            }
+            let shown = if w.authority.is_some() {
+                "the header's first and the identity authority's reservation events"
+            } else {
+                "the header's first and its rangeReservations"
+            };
             let msg = format!(
                 "{what}: {name} names home {home} for OID {x} (upper half {}, serial {}), which \
-                 lies in no range reserved to that home that the history shows ({}; the header's \
-                 first and its rangeReservations, as serials of home {home}): the rejection names \
+                 lies in no range reserved to that home that the history shows ({}; {shown}, as \
+                 serials of home {home}): the rejection names \
                  the home whose reserved range holds the OID, which the range reservation record \
                  resolves, and an OID in no range reserved to any home is decided as \
                  NotYetPublished naming the turn's own home (TESSERA v1.6 §1.1.2; §1.2 rule 5 'An \
@@ -4186,7 +4518,7 @@ impl<'h> Oracle<'h> {
                         };
                         let p: Vec<u64> = all
                             .into_iter()
-                            .filter(|p| self.query_fails_so(&q, *p, &resp, false, Some(invoke)))
+                            .filter(|p| self.query_fails_so(&q, *p, &resp, false, Some(invoke), s))
                             .collect();
                         if p.is_empty() {
                             // What makes a failure naming another home wrong, where it is so
@@ -4204,6 +4536,7 @@ impl<'h> Oracle<'h> {
                                             declared,
                                             None,
                                             None,
+                                            s,
                                             "the query's failure",
                                         )
                                     })
@@ -4628,7 +4961,7 @@ impl<'h> Oracle<'h> {
         }
         let low = self.base.max(minimum.map_or(0, |m| m.revision));
         let fails = self.last_revision().is_some_and(|last| {
-            (low..=last).any(|r| self.query_fails_so(q, r + 1, resp, true, None))
+            (low..=last).any(|r| self.query_fails_so(q, r + 1, resp, true, None, None))
         });
         if !fails {
             let msg = format!(
@@ -4642,7 +4975,9 @@ impl<'h> Oracle<'h> {
     }
 
     /// Whether the query fails as `resp` says at the `NoOp` of revision `p` (or a stale read at
-    /// the revision before it); `start`, the query's invocation, for a failure naming the home.
+    /// the revision before it); `start`, the query's invocation, for a failure naming the home;
+    /// `decided`, its reply, for one naming another home (version 6: the reservations before it
+    /// resolve the OID, [`Self::foreign_claim`]).
     fn query_fails_so(
         &self,
         q: &Query,
@@ -4650,6 +4985,7 @@ impl<'h> Oracle<'h> {
         resp: &Response,
         stale: bool,
         start: Option<u64>,
+        decided: Option<u64>,
     ) -> bool {
         let claim = match resp {
             Response::QueryFailed { reason, detail } if !stale => self.claim_any(*reason, detail),
@@ -4680,6 +5016,7 @@ impl<'h> Oracle<'h> {
                                 declared,
                                 index,
                                 None,
+                                decided,
                                 "the query's failure",
                             )
                             .is_empty()

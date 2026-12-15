@@ -1802,7 +1802,9 @@ class Group:
     history: each group's log has its own index sequence and term, and each entry names its
     group. With `version` 5 (TM5's slice 5q), version 4's layout whatever the shape (a home
     opened without a group is of group 1), each completion's `dependencies` and the entry type
-    `publicationObservation`."""
+    `publicationObservation`. With `version` 6 (slice tessera-checker-gaps), version 5's and the
+    identity authority's further reservations (number 2 onward) as `reservation` events, a home's
+    first staying the header's."""
 
     def __init__(self, version=None):
         self.version = version
@@ -1821,12 +1823,34 @@ class Group:
         self.shared_revision = None
         # A change to the written header (a defect of a malformed history).
         self.edit = None
+        # Version 6: the further ranges the identity authority reserved, by (home, what), in
+        # order (number 2 onward; the first is the header's).
+        self.reserved: dict[tuple[int, str], list] = {}
+
+    def at_least(self, version: int) -> bool:
+        return self.version is not None and self.version >= version
 
     def home(self, n: int, operations: str = "stock-1", initial=None, group=None) -> Home:
-        if self.version == 5 and group is None:
+        if self.at_least(5) and group is None:
             group = 1
         self.homes[n] = Home(n, operations, initial, group)
         return self.homes[n]
+
+    def reserve(self, home: int, what: str, rng: list, number=None) -> int:
+        """Version 6: the identity authority reserves a further range `rng` (serials of the
+        home's key) to `home`, its number the next of the home's of that kind after the header's
+        first (2, 3, ...) unless `number` says otherwise (a defect); returns the event's seq."""
+        held = self.reserved.setdefault((home, what), [])
+        held.append(rng)
+        return self.ev(
+            {
+                "kind": "reservation",
+                "home": home,
+                "what": what,
+                "number": len(held) + 1 if number is None else number,
+                "range": rng,
+            }
+        )
 
     def version_of(self, x: str) -> str:
         """Version 5: the hex of the 16 bytes that stand for C(TCE(OBJ)) of `x`'s version now:
@@ -1995,7 +2019,7 @@ class Group:
             "changed": changed,
             "effects": effects,
         }
-        if self.version == 5:
+        if self.at_least(5):
             if deps is None:
                 read = self.reads_of(home, b) if reads is None else reads
                 deps = [self.dependency(x) for x in sorted(set(changed) | set(read))]
@@ -2042,7 +2066,7 @@ class Group:
         """An observation of publication of the home (OBP, §2.3 'Observations of publication'),
         which records its revision alone (§2.1); its answers are not in the log. Version 5 types
         it publicationObservation (TESSERA v1.6 L900)."""
-        type_ = "publicationObservation" if self.version == 5 else "strictObservation"
+        type_ = "publicationObservation" if self.at_least(5) else "strictObservation"
         return self.entry(home, type_, {"observation": "publication"})
 
     def noop(self, home: int) -> tuple[int, int]:
@@ -2124,7 +2148,7 @@ class Group:
         if groups:
             header = {
                 "format": "tessera-history",
-                "version": 5 if self.version == 5 else 4,
+                "version": self.version if self.at_least(5) else 4,
                 "timeline": TIMELINE,
                 "maxBatch": 1,
                 "profile": V3_PROFILE,
@@ -3994,6 +4018,222 @@ def m_v5_completion_without_dependencies(g: Group):
     seq = stock_request(g, 2, "r-1", "replenish:", [1], ("committed", 1, []))
     del g.events[seq - 1]["record"]["dependencies"]
     g.mark("line", seq + 1)
+
+
+# ----- slice tessera-checker-gaps: version 6, the identity authority's reservations as events ---
+
+
+def v6(g: Group):
+    """Makes `g` a version 6 history (slice tessera-checker-gaps): version 5's, with every further
+    range the identity authority reserves to a home (number 2 onward) as a `reservation` event."""
+    g.version = 6
+
+
+SECOND = [FIRST_RANGE_END + 1, 2 * FIRST_RANGE_END]
+THIRD = [2 * FIRST_RANGE_END + 1, 3 * FIRST_RANGE_END]
+# An OID of home 3's second range of OIDs.
+W3 = oid_at(3, FIRST_RANGE_END + 5000)
+
+
+def two_stocks(g: Group):
+    """Version 6, homes 2 and 3 of group 1, each stock-1, opened."""
+    v6(g)
+    g.home(2)
+    g.home(3)
+    g.open(2)
+    g.open(3)
+
+
+@fixture3
+def a_v6_unpublished_reserved_elsewhere(g: Group):
+    """TESSERA v1.6 §1.2 rule 5 'An OID that no home holds', 'Looked up at once' (§7.2 L2262),
+    §1.1.2: the identity authority reserves home 3 its second range of OIDs, which home 3's log
+    never holds; a sale at home 2 to W of that range, declared, is NotYetPublished naming home 3
+    on its observation of publication (version 5 could not decide it: W lay in no range its
+    history showed). The authority then reserves home 3 a third range, which home 3's log takes
+    (rangeReservation 3): a home's log need not hold every range reserved to it."""
+    two_stocks(g)
+    g.reserve(3, "oids", SECOND)
+    awaits(g, 2, 1, "b-1", *send_to(W3, "bob", 6, "order-w"), 10, 3)
+    g.reserve(3, "oids", THIRD)
+    g.entry(3, "rangeReservation", {"kind": "oids", "number": 3, "range": THIRD})
+
+
+@fixture3
+def a_v6_reserved_during_the_attempt(g: Group):
+    """TESSERA v1.6 §1.2 rule 5 'The lookup', 'The decision': two sales at home 2 to W, an OID of
+    no reserved range when both are invoked; the identity authority then reserves W's range to
+    home 3, before either is decided. One lookup found it (NotYetPublished naming home 3 on its
+    observation, the reservation before the reply), the other was answered before it
+    (NotYetPublished naming home 2 and the revision of its state): both are accepted, since the
+    history does not show when each lookup was answered."""
+    two_stocks(g)
+    k1, b1 = send_to(W3, "bob", 6, "order-w")
+    k2, b2 = send_to(W3, "carol", 7, "order-w2")
+    g.invoke(2, "bob", 1, "b-1", "request", k1, b1)
+    g.invoke(2, "carol", 2, "c-1", "request", k2, b2)
+    g.reserve(3, "oids", SECOND)
+    _, p = g.publication(3)
+    unpublished(g, 2, k1, b1, 10, 3, p)
+    unpublished(g, 2, k2, b2, 10, 2, g.homes[2].revision)
+    g.reply(1, "b-1", g.resp(2, k1))
+    g.reply(2, "c-1", g.resp(2, k2))
+
+
+@fixture3
+def a_v6_two_groups(g: Group):
+    """a_v4_two_groups written as version 6, no further range reserved: home 3's first range of
+    OIDs, the header's, holds X, which home 2's ObjectGone names."""
+    v6(g)
+    a_v4_two_groups(g)
+
+
+@fixture3
+def r_v6_unpublished_unreserved(g: Group):
+    """TESSERA v1.6 §1.2 rule 5 'The decision', §1.1.2: a_v6_unpublished_reserved_elsewhere's sale
+    with no reservation of W's range: NotYetPublished naming home 3 for an OID in no range
+    reserved to it (the accepted form names home 2)."""
+    two_stocks(g)
+    k, b = send_to(W3, "bob", 6, "order-w")
+    g.mark("reject", awaits(g, 2, 1, "b-1", k, b, 10, 3))
+
+
+@fixture3
+def r_v6_reserved_after_the_reply(g: Group):
+    """The format's 'OIDs and reservations' (version 6), §1.2 rule 5 'The lookup': NotYetPublished
+    naming home 3 for W, whose range the identity authority reserves to home 3 only after the
+    reply that records the decision: no lookup made before the decision could name home 3."""
+    two_stocks(g)
+    k, b = send_to(W3, "bob", 6, "order-w")
+    g.mark("reject", awaits(g, 2, 1, "b-1", k, b, 10, 3))
+    g.reserve(3, "oids", SECOND)
+
+
+@fixture3
+def r_v6_own_home_for_reserved_range(g: Group):
+    """TESSERA v1.6 §1.2 rule 5 'The fact', 'Looked up at once' (§7.2 L2262): the identity
+    authority reserves W's range to home 3, whose log never holds it; a sale at home 2 to W,
+    invoked after, is NotYetPublished naming home 2: the lookup, made after the attempt began,
+    finds W of home 3, so the rejection names home 3 on its observation."""
+    two_stocks(g)
+    g.reserve(3, "oids", SECOND)
+    k, b = send_to(W3, "bob", 6, "order-w")
+    g.mark("reject", at_own_home(g, 1, k, b))
+
+
+@fixture3
+def r_v6_range_reservation_without_event(g: Group):
+    """The format's 'Events' (version 6), §1.1.1: home 3's log takes its second range of OIDs
+    (rangeReservation 2) before the identity authority's event reserves it to the home."""
+    two_stocks(g)
+    g.mark("reject", reserve_second(g, 3)[0])
+    g.reserve(3, "oids", SECOND)
+
+
+@fixture3
+def r_v6_reservation_out_of_order(g: Group):
+    """The format's 'Events': the identity authority's first further reservation to home 3
+    numbered 3, where the header's first is number 1."""
+    two_stocks(g)
+    g.mark("reject", g.reserve(3, "oids", SECOND, number=3))
+
+
+@fixture3
+def r_v6_reservation_overlaps(g: Group):
+    """§1.1.1 (the identity authority reserves disjoint ranges): home 3's second range of OIDs
+    overlaps its first, the header's."""
+    two_stocks(g)
+    g.mark("reject", g.reserve(3, "oids", [FIRST_RANGE_END, 2 * FIRST_RANGE_END]))
+
+
+@fixture3
+def r_v6_reservation_given_twice(g: Group):
+    """The format's 'Events' ("One event per range: the authority answering a number it already
+    reserved again writes none"), §1.1.1: two events of home 3's second range of effect IDs."""
+    two_stocks(g)
+    rng = [(1 << 16) + 1, 1 << 17]
+    g.reserve(3, "effectIds", rng)
+    g.mark("reject", g.reserve(3, "effectIds", rng, number=2))
+
+
+@fixture3
+def a_v6_shop_2_republish(g: Group):
+    """shop-2's republish: (version 6), publishDeeplyImmutable sent to x (§1.1.3 'No in-place
+    conversion', 'The same in every home', L311-L312, L329; §1.1.4 L352; §7.2 L2349-L2352): home
+    3's catalogue, staged deeply immutable under a declaration for testing alone and for reading,
+    answered unchanged, committing and publishing nothing; home 3's root, a published mutable
+    object declared for testing alone and for reading, ImmutabilityViolation (not
+    CrossHomeTransaction), and undeclared UndeclaredRead, as is the undeclared catalogue; home 2's
+    own blob answered unchanged and its root ImmutabilityViolation; X of home 3, declared for
+    testing and never given out, NotYetPublished on home 3's observation of publication, and Y of
+    home 2's own block NotYetPublished naming home 2 and its state (§7.2 L2208)."""
+    v6(g)
+    two_shops(g)
+    cat, _, _ = catalogue(g, 3, "cat-1", 2, 1)
+    root2, root3 = g.homes[2].root, g.homes[3].root
+    s2(g, 2, "rep-1", "republish:", [ref(cat)], ok(ref(cat)), declares(cat, "test"), changed=[])
+    s2(g, 2, "rep-2", "republish:", [ref(cat)], ok(ref(cat)), declares(cat), changed=[])
+    s2(g, 2, "rep-3", "republish:", [ref(root3)], rej(4, root3), declares(root3, "test"))
+    s2(g, 2, "rep-4", "republish:", [ref(root3)], rej(4, root3), declares(root3))
+    s2(g, 2, "rep-5", "republish:", [ref(root3)], rej(9, root3))
+    s2(g, 2, "rep-6", "republish:", [ref(cat)], rej(9, cat))
+    blob = graph(g, 2, "blob-1", "publishBlob:", [2], 1)[0]
+    s2(g, 2, "rep-7", "republish:", [ref(blob)], ok(ref(blob)), changed=[])
+    s2(g, 2, "rep-8", "republish:", [ref(root2)], rej(4, root2))
+    x, y = oid_at(3, 900), oid_at(2, 900)
+    k, b = key("erin", 8, "rep-9"), binding3("republish:", [ref(x)], root2, declares(x, "test"))
+    g.invoke(2, "erin", 2, "rep-9", "request", k, b)
+    _, p = g.publication(3)
+    g.complete(2, k, b, ("rejected", 10, [ref(x), 3, p]))
+    g.reply(2, "rep-9", g.resp(2, k))
+    k, b = key("erin", 8, "rep-10"), binding3("republish:", [ref(y)], root2)
+    g.invoke(2, "erin", 2, "rep-10", "request", k, b)
+    g.complete(2, k, b, ("rejected", 10, [ref(y), 2, g.homes[2].revision]))
+    g.reply(2, "rep-10", g.resp(2, k))
+
+
+@fixture3
+def r_v6_shop_2_republish_mutable_committed(g: Group):
+    """§1.1.3 'No in-place conversion': republish: of home 2's own root, a published mutable
+    object, committed answering it; it is ImmutabilityViolation (4)."""
+    v6(g)
+    two_shops(g)
+    root2 = g.homes[2].root
+    g.mark("reject", s2(g, 2, "rep-1", "republish:", [ref(root2)], ok(ref(root2)), changed=[]))
+
+
+@fixture3
+def r_v6_shop_2_republish_cross_home_recorded_3(g: Group):
+    """§1.1.3 'The same in every home' (L312), §1.1.4 L352, §7.2 L2349-L2350: republish: of home
+    3's root, declared for reading and staged mutable, recorded CrossHomeTransaction (3); the
+    primitive is no send to its receiver for §1.1.4's table, and the turn is ImmutabilityViolation
+    (4)."""
+    v6(g)
+    two_shops(g)
+    root3 = g.homes[3].root
+    g.mark("reject", s2(g, 2, "rep-1", "republish:", [ref(root3)], rej(3, root3), declares(root3)))
+
+
+@fixture3
+def r_v6_shop_2_republish_publishes(g: Group):
+    """§1.1.3 'No in-place conversion' (the receiver answered unchanged), the format ('publishing
+    nothing'): republish: of home 3's catalogue, staged deeply immutable, committed answering it
+    and publishing an object of its own."""
+    v6(g)
+    two_shops(g)
+    cat, _, _ = catalogue(g, 3, "cat-1", 2, 1)
+    seq = s2(g, 2, "rep-1", "republish:", [ref(cat)], ok(ref(cat)), declares(cat, "test"),
+             published=alloc(g, 2, 1), changed=[])
+    g.mark("reject", seq)
+
+
+@fixture3
+def m_v5_reservation_event(g: Group):
+    """The reader: an event of kind reservation, which version 6 adds, in a version 5 history."""
+    v5(g)
+    g.home(2)
+    g.open(2)
+    g.mark("line", g.reserve(2, "oids", SECOND) + 1)
 
 
 def m_v2_invocation_home(h: Hist):

@@ -1,4 +1,4 @@
-# The history format of TESSERA's gate runs (version 5)
+# The history format of TESSERA's gate runs (version 6)
 
 The image's gate runs (milestone TM2 onward) write what happened in each run as a **history**, and
 a checker written apart from the implementation reads it (TESSERA §7.1: "a checker written
@@ -9,7 +9,7 @@ and this format, never from the Smalltalk.
 ## Versions
 
 The header's `version` names the version a history is written in. The checker reads versions 1
-to 5, and refuses in a history what its version does not know. A history keeps the meaning of its
+to 6, and refuses in a history what its version does not know. A history keeps the meaning of its
 version: nothing below changes a record, a response or a field of an earlier version.
 
 **What version 2 changes from version 1** (milestone TM4: retirement, session closure and
@@ -107,8 +107,21 @@ TESSERA v1.6 §1.3 L567, §2.1 L905; and slice 5o's entry type, L900):
   is a status lookup or a read.
 - Everything else is version 4's.
 
-Since slice 5q every history the port writes is of version 5 (below, 'How the histories are
-made').
+**What version 6 changes from version 5** (slice tessera-checker-gaps, 2026-12: the two
+histories version 5 could not decide, tessera/ROADMAP.md 'Left open by TM5'):
+
+- **The identity authority's further reservations are events**: `reservation` (below, 'Events'),
+  every range numbered 2 or later that the authority reserves to a home during the run; the
+  header's `oids` and `effectIds` stay a home's first (number 1). A home's OIDs and effect IDs are
+  those of the ranges reserved to it, whether or not its log holds them yet:
+  the authority's range reservation record is what resolves an OID to its home (§1.1.2, §1.2 rule
+  5, L440), and a home records a `rangeReservation` entry only for a range it takes. Below,
+  'OIDs and reservations'.
+- **`shop-2` gains the request `republish: x`** (below), `publishDeeplyImmutable` sent to `x`.
+- `"version": 6`. Everything else is version 5's.
+
+Since slice tessera-checker-gaps every history a simulated run writes is of version 6, and a
+node's caller across processes still writes version 5 (below, 'How the histories are made').
 
 **In every version** the header's `operations` names one of the operation specifications below,
 `stock-1`, `shop-1` or (from version 2) `shop-2`, and `initial` is that specification's starting
@@ -316,6 +329,21 @@ changes it finds (§2.1). A simulated case may name other faults it injects (the
 among others, `withhold`, `authority`, `suspend` and `damageCheckpoint`), with `node` a voter or
 `null`. A checker must not rely on these either.
 
+**`reservation`** (version 6): the identity authority reserved a range to a home (§1.1.1).
+
+```json
+{"seq": 12, "time": 4000, "kind": "reservation", "home": 2, "what": "oids", "number": 2,
+ "range": [10001, 20000]}
+```
+
+- `home` is the home the range is reserved to, `what` is `"oids"` or `"effectIds"`, `range` the
+  serials `[low, high]` of the home's key, `low` ≤ `high`, and `number` the reservation's number
+  among the home's of that kind, 2 or more (the first is the header's `oids` and `effectIds`), as
+  a `rangeReservation` entry numbers it. One event per range: the authority answering a number it
+  already reserved again (a lost answer, a second leader asking) writes none.
+- A `rangeReservation` entry names a range a `reservation` event with a smaller `seq` reserved to
+  its home under the same number; a home's log need not hold every range reserved to it.
+
 **`entry`**: an entry of the group's committed log, in log order, written once it is known to be
 committed. The log is evidence where §7.2 says the oracle decides from the committed prefix (an
 OID spent at a revision, §1.1.1, L2132; the revision a status names), for checking the stock and
@@ -370,7 +398,9 @@ compaction loses none.
 - `rangeReservation` (RSV, §1.1.1): `{"kind": "oids" | "effectIds", "number": n, "range": [low,
   high]}`, a further range the identity authority reserved to the home, by serial, `low` ≤ `high`.
   The ranges of a kind are numbered 2, 3, … in order, the header's being 1; an entry that names a
-  number already held again names the same range, and changes nothing.
+  number already held again names the same range, and changes nothing. In version 6 each names a
+  range a `reservation` event reserved earlier; the events may run ahead of the log (a range the
+  authority reserved that the home has not yet taken), never the reverse.
 
 `record` by `type`, from version 3 on:
 - `placementControl`: `{"control": "homeCreate", "root", "published"}`, the home's creation
@@ -419,7 +449,13 @@ home's key. The key does not make an OID an object of that home: an OID is of th
 range holds it, by the header's first reservations and the `rangeReservation` entries (§1.1.2,
 the range reservation record resolves an OID to its home), and an OID that no range holds is of
 no home (§1.2 rule 5, L440 to L443; ADR-T01 finding 10). A reader resolves an OID to its home by
-those ranges; the port routes by them since its slice 5m.
+those ranges; the port routes by them since its slice 5m. From version 6 the ranges are the header's
+first reservations and those of the `reservation` events, which the `rangeReservation` entries
+repeat: an OID is of the home a reservation with a smaller `seq` than the reply that
+records a decision about it reserved it to, whether or not that home's log holds the range (the
+authority's record decides, §1.2 rule 5 L440, 'Looked up at once', §7.2 L2262). The reply that
+records a decision is the first `reply` that answers the key committed or rejected; where no
+caller saw one, the completion entry that records it.
 
 ## Several groups (version 4)
 
@@ -554,6 +590,15 @@ operation of `shop-1` is one of `shop-2`, with the same results.
   where it was staged deeply immutable, `false` where staged mutable; for `x` of another home that
   the request declares for neither reading nor testing, `UndeclaredRead` (reason 9); for nothing
   published under the OID, `NotYetPublished` or `ObjectGone`.
+- **`republish: x`** (a request, never a query; version 6): sends `publishDeeplyImmutable` to `x`
+  and answers what it answers (§1.1.3, 'No in-place conversion', L311 to L312; L329; L352). `x`
+  deeply immutable, of the home or staged so: `x` unchanged, and the turn commits, publishing
+  nothing. `x` a published mutable object, of the home or of another home declared for reading or
+  for testing: `ImmutabilityViolation` (reason 4) naming `x`, in every home (L312: not
+  `CrossHomeTransaction`). `x` of another home declared for neither: `UndeclaredRead` (reason 9).
+  Nothing published under `x`'s OID: `NotYetPublished` or `ObjectGone` (reasons 10, 11) naming it,
+  as for `isImmutable:` (§7.2 L2208): for another home's, at the revision of the observation the
+  attempt's request made; for the turn's own home, decided from its state.
 - **`countAt: shop of: label`** (request): `shop`'s count of `label`, `shop` another home's root,
   a mutable object: `UndeclaredRead` (reason 9) where undeclared, `CrossHomeTransaction`
   (reason 3) where declared.
@@ -596,18 +641,22 @@ again (§1.5). Once its session is closed, a key with no completion is never adm
 
 ## How the histories are made
 
-A simulated world's `historyLines` writes version 5 for every run (slice 5q); until then it wrote
-version 4 for a run whose homes are open in more than one group (the cases of
-`TesseraSeveralGroupsTest` and the others built on `TesseraSeveralGroupsCase`; slice 5j), version
-3 for a run of several homes in one group (the cases of `TesseraSeveralHomesTest`) and version 2
-for a run of one. `historyLinesOfVersion:` writes the version it is told, version 3 and below of
-a world of several groups its first group alone. In versions 4 and 5 each group in which a home
-is open is written with its voters, its homes and
-its whole committed log, the entries a compaction dropped among them. The shop of the simulated
-cases (`TesseraShopFixture`) is written as `shop-2` from version 2 and as `shop-1` in version 1.
-Across processes, a node's caller writes version 5 since slice 5q, for one home as for a
-deployment of several (`TesseraNodeCaller writeHistory:configurations:entries:`; TM5's slice 5i3);
-until then version 2 for one home and version 3 for several.
+A simulated world's `historyLines` writes version 6 for every run (slice tessera-checker-gaps): the
+world notes each further range the identity authority reserves (a leader's request for one, which
+the world carries to the authority, and a case's own reservation through
+`TesseraGroupCase>>reserve:number:for:`) and writes it as a `reservation` event. From slice 5q it
+wrote version 5 for every run; until then version 4 for a run whose homes are open in more than one
+group (the cases of `TesseraSeveralGroupsTest` and the others built on `TesseraSeveralGroupsCase`;
+slice 5j), version 3 for a run of several homes in one group (the cases of
+`TesseraSeveralHomesTest`) and version 2 for a run of one. `historyLinesOfVersion:` writes the
+version it is told, version 3 and below of a world of several groups its first group alone. In
+versions 4 to 6 each group in which a home is open is written with its voters, its homes and its
+whole committed log, the entries a compaction dropped among them. The shop of the simulated cases
+(`TesseraShopFixture`) is written as `shop-2` from version 2 and as `shop-1` in version 1. Across
+processes, a node's caller writes version 5 since slice 5q, for one home as for a deployment of
+several (`TesseraNodeCaller writeHistory:configurations:entries:`; TM5's slice 5i3); until then
+version 2 for one home and version 3 for several. It stays at version 5: the caller does not see the
+authority's further reservations, which version 6 would have to carry.
 
 `python3 tessera/tools/export_histories.py`, from the repository's root, builds the project's
 image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and writes each history
