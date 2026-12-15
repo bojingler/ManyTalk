@@ -56,8 +56,10 @@ TM5's cases and one configuration of two groups (below).
 | The port's edition MT-2 (MT-1 until version 3) | `tessera/docs/edition.md` | named in the conformance report of the run that uses it |
 
 Edition 16's files are the ones Appendix A.1 names, under the same hashes. The port's edition
-carries the float type, a retired request's two dispositions, the code identity of a block, the
-snapshot of a copy (MT-2) and the port's own records ([edition.md](edition.md)).
+carries the float type, the code identity of a block, the snapshot of a copy (MT-2) and the port's
+own records ([edition.md](edition.md)); its section on a retired request's two dispositions stands
+as history only, withdrawn since slice 5o (TESSERA v1.6 names the disposition from the retirement
+evidence, and the port writes edition 16's answer 4).
 
 ## The sizing part
 

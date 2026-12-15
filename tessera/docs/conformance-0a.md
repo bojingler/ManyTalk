@@ -143,6 +143,12 @@ other homes, declared dependencies and staging, observations of publication, enr
 key rotation and revocation; certified coverage, retired ranges, horizons, pins, and the outbox
 lifecycle against the journal and the recipient.
 
+**Since TESSERA v1.6** (2026-12-05), L2083 places in 0a the coverage of a range of one session that
+a close on the authority's certification records (L814); this report was written under v1.5, which
+left all certified coverage to 0c. The port records no coverage yet, so this report does not claim
+it: TM6's first slice builds it ([ROADMAP.md](../ROADMAP.md), TM6), and the report's next version
+claims it.
+
 ## Unresolved limitations
 
 The differences [profile.md](profile.md) lists, among them: the trust layer and `CodeControl`
