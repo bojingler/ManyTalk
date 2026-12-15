@@ -528,11 +528,14 @@ three classes, or subclassed them.
   a send of `==` or `~~` to a stand-in is answered and never forwarded.
 - A `perform:` of `#==` or `#~~` sent to a stand-in is a send of `perform:with:` or
   `perform:withArguments:`. It misses `RemoteStandIn`'s dictionary and would be forwarded, never
-  reaching the perform primitive's `identity_send` (the review's finding 2). D190's way is the
-  prelude's, not Smalltalk code in the stand-in: before a stand-in's miss is forwarded, the
-  prelude routes a `perform:with:` whose selector argument is `#==` or `#~~`, and a
-  `perform:withArguments:` of either with a one-element Array, to the same identity answer.
-  Stand-ins then need no method for identity, and every receiver answers `perform: #==` alike.
+  reaching the perform primitive's `identity_send` (the review's finding 2). TESSERA's way, agreed
+  by main on 2026-12-15 in place of a case in the prelude: `RemoteStandIn` carries `Object`'s five
+  `perform:` forms, `perform:withArguments:` the primitive `performWithArguments` and the other
+  four delegating to it, as `Object`'s do. A `perform:` to a stand-in is then a send in every
+  case, re-dispatched through `send_at` after the barrier's read of the arguments, so
+  `identity_send` answers `#==` and `#~~` as for every receiver, the stand-in's own protocol
+  answers locally and any other selector is forwarded as itself. No stand-in method is about
+  identity, and no Rust case reads an arguments array outside the barrier.
 
 **The cost, untimed.** Release builds of main 35cd3b1a (with D190's record, e804c19c) and of the
 slice's 0961146a, on the release machine on AC power, 2026-12-15, 10:11 to 10:14. Not a hold: no
