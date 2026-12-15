@@ -828,6 +828,39 @@ McpEndpointTest >> testTheApplicationsPackagesFollowDefinePackageAndRemovePackag
 ]
 
 { #category : #'tests - code' }
+McpEndpointTest >> testIdentityIsNeitherDefinedNorSubclassedOverMcp [
+	"The administrator's decision D190 (slice WS-K93): save_method of == or ~~ on a class other than
+	Object, on either side, is an error with the compilers' policy error, nothing installed;
+	define_class of a class under UndefinedObject, True or False is an error with the text that
+	says why, nothing defined."
+	| handle package name |
+	handle := self open: 'identity'.
+	package := self freshName: 'McpIdentityPackage'.
+	name := self freshName: 'McpIdentity'.
+	[ PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
+	#('== anObject ^ true' '~~ anObject ^ false') do: [ :source |
+		#('instance' 'class') do: [ :side |
+			| refused |
+			refused := self call: 'save_method' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpEndpointFixture'; at: 'side' put: side; at: 'source' put: source; at: 'base' put: 'absent'; yourself).
+			self assert: true equals: (refused at: 'isError').
+			self assert: ((self text: refused) includesSubstring: 'only Object defines them (D190)') description: (self text: refused) ] ].
+	self deny: (McpEndpointFixture includesSelector: #==).
+	self deny: (McpEndpointFixture includesSelector: #~~).
+	self deny: (McpEndpointFixture class includesSelector: #==).
+	self deny: (McpEndpointFixture class includesSelector: #~~).
+	#(#UndefinedObject #True #False) do: [ :superclass |
+		| refused |
+		refused := self call: 'define_class' arguments: (Dictionary new
+			at: 'workspace' put: handle; at: 'package' put: package asString;
+			at: 'definition' put: 'Class { #name : #' , name , ', #superclass : #' , superclass , ', #category : ''' , package , ''' }';
+			at: 'base' put: 'absent'; yourself).
+		self assert: true equals: (refused at: 'isError').
+		self assert: ((self text: refused) includesSubstring: (ClassDefinitionReader unsubclassableMessageFor: superclass)) description: (self text: refused) ].
+	self deny: (Smalltalk includesKey: name) ]
+		ensure: [ PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #'tests - code' }
 McpEndpointTest >> testClassReferencesShowsTheMethodsOfARemovedClassWithTheirFix [
 	"Slice WS-K43 (ADR-021 C.6; section 28.6.2, 28.6.6; TESSERA's observation of 2026-11-25): over MCP remove_class says how many methods still refer to the removed class, define_class of its name again — on the base describe_class answers for the removed class — warns with their count and the fix, and class_references shows them apart, under retired, with the short text that saving them again with their source rebinds them; save_method of one with its source moves it to the bound references."
 	| handle package name |

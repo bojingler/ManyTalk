@@ -5,9 +5,11 @@ WS-B6.1's PolicyRules signals #statementAfterReturn, #returnInBraceArray, #reser
 #cannotStoreIntoArgument, #cannotStoreIntoReservedWord, #numberedPrimitive and #superAsValue,
 slice WS-B6.2's BindingRules the six rules of ADR-012 §2, #reassignedBinding,
 #assignmentInsideBlock, #assignmentInExpression, #useBeforeAssignment, #captureBeforeAssignment and
-#unassignedBinding, and slice WS-B6.3's CodeGenerator #storeIntoDynamicBinding, a store into a
-class-side name declared dynamic (ADR-021 F.1). My problem is the Rust compiler's message for the
-same source, word for word (the fixpoint of ADR-021 B.4 compares rejections too)."
+#unassignedBinding, slice WS-B6.3's CodeGenerator #storeIntoDynamicBinding, a store into a
+class-side name declared dynamic (ADR-021 F.1), and slice WS-K93's CodeGenerator
+#identityDefinition, a method == or ~~ in a class other than Object (the administrator's decision
+D190: identity is the runtime's). My problem is the Rust compiler's message for the same source,
+word for word (the fixpoint of ADR-021 B.4 compares rejections too)."
 Class {
 	#name : #PolicyError,
 	#superclass : #CompileError,
@@ -34,6 +36,14 @@ PolicyError class >> bindingRules [
 PolicyError class >> syntaxPolicyRules [
 	"The rules of ADR-004's policy on the permissive grammar, which PolicyRules signals."
 	^ #(#statementAfterReturn #returnInBraceArray #reservedWordSelector #cannotStoreIntoArgument #cannotStoreIntoReservedWord #numberedPrimitive #superAsValue)
+]
+
+{ #category : #constants }
+PolicyError class >> definitionRules [
+	"The rule of a method's selector in its class, which CodeGenerator signals (it knows the class;
+	PolicyRules does not): == or ~~ defined outside Object (PolicyRule::IdentityDefinition, the
+	administrator's decision D190)."
+	^ #(#identityDefinition)
 ]
 
 { #category : #constants }

@@ -672,6 +672,10 @@ impl Interpreter {
             }
             return self.retry_attempt(heap, process, RetryWait::None);
         }
+        // D190: `==` and `~~` are the runtime's, answered before the prelude and any lookup.
+        if let Some(step) = self.identity_send(heap, process, selector, arity) {
+            return step;
+        }
         let base = process.stack.len() - arity;
         let class = match self.send_prelude(heap, process, arity, lookup_class) {
             Ok(target) => target.class,
@@ -728,6 +732,72 @@ impl Interpreter {
         )
     }
 
+    /// The runtime's identity (the administrator's decision D190): whether `a == b` — the same
+    /// word, or two completed values whose representations are identical
+    /// (`mt_values::representation_identical`: the same class with identical fields, §1.1–1.2).
+    /// What the `identityEqual` primitive answers, and since D190 what every send of `==` answers,
+    /// whatever the receiver's class: no method decides it.
+    #[inline]
+    pub(crate) fn identical(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+        a == b || mt_values::representation_identical(heap, a, b)
+    }
+
+    /// `a == b` (`negated`: `a ~~ b`) answered by the runtime as D190 asks, or `None` when an
+    /// operand is a deferred reference of Level 0 (ADR-022 D) and the words differ: such a pair
+    /// is left to the path that observes it, as it was before D190 (a deferred reference never
+    /// reaches here from a send, D.3 resolving every operand first).
+    #[inline]
+    pub(crate) fn identity_answer(
+        &self,
+        heap: &Heap,
+        a: Oop,
+        b: Oop,
+        negated: bool,
+    ) -> Option<Oop> {
+        if a != b && (a.is_deferred() || b.is_deferred()) {
+            return None;
+        }
+        Some(self.boolean(self.identical(heap, a, b) != negated))
+    }
+
+    /// The administrator's decision D190 (identity is the VM's): a send of `==` or `~~` with one
+    /// argument — the special selector's slow path, a `send` or `superSend` of either, every
+    /// `perform:` form, a native frame's send, the JIT's send helper — is answered here, before
+    /// the prelude and any lookup, by [`identical`](Self::identical), for every receiver:
+    /// a class whose lookup is its own (a stand-in) or that understands neither selector included,
+    /// and whatever `Object`'s two methods have become. No class but `Object` may define either
+    /// (the policy of both compilers and of `behaviorInstallMethod`), so for every other receiver
+    /// this is what the lookup would have found: `Object >> ==`'s primitive, `identityEqual`, and
+    /// `Object >> ~~`'s negation of it, each pure (no barrier of Level 0's, admitted in an attempt
+    /// of any mode). `Some(Step::Continue)` with the Boolean in place of the receiver and the
+    /// argument, as a primitive's return leaves them; `None` for every other send, and for a pair
+    /// [`identity_answer`](Self::identity_answer) leaves to the send.
+    #[inline(always)]
+    pub(crate) fn identity_send(
+        &self,
+        heap: &Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+    ) -> Option<Step> {
+        if arity != 1 {
+            return None;
+        }
+        let negated = if selector == self.selectors.identical {
+            false
+        } else if selector == self.selectors.not_identical {
+            true
+        } else {
+            return None;
+        };
+        let n = process.stack.len();
+        let answer =
+            self.identity_answer(heap, process.stack[n - 2], process.stack[n - 1], negated)?;
+        process.stack.truncate(n - 2);
+        process.stack.push(answer);
+        Some(Step::Continue)
+    }
+
     /// What a send does before its lookup (ADR-036's note "For slice J1b"; slice WS-J1b): the
     /// class the method is looked up in — a super send's lookup class, else the receiver's class
     /// — and whether an inline cache may record the resolution under the receiver's key. One
@@ -782,6 +852,10 @@ impl Interpreter {
         // `send_at`'s first test (B.10): the retry answers `Step::ModeSwitch`, which ends the run.
         if M::IN_ATTEMPT && self.code_changed(process) {
             return (self.retry_attempt(heap, process, RetryWait::None), false);
+        }
+        // D190, as `send_at` answers: no inline cache records the answer (no method was found).
+        if let Some(step) = self.identity_send(heap, process, selector, arity) {
+            return (step, false);
         }
         let base = process.stack.len() - arity;
         let target = match self.send_prelude(heap, process, arity, lookup_class) {

@@ -1224,16 +1224,28 @@ impl Cx {
                 boolean(a, c);
             }
             S::Identical | S::NotIdentical => {
-                // Equal words are identical; two different immediates are not; anything with a
-                // reference, the null word or a deferred one goes to the send.
+                // Equal words are identical; two different immediates are not; and since the
+                // administrator's decision D190 nil is not identical to any other immediate or
+                // reference (no class answers `==` itself, no second `UndefinedObject` exists:
+                // ADR-036's notes of slice WS-K93). A deferred word, the null word, or a reference
+                // paired with anything but nil goes to the helper, which asks `identityEqual`.
                 let same = a.label();
                 a.cmp(R(0), R(1));
                 a.b_cond(Cond::Eq, same);
+                a.ldr(R(6), CTX, ctx!(nil));
                 for r in [R(0), R(1)] {
+                    let next = a.label();
                     a.and_imm(R(5), r, Oop::TAG_MASK);
-                    a.cbz(R(5), slow);
                     a.cmp_imm(R(5), Oop::TAG_DEFERRED as u32);
                     a.b_cond(Cond::Eq, slow);
+                    a.cbnz(R(5), next);
+                    // A reference (or the null word): only beside nil.
+                    a.cbz(r, slow);
+                    a.cmp(R(0), R(6));
+                    a.b_cond(Cond::Eq, next);
+                    a.cmp(R(1), R(6));
+                    a.b_cond(Cond::Ne, slow);
+                    a.bind(next);
                 }
                 a.cmp(R(0), R(1));
                 a.bind(same);
@@ -1849,15 +1861,25 @@ pub(crate) fn compile(
     )
 ))]
 /// The interpreter's `special_fast_path` (`mt-interp`'s `exec.rs`), as the model: `None` for
-/// the send.
-pub(crate) fn special_model(s: SpecialSelector, a: Oop, b: Oop, t: Oop, f: Oop) -> Option<Oop> {
+/// the send; `t`, `f` and `nil` the three objects' words.
+pub(crate) fn special_model(
+    s: SpecialSelector,
+    a: Oop,
+    b: Oop,
+    t: Oop,
+    f: Oop,
+    nil: Oop,
+) -> Option<Oop> {
     use SpecialSelector as S;
     let boolean = |v: bool| if v { t } else { f };
     match s {
         S::Identical | S::NotIdentical => {
             let identical = if a == b {
                 true
-            } else if a.is_immediate() && b.is_immediate() {
+            } else if ((a.is_immediate() || a == nil) && (b.is_immediate() || b == nil))
+                || (a == nil && b.is_reference())
+                || (b == nil && a.is_reference())
+            {
                 false
             } else {
                 return None;
@@ -1908,8 +1930,19 @@ pub(crate) fn special_model(s: SpecialSelector, a: Oop, b: Oop, t: Oop, f: Oop) 
     }
 }
 
+/// The word the template tests give nil (`Ctx::nil`), a reference beside [`special_values`]' two.
+#[cfg(all(
+    test,
+    any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    )
+))]
+pub(crate) const SPECIAL_NIL: Oop = Oop::from_raw(0x1_0010);
+
 /// The operands the special selectors' templates are tried on, against [`special_model`]: the
-/// SmallInteger range's edges, characters, a reference, the null word and generated integers.
+/// SmallInteger range's edges, characters, two references, nil's word ([`SPECIAL_NIL`]), the null
+/// word, deferred words and generated integers.
 #[cfg(all(
     test,
     any(
@@ -1946,7 +1979,11 @@ pub(crate) fn special_values() -> Vec<Oop> {
         Oop::character(65).unwrap(),
         Oop::character(66).unwrap(),
         Oop::from_raw(0x2_0000),
+        Oop::from_raw(0x2_0040),
+        SPECIAL_NIL,
         Oop::NULL,
+        Oop::deferred(0, 1),
+        Oop::deferred(3, 9),
     ]);
     let mut x = 0x9E37_79B9_7F4A_7C15u64;
     for _ in 0..200 {
@@ -2012,6 +2049,7 @@ mod tests {
         let (t, f) = (Oop::from_raw(0x1_0000), Oop::from_raw(0x1_0008));
         ctx.true_object = t.raw();
         ctx.false_object = f.raw();
+        ctx.nil = SPECIAL_NIL.raw();
         let values = special_values();
         let mut at = 0;
         for s in SpecialSelector::ALL {
@@ -2019,7 +2057,8 @@ mod tests {
             at = region.published().next_multiple_of(16);
             // SAFETY: `f_at` is the code just published, which follows the C calling convention
             // (three arguments, the answer in `x0`), saves and restores `x19` and `x30`, writes
-            // only scratch registers and reads only `ctx`'s `true_object` and `false_object`.
+            // only scratch registers and reads only `ctx`'s `true_object`, `false_object` and
+            // `nil`.
             let fun = unsafe {
                 std::mem::transmute::<usize, unsafe extern "C" fn(u64, u64, *mut Ctx) -> u64>(f_at)
             };
@@ -2027,7 +2066,7 @@ mod tests {
                 for &b in &values {
                     // SAFETY: as above; `ctx` lives across the call.
                     let got = unsafe { fun(a.raw(), b.raw(), &raw mut ctx) };
-                    let want = special_model(s, a, b, t, f).map_or(0, Oop::raw);
+                    let want = special_model(s, a, b, t, f, SPECIAL_NIL).map_or(0, Oop::raw);
                     assert_eq!(got, want, "{s:?} {a:?} {b:?}");
                 }
             }

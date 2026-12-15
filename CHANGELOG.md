@@ -55,6 +55,39 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **Identity is the VM's** (slice WS-K93; the administrator's decision D190; ADR-004's amendment,
+  ADR-036's notes, ADR-023's amendment). The runtime answers `==` and `~~` before any lookup, for
+  every receiver: the special selector, a send of either, every `perform:` form and the JIT's
+  helper alike. A class whose lookup is its own, or that understands neither selector, answers
+  identity too. No class but `Object` may define either. Both compilers refuse such a method,
+  `Object class` included, as the policy error `#identityDefinition`
+  (`PolicyRule::IdentityDefinition`), and `addSelector:withMethod:` refuses to install one with
+  `ProtectedSemanticsError`. That covers the build, the live compiler, the browser, MCP and a load
+  from disk; `IdentityOverrideFixture` is gone.
+
+  The `== nil` fast path returns in the interpreter and in both JIT templates (arm64, x86-64):
+  nil against any other immediate or reference answers false without a send. An identity fast path
+  asks `identityEqual` for two different references, neither of them nil.
+
+  nil, true and false are the one instance of their class each. `basicNew` and `basicNew:` refuse
+  `UndefinedObject`, `True` and `False` with the Error an abstract class's `basicNew` signals
+  ("cannot instantiate True"). `fromFields:` refuses them with `ValueConstructionError`. Every copy
+  answers the receiver, and the image loader refuses an image that carries a second instance.
+
+  The three classes take no subclass, with a refusal that says why: the Tonel reader, the boot
+  planner, `ClassDefinitionReader` and `classDefine` (`primDefine:`, `PackageManager`, MCP's
+  `define_class`, a new version re-parented there). `Boolean` stays open. Nor do they take a new
+  version: `classDefine` refuses the three names. No warning was added for
+  defining the `ifNil:` family.
+
+  Untimed on the release machine (ADR-004's amendment), per iteration:
+
+  - `ifNotNil` row: 0.96 of main's time interpreted, 0.80 compiled;
+  - an `== nil` test of a heap object or a SmallInteger: about 0.81 interpreted, 0.23 compiled;
+  - `~~ nil`: 0.43 interpreted, 0.10 compiled;
+  - rows without an identity test, one-argument sends among them: unchanged within about 2 %, run
+    to run.
+
 - **The compiler inlines `ifNil:`, `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:`** (slice
   WS-K90; the administrator's decision D189, round GC0's measure; ADR-004's amendment). With
   literal blocks and a receiver other than `super`, the form is an identity test with nil — `dup
@@ -68,9 +101,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   parallel executor, an MCP edit session 40 % fewer, an idle MCP endpoint's polling about 64 %
   fewer (126 to 42 collections an hour); timed, the suite's wall falls 1.2 to 1.7 % under both
   executors and an `ifNotNil:` loop over objects takes 0.60 of its time, the other `interp` rows
-  unchanged (`RESULTS.md`, "WS-K90"). The test of a non-nil receiver is a send of `==`, so an
-  override of `==` is reached as by any `== nil`, under both executors alike; a nil fast path of
-  `==` waits for the administrator's decision on such overrides (ADR-036's notes). Code browsing
+  unchanged (`RESULTS.md`, "WS-K90"). The test of a non-nil receiver is a send of `==`; since
+  slice WS-K93 (above) no class overrides `==` and the nil test is a fast path in both executors.
+  Code browsing
   names the four as inlined selectors (`ToolSession class >> inlinedSelectors`, now checked against
   `CodeGenerator class >> inlinedSelectors`). `platform_costs`' `interp` gained the row `ifNotNil`,
   and `tools/level0_diff.py rows` the same loop.

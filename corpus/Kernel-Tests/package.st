@@ -220,6 +220,10 @@ name and searched, at:ifAbsent: in one lookup with its semantics, a key bound at
 sorted place, boundClasses the walk of Smalltalk keys, allClasses and linkedClassNamed: the
 hierarchy's walks — inside a transaction too — and again after a class's declaration, binding,
 new version and removal, a global rebound to another class and a refused rename.
+Slice WS-K93 (D190, identity is the VM's) adds IdentityTest: == and ~~ answered before any lookup
+by perform: and super, the nil test of every kind of operand, nil, true and false the one instance
+of their class each, == and ~~ installed in Object alone, and no subclass of the three classes; it
+replaces WS-K90's IdentityOverrideFixture, an override of == that the policy now refuses.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

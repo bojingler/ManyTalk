@@ -913,6 +913,65 @@ fn builds_and_reloads_a_small_kernel() {
 }
 
 #[test]
+fn an_image_carrying_a_second_nil_true_or_false_is_refused() {
+    // The administrator's decision D190 (2), slice WS-K93: nil, true and false are the one
+    // instance of their class each — the `== nil` fast paths answer false for every other
+    // reference on that ground —, so the loader refuses an image that carries another object of
+    // `UndefinedObject`, `True` or `False`, completed (a second nil by representation) or
+    // construction storage, wherever it lies. The image as built, and saved again, loads.
+    let plan = plan_kernel("singletons", TEST_CLASSES, GLOBALS);
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let (bytes, _) = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(ValuesCompleter::new()),
+    )
+    .unwrap();
+    for (special, completed) in [
+        (None, false),
+        (Some(special_objects::NIL), true),
+        (Some(special_objects::TRUE), false),
+        (Some(special_objects::FALSE), true),
+    ] {
+        let loaded = Heap::load(&bytes, 0x4000_0000).unwrap();
+        let mut heap = loaded.heap;
+        let mut roots = mt_heap::RootSet {
+            oops: loaded.roots.clone(),
+        };
+        if let Some(k) = special {
+            let one = ImageView::new(&heap).unwrap().special(k);
+            let class = heap.class_index_of(one).unwrap();
+            let worker = heap.worker();
+            let second = heap
+                .alloc(
+                    worker,
+                    &mut roots,
+                    mt_heap::AllocRequest::new(class, Format::Pointers, 0).in_branch(Branch::Value),
+                )
+                .unwrap();
+            if completed {
+                heap.complete_value(second, heap.ident_hash(one)).unwrap();
+            }
+            roots.push(second);
+        }
+        let saved = heap
+            .save(&mut [&mut roots], &image_meta(&plan, true))
+            .unwrap();
+        let reloaded = Heap::load(&saved, 0x5000_0000);
+        match special {
+            None => assert!(reloaded.is_ok(), "the image as built"),
+            Some(_) => assert_eq!(
+                reloaded.err(),
+                Some(mt_heap::ImageError::Corrupt(
+                    "a second instance of nil's, true's or false's class (D190)"
+                )),
+                "{special:?}"
+            ),
+        }
+    }
+}
+
+#[test]
 fn builds_are_deterministic_and_sources_are_optional() {
     let plan = plan_kernel("determinism", TEST_CLASSES, GLOBALS);
     assert!(plan.is_ok(), "{:#?}", plan.errors);

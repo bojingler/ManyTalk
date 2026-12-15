@@ -53,6 +53,7 @@
 //! | `\| x \| b := [ x ]. x := 1` | [`PolicyRule::CaptureBeforeAssignment`] |
 //! | `\| x \| ^ 1` | [`PolicyRule::UnassignedBinding`] |
 //! | `Current := 3` for a class-side `dynamic` binding | [`PolicyRule::StoreIntoDynamicBinding`] |
+//! | `== x`, `~~ x` defined outside `Object` (D190) | [`PolicyRule::IdentityDefinition`] |
 //!
 //! Undeclared variables ([`CompileErrorKind::UndeclaredVariable`]), duplicate declarations
 //! and malformed primitive pragmas are errors as well.

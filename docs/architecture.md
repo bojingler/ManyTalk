@@ -2837,10 +2837,13 @@ in a variable or by `perform:`. The not-nil arm's parameter binds the receiver a
 parameter does: `x ifNotNil: [:y | body]` is `(x == nil) ifTrue: [nil] ifFalse: [[:y | body] value:
 x]`, `x` evaluated once. The form allocates nothing: before the slice each such site made a
 closure and materialised its frame's context, a third of the suite's allocated words under the
-reference executor and about two thirds of an idle MCP endpoint's polling. The test of a non-nil
-receiver is a send of `==` (the special selector's fast path answers equal words and two
-immediates only), in the interpreter and in compiled code alike, so an override of `==` is reached
-as by any `== nil` (ADR-036's notes of slice WS-K90 hold a nil fast path as the follow-up).
+reference executor and about two thirds of an idle MCP endpoint's polling. Since slice WS-K93
+(the administrator's decision D190, ADR-004's amendment) identity is the VM's: the runtime answers
+`==` and `~~` before any lookup for every receiver, no class but `Object` may define either (both
+compilers and the install primitive refuse it), and nil, true and false are the one instance of
+their class each, which take no subclass. So the special selector's fast path, in the interpreter
+and in both JIT templates, answers the nil test of every immediate and reference without a send;
+two different references, neither nil, ask `identityEqual`.
 
 ### Immutable temporaries
 

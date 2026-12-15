@@ -1,6 +1,12 @@
 "I describe the single value nil, the default content of every uninitialised slot. nil is a
 value with no fields: it is trivially immutable, hashable and shareable across every boundary,
-and nil == nil holds by value equality. Sending new to me is an error."
+and nil == nil holds by value equality. Sending new to me is an error. nil is my only instance by
+definition (the administrator's decision D190): basicNew, basicNew: and fromFields: refuse a
+second, every copy answers nil itself, an image carrying another is refused, and I take no
+subclass, whose instance would inherit isNil answering as nil while every inlined ifNil: and the
+identity test take it for another object; a class that wants my protocol copies it into a hierarchy
+of its own. So a reference is never nil but nil's own word, which the == nil fast path of both
+executors relies on."
 Class {
 	#name : #UndefinedObject,
 	#superclass : #ValueObject,

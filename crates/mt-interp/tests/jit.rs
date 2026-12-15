@@ -337,6 +337,18 @@ const DOITS: &[&str] = &[
     "(1 to: 20) inject: 0 into: [ :a :b | (a == b) | (a ~~ nil) ifTrue: [ a + b ] \
      ifFalse: [ a ] ]",
     "$a < $b and: [ ($a == $a) and: [ $a ~~ $b ] ]",
+    // The administrator's decision D190 (slice WS-K93): `==` and `~~` answered before any lookup
+    // — the template's helper, `perform:` in its forms, separately built values — and nil's fast
+    // path against every kind of operand on either side, in loops long enough to compile.
+    "| o p var n | o := OrderedCollection new. p := OrderedCollection new. n := 0. 1 to: 3000 \
+     do: [ :i | (o == p) | (o perform: #== with: p) | (nil == o) | (o == nil) | (i == nil) | (nil \
+     == i) | (nil == $a) | (2.5 == nil) | (nil == (i / 7)) | (true == nil) ifFalse: [ n := n + 1 \
+     ]. (o ~~ nil) & (nil ~~ o) & (o perform: #~~ with: p) & ((i / 2) == (i * 2 / 4)) & (nil == \
+     nil) & ((i / 3) perform: #== withArguments: { 2 * i / 6 }) ifTrue: [ n := n + 1 ] ]. n",
+    "| var n | n := 0. 1 to: 3000 do: [ :i | (i \\\\ 3 = 0 ifTrue: [ nil ] ifFalse: [ i ]) \
+     ifNil: [ n := n + 1 ] ifNotNil: [ :x | n := n + x ] ]. n",
+    "{ 3 perform: #== with: 3. 3 perform: #~~ with: 3. nil perform: #== withArguments: { nil }. \
+     (1 / 2) perform: #== with: 2 / 4. Object perform: #~~ with: Object class }",
     // ScaledDecimal in the numeric domain (D175, slice WS-L1a2): compiled code's special sends
     // with a scaled-decimal operand leave the SmallInteger fast path for the helper's send and
     // the method's `numberCompare`, `semanticEqual` and `semanticHash` primitives, and answer as

@@ -37,7 +37,9 @@ deepest operand stack any path reaches.
 The ManyTalk policy on top of the permissive grammar (ADR-004) is enforced here at the points the
 Rust generator enforces it, with its messages: a statement after ^, a ^ in a brace array, a reserved
 word as a unary selector, a store into a reserved word, an argument or a binding (named by its slot
-kind — the loop-capture exclusion decides the word), a numbered primitive, super as a value; and
+kind — the loop-capture exclusion decides the word), a numbered primitive, super as a value, and
+since slice WS-K93 a method == or ~~ in a class other than Object (#identityDefinition, the
+administrator's decision D190: the runtime answers both before any lookup), first of all; and
 the generator's own errors: an undeclared variable (#undeclaredVariable), a duplicate declaration
 (#duplicateVariable), a malformed primitive pragma (#invalidPragma: an unknown keyword, a wrong
 argument, an unknown effect category, two primitives, a category that contradicts the primitive
@@ -110,6 +112,13 @@ CodeGenerator class >> declaredBindingsSelector [
 ]
 
 { #category : #constants }
+CodeGenerator class >> identitySelectors [
+	"The selectors only Object defines (the administrator's decision D190; codegen's
+	IDENTITY_SELECTORS): the runtime answers both before any lookup."
+	^ #(#== #~~)
+]
+
+{ #category : #constants }
 CodeGenerator class >> dynamicExtentSelector [
 	"The one message a class-side name declared dynamic receives as the facility rather than as
 	its value (codegen's DYNAMIC_EXTENT_SELECTOR; ADR-021 F.1)."
@@ -130,10 +139,12 @@ CodeGenerator >> analysis [
 { #category : #compiling }
 CodeGenerator >> compileMethod: aMethodNode [
 	"The method, then the first binding violation (Compiler::compile_method): a violation of the
-	assign-once rule is reported once the rest compiled, so other errors come first."
+	assign-once rule is reported once the rest compiled, so other errors come first; a definition
+	of == or ~~ outside Object is refused before anything else (checkIdentityDefinition:)."
 	| model |
 	selector := aMethodNode selector.
 	source := aMethodNode source.
+	self checkIdentityDefinition: aMethodNode.
 	bindsFacilities := context isMeta and: [ selector == self class declaredBindingsSelector ].
 	analysis := BindingRules analyse: aMethodNode policy: policy.
 	model := self method: aMethodNode.
@@ -158,6 +169,23 @@ CodeGenerator >> compileDoIt: aDoItNode [
 { #category : #compiling }
 CodeGenerator >> checkBindings [
 	analysis firstViolation ifNotNil: [ :violation | violation signal ]
+]
+
+{ #category : #compiling }
+CodeGenerator >> checkIdentityDefinition: aMethodNode [
+	"The administrator's decision D190 (Compiler::check_identity_definition): == and ~~ are the
+	runtime's identity, answered before any lookup for every receiver, so a method of either
+	selector is refused in every class but Object — a metaclass, Object class among them, included
+	—, before anything else of the method is looked at, at the pattern's span, with the Rust
+	compiler's message (#identityDefinition)."
+	(self class identitySelectors includes: selector) ifFalse: [ ^ self ].
+	className == #Object ifTrue: [ ^ self ].
+	^ (PolicyError
+		rule: #identityDefinition
+		problem: selector asString , ' cannot be defined in ' , className asString , ': == and ~~ are the runtime''s identity, answered before any lookup, and only Object defines them (D190)'
+		start: aMethodNode start
+		end: aMethodNode arguments last end
+		in: source) signal
 ]
 
 { #category : #errors }

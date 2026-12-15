@@ -272,6 +272,19 @@ pub const CLASSES: &[ClassDef] = &[
         immediate: false,
         class_slots: &["Registry"],
     },
+    // A second root, outside `Object`'s tree: a class whose lookup is its own dictionary alone,
+    // the test analogue of a remote stand-in's (slice WS-K93, the administrator's decision D190;
+    // `tests/interp.rs`' identity tests).
+    ClassDef {
+        name: "Confined",
+        superclass: None,
+        own_slots: &[],
+        format: Format::Pointers,
+        branch: Branch::Identity,
+        kind: class_object::KIND_IDENTITY,
+        immediate: false,
+        class_slots: &[],
+    },
 ];
 
 /// The mini image under construction, then the running world.

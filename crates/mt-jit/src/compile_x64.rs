@@ -1189,17 +1189,32 @@ impl Cx {
                 boolean(a, c);
             }
             S::Identical | S::NotIdentical => {
-                // Equal words are identical; two different immediates are not; anything with a
-                // reference, the null word or a deferred one goes to the send.
+                // Equal words are identical; two different immediates are not; and since the
+                // administrator's decision D190 nil is not identical to any other immediate or
+                // reference (`compile.rs`'s `special_fast`; ADR-036's notes of slice WS-K93). A
+                // deferred word, the null word, or a reference paired with anything but nil goes
+                // to the helper, which asks `identityEqual`.
                 let same = a.label();
                 a.alu(Alu::Cmp, Size::Q, R8, R9);
                 a.jcc(Cond::E, same);
                 for r in [R8, R9] {
+                    let next = a.label();
+                    let reference = a.label();
                     a.mov(R10, r);
                     a.alu_imm(Alu::And, Size::D, R10, imm(Oop::TAG_MASK));
-                    a.jcc(Cond::E, slow);
+                    a.jcc(Cond::E, reference);
                     a.alu_imm(Alu::Cmp, Size::D, R10, imm(Oop::TAG_DEFERRED));
                     a.jcc(Cond::E, slow);
+                    a.jmp(next);
+                    // A reference (or the null word): only beside nil.
+                    a.bind(reference);
+                    a.test(Size::Q, r, r);
+                    a.jcc(Cond::E, slow);
+                    a.alu_load(Alu::Cmp, Size::Q, R8, m(CTX, ctx!(nil)));
+                    a.jcc(Cond::E, next);
+                    a.alu_load(Alu::Cmp, Size::Q, R9, m(CTX, ctx!(nil)));
+                    a.jcc(Cond::Ne, slow);
+                    a.bind(next);
                 }
                 a.alu(Alu::Cmp, Size::Q, R8, R9);
                 a.bind(same);
@@ -1730,7 +1745,7 @@ pub(crate) fn compiled_instructions(
 mod tests {
     use super::*;
     use crate::Ctx;
-    use crate::compile::special_model;
+    use crate::compile::{SPECIAL_NIL, special_model};
 
     /// The template of `s` wrapped as `f(a, b, ctx) -> result or 0` (Microsoft's convention:
     /// `rcx`, `rdx`, `r8`; 0, the null word, for the send), `rbx` saved around it.
@@ -1789,6 +1804,7 @@ mod tests {
         let (t, f) = (Oop::from_raw(0x1_0000), Oop::from_raw(0x1_0008));
         ctx.true_object = t.raw();
         ctx.false_object = f.raw();
+        ctx.nil = SPECIAL_NIL.raw();
         let values = crate::compile::special_values();
         let mut at = 0;
         for s in SpecialSelector::ALL {
@@ -1796,8 +1812,8 @@ mod tests {
             at = region.published().next_multiple_of(16);
             // SAFETY: `f_at` is the code just published, which follows Microsoft's x64
             // convention (three arguments, the answer in `rax`), saves and restores `rbx`, writes
-            // only volatile registers besides and reads only `ctx`'s `true_object` and
-            // `false_object`.
+            // only volatile registers besides and reads only `ctx`'s `true_object`,
+            // `false_object` and `nil`.
             let fun = unsafe {
                 std::mem::transmute::<usize, unsafe extern "C" fn(u64, u64, *mut Ctx) -> u64>(f_at)
             };
@@ -1805,7 +1821,7 @@ mod tests {
                 for &b in &values {
                     // SAFETY: as above; `ctx` lives across the call.
                     let got = unsafe { fun(a.raw(), b.raw(), &raw mut ctx) };
-                    let want = special_model(s, a, b, t, f).map_or(0, Oop::raw);
+                    let want = special_model(s, a, b, t, f, SPECIAL_NIL).map_or(0, Oop::raw);
                     assert_eq!(got, want, "{s:?} {a:?} {b:?}");
                 }
             }

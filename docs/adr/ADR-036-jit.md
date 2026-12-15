@@ -4444,4 +4444,57 @@ otherwise than this template, which sends (`ObjectProtocolTest >>
 testAnOverrideOfIdentityIsWhatBothExecutorsSend` holds both to the send). Once the administrator
 has decided whether defining `==` or `~~` is a policy error, the fast path goes into both: the
 interpreter's `special_fast_path` and a header load of the class index in the arm64 and x86-64
-`sendSpecial ==` templates, with their golden listings and the Windows machine's runs.
+`sendSpecial ==` templates, with their golden listings and the Windows machine's runs. Built by
+slice WS-K93 after D190, without the header load (its notes below).
+
+## Implementation notes (slice WS-K93: identity is the VM's, the `== nil` fast path, 2026-12-15)
+
+The administrator's decision D190 (ADR-004's amendment of slice WS-K93): the runtime answers `==`
+and `~~` before any lookup, for every receiver, and no class but `Object` may define either. With
+that, WS-K90's follow-up goes into both executors.
+
+**The templates.** arm64's and x86-64's `sendSpecial ==` and `~~` (`special_fast` in `compile.rs`
+and `compile_x64.rs`) answer the operand pairs the interpreter's `special_fast_path` answers:
+
+- equal words: identical;
+- two different immediates: not identical;
+- nil against any other immediate or reference: not identical.
+
+The last case is new. After the compare of the two words, each operand is tested by its tag. A
+deferred word goes to the helper, and an immediate passes. A reference passes only when one of the
+pair is nil's word, loaded from `Ctx`'s `nil` (arm64: `ldr x6, [ctx, nil]` once, then `cmp x0, x6`
+and `cmp x1, x6`; x86-64: `cmp r8, [ctx + nil]` and `cmp r9, [ctx + nil]`). The null word goes to
+the helper. The template needs no header load: no second `UndefinedObject` exists (D190 (2): `basicNew`, `fromFields:` and
+the copies refuse one, the loader refuses an image that carries one), and no class answers `==`
+itself, so `identityEqual` answers false for every such pair.
+
+The arm64 template uses only forms the golden encodings already cover. x86-64's golden listing
+(`crates/mt-jit/golden/x64.lst`) was rewritten and checked against the system's assembler
+(`tools/x64_golden_check.py`: 108 goldens and the listing's instructions match, clang and
+llvm-objdump). The template tests compare each selector's template with `special_model` over
+`special_values`, which now holds nil's word (`SPECIAL_NIL`, in `Ctx::nil`), a second reference and
+two deferred words, both operand orders. arm64's run on the Mac and pass. The run of x86-64's
+against the model has not happened yet: on the slice's day neither the administrator's Windows
+machine nor the Linux machine answered. Until it runs, the x86-64 template is checked as bytes
+only (the golden listing and clang). What the slice changed of x86-64 is this one template's body.
+Its registers are the ones the template clobbered before (`r10`, and `rax`, `rdx`, `r11` by the
+contract above): the trampolines, the unwind data and the calling convention are unchanged.
+
+**The helper.** The case without a fast path still calls the send helper. Its `send_for_jit` now
+answers `==` and `~~` before the prelude and the lookup (`Interpreter::identity_send`), as `send_at`
+does. The answer fills no inline cache, so a literal send of either selector is answered there
+every time. Two different references, neither nil, take this path: two completed values may be
+identical in different words, and so may two of a branch's stand-ins.
+
+**The general rule** for every identity fast path, template or interpreter: identical for equal
+words; not identical for two different immediates, or for nil against another immediate or
+reference; anything else asks `identityEqual`. A fast path that answers false for two different
+references, neither of them nil, would contradict representation identity (§1.1–1.2).
+
+`tests/jit.rs`' differential gained three doits, which answer alike with the JIT off, on and under
+the exit stress:
+
+- `perform:` and `perform:withArguments:` of both selectors;
+- separately built Fractions;
+- nil against references, SmallIntegers, a Character, a Float, a Fraction and `true` on either
+  side, with the inlined `ifNil:ifNotNil:`.

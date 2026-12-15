@@ -888,7 +888,9 @@ impl<'a> Planner<'a> {
     /// refuses it in a `ClassDef` that reached it otherwise, with the reader's text. As with
     /// [`BootErrorKind::Branch`], the class stays planned and the plan is not ok. Until slice
     /// WS-W2.2 this also refused the shapes the collector did not handle yet (`#weak` until
-    /// WS-W2.1, `#ephemeron` until WS-W2.2).
+    /// WS-W2.1, `#ephemeron` until WS-W2.2). Since slice WS-K93 (the administrator's decision
+    /// D190 (4)) it refuses a subclass of `UndefinedObject`, `True` or `False` alike, with the
+    /// reader's text, which says why.
     fn refuse_subclass_of_a_weak_class(&mut self, name: &'a str) {
         let def = self.def(name);
         if let Some(message) = def.superclass.as_deref().and_then(unsubclassable_message) {
@@ -2507,6 +2509,63 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             &BootOptions::default(),
         );
         assert!(without_object.is_ok(), "{:#?}", without_object.errors);
+    }
+
+    #[test]
+    fn nils_trues_and_falses_classes_take_no_subclass() {
+        // D190 (4), slice WS-K93: `UndefinedObject`, `True` and `False` take no subclass, a
+        // Shape error with the Tonel reader's text, which states why; the reader refuses such a
+        // header, so the ClassDefs are edited after reading, as one that reaches the planner
+        // otherwise would be. The three classes themselves and a subclass of `Boolean` plan.
+        let classes = [
+            "Class { #name : #Object, #superclass : nil }",
+            "Class { #name : #IdentityObject, #superclass : #Object }",
+            "Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract }",
+            "Class { #name : #UndefinedObject, #superclass : #ValueObject, #kind : #value }",
+            "Class { #name : #Boolean, #superclass : #ValueObject, #kind : #abstract }",
+            "Class { #name : #True, #superclass : #Boolean, #kind : #value }",
+            "Class { #name : #False, #superclass : #Boolean, #kind : #value }",
+            "Class { #name : #Maybe, #superclass : #Boolean, #kind : #value }",
+            "Class { #name : #Nothing, #superclass : #ValueObject, #kind : #value }",
+            "Class { #name : #Yes, #superclass : #ValueObject, #kind : #value }",
+            "Class { #name : #No, #superclass : #ValueObject, #kind : #value }",
+        ];
+        let conforming = BootPlan::build(
+            &[package("Singletons", &[], &[], &classes, &[])],
+            &BootOptions::default(),
+        );
+        assert!(conforming.is_ok(), "{:#?}", conforming.errors);
+        let mut edited = package("Singletons", &[], &[], &classes, &[]);
+        for class in &mut edited.classes {
+            match class.name.as_str() {
+                "Nothing" => class.superclass = Some("UndefinedObject".into()),
+                "Yes" => class.superclass = Some("True".into()),
+                "No" => class.superclass = Some("False".into()),
+                _ => {}
+            }
+        }
+        let plan = BootPlan::build(&[edited], &BootOptions::default());
+        assert!(!plan.is_ok());
+        let mut messages: Vec<String> = plan
+            .errors
+            .iter()
+            .map(|e| {
+                assert_eq!(e.kind, BootErrorKind::Shape, "{e}");
+                e.message.clone()
+            })
+            .collect();
+        messages.sort();
+        let mut expected = [
+            ("Nothing", "UndefinedObject"),
+            ("Yes", "True"),
+            ("No", "False"),
+        ]
+        .map(|(name, superclass)| {
+            format!("{name}: {}", unsubclassable_message(superclass).unwrap())
+        });
+        expected.sort();
+        assert_eq!(messages, expected);
+        assert!(expected[0].contains("one instance of their class each"));
     }
 
     #[test]

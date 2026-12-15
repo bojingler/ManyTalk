@@ -29,7 +29,10 @@ fn is_completed_value(heap: &Heap, oop: Oop) -> bool {
 /// `Object >> ==`: identity for identity objects, representation identity for value receivers
 /// (§1.1–1.2): the same class with identical completed representations, so `1 == 1.0` and
 /// `0.0 == -0.0` are false while separately built `(1/2)`s are identical
-/// (`mt_values::representation_identical`).
+/// (`mt_values::representation_identical`). Since the administrator's decision D190 no send of
+/// `==` or `~~` reaches a method: the runtime answers both before any lookup with this primitive's
+/// computation (`Interpreter::identical`, `identity_send`); the primitive itself runs for a method
+/// of another selector that names it (any method may name any primitive, §28.3).
 pub fn identity_equal(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -37,8 +40,7 @@ pub fn identity_equal(
     call: &PrimCall,
 ) -> Out {
     let (a, b) = (call.receiver(process), call.arg(process, 0));
-    let identical = a == b || mt_values::representation_identical(heap, a, b);
-    ret(interp.boolean(identical))
+    ret(interp.boolean(interp.identical(heap, a, b)))
 }
 
 /// `Object >> =`: identity equality for identity receivers, descriptor-driven equality or the
@@ -531,7 +533,12 @@ pub fn shallow_copy(
     call: &PrimCall,
 ) -> Out {
     let receiver = call.receiver(process);
-    if !receiver.is_reference() || heap.tag(receiver) == Tag::VALUE {
+    // D190 (2): nil, true and false (completed values, tag 1, as every value) answer themselves;
+    // the class test keeps it so whatever their tag says.
+    if !receiver.is_reference()
+        || heap.tag(receiver) == Tag::VALUE
+        || interp.is_singleton_class(heap.class_index(receiver))
+    {
         return ret(receiver);
     }
     // Authority check on the contents before copying (protected receivers fail; every slot
@@ -723,7 +730,12 @@ fn new_instance(
         return Ok(PrimResult::Fail);
     };
     let abstract_root = interp.well_known_class(well_known_classes::OBJECT) == Some(index);
-    if abstract_root || class_kind(heap, class)? == class_object::KIND_ABSTRACT {
+    // The administrator's decision D190 (2): nil, true and false are the one instance of their
+    // class each, so a second is refused as an abstract class's instance is.
+    if abstract_root
+        || interp.is_singleton_class(index)
+        || class_kind(heap, class)? == class_object::KIND_ABSTRACT
+    {
         return Ok(PrimResult::Fail);
     }
     let tag = interp.instance_tag(heap, process, class)?;
@@ -1075,6 +1087,10 @@ pub fn behavior_method_at(
 
 const PROTECTED_SELECTORS: [&[u8]; 4] = [b"=", b"==", b"hash", b"identityHash"];
 
+/// The selectors only `Object` defines (the administrator's decision D190): the runtime answers
+/// both before any lookup.
+const IDENTITY_SELECTORS: [&[u8]; 2] = [b"==", b"~~"];
+
 /// Whether the recorded behavior `class` is `ancestor` or inherits from it, along its
 /// `SUPERCLASS` chain (D141's test; at most 256 steps, as `Interpreter::is_exception_class` walks).
 fn descends_from(interp: &Interpreter, heap: &Heap, class: Oop, ancestor: Oop) -> bool {
@@ -1190,6 +1206,33 @@ pub fn behavior_install_method(
                 process,
                 global_names::PROTECTED_SEMANTICS_ERROR,
                 "the equality and hashing of a value class are protected semantics",
+                FaultCompletion::PushValue,
+            ) {
+                Some(step) => PrimResult::Control(step),
+                None => PrimResult::Fail,
+            },
+        );
+    }
+    // The administrator's decision D190 (1): `==` and `~~` are the runtime's identity, answered
+    // before any lookup for every receiver (`Interpreter::identity_send`), so no class but
+    // `Object` defines either — the compilers refuse such a source
+    // (`PolicyRule::IdentityDefinition`), and this refuses the install of a method compiled under
+    // another selector, a metaclass's (`Object class`'s too) included. `Object`'s own two stay
+    // installable.
+    if IDENTITY_SELECTORS
+        .iter()
+        .any(|s| symbol_is(heap, selector, s))
+        && interp.class_index_of_class(heap, class).ok()
+            != interp.well_known_class(well_known_classes::OBJECT)
+    {
+        process.stack.truncate(call.base - 1);
+        return Ok(
+            match interp.signal_named(
+                heap,
+                process,
+                global_names::PROTECTED_SEMANTICS_ERROR,
+                "== and ~~ are the runtime's identity, answered before any lookup: no class but \
+                 Object defines them (D190)",
                 FaultCompletion::PushValue,
             ) {
                 Some(step) => PrimResult::Control(step),
@@ -1841,6 +1884,11 @@ pub fn value_from_fields(
     let Ok(index) = interp.class_index_of_class(heap, class) else {
         return Ok(PrimResult::Fail);
     };
+    // D190 (2): a completed `UndefinedObject`, `True` or `False` other than nil, true and false
+    // would be identical to it by representation (§1.1) and yet another word.
+    if interp.is_singleton_class(index) {
+        return Ok(PrimResult::Fail);
+    }
     let Some(record) = heap.classes().get(index) else {
         return Ok(PrimResult::Fail);
     };

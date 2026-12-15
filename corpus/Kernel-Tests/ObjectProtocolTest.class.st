@@ -66,45 +66,6 @@ ObjectProtocolTest >> testTheIfNilFamilySentAndInlinedAgree [
 ]
 
 { #category : #tests }
-ObjectProtocolTest >> testTheNilIdentityTestOfEveryKindOfOperand [
-	"== and ~~ against nil (slice WS-K90: the inlined ifNil: family's test; a send of == unless the
-	words are equal): nil against itself, the
-	immediates, values, identity objects and classes on either side, and UndefinedObject basicNew —
-	construction storage that prints as nil and answers isNil, but is not nil's representation
-	(§1.1) —, which an inlined ifNil: therefore takes for a non-nil receiver, as an inlined ifTrue:
-	takes True basicNew for a non-Boolean (ADR-004's amendment of slice WS-K90)."
-	| storage |
-	self assert: nil == nil.
-	self deny: nil ~~ nil.
-	{ 3. -1. $a. 2.5. 1.0e300. 'text'. #symbol. 3 / 4. OrderedCollection new. Object. UndefinedObject. true } do: [ :each |
-		self deny: each == nil.
-		self deny: nil == each.
-		self assert: each ~~ nil.
-		self assert: nil ~~ each ].
-	storage := UndefinedObject basicNew.
-	self deny: storage == nil.
-	self deny: nil == storage.
-	self assert: storage ~~ nil.
-	self assert: storage isNil.
-	self assert: (storage ifNil: [ #nil ]) == storage.
-	self assert: #notNil equals: (storage ifNil: [ #nil ] ifNotNil: [ :x | #notNil ]).
-	self assert: #nil equals: (storage perform: #ifNil: with: [ #nil ])
-]
-
-{ #category : #tests }
-ObjectProtocolTest >> testAnOverrideOfIdentityIsWhatBothExecutorsSend [
-	"The review of slice WS-K90: a class overriding == and ~~. The inlined ifNil: family tests x == nil
-	with the special selector, whose fast path answers equal words and two immediates only, so any
-	other operand pair is a send of == — under the reference executor and in compiled code alike —,
-	which reaches the override: the inlined test takes such an object for nil. Where the JIT runs (the
-	suite's runs under --parallel --jit on) the report is compiled at its first activation; the
-	repetitions run it with its sends' caches warm."
-	| expected |
-	expected := { true. false. false. true. #nilArm. true. true. true }.
-	1 to: 2000 do: [ :i | self assert: expected equals: IdentityOverrideFixture report ]
-]
-
-{ #category : #tests }
 ObjectProtocolTest >> testPrinting [
 	self assert: '3' equals: (3 printStringLimitedTo: 2).
 	self assert: '#(1 2 3 4 5 6 7 8 9 ...' equals: ((1 to: 100) asArray printStringLimitedTo: 20).

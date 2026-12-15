@@ -304,7 +304,9 @@ last commit).
   `IdentityOverrideFixture`) is reached by the inlined test as by any `== nil`: such an object that
   answers `== nil` true is taken for nil, under both executors alike
   (`ObjectProtocolTest >> testAnOverrideOfIdentityIsWhatBothExecutorsSend`). Whether defining `==`
-  or `~~` becomes a policy error is the administrator's open item (main, 2026-12-15).
+  or `~~` becomes a policy error is the administrator's open item (main, 2026-12-15). Decided:
+  D190 refuses such a definition, and the fixture and its test are gone (the amendment of slice
+  WS-K93).
 - *Two side effects that help:* ADR-017's WS-MV6 note — an argument of a program's own class whose
   `ifNotNil:` runs code in a service's turn — no longer applies at literal sites; and ADR-022's
   drop of attempts at `ifNil:ifNotNil:` → `cull:` → `blockNumArgs` no longer happens there.
@@ -340,7 +342,8 @@ methods; inlined, the form takes it for a non-nil receiver — as an inlined `if
 basicNew` for a non-Boolean (`mustBeBoolean`). Nothing in the corpus makes one;
 `ObjectProtocolTest >> testTheNilIdentityTestOfEveryKindOfOperand` pins the behaviour. Whether
 `basicNew` should refuse on `UndefinedObject`, `True` and `False` is the administrator's separate
-item (main, 2026-12-15).
+item (main, 2026-12-15). Decided: D190 (2) refuses it, and the test's last part is gone (the
+amendment of slice WS-K93).
 
 **A nil fast path of `==`, the follow-up.** The slice built one in the interpreter (nil's word
 against an immediate or a reference of another class than `UndefinedObject` answered without the
@@ -349,4 +352,234 @@ object whose class overrides `==` the interpreter then answered differently from
 compiled `==`, which sends. Once the administrator has decided whether defining `==` or `~~` is a
 policy error, such a fast path can go into both executors — the interpreter's `special_fast_path`
 and the JIT's `sendSpecial ==` templates with their golden listings (ADR-036's notes of the
-slice) —, saving most of the 35 ns a test.
+slice) —, saving most of the 35 ns a test. Built by slice WS-K93 after D190 (its amendment below).
+
+## Amendment (slice WS-K93: identity is the VM's, 2026-12-15)
+
+The administrator's decision D190, about 09:39, after WS-K90's review found that the interpreter's
+`== nil` fast path skipped an override of `==` that the JIT sent: "We may do that. But please ask
+TESSERA. I am also afraid of other implementations of RemoteObject that may need to override it.
+But we can always state that such override has to happen in the VM." TESSERA answered that its
+stand-ins define `==` and `~~` only as the primitive `identityEqual` and its negation. About 09:41,
+to the three points: "Yes, fine with me." About 09:42, to the second: "Yes this would even be
+mandatory as there are only one instance of each class by definition." About 09:59, the fourth:
+"Yes, we should not allow subclasses of UndefinedObject, True and False and we should state why.
+One can still clone that to another tree."
+
+**(1) The runtime answers `==` and `~~`, before any lookup, for every receiver.** One computation,
+`Interpreter::identical`: the same word, or `mt_values::representation_identical` (completed
+values, §1.1–1.2). The `identityEqual` primitive computes the same thing. The answer comes before
+the send prelude and the lookup, after an attempt's code-epoch test (ADR-019 B.10):
+
+- in `send_at`, so for a `send` or `superSend` of either selector, every `perform:` form (one
+  primitive, `performWithArguments`), a native frame's send and a re-issued one;
+- in `send_for_jit`, the JIT's send helper, with no inline cache filled;
+- in `sendSpecial`'s slow path, without loading the selector, after the same epoch test (a change
+  takes the send, which retries or drops the attempt) and on the operands as Level 0's resolution
+  left them (the review's finding 3).
+
+So a class that understands neither selector answers identity. So does a class whose lookup is its
+own: the mini image's `Confined` root, with a hand-installed `==` and a forwarding
+`doesNotUnderstand:` (`tests/interp.rs`), the analogue of a remote stand-in. On main the send
+prelude acts on no header bit (`Header0::SEND_PRELUDE_MASK` is 0). On a branch where it does, the
+identity answer still comes first, so a stand-in's `==` is never forwarded.
+
+For every other receiver this is the method the lookup found before: `Object >> ==` and its
+primitive, `Object >> ~~` and its negation. Both are pure, admitted in a speculative attempt and
+no barrier of Level 0 in either form, so Level 0 is as sound as before. A pair with a deferred
+reference and two different words takes the old path (`Interpreter::identity_answer` answers
+`None`). D.3 resolves every operand of a send first, so none reaches it from a send.
+
+**`Object`'s two methods stay as they are.** `==` keeps `<primitive: #identityEqual>` with
+`primitiveFailed`, and `~~` stays `(self == anObject) not`. No send reaches them now. They remain
+what the browsers, `respondsTo:` and Implementors show. The primitive `identityEqual` itself still
+runs for a method of another selector that names it.
+
+**The policy.** A method `==` or `~~` in any class but `Object` is refused, `Object class` and every
+other metaclass included:
+
+- `mt-compiler` refuses it as `PolicyRule::IdentityDefinition`, before anything else of the
+  method, at the pattern (`== anObject`).
+- `Kernel-Compiler`'s `CodeGenerator >> checkIdentityDefinition:` refuses it as the
+  `PolicyError` `#identityDefinition` (`PolicyError class >> definitionRules`), with the same text:
+  "== cannot be defined in Foo: == and ~~ are the runtime's identity, answered before any lookup,
+  and only Object defines them (D190)". `PolicyRules`, which has no class, leaves it to the
+  generator, as it leaves `#storeIntoDynamicBinding`.
+
+Every path that compiles a method meets one of the two compilers: the build and the boot, the
+live compiler (`Compiler primCompile:in:classified:`), the browser's save and `PackageManager`
+(`Compiler compile:in:classified:`), MCP's `save_method` and a load from disk. Since main's word
+(2026-12-15) the install primitive `behaviorInstallMethod` also refuses `==` and `~~` on every
+class but `Object`, metaclasses included. It signals `ProtectedSemanticsError` before any effect,
+as it does for a value class's protected selectors. That covers a method compiled under another
+selector and installed with `addSelector:withMethod:`.
+
+The tests:
+
+- `MethodCompilerTest >> testNoClassButObjectDefinesIdentity`: both compilers, one text;
+- `PackageManagerTest >> testIdentityIsNeitherDefinedNorSubclassed`: the manager;
+- `McpEndpointTest >> testIdentityIsNeitherDefinedNorSubclassedOverMcp`: MCP;
+- `IdentityTest >> testOnlyObjectInstallsIdentity`: the install primitive;
+- `tests/policy.rs`: the Rust rule.
+
+**The edge cases of WS-K90 are gone.** No class can now answer `== nil` true for an object that is
+not nil. `IdentityOverrideFixture` and its test are removed. `IdentityTest`'s
+`testEveryPerformFormAndSuperAnswerIdentity` and `testTheNilTestOfEveryKindOfOperand` hold both
+executors to identity instead. Construction storage of `UndefinedObject` (point 2) cannot be made.
+
+**The `== nil` fast path returns in both executors**: the interpreter's `special_fast_path` and the
+JIT's `sendSpecial ==` and `~~` templates (ADR-036's notes of the slice). Equal words answer
+identical. Two different immediates, or nil against any other immediate or reference, answer
+not identical. The claim rests on two facts. No class answers `==` itself (above). No second
+`UndefinedObject` exists (point 2), so `identityEqual` answers false for every such pair: a
+reference is never nil. A deferred word or the null word takes the slow path. Tests: `exec.rs`'
+unit test of `identity_fast` covers every kind of operand, deferred and null words included, in
+both orders; the template tests (ADR-036's notes) do the same; `IdentityTest` and
+`Level0OperandTest` run it in the image.
+
+**The general rule, for every identity fast path (ADR-036's notes):** it may answer identical for
+equal words and not identical for two different immediates, or for nil against another immediate
+or reference. For two different references, neither of them nil, it asks `identityEqual`, since
+two completed values and two of a branch's stand-ins (TESSERA's bodies) may be identical in
+different words.
+
+**(2) nil, true and false are the one instance of their class each** ("by definition", the
+administrator's words). `Interpreter::is_singleton_class` names the three classes:
+
+- `basicNew` and `basicNew:` fail on them. A program sees the Error that an abstract class's
+  `basicNew` signals: "cannot instantiate UndefinedObject" (and "... with 2 indexed slots" for
+  `basicNew:`). `Boolean basicNew` and `Object basicNew` say the same. `new` keeps its own
+  refusal (`shouldNotImplement`), and the speculative `basicNew` is the same function.
+- `fromFields:` fails into `ValueConstructionError`, as for an abstract value class. A completed
+  `UndefinedObject` made that way was identical to nil by representation, yet another word.
+- `shallowCopy` answers the receiver: by its value tag, as every value does, and since the slice
+  by its class too. `copy`, `deepCopy` and `deepCopyIn:` answer a value itself. The parcel's
+  `veryDeepCopy` is `deepCopy`.
+- No primitive instantiates from a class otherwise. `failureReconstruct` takes exception classes
+  only; the allocation primitives of the runtime's own classes name those classes.
+- The image loader refuses an image that carries a second object of nil's, true's or false's
+  class, completed or not, wherever it lies: `ImageError::Corrupt("a second instance of nil's,
+  true's or false's class (D190)")`. The three classes are the special-objects array's well-known
+  entries `UNDEFINED_OBJECT`, `TRUE_CLASS` and `FALSE_CLASS`, as `is_singleton_class` names them
+  (the review's finding 5); their one instance is the metadata's nil and the array's `TRUE` and
+  `FALSE`. The check runs in `validate`'s walk: each object's class index is compared with the
+  three, at most three compares. A heap whose root holds no such entries, a test heap's, has
+  nothing to check (`tests/image_round_trip.rs`; `mt-heap`'s frozen and re-form fixtures).
+
+`isAbstract` stays false for the three: each class has its one instance. Tests:
+`IdentityTest >> testNilTrueAndFalseHaveOneInstanceEach` and
+`tests/interp.rs`' `nil_true_and_false_are_neither_copied_nor_instantiated`. The second runs the
+`shallowCopy` primitive itself on the three, in a mini image whose three classes are identity
+classes.
+
+**(3) No warning for defining the `ifNil:` family.** Nothing was built. A class whose lookup is its
+own, a stand-in, needs those methods for the sends that stay sends: a block held in a variable and
+`perform:`. WS-K90's amendment states that an inlined site never reaches them. TESSERA's
+`RemoteStandIn` answers them as the inlined test does.
+
+**(4) `UndefinedObject`, `True` and `False` take no subclass.** The reason, in the refusal itself:
+a subclass's instance would inherit `isNil` or `ifTrue:` answering as nil or a Boolean, while every
+inlined site and the identity test take it for another object. A class that wants their protocol
+copies it into a hierarchy of its own, "another tree". The three classes join ADR-023 A.6's list
+in its three twins, with one text each, word for word (ADR-023's note of the slice):
+
+- `mt_syntax::tonel::UNSUBCLASSABLE_CLASSES` and `unsubclassable_message`: the Tonel reader and
+  the boot planner;
+- `mt-interp`'s `UNSUBCLASSABLE_CLASSES`: `classDefine`, the run-time definition that
+  `primDefine:`, `PackageManager`, MCP's `define_class` and a load from disk reach. It recognises
+  the superclass by name, whether given as a Symbol or as the class, and a new version of an
+  existing class re-parented under one of the three (a migration) is refused alike;
+- `ClassDefinitionReader class >> unsubclassableMessageFor:`.
+
+No primitive changes an existing class's superclass. **Nor is a new version of the three classes
+made** (the review's finding 1): a version is a fresh class under the name, whose `basicNew` would
+make another object answering `isNil` or `ifTrue:` as nil or a Boolean while the identity test
+takes it for another object. `PackageManager` refuses a new version of any kernel class for every
+tool. `classDefine` refuses the names `UndefinedObject`, `True` and `False` to every caller
+("name: #True takes no new version (D190): ..."). These three names alone: a test's class merely
+named after another kernel class stays definable (`SystemChangeNotifierTest`'s `Behavior`).
+Tests: `IdentityTest >> testNilTrueAndFalseTakeNoNewVersion`, and `PackageManagerTest`'s refusal
+of a new version of `True`. `Boolean` stays open.
+Tests:
+
+- `IdentityTest >> testNilTrueAndFalseTakeNoSubclass`: `primDefine:` and the reader;
+- `PackageManagerTest >> testIdentityIsNeitherDefinedNorSubclassed`: the manager and a migration;
+- `McpEndpointTest >> testIdentityIsNeitherDefinedNorSubclassedOverMcp`: MCP;
+- `ClassDefinitionReaderTest`, `tonel.rs`' and `plan.rs`' tests;
+- `system.rs`' `the_unsubclassable_classes_are_the_tonel_readers`: the twins alike.
+
+**What a program sees change:**
+
+- an override of `==` or `~~` is refused instead of reached;
+- `perform: #==` answers identity for every receiver;
+- a receiver that understood neither selector answers instead of `doesNotUnderstand:`;
+- the three constructions above fail;
+- the three subclasses are refused.
+
+No corpus class defined `==` or `~~` outside `Object` (the fixture aside), made an instance of the
+three classes, or subclassed them.
+
+**For TESSERA's merge:**
+
+- `RemoteStandIn >> ==` and `~~` must go, since the policy refuses them and TESSERA's corpus would
+  not build. Its stand-ins stay identical by their bodies, inside `representation_identical`,
+  which `Interpreter::identical` calls.
+- `identity_send` must stay ahead of the stand-in branch of `send_at` and `send_for_jit`, so that
+  a send of `==` or `~~` to a stand-in is answered and never forwarded.
+- A `perform:` of `#==` or `#~~` sent to a stand-in is a send of `perform:with:` or
+  `perform:withArguments:`. It misses `RemoteStandIn`'s dictionary and would be forwarded, never
+  reaching the perform primitive's `identity_send` (the review's finding 2). D190's way is the
+  prelude's, not Smalltalk code in the stand-in: before a stand-in's miss is forwarded, the
+  prelude routes a `perform:with:` whose selector argument is `#==` or `#~~`, and a
+  `perform:withArguments:` of either with a one-element Array, to the same identity answer.
+  Stand-ins then need no method for identity, and every receiver answers `perform: #==` alike.
+
+**The cost, untimed.** Release builds of main 35cd3b1a (with D190's record, e804c19c) and of the
+slice's 0961146a, on the release machine on AC power, 2026-12-15, 10:11 to 10:14. Not a hold: no
+MEASURING lock, the floor not waited for (about 6 % total CPU at the start). Each row is a loop of
+4 000 000 iterations timed inside the image (`SystemClock monotonicMillis`), run by `manytalk run
+--eval`. Three executors: the reference executor, `--workers 1 --jit off` and `--workers 1 --jit
+on`. Five runs per arm, the arms alternating run by run. The table gives the median ns per
+iteration and the slice's over main's:
+
+| Row (loop body) | reference | `--jit off` | `--jit on` |
+|---|---|---|---|
+| `loop` (`x := i`) | 65.8 → 66.5 (1.011) | 65.0 → 65.2 (1.004) | 6.5 → 6.5 (1.000) |
+| `send` (`x := i yourself`) | 121.0 → 121.2 (1.002) | 119.8 → 120.2 (1.004) | 9.0 → 9.0 (1.000) |
+| `ifNotNil` (`platform_costs`' row) | 290.8 → 280.2 (0.964) | 288.2 → 275.2 (0.955) | 89.0 → 70.8 (0.795) |
+| `(o == nil) ifTrue: […]`, `o` a heap object | 109.2 → 89.0 (0.815) | 108.5 → 87.8 (0.809) | 41.8 → 9.5 (0.228) |
+| `(nil == o) ifTrue: […]` | 110.2 → 88.0 (0.798) | 109.0 → 86.5 (0.794) | 42.5 → 9.0 (0.212) |
+| `(o ~~ nil) ifTrue: […]` | 268.5 → 115.0 (0.428) | 266.5 → 113.8 (0.427) | 121.5 → 11.8 (0.097) |
+| `(i == nil) ifTrue: […]`, `i` a SmallInteger | 109.5 → 91.5 (0.836) | 110.2 → 88.8 (0.805) | 40.5 → 9.5 (0.235) |
+| `(u == nil) ifTrue: […]`, `u` nil (equal words, a fast path before) | 113.5 → 114.2 (1.007) | 111.5 → 113.2 (1.016) | 11.2 → 11.2 (1.000) |
+| `(o == p) ifTrue: […]`, two heap objects | 110.2 → 92.5 (0.839) | 111.2 → 92.5 (0.831) | 42.5 → 30.0 (0.706) |
+
+What the rows show:
+
+- A nil test of a non-nil operand saves about 20 ns interpreted and about 32 ns compiled, where it
+  was a send of `==` before.
+- `~~` was a send to `Object >> ~~` and a send of `==` and `not` inside it, and is now answered
+  where it stands.
+- Two different references still take the slow path. It now has no lookup: the interpreter
+  answers in `sendSpecial`, the JIT through its helper.
+- The rows without an identity test are within 1.6 %, run to run. The 1.016 of the nil-against-nil
+  row is that row's noise: its range overlaps main's.
+
+Every send now compares its arity with 1, and every one-argument send compares its selector with
+the two. Rows of one-argument sends measure that, together with the review's fixes. This second
+run took release builds of main and of the slice's 248346c6, 2026-12-15, 11:13 to 11:15, under
+the same conditions:
+
+| Row (loop body) | reference | `--jit off` | `--jit on` |
+|---|---|---|---|
+| `loop` (`x := i`, no send) | 65.8 → 67.0 (1.019) | 65.2 → 66.8 (1.023) | 6.5 → 6.5 (1.000) |
+| `send` (`x := i yourself`) | 121.8 → 122.8 (1.008) | 120.8 → 121.8 (1.008) | 9.2 → 9.0 (0.973) |
+| `at:` (`x := a at: i \\ 16 + 1`, a primitive) | 207.5 → 211.5 (1.019) | 208.2 → 209.8 (1.007) | 62.2 → 62.5 (1.004) |
+| `max:` (`x := i max: 3`, a method) | 161.5 → 160.2 (0.992) | 159.5 → 158.2 (0.992) | 11.0 → 11.0 (1.000) |
+| `ifNotNil` | 292.8 → 281.0 (0.960) | 294.0 → 283.0 (0.963) | 91.0 → 71.5 (0.786) |
+| `(o == nil) ifTrue: […]` | 111.2 → 90.0 (0.809) | 112.2 → 91.0 (0.811) | 43.0 → 9.5 (0.221) |
+| `(o == p) ifTrue: […]` | 113.0 → 93.0 (0.823) | 110.5 → 92.8 (0.839) | 42.0 → 30.0 (0.714) |
+
+The one-argument rows are within 2 %, with ranges overlapping main's, and so is the `loop` row,
+which sends nothing: the compares are below what an untimed run resolves. The identity rows repeat
+the first run's. No row is slower by 5 % or more, so no timed hold was booked.

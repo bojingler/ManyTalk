@@ -21,7 +21,8 @@ Behavior class >> in: aBehavior addSelector: aSymbol withMethod: aCompiledMethod
 	privateIn:addSelector:withMethod:, which runs privateAddSelector:withMethod:'s row on aBehavior
 	without a message to it): rejected with InvalidArgument unless aBehavior is the class
 	aCompiledMethod was compiled for or a subclass of it (D141), with ProtectedSemanticsError when
-	aSymbol is a protected semantic operation of a value class and with TransactionEffectError
+	aSymbol is a protected semantic operation of a value class or, since the administrator's
+	decision D190, == or ~~ in any class but Object, and with TransactionEffectError
 	inside a transaction, before any effect and any announcement. Once installed, the change is
 	announced to SystemChangeNotifier (ADR-014 §5, ADR-017 J) as #methodAdded, or #methodChanged
 	when the selector had a method; the record names the method installed (ADR-035 J.9, slice

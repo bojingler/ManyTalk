@@ -1096,6 +1096,25 @@ fn exec<M: Mode>(
             if let Some(e) = level0_operands::<M>(interp, heap, process, 2) {
                 return Ok(e);
             }
+            // D190: `==` and `~~` are the runtime's, answered for every receiver before any
+            // lookup (`Interpreter::identity_send`, which `send_at` asks for every other send of
+            // either): after the attempt's code-epoch test, as `send_at` makes it (a change takes
+            // the send, which retries or drops the attempt), on the operands as the resolution of
+            // Level 0 left them.
+            if matches!(
+                s,
+                SpecialSelector::Identical | SpecialSelector::NotIdentical
+            ) && !(M::IN_ATTEMPT && interp.code_changed(process))
+            {
+                let (a, b) = (process.stack[n - 2], process.stack[n - 1]);
+                if let Some(v) =
+                    interp.identity_answer(heap, a, b, s == SpecialSelector::NotIdentical)
+                {
+                    process.stack.truncate(n - 2);
+                    process.stack.push(v);
+                    return Ok(Exec::Next);
+                }
+            }
             let selectors = special(heap, interp, special_objects::SPECIAL_SELECTORS)?;
             let selector = rt_slot(heap, selectors, s.index() as usize)?;
             Ok(Exec::Control(
@@ -1273,16 +1292,7 @@ fn special_fast_path(interp: &Interpreter, s: SpecialSelector, a: Oop, b: Oop) -
     use SpecialSelector as S;
     match s {
         S::Identical | S::NotIdentical => {
-            // Equal words are always identical; two different immediates are always different;
-            // anything involving a heap object defers to `identityEqual` (representation
-            // identity for completed values, §1.1).
-            let identical = if a == b {
-                true
-            } else if a.is_immediate() && b.is_immediate() {
-                false
-            } else {
-                return None;
-            };
+            let identical = identity_fast(a, b, interp.nil)?;
             Some(interp.boolean(identical == (s == S::Identical)))
         }
         _ => {
@@ -1309,6 +1319,29 @@ fn special_fast_path(interp: &Interpreter, s: SpecialSelector, a: Oop, b: Oop) -
                 S::Identical | S::NotIdentical => None,
             }
         }
+    }
+}
+
+/// The identity fast path of `sendSpecial ==` and `~~`: whether `a == b` without a send, or
+/// `None` for the slow path. Equal words are always identical; two different immediates are always
+/// different; and since the administrator's decision D190 nil is different from every other
+/// immediate or reference: no class answers `==` itself (the runtime answers it before any
+/// lookup) and no second `UndefinedObject` exists (`basicNew` refuses one, copies answer nil
+/// itself, an image carrying one is refused), so `identityEqual` would answer false. Any other
+/// pair with a reference, and the null word or a deferred reference, takes the slow path, which
+/// asks `identityEqual` (representation identity for completed values, §1.1; ADR-004's and
+/// ADR-036's notes of slice WS-K93). The JIT's templates answer the same pairs (`mt-jit`'s
+/// `special_model`).
+fn identity_fast(a: Oop, b: Oop, nil: Oop) -> Option<bool> {
+    if a == b {
+        Some(true)
+    } else if ((a.is_immediate() || a == nil) && (b.is_immediate() || b == nil))
+        || (a == nil && b.is_reference())
+        || (b == nil && a.is_reference())
+    {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -1420,5 +1453,54 @@ impl Interpreter {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::identity_fast;
+    use mt_core::Oop;
+
+    /// The identity fast path (D190; slice WS-K93) over every kind of operand, in both orders:
+    /// equal words identical; two immediates, and nil against any immediate or reference, not;
+    /// every other pair — two references neither nil, the null word, a deferred word — the slow
+    /// path, which asks `identityEqual` (and resolves a deferred word first in Level 0).
+    #[test]
+    fn the_identity_fast_path_answers_nil_against_everything_but_a_deferred_or_null_word() {
+        let nil = Oop::from_raw(0x1_0010);
+        let (r1, r2) = (Oop::from_raw(0x2_0000), Oop::from_raw(0x2_0040));
+        let immediates = [
+            Oop::small_integer(0).unwrap(),
+            Oop::small_integer(-7).unwrap(),
+            Oop::small_integer(Oop::SMALL_INTEGER_MAX).unwrap(),
+            Oop::character(65).unwrap(),
+        ];
+        let (null, d1, d2) = (Oop::NULL, Oop::deferred(0, 1), Oop::deferred(3, 9));
+        let all = [&immediates[..], &[nil, r1, r2, null, d1, d2]].concat();
+        for &a in &all {
+            assert_eq!(identity_fast(a, a, nil), Some(true), "{a:?}");
+        }
+        for &x in immediates.iter().chain([r1, r2].iter()) {
+            assert_eq!(identity_fast(nil, x, nil), Some(false), "nil == {x:?}");
+            assert_eq!(identity_fast(x, nil, nil), Some(false), "{x:?} == nil");
+        }
+        for (i, &a) in immediates.iter().enumerate() {
+            for (j, &b) in immediates.iter().enumerate() {
+                if i != j {
+                    assert_eq!(identity_fast(a, b, nil), Some(false), "{a:?} == {b:?}");
+                }
+            }
+        }
+        for slow in [null, d1, d2] {
+            for &x in &all {
+                if x != slow {
+                    assert_eq!(identity_fast(slow, x, nil), None, "{slow:?} == {x:?}");
+                    assert_eq!(identity_fast(x, slow, nil), None, "{x:?} == {slow:?}");
+                }
+            }
+        }
+        for (a, b) in [(r1, r2), (r2, r1), (r1, immediates[0]), (immediates[3], r2)] {
+            assert_eq!(identity_fast(a, b, nil), None, "{a:?} == {b:?}");
+        }
     }
 }

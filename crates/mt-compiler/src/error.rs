@@ -48,6 +48,10 @@ pub enum PolicyRule {
     /// a constant holding a `DynamicBinding`, bound for an extent with `value:during:`, never
     /// stored into.
     StoreIntoDynamicBinding,
+    /// A method `==` or `~~` in a class other than `Object`, a metaclass included (the
+    /// administrator's decision D190): identity is the runtime's, which answers both before any
+    /// lookup, so no other class defines them.
+    IdentityDefinition,
 }
 
 impl PolicyRule {
@@ -83,6 +87,7 @@ impl PolicyRule {
             PolicyRule::CaptureBeforeAssignment => "capture before assignment",
             PolicyRule::UnassignedBinding => "unassigned binding",
             PolicyRule::StoreIntoDynamicBinding => "store into dynamic binding",
+            PolicyRule::IdentityDefinition => "identity definition",
         }
     }
 }
