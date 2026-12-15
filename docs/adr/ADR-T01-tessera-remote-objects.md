@@ -4760,3 +4760,24 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   issues, closes or answers runs, so that a session past its lifetime neither counts against the
   bound nor is answered open. One run at the profile's 100,000 is a gate run apart (10,000 issues
   took 0.9 s in the image).
+
+- **Slice 6c, a home asks for certification** (§1.5 L870; Appendix A L3312; §7.3 L2526, L2530;
+  2026-12-15). A leader asks the identity authority for the runs closed there at or above the first
+  session ID its coverage does not hold from 1001 (until 6d's horizon), once when it becomes ready,
+  at least every `certificationEvery` (6 hours; a wake `{ #certify. term }`), and at once past
+  `certificationCount` (1,024) sessions closed at the home outside coverage since its last request,
+  the count reset at every request whatever the answer: the port's reading of L870, so that sessions
+  closed at the home and open at the authority make it ask once and not again (L2530's
+  counterexample, the variant that keeps the count, `keepCertificationCount:`, asks at every
+  closure). One request at a time; one unanswered is given up at the next interval; an answer that
+  says more remain is paged from past its last run. The leader memory is a
+  `TesseraCertificationAsker`, begun afresh at each term. Each statement that verifies as type 3
+  under the floor and that the coverage does not hold is committed as RSC in the slot, as a
+  certification a caller presents is (`commitRangeClose:`), an observation of publication that is
+  due first; what the store has no room for waits for `takeDueWork`. The request travels as
+  `wantCertification:` on each port (nothing on TM1's one-replica log): in a world as the event
+  `#certificationRequest` to the authority's traffic and `#certificationGrant` back, noted
+  `#certified` (or `#certificationRefused` while the authority is down); across processes as record
+  4 with the home and a token, `[4, low, limit, home, token]`, answered with them again so that a
+  node routes it to the home that asked. The history format's version 7 writes every RSC as
+  `closeRange [low, high]`; the checker reads it from the round that follows.

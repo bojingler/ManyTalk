@@ -130,6 +130,7 @@ TesseraWorld >> handle: anEvent [
 	anEvent first = #led ifTrue: [ ^ self tellHome: anEvent selector: #worldLed arguments: #() ].
 	anEvent first = #wake ifTrue: [ ^ self tellHome: anEvent selector: #worldWake: arguments: { anEvent at: 4 } ].
 	anEvent first = #rangeGrant ifTrue: [ ^ self tellHome: anEvent selector: #worldRangeGranted: arguments: { anEvent at: 4 } ].
+	anEvent first = #certificationGrant ifTrue: [ ^ self tellHome: anEvent selector: #worldCertified: arguments: { anEvent at: 4 } ].
 	anEvent first = #fetched ifTrue: [ ^ self tellHome: anEvent selector: #worldFetched:token: arguments: { anEvent at: 4. anEvent at: 5 } ].
 	anEvent first = #observed ifTrue: [ ^ self tellHome: anEvent selector: #worldObserved:token: arguments: { anEvent at: 4. anEvent at: 5 } ].
 	anEvent first = #lookedUp ifTrue: [ ^ self tellHome: anEvent selector: #worldLookedUp:token: arguments: { anEvent at: 4. anEvent at: 5 } ].
@@ -138,7 +139,7 @@ TesseraWorld >> handle: anEvent [
 	anEvent first = #rate ifTrue: [ ^ self setRate: (anEvent at: 3) of: (anEvent at: 2) ].
 	anEvent first = #checkpoint ifTrue: [ ^ self checkpointAt: (anEvent at: 2) ].
 	anEvent first = #validate ifTrue: [ ^ self endStall: anEvent ].
-	(leases notNil and: [ #(#leaseRequest #leasePropose #leaseGrants #leaseGrant #leaseDue #rangeRequest #lookupRequest) includes: anEvent first ]) ifTrue: [ ^ leases handle: anEvent ].
+	(leases notNil and: [ #(#leaseRequest #leasePropose #leaseGrants #leaseGrant #leaseDue #rangeRequest #certificationRequest #lookupRequest) includes: anEvent first ]) ifTrue: [ ^ leases handle: anEvent ].
 	^ log add: { time. #unknownEvent. anEvent }
 ]
 
@@ -492,8 +493,8 @@ TesseraWorld >> committedLog [
 
 { #category : #inspecting }
 TesseraWorld >> historyLines [
-	"The run as a history in the format of tessera/docs/history-format.md, one JSON line each, read-only: for the checker written apart (T27). Since slice tessera-checker-gaps every run is written in the format's version 6, version 5's with the identity authority's further reservations as events (noteReservation:); since slice 5q it was version 5, which names each group and each home, and carries each completion's dependency set (historyLinesOfVersion:). Until then a run of one home was written in version 2, one of several homes in one group in version 3 (TM5's slice 5a4), and one whose homes are open in more than one group in version 4 (TM5's follow-up slice 5j)."
-	^ self historyLinesOfVersion: 6
+	"The run as a history in the format of tessera/docs/history-format.md, one JSON line each, read-only: for the checker written apart (T27). Since TM6's slice 6c every run is written in the format's version 7, version 6's with the closure of a certified range as its own record (closeRange); since slice tessera-checker-gaps it was version 6, version 5's with the identity authority's further reservations as events (noteReservation:); since slice 5q it was version 5, which names each group and each home, and carries each completion's dependency set (historyLinesOfVersion:). Until then a run of one home was written in version 2, one of several homes in one group in version 3 (TM5's slice 5a4), and one whose homes are open in more than one group in version 4 (TM5's follow-up slice 5j)."
+	^ self historyLinesOfVersion: 7
 ]
 
 { #category : #homes }
@@ -1393,4 +1394,12 @@ TesseraWorld >> noteReservation: aRecord [
 	noted := log detect: [ :each | (each at: 2) = #reservation and: [ (each copyFrom: 3 to: 5) = (aRecord copyFrom: 1 to: 3) ] ] ifNone: [ nil ].
 	noted ifNotNil: [ ^ self ].
 	log add: ({ time. #reservation } , aRecord) asReadOnlyCopy
+]
+
+{ #category : #leases }
+TesseraWorld >> wantCertification: aRequest replica: aReplica incarnation: anIncarnation [
+	"A replica's request for the runs of sessions closed at the identity authority, { home. low. limit. token } (TesseraHome askForCertificationIfDue; TM6's slice 6c): carried to the authority with the leases' traffic (TesseraWorldLeases wantCertification:replica:incarnation:), as a request for a range is (wantRange:replica:incarnation:); dropped from a replica that is not current, or in a world without an authority."
+	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ self ].
+	leases ifNil: [ ^ self ].
+	leases wantCertification: aRequest replica: aReplica incarnation: anIncarnation
 ]

@@ -28,6 +28,13 @@ administrator's decisions T61 to T64; ROADMAP.md).
   certifies a range only of closed sessions, and answers the runs closed at or above an ID, each its
   own type-3 statement; its wire carries a close at the authority and a request for those runs. A
   close of a session already closed is answered with its certification, whoever asks.
+- **A home asks for certification** (slice 6c; §1.5, L870): its leader asks the identity authority
+  for the runs of sessions closed there once when it becomes ready, at least every 6 hours, and at
+  once when more than 1,024 sessions have been closed at the home outside its coverage since it last
+  asked; each certified range it does not hold yet is closed as a certification a caller presents
+  is. A session closed at the home and open at the authority makes it ask once, not again. The
+  request travels in the simulated world and between processes; the history format's version 7
+  writes each range closure as `closeRange`.
 
 ## Since TM5
 

@@ -218,3 +218,15 @@ TesseraLeasedNodeLoopTest >> loopsReport [
 	(lives allSatisfy: [ :each | each = 2 ]) ifFalse: [ ^ 'lives ' , lives printString ].
 	^ 'lives ' , lives printString , ', the loops'' task: ' , ([ task value printString ] on: Error do: [ :e | e class name , ': ' , e messageText printString ])
 ]
+
+{ #category : #tests }
+TesseraLeasedNodeLoopTest >> testALeaderAsksTheAuthoritysProcessForCertificationWhenReady [
+	"TM6's slice 6c over connections (§1.5 L870): the leader asks once when it is ready; its node's loop carries the request to the authority's process as record 4 with the home and a token, and the answer, routed back by the home it names, settles the request (nothing awaited after it)."
+	| leader var report |
+	leader := self openOnLeader.
+	report := nil.
+	self assert: (self waitUntil: [
+			report := ((homes at: leader) request: #certificationReport) observation value.
+			report first >= 1 and: [ (report at: 4) isNil ] ]
+		millis: self patience) description: 'the request at readiness is asked and answered'
+]

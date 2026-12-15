@@ -154,6 +154,7 @@ TesseraWorldLeases >> handle: anEvent [
 	kind = #leaseGrant ifTrue: [ ^ self grantArrives: anEvent ].
 	kind = #leaseDue ifTrue: [ ^ self dueAt: anEvent ].
 	kind = #rangeRequest ifTrue: [ ^ self rangeRequestArrives: anEvent ].
+	kind = #certificationRequest ifTrue: [ ^ self certificationRequestArrives: anEvent ].
 	kind = #lookupRequest ifTrue: [ ^ self lookupArrives: anEvent ]
 ]
 
@@ -536,4 +537,25 @@ TesseraWorldLeases >> raiseFloorRevoking: someIdentities [
 			retiredSuites: current retiredSuites)
 		privateKey: #[].
 	^ homeFloor
+]
+
+{ #category : #certifications }
+TesseraWorldLeases >> wantCertification: aRequest replica: aReplica incarnation: anIncarnation [
+	"A home replica's request for the runs of sessions closed at the authority, { home. low. limit. token } (TesseraHome askForCertificationIfDue; TM6's slice 6c): sent to the authority, arriving after a network delay, and carrying the replica { node. home } that asked, as a request for a range does (want:replica:incarnation:)."
+	world schedule: { #certificationRequest. aReplica. anIncarnation. aRequest } asReadOnlyCopy after: self delay
+]
+
+{ #category : #certifications }
+TesseraWorldLeases >> certificationRequestArrives: anEvent [
+	"{ #certificationRequest. replica. incarnation. { home. low. limit. token } } at the authority (TM6's slice 6c): the runs closed there at or above low, at most limit of them, each its own type-3 statement, and whether more remain (TesseraAuthority closedRunsFrom:limit:, which closes first what expired on its clock), sent back after another delay to the replica that asked as { #certificationGrant. replica. incarnation. { token. statements. more } }, and noted (#certified, with the runs' bounds, read-only at every level, for a run's report and the history's authority events). A refusal — the authority down (§7.2 L2378) — is noted (#certificationRefused) and lost: the home asks again at its next interval."
+	| request answer |
+	request := anEvent at: 4.
+	answer := [ self ask: #closedRunsFrom:limit: with: { request at: 2. request at: 3 } ]
+		on: TesseraAuthorityRefused
+		do: [ :e |
+			log add: { world now. #certificationRefused. (anEvent at: 2) first. e messageText } asReadOnlyCopy.
+			e return: nil ].
+	answer isNil ifTrue: [ ^ self ].
+	log add: { world now. #certified. (anEvent at: 2) first. request first. ((answer first collect: [ :each | (TesseraStatement fromSigned: each) body asArray asReadOnlyCopy ]) asArray) asReadOnlyCopy } asReadOnlyCopy.
+	world schedule: { #certificationGrant. anEvent at: 2. anEvent at: 3. { request at: 4. answer first. answer last } asReadOnlyCopy } asReadOnlyCopy after: self delay
 ]

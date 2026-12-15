@@ -69,7 +69,7 @@ TesseraNodeLoop >> acceptPeers [
 
 { #category : #inbox }
 TesseraNodeLoop >> answer: aQuestion into: someActions [
-	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it, a tick and an inclusion record with the position the voter appended them at, or nil (TM5's slice 5e5a: the home counts its entries appended ahead of the slot); a wake, a compaction and a request for a further range have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:). A stored checkpoint is asked for by home (TM5's slice 5a1); a wake names its home where the node runs several (TM5's slice 5i1). A home's request for its next turn (#serve), a stager's fetch, request for observations and lookup (#fetch, #observe, #lookUp) have no cell either, and #groupOf is answered at once (TM5's slice 5i2), as #rangeOf is (TESSERA v1.6, slice 5m)."
+	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it, a tick and an inclusion record with the position the voter appended them at, or nil (TM5's slice 5e5a: the home counts its entries appended ahead of the slot); a wake, a compaction, a request for a further range and one for certification (TM6's slice 6c) have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:). A stored checkpoint is asked for by home (TM5's slice 5a1); a wake names its home where the node runs several (TM5's slice 5i1). A home's request for its next turn (#serve), a stager's fetch, request for observations and lookup (#fetch, #observe, #lookUp) have no cell either, and #groupOf is answered at once (TM5's slice 5i2), as #rangeOf is (TESSERA v1.6, slice 5m)."
 	| selector arguments cell |
 	selector := aQuestion first.
 	arguments := aQuestion at: 2.
@@ -80,6 +80,7 @@ TesseraNodeLoop >> answer: aQuestion into: someActions [
 	selector = #inclusion ifTrue: [ ^ self reply: (self proposeInclusion: arguments first into: someActions) to: cell ].
 	selector = #wake ifTrue: [ ^ self wakeAfter: arguments first token: (arguments at: 2) home: (arguments size > 2 ifTrue: [ arguments at: 3 ] ifFalse: [ nil ]) ].
 	selector = #wantRange ifTrue: [ ^ self askRange: arguments first ].
+	selector = #wantCertification ifTrue: [ ^ self askCertification: arguments first ].
 	selector = #serve ifTrue: [ ^ self tellHome: arguments first selector: #worldServe: arguments: { #() } ].
 	selector = #fetch ifTrue: [ ^ self fetch: arguments ].
 	selector = #observe ifTrue: [ ^ self observe: arguments ].
@@ -442,7 +443,7 @@ TesseraNodeLoop >> lease: aHolder authorityPort: aPort [
 
 { #category : #lease }
 TesseraNodeLoop >> readAuthority [
-	"What the authority sent on my connection to it, at most 16 answers a pass, never waiting: a grant the holder takes makes the voter validate what it holds durably (revalidate) and my next request is asked for at once; a grant it does not take (an old one, or one that fails verification) is ignored; a further range of a home's reservations goes to the replica of the home the answer names (rangeGranted:; TM4's slice 4f5; TM5's slice 5i1); a lookup's answer goes to the home it names (lookedUp:; TM5's slice 5i2); a refusal is noted. A grant the holder takes shows the authority answering again, so the lookups it refused while it could not are sent again (sendLookups). A connection that ends or carries what cannot be read is closed, to be made again after the backoff."
+	"What the authority sent on my connection to it, at most 16 answers a pass, never waiting: a grant the holder takes makes the voter validate what it holds durably (revalidate) and my next request is asked for at once; a grant it does not take (an old one, or one that fails verification) is ignored; a further range of a home's reservations goes to the replica of the home the answer names (rangeGranted:; TM4's slice 4f5; TM5's slice 5i1); the runs closed at the authority go to the replica of the home the answer names, with the token of its request (certified:; TM6's slice 6c); a lookup's answer goes to the home it names (lookedUp:; TM5's slice 5i2); a refusal is noted. A grant the holder takes shows the authority answering again, so the lookups it refused while it could not are sent again (sendLookups). A connection that ends or carries what cannot be read is closed, to be made again after the backoff."
 	authorityReader isNil ifTrue: [ ^ self ].
 	[ 16 timesRepeat: [ | payload answer |
 		payload := authorityReader nextPayload.
@@ -459,6 +460,11 @@ TesseraNodeLoop >> readAuthority [
 				tellHome: (answer size > 4 ifTrue: [ answer at: 5 ] ifFalse: [ nil ])
 				selector: #rangeGranted:
 				arguments: { { answer at: 2. answer at: 3. answer at: 4 } asReadOnlyCopy } ].
+		(answer first = #runs and: [ answer size = 5 ]) ifTrue: [
+			self
+				tellHome: (answer at: 4)
+				selector: #certified:
+				arguments: { { answer at: 5. answer at: 2. answer at: 3 } asReadOnlyCopy } ].
 		answer first = #lookedUp ifTrue: [ self lookedUp: answer ].
 		answer first = #refused ifTrue: [ self note: { #authorityRefused. answer at: 3 } ] ] ]
 		on: NetError, TesseraFrameError
@@ -727,4 +733,13 @@ TesseraNodeLoop >> rangeOf: anOid [
 	home := TesseraOids homeOf: anOid.
 	serial := TesseraOids serialOf: anOid.
 	^ ranges detect: [ :each | each first = home and: [ serial between: (each at: 2) and: (each at: 3) ] ] ifNone: [ nil ]
+]
+
+{ #category : #lease }
+TesseraNodeLoop >> askCertification: aRequest [
+	"A home's request for the runs of sessions closed at the identity authority, { home. low. limit. token } (TesseraHome askForCertificationIfDue; TM6's slice 6c), sent on my connection to the authority as record 4 with the home and token, which its answer names again (readAuthority sends it to that home's replica as certified:). Without a connection the request is lost: the home asks again at its next interval, as for a range (askRange:)."
+	authority isNil ifTrue: [ ^ self ].
+	[ TesseraFrames write: (TesseraAuthorityWire runsRequest: (aRequest at: 2) limit: (aRequest at: 3) home: aRequest first token: (aRequest at: 4)) on: authority ]
+		on: NetError
+		do: [ :e | e return: self disconnectAuthority ]
 ]

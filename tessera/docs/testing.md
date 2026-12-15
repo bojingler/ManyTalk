@@ -96,6 +96,12 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   (`withDispositionsFor:bound:`, the period no less than 60 s) and report them: a closed session is
   compacted `T_retire` after its closure's inclusion, and its keys answer `#sessionRetired` with
   their `disposition` (§1.4 rule 1);
+- scale the leader's requests for certification in `configure:` (`withCertificationEvery:count:`,
+  Appendix A's 6 hours and 1,024) and report them; the leader asks once when it becomes ready, and
+  its record is `certificationReport` (`{ asks. count. askedAt. outstanding }`) at its replica; the
+  authority's answers are noted in `ask: #authorityLog` as `#certified` (`#certificationRefused`
+  while it is down); `keepCertificationCount: true` at the leader's replica is the broken variant of
+  §7.3 L2530, which asks again at every closure;
 - shrink each voter's store (`storeQuota`, Appendix A's Q scaled, 64 MiB by default) to reach
   the storage classes' shares (§2.4): normal entries an eighth of Q, reclamation control 10%,
   readiness 5%, each from its own; past its share a write is answered `#notAdmitted`

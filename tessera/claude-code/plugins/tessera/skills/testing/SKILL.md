@@ -149,7 +149,9 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   from the world's time (`self now * 1000`) and answers the certifications of the sessions it
   closed (the authority also closes an expired session before any other act of it answers);
   `closedRunsFrom:limit:` answers the runs closed at or above an ID, `certificationFrom:to:` a
-  closed range's certification, and `openSessionsBound:` scales Appendix A's 100,000; a key of a closed session answers `#closedSession`, and after its compaction
+  closed range's certification, and `openSessionsBound:` scales Appendix A's 100,000; the leader
+  asks for certification itself (`withCertificationEvery:count:` in `configure:` scales it;
+  `certificationReport` at its replica, `#certified` in `ask: #authorityLog`); a key of a closed session answers `#closedSession`, and after its compaction
   (`T_retire` after the closure's inclusion) `#sessionRetired` with a `disposition`;
   `withDispositionsFor:bound:` in `configure:` scales the disposition period (at least 60 s)
   and bound.

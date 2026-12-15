@@ -1,4 +1,4 @@
-# The history format of TESSERA's gate runs (version 6)
+# The history format of TESSERA's gate runs (version 7)
 
 The image's gate runs (milestone TM2 onward) write what happened in each run as a **history**, and
 a checker written apart from the implementation reads it (TESSERA §7.1: "a checker written
@@ -9,7 +9,7 @@ and this format, never from the Smalltalk.
 ## Versions
 
 The header's `version` names the version a history is written in. The checker reads versions 1
-to 6, and refuses in a history what its version does not know. A history keeps the meaning of its
+to 7, and refuses in a history what its version does not know. A history keeps the meaning of its
 version: nothing below changes a record, a response or a field of an earlier version.
 
 **What version 2 changes from version 1** (milestone TM4: retirement, session closure and
@@ -120,8 +120,27 @@ histories version 5 could not decide, tessera/ROADMAP.md 'Left open by TM5'):
 - **`shop-2` gains the request `republish: x`** (below), `publishDeeplyImmutable` sent to `x`.
 - `"version": 6`. Everything else is version 5's.
 
-Since slice tessera-checker-gaps every history a simulated run writes is of version 6, and a
-node's caller across processes still writes version 5 (below, 'How the histories are made').
+**What version 7 changes from version 6** (TM6's slice 6c, 2026-12: a home asks the identity
+authority for the certification of closed runs of sessions, and closes them by range):
+
+- **The closure of a certified range is a record of its own**: a `sessionControl` entry `{"control":
+  "closeRange", "range": [low, high]}`, `low` ≤ `high` (RSC; §1.5 'Evidence for closing a session at
+  a home', L820, 'Monotonic IDs, retired ranges, and horizons', L853 to L855). At this entry the
+  home closes every session of `[low, high]` that it had neither closed nor compacted before, those
+  it never saw among them, and records the whole range as certified coverage. A session of the range
+  that the home had closed before keeps that first closure, from whose inclusion its compaction is
+  measured; one it had compacted stays compacted. A range that closes nothing new is still an entry
+  (the coverage changes), and the same range again is not committed. In version 6 such an entry of
+  one session was written as that session's `close`, and one of more sessions could not be written.
+- **A closure need not follow a delivery.** The home asks the identity authority itself, at an
+  interval and after a count of closures (§1.5 L870), and closes the ranges the answer certifies: a
+  `closeRange` entry may have no `close` invocation before it. The certification itself is not in
+  the history, as it is not for a certified `close` either.
+- `"version": 7`. Everything else is version 6's.
+
+Since TM6's slice 6c every history a simulated run writes is of version 7 (from slice
+tessera-checker-gaps until then, version 6), and a node's caller across processes still writes
+version 5 (below, 'How the histories are made').
 
 **In every version** the header's `operations` names one of the operation specifications below,
 `stock-1`, `shop-1` or (from version 2) `shop-2`, and `initial` is that specification's starting
@@ -311,10 +330,11 @@ answered `outcomeUnknown` (§1.4, rule 5: "`Unavailable(reason)` ... is not a su
   read proposes no entry, is not coalesced, and stands outside every order (§2.3): no logged
   observation answers it, and a query that would store is answered `mutationRequiresRequest`,
   never a result. Without a minimum it may read an older state than its caller has seen.
-- For a close (version 2): `closed`, the home has committed the session's close (a
-  `sessionControl` `close` entry in the log), or had committed it before. It stands where the close
-  commits: no key of the session is admitted after it (§1.5 'Closing a session'), and a key with no
-  completion answers `closedSession` until the session is compacted (§1.4 rule 4).
+- For a close (version 2): `closed`, the home has committed the session's close (a `sessionControl`
+  `close` entry in the log, or from version 7 a `closeRange` entry whose range holds the session),
+  or had committed it before. It stands where the close commits: no key of the session is admitted
+  after it (§1.5 'Closing a session'), and a key with no completion answers `closedSession` until
+  the session is compacted (§1.4 rule 4).
 
 **`dropped`**: the harness dropped a reply (or a delivery) on its way, so the caller saw nothing.
 `{"seq", "kind": "dropped", "connection", "attempt", "what": "reply" | "delivery"}`. It is there
@@ -386,7 +406,9 @@ compaction loses none.
   and `disposition`, `"wasCommitted"` or `"wasRejected"`, the outcome of the key's completion.
 - `sessionControl`: `{"control": "close", "session": n}` (SCL, §1.5 'Closing a session'), or
   `{"control": "compact", "session": n, "disposition": "noAdmissions" | "hadAdmissions"}` (SRT,
-  'Compacting a closed session'), the disposition the compaction records.
+  'Compacting a closed session'), the disposition the compaction records; from version 7 also
+  `{"control": "closeRange", "range": [low, high]}` (RSC), the closure of a certified range
+  (above, 'What version 7 changes').
 - `tick` (TCK, §1.5 'Ticks'): `{"committed": n, "reading": µs}`, the highest log index its
   leader knew to be committed as it proposed the tick, then its timer's reading in microseconds.
 - `checkpointControl`: `{"control": "cut"}` (CPT), a checkpoint's cut: the checkpoint holds the log
@@ -641,22 +663,23 @@ again (§1.5). Once its session is closed, a key with no completion is never adm
 
 ## How the histories are made
 
-A simulated world's `historyLines` writes version 6 for every run (slice tessera-checker-gaps): the
-world notes each further range the identity authority reserves (a leader's request for one, which
-the world carries to the authority, and a case's own reservation through
-`TesseraGroupCase>>reserve:number:for:`) and writes it as a `reservation` event. From slice 5q it
-wrote version 5 for every run; until then version 4 for a run whose homes are open in more than one
-group (the cases of `TesseraSeveralGroupsTest` and the others built on `TesseraSeveralGroupsCase`;
-slice 5j), version 3 for a run of several homes in one group (the cases of
-`TesseraSeveralHomesTest`) and version 2 for a run of one. `historyLinesOfVersion:` writes the
-version it is told, version 3 and below of a world of several groups its first group alone. In
-versions 4 to 6 each group in which a home is open is written with its voters, its homes and its
-whole committed log, the entries a compaction dropped among them. The shop of the simulated cases
-(`TesseraShopFixture`) is written as `shop-2` from version 2 and as `shop-1` in version 1. Across
-processes, a node's caller writes version 5 since slice 5q, for one home as for a deployment of
-several (`TesseraNodeCaller writeHistory:configurations:entries:`; TM5's slice 5i3); until then
-version 2 for one home and version 3 for several. It stays at version 5: the caller does not see the
-authority's further reservations, which version 6 would have to carry.
+A simulated world's `historyLines` writes version 7 for every run (TM6's slice 6c), each range
+closure as a `closeRange` entry, whether a delivery's certification or the home's own request to the
+authority made it. From slice tessera-checker-gaps it wrote version 6: the world notes each further
+range the identity authority reserves (a leader's request for one, which the world carries to the
+authority, and a case's own reservation through `TesseraGroupCase>>reserve:number:for:`) and writes
+it as a `reservation` event. From slice 5q it wrote version 5 for every run; until then version 4
+for a run whose homes are open in more than one group (the cases of `TesseraSeveralGroupsTest` and
+the others built on `TesseraSeveralGroupsCase`; slice 5j), version 3 for a run of several homes in
+one group (the cases of `TesseraSeveralHomesTest`) and version 2 for a run of one.
+`historyLinesOfVersion:` writes the version it is told, version 3 and below of a world of several
+groups its first group alone. In versions 4 to 7 each group in which a home is open is written with
+its voters, its homes and its whole committed log, the entries a compaction dropped among them. The
+shop of the simulated cases (`TesseraShopFixture`) is written as `shop-2` from version 2 and as
+`shop-1` in version 1. Across processes, a node's caller writes version 5 since slice 5q, for one
+home as for a deployment of several (`TesseraNodeCaller writeHistory:configurations:entries:`; TM5's
+slice 5i3); until then version 2 for one home and version 3 for several. It stays at version 5: the
+caller does not see the authority's further reservations, which version 6 would have to carry.
 
 `python3 tessera/tools/export_histories.py`, from the repository's root, builds the project's
 image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and writes each history

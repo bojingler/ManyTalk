@@ -384,3 +384,15 @@ TesseraProfile class >> openSessionsAtTheAuthority [
 	"Appendix A, Open sessions (L3311): at most 100,000 open at the identity authority (§1.5 L812): while that many are open there it issues no session, refusing the request with LimitExceeded(openSessions) and recording nothing. The figure bounds the retired ranges a home can hold. The suites scale it, and one gate run holds it at this count (decision T64; TM6's slice 6b)."
 	^ 100000
 ]
+
+{ #category : #sessions }
+TesseraProfile class >> certificationCount [
+	"Appendix A, Retired-range certification (L3312): a home asks at once, before its interval, when more than 1,024 sessions have been closed at the home, outside certified coverage, since it last asked (§1.5 L870; TM6's slice 6c). The count runs from the last request, whatever the answer was; a session inside certified coverage is not counted. The suites scale it (decision T64)."
+	^ 1024
+]
+
+{ #category : #sessions }
+TesseraProfile class >> certificationIntervalMicros [
+	"Appendix A, Retired-range certification (L3312): a home asks the identity authority for the certification of the closed runs of session IDs above each pin at least once every 6 hours, in microseconds on its leader's clock (§1.5 L870; TM6's slice 6c). Gate runs may scale it with T_retire and must report the value used."
+	^ 21600000000
+]

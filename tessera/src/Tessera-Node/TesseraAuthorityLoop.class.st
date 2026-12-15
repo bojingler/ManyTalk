@@ -36,7 +36,7 @@ TesseraAuthorityLoop >> answer: aQuestion [
 
 { #category : #answering }
 TesseraAuthorityLoop >> answerTo: aPayload from: aReader [
-	"The answer's bytes to one request, or nil for a lease request that waits (its grant goes on aReader once committed). A request the wire does not read is a TesseraFrameError, which ends the connection; one the authority refuses is answered with its reason. The deployment's facts are my home's with the deployment's further homes (TesseraAuthority deploymentFactsOf:), and a further range names the home it is for (TM5's slice 5i1). A staging leader's lookup, which a node relays, is answered from the authority's committed state, each OID with the record of the reservation whose range holds it, { home. low. high }, or nil (TesseraAuthority rangeOfOid:; TESSERA v1.6, slice 5m), under the authority's own credential, in the role of identity authority (§1.2 rule 5, 'The lookup'; TM5's slice 5i2); while the authority refuses, the refusal goes back and the node asks again. A session, a close at the authority and the runs closed there (TM6's slice 6b) are answered at my clock's reading now: the authority's clock is moved to it first, which closes the sessions whose lifetime has ended (closeExpiredAt:; §1.5 L811), so that a session past its lifetime neither counts against the bound nor is answered open; at most TesseraProfile certifiedRunsPerAnswer runs go in one answer."
+	"The answer's bytes to one request, or nil for a lease request that waits (its grant goes on aReader once committed). A request the wire does not read is a TesseraFrameError, which ends the connection; one the authority refuses is answered with its reason. The deployment's facts are my home's with the deployment's further homes (TesseraAuthority deploymentFactsOf:), and a further range names the home it is for (TM5's slice 5i1). A staging leader's lookup, which a node relays, is answered from the authority's committed state, each OID with the record of the reservation whose range holds it, { home. low. high }, or nil (TesseraAuthority rangeOfOid:; TESSERA v1.6, slice 5m), under the authority's own credential, in the role of identity authority (§1.2 rule 5, 'The lookup'; TM5's slice 5i2); while the authority refuses, the refusal goes back and the node asks again. A session, a close at the authority and the runs closed there (TM6's slice 6b) are answered at my clock's reading now: the authority's clock is moved to it first, which closes the sessions whose lifetime has ended (closeExpiredAt:; §1.5 L811), so that a session past its lifetime neither counts against the bound nor is answered open; at most TesseraProfile certifiedRunsPerAnswer runs go in one answer, which names again the home and token of a home's request (TM6's slice 6c)."
 	| request selector argument |
 	request := TesseraAuthorityWire requestFrom: aPayload.
 	selector := request first.
@@ -48,7 +48,9 @@ TesseraAuthorityLoop >> answerTo: aPayload from: aReader [
 	selector = #runs: ifTrue: [
 		^ self refusing: nil during: [ | answer |
 			answer := authority closedRunsFrom: argument first limit: ((argument at: 2) min: TesseraProfile certifiedRunsPerAnswer).
-			TesseraAuthorityWire runsBytes: answer first more: answer last ] ].
+			argument size = 4
+				ifTrue: [ TesseraAuthorityWire runsBytes: answer first more: answer last home: (argument at: 3) token: (argument at: 4) ]
+				ifFalse: [ TesseraAuthorityWire runsBytes: answer first more: answer last ] ] ].
 	selector = #range: ifTrue: [
 		^ self refusing: nil during: [
 			TesseraAuthorityWire

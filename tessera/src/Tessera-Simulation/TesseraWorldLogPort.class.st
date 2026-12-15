@@ -204,3 +204,9 @@ TesseraWorldLogPort >> rangeOf: anOid [
 	"The record { home. low. high } of the first reservation the deployment's static directory records that holds anOid, or nil (TesseraWorld rangeOf:replyTo:; TESSERA v1.6, slice 5m)."
 	^ self ask: #rangeOf:replyTo: with: { anOid }
 ]
+
+{ #category : #inspecting }
+TesseraWorldLogPort >> wantCertification: aRequest [
+	"Have the world ask the identity authority for the runs of sessions closed there, aRequest { home. low. limit. token } (TesseraHome askForCertificationIfDue; TM6's slice 6c), its answer delivered to this replica as worldCertified: { token. statements. more }, as wantRange: asks for a range."
+	world send: #wantCertification:replica:incarnation: withArguments: { aRequest. replica. incarnation } asReadOnlyCopy
+]

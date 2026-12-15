@@ -156,3 +156,9 @@ TesseraLocalLogPort >> rangeOf: anOid [
 	"nil: TM1's one-replica log knows no static directory, and no record of another home's reservations (TESSERA v1.6, slice 5m)."
 	^ nil
 ]
+
+{ #category : #reservations }
+TesseraLocalLogPort >> wantCertification: aRequest [
+	"Nothing: TM1's one-replica log asks no identity authority (TM6's slice 6c), as for a further range (wantRange:); its home closes sessions on the certifications a caller presents."
+	^ self
+]

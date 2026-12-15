@@ -268,3 +268,10 @@ TesseraNodeLogPort >> rangeOf: anOid [
 	home isNil ifTrue: [ ^ nil ].
 	^ self ask: #rangeOf with: { anOid } otherwise: nil
 ]
+
+{ #category : #inspecting }
+TesseraNodeLogPort >> wantCertification: aRequest [
+	"Have the loop ask the identity authority's process for the runs of sessions closed there, aRequest { home. low. limit. token } (TesseraHome askForCertificationIfDue; TM6's slice 6c), its answer sent to the home as certified: { token. statements. more }, as wantRange: asks for a range."
+	self isGone ifTrue: [ ^ self ].
+	inbox nextPut: { #wantCertification. { aRequest } asReadOnlyCopy. nil } asReadOnlyCopy
+]
