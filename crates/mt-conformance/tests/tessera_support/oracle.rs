@@ -93,6 +93,18 @@
 //! OID of no other home's range shown reserved before the key's first delivery. And `shop-2`'s
 //! `republish:`, `publishDeeplyImmutable` sent to an object ([`shop2`]).
 //!
+//! **What version 7 adds** (TM6's slice 6c; TESSERA v1.6 §1.5 'Evidence for closing a session at a
+//! home', L820, 'Monotonic IDs, retired ranges, and horizons', L853 to L855; §1.4 rules 1 and 4):
+//! the closure of a certified range of sessions, `closeRange` ([`Oracle::first_close`]). At it the
+//! home closes every session of the range that it had neither closed nor compacted, those it never
+//! saw among them; a session closed before keeps its first closure, from whose verified inclusion
+//! its compaction is measured (condition 4), and a compacted one stays compacted. From the entry on
+//! no key of a session it closed is admitted, a key with no completion is `ClosedSession` until its
+//! session is compacted, and a `closed` answer to a close of a session the range holds stands
+//! there. A range that the certified coverage already holds changes nothing, which the
+//! specification allows (L854: "Closing a certified range again ... restarts nothing"; §7.3 step
+//! 10, L2526): a note, since the format says the port does not commit it.
+//!
 //! **Stale reads** (§2.3) stand outside every order: each answer is checked against the state at
 //! the revision it names, which the committed log holds, in the home's timeline and the run's one
 //! recovery lineage, no lower than a minimum position given and in its lineage and timeline. A
@@ -179,7 +191,8 @@ pub enum Check {
     /// position, its timeline or its lineage forbids (§2.3).
     StaleRead,
     /// A close that the requester could not ask for: uncertified, from a caller other than the one
-    /// the home's session record names (§1.4 'A caller's close', §1.5).
+    /// the home's session record names (§1.4 'A caller's close', §1.5). In a note, version 7's
+    /// closure of a range that the certified coverage already holds (§1.5 L854).
     Closure,
     /// Version 3: a home's creation that is not its first entry other than its allocation blocks,
     /// or that comes again; an entry of a home before its creation (§1.1.2, §2.1).
@@ -311,8 +324,8 @@ impl fmt::Display for Verdict {
     }
 }
 
-/// Checks a history: in versions 1 and 2 its one home; in versions 3 to 5 each home and each
-/// group's log that binds them (`check_group`).
+/// Checks a history: in versions 1 and 2 its one home; from version 3 each home and each group's
+/// log that binds them (`check_group`).
 pub fn check(h: &History) -> Verdict {
     if h.header.version >= 3 {
         return check_group(h);
@@ -1394,7 +1407,9 @@ fn record_type(r: &Record) -> &'static str {
         Record::StrictObservation(_) => "strictObservation",
         Record::NoOp => "noOp",
         Record::Retirement { .. } => "retirement",
-        Record::SessionClose { .. } | Record::SessionCompact { .. } => "sessionControl",
+        Record::SessionClose { .. }
+        | Record::SessionCloseRange { .. }
+        | Record::SessionCompact { .. } => "sessionControl",
         Record::Tick { .. } => "tick",
         Record::CheckpointCut | Record::CheckpointInclusion { .. } => "checkpointControl",
         Record::RangeReservation { .. } => "rangeReservation",
@@ -1405,9 +1420,10 @@ fn record_type(r: &Record) -> &'static str {
 /// home's state-dependent entries that §2.3 counts for observations of publication (L954: "The
 /// entries counted are the home's state-dependent entries, those that take its slot of serialized
 /// admission"): a completion, a strict observation of every kind, a `NoOp` and a session's close,
-/// as the format's version 3 lists them. A compaction, a tick (L954: "Ticks are not counted"), an
-/// allocation block, a checkpoint's control, a retirement, a reservation and a home's creation do
-/// not take it.
+/// as the format's version 3 lists them, and version 7's closure of a range, a `SessionClose` of
+/// `[lo, hi]` (§1.5 L853), which version 6 wrote for one session as that session's close. A
+/// compaction, a tick (L954: "Ticks are not counted"), an allocation block, a checkpoint's
+/// control, a retirement, a reservation and a home's creation do not take it.
 fn takes_the_slot(r: &Record) -> bool {
     matches!(
         r,
@@ -1415,6 +1431,7 @@ fn takes_the_slot(r: &Record) -> bool {
             | Record::StrictObservation(_)
             | Record::NoOp
             | Record::SessionClose { .. }
+            | Record::SessionCloseRange { .. }
     )
 }
 
@@ -1594,8 +1611,12 @@ struct Oracle<'h> {
     /// `H(TCE(KEY))` of every key completed so far, for the retirements that name a digest alone.
     digests: HashMap<Vec<u8>, Key>,
     retired: HashMap<Key, u64>,
-    /// The revision and the index of the `SessionClose` that first closed each session.
+    /// The revision and the index of the `sessionControl` `close` that first closed each session;
+    /// [`Oracle::first_close`] weighs them against `range_closes`.
     closed: HashMap<u64, (u64, u64)>,
+    /// Version 7: each `closeRange` so far, in log order: its revision, its index and its range of
+    /// sessions (§1.5 L853 to L855). Their ranges are the home's certified coverage.
+    range_closes: Vec<(u64, u64, (u64, u64))>,
     compacted: HashMap<u64, (u64, Disposition)>,
     /// The ledger of elapsed time (§1.5): the last tick, and the timer's span credited so far,
     /// before division by the rate bound.
@@ -1658,6 +1679,7 @@ impl<'h> Oracle<'h> {
             digests: HashMap::new(),
             retired: HashMap::new(),
             closed: HashMap::new(),
+            range_closes: Vec::new(),
             compacted: HashMap::new(),
             last_tick: None,
             credited: 0,
@@ -1905,6 +1927,23 @@ impl<'h> Oracle<'h> {
                 .any(|(&(lo, hi), &from)| from <= position && (lo..=hi).contains(&serial))
     }
 
+    /// The revision and the index of the transition that first closed `session` at the home so
+    /// far: its own `close`, or from version 7 the first `closeRange` whose range holds it (§1.5
+    /// L853 to L855: a range closes the sessions of the range that are not already closed, "and no
+    /// others"; a session already closed "keeps that closure and the delay that runs from it").
+    /// A session that the home never saw is closed by a range that holds it like any other.
+    fn first_close(&self, session: u64) -> Option<(u64, u64)> {
+        let by_range = self
+            .range_closes
+            .iter()
+            .find(|(_, _, (lo, hi))| (*lo..=*hi).contains(&session))
+            .map(|&(r, i, _)| (r, i));
+        match (self.closed.get(&session).copied(), by_range) {
+            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
+            (a, b) => a.or(b),
+        }
+    }
+
     fn status_at(&self, key: &Key, position: u64) -> Status {
         if let Some((r, d)) = self.compacted.get(&key.session)
             && *r < position
@@ -1926,9 +1965,8 @@ impl<'h> Oracle<'h> {
             };
         }
         if self
-            .closed
-            .get(&key.session)
-            .is_some_and(|(r, _)| *r < position)
+            .first_close(key.session)
+            .is_some_and(|(r, _)| r < position)
         {
             return Status::ClosedSession;
         }
@@ -2130,6 +2168,7 @@ impl<'h> Oracle<'h> {
                     // A later close that covers the session again changes nothing (§1.5).
                     self.closed.entry(*session).or_insert((r, e.index));
                 }
+                Record::SessionCloseRange { range } => self.close_range(raw, e, *range),
                 Record::SessionCompact {
                     session,
                     disposition,
@@ -2536,7 +2575,7 @@ impl<'h> Oracle<'h> {
     fn compaction(&mut self, seq: u64, e: &Entry, session: u64, disposition: Disposition) {
         let s = Some(seq);
         let r = e.revision;
-        match self.closed.get(&session).copied() {
+        match self.first_close(session) {
             None => {
                 let msg =
                     format!("session {session} compacted before it was closed (§1.5, condition 1)");
@@ -2578,6 +2617,38 @@ impl<'h> Oracle<'h> {
             self.reject(Check::Disposition, s, msg);
         }
         self.compacted.entry(session).or_insert((r, truth));
+    }
+
+    /// Version 7: the closure of a certified range of sessions (RSC; §1.5 L853 to L855). It closes
+    /// the sessions of the range that are not already closed or compacted ([`Oracle::first_close`]
+    /// finds the first closure of each), and records the whole range as certified coverage, which
+    /// changes no closure and starts or restarts no delay. A range that the coverage already holds
+    /// therefore changes nothing: TESSERA v1.6 allows it ("Closing a certified range again, or a
+    /// wider range that contains it, therefore restarts nothing", L854; condition 4: "A later
+    /// `SessionClose` that covers the session again changes nothing"; §7.3 step 10, L2526: "Present
+    /// the same certification again: nothing may change"), and the format says that the same
+    /// range again is not committed: a note.
+    fn close_range(&mut self, seq: u64, e: &Entry, (lo, hi): (u64, u64)) {
+        let coverage: Vec<(u64, u64)> = self.range_closes.iter().map(|&(_, _, g)| g).collect();
+        if covered(&coverage, lo, hi) {
+            let at: Vec<u64> = self
+                .range_closes
+                .iter()
+                .filter(|(_, _, (a, b))| *a <= hi && lo <= *b)
+                .map(|&(r, _, _)| r)
+                .collect();
+            let msg = format!(
+                "a closure of the sessions [{lo}, {hi}] at revision {}, which the certified \
+                 coverage of the closures at revisions {at:?} already holds: it closes nothing \
+                 and changes no delay, which §1.5 allows (L854: \"Closing a certified range \
+                 again, or a wider range that contains it, therefore restarts nothing\"; §7.3 \
+                 step 10, L2526), where the format says that the same range again is not \
+                 committed",
+                e.revision
+            );
+            self.note(Check::Closure, Some(seq), msg);
+        }
+        self.range_closes.push((e.revision, e.index, (lo, hi)));
     }
 
     /// A tick of the ledger (§1.5 'Ticks', 'Credited time'): its leader takes its committed
@@ -2816,7 +2887,7 @@ impl<'h> Oracle<'h> {
             }
             return state.clone();
         }
-        if let Some((rc, _)) = self.closed.get(&key.session) {
+        if let Some((rc, _)) = self.first_close(key.session) {
             let msg = format!(
                 "key {key} admitted at revision {r} under session {}, closed at revision {rc} (§1.5)",
                 key.session
@@ -4375,7 +4446,7 @@ impl<'h> Oracle<'h> {
                             if p.is_empty() {
                                 let why = if let Some(c) = self.completions.get(&key) {
                                     format!("key {key} has a completion at revision {}", c.revision)
-                                } else if !self.closed.contains_key(&key.session) {
+                                } else if self.first_close(key.session).is_none() {
                                     format!("session {} is not closed", key.session)
                                 } else {
                                     "no status observation of the key stands there".into()
@@ -4829,13 +4900,17 @@ impl<'h> Oracle<'h> {
         }
     }
 
-    /// The revisions of the log's closes of `session`, in order (§1.5 'Closing a session').
+    /// The revisions of the log's closes of `session`, in order (§1.5 'Closing a session'): its
+    /// own, and from version 7 each `closeRange` whose range holds it (the format: `closed` answers
+    /// a close where the log holds "a `closeRange` entry whose range holds the session").
     fn closes_of(&self, session: u64) -> Vec<u64> {
         self.log
             .iter()
-            .filter(
-                |(_, e)| matches!(e.record, Record::SessionClose { session: s } if s == session),
-            )
+            .filter(|(_, e)| match e.record {
+                Record::SessionClose { session: s } => s == session,
+                Record::SessionCloseRange { range: (lo, hi) } => (lo..=hi).contains(&session),
+                _ => false,
+            })
             .map(|(_, e)| e.revision)
             .collect()
     }
