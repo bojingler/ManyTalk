@@ -6,9 +6,10 @@ doesNotUnderstand:. The fixture RemoteStandInFixture answers every forward with 
 record { selector. arguments. standIn }; RemoteStandInUnroutedFixture defines no route. The tests
 check what a stand-in answers itself (class, isKindOf:, respondsTo:, the local printString, oid
 and timeline, the header queries basicIsInRegion and basicIsShared, false wherever it was made),
-what it forwards (an unknown selector with its arguments, perform:, instVarAt:, basicAt:,
-basicSize, =, also inside Transaction atomic:), its identity by OID and timeline (==, hash, an
-IdentitySet), its crossing of an actor request, a future and a shared cell, the maker's refusals,
+what it forwards (an unknown selector with its arguments, instVarAt:, basicAt:, basicSize, =,
+also inside Transaction atomic:), what its five perform: forms send again (#== and #~~ answered by
+the runtime, D190; its own protocol; any other selector forwarded as itself; a wrong count refused
+here), its identity by OID and timeline (==, hash, an IdentitySet), its crossing of an actor request, a future and a shared cell, the maker's refusals,
 that basicNew of a remote class makes an ordinary resident while the two kernel classes are
 abstract, and the copies (ADR-T01 D.11, the decisions T53 to T57; D174 (3) as amended): a stand-in's
 deepCopy, level1Copy and a local deep copy meeting it go to its class's remoteCopyOf:mode:in: in
@@ -98,14 +99,43 @@ RemoteStandInTest >> testAnUnknownSelectorIsForwardedWithItsArguments [
 ]
 
 { #category : #tests }
+RemoteStandInTest >> testPerformSendsTheSelectorAgain [
+	"A stand-in carries Object's five perform: forms (ADR-T01 D.3; ADR-004's note for TESSERA's
+	merge): #== and #~~ are answered by the runtime as for every receiver (D190), the protocol
+	answers what it defines, any other selector is forwarded as itself, never as perform:, and a
+	wrong count is refused here, not forwarded."
+	| s one two three |
+	s := self standIn.
+	self assert: (s perform: #== with: self standIn).
+	self deny: (s perform: #== with: self otherStandIn).
+	self deny: (s perform: #~~ with: self standIn).
+	self assert: (s perform: #~~ withArguments: (Array with: self oid)).
+	self assert: (s perform: #class) == RemoteStandInFixture.
+	self assert: (s perform: #timeline) equals: 7.
+	self assert: (s perform: #isRemote).
+	one := s perform: #deposit: withArguments: (Array with: 5).
+	self assert: (one at: 1) equals: #deposit:.
+	self assert: ((one at: 2) at: 1) equals: 5.
+	two := s perform: #transfer:to: with: 5 with: 6.
+	self assert: (two at: 1) equals: #transfer:to:.
+	self assert: (two at: 2) size equals: 2.
+	three := s perform: #move:from:to: with: 1 with: 2 with: 3.
+	self assert: (three at: 1) equals: #move:from:to:.
+	self assert: ((three at: 2) at: 3) equals: 3.
+	self should: [ s perform: #deposit: withArguments: #() ] raise: InvalidArgument.
+	self assert: (Transaction atomic: [ (s perform: #deposit: with: 5) at: 1 ]) equals: #deposit:
+]
+
+{ #category : #tests }
 RemoteStandInTest >> testReflectionAndEqualityAreForwarded [
-	"perform:, instVarAt: (which never reads the body) and = are no part of the protocol."
+	"instVarAt: (which never reads the body) and = are no part of the protocol; perform: sends its
+	selector again, which is forwarded as itself."
 	| s performed inspected equal |
 	s := self standIn.
 	performed := s perform: #balance: with: 3.
-	self assert: (performed at: 1) equals: #perform:with:.
-	self assert: ((performed at: 2) at: 1) equals: #balance:.
-	self assert: ((performed at: 2) at: 2) equals: 3.
+	self assert: (performed at: 1) equals: #balance:.
+	self assert: ((performed at: 2) at: 1) equals: 3.
+	self assert: (performed at: 3) == s.
 	inspected := s instVarAt: 1.
 	self assert: (inspected at: 1) equals: #instVarAt:.
 	self assert: ((inspected at: 2) at: 1) equals: 1.

@@ -317,8 +317,26 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    through its class's route); a tool or an application's own copy may. The slot accessors
    `basicAt:`, `basicAt:put:`, `basicSize` and `basicResize:` stay forwarded, as `instVarAt:`
    is: they read and change the remote object's fields, which only its home holds.
+   *Amended 2026-12-15 (the merge of main's batch AY: the administrator's decision D190, slice
+   WS-K93; ADR-004's note for TESSERA's merge):* identity is the virtual machine's. The runtime
+   answers every send of `==` and `~~` before the prelude and any lookup, for every receiver
+   (`Interpreter::identity_send`, ahead of the stand-in branch of `send_at` and the JIT's helper),
+   and the policy refuses either selector defined outside `Object`, so the protocol drops its
+   `==` and `~~`: a stand-in's identity is D.4's, computed inside `representation_identical`.
+   The protocol gains `Object`'s five `perform:` forms instead, `perform:withArguments:` by the
+   primitive `performWithArguments` and the other four delegating to it, as `Object`'s do.
+   Forwarded, a `perform:` of `#==` had reached the home as `perform:with:` and never the
+   runtime's answer (the review's finding 2 of WS-K93); now a `perform:` sends its selector
+   again through `send_at`, after the barrier's read of the arguments, so `#==` and `#~~` are
+   answered as for every receiver, the protocol answers what it defines and any other selector
+   is forwarded as itself. A wrong argument count is refused by the stand-in
+   (`InvalidArgument`), not forwarded. No stand-in method is about identity, and no Rust case
+   reads an arguments array outside the barrier (`RemoteStandInTest >>
+   testPerformSendsTheSelectorAgain`, `mt-interp`'s
+   `a_send_to_a_stand_in_hits_the_protocol_or_forwards_in_every_mode`).
 4. **Identity.** Two stand-ins of one OID are `==` (the `identityEqual` primitive compares their
-   OIDs when both have the bit; equal words stay true on the fast path), and their identity hash
+   OIDs when both have the bit; equal words stay true on the fast path; since D190 the runtime
+   answers every send of `==` and `~~` with that computation, D.3), and their identity hash
    is the OID's, as their resident's is (B.4). A stand-in of the home's own resident that arrives
    in a request's binding is resolved to the resident at admission; the reply path converts
    residents to stand-ins; so a resident and a stand-in of it never meet inside one evaluation.
@@ -457,7 +475,12 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
      block (§4.14.5, `BoundaryViolation`). So the copier holds none: its decoders, one per
      timeline, hold the copier and the timeline and ask it by message for an object of another
      home they do not hold (`outsideObjectOf:timeline:`; amended 2026-12-15, when the decoders'
-     block was found to refuse every copy under a shared region's allocation).
+     block was found to refuse every copy under a shared region's allocation). The walker's cost
+     (main's copy-timing hold, 2026-12-15, under the measuring lock: five runs per arm of a
+     Dictionary, a Set and a tree graph under the reference executor and the JIT off and on, on
+     the branch's binary): `RemoteDeepCopies` takes 0.7 % to 4.7 % more per copied object than
+     `DeepCopies`, most under the JIT and on the Dictionary graph. One build was timed, so a code
+     layout's swing is not ruled out for the smallest differences.
    - **Classes** are matched strictly when a snapshot is decoded (T55): by name, with the
      instance-variable names in order; a class missing or of another shape refuses the copy. A
      fetched closure carries no names: its classes are found by class OID (T14) and checked by

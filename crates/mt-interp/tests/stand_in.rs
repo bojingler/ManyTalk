@@ -393,7 +393,16 @@ fn a_send_to_a_stand_in_hits_the_protocol_or_forwards_in_every_mode() {
         // What `Object` defines is no part of the protocol: never an inherited method.
         (format!("({STAND_IN} shallowCopy) first"), "#shallowCopy"),
         (format!("({STAND_IN} instVarAt: 1) first"), "#instVarAt:"),
-        (format!("({STAND_IN} perform: #balance) first"), "#perform:"),
+        // `perform:` is the stand-ins' own (ADR-T01 D.3, ADR-004's note for TESSERA's merge): it
+        // sends its selector again, so `==` is the runtime's (D190) and a miss is forwarded as
+        // itself, never as `perform:`.
+        (format!("({STAND_IN} perform: #balance) first"), "#balance"),
+        (format!("{STAND_IN} perform: #== with: {STAND_IN}"), "true"),
+        (format!("{STAND_IN} perform: #~~ with: 3"), "true"),
+        (
+            format!("({STAND_IN} perform: #class) name"),
+            "#RemoteStandInFixture",
+        ),
         (format!("({STAND_IN} = 3) first"), "#'='"),
         // Inside a transaction's attempt.
         (

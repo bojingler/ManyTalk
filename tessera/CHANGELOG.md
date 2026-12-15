@@ -216,6 +216,17 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
 
 ### Under the hood
 
+- **Main's batch AY merged (D190, WS-K93, WS-D3; slice 6.0)**: identity is the virtual machine's.
+  The runtime answers every send of `==` and `~~` before any lookup, and the policy refuses either
+  defined outside `Object`, so `RemoteStandIn` drops its own; two stand-ins of one OID and
+  timeline stay identical by their bodies. A stand-in now carries `Object`'s five `perform:`
+  forms, which send their selector again: `perform: #==` is the runtime's answer, as for every
+  receiver, and any other selector is forwarded as itself, no longer as `perform:with:` (ADR-T01
+  D.3 and D.4 amended; `RemoteStandInTest >> testPerformSendsTheSelectorAgain`). Main's
+  `docs/architecture.md` is split into `docs/architecture/`; the branch's header row, bits-6-7
+  bullet and stand-ins paragraph moved to `object-header.md`. Main's copy-timing hold measured
+  `RemoteDeepCopies` (D180's hood) against `DeepCopies` on the branch's binary: 0.7 % to 4.7 %
+  more per copied object, most under the JIT and on the Dictionary graph.
 - **Main's batch AX merged (D189: WS-K89 to WS-K92)**: the MCP endpoint waits for an event
   instead of polling, both compilers inline `ifNil:` and its kin on literal blocks, a safe
   callable over immutable bindings shares one environment, and `serve` and `mcp` collect in quiet

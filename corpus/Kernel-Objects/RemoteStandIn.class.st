@@ -13,7 +13,9 @@ as a big-endian unsigned Integer, modulo 2^30, the resident's too), class (the r
 header, so that isKindOf:, isMemberOf: and respondsTo: answer truthfully), isNil, notNil, ifNil:,
 ifNotNil:, ifNil:ifNotNil:, isValue (false), isRemote (true), yourself, printOn:, printString,
 displayString and displayOn: (local: the class name and 'remote' with the OID in hex, so that the
-tools and the Transcript need no round trip), oid and timeline, Object's header queries
+tools and the Transcript need no round trip), oid and timeline, Object's five perform: forms
+(perform:withArguments: by the primitive performWithArguments, the other four delegating to it, as
+Object's do), which send the selector they are given to the stand-in again, Object's header queries
 basicIsInRegion and basicIsShared (from the stand-in's own header: false, a stand-in being
 immutable; ADR-T01 D.3 as amended 2026-12-15), and the copies of ADR-T01 D.11
 (the decisions T53 to T57): deepCopy, level1Copy, deepCopyIn: and deepCopyIfRefused:, which go to
@@ -22,10 +24,11 @@ deepCopy is a local copy with nothing remote left in it, made from one snapshot 
 level1Copy copies the objects of the home and keeps every object outside it as a stand-in; a local
 deep copy that meets a stand-in (deepCopyIn:, once its walk is complete: RemoteDeepCopies) copies a
 deeply immutable remote object in and is refused for a mutable one (DeepCopyRefused), since its one
-pass would read each stand-in at its own revision. Every other message — perform:, instVarAt:,
-the slot accessors basicAt:, basicAt:put:, basicSize and basicResize: (the remote object's fields,
-as instVarAt:'s), = and copy among them — goes to the stand-in's class as remoteForward: aSelector
-arguments: anArray to: aStandIn (RemoteObject class), with no Message and no doesNotUnderstand:.
+pass would read each stand-in at its own revision. Every other message — instVarAt:, the slot
+accessors basicAt:, basicAt:put:, basicSize and basicResize: (the remote object's fields, as
+instVarAt:'s), = and copy among them — goes to the stand-in's class as remoteForward: aSelector
+arguments: anArray to: aStandIn (RemoteObject class), with no Message and no doesNotUnderstand:; a
+selector a perform: form sends is forwarded so, as itself.
 Inlined control (ifTrue: and its kin with literal blocks) never sends, so a remote Boolean is
 resolved first. Since main's slice WS-K90 ifNil:, ifNotNil: and their two-argument forms with
 literal blocks are inlined too, an identity test with nil, which a stand-in never is: my three
@@ -34,7 +37,8 @@ answer as that test does and run for a block held in a variable and for perform:
 Identity is the virtual machine's (the administrator's decision D190): the runtime answers == and
 ~~ before any lookup, for a stand-in as for every receiver, so I define neither. Two stand-ins of
 one OID and timeline are identical, compared by their bodies (ADR-T01 D.4), and a stand-in is
-identical to nothing else."
+identical to nothing else. A perform: of #== or #~~ reaches the same answer, since my perform:
+forms send the selector again."
 Class {
 	#name : #RemoteStandIn,
 	#superclass : #RemoteObject,
@@ -64,6 +68,38 @@ RemoteStandIn >> identityHash [
 	R5.4), fixed when the stand-in was made; the resident of the OID's too (ADR-T01 B.4)."
 	<primitive: #identityHash>
 	self primitiveFailed
+]
+
+{ #category : #'message handling' }
+RemoteStandIn >> perform: aSymbol [
+	"As Object's: a send of aSymbol to the stand-in, through its own protocol or forwarded."
+	^ self perform: aSymbol withArguments: #()
+]
+
+{ #category : #'message handling' }
+RemoteStandIn >> perform: aSymbol with: anObject [
+	^ self perform: aSymbol withArguments: (Array with: anObject)
+]
+
+{ #category : #'message handling' }
+RemoteStandIn >> perform: aSymbol with: firstObject with: secondObject [
+	^ self perform: aSymbol withArguments: (Array with: firstObject with: secondObject)
+]
+
+{ #category : #'message handling' }
+RemoteStandIn >> perform: aSymbol with: firstObject with: secondObject with: thirdObject [
+	^ self perform: aSymbol withArguments: (Array with: firstObject with: secondObject with: thirdObject)
+]
+
+{ #category : #'message handling' }
+RemoteStandIn >> perform: aSymbol withArguments: anArray [
+	"Send aSymbol to the stand-in with the elements of anArray as arguments, as Object's
+	perform:withArguments: does (ADR-T01 D.3; ADR-004's note for TESSERA's merge): the primitive
+	reads anArray through the barrier and sends again, so the runtime answers #== and #~~ (D190),
+	my protocol answers what it defines and any other selector is forwarded as itself. The refusal
+	is signalled here, never forwarded."
+	<primitive: #performWithArguments>
+	^ InvalidArgument signal: 'perform: argument count does not match the selector'
 ]
 
 { #category : #accessing }
