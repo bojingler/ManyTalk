@@ -105,6 +105,21 @@
 //! specification allows (L854: "Closing a certified range again ... restarts nothing"; §7.3 step
 //! 10, L2526): a note, since the format says the port does not commit it.
 //!
+//! **What version 8 adds** (TM6's slice 6d; TESSERA v1.6 §1.5 'The disposition of a compacted
+//! session' L845 to L848, 'Monotonic IDs, retired ranges, and horizons' L856 to L858, 'Pinned
+//! sessions' L863 to L866, the five conditions of 'Compacting a closed session'; §1.4 rule 1):
+//! the compaction of a run of sessions to a retired range, `compactRange`
+//! ([`Oracle::compact_range`]). Its run is the sessions of its range that no earlier compaction
+//! retired, sessions the home never saw among them. The range lies within the home's certified
+//! coverage and the ranges retired before (L2852: no retired range "committed without the
+//! authority's certification"); every session of the run is closed (condition 1), has every
+//! completion retired (condition 2) and has had `T_retire` credited since the verified inclusion
+//! of the closure that first closed it (condition 4, L856); and `admitted` names exactly the
+//! sessions of the run under which a key was admitted. From the entry on a key of a session of
+//! the run is never admitted and answers `SessionRetired` with the disposition of the record
+//! whose run holds its session, or with none ([`Oracle::retired_at`]); a session retired earlier
+//! keeps its own record's.
+//!
 //! **Stale reads** (§2.3) stand outside every order: each answer is checked against the state at
 //! the revision it names, which the committed log holds, in the home's timeline and the run's one
 //! recovery lineage, no lower than a minimum position given and in its lineage and timeline. A
@@ -173,11 +188,15 @@ pub enum Check {
     Observation,
     /// A strict read whose result is not the query's at its revision.
     Read,
-    /// A disposition that does not match the completion or the session's admissions.
+    /// A disposition that does not match the completion or the session's admissions; from
+    /// version 8 also a `compactRange` whose `admitted` names a session outside its run (§1.5
+    /// L845: "A record names the sessions of its run under which a key was admitted").
     Disposition,
     /// A retirement that §1.5's four conditions do not allow, or a retired key that runs again.
     Retirement,
-    /// A compaction that conditions 1, 2 and 4 of §1.5 do not allow.
+    /// A compaction that conditions 1, 2 and 4 of §1.5 do not allow; from version 8 also a
+    /// retired range outside the home's certified coverage and the ranges retired before (§1.5
+    /// L863, L865; L2852).
     Compaction,
     /// A tick that the ledger of elapsed time does not allow (§1.5 'Ticks').
     Ledger,
@@ -1409,6 +1428,7 @@ fn record_type(r: &Record) -> &'static str {
         Record::Retirement { .. } => "retirement",
         Record::SessionClose { .. }
         | Record::SessionCloseRange { .. }
+        | Record::SessionCompactRange { .. }
         | Record::SessionCompact { .. } => "sessionControl",
         Record::Tick { .. } => "tick",
         Record::CheckpointCut | Record::CheckpointInclusion { .. } => "checkpointControl",
@@ -1420,10 +1440,12 @@ fn record_type(r: &Record) -> &'static str {
 /// home's state-dependent entries that §2.3 counts for observations of publication (L954: "The
 /// entries counted are the home's state-dependent entries, those that take its slot of serialized
 /// admission"): a completion, a strict observation of every kind, a `NoOp` and a session's close,
-/// as the format's version 3 lists them, and version 7's closure of a range, a `SessionClose` of
-/// `[lo, hi]` (§1.5 L853), which version 6 wrote for one session as that session's close. A
-/// compaction, a tick (L954: "Ticks are not counted"), an allocation block, a checkpoint's
-/// control, a retirement, a reservation and a home's creation do not take it.
+/// as the format's version 3 lists them, version 7's closure of a range, a `SessionClose` of
+/// `[lo, hi]` (§1.5 L853), which version 6 wrote for one session as that session's close, and
+/// version 8's compaction of a run, `compactRange`, which the format's list names from version 8.
+/// A compaction of one session (`compact`), a tick (L954: "Ticks are not counted"), an allocation
+/// block, a checkpoint's control, a retirement, a reservation and a home's creation do not take
+/// it, as the format's list has them.
 fn takes_the_slot(r: &Record) -> bool {
     matches!(
         r,
@@ -1432,6 +1454,7 @@ fn takes_the_slot(r: &Record) -> bool {
             | Record::NoOp
             | Record::SessionClose { .. }
             | Record::SessionCloseRange { .. }
+            | Record::SessionCompactRange { .. }
     )
 }
 
@@ -1579,6 +1602,73 @@ fn covered(ranges: &[(u64, u64)], lo: u64, hi: u64) -> bool {
     false
 }
 
+/// The sessions of `runs` (disjoint sub-runs `[lo, hi]`) less those of `taken`, as sub-runs in
+/// ascending order.
+fn less(runs: &[(u64, u64)], taken: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut out = runs.to_vec();
+    for &(a, b) in taken {
+        let mut next = Vec::with_capacity(out.len() + 1);
+        for (lo, hi) in out {
+            if b < lo || hi < a {
+                next.push((lo, hi));
+                continue;
+            }
+            if lo < a {
+                next.push((lo, a - 1));
+            }
+            if b < hi {
+                next.push((b + 1, hi));
+            }
+        }
+        out = next;
+    }
+    out.sort_unstable();
+    out
+}
+
+/// The sessions of `runs` that `[a, b]` holds, as sub-runs.
+fn within(runs: &[(u64, u64)], (a, b): (u64, u64)) -> Vec<(u64, u64)> {
+    runs.iter()
+        .filter_map(|&(lo, hi)| {
+            let (x, y) = (lo.max(a), hi.min(b));
+            (x <= y).then_some((x, y))
+        })
+        .collect()
+}
+
+/// Whether a sub-run of `runs` holds `session`.
+fn holds(runs: &[(u64, u64)], session: u64) -> bool {
+    runs.iter().any(|&(lo, hi)| (lo..=hi).contains(&session))
+}
+
+/// The lowest session of `runs` that `set`, a finite set, does not hold.
+fn first_outside(runs: &[(u64, u64)], set: &BTreeSet<u64>) -> Option<u64> {
+    for &(lo, hi) in runs {
+        let mut s = lo;
+        loop {
+            if !set.contains(&s) {
+                return Some(s);
+            }
+            if s == hi {
+                break;
+            }
+            s += 1;
+        }
+    }
+    None
+}
+
+/// Version 8: a `compactRange` of the home (SRR; §1.5 L845, L856): its revision, its range, its
+/// run (the sessions of the range that no earlier compaction retired, as sub-runs), and the
+/// sessions of the run under which a key was admitted at the home, as the home's admissions give
+/// them: the record's dispositions, where `admitted` is right.
+struct RangeCompaction {
+    revision: u64,
+    range: (u64, u64),
+    run: Vec<(u64, u64)>,
+    had: BTreeSet<u64>,
+}
+
 fn kind_name(kind: RangeKind) -> &'static str {
     match kind {
         RangeKind::Oids => "oids",
@@ -1617,7 +1707,11 @@ struct Oracle<'h> {
     /// Version 7: each `closeRange` so far, in log order: its revision, its index and its range of
     /// sessions (§1.5 L853 to L855). Their ranges are the home's certified coverage.
     range_closes: Vec<(u64, u64, (u64, u64))>,
+    /// Each session compacted alone (`compact`), with the first such compaction's revision and
+    /// the disposition the home's admissions give it.
     compacted: HashMap<u64, (u64, Disposition)>,
+    /// Version 8: each `compactRange` so far, in log order (§1.5 L845, L856 to L858).
+    range_compactions: Vec<RangeCompaction>,
     /// The ledger of elapsed time (§1.5): the last tick, and the timer's span credited so far,
     /// before division by the rate bound.
     last_tick: Option<TickAt>,
@@ -1681,6 +1775,7 @@ impl<'h> Oracle<'h> {
             closed: HashMap::new(),
             range_closes: Vec::new(),
             compacted: HashMap::new(),
+            range_compactions: Vec::new(),
             last_tick: None,
             credited: 0,
             cuts: HashSet::new(),
@@ -1944,11 +2039,37 @@ impl<'h> Oracle<'h> {
         }
     }
 
+    /// The compaction that retired `session` at the home so far, its revision and the
+    /// disposition its record gives, as the home's admissions give it: the first `compact` of the
+    /// session, or from version 8 the `compactRange` whose run holds it, whichever came first
+    /// (§1.5 L845: "A disposition is read only from the record of the compaction that retired the
+    /// session, which is the one record whose run holds it"). A range that absorbs the session's
+    /// marker or range later leaves it out of its run, so the session keeps this disposition.
+    fn retired_at(&self, session: u64) -> Option<(u64, Disposition)> {
+        let alone = self.compacted.get(&session).copied();
+        let by_range = self
+            .range_compactions
+            .iter()
+            .find(|c| holds(&c.run, session))
+            .map(|c| {
+                let d = if c.had.contains(&session) {
+                    Disposition::HadAdmissions
+                } else {
+                    Disposition::NoAdmissions
+                };
+                (c.revision, d)
+            });
+        match (alone, by_range) {
+            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
+            (a, b) => a.or(b),
+        }
+    }
+
     fn status_at(&self, key: &Key, position: u64) -> Status {
-        if let Some((r, d)) = self.compacted.get(&key.session)
-            && *r < position
+        if let Some((r, d)) = self.retired_at(key.session)
+            && r < position
         {
-            return Status::SessionRetired(*d);
+            return Status::SessionRetired(d);
         }
         let completion = self.completions.get(key).filter(|c| c.revision < position);
         if let (Some(r), Some(c)) = (self.retired.get(key), completion)
@@ -2169,6 +2290,9 @@ impl<'h> Oracle<'h> {
                     self.closed.entry(*session).or_insert((r, e.index));
                 }
                 Record::SessionCloseRange { range } => self.close_range(raw, e, *range),
+                Record::SessionCompactRange { range, admitted } => {
+                    self.compact_range(raw, e, *range, admitted);
+                }
                 Record::SessionCompact {
                     session,
                     disposition,
@@ -2651,6 +2775,193 @@ impl<'h> Oracle<'h> {
         self.range_closes.push((e.revision, e.index, (lo, hi)));
     }
 
+    /// Version 8: the compaction of a run of sessions to the retired range `[lo, hi]` (SRR;
+    /// TESSERA v1.6 §1.5 L845 to L848, L856 to L858, 'Pinned sessions' L863 to L866). Its run is
+    /// the sessions of the range that no earlier compaction retired, those the home never saw
+    /// among them (L845: "those of its range that were not already retired when it commits";
+    /// L857); the earlier compactions inside the range are absorbed and keep their records.
+    /// Checked:
+    ///
+    /// - the range lies within the home's certified coverage, its `closeRange` entries before it,
+    ///   together with the ranges retired before (the format; L863: no retired range may contain
+    ///   a pinned session; L865: a session open at the authority pins "because no certified range
+    ///   can contain it"; L2852's broken variant, a retired range "committed without the
+    ///   authority's certification");
+    /// - every session of the run is closed at the home, by its own `close` or under a
+    ///   `closeRange` (condition 1; a session still open pins, L863);
+    /// - every completion under a session of the run is retired (condition 2);
+    /// - `T_retire` is credited since the verified inclusion of the closure that first closed each
+    ///   session of the run (condition 4; L856: "each measured from verified inclusion of the
+    ///   `SessionClose` that first covered that ID"), its own `close` where that came first;
+    /// - `admitted` names exactly the sessions of the run under which a key was admitted at the
+    ///   home (L839, L840, L845): none outside the run, so none of the range that an earlier
+    ///   compaction retired (§7.3 step 12, L2528: the records of the ranges that absorbed B's
+    ///   marker "do not hold B in their runs"), none without an admission, and none left out.
+    ///
+    /// A run that retires no session keeps no record (L845); the entry is still a retired range.
+    /// Conditions 3 and 5 are not in the format, as for a `compact`.
+    fn compact_range(&mut self, seq: u64, e: &Entry, (lo, hi): (u64, u64), admitted: &[u64]) {
+        let s = Some(seq);
+        let r = e.revision;
+        let mut findings: Vec<(Check, String)> = Vec::new();
+        // What earlier compactions retired: the ranges retired before (their runs and what they
+        // absorbed) and the sessions compacted alone.
+        let mut before: Vec<(u64, u64)> = self.range_compactions.iter().map(|c| c.range).collect();
+        before.extend(self.compacted.keys().map(|&x| (x, x)));
+        let run = less(&[(lo, hi)], &before);
+        let mut certified: Vec<(u64, u64)> = self.range_closes.iter().map(|&(_, _, g)| g).collect();
+        certified.extend(self.range_compactions.iter().map(|c| c.range));
+        if let Some(&(a, b)) = less(&[(lo, hi)], &certified).first() {
+            findings.push((
+                Check::Compaction,
+                format!(
+                    "the retired range [{lo}, {hi}] at revision {r} holds the sessions [{a}, {b}], \
+                     outside the home's certified coverage (its closeRange entries) and the ranges \
+                     retired before: a retired range is committed only on the identity \
+                     authority's certification (§1.5 L853, L863; L865: a session still open at \
+                     the authority pins, \"because no certified range can contain it\"; L2852: \
+                     a retired range \"committed without the authority's certification\")"
+                ),
+            ));
+        }
+        // Conditions 1 and 4, by the closure that first closed each session of the run: the
+        // first closeRange that holds it, unless its own close came first; its own close where
+        // no range holds it.
+        let mut rest = run.clone();
+        for &(rc, ic, g) in &self.range_closes {
+            let part = within(&rest, g);
+            if part.is_empty() {
+                continue;
+            }
+            rest = less(&rest, &[g]);
+            let alone_before: BTreeSet<u64> = self
+                .closed
+                .iter()
+                .filter(|&(&x, &(rv, _))| rv < rc && holds(&part, x))
+                .map(|(&x, _)| x)
+                .collect();
+            if let Some(first) = first_outside(&part, &alone_before)
+                && let Some(why) = self.retire_delay_unmet(ic)
+            {
+                findings.push((
+                    Check::Compaction,
+                    format!(
+                        "session {first} of the run of [{lo}, {hi}], first closed by the range \
+                         [{}, {}] at index {ic}, compacted at revision {r}: {why} (§1.5, \
+                         condition 4; L856: \"each measured from verified inclusion of the \
+                         SessionClose that first covered that ID\")",
+                        g.0, g.1
+                    ),
+                ));
+            }
+        }
+        let closed_alone: BTreeSet<u64> = self
+            .closed
+            .keys()
+            .copied()
+            .filter(|&x| holds(&rest, x))
+            .collect();
+        if let Some(open) = first_outside(&rest, &closed_alone) {
+            findings.push((
+                Check::Compaction,
+                format!(
+                    "session {open} of the run of [{lo}, {hi}] compacted at revision {r} while \
+                     open at the home: no close of its own and no closeRange closed it (§1.5, \
+                     condition 1; 'Pinned sessions', L863: a session still open pins, and \"no \
+                     retired range may contain it\")"
+                ),
+            ));
+        }
+        let mut alone_first: Vec<(u64, u64)> = self
+            .closed
+            .iter()
+            .filter(|&(&x, &c)| holds(&run, x) && self.first_close(x) == Some(c))
+            .map(|(&x, &(_, i))| (x, i))
+            .collect();
+        alone_first.sort_unstable();
+        for (x, i) in alone_first {
+            if let Some(why) = self.retire_delay_unmet(i) {
+                findings.push((
+                    Check::Compaction,
+                    format!(
+                        "session {x} of the run of [{lo}, {hi}], first closed by its own close at \
+                         index {i}, compacted at revision {r}: {why} (§1.5, condition 4)"
+                    ),
+                ));
+            }
+        }
+        // Condition 2.
+        let mut unretired: Vec<String> = self
+            .completions
+            .keys()
+            .filter(|k| holds(&run, k.session) && !self.retired.contains_key(*k))
+            .map(ToString::to_string)
+            .collect();
+        unretired.sort();
+        if !unretired.is_empty() {
+            findings.push((
+                Check::Compaction,
+                format!(
+                    "the run of [{lo}, {hi}] compacted at revision {r} with completions not \
+                     retired: {} (§1.5, condition 2)",
+                    unretired.join(", ")
+                ),
+            ));
+        }
+        // The record's dispositions (§1.5 L839, L840, L845).
+        let had: BTreeSet<u64> = self
+            .completions
+            .iter()
+            .filter(|(k, c)| c.revision < r && holds(&run, k.session))
+            .map(|(k, _)| k.session)
+            .collect();
+        for &x in admitted {
+            let why = if !(lo..=hi).contains(&x) {
+                format!("outside its range [{lo}, {hi}]")
+            } else if !holds(&run, x) {
+                let at = self.retired_at(x).map_or(0, |(rv, _)| rv);
+                format!(
+                    "which the compaction at revision {at} retired: the run leaves it out, and its \
+                     disposition is read only from that compaction's record (§7.3 step 12, L2528)"
+                )
+            } else if !had.contains(&x) {
+                "a session of its run under which no key was admitted at the home, which has \
+                 NoAdmissions (L839)"
+                    .to_string()
+            } else {
+                continue;
+            };
+            findings.push((
+                Check::Disposition,
+                format!(
+                    "the retired range [{lo}, {hi}] at revision {r} names session {x} admitted, \
+                     {why}: a record names the sessions of its run under which a key was \
+                     admitted (§1.5 L845)"
+                ),
+            ));
+        }
+        for &x in had.iter().filter(|x| !admitted.contains(x)) {
+            findings.push((
+                Check::Disposition,
+                format!(
+                    "the retired range [{lo}, {hi}] at revision {r} leaves session {x} of its run \
+                     out of \"admitted\", though a key was admitted under it at the home: it would \
+                     read NoAdmissions, which proves that no key of it ran there (§1.5 L839, L840, \
+                     L845)"
+                ),
+            ));
+        }
+        for (check, msg) in findings {
+            self.reject(check, s, msg);
+        }
+        self.range_compactions.push(RangeCompaction {
+            revision: r,
+            range: (lo, hi),
+            run,
+            had,
+        });
+    }
+
     /// A tick of the ledger (§1.5 'Ticks', 'Credited time'): its leader takes its committed
     /// position as it proposes it, before the tick itself can be known committed, so the position
     /// is below the tick's index; one leader's timer cannot be set or stepped (Appendix A), and
@@ -2887,7 +3198,17 @@ impl<'h> Oracle<'h> {
             }
             return state.clone();
         }
-        if let Some((rc, _)) = self.first_close(key.session) {
+        if let Some((rr, _)) = self.retired_at(key.session) {
+            // §1.5: "After compaction, every request bearing sessionId returns
+            // SessionRetired(sessionId, disposition)"; a session of a retired range that the home
+            // never saw is thereby retired at that home (L857).
+            let msg = format!(
+                "key {key} admitted at revision {r} under session {}, retired at revision {rr} \
+                 (§1.5 'Compacting a closed session', L857)",
+                key.session
+            );
+            self.reject(Check::Admission, s, msg);
+        } else if let Some((rc, _)) = self.first_close(key.session) {
             let msg = format!(
                 "key {key} admitted at revision {r} under session {}, closed at revision {rc} (§1.5)",
                 key.session
@@ -4491,7 +4812,7 @@ impl<'h> Oracle<'h> {
                                 rseq,
                                 *disposition,
                             ));
-                            let truth = self.compacted.get(&key.session).map(|(_, d)| *d);
+                            let truth = self.retired_at(key.session).map(|(_, d)| d);
                             if let (Some(d), Some(t)) = (disposition, truth)
                                 && *d != t
                             {

@@ -6,7 +6,7 @@
 //! on what assumptions, and how to run it on a directory of histories.
 //!
 //! - [`json`]: a JSON reader of its own (ADR-007);
-//! - [`history`]: the format's JSON Lines, versions 1 to 7, into Rust values, malformed input an
+//! - [`history`]: the format's JSON Lines, versions 1 to 8, into Rust values, malformed input an
 //!   error naming the line; the operation specifications `stock-1`, `shop-1` and `shop-2`;
 //! - [`tce`]: edition 16's canonical encoding, for receipts and the digests of keys, bindings
 //!   (with their declared dependencies) and queries (R1, R2, R6, R7);
@@ -17,8 +17,9 @@
 //!   (§1.1.2); in version 4 for each group's log; `shop-2`'s reads across homes and groups
 //!   (§1.1.3, §1.1.4, §1.2); in version 5 each completion's dependency set (§1.3, §2.1); in
 //!   version 6 the identity authority's reservations as events, which resolve an OID to its home
-//!   (§1.1.1, §1.1.2, §1.2 rule 5), and `shop-2`'s `republish:` (§1.1.3); and in version 7 the
-//!   closure of a certified range of sessions (§1.5).
+//!   (§1.1.1, §1.1.2, §1.2 rule 5), and `shop-2`'s `republish:` (§1.1.3); in version 7 the
+//!   closure of a certified range of sessions (§1.5); and in version 8 the compaction of a run
+//!   of sessions to a retired range, with its record of dispositions (§1.5).
 
 #![allow(dead_code)]
 

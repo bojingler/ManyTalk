@@ -9,8 +9,9 @@ group (§1.1.2), written by `Group`, each home with its own revision, keys, rece
 (TM5's slice 5e1) version 3's observations of publication (§2.3 'Observations of publication'),
 and (TM5's slice 5e2) the rejections NotYetPublished and ObjectGone at one home that name another
 home and the revision of an observation of publication there (§1.2 rule 5); and the later versions'
-fixtures (`*-v4-*` to `*-v7-*`), each section below naming its slice, version 7's (slice
-tessera-checker-v7) the closure of a certified range of sessions (§1.5).
+fixtures (`*-v4-*` to `*-v8-*`), each section below naming its slice, version 7's (slice
+tessera-checker-v7) the closure of a certified range of sessions (§1.5), and version 8's (slice
+tessera-checker-v8) the compaction of a run of sessions to a retired range (§1.5).
 
 A history is written in version 1 unless it holds an entry or an invocation that only version 2
 knows (`V2_TYPES`, `close`), or asks for version 2: then its header is version 2's, with the
@@ -1807,7 +1808,9 @@ class Group:
     `publicationObservation`. With `version` 6 (slice tessera-checker-gaps), version 5's and the
     identity authority's further reservations (number 2 onward) as `reservation` events, a home's
     first staying the header's. With `version` 7 (slice tessera-checker-v7), version 6's and the
-    `sessionControl` record `closeRange`, the closure of a certified range of sessions."""
+    `sessionControl` record `closeRange`, the closure of a certified range of sessions. With
+    `version` 8 (slice tessera-checker-v8), version 7's and the `sessionControl` record
+    `compactRange`, the compaction of a run of sessions to a retired range."""
 
     def __init__(self, version=None):
         self.version = version
@@ -2121,6 +2124,16 @@ class Group:
         """Version 7: the closure of the certified range of sessions [low, high] at the home (RSC,
         §1.5 L853 to L855)."""
         return self.entry(home, "sessionControl", {"control": "closeRange", "range": [low, high]})
+
+    def compact_range(self, home: int, low: int, high: int, admitted: list) -> tuple[int, int]:
+        """Version 8: the compaction of the run of [low, high] at the home to a retired range (SRR,
+        §1.5 L845, L856 to L858), `admitted` the sessions of its run under which a key was
+        admitted; the fixture waits T_retire itself."""
+        return self.entry(
+            home,
+            "sessionControl",
+            {"control": "compactRange", "range": [low, high], "admitted": admitted},
+        )
 
     def compact(self, home: int, session: int, disposition: str) -> tuple[int, int]:
         """A compaction of the session at the home (SRT, §1.5 'Compacting a closed session'), with
@@ -4481,6 +4494,274 @@ def m_v6_close_range(g: Group):
     g.home(2)
     g.open(2)
     g.mark("line", g.close_range(2, 5, 9)[0] + 1)
+
+
+# ----- slice tessera-checker-v8: version 8, the compaction of a run to a retired range ----------
+
+
+def v8(g: Group):
+    """Makes `g` a version 8 history (slice tessera-checker-v8): version 7's, with the
+    `sessionControl` record `compactRange` (TESSERA v1.6 §1.5 L845, L856 to L858)."""
+    g.version = 8
+
+
+def one_stock8(g: Group) -> Home:
+    """Version 8, home 2 of group 1, stock-1, opened."""
+    v8(g)
+    h = g.home(2)
+    g.open(2)
+    return h
+
+
+def lookup_retired(g: Group, conn: int, k: dict, b: dict, disposition) -> int:
+    """A lookup of `k` at home 2 once its session is retired: its observation (R8's 6 or 7, or 5
+    where `disposition` is None, the record dropped) and the reply SessionRetired with
+    `disposition`; returns the reply's seq."""
+    attempt = f"l-{conn}"
+    g.invoke(2, k["caller"], conn, attempt, "lookup", k, b)
+    g.status(2, k, {None: 5, "noAdmissions": 6, "hadAdmissions": 7}[disposition])
+    return g.reply(conn, attempt, {"kind": "sessionRetired", "disposition": disposition})
+
+
+def bob_at(g: Group, h: Home, session: int) -> tuple[dict, dict]:
+    """Bob's replenishment under `session` at home 2, committed."""
+    k, b = key("bob", session, "restock-b"), binding3("replenish:", [1], h.root)
+    g_request(g, 2, "bob", 1, "b-1", k, b, ("committed", 1, []))
+    return k, b
+
+
+def unseen_range_with_bob(g: Group) -> tuple[Home, dict, dict]:
+    """Home 2: bob's replenishment under session 6, retired as §1.5 allows; the certified range
+    [5, 9], sessions the home never saw among them, its inclusion and T_retire credited since."""
+    h = one_stock8(g)
+    kb, bb = bob_at(g, h, 6)
+    g.retire(2, kb)
+    g.close_range(2, 5, 9)
+    g.include(2)
+    g.tick(2, RETIRE_SPAN)
+    return h, kb, bb
+
+
+@fixture3
+def a_v8_compact_range_unseen(g: Group):
+    """TESSERA v1.6 §1.5 L857 ("A session in a retired range that the home never saw is thereby
+    retired at that home"), L839, L845, §1.4 rule 1, §7.3 step 6 (L2522: "a key under an unseen
+    session inside a range returns SessionRetired with NoAdmissions"): the range [5, 9] compacted
+    once T_retire is credited since its closure's inclusion, its record naming bob's session 6
+    admitted. Gap tokens of sessions 5, 7 and 9, which the home never saw, answer SessionRetired
+    with NoAdmissions, and so does a request of session 8; bob's key answers HadAdmissions (rule 1
+    before rule 2); a last lookup of session 9 finds the record dropped, which the history cannot
+    gainsay (the header carries no disposition period)."""
+    h, kb, bb = unseen_range_with_bob(g)
+    g.compact_range(2, 5, 9, [6])
+    for conn, session in ((5, 5), (6, 7), (7, 9)):
+        lookup_closed(g, h, conn, session, retired=True)
+    k8 = key("erin", 8, "order-e")
+    g.invoke(2, "erin", 8, "e-1", "request", k8, binding3("sellOneFor:", ["order-e"], h.root))
+    g.status(2, k8, 6)
+    g.reply(8, "e-1", {"kind": "sessionRetired", "disposition": "noAdmissions"})
+    lookup_retired(g, 9, kb, bb, "hadAdmissions")
+    k9 = key("dave", 9, "gap-9b")
+    lookup_retired(g, 10, k9, binding3("sellOneFor:", ["gap-9b"], h.root), None)
+
+
+def marker_then_range(g: Group) -> tuple[Home, dict, dict]:
+    """Home 2: bob's replenishment under session 6, bob's close of it at his request, the key's
+    retirement, and the session compacted alone with HadAdmissions once T_retire is credited since
+    the close's inclusion; then the certified range [5, 9], its inclusion and T_retire since."""
+    h = one_stock8(g)
+    kb, bb = bob_at(g, h, 6)
+    g.close_request(2, "bob", 2, "c-1", 6, False)
+    g.close(2, 6)
+    g.reply(2, "c-1", {"kind": "closed"})
+    g.retire(2, kb)
+    g.compact(2, 6, "hadAdmissions")
+    g.close_range(2, 5, 9)
+    g.include(2)
+    g.tick(2, RETIRE_SPAN)
+    return h, kb, bb
+
+
+@fixture3
+def a_v8_range_absorbs_a_marker(g: Group):
+    """§1.5 L845 ("A range or a horizon that absorbs markers and ranges does not retire the sessions
+    that they cover"; "A disposition is read only from the record of the compaction that retired
+    the session"), L858, §7.3 steps 6 and 12 (L2522, L2528): bob's session 6, compacted alone with
+    HadAdmissions, is absorbed by the range [5, 9], whose run is sessions 5, 7, 8 and 9, none
+    admitted. Bob's key still answers HadAdmissions, from the marker's record, and a gap token of
+    session 8 NoAdmissions."""
+    h, kb, bb = marker_then_range(g)
+    g.compact_range(2, 5, 9, [])
+    lookup_retired(g, 3, kb, bb, "hadAdmissions")
+    lookup_closed(g, h, 4, 8, retired=True)
+
+
+def open_seven(g: Group) -> tuple[Home, dict, dict]:
+    """Home 2: bob's replenishment under session 7, which stays open at the home; the certified
+    ranges [5, 6] and [8, 9] on either side of it, their inclusion and T_retire since."""
+    h = one_stock8(g)
+    kb, bb = bob_at(g, h, 7)
+    g.close_range(2, 5, 6)
+    g.close_range(2, 8, 9)
+    g.include(2)
+    g.tick(2, RETIRE_SPAN)
+    return h, kb, bb
+
+
+@fixture3
+def a_v8_runs_joined(g: Group):
+    """§1.5 'Pinned sessions' (L863: "no retired range may contain it"; L866; L867: "When a pin
+    clears, the ranges on either side of it can be joined"), L870 ("A session still open at the
+    authority separates the runs on either side of it until it closes; the runs then touch and
+    merge"), §7.3 step 7: bob's session 7 is open, and the ranges [5, 6] and [8, 9] on either side
+    of it are compacted apart; a gap token of session 7 is still Unrecorded. Bob's key is retired,
+    the authority certifies session 7 closed (the range [7, 7]), and once T_retire is credited
+    since that closure's inclusion the range [5, 9] joins the two, its run session 7 alone,
+    admitted. Bob's key answers HadAdmissions, gap tokens of sessions 5 and 9 NoAdmissions."""
+    h, kb, bb = open_seven(g)
+    g.compact_range(2, 5, 6, [])
+    g.compact_range(2, 8, 9, [])
+    k7 = key("dave", 7, "gap-7")
+    g.invoke(2, "dave", 2, "g-7", "lookup", k7, binding3("sellOneFor:", ["gap-7"], h.root))
+    _, r = g.status(2, k7, 0)
+    g.reply(2, "g-7", {"kind": "unrecorded", "revision": r})
+    g.retire(2, kb)
+    g.close_range(2, 7, 7)
+    g.include(2)
+    g.tick(2, RETIRE_SPAN)
+    g.compact_range(2, 5, 9, [7])
+    lookup_retired(g, 3, kb, bb, "hadAdmissions")
+    lookup_closed(g, h, 4, 5, retired=True)
+    lookup_closed(g, h, 5, 9, retired=True)
+
+
+@fixture3
+def r_v8_compact_range_holds_an_open_session(g: Group):
+    """§1.5 condition 1, 'Pinned sessions' (L863: a session still open pins, and "no retired range
+    may contain it"), §7.3 step 6 (L2522: "A range that includes A ... must each be refused"):
+    a_v8_runs_joined's open session 7, its key retired, compacted inside the range [5, 9] while
+    still open at the home and outside every certified range."""
+    h, kb, bb = open_seven(g)
+    g.retire(2, kb)
+    g.mark("reject", g.compact_range(2, 5, 9, [7])[0])
+
+
+@fixture3
+def r_v8_range_without_certification(g: Group):
+    """§1.5 L863, L865 (a session still open at the authority pins "because no certified range can
+    contain it"), §7.3 step 6 (L2522: a range "without the authority's certification" must be
+    refused), L2852 (a retired range "committed without the authority's certification"): carol
+    closes her session 7 at home 2 at her request, and no certification covers it; the certified
+    ranges [5, 6] and [8, 9] are closed, and once T_retire is credited since every closure's
+    inclusion the range [5, 9] is compacted, session 7 in its run. Conditions 1, 2 and 4 hold."""
+    one_stock8(g)
+    g.close_request(2, "carol", 3, "c-1", 7, False)
+    g.close(2, 7)
+    g.reply(3, "c-1", {"kind": "closed"})
+    g.close_range(2, 5, 6)
+    g.close_range(2, 8, 9)
+    g.include(2)
+    g.tick(2, RETIRE_SPAN)
+    g.mark("reject", g.compact_range(2, 5, 9, [])[0])
+
+
+@fixture3
+def r_v8_compact_range_before_t_retire(g: Group):
+    """§1.5 condition 4, L856 ("each measured from verified inclusion of the SessionClose that first
+    covered that ID"), L854: the range [5, 7] is closed, its inclusion and half T_retire; the wider
+    range [5, 9] then first closes sessions 8 and 9, its inclusion and half T_retire again. The run
+    of [5, 9] is compacted once T_retire is credited since the first range's inclusion, not since
+    the second's: sessions 8 and 9 are still inside their delay, as a_v8_runs_joined's session 7
+    would be."""
+    one_stock8(g)
+    g.close_range(2, 5, 7)
+    g.include(2)
+    g.tick(2, HALF_SPAN)
+    g.close_range(2, 5, 9)
+    g.include(2)
+    g.tick(2, HALF_SPAN)
+    g.mark("reject", g.compact_range(2, 5, 9, [])[0])
+
+
+@fixture3
+def r_v8_completion_not_retired(g: Group):
+    """§1.5 condition 2 ("Every completion ever committed under sessionId at that home has been
+    retired"): a_v8_compact_range_unseen with bob's key of session 6 not retired when the range
+    [5, 9] is compacted."""
+    h = one_stock8(g)
+    bob_at(g, h, 6)
+    g.close_range(2, 5, 9)
+    g.include(2)
+    g.tick(2, RETIRE_SPAN)
+    g.mark("reject", g.compact_range(2, 5, 9, [6])[0])
+
+
+@fixture3
+def r_v8_admitted_leaves_out_an_admission(g: Group):
+    """§1.5 L839 (NoAdmissions "proves, for every token of the session ... that the key never ran
+    there"), L845, §1.4 rule 1: a_v8_compact_range_unseen's range with "admitted" empty, though
+    bob's key of session 6 ran; bob's key then answers NoAdmissions (and its observation logs 6)."""
+    h, kb, bb = unseen_range_with_bob(g)
+    g.mark("reject", g.compact_range(2, 5, 9, [])[0])
+    lookup_retired(g, 3, kb, bb, "noAdmissions")
+
+
+@fixture3
+def r_v8_admitted_without_admission(g: Group):
+    """§1.5 L840 (HadAdmissions: "At least one key under the session was admitted there"), L845:
+    the range [5, 9], over sessions the home never saw, names session 7 admitted."""
+    one_stock8(g)
+    g.close_range(2, 5, 9)
+    g.include(2)
+    g.tick(2, RETIRE_SPAN)
+    g.mark("reject", g.compact_range(2, 5, 9, [7])[0])
+
+
+@fixture3
+def r_v8_admitted_outside_the_run(g: Group):
+    """§1.5 L845 ("Its run leaves them out"; "A disposition is read only from the record of the
+    compaction that retired the session"), §7.3 step 12 (L2528: the compactions that absorbed B's
+    marker "do not hold B in their runs"): a_v8_range_absorbs_a_marker's range names bob's session
+    6 admitted, which the marker retired."""
+    marker_then_range(g)
+    g.mark("reject", g.compact_range(2, 5, 9, [6])[0])
+
+
+@fixture3
+def r_v8_absorbed_marker_answered_no_admissions(g: Group):
+    """§1.5 L845, L848 ("a disposition once given is followed by the same one or by none"), §7.3
+    step 12 (L2528: "a token of B must never read NoAdmissions from them"):
+    a_v8_range_absorbs_a_marker, and bob's key answered NoAdmissions once the range has absorbed
+    the marker whose record gives it HadAdmissions."""
+    _, kb, bb = marker_then_range(g)
+    g.compact_range(2, 5, 9, [])
+    g.mark("reject", lookup_retired(g, 3, kb, bb, "noAdmissions"))
+
+
+@fixture3
+def r_v8_admitted_after_the_compaction(g: Group):
+    """§1.5 'Compacting a closed session' ("After compaction, every request bearing sessionId
+    returns SessionRetired"), L857: a key of session 7, which the home never saw, admitted after the
+    range [5, 9] retired it."""
+    h = one_stock8(g)
+    g.close_range(2, 5, 9)
+    g.include(2)
+    g.tick(2, RETIRE_SPAN)
+    g.compact_range(2, 5, 9, [])
+    k, b = key("erin", 7, "restock-e"), binding3("replenish:", [1], h.root)
+    g.invoke(2, "erin", 1, "e-1", "request", k, b)
+    g.mark("reject", g.complete(2, k, b, ("committed", 1, []))[0])
+    g.reply(1, "e-1", g.resp(2, k))
+
+
+@fixture3
+def m_v7_compact_range(g: Group):
+    """The reader: a session control compactRange, which version 8 adds, in a version 7 history."""
+    v7(g)
+    g.home(2)
+    g.open(2)
+    g.close_range(2, 5, 9)
+    g.mark("line", g.compact_range(2, 5, 9, [])[0] + 1)
 
 
 def m_v2_invocation_home(h: Hist):

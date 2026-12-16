@@ -1,4 +1,4 @@
-//! The history reader: `tessera/docs/history-format.md`, versions 1 to 7, into Rust values.
+//! The history reader: `tessera/docs/history-format.md`, versions 1 to 8, into Rust values.
 //! Malformed input is an error naming its line, and so is what the history's version does not
 //! know: an entry type, a status answer or a field of another version.
 //!
@@ -56,6 +56,14 @@
 //! ranges, and horizons', L853 to L855), which may follow no `close` invocation (the home asks the
 //! identity authority itself, L870). Versions 1 to 6 know no `closeRange`. Everything else is
 //! version 6's.
+//!
+//! Version 8 (TM6's slice 6d) adds the `sessionControl` record `{"control": "compactRange",
+//! "range": [low, high], "admitted": [s, ...]}`, `low` ≤ `high`: the compaction of a run of closed
+//! sessions to a retired range (SRR; TESSERA v1.6 §1.5 'The disposition of a compacted session',
+//! L845, 'Monotonic IDs, retired ranges, and horizons', L856 to L858), `admitted` naming in
+//! ascending order, each once, the sessions of its run under which a key was admitted at the home.
+//! Which sessions its run holds, and whether `admitted` names them rightly, is the oracle's to
+//! judge. Versions 1 to 7 know no `compactRange`. Everything else is version 7's.
 //!
 //! The header's `operations` names the operation specification, `stock-1`, `shop-1` or (from
 //! version 2) `shop-2`, and its `initial` the starting state, read by the specification:
@@ -497,6 +505,15 @@ pub enum Record {
     SessionCloseRange {
         range: (u64, u64),
     },
+    /// Version 8: `sessionControl` `compactRange`, the compaction of a run of closed sessions to
+    /// the retired range `[low, high]` (SRR; §1.5 L845, L856 to L858): its run is the sessions of
+    /// the range that no earlier compaction retired, and `admitted` names, ascending, those of
+    /// the run under which a key was admitted at the home; every other session of the run has
+    /// `NoAdmissions`.
+    SessionCompactRange {
+        range: (u64, u64),
+        admitted: Vec<u64>,
+    },
     /// Version 2: `sessionControl` `compact` (§1.5 'Compacting a closed session').
     SessionCompact {
         session: u64,
@@ -640,7 +657,7 @@ pub struct GroupSpec {
 /// version 4 `groups` holds every group, and `homes` is empty and `voters` 0 as well.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The format's version, 1 to 7.
+    /// The format's version, 1 to 8.
     pub version: u64,
     /// The operation specification: `stock-1`, `shop-1`, or a name the checker does not know.
     pub operations: String,
@@ -1392,6 +1409,24 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
                      not know (version 7)"
                 ));
             }
+            "compactRange" if version >= 8 => {
+                let range = range(r, "range")?
+                    .ok_or("a retired range is a range of sessions [low, high], low <= high")?;
+                let admitted = uints(r, "admitted")?;
+                if admitted.windows(2).any(|w| w[0] >= w[1]) {
+                    return Err(format!(
+                        "\"admitted\" is {admitted:?}: it names its sessions in ascending order, \
+                         each once (the format, version 8)"
+                    ));
+                }
+                Record::SessionCompactRange { range, admitted }
+            }
+            "compactRange" => {
+                return Err(format!(
+                    "a session control \"compactRange\", which version {version} of the format \
+                     does not know (version 8)"
+                ));
+            }
             "compact" => Record::SessionCompact {
                 session: uint(r, "session")?,
                 disposition: disposition(r)?.ok_or(
@@ -1499,7 +1534,7 @@ fn homes(j: &Json) -> R<Vec<HomeSpec>> {
     Ok(out)
 }
 
-/// The `groups` of versions 4 to 7: at least one, each with its `group`, its `voters` and its
+/// The `groups` of versions 4 to 8: at least one, each with its `group`, its `voters` and its
 /// `homes` as version 3 gives them, in the order of their IDs, no group twice and no home in two
 /// groups (a home is served by one group, §1.1.2).
 fn groups(j: &Json) -> R<Vec<GroupSpec>> {
@@ -1550,15 +1585,15 @@ fn header(j: &Json) -> R<Header> {
         return Err("the header's \"format\" is not \"tessera-history\"".into());
     }
     let version = uint(j, "version")?;
-    if !(1..=7).contains(&version) {
+    if !(1..=8).contains(&version) {
         return Err(format!(
-            "the header's \"version\" is {version}, not 1, 2, 3, 4, 5, 6 or 7"
+            "the header's \"version\" is {version}, not 1, 2, 3, 4, 5, 6, 7 or 8"
         ));
     }
     let p = field(j, "profile")?;
-    // Version 3 gives each home's in `homes`, and versions 4 to 7 each group's in `groups` (from
+    // Version 3 gives each home's in `homes`, and versions 4 to 8 each group's in `groups` (from
     // version 5 whatever the run's shape, one home in one group included), and none of them has
-    // these; versions 1 and 2 have no `homes`, and only versions 4 to 7 have `groups`.
+    // these; versions 1 and 2 have no `homes`, and only versions 4 to 8 have `groups`.
     if version >= 3 {
         let per = if version >= 4 {
             "of its \"groups\""
@@ -1784,7 +1819,7 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
         }
         "entry" => {
             let kind = string(j, "type")?;
-            // Versions 4 to 7: every entry names the group whose log holds it.
+            // Versions 4 to 8: every entry names the group whose log holds it.
             let group = match (j.get("group"), version >= 4) {
                 (_, true) => Some(uint(j, "group")?),
                 (None, false) => None,
