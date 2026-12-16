@@ -223,7 +223,7 @@ TesseraHome >> recover [
 
 { #category : #admission }
 TesseraHome >> refusalOfSession: aKey statement: someBytes [
-	"nil when the key's session admits it here (§1.4, 'A session at a home'), or the response that refuses it."
+	"nil when the key's session admits it here (§1.4, 'A session at a home'), or the response that refuses it. A recorded session admits its own caller; a first use needs a statement of issuance that verifies and names the caller, and is refused NotAdmitted(LimitExceeded(openSessions)) while the home holds as many sessions recorded and open there as its configuration allows (openRecordedSessions; §1.4 L616, L1092: never for a recorded session; Appendix A L3311; TM6's slice 6e). Each refusal records nothing."
 	| session caller statement |
 	session := aKey at: 5.
 	caller := aKey at: 4.
@@ -233,6 +233,7 @@ TesseraHome >> refusalOfSession: aKey statement: someBytes [
 	statement := self verifiedIssuance: someBytes.
 	(statement isNil or: [ statement body first ~= session ]) ifTrue: [ ^ TesseraResponse notAdmitted: #SessionUnverified ].
 	(statement body at: 2) = caller ifFalse: [ ^ TesseraResponse unauthorized: 'the statement of issuance names another caller' ].
+	self openRecordedSessions >= configuration openSessions ifTrue: [ ^ TesseraResponse notAdmitted: #'LimitExceeded(openSessions)' ].
 	^ nil
 ]
 
@@ -3511,4 +3512,15 @@ TesseraHome >> retirementReport [
 		retiredRanges tce.
 		(markers keys asArray sorted: [ :a :b | a <= b ]) asReadOnlyCopy.
 		records asArray asReadOnlyCopy } asReadOnlyCopy
+]
+
+{ #category : #admission }
+TesseraHome >> openRecordedSessions [
+	"How many sessions the home has recorded — a session record, kept from the first outcome under the session until its compaction — and holds open: not closed at the home, alone or by a range (§1.4 L616 'Open sessions'; TM6's slice 6e). A retired session has no record left (applySessionCompact:at:, applyRetiredRange:at:), so only the closures are asked: the sessions closed alone, and the union of the range closures' runs, taken once. Counted from the applied state when a first use asks, the bound's only reader: one pass over the session records."
+	| rangeClosed |
+	rangeClosed := rangeClosures inject: TesseraIdRuns empty into: [ :runs :each | runs union: (each at: 1) ].
+	^ sessions keys inject: 0 into: [ :count :each |
+		((closed includesKey: each) or: [ rangeClosed includes: each ])
+			ifTrue: [ count ]
+			ifFalse: [ count + 1 ] ]
 ]

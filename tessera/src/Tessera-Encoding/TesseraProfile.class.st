@@ -396,3 +396,9 @@ TesseraProfile class >> certificationIntervalMicros [
 	"Appendix A, Retired-range certification (L3312): a home asks the identity authority for the certification of the closed runs of session IDs above each pin at least once every 6 hours, in microseconds on its leader's clock (§1.5 L870; TM6's slice 6c). Gate runs may scale it with T_retire and must report the value used."
 	^ 21600000000
 ]
+
+{ #category : #sessions }
+TesseraProfile class >> openSessionsAtAHome [
+	"Appendix A, Open sessions (L3311): at most 10,000 sessions recorded at a home and open there (§1.4 L616): while a home holds that many, an attempt under a session it has not recorded, other than a request to close it, ends at step 3 with NotAdmitted(LimitExceeded(openSessions)) and records nothing (L1092: never for a recorded session). The suites scale it, and one run holds it at this count (decision T64; TM6's slice 6e)."
+	^ 10000
+]

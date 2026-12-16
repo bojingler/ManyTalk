@@ -4850,3 +4850,23 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   - the sequence of steps 1 to 12 under 'Leaders that do not stay' in both regimes (L2501 to
     L2506);
   - the record bullet of 'Checkpoints withheld' (L2539).
+
+- **Slice 6e, open sessions at a home** (§1.4 L616, L1092; Appendix A L3311; §7.3 L2532;
+  2026-12-16). A home counts the sessions it has recorded that are open there
+  (`openRecordedSessions`). A session record lasts from the first outcome under the session until
+  its compaction; it is open unless closed at the home, alone or by a range. A retired session
+  keeps no record. While the count stands at the configuration's `openSessions`, a first use is
+  refused at step 3, before evaluation: an attempt under a session the home has not recorded, its
+  statement of issuance verified and naming the caller. The refusal is
+  `NotAdmitted(LimitExceeded(openSessions))` and records nothing. The bound is 10,000
+  (`TesseraProfile openSessionsAtAHome`); a run scales it (`withOpenSessions:`, T64).
+
+  A recorded session is never refused for the bound, and a caller's request to close is no
+  attempt and is still admitted. The count is taken from the applied state when a first use asks,
+  one pass over the session records; there is no counter of its own.
+
+  The case scales the bound to 3, and closes recorded sessions both by their callers and by a
+  certification. The run at the profile's count, apart from the suites
+  (`TesseraHomeTest>>openSessionsAtTheProfilesCount`), recorded 10,000 sessions by their first uses
+  and refused the next in 132 s in the image; with a count that asked `isClosedOrRetired:` of each
+  record, it took 212 s. The history format's version 8 names the refusal.

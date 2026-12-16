@@ -47,6 +47,11 @@ administrator's decisions T61 to T64; ROADMAP.md).
   outside coverage still compacts to its own marker. While sessions keep closing round after
   round, the retired range's upper end advances and the session-retirement records stay bounded.
   The history format's version 8 writes each range as `compactRange`.
+- **Open sessions at a home** (slice 6e; §1.4, L616): while a home holds as many sessions recorded
+  and open there as its configuration allows (10,000, Appendix A; a run scales it), the first use
+  of another session is refused `LimitExceeded(openSessions)` before it is evaluated and records
+  nothing. A recorded session is never refused for it, a caller's close is still admitted, and the
+  refused request is admitted once a recorded session closes.
 
 ## Since TM5
 

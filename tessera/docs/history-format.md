@@ -173,6 +173,10 @@ closed sessions to retired ranges):
   (a `compact`'s run is one sub-run, its session), one for its baseline, and one for each session it
   names with admissions (a `compact`'s session where it had admissions); where the bound is passed,
   the oldest record goes first, and a record that alone passes the bound is not kept.
+- **A refusal** (TM6's slice 6e): `notAdmitted` with `"LimitExceeded(openSessions)"`, the first
+  use of a session the home has not recorded while it holds as many recorded open sessions as the
+  profile allows (§1.4 L616, L1092; Appendix A L3311). It is never the answer for a recorded
+  session, nor to a close, and it records nothing.
 - `"version": 8`. Everything else is version 7's. A version 7 history writes a compaction of a run
   whose range and run are one session as that session's `compact`, with its disposition, and cannot
   write any other.
@@ -339,9 +343,11 @@ answered `outcomeUnknown` (§1.4, rule 5: "`Unavailable(reason)` ... is not a su
   session at a home', and for a `close`, §1.5); in version 3 also `"UnstagedDependency"` (§1.2
   rules 3 and 6: a declared dependency not staged, an attempt shed early among them) and
   `"LimitExceeded(stagedBytes)"` (§1.2 rule 6: the declared dependencies do not fit the staged-byte
-  bound); in version 5 also `"LimitExceeded(dependencySet)"` (Appendix A L3282). It says that
-  this delivery proposed nothing and will not execute (§1.4). A reason that §1.4 requires
-  recorded is never a refusal.
+  bound); in version 5 also `"LimitExceeded(dependencySet)"` (Appendix A L3282); in version 8
+  also `"LimitExceeded(openSessions)"` (§1.4 L616, L1092; Appendix A L3311: the first use of a
+  session while the home holds as many recorded open sessions as the profile allows, never for a
+  recorded session; TM6's slice 6e). It says that this delivery proposed nothing and will not
+  execute (§1.4). A reason that §1.4 requires recorded is never a refusal.
 - `bindingNotRetained`, `malformed`, `unauthorized`. `bindingNotRetained` means what `notAdmitted`
   with `"BindingNotRetained"` means.
 - `closedSession` (§1.4 rule 4): the key's session is closed at the home and the key has no

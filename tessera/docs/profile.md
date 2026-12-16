@@ -113,7 +113,10 @@ and retired ranges are built since TM6's slices 6a to 6d: a home asks the identi
 certification at least every 6 hours, and at once past 1,024 sessions closed at the home outside
 coverage since it last asked (Appendix A L3312; `TesseraProfile`'s values, which a gate run scales
 and reports), and the authority answers at most 64 runs a request (`certifiedRunsPerAnswer`, the
-port's).
+port's). Open sessions (Appendix A L3311): at most 100,000 open at the identity authority, which
+then issues none (`openSessionsAtTheAuthority`, TM6's slice 6b), and at most 10,000 recorded and
+open at a home, which then refuses a first use `LimitExceeded(openSessions)`
+(`openSessionsAtAHome`, slice 6e); the suites scale both, and one run holds each at its count.
 
 **Quotas, reserves and intervals** (§1.5, §2.4).
 

@@ -980,3 +980,74 @@ TesseraHomeTest >> testAnObjectWhoseFlagIsTestedIsADependency [
 	self assert: (self dependenciesOfLastTransition includes: item oid).
 	self deny: (self dependenciesOfLastTransition includes: frozen oid) description: 'only what this turn tested'
 ]
+
+{ #category : #helpers }
+TesseraHomeTest >> reopenWithOpenSessions: aCount [
+	"Replace the test's home by one over a fresh log, its configuration the same but for the bound on the sessions recorded and open at the home, aCount, as a run may scale it (TesseraHomeConfiguration withOpenSessions:; Appendix A L3311; decision T64): the same home, reservations and root."
+	configuration := configuration withOpenSessions: aCount.
+	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
+	home := TesseraHome spawnWith: configuration log: log.
+	rootRef := self ask: home to: #open
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> use: aToken of: anIssuance [
+	"A request under the session anIssuance names, by its caller, presenting the statement: { issuance bytes. caller }; answers the home's response."
+	| issued |
+	issued := TesseraStatement fromSigned: anIssuance first.
+	^ self ask: home to: #submit: with: (TesseraAttempt
+		key: (self keyOf: aToken caller: anIssuance last session: issued body first)
+		binding: (self bindingOf: #stock:count: with: { 'widget'. 1 })
+		statement: anIssuance first
+		attempt: 1)
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testOpenSessionsAtTheirBound [
+	"§7.3 'Open sessions at their bounds' (L2532), the home's half; §1.4 L616, L1092; Appendix A L3311 (TM6's slice 6e): a configuration carries the profile's bound of 10,000, which the case scales to 3 (decision T64). With three sessions recorded and open, a first use of a fourth, on a statement of issuance that verifies, is refused NotAdmitted(LimitExceeded(openSessions)) before it is evaluated and records nothing; a request under a recorded session still commits, and a caller's request to close an unrecorded session is still admitted. Once one recorded session is closed at its caller's request, the refused request is admitted; once another is closed on the authority's certification, a range of one (§1.5 L820), a further first use is too."
+	| issuances before refused unrecorded certification |
+	self assert: TesseraProfile openSessionsAtAHome equals: 10000.
+	self assert: configuration openSessions equals: TesseraProfile openSessionsAtAHome.
+	self reopenWithOpenSessions: 3.
+	issuances := (1 to: 6) collect: [ :each | | caller |
+		caller := ('caller-' , each printString) utf8Encoded.
+		{ self ask: authority to: #issueSessionTo: with: caller. caller } ].
+	(1 to: 3) do: [ :each | self assert: (self use: 'first' of: (issuances at: each)) isCommitted ].
+	before := self entries.
+	refused := self use: 'first' of: (issuances at: 4).
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #'LimitExceeded(openSessions)'.
+	self assert: self entries = before description: 'the refusal records nothing'.
+	self assert: (self use: 'second' of: issuances first) isCommitted description: 'a recorded session is never refused for the bound'.
+	unrecorded := issuances at: 5.
+	self assert: (self ask: home to: #closeSession: with: (TesseraSessionClose
+		session: (TesseraStatement fromSigned: unrecorded first) body first
+		requester: unrecorded last
+		statement: unrecorded first)) kind equals: #closed.
+	self assert: (self ask: home to: #closeSession: with: (TesseraSessionClose
+		session: (TesseraStatement fromSigned: (issuances at: 2) first) body first
+		requester: (issuances at: 2) last
+		statement: nil)) kind equals: #closed.
+	self assert: (self use: 'first' of: (issuances at: 4)) isCommitted description: 'admitted once a recorded session closed'.
+	self assert: (self use: 'first' of: (issuances at: 6)) text equals: #'LimitExceeded(openSessions)'.
+	certification := (authority request: #closeSession:requestedBy: with: (TesseraStatement fromSigned: (issuances at: 3) first) body first with: (issuances at: 3) last) observation value.
+	self assert: (self ask: home to: #closeSession: with: (TesseraSessionClose
+		session: (TesseraStatement fromSigned: (issuances at: 3) first) body first
+		requester: nil
+		statement: certification)) kind equals: #closed.
+	self assert: (self use: 'first' of: (issuances at: 6)) isCommitted description: 'admitted once a recorded session closed by a range'
+]
+
+{ #category : #'gate runs' }
+TesseraHomeTest >> openSessionsAtTheProfilesCount [
+	"The run at the profile's count that decision T64 asks for, apart from the suites, whose step budget it would pass (TM6's slice 6e): 10,000 sessions recorded and open at the home of the default configuration, each by its first use, and the first use of one more refused NotAdmitted(LimitExceeded(openSessions)). Answers { the refusal's text. the sessions recorded. the microseconds it took }. Run in the image after setUp: (TesseraHomeTest selector: #testOpenSessionsAtTheirBound) setUp; openSessionsAtTheProfilesCount."
+	| count issuances started refused |
+	count := configuration openSessions.
+	started := SystemClock continuousMicros.
+	issuances := (1 to: count + 1) collect: [ :each | | caller |
+		caller := ('caller-' , each printString) utf8Encoded.
+		{ self ask: authority to: #issueSessionTo: with: caller. caller } ].
+	(1 to: count) do: [ :each | (self use: 'first' of: (issuances at: each)) isCommitted ifFalse: [ ^ { #notCommitted. each. 0 } ] ].
+	refused := self use: 'first' of: issuances last.
+	^ { refused text. count. SystemClock continuousMicros - started }
+]

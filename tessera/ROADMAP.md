@@ -170,8 +170,9 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   format's version 8 with it; step 7's count of session-retirement records and step 9's expanding
   run). Still to build: the sequence of steps 1 to 12 under 'Leaders that do not stay', and the
   record bullet of 'Checkpoints withheld'.
-- **6e** the bound on open sessions at a home.
-- **6f** the history format's version 7 and its checker, written apart (T27).
+- **6e** the bound on open sessions at a home (done 2026-12-16).
+- **6f** the history format's version 7 and its checker, written apart (T27) (done with 6c and
+  6d: versions 7 and 8 of the format, and the checker's rounds that read them).
 - **6g, 6h** the test journal and recipient, and the outbox lifecycle at the home.
 - **6i** the outbox quota across a group's homes; **6j** §7.6's outbox cases; **6k** the runs
   across processes; **6l** the models; **6z** the close-out and the conformance report.
