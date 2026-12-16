@@ -2920,7 +2920,7 @@ impl Leader<'_, '_> {
     }
 
     fn defer(&mut self, ki: usize, waiter: Waiter) {
-        lock(&self.job.deferred).defer(self.job.space, ki, waiter);
+        lock(&self.job.deferred).defer(self.job.space, None, ki, waiter);
         self.ephemerons_deferred += 1;
     }
 

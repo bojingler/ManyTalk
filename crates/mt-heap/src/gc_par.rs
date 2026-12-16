@@ -931,6 +931,10 @@ mod imp {
     pub(crate) struct Job<'a> {
         /// The from-space, viewed once for the collection (off the reservation arm the space).
         from: View<'a>,
+        /// Space 3 under `--low-latency` (ADR-037 E.3 (a); slice WS-Y3), viewed once: every global
+        /// stop takes the local spaces, its copy treating space 3 as one more from-space whose
+        /// objects are never labelled. `None` in a heap without the switch.
+        local: Option<View<'a>>,
         /// The to-space, which the threads carve and view (see **Views**).
         to: &'a Space,
         from_chunks: &'a [Chunk],
@@ -1265,8 +1269,9 @@ mod imp {
             if crate::space::in_region_range(self.from.base, w.raw()) {
                 return self.region_map.map_or(w, |m| m.map(w));
             }
-            let i = self.from.index(w);
-            let cell = &self.from.words[i];
+            // ADR-037 E.3 (a): or space 3's, copied as the from-space's are (slice WS-Y3).
+            let (src, i, is_local) = crate::gc::source(self.from, self.local, w);
+            let cell = &src.words[i];
             // Acquire (the review's finding m4): a forwarding header read here is the winner's
             // release store, so the copy it names is written before this thread can use the
             // address. Today no thread reads a copy through an address it loaded during a phase
@@ -1293,9 +1298,9 @@ mod imp {
                 }
             }
             let h0 = Header0::from_raw(raw);
-            let shape = shape_of(self.from, i, h0);
+            let shape = shape_of(src, i, h0);
             let n = shape.total_words();
-            let label = if self.chunk_labels.is_empty() {
+            let label = if self.chunk_labels.is_empty() || is_local {
                 u32::MAX
             } else {
                 self.chunk_labels
@@ -1314,22 +1319,22 @@ mod imp {
             // ADR-023 D.1: a key deferred ephemerons wait on — only the claim's winner releases
             // them, and the index is shared.
             let h1 = if h0.gc_mark() {
-                lock(&self.deferred).release(self.from.load(i + 1), &mut lane.released)
+                lock(&self.deferred).release(src.load(i + 1), &mut lane.released)
             } else {
-                self.from.load(i + 1)
+                src.load(i + 1)
             };
             self.view(lane).store(dst + 1, h1);
             lane.note((h1 >> 32) as u32, self.census_span);
             #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
             for k in 2..n {
-                self.view(lane).store(dst + k, self.from.load(i + k));
+                self.view(lane).store(dst + k, src.load(i + k));
             }
             // ADR-027 B.1 (ii): on the reservation's arm the object's words one subslice of each
             // view, checked once, so that the copy indexes nothing (as `Copier::fwd`).
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
             for (t, f) in self.view(lane).words[dst + 2..dst + n]
                 .iter()
-                .zip(&self.from.words[i + 2..i + n])
+                .zip(&src.words[i + 2..i + n])
             {
                 t.store(f.load(Ordering::Relaxed), Ordering::Relaxed);
             }
@@ -1431,8 +1436,9 @@ mod imp {
                     }
                     continue;
                 }
-                let i = self.from.index(w);
-                let cell = &self.from.words[i];
+                // ADR-037 E.3 (a): or space 3's (slice WS-Y3).
+                let (src, i, is_local) = crate::gc::source(self.from, self.local, w);
+                let cell = &src.words[i];
                 let mut raw = cell.load(Ordering::Acquire);
                 loop {
                     if raw == BUSY {
@@ -1456,7 +1462,7 @@ mod imp {
                         Ordering::Relaxed,
                     ) {
                         Ok(_) => {
-                            self.claimed(lane, s, w, i, Header0::from_raw(raw));
+                            self.claimed(lane, s, w, (src, i, is_local), Header0::from_raw(raw));
                             break;
                         }
                         Err(seen) => raw = seen,
@@ -1469,14 +1475,26 @@ mod imp {
         /// committed one copied into the thread's own chunk at once, a labelled one added to the
         /// batch, which is placed first when it holds another label's objects and afterwards when
         /// it is full.
-        fn claimed(&self, lane: &mut Lane<'a>, s: usize, w: Oop, i: usize, h0: Header0) {
-            let shape = shape_of(self.from, i, h0);
+        fn claimed(
+            &self,
+            lane: &mut Lane<'a>,
+            s: usize,
+            w: Oop,
+            (src, i, is_local): (View<'a>, usize, bool),
+            h0: Header0,
+        ) {
+            let shape = shape_of(src, i, h0);
             let n = shape.total_words();
-            let label = self.chunk_labels
-                [chunk_of(self.from_chunks, i).expect("every object lies in a chunk")];
+            // ADR-037 E.3 (a): space 3's objects are never labelled (slice WS-Y3).
+            let label = if is_local {
+                u32::MAX
+            } else {
+                self.chunk_labels
+                    [chunk_of(self.from_chunks, i).expect("every object lies in a chunk")]
+            };
             if label == u32::MAX {
                 let dst = self.lane_target(lane, n);
-                let f = self.place(lane, w, i, &shape, dst);
+                let f = self.place(lane, w, src, i, &shape, dst);
                 self.view(lane).store(s, f.raw());
                 return;
             }
@@ -1514,7 +1532,7 @@ mod imp {
                 let (start, k) = self.label_block(li, &sizes[j..]);
                 let mut dst = start;
                 for p in &batch[j..j + k] {
-                    let f = self.place(lane, p.w, p.i, &p.shape, dst);
+                    let f = self.place(lane, p.w, self.from, p.i, &p.shape, dst);
                     self.view(lane).store(p.slot, f.raw());
                     dst += p.shape.total_words();
                 }
@@ -1545,33 +1563,41 @@ mod imp {
         /// `fwd` keeps its own text of these steps, so that the copy without labels compiles as
         /// it did.
         #[inline]
-        fn place(&self, lane: &mut Lane<'a>, w: Oop, i: usize, shape: &Shape, dst: usize) -> Oop {
+        fn place(
+            &self,
+            lane: &mut Lane<'a>,
+            w: Oop,
+            src: View<'a>,
+            i: usize,
+            shape: &Shape,
+            dst: usize,
+        ) -> Oop {
             let n = shape.total_words();
             let h0 = shape.header;
             // ADR-032 F item 4: the words just taken under the lane's view.
             self.cover(lane, dst + n);
             // ADR-023 D.1: only the claim's winner releases the ephemerons waiting on a key.
             let h1 = if h0.gc_mark() {
-                lock(&self.deferred).release(self.from.load(i + 1), &mut lane.released)
+                lock(&self.deferred).release(src.load(i + 1), &mut lane.released)
             } else {
-                self.from.load(i + 1)
+                src.load(i + 1)
             };
             self.view(lane).store(dst + 1, h1);
             lane.note((h1 >> 32) as u32, self.census_span);
             #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
             for k in 2..n {
-                self.view(lane).store(dst + k, self.from.load(i + k));
+                self.view(lane).store(dst + k, src.load(i + k));
             }
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
             for (t, f) in self.view(lane).words[dst + 2..dst + n]
                 .iter()
-                .zip(&self.from.words[i + 2..i + n])
+                .zip(&src.words[i + 2..i + n])
             {
                 t.store(f.load(Ordering::Relaxed), Ordering::Relaxed);
             }
             self.view(lane).store(dst, h0.without_gc_bits().raw());
             let nref = self.view(lane).address(dst);
-            self.from.words[i].store(Header0::forwarding(nref.raw()).raw(), Ordering::Release);
+            src.words[i].store(Header0::forwarding(nref.raw()).raw(), Ordering::Release);
             lane.objects += 1;
             lane.words += n as u64;
             #[cfg(feature = "gc-census")]
@@ -1966,7 +1992,7 @@ mod imp {
         }
 
         fn defer(&mut self, ki: usize, waiter: Waiter) {
-            lock(&self.job.deferred).defer(self.job.from, ki, waiter);
+            lock(&self.job.deferred).defer(self.job.from, self.job.local, ki, waiter);
             self.ephemerons_deferred += 1;
         }
 
@@ -1983,7 +2009,7 @@ mod imp {
                 return;
             }
             let key = Oop::from_raw(self.to().load(at + shape.body_offset));
-            match key_state(self.job.from, key) {
+            match key_state(self.job.from, self.job.local, key) {
                 KeyState::Reached => self.forward_slots(at),
                 KeyState::Discarded => self.clear_ephemeron(at, shape),
                 KeyState::Pending(ki) => self.defer(ki, Waiter::Heap(at)),
@@ -1995,7 +2021,7 @@ mod imp {
             *lock(&self.job.roots) = roots;
             self.roots_taken = true;
             for (k, key) in keys.into_iter().enumerate() {
-                match key_state(self.job.from, key) {
+                match key_state(self.job.from, self.job.local, key) {
                     KeyState::Reached => self.job.reach_root(&mut self.lane, k),
                     KeyState::Discarded => {}
                     KeyState::Pending(ki) => self.defer(ki, Waiter::Root(k as u32)),
@@ -2009,7 +2035,7 @@ mod imp {
                 if deferred.is_empty() {
                     return;
                 }
-                deferred.drain(self.job.from)
+                deferred.drain(self.job.from, self.job.local)
             };
             for waiter in left {
                 if let Waiter::Heap(at) = waiter {
@@ -2070,9 +2096,11 @@ mod imp {
                                     continue;
                                 }
                                 // A referent already copied, or in a discarded chunk, is the weak
-                                // pass's; an uncopied value is kept here.
-                                let h0 =
-                                    Header0::from_raw(self.job.from.load(self.job.from.index(w)));
+                                // pass's; an uncopied value is kept here. ADR-037 E.3 (a): space
+                                // 3's referents alike (slice WS-Y3).
+                                let (space, i, _) =
+                                    crate::gc::source(self.job.from, self.job.local, w);
+                                let h0 = Header0::from_raw(space.load(i));
                                 if h0.forwarding_address().is_none()
                                     && h0.branch() == mt_core::Branch::Value
                                 {
@@ -2164,8 +2192,17 @@ mod imp {
             // the from-space's carved words, so that the objects — at most those words — and the
             // tails never pass the to-space's reservation, however many threads and labels open
             // chunks (`chunk_for` answers a chunk of the object's size once it is spent).
+            // ADR-037 E.3 (a) (slice WS-Y3): space 3's carved words are the copy's to hold too.
+            let local_top = if self.low_latency() {
+                self.local_space().top()
+            } else {
+                0
+            };
             let tail_budget = Some(AtomicUsize::new(
-                self.config.max_words.saturating_sub(from.top()),
+                self.config
+                    .max_words
+                    .saturating_sub(from.top())
+                    .saturating_sub(local_top),
             ));
             // ADR-027 B.1 (ii), ADR-032 F item 4: on the reservation's arm the from-space viewed
             // once for the collection — nothing is carved off it while the world is stopped —, the
@@ -2242,7 +2279,7 @@ mod imp {
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
             to.commit_for_copy(
                 copy_bound(
-                    from.top(),
+                    from.top() + local_top,
                     threads,
                     lane_chunk_words,
                     labels.len(),
@@ -2252,9 +2289,12 @@ mod imp {
             );
             // ADR-033 G.7 (slice WS-FC3): a re-form's map, held for this copy alone.
             let region_map = lock(&self.region_state().map);
+            // ADR-037 E.3 (a) (slice WS-Y3): space 3, viewed once, under `--low-latency` alone.
+            let local = self.low_latency().then(|| self.local_space().view());
             let job = Job {
                 region_map: region_map.as_ref(),
                 from,
+                local,
                 to,
                 from_chunks,
                 chunk_labels,
@@ -2397,7 +2437,14 @@ mod imp {
                 _ => 0,
             };
             lap!(leader.laps, symbols_ns);
-            let weak_cleared = process_weak(from, to, job.nil(), &leader.weak_pass, job.region_map);
+            let weak_cleared = process_weak(
+                from,
+                job.local,
+                to,
+                job.nil(),
+                &leader.weak_pass,
+                job.region_map,
+            );
             lap!(leader.laps, weakpass_ns);
             let mut lanes = std::mem::take(&mut *lock(&job.lanes));
             let Leader {

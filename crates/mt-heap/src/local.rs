@@ -1,7 +1,47 @@
-//! The process-local young space's store-side half (ADR-037 C.3, F.3; the administrator's decisions
-//! D193 and D195; slice WS-Y2): the store site's post-write half, the forms it takes, the running
-//! domain's field and the out-of-line path's entry. Nothing allocates locally yet: space 3 stays
-//! empty until slice WS-Y3 carves its chunks, so the out-of-line path has nothing to find.
+//! The process-local young space (ADR-037; the administrator's decisions D193 and D195): the store
+//! site's post-write half and its forms (slice WS-Y2), and since slice WS-Y3 the space itself —
+//! space 3, its chunk table and bitmaps, the allocation domains, local allocation, the escape walk,
+//! the local collection, the freezes, a domain's end and what a global stop does with the space.
+//!
+//! # Space 3 (A.4)
+//!
+//! The local spaces are chunks of one space of their own at `base + 3·SPACE_STRIDE`, the fourth of
+//! the four strides `locate`'s mask tells apart (ADR-033 G.2). A heap with `--low-latency`
+//! ([`HeapConfig::low_latency`]) reserves it — [`DOMAINS_RESERVED`] domains of
+//! [`FOOTPRINT_BUDGETS`] budgets each (build notes 1) — as it reserves a semispace (on Windows a
+//! reservation committed as it is carved, elsewhere a mapping the system backs as it is touched);
+//! a heap without the switch reserves nothing. Chunks are carved back to back off the space's bump
+//! pointer, each a multiple of the granule, [`GRANULE_WORDS`] words (32 KiB): a domain's first
+//! chunk one granule, doubling to the budget (A.2). Beside the space, as spaces of their own
+//! carved in step with it:
+//!
+//! - **the chunk table** (the owner table): a word a granule, its chunk's owner and kind — the
+//!   domain's number ([`OWNER_DOMAIN`]'s bits) for **L**, with [`OWNER_LX`] for **LX** (the
+//!   granule holds an escaped object's header), [`OWNER_FROZEN`] alone for **F** (global in
+//!   place), 0 for a chunk no domain holds;
+//! - **the escaped bitmap** and **the mark bitmap**: a bit per two words, the bit of an object's
+//!   first word (no two objects begin in one pair: an object has two words at least);
+//! - **the pinned-line bitmap** (build notes 2): a bit a line ([`LINE_WORDS`] words, ADR-030
+//!   I.2), set by the escape walk over every line an escaped object touches, so that a local
+//!   collection starts each chunk's line map from it — chunks carved back to back make a range
+//!   joined across two chunks reachable, and the pins are per line, never per range.
+//!
+//! **When the space runs out** (build notes 1, confirmed in A.4 as amended): a domain that finds
+//! no chunk — the pool empty and the reservation carved — asks a global stop, which takes every
+//! local chunk (E.3 (a)) and empties the space; the allocation that asked goes on after it.
+//!
+//! # Domains (A.1, H)
+//!
+//! A domain is a process's ([`Dom`]; the prototype's departure from A.1 kept: an actor's turn is a
+//! process of its own, and what an actor keeps escapes into its record). It is keyed by the
+//! process's pid while the process lives — it ends at the process's settlement (C.4), before the
+//! pid is free — and numbered for the owner table by a [`DomainId`] the heap hands out and takes
+//! back at the end. A parked domain's record lies in the heap's registry; the worker running its
+//! process **attaches** it for the quantum ([`Heap::local_attach`]): its record moves into the
+//! worker thread's slot and its allocation frame — the bump pointer, the hole's end, the words
+//! since its last local collection — into cells of that slot, and the worker's running domain is
+//! set ([`Heap::running_domain`]); [`Heap::local_detach`] moves them back. So a migration or a
+//! steal moves the record and nothing else (H, the scheduler).
 //!
 //! # The predicate (C.3)
 //!
@@ -10,18 +50,18 @@
 //! before the physical store (the escape's bits come before the store that publishes the
 //! reference, ADR-037's amendment of ADR-015):
 //!
-//! - **(i)** the value's bits outside space 3, `base + 3·SPACE_STRIDE` (A.4, ADR-033 G.2) → done:
-//!   one subtraction, a shift and a compare with a branch, ADR-033 B.3's form. An immediate whose
-//!   bits fall in the range goes on; the out-of-line path tests `is_reference` first.
-//! - **(ii)** the holder in space 3, its chunk's entry (this domain, L) → done: a load and a
-//!   compare. It needs space 3's chunk table, which WS-Y3 builds with the space's reservation and
-//!   its chunks' sizes (A.2, A.4); in this slice (ii) is the out-of-line path's first step, which
-//!   nothing reaches.
+//! - **(i)** the value's bits outside space 3 → done: one subtraction, a shift and a compare with
+//!   a branch, ADR-033 B.3's form. An immediate whose bits fall in the range goes on.
+//! - **(ii)** (the on twin's form, [`Engaged`]) the holder in space 3, its granule's entry the
+//!   running domain's L → done: a load and a compare.
 //! - **Out of line** ([`SharedHeap::local_store_slow`], cold, never inlined; ADR-033 B.4's
-//!   may-nots: no allocation, safepoint, lock a collection's leader can hold, Smalltalk or unwind):
-//!   an immediate → done; no object of space 3 at the value's address → done (in this slice, every
-//!   time: space 3's top is 0); from WS-Y3 on, the value escaped or not this domain's → done, the
-//!   holder a plain object of this domain → done, else the walk (C.2).
+//!   may-nots: no allocation, safepoint, lock a collection's leader can hold, Smalltalk or
+//!   unwind): an immediate, a word above space 3's top, a free or F chunk's word → done; the
+//!   value escaped → done; the holder a plain object of the value's domain → done; else the walk
+//!   (C.2), which sets the escaped bit of the value and of every plain local object of its domain
+//!   it reaches, in place, with a stack reserved ahead (a domain's record), and freezes the domain
+//!   whole should the stack overflow. Every escaped word counts in the heap rule at the escape
+//!   (build notes 3): the threshold comes down by it.
 //!
 //! # The forms (F.3, D195 (3); ADR-030 J.4)
 //!
@@ -40,18 +80,80 @@
 //! The JIT emits the same predicate inline under the switch and today's store without it
 //! (`mt_jit`'s `emit_ref_store`), its slow path the interpreter's on twin.
 //!
+//! # A local collection (D)
+//!
+//! At an allocation, when the attached domain's local words since its last collection reach the
+//! budget ([`Heap::local_due`]), the interpreter collects the domain ([`Heap::local_collect`])
+//! from its roots (D.2: the domain's process, the worker's scratch, the interpreter's `pinned` and
+//! `parked`), handed to a read-only visitor: every plain object of the domain they reach is marked
+//! and scanned, nothing moves. Each chunk's line map is its pinned lines and the marked objects'
+//! lines; the free lines' runs are the holes the allocator bumps through next, each opened by a
+//! filler header (so that a word of a hole reads as one object's) or, under the poisoning
+//! setting, poisoned whole; a wholly free chunk goes to the pool. **The live bound** (D.3): marked
+//! and escaped words past [`BOUND_BUDGETS`] budgets escape the survivors in place, and past it in
+//! escaped words alone the domain freezes whole (its chunks F). **The footprint bound** (D193 (2),
+//! (6)): chunk words past [`LocalConfig::footprint_budgets`] budgets after a collection freeze it
+//! whole, counted apart. **The freeze by marking** — at an attempt's entry (D.3, E.5's persist +
+//! collect), before an unaudited primitive (B.2's `Freeze`) and a native frame's step — collects
+//! and escapes every survivor in place, once per stretch of local allocation (the domain's
+//! "quiet" flag, kept across attaches and set by a global stop).
+//!
+//! # Global stops (E.3 (a))
+//!
+//! Every global stop takes space 3: its copy treats the space as one more from-space, so that
+//! every local object it reaches, plain or escaped, is copied into the global to-space, and then
+//! empties it ([`SharedHeap::local_after_stop`]): the chunks, the tables and the pool, every
+//! domain's chunks with them (a domain finds its record stale by the stop's count at its next use).
+//!
 //! [`HeapConfig::low_latency`]: crate::HeapConfig::low_latency
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
-use mt_core::Oop;
+use mt_core::{Branch, ClassIndex, Format, Header0, Header1, Oop};
 
-use crate::space::{SPACE_SHIFT, SPACE_STRIDE};
-use crate::{Heap, SharedHeap};
+use crate::space::{SPACE_SHIFT, SPACE_STRIDE, Space, body_words, header_words};
+use crate::{AllocRequest, Heap, SharedHeap, lock};
 
 /// Space 3's place among the four spaces `locate`'s mask tells apart (ADR-037 A.4; ADR-033 A.2's
-/// numbering, G.2): the local spaces' chunks at `base + 3·SPACE_STRIDE`, empty until slice WS-Y3.
+/// numbering, G.2): the local spaces' chunks at `base + 3·SPACE_STRIDE`.
 pub const LOCAL_SPACE: usize = 3;
+
+/// The granule's shift: a chunk begins and ends on a granule, the owner table's unit.
+pub const GRANULE_SHIFT: u32 = 12;
+/// Words of a granule (32 KiB): a domain's first chunk (A.2) and the owner table's unit.
+pub const GRANULE_WORDS: usize = 1 << GRANULE_SHIFT;
+/// Words of a line (128 bytes; ADR-030 I.2): what a local collection recycles.
+pub const LINE_WORDS: usize = 16;
+/// The largest object the local route takes, in words with its header (8 KiB; B.1's size cut).
+pub const MAX_LOCAL_WORDS: usize = 1024;
+/// The live bound in budgets (ADR-030 D.4; ADR-037 D.3).
+pub const BOUND_BUDGETS: usize = 4;
+/// The footprint bound in budgets by default (D193 (2), (6); K.4: the prototype's 8), a knob
+/// ([`LocalConfig::footprint_budgets`]; 0 for none).
+pub const FOOTPRINT_BUDGETS: usize = 8;
+/// The budget by default: 1 MiB (D193 (1); `--gc-local-budget`).
+pub const DEFAULT_BUDGET_WORDS: usize = (1 << 20) / 8;
+/// The smallest budget: a granule.
+pub const MIN_BUDGET_WORDS: usize = GRANULE_WORDS;
+/// The domains space 3's reservation is sized for, each holding at most the footprint bound
+/// (build notes 1): the reservation is this many times the footprint's words.
+pub const DOMAINS_RESERVED: usize = 1024;
+/// The escape walk's stack, reserved with each domain's record: the walk allocates nothing, and
+/// overflows into a whole freeze (C.2).
+const WALK_STACK: usize = 1 << 16;
+/// An owner entry's domain bits.
+pub const OWNER_DOMAIN: u64 = (1 << 30) - 1;
+/// An owner entry's LX bit: the granule holds an escaped object's header.
+pub const OWNER_LX: u64 = 1 << 30;
+/// An owner entry's F bit: the chunk is global in place (frozen, or an ended domain's LX chunk).
+pub const OWNER_FROZEN: u64 = 1 << 31;
+/// A recycled word under the poisoning setting (ADR-030 L.3): a header whose format kind (31) no
+/// object has, so that a reference into a recycled line reads no object.
+pub const POISON: u64 = 0x00DE_AD00_0000_1F00;
 
 /// How a store path forms the store site's post-write half (ADR-037 F.3; D195 (3)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -96,14 +198,13 @@ impl StoreForm for ByFlag {
     const LOCAL: LocalForm = LocalForm::Flag;
 }
 
-/// An allocation domain's number (ADR-037 A.1: a process, or an actor across its turns), as the
-/// running domain's field and space 3's chunk table name it: 0 is none, which no chunk names.
-/// Domains are slice WS-Y3's: until then every worker runs [`DomainId::NONE`].
+/// An allocation domain's number (ADR-037 A.1: a process), as the running domain's field and
+/// space 3's owner table name it: 0 is none, which no chunk names.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DomainId(u32);
 
 impl DomainId {
-    /// No domain: a worker outside a quantum, or any worker before WS-Y3 gives processes domains.
+    /// No domain: a worker outside a quantum of the on twin.
     pub const NONE: DomainId = DomainId(0);
 
     /// The domain numbered `n`; `None` for 0, which is [`DomainId::NONE`].
@@ -117,13 +218,549 @@ impl DomainId {
     }
 }
 
+/// Why a domain froze (D.3; counted by cause, the footprint bound's apart, D193 (6)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FreezeCause {
+    /// The live bound: marked and escaped words past four budgets (D.3).
+    Bound,
+    /// The footprint bound: chunk words past the knob's budgets after a collection (D193 (6)).
+    Footprint,
+    /// An attempt's entry (D.3; E.5 parked, D192): persist + collect.
+    Attempt,
+    /// An unaudited primitive (B.2's `Freeze` row).
+    Primitive,
+    /// A native frame's step (B.2: every native kind's but `BuildDictionary`'s).
+    Native,
+    /// The escape walk's stack overflowed (C.2).
+    Overflow,
+    /// Reflection across processes (C.4): another process read the domain's objects.
+    Reflection,
+}
+
+impl FreezeCause {
+    /// Every cause, in the counters' order.
+    pub const ALL: [FreezeCause; 7] = [
+        FreezeCause::Bound,
+        FreezeCause::Footprint,
+        FreezeCause::Attempt,
+        FreezeCause::Primitive,
+        FreezeCause::Native,
+        FreezeCause::Overflow,
+        FreezeCause::Reflection,
+    ];
+
+    /// The cause's name in the counters (`RuntimeDiagnostics localSpace`).
+    pub const fn name(self) -> &'static str {
+        match self {
+            FreezeCause::Bound => "bound",
+            FreezeCause::Footprint => "footprint",
+            FreezeCause::Attempt => "attempt",
+            FreezeCause::Primitive => "primitive",
+            FreezeCause::Native => "native",
+            FreezeCause::Overflow => "overflow",
+            FreezeCause::Reflection => "reflection",
+        }
+    }
+}
+
+/// The local space's settings, fixed for a heap's life (`HeapConfig::local`): the budget
+/// (`--gc-local-budget`, D193 (1)), the footprint bound's knob, and the checking settings of the
+/// stress runs (ADR-037 H, ADR-030 L.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalConfig {
+    /// The words a domain allocates locally between two of its local collections (A.2): 1 MiB by
+    /// default, a multiple of the granule.
+    pub budget_words: usize,
+    /// The footprint bound in budgets (D193 (2), (6)); 0 for none.
+    pub footprint_budgets: usize,
+    /// GC stress for the local space (H): a local collection at every n-th local allocation of a
+    /// domain, 0 never (`MANYTALK_LOCAL_STRESS`).
+    pub stress_every: u32,
+    /// Recycled lines poisoned (ADR-030 L.3; `MANYTALK_LOCAL_POISON`).
+    pub poison: bool,
+    /// The checks at every local collection and every domain's end (H): I1 over the holders
+    /// outside D.2's roots (the runtime's part) and the hole check (`MANYTALK_LOCAL_VERIFY`).
+    pub verify: bool,
+}
+
+impl Default for LocalConfig {
+    fn default() -> LocalConfig {
+        LocalConfig {
+            budget_words: DEFAULT_BUDGET_WORDS,
+            footprint_budgets: FOOTPRINT_BUDGETS,
+            stress_every: 0,
+            poison: false,
+            verify: false,
+        }
+    }
+}
+
+impl LocalConfig {
+    /// The default settings with the checking settings read from the environment
+    /// (`MANYTALK_LOCAL_STRESS`, `MANYTALK_LOCAL_POISON`, `MANYTALK_LOCAL_VERIFY`,
+    /// `MANYTALK_LOCAL_FOOTPRINT`): what `manytalk`'s sessions start from. A malformed value is
+    /// an error naming the variable.
+    pub fn from_env() -> Result<LocalConfig, String> {
+        let mut config = LocalConfig::default();
+        if let Ok(v) = std::env::var("MANYTALK_LOCAL_STRESS") {
+            config.stress_every = v
+                .parse()
+                .map_err(|_| format!("MANYTALK_LOCAL_STRESS={v}: a count of allocations"))?;
+        }
+        if let Ok(v) = std::env::var("MANYTALK_LOCAL_FOOTPRINT") {
+            config.footprint_budgets = v
+                .parse()
+                .map_err(|_| format!("MANYTALK_LOCAL_FOOTPRINT={v}: a count of budgets"))?;
+        }
+        config.poison = std::env::var_os("MANYTALK_LOCAL_POISON").is_some_and(|v| v != "0");
+        config.verify = std::env::var_os("MANYTALK_LOCAL_VERIFY").is_some_and(|v| v != "0");
+        Ok(config)
+    }
+}
+
 /// The out-of-line path's entries in this process (ADR-037 C.3), counted on the cold path alone:
-/// what a test reads to see the predicate engaged, and WS-Y3's escapes beside them.
+/// what a test reads to see the predicate engaged.
 static SLOW_PATHS: AtomicU64 = AtomicU64::new(0);
 
 /// The out-of-line path's entries in this process so far, counted on the cold path alone.
 pub fn local_slow_paths() -> u64 {
     SLOW_PATHS.load(Ordering::Relaxed)
+}
+
+/// The local space's counters (ADR-037; the brief's item 11: read through `RuntimeDiagnostics
+/// localSpace`, shown by the System view from WS-Y4), one heap's, never timed but for the local
+/// collections' own time.
+#[derive(Debug, Default)]
+pub(crate) struct LocalStats {
+    objects: AtomicU64,
+    words: AtomicU64,
+    collections: AtomicU64,
+    collection_ns: AtomicU64,
+    max_collection_ns: AtomicU64,
+    marked_words: AtomicU64,
+    survivors: AtomicU64,
+    walks: AtomicU64,
+    escaped_objects: AtomicU64,
+    escaped_words: AtomicU64,
+    largest_walk: AtomicU64,
+    crossings: AtomicU64,
+    freezes: [AtomicU64; 7],
+    frozen_words: AtomicU64,
+    chunks_carved: AtomicU64,
+    chunk_words_carved: AtomicU64,
+    chunks_reused: AtomicU64,
+    domains: AtomicU64,
+    domains_ended: AtomicU64,
+    stops: AtomicU64,
+    stop_chunk_words: AtomicU64,
+    space_full: AtomicU64,
+    foreign: AtomicU64,
+    violations: AtomicU64,
+}
+
+/// A snapshot of the local space's counters (ADR-037; `RuntimeDiagnostics localSpace`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalCounters {
+    /// Whether the heap engaged the space (`--low-latency`).
+    pub engaged: bool,
+    /// The budget in words.
+    pub budget_words: u64,
+    /// Objects and words allocated locally.
+    pub objects: u64,
+    /// Words allocated locally, headers included.
+    pub words: u64,
+    /// Local collections, their summed time and the longest (ns), the words they marked.
+    pub collections: u64,
+    /// Nanoseconds the local collections took, summed.
+    pub collection_ns: u64,
+    /// The longest local collection's nanoseconds.
+    pub max_collection_ns: u64,
+    /// Words the local collections marked.
+    pub marked_words: u64,
+    /// Escape walks (a store's and a crossing's), the objects and words they escaped and the
+    /// largest walk's words.
+    pub walks: u64,
+    /// Objects the walks and the freezes by marking escaped.
+    pub escaped_objects: u64,
+    /// Words the walks and the freezes by marking escaped.
+    pub escaped_words: u64,
+    /// The largest walk's words.
+    pub largest_walk: u64,
+    /// Escapes at a crossing of the runtime (C.4: the boundary engine's rule 0, an ID, a
+    /// settlement's remains, a record's oops).
+    pub crossings: u64,
+    /// Freezes by cause, in [`FreezeCause::ALL`]'s order (the footprint bound's apart, D193
+    /// (6)).
+    pub freezes: [u64; 7],
+    /// Words a whole freeze turned global.
+    pub frozen_words: u64,
+    /// Chunks carved, their words, and chunks taken from the pool.
+    pub chunks_carved: u64,
+    /// Words of the chunks carved.
+    pub chunk_words_carved: u64,
+    /// Chunks taken again from the pool.
+    pub chunks_reused: u64,
+    /// Domains begun and ended.
+    pub domains: u64,
+    /// Domains ended (their process settled).
+    pub domains_ended: u64,
+    /// Global stops that took the space, and the chunk words they took.
+    pub stops: u64,
+    /// Chunk words the global stops took.
+    pub stop_chunk_words: u64,
+    /// Global stops the space's exhaustion asked (build notes 1).
+    pub space_full: u64,
+    /// Slow paths that found a plain-looking value of a domain attached to another thread.
+    pub foreign: u64,
+    /// Violations the checks found (I1 and the hole check; 0 unless they run).
+    pub violations: u64,
+    /// The words space 3 holds carved now.
+    pub carved_words: u64,
+}
+
+impl LocalStats {
+    fn add(cell: &AtomicU64, n: u64) {
+        cell.fetch_add(n, Ordering::Relaxed);
+    }
+
+    fn snapshot(&self) -> LocalCounters {
+        let g = |c: &AtomicU64| c.load(Ordering::Relaxed);
+        LocalCounters {
+            engaged: false,
+            budget_words: 0,
+            objects: g(&self.objects),
+            words: g(&self.words),
+            collections: g(&self.collections),
+            collection_ns: g(&self.collection_ns),
+            max_collection_ns: g(&self.max_collection_ns),
+            marked_words: g(&self.marked_words),
+            walks: g(&self.walks),
+            escaped_objects: g(&self.escaped_objects),
+            escaped_words: g(&self.escaped_words),
+            largest_walk: g(&self.largest_walk),
+            crossings: g(&self.crossings),
+            freezes: std::array::from_fn(|k| g(&self.freezes[k])),
+            frozen_words: g(&self.frozen_words),
+            chunks_carved: g(&self.chunks_carved),
+            chunk_words_carved: g(&self.chunk_words_carved),
+            chunks_reused: g(&self.chunks_reused),
+            domains: g(&self.domains),
+            domains_ended: g(&self.domains_ended),
+            stops: g(&self.stops),
+            stop_chunk_words: g(&self.stop_chunk_words),
+            space_full: g(&self.space_full),
+            foreign: g(&self.foreign),
+            violations: g(&self.violations),
+            carved_words: 0,
+        }
+    }
+}
+
+/// The registry's shards: a domain's record is found by its pid, under its shard's lock alone.
+const SHARDS: usize = 64;
+
+/// The domain numbers in use and free (an ended domain's number is free at once: no owner entry
+/// names it any more).
+#[derive(Default)]
+struct Ids {
+    next: u32,
+    free: Vec<u32>,
+    /// A number's pid, for the slow path that finds a value of a parked domain.
+    pid: HashMap<u32, u64>,
+}
+
+/// The pool of free chunks (start, end), and the lock every carve of space 3 takes.
+#[derive(Default)]
+struct Pool {
+    free: Vec<(usize, usize)>,
+}
+
+/// Space 3's side and its tables (A.4), boxed in the [`SharedHeap`]: empty, reserving nothing,
+/// in a heap without `--low-latency`.
+pub(crate) struct LocalSpace {
+    pub(crate) config: LocalConfig,
+    /// The owner table: a word a granule.
+    owner: Space,
+    /// The escaped and the mark bitmap: a bit per two words.
+    escaped: Space,
+    mark: Space,
+    /// The pinned-line bitmap: a bit a line.
+    pins: Space,
+    pool: Mutex<Pool>,
+    registry: Vec<Mutex<HashMap<u64, Box<Dom>>>>,
+    ids: Mutex<Ids>,
+    /// The global stops that took the space: a domain's record and a worker's frame belong to one.
+    epoch: AtomicU64,
+    pub(crate) stats: LocalStats,
+}
+
+/// A side table's words for space 3 reserving `words` words, one word per `ratio` of them.
+fn side_words(words: usize, ratio: usize) -> usize {
+    words.div_ceil(ratio).max(1)
+}
+
+impl LocalSpace {
+    /// The side of a heap without the switch: nothing reserved.
+    pub(crate) fn none() -> LocalSpace {
+        LocalSpace::with_tables(LocalConfig::default(), 0).expect("an empty space reserves nothing")
+    }
+
+    /// Space 3's tables for a space of `reserve` words, `None` when the system refuses them.
+    pub(crate) fn with_tables(config: LocalConfig, reserve: usize) -> Option<LocalSpace> {
+        // The tables' bases name no object: they are side tables, never referenced.
+        let table = |base: u64, words: usize| {
+            if reserve == 0 {
+                Some(Space::over(base, Vec::new()))
+            } else {
+                Space::try_new(base, words)
+            }
+        };
+        Some(LocalSpace {
+            config,
+            owner: table(8, side_words(reserve, GRANULE_WORDS))?,
+            escaped: table(8, side_words(reserve, 128))?,
+            mark: table(8, side_words(reserve, 128))?,
+            pins: table(8, side_words(reserve, LINE_WORDS * 64))?,
+            pool: Mutex::new(Pool::default()),
+            registry: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+            ids: Mutex::new(Ids {
+                next: 1,
+                ..Ids::default()
+            }),
+            epoch: AtomicU64::new(0),
+            stats: LocalStats::default(),
+        })
+    }
+
+    /// The words space 3 reserves for `config` (build notes 1): [`DOMAINS_RESERVED`] domains at
+    /// the footprint bound, at least eight budgets each, within a stride.
+    pub(crate) fn reserve_words(config: &LocalConfig) -> usize {
+        let budgets = config.footprint_budgets.max(FOOTPRINT_BUDGETS);
+        config
+            .budget_words
+            .saturating_mul(budgets)
+            .saturating_mul(DOMAINS_RESERVED)
+            .min((SPACE_STRIDE / 8) as usize / 2)
+    }
+
+    #[inline]
+    fn shard(&self, pid: u64) -> &Mutex<HashMap<u64, Box<Dom>>> {
+        &self.registry[(pid as usize) % SHARDS]
+    }
+
+    /// The owner entry of word `w` of space 3.
+    #[inline(always)]
+    fn owner_of(&self, w: usize) -> u64 {
+        self.owner.load(w >> GRANULE_SHIFT)
+    }
+
+    fn set_owner(&self, start: usize, end: usize, entry: u64) {
+        for g in (start >> GRANULE_SHIFT)..(end >> GRANULE_SHIFT) {
+            self.owner.store(g, entry);
+        }
+    }
+
+    #[inline]
+    fn bit(table: &Space, bit: usize) -> bool {
+        table.load(bit / 64) >> (bit % 64) & 1 == 1
+    }
+
+    #[inline]
+    fn set_bit(table: &Space, bit: usize) {
+        table.words[bit / 64].fetch_or(1 << (bit % 64), Ordering::Relaxed);
+    }
+
+    #[inline]
+    fn clear_bit(table: &Space, bit: usize) {
+        table.words[bit / 64].fetch_and(!(1 << (bit % 64)), Ordering::Relaxed);
+    }
+
+    /// Whether the object at word `w` of space 3 escaped.
+    #[inline]
+    fn escaped_at(&self, w: usize) -> bool {
+        Self::bit(&self.escaped, w / 2)
+    }
+
+    /// Pins the lines of `w..w + n`.
+    fn pin(&self, w: usize, n: usize) {
+        for line in w / LINE_WORDS..=(w + n.max(1) - 1) / LINE_WORDS {
+            Self::set_bit(&self.pins, line);
+        }
+    }
+
+    /// The side tables carved to cover space 3's words below `end` (A.4: carved in step with the
+    /// space, so that on Windows' reservation arm each commits as the space does). `false` when
+    /// the system refuses a commit.
+    fn cover(&self, end: usize) -> bool {
+        [
+            (&self.owner, side_words(end, GRANULE_WORDS)),
+            (&self.escaped, side_words(end, 128)),
+            (&self.mark, side_words(end, 128)),
+            (&self.pins, side_words(end, LINE_WORDS * 64)),
+        ]
+        .into_iter()
+        .all(|(table, need)| {
+            let top = table.top();
+            need <= top || table.acquire(need - top, usize::MAX).is_some()
+        })
+    }
+}
+
+/// One allocation domain's record (A.1; H): its chunks, its holes after its last local
+/// collection, its allocation frame while parked, its counts and the walk's stack, reserved once.
+pub(crate) struct Dom {
+    id: u32,
+    pid: u64,
+    /// The global stops it belongs to ([`LocalSpace::epoch`]): a stale record has no chunks.
+    epoch: u64,
+    /// Its chunks, `(start, end)` word indices of space 3.
+    chunks: Vec<(usize, usize)>,
+    /// Free line runs after its last local collection, in chunk order; `hole` the next to take.
+    holes: Vec<(usize, usize)>,
+    hole: usize,
+    /// The allocation frame saved at its detach.
+    top: usize,
+    end: usize,
+    since: usize,
+    next_chunk_words: usize,
+    /// Its own escaped words in its chunks (counted in the heap rule at the escape).
+    escaped_words: usize,
+    /// No plain local object allocated since its last freeze by marking or global stop (D.3; the
+    /// prototype's flag kept across attaches).
+    quiet: bool,
+    /// Allocations since its last stress collection.
+    stress: u32,
+    /// The escape walk's stack, reserved once (C.2).
+    stack: Vec<Oop>,
+    /// A local collection's marked objects, `(word, words)`.
+    marked: Vec<(usize, usize)>,
+    /// The escaped objects' ranges, kept under the checking setting for the hole check.
+    escaped_ranges: Vec<(usize, usize)>,
+    /// Its local collections so far.
+    collections: u64,
+}
+
+impl Dom {
+    fn new(id: u32, pid: u64, epoch: u64) -> Dom {
+        Dom {
+            id,
+            pid,
+            epoch,
+            chunks: Vec::new(),
+            holes: Vec::new(),
+            hole: 0,
+            top: 0,
+            end: 0,
+            since: 0,
+            next_chunk_words: GRANULE_WORDS,
+            escaped_words: 0,
+            quiet: true,
+            stress: 0,
+            stack: Vec::with_capacity(WALK_STACK),
+            marked: Vec::new(),
+            escaped_ranges: Vec::new(),
+            collections: 0,
+        }
+    }
+
+    /// The chunks are gone (a global stop took them).
+    fn reset(&mut self, epoch: u64) {
+        self.epoch = epoch;
+        self.chunks.clear();
+        self.drop_chunks();
+        self.quiet = true;
+    }
+
+    /// Forgets the chunks' allocation state (a stop or a whole freeze took them).
+    fn drop_chunks(&mut self) {
+        self.chunks.clear();
+        self.holes.clear();
+        self.hole = 0;
+        self.top = 0;
+        self.end = 0;
+        self.since = 0;
+        self.next_chunk_words = GRANULE_WORDS;
+        self.escaped_words = 0;
+        self.escaped_ranges.clear();
+    }
+
+    fn chunk_words(&self) -> usize {
+        self.chunks.iter().map(|&(s, e)| e - s).sum()
+    }
+}
+
+/// A worker thread's slot (H): the record of the domain it runs and its allocation frame, in
+/// cells, so that the shared heap's paths — the store's slow path, a crossing's escape — find the
+/// domain the thread runs without the worker's handle.
+struct Slot {
+    serial: Cell<u64>,
+    attached: Cell<bool>,
+    top: Cell<usize>,
+    end: Cell<usize>,
+    since: Cell<usize>,
+    epoch: Cell<u64>,
+    dom: RefCell<Option<Box<Dom>>>,
+}
+
+thread_local! {
+    static SLOT: Slot = const {
+        Slot {
+            serial: Cell::new(0),
+            attached: Cell::new(false),
+            top: Cell::new(0),
+            end: Cell::new(0),
+            since: Cell::new(0),
+            epoch: Cell::new(0),
+            dom: RefCell::new(None),
+        }
+    };
+}
+
+/// What the local route's allocation answers when it cannot place an object locally.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalRefused {
+    /// No domain attached on this worker, or the request too large: the global path.
+    Global,
+    /// Space 3 has no chunk left: a global stop empties it (build notes 1).
+    Full,
+}
+
+fn ns(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// The free line runs of chunk `(start, end)` where `used` (a bit a line, from the chunk's first
+/// line) is clear, appended to `holes`.
+fn holes_from_bits(start: usize, end: usize, used: &[u64], holes: &mut Vec<(usize, usize)>) {
+    let lines = (end - start) / LINE_WORDS;
+    let mut l = 0;
+    while l < lines {
+        let word = used[l / 64];
+        if l % 64 == 0 && word == u64::MAX {
+            l += 64;
+            continue;
+        }
+        if word >> (l % 64) & 1 == 1 {
+            l += 1;
+            continue;
+        }
+        let s = l;
+        while l < lines && used[l / 64] >> (l % 64) & 1 == 0 {
+            l += 1;
+        }
+        holes.push((start + s * LINE_WORDS, start + l * LINE_WORDS));
+    }
+}
+
+/// Appends the range `(w, n)`, joined to the last when they touch.
+fn push_range(list: &mut Vec<(usize, usize)>, w: usize, n: usize) {
+    if let Some(last) = list.last_mut()
+        && last.0 + last.1 == w
+    {
+        last.1 += n;
+        return;
+    }
+    list.push((w, n));
 }
 
 impl SharedHeap {
@@ -133,6 +770,18 @@ impl SharedHeap {
     #[inline(always)]
     pub fn low_latency(&self) -> bool {
         self.config.low_latency
+    }
+
+    /// Space 3.
+    #[inline(always)]
+    fn space3(&self) -> &Space {
+        &self.spaces[LOCAL_SPACE]
+    }
+
+    /// Space 3, for the copy that takes it (E.3 (a)).
+    #[inline]
+    pub(crate) fn local_space(&self) -> &Space {
+        self.space3()
     }
 
     /// The store site's post-write half in form `F` (ADR-037 C.3; the module's documentation): the
@@ -146,6 +795,14 @@ impl SharedHeap {
         };
         // C.3 (i): the value's bits outside space 3 → done.
         if engaged && self.in_local_space(value) {
+            // C.3 (ii), the on twin's: the holder a plain-chunk object of the running domain.
+            if matches!(F::LOCAL, LocalForm::On)
+                && domain != DomainId::NONE
+                && self.in_local_space(holder)
+                && self.local_owner_of(holder) == u64::from(domain.get())
+            {
+                return;
+            }
             self.local_store_slow(holder, value, domain);
         }
     }
@@ -153,46 +810,420 @@ impl SharedHeap {
     /// C.3 (i): whether `value`'s bits lie in space 3's stride, `base + 3·SPACE_STRIDE` and the
     /// stride above it — one subtraction, a shift and a compare; an immediate may answer `true`.
     #[inline(always)]
-    fn in_local_space(&self, value: Oop) -> bool {
+    pub(crate) fn in_local_space(&self, value: Oop) -> bool {
         value.raw().wrapping_sub(self.spaces[0].base) >> SPACE_SHIFT == LOCAL_SPACE as u64
     }
 
+    /// The word index of `oop`, a reference into space 3's stride.
+    #[inline(always)]
+    fn local_index(&self, oop: Oop) -> usize {
+        ((oop.raw() - self.spaces[0].base) & (SPACE_STRIDE - 1)) as usize >> 3
+    }
+
+    /// The owner entry of `oop`'s granule, `oop` a reference into space 3's stride below its top.
+    #[inline(always)]
+    fn local_owner_of(&self, oop: Oop) -> u64 {
+        let w = self.local_index(oop);
+        if w >= self.space3().top() {
+            return OWNER_FROZEN;
+        }
+        self.local.owner_of(w)
+    }
+
+    /// Whether `oop` is a **plain local object** (C.1): a reference into a chunk of space 3 a
+    /// domain holds (L or LX), its escaped bit clear. What I1 forbids a global holder to name.
+    pub fn is_plain_local(&self, oop: Oop) -> bool {
+        if !oop.is_reference() || !self.in_local_space(oop) {
+            return false;
+        }
+        let w = self.local_index(oop);
+        if w >= self.space3().top() {
+            return false;
+        }
+        let entry = self.local.owner_of(w);
+        entry & OWNER_FROZEN == 0 && entry & OWNER_DOMAIN != 0 && !self.local.escaped_at(w)
+    }
+
+    /// The domain whose plain local object `oop` is, if it is one.
+    fn plain_local_domain(&self, oop: Oop) -> Option<u32> {
+        if !self.is_plain_local(oop) {
+            return None;
+        }
+        Some((self.local.owner_of(self.local_index(oop)) & OWNER_DOMAIN) as u32)
+    }
+
     /// The out-of-line path (ADR-037 C.3; ADR-033 B.4's may-nots: it allocates nothing, reaches no
-    /// safepoint, takes no lock, calls no Smalltalk and does not unwind): an immediate whose bits
-    /// fall in space 3's stride returns; so does a reference above space 3's top, where no object
-    /// lies — every reference in this slice, since space 3 stays empty until WS-Y3 carves its
-    /// chunks. WS-Y3 continues it here: (ii) the holder a plain object of `domain` → done; the
-    /// value escaped or not this domain's (an F chunk, another domain's escaped object) → done;
-    /// the holder a plain object of the value's domain in an LX chunk → done; else the walk, which
-    /// sets the escaped bits of the value and of every plain local object it reaches (C.2).
+    /// safepoint, takes no lock a collection's leader holds, calls no Smalltalk and does not
+    /// unwind): the value escaped or global → done; the holder a plain object of the value's
+    /// domain → done; else the walk, which escapes the value's closure in place (C.2).
     #[cold]
     #[inline(never)]
     fn local_store_slow(&self, holder: Oop, value: Oop, domain: DomainId) {
         SLOW_PATHS.fetch_add(1, Ordering::Relaxed);
-        if !value.is_reference() {
+        let _ = domain;
+        let Some(d) = self.plain_local_domain(value) else {
+            return;
+        };
+        if self.plain_local_domain(holder) == Some(d) {
             return;
         }
-        let word = ((value.raw() - self.spaces[0].base) & (SPACE_STRIDE - 1)) >> 3;
-        if word as usize >= self.spaces[LOCAL_SPACE].top() {
-            return;
-        }
-        // Unreachable before WS-Y3: space 3's top is 0. Its chunk table, (ii) and the walk come
-        // with the chunks.
-        let _ = (holder, domain);
+        self.escape_walk(d, value);
     }
+
+    /// Escapes `value`'s closure if it is a plain local object (C.4: a crossing of the boundary
+    /// engine, an ID, a settlement's remains, a record's oops): one test of the switch, then the
+    /// walk out of line.
+    #[inline]
+    pub fn local_escape(&self, value: Oop) {
+        if self.config.low_latency && self.in_local_space(value) {
+            self.local_escape_slow(value);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn local_escape_slow(&self, value: Oop) {
+        if let Some(d) = self.plain_local_domain(value) {
+            LocalStats::add(&self.local.stats.crossings, 1);
+            self.escape_walk(d, value);
+        }
+    }
+
+    /// The walk for domain `d` (C.2): with the record this thread runs, or a parked one's from the
+    /// registry; a domain another thread runs is counted (`foreign`) — I1 says no other thread
+    /// reaches its plain objects.
+    fn escape_walk(&self, d: u32, value: Oop) {
+        let serial = self.serial;
+        let walked = SLOT.with(|slot| {
+            if slot.serial.get() != serial || !slot.attached.get() {
+                return false;
+            }
+            let mut dom = slot.dom.borrow_mut();
+            match dom.as_deref_mut() {
+                Some(dom) if dom.id == d => {
+                    if self.walk(dom, value) {
+                        // A whole freeze inside the walk: the worker's frame goes with the chunks.
+                        slot.top.set(0);
+                        slot.end.set(0);
+                        slot.since.set(0);
+                    }
+                    true
+                }
+                _ => false,
+            }
+        });
+        if walked {
+            return;
+        }
+        let pid = lock(&self.local.ids).pid.get(&d).copied();
+        let Some(pid) = pid else {
+            LocalStats::add(&self.local.stats.foreign, 1);
+            return;
+        };
+        let mut shard = lock(self.local.shard(pid));
+        match shard.get_mut(&pid) {
+            Some(dom) if dom.id == d => {
+                self.walk(dom, value);
+            }
+            _ => LocalStats::add(&self.local.stats.foreign, 1),
+        }
+    }
+
+    /// The walk over `dom`'s plain objects from `value`: each escaped in place — its bit, its
+    /// header's granule LX, its lines pinned —, its slots followed (weak slots too: their referents
+    /// escape). Answers whether the stack overflowed into a whole freeze.
+    fn walk(&self, dom: &mut Dom, value: Oop) -> bool {
+        if dom.epoch != self.local.epoch.load(Ordering::Acquire) {
+            return false;
+        }
+        let space = self.space3();
+        let top = space.top();
+        let local = &self.local;
+        dom.stack.clear();
+        dom.stack.push(value);
+        let (mut objects, mut words) = (0u64, 0usize);
+        let mut overflow = false;
+        while let Some(o) = dom.stack.pop() {
+            if !o.is_reference() || !self.in_local_space(o) {
+                continue;
+            }
+            let w = self.local_index(o);
+            if w >= top {
+                continue;
+            }
+            let entry = local.owner_of(w);
+            if entry & OWNER_FROZEN != 0 || (entry & OWNER_DOMAIN) as u32 != dom.id {
+                continue;
+            }
+            if local.escaped_at(w) {
+                continue;
+            }
+            let Some(shape) = space.shape_at(w) else {
+                continue;
+            };
+            let n = shape.total_words();
+            LocalSpace::set_bit(&local.escaped, w / 2);
+            local.owner.words[w >> GRANULE_SHIFT].fetch_or(OWNER_LX, Ordering::Relaxed);
+            local.pin(w, n);
+            dom.escaped_words += n;
+            if local.config.verify {
+                push_range(&mut dom.escaped_ranges, w, n);
+            }
+            objects += 1;
+            words += n;
+            if shape.format.holds_oops() {
+                let b = w + shape.body_offset;
+                for k in 0..shape.len {
+                    let s = Oop::from_raw(space.load(b + k));
+                    if !s.is_reference() || !self.in_local_space(s) {
+                        continue;
+                    }
+                    if dom.stack.len() == dom.stack.capacity() {
+                        overflow = true;
+                        break;
+                    }
+                    dom.stack.push(s);
+                }
+            }
+            if overflow {
+                break;
+            }
+        }
+        // The escape's bits before the store that publishes the reference (ADR-037's amendment of
+        // ADR-015).
+        std::sync::atomic::fence(Ordering::Release);
+        // Build notes 3: escaped words count in the heap rule at the escape.
+        self.local_debit(words);
+        let stats = &local.stats;
+        LocalStats::add(&stats.walks, 1);
+        LocalStats::add(&stats.escaped_objects, objects);
+        LocalStats::add(&stats.escaped_words, words as u64);
+        stats
+            .largest_walk
+            .fetch_max(words as u64, Ordering::Relaxed);
+        if overflow {
+            self.freeze_whole(dom, FreezeCause::Overflow);
+        }
+        overflow
+    }
+
+    /// Words of space 3 that became global (an escape, a freeze) count in the global heap's
+    /// budget: the threshold comes down by them, so that the next global stop comes as much
+    /// nearer (build notes 3).
+    fn local_debit(&self, words: usize) {
+        if words == 0 {
+            return;
+        }
+        let _ = self
+            .threshold
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |t| {
+                Some(t.saturating_sub(words))
+            });
+    }
+
+    /// Freezes `dom` whole (D.3): its chunks F, global in place, their words not yet counted
+    /// counted; the domain goes on in a fresh chunk.
+    fn freeze_whole(&self, dom: &mut Dom, cause: FreezeCause) {
+        let words = dom.chunk_words();
+        for &(s, e) in &dom.chunks {
+            self.local.set_owner(s, e, OWNER_FROZEN);
+        }
+        self.local_debit(words.saturating_sub(dom.escaped_words));
+        let stats = &self.local.stats;
+        LocalStats::add(&stats.freezes[cause as usize], 1);
+        LocalStats::add(&stats.frozen_words, words as u64);
+        dom.drop_chunks();
+        dom.quiet = true;
+    }
+
+    /// Freezes process `pid`'s domain whole where it is parked (C.4: reflection across processes;
+    /// the reader's view of another process's objects): nothing if it runs on a worker now or has
+    /// no domain.
+    pub fn local_freeze_parked(&self, pid: u64) {
+        if !self.config.low_latency {
+            return;
+        }
+        let mut shard = lock(self.local.shard(pid));
+        if let Some(dom) = shard.get_mut(&pid)
+            && dom.epoch == self.local.epoch.load(Ordering::Acquire)
+            && !dom.chunks.is_empty()
+        {
+            self.freeze_whole(dom, FreezeCause::Reflection);
+        }
+    }
+
+    /// The leader, inside a global stop after its copy took space 3 (E.3 (a)): the space, its
+    /// tables and the pool emptied; every domain's record and every worker's frame stale from now
+    /// on (the stop's count).
+    pub(crate) fn local_after_stop(&self) {
+        if !self.config.low_latency {
+            return;
+        }
+        let local = &self.local;
+        let space = self.space3();
+        let top = space.top();
+        for (table, used) in [
+            (&local.owner, side_words(top, GRANULE_WORDS)),
+            (&local.escaped, side_words(top, 128)),
+            (&local.mark, side_words(top, 128)),
+            (&local.pins, side_words(top, LINE_WORDS * 64)),
+        ] {
+            for i in 0..used.min(table.top()) {
+                table.store(i, 0);
+            }
+            table.reset();
+        }
+        space.reset();
+        lock(&local.pool).free.clear();
+        local.epoch.fetch_add(1, Ordering::AcqRel);
+        LocalStats::add(&local.stats.stops, 1);
+        LocalStats::add(&local.stats.stop_chunk_words, top as u64);
+    }
+
+    /// The local space's counters (ADR-037; `RuntimeDiagnostics localSpace`).
+    pub fn local_counters(&self) -> LocalCounters {
+        let mut counters = self.local.stats.snapshot();
+        counters.engaged = self.config.low_latency;
+        counters.budget_words = self.local.config.budget_words as u64;
+        counters.carved_words = self.space3().top() as u64;
+        counters
+    }
+
+    /// The local space's settings (`HeapConfig::local` as the heap took it).
+    pub fn local_config(&self) -> LocalConfig {
+        self.local.config
+    }
+
+    /// Counts a violation the checks found and reports it on standard error (ADR-037 H; the
+    /// stress runs read the count and the lines).
+    pub fn local_violation(&self, what: &str) {
+        LocalStats::add(&self.local.stats.violations, 1);
+        eprintln!("local: I1 violation: {what}");
+    }
+
+    /// A chunk of at least `words` words (a multiple of the granule) for domain `id`: from the
+    /// pool, else carved off space 3 with its tables. `None` when the space is carved out.
+    fn local_chunk(&self, id: u32, words: usize) -> Option<(usize, usize)> {
+        let local = &self.local;
+        let mut pool = lock(&local.pool);
+        if let Some(k) = pool.free.iter().position(|&(s, e)| e - s >= words) {
+            let (s, e) = pool.free.swap_remove(k);
+            local.set_owner(s, e, u64::from(id));
+            LocalStats::add(&local.stats.chunks_reused, 1);
+            return Some((s, e));
+        }
+        let space = self.space3();
+        let start = space.acquire(words, usize::MAX)?;
+        if !local.cover(start + words) {
+            return None;
+        }
+        local.set_owner(start, start + words, u64::from(id));
+        drop(pool);
+        LocalStats::add(&local.stats.chunks_carved, 1);
+        LocalStats::add(&local.stats.chunk_words_carved, words as u64);
+        Some((start, start + words))
+    }
+
+    /// A domain's number for process `pid`.
+    fn local_new_id(&self, pid: u64) -> u32 {
+        let mut ids = lock(&self.local.ids);
+        let id = match ids.free.pop() {
+            Some(id) => id,
+            None => {
+                let id = ids.next;
+                assert!(
+                    u64::from(id) <= OWNER_DOMAIN,
+                    "more live allocation domains than the owner table numbers"
+                );
+                ids.next += 1;
+                id
+            }
+        };
+        ids.pid.insert(id, pid);
+        LocalStats::add(&self.local.stats.domains, 1);
+        id
+    }
+
+    /// Ends `dom` (C.4): its L chunks to the pool, its LX chunks F (global in place, their words
+    /// counted), its number free.
+    fn end_dom(&self, mut dom: Box<Dom>) {
+        let local = &self.local;
+        if dom.epoch == local.epoch.load(Ordering::Acquire) {
+            let mut frozen = 0;
+            let mut free = Vec::new();
+            for &(s, e) in &dom.chunks {
+                let lx = (s >> GRANULE_SHIFT..e >> GRANULE_SHIFT)
+                    .any(|g| local.owner.load(g) & OWNER_LX != 0);
+                if lx {
+                    local.set_owner(s, e, OWNER_FROZEN);
+                    frozen += e - s;
+                } else {
+                    local.set_owner(s, e, 0);
+                    free.push((s, e));
+                }
+            }
+            self.local_debit(frozen.saturating_sub(dom.escaped_words));
+            if !free.is_empty() {
+                lock(&local.pool).free.extend(free);
+            }
+        }
+        dom.chunks.clear();
+        let mut ids = lock(&local.ids);
+        ids.pid.remove(&dom.id);
+        ids.free.push(dom.id);
+        drop(ids);
+        LocalStats::add(&local.stats.domains_ended, 1);
+    }
+
+    /// Ends process `pid`'s domain where it is parked (C.4: the process settled on no worker
+    /// that runs its domain); nothing if it has none.
+    pub fn local_end_parked(&self, pid: u64) {
+        if !self.config.low_latency {
+            return;
+        }
+        let dom = lock(self.local.shard(pid)).remove(&pid);
+        if let Some(dom) = dom {
+            self.end_dom(dom);
+        }
+    }
+}
+
+/// A local collection's roots (D.2): a function that hands every root oop of the domain to the
+/// visitor it is given, read-only.
+pub type LocalRoots<'a> = dyn FnMut(&mut dyn FnMut(Oop)) + 'a;
+
+/// The objects one local collection reached, its time and what it froze (the collection's
+/// answer, for the interpreter's checks and the tests).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LocalCollection {
+    /// Whether a domain was attached and collected.
+    pub collected: bool,
+    /// The plain objects marked, and their words.
+    pub marked_objects: u64,
+    /// Words of the marked objects.
+    pub marked_words: u64,
+    /// The holes handed to the allocator, and their words.
+    pub holes: u64,
+    /// Words of the holes.
+    pub hole_words: u64,
+    /// Chunks given back to the pool.
+    pub chunks_freed: u64,
+    /// Whether the survivors escaped (a freeze by marking or the live bound).
+    pub escaped: bool,
+    /// Whether the domain froze whole (the live bound's escaped words, the footprint bound).
+    pub froze: bool,
 }
 
 impl Heap {
     /// The running domain (ADR-037 C.3's last bullet): the field of the worker's state that the
     /// predicate's (ii) compares a holder's chunk with, set at a quantum's start for the whole
-    /// quantum, primitives and settlement included. [`DomainId::NONE`] until slice WS-Y3 gives
-    /// processes their domains and attaches them where a quantum starts (H, the scheduler).
+    /// quantum ([`Heap::local_attach`]).
     #[inline(always)]
     pub fn running_domain(&self) -> DomainId {
         self.running_domain
     }
 
-    /// Sets the running domain for the quantum that starts (ADR-037 C.3, H; slice WS-Y3's to call).
+    /// Sets the running domain for the quantum that starts (ADR-037 C.3, H).
     #[inline]
     pub fn set_running_domain(&mut self, domain: DomainId) {
         self.running_domain = domain;
@@ -213,137 +1244,546 @@ impl Heap {
         };
         self.shared.set_slot_in::<F>(oop, index, value, domain);
     }
+
+    /// Attaches process `pid`'s domain to this worker for a quantum (ADR-037 H): its record into
+    /// the thread's slot, a new one at the process's first quantum, its frame into the slot's
+    /// cells, the running domain set. Nothing without the switch.
+    pub fn local_attach(&mut self, pid: u64) {
+        if !self.shared.low_latency() {
+            return;
+        }
+        self.local_detach();
+        let shared = &*self.shared;
+        let epoch = shared.local.epoch.load(Ordering::Acquire);
+        let taken = lock(shared.local.shard(pid)).remove(&pid);
+        let mut dom = match taken {
+            Some(dom) => dom,
+            None => {
+                let id = shared.local_new_id(pid);
+                Box::new(Dom::new(id, pid, epoch))
+            }
+        };
+        if dom.epoch != epoch {
+            dom.reset(epoch);
+        }
+        let id = dom.id;
+        SLOT.with(|slot| {
+            slot.serial.set(shared.serial);
+            slot.attached.set(true);
+            slot.top.set(dom.top);
+            slot.end.set(dom.end);
+            slot.since.set(dom.since);
+            slot.epoch.set(epoch);
+            *slot.dom.borrow_mut() = Some(dom);
+        });
+        self.running_domain = DomainId(id);
+    }
+
+    /// Detaches the attached domain (the quantum's end): its frame back into its record, the
+    /// record back into the registry, the running domain none.
+    pub fn local_detach(&mut self) {
+        let serial = self.shared.serial;
+        let dom = SLOT.with(|slot| {
+            if slot.serial.get() != serial || !slot.attached.get() {
+                return None;
+            }
+            slot.attached.set(false);
+            let mut dom = slot.dom.borrow_mut().take()?;
+            if slot.epoch.get() == dom.epoch {
+                dom.top = slot.top.get();
+                dom.end = slot.end.get();
+                dom.since = slot.since.get();
+            }
+            Some(dom)
+        });
+        self.running_domain = DomainId::NONE;
+        if let Some(dom) = dom {
+            lock(self.shared.local.shard(dom.pid)).insert(dom.pid, dom);
+        }
+    }
+
+    /// The process whose domain this worker runs, if any.
+    pub fn local_attached(&self) -> Option<u64> {
+        let serial = self.shared.serial;
+        SLOT.with(|slot| {
+            if slot.serial.get() != serial || !slot.attached.get() {
+                return None;
+            }
+            slot.dom.borrow().as_ref().map(|dom| dom.pid)
+        })
+    }
+
+    /// Ends the domain of process `pid` (C.4: its process settled): the attached one, or a parked
+    /// one; nothing if it has none.
+    pub fn local_end(&mut self, pid: u64) {
+        if !self.shared.low_latency() {
+            return;
+        }
+        if self.local_attached() == Some(pid) {
+            let serial = self.shared.serial;
+            let dom = SLOT.with(|slot| {
+                if slot.serial.get() != serial {
+                    return None;
+                }
+                slot.attached.set(false);
+                slot.dom.borrow_mut().take()
+            });
+            self.running_domain = DomainId::NONE;
+            if let Some(dom) = dom {
+                self.shared.end_dom(dom);
+            }
+            return;
+        }
+        self.shared.local_end_parked(pid);
+    }
+
+    /// Whether the attached domain is due a local collection (D.1): its local words since its
+    /// last one at the budget, or GC stress's count reached.
+    #[inline]
+    pub fn local_due(&self) -> bool {
+        let serial = self.shared.serial;
+        let budget = self.shared.local.config.budget_words;
+        let stress = self.shared.local.config.stress_every;
+        SLOT.with(|slot| {
+            if slot.serial.get() != serial || !slot.attached.get() {
+                return false;
+            }
+            if slot.since.get() >= budget {
+                return true;
+            }
+            stress > 0
+                && slot
+                    .dom
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|dom| dom.stress >= stress)
+        })
+    }
+
+    /// Whether the attached domain allocated nothing local since its last freeze by marking or
+    /// the last global stop (D.3's flag): a freeze at an attempt's entry has nothing to do then.
+    pub fn local_quiet(&self) -> bool {
+        let serial = self.shared.serial;
+        let epoch = self.shared.local.epoch.load(Ordering::Acquire);
+        SLOT.with(|slot| {
+            if slot.serial.get() != serial || !slot.attached.get() || slot.epoch.get() != epoch {
+                return true;
+            }
+            slot.dom.borrow().as_ref().is_none_or(|dom| dom.quiet)
+        })
+    }
+
+    /// Allocates `request` in the attached domain's local space (B.1's route chose it): the
+    /// bump through the current hole, else the next hole that fits, a pooled chunk or a fresh
+    /// one. [`LocalRefused::Global`] without a domain or above the size cut, [`LocalRefused::Full`]
+    /// when space 3 has no chunk left. Pointer slots are `nil`, bytes and words zero; the
+    /// identity hash from the worker's stream, as [`Heap::alloc_with`]'s. Not a GC point: the
+    /// caller ran the local collection [`local_due`](Self::local_due) asked for first.
+    pub fn alloc_local(&mut self, request: AllocRequest) -> Result<Oop, LocalRefused> {
+        if request.len > MAX_LOCAL_WORDS {
+            return Err(LocalRefused::Global);
+        }
+        let header = header_words(request.len);
+        let total = header + body_words(request.format, request.len);
+        if total > MAX_LOCAL_WORDS {
+            return Err(LocalRefused::Global);
+        }
+        let shared = self.shared.clone();
+        let serial = shared.serial;
+        let epoch = shared.local.epoch.load(Ordering::Acquire);
+        let start = SLOT.with(|slot| {
+            if slot.serial.get() != serial || !slot.attached.get() {
+                return Err(LocalRefused::Global);
+            }
+            if slot.epoch.get() != epoch {
+                // A global stop took the chunks since the frame was set.
+                slot.epoch.set(epoch);
+                slot.top.set(0);
+                slot.end.set(0);
+                slot.since.set(0);
+                if let Some(dom) = slot.dom.borrow_mut().as_deref_mut() {
+                    dom.reset(epoch);
+                }
+            }
+            let mut top = slot.top.get();
+            if top + total > slot.end.get() {
+                let mut dom = slot.dom.borrow_mut();
+                let dom = dom.as_deref_mut().ok_or(LocalRefused::Global)?;
+                let (s, e) = shared.local_refill(dom, total)?;
+                slot.end.set(e);
+                top = s;
+            }
+            slot.top.set(top + total);
+            slot.since.set(slot.since.get() + total);
+            if let Some(dom) = slot.dom.borrow_mut().as_deref_mut() {
+                dom.quiet = false;
+                dom.stress = dom.stress.saturating_add(1);
+            }
+            Ok(top)
+        })?;
+        let hash = self.state.next_hash();
+        let h0 = if header > crate::space::HEADER_WORDS {
+            Header0::new(request.class, request.format, request.branch, 0).with_overflow_length()
+        } else {
+            Header0::new(
+                request.class,
+                request.format,
+                request.branch,
+                request.len as u32,
+            )
+        };
+        let space = shared.space3().view();
+        let fill = if request.format.holds_oops() {
+            shared.nil().raw()
+        } else {
+            0
+        };
+        let object = &space.words[start..start + total];
+        object[0].store(h0.raw(), Ordering::Relaxed);
+        object[1].store(Header1::new(hash, request.tag).raw(), Ordering::Relaxed);
+        if header > crate::space::HEADER_WORDS {
+            object[2].store(request.len as u64, Ordering::Relaxed);
+        }
+        for word in &object[header..] {
+            word.store(fill, Ordering::Relaxed);
+        }
+        let k = request.alloc_class.index();
+        self.alloc_stats.count[k] += 1;
+        self.alloc_stats.words[k] += total as u64;
+        let stats = &shared.local.stats;
+        LocalStats::add(&stats.objects, 1);
+        LocalStats::add(&stats.words, total as u64);
+        Ok(space.address(start))
+    }
+
+    /// A local collection of the attached domain (ADR-037 D.2): `roots` hands every root oop of
+    /// the domain — its process, the worker's scratch, the interpreter's `pinned` and `parked` —
+    /// to its visitor, read-only. `escape` makes it a freeze by marking with that cause (the
+    /// survivors escape in place: an attempt's entry, an unaudited primitive, a native step, D.3);
+    /// nothing is collected then while the domain is quiet. Answers what it did.
+    pub fn local_collect(
+        &mut self,
+        roots: &mut LocalRoots<'_>,
+        escape: Option<FreezeCause>,
+    ) -> LocalCollection {
+        let shared = self.shared.clone();
+        let serial = shared.serial;
+        let epoch = shared.local.epoch.load(Ordering::Acquire);
+        let started = Instant::now();
+        let result = SLOT.with(|slot| {
+            if slot.serial.get() != serial || !slot.attached.get() {
+                return None;
+            }
+            let mut dom = slot.dom.borrow_mut();
+            let dom = dom.as_deref_mut()?;
+            if dom.epoch != epoch || slot.epoch.get() != epoch {
+                slot.epoch.set(epoch);
+                dom.reset(epoch);
+                slot.top.set(0);
+                slot.end.set(0);
+                slot.since.set(0);
+            }
+            if escape.is_some() && dom.quiet {
+                return Some(LocalCollection::default());
+            }
+            // The current hole's tail is free again: the collection rebuilds every hole.
+            let collected = shared.collect_dom(dom, roots, escape, slot.top.get());
+            slot.top.set(0);
+            slot.end.set(0);
+            slot.since.set(0);
+            Some(collected)
+        });
+        let Some(collected) = result else {
+            return LocalCollection::default();
+        };
+        if collected.collected {
+            let t = ns(started);
+            let stats = &shared.local.stats;
+            LocalStats::add(&stats.collections, 1);
+            LocalStats::add(&stats.collection_ns, t);
+            stats.max_collection_ns.fetch_max(t, Ordering::Relaxed);
+            LocalStats::add(&stats.marked_words, collected.marked_words);
+            LocalStats::add(&stats.survivors, collected.marked_objects);
+        }
+        collected
+    }
+
+    /// Freezes the attached domain whole (D.3): its chunks F, global in place.
+    pub fn local_freeze(&mut self, cause: FreezeCause) {
+        let shared = self.shared.clone();
+        let serial = shared.serial;
+        SLOT.with(|slot| {
+            if slot.serial.get() != serial || !slot.attached.get() {
+                return;
+            }
+            if let Some(dom) = slot.dom.borrow_mut().as_deref_mut()
+                && dom.epoch == shared.local.epoch.load(Ordering::Acquire)
+            {
+                shared.freeze_whole(dom, cause);
+                slot.top.set(0);
+                slot.end.set(0);
+                slot.since.set(0);
+            }
+        });
+    }
+
+    /// The attached domain's chunks, for the checks (`(start, end)` word indices of space 3).
+    pub fn local_chunks(&self) -> Vec<(usize, usize)> {
+        let serial = self.shared.serial;
+        SLOT.with(|slot| {
+            if slot.serial.get() != serial || !slot.attached.get() {
+                return Vec::new();
+            }
+            slot.dom
+                .borrow()
+                .as_ref()
+                .map(|dom| dom.chunks.clone())
+                .unwrap_or_default()
+        })
+    }
+
+    /// Whether `oop` is a plain local object of the domain this worker runs (the checks: I1 says
+    /// no holder outside D.2's roots names one).
+    pub fn is_attached_plain_local(&self, oop: Oop) -> bool {
+        let Some(d) = self.shared.plain_local_domain(oop) else {
+            return false;
+        };
+        d == self.running_domain.get() && d != 0
+    }
+
+    /// Whether `oop` is a plain local object of process `pid`'s domain, attached here or parked
+    /// (the checks at a domain's end).
+    pub fn is_plain_local_of(&self, pid: u64, oop: Oop) -> bool {
+        let Some(d) = self.shared.plain_local_domain(oop) else {
+            return false;
+        };
+        let ids = lock(&self.shared.local.ids);
+        ids.pid.get(&d) == Some(&pid)
+    }
 }
 
-// ADR-037 C.3, F.3 (slice WS-Y2): the forms of the post-write half and the predicate's inline
-// test (i). The out-of-line path's entries are a process-wide count, so the tests run one at a
-// time.
-#[cfg(test)]
-mod tests {
-    use std::sync::Mutex;
-
-    use mt_core::{Branch, ClassIndex, Format, Oop};
-
-    use super::*;
-    use crate::{AllocRequest, ClassRecord, HeapConfig, RootSet, SPACE_STRIDE};
-
-    static SERIAL: Mutex<()> = Mutex::new(());
-
-    fn heap(low_latency: bool) -> (Heap, Oop) {
-        let mut heap = Heap::new(HeapConfig {
-            initial_words: 1 << 16,
-            max_words: 1 << 20,
-            low_latency,
-            ..HeapConfig::default()
-        });
-        let class: ClassIndex = heap
-            .classes_mut()
-            .define(ClassRecord {
-                name_symbol: Oop::NULL,
-                class_object: Oop::NULL,
-                format: Format::Pointers,
-                branch: Branch::Identity,
-                instance_size: 0,
-                superclass: None,
-                descriptor: None,
-            })
-            .unwrap();
-        let w = heap.worker();
-        let holder = heap
-            .alloc(w, &mut RootSet::new(), AllocRequest::pointers(class, 4))
-            .unwrap();
-        (heap, holder)
+impl SharedHeap {
+    /// The allocation's slow path (D.2's "the next hole is its slow path"): the next hole of `dom`
+    /// that holds `total` words, else a pooled or fresh chunk, the chunk sizes doubling to the
+    /// budget. Answers the range to bump through.
+    fn local_refill(&self, dom: &mut Dom, total: usize) -> Result<(usize, usize), LocalRefused> {
+        while dom.hole < dom.holes.len() {
+            let (s, e) = dom.holes[dom.hole];
+            dom.hole += 1;
+            if e - s >= total {
+                return Ok((s, e));
+            }
+        }
+        let budget = self.local.config.budget_words;
+        let words = dom
+            .next_chunk_words
+            .max(total.next_multiple_of(GRANULE_WORDS));
+        let Some((s, e)) = self.local_chunk(dom.id, words) else {
+            LocalStats::add(&self.local.stats.space_full, 1);
+            return Err(LocalRefused::Full);
+        };
+        dom.chunks.push((s, e));
+        dom.next_chunk_words = (dom.next_chunk_words * 2).min(budget.max(GRANULE_WORDS));
+        Ok((s, e))
     }
 
-    /// The SmallInteger whose bits lie at space 3's base plus one: an immediate (i) cannot tell
-    /// from a reference into space 3.
-    fn in_space_3(heap: &Heap) -> Oop {
-        let raw = heap.spaces[0].base + LOCAL_SPACE as u64 * SPACE_STRIDE + 1;
-        let value = Oop::small_integer((raw >> 1) as i64).unwrap();
-        assert_eq!(value.raw(), raw);
-        value
+    /// The local collection of `dom` (D.2, D.3), its current hole bumped to `top`: mark, the line
+    /// maps and holes, the hole check, the marks cleared, the bounds.
+    fn collect_dom(
+        &self,
+        dom: &mut Dom,
+        roots: &mut LocalRoots<'_>,
+        escape: Option<FreezeCause>,
+        top: usize,
+    ) -> LocalCollection {
+        let _ = top;
+        let local = &self.local;
+        let space = self.space3();
+        let space_top = space.top();
+        let id = dom.id;
+        dom.marked.clear();
+        dom.collections += 1;
+        let mut collection = LocalCollection {
+            collected: true,
+            ..LocalCollection::default()
+        };
+        // Mark: from the roots, every plain object of the domain reached; escaped, foreign and
+        // global objects are not entered (their referents are escaped or global by I1).
+        let mut stack: Vec<usize> = Vec::new();
+        {
+            let push = |o: Oop, stack: &mut Vec<usize>| {
+                if !o.is_reference() || !self.in_local_space(o) {
+                    return;
+                }
+                let w = self.local_index(o);
+                if w >= space_top
+                    || local.owner_of(w) & (OWNER_FROZEN | OWNER_DOMAIN) != u64::from(id)
+                {
+                    return;
+                }
+                if local.escaped_at(w) || LocalSpace::bit(&local.mark, w / 2) {
+                    return;
+                }
+                LocalSpace::set_bit(&local.mark, w / 2);
+                stack.push(w);
+            };
+            roots(&mut |o: Oop| push(o, &mut stack));
+            while let Some(w) = stack.pop() {
+                let Some(shape) = space.shape_at(w) else {
+                    continue;
+                };
+                let n = shape.total_words();
+                dom.marked.push((w, n));
+                if shape.format.holds_oops() {
+                    let b = w + shape.body_offset;
+                    for k in 0..shape.len {
+                        push(Oop::from_raw(space.load(b + k)), &mut stack);
+                    }
+                }
+            }
+        }
+        let marked_words: usize = dom.marked.iter().map(|&(_, n)| n).sum();
+        collection.marked_objects = dom.marked.len() as u64;
+        collection.marked_words = marked_words as u64;
+        // The marks cleared before anything else reads the bitmap.
+        for &(w, _) in &dom.marked {
+            LocalSpace::clear_bit(&local.mark, w / 2);
+        }
+        let live = marked_words + dom.escaped_words;
+        let bound = BOUND_BUDGETS * local.config.budget_words;
+        let escape = escape.or((live > bound).then_some(FreezeCause::Bound));
+        // A freeze by marking (D.3, E.1): every survivor escapes where it lies, its words counted.
+        if let Some(cause) = escape {
+            for &(w, n) in &dom.marked {
+                LocalSpace::set_bit(&local.escaped, w / 2);
+                local.owner.words[w >> GRANULE_SHIFT].fetch_or(OWNER_LX, Ordering::Relaxed);
+                local.pin(w, n);
+                if local.config.verify {
+                    push_range(&mut dom.escaped_ranges, w, n);
+                }
+            }
+            dom.escaped_words += marked_words;
+            self.local_debit(marked_words);
+            let stats = &local.stats;
+            LocalStats::add(&stats.freezes[cause as usize], 1);
+            LocalStats::add(&stats.escaped_objects, dom.marked.len() as u64);
+            LocalStats::add(&stats.escaped_words, marked_words as u64);
+            collection.escaped = true;
+            dom.quiet = true;
+            if dom.escaped_words > bound {
+                // D.3's whole freeze: the pinned words themselves pass the bound.
+                self.freeze_whole(dom, FreezeCause::Bound);
+                collection.froze = true;
+                return collection;
+            }
+        } else {
+            dom.quiet = dom.marked.is_empty();
+        }
+        // Recycle in place (D.2 3.): per chunk the line map — its pinned lines and the marked
+        // objects' lines — and the free runs between; a wholly free chunk to the pool.
+        dom.marked.sort_unstable();
+        let mut holes = Vec::new();
+        let mut kept = Vec::with_capacity(dom.chunks.len());
+        let mut freed = Vec::new();
+        for &(s, e) in &dom.chunks {
+            let lines = (e - s) / LINE_WORDS;
+            let mut used = vec![0u64; lines.div_ceil(64)];
+            for (l, word) in used.iter_mut().enumerate() {
+                let line = s / LINE_WORDS + l * 64;
+                *word = local.pins.load(line / 64);
+                // The pins table's words align with the chunk's lines: chunks begin on a granule,
+                // whose lines are a whole number of the table's words.
+            }
+            let from = dom.marked.partition_point(|&(w, _)| w < s);
+            for &(w, n) in &dom.marked[from..] {
+                if w >= e {
+                    break;
+                }
+                let first = (w - s) / LINE_WORDS;
+                let last = ((w + n).min(e) - 1 - s) / LINE_WORDS;
+                for l in first..=last {
+                    used[l / 64] |= 1 << (l % 64);
+                }
+            }
+            if used.iter().all(|&word| word == 0) {
+                freed.push((s, e));
+                continue;
+            }
+            kept.push((s, e));
+            holes_from_bits(s, e, &used, &mut holes);
+        }
+        // The hole check (K.2; build notes 2), independent of the line map's code: no word of a
+        // survivor, an escaped object or a pin lies in a hole the collection hands out.
+        if local.config.verify {
+            let mut sorted = holes.clone();
+            sorted.sort_unstable();
+            for &(w, n) in dom.marked.iter().chain(&dom.escaped_ranges) {
+                let i = sorted.partition_point(|&(_, e)| e <= w);
+                if i < sorted.len() && sorted[i].0 < w + n {
+                    self.local_violation(&format!(
+                        "hole check: words {w}..{} of domain {} (pid {}) lie in the hole {}..{}",
+                        w + n,
+                        dom.id,
+                        dom.pid,
+                        sorted[i].0,
+                        sorted[i].1
+                    ));
+                }
+            }
+        }
+        // The holes opened (D.2 3.: a filler header each, so that the space stays parsable) or
+        // poisoned whole (ADR-030 L.3).
+        for &(s, e) in &holes {
+            self.local_fill(space, s, e);
+        }
+        for &(s, e) in &freed {
+            local.set_owner(s, e, 0);
+            self.local_fill(space, s, e);
+        }
+        collection.holes = holes.len() as u64;
+        collection.hole_words = holes.iter().map(|&(s, e)| (e - s) as u64).sum();
+        collection.chunks_freed = freed.len() as u64;
+        if !freed.is_empty() {
+            lock(&local.pool).free.extend(freed);
+        }
+        dom.chunks = kept;
+        dom.holes = holes;
+        dom.hole = 0;
+        dom.since = 0;
+        dom.stress = 0;
+        // The footprint bound (D193 (2), (6)): chunk words past the knob's budgets after a
+        // collection freeze the domain whole, counted apart.
+        let footprint = local.config.footprint_budgets;
+        if footprint > 0 && dom.chunk_words() > footprint * local.config.budget_words {
+            self.freeze_whole(dom, FreezeCause::Footprint);
+            collection.froze = true;
+        }
+        collection
     }
 
-    /// The out-of-line path's entries while `f` runs.
-    fn entries(f: impl FnOnce()) -> u64 {
-        let before = local_slow_paths();
-        f();
-        local_slow_paths() - before
-    }
-
-    #[test]
-    fn each_form_tests_as_its_switch_says() {
-        let _serial = SERIAL
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for engaged in [false, true] {
-            let (heap, holder) = heap(engaged);
-            assert_eq!(heap.low_latency(), engaged);
-            let value = in_space_3(&heap);
-            // Unengaged: never, whatever the switch says — the store without the space.
-            assert_eq!(
-                entries(|| heap.set_slot_as::<Unengaged>(holder, 0, value)),
-                0
-            );
-            // Engaged: always, with no test of the switch — `Plain`'s on twin.
-            assert_eq!(entries(|| heap.set_slot_as::<Engaged>(holder, 1, value)), 1);
-            // ByFlag: as the switch says, for every physical store.
-            let flag = u64::from(engaged);
-            assert_eq!(
-                entries(|| heap.set_slot_as::<ByFlag>(holder, 2, value)),
-                flag
-            );
-            assert_eq!(entries(|| heap.set_slot(holder, 3, value)), flag);
-            assert_eq!(entries(|| heap.set_slot_seqcst(holder, 3, value)), flag);
-            let old = heap.slot(holder, 3);
-            assert_eq!(
-                entries(|| assert!(heap.compare_exchange_slot(holder, 3, old, value).is_ok())),
-                flag
-            );
-            // Every store stored, whatever its form.
-            for i in 0..4 {
-                assert_eq!(heap.slot(holder, i), value);
+    /// Words `s..e` of space 3 handed back: poisoned under the poisoning setting, else opened by a
+    /// filler header (a words object of class 0 over the run).
+    fn local_fill(&self, space: &Space, s: usize, e: usize) {
+        if self.local.config.poison {
+            for k in s..e {
+                space.store(k, POISON);
+            }
+        } else if e - s >= crate::space::HEADER_WORDS {
+            let class = ClassIndex::new(0).expect("class index 0");
+            let n = e - s - crate::space::HEADER_WORDS;
+            if n <= Header0::MAX_SIZE as usize {
+                space.store(
+                    s,
+                    Header0::new(class, Format::Words, Branch::Identity, n as u32).raw(),
+                );
+                space.store(s + 1, 0);
             }
         }
     }
-
-    /// C.3 (i): a reference — the semispace's, the holder itself —, `nil`'s null word and an
-    /// immediate outside space 3's stride pass inline; the stride's bounds are exact.
-    #[test]
-    fn the_inline_test_passes_everything_outside_space_3() {
-        let _serial = SERIAL
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (heap, holder) = heap(true);
-        let base = heap.spaces[0].base + LOCAL_SPACE as u64 * SPACE_STRIDE;
-        let small = |raw: u64| Oop::small_integer((raw >> 1) as i64).unwrap();
-        for value in [
-            holder,
-            Oop::NULL,
-            Oop::small_integer(42).unwrap(),
-            small(base - 1),
-            small(base + SPACE_STRIDE + 1),
-        ] {
-            assert_eq!(
-                entries(|| heap.set_slot_as::<Engaged>(holder, 0, value)),
-                0,
-                "{value:?}"
-            );
-        }
-        for value in [small(base + 1), small(base + SPACE_STRIDE - 1)] {
-            assert_eq!(
-                entries(|| heap.set_slot_as::<Engaged>(holder, 0, value)),
-                1,
-                "{value:?}"
-            );
-        }
-        assert_eq!(heap.running_domain(), DomainId::NONE);
-    }
-
-    #[test]
-    fn a_domain_is_never_none_by_number() {
-        assert_eq!(DomainId::new(0), None);
-        assert_eq!(DomainId::new(7).map(DomainId::get), Some(7));
-        assert_eq!(DomainId::default(), DomainId::NONE);
-    }
 }
+
+// ADR-037 C.3, F.3 (slices WS-Y2, WS-Y3): the forms of the post-write half, the predicate's tests,
+// the local space's allocation, escape, collection, freezes and a stop's take. The out-of-line
+// path's entries are a process-wide count, so the tests run one at a time.
+#[cfg(test)]
+mod tests;

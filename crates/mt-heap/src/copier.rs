@@ -346,13 +346,13 @@ impl Copier<'_> {
 
     /// Where the fixpoint stands with an ephemeron's `key` ([`key_state`]; ADR-023 D.1).
     fn key_state(&self, key: Oop) -> KeyState {
-        key_state(self.from, key)
+        key_state(self.from, None, key)
     }
 
     /// Defers `waiter` on the key at from-space word index `ki` (ADR-023 D.1): the index marks the
     /// key's H0 with the GC mark bit, which `fwd` tests, and threads the waiter through its H1.
     fn defer(&mut self, ki: usize, waiter: Waiter) {
-        self.deferred.defer(self.from, ki, waiter);
+        self.deferred.defer(self.from, None, ki, waiter);
         self.ephemerons_deferred += 1;
     }
 
@@ -413,7 +413,7 @@ impl Copier<'_> {
         if self.deferred.is_empty() {
             return;
         }
-        for waiter in self.deferred.drain(self.from) {
+        for waiter in self.deferred.drain(self.from, None) {
             if let Waiter::Heap(at) = waiter {
                 let shape = self
                     .to
@@ -554,6 +554,7 @@ impl Copier<'_> {
     fn process_weak(&mut self) {
         self.weak_cleared += process_weak(
             self.from,
+            None,
             self.to,
             self.nil,
             &self.weak_pass,

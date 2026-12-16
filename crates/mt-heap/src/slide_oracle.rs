@@ -509,7 +509,7 @@ impl Marker<'_> {
     }
 
     fn defer(&mut self, ki: usize, waiter: Waiter) {
-        self.deferred.defer(self.space, ki, waiter);
+        self.deferred.defer(self.space, None, ki, waiter);
         self.ephemerons_deferred += 1;
     }
 
@@ -625,7 +625,7 @@ impl Marker<'_> {
         if self.deferred.is_empty() {
             return;
         }
-        for waiter in self.deferred.drain(self.space) {
+        for waiter in self.deferred.drain(self.space, None) {
             if let Waiter::Heap(at) = waiter {
                 let shape = self.shape(at);
                 self.clear_ephemeron(at, &shape);

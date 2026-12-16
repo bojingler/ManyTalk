@@ -228,7 +228,11 @@ pub use idle::{IdleCollected, IdleReading};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
 pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};
 pub use local::{
-    ByFlag, DomainId, Engaged, LOCAL_SPACE, LocalForm, StoreForm, Unengaged, local_slow_paths,
+    BOUND_BUDGETS, ByFlag, DEFAULT_BUDGET_WORDS, DOMAINS_RESERVED, DomainId, Engaged,
+    FOOTPRINT_BUDGETS, FreezeCause, GRANULE_SHIFT, GRANULE_WORDS, LINE_WORDS, LOCAL_SPACE,
+    LocalCollection, LocalConfig, LocalCounters, LocalForm, LocalRefused, LocalRoots,
+    MAX_LOCAL_WORDS, MIN_BUDGET_WORDS, OWNER_DOMAIN, OWNER_FROZEN, OWNER_LX, POISON, StoreForm,
+    Unengaged, local_slow_paths,
 };
 pub use roots::{
     RecordDifference, RootRecord, TEST_BUILD, VisitRecords, VisitsDiffer, check_visits,
@@ -283,8 +287,12 @@ const SPACES: usize = 4;
 pub(crate) const REGION: usize = 2;
 /// What `locate` accepts above a heap's base: its two semispaces' strides and the frozen region's
 /// (ADR-033 stage C, G.2). Public for the JIT's compiled `locate` (ADR-036 B.7), which keeps the
-/// same check.
+/// same check in code compiled without `--low-latency`; code compiled under it, and the heap's own
+/// `locate`, accept space 3 too ([`HEAP_SPAN`]).
 pub const LOCATE_SPAN: u64 = 3 * SPACE_STRIDE;
+/// What the heap's `locate` accepts above its base since slice WS-Y3 (ADR-037 A.4): the four
+/// spaces, space 3's local chunks among them; compiled code under `--low-latency` too.
+pub const HEAP_SPAN: u64 = SPACES as u64 * SPACE_STRIDE;
 
 /// The collections `MANYTALK_GC_STRESS` (`HeapConfig::gc_stress`,
 /// [`SharedHeap::set_gc_stress_every`]) forced in this process, counted in the allocation's stress
@@ -589,8 +597,13 @@ pub struct HeapConfig {
     /// the administrator's decisions D193 (4) and D195; slice WS-Y2): `false` by default. Fixed
     /// for the heap's life; the stores of [`ByFlag`]'s form test it, the interpreter chooses its
     /// on twin by it once per dispatch, and the JIT compiles C.3's predicate under it. In slice
-    /// WS-Y2 it engages the store's predicate alone: nothing allocates locally before WS-Y3.
+    /// WS-Y2 it engaged the store's predicate alone; since slice WS-Y3 it reserves space 3 and
+    /// the processes of the on twin allocate there (ADR-037 A.4, B.1).
     pub low_latency: bool,
+    /// The local space's settings (ADR-037 A.2, D.3, H; slice WS-Y3): the budget
+    /// (`--gc-local-budget`, D193 (1)), the footprint bound's knob and the checking settings;
+    /// read only where [`low_latency`](Self::low_latency) is set.
+    pub local: LocalConfig,
 }
 
 impl HeapConfig {
@@ -749,6 +762,7 @@ impl Default for HeapConfig {
             frozen: false,
             region_words: 0,
             low_latency: false,
+            local: LocalConfig::default(),
         }
     }
 }
@@ -895,6 +909,10 @@ pub struct SharedHeap {
     /// This heap's number among the process's heaps, from 1, never reused: a [`BytesAt`] names the
     /// heap it was read in (slice WS-T0), so that one heap never reads another's place.
     serial: u64,
+    /// Space 3's tables, its domains and counters (ADR-037 A.4; slice WS-Y3), boxed and last, so
+    /// that no field before it moves; its words are `spaces[LOCAL_SPACE]`, reserved only under
+    /// `--low-latency`.
+    local: Box<local::LocalSpace>,
 }
 
 /// The process's heaps numbered from 1 ([`SharedHeap::serial`]); 0 names no heap.
@@ -1106,6 +1124,23 @@ impl SharedHeap {
         let space = |base| Space::try_new(base, config.max_words);
         let first = space(config.base).ok_or(refused)?;
         let second = space(config.base + SPACE_STRIDE).ok_or(refused)?;
+        // ADR-037 A.4 (slice WS-Y3): space 3 reserved under `--low-latency` alone, sized by domains
+        // and budget (build notes 1), with its tables; an empty fourth space otherwise.
+        let (fourth, local) = if config.low_latency {
+            let reserve = local::LocalSpace::reserve_words(&config.local);
+            let refused = ReservationRefused {
+                bytes: (reserve as u64).saturating_mul(8),
+            };
+            (
+                Space::try_new(config.base + 3 * SPACE_STRIDE, reserve).ok_or(refused)?,
+                local::LocalSpace::with_tables(config.local, reserve).ok_or(refused)?,
+            )
+        } else {
+            (
+                Space::over(config.base + 3 * SPACE_STRIDE, Vec::new()),
+                local::LocalSpace::none(),
+            )
+        };
         // ADR-033 stage C (G.2; the review of slice WS-FC1, n4): the region the loader formed on
         // this thread, or an empty one; its words are the heap's own `region_words`, whatever the
         // caller's configuration said, so that a ceiling and a fixed heap count exactly the region
@@ -1138,12 +1173,7 @@ impl SharedHeap {
         let heap = SharedHeap {
             // ADR-033 stage C (G.2; slice WS-FC1): the region the loader formed on this thread, or
             // an empty one, and an empty fourth space; on Windows too since slice WS-FC2.
-            spaces: [
-                first,
-                second,
-                region,
-                Space::over(config.base + 3 * SPACE_STRIDE, Vec::new()),
-            ],
+            spaces: [first, second, region, fourth],
             active: AtomicUsize::new(0),
             threshold: AtomicUsize::new(initial),
             capacity: AtomicUsize::new(initial),
@@ -1180,6 +1210,7 @@ impl SharedHeap {
             verify: Box::new(barrier_verify::Verifier::new()),
             frozen: Box::default(),
             serial: HEAP_SERIALS.fetch_add(1, Ordering::Relaxed),
+            local: Box::new(local),
         };
         heap.warm_locks();
         // ADR-032 B.4: the tests' heaps that read the copy at N threads from the start.
@@ -1590,8 +1621,18 @@ impl SharedHeap {
         let active = oop.is_reference()
             && space.covers(oop.raw())
             && (((oop.raw() - space.base) >> 3) as usize) < space.top();
-        // ADR-033 stage C: or into the frozen region below its top.
-        active || self.in_region(oop)
+        // ADR-033 stage C: or into the frozen region below its top; ADR-037 A.4: or into space 3
+        // below its top.
+        active || self.in_region(oop) || self.in_space3(oop)
+    }
+
+    /// Whether `oop` is a reference into space 3 below its top (ADR-037 A.4).
+    #[inline]
+    pub(crate) fn in_space3(&self, oop: Oop) -> bool {
+        let space = &self.spaces[LOCAL_SPACE];
+        oop.is_reference()
+            && space.covers(oop.raw())
+            && (((oop.raw() - space.base) >> 3) as usize) < space.top()
     }
 
     /// Whether `oop` is a reference into the frozen region below its top (ADR-033 stage C, G.2).
@@ -1735,14 +1776,15 @@ impl SharedHeap {
         let addr = oop.raw();
         let base = self.spaces[0].base;
         assert!(
-            oop.is_reference() && addr >= base && addr - base < LOCATE_SPAN,
+            oop.is_reference() && addr >= base && addr - base < HEAP_SPAN,
             "{oop:?} is not a reference into the heap at {base:#x}"
         );
         let off = addr - base;
         let which = ((off >> SPACE_SHIFT) & (SPACES as u64 - 1)) as usize;
-        // ADR-033 stage C: the active semispace or the frozen region (G.2).
+        // ADR-033 stage C: the active semispace or the frozen region (G.2); ADR-037 A.4: or
+        // space 3's local chunks.
         debug_assert!(
-            which == self.active.load(Ordering::Relaxed) || which == REGION,
+            which == self.active.load(Ordering::Relaxed) || which == REGION || which == LOCAL_SPACE,
             "{oop:?} refers into the inactive semispace"
         );
         let space = &self.spaces[which];

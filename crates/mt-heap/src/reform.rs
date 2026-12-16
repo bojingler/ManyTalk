@@ -973,7 +973,9 @@ impl SharedHeap {
         use crate::gc::Cause;
         use std::sync::atomic::Ordering;
         let words = self.region_words();
-        if words == 0 {
+        // ADR-037 H (slice WS-Y3): under `--low-latency` no re-form: its mark and slide do not
+        // read space 3 (WS-Y4's, with compaction); the collection copies as a requested one.
+        if words == 0 || self.low_latency() {
             return None;
         }
         let n = self.collections() + 1;

@@ -24,9 +24,10 @@ recycling garbage in place, the forced collection the only stop — and its alte
 marking (ADR-030A, parked by D93). Zoning by age and by provenance (ADR-033) is Proposed, its
 prototypes read on a branch that never merges; only its stage C, the frozen code region, is built.
 [ADR-037](../adr/ADR-037-process-local-young-space.md), the process-local young space (D191's design
-round), was accepted by D193 and is being built under D195 (slice WS-Y2 onwards): so far its
-switch, `--low-latency`, and the store site's post-write half
-([below](#semispaces-handles-and-the-store-site)); nothing is allocated locally yet (WS-Y3).
+round), was accepted by D193 and is being built under D195: its switch, `--low-latency`, and the
+store site's post-write half (WS-Y2; [below](#semispaces-handles-and-the-store-site)), and space 3
+with its domains, local allocation, escapes and local collections (WS-Y3;
+[below](#the-process-local-young-space)).
 
 ## Semispaces, handles and the store site
 
@@ -59,17 +60,59 @@ as without it.
 site has one shipped body: the process-local young space's escape test, which a session engages
 with `--low-latency` (`HeapConfig::low_latency`, fixed for the heap's life). Its inline part is
 C.3's (i): the stored value's bits outside space 3, `base + 3·SPACE_STRIDE` (A.4, ADR-033 G.2), go
-on to the store; a value there takes the cold out-of-line path (`local_store_slow`), which tests
-`is_reference` first and, while space 3 is empty, finds nothing — WS-Y3 carves its chunks and adds
-(ii), the chunk table's compare, and the escape walk there. It runs before the physical store (a
+on to the store; in the on twin's form (ii) follows, the holder's granule entry compared with the
+running domain's; anything else takes the cold out-of-line path (`local_store_slow`), which escapes
+the value's closure where it is a plain local object and the holder is not one of its domain's
+([below](#the-process-local-young-space)). It runs before the physical store (a
 compare-exchange's before the exchange), so that an escape is complete before the store publishes
 the value. A store path names its **form** by a type (`StoreForm`): `Unengaged`, no half at all —
 the interpreter's off twins, whose instructions are those before D195 —; `Engaged`, the predicate
 with no test of the switch — `Plain`'s on twin —; and `ByFlag`, one test of the switch first —
 `set_slot`, `set_slot_seqcst` and `compare_exchange_slot` themselves, so every primitive's and the
 runtime's store. `Heap::set_slot_as::<F>` is the handle's store in form `F`. The handle carries the
-running domain (`Heap::running_domain`, C.3's last bullet), which WS-Y3 sets where a quantum
-starts and which is none until then.
+running domain (`Heap::running_domain`, C.3's last bullet), set where a quantum of the on twin
+attaches its process's domain and none outside one.
+
+## The process-local young space
+
+Under `--low-latency` a heap reserves **space 3** at `base + 3·SPACE_STRIDE` (ADR-037 A.4; D193,
+D195; WS-Y3; `mt_heap::local`): a domain's chunks, carved back to back off its bump pointer in
+granules of 32 KiB, the reservation sized by 1 024 domains at the footprint bound (build notes 1)
+and, on Windows, committed as it is carved like a semispace. Beside it, as spaces carved in step:
+
+- **the owner table**, a word a granule: the chunk's domain (L), with an LX bit where the granule
+  holds an escaped object's header, or F alone (global in place);
+- **the escaped and mark bitmaps** (a bit per two words) and **the pinned-line bitmap** (a bit per
+  line of 16 words), which the escape walk sets for every line an escaped object touches.
+
+**Domains.** A process's domain is keyed by its pid while it lives and numbered for the owner
+table; it ends at the process's settlement. The worker running the process's on-twin quantum
+attaches it (`Heap::local_attach`: the record into the thread's slot, its bump frame into cells,
+the running domain set) and detaches it at the quantum's end, so a migration moves the record.
+`Heap::alloc_local` bumps through the current hole, the next hole that fits, a pooled chunk or a
+fresh one (the first a granule, doubling to the budget, `--gc-local-budget`, 1 MiB by default); an
+object above 8 KiB goes global. A domain that finds space 3 carved out asks a global stop.
+
+**Escapes** happen in place (C.2): the store's out-of-line path, and the runtime's crossings
+(`SharedHeap::local_escape`), walk the value's closure through the domain's plain objects with a
+stack reserved in its record, setting each escaped bit, its header's granule LX and its lines
+pinned, and lower the global threshold by the words escaped (build notes 3); an overflow freezes
+the domain whole.
+
+**A local collection** (D.2) marks from the roots the interpreter hands it, read-only, enters no
+escaped, foreign or global object, and recycles in place: each chunk's line map is its pinned lines
+and the survivors' lines, the free runs the holes the allocator bumps through next (a filler header
+each, or poisoned under `MANYTALK_LOCAL_POISON`), a wholly free chunk to the pool. **Freezes**:
+survivors and escaped words past four budgets escape the survivors in place (and freeze the domain
+whole past it in escaped words); chunk words past the footprint bound (8 budgets, a knob) freeze it
+whole, counted apart; a freeze by marking — an attempt's entry, an unaudited primitive, a native
+step — escapes every survivor in place unless nothing was allocated locally since the last.
+
+**Global stops.** Every global stop copies (no compaction or re-form under the switch: WS-Y4's), its
+copy treating space 3 as one more from-space whose objects are never labelled, and then empties the
+space, its tables and the pool (`SharedHeap::local_after_stop`); a domain finds its record stale by
+the stops' count. `SharedHeap::local_counters` answers the counters (local collections and their
+time, escapes, freezes by cause, chunks, stops).
 
 ## Collection rounds
 
