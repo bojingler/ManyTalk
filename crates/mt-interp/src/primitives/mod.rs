@@ -380,6 +380,56 @@ impl L0Class {
     }
 }
 
+/// How a primitive's run stands to the process-local young space (ADR-037 B.2, ADR-030 D.2's
+/// registry column `escape`; slice WS-Y1's audit; the administrator's decisions D193, D195): what
+/// the build (`--low-latency`) does before the row's function runs and where its allocations may
+/// go. **[`Freeze`](Self::Freeze) is the default of every row not audited**
+/// ([`PrimitiveEntry::new`]); the audit gives [`Safe`](Self::Safe) or
+/// [`EscapeArgs`](Self::EscapeArgs) to a row one by one ([`PrimitiveEntry::escape()`]), each with
+/// its reason in `corpus/PRIMITIVES.md` ("The young space's audit"). The class covers the row's own
+/// function and the helpers it calls; the interpreter's paths it ends in — a send or a block's
+/// activation it pushes, a signal it raises (`raise_fault`, `signal_from_primitive`), a park — are
+/// routed with the bytecodes' (ADR-037 C.4, ADR-030 D.2's rows), not by this column. Nothing reads
+/// the column but the tests and the table until the build routes allocation by it (slice WS-Y3):
+/// ordinary execution pays nothing for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EscapeClass {
+    /// Audited: on every path the function stores a reference into a heap slot only through the
+    /// store site (D101; ADR-033 B.1: `set_slot`, `set_slot_seqcst`, `compare_exchange_slot`,
+    /// whatever accessor reaches them) or as a fresh object's fill; keeps no reference past the
+    /// call in Rust memory but its own process's record; hands none to another process or domain
+    /// but through the store site or the boundary engine (both of which escape a local value,
+    /// ADR-037 C.3, C.4); and re-enters Smalltalk only by frames of its own process. Its
+    /// allocations may go local.
+    Safe,
+    /// Audited: the function hands its receiver's and arguments' closures to another domain or
+    /// keeps them in Rust memory past the call, as its purpose (a message into an actor's
+    /// mailbox, a value into shared storage), and nothing else of the domain's: they escape
+    /// before it runs, and its own allocations are global.
+    EscapeArgs,
+    /// The domain freezes before the function runs (ADR-037 D.3's whole freeze): every row the
+    /// audit has not reached, and those it found handing more than their arguments over.
+    Freeze,
+}
+
+impl EscapeClass {
+    /// Every class.
+    pub const ALL: [EscapeClass; 3] = [
+        EscapeClass::Safe,
+        EscapeClass::EscapeArgs,
+        EscapeClass::Freeze,
+    ];
+
+    /// The class's name in `corpus/PRIMITIVES.md`.
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            EscapeClass::Safe => "safe",
+            EscapeClass::EscapeArgs => "escapeArgs",
+            EscapeClass::Freeze => "freeze",
+        }
+    }
+}
+
 /// One row of the table.
 pub struct PrimitiveEntry {
     /// The symbolic name used in `<primitive: #name>` pragmas.
@@ -413,6 +463,10 @@ pub struct PrimitiveEntry {
     /// `not_implemented`'s — and Rust promises no distinct addresses for distinct functions.
     /// The field fits the row's padding: the row stays 48 bytes.
     pub implemented: bool,
+    /// How the row's run stands to the process-local young space (ADR-037 B.2; slice WS-Y1):
+    /// [`EscapeClass::Freeze`] unless the audit gave it another class
+    /// ([`escape`](Self::escape())). One byte in the row's padding: the row stays 48 bytes.
+    pub escape: EscapeClass,
 }
 
 impl PrimitiveEntry {
@@ -447,6 +501,7 @@ impl PrimitiveEntry {
             fun_in_attempt: None,
             fun_speculative: None,
             implemented: true,
+            escape: EscapeClass::Freeze,
         }
     }
 
@@ -465,6 +520,19 @@ impl PrimitiveEntry {
     pub const fn speculative(mut self, fun: PrimFn) -> PrimitiveEntry {
         self.fun_speculative = Some(fun);
         self
+    }
+
+    /// The same row with the young space's class `escape` (ADR-037 B.2; [`EscapeClass`]): the
+    /// audit's verdict on a row it read, whose reason `corpus/PRIMITIVES.md` states ("The young
+    /// space's audit"). A row without it is [`EscapeClass::Freeze`].
+    pub const fn escape(mut self, escape: EscapeClass) -> PrimitiveEntry {
+        self.escape = escape;
+        self
+    }
+
+    /// [`escape`](Self::escape()) with [`EscapeClass::Safe`], the audited rows' usual verdict.
+    pub const fn safe(self) -> PrimitiveEntry {
+        self.escape(EscapeClass::Safe)
     }
 }
 
@@ -493,12 +561,21 @@ pub fn not_implemented(
 /// The table, in `corpus/PRIMITIVES.md` order, followed by the `Web-*` host primitives.
 pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Objects and reflection
-    entry("identityEqual", E::Pure, objects::identity_equal).speculative(objects::identity_equal),
-    entry("semanticEqual", E::Pure, objects::semantic_equal).speculative(objects::semantic_equal),
-    entry("semanticHash", E::Pure, objects::semantic_hash).speculative(objects::semantic_hash),
-    entry("identityHash", E::Pure, objects::identity_hash).speculative(objects::identity_hash),
+    entry("identityEqual", E::Pure, objects::identity_equal)
+        .speculative(objects::identity_equal)
+        .safe(),
+    entry("semanticEqual", E::Pure, objects::semantic_equal)
+        .speculative(objects::semantic_equal)
+        .safe(),
+    entry("semanticHash", E::Pure, objects::semantic_hash)
+        .speculative(objects::semantic_hash)
+        .safe(),
+    entry("identityHash", E::Pure, objects::identity_hash)
+        .speculative(objects::identity_hash)
+        .safe(),
     entry("objectClass", E::ImmutableRead, objects::object_class)
-        .speculative(objects::object_class),
+        .speculative(objects::object_class)
+        .safe(),
     entry(
         "objectIsReadOnly",
         E::ImmutableRead,
@@ -510,7 +587,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Unclassified,
         objects::perform_with_arguments,
     )
-    .speculative(objects::perform_with_arguments),
+    .speculative(objects::perform_with_arguments)
+    .safe(),
     // Reflective reads see the attempt's view (ADR-019 C.5, C.11).
     entry(
         "instVarAt",
@@ -518,25 +596,31 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         objects::inst_var_at::<Plain>,
     )
     .in_attempt(objects::inst_var_at::<InAttempt>)
-    .speculative(objects::inst_var_at::<Speculative>),
+    .speculative(objects::inst_var_at::<Speculative>)
+    .safe(),
     entry(
         "instVarAtPut",
         E::ManagedReadWrite,
         objects::inst_var_at_put::<Plain>,
     )
     .in_attempt(objects::inst_var_at_put::<InAttempt>)
-    .speculative(objects::inst_var_at_put::<Speculative>),
+    .speculative(objects::inst_var_at_put::<Speculative>)
+    .safe(),
     entry("basicAt", E::ManagedReadWrite, objects::basic_at::<Plain>)
         .in_attempt(objects::basic_at::<InAttempt>)
-        .speculative(objects::basic_at::<Speculative>),
+        .speculative(objects::basic_at::<Speculative>)
+        .safe(),
     entry(
         "basicAtPut",
         E::ManagedReadWrite,
         objects::basic_at_put::<Plain>,
     )
     .in_attempt(objects::basic_at_put::<InAttempt>)
-    .speculative(objects::basic_at_put::<Speculative>),
-    entry("basicSize", E::ImmutableRead, objects::basic_size).speculative(objects::basic_size),
+    .speculative(objects::basic_at_put::<Speculative>)
+    .safe(),
+    entry("basicSize", E::ImmutableRead, objects::basic_size)
+        .speculative(objects::basic_size)
+        .safe(),
     // A structural change that invalidates registrations (ADR-019 H.2, C.2).
     entry_tx(
         "basicResize",
@@ -544,24 +628,30 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         TxClass::Forbidden,
         ownership::basic_resize,
     ),
-    entry("shallowCopy", E::ManagedReadWrite, objects::shallow_copy),
-    entry("basicNew", E::ManagedReadWrite, objects::basic_new).speculative(speculative::basic_new),
+    entry("shallowCopy", E::ManagedReadWrite, objects::shallow_copy).safe(),
+    entry("basicNew", E::ManagedReadWrite, objects::basic_new)
+        .speculative(speculative::basic_new)
+        .safe(),
     entry("basicNewSize", E::ManagedReadWrite, objects::basic_new_size)
-        .speculative(speculative::basic_new_size),
+        .speculative(speculative::basic_new_size)
+        .safe(),
     entry(
         "behaviorSuperclass",
         E::ImmutableRead,
         objects::behavior_superclass,
     )
-    .speculative(speculative::behavior_superclass),
+    .speculative(speculative::behavior_superclass)
+    .safe(),
     entry("behaviorName", E::ImmutableRead, objects::behavior_name)
-        .speculative(speculative::behavior_name),
+        .speculative(speculative::behavior_name)
+        .safe(),
     entry(
         "behaviorInstVarNames",
         E::ImmutableRead,
         objects::behavior_inst_var_names,
     )
-    .speculative(speculative::behavior_inst_var_names),
+    .speculative(speculative::behavior_inst_var_names)
+    .safe(),
     // ADR-021 D.1, D.6 (slice WS-E8.4): the instances' shape as the runtime records it, which
     // `code.export` and the file writes of `--sources-dir` render as the header's `#type`.
     entry(
@@ -569,24 +659,28 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::behavior_instance_shape,
     )
-    .speculative(speculative::behavior_instance_shape),
+    .speculative(speculative::behavior_instance_shape)
+    .safe(),
     entry(
         "behaviorSubclasses",
         E::ManagedReadWrite,
         objects::behavior_subclasses,
     )
-    .speculative(speculative::behavior_subclasses),
+    .speculative(speculative::behavior_subclasses)
+    .safe(),
     entry(
         "behaviorMethodDictionary",
         E::ManagedReadWrite,
         objects::behavior_method_dictionary,
-    ),
+    )
+    .safe(),
     entry(
         "behaviorMethodAt",
         E::ManagedReadWrite,
         objects::behavior_method_at,
     )
-    .speculative(speculative::behavior_method_at),
+    .speculative(speculative::behavior_method_at)
+    .safe(),
     entry(
         "behaviorInstallMethod",
         E::ReflectiveModification,
@@ -626,7 +720,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::class_variable_names,
     )
-    .speculative(speculative::class_variable_names),
+    .speculative(speculative::class_variable_names)
+    .safe(),
     // ADR-021 F.1, B.4 (slice WS-B6.3): the class side's declarations record read back, the
     // forms the in-image compiler desugars and the browser's header renders.
     entry(
@@ -634,7 +729,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::class_side_declarations,
     )
-    .speculative(objects::class_side_declarations),
+    .speculative(objects::class_side_declarations)
+    .safe(),
     entry(
         "metaclassSoleInstance",
         E::ImmutableRead,
@@ -653,7 +749,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         objects::value_complete,
     )
     .in_attempt(objects::value_complete_in_attempt)
-    .speculative(speculative::value_complete),
+    .speculative(speculative::value_complete)
+    .safe(),
     entry(
         "valueFromFields",
         E::ManagedReadWrite,
@@ -664,7 +761,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::value_descriptor,
     )
-    .speculative(speculative::value_descriptor),
+    .speculative(speculative::value_descriptor)
+    .safe(),
     entry(
         "valueIsCompleted",
         E::ImmutableRead,
@@ -678,67 +776,95 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     // Numbers
     entry("integerArithmetic", E::Pure, numbers::integer_arithmetic)
-        .speculative(numbers::integer_arithmetic),
+        .speculative(numbers::integer_arithmetic)
+        .safe(),
     entry("integerCompare", E::Pure, numbers::integer_compare)
-        .speculative(numbers::integer_compare),
+        .speculative(numbers::integer_compare)
+        .safe(),
     entry("integerAsFloat", E::Pure, numbers::integer_as_float)
-        .speculative(numbers::integer_as_float),
+        .speculative(numbers::integer_as_float)
+        .safe(),
     entry(
         "smallIntegerMaxVal",
         E::Pure,
         numbers::small_integer_max_val,
     )
-    .speculative(numbers::small_integer_max_val),
+    .speculative(numbers::small_integer_max_val)
+    .safe(),
     entry("floatArithmetic", E::Pure, numbers::float_arithmetic)
-        .speculative(numbers::float_arithmetic),
-    entry("floatCompare", E::Pure, numbers::float_compare).speculative(numbers::float_compare),
-    entry("numberCompare", E::Pure, numbers::number_compare).speculative(numbers::number_compare),
-    entry("floatFunction", E::Pure, numbers::float_function).speculative(numbers::float_function),
+        .speculative(numbers::float_arithmetic)
+        .safe(),
+    entry("floatCompare", E::Pure, numbers::float_compare)
+        .speculative(numbers::float_compare)
+        .safe(),
+    entry("numberCompare", E::Pure, numbers::number_compare)
+        .speculative(numbers::number_compare)
+        .safe(),
+    entry("floatFunction", E::Pure, numbers::float_function)
+        .speculative(numbers::float_function)
+        .safe(),
     entry("floatTruncated", E::Pure, numbers::float_truncated)
-        .speculative(numbers::float_truncated),
+        .speculative(numbers::float_truncated)
+        .safe(),
     entry("floatPrintString", E::Pure, numbers::float_print_string)
-        .speculative(numbers::float_print_string),
+        .speculative(numbers::float_print_string)
+        .safe(),
     // Text, symbols, bytes, characters
     entry(
         "characterFromCodePoint",
         E::Pure,
         text::character_from_code_point,
     )
-    .speculative(text::character_from_code_point),
+    .speculative(text::character_from_code_point)
+    .safe(),
     entry("characterCodePoint", E::Pure, text::character_code_point)
-        .speculative(text::character_code_point),
-    entry("stringAt", E::ImmutableRead, text::string_at).speculative(text::string_at),
-    entry("stringSize", E::ImmutableRead, text::string_size).speculative(text::string_size),
-    entry("stringAsSymbol", E::Pure, text::string_as_symbol).speculative(text::string_as_symbol),
-    entry("symbolAsString", E::Pure, text::symbol_as_string).speculative(text::symbol_as_string),
+        .speculative(text::character_code_point)
+        .safe(),
+    entry("stringAt", E::ImmutableRead, text::string_at)
+        .speculative(text::string_at)
+        .safe(),
+    entry("stringSize", E::ImmutableRead, text::string_size)
+        .speculative(text::string_size)
+        .safe(),
+    entry("stringAsSymbol", E::Pure, text::string_as_symbol)
+        .speculative(text::string_as_symbol)
+        .safe(),
+    entry("symbolAsString", E::Pure, text::symbol_as_string)
+        .speculative(text::symbol_as_string)
+        .safe(),
     entry("stringEncodeUtf8", E::Pure, text::string_encode_utf8)
-        .speculative(text::string_encode_utf8),
+        .speculative(text::string_encode_utf8)
+        .safe(),
     entry(
         "bytesDecodeUtf8",
         E::ManagedReadWrite,
         text::bytes_decode_utf8,
     )
-    .speculative(text::bytes_decode_utf8),
+    .speculative(text::bytes_decode_utf8)
+    .safe(),
     entry(
         "byteBufferAsByteArray",
         E::ManagedReadWrite,
         text::byte_buffer_as_byte_array,
     )
-    .speculative(text::byte_buffer_as_byte_array),
+    .speculative(text::byte_buffer_as_byte_array)
+    .safe(),
     entry(
         "stringBuilderNextPut",
         E::ManagedReadWrite,
         text::string_builder_next_put::<Plain>,
     )
     .in_attempt(text::string_builder_next_put::<InAttempt>)
-    .speculative(text::string_builder_next_put::<Speculative>),
+    .speculative(text::string_builder_next_put::<Speculative>)
+    .safe(),
     entry(
         "stringBuilderNextPutAll",
         E::ManagedReadWrite,
         text::string_builder_next_put_all::<Plain>,
     )
     .in_attempt(text::string_builder_next_put_all::<InAttempt>)
-    .speculative(text::string_builder_next_put_all::<Speculative>),
+    .speculative(text::string_builder_next_put_all::<Speculative>)
+    .safe(),
     // Processes, contexts, dynamic bindings, process-local state
     entry("activeProcess", E::ProcessState, processes::active_process),
     // Preemption and yields are scheduling points an attempt allows (ADR-019 B.8, H.2).
@@ -747,7 +873,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Suspension,
         TxClass::Transactional,
         processes::process_yield,
-    ),
+    )
+    .safe(),
     // Another process's name, priority or termination is refused inside an attempt (ADR-019
     // H.1): another execution's state.
     entry("processName", E::ImmutableRead, processes::process_name)
@@ -793,12 +920,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "dynamicBindingIsBound",
         E::ProcessState,
         processes::dynamic_binding_is_bound,
-    ),
+    )
+    .safe(),
     entry(
         "dynamicBindingValue",
         E::ProcessState,
         processes::dynamic_binding_value,
-    ),
+    )
+    .safe(),
     entry(
         "dynamicBindingBind",
         E::ProcessState,
@@ -825,14 +954,17 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         processes::process_local_set,
     ),
     // Blocks, compiled code, safe callables
-    entry("blockValue", E::Unclassified, blocks::block_value).speculative(blocks::block_value),
+    entry("blockValue", E::Unclassified, blocks::block_value)
+        .speculative(blocks::block_value)
+        .safe(),
     entry(
         "blockValueWithArguments",
         E::Unclassified,
         blocks::block_value_with_arguments,
     )
-    .speculative(blocks::block_value_with_arguments),
-    entry("blockNumArgs", E::ImmutableRead, blocks::block_num_args),
+    .speculative(blocks::block_value_with_arguments)
+    .safe(),
+    entry("blockNumArgs", E::ImmutableRead, blocks::block_num_args).safe(),
     entry(
         "blockCompiledBlock",
         E::ImmutableRead,
@@ -857,22 +989,26 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     )
     .speculative(speculative::compiled_block_manifest),
     entry("methodSelector", E::ImmutableRead, blocks::method_selector)
-        .speculative(speculative::method_selector),
+        .speculative(speculative::method_selector)
+        .safe(),
     entry("methodClass", E::ImmutableRead, blocks::method_class)
-        .speculative(speculative::method_class),
+        .speculative(speculative::method_class)
+        .safe(),
     entry("methodNumArgs", E::ImmutableRead, blocks::method_num_args)
         .speculative(speculative::method_num_args),
     entry("methodCategory", E::ImmutableRead, blocks::method_category)
-        .speculative(speculative::method_category),
+        .speculative(speculative::method_category)
+        .safe(),
     entry("methodSource", E::ImmutableRead, blocks::method_source)
-        .speculative(speculative::method_source),
+        .speculative(speculative::method_source)
+        .safe(),
     entry(
         "methodPrimitiveName",
         E::ImmutableRead,
         blocks::method_primitive_name,
     )
     .speculative(speculative::method_primitive_name),
-    entry("methodPragmas", E::ManagedReadWrite, blocks::method_pragmas),
+    entry("methodPragmas", E::ManagedReadWrite, blocks::method_pragmas).safe(),
     entry(
         "safeCallableCreate",
         E::ManagedReadWrite,
@@ -915,7 +1051,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     )
     .speculative(speculative::method_bytecodes),
     entry("methodLiterals", E::ImmutableRead, objects::method_literals)
-        .speculative(speculative::method_literals),
+        .speculative(speculative::method_literals)
+        .safe(),
     entry("methodHeader", E::ImmutableRead, objects::method_header)
         .speculative(speculative::method_header),
     entry("methodTemps", E::ImmutableRead, objects::method_temps)
@@ -1051,7 +1188,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // A `var` binding's `VALUE` is a shared location, read through the mode (ADR-019 C.11).
     entry("globalAt", E::ManagedReadWrite, system::global_at::<Plain>)
         .in_attempt(system::global_at::<InAttempt>)
-        .speculative(system::global_at::<Speculative>),
+        .speculative(system::global_at::<Speculative>)
+        .safe(),
     entry(
         "globalAtPut",
         E::ReflectiveModification,
@@ -1095,7 +1233,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "codeModificationState",
         E::Diagnostics,
         system::code_modification_state,
-    ),
+    )
+    .safe(),
     entry("transcriptWrite", E::External, system::transcript_write),
     entry("transcriptFlush", E::External, system::transcript_flush),
     entry(
@@ -1121,7 +1260,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // ADR-021 C.3, C.8 (slice WS-A11.1): the class-definition primitives, each a reflective
     // modification the effect gate refuses inside a transaction; `globalBinding` an immutable
     // read. The inspectors' and the baseline's diagnostics (D.3, E.1, E.4 h) beside them.
-    entry("globalBinding", E::ImmutableRead, system::global_binding),
+    entry("globalBinding", E::ImmutableRead, system::global_binding).safe(),
     entry(
         "globalRemove",
         E::ReflectiveModification,
@@ -1163,8 +1302,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         system::idle_trigger_stats,
     ),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
-    entry("clockMonotonicMillis", E::External, system::host_operation),
-    entry("clockSleepMillis", E::Suspension, system::clock_sleep),
+    entry("clockMonotonicMillis", E::External, system::host_operation).safe(),
+    entry("clockSleepMillis", E::Suspension, system::clock_sleep).safe(),
     entry("clockWallMillis", E::External, system::host_operation),
     entry("entropyBytes", E::External, system::host_operation),
     entry("fileRead", E::External, system::host_service),
@@ -1180,7 +1319,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("netWrite", E::External, system::host_service),
     // ADR-035 C.3 (slice WS-MC1b): the stdio channel of `manytalk mcp`, which the host grants
     // under that command alone — the next line of its input, a line to its output.
-    entry("stdioReadLine", E::External, system::host_operation),
+    entry("stdioReadLine", E::External, system::host_operation).safe(),
     entry("stdioWriteLine", E::External, system::host_operation),
     // ADR-035 J.3, J.4, J.7 (slice WS-RJ1): the change journal, which the host grants under
     // `manytalk mcp --project` and `serve --project --mcp` — the confined append, the sources
@@ -1202,7 +1341,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Suspension,
         TxClass::Diagnostic,
         concurrency::checkpoint_reach,
-    ),
+    )
+    .safe(),
     entry_tx(
         "checkpointAwait",
         E::Suspension,
@@ -1285,7 +1425,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "taskObservation",
         E::ProcessState,
         concurrency::task_observation,
-    ),
+    )
+    .safe(),
     // The cancellation of an external activity (ADR-019 H.2; §16.6).
     entry_tx(
         "taskCancel",
@@ -1329,7 +1470,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Slice WS-MV3b (its second review): an object's class read without a message to it, so
     // that the change notifier tells a record of its own from one of an evaluation's subclass.
     // Last, as the two above.
-    entry("objectClassOf", E::ImmutableRead, objects::object_class_of),
+    entry("objectClassOf", E::ImmutableRead, objects::object_class_of).safe(),
     // Slice WS-K43 (ADR-021 C.5, C.6): a class's defined name read without a message to it, so
     // that the tools go by the name a class was bound under whatever its class side answers to
     // `name`; and, after its review, its package, category and comment, which the class's files
@@ -1338,12 +1479,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "behaviorNameOf",
         E::ImmutableRead,
         objects::behavior_name_of,
-    ),
+    )
+    .safe(),
     entry(
         "behaviorPackageOf",
         E::ImmutableRead,
         objects::behavior_package_of,
-    ),
+    )
+    .safe(),
     entry(
         "behaviorCategoryOf",
         E::ImmutableRead,
@@ -1373,7 +1516,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "behaviorReadOf",
         E::ManagedReadWrite,
         objects::behavior_read_of,
-    ),
+    )
+    .safe(),
     entry(
         "behaviorModifyOf",
         E::ReflectiveModification,
@@ -1407,7 +1551,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "objectIsShared",
         E::ImmutableRead,
         objects::object_is_shared,
-    ),
+    )
+    .safe(),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1877,6 +2022,51 @@ mod tests {
             std::mem::size_of::<PrimitiveEntry>(),
             48,
             "the flag fits the row's padding (ADR-022's 48 bytes)"
+        );
+    }
+
+    #[test]
+    fn a_row_the_audit_has_not_reached_freezes_its_domain() {
+        // ADR-037 B.2 (slice WS-Y1): `Freeze` is the default of every row, whatever its
+        // constructor, effect category or other columns; only the audit's `escape` gives another
+        // class, and the column fits the row's padding beside the flag (48 bytes).
+        static TABLE: &[PrimitiveEntry] = &[
+            PrimitiveEntry::new("pureRow", E::Pure, not_implemented),
+            PrimitiveEntry::classified("staged", E::Unclassified, TxClass::Staged, not_implemented),
+            PrimitiveEntry::placeholder("notYet", E::ManagedReadWrite),
+            PrimitiveEntry::new("withColumns", E::ManagedReadWrite, not_implemented)
+                .in_attempt(not_implemented)
+                .speculative(not_implemented),
+            PrimitiveEntry::new("audited", E::ImmutableRead, not_implemented).safe(),
+            PrimitiveEntry::new("handsOver", E::IndependentCreation, not_implemented)
+                .escape(EscapeClass::EscapeArgs),
+        ];
+        let classes: Vec<EscapeClass> = TABLE.iter().map(|row| row.escape).collect();
+        assert_eq!(
+            classes,
+            [
+                EscapeClass::Freeze,
+                EscapeClass::Freeze,
+                EscapeClass::Freeze,
+                EscapeClass::Freeze,
+                EscapeClass::Safe,
+                EscapeClass::EscapeArgs,
+            ]
+        );
+        assert_eq!(
+            EscapeClass::ALL.map(EscapeClass::symbol),
+            ["safe", "escapeArgs", "freeze"]
+        );
+        // The young space's sites of ADR-030 D.1 among the primitives are audited safe.
+        for name in ["basicNew", "basicNewSize"] {
+            let row = PRIMITIVES.iter().find(|e| e.name == name).expect(name);
+            assert_eq!(row.escape, EscapeClass::Safe, "{name}");
+        }
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(
+            std::mem::size_of::<PrimitiveEntry>(),
+            48,
+            "the column fits the row's padding (ADR-022's 48 bytes)"
         );
     }
 

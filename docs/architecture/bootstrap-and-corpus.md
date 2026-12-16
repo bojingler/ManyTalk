@@ -100,6 +100,22 @@ index moves.
   (`PrimitiveEntry::placeholder`), never its function's address, which a linker may fold with
   another's (WS-K61); `corpus/PRIMITIVES.md` marks such rows. ADR-021's rows of B.2, C.3, D.3, E.1
   and E.4 (h) began as sixteen placeholders for WS-B6 and WS-A11 (M7.0; ADR-021 K).
+- **The young space's column** (ADR-037 B.2, ADR-030 D.2; slice WS-Y1, D193, D195). Each row
+  carries an `EscapeClass` beside its transaction and Level 0 classes, one byte in the row's padding
+  (the row stays 48 bytes): `Freeze`, the default of every constructor — the allocation domain
+  freezes before the row runs —, `Safe` — its allocations may go local — or `EscapeArgs` — its
+  receiver's and arguments' closures escape first. The audit read the rows in the census's ranking
+  (WS-GC3: the administrator's recorded MCP sequence and the image suite) and gave 77 rows `Safe`
+  and 2 `EscapeArgs` (`actorSend`, `sharedAtPut`), each with the reason its code gives in
+  `corpus/PRIMITIVES.md`'s "The young space's audit": they take 99.9 % of the primitives' calls in
+  both and allocate 94 % of the words the census gives the primitives in the sequence, 88 % in the
+  suite. A row is `Safe` when its function stores references only through the store site, keeps
+  none past the call in Rust memory but its own process's record, hands none to another domain but
+  through the store site or the boundary engine, and re-enters Smalltalk only by frames of its own
+  process. Nothing reads the column on this branch but the tests
+  (`crates/manytalk/tests/young_space_audit.rs`: the table against the registry, each safe row's
+  probe reading no live word left after its calls, each escapeArgs row's argument reaching another
+  domain as itself); the build routes allocation by it under `--low-latency` (WS-Y3).
 - **`compilerCompile`** is `Compiler compile: aString in: aBehavior classified: aSymbol`, the
   method twin of `compilerEvaluate` over `mt_boot::compile_method_into_image`. It compiles a method
   in a class's scope through the boot's own lowering and installs nothing, equal slot by slot to

@@ -141,6 +141,14 @@ Conventions:
   third function (73 since slice WS-K76), listed with its form under "Restricted Level 0" below;
   every other row of every table is a guard. Ordinary execution and a transaction's attempt read no
   such class.
+- Every row also has a class for the process-local young space (slice WS-Y1; ADR-037 B.2, ADR-030
+  D.2's column `escape`, `mt_interp::primitives::EscapeClass`; the administrator's decisions D193,
+  D195): *safe* — its allocations may go local —, *escapeArgs* — its receiver's and arguments'
+  closures escape before it runs, its allocations global — or *freeze* — the allocation domain
+  freezes before it runs —, the default of every row the audit has not reached. The audit's rows,
+  each with the reason its code gives, are listed under "The young space's audit" below; every
+  other row of every table is *freeze*. Nothing reads the class until the build routes allocation
+  by it under `--low-latency` (slice WS-Y3).
 - Inside a transaction's attempt (slice WS-T1.1; ADR-019 C.1, C.2, C.5) a primitive runs in the
   attempt's mode: a row whose behaviour depends on the mode has a second function, which the
   attempt's send calls instead of the first — `instVarAtPut`, `basicAtPut`, `contextTempAtPut`
@@ -822,3 +830,84 @@ other), and the send re-executes inline. Every row's third column is one of thre
 | `level0Stats` | `RuntimeDiagnostics class >> levelZero` | N.1, N.3, B.4 (slice M8.0): the read-only record `{ mode. candidates. attempts. accepted. dropped. droppedByGuard. droppedByException. droppedByEpoch. droppedByCancellation. droppedByPressure. helped. waited. rewinds. suppressed. liveAttempts }` — the mode as `level0Mode` answers it, then the session-wide counts (`mt_interp::level0::Level0Counters`): the sends considered for an attempt, the attempts issued, accepted and dropped, the drops by cause, the observations that ran an attempt themselves or waited for one, the rewinds, the predictor's suppressions, the attempts live. Integers and a Symbol, never a value or a location. **As built (WS-L1.1):** each worker counts into a padded record of its own, relaxed, and the read sums them (the live gauge's parts wrap, their sum is exact); a candidate is a send whose method's summary byte says it may speculate and whose cost hint holds, counted before the predictor's say, so `suppressed` ≤ `candidates`; `dropped` is the sum of the five causes, `droppedByCancellation` including the later slots a rewind abandons and a terminated owner's; `helped` and `waited` count an attempt once at most; a session without `--level0` counts nothing. **Since slice M9.0** (ADR-028 R.1) the record goes on after `liveAttempts` with broader Level 0's chain counts `{ … segments. released. recovered. recoveredByInterference. recoveredByDrop. recoveredByEpoch. recoveredByAuthority. recoveredByCancellation. recoveredByExhaustion. storesLogged. sharedReads. sharedWrites. writesReleased. resolvedByStepBound. resolvedAtPickEnd }` — the segments opened, released and recovered, the recoveries by cause, the owned stores logged, the shared reads recorded and writes buffered, the writes released, the chains B.7's step bound resolved and those resolved at a pick's end, apart since slice WS-K13 (ADR-029 K row 10) —, 30 fields in all, the new ones counted since slice WS-L2.1 opens chains (`mt_interp::level0_chain`; 0 without `--level0=broad`), `recoveredByExhaustion` since slice WS-L2.4 (the fault-injection build's exhaustion after a release, ADR-028 F.2). Diagnostic. | never | diagnostics |
 | `level0WithoutDo` | `RuntimeDiagnostics class >> withoutLevelZeroDo: aBlock` | F.2, N.1 (slice M8.0 registered it as a placeholder; **built by WS-L1.2** with its façade): evaluates `aBlock`, a block without arguments, with candidacy off for its extent in the calling process, and answers its value. The process's count `Process.level0_off` is raised and a `Level0Without` native frame (`RuntimeCleanup`) pushed over the receiver and argument, the block evaluated above it; the count is tested at the head of a candidate send's consideration (`Interpreter::level0_consider`), before anything is counted, and the frame's drop hook lowers it on every exit — the block's return into the frame, a non-local return, an exception's unwinding, a cancellation. A barrier of the `Level0` mode (E.1 row 12): the caller's live attempts are resolved before it runs. Other processes, the block's children included, keep their candidacy. Both runs of a workload, with and without it, are reference executions, so it changes no reference semantics; without `--level0` it evaluates the block all the same. | anything but a block without arguments fails into the body, which signals `InvalidArgument` before effect | diagnostics |
 | `level0ResetPredictor` | `RuntimeDiagnostics class >> resetLevelZeroPredictor` (corpus choice; slice WS-L2.3) | Level 0's predictor started afresh (ADR-028 R.1, J.4 item 3; built by slice WS-L2.3, a placeholder since slice M9.0): the table the workers share emptied and its generation moved, the calling worker's records — of methods and of sites — and its method cache's summary bytes forgotten at once, every other worker's at its next quantum under Level 0, so that no test or seed inherits an earlier one's lessons, which last until their method changes; answers `nil`. A barrier in the continuation (E.1 row 12), its live attempts resolved first. Candidacy is no part of the reference language, so it changes no reference semantics (R.3). Diagnostic: `TxClass::Diagnostic`, a guard inside a speculative attempt. `Level0Case >> forgetPredictions` and `manytalk test` before each test's seed under the flag call it. | never | diagnostics |
+
+## The young space's audit (ADR-037 B.2; slice WS-Y1)
+
+The class of each row for the process-local young space (`mt_interp::primitives::EscapeClass`,
+the row's `escape`; ADR-030 D.2's column), read row by row in the census's ranking by site — the
+words the primitives allocate and the calls they take in WS-GC3's census of the administrator's
+recorded MCP sequence and of the image suite (ADR-031's notes of WS-GC2 and WS-GC3), the string,
+printing and collection rows first. **Every row of every table not listed here is *freeze***: the
+allocation domain freezes before it runs.
+
+The audit reads a row's own function and the helpers it calls. A row is **safe** when, on every
+path, it stores a reference into a heap slot only through the store site (D101; ADR-033 B.1:
+`set_slot`, `set_slot_seqcst`, `compare_exchange_slot`, whatever accessor reaches them —
+`rt_set_slot`, `fill_slot`, the barrier's `write_slot`) or as a fresh object's fill; keeps no
+reference past the call in Rust memory but its own process's record (no world, ledger,
+scheduler, interpreter or heap table); hands none to another process or domain but through the
+store site or the boundary engine, both of which escape a local value (ADR-037 C.3, C.4); and
+re-enters Smalltalk only by frames of its own process. A row is **escapeArgs** when it hands its
+receiver's and arguments' closures to another domain as its purpose and nothing else of its
+domain's. The interpreter's paths a row ends in — a send or an activation it pushes, a signal it
+raises (`raise_fault`, `signal_from_primitive`), a park — are routed with the bytecodes' (ADR-037
+C.4; ADR-030 D.2's rows), not by the row's class. Every row whose allocations the column lets go
+local still passes ADR-037 B.1's route: Symbols, code, weak objects, an explicit lease's or
+region's storage and an attempt's allocations stay global.
+
+| Class | Rows | Why: its stores, its Rust references, its re-entries |
+|---|---|---|
+| safe | `identityEqual` | compares two words (`Interpreter::identical`): no store, no allocation, nothing kept |
+| safe | `semanticEqual`, `semanticHash`, `identityHash` | `mt_values`' equality and hash over immediates and completed values, or the header's hash: reads only |
+| safe | `objectClass`, `objectClassOf` | the class table's class object, of the receiver or of the argument: reads only |
+| safe | `objectIsShared` | one header load and the shared tags' filter (`mt_authority::shares`): reads only |
+| safe | `performWithArguments` | reads the Array through the barrier onto its own process's stack and sends (`Interpreter::send`): a frame of its own process |
+| safe | `instVarAt`, `basicAt` | a read through the barrier (`read_slot_resolving`, `read_slot`); bytes and words answered as SmallIntegers |
+| safe | `instVarAtPut`, `basicAtPut` | a reference stored through the barrier's `write_slot` (`write_slot_resolving`), which reaches `set_slot`, the store site; bytes and words carry no reference; nothing kept |
+| safe | `basicSize` | the header's length: reads only |
+| safe | `shallowCopy` | the copy allocated in the process's allocation domain and filled slot by slot through `fill_slot` (`rt_set_slot`), a shared receiver read through the mode; bytes and words copied; nothing kept |
+| safe | `basicNew`, `basicNewSize` | an instance from `alloc_instance` under `instance_tag`, its slots `nil`: no store (ADR-030 D.1's sites) |
+| safe | `valueComplete` | rewrites the receiver's header (COMPLETED, the hash, the value tag) and stores no reference; a completed value crosses only through the boundary engine (ADR-037 C.4); construction storage of a shared region completes in a world stop, which takes the local spaces (E.3 (a)) |
+| safe | `valueDescriptor`, `behaviorSuperclass`, `behaviorPackageOf`, `globalBinding` | read a recorded class's slot, the globals table or the class variables: reads only |
+| safe | `behaviorName`, `behaviorNameOf` | the NAME slot's Symbol, or a fresh String (`new_string`) for a metaclass |
+| safe | `behaviorInstVarNames`, `behaviorSubclasses` | a fresh Array copy of the slot's Array (`copy_array`, `fill_slot`) |
+| safe | `behaviorInstanceShape` | interns a Symbol (`intern`), which stays global (ADR-037 B.3) |
+| safe | `behaviorMethodDictionary` | a runtime Array snapshot of the dictionary filled through `rt_set_slot`; its native frame (`BuildDictionary`) holds the snapshot and the dictionary in its own process's frame and sends `IdentityDictionary new` and `at:put:` |
+| safe | `behaviorMethodAt` | reads the method dictionary (`own_method`) |
+| safe | `behaviorReadOf` | runs on its argument one of `READ_OF`'s ten readers — the rows `behaviorSuperclass`, `behaviorSubclasses`, `behaviorInstVarNames`, `behaviorInstanceShape`, `classVariableNames`, `classSideDeclarations`, `behaviorMethodDictionary`, `behaviorMethodAt`, `globalBinding`, `valueDescriptor`, all safe —, its receiver held in the interpreter's scratch for the call |
+| safe | `classVariableNames`, `classSideDeclarations` | fresh Arrays of the bindings' keys or of the record's Symbols, filled through `rt_set_slot` and `fill_slot` |
+| safe | `methodLiterals` | a fresh Array of the code's literals, filled through `fill_slot` |
+| safe | `methodSelector`, `methodClass`, `methodCategory`, `methodSource` | one slot of runtime code: reads only |
+| safe | `methodPragmas` | a fresh Array of Associations completed at once, filled through `rt_set_slot` and `fill_slot` |
+| safe | `blockValue`, `blockValueWithArguments` | activates the closure in its own process (`activate_block`), the arguments read through the barrier onto its own stack |
+| safe | `blockNumArgs` | the block's arity: reads only |
+| safe | `characterCodePoint`, `characterFromCodePoint` | immediates in, immediates out |
+| safe | `stringAt` | reads the bytes through the barrier; the worker's `CharPositions` keeps a completed String's address as a key, never traced and never read through, emptied at every collection that traces the interpreter (WS-K54) — a local collection on another worker must empty it too (ADR-037 B.2's open point) |
+| safe | `stringSize` | reads the bytes through the barrier |
+| safe | `stringAsSymbol` | copies the bytes; the Symbol, global (ADR-037 B.3), enters the symbol table through `rt_set_bookkeeping_slot` under the table's lock |
+| safe | `symbolAsString`, `stringEncodeUtf8`, `bytesDecodeUtf8`, `byteBufferAsByteArray` | copy bytes into a fresh completed byte value (`new_byte_value`, `new_string`): no reference stored |
+| safe | `stringBuilderNextPut`, `stringBuilderNextPutAll` | write bytes into the builder's buffer and its counts; a grown buffer is stored into the builder through `write_slot_resolving`, the store site, and a region-0 builder refuses a process-owned buffer (`BoundaryViolation`) |
+| safe | `integerArithmetic`, `integerCompare`, `integerAsFloat`, `smallIntegerMaxVal`, `floatArithmetic`, `floatCompare`, `numberCompare`, `floatFunction`, `floatTruncated` | immediates, or fresh boxes of words (`alloc_float`, `alloc_integer`, the big integers' operations; ADR-030 D.1's number boxes): no reference stored |
+| safe | `floatPrintString` | a fresh completed String (`new_string`) |
+| safe | `globalAt` | a binding's value read through the mode (`rt_binding_value`) |
+| safe | `codeModificationState` | the code-modification epoch, or a binding's or a declarations record's tag: reads only |
+| safe | `clockSleepMillis` | parks on its deadline (`WaitReason::Sleep`: the pid in the timer); a process outside the scheduler sleeps in the host, which holds no root (`Host` traces nothing), so it keeps no oop past the call |
+| safe | `clockMonotonicMillis`, `stdioReadLine` | the host answers a SmallInteger, or a ByteArray it allocates itself; it holds no root |
+| safe | `checkpointReach` | records a pass under the name's text (a Rust `String`) and may park on a checkpoint id: no oop kept |
+| safe | `processYield` | sets the worker's yield flag and answers the receiver |
+| safe | `dynamicBindingIsBound`, `dynamicBindingValue` | read the process's own bindings |
+| safe | `sharedAt` | the mode's read of a cell, whose values are admissible for repeated sharing; a wait for a grant queues the pid alone |
+| safe | `futureState`, `taskObservation` | read a handle's slot (the `Task`'s principal checked): reads only |
+| safe | `actorCurrent` | the ledger's reference of the running turn's actor, which escaped when its record was accepted (ADR-037 G) |
+| safe | `actorMessageSelector`, `actorMessageRun` | read an accepted message's slots; `actorMessageRun` pushes its arguments and re-sends in its own process |
+| safe | `arrayAsReadOnlyCopy` | a fresh runtime Array filled through `rt_set_slot`, then read-only (tag 1): every crossing validates it element by element in the boundary engine |
+| escapeArgs | `actorSend` | validates each argument for the actor with the boundary engine and accepts the message into the actor's mailbox (the ledger): its arguments become the actor's; the message and its handles are the runtime's Admission objects |
+| escapeArgs | `sharedAtPut` | publishes its value into a cell that every holder of the storage reads (`set_slot_seqcst`, or a granted cell's store): the value escapes before the store, so that its bits precede the publishing store |
+
+Rows the audit read and left *freeze*: `childCreate`, `actorSpawn`, `scopeFork` and the structured
+operations hand the creator's dynamic bindings and environment to the new process besides their
+arguments (`binding_snapshot`; ADR-037 G's "a new process's roots"); `futureValue`'s failure paths
+publish a description they materialise into the handle and reconstruct the exception (§7), which
+this slice did not read through; `objectId` names its receiver in the world's table of IDs
+(ADR-037 C.4), `basicResize` its object in the world's table (G); the host services (`fileRead`
+and its kin) submit their arguments to the blocking-service pool.

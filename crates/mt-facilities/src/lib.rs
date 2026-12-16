@@ -75,7 +75,7 @@ mod shared;
 mod transfer;
 
 use mt_bytecode::EffectCategory as E;
-use mt_interp::primitives::PrimFn;
+use mt_interp::primitives::{EscapeClass, PrimFn};
 pub use mt_interp::primitives::{PrimCall, PrimResult, PrimitiveEntry};
 use mt_interp::transactions::InAttempt;
 use mt_interp::{Interpreter, TxClass};
@@ -114,9 +114,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     // Inside an attempt the cells go through TL2 (ADR-019 D.3–D.4; slice WS-T1.2): the
     // attempt's instantiations read in its view and buffer the write for its commit.
-    entry("sharedAt", E::ManagedReadWrite, shared::at).in_attempt(shared::at_in::<InAttempt>),
+    entry("sharedAt", E::ManagedReadWrite, shared::at)
+        .in_attempt(shared::at_in::<InAttempt>)
+        .safe(),
     entry("sharedAtPut", E::ManagedReadWrite, shared::at_put)
-        .in_attempt(shared::at_put_in::<InAttempt>),
+        .in_attempt(shared::at_put_in::<InAttempt>)
+        .escape(EscapeClass::EscapeArgs),
     // The waiting forms (ADR-019 I.2–I.3; WS-A9.2). Inside an attempt they never wait in it:
     // performed in the attempt's view when nothing suspends them, else the at-once rule, else a
     // retry that waits at the retry point (I.3, WS-A9.2b).
@@ -184,7 +187,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         TxClass::Forbidden,
         futures::future_state,
-    ),
+    )
+    .safe(),
     entry("futureValue", E::Suspension, futures::future_value),
     // Slice WS-K89: a settlement that signals the watching process (forbidden in a transaction,
     // as the lifecycle observations are).
@@ -270,7 +274,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     // Actors (§13–15, §31.1; ADR-017 G)
     entry("actorSpawn", E::IndependentCreation, actors::SPAWN),
-    entry("actorSend", E::IndependentCreation, actors::SEND),
+    entry("actorSend", E::IndependentCreation, actors::SEND).escape(EscapeClass::EscapeArgs),
     entry("actorClose", E::Authority, actors::CLOSE),
     // ADR-019: a lifecycle observation of another execution (H.2).
     entry_tx(
@@ -285,7 +289,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         actors::CONTROL_REFERENCE,
     ),
-    entry("actorCurrent", E::ProcessState, actors::CURRENT),
+    entry("actorCurrent", E::ProcessState, actors::CURRENT).safe(),
     // ADR-019: the turn's own control (H.2).
     entry_tx(
         "actorCurrentControl",
@@ -299,7 +303,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Unclassified,
         TxClass::Forbidden,
         actors::MESSAGE_RUN,
-    ),
+    )
+    .safe(),
     entry("actorsSnapshot", E::Diagnostics, actors::SNAPSHOT),
     // Slice WS-MV3b: §13.3's declared initialization environment, from the init turn; a turn
     // never begins inside an attempt, and its environment is no attempt's to roll back.
@@ -431,7 +436,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "arrayAsReadOnlyCopy",
         E::ManagedReadWrite,
         structured::ARRAY_AS_READ_ONLY_COPY,
-    ),
+    )
+    .safe(),
     // WS-F3.6: a sequential lending's invocations arrive at `#leaseGranted` (ADR-018 B.7, I).
     // ADR-020 H.1, O (slice WS-F4.1): transactional for a family member, whose corpus entry sends
     // it inside its attempt; refused elsewhere inside an attempt, as the category's class was.
@@ -463,7 +469,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "actorMessageSelector",
         E::ImmutableRead,
         actors::MESSAGE_SELECTOR,
-    ),
+    )
+    .safe(),
 ];
 
 #[cfg(test)]

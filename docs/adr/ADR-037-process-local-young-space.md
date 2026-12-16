@@ -117,6 +117,65 @@ in the census's ranking by site. The audit's form is ADR-030 D.2's registry colu
 its allocations may go local), `EscapeArgs` (the receiver's and arguments' closures escape before
 it runs), `Freeze` (the domain freezes first; the default for every primitive not audited).
 
+*Amended by slice WS-Y1 (2026-12-16; the build's first slice, D195 (4)): the audit.* **The
+column**: `mt_interp::primitives::EscapeClass` on `PrimitiveEntry` (`escape`), one byte in the
+row's padding (the row stays 48 bytes), `Freeze` from every constructor, `Safe` or `EscapeArgs`
+given row by row (`PrimitiveEntry::safe`, `escape`); nothing reads it on this branch but the tests,
+and WS-Y3 routes allocation by it. It replaces K.1's departure (2), the prototype's category rule,
+for the build. **The rule** a row is read against, its own function and the helpers it calls:
+*safe* when on every path it stores a reference into a heap slot only through the store site
+(D101, ADR-033 B.1) or as a fresh object's fill, keeps no reference past the call in Rust memory
+but its own process's record, hands none to another process or domain but through the store site
+or the boundary engine (C.3, C.4), and re-enters Smalltalk only by frames of its own process;
+*escapeArgs* when it hands its receiver's and arguments' closures to another domain as its purpose
+and nothing else of its domain's. The interpreter's paths a row ends in (a send, an activation, a
+signal, a park) are routed with the bytecodes' (C.4; ADR-030 D.2's rows), not by the column.
+**The rows** (`corpus/PRIMITIVES.md`, "The young space's audit", each with its reason): read in the
+census's ranking by allocated words and by calls (WS-GC3's census of the administrator's recorded
+MCP sequence, 300 requests, and of the reference suite; interpreted), **77 safe** — the object and
+reflection rows (`basicAt`, `basicAtPut`, `basicSize`, `instVarAt`, `instVarAtPut`, `shallowCopy`,
+`basicNew`, `basicNew:`, the identity, equality, hash and class reads, `perform:withArguments:`,
+`valueComplete`), the behaviours' and compiled code's reads and fresh copies (`behaviorReadOf`
+with its ten readers, `methodLiterals`, `methodPragmas`), the blocks' activations, every string,
+symbol, byte and builder row of the census, the numbers (`floatPrintString` among them), `globalAt`,
+the clock and stdio host rows, `checkpointReach`, `processYield`, the dynamic bindings' reads, and
+of the facilities `sharedAt`, `futureState`, `taskObservation`, `actorCurrent`,
+`actorMessageSelector`, `actorMessageRun` and `arrayAsReadOnlyCopy` —; **2 escapeArgs**:
+`actorSend` (its arguments into an actor's mailbox) and `sharedAtPut` (its value into a cell every
+holder reads; escaping first puts the bits before the publishing store, ADR-015's row). **The
+share**: the census gives the primitives 8.3 % of the sequence's words and 11.7 % of the suite's
+(beside D.1's `basicNew` sites, 15.2 % and 20.3 %); the safe rows allocate 94.5 % of those in the
+sequence (7.9 % of all its words), 88.0 % in the suite (10.3 %), 93.1 % in WS-GC2's MCP edit mix;
+the rows not frozen take 99.93 %, 99.85 % and 99.91 % of the primitives' calls. **What stays
+`Freeze`**, read and left: the creations (`childCreate`, `actorSpawn`, `scopeFork`, the structured
+operations), which hand the creator's dynamic bindings and environment over besides their
+arguments (G's "a new process's roots"); `futureValue`, whose failure paths publish a description
+they materialise into the handle and reconstruct the exception (§7), not read through;
+`objectId` and `basicResize` (C.4, G); the host services; and every row not reached — among the
+words the safe rows leave, `sharedStorageCreate` 0.30 % of the suite's, `actorSend`'s message
+0.29 % (escapeArgs: the runtime's), `actorSpawn` 0.16 %, the diagnostics' snapshots, `fileRead`
+0.06 % of the sequence's; among the calls `futureValue` 0.02 %, the rest under 0.015 % each. **The
+tests** (`crates/manytalk/tests/young_space_audit.rs`): the table against the registry, every
+other row `Freeze`, D.1's sites safe, no safe row of the authority, reflective-modification or
+creation categories; each safe row's probe — its selector sent a hundred times, twice, to fresh
+objects under the reference executor — leaving no live word after a requested collection (a
+control that keeps its objects reads 620 words); each escapeArgs row's argument reaching the other
+domain as itself and staying live there; the registry's unit test of the default. **Open points
+for WS-Y3**: (1) `stringAt`'s positions (`CharPositions`, WS-K54) key a completed String by its
+address in each worker's interpreter and are emptied at every collection that traces it: a local
+collection recycles in place, and a process that ran on another worker may have left a local
+String's address there, so a local collection must empty every worker's positions, or the
+positions must take no local String (the method cache, `code_places` and the operation cache key
+code and runtime objects, global by B.3); (2) C.4 lists a value's completion among the escapes,
+where the prototype escaped a completed value at its crossing (the boundary engine): the safe
+rows that answer completed values (the string and byte rows, `valueComplete`, `methodPragmas`'
+pairs, the numbers' boxes) count on the prototype's form, since an escape at completion would make
+their allocations escaped at birth; (3) the prototype never froze for a primitive (its unaudited
+rows allocated global while they ran): the rows left `Freeze` are 0.07 % of the sequence's
+primitive calls and 0.15 % of the suite's, which WS-Y3 reads against the prototype's form; (4) the
+host rows are safe because a `Host` holds no root (`Host` traces nothing), which the trait's
+documentation does not yet state.
+
 **B.3 Never local**: Symbols, code, method dictionaries and class definitions; weak objects and
 ephemerons (ADR-030 N.1's level-one clearing is a later choice; ADR-023 A.4 allows a later
 clearing); a safe callable with its template and, since WS-K91, its shared environment, built
@@ -374,7 +433,7 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
 | A process's remains: its result and its exceptions, `TestSkipped` held by the world and a parked process | escape at the process's true end (its settlement), not at its `Done` step |
 | `basicResize`'s object | escapes (the world table names it) |
 | A structured invocation's process (ADR-018 G.4) | allocates global: a parked invocation held a plain `BlockClosure` and `Context` |
-| A primitive whose effect category is not Pure, ImmutableRead, ManagedReadWrite or Unclassified | allocates global while it runs (B.2's audit not yet done; K.1) |
+| A primitive whose effect category is not Pure, ImmutableRead, ManagedReadWrite or Unclassified | allocates global while it runs (the prototype's rule, K.1; the build's is B.2's column, slice WS-Y1's audit: `Freeze` unless audited) |
 
 ### H. Interactions
 

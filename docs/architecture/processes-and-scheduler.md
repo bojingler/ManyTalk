@@ -174,6 +174,15 @@ interfaces of milestone M2; this document does not restate it:
   deviations are listed in ADR-011 "Implementation notes".
 - **The corpus protocol of H** (WS-C): `SharedQueue`, `SharedDictionary`, `Generator` over a
   producer task, `TestRunner isolated`, `TransferResult build:` and `Context >> tempNames`.
+- **The facilities' rows and the young space** (ADR-037 B.2; slice WS-Y1): `mt-facilities`' table
+  carries the registry's `EscapeClass` too
+  ([part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions)). Its reads —
+  `sharedAt`, `futureState`, `actorCurrent`, `actorMessageSelector`, the re-dispatch
+  `actorMessageRun` and the fresh read-only copy `arrayAsReadOnlyCopy` — are `Safe`; `actorSend`
+  and `sharedAtPut` hand their arguments to another domain, an actor's mailbox and a cell every
+  holder reads, and are `EscapeArgs`; every other row, the creations (`childCreate`,
+  `actorSpawn`, `scopeFork`, which hand the creator's bindings over too) and `futureValue` among
+  them, stays `Freeze`.
 
 ### Outcomes, cancellation and escrow
 
