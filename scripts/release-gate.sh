@@ -164,7 +164,8 @@
 #      WS-K44b: the suite is some 140 s on Windows) and 60 s for every other line, the serve
 #      line's round trips over the WebSocket;
 #   7. scripts/check.sh (fmt, build, test, clippy, doc, lint, the matrix with the statement's
-#      check, docs_check.py, cli_doc_check.py, web/embed.py --check, the tools' tests);
+#      check, docs_check.py, cli_doc_check.py, architecture_check.py, web/embed.py --check, the
+#      tools' tests);
 #   8. the version: the release's version, 0.8.1 — the 0.8 series' patch release (the
 #      administrator's decision D181; 0.8.0 before it, the JIT's release, ADR-036 F and D164 (2),
 #      0.7.0, ADR-035 I, 0.6.0, ADR-033 H.3, and 0.5.0, ADR-034 F.3) —, is the workspace version of

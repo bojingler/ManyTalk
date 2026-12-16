@@ -68,6 +68,26 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   fails as a run or a point without legs, and continues an interrupted run (`--resume`); the
   audit gives the command a release gate runs.
 
+- **The architecture's parts follow the modules** (slice WS-D4; the administrator's decision D194;
+  `docs/development.md`, "Conventions"; `docs/architecture.md`, "What no part describes"). Each of
+  the architecture's ten parts names under its title, in a `**Modules:**` paragraph, the crates,
+  the single source files where a crate spans parts, the corpus packages and the tools it
+  describes; the index names what no part describes — tests, benchmarks, fixtures, generated
+  files, the documents, the development's tools —, each with its reason. A file belongs to a
+  part that names it exactly, else to the test rows, else to the entries that name it most
+  specifically. `tools/architecture_check.py`, in `scripts/check.sh`'s lane P, fails on a tracked
+  file that no part and no exemption names, on a part's entry that names no file, and on a commit
+  since `origin/main`'s merge-base that changes a part's module without changing that part or
+  carrying a line `Architecture: unchanged (reason)` on one line, each commit against its own map
+  and its parent's. It judges the commits that descend from D194's commit or were committed after
+  it, a merge as a whole only when it brings in a commit not judged (never one that takes
+  `origin/main` in), and a change that leaves a Rust file's text outside its `#[cfg(test)]`
+  modules as it was as a test's; where no range exists (no `origin/main`, a shallow checkout) it
+  says why and checks the map alone. `tessera/`, the application project TESSERA's merge
+  brings, is in no part: its own documents describe it. A dry run over the 51 commits from 0.8.1
+  to batch AY would have failed 24, 14 of which changed the single architecture document of the
+  time; the history stays as it is.
+
 ### Changed
 
 - **Identity is the VM's** (slice WS-K93; the administrator's decision D190; ADR-004's amendment,

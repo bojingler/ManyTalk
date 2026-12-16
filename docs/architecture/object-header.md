@@ -1,5 +1,9 @@
 # 2. Object header
 
+**Modules:** `crates/mt-heap/src/ids.rs` · `crates/mt-core/src/header.rs` ·
+`crates/mt-core/src/oop.rs` · `crates/mt-core/src/layout.rs` · `crates/mt-core/src/ids.rs` ·
+`crates/mt-values/src/layout.rs`
+
 Every heap object starts with two 64-bit header words, which travel with it through relocation
 and image save. They hold the object's branch (identity or value), its completion state, format,
 class and size, its identity hash and its ownership tag; immediates are tagged words instead.

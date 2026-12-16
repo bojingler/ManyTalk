@@ -1,5 +1,14 @@
 # 6. Transactions
 
+**Modules:** `crates/mt-tx` · `crates/mt-interp/src/transactions.rs` ·
+`crates/mt-interp/src/families.rs` · `crates/mt-interp/src/local_grants.rs` ·
+`crates/mt-process/src/attempt.rs` · `crates/mt-process/src/family.rs` ·
+`crates/mt-authority/src/tm.rs` · `crates/mt-authority/src/orecs.rs` ·
+`crates/mt-authority/src/shared.rs` · `crates/mt-authority/src/grants/access_queues.rs` ·
+`crates/mt-facilities/src/failure.rs` · `crates/mt-facilities/src/projection.rs` ·
+`crates/mt-facilities/src/shared.rs` · `crates/mt-boot/src/projection.rs` ·
+`corpus/Kernel-Transactions` · `corpus/Kernel-Shared` · `corpus/System/RuntimeDiagnostics.class.st`
+
 `Transaction atomic:` runs a block as an attempt of its process. Only storage that two executions
 can hold authority over at once needs conflict detection: those shared locations run a TL2-hybrid
 protocol of versioned cells, orecs and a global clock, while private writes are made in place

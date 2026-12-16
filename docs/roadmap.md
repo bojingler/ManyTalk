@@ -315,8 +315,9 @@ of round GC0 that D189 took.
   compiled store pays about 2 ns, allocation-heavy compiled code 6 to 8 %, garbage-heavy code runs
   30 to 38 % faster, and the image suite's wall takes 1.03 (reference) to 1.04 (JIT) of its time.
   It is built behind `--low-latency` (D193), the switch off costing nothing measurable.
-- **The architecture's parts follow the modules** (D194): a change to a module updates its part
-  in the same change, or says `Architecture: unchanged (reason)`; a bug fix changes the CHANGELOG
+- **The architecture's parts follow the modules** (D194; WS-D4): each part names its modules, and
+  `tools/architecture_check.py` in `scripts/check.sh` fails a change to a module that neither
+  updates its part nor says `Architecture: unchanged (reason)`; a bug fix changes the CHANGELOG
   alone.
 
 The [README](../README.md) gives the status in short, a line per release.
@@ -456,8 +457,6 @@ Each is recorded in the documents for the stream that next works there:
 - **The System view's pressure counters** (WS-E11; not urgent): the idle trigger's counts on the
   page, the collections by trigger and their pauses in buckets, the transactions' totals and a
   JIT reading; the young space's own counters come with its build.
-- **D194's check** (WS-D4): each part names its modules and `scripts/check.sh` fails a change
-  that touches a module without its part or the line `Architecture: unchanged (reason)`.
 - **The size audit's slices** ([size-sensitivity-audit.md](size-sensitivity-audit.md), section
   9; the administrator, 2026-12-08: test runs are not to be trusted to find size edge cases, and
   applications will add many classes and methods), in D179's order after 0.8.1:

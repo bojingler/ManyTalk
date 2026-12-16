@@ -1,5 +1,8 @@
 # 3. Ownership and authority
 
+**Modules:** `crates/mt-authority` · `crates/mt-interp/src/primitives/ownership.rs` ·
+`crates/mt-interp/src/local_grants.rs` · `corpus/Kernel-Ownership`
+
 Authority is a function of (current logical process, storage tag, operation), never of the
 reference. Every object carries its subdivision's tag in H1 from allocation; the authority tables
 map tags to regions, grants and leases, and one access barrier per logical location checks each

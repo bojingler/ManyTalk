@@ -71,6 +71,9 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   begins with `>>`)
 - `tools/cli_doc_check.py` (`docs/cli.md` names every command, option, environment variable and
   feature of the `manytalk` command line, and none it no longer has)
+- `tools/architecture_check.py` (every tracked file is in a part of `docs/architecture/` or in
+  the index's exemptions, every entry names a file, and each commit since `origin/main` that
+  changes a part's module changes that part or carries `Architecture: unchanged (reason)`; D194)
 - `web/embed.py --check` (the image's embedded copy of `web/` is current)
 - `python3 -B -m unittest discover -s tools/tests` (the Python tools' tests)
 
@@ -234,4 +237,7 @@ took it, with round L's first library slices and the size audit's fixes):
   asserts in the image that `Object subclasses` is exactly the roots (three on the branch
   TESSERA) and that a class defined at run time under `Object` is refused before effect.
 - Commit messages: imperative subject line, body explaining the why, references to spec sections
-  (`§4.16.3`) and conformance IDs (`F-34.3-017`) where relevant.
+  (`§4.16.3`) and conformance IDs (`F-34.3-017`) where relevant. A commit that changes a module
+  of a part of the architecture (its `**Modules:**` paragraph) changes that part or carries a line
+  `Architecture: unchanged (reason)`, kept on one line — a bug fix's reason says so, and its
+  CHANGELOG entry is its only document (D194; `tools/architecture_check.py`).

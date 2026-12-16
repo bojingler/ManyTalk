@@ -454,6 +454,14 @@ lane_p() {
     step "the command line's page names every command, option, variable and feature (docs/cli.md)"
     python3 -I tools/cli_doc_check.py
 
+    # D194 (slice WS-D4): every tracked file in a part's map or an exemption, every part's entry
+    # naming a file, and each commit since origin/main's merge-base that descends from D194's
+    # commit or was committed after it and changes a part's module changing that part or saying
+    # `Architecture: unchanged (reason)`; the commits are skipped, with the reason printed, where
+    # no such range exists (no origin/main, a shallow checkout).
+    step "the architecture's parts follow the modules (tools/architecture_check.py; D194)"
+    python3 -I tools/architecture_check.py
+
     # ADR-036 A.2 (slice WS-J1a): the JIT's encoder's golden encodings against the system's
     # assembler for arm64, where one is installed (a skip line where none is).
     step "the JIT's golden encodings against the system's assembler (tools/a64_golden_check.py)"

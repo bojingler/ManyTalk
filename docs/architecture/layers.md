@@ -1,5 +1,9 @@
 # 1. Layers
 
+**Modules:** `Cargo.toml` · `crates/manytalk` · `crates/mt-interp` · `crates/mt-jit` ·
+`crates/mt-platform` · `crates/mt-core` · `crates/mt-values` · `crates/mt-net` ·
+`tools/level0_diff.py`
+
 ManyTalk is a stack of Rust crates under the `manytalk` command, its dependencies pointing
 downward, with the kernel written in ManyTalk carried by the image above them. The implementation
 principle is the specification's own foundational principle: ordinary code is logical sequential

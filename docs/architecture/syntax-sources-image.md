@@ -1,5 +1,13 @@
 # 7. Syntax, sources, image, the in-image compiler
 
+**Modules:** `crates/mt-syntax` · `crates/mt-compiler` · `crates/mt-bytecode` ·
+`crates/mt-interp/src/capture.rs` · `crates/mt-interp/src/compiled_code.rs` ·
+`crates/mt-boot/src/image.rs` · `crates/mt-boot/src/declared.rs` · `crates/mt-heap/src/image.rs` ·
+`crates/manytalk/src/packages.rs` · `crates/manytalk/src/convert.rs` ·
+`crates/manytalk/src/lint.rs` · `crates/manytalk/src/fixpoint.rs` ·
+`crates/manytalk/src/project.rs` · `corpus/Kernel-Compiler` · `corpus/Kernel-Shared` ·
+`corpus/System` · `corpus/System/PackageManager.class.st`
+
 ManyTalk's syntax is standard Smalltalk-80/ANSI first (decision D6): every extension is a shortcut
 defined by its desugaring to a standard form. Temporaries are immutable by default, every
 boundary-crossing operation takes its capture and authority plan as a value, class-side state is

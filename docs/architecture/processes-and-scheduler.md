@@ -1,5 +1,16 @@
 # 4. Processes, scheduler, ledger
 
+**Modules:** `crates/mt-process` · `crates/mt-sched` · `crates/mt-ledger` · `crates/mt-facilities` ·
+`crates/mt-conformance` · `crates/mt-net` · `crates/mt-authority/src/watch.rs` ·
+`crates/mt-interp/src/actor*.rs` · `crates/mt-interp/src/executor.rs` ·
+`crates/mt-interp/src/structured.rs` · `crates/mt-interp/src/invocations.rs` ·
+`crates/mt-interp/src/plans.rs` · `crates/mt-interp/src/allocation.rs` ·
+`crates/mt-interp/src/defaults.rs` · `crates/mt-interp/src/retirement.rs` ·
+`crates/mt-interp/src/families.rs` · `crates/mt-process/src/family.rs` ·
+`crates/mt-interp/src/primitives/concurrency.rs` · `crates/mt-interp/src/primitives/processes.rs` ·
+`corpus/Kernel-Processes` · `corpus/Kernel-Concurrency` · `corpus/Kernel-Actors` ·
+`corpus/Kernel-Structured` · `corpus/Kernel-Transfer` · `corpus/System/RuntimeDiagnostics.class.st`
+
 A `Process` is a logical process with a heap-allocated continuation; workers run processes in
 quanta, stop at safepoints for collections and quiescence, and hand processes over only through
 synchronizing hand-overs. One shared heap with a stop-the-world, parallel, moving collector serves
