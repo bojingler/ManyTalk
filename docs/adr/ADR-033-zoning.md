@@ -5567,3 +5567,12 @@ words one at a time.
   barrier verifier's check and snapshot (B.8, about 5 %, not this slice's). The first could run as
   a phase of the compaction's job; the second over the semispace's chunks (the region's objects
   are found only by walking them); neither is done here.
+
+## Note (ADR-037 A.4, C.3; slice WS-Y3, 2026-12-16): space 3 carries objects
+
+A.2's space 3 holds ADR-037's local chunks from slice WS-Y3 on, reserved under `--low-latency`
+alone (an empty space otherwise): the heap's `locate` admits four spaces (`HEAP_SPAN`) where it
+admitted three — in the off form a different span check of the same instruction count —, and B's
+post-write half tests (ii) in the on twin's form: the holder's granule's owner entry against the
+running domain, the store inline when they agree. G.2's region keeps its space; the region's
+re-form is not taken under the switch (ADR-034's note of WS-Y3).

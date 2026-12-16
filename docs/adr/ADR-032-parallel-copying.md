@@ -4246,3 +4246,14 @@ apart, `--gc-idle 500:half:100:10` (the backstop at 10 s). It came due once, its
 reading 11.3 s of quiet while the gap's read 0.52 s (the 1 s wakes; the review's S1), and
 compacted the 134 million words in 91.6 ms (44 predicted, the copy's rate), no process waiting;
 it did not come again, the idle semispace given back and no collection touching it after.
+
+## Note (ADR-037 E.3 (a), slice WS-Y3, 2026-12-16): the copy takes space 3
+
+Under `--low-latency` every collection copies (A to C) and takes ADR-037's space 3 with it: the
+copy treats the space as one more from-space (`gc::source` names an object's space, and a local
+object is never labelled — the copy's forwarding word is its own), the ephemerons' deferral keys
+a local key apart (`LOCAL_KEY`), and the leader empties the space, its tables and its pool before
+it releases the round (`SharedHeap::local_after_stop`). The tail budget and Windows' commit bound
+count space 3's carved words. The words a domain escapes lower the threshold at the escape
+(ADR-037's build notes 3), and a domain that finds space 3 carved out asks a global stop. E.10's
+idle trigger counts global words as before; the local spaces' words are not in its measure.

@@ -309,6 +309,16 @@ impl Default for LocalConfig {
 }
 
 impl LocalConfig {
+    /// The settings a heap made on this thread under `--low-latency` takes: those of the
+    /// innermost [`with_local_config`] around its making, else [`from_env`](Self::from_env)'s
+    /// (the defaults where a variable is malformed). Not a field of `HeapConfig`, which the
+    /// shared heap holds, so that the heap's layout stays the one before the switch (F.3).
+    pub(crate) fn for_new_heap() -> LocalConfig {
+        SCOPED
+            .with(Cell::get)
+            .unwrap_or_else(|| LocalConfig::from_env().unwrap_or_default())
+    }
+
     /// The default settings with the checking settings read from the environment
     /// (`MANYTALK_LOCAL_STRESS`, `MANYTALK_LOCAL_POISON`, `MANYTALK_LOCAL_VERIFY`,
     /// `MANYTALK_LOCAL_FOOTPRINT`): what `manytalk`'s sessions start from. A malformed value is
@@ -329,6 +339,44 @@ impl LocalConfig {
         config.verify = std::env::var_os("MANYTALK_LOCAL_VERIFY").is_some_and(|v| v != "0");
         Ok(config)
     }
+}
+
+thread_local! {
+    /// The settings [`with_local_config`] gives the heaps made inside it on this thread.
+    static SCOPED: Cell<Option<LocalConfig>> = const { Cell::new(None) };
+}
+
+/// Runs `make` with `config` the local space's settings of every heap it makes on this thread
+/// under `--low-latency` (ADR-037 A.2, D.3, H; slice WS-Y3): the session's budget
+/// (`--gc-local-budget`, D193 (1)), the footprint bound's knob and the checking settings.
+pub fn with_local_config<R>(config: LocalConfig, make: impl FnOnce() -> R) -> R {
+    let outer = SCOPED.with(|c| c.replace(Some(config)));
+    let made = make();
+    SCOPED.with(|c| c.set(outer));
+    made
+}
+
+/// Why a request under `--low-latency` went global (ADR-037 E.2's table of the words each rule
+/// leaves global; the brief's merge gate 7), in `GLOBAL_REASONS`' order.
+pub const GLOBAL_REASONS: [&str; 9] = [
+    "attempt",
+    "execution",
+    "tag",
+    "detached",
+    "blocked",
+    "format",
+    "class",
+    "size",
+    "full",
+];
+
+/// The words each reason left global in this process, `MANYTALK_LOCAL_REPORT`'s `global_*`.
+static GLOBAL_WORDS: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
+
+/// Counts `request`'s words as left global for the reason `GLOBAL_REASONS[reason]`.
+pub fn note_global(reason: usize, request: &crate::AllocRequest) {
+    let words = header_words(request.len) + body_words(request.format, request.len);
+    GLOBAL_WORDS[reason.min(8)].fetch_add(words as u64, Ordering::Relaxed);
 }
 
 /// The out-of-line path's entries in this process (ADR-037 C.3), counted on the cold path alone:
@@ -436,6 +484,17 @@ pub struct LocalCounters {
 static TOTALS: std::sync::LazyLock<Mutex<LocalCounters>> =
     std::sync::LazyLock::new(|| Mutex::new(LocalCounters::default()));
 
+/// The heaps under `--low-latency` this process made, which the report reads where they are still
+/// alive as the command returns (a served image's process exits with its heap).
+static LIVE: Mutex<Vec<std::sync::Weak<SharedHeap>>> = Mutex::new(Vec::new());
+
+/// Registers `heap` for the report (`SharedHeap::try_new` under `--low-latency`).
+pub(crate) fn register_live(heap: &std::sync::Arc<SharedHeap>) {
+    let mut live = lock(&LIVE);
+    live.retain(|w| w.strong_count() > 0);
+    live.push(std::sync::Arc::downgrade(heap));
+}
+
 impl Drop for LocalSpace {
     fn drop(&mut self) {
         let mine = self.stats.snapshot();
@@ -526,10 +585,19 @@ pub fn report_from_env(label: &str) {
     let Some(target) = std::env::var_os("MANYTALK_LOCAL_REPORT") else {
         return;
     };
-    let totals = lock(&TOTALS).clone();
+    let mut totals = lock(&TOTALS).clone();
+    for heap in lock(&LIVE).iter().filter_map(std::sync::Weak::upgrade) {
+        let mine = heap.local_counters();
+        totals.engaged = true;
+        totals.budget_words = mine.budget_words;
+        totals.add(&mine);
+    }
     let mut text = format!("local: {label}:");
     for (key, value) in totals.pairs() {
         text.push_str(&format!(" {key}={value}"));
+    }
+    for (name, words) in GLOBAL_REASONS.iter().zip(&GLOBAL_WORDS) {
+        text.push_str(&format!(" global_{name}={}", words.load(Ordering::Relaxed)));
     }
     text.push('\n');
     let target = target.to_string_lossy();

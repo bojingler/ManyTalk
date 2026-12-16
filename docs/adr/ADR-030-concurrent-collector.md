@@ -1493,3 +1493,12 @@ engaged twin rather than a column (ADR-037 F.3, as built); the runtime paths and
 primitives test the heap's switch as J.4 recommends. The listing of the off twin's `step`, `exec`
 and `send_at` against main's is ADR-037 F.3's; the five placements' reading comes at the end of
 the build. The record stays parked (D84, D93).
+
+## Note (ADR-037, slice WS-Y3, 2026-12-16): D's level one and L.3's poisoning, as built for M3
+
+ADR-037 builds D's level one as a fourth space of process-local chunks (D.1's sites and WS-Y1's
+safe rows allocate there under B.1's conditions; D.2's freeze column read around each row), and
+L.3's poisoning as `MANYTALK_LOCAL_POISON`: the words a local collection recycles are written with
+a poison word instead of a filler header, with the I1 checker and the hole check at every local
+collection and every domain's end (`MANYTALK_LOCAL_VERIFY`) and the local GC stress
+(`MANYTALK_LOCAL_STRESS`). The record stays parked (D84, D93).

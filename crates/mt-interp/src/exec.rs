@@ -130,6 +130,11 @@ pub(crate) fn step<M: Mode>(
         return Step::Error(VmError::NotRunnable);
     };
     if let FrameKind::Native(kind) = process.frames[fi].kind {
+        // ADR-037 B.2 (slice WS-Y3): the on twin's native steps freeze first (`local_route`);
+        // every other mode's call is the one before the switch.
+        if M::LOW_LATENCY {
+            return interp.step_native_low_latency(heap, process, fi, kind);
+        }
         return interp.step_native::<M>(heap, process, fi, kind);
     }
     let (bytecodes, pc) = (process.frames[fi].bytecodes, process.frames[fi].pc as usize);

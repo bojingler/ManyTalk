@@ -274,14 +274,6 @@ impl CharPositions {
     /// characters cost little to reach, and the ways stay with the long ones.
     const RECORD_FROM: usize = 32;
 
-    /// The Strings the ways name, as keys (ADR-037's retention check; slice WS-Y3).
-    pub(crate) fn keys(&self) -> impl Iterator<Item = Oop> + '_ {
-        self.ways
-            .iter()
-            .map(|w| w.string)
-            .filter(|o| *o != Oop::NULL)
-    }
-
     /// Forgets every position at space 3's new recycling count `epoch`, counting RV-Y1's case —
     /// a way that names `string` with its byte count `len`, which the String recycled at its
     /// address would have hit — in [`char_positions_stale`].

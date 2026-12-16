@@ -521,8 +521,8 @@ pub(crate) fn key_state(from: View<'_>, local: Option<View<'_>>, key: Oop) -> Ke
 /// tagged, so that the deferral's index reads the key's words where they lie.
 pub(crate) const LOCAL_KEY: usize = 1 << 63;
 
-/// The from-space a copied reference `w` lies in, its word index there, and whether that is space
-/// 3 (ADR-037 E.3 (a): every global stop takes the local spaces, its copy treating space 3, `local`,
+/// The from-space a copied reference `w` lies in, its word index there, and whether that is space 3
+/// (ADR-037 E.3 (a): every global stop takes the local spaces, its copy treating space 3, `local`,
 /// as one more from-space; slice WS-Y3). `w` is a reference outside the frozen region. Without
 /// `local` — a heap without `--low-latency` — the from-space alone, as before.
 #[inline(always)]

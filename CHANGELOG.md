@@ -9,6 +9,35 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **The process-local young space under `--low-latency`** (slice WS-Y3, ADR-037's second build
+  slice under D193 and D195; ADR-037 A to H; `docs/cli.md`, "The process-local young space").
+  With the switch each process allocates its short-lived objects — closures, contexts, arrays,
+  number boxes, what `basicNew` and the audited primitives make, up to 8 KiB each — in a local
+  space of its own (space 3, `base + 3·SPACE_STRIDE`), outside transactions' attempts; an object
+  that would become reachable from another process escapes in place, at the store that would
+  publish it or where the runtime hands it over (the boundary engine, an actor's message, a new
+  process's roots, a settled value, `objectId`). After `--gc-local-budget` words (1 MiB by
+  default, `MANYTALK_GC_LOCAL_BUDGET`) a process collects its own space without stopping the
+  others, recycling lines in place; survivors past four budgets, or chunks past eight, freeze it
+  global in place, and so does an unaudited primitive, a native step and every way into an
+  attempt (the review RV-Y2's four conditions). Every collection of the heap takes the local
+  spaces with it (every collection copies under the switch; `--gc-compact always` is refused with
+  it). `RuntimeDiagnostics collectLocalGarbage` collects the sender's space on request (D193 (3)),
+  `RuntimeDiagnostics localSpace` answers the counters, the footprint bound's freezes apart
+  (D193 (6)). The reference executor's local collections fall at exact counts, run after run.
+  The JIT's code under the switch locates the local space and tests C.3's (ii) inline on arm64.
+  Without the switch nothing changes: the off twins' `step` and `send_at` keep main's
+  instructions at both layouts, the hot store primitives but for the heap's span check (three
+  spaces to four, the same instruction count), and the JIT emits what it emitted. Checks:
+  `MANYTALK_LOCAL_VERIFY` (I1 over the Rust holders outside a local collection's roots, the
+  escaped objects' referents, the hole check), `MANYTALK_LOCAL_STRESS`, `MANYTALK_LOCAL_POISON`,
+  `MANYTALK_LOCAL_RETAIN` (a safe row's calls), the test build `heap-verify`'s assertion that
+  no `Unengaged` store stores a local object; `scripts/check.sh` runs its three `--low-latency`
+  legs with the checks on and reads their counts. Untimed, as built: the suite's threshold stops
+  rise from 67 to 97 under the switch where the prototype's fell to 5 — the freezes before
+  unaudited primitives escape 40 % of the local words (ADR-037's notes of WS-Y3 name the levers;
+  the timed readings are WS-Y4's).
+
 - **`--low-latency`: the process-local young space's switch, and its store test in every
   executor** (slice WS-Y2, the first of ADR-037's build under the administrator's decision D195;
   ADR-037 C.3, F.3; `docs/cli.md`, "The process-local young space"). `run`, `test`, `serve`,

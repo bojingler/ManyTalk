@@ -116,20 +116,21 @@ time, escapes, freezes by cause, chunks, stops), `RuntimeDiagnostics localSpace`
 `RuntimeDiagnostics collectLocalGarbage` runs the sender's local collection (D193 (3)).
 
 **The interpreter's side** (`mt_interp::local_route`). `Interpreter::alloc` routes under the switch
-(one test of it; the mode's paths allocate through `alloc_as::<Mode::Store>`, the off twins' and
-the attempts' form global with no test, the on twin's local with none) by ADR-037 B.1 — outside an attempt (the process's open attempt read, not the frame's mode, C.6),
-no lease, region or chain, not a weak format, `Ephemeron`, a Symbol or code, the process's own
-tag — and runs a local collection when the domain's words since the last pass the budget (or the
-stress count, `MANYTALK_LOCAL_STRESS`), its roots D.2's: the process, the interpreter's scratch,
-pinned and parked. A row's `EscapeClass` decides around its call (B.2): `EscapeArgs` escapes the
-receiver's and arguments' closures first, `Freeze` freezes by marking and blocks local allocation
-while it runs, as a native step does. Every way into an attempt freezes first (`run_in_attempt`,
-the `InAttempt` step and `run_low_latency`'s quantum that opened one; RV-Y2's (a)). The crossings
-escape: the boundary engine's validations (C.4: a reference-free root in O(1)), the ledger's
-accepted messages and records, a spawned process's roots, a settled process's value, `objectId`.
-Under `MANYTALK_LOCAL_VERIFY` each local collection first checks I1 over the holders outside its
-roots (the world, the authority tables, the ledger, the scheduler) and the escaped objects'
-referents; `MANYTALK_LOCAL_RETAIN` checks every safe row's call (B.2's retention); the test build
+(one test of it; the mode's paths allocate through `alloc_as::<Mode::Store>`, the off twins' and the
+attempts' form global with no test, the on twin's local with none) by ADR-037 B.1 — outside an
+attempt (the process's open attempt read, not the frame's mode, C.6), no lease, region or chain, not
+a weak format, `Ephemeron`, a Symbol or code, the process's own tag — and runs a local collection
+when the domain's words since the last pass the budget (or the stress count,
+`MANYTALK_LOCAL_STRESS`), its roots D.2's: the process, the interpreter's scratch, pinned and
+parked. A row's `EscapeClass` decides around its call (B.2): `EscapeArgs` escapes the receiver's and
+arguments' closures first, `Freeze` freezes by marking and blocks local allocation while it runs, as
+a native step does. Every way into an attempt freezes first (`run_in_attempt`, the `InAttempt` step
+and `run_low_latency`'s quantum that opened one; RV-Y2's (a)). The crossings escape: the boundary
+engine's validations (C.4: a reference-free root in O(1)), the ledger's accepted messages and
+records, a spawned process's roots, a settled process's value, `objectId`. Under
+`MANYTALK_LOCAL_VERIFY` each local collection first checks I1 over the holders outside its roots
+(the world, the authority tables, the ledger, the scheduler) and the escaped objects' referents;
+`MANYTALK_LOCAL_RETAIN=N` checks every N-th safe row's call (B.2's retention); the test build
 `heap-verify` asserts every `Unengaged` store's value is no plain local object (RV-Y2's (d)).
 Compiled code under the switch locates space 3 (a span of four spaces) and, on arm64, tests (ii)
 inline from the context's owner table and running domain.

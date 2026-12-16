@@ -232,7 +232,8 @@ pub use local::{
     FOOTPRINT_BUDGETS, FreezeCause, GRANULE_SHIFT, GRANULE_WORDS, LINE_WORDS, LOCAL_SPACE,
     LocalCollection, LocalConfig, LocalCounters, LocalForm, LocalRefused, LocalRoots,
     MAX_LOCAL_WORDS, MIN_BUDGET_WORDS, OWNER_DOMAIN, OWNER_FROZEN, OWNER_LX, POISON, StoreForm,
-    Unengaged, local_slow_paths, report_from_env as local_report_from_env,
+    Unengaged, local_slow_paths, note_global as local_note_global,
+    report_from_env as local_report_from_env, with_local_config,
 };
 pub use roots::{
     RecordDifference, RootRecord, TEST_BUILD, VisitRecords, VisitsDiffer, check_visits,
@@ -613,10 +614,6 @@ pub struct HeapConfig {
     /// WS-Y2 it engaged the store's predicate alone; since slice WS-Y3 it reserves space 3 and
     /// the processes of the on twin allocate there (ADR-037 A.4, B.1).
     pub low_latency: bool,
-    /// The local space's settings (ADR-037 A.2, D.3, H; slice WS-Y3): the budget
-    /// (`--gc-local-budget`, D193 (1)), the footprint bound's knob and the checking settings;
-    /// read only where [`low_latency`](Self::low_latency) is set.
-    pub local: LocalConfig,
 }
 
 impl HeapConfig {
@@ -775,7 +772,6 @@ impl Default for HeapConfig {
             frozen: false,
             region_words: 0,
             low_latency: false,
-            local: LocalConfig::default(),
         }
     }
 }
@@ -1140,13 +1136,14 @@ impl SharedHeap {
         // ADR-037 A.4 (slice WS-Y3): space 3 reserved under `--low-latency` alone, sized by domains
         // and budget (build notes 1), with its tables; an empty fourth space otherwise.
         let (fourth, local) = if config.low_latency {
-            let reserve = local::LocalSpace::reserve_words(&config.local);
+            let settings = local::LocalConfig::for_new_heap();
+            let reserve = local::LocalSpace::reserve_words(&settings);
             let refused = ReservationRefused {
                 bytes: (reserve as u64).saturating_mul(8),
             };
             (
                 Space::try_new(config.base + 3 * SPACE_STRIDE, reserve).ok_or(refused)?,
-                local::LocalSpace::with_tables(config.local, reserve).ok_or(refused)?,
+                local::LocalSpace::with_tables(settings, reserve).ok_or(refused)?,
             )
         } else {
             (
@@ -1230,7 +1227,12 @@ impl SharedHeap {
         if config.copy_threads_at_live_words == 0 {
             heap.ensure_copy_threads(0);
         }
-        Ok(Arc::new(heap))
+        let heap = Arc::new(heap);
+        // ADR-037 (slice WS-Y3): `MANYTALK_LOCAL_REPORT` reads the heaps still alive too.
+        if heap.config.low_latency {
+            local::register_live(&heap);
+        }
+        Ok(heap)
     }
 
     /// Touches every lock once so that its lazy initialisation never happens inside a

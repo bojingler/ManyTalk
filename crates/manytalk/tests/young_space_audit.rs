@@ -439,6 +439,73 @@ fn a_safe_rows_calls_keep_nothing_past_the_call() {
     );
 }
 
+/// The safe rows' probes under `--low-latency` with every check of the local space on (slice
+/// WS-Y3; the brief's merge gates 2 and 3): local GC stress at every 7th local allocation,
+/// poisoned lines, I1 over the Rust holders outside a local collection's roots and the hole check
+/// at every local collection and domain end (`MANYTALK_LOCAL_VERIFY`), and the retention check
+/// around every safe row's call (`MANYTALK_LOCAL_RETAIN=1`: no holder outside D.2's roots names
+/// anew its receiver, an argument or an object the call allocated locally). The probes run as
+/// above; the local space's counters (`MANYTALK_LOCAL_REPORT`) show objects allocated locally and
+/// no violation.
+#[test]
+fn the_safe_rows_probes_keep_the_local_space_s_invariants() {
+    let Some(image) = kernel() else {
+        return;
+    };
+    let mut doit = format!(
+        "| log actor fut task binding long bytes block ref keep probes | {} \
+         keep := OrderedCollection new. probes := Array new: {}. ",
+        prelude(),
+        SAFE_PROBES.len()
+    );
+    for (k, (_, probe)) in SAFE_PROBES.iter().enumerate() {
+        doit.push_str(&format!("probes at: {} put: [ :i | {probe} ]. ", k + 1));
+    }
+    doit.push_str("probes do: [ :p | 1 to: 100 do: [ :i | p value: i ] ]. #done");
+    let report = image.with_file_name("probes-local.report");
+    let _ = std::fs::remove_file(&report);
+    let out = common::manytalk_command()
+        .args([
+            "run",
+            "--image",
+            image.to_str().unwrap(),
+            "--low-latency",
+            "--eval",
+            &doit,
+        ])
+        .env_remove("MANYTALK_GC_STRESS")
+        .env("MANYTALK_LOCAL_STRESS", "7")
+        .env("MANYTALK_LOCAL_POISON", "1")
+        .env("MANYTALK_LOCAL_VERIFY", "1")
+        .env("MANYTALK_LOCAL_RETAIN", "1")
+        .env("MANYTALK_LOCAL_REPORT", &report)
+        .output()
+        .expect("the manytalk binary runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("#done"),
+        "the probes ran to their end: {}{stderr}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        !stderr.contains("I1 violation"),
+        "the checks found no violation: {stderr}"
+    );
+    let counts = std::fs::read_to_string(&report).expect("the local space's counters");
+    let count = |key: &str| -> u64 {
+        counts
+            .split_whitespace()
+            .find_map(|word| word.strip_prefix(&format!("{key}=")))
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("{key} in {counts}"))
+    };
+    assert_eq!(count("violations"), 0, "{counts}");
+    assert!(
+        count("objects") > 1000 && count("collections") > 100,
+        "the probes allocated locally and collected: {counts}"
+    );
+}
+
 #[test]
 fn an_escape_args_rows_argument_reaches_another_domain_as_itself() {
     assert_eq!(

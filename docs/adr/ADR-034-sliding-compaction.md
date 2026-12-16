@@ -3932,3 +3932,11 @@ read past it before. The slice's review added the test of that order over two pa
 (`of_two_bad_references_in_two_parts_the_verifier_names_the_lower`: a bad reference in an object of
 the first part and one in the last, the lower named) and of the aggregation itself
 (`counted_in_order`); the timed readings of the verifying forms are RESULTS.md's "WS-K87".
+
+## Note (ADR-037 H, slice WS-Y3, 2026-12-16): no compaction under `--low-latency`
+
+Under `--low-latency` every collection copies: the heap's compaction setting is `never` for the
+session, `--gc-compact always` is refused with the switch, `RuntimeDiagnostics
+compactionSetting:` answers its refusal (`SettingRefused::LowLatency`), and the slide oracle and
+the frozen region's re-form are not taken (`collectCodeGarbage` collects without re-forming).
+Compaction with space 3 (ADR-037 H) is slice WS-Y4's.

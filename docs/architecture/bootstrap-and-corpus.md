@@ -123,8 +123,10 @@ index moves.
   (`crates/manytalk/tests/young_space_audit.rs`: the table against the
   registry, each safe row's probe reaching its function and leaving no live word after its calls,
   `stdioReadLine` reached through `manytalk mcp`'s line channel, each escapeArgs row's argument
-  reaching another domain as itself; `objects.rs`' unit test: every reader of `behaviorReadOf` a
-  safe row).
+  reaching another domain as itself, and since WS-Y3 the probes under `--low-latency` with the
+  local space's checks on, the retention check around every safe row's call among them — the
+  worker's String positions left out of its reading, their epoch being `stringAt`'s fix;
+  `objects.rs`' unit test: every reader of `behaviorReadOf` a safe row).
 - **The on twin's table** (ADR-037 F.3, ADR-030 J.4 (a); slice WS-Y2, D195 (3)). The registry
   (`PrimitiveRegistry`) holds a second table of the same length after the rows, for `Plain`'s twin
   under `--low-latency`: each row the first table's, but where `LOW_LATENCY_FUNS` gives the

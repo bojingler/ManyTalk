@@ -1020,9 +1020,7 @@ impl RuntimeOptions {
             frozen: self.gc_frozen_code(),
             // ADR-037 F.3 (slice WS-Y2): `--low-latency`, which the heap holds for every executor.
             low_latency: self.low_latency,
-            // ADR-037 A.2, H (slice WS-Y3): the local space's budget and its checking settings;
-            // every collection copies under the switch, so the bounds are `never`'s.
-            local: self.local_config(),
+            // ADR-037 H (slice WS-Y3): every collection copies under the switch.
             compaction: if self.low_latency {
                 mt_heap::Compaction::Never
             } else {
@@ -1506,7 +1504,11 @@ fn open_heap(
             copy_break_even_words: setting.break_even_words,
             ..config
         };
-        setting.pool.lend(|| open_image_with(image, config))
+        // ADR-037 A.2, H (slice WS-Y3): the local space's budget and its checking settings, for
+        // the heap the load makes on this thread.
+        mt_heap::with_local_config(options.local_config(), || {
+            setting.pool.lend(|| open_image_with(image, config))
+        })
     };
     if options.heap_limit_words.is_some() || options.heap_fixed_words.is_some() {
         return open(options.heap_config());

@@ -20,20 +20,57 @@ use crate::{Interpreter, VmError};
 /// roots named before the call.
 pub(crate) struct Retention {
     row: &'static str,
-    kept: Vec<Oop>,
+    pid: u64,
     before: std::collections::HashSet<u64>,
 }
 
-/// Whether the retention check runs (`MANYTALK_LOCAL_RETAIN=1`; the stress runs and the audit's
-/// probes), read once a process.
-fn retention_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("MANYTALK_LOCAL_RETAIN").is_some_and(|v| v != "0"))
+/// Whether the retention check runs at this safe row's call (`MANYTALK_LOCAL_RETAIN=N`: every
+/// N-th call of a worker, `1` every call — the audit's probes —, a larger N for the whole suite,
+/// whose every call would trace every holder twice), the setting read once a process.
+fn retention_due() -> bool {
+    static EVERY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    thread_local! {
+        static CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+    let every = *EVERY.get_or_init(|| {
+        std::env::var("MANYTALK_LOCAL_RETAIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    });
+    every > 0
+        && CALLS.with(|c| {
+            let n = c.get() + 1;
+            c.set(n);
+            n % every == 0
+        })
 }
 
 /// The interpreter's side of the local space: the route, the collections, the freezes, the
 /// escapes and the checks (`RuntimeDiagnostics localSpace` reads the heap's own counters).
 impl Interpreter {
+    /// The on twin's native step (ADR-037 B.2; WS-Y1's audit): a native frame's step is a
+    /// `Freeze` row's, but `BuildDictionary`'s, which the audit read with its row — the domain
+    /// frozen by marking first and the route global while the step runs. Out of line, so that
+    /// `step_native` stays the function it was in every other mode.
+    #[inline(never)]
+    pub(crate) fn step_native_low_latency(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        kind: mt_process::NativeKind,
+    ) -> crate::Step {
+        type On = crate::transactions::PlainLowLatency;
+        if matches!(kind, mt_process::NativeKind::BuildDictionary { .. }) || heap.local_blocked() {
+            return self.step_native::<On>(heap, process, index, kind);
+        }
+        self.local_freeze_for(heap, process, mt_heap::FreezeCause::Native);
+        let step = self.step_native::<On>(heap, process, index, kind);
+        heap.local_unblock();
+        step
+    }
+
     /// The retention check's snapshot before a safe row's call (merge gate 3): under
     /// `MANYTALK_LOCAL_RETAIN=1` and the on twin alone, every oop the Rust holders outside D.2's
     /// roots name — the shared world, the authority tables, the ledger, the scheduler, and this
@@ -47,28 +84,32 @@ impl Interpreter {
         base: usize,
         arity: usize,
     ) -> Option<Box<Retention>> {
-        if !retention_on()
-            || entry.escape != crate::primitives::EscapeClass::Safe
+        if entry.escape != crate::primitives::EscapeClass::Safe
             || !heap.low_latency()
+            || !retention_due()
         {
             return None;
         }
-        let kept = process.stack[base.saturating_sub(1)..base + arity].to_vec();
+        let _ = (base, arity);
         Some(Box::new(Retention {
             row: entry.name,
-            kept,
+            pid: process.pid,
             before: self.local_holder_oops(),
         }))
     }
 
-    /// The retention check after the call: no holder names anew the receiver, an argument or a
-    /// plain local object (an object the call allocated in its domain); each finding a violation.
+    /// The retention check after the call: no holder names anew a plain local object of the
+    /// caller's domain — the receiver, an argument, an object the call allocated; each finding a
+    /// violation.
     #[allow(clippy::boxed_local)] // boxed in `send_at`, so that its frame keeps its size
     pub(crate) fn local_retention_after(&mut self, heap: &Heap, retention: Box<Retention>) {
         let after = self.local_holder_oops();
         for raw in after.difference(&retention.before) {
             let o = Oop::from_raw(*raw);
-            if heap.is_plain_local(o) || retention.kept.contains(&o) && o.is_reference() {
+            // A plain local object of the caller's domain — its receiver, an argument or what
+            // the call allocated: what no holder outside D.2's roots may name. Another domain's
+            // objects come and go with the other workers' processes, which the scheduler holds.
+            if heap.is_plain_local_of(retention.pid, o) {
                 heap.local_violation(&format!(
                     "retention: the safe row {} left {o:?} in a Rust holder outside D.2's roots",
                     retention.row
@@ -77,7 +118,10 @@ impl Interpreter {
         }
     }
 
-    /// Every oop the Rust holders outside D.2's roots name (the retention check's reading).
+    /// Every oop the Rust holders outside D.2's roots name (the retention check's reading). The
+    /// worker's String positions are not read: they keep an address as a key, which space 3's
+    /// recycling count qualifies at every lookup (B.2's `stringAt`, safe on that fix; RV-Y1's
+    /// case is its own test).
     fn local_holder_oops(&mut self) -> std::collections::HashSet<u64> {
         let mut oops = std::collections::HashSet::new();
         let mut add = |o: &mut Oop| {
@@ -87,7 +131,6 @@ impl Interpreter {
         self.authority.trace_roots(Visit::Read, &mut add);
         crate::actors::trace_ledger(&self.ledger, &mut add);
         self.sched.trace_roots(Visit::Read, &mut add);
-        oops.extend(self.char_positions.keys().map(Oop::raw));
         oops.extend(self.code_places.keys().map(Oop::raw));
         oops
     }
@@ -103,27 +146,31 @@ impl Interpreter {
         process: &mut Process,
         request: AllocRequest,
     ) -> Result<Oop, VmError> {
-        if self.local_route(heap, process, &request) {
-            if heap.local_due() {
-                self.local_collect(heap, process, None);
-            }
-            match heap.alloc_local(request) {
-                Ok(oop) => return Ok(oop),
-                Err(LocalRefused::Full) => {
-                    {
-                        let mut roots: [&mut dyn Roots; 2] = [process, self];
-                        heap.collect(&mut roots);
-                    }
-                    if self.local_route(heap, process, &request)
-                        && let Ok(oop) = heap.alloc_local(request)
-                    {
-                        return Ok(oop);
-                    }
+        match self.local_route(heap, process, &request) {
+            Ok(()) => {
+                if heap.local_due() {
+                    self.local_collect(heap, process, None);
                 }
-                Err(LocalRefused::Global) => {}
+                match heap.alloc_local(request) {
+                    Ok(oop) => return Ok(oop),
+                    Err(LocalRefused::Full) => {
+                        {
+                            let mut roots: [&mut dyn Roots; 2] = [process, self];
+                            heap.collect(&mut roots);
+                        }
+                        if self.local_route(heap, process, &request).is_ok()
+                            && let Ok(oop) = heap.alloc_local(request)
+                        {
+                            return Ok(oop);
+                        }
+                        mt_heap::local_note_global(8, &request);
+                    }
+                    Err(LocalRefused::Global) => mt_heap::local_note_global(7, &request),
+                }
             }
+            Err(reason) => mt_heap::local_note_global(reason, &request),
         }
-        self.alloc_global(heap, process, request)
+        self.alloc_unengaged(heap, process, request)
     }
 
     /// B.1's route, every condition on the request (B.1 as WS-Y1 amended it): the domain's own
@@ -134,20 +181,31 @@ impl Interpreter {
     /// fresh subdivision; a frame's `Context` under the runtime tag), no lease or region selected,
     /// outside a `Freeze` row or a native step, not a weak format, an `Ephemeron`, a Symbol, code
     /// or a safe callable (B.3). The size cut (8 KiB) is the heap's.
-    fn local_route(&self, heap: &Heap, process: &Process, request: &AllocRequest) -> bool {
-        if request.outside_attempt
-            || process.txn.is_some()
-            || process.attempt.is_some()
-            || process.kind.is_shell()
-            || process.level0_chain_open()
-            || process.invocation.is_some()
-            || !process.authority.alloc_stack.is_empty()
-            || matches!(request.format, Format::Weak | Format::Ephemeron)
-        {
-            return false;
+    /// A refusal names its reason, an index into `mt_heap::GLOBAL_REASONS` (the words each rule
+    /// leaves global, counted for `MANYTALK_LOCAL_REPORT`).
+    fn local_route(
+        &self,
+        heap: &Heap,
+        process: &Process,
+        request: &AllocRequest,
+    ) -> Result<(), usize> {
+        if request.outside_attempt || process.txn.is_some() || process.attempt.is_some() {
+            return Err(0);
         }
-        if heap.local_attached() != Some(process.pid) || heap.local_blocked() {
-            return false;
+        if process.kind.is_shell() || process.level0_chain_open() || process.invocation.is_some() {
+            return Err(1);
+        }
+        if !process.authority.alloc_stack.is_empty() {
+            return Err(2);
+        }
+        if heap.local_attached() != Some(process.pid) {
+            return Err(3);
+        }
+        if heap.local_blocked() {
+            return Err(4);
+        }
+        if matches!(request.format, Format::Weak | Format::Ephemeron) {
+            return Err(5);
         }
         let class = Some(request.class);
         if [
@@ -159,16 +217,22 @@ impl Interpreter {
         .into_iter()
         .any(|k| self.well_known_class(k) == class)
         {
-            return false;
+            return Err(6);
         }
         let own = match process.authority.default {
             Some(mt_authority::DefaultLease { sub: Some(sub), .. }) => request.tag == sub.tag(),
             Some(_) => false,
             None => process.authority.has_home() && process.authority.home_tag() == request.tag,
         };
-        own || (request.tag == Tag::RUNTIME
-            && request.runtime
-            && self.well_known_class(wk::CONTEXT) == class)
+        if own
+            || (request.tag == Tag::RUNTIME
+                && request.runtime
+                && self.well_known_class(wk::CONTEXT) == class)
+        {
+            Ok(())
+        } else {
+            Err(2)
+        }
     }
 
     /// A local collection of the attached domain (D.2), `escape` making it a freeze by marking

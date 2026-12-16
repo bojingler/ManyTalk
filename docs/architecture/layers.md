@@ -144,16 +144,17 @@ executor, and costs nothing where it is off
   (`run_low_latency`, out of line), interpreted or through `run_jit::<PlainLowLatency>`, and so do
   `Interpreter::step` and `Interpreter::send`. `send_at::<M>` reads the registry's on twin's table
   under the twin (`Mode::LOW_LATENCY`), whose hot store primitives are their `PlainLowLatency`
-  instantiations (`LOW_LATENCY_FUNS`). The bytecodes' stores and the interpreter's own on
-  their behalf — a materialised frame's temporaries, a new closure's slots, a `Context`
-  materialised, `doesNotUnderstand:`'s `Message` — go through the `_as::<M::Store>` forms of the
-  barrier's and the runtime's stores, and since WS-Y3 its own allocations on those paths (a
-  closure, a context, a builder's grown buffer) through `alloc_as::<M::Store>`: global with no
-  test in the off twins and attempts, the local route with none in the on twin. `InAttempt` has no twin: every way into an attempt freezes
-  the domain first and an attempt's objects are allocated global (WS-Y3; RV-Y2's (a), (b)), so
-  that no plain local object exists while it runs; Level 0's modes have none, since the switch is
-  refused with `--level0` (the command line, and the public `Interpreter::step` and `send`'s
-  assertions besides `run_level0`'s). A return's `pc` store, an immediate, never tests (C.5).
+  instantiations (`LOW_LATENCY_FUNS`). The bytecodes' stores and the interpreter's own on their
+  behalf — a materialised frame's temporaries, a new closure's slots, a `Context` materialised,
+  `doesNotUnderstand:`'s `Message` — go through the `_as::<M::Store>` forms of the barrier's and the
+  runtime's stores, and since WS-Y3 its own allocations on those paths (a closure, a context, a
+  builder's grown buffer) through `alloc_as::<M::Store>`: global with no test in the off twins and
+  attempts, the local route with none in the on twin. `InAttempt` has no twin: every way into an
+  attempt freezes the domain first and an attempt's objects are allocated global (WS-Y3; RV-Y2's
+  (a), (b)), so that no plain local object exists while it runs; Level 0's modes have none, since
+  the switch is refused with `--level0` (the command line, and the public `Interpreter::step` and
+  `send`'s assertions besides `run_level0`'s). A return's `pc` store, an immediate, never tests
+  (C.5).
 - **The domain at the quantum** (WS-Y3). `run_low_latency` attaches the process's allocation
   domain at the quantum's start (`Heap::local_attach`, the running domain set for the predicate's
   (ii)) and detaches it at its end; `Interpreter::alloc` routes by B.1 and runs the domain's local

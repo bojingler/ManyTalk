@@ -294,12 +294,14 @@ mod tests {
         // E.10): `idleTriggerStats`, the idle trigger's counts, a diagnostic. Slice WS-K89
         // (ADR-011's amendment): the six rows of a process's events — `sharedWatchCell`,
         // `sharedUnwatchCell`, `processUnwatchAll`, `processEventCount`, `futureWatch` (process
-        // state) and `processAwaitEvent` (a suspension) —, every one forbidden.
+        // state) and `processAwaitEvent` (a suspension) —, every one forbidden. Slice WS-Y3
+        // (ADR-037 D, E.3): `collectLocalGarbage` and `localSpaceStats`, the process-local young
+        // space's collection on request and its counters, diagnostics.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 302);
+        assert_eq!(entries.len(), 304);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -307,7 +309,7 @@ mod tests {
         assert_eq!(
             classes,
             BTreeMap::from([
-                ("diagnostic", 43),
+                ("diagnostic", 45),
                 ("forbidden", 94),
                 ("transactional", 165),
             ])

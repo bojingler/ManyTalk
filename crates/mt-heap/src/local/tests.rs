@@ -50,12 +50,13 @@ fn heap(low_latency: bool) -> (Heap, Oop) {
 /// A heap with the local space engaged at the smallest budget, a pointers class and a global
 /// holder of 8 slots; the local settings as given.
 fn local_heap(local: LocalConfig) -> (Heap, ClassIndex, Oop) {
-    let mut heap = Heap::new(HeapConfig {
-        initial_words: 1 << 18,
-        max_words: 1 << 22,
-        low_latency: true,
-        local,
-        ..HeapConfig::default()
+    let mut heap = crate::with_local_config(local, || {
+        Heap::new(HeapConfig {
+            initial_words: 1 << 18,
+            max_words: 1 << 22,
+            low_latency: true,
+            ..HeapConfig::default()
+        })
     });
     let class = define(&mut heap, Format::Pointers);
     let w = heap.worker();

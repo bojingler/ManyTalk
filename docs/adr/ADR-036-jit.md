@@ -4542,3 +4542,19 @@ unchanged: nothing moves outside a stop (ADR-037 D.5).
   at space 3's base — the one value (i) cannot tell from a local reference — reaches the
   out-of-line path once per store under every executor with the switch and never without it, and
   under the JIT the compiled store misses at each (200 more misses than without the switch).
+
+## Implementation notes (slice WS-Y3: B.7's span and B.5's (ii) under ADR-037's switch, 2026-12-16)
+
+ADR-037's space 3 carries objects from slice WS-Y3 on, so code compiled under `--low-latency`
+meets them; without the switch the emission is unchanged (the digest of WS-Y2's notes, the same).
+
+- **B.7 under the switch**: `locate` admits four spaces (`SPACES_IN_HEAP`, `mt_heap::HEAP_SPAN`)
+  where it admitted three, in code of either mode compiled under the switch (`compile_as(…, local,
+  heap_span)`; `InAttempt` code reads escaped and frozen objects of space 3 too, which stay global
+  in place). Nothing moves outside a stop, as before (ADR-037 D.5).
+- **B.5's (ii) on arm64**: after (i) finds the value in space 3, `local_predicate` tests the holder
+  — its H0 within space 3's allocated words, and its granule's owner entry the running domain's —
+  and stores inline when both hold, the miss otherwise; the context gains `local_owner` (the owner
+  table's first word) and `running_domain` (`u64::MAX` for none), after `local_base`, so that no
+  offset read before moved; `x16` and `x17` clobbered besides `x2`. x86-64 keeps WS-Y2's form
+  (every reference store out of line) until slice WS-Y5.

@@ -2103,7 +2103,7 @@ impl Interpreter {
         if heap.low_latency() {
             return self.alloc_low_latency(heap, process, request);
         }
-        self.alloc_global(heap, process, request)
+        self.alloc_unengaged(heap, process, request)
     }
 
     /// [`alloc`](Self::alloc) in the store form `F` of the caller's mode (`Mode::Store`; ADR-037
@@ -2120,16 +2120,18 @@ impl Interpreter {
         request: mt_heap::AllocRequest,
     ) -> Result<Oop, VmError> {
         match F::LOCAL {
-            mt_heap::LocalForm::Off => self.alloc_global(heap, process, request),
+            mt_heap::LocalForm::Off => self.alloc_unengaged(heap, process, request),
             mt_heap::LocalForm::On => self.alloc_low_latency(heap, process, request),
             mt_heap::LocalForm::Flag => self.alloc(heap, process, request),
         }
     }
 
     /// [`alloc`](Self::alloc)'s global path: the heap's chunks, a lease's quota where the request
-    /// is the program's under one.
-    #[inline]
-    pub(crate) fn alloc_global(
+    /// is the program's under one. The off twins' allocation (`alloc_as::<Unengaged>`), the
+    /// function `alloc` was before the switch, under the name of its form as WS-Y2's
+    /// `materialise_unengaged` (ADR-037 F.3: the off twins' listings are main's).
+    #[doc(hidden)]
+    pub fn alloc_unengaged(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
