@@ -598,3 +598,35 @@ TesseraAuthorityTest >> testTheAuthoritysRangeCertificationHasTheFormOfTSSTMT01 
 	self assert: (TesseraStatement fromSigned: runs first first) body asArray equals: #(1001 2000).
 	self deny: runs last
 ]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testAnIdNeverIssuedIsNeverClosedNorCertified [
+	"§1.5 L820 and the decision T65 (the administrator, 2026-12-16): a close of a session already closed is answered whoever asks, but an ID never issued is never certified closed. A close of one is refused and records nothing, so the closed runs hold only IDs at or below the highest issued, a replay finds none, and the ID, issued later, opens and closes as any other (TM6's slice 6b)."
+	| store authority ids runs above below again next |
+	store := self memoryStore.
+	authority := self authorityOn: store incarnation: 1 machines: 3.
+	ids := (1 to: 3) collect: [ :each | (TesseraStatement fromSigned: (authority issueSessionTo: 'caller-A' utf8Encoded)) body first ].
+	ids do: [ :each | authority closeSession: each requestedBy: 'caller-A' utf8Encoded ].
+	runs := authority closedRuns.
+	self assert: runs equals: { { ids first. ids last } }.
+	above := ids last + 1.
+	below := ids first - 1.
+	{ above. below } do: [ :each |
+		self should: [ authority closeSession: each requestedBy: 'caller-A' utf8Encoded ] raise: TesseraAuthorityRefused.
+		self should: [ authority certificationOf: each ] raise: TesseraAuthorityRefused.
+		self should: [ authority certificationFrom: each to: each ] raise: TesseraAuthorityRefused.
+		self assert: (authority stateOfSession: each) equals: #unknown ].
+	self should: [ authority certificationFrom: ids first to: above ] raise: TesseraAuthorityRefused.
+	self assert: authority closedRuns equals: runs.
+	self assert: (authority closedRunsFrom: above limit: 64) first isEmpty.
+	authority journal detach.
+	again := self authorityOn: store incarnation: 2 machines: 0.
+	self assert: again closedRuns equals: runs.
+	self assert: (again stateOfSession: above) equals: #unknown.
+	next := (TesseraStatement fromSigned: (again issueSessionTo: 'caller-B' utf8Encoded)) body first.
+	self assert: next equals: above.
+	self assert: (again stateOfSession: next) equals: #open.
+	self should: [ again closeSession: next requestedBy: 'caller-A' utf8Encoded ] raise: TesseraAuthorityRefused.
+	self assert: (TesseraStatement fromSigned: (again closeSession: next requestedBy: 'caller-B' utf8Encoded)) body asArray equals: { next }.
+	self assert: again closedRuns equals: { { ids first. next } }
+]

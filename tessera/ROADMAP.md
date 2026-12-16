@@ -183,7 +183,9 @@ It brings:
   amendment, no exception to ADR-007's rules (moved from TM3's proposals by T48);
 - secure channels, credentials and the floor;
 - enrollment, renewal and key rotation;
-- signed statements;
+- signed statements, the identity authority's signed once for each maximal run of closed sessions
+  and reused until the run grows, so that a close of a session already closed and a request for
+  runs cost no signature of their own (T65);
 - the `TS` vectors and §7.10's two-peer run.
 
 Then machines beyond one, with addresses beyond loopback.

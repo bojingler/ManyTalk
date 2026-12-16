@@ -4777,12 +4777,17 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   statement, with whether more remain (`TesseraProfile certifiedRunsPerAnswer`, 64, the port's). The
   port's decision: a closed session's caller is no longer kept, so a close of a session already
   closed is answered with its certification, whoever asks — a statement that serves whoever presents
-  it (L820); another caller's close of an open session is still refused. The authority's wire gains
-  records 3, a close at the authority answered [3, statement], and 4, a request for runs answered
-  [4, statements, more]; its process loop moves the authority's clock to its reading before it
-  issues, closes or answers runs, so that a session past its lifetime neither counts against the
-  bound nor is answered open. One run at the profile's 100,000 is a gate run apart (10,000 issues
-  took 0.9 s in the image).
+  it (L820); another caller's close of an open session is still refused. The administrator kept it
+  (T65, 2026-12-16), with two rules: an open session closes only at its own caller's request, and
+  an ID never issued is never certified closed — a close of one is refused and records nothing, so
+  the closed runs hold only IDs at or below the highest issued. The answer is a small oracle, not
+  nothing: any authenticated caller learns whether a given ID is closed. Signing each maximal run
+  once, rather than once a request, is TM7's, when `TS-1` makes a statement cost a signature. The
+  authority's wire gains records 3, a close at the authority answered [3, statement], and 4, a
+  request for runs answered [4, statements, more]; its process loop moves the authority's clock to
+  its reading before it issues, closes or answers runs, so that a session past its lifetime neither
+  counts against the bound nor is answered open. One run at the profile's 100,000 is a gate run
+  apart (10,000 issues took 0.9 s in the image).
 
 - **Slice 6c, a home asks for certification** (§1.5 L870; Appendix A L3312; §7.3 L2526, L2530;
   2026-12-15). A leader asks the identity authority for the runs closed there at or above the first

@@ -27,7 +27,8 @@ administrator's decisions T61 to T64; ROADMAP.md).
   no session while 100,000 are open (`LimitExceeded(openSessions)`, a count the suites scale),
   certifies a range only of closed sessions, and answers the runs closed at or above an ID, each its
   own type-3 statement; its wire carries a close at the authority and a request for those runs. A
-  close of a session already closed is answered with its certification, whoever asks.
+  close of a session already closed is answered with its certification, whoever asks (the
+  administrator's T65); a close of an ID never issued is refused and records nothing.
 - **A home asks for certification** (slice 6c; §1.5, L870): its leader asks the identity authority
   for the runs of sessions closed there once when it becomes ready, at least every 6 hours, and at
   once when more than 1,024 sessions have been closed at the home outside its coverage since it last
