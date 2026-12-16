@@ -9,9 +9,11 @@ group (§1.1.2), written by `Group`, each home with its own revision, keys, rece
 (TM5's slice 5e1) version 3's observations of publication (§2.3 'Observations of publication'),
 and (TM5's slice 5e2) the rejections NotYetPublished and ObjectGone at one home that name another
 home and the revision of an observation of publication there (§1.2 rule 5); and the later versions'
-fixtures (`*-v4-*` to `*-v8-*`), each section below naming its slice, version 7's (slice
-tessera-checker-v7) the closure of a certified range of sessions (§1.5), and version 8's (slice
-tessera-checker-v8) the compaction of a run of sessions to a retired range (§1.5).
+fixtures (`*-v4-*` to `*-v9-*`), each section below naming its slice, version 7's (slice
+tessera-checker-v7) the closure of a certified range of sessions (§1.5), version 8's (slice
+tessera-checker-v8) the compaction of a run of sessions to a retired range (§1.5), and version
+9's (slice tessera-checker-v9) the outbox lifecycle against the test journal and recipient
+(§6.4.1, §6.4.2, §6.4.5).
 
 A history is written in version 1 unless it holds an entry or an invocation that only version 2
 knows (`V2_TYPES`, `close`), or asks for version 2: then its header is version 2's, with the
@@ -1810,7 +1812,9 @@ class Group:
     first staying the header's. With `version` 7 (slice tessera-checker-v7), version 6's and the
     `sessionControl` record `closeRange`, the closure of a certified range of sessions. With
     `version` 8 (slice tessera-checker-v8), version 7's and the `sessionControl` record
-    `compactRange`, the compaction of a run of sessions to a retired range."""
+    `compactRange`, the compaction of a run of sessions to a retired range. With `version` 9
+    (slice tessera-checker-v9), version 8's, the profile's `dispatch` (and `recipient`), the
+    entry `outboxControl` and the events `journal` and `recipient`."""
 
     def __init__(self, version=None):
         self.version = version
@@ -1832,6 +1836,10 @@ class Group:
         # Version 6: the further ranges the identity authority reserved, by (home, what), in
         # order (number 2 onward; the first is the header's).
         self.reserved: dict[tuple[int, str], list] = {}
+        # Version 9: the profile's dispatch and recipient, and the last completion's effects.
+        self.dispatch = "nonProduction"
+        self.recipient = "idempotent"
+        self.last_effects: list[dict] = []
 
     def at_least(self, version: int) -> bool:
         return self.version is not None and self.version >= version
@@ -2031,6 +2039,7 @@ class Group:
                 deps = [self.dependency(x) for x in sorted(set(changed) | set(read))]
             record["dependencies"] = deps
         seq, rev = self.entry(home, "mutationCompletion", record)
+        self.last_effects = effects
         for x in published or []:
             self.pub_of.setdefault(x, home)
         if outcome[0] == "committed":
@@ -2175,13 +2184,18 @@ class Group:
 
     def write(self, name: str, directory: str = HERE):
         groups = sorted({h.group for h in self.homes.values() if h.group is not None})
+        profile = V3_PROFILE
+        if self.at_least(9):
+            profile = {**V3_PROFILE, "dispatch": self.dispatch}
+            if self.dispatch == "nonProduction":
+                profile["recipient"] = self.recipient
         if groups:
             header = {
                 "format": "tessera-history",
                 "version": self.version if self.at_least(5) else 4,
                 "timeline": TIMELINE,
                 "maxBatch": 1,
-                "profile": V3_PROFILE,
+                "profile": profile,
                 "groups": [
                     {
                         "group": grp,
@@ -4762,6 +4776,672 @@ def m_v7_compact_range(g: Group):
     g.open(2)
     g.close_range(2, 5, 9)
     g.mark("line", g.compact_range(2, 5, 9, [])[0] + 1)
+
+
+# ----- slice tessera-checker-v9: version 9, the outbox lifecycle (TESSERA v1.6 §6.4) -----------
+
+
+def v9(g: Group, recipient: str = "idempotent", dispatch: str = "nonProduction"):
+    """Makes `g` a version 9 history (slice tessera-checker-v9): version 8's, with the profile's
+    `dispatch` and `recipient`, the entry `outboxControl`, the events `journal` and `recipient`
+    (TESSERA v1.6 §6.4.1, §6.4.2, §6.4.5), and stock-1's `replenish: n reorderingBelow: t`."""
+    g.version = 9
+    g.dispatch = dispatch
+    g.recipient = recipient
+
+
+def stock9(
+    g: Group, recipient: str = "idempotent", dispatch: str = "nonProduction", count: int = 3
+) -> Home:
+    """Version 9, home 2 of group 1, stock-1, opened and replenished with `count`."""
+    v9(g, recipient, dispatch)
+    h = g.home(2)
+    g.open(2)
+    stock_request(g, 2, "r-1", "replenish:", [count], ("committed", count, []))
+    h.stock = count
+    return h
+
+
+def enqueued(g: Group, token: str) -> dict:
+    """The item the last completion at home 2 enqueued, under alice's key `token`: its key,
+    effect ID and instruction's [homeId, revision, ordinal] (§6.4.1 L1619)."""
+    eff = g.last_effects[0]
+    return {
+        "key": key("alice", 5, token),
+        "id": eff["effectId"],
+        "order": [2, g.homes[2].revision, eff["ordinal"]],
+    }
+
+
+def sell9(g: Group, token: str) -> dict:
+    """A sale at home 2 that commits and enqueues one item; returns the item."""
+    h = g.homes[2]
+    h.stock -= 1
+    stock_request(g, 2, token, "sellOneFor:", [token], ("committed", h.stock, [ship(token)]))
+    return enqueued(g, token)
+
+
+def reorder9(g: Group, token: str, n: int, t: int):
+    """Version 9's `replenish: n reorderingBelow: t` at home 2 (the format's stock-1): the count
+    grows by n and, while it is below t, the reorder is enqueued; returns its item, or None."""
+    h = g.homes[2]
+    h.stock += n
+    below = h.stock < t
+    effects = [ship("reorder")] if below else []
+    outcome = ("committed", h.stock, effects)
+    stock_request(g, 2, token, "replenish:reorderingBelow:", [n, t], outcome)
+    return enqueued(g, token) if below else None
+
+
+def refused(g: Group, token: str, selector: str, args: list, attempt: str) -> int:
+    """A request of alice's at home 2 refused OutboxBacklogExceeded; returns the reply's seq."""
+    k, b = key("alice", 5, token), binding3(selector, args, g.homes[2].root)
+    g.invoke(2, "alice", 2, attempt, "request", k, b)
+    return g.reply(2, attempt, {"kind": "notAdmitted", "reason": "OutboxBacklogExceeded"})
+
+
+def journal(g: Group, op: str, answer: str, **fields) -> int:
+    """A call of home 2's leader to the test journal, or the test's own reconcile (no home)."""
+    d = {"kind": "journal", "op": op}
+    if op != "reconcile":
+        d["home"] = 2
+    d.update(fields)
+    d["answer"] = answer
+    return g.ev(d)
+
+
+def register(g: Group, it: dict, answer: str = "registered") -> int:
+    return journal(g, "register", answer, key=it["key"], effectIds=[it["id"]])
+
+
+def authorize(g: Group, it: dict, answer: str = "authorized", attempt=None) -> int:
+    fields = {"effectId": it["id"]}
+    if attempt is not None:
+        fields["attempt"] = attempt
+    return journal(g, "authorize", answer, **fields)
+
+
+def report(g: Group, it: dict, attempt: int, outcome: str, answer: str) -> int:
+    return journal(g, "report", answer, effectId=it["id"], attempt=attempt, outcome=outcome)
+
+
+def acknowledge(g: Group, it: dict, answer: str = "acknowledged") -> int:
+    return journal(g, "acknowledge", answer, effectId=it["id"])
+
+
+def lookup9(g: Group, it: dict, answer: str, attempt: int) -> int:
+    return journal(g, "lookup", answer, effectId=it["id"], attempt=attempt)
+
+
+def reconcile(g: Group, it: dict, resolution: str, answer: str) -> int:
+    return journal(g, "reconcile", answer, effectId=it["id"], resolution=resolution)
+
+
+def deliver(g: Group, it: dict, answer: str, op=None) -> int:
+    """A dispatch of home 2's leader to the test recipient: createIfAbsent, or create for a
+    recipient without idempotency (the format)."""
+    op = op or ("create" if g.recipient == "nonIdempotent" else "createIfAbsent")
+    return g.ev(
+        {
+            "kind": "recipient",
+            "home": 2,
+            "op": op,
+            "effectId": it["id"],
+            "order": it["order"],
+            "answer": answer,
+        }
+    )
+
+
+def obc(g: Group, *changes) -> int:
+    """An outboxControl of home 2 (OBC, §6.4.1 L1615), each change (item, state, attempt);
+    returns its seq."""
+    record = {
+        "changes": [{"effectId": it["id"], "state": st, "attempt": n} for it, st, n in changes]
+    }
+    return g.entry(2, "outboxControl", record)[0]
+
+
+def registered9(g: Group, it: dict):
+    """The item's complete association registered, then its change to registered."""
+    register(g, it)
+    obc(g, (it, "registered", 0))
+
+
+def dispatching9(g: Group, it: dict, n: int):
+    """Attempt `n` of the item authorized, then its change to dispatching under it."""
+    authorize(g, it, attempt=n)
+    obc(g, (it, "dispatching", n))
+
+
+def resolved9(g: Group, it: dict, n: int, outcome: str = "created"):
+    """The outcome of attempt `n` reported and resolved, then the item's change to resolved."""
+    report(g, it, n, outcome, "resolved")
+    obc(g, (it, "resolved", n))
+
+
+def compacted9(g: Group, it: dict, n: int):
+    """The journal's compaction evidence, then the item's compaction."""
+    acknowledge(g, it)
+    obc(g, (it, "compacted", n))
+
+
+def through9(g: Group, it: dict):
+    """The item registered, dispatched once, created, resolved and compacted."""
+    registered9(g, it)
+    dispatching9(g, it, 1)
+    deliver(g, it, "created")
+    resolved9(g, it, 1)
+    compacted9(g, it, 1)
+
+
+def unresolved9(g: Group) -> dict:
+    """Version 9, a recipient without idempotency: a sale's item registered, attempt 1
+    authorized and dispatched, its reply ambiguous, the outcome reported unknown (unresolved)
+    and the item's change to unresolvedDelivery (§6.4.2 L1631)."""
+    stock9(g, "nonIdempotent")
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    deliver(g, a, "ambiguous")
+    report(g, a, 1, "unknown", "unresolved")
+    obc(g, (a, "unresolvedDelivery", 1))
+    return a
+
+
+@fixture3
+def a_v9_whole_lifecycle(g: Group):
+    """TESSERA v1.6 §6.4.1 L1601, L1606, L1615, §6.4.2 L1623 to L1627, §6.4.5: home 2 sells
+    twice. The journal is unavailable at the first registration and the items stay pending; then
+    each key's complete association is registered, and both items registered in one outboxControl
+    (L1615: "may be batched"). The first item: attempt 1 authorized and dispatched, its reply lost
+    (the order made), the outcome reported unknown (retryable: the recipient is idempotent),
+    attempt 2 authorized and dispatched under the same effect ID, which the recipient finds
+    (exists: "Lost replies may be resolved by lookup or retry of the same ID"), then resolved. The
+    second: one attempt, created, resolved. Both acknowledged and compacted in one entry."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    b = sell9(g, "o-2")
+    register(g, a, "unavailable")
+    register(g, a)
+    register(g, b)
+    obc(g, (a, "registered", 0), (b, "registered", 0))
+    dispatching9(g, a, 1)
+    deliver(g, a, "lost")
+    report(g, a, 1, "unknown", "retryable")
+    dispatching9(g, a, 2)
+    deliver(g, a, "exists")
+    resolved9(g, a, 2, "exists")
+    dispatching9(g, b, 1)
+    deliver(g, b, "created")
+    resolved9(g, b, 1)
+    acknowledge(g, a)
+    acknowledge(g, b)
+    obc(g, (a, "compacted", 2), (b, "compacted", 1))
+
+
+@fixture3
+def a_v9_unresolved_reconciled(g: Group):
+    """§6.4.2 L1631 ("A crash, timeout, or ambiguous response produces UnresolvedDelivery(effectId)
+    and suspends blind retry ... Reconciliation may authorize a safe next action"), §6.4.1 L1615,
+    §6.4.5 L1776, §1.5 and §7.3 (retirement while an item is unresolved): a recipient without
+    idempotency. The first item's reply is ambiguous, its outcome unknown: unresolvedDelivery; the
+    journal refuses another attempt; the sale's key is retired meanwhile; the test reconciles
+    with another attempt, which is authorized, dispatched and resolved. The second item's reply is
+    lost, it is unresolved, and the test reconciles it resolved. Both are compacted."""
+    a = unresolved9(g)
+    b = sell9(g, "o-2")
+    registered9(g, b)
+    authorize(g, a, "refused")
+    g.retire(2, a["key"])
+    reconcile(g, a, "another", "retryable")
+    dispatching9(g, a, 2)
+    deliver(g, a, "created")
+    resolved9(g, a, 2)
+    compacted9(g, a, 2)
+    dispatching9(g, b, 1)
+    deliver(g, b, "lost")
+    report(g, b, 1, "unknown", "unresolved")
+    obc(g, (b, "unresolvedDelivery", 1))
+    reconcile(g, b, "resolve", "resolved")
+    obc(g, (b, "resolved", 1))
+    compacted9(g, b, 1)
+
+
+@fixture3
+def a_v9_outbox_backlog(g: Group):
+    """§2.4 L1019 to L1022, §7.3 'Outbox quota and drain test' items 2 to 4: the journal is
+    unavailable and a sale's item is held; a second sale, which would enqueue, is refused
+    OutboxBacklogExceeded after its evaluation and records nothing; a replenishment that would
+    reorder below 2 commits, the count 3 and nothing enqueued (item 3: "a mutation whose turn
+    enqueues an effect only on a condition that it finds false"); once the journal recovers the
+    item is registered, dispatched, resolved and compacted, and the refused key commits."""
+    h = stock9(g)
+    a = sell9(g, "o-1")
+    register(g, a, "unavailable")
+    refused(g, "o-2", "sellOneFor:", ["o-2"], "o-2a")
+    reorder9(g, "r-2", 1, 2)
+    through9(g, a)
+    h.stock -= 1
+    k, b = key("alice", 5, "o-2"), binding3("sellOneFor:", ["o-2"], h.root)
+    g_request(g, 2, "alice", 2, "o-2b", k, b, ("committed", h.stock, [ship("o-2")]))
+
+
+@fixture3
+def a_v9_reorder_below(g: Group):
+    """The format's stock-1, version 9 (`replenish: n reorderingBelow: t`): with the count 1, a
+    replenishment of 1 reordering below 5 enqueues the reorder, whose item goes through its
+    lifecycle; one of 4 reordering below 5, the count then 6, enqueues nothing; another refused
+    OutboxBacklogExceeded while the reorder's item is held, at a count below its threshold."""
+    stock9(g, count=1)
+    a = reorder9(g, "r-2", 1, 5)
+    refused(g, "r-3", "replenish:reorderingBelow:", [1, 5], "r-3a")
+    through9(g, a)
+    reorder9(g, "r-4", 4, 5)
+
+
+@fixture3
+def a_v9_no_dispatch(g: Group):
+    """The format's version 9 ("none" where no item leaves the outbox, Phase 0a), §7.3 L2488 ("In
+    Phase 0a no item leaves the outbox ... and the quota, once full, stays full"): a sale's item
+    stays pending, a second sale is refused OutboxBacklogExceeded, a replenishment commits."""
+    h = stock9(g, dispatch="none")
+    sell9(g, "o-1")
+    refused(g, "o-2", "sellOneFor:", ["o-2"], "o-2a")
+    stock_request(g, 2, "r-2", "replenish:", [1], ("committed", h.stock + 1, []))
+
+
+@fixture3
+def a_v9_answers_by_lookup(g: Group):
+    """§6.4.5 ("lost and ambiguous replies"), §6.4.1: each answer the leader lost it finds by a
+    lookup. The registration's answer is lost and a lookup finds the effect registered; the
+    authorization's is ambiguous and a lookup finds attempt 1 dispatching; the dispatch creates
+    the order; the report's answer is lost, the leader changes, and the new leader's lookup finds
+    the effect resolved; the journal is unavailable at the first acknowledge."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    register(g, a, "lost")
+    lookup9(g, a, "registered", 0)
+    obc(g, (a, "registered", 0))
+    authorize(g, a, "ambiguous")
+    lookup9(g, a, "dispatching", 1)
+    obc(g, (a, "dispatching", 1))
+    deliver(g, a, "created")
+    report(g, a, 1, "created", "lost")
+    g.new_term(2)
+    lookup9(g, a, "resolved", 1)
+    obc(g, (a, "resolved", 1))
+    acknowledge(g, a, "unavailable")
+    compacted9(g, a, 1)
+
+
+@fixture3
+def r_v9_change_out_of_order(g: Group):
+    """§6.4.1 L1606: the journal registers the item and authorizes attempt 1, and the home commits
+    it dispatching from pending, with no registered before it."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    register(g, a)
+    authorize(g, a, attempt=1)
+    g.mark("reject", obc(g, (a, "dispatching", 1)))
+
+
+@fixture3
+def r_v9_change_names_no_item(g: Group):
+    """The format ("An item is pending from the completion that enqueued it"), §1.5: a change
+    names an effect ID of the home's block that no completion enqueued."""
+    stock9(g)
+    sell9(g, "o-1")
+    ghost = {"id": oid_at(2, 200), "order": [2, 1, 1]}
+    g.mark("reject", obc(g, (ghost, "registered", 0)))
+
+
+@fixture3
+def r_v9_compacted_named_again(g: Group):
+    """The format ("A compacted item has left the outbox ... and no change names it again"): an
+    item compacted, then named registered again."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    through9(g, a)
+    g.mark("reject", obc(g, (a, "registered", 1)))
+
+
+@fixture3
+def r_v9_registered_before_registration(g: Group):
+    """§6.4.1 L1601 ("home commit ... → durable registration of complete association"): the
+    journal is unavailable at the registration, the home commits the item registered, and only
+    then does the journal register it."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    register(g, a, "unavailable")
+    g.mark("reject", obc(g, (a, "registered", 0)))
+    register(g, a)
+
+
+@fixture3
+def r_v9_dispatching_before_authorized(g: Group):
+    """§6.4.1 L1601 ("→ authorized external dispatch"): the item committed dispatching under
+    attempt 1 before the journal authorized attempt 1."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    g.mark("reject", obc(g, (a, "dispatching", 1)))
+    authorize(g, a, attempt=1)
+
+
+@fixture3
+def r_v9_dispatch_without_authorization(g: Group):
+    """§6.4.1 L1601: the journal is unavailable at the authorization, and the leader dispatches
+    the item all the same."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    authorize(g, a, "unavailable")
+    g.mark("reject", deliver(g, a, "created"))
+
+
+@fixture3
+def r_v9_dispatch_after_unknown_outcome(g: Group):
+    """§6.4.2 L1631 ("suspends blind retry"): a recipient without idempotency; attempt 1's reply is
+    lost, its outcome reported unknown (unresolved), and the leader dispatches again under
+    attempt 1."""
+    stock9(g, "nonIdempotent")
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    deliver(g, a, "lost")
+    report(g, a, 1, "unknown", "unresolved")
+    g.mark("reject", deliver(g, a, "created"))
+
+
+@fixture3
+def r_v9_second_order_under_one_attempt(g: Group):
+    """§6.4.2 L1631 ("durably authorize at most one outbound attempt"): a recipient without
+    idempotency; attempt 1's reply is lost and the leader dispatches it again under attempt 1,
+    which makes a second order."""
+    stock9(g, "nonIdempotent")
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    deliver(g, a, "lost")
+    g.mark("reject", deliver(g, a, "created"))
+
+
+@fixture3
+def r_v9_resolved_before_report(g: Group):
+    """§6.4.1 L1606: the item committed resolved before the journal answered resolved to the
+    report of its attempt."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    deliver(g, a, "created")
+    g.mark("reject", obc(g, (a, "resolved", 1)))
+    report(g, a, 1, "created", "resolved")
+
+
+@fixture3
+def r_v9_compacted_before_acknowledged(g: Group):
+    """§6.4.5 ("compaction evidence"), the format: the journal is unavailable at the acknowledge,
+    and the home compacts the resolved item all the same."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    deliver(g, a, "created")
+    resolved9(g, a, 1)
+    acknowledge(g, a, "unavailable")
+    g.mark("reject", obc(g, (a, "compacted", 1)))
+
+
+@fixture3
+def r_v9_seen_before_create(g: Group):
+    """§6.4.2 L1629 ("Writing 'seen' before creating the order is not equivalent"), §7.6 L2649 ("a
+    broken recipient that marks 'seen' before order creation"): the defect's recipient crashes
+    between marking the effect ID seen and creating the order; the outcome is reported unknown,
+    attempt 2 is dispatched, and the recipient answers exists, though no order was created."""
+    stock9(g, "seenBeforeCreate")
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    deliver(g, a, "crashed")
+    report(g, a, 1, "unknown", "retryable")
+    dispatching9(g, a, 2)
+    g.mark("reject", deliver(g, a, "exists"))
+    resolved9(g, a, 2, "exists")
+
+
+@fixture3
+def r_v9_created_twice(g: Group):
+    """§6.4.2 L1625 (createIfAbsent "atomically creates one durable order or recognizes the same
+    one"): attempt 1's reply is lost (the order made), and the idempotent recipient answers
+    created again to attempt 2 under the same effect ID."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    deliver(g, a, "lost")
+    report(g, a, 1, "unknown", "retryable")
+    dispatching9(g, a, 2)
+    g.mark("reject", deliver(g, a, "created"))
+
+
+@fixture3
+def r_v9_second_attempt_outstanding(g: Group):
+    """§6.4.2 L1631 ("Do not authorize concurrent or replacement attempts automatically"): a
+    recipient without idempotency; attempt 1 is dispatched, its reply lost, and the journal
+    authorizes attempt 2 while attempt 1 is outstanding."""
+    stock9(g, "nonIdempotent")
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    deliver(g, a, "lost")
+    g.mark("reject", authorize(g, a, attempt=2))
+
+
+@fixture3
+def r_v9_attempt_after_unknown_outcome(g: Group):
+    """§6.4.2 L1631, §6.4.1 L1615: a recipient without idempotency; attempt 1's outcome is unknown
+    and the item unresolvedDelivery, and the journal authorizes attempt 2 with no reconciliation;
+    the home dispatches under it."""
+    a = unresolved9(g)
+    g.mark("reject", authorize(g, a, attempt=2))
+    obc(g, (a, "dispatching", 2))
+
+
+@fixture3
+def r_v9_unresolved_left_without_reconciliation(g: Group):
+    """§6.4.1 L1615 ("UnresolvedDelivery is left only by reconciliation"): the item, unresolved,
+    committed resolved with no reconciliation."""
+    a = unresolved9(g)
+    g.mark("reject", obc(g, (a, "resolved", 1)))
+
+
+@fixture3
+def r_v9_compacted_unresolved(g: Group):
+    """§6.4.5 L1780 ("There is no discard transition"), §1.5, §2.4 L1019: the item, unresolved,
+    compacted."""
+    a = unresolved9(g)
+    g.mark("reject", obc(g, (a, "compacted", 1)))
+
+
+@fixture3
+def r_v9_register_not_the_association(g: Group):
+    """§6.4.1 L1595, L1597 (the journal registers the complete association; another effect set
+    for the key is quarantined), §7.6 L2650: the leader registers the first sale's key with the
+    effect IDs of both sales."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    b = sell9(g, "o-2")
+    g.mark(
+        "reject",
+        journal(g, "register", "registered", key=a["key"], effectIds=[a["id"], b["id"]]),
+    )
+
+
+@fixture3
+def r_v9_authorized_unregistered(g: Group):
+    """§6.4.1 L1601: the journal authorizes attempt 1 of an effect that no registration holds."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    g.mark("reject", authorize(g, a, attempt=1))
+
+
+@fixture3
+def r_v9_authorized_after_resolved(g: Group):
+    """§6.4.1 L1606: the journal authorizes attempt 2 of an effect it has resolved."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    deliver(g, a, "created")
+    resolved9(g, a, 1)
+    g.mark("reject", authorize(g, a, attempt=2))
+
+
+@fixture3
+def r_v9_attempt_given_again(g: Group):
+    """The format ('Events': an authorization is "one more than the effect's last"): the journal
+    authorizes attempt 1 twice."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    g.mark("reject", authorize(g, a, attempt=1))
+
+
+@fixture3
+def r_v9_order_not_the_item(g: Group):
+    """§6.4.1 L1619 ("Each instruction carries (homeId, home revision, ordinal)"): a dispatch names
+    the revision after the completion's."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    wrong = dict(a, order=[2, a["order"][1] + 1, 1])
+    g.mark("reject", deliver(g, wrong, "created"))
+
+
+@fixture3
+def r_v9_create_to_an_idempotent_recipient(g: Group):
+    """The format ('Events': createIfAbsent to an idempotent recipient): a dispatch by create."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    g.mark("reject", deliver(g, a, "created", op="create"))
+
+
+@fixture3
+def r_v9_crashed_not_the_defect(g: Group):
+    """The format ('Events': crashed is the defect's): an idempotent recipient answers crashed."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    registered9(g, a)
+    dispatching9(g, a, 1)
+    g.mark("reject", deliver(g, a, "crashed"))
+
+
+@fixture3
+def r_v9_backlog_sold_out(g: Group):
+    """§2.4 L1021, L1022, §7.3 item 3 ("a mutation whose turn enqueues an effect only on a
+    condition that it finds false"): the stock is sold out and a sale, which would be rejected and
+    enqueue nothing, is refused OutboxBacklogExceeded while an item is held."""
+    stock9(g, count=1)
+    sell9(g, "o-1")
+    g.mark("reject", refused(g, "o-2", "sellOneFor:", ["o-2"], "o-2a"))
+
+
+@fixture3
+def r_v9_backlog_reorder_not_below(g: Group):
+    """§2.4 L1022, §7.3 L2483, the format's stock-1: with the count 2 and a sale's item held, a
+    replenishment of 1 reordering below 2, which would reach 3 and enqueue nothing, is refused
+    OutboxBacklogExceeded."""
+    stock9(g)
+    sell9(g, "o-1")
+    g.mark("reject", refused(g, "r-2", "replenish:reorderingBelow:", [1, 2], "r-2a"))
+
+
+@fixture3
+def r_v9_backlog_empty_outbox(g: Group):
+    """§2.4 L1021 ("once its evaluation shows that the items its transition adds do not fit what is
+    left of the quota"): the only item is compacted, and a sale is refused OutboxBacklogExceeded
+    with the group's outbox empty."""
+    stock9(g)
+    a = sell9(g, "o-1")
+    through9(g, a)
+    g.mark("reject", refused(g, "o-2", "sellOneFor:", ["o-2"], "o-2a"))
+
+
+@fixture3
+def r_v9_backlog_to_a_lookup(g: Group):
+    """§2.4 L1022 ("retry lookups ... MUST remain eligible"): a lookup refused
+    OutboxBacklogExceeded while an item is held."""
+    h = stock9(g)
+    a = sell9(g, "o-1")
+    g.invoke(2, "alice", 2, "o-1l", "lookup", a["key"], binding3("sellOneFor:", ["o-1"], h.root))
+    g.mark("reject", g.reply(2, "o-1l", {"kind": "notAdmitted", "reason": "OutboxBacklogExceeded"}))
+
+
+@fixture3
+def r_v9_no_dispatch_journal(g: Group):
+    """The format's version 9 ("none" where no item leaves the outbox): a call to the journal in a
+    run whose profile dispatches nothing."""
+    stock9(g, dispatch="none")
+    a = sell9(g, "o-1")
+    g.mark("reject", register(g, a))
+
+
+@fixture3
+def r_v8_reordering_before_version_9(g: Group):
+    """The format: stock-1's `replenish: n reorderingBelow: t` is version 9's; in a version 8
+    history it is no operation of stock-1, refused as unsupported (§7.2 L2121)."""
+    one_stock8(g)
+    k, b = key("alice", 5, "r-1"), binding3("replenish:reorderingBelow:", [1, 5], g.homes[2].root)
+    g.invoke(2, "alice", 1, "r-1", "request", k, b)
+    g.mark("reject", g.complete(2, k, b, ("committed", 1, [ship("reorder")]))[0])
+    g.reply(1, "r-1", g.resp(2, k))
+
+
+def stock8_with_a_sale(g: Group) -> dict:
+    """Version 8, home 2: a replenishment and a sale that enqueues; returns the sale's item."""
+    one_stock8(g)
+    stock_request(g, 2, "r-1", "replenish:", [1], ("committed", 1, []))
+    stock_request(g, 2, "o-1", "sellOneFor:", ["o-1"], ("committed", 0, [ship("o-1")]))
+    return enqueued(g, "o-1")
+
+
+@fixture3
+def m_v8_outbox_control(g: Group):
+    """The reader: an outboxControl, which version 9 adds, in a version 8 history."""
+    it = stock8_with_a_sale(g)
+    g.mark("line", obc(g, (it, "registered", 0)) + 1)
+
+
+@fixture3
+def m_v8_journal_event(g: Group):
+    """The reader: an event journal, which version 9 adds, in a version 8 history."""
+    it = stock8_with_a_sale(g)
+    g.mark("line", register(g, it) + 1)
+
+
+@fixture3
+def m_v8_recipient_event(g: Group):
+    """The reader: an event recipient, which version 9 adds, in a version 8 history."""
+    it = stock8_with_a_sale(g)
+    g.mark("line", deliver(g, it, "created", op="createIfAbsent") + 1)
+
+
+@fixture3
+def m_v8_dispatch_in_the_profile(g: Group):
+    """The reader: the profile's dispatch, which version 9 adds, in a version 8 history."""
+    one_stock8(g)
+
+    def edit(header):
+        header["profile"] = {**header["profile"], "dispatch": "none"}
+
+    g.edit = edit
+    g.mark("line", 1)
 
 
 def m_v2_invocation_home(h: Hist):

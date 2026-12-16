@@ -1,4 +1,4 @@
-//! The history reader: `tessera/docs/history-format.md`, versions 1 to 8, into Rust values.
+//! The history reader: `tessera/docs/history-format.md`, versions 1 to 9, into Rust values.
 //! Malformed input is an error naming its line, and so is what the history's version does not
 //! know: an entry type, a status answer or a field of another version.
 //!
@@ -64,6 +64,19 @@
 //! ascending order, each once, the sessions of its run under which a key was admitted at the home.
 //! Which sessions its run holds, and whether `admitted` names them rightly, is the oracle's to
 //! judge. Versions 1 to 7 know no `compactRange`. Everything else is version 7's.
+//!
+//! Version 9 (TM6's slice 6h: the outbox lifecycle against the test journal and the test recipient
+//! of NonProduction mode, TESSERA v1.6 §6.4.1, §6.4.2, §6.4.5) adds the profile's `dispatch`,
+//! `"none"` or `"nonProduction"`, the latter with the `recipient`'s kind (`"idempotent"`,
+//! `"nonIdempotent"` or `"seenBeforeCreate"`, the defect of §7.6 L2649); the entry type
+//! `outboxControl` (OBC, §6.4.1 L1615), at least one change `{"effectId", "state", "attempt"}`,
+//! the state one of the lifecycle's (L1606); the events `journal`, a call of a home's leader to
+//! the test journal or the test's own reconciliation, and `recipient`, a dispatch to the test
+//! recipient, each with the answer the caller got or a fault. Versions 1 to 8 know none of these.
+//! It defines the refusal `"OutboxBacklogExceeded"` (§2.4 L1021), which the reader reads in every
+//! version as the version 1 reader read it, a refusal's reason, and the oracle judges from version
+//! 9. Whether the changes follow the lifecycle and rest on the journal's answers, and whether the
+//! profile allows the events, is the oracle's to judge. Everything else is version 8's.
 //!
 //! The header's `operations` names the operation specification, `stock-1`, `shop-1` or (from
 //! version 2) `shop-2`, and its `initial` the starting state, read by the specification:
@@ -543,6 +556,207 @@ pub enum Record {
         number: u64,
         range: (u64, u64),
     },
+    /// Version 9: `outboxControl` (OBC; §6.4.1 L1615, "Each home-side state change is an
+    /// `OutboxControl` transition and may be batched"), one change or more, in order.
+    OutboxControl {
+        changes: Vec<OutboxChange>,
+    },
+}
+
+/// Version 9: an outbox item's home-side state that an `outboxControl` change names (§6.4.1
+/// L1606: Pending → Registered → Dispatching → Resolved → compacted, with UnresolvedDelivery
+/// beside Dispatching). An item is pending from the completion that enqueued it until a change
+/// names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ItemState {
+    Registered,
+    Dispatching,
+    Resolved,
+    UnresolvedDelivery,
+    Compacted,
+}
+
+impl ItemState {
+    /// The format's name of the state.
+    pub fn name(&self) -> &'static str {
+        match self {
+            ItemState::Registered => "registered",
+            ItemState::Dispatching => "dispatching",
+            ItemState::Resolved => "resolved",
+            ItemState::UnresolvedDelivery => "unresolvedDelivery",
+            ItemState::Compacted => "compacted",
+        }
+    }
+}
+
+/// Version 9: one change of an `outboxControl` entry: the item, by its effect ID, the state it
+/// enters, and the attempt that a `dispatching` or `unresolvedDelivery` change names (otherwise
+/// the item's last).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutboxChange {
+    pub effect_id: Oid,
+    pub state: ItemState,
+    pub attempt: u64,
+}
+
+/// Version 9: the kind of the test recipient (the header's `profile.recipient`; §6.4.2, §7.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecipientKind {
+    /// It offers `createIfAbsent` (§6.4.2 L1623).
+    Idempotent,
+    /// Each call makes an order (§6.4.2 L1631).
+    NonIdempotent,
+    /// The defect of §7.6 L2649: it marks an effect ID seen before it creates the order, and so
+    /// "Writing 'seen' before creating the order is not equivalent" (§6.4.2 L1629).
+    SeenBeforeCreate,
+}
+
+/// Version 9: where a run's outbox items go (the header's `profile.dispatch`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dispatch {
+    /// No item leaves the outbox (Phase 0a; every history before version 9 is of this kind).
+    None,
+    /// The test journal and the test recipient of NonProduction mode (§6.4.5), of this kind.
+    NonProduction(RecipientKind),
+}
+
+/// Version 9: a fault the test journal or recipient injected in place of an answer (§6.4.5:
+/// "injected unavailability; lost and ambiguous replies").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// The call was refused and changed nothing.
+    Unavailable,
+    /// The call took effect, and its answer was lost.
+    Lost,
+    /// The call took effect, and its answer was ambiguous.
+    Ambiguous,
+}
+
+/// Version 9: the outcome of an attempt that a `report` gives the journal: one of the recipient's
+/// definite answers, or `unknown`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivered {
+    Created,
+    Exists,
+    Rejected,
+    Unknown,
+}
+
+/// Version 9: the resolution a test's `reconcile` asks for (§6.4.2 L1631: "Reconciliation may
+/// authorize a safe next action"; §6.4.1 L1615: it "either resolves the item or authorizes one
+/// further attempt").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resolution {
+    Resolve,
+    Another,
+}
+
+/// Version 9: a call to the test journal (§6.4.1, §6.4.5), by its `op`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JournalCall {
+    /// The registration of a key's complete association: its effect IDs in ordinal order.
+    Register {
+        key: Key,
+        effect_ids: Vec<Oid>,
+    },
+    Authorize {
+        effect_id: Oid,
+    },
+    Report {
+        effect_id: Oid,
+        attempt: u64,
+        outcome: Delivered,
+    },
+    Acknowledge {
+        effect_id: Oid,
+    },
+    Lookup {
+        effect_id: Oid,
+    },
+    /// The test's own reconciliation, as the operator (§6.4.5 L1776); it names no home.
+    Reconcile {
+        effect_id: Oid,
+        resolution: Resolution,
+    },
+}
+
+impl JournalCall {
+    /// The format's name of the call's `op`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            JournalCall::Register { .. } => "register",
+            JournalCall::Authorize { .. } => "authorize",
+            JournalCall::Report { .. } => "report",
+            JournalCall::Acknowledge { .. } => "acknowledge",
+            JournalCall::Lookup { .. } => "lookup",
+            JournalCall::Reconcile { .. } => "reconcile",
+        }
+    }
+
+    /// The effect ID the call names; a registration names its key's.
+    pub fn effect_id(&self) -> Option<Oid> {
+        match self {
+            JournalCall::Register { .. } => None,
+            JournalCall::Authorize { effect_id }
+            | JournalCall::Report { effect_id, .. }
+            | JournalCall::Acknowledge { effect_id }
+            | JournalCall::Lookup { effect_id }
+            | JournalCall::Reconcile { effect_id, .. } => Some(*effect_id),
+        }
+    }
+}
+
+/// Version 9: an effect's state at the journal, as a `lookup` answers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JournalState {
+    Registered,
+    Dispatching,
+    Retryable,
+    Unresolved,
+    Resolved,
+    Acknowledged,
+    Unknown,
+}
+
+/// Version 9: the answer the caller of the journal got, by the call's `op` (the format's
+/// 'Events'), or a fault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JournalAnswer {
+    /// `register`.
+    Registered,
+    /// `register`: another association under a registered key, which authorizes nothing.
+    Quarantined,
+    /// `authorize`: the attempt it authorizes, one more than the effect's last.
+    Authorized(u64),
+    /// `authorize`, `acknowledge` or `reconcile`: none allowed in the effect's state.
+    Refused,
+    /// `report` or `reconcile`.
+    Resolved,
+    /// `report` (the outcome unknown, the recipient idempotent) or `reconcile` (another attempt
+    /// may be authorized).
+    Retryable,
+    /// `report`: the outcome unknown, the recipient without idempotency.
+    Unresolved,
+    /// `report`: not the latest attempt.
+    Stale,
+    /// `acknowledge`: the compaction evidence, given for a resolved effect.
+    Acknowledged,
+    /// `lookup`: the effect's state and its last attempt, where the event gives it.
+    State(JournalState, Option<u64>),
+    Fault(Fault),
+}
+
+/// Version 9: the answer a dispatch to the test recipient got (§6.4.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecipientAnswer {
+    Created,
+    /// The same instruction under the effect ID found.
+    Exists,
+    /// Other instruction data under the ID.
+    Rejected,
+    /// The defect's recipient stopped between marking the ID seen and creating the order.
+    Crashed,
+    Fault(Fault),
 }
 
 /// An entry of the committed log: in version 3 the group's log, each entry of one home; from
@@ -590,6 +804,23 @@ pub enum Body {
         number: u64,
         range: (u64, u64),
     },
+    /// Version 9: a call of a home's leader to the test journal, or the test's own
+    /// reconciliation (no home), with the answer the caller got (§6.4.1, §6.4.5).
+    Journal {
+        home: Option<u64>,
+        call: JournalCall,
+        answer: JournalAnswer,
+    },
+    /// Version 9: a dispatch of a home's leader to the test recipient (§6.4.2): `createIfAbsent`
+    /// (an idempotent recipient, or the defect) or `create` (one without idempotency), the effect
+    /// ID, the instruction's `[homeId, revision, ordinal]` (§6.4.1 L1619), and the answer.
+    Recipient {
+        home: u64,
+        create_if_absent: bool,
+        effect_id: Oid,
+        order: (u64, u64, u64),
+        answer: RecipientAnswer,
+    },
 }
 
 /// An event with its `seq` and its line in the file.
@@ -616,6 +847,9 @@ pub struct Profile {
     pub retire_micros: Option<u64>,
     /// The inclusion lag bound in microseconds.
     pub inclusion_lag_micros: Option<u64>,
+    /// Version 9: where the run's outbox items go; `None` before version 9, whose histories are
+    /// all of `Dispatch::None`'s kind.
+    pub dispatch: Option<Dispatch>,
 }
 
 /// The starting state the header's `initial` gives, read by the operation specification its
@@ -657,7 +891,7 @@ pub struct GroupSpec {
 /// version 4 `groups` holds every group, and `homes` is empty and `voters` 0 as well.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The format's version, 1 to 8.
+    /// The format's version, 1 to 9.
     pub version: u64,
     /// The operation specification: `stock-1`, `shop-1`, or a name the checker does not know.
     pub operations: String,
@@ -1074,6 +1308,9 @@ fn response(r: &Json, version: u64) -> R<Response> {
                      know (version 5)"
                 ));
             }
+            // Version 9's refusal for the outbox quota (§2.4 L1021) is read in every version, as
+            // the version 1 reader read it (a fixture of version 1 holds it): the oracle judges
+            // it from version 9, which defines it.
             Response::NotAdmitted { reason }
         }
         "bindingNotRetained" => Response::BindingNotRetained,
@@ -1201,6 +1438,56 @@ const V5_TYPE: &str = "publicationObservation";
 /// as the format spells it.
 pub const DEPENDENCY_SET_REFUSAL: &str = "LimitExceeded(dependencySet)";
 
+/// The entry type version 9 adds: the outbox's control transitions (OBC, §6.4.1 L1615).
+const V9_TYPE: &str = "outboxControl";
+
+/// Version 9's refusal of an effect-producing request whose items do not fit what is left of the
+/// outbox quota (§2.4 L1021), as the format spells it.
+pub const OUTBOX_REFUSAL: &str = "OutboxBacklogExceeded";
+
+/// Version 9's `outboxControl` record: `{"changes": [{"effectId", "state", "attempt"}, ...]}`, at
+/// least one change, the effect ID as the hex of its 16 bytes and the state one of the lifecycle's
+/// (§6.4.1 L1606). Which item a change may name and in what order is the oracle's to judge.
+fn outbox_changes(r: &Json) -> R<Vec<OutboxChange>> {
+    let Json::Arr(items) = field(r, "changes")? else {
+        return Err("\"changes\" is not an array".into());
+    };
+    if items.is_empty() {
+        return Err("\"changes\" holds no change: an outboxControl records one or more".into());
+    }
+    items
+        .iter()
+        .enumerate()
+        .map(|(n, c)| {
+            let at = |e: String| format!("changes[{n}]: {e}");
+            if !matches!(c, Json::Obj(_)) {
+                return Err(at(format!(
+                    "{}, not {{\"effectId\", \"state\", \"attempt\"}}",
+                    c.kind()
+                )));
+            }
+            let state = match string(c, "state").map_err(at)?.as_str() {
+                "registered" => ItemState::Registered,
+                "dispatching" => ItemState::Dispatching,
+                "resolved" => ItemState::Resolved,
+                "unresolvedDelivery" => ItemState::UnresolvedDelivery,
+                "compacted" => ItemState::Compacted,
+                other => {
+                    return Err(at(format!(
+                        "a state {other:?}, not one of the lifecycle's (registered, dispatching, \
+                         resolved, unresolvedDelivery, compacted; §6.4.1 L1606)"
+                    )));
+                }
+            };
+            Ok(OutboxChange {
+                effect_id: oid_field(c, "effectId").map_err(at)?,
+                state,
+                attempt: uint(c, "attempt").map_err(at)?,
+            })
+        })
+        .collect()
+}
+
 /// A completion's `dependencies` (version 5; TESSERA v1.6 §1.3 L571, §2.1 L911): always present,
 /// `[]` where the evaluation read no published object of its home; each `{"oid", "version"}`, the
 /// OID as the hex of its 16 bytes and the version as the hex of `C(TCE(OBJ))`, 16 bytes (edition
@@ -1257,7 +1544,8 @@ fn dependencies(r: &Json, version: u64) -> R<Option<Vec<Dependency>>> {
 fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
     let unknown_to_version = (V2_TYPES.contains(&kind) && version < 2)
         || (kind == V3_TYPE && version < 3)
-        || (kind == V5_TYPE && version < 5);
+        || (kind == V5_TYPE && version < 5)
+        || (kind == V9_TYPE && version < 9);
     if unknown_to_version {
         return Err(format!(
             "an entry of type {kind:?}, which version {version} of the format does not know"
@@ -1269,7 +1557,9 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
              \"placementControl\" \"homeCreate\""
         ));
     }
-    if !V1_TYPES.contains(&kind) && !V2_TYPES.contains(&kind) && ![V3_TYPE, V5_TYPE].contains(&kind)
+    if !V1_TYPES.contains(&kind)
+        && !V2_TYPES.contains(&kind)
+        && ![V3_TYPE, V5_TYPE, V9_TYPE].contains(&kind)
     {
         return Err(format!("an entry of an unknown type {kind:?}"));
     }
@@ -1458,6 +1748,9 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
             number: uint(r, "number")?,
             range: range(r, "range")?.ok_or("a reservation is a range [low, high], low <= high")?,
         },
+        "outboxControl" => Record::OutboxControl {
+            changes: outbox_changes(r)?,
+        },
         other => unreachable!("an entry type checked above: {other}"),
     })
 }
@@ -1534,7 +1827,7 @@ fn homes(j: &Json) -> R<Vec<HomeSpec>> {
     Ok(out)
 }
 
-/// The `groups` of versions 4 to 8: at least one, each with its `group`, its `voters` and its
+/// The `groups` of versions 4 to 9: at least one, each with its `group`, its `voters` and its
 /// `homes` as version 3 gives them, in the order of their IDs, no group twice and no home in two
 /// groups (a home is served by one group, §1.1.2).
 fn groups(j: &Json) -> R<Vec<GroupSpec>> {
@@ -1585,15 +1878,15 @@ fn header(j: &Json) -> R<Header> {
         return Err("the header's \"format\" is not \"tessera-history\"".into());
     }
     let version = uint(j, "version")?;
-    if !(1..=8).contains(&version) {
+    if !(1..=9).contains(&version) {
         return Err(format!(
-            "the header's \"version\" is {version}, not 1, 2, 3, 4, 5, 6, 7 or 8"
+            "the header's \"version\" is {version}, not 1, 2, 3, 4, 5, 6, 7, 8 or 9"
         ));
     }
     let p = field(j, "profile")?;
-    // Version 3 gives each home's in `homes`, and versions 4 to 8 each group's in `groups` (from
+    // Version 3 gives each home's in `homes`, and versions 4 to 9 each group's in `groups` (from
     // version 5 whatever the run's shape, one home in one group included), and none of them has
-    // these; versions 1 and 2 have no `homes`, and only versions 4 to 8 have `groups`.
+    // these; versions 1 and 2 have no `homes`, and only versions 4 to 9 have `groups`.
     if version >= 3 {
         let per = if version >= 4 {
             "of its \"groups\""
@@ -1688,9 +1981,230 @@ fn header(j: &Json) -> R<Header> {
             effect_ids: first("effectIds")?,
             retire_micros: v2("retireMicros", &uint)?,
             inclusion_lag_micros: v2("inclusionLagMicros", &uint)?,
+            dispatch: dispatch(p, version).map_err(|e| format!("profile: {e}"))?,
         },
         homes,
         groups,
+    })
+}
+
+/// Version 9's `dispatch` of the profile, always present: `"none"`, with no `recipient`, or
+/// `"nonProduction"` with the `recipient`'s kind. Versions 1 to 8 know neither field.
+fn dispatch(p: &Json, version: u64) -> R<Option<Dispatch>> {
+    if version < 9 {
+        for name in ["dispatch", "recipient"] {
+            if p.get(name).is_some() {
+                return Err(format!(
+                    "\"{name}\", which version {version} of the format does not know (version 9)"
+                ));
+            }
+        }
+        return Ok(None);
+    }
+    Ok(Some(match string(p, "dispatch")?.as_str() {
+        "none" => {
+            if p.get("recipient").is_some() {
+                return Err(
+                    "a \"recipient\" where \"dispatch\" is \"none\": no item leaves the outbox"
+                        .into(),
+                );
+            }
+            Dispatch::None
+        }
+        "nonProduction" => Dispatch::NonProduction(match string(p, "recipient")?.as_str() {
+            "idempotent" => RecipientKind::Idempotent,
+            "nonIdempotent" => RecipientKind::NonIdempotent,
+            "seenBeforeCreate" => RecipientKind::SeenBeforeCreate,
+            other => {
+                return Err(format!(
+                    "\"recipient\" is {other:?}, not \"idempotent\", \"nonIdempotent\" or \
+                     \"seenBeforeCreate\""
+                ));
+            }
+        }),
+        other => {
+            return Err(format!(
+                "\"dispatch\" is {other:?}, not \"none\" or \"nonProduction\""
+            ));
+        }
+    }))
+}
+
+/// A fault in place of an answer, where `answer` names one (the format's 'Events': "`answer` may
+/// instead be a fault").
+fn fault(answer: &str) -> Option<Fault> {
+    match answer {
+        "unavailable" => Some(Fault::Unavailable),
+        "lost" => Some(Fault::Lost),
+        "ambiguous" => Some(Fault::Ambiguous),
+        _ => None,
+    }
+}
+
+/// Version 9's event `journal` (the format's 'Events'): `op` and its fields, and the `answer`
+/// the caller got, one the op may have or a fault (whose other answer fields are absent). A
+/// `reconcile` is the test's own, as the operator, and names no home; every other call is a
+/// home's leader's. Its `time` is for the reader.
+fn journal(j: &Json) -> R<Body> {
+    let at = |e: String| format!("journal: {e}");
+    let op = string(j, "op").map_err(at)?;
+    let said = string(j, "answer").map_err(at)?;
+    let wrong = |op: &str| {
+        at(format!(
+            "an answer {said:?}, which a call {op:?} does not have (the format's 'Events')"
+        ))
+    };
+    let effect = || oid_field(j, "effectId").map_err(at);
+    let call = match op.as_str() {
+        "register" => JournalCall::Register {
+            key: key(j).map_err(at)?,
+            effect_ids: match field(j, "effectIds").map_err(at)? {
+                Json::Arr(ids) if !ids.is_empty() => ids
+                    .iter()
+                    .map(|i| match i {
+                        Json::Str(s) => oid_of_hex(s),
+                        other => Err(format!("\"effectIds\" holds {}", other.kind())),
+                    })
+                    .collect::<R<_>>()
+                    .map_err(at)?,
+                _ => {
+                    return Err(at(
+                        "\"effectIds\" is not an array of the key's effect IDs, one or more".into(),
+                    ));
+                }
+            },
+        },
+        "authorize" => JournalCall::Authorize {
+            effect_id: effect()?,
+        },
+        "report" => JournalCall::Report {
+            effect_id: effect()?,
+            attempt: uint(j, "attempt").map_err(at)?,
+            outcome: match string(j, "outcome").map_err(at)?.as_str() {
+                "created" => Delivered::Created,
+                "exists" => Delivered::Exists,
+                "rejected" => Delivered::Rejected,
+                "unknown" => Delivered::Unknown,
+                other => {
+                    return Err(at(format!(
+                        "an outcome {other:?}, not \"created\", \"exists\", \"rejected\" or \
+                         \"unknown\""
+                    )));
+                }
+            },
+        },
+        "acknowledge" => JournalCall::Acknowledge {
+            effect_id: effect()?,
+        },
+        "lookup" => JournalCall::Lookup {
+            effect_id: effect()?,
+        },
+        "reconcile" => JournalCall::Reconcile {
+            effect_id: effect()?,
+            resolution: match string(j, "resolution").map_err(at)?.as_str() {
+                "resolve" => Resolution::Resolve,
+                "another" => Resolution::Another,
+                other => {
+                    return Err(at(format!(
+                        "a resolution {other:?}, not \"resolve\" or \"another\""
+                    )));
+                }
+            },
+        },
+        other => return Err(at(format!("a call of an unknown op {other:?}"))),
+    };
+    let answer = match (fault(&said), op.as_str(), said.as_str()) {
+        (Some(f), _, _) => JournalAnswer::Fault(f),
+        (None, "register", "registered") => JournalAnswer::Registered,
+        (None, "register", "quarantined") => JournalAnswer::Quarantined,
+        (None, "authorize", "authorized") => {
+            let n = uint(j, "attempt").map_err(at)?;
+            if n == 0 {
+                return Err(at("an attempt authorized is numbered from 1".into()));
+            }
+            JournalAnswer::Authorized(n)
+        }
+        (None, "authorize" | "acknowledge" | "reconcile", "refused") => JournalAnswer::Refused,
+        (None, "report" | "reconcile", "resolved") => JournalAnswer::Resolved,
+        (None, "report" | "reconcile", "retryable") => JournalAnswer::Retryable,
+        (None, "report", "unresolved") => JournalAnswer::Unresolved,
+        (None, "report", "stale") => JournalAnswer::Stale,
+        (None, "acknowledge", "acknowledged") => JournalAnswer::Acknowledged,
+        (None, "lookup", state) => {
+            let state = match state {
+                "registered" => JournalState::Registered,
+                "dispatching" => JournalState::Dispatching,
+                "retryable" => JournalState::Retryable,
+                "unresolved" => JournalState::Unresolved,
+                "resolved" => JournalState::Resolved,
+                "acknowledged" => JournalState::Acknowledged,
+                "unknown" => JournalState::Unknown,
+                _ => return Err(wrong("lookup")),
+            };
+            let last = match j.get("attempt") {
+                None | Some(Json::Null) => None,
+                Some(_) => Some(uint(j, "attempt").map_err(at)?),
+            };
+            JournalAnswer::State(state, last)
+        }
+        (None, op, _) => return Err(wrong(op)),
+    };
+    let home = match call {
+        JournalCall::Reconcile { .. } => None,
+        _ => Some(uint(j, "home").map_err(at)?),
+    };
+    Ok(Body::Journal { home, call, answer })
+}
+
+/// Version 9's event `recipient` (the format's 'Events'): `op` `createIfAbsent` or `create`, the
+/// effect ID, `order` `[homeId, revision, ordinal]` (§6.4.1 L1619) and the answer, or a fault, or
+/// the defect's `crashed`. Which op and answers the profile's recipient allows is the oracle's
+/// to judge.
+fn recipient(j: &Json) -> R<Body> {
+    let at = |e: String| format!("recipient: {e}");
+    let create_if_absent = match string(j, "op").map_err(at)?.as_str() {
+        "createIfAbsent" => true,
+        "create" => false,
+        other => {
+            return Err(at(format!(
+                "an op {other:?}, not \"createIfAbsent\" or \"create\" (§6.4.2)"
+            )));
+        }
+    };
+    let order = match field(j, "order").map_err(at)? {
+        Json::Arr(items) if items.len() == 3 => {
+            let n = |i: usize| match &items[i] {
+                Json::Num(n) if *n >= 0 => Ok(*n as u64),
+                _ => Err(at("\"order\" holds no unsigned integer".into())),
+            };
+            (n(0)?, n(1)?, n(2)?)
+        }
+        _ => {
+            return Err(at(
+                "\"order\" is not [homeId, revision, ordinal] (§6.4.1 L1619)".into(),
+            ));
+        }
+    };
+    let said = string(j, "answer").map_err(at)?;
+    let answer = match (fault(&said), said.as_str()) {
+        (Some(f), _) => RecipientAnswer::Fault(f),
+        (None, "created") => RecipientAnswer::Created,
+        (None, "exists") => RecipientAnswer::Exists,
+        (None, "rejected") => RecipientAnswer::Rejected,
+        (None, "crashed") => RecipientAnswer::Crashed,
+        (None, other) => {
+            return Err(at(format!(
+                "an answer {other:?}, not \"created\", \"exists\", \"rejected\", \"crashed\" or \
+                 a fault"
+            )));
+        }
+    };
+    Ok(Body::Recipient {
+        home: uint(j, "home").map_err(at)?,
+        create_if_absent,
+        effect_id: oid_field(j, "effectId").map_err(at)?,
+        order,
+        answer,
     })
 }
 
@@ -1817,9 +2331,17 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
                  know (version 6)"
             ));
         }
+        "journal" if version >= 9 => journal(j)?,
+        "recipient" if version >= 9 => recipient(j)?,
+        kind @ ("journal" | "recipient") => {
+            return Err(format!(
+                "an event of kind {kind:?}, which version {version} of the format does not know \
+                 (version 9)"
+            ));
+        }
         "entry" => {
             let kind = string(j, "type")?;
-            // Versions 4 to 8: every entry names the group whose log holds it.
+            // Versions 4 to 9: every entry names the group whose log holds it.
             let group = match (j.get("group"), version >= 4) {
                 (_, true) => Some(uint(j, "group")?),
                 (None, false) => None,

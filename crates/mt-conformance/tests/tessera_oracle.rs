@@ -14,8 +14,10 @@
 //! (TESSERA v1.6 §1.3 L571, §2.1 L911), and (`*-v6-*`, slice tessera-checker-gaps) for version
 //! 6's reservations as events (§1.1.1, §1.1.2, §1.2 rule 5) and `shop-2`'s `republish:`
 //! (§1.1.3), (`*-v7-*`, slice tessera-checker-v7) for version 7's closure of a certified range
-//! of sessions (§1.5 L820, L853 to L855), and (`*-v8-*`, slice tessera-checker-v8) for version 8's
-//! compaction of a run of sessions to a retired range (§1.5 L845, L856 to L858, L863 to L866);
+//! of sessions (§1.5 L820, L853 to L855), (`*-v8-*`, slice tessera-checker-v8) for version 8's
+//! compaction of a run of sessions to a retired range (§1.5 L845, L856 to L858, L863 to L866),
+//! and (`*-v9-*`, slice tessera-checker-v9) for version 9's outbox lifecycle against the test
+//! journal and recipient (§6.4.1, §6.4.2, §6.4.5) and the refusal OutboxBacklogExceeded (§2.4);
 //! each test asserts that
 //! the oracle accepts it, or rejects it naming the check and the event
 //! (`seq`) the case states, and for an `m-*` history that the reader refuses it naming its line.
@@ -231,6 +233,20 @@ accept! {
     v8_compact_range_unseen: "a-v8-compact-range-unseen.jsonl",
     v8_range_absorbs_a_marker: "a-v8-range-absorbs-a-marker.jsonl",
     v8_runs_joined: "a-v8-runs-joined.jsonl",
+    // Version 9 (slice tessera-checker-v9; TESSERA v1.6 §6.4.1 L1601, L1606, L1615, §6.4.2 L1623
+    // to L1631, §6.4.5, §2.4 L1019 to L1022, §7.3 items 2 to 4): the whole lifecycle of two items
+    // of an idempotent recipient, the journal unavailable at first, both registered in one entry,
+    // a lost reply retried under the same effect ID; a recipient without idempotency, an
+    // ambiguous and a lost reply unresolved and reconciled, the key retired meanwhile; the outbox
+    // quota, a sale refused and a reorder above its threshold committed, the refused key
+    // committing once the item is compacted; stock-1's replenish:reorderingBelow:, below and
+    // above; Phase 0a's dispatch none; every lost answer found by a lookup.
+    v9_whole_lifecycle: "a-v9-whole-lifecycle.jsonl",
+    v9_unresolved_reconciled: "a-v9-unresolved-reconciled.jsonl",
+    v9_outbox_backlog: "a-v9-outbox-backlog.jsonl",
+    v9_reorder_below: "a-v9-reorder-below.jsonl",
+    v9_no_dispatch: "a-v9-no-dispatch.jsonl",
+    v9_answers_by_lookup: "a-v9-answers-by-lookup.jsonl",
 }
 
 reject! {
@@ -493,6 +509,66 @@ reject! {
     // retired range holds.
     v8_admitted_after_the_compaction:
         "r-v8-admitted-after-the-compaction.jsonl" => Admission at 9,
+    // Version 9, the home's changes (§6.4.1 L1601, L1606, L1615; §6.4.5 L1780; the format): out
+    // of the lifecycle's order; naming no item; naming a compacted item again; registered before
+    // the journal registered it, dispatching before it authorized the attempt, resolved before it
+    // resolved the effect, compacted before it acknowledged it; unresolvedDelivery left with no
+    // reconciliation; an unresolved item compacted (no discard); a journal call where the profile
+    // dispatches nothing.
+    v9_change_out_of_order: "r-v9-change-out-of-order.jsonl" => Outbox at 11,
+    v9_change_names_no_item: "r-v9-change-names-no-item.jsonl" => Outbox at 9,
+    v9_compacted_named_again: "r-v9-compacted-named-again.jsonl" => Outbox at 18,
+    v9_registered_before_registration:
+        "r-v9-registered-before-registration.jsonl" => Outbox at 10,
+    v9_dispatching_before_authorized:
+        "r-v9-dispatching-before-authorized.jsonl" => Outbox at 11,
+    v9_resolved_before_report: "r-v9-resolved-before-report.jsonl" => Outbox at 14,
+    v9_compacted_before_acknowledged:
+        "r-v9-compacted-before-acknowledged.jsonl" => Outbox at 17,
+    v9_unresolved_left_without_reconciliation:
+        "r-v9-unresolved-left-without-reconciliation.jsonl" => Outbox at 16,
+    v9_compacted_unresolved: "r-v9-compacted-unresolved.jsonl" => Outbox at 16,
+    v9_no_dispatch_journal: "r-v9-no-dispatch-journal.jsonl" => Outbox at 9,
+    // Version 9, the journal (§6.4.1 L1595 to L1606, §6.4.2 L1631, §7.6 L2650): a registration
+    // of other than the key's complete association; an attempt authorized for an unregistered
+    // effect, after the effect is resolved, under a number given already; for a recipient
+    // without idempotency, a second attempt while one is outstanding and after an unknown
+    // outcome with no reconciliation.
+    v9_register_not_the_association:
+        "r-v9-register-not-the-association.jsonl" => Journal at 12,
+    v9_authorized_unregistered: "r-v9-authorized-unregistered.jsonl" => Journal at 9,
+    v9_authorized_after_resolved: "r-v9-authorized-after-resolved.jsonl" => Journal at 16,
+    v9_attempt_given_again: "r-v9-attempt-given-again.jsonl" => Journal at 13,
+    v9_second_attempt_outstanding: "r-v9-second-attempt-outstanding.jsonl" => Journal at 14,
+    v9_attempt_after_unknown_outcome:
+        "r-v9-attempt-after-unknown-outcome.jsonl" => Journal at 16,
+    // Version 9, the recipient (§6.4.1 L1619, §6.4.2 L1623 to L1631, §7.6 L2649): a dispatch with
+    // no authorization, and a blind retry after an unknown outcome; a second order under one
+    // attempt without idempotency; an idempotent recipient's second order, and the defect's
+    // exists with no order; an instruction's revision not its item's; create to an idempotent
+    // recipient; crashed from one that is not the defect.
+    v9_dispatch_without_authorization:
+        "r-v9-dispatch-without-authorization.jsonl" => Recipient at 12,
+    v9_dispatch_after_unknown_outcome:
+        "r-v9-dispatch-after-unknown-outcome.jsonl" => Recipient at 15,
+    v9_second_order_under_one_attempt:
+        "r-v9-second-order-under-one-attempt.jsonl" => Recipient at 14,
+    v9_created_twice: "r-v9-created-twice.jsonl" => Recipient at 17,
+    v9_seen_before_create: "r-v9-seen-before-create.jsonl" => Recipient at 17,
+    v9_order_not_the_item: "r-v9-order-not-the-item.jsonl" => Recipient at 13,
+    v9_create_to_an_idempotent_recipient:
+        "r-v9-create-to-an-idempotent-recipient.jsonl" => Recipient at 13,
+    v9_crashed_not_the_defect: "r-v9-crashed-not-the-defect.jsonl" => Recipient at 13,
+    // Version 9, the refusal OutboxBacklogExceeded (§2.4 L1021, L1022, §7.3 item 3): a sale sold
+    // out and a reorder above its threshold, which enqueue nothing; a sale with the group's
+    // outbox empty; a lookup.
+    v9_backlog_sold_out: "r-v9-backlog-sold-out.jsonl" => NotAdmitted at 10,
+    v9_backlog_reorder_not_below: "r-v9-backlog-reorder-not-below.jsonl" => NotAdmitted at 10,
+    v9_backlog_empty_outbox: "r-v9-backlog-empty-outbox.jsonl" => NotAdmitted at 19,
+    v9_backlog_to_a_lookup: "r-v9-backlog-to-a-lookup.jsonl" => NotAdmitted at 10,
+    // The format: stock-1's replenish:reorderingBelow: is version 9's, unsupported in version 8.
+    v8_reordering_before_version_9:
+        "r-v8-reordering-before-version-9.jsonl" => Unsupported at 4,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -527,6 +603,12 @@ malformed! {
     v6_close_range: "m-v6-close-range.jsonl" at line 4,
     // Version 8's session control compactRange in a version 7 history.
     v7_compact_range: "m-v7-compact-range.jsonl" at line 5,
+    // Version 9's outboxControl, journal and recipient events and the profile's dispatch in a
+    // version 8 history.
+    v8_outbox_control: "m-v8-outbox-control.jsonl" at line 10,
+    v8_journal_event: "m-v8-journal-event.jsonl" at line 10,
+    v8_recipient_event: "m-v8-recipient-event.jsonl" at line 10,
+    v8_dispatch_in_the_profile: "m-v8-dispatch-in-the-profile.jsonl" at line 1,
 }
 
 /// Appendix A: a gate run scales `T_retire` to no less than 60 seconds; the header's finding names
@@ -1006,7 +1088,7 @@ fn what_version_5_and_the_others_do_not_know_names_its_line() {
         (at_top("\"voters\": 3"), 1),
         (at_top("\"operations\": \"stock-1\""), 1),
         (at_top("\"initial\": {\"count\": 0}"), 1),
-        (v5.replacen("\"version\": 5", "\"version\": 9", 1), 1),
+        (v5.replacen("\"version\": 5", "\"version\": 10", 1), 1),
         (
             format!("{}}}", &v5[..v5.find(", \"groups\"").expect("groups")]),
             1,
@@ -1124,7 +1206,7 @@ fn what_version_6_and_the_others_do_not_know_names_its_line() {
             format!("{v6}\n{}\n", good.replacen(", \"home\": 2", "", 1)),
             2,
         ),
-        (v6.replacen("\"version\": 6", "\"version\": 9", 1), 1),
+        (v6.replacen("\"version\": 6", "\"version\": 10", 1), 1),
     ];
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
@@ -1227,7 +1309,7 @@ fn v7_the_same_range_again_is_noted() {
 /// record `{"control": "compactRange", "range": [low, high], "admitted": [s, ...]}`, `low` ≤
 /// `high`, `admitted` ascending, each session once (the format's 'What version 8 changes from
 /// version 7'); version 7 knows no such record, every version 7 record reads as before in version
-/// 8, and no version is above 8.
+/// 8, and no version is above 9 (version 9's own test follows).
 #[test]
 fn what_version_8_and_the_others_do_not_know_names_its_line() {
     use tessera_support::history::{Body, History, Record};
@@ -1261,7 +1343,7 @@ fn what_version_8_and_the_others_do_not_know_names_its_line() {
         in_v8(", \"range\": [5, 9], \"admitted\": [6, 6]"),
         in_v8(", \"range\": [5, 9], \"admitted\": [-6]"),
         in_v8(", \"range\": [5, 9], \"admitted\": [\"6\"]"),
-        (v8.replacen("\"version\": 8", "\"version\": 9", 1), 1),
+        (v8.replacen("\"version\": 8", "\"version\": 10", 1), 1),
     ];
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
@@ -1355,6 +1437,220 @@ fn v8_compactions_name_their_rule() {
             && v.rejects(Check::Disposition, 17),
         "{v}"
     );
+}
+
+/// The reader (slice tessera-checker-v9): version 9 is version 8 with the profile's `dispatch`
+/// (`"none"`, or `"nonProduction"` with the `recipient`'s kind), the entry `outboxControl` (one
+/// change or more, each `{"effectId", "state", "attempt"}`, the state the lifecycle's), and the
+/// events `journal` (each op with the answers the format gives it, or a fault; a `reconcile`
+/// names no home) and `recipient` (`createIfAbsent` or `create`, `order` `[homeId, revision,
+/// ordinal]`); version 8 knows none of them, and no version is above 9. The refusal
+/// `OutboxBacklogExceeded` is read in every version, as the version 1 reader read it.
+#[test]
+fn what_version_9_and_the_others_do_not_know_names_its_line() {
+    use tessera_support::history::{
+        Body, Dispatch, Fault, History, ItemState, JournalAnswer, RecipientAnswer, RecipientKind,
+        Record, Response,
+    };
+    let header = |name: &str| -> String {
+        std::fs::read_to_string(fixture(name))
+            .expect("a fixture")
+            .lines()
+            .next()
+            .expect("a header")
+            .to_string()
+    };
+    let v9 = header("a-v9-whole-lifecycle.jsonl");
+    let v8 = header("a-v8-compact-range-unseen.jsonl");
+    let e = "00000000000000020000000000000001";
+    let profile = "\"dispatch\": \"nonProduction\", \"recipient\": \"idempotent\"";
+    assert!(v9.contains(profile), "{v9}");
+    let with = |p: &str| v9.replacen(profile, p, 1);
+    let obc = |changes: &str| {
+        format!(
+            "{{\"seq\": 1, \"kind\": \"entry\", \"index\": 1, \"term\": 1, \"group\": 1, \
+             \"home\": 2, \"type\": \"outboxControl\", \"revision\": 1, \"record\": \
+             {{\"changes\": {changes}}}}}"
+        )
+    };
+    let journal = |fields: &str| {
+        format!("{{\"seq\": 1, \"time\": 0, \"kind\": \"journal\", \"home\": 2, {fields}}}")
+    };
+    let recipient = |fields: &str| {
+        format!(
+            "{{\"seq\": 1, \"time\": 0, \"kind\": \"recipient\", \"home\": 2, \"effectId\": \
+             \"{e}\", {fields}}}"
+        )
+    };
+    let good_obc = obc(&format!(
+        "[{{\"effectId\": \"{e}\", \"state\": \"registered\", \"attempt\": 0}}]"
+    ));
+    let authorize = journal(&format!(
+        "\"op\": \"authorize\", \"effectId\": \"{e}\", \"answer\": \"authorized\", \"attempt\": 1"
+    ));
+    let deliver =
+        recipient("\"op\": \"createIfAbsent\", \"order\": [2, 4, 1], \"answer\": \"created\"");
+    let in_v9 = |line: String| (format!("{v9}\n{line}\n"), 2);
+    let cases = [
+        // The profile.
+        (with("\"recipient\": \"idempotent\""), 1),
+        (with("\"dispatch\": \"nonProduction\""), 1),
+        (
+            with("\"dispatch\": \"none\", \"recipient\": \"idempotent\""),
+            1,
+        ),
+        (
+            with("\"dispatch\": \"nonProduction\", \"recipient\": \"atMostOnce\""),
+            1,
+        ),
+        (
+            with("\"dispatch\": \"production\", \"recipient\": \"idempotent\""),
+            1,
+        ),
+        (v9.replacen("\"version\": 9", "\"version\": 10", 1), 1),
+        // The entry outboxControl.
+        in_v9(obc("[]")),
+        in_v9(obc(&format!(
+            "[{{\"effectId\": \"{e}\", \"state\": \"discarded\", \"attempt\": 0}}]"
+        ))),
+        in_v9(obc(&format!(
+            "[{{\"effectId\": \"{e}\", \"state\": \"registered\"}}]"
+        ))),
+        in_v9(obc("[{\"state\": \"registered\", \"attempt\": 0}]")),
+        // The event journal.
+        in_v9(journal(&format!(
+            "\"op\": \"register\", \"key\": {{\"caller\": \"alice\", \"session\": 5, \"token\": \
+             \"o-1\"}}, \"effectIds\": [\"{e}\"], \"answer\": \"authorized\""
+        ))),
+        in_v9(journal(
+            "\"op\": \"register\", \"key\": {\"caller\": \"alice\", \"session\": 5, \"token\": \
+             \"o-1\"}, \"effectIds\": [], \"answer\": \"registered\"",
+        )),
+        in_v9(journal(&format!(
+            "\"op\": \"authorize\", \"effectId\": \"{e}\", \"answer\": \"authorized\""
+        ))),
+        in_v9(journal(&format!(
+            "\"op\": \"authorize\", \"effectId\": \"{e}\", \"answer\": \"authorized\", \
+             \"attempt\": 0"
+        ))),
+        in_v9(journal(&format!(
+            "\"op\": \"report\", \"effectId\": \"{e}\", \"attempt\": 1, \"answer\": \"resolved\""
+        ))),
+        in_v9(journal(&format!(
+            "\"op\": \"lookup\", \"effectId\": \"{e}\", \"answer\": \"authorized\""
+        ))),
+        in_v9(journal(&format!(
+            "\"op\": \"reconcile\", \"effectId\": \"{e}\", \"resolution\": \"maybe\", \
+             \"answer\": \"resolved\""
+        ))),
+        in_v9(journal(&format!(
+            "\"op\": \"withdraw\", \"effectId\": \"{e}\", \"answer\": \"refused\""
+        ))),
+        in_v9(authorize.replacen("\"home\": 2, ", "", 1)),
+        // The event recipient.
+        in_v9(recipient(
+            "\"op\": \"send\", \"order\": [2, 4, 1], \"answer\": \"created\"",
+        )),
+        in_v9(recipient(
+            "\"op\": \"create\", \"order\": [2, 4], \"answer\": \"created\"",
+        )),
+        in_v9(recipient(
+            "\"op\": \"create\", \"order\": [2, 4, 1], \"answer\": \"duplicate\"",
+        )),
+        // Version 8 knows none of them.
+        (format!("{v8}\n{good_obc}\n"), 2),
+        (format!("{v8}\n{authorize}\n"), 2),
+        (format!("{v8}\n{deliver}\n"), 2),
+    ];
+    for (text, line) in cases {
+        let err = History::parse(&text).expect_err(&text);
+        assert_eq!(err.line, line, "{err}");
+    }
+    let h = History::parse(&format!("{v9}\n{good_obc}\n")).expect("an outboxControl");
+    assert!(
+        matches!(&h.events[0].body, Body::Entry(x) if matches!(&x.record,
+            Record::OutboxControl { changes } if changes.len() == 1
+                && changes[0].state == ItemState::Registered && changes[0].attempt == 0)),
+        "{good_obc}"
+    );
+    assert_eq!(
+        h.header.profile.dispatch,
+        Some(Dispatch::NonProduction(RecipientKind::Idempotent))
+    );
+    let none = with("\"dispatch\": \"none\"");
+    let h = History::parse(&format!("{none}\n")).expect("dispatch none");
+    assert_eq!(h.header.profile.dispatch, Some(Dispatch::None));
+    let reconcile = format!(
+        "{{\"seq\": 1, \"time\": 0, \"kind\": \"journal\", \"op\": \"reconcile\", \"effectId\": \
+         \"{e}\", \"resolution\": \"another\", \"answer\": \"retryable\"}}"
+    );
+    let lost = journal(&format!(
+        "\"op\": \"authorize\", \"effectId\": \"{e}\", \"answer\": \"lost\""
+    ));
+    let crashed =
+        recipient("\"op\": \"createIfAbsent\", \"order\": [2, 4, 1], \"answer\": \"crashed\"");
+    let h = History::parse(&format!("{v9}\n{reconcile}\n")).expect("a reconcile");
+    assert!(
+        matches!(&h.events[0].body, Body::Journal { home: None, answer, .. }
+            if *answer == JournalAnswer::Retryable),
+        "{reconcile}"
+    );
+    let h = History::parse(&format!("{v9}\n{lost}\n")).expect("a lost answer");
+    assert!(
+        matches!(&h.events[0].body, Body::Journal { answer, .. }
+            if *answer == JournalAnswer::Fault(Fault::Lost)),
+        "{lost}"
+    );
+    let h = History::parse(&format!("{v9}\n{crashed}\n")).expect("crashed");
+    assert!(
+        matches!(&h.events[0].body, Body::Recipient { answer, create_if_absent: true, .. }
+            if *answer == RecipientAnswer::Crashed),
+        "{crashed}"
+    );
+    let refusal = "{\"seq\": 1, \"time\": 0, \"kind\": \"reply\", \"connection\": 1, \
+                   \"attempt\": \"o-1\", \"response\": {\"kind\": \"notAdmitted\", \"reason\": \
+                   \"OutboxBacklogExceeded\"}}";
+    let h = History::parse(&format!("{v8}\n{refusal}\n")).expect("read as before in version 8");
+    assert!(
+        matches!(&h.events[0].body, Body::Reply { response: Response::NotAdmitted { reason }, .. }
+            if reason == "OutboxBacklogExceeded"),
+        "{refusal}"
+    );
+}
+
+/// Version 9 (§6.4.1, §6.4.2, §6.4.5, §2.4): each rejected fixture is rejected for its own rule
+/// alone, so that a check of the outbox's lifecycle finds nothing the fixture does not seed; the
+/// journal that authorizes a second attempt after an unknown outcome without reconciliation,
+/// and the home that leaves unresolvedDelivery under it, are both found.
+#[test]
+fn v9_each_rejection_is_its_own() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tessera");
+    let mut n = 0;
+    for entry in std::fs::read_dir(&dir).expect("the fixtures") {
+        let name = entry
+            .expect("an entry")
+            .file_name()
+            .to_string_lossy()
+            .to_string();
+        if !name.starts_with("r-v9-") {
+            continue;
+        }
+        n += 1;
+        let v = verdict(&name);
+        let mut checks: Vec<&str> = v.rejections.iter().map(|f| f.check.name()).collect();
+        checks.sort_unstable();
+        checks.dedup();
+        let expected: &[&str] = if name == "r-v9-attempt-after-unknown-outcome.jsonl" {
+            &["journal", "outbox"]
+        } else {
+            &checks[..1]
+        };
+        assert!(
+            checks == expected && (v.rejections.len() == expected.len()),
+            "{name} must be rejected once for each of {expected:?}:\n{v}"
+        );
+    }
+    assert_eq!(n, 28, "the rejected fixtures of version 9");
 }
 
 /// A version 5 history of one shop-1 home: its creation, a price list of `listed` objects, a
@@ -1528,7 +1824,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 214, "the fixtures generate.py writes");
+    assert_eq!(n, 253, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

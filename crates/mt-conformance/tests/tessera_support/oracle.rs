@@ -120,6 +120,18 @@
 //! whose run holds its session, or with none ([`Oracle::retired_at`]); a session retired earlier
 //! keeps its own record's.
 //!
+//! **What version 9 adds** (TM6's slice 6h; TESSERA v1.6 §6.4.1, §6.4.2, §6.4.5, §1.5, §2.4): the
+//! outbox lifecycle against the test journal and the test recipient ([`outbox`]). Each
+//! `outboxControl` change names an item of its home, enqueued by a committed completion before
+//! it, and follows the lifecycle, each step after the journal's answer that allows it; the
+//! journal registers a key's complete association and authorizes attempts in order, one at a time
+//! for a recipient without idempotency unless a reconciliation allows the next; each dispatch is
+//! under the effect's latest authorization, and an idempotent recipient makes one order per
+//! effect ID. A refusal `OutboxBacklogExceeded` stands only for a request that enqueues an
+//! instruction in some state its evaluation may have read, while an item of the group's outbox
+//! was held ([`Oracle::outbox_refusal`]). An `outboxControl` takes the home's slot of serialized
+//! admission.
+//!
 //! **Stale reads** (§2.3) stand outside every order: each answer is checked against the state at
 //! the revision it names, which the committed log holds, in the home's timeline and the run's one
 //! recovery lineage, no lower than a minimum position given and in its lineage and timeline. A
@@ -131,12 +143,14 @@ use std::fmt;
 
 use super::history::{
     Binding, Body, DEPENDENCY_SET_REFUSAL, Declared, Dependency, Disposition, EffectRecord, Entry,
-    Event, Header, History, HomeSpec, Initial, Key, Observation, Oid, Op, Outcome, Position,
-    Profile, Query, QueryRef, RangeKind, Record, Response, Retired, RetiredKey, Value, hex,
+    Event, Header, History, HomeSpec, Initial, Key, OUTBOX_REFUSAL, Observation, Oid, Op, Outcome,
+    Position, Profile, Query, QueryRef, RangeKind, Record, Response, Retired, RetiredKey, Value,
+    hex,
 };
 use super::sha384::sha384;
 use super::tce::{self, Tce};
 
+mod outbox;
 mod shop2;
 
 use shop2::{Kept, NodeKey, Turn, World};
@@ -161,8 +175,29 @@ pub enum Check {
     /// A recorded outcome that the operation specification does not give at its position.
     Outcome,
     /// The outbox: each committed request the instructions its specification gives (a `stock-1`
-    /// sale one, a `shop-1` shipment one), in order, none for a rejection.
+    /// sale one, a `shop-1` shipment one), in order, none for a rejection. Version 9 ([`outbox`];
+    /// §6.4.1, §6.4.5): an `outboxControl` change that names no item of its home, follows no
+    /// order of the lifecycle (L1606: Pending → Registered → Dispatching → Resolved → compacted,
+    /// UnresolvedDelivery left only by reconciliation, L1615), names a compacted item again, or
+    /// compacts one that is not resolved (no discard, L1780); a change that comes before the
+    /// journal's answer that allows it (registered, authorized with its attempt, resolved,
+    /// acknowledged, or a reconciliation); and the journal's or the recipient's events in a run
+    /// whose profile dispatches nothing.
     Outbox,
+    /// Version 9 ([`outbox`]; §6.4.1, §6.4.2): a call to the test journal that the
+    /// specification forbids, or an answer of the journal that its contract forbids: a
+    /// registration of other than its key's complete association; an attempt authorized for an
+    /// effect not registered, once it is resolved, under a number not above the effect's last,
+    /// or, for a recipient without idempotency, beyond the one attempt that each reconciliation
+    /// allows (L1631: "durably authorize at most one outbound attempt").
+    Journal,
+    /// Version 9 ([`outbox`]; §6.4.1 L1619, §6.4.2, §7.6 L2649): a dispatch to the test
+    /// recipient that is not under the effect's latest authorization still open, a second order
+    /// under one attempt of a recipient without idempotency, a second order or an `exists` with
+    /// no order before it from an idempotent one (the defect "seen before create"), an op or an
+    /// answer that the profile's recipient does not have, or an instruction's `[homeId, revision,
+    /// ordinal]` that is not its item's.
+    Recipient,
     /// A receipt that differs from the key's other receipts, or from what it must hold (R7).
     Receipt,
     /// A response whose content the operation specification does not give, or of a kind its op
@@ -180,7 +215,11 @@ pub enum Check {
     RealTime,
     /// `Unrecorded` to a mutating attempt, or naming a revision with no observation of the key.
     Unrecorded,
-    /// A refusal with a reason that §1.4 requires recorded.
+    /// A refusal with a reason that §1.4 requires recorded; or one whose reason names a bound or
+    /// a quota that the history shows the delivery could not pass: version 5's
+    /// `LimitExceeded(dependencySet)` at a home too small, version 9's `OutboxBacklogExceeded`
+    /// for a lookup, a close or a request that enqueues nothing, or while the group's outbox held
+    /// no item (§2.4 L1021, L1022).
     NotAdmitted,
     /// `NotYetPublished` or `ObjectGone` that the committed prefix contradicts (§1.1.1, L2139).
     Spent,
@@ -258,6 +297,8 @@ impl Check {
             Check::Admission => "admission",
             Check::Outcome => "outcome",
             Check::Outbox => "outbox",
+            Check::Journal => "journal",
+            Check::Recipient => "recipient",
             Check::Receipt => "receipt",
             Check::Response => "response",
             Check::Binding => "binding",
@@ -606,6 +647,7 @@ fn check_group(h: &History) -> Verdict {
                 }
                 let (oids, effects) = ids_of(e);
                 world.add(seq, e, &oids);
+                world.outbox.add(seq, e);
                 for (ids, first_by, what) in [
                     (oids, &mut publisher, "OID"),
                     (effects, &mut recorder, "effect ID"),
@@ -631,11 +673,18 @@ fn check_group(h: &History) -> Verdict {
                     }
                 }
             }
-            Body::Dropped { .. } | Body::Fault => {}
+            // Version 9: the leader's calls to the test journal and recipient are the outbox
+            // lifecycle's, which [`outbox::check`] judges over the whole history.
+            Body::Dropped { .. } | Body::Fault | Body::Journal { .. } | Body::Recipient { .. } => {}
         }
     }
     if hd.version >= 6 {
         world.authority = Some(authority.oids());
+    }
+    if hd.version >= 9 {
+        let found = outbox::check(h);
+        v.rejections.extend(found.rejections);
+        v.notes.extend(found.notes);
     }
     let subs: Vec<(u64, Option<u64>, History)> = homes
         .iter()
@@ -1211,8 +1260,17 @@ struct Completed<'a> {
 }
 
 /// The `stock-1` requests that read the count in every outcome: a sale (the block form one too,
-/// the format's reading) and a replenishment.
-const STOCK_READS: &[&str] = &["replenish:", "sellOneFor:", "<block>"];
+/// the format's reading) and a replenishment, from version 9 also one that reorders below a
+/// threshold.
+const STOCK_READS: &[&str] = &[
+    "replenish:",
+    "sellOneFor:",
+    "<block>",
+    "replenish:reorderingBelow:",
+];
+
+/// Version 9's `stock-1` request `replenish: n reorderingBelow: t` (the format; §7.3 L2483).
+const REORDERING: &str = "replenish:reorderingBelow:";
 
 /// The `shop-1` and `shop-2` requests that read the items in every outcome.
 const SHOP_READS: &[&str] = &["stock:count:", "ship:of:"];
@@ -1433,6 +1491,7 @@ fn record_type(r: &Record) -> &'static str {
         Record::Tick { .. } => "tick",
         Record::CheckpointCut | Record::CheckpointInclusion { .. } => "checkpointControl",
         Record::RangeReservation { .. } => "rangeReservation",
+        Record::OutboxControl { .. } => "outboxControl",
     }
 }
 
@@ -1441,11 +1500,13 @@ fn record_type(r: &Record) -> &'static str {
 /// entries counted are the home's state-dependent entries, those that take its slot of serialized
 /// admission"): a completion, a strict observation of every kind, a `NoOp` and a session's close,
 /// as the format's version 3 lists them, version 7's closure of a range, a `SessionClose` of
-/// `[lo, hi]` (§1.5 L853), which version 6 wrote for one session as that session's close, and
-/// version 8's compaction of a run, `compactRange`, which the format's list names from version 8.
-/// A compaction of one session (`compact`), a tick (L954: "Ticks are not counted"), an allocation
-/// block, a checkpoint's control, a retirement, a reservation and a home's creation do not take
-/// it, as the format's list has them.
+/// `[lo, hi]` (§1.5 L853), which version 6 wrote for one session as that session's close,
+/// version 8's compaction of a run, `compactRange`, which the format's list names from version 8,
+/// and version 9's `outboxControl`, which it names from version 9. A compaction of one session
+/// (`compact`), a tick (L954: "Ticks are not counted"), an allocation block, a checkpoint's
+/// control, a retirement, a reservation and a home's creation do not take it, as the format's
+/// list has them (version 9's own words, that an `outboxControl` takes the slot "as a retirement
+/// does", count a retirement in; the list does not, and the oracle keeps the list).
 fn takes_the_slot(r: &Record) -> bool {
     matches!(
         r,
@@ -1455,6 +1516,7 @@ fn takes_the_slot(r: &Record) -> bool {
             | Record::SessionClose { .. }
             | Record::SessionCloseRange { .. }
             | Record::SessionCompactRange { .. }
+            | Record::OutboxControl { .. }
     )
 }
 
@@ -1917,8 +1979,13 @@ impl<'h> Oracle<'h> {
                 },
                 Body::Entry(e) => self.log.push((ev.seq, e)),
                 // Version 6: the identity authority's reservations are the group's to check
-                // ([`check_group`]); a home's history holds none.
-                Body::Dropped { .. } | Body::Fault | Body::Reservation { .. } => {}
+                // ([`check_group`]), and version 9's calls to the journal and the recipient the
+                // outbox lifecycle's ([`outbox::check`]); a home's history holds none.
+                Body::Dropped { .. }
+                | Body::Fault
+                | Body::Reservation { .. }
+                | Body::Journal { .. }
+                | Body::Recipient { .. } => {}
             }
         }
         let mut wrong = Vec::new();
@@ -2312,6 +2379,20 @@ impl<'h> Oracle<'h> {
                     number,
                     range,
                 } => self.reservation(raw, r, *kind, *number, *range),
+                // Version 9: the outbox's control transitions change no state of the operation
+                // specification; their lifecycle is [`outbox::check`]'s. L537: "A control entry
+                // MAY likewise carry several records of one type, for example many retirements or
+                // many outbox state changes", up to Appendix A's 256.
+                Record::OutboxControl { changes } => {
+                    if changes.len() > CONTROL_RECORDS {
+                        let msg = format!(
+                            "an outboxControl of {} changes, above Appendix A's {CONTROL_RECORDS} \
+                             records per control entry",
+                            changes.len()
+                        );
+                        self.reject(Check::LogOrder, seq, msg);
+                    }
+                }
             }
             prev = Some(e);
         }
@@ -3827,6 +3908,95 @@ impl<'h> Oracle<'h> {
         }
     }
 
+    /// Whether the request enqueues an instruction where its evaluation reads `state`: `Some` as
+    /// the operation specification says it (a `stock-1` sale, the block form among them, while
+    /// the count is 1 or more, and version 9's `replenish: n reorderingBelow: t` while the count
+    /// plus `n` is below `t`; a `shop-1` or `shop-2` shipment of `n` of a label held `n` times or
+    /// more; every other request never), `None` where the oracle cannot say (such a request sent
+    /// to an object other than the root, or with other arguments).
+    fn may_enqueue(&self, b: &Binding, state: &State) -> Option<bool> {
+        let selector = b.selector.as_str();
+        let effectful = match self.h.header.operations.as_str() {
+            "stock-1" => {
+                matches!(selector, "sellOneFor:" | "<block>")
+                    || (selector == REORDERING && self.h.header.version >= 9)
+            }
+            "shop-1" | "shop-2" => selector == "ship:of:",
+            _ => return None,
+        };
+        if !effectful {
+            return Some(false);
+        }
+        if Some(b.receiver) != self.root {
+            return None;
+        }
+        match (state, b.args.as_slice()) {
+            (State::Stock(count), [_]) if selector == "sellOneFor:" => Some(*count >= 1),
+            (State::Stock(count), [.., _]) if selector == "<block>" => Some(*count >= 1),
+            (State::Stock(count), [Value::Int(n), Value::Int(t)])
+                if selector == REORDERING && *n >= 0 =>
+            {
+                Some(count + n < *t)
+            }
+            (
+                State::Shop(items) | State::Shop2 { items, .. },
+                [Value::Int(n), Value::Str(label)],
+            ) if *n >= 0 => Some(items.get(label).is_some_and(|held| held >= n)),
+            _ => None,
+        }
+    }
+
+    /// Version 9: a request refused `OutboxBacklogExceeded` (§2.4 L1021: "The leader MUST refuse
+    /// an effect-producing mutation with `NotAdmitted(id, attemptId, OutboxBacklogExceeded)` once
+    /// its evaluation shows that the items its transition adds do not fit what is left of the
+    /// quota"; L1022: "Non-effectful mutations ... MUST remain eligible"; §7.3 item 3, "a mutation
+    /// whose turn enqueues an effect only on a condition that it finds false"). Its evaluation
+    /// read the home's state after the entries seen committed before its invocation, or a later
+    /// one, up to the log's end (the format writes an entry once it is known committed, so its
+    /// `seq` bounds its commit from above only). Rejected:
+    ///
+    /// - a request that enqueues nothing in any of those states ([`Oracle::may_enqueue`]);
+    /// - a refusal while the group's outbox held no item from the group's last entry seen
+    ///   committed before the invocation on: every item of every home of the group (§2.4: "When
+    ///   a home or group reaches its outbox quota") enqueued in its log was compacted by then.
+    ///   The header carries no quota and no item's size, so this is all of the quota that the
+    ///   history lets the oracle judge: an empty outbox leaves the whole quota, which holds any
+    ///   request's items under Appendix A (32 MiB per home and 256 MiB per group; an outbox
+    ///   record at most 256 KiB per request). A proposal of another home of the group that held
+    ///   quota and was then excluded from the log is not in the history, and is taken to be none.
+    fn outbox_refusal(&mut self, rseq: u64, invoke: u64, b: &Binding) {
+        let s = Some(rseq);
+        let spec = self.h.header.operations.clone();
+        let from = self.log.iter().filter(|(seq, _)| *seq < invoke).count();
+        let never =
+            (from..self.states.len()).all(|k| self.may_enqueue(b, &self.states[k]) == Some(false));
+        if never {
+            let msg = format!(
+                "NotAdmitted({OUTBOX_REFUSAL}) for {} with {} argument(s), which enqueues no \
+                 instruction in {spec} at any state from the last entry seen committed before \
+                 its invocation to the log's end: the refusal is for an effect-producing \
+                 mutation whose evaluation shows that its items do not fit (§2.4 L1021), and a \
+                 non-effectful one, or one that enqueues only on a condition it finds false, \
+                 remains eligible (L1022; §7.3 item 3)",
+                b.selector,
+                b.args.len()
+            );
+            self.reject(Check::NotAdmitted, s, msg);
+        }
+        if let Some(w) = self.facts
+            && !w.outbox.held_after(self.group, invoke)
+        {
+            let msg = format!(
+                "NotAdmitted({OUTBOX_REFUSAL}) while no home of the group held an outbox item \
+                 from the group's last entry seen committed before the invocation on: what is \
+                 left of the quota is all of it, which holds any request's items under Appendix \
+                 A (32 MiB per home, 256 MiB per group; an outbox record of at most 256 KiB per \
+                 request), and the header carries no other quota (§2.4 L1021, §1.5)"
+            );
+            self.reject(Check::NotAdmitted, s, msg);
+        }
+    }
+
     /// The operation specification for a keyed request, against `state`, the state after revision
     /// `prior`. A receiver that is not published at the home is `Unpublished`, unless another
     /// home of the group publishes it (a send to another home's object, §1.1.4, is Phase 0b's)
@@ -3862,7 +4032,7 @@ impl<'h> Oracle<'h> {
             ));
         }
         match state {
-            State::Stock(count) => Self::stock_request(b, *count),
+            State::Stock(count) => Self::stock_request(b, *count, self.h.header.version),
             State::Shop(items) => Self::shop_request(b, items),
             State::Shop2 { items, kept } => {
                 let turn = Turn {
@@ -3896,8 +4066,11 @@ impl<'h> Oracle<'h> {
         shop2::claim(reason, detail)
     }
 
-    /// `stock-1` for a keyed request, with the count `count`.
-    fn stock_request(b: &Binding, count: i128) -> RequestOutcome {
+    /// `stock-1` for a keyed request, with the count `count`, in a history of `version`: from
+    /// version 9 also `replenish: n reorderingBelow: t`, which adds `n` and then, only while the
+    /// count is below `t`, enqueues `[#shipOrder, 'reorder']` (the format; §7.3 L2483, "a mutation
+    /// whose turn enqueues an effect only on a condition that it finds false").
+    fn stock_request(b: &Binding, count: i128, version: u64) -> RequestOutcome {
         let sale = |order: &Value| {
             if count < 1 {
                 RequestOutcome::Outcome(
@@ -3927,6 +4100,21 @@ impl<'h> Oracle<'h> {
             ),
             ("sellOneFor:", [order]) => sale(order),
             ("<block>", [.., order]) => sale(order),
+            (REORDERING, [Value::Int(n), Value::Int(t)]) if version >= 9 && *n >= 0 => {
+                let after = count + n;
+                let effects = if after < *t {
+                    vec![ship(&Value::Str("reorder".into()))]
+                } else {
+                    Vec::new()
+                };
+                RequestOutcome::Outcome(
+                    Outcome::Committed {
+                        result: Value::Int(after),
+                        effects,
+                    },
+                    State::Stock(after),
+                )
+            }
             ("sellOneThenChangeMindFor:", [_]) => RequestOutcome::Outcome(
                 Outcome::Rejected {
                     reason: 1,
@@ -4055,7 +4243,7 @@ impl<'h> Oracle<'h> {
             ));
         }
         match state {
-            State::Stock(count) => Self::stock_query(q, *count),
+            State::Stock(count) => Self::stock_query(q, *count, self.h.header.version),
             State::Shop(items) => Self::shop_query(q, items),
             State::Shop2 { items, kept } => {
                 let turn = Turn {
@@ -4110,11 +4298,12 @@ impl<'h> Oracle<'h> {
         }
     }
 
-    /// `stock-1` for a strict query, with the count `count`.
-    fn stock_query(q: &Query, count: i128) -> QueryOutcome {
+    /// `stock-1` for a strict query, with the count `count`, in a history of `version`.
+    fn stock_query(q: &Query, count: i128, version: u64) -> QueryOutcome {
         match (q.selector.as_str(), q.args.as_slice()) {
             ("count", []) => QueryOutcome::Read(Value::Int(count)),
             ("replenish:", [_]) => QueryOutcome::MutationRequiresRequest,
+            (REORDERING, [_, _]) if version >= 9 => QueryOutcome::MutationRequiresRequest,
             ("sellOneFor:", [_]) if count < 1 => QueryOutcome::Fails {
                 reason: 1,
                 detail: sold_out(),
@@ -4869,6 +5058,22 @@ impl<'h> Oracle<'h> {
                                 );
                                 self.reject(Check::NotAdmitted, s, msg);
                             }
+                            // Version 9 (§2.4 L1021, L1022): the refusal for the outbox quota,
+                            // which the format defines from version 9 and earlier versions'
+                            // histories may hold as a reason it did not list.
+                            if reason == OUTBOX_REFUSAL && self.h.header.version >= 9 {
+                                if lookup {
+                                    let msg = format!(
+                                        "NotAdmitted({reason}) to a status lookup of key {key}: \
+                                         a lookup enqueues nothing, and retry lookups remain \
+                                         eligible for admission at the outbox quota (§2.4 \
+                                         L1022)"
+                                    );
+                                    self.reject(Check::NotAdmitted, s, msg);
+                                } else {
+                                    self.outbox_refusal(rseq, invoke, &binding);
+                                }
+                            }
                             None
                         }
                         Response::OutcomeUnknown
@@ -5014,6 +5219,17 @@ impl<'h> Oracle<'h> {
                             standing = true;
                             Some((closes, format!("closed for session {session}")))
                         }
+                    }
+                    Response::NotAdmitted { reason }
+                        if reason == OUTBOX_REFUSAL && self.h.header.version >= 9 =>
+                    {
+                        let msg = format!(
+                            "NotAdmitted({reason}) to a close of session {session}: a close \
+                             enqueues nothing, and control transitions remain eligible for \
+                             admission at the outbox quota (§2.4 L1022)"
+                        );
+                        self.reject(Check::NotAdmitted, s, msg);
+                        None
                     }
                     Response::NotAdmitted { .. }
                     | Response::OutcomeUnknown
