@@ -13,8 +13,10 @@
 //! groups and `shop-2`, (`*-v5-*`, slice tessera-oracle-v5) for version 5's dependency set
 //! (TESSERA v1.6 §1.3 L571, §2.1 L911), and (`*-v6-*`, slice tessera-checker-gaps) for version
 //! 6's reservations as events (§1.1.1, §1.1.2, §1.2 rule 5) and `shop-2`'s `republish:`
-//! (§1.1.3), and (`*-v7-*`, slice tessera-checker-v7) for version 7's closure of a certified range
-//! of sessions (§1.5 L820, L853 to L855); each test asserts that
+//! (§1.1.3), (`*-v7-*`, slice tessera-checker-v7) for version 7's closure of a certified range
+//! of sessions (§1.5 L820, L853 to L855), and (`*-v8-*`, slice tessera-checker-v8) for version 8's
+//! compaction of a run of sessions to a retired range (§1.5 L845, L856 to L858, L863 to L866);
+//! each test asserts that
 //! the oracle accepts it, or rejects it naming the check and the event
 //! (`seq`) the case states, and for an `m-*` history that the reader refuses it naming its line.
 //! `generate.py` beside them writes them (receipts need edition 16's encoding). `gate/` holds
@@ -220,6 +222,15 @@ accept! {
     v7_compaction_from_own_close: "a-v7-compaction-from-own-close.jsonl",
     v7_same_range_again: "a-v7-same-range-again.jsonl",
     v7_range_at_one_home: "a-v7-range-at-one-home.jsonl",
+    // Version 8 (slice tessera-checker-v8; TESSERA v1.6 §1.5 L845, L856 to L858, L863 to L867,
+    // §1.4 rule 1, §7.3 steps 6, 7 and 12): a range of sessions the home never saw compacted, its
+    // keys SessionRetired with NoAdmissions and a recorded session's HadAdmissions, then one with
+    // none; a range that absorbs a session's marker, which keeps its own record's HadAdmissions;
+    // two runs compacted apart beside an open session, then joined once it is certified closed
+    // and its delay has passed.
+    v8_compact_range_unseen: "a-v8-compact-range-unseen.jsonl",
+    v8_range_absorbs_a_marker: "a-v8-range-absorbs-a-marker.jsonl",
+    v8_runs_joined: "a-v8-runs-joined.jsonl",
 }
 
 reject! {
@@ -458,6 +469,30 @@ reject! {
     v7_close_answered_outside_the_range:
         "r-v7-close-answered-outside-the-range.jsonl" => Unexplained at 5,
     v7_closed_after_compaction: "r-v7-closed-after-compaction.jsonl" => StatusOrder at 13,
+    // Version 8, §1.5 conditions 1, 2 and 4, 'Pinned sessions' (L863, L865), L2852: a run that
+    // holds a session open at the home; a range outside the certified coverage; a run compacted
+    // before T_retire since the inclusion of the wider range that first closed two of its
+    // sessions; a run with a completion not retired.
+    v8_compact_range_holds_an_open_session:
+        "r-v8-compact-range-holds-an-open-session.jsonl" => Compaction at 15,
+    v8_range_without_certification:
+        "r-v8-range-without-certification.jsonl" => Compaction at 11,
+    v8_compact_range_before_t_retire:
+        "r-v8-compact-range-before-t-retire.jsonl" => Compaction at 11,
+    v8_completion_not_retired: "r-v8-completion-not-retired.jsonl" => Compaction at 10,
+    // Version 8, the record of dispositions (§1.5 L839, L840, L845, L848; §7.3 step 12): an
+    // admitted session left out, named without an admission, or named outside the run (a marker's
+    // session the range absorbed); a key of an absorbed marker's session answered NoAdmissions.
+    v8_admitted_leaves_out_an_admission:
+        "r-v8-admitted-leaves-out-an-admission.jsonl" => Disposition at 14,
+    v8_admitted_without_admission: "r-v8-admitted-without-admission.jsonl" => Disposition at 7,
+    v8_admitted_outside_the_run: "r-v8-admitted-outside-the-run.jsonl" => Disposition at 18,
+    v8_absorbed_marker_answered_no_admissions:
+        "r-v8-absorbed-marker-answered-no-admissions.jsonl" => Disposition at 21,
+    // Version 8, §1.5 'Compacting a closed session', L857: a key admitted under a session that a
+    // retired range holds.
+    v8_admitted_after_the_compaction:
+        "r-v8-admitted-after-the-compaction.jsonl" => Admission at 9,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -490,6 +525,8 @@ malformed! {
     v5_reservation_event: "m-v5-reservation-event.jsonl" at line 4,
     // Version 7's session control closeRange in a version 6 history.
     v6_close_range: "m-v6-close-range.jsonl" at line 4,
+    // Version 8's session control compactRange in a version 7 history.
+    v7_compact_range: "m-v7-compact-range.jsonl" at line 5,
 }
 
 /// Appendix A: a gate run scales `T_retire` to no less than 60 seconds; the header's finding names
@@ -969,7 +1006,7 @@ fn what_version_5_and_the_others_do_not_know_names_its_line() {
         (at_top("\"voters\": 3"), 1),
         (at_top("\"operations\": \"stock-1\""), 1),
         (at_top("\"initial\": {\"count\": 0}"), 1),
-        (v5.replacen("\"version\": 5", "\"version\": 8", 1), 1),
+        (v5.replacen("\"version\": 5", "\"version\": 9", 1), 1),
         (
             format!("{}}}", &v5[..v5.find(", \"groups\"").expect("groups")]),
             1,
@@ -1087,7 +1124,7 @@ fn what_version_6_and_the_others_do_not_know_names_its_line() {
             format!("{v6}\n{}\n", good.replacen(", \"home\": 2", "", 1)),
             2,
         ),
-        (v6.replacen("\"version\": 6", "\"version\": 8", 1), 1),
+        (v6.replacen("\"version\": 6", "\"version\": 9", 1), 1),
     ];
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
@@ -1107,8 +1144,8 @@ fn what_version_6_and_the_others_do_not_know_names_its_line() {
 
 /// The reader (slice tessera-checker-v7): version 7 is version 6 with the `sessionControl`
 /// record `{"control": "closeRange", "range": [low, high]}`, `low` ≤ `high` (the format's 'What
-/// version 7 changes from version 6'); version 6 knows no such record, every version 6 history
-/// reads as before, and no version is above 7.
+/// version 7 changes from version 6'); version 6 knows no such record, and every version 6
+/// history reads as before.
 #[test]
 fn what_version_7_and_the_others_do_not_know_names_its_line() {
     use tessera_support::history::{Body, History, Record};
@@ -1137,7 +1174,6 @@ fn what_version_7_and_the_others_do_not_know_names_its_line() {
         (format!("{v7}\n{}\n", range(", \"range\": [5]")), 2),
         (format!("{v7}\n{}\n", range(", \"range\": [-1, 5]")), 2),
         (format!("{v7}\n{}\n", range(", \"session\": 5")), 2),
-        (v7.replacen("\"version\": 7", "\"version\": 8", 1), 1),
     ];
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
@@ -1185,6 +1221,140 @@ fn v7_the_same_range_again_is_noted() {
     assert_eq!(noted, vec![Some(7)], "{v}");
     let v = verdict("a-v7-close-range-unseen.jsonl");
     assert!(v.accepted() && v.notes.is_empty(), "{v}");
+}
+
+/// The reader (slice tessera-checker-v8): version 8 is version 7 with the `sessionControl`
+/// record `{"control": "compactRange", "range": [low, high], "admitted": [s, ...]}`, `low` ≤
+/// `high`, `admitted` ascending, each session once (the format's 'What version 8 changes from
+/// version 7'); version 7 knows no such record, every version 7 record reads as before in version
+/// 8, and no version is above 8.
+#[test]
+fn what_version_8_and_the_others_do_not_know_names_its_line() {
+    use tessera_support::history::{Body, History, Record};
+    let header = |name: &str| -> String {
+        std::fs::read_to_string(fixture(name))
+            .expect("a fixture")
+            .lines()
+            .next()
+            .expect("a header")
+            .to_string()
+    };
+    let v8 = header("a-v8-compact-range-unseen.jsonl");
+    let v7 = header("a-v7-close-range-unseen.jsonl");
+    let control = |record: &str| {
+        format!(
+            "{{\"seq\": 1, \"kind\": \"entry\", \"index\": 1, \"term\": 1, \"group\": 1, \
+             \"home\": 2, \"type\": \"sessionControl\", \"revision\": 1, \"record\": {record}}}"
+        )
+    };
+    let compact = |r: &str| control(&format!("{{\"control\": \"compactRange\"{r}}}"));
+    let good = compact(", \"range\": [5, 9], \"admitted\": [6, 8]");
+    let in_v8 = |r: &str| (format!("{v8}\n{}\n", compact(r)), 2);
+    let cases = [
+        (format!("{v7}\n{good}\n"), 2),
+        in_v8(", \"range\": [9, 5], \"admitted\": []"),
+        in_v8(", \"range\": [], \"admitted\": []"),
+        in_v8(", \"admitted\": []"),
+        in_v8(", \"range\": [5, 9]"),
+        in_v8(", \"range\": [5, 9], \"admitted\": 6"),
+        in_v8(", \"range\": [5, 9], \"admitted\": [8, 6]"),
+        in_v8(", \"range\": [5, 9], \"admitted\": [6, 6]"),
+        in_v8(", \"range\": [5, 9], \"admitted\": [-6]"),
+        in_v8(", \"range\": [5, 9], \"admitted\": [\"6\"]"),
+        (v8.replacen("\"version\": 8", "\"version\": 9", 1), 1),
+    ];
+    for (text, line) in cases {
+        let err = History::parse(&text).expect_err(&text);
+        assert_eq!(err.line, line, "{err}");
+    }
+    for (ok, record) in [
+        (
+            good.clone(),
+            Record::SessionCompactRange {
+                range: (5, 9),
+                admitted: vec![6, 8],
+            },
+        ),
+        (
+            compact(", \"range\": [12, 12], \"admitted\": []"),
+            Record::SessionCompactRange {
+                range: (12, 12),
+                admitted: Vec::new(),
+            },
+        ),
+        (
+            control("{\"control\": \"closeRange\", \"range\": [5, 9]}"),
+            Record::SessionCloseRange { range: (5, 9) },
+        ),
+        (
+            control(
+                "{\"control\": \"compact\", \"session\": 6, \
+                 \"disposition\": \"noAdmissions\"}",
+            ),
+            Record::SessionCompact {
+                session: 6,
+                disposition: tessera_support::history::Disposition::NoAdmissions,
+            },
+        ),
+    ] {
+        let h = History::parse(&format!("{v8}\n{ok}\n")).unwrap_or_else(|e| panic!("{ok}: {e}"));
+        assert!(
+            matches!(&h.events[0].body, Body::Entry(e) if e.record == record),
+            "{ok}"
+        );
+    }
+}
+
+/// Version 8 (§1.5 conditions 1, 2 and 4, L845, L863, L865, L2852): each rejected compaction of a
+/// run is rejected for its own rule, the range outside the certified coverage for that alone,
+/// and an `admitted` that leaves out an admission at the entry, at the logged observation and at
+/// the reply that answer NoAdmissions.
+#[test]
+fn v8_compactions_name_their_rule() {
+    for (name, seq, words) in [
+        (
+            "r-v8-compact-range-holds-an-open-session.jsonl",
+            15,
+            "while open at the home",
+        ),
+        (
+            "r-v8-range-without-certification.jsonl",
+            11,
+            "certified coverage",
+        ),
+        (
+            "r-v8-compact-range-before-t-retire.jsonl",
+            11,
+            "condition 4",
+        ),
+        ("r-v8-completion-not-retired.jsonl", 10, "condition 2"),
+    ] {
+        let v = verdict(name);
+        let found = v.rejections.iter().any(|f| {
+            f.check == Check::Compaction && f.seq == Some(seq) && f.message.contains(words)
+        });
+        assert!(
+            found,
+            "{name} must be rejected for {words:?} at seq {seq}:\n{v}"
+        );
+    }
+    let v = verdict("r-v8-range-without-certification.jsonl");
+    assert!(
+        v.rejections.len() == 1 && v.rejections[0].message.contains("certified coverage"),
+        "{v}"
+    );
+    let v = verdict("r-v8-compact-range-before-t-retire.jsonl");
+    assert!(
+        v.rejections.len() == 1 && v.rejections[0].message.contains("session 8 "),
+        "only sessions 8 and 9, which the wider range first closed, are inside their delay:\n{v}"
+    );
+    let v = verdict("r-v8-admitted-leaves-out-an-admission.jsonl");
+    assert!(
+        v.rejects(Check::Disposition, 14)
+            && v.rejects(Check::Observation, 16)
+            && v.rejects(Check::Disposition, 17),
+        "{v}"
+    );
 }
 
 /// A version 5 history of one shop-1 home: its creation, a price list of `listed` objects, a
@@ -1358,7 +1528,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 201, "the fixtures generate.py writes");
+    assert_eq!(n, 214, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.
