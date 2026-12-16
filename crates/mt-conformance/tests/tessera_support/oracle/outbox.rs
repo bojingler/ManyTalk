@@ -68,7 +68,7 @@ use std::collections::HashMap;
 
 use super::super::history::{
     Body, Dispatch, Entry, Fault, History, ItemState, JournalAnswer, JournalCall, JournalState,
-    Key, Oid, Outcome, OutboxChange, RecipientAnswer, RecipientKind, Record, Resolution,
+    Key, Oid, OutboxChange, Outcome, RecipientAnswer, RecipientKind, Record, Resolution,
 };
 use super::{Check, Finding, Verdict};
 
@@ -255,6 +255,15 @@ impl Shown {
     }
 }
 
+/// The format's name of a recipient's kind (the profile's `recipient`).
+fn kind_name(kind: RecipientKind) -> &'static str {
+    match kind {
+        RecipientKind::Idempotent => "idempotent",
+        RecipientKind::NonIdempotent => "nonIdempotent",
+        RecipientKind::SeenBeforeCreate => "seenBeforeCreate",
+    }
+}
+
 /// Whether a fault says that the call took effect (§6.4.5: "lost and ambiguous replies").
 fn took_effect(f: Fault) -> bool {
     matches!(f, Fault::Lost | Fault::Ambiguous)
@@ -323,7 +332,14 @@ pub(super) fn check(h: &History) -> Verdict {
                 effect_id,
                 order,
                 answer,
-            } => l.recipient(ev.seq, *home, *create_if_absent, *effect_id, *order, *answer),
+            } => l.recipient(
+                ev.seq,
+                *home,
+                *create_if_absent,
+                *effect_id,
+                *order,
+                *answer,
+            ),
             Body::Entry(e) => {
                 if let Record::OutboxControl { changes } = &e.record {
                     for c in changes {
@@ -412,7 +428,9 @@ impl Lifecycle {
             }
             return;
         }
-        let id = call.effect_id().expect("every call but a registration names an effect ID");
+        let id = call
+            .effect_id()
+            .expect("every call but a registration names an effect ID");
         match (self.items.get(&id), home) {
             (None, _) => {
                 let msg = format!(
@@ -569,15 +587,17 @@ impl Lifecycle {
                 ("create", "createIfAbsent")
             };
             wrong.push(format!(
-                "a dispatch by {op} to a recipient of kind {kind:?}, which is sent {other} (the \
-                 format's 'Events'; §6.4.2)"
+                "a dispatch by {op} to a recipient of kind {}, which is sent {other} (the \
+                 format's 'Events'; §6.4.2)",
+                kind_name(kind)
             ));
         }
         if answer == RecipientAnswer::Crashed && kind != RecipientKind::SeenBeforeCreate {
             wrong.push(format!(
-                "a dispatch answered crashed by a recipient of kind {kind:?}: only the defect \
-                 that marks an effect ID seen before it creates the order stops between the two \
-                 (the format's 'Events'; §7.6 L2649)"
+                "a dispatch answered crashed by a recipient of kind {}: only the defect that \
+                 marks an effect ID seen before it creates the order stops between the two (the \
+                 format's 'Events'; §7.6 L2649)",
+                kind_name(kind)
             ));
         }
         match self.items.get(&id) {
@@ -711,10 +731,7 @@ impl Lifecycle {
                 }
                 at_last(&mut wrong, cur.last);
             }
-            (
-                At::Registered | At::Dispatching(_) | At::Unresolved(_),
-                ItemState::Dispatching,
-            ) => {
+            (At::Registered | At::Dispatching(_) | At::Unresolved(_), ItemState::Dispatching) => {
                 if n <= cur.last {
                     wrong.push(format!(
                         "dispatching under attempt {n}, not above the item's last attempt {}",

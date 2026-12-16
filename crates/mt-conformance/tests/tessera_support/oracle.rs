@@ -3968,8 +3968,8 @@ impl<'h> Oracle<'h> {
         let s = Some(rseq);
         let spec = self.h.header.operations.clone();
         let from = self.log.iter().filter(|(seq, _)| *seq < invoke).count();
-        let never = (from..self.states.len())
-            .all(|k| self.may_enqueue(b, &self.states[k]) == Some(false));
+        let never =
+            (from..self.states.len()).all(|k| self.may_enqueue(b, &self.states[k]) == Some(false));
         if never {
             let msg = format!(
                 "NotAdmitted({OUTBOX_REFUSAL}) for {} with {} argument(s), which enqueues no \

@@ -558,7 +558,9 @@ pub enum Record {
     },
     /// Version 9: `outboxControl` (OBC; §6.4.1 L1615, "Each home-side state change is an
     /// `OutboxControl` transition and may be batched"), one change or more, in order.
-    OutboxControl { changes: Vec<OutboxChange> },
+    OutboxControl {
+        changes: Vec<OutboxChange>,
+    },
 }
 
 /// Version 9: an outbox item's home-side state that an `outboxControl` change names (§6.4.1
@@ -653,15 +655,24 @@ pub enum Resolution {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JournalCall {
     /// The registration of a key's complete association: its effect IDs in ordinal order.
-    Register { key: Key, effect_ids: Vec<Oid> },
-    Authorize { effect_id: Oid },
+    Register {
+        key: Key,
+        effect_ids: Vec<Oid>,
+    },
+    Authorize {
+        effect_id: Oid,
+    },
     Report {
         effect_id: Oid,
         attempt: u64,
         outcome: Delivered,
     },
-    Acknowledge { effect_id: Oid },
-    Lookup { effect_id: Oid },
+    Acknowledge {
+        effect_id: Oid,
+    },
+    Lookup {
+        effect_id: Oid,
+    },
     /// The test's own reconciliation, as the operator (§6.4.5 L1776); it names no home.
     Reconcile {
         effect_id: Oid,
@@ -1450,7 +1461,10 @@ fn outbox_changes(r: &Json) -> R<Vec<OutboxChange>> {
         .map(|(n, c)| {
             let at = |e: String| format!("changes[{n}]: {e}");
             if !matches!(c, Json::Obj(_)) {
-                return Err(at(format!("{}, not {{\"effectId\", \"state\", \"attempt\"}}", c.kind())));
+                return Err(at(format!(
+                    "{}, not {{\"effectId\", \"state\", \"attempt\"}}",
+                    c.kind()
+                )));
             }
             let state = match string(c, "state").map_err(at)?.as_str() {
                 "registered" => ItemState::Registered,
