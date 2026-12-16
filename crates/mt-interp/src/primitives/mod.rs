@@ -39,6 +39,8 @@ mod system;
 mod text;
 
 pub(crate) use text::CharPositions;
+#[doc(hidden)]
+pub use text::char_positions_stale;
 
 use std::collections::HashMap;
 use std::sync::OnceLock;

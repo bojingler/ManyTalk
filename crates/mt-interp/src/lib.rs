@@ -2106,6 +2106,26 @@ impl Interpreter {
         self.alloc_global(heap, process, request)
     }
 
+    /// [`alloc`](Self::alloc) in the store form `F` of the caller's mode (`Mode::Store`; ADR-037
+    /// F.3; slice WS-Y3), for the interpreter's own allocations on its mode's paths — a closure, a
+    /// materialised context, a builder's grown buffer: `Unengaged`, the off twins' and the
+    /// attempts' form, the global path with no test, whose instructions are those before the
+    /// switch; `Engaged`, the on twin's, the local route with no test of the switch; `ByFlag`,
+    /// [`alloc`](Self::alloc) itself.
+    #[inline(always)]
+    pub(crate) fn alloc_as<F: mt_heap::StoreForm>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        request: mt_heap::AllocRequest,
+    ) -> Result<Oop, VmError> {
+        match F::LOCAL {
+            mt_heap::LocalForm::Off => self.alloc_global(heap, process, request),
+            mt_heap::LocalForm::On => self.alloc_low_latency(heap, process, request),
+            mt_heap::LocalForm::Flag => self.alloc(heap, process, request),
+        }
+    }
+
     /// [`alloc`](Self::alloc)'s global path: the heap's chunks, a lease's quota where the request
     /// is the program's under one.
     #[inline]

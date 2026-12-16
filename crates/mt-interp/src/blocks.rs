@@ -156,7 +156,7 @@ impl Interpreter {
         };
         let ctx = match enclosing {
             Some(label) => self.alloc_in_enclosing_label(heap, process, request, label)?,
-            None => self.alloc(heap, process, request)?,
+            None => self.alloc_as::<F>(heap, process, request)?,
         };
         // Re-read the frame: the collector may have moved everything it refers to.
         let f = process.frames[index];
@@ -396,7 +396,7 @@ impl Interpreter {
         self.materialise_in::<F>(heap, process, index)?;
         let class = self.require_class(well_known_classes::BLOCK_CLOSURE)?;
         let tag = self.runtime_tag(process)?;
-        let closure = self.alloc(
+        let closure = self.alloc_as::<F>(
             heap,
             process,
             AllocRequest::pointers(class, block_closure::SLOT_COUNT)

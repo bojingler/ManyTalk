@@ -147,7 +147,9 @@ executor, and costs nothing where it is off
   instantiations (`LOW_LATENCY_FUNS`). The bytecodes' stores and the interpreter's own on
   their behalf — a materialised frame's temporaries, a new closure's slots, a `Context`
   materialised, `doesNotUnderstand:`'s `Message` — go through the `_as::<M::Store>` forms of the
-  barrier's and the runtime's stores. `InAttempt` has no twin: every way into an attempt freezes
+  barrier's and the runtime's stores, and since WS-Y3 its own allocations on those paths (a
+  closure, a context, a builder's grown buffer) through `alloc_as::<M::Store>`: global with no
+  test in the off twins and attempts, the local route with none in the on twin. `InAttempt` has no twin: every way into an attempt freezes
   the domain first and an attempt's objects are allocated global (WS-Y3; RV-Y2's (a), (b)), so
   that no plain local object exists while it runs; Level 0's modes have none, since the switch is
   refused with `--level0` (the command line, and the public `Interpreter::step` and `send`'s

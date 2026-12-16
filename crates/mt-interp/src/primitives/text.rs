@@ -179,6 +179,18 @@ fn unit_before(bytes: &[u8], offset: usize) -> usize {
     }
 }
 
+/// The lookups whose String of space 3 a way named, with its byte count, at another recycling
+/// count (RV-Y1's case: the position the epoch refused), process-wide.
+static STALE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The lookups RV-Y1's case met so far (ADR-037 B.2's `stringAt`; slice WS-Y3): the String a
+/// local collection recycled at its address left its way, and the epoch refused it. For the
+/// tests.
+#[doc(hidden)]
+pub fn char_positions_stale() -> u64 {
+    STALE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// One way of [`CharPositions`]: a character index of a String and the byte offset its
 /// character begins at.
 #[derive(Clone, Copy)]
@@ -191,9 +203,6 @@ struct CharPosition {
     index: usize,
     /// The offset of the first byte of that character.
     offset: usize,
-    /// Space 3's recycling count when the position was taken, for a String of space 3 (ADR-037;
-    /// `mt_heap::SharedHeap::local_recycles_for`), `None` for any other: compared at every use.
-    recycles: Option<u64>,
 }
 
 impl CharPosition {
@@ -202,7 +211,6 @@ impl CharPosition {
         len: 0,
         index: 0,
         offset: 0,
-        recycles: None,
     };
 }
 
@@ -227,12 +235,15 @@ impl CharPosition {
 /// **Space 3** (ADR-037; slice WS-Y3, the brief's item 9 and RV-Y1's case): under `--low-latency`
 /// a local collection recycles lines in place and an ended domain's chunks are pooled, so that a
 /// String of space 3 may leave its address to another String with no collection that traces this
-/// worker's interpreter — on another worker, the process having moved. Each way of such a String
-/// keeps space 3's recycling count, which every recycling advances, and a way whose count differs
-/// from the one at the lookup is no match: an epoch compared at lookup.
+/// worker's interpreter — on another worker, the process having moved. The ways keep space 3's
+/// recycling count when they were last taken (`mt_heap::SharedHeap::local_recycles_for`), which
+/// every recycling advances, and a lookup of a String of space 3 that finds another count forgets
+/// every way first: an epoch compared at lookup. The count shares the word of the next way to
+/// take, so that the record keeps its size (the interpreter's layout, ADR-037 F.3's off form).
 pub(crate) struct CharPositions {
     ways: [CharPosition; CharPositions::WAYS],
-    /// The way the next String with none takes.
+    /// The way the next String with none takes, in the two low bits, and space 3's recycling
+    /// count the ways were taken at, in the others (0 outside `--low-latency`).
     victim: usize,
     /// The units walked over, forward or backward, in test builds: the order's measure.
     #[cfg(test)]
@@ -255,6 +266,10 @@ impl CharPositions {
     /// one in another, with room for a process or two switched in between.
     const WAYS: usize = 4;
 
+    /// The bits of `victim` that name the way; the recycling count above them.
+    const WAY_MASK: usize = Self::WAYS - 1;
+    const EPOCH_SHIFT: u32 = Self::WAYS.trailing_zeros();
+
     /// The least index whose walk from the start gives a String a way: a short String's
     /// characters cost little to reach, and the ways stay with the long ones.
     const RECORD_FROM: usize = 32;
@@ -265,6 +280,18 @@ impl CharPositions {
             .iter()
             .map(|w| w.string)
             .filter(|o| *o != Oop::NULL)
+    }
+
+    /// Forgets every position at space 3's new recycling count `epoch`, counting RV-Y1's case —
+    /// a way that names `string` with its byte count `len`, which the String recycled at its
+    /// address would have hit — in [`char_positions_stale`].
+    #[cold]
+    fn forget(&mut self, string: Oop, len: usize, epoch: usize) {
+        if self.ways.iter().any(|w| w.string == string && w.len == len) {
+            STALE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.ways = [CharPosition::EMPTY; Self::WAYS];
+        self.victim = epoch;
     }
 
     /// Forgets every position: at every collection, which may move or drop the Strings.
@@ -293,10 +320,17 @@ impl CharPositions {
         if index >= bytes.len() {
             return None;
         }
+        // Space 3's epoch: another recycling count than the ways' forgets them all.
+        if let Some(count) = recycles {
+            let epoch = (count as usize) << Self::EPOCH_SHIFT;
+            if self.victim & !Self::WAY_MASK != epoch {
+                self.forget(string, bytes.len(), epoch);
+            }
+        }
         let way = self
             .ways
             .iter()
-            .position(|w| w.string == string && w.len == bytes.len() && w.recycles == recycles);
+            .position(|w| w.string == string && w.len == bytes.len());
         let (from_index, from_offset) = match way.map(|w| self.ways[w]) {
             Some(p) if index >= p.index || p.index - index < index => (p.index, p.offset),
             _ => (0, 0),
@@ -305,8 +339,8 @@ impl CharPositions {
         let w = match way {
             Some(w) => w,
             None if index >= Self::RECORD_FROM => {
-                let w = self.victim;
-                self.victim = (w + 1) % Self::WAYS;
+                let w = self.victim & Self::WAY_MASK;
+                self.victim = (self.victim & !Self::WAY_MASK) | ((w + 1) % Self::WAYS);
                 w
             }
             None => return Some(c),
@@ -316,7 +350,6 @@ impl CharPositions {
             len: bytes.len(),
             index,
             offset,
-            recycles,
         };
         Some(c)
     }
@@ -692,7 +725,7 @@ fn append_to_builder<M: Mode>(
         let new_len = (capacity * 2).max(count + bytes.len()).max(16);
         let class = heap.class_index(buffer);
         let tag = interp.alloc_tag(process)?;
-        let grown = interp.alloc(
+        let grown = interp.alloc_as::<M::Store>(
             heap,
             process,
             AllocRequest::bytes(class, new_len).with_tag(tag),
@@ -1102,6 +1135,41 @@ mod tests {
         assert_eq!(
             positions.char_at(string, same_count.as_bytes(), 120),
             Some('\u{fc}')
+        );
+    }
+
+    #[test]
+    fn a_string_recycled_at_its_address_in_space_3_is_decoded_afresh() {
+        // RV-Y1's case (ADR-037 B.2's `stringAt`; slice WS-Y3): s1, 'é' and 60 $a, leaves its
+        // address to s2, 20 'é' and 22 $b, of the same 62 bytes, by a local collection that
+        // empties no worker's positions; space 3's recycling count, compared at lookup, refuses
+        // s1's position, so `s2 at: 30` answers $b where s1's position would answer garbage.
+        let string = Oop::from_address(0x30_0000);
+        let s1 = format!("\u{e9}{}", "a".repeat(60));
+        let s2 = format!("{}{}", "\u{e9}".repeat(20), "b".repeat(22));
+        assert_eq!(s1.len(), s2.len());
+        let mut positions = CharPositions::default();
+        assert_eq!(
+            positions.char_at_in(string, Some(7), s1.as_bytes(), 50),
+            Some('a')
+        );
+        let stale = super::char_positions_stale();
+        assert_eq!(
+            positions.char_at_in(string, Some(8), s2.as_bytes(), 30),
+            Some('b')
+        );
+        assert!(
+            super::char_positions_stale() > stale,
+            "the epoch refused s1's way"
+        );
+        // A String outside space 3 compares no count; the epoch stays.
+        assert_eq!(
+            positions.char_at_in(string, Some(8), s2.as_bytes(), 35),
+            Some('b')
+        );
+        assert_eq!(
+            positions.char_at_in(string, Some(8), s2.as_bytes(), 10),
+            Some('\u{e9}')
         );
     }
 

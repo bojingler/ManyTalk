@@ -116,7 +116,8 @@ time, escapes, freezes by cause, chunks, stops), `RuntimeDiagnostics localSpace`
 `RuntimeDiagnostics collectLocalGarbage` runs the sender's local collection (D193 (3)).
 
 **The interpreter's side** (`mt_interp::local_route`). `Interpreter::alloc` routes under the switch
-by ADR-037 B.1 — outside an attempt (the process's open attempt read, not the frame's mode, C.6),
+(one test of it; the mode's paths allocate through `alloc_as::<Mode::Store>`, the off twins' and
+the attempts' form global with no test, the on twin's local with none) by ADR-037 B.1 — outside an attempt (the process's open attempt read, not the frame's mode, C.6),
 no lease, region or chain, not a weak format, `Ephemeron`, a Symbol or code, the process's own
 tag — and runs a local collection when the domain's words since the last pass the budget (or the
 stress count, `MANYTALK_LOCAL_STRESS`), its roots D.2's: the process, the interpreter's scratch,

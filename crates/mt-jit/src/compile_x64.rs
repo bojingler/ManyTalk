@@ -1275,7 +1275,9 @@ pub(crate) fn compile(
     sites: u32,
     mode: CodeMode,
 ) -> Result<Output, CompileError> {
-    compile_as(info, stress, exit, helper, helpers, sites, mode, false, false)
+    compile_as(
+        info, stress, exit, helper, helpers, sites, mode, false, false,
+    )
 }
 
 /// [`compile`] for `--low-latency`'s `Plain` code when `local` (ADR-037 F.3; slice WS-Y2;

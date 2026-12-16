@@ -313,3 +313,47 @@ fn level0_over_a_low_latency_heap_is_refused() {
     session.interp.world.set_level0(true);
     let _ = session.eval("3 + 4");
 }
+
+/// RV-Y1's case driven by `RuntimeDiagnostics collectLocalGarbage` (ADR-037 B.2's `stringAt`;
+/// slice WS-Y3, the brief's item 9 and merge gate 4): s1, 'é' and 60 $a, is read at 50 — its
+/// position kept —, dropped and collected locally; s2, 20 'é' and 22 $b, the same 62 bytes built
+/// by the same allocations over the same holes, takes s1's address, and `s2 at: 30` answers $b.
+/// The epoch's refusals (`char_positions_stale`) show the case met: s2 at s1's address with a way
+/// still naming it. In every executor, the switch on.
+#[test]
+fn a_string_recycled_at_its_address_reads_its_own_characters() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut settings = vec![
+        (
+            "the reference executor",
+            Mode::Reference { seed: 1 },
+            JIT_OFF,
+        ),
+        ("the interpreter", Mode::Parallel { workers: 1 }, JIT_OFF),
+    ];
+    if region_available() {
+        settings.push(("the JIT", Mode::Parallel { workers: 1 }, JIT_ON));
+    }
+    // The UTF-8 bytes are prepared and kept first, and a local collection precedes s1, so that
+    // s1 and s2, each one allocation of 62 bytes (`decodeUtf8From:to:`), find the same holes.
+    let doit = "| ca cb a b s2 r var s1 | \
+         ca := Array new: 61 withAll: $a. ca at: 1 put: (Character value: 233). \
+         a := (String withAll: ca) asByteArray. \
+         cb := Array new: 42 withAll: $b. 1 to: 20 do: [ :i | cb at: i put: (Character value: 233) ]. \
+         b := (String withAll: cb) asByteArray. \
+         RuntimeDiagnostics collectLocalGarbage. \
+         s1 := a decodeUtf8From: 1 to: 62. (s1 at: 50) = $a ifFalse: [ ^ #s1 ]. s1 := nil. \
+         RuntimeDiagnostics collectLocalGarbage. \
+         s2 := b decodeUtf8From: 1 to: 62. r := s2 at: 30. \
+         (r = $b and: [ (s2 at: 20) = (Character value: 233) ]) ifFalse: [ ^ r ]. true";
+    for (name, mode, setting) in settings {
+        let mut session = open(mode, setting, true);
+        let stale = mt_interp::primitives::char_positions_stale();
+        let (answer, _) = session.eval(doit);
+        assert_eq!(answer, "true", "{name}");
+        assert!(
+            mt_interp::primitives::char_positions_stale() > stale,
+            "{name}: s2 took s1's address while a way named it"
+        );
+    }
+}

@@ -116,8 +116,9 @@ index moves.
   counts), holds one across an allocation only in a root a local collection reads, hands none to
   another domain but through the store site or the boundary engine, and re-enters Smalltalk only by
   frames of its own process; `behaviorMethodDictionary`'s native frame is read with its row, and
-  `stringAt` on WS-Y3's fix of the worker's string positions (each kept with the space's recycle
-  count, compared at lookup). `send_at`'s on twin reads the column around each call (WS-Y3;
+  `stringAt` on WS-Y3's fix of the worker's string positions (space 3's recycling count kept in
+  the word of the next way, compared at a lookup of a String of space 3, which forgets every way
+  at another count). `send_at`'s on twin reads the column around each call (WS-Y3;
   [part 5](heap-and-collector.md#the-process-local-young-space)), and the tests
   (`crates/manytalk/tests/young_space_audit.rs`: the table against the
   registry, each safe row's probe reaching its function and leaving no live word after its calls,

@@ -1566,7 +1566,9 @@ pub(crate) fn compile(
     sites: u32,
     mode: CodeMode,
 ) -> Result<Output, CompileError> {
-    compile_as(info, stress, exit, helper, helpers, sites, mode, false, false)
+    compile_as(
+        info, stress, exit, helper, helpers, sites, mode, false, false,
+    )
 }
 
 /// [`compile`] with ADR-037 C.3's predicate before every reference store when `local` (slice
