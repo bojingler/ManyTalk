@@ -16,8 +16,10 @@
 //! (§1.1.3), (`*-v7-*`, slice tessera-checker-v7) for version 7's closure of a certified range
 //! of sessions (§1.5 L820, L853 to L855), (`*-v8-*`, slice tessera-checker-v8) for version 8's
 //! compaction of a run of sessions to a retired range (§1.5 L845, L856 to L858, L863 to L866),
-//! and (`*-v9-*`, slice tessera-checker-v9) for version 9's outbox lifecycle against the test
-//! journal and recipient (§6.4.1, §6.4.2, §6.4.5) and the refusal OutboxBacklogExceeded (§2.4);
+//! (`*-v9-*`, slice tessera-checker-v9) for version 9's outbox lifecycle against the test
+//! journal and recipient (§6.4.1, §6.4.2, §6.4.5) and the refusal OutboxBacklogExceeded (§2.4),
+//! and (`*-v10-*`, slice tessera-checker-v10) for version 10's two sales in one request and a key
+//! whose association holds two items (§6.4.1 L1595 to L1597, §7.6 L2650 and L2651);
 //! each test asserts that
 //! the oracle accepts it, or rejects it naming the check and the event
 //! (`seq`) the case states, and for an `m-*` history that the reader refuses it naming its line.
@@ -247,6 +249,18 @@ accept! {
     v9_reorder_below: "a-v9-reorder-below.jsonl",
     v9_no_dispatch: "a-v9-no-dispatch.jsonl",
     v9_answers_by_lookup: "a-v9-answers-by-lookup.jsonl",
+    // Version 10 (slice tessera-checker-v10; the format's stock-1, TESSERA v1.6 §6.4.1 L1595 to
+    // L1615, §6.4.2 L1631, §7.6 L2650 and L2651, §2.4 L1021): two sales in one request committed,
+    // sold out below 2 as a request and as a query; a key of two items through the whole
+    // lifecycle, its two more sales refused OutboxBacklogExceeded while they are held; §7.6's two
+    // effects in one request, registered after retirement, compaction and a change of leader; an
+    // attempt to replace the key's association quarantined, the same one registered again; the
+    // two items of one key dispatched, resolved and compacted apart.
+    v10_two_sales: "a-v10-two-sales.jsonl",
+    v10_two_effects_lifecycle: "a-v10-two-effects-lifecycle.jsonl",
+    v10_l2650_two_effects_in_one_request: "a-v10-l2650-two-effects-in-one-request.jsonl",
+    v10_replacement_quarantined: "a-v10-replacement-quarantined.jsonl",
+    v10_items_apart: "a-v10-items-apart.jsonl",
 }
 
 reject! {
@@ -569,6 +583,52 @@ reject! {
     // The format: stock-1's replenish:reorderingBelow: is version 9's, unsupported in version 8.
     v8_reordering_before_version_9:
         "r-v8-reordering-before-version-9.jsonl" => Unsupported at 4,
+    // Version 10, the format's stock-1 (§7.2 L2121): two sales in one request recorded sold out
+    // at a count of 2, committed below 2, the count falling by 1, the two instructions the other
+    // way round, one instruction, and ordinals 2 and 1; refused OutboxBacklogExceeded while sold
+    // out (§2.4 L1022); and in a version 9 history, unsupported.
+    v10_two_sales_not_sold_out: "r-v10-two-sales-not-sold-out.jsonl" => Outcome at 7,
+    v10_two_sales_below_two_committed:
+        "r-v10-two-sales-below-two-committed.jsonl" => Outcome at 7,
+    v10_two_sales_count_off: "r-v10-two-sales-count-off.jsonl" => Outcome at 7,
+    v10_two_sales_instructions_swapped:
+        "r-v10-two-sales-instructions-swapped.jsonl" => Outcome at 7,
+    v10_two_sales_one_instruction: "r-v10-two-sales-one-instruction.jsonl" => Outbox at 7,
+    v10_two_sales_ordinals_reversed: "r-v10-two-sales-ordinals-reversed.jsonl" => Outbox at 7,
+    v10_backlog_two_sales_sold_out:
+        "r-v10-backlog-two-sales-sold-out.jsonl" => NotAdmitted at 10,
+    v9_two_sales_before_version_10:
+        "r-v9-two-sales-before-version-10.jsonl" => Unsupported at 7,
+    // Version 10, one key and two items (§6.4.1 L1595, L1597, L1601, L1619, §7.6 L2650, L2651;
+    // the format: "The items of one key are registered together, in one entry"): a first
+    // registration that takes effect with one of the two items, with both the other way round,
+    // and with an item of another key; another association answered registered where the journal
+    // holds the first; the same association again, and one of a key it holds none of, answered
+    // quarantined; an item named only by a quarantined association authorized; one item of the
+    // key registered without the other; the second item compacted on the first's compaction
+    // evidence, dispatching on the first's authorization, resolved on the first's report, and
+    // dispatched naming the first's ordinal.
+    v10_register_one_of_two: "r-v10-register-one-of-two.jsonl" => Journal at 9,
+    v10_register_out_of_order: "r-v10-register-out-of-order.jsonl" => Journal at 9,
+    v10_register_item_of_another_key:
+        "r-v10-register-item-of-another-key.jsonl" => Journal at 12,
+    v10_replacement_registered: "r-v10-replacement-registered.jsonl" => Journal at 10,
+    v10_re_registration_quarantined:
+        "r-v10-re-registration-quarantined.jsonl" => Journal at 10,
+    v10_quarantined_without_registration:
+        "r-v10-quarantined-without-registration.jsonl" => Journal at 10,
+    v10_quarantined_cannot_authorize:
+        "r-v10-quarantined-cannot-authorize.jsonl" => Journal at 14,
+    v10_registered_one_without_the_other:
+        "r-v10-registered-one-without-the-other.jsonl" => Outbox at 10,
+    v10_compacted_on_the_others_evidence:
+        "r-v10-compacted-on-the-others-evidence.jsonl" => Outbox at 23,
+    v10_dispatching_on_the_others_authorization:
+        "r-v10-dispatching-on-the-others-authorization.jsonl" => Outbox at 12,
+    v10_resolved_on_the_others_report:
+        "r-v10-resolved-on-the-others-report.jsonl" => Outbox at 18,
+    v10_order_of_the_other_ordinal:
+        "r-v10-order-of-the-other-ordinal.jsonl" => Recipient at 13,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -1088,7 +1148,7 @@ fn what_version_5_and_the_others_do_not_know_names_its_line() {
         (at_top("\"voters\": 3"), 1),
         (at_top("\"operations\": \"stock-1\""), 1),
         (at_top("\"initial\": {\"count\": 0}"), 1),
-        (v5.replacen("\"version\": 5", "\"version\": 10", 1), 1),
+        (v5.replacen("\"version\": 5", "\"version\": 11", 1), 1),
         (
             format!("{}}}", &v5[..v5.find(", \"groups\"").expect("groups")]),
             1,
@@ -1206,7 +1266,7 @@ fn what_version_6_and_the_others_do_not_know_names_its_line() {
             format!("{v6}\n{}\n", good.replacen(", \"home\": 2", "", 1)),
             2,
         ),
-        (v6.replacen("\"version\": 6", "\"version\": 10", 1), 1),
+        (v6.replacen("\"version\": 6", "\"version\": 11", 1), 1),
     ];
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
@@ -1309,7 +1369,7 @@ fn v7_the_same_range_again_is_noted() {
 /// record `{"control": "compactRange", "range": [low, high], "admitted": [s, ...]}`, `low` ≤
 /// `high`, `admitted` ascending, each session once (the format's 'What version 8 changes from
 /// version 7'); version 7 knows no such record, every version 7 record reads as before in version
-/// 8, and no version is above 9 (version 9's own test follows).
+/// 8, and no version is above 10 (version 9's and version 10's own tests follow).
 #[test]
 fn what_version_8_and_the_others_do_not_know_names_its_line() {
     use tessera_support::history::{Body, History, Record};
@@ -1343,7 +1403,7 @@ fn what_version_8_and_the_others_do_not_know_names_its_line() {
         in_v8(", \"range\": [5, 9], \"admitted\": [6, 6]"),
         in_v8(", \"range\": [5, 9], \"admitted\": [-6]"),
         in_v8(", \"range\": [5, 9], \"admitted\": [\"6\"]"),
-        (v8.replacen("\"version\": 8", "\"version\": 10", 1), 1),
+        (v8.replacen("\"version\": 8", "\"version\": 11", 1), 1),
     ];
     for (text, line) in cases {
         let err = History::parse(&text).expect_err(&text);
@@ -1444,7 +1504,7 @@ fn v8_compactions_name_their_rule() {
 /// change or more, each `{"effectId", "state", "attempt"}`, the state the lifecycle's), and the
 /// events `journal` (each op with the answers the format gives it, or a fault; a `reconcile`
 /// names no home) and `recipient` (`createIfAbsent` or `create`, `order` `[homeId, revision,
-/// ordinal]`); version 8 knows none of them, and no version is above 9. The refusal
+/// ordinal]`); version 8 knows none of them, and no version is above 10. The refusal
 /// `OutboxBacklogExceeded` is read in every version, as the version 1 reader read it.
 #[test]
 fn what_version_9_and_the_others_do_not_know_names_its_line() {
@@ -1507,7 +1567,7 @@ fn what_version_9_and_the_others_do_not_know_names_its_line() {
             with("\"dispatch\": \"production\", \"recipient\": \"idempotent\""),
             1,
         ),
-        (v9.replacen("\"version\": 9", "\"version\": 10", 1), 1),
+        (v9.replacen("\"version\": 9", "\"version\": 11", 1), 1),
         // The entry outboxControl.
         in_v9(obc("[]")),
         in_v9(obc(&format!(
@@ -1650,7 +1710,88 @@ fn v9_each_rejection_is_its_own() {
             "{name} must be rejected once for each of {expected:?}:\n{v}"
         );
     }
-    assert_eq!(n, 28, "the rejected fixtures of version 9");
+    // 28 of the outbox's lifecycle, and (slice tessera-checker-v10) version 10's two sales in a
+    // version 9 history, unsupported.
+    assert_eq!(n, 29, "the rejected fixtures of version 9");
+}
+
+/// The reader and the oracle (slice tessera-checker-v10): version 10 is version 9 with
+/// `stock-1`'s `sellOneFor: a andOneFor: b`, an operation and no field or record of its own (the
+/// format: "Everything else is version 9's"). Every fixture of version 9 written as version 10
+/// reads to the same events and gets the same verdict, but the one with two sales in one
+/// request, which version 9 refuses as unsupported; no version is above 10.
+#[test]
+fn version_10_is_version_9_with_two_sales() {
+    use tessera_support::history::History;
+    use tessera_support::oracle::check;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tessera");
+    let mut n = 0;
+    for entry in std::fs::read_dir(&dir).expect("the fixtures") {
+        let name = entry
+            .expect("an entry")
+            .file_name()
+            .to_string_lossy()
+            .to_string();
+        if !(name.starts_with("a-v9-") || name.starts_with("r-v9-")) {
+            continue;
+        }
+        let v9 = std::fs::read_to_string(dir.join(&name)).expect("a fixture");
+        let v10 = v9.replacen("\"version\": 9", "\"version\": 10", 1);
+        assert_ne!(v9, v10, "{name}: a version 9 header");
+        let (h9, h10) = (
+            History::parse(&v9).expect(&name),
+            History::parse(&v10).expect(&name),
+        );
+        assert_eq!(h9.events, h10.events, "{name}");
+        let (c9, c10) = (check(&h9), check(&h10));
+        let found = |v: &Verdict| -> Vec<(Check, Option<u64>)> {
+            v.rejections.iter().map(|f| (f.check, f.seq)).collect()
+        };
+        if name == "r-v9-two-sales-before-version-10.jsonl" {
+            assert!(c9.rejects(Check::Unsupported, 7), "{name}:\n{c9}");
+            assert!(c10.accepted(), "{name} as version 10:\n{c10}");
+        } else {
+            assert_eq!(found(&c9), found(&c10), "{name}:\n{c9}\n{c10}");
+        }
+        n += 1;
+    }
+    assert_eq!(n, 35, "the fixtures of version 9");
+    let v10 = std::fs::read_to_string(fixture("a-v10-two-sales.jsonl")).expect("a fixture");
+    let header = v10.lines().next().expect("a header");
+    assert!(header.contains("\"version\": 10"), "{header}");
+    let above = header.replacen("\"version\": 10", "\"version\": 11", 1);
+    let err = History::parse(&format!("{above}\n")).expect_err(&above);
+    assert_eq!(err.line, 1, "{err}");
+}
+
+/// Version 10 (§6.4.1 L1595 to L1601, L1619, §6.4.5; §7.6 L2650, L2651): each rejected fixture
+/// of one key's two items, or of the journal's associations, is rejected for its own rule
+/// alone, so that judging a key of several items finds nothing the fixture does not seed; the
+/// fixtures of `stock-1`'s two sales are judged by their outcome, which several checks compare.
+#[test]
+fn v10_each_rejection_of_two_items_is_its_own() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tessera");
+    let mut n = 0;
+    for entry in std::fs::read_dir(&dir).expect("the fixtures") {
+        let name = entry
+            .expect("an entry")
+            .file_name()
+            .to_string_lossy()
+            .to_string();
+        if !name.starts_with("r-v10-") || name.contains("two-sales") {
+            continue;
+        }
+        n += 1;
+        let v = verdict(&name);
+        assert!(
+            v.rejections.len() == 1,
+            "{name} must be rejected once:\n{v}"
+        );
+    }
+    assert_eq!(
+        n, 12,
+        "the rejected fixtures of version 10's keys of two items"
+    );
 }
 
 /// A version 5 history of one shop-1 home: its creation, a price list of `listed` objects, a
@@ -1824,7 +1965,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 253, "the fixtures generate.py writes");
+    assert_eq!(n, 278, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

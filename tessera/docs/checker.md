@@ -5,20 +5,20 @@ the implementation"; the branch's decision T27): the oracle of §7.2 and the exe
 §7.8, in Rust, from the specification (`spec/TESSERA_foundation_specification.md`, edition 16's
 `spec/TESSERA-A1-edition-16.md`, and for the status answers 8 and 9 the port's edition MT-1,
 [edition.md](edition.md) §2, decision T40) and the history format
-([history-format.md](history-format.md), versions 1 to 9) alone. Its authors read no line of the
+([history-format.md](history-format.md), versions 1 to 10) alone. Its authors read no line of the
 Smalltalk. It lives in `crates/mt-conformance`:
 
 | File | What |
 |---|---|
 | `tests/tessera_support/json.rs` | a JSON reader of its own (ADR-007: no JSON crate) |
-| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 9, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
+| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 10, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
 | `tests/tessera_support/tce.rs` | edition 16's `TCE-1` (R1), R2's values and R6's `KEY`, `BIND` and `QUERY` with their declared dependencies, for receipts (R7), read observations (R8) and retirements |
 | `tests/tessera_support/sha384.rs` | edition 16's `H` (R0), SHA-384, for the digests of keys, bindings and queries |
-| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, in version 3 for each home of the group and the log that binds them, in version 4 for each group's log, in version 5 each completion's dependency set, in version 6 the identity authority's reservations as events, in version 7 the closure of a certified range of sessions, in version 8 the compaction of a run of sessions to a retired range with its record of dispositions, and in version 9 the refusal `OutboxBacklogExceeded` and `stock-1`'s `replenish:reorderingBelow:` |
-| `tests/tessera_support/oracle/outbox.rs` | version 9's outbox lifecycle against the test journal and the test recipient, over the whole history (§6.4.1, §6.4.2, §6.4.5) |
+| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, in version 3 for each home of the group and the log that binds them, in version 4 for each group's log, in version 5 each completion's dependency set, in version 6 the identity authority's reservations as events, in version 7 the closure of a certified range of sessions, in version 8 the compaction of a run of sessions to a retired range with its record of dispositions, in version 9 the refusal `OutboxBacklogExceeded` and `stock-1`'s `replenish:reorderingBelow:`, and in version 10 `stock-1`'s `sellOneFor:andOneFor:` |
+| `tests/tessera_support/oracle/outbox.rs` | version 9's outbox lifecycle against the test journal and the test recipient, over the whole history (§6.4.1, §6.4.2, §6.4.5), and the associations of keys that own several items (version 10; L1595 to L1597) |
 | `tests/tessera_support/oracle/shop2.rs` | `shop-2`: the shelves each home's log publishes, in every group, and what a turn or a query that reaches them gives (§1.1.3, §1.1.4, §1.2), with version 6's `republish:` |
 | `tests/tessera_oracle.rs` | the oracle on the fixtures, and on a directory of gate histories |
-| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-v5-*` for version 5's, `*-v6-*` for version 6's, `*-v7-*` for version 7's, `*-v8-*` for version 8's, `*-v9-*` for version 9's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
+| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-v5-*` for version 5's, `*-v6-*` for version 6's, `*-v7-*` for version 7's, `*-v8-*` for version 8's, `*-v9-*` for version 9's, `*-v10-*` for version 10's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
 | `tests/tessera_model.rs` | the executable model of §7.8 for 0a, on `stateright` |
 | `tests/tessera_staging_model.rs` | the executable model of §7.8's staging progress (L2797–L2818) and its staging faults, on `stateright` (TM5) |
 | `tests/tessera_query_model.rs` | the executable model of §7.8's queries with declared dependencies and the joined query after a publication (L2815, L2816) and their faults, on `stateright` (TM5) |
@@ -43,9 +43,11 @@ events, by which an OID resolves to its home whether or not that home's log hold
 `republish:`'); from TM6's slice 6c, with version 7, the closure of a certified range of
 sessions (§1.5; below, 'Range closures'); from TM6's slice 6d, with version 8, the compaction of
 a run of sessions to a retired range, with its record of dispositions (§1.5; below, 'Retired
-ranges'); and from TM6's slice 6h, with version 9, the outbox lifecycle against the test journal
+ranges'); from TM6's slice 6h, with version 9, the outbox lifecycle against the test journal
 and the test recipient of NonProduction mode, and the refusal `OutboxBacklogExceeded` (§6.4.1,
-§6.4.2, §6.4.5, §2.4; below, 'The outbox lifecycle').
+§6.4.2, §6.4.5, §2.4; below, 'The outbox lifecycle'); and from TM6's slice 6j, with version 10,
+`stock-1`'s two sales in one request, whose key owns two items through the lifecycle (§6.4.1 L1595
+to L1597, §7.6 L2650 and L2651; below, 'Two effects in one request').
 A history whose `operations` names another specification, or a home of one, is refused as
 unsupported: the oracle cannot compute its results again (§7.2, L2121).
 
@@ -87,9 +89,9 @@ recorded part is taken, and what the specification fixes of it is checked.
   ran, not refused.
 - **Exact outcomes** (L2121): each completion is the operation specification's at its position; a
   rejection publishes, changes and enqueues nothing (§1.4); each committed request has the
-  instructions its specification gives (a `stock-1` sale one `shipOrder`, a `shop-1` shipment one
-  `ship`, every other request none), in order, and the outbox nothing else; no key is applied twice
-  (§0.2).
+  instructions its specification gives (a `stock-1` sale one `shipOrder`, from version 10 two
+  sales in one request two, a `shop-1` shipment one `ship`, every other request none), in order,
+  and the outbox nothing else; no key is applied twice (§0.2).
 - **`shop-1`** (the format's statement): `stock:count:` answers the label's count afterwards;
   `ship:of:` is rejected with reason 1 for an absent label (any detail) and with `not enough
   <label>` for a count below `n`, and otherwise takes `n`, enqueues `[#ship, label, n]` and answers
@@ -708,9 +710,11 @@ changes, `journal` for the journal's calls and answers, `recipient` for the disp
   compacted only under §6.4.1"; §2.4 L1019). The format has no record that removes an item but
   `compacted`, so a discard can show itself only as a compaction of an item not resolved.
 - *A registration of other than the complete association* (check `journal`; §6.4.1 L1595, L1597;
-  §7.6 L2650: "register the original complete association"): a `register` whose effect IDs are not
-  its key's, in ordinal order, or of a key that no committed completion of the home holds; and a
-  call naming an effect ID of no item, or of another home's.
+  §7.6 L2650: "register the original complete association"): a `register` of a key that no
+  committed completion of the home holds; a call naming an effect ID of no item, or of another
+  home's; and the registrations of a key judged by what the journal holds of it (below, 'Two
+  effects in one request': since slice tessera-checker-v10 a `register` of another association is
+  a finding only where it takes effect, in every version).
 - *An attempt the journal must not authorize* (check `journal`): an `authorized` answer for an
   effect that no registration that took effect holds (L1601), once the effect is resolved, or under
   a number at or below one the journal had given or shown (the format: "one more than the effect's
@@ -753,8 +757,7 @@ changes, `journal` for the journal's calls and answers, `recipient` for the disp
   registration before the completion's entry is seen is no finding), and any step whose entry is
   written after the answer that allows it. Entries that carried their commit's time would let the
   oracle check both ways.
-- The journal beyond what is listed: that it quarantines another association under a registered
-  key (the history writes the leader's calls alone, and the leader registers only its own); that a
+- The journal beyond what is listed (from version 10 also its quarantine, below): that a
   `report` answers `stale` exactly for an attempt not the latest and `retryable` or `unresolved` by
   the recipient's kind; that a `lookup` answers the journal's state; that an `acknowledge` is
   refused for an effect not resolved.
@@ -770,9 +773,84 @@ changes, `journal` for the journal's calls and answers, `recipient` for the disp
 - Progress: that items are registered once the journal recovers, from the item alone (§7.3 step 8),
   dispatched, resolved and compacted, and that effect-producing admission resumes (§7.3 item 4,
   §7.8 'Scoped progress'). A history ends at any point.
-- The order of dispatch (§6.4.1 'Dispatch order': none is guaranteed), and that the items of one
-  key are registered in one entry (the format): `stock-1`, `shop-1` and `shop-2` enqueue at most
-  one instruction a request.
+- The order of dispatch (§6.4.1 'Dispatch order': none is guaranteed, "neither across requests
+  nor across the ordinals of one request"). That the items of one key are registered in one entry
+  (the format) is checked from version 10, below; before it no operation enqueues more than one
+  instruction a request.
+
+## Two effects in one request (version 10)
+
+**Version 10** (TM6's slice 6j; the format's 'What version 10 changes from version 9') is version
+9 with `stock-1`'s request `sellOneFor: a andOneFor: b`. It is an operation of the specification,
+not a field or a record, so the reader reads every line of version 10 as version 9's and reads the
+request in every version; the oracle refuses it before version 10 as no operation of `stock-1`
+(check `unsupported`), as it refuses version 9's `replenish:reorderingBelow:` before version 9.
+Every history of versions 1 to 9 reads and is judged as before, but for what a key of several
+items adds below, which a history before version 10 cannot show; a version above 10 is refused.
+
+**`sellOneFor: a andOneFor: b`** (the format's `stock-1`; §7.6 L2650: "two effects in one
+request"): below a count of 2, `sellOneFor:`'s application failure, rejected with reason 1 and the
+detail `[#signal, #TesseraSoldOut, 'sold out']`, nothing changed; otherwise the count falls by 2,
+`[#shipOrder, a]` and `[#shipOrder, b]` go to the outbox in that order, ordinals 1 and 2, and the
+result is the count (check `outcome`, and `outbox` for the effects' ordinals). It reads the count
+in both outcomes (a dependency from version 5). As a query it fails as its request is rejected
+below 2 and otherwise stops with `MutationRequiresRequest` (§2.3), as a sale does. It allocates
+effect IDs, so `AllocationExhausted` may refuse it; and `OutboxBacklogExceeded` stands for it only
+where its evaluation may have read a count of 2 or more (§2.4 L1022, §7.3 item 3).
+
+**One key, several items** (`oracle/outbox.rs`; §6.4.1 L1595 to L1597, §7.6 L2650 and L2651).
+It is the first operation whose key owns more than one item. Every rule of 'The outbox lifecycle'
+holds per item, by its effect ID: a journal's answer, a change or a dispatch of one item stands
+for no other item of its key. What the key adds rests on what the journal holds of it: the
+association of the first `register` of the key at its home that took effect (answered
+`registered`, or `lost` or `ambiguous`, while nothing of the key had taken effect before; L1597:
+"The journal is keyed by the stable logical request key"). The oracle decides, from the
+specification, that a history can show these as violations:
+
+- *A first registration of other than the complete association* (check `journal`; L1595:
+  "durably register the complete association"; §7.6 L2650: "register the original **complete**
+  association"): the association that takes effect first leaves out an item of the key, names its
+  effect IDs other than in ordinal order (the outbox record `requestKey → [(ordinal, effectId,
+  canonicalInstruction), ...]`), or names an item of another key, or of none. The journal then
+  holds it, and quarantines the complete one (L1597), which could never be registered.
+- *Another association answered `registered`* (check `journal`; L1597: "A different binding or
+  effect set for that key is quarantined; it cannot authorize a second set"): a `register` of the
+  key naming other effect IDs than those the journal holds. Its effect IDs, where no association
+  the journal holds names them, have no registration that took effect, so an attempt of theirs
+  authorized afterwards is a finding too (version 9's rule), whatever the quarantined call was
+  answered.
+- *A quarantine the journal must not answer* (check `journal`): `quarantined` to a register of the
+  very association the journal holds (L1597: "Re-registration of the same association is
+  idempotent"), or of a key it holds nothing of (the format: `quarantined` is "another association
+  under a registered key").
+- *Items of one key registered apart* (check `outbox`; the format: "The items of one key are
+  registered together, in one entry"): an `outboxControl` that registers an item of a key and not
+  every other item of the key. Each entry that does so is a finding.
+- *Either item out of its own lifecycle*: version 9's rules, per item (above): registered, each
+  item dispatched under its own authorized attempt, resolved on its own `report`, reconciliation
+  or lookup, compacted on its own compaction evidence, and dispatched naming its own `[homeId,
+  revision, ordinal]` (L1619), the two items of one key sharing the revision and differing in the
+  ordinal.
+
+A `register` of another association once the journal holds the key's, answered `quarantined` or
+refused `unavailable`, is accepted: §7.6 L2651 has the gate attempt "to replace the binding or
+effect set of a journaled key", and the history writes such an attempt as a `register` call,
+which the oracle cannot tell from a leader's error; the journal's quarantine is what L1597 asks.
+Version 9's checker rejected every `register` of another association; since this slice it is a
+finding only where the journal takes it, as above (no fixture of version 9 changes its verdict).
+
+**Not checked of a key with several items.**
+
+- The binding a registration carries, and its result and committed-transition evidence (L1595):
+  the `register` event names the key and its effect IDs alone, so another binding under the same
+  effect set, which L1597 also quarantines, is not judged.
+- The instructions a registration carries: the event has no instruction data, so "all
+  instructions" (L1595) is judged by the effect IDs and their order alone.
+- Who made a quarantined attempt: the leader's error and §7.6 L2651's attempt look alike.
+- The order in which the items of one key are dispatched, resolved or compacted: none is
+  guaranteed across the ordinals of one request (§6.4.1 'Dispatch order'), so each goes alone.
+- What the journal holds of a key beyond its `register` calls: a `lookup` shows an effect's state,
+  not the association that holds it.
 
 ## What the fixtures cover
 
@@ -992,6 +1070,29 @@ defect's `exists`, an instruction's revision not its item's, `create` to an idem
 threshold, a lookup, and with the outbox empty; a version 8 history with the reorder (unsupported);
 and the reader's refusal of `outboxControl`, `journal`, `recipient` and the profile's `dispatch` in
 version 8 (fixtures), and in version 9 of the malformed forms listed above.
+
+For version 10 (slice tessera-checker-v10) they cover two sales in one request committed, the count
+3 to 1 and two items enqueued, ordinals 1 and 2; two more sold out below 2, as a request and as a
+query; a key of two items through the whole lifecycle, the journal unavailable at first, two more
+sales refused `OutboxBacklogExceeded` while the items are held, both registered in one entry, the
+first's lost reply retried under its effect ID, the second resolved first, both compacted in one
+entry, and the refused key committed then; §7.6 L2650's case, two effects in one request committed
+with the journal unavailable, the key retired, its session closed and compacted, a further
+checkpoint and a change of leader, then the original complete association registered and both
+items through their lifecycle; L2651's attempts, the key's association registered (its answer
+lost) and again, then quarantined with one of its items, with both the other way round and with
+another key's item beside them; and the two items of one key apart, for a recipient without
+idempotency, one unresolved and reconciled while the other is compacted. And these seeded defects:
+two sales recorded sold out at a count of 2, committed at 1, the count falling by 1, the
+instructions the other way round, one instruction, ordinals 2 and 1; `OutboxBacklogExceeded` for
+two sales sold out; a first registration that takes effect with one of the two items, with both the
+other way round, and with another key's item; another association answered `registered`; the same
+association, and one of a key the journal holds nothing of, answered `quarantined`; an item that
+only a quarantined association names, authorized; one item of a key registered without the other;
+the second item compacted on the first's compaction evidence, dispatching on the first's
+authorization, resolved on the first's report, and dispatched naming the first's ordinal; and a
+version 9 history with two sales in one request (unsupported). Every fixture of version 9 read as
+version 10 gets the same verdict, but that one, which version 10 accepts.
 
 ## What the model checks
 
@@ -1327,7 +1428,8 @@ and dependency assumptions.
   to another home's objects (refused as unsupported); in every specification their staging (a
   refusal `UnstagedDependency` or `LimitExceeded(stagedBytes)` stands outside the order), the
   order and uniqueness of `declared` (R6), and a version reference's read (Phase 2).
-- **The outbox lifecycle** (version 9): what 'The outbox lifecycle' above lists as not checked.
+- **The outbox lifecycle** (version 9): what 'The outbox lifecycle' above lists as not checked,
+  and (version 10) what 'Two effects in one request' lists of a key with several items.
 - Of observations of publication, all but their place in their home's log: their answers travel to
   the homes that asked and are in no entry and no reply (§2.3 L956: "the leader holds them until the
   entry is applied, as it holds a reply"), so they cannot be compared with the prefix through the
