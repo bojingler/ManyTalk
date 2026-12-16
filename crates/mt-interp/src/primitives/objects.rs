@@ -528,7 +528,12 @@ pub fn basic_size(
 /// other the destination's graph may not hold, ends the copy with `BoundaryViolation` before the
 /// store (§4.21.7; F-34.3-096) — otherwise the copy would launder it into fresh storage, which
 /// store validation then admits unwalked.
-pub fn shallow_copy(
+///
+/// Its allocation and its fill in mode `M`'s form (ADR-037 F.3; slice WS-Y4, the review RV-Y4's
+/// N3): `::<Plain>` the global path and the stores with no test of `--low-latency`,
+/// `::<PlainLowLatency>` the local route and the engaged stores with none; a shared receiver's
+/// copy (`copy_shared`) tests the switch as before.
+pub fn shallow_copy<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -559,7 +564,7 @@ pub fn shallow_copy(
     let request = AllocRequest::new(heap.class_index(receiver), heap.format(receiver), len)
         .in_branch(heap.branch(receiver))
         .with_tag(interp.alloc_tag(process)?);
-    let copy = interp.alloc(heap, process, request)?;
+    let copy = interp.alloc_as::<M::Store>(heap, process, request)?;
     let receiver = call.receiver(process);
     // ADR-019 C.11: the copy is the current frame's allocation — inside an attempt its own —, so
     // the fill is the trusted store; the receiver's slots, bytes and words are plain loads, which
@@ -586,7 +591,7 @@ pub fn shallow_copy(
             _ => {
                 for i in 0..len {
                     let v = rt_slot(heap, receiver, i)?;
-                    interp.fill_slot(heap, rule, copy, i, v)?;
+                    interp.fill_slot_as::<M::Store>(heap, rule, copy, i, v)?;
                 }
             }
         }

@@ -1304,8 +1304,11 @@ mod imp {
             let h0 = Header0::from_raw(raw);
             let shape = shape_of(src, i, h0);
             let n = shape.total_words();
-            lane.local_words += u64::from(is_local) * n as u64;
-            let label = if self.chunk_labels.is_empty() || is_local {
+            // ADR-037 E.3 (a): space 3's objects are counted (slice WS-Y4) and never labelled.
+            let label = if is_local {
+                lane.local_words += n as u64;
+                u32::MAX
+            } else if self.chunk_labels.is_empty() {
                 u32::MAX
             } else {
                 self.chunk_labels
@@ -1490,9 +1493,10 @@ mod imp {
         ) {
             let shape = shape_of(src, i, h0);
             let n = shape.total_words();
-            lane.local_words += u64::from(is_local) * n as u64;
-            // ADR-037 E.3 (a): space 3's objects are never labelled (slice WS-Y3).
+            // ADR-037 E.3 (a): space 3's objects are counted (slice WS-Y4) and never labelled
+            // (slice WS-Y3).
             let label = if is_local {
+                lane.local_words += n as u64;
                 u32::MAX
             } else {
                 self.chunk_labels

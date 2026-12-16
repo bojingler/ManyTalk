@@ -176,27 +176,30 @@ executor, and costs nothing where it is off
   `MANYTALK_LOCAL_VERIFY` the frames below the mark are read and a plain local object there is a
   violation. A recursion 8 000 deep through a `Freeze` row reads four frames a level where it read
   the whole stack at each (`young_space_stops.rs`).
-- **Allocation's off form** (WS-Y4; the review RV-Y3's F7). `basicNew` and `basicNew:` allocate in
-  their mode's form (`alloc_instance_as::<M::Store>`): their rows' `::<Plain>` call
-  `alloc_instance_unengaged`, the global path with no test of the switch, the function
-  `alloc_instance` was before it; the on twin's table gives them `::<PlainLowLatency>`, the local
-  route with none. `Interpreter::alloc` keeps its one test for every other caller.
+- **Allocation's off form** (WS-Y4; the reviews RV-Y3's F7, RV-Y4's N3). `basicNew`, `basicNew:`
+  and `shallowCopy` allocate in their mode's form (`alloc_instance_as::<M::Store>`,
+  `alloc_as::<M::Store>`): their rows' `::<Plain>` call `alloc_instance_unengaged` or
+  `alloc_unengaged`, the global path with no test of the switch, the functions `alloc_instance` and
+  `alloc` were before it, and `shallowCopy` fills through `fill_slot_unengaged`; the on twin's
+  table gives them `::<PlainLowLatency>`, the local route and the engaged stores with none.
+  `Interpreter::alloc` keeps its one test for every other caller (ADR-037's notes of WS-Y4 list
+  those left for the holds).
 - **The command line** (WS-Y4). `--low-latency` takes every `--gc-compact` setting: the refusal of
   `always` with the switch and the session's `never` under it (WS-Y3) are gone, a compaction
   taking space 3 as a copy does
   ([part 5](heap-and-collector.md#sliding-compaction)).
 - **Compiled code.** The worker that makes its JIT gives the region the heap's switch
   (`Region::set_low_latency`); `Plain` code is then compiled with C.3's predicate before every
-  reference store, on both architectures (`local_predicate` in `compile.rs` and
-  `compile_x64.rs`): (i) in four instructions (the context's `local_base`, a subtraction, a shift,
-  a branch past the test), then (ii) — the holder within space 3's allocated words and its
-  granule's owner entry the context's `running_domain`, read from `local_owner`, or since WS-Y4
-  the domain's LX with the holder's escaped bit clear, read from `local_escaped` — and the miss
-  otherwise (arm64 since WS-Y3, x86-64 since WS-Y5, whose memory operands make (ii) eleven
-  instructions to arm64's fourteen to an L entry's answer, 24 to its 25 to an LX entry's). The
-  miss's interpreter step is the on twin's, whose store takes the out-of-line path. Code of
-  either mode compiled under the switch locates space 3 too (`locate`'s span four spaces, WS-Y3). Without the
-  switch both emit the code they emitted before it existed, byte for byte (`mt-jit`'s test
+  reference store, on both architectures (`local_predicate` in `compile.rs` and `compile_x64.rs`):
+  (i) in four instructions (the context's `local_base`, a subtraction, a shift, a branch past the
+  test), then (ii) — the holder within space 3's allocated words and its granule's owner entry the
+  context's `running_domain`, read from `local_owner`, or since WS-Y4 the domain's LX with the
+  holder's escaped bit clear, read from `local_escaped` — and the miss otherwise (arm64 since
+  WS-Y3, x86-64 since WS-Y5, whose memory operands make (ii) eleven instructions to arm64's fourteen
+  to an L entry's answer, 24 to its 25 to an LX entry's). The miss's interpreter step is the on
+  twin's, whose store takes the out-of-line path. Code of either mode compiled under the switch
+  locates space 3 too (`locate`'s span four spaces, WS-Y3). Without the switch both emit the code
+  they emitted before it existed, byte for byte (`mt-jit`'s test
   `the_off_emission_is_the_emitters_before_the_switch`, a digest over every template and 3 000
   generated methods).
 

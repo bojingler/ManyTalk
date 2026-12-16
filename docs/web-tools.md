@@ -1266,8 +1266,8 @@ per cent.
     bound and the size cut;
   - **Words**: the share of the words allocated locally, the words and objects allocated locally,
     and the words the local route left global, in all and by reason (an attempt's, the execution's,
-    another tag, no domain, a `Freeze` row running, a weak format, a class kept global, past the size
-    cut, space 3 full);
+    another tag, no domain, a `Freeze` row running, a weak format, a class kept global, past the
+    size cut, space 3 full);
   - **Freezes by cause**: the footprint bound's first — a domain whose budget fragmentation
     exhausts, the pressure D193 (6) asks the page to show —, then the live bound's, an attempt's
     entry, an unaudited primitive, a native step, the escape walk's overflow and reflection, and the

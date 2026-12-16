@@ -4644,7 +4644,7 @@ switch the code is the one before it. B.7 is unchanged.
   natively over the same stores, beside mt-jit's other tests; the image suite's `--low-latency`
   legs, each paired with the reference executor's run without the switch.
 
-## Implementation notes (slice WS-Y4: B.5's (ii) with the escaped bit, both architectures, 2026-12-16)
+## Implementation notes (slice WS-Y4: B.5's (ii) with the escaped bit, 2026-12-16)
 
 ADR-037 C.3 (ii) as WS-Y4 amended it: a holder whose granule's owner entry is the running
 domain's LX (a granule holding an escaped object, an adopted orphan's among them) is answered

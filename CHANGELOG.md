@@ -26,13 +26,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   collections (over 1 ms, the frames read), the escapes, the space now, what the global stops took,
   the unaudited primitives that froze the most and the checks —, and the Processes view's columns
   Local words and Local freezes (`RuntimeDiagnostics localSpace` and `processes` appended,
-  `diag.system`'s `localSpace`; nothing counted without the switch). *The store test*: a holder in a
+  `diag.system`'s `localSpace`; nothing counted without the switch, and what is counted at every
+  allocation counted by each worker and added at its slow points). *The store test*: a holder in a
   granule that holds an escaped object is answered inline when it is plain itself (the interpreter
-  and arm64's compiled code), the suite's out-of-line entries 18.1 M to 0.71 M. *Without the
-  switch*: `basicNew` and `basicNew:` no longer test it (their rows' off forms main's instructions,
-  ADR-029 H.2's listing). `scripts/check.sh`'s interpreter leg under the switch compacts
-  (`--gc-compact always`). Level 0 with the switch stays refused (ADR-037's notes of WS-Y4: its
-  reading); Float and LargeInteger boxes are allocated global under the switch.
+  and the compiled code on arm64 and x86-64), the suite's out-of-line entries 18.1 M to 0.51 M.
+  *Without the switch*: `basicNew`, `basicNew:` and `shallowCopy` no longer test it (their rows'
+  off forms main's instructions, ADR-029 H.2's listing). `scripts/check.sh` runs a fifth
+  `--low-latency` leg, the interpreter's on the verifying binary with `--gc-compact always`. Level 0
+  with the switch stays refused (ADR-037's notes of WS-Y4: its reading); Float and LargeInteger
+  boxes are allocated global under the switch.
 
 - **The process-local young space under `--low-latency`** (slice WS-Y3, ADR-037's second build slice
   under D193 and D195; ADR-037 A to H; `docs/cli.md`, "The process-local young space"). With the
@@ -51,8 +53,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   its free lines reused. The local spaces count against `--heap-limit` and `--heap-fixed` with the
   global heap: past the ceiling an allocation takes the global route and its orderly out-of-memory
   failure (the review RV-Y3's F1: a stop's copy aborted the process before). Every collection of the
-  heap takes the local spaces with it (WS-Y3 copied every collection under the switch and refused
-  `--gc-compact always` with it; WS-Y4 compacts too). `RuntimeDiagnostics collectLocalGarbage` collects the sender's space
+  heap takes the local spaces with it (a copy; since WS-Y4 a compaction too, `--gc-compact always`
+  no longer refused). `RuntimeDiagnostics collectLocalGarbage` collects the sender's space
   on request (D193 (3)), `RuntimeDiagnostics localSpace` answers the counters, the footprint bound's
   freezes apart (D193 (6)). The reference executor's local collections fall at exact counts, run
   after run. The JIT's code under the switch locates the local space and tests C.3's (ii) inline on

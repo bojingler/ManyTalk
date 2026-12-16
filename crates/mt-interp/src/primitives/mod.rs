@@ -653,7 +653,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         TxClass::Forbidden,
         ownership::basic_resize,
     ),
-    entry("shallowCopy", E::ManagedReadWrite, objects::shallow_copy).safe(),
+    entry(
+        "shallowCopy",
+        E::ManagedReadWrite,
+        objects::shallow_copy::<Plain>,
+    )
+    .safe(),
     entry("basicNew", E::ManagedReadWrite, objects::basic_new::<Plain>)
         .speculative(speculative::basic_new)
         .safe(),
@@ -1651,10 +1656,12 @@ pub struct PrimitiveRegistry {
 /// list, and `tests/low_latency.rs` runs the stores. Every other row stores in
 /// `mt_heap::ByFlag`'s form.
 pub static LOW_LATENCY_FUNS: &[(&str, PrimFn)] = &[
-    // Slice WS-Y4 (the review RV-Y3's F7): the hot allocating rows, in their mode's allocation
-    // form — `::<Plain>` the global path with no test of the switch, this the local route.
+    // Slice WS-Y4 (the reviews RV-Y3's F7, RV-Y4's N3): the hot allocating rows, in their
+    // mode's allocation form — `::<Plain>` the global path with no test of the switch, this the
+    // local route —, `shallowCopy`'s fill in its mode's store form too.
     ("basicNew", objects::basic_new::<PlainLowLatency>),
     ("basicNewSize", objects::basic_new_size::<PlainLowLatency>),
+    ("shallowCopy", objects::shallow_copy::<PlainLowLatency>),
     ("instVarAtPut", objects::inst_var_at_put::<PlainLowLatency>),
     ("basicAtPut", objects::basic_at_put::<PlainLowLatency>),
     (
@@ -1675,10 +1682,12 @@ pub static LOW_LATENCY_FUNS: &[(&str, PrimFn)] = &[
     ),
 ];
 
-/// The rows of [`LOW_LATENCY_FUNS`] listed for their allocations alone (slice WS-Y4, the review
-/// RV-Y3's F7): no `InAttempt` form, their `::<Plain>` serving every mode but the on twin.
+/// The rows of [`LOW_LATENCY_FUNS`] listed for their allocations (slice WS-Y4, the reviews
+/// RV-Y3's F7 and RV-Y4's N3): no `InAttempt` form, their `::<Plain>` serving every mode but the
+/// on twin — an attempt allocates global and its domain froze at its entry, so `shallowCopy`'s
+/// fill stores no plain local object there; Level 0 is refused with the switch.
 #[cfg(test)]
-const ALLOCATING_ROWS: [&str; 2] = ["basicNew", "basicNewSize"];
+const ALLOCATING_ROWS: [&str; 3] = ["basicNew", "basicNewSize", "shallowCopy"];
 
 /// The on twin's rows of [`LOW_LATENCY_FUNS`] by the address of the row of [`PRIMITIVES`] they
 /// stand for: that row with its function in the on twin's form, made once and kept.

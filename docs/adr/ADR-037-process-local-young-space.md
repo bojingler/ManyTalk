@@ -323,14 +323,14 @@ collection reach the budget. Never at a store: the slow path walks or freezes, i
 
 **D.2 How** (ADR-030 D.4, non-moving; the domain's own process alone waits):
 
-1. *Roots*: the domain's `Process` (frames, value stack, handlers, bindings), the actor's record
-   for an actor, the worker's `scratch` and the allocation's lent roots, read through a read-only
+1. *Roots*: the domain's `Process` (frames, value stack, handlers, bindings), the actor's record for
+   an actor, the worker's `scratch` and the allocation's lent roots, read through a read-only
    visitor of the existing `Roots` walks (no slot rewritten). *Amended by slice WS-Y4* (RV-Y3's
    hazard 7): the frames and the value stack from **the stack's low-water mark** up — the topmost
    frame whose generation stamp the domain's last collection that left nothing plain reachable saw,
-   and every frame above it —, the frames below not having been returned to since; a frame
-   written below the top (a `Context` materialised for an older frame) lowers the mark. *Amended by slice WS-Y1 (its
-   review's item 2)*: also the interpreter's `pinned` — the embedder's handles and the
+   and every frame above it —, the frames below not having been returned to since; a frame written
+   below the top (a `Context` materialised for an older frame) lowers the mark. *Amended by slice
+   WS-Y1 (its review's item 2)*: also the interpreter's `pinned` — the embedder's handles and the
    facilities' `Pins`, which hold oops across an allocation inside a primitive — and `parked`, the
    processes a host steps outside the scheduler: a local collection runs at an allocation (D.1),
    inside a primitive too, and every oop a runtime path holds there must be a root it reads.
@@ -1396,15 +1396,15 @@ objects alone passed a log's end after collection 55 in WS-Y3b's own check), a l
 asks its interval's end — the threshold lowered and the local space's next refill refused into a
 global stop (ADR-033's note of WS-Y3b) —: the suite's largest log 1.6 M of 4.2 M records since.
 
-## Implementation notes of slice WS-Y4 (compaction with space 3, the stack's mark, the System view, Level 0's reading; 2026-12-16)
+## Implementation notes of slice WS-Y4 (compaction, the stack's mark, the counters; 2026-12-16)
 
 On branch ws-y4 from m3 (2f304e05: WS-Y1 to WS-Y3b). The brief's six items, each as built or as
 read; untimed throughout (the holds follow the build).
 
 **1. Compaction with space 3** (H; ADR-034's amendment of the slice). *The decision from the code*:
 the slide does not compose after a copy of space 3 as it is, and neither of H's two forms holds as
-written. A copy of space 3 alone before the slide needs every reference into it, which only a
-full trace finds — the compaction's own mark —, and its destination is the semispace, where a
+written. A copy of space 3 alone before the slide needs every reference into it, which only a full
+trace finds — the compaction's own mark —, and its destination is the semispace, where a
 compaction runs precisely because a copy's room is missing. Space 3 as the slide's roots, left in
 place, would keep its F chunks and orphans past every compacting stop — under `always` space 3
 would never empty — and could not judge a weak referent or an ephemeron key in it. Built: **the
@@ -1415,20 +1415,20 @@ list, released between phases; the weak pass reads a local referent's bit), and 
 **the leader evacuates the marked objects in space 3's address order to a tail** carved above the
 semispace's top before the side tables' commit — A.3 keeps the active top and space 3's carved
 words within the allocation bound together, so the tail fits the reservation —, each copy's words
-marked, each old header a forwarding one; the summary, the plan and the slide take the copies as
-the semispace's last objects, and the slide's rewrite, the roots' second visit, the ephemeron roots
-and the `IdTable` map a reference into space 3 through its forwarding header. The install empties
-space 3 as a copy's does. One layout at any thread count holds (the tail's order is space 3's; the
-layout oracle is not taken under the switch). **The re-form's mark traces space 3** (a bitmap of
-its own), so that a region object only a local object names is reached; the copy that follows takes
-space 3 as before. **B.2's test** counts space 3's carved words in the copy's need. **The command
-line** takes `--low-latency` with every `--gc-compact` setting; the session's `never` under the
-switch and `SettingRefused::LowLatency` are gone. *Tests*: `mt-heap`'s evacuation, weak and
-ephemeron, and layout (1 and 4 threads) tests; `young_space_stops.rs`: `--gc-compact always`, and a
-64 MiB ceiling over 40 MB live — an out of memory under the switch on m3 2f304e05 (`semispace
-capacity 3051577 words`), every executor compacting now. *The gate*: the interpreter's
-`--low-latency` leg on the verifying binary runs with `--gc-compact always` (A.2's check before
-each slide, the heap verifier after each compaction; 90 s untimed, every outcome the oracle's, no
+marked, each old header a forwarding one; the summary, the plan and the slide take the copies as the
+semispace's last objects, and the slide's rewrite, the roots' second visit, the ephemeron roots and
+the `IdTable` map a reference into space 3 through its forwarding header. The install empties space
+3 as a copy's does. One layout at any thread count holds (the tail's order is space 3's; the layout
+oracle is not taken under the switch). **The re-form's mark traces space 3** (a bitmap of its own),
+so that a region object only a local object names is reached; the copy that follows takes space 3 as
+before. **B.2's test** counts space 3's carved words in the copy's need. **The command line** takes
+`--low-latency` with every `--gc-compact` setting; the session's `never` under the switch and
+`SettingRefused::LowLatency` are gone. *Tests*: `mt-heap`'s evacuation, weak and ephemeron, and
+layout (1 and 4 threads) tests; `young_space_stops.rs`: `--gc-compact always`, and a 64 MiB ceiling
+over 40 MB live — an out of memory under the switch on m3 2f304e05
+(`semispace capacity 3051577 words`), every executor compacting now. *The gate*: the interpreter's
+`--low-latency` leg on the verifying binary runs with `--gc-compact always` (A.2's check before each
+slide, the heap verifier after each compaction; 90 s untimed, every outcome the oracle's, no
 violation, `foreign=0`); the suite with `--low-latency --gc-compact always` under the three
 executors: every outcome the oracle's, no violation.
 
@@ -1438,8 +1438,8 @@ stamps**, which every push takes afresh (compiled code's pushes too). A collecti
 plain local object reachable from the process — a freeze by marking, the live bound's escape, a
 whole freeze — records the process's generation counter in the domain's record
 (`Heap::local_set_stack_mark`); the next collection reads the frames from the topmost one whose
-generation is at most that (the frame running then, or one returned to since) and every frame
-above it, and the value stack from the lowest receiver slot among them (`Process::local_roots_from`,
+generation is at most that (the frame running then, or one returned to since) and every frame above
+it, and the value stack from the lowest receiver slot among them (`Process::local_roots_from`,
 `trace_local_roots`); the process's other roots — bindings, handlers, its attempt, its state —
 always. A frame below that point was not returned to since the mark, so its slots and record were
 not written but by a primitive that writes an older frame: `materialise` of a frame below the top
@@ -1447,30 +1447,33 @@ not written but by a primitive that writes an older frame: `materialise` of a fr
 nothing there). The runtime's other writers of older frames — the unwinder's transfers, a
 boundary's phase, a handler's retry — drop the frames above first, so the frame they write is the
 top. Under `MANYTALK_LOCAL_VERIFY` every collection reads the frames below the mark and counts a
-plain local object there as a violation (none in the gate's legs). *The case*: a block recursing
-8 000 deep, each level allocating and calling `Smalltalk at:put:` (`globalAtPut`, a `Freeze` row):
-32 001 frames read over the 8 002 freezes (four a level) in each executor, where the whole stack at
+plain local object there as a violation (none in the gate's legs). *The case*: a block recursing 8
+000 deep, each level allocating and calling `Smalltalk at:put:` (`globalAtPut`, a `Freeze` row): 32
+001 frames read over the 8 002 freezes (four a level) in each executor, where the whole stack at
 each read about 32 M; its local collections 106 ms against 730 ms on m3 2f304e05, untimed
-(`young_space_stops.rs` holds the count below sixteen a level). The suite under the switch reads
-146 K frames in all.
+(`young_space_stops.rs` holds the count below sixteen a level). The suite under the switch reads 146
+K frames in all.
 
-**3. The System view's counters** (group B of the counters' plan; D193 (6)). Counted on slow
-paths alone and nothing without the switch: the bounds in force (computed at the read), the words
-the route left global by reason (per heap, on the route's global path), the local collections over
-1 ms, the frames their roots read, the frozen words awaiting the next stop (whole freezes and
-orphans, reset by the stop), the free pool's words (read under the pool's lock), the live words
-the global stops took (a copy's lanes count them, a compaction's evacuation), the `Freeze` rows'
-freezes by name (at the freeze), and per live domain its chunk words and freezes, published at its
-refills, collections and freezes. `RuntimeDiagnostics localSpace` appends them after WS-Y3's
-elements (fifty in all, the last `topRows`, read-only `{ row. freezes }`), `RuntimeDiagnostics
-processes`' records `localWords` and `localFreezes`. `ToolSession >> localSpaceDiagnostics` groups
-them for `diag.system`'s `localSpace` (`{ on }` alone without the switch), the System view shows a
-section of nine parts — the footprint bound's freezes first among the freezes by cause, as the
-pressure D193 (6) asks for —, and the Processes view two columns. *Not by the rule, left as WS-Y3
-built them*: `objects` and `words` are counted at every local allocation, two atomic additions on
-the heap's shared counters — an open point for the holds (a shared line among the workers); they
-could be summed per worker and published at refills. `localSpaceStats` is itself a `Freeze` row, so
-the view's own reading shows among the top rows of a quiet session.
+**3. The System view's counters** (group B of the counters' plan; D193 (6)). Counted on slow paths
+alone and nothing without the switch: the bounds in force (computed at the read), the words the
+route left global by reason (per heap, on the route's global path), the local collections over 1 ms,
+the frames their roots read, the frozen words awaiting the next stop (whole freezes and orphans,
+reset by the stop), the free pool's words (read under the pool's lock), the live words the global
+stops took (a copy's lanes count them, a compaction's evacuation), the `Freeze` rows' freezes by
+name (at the freeze), and per live domain its chunk words and freezes, published at its refills,
+collections and freezes. `RuntimeDiagnostics localSpace` appends them after WS-Y3's elements (fifty
+in all, the last `topRows`, read-only `{ row. freezes }`), `RuntimeDiagnostics processes`' records
+`localWords` and `localFreezes`. `ToolSession >> localSpaceDiagnostics` groups them for
+`diag.system`'s `localSpace` (`{ on }` alone without the switch), the System view shows a section of
+nine parts — the footprint bound's freezes first among the freezes by cause, as the pressure D193
+(6) asks for —, and the Processes view two columns. *The rule kept per allocation* (the review
+RV-Y4's S2): what is counted at every allocation under the switch — the objects and words
+allocated locally, the words the route leaves global by reason — is counted in the worker's
+handle, plain (`LocalTally`, as `Heap`'s `alloc_stats`), and added into the heap's counters at the
+worker's slow points: a chunk's refill, a local collection, the quantum's detach, a safepoint's
+park, a managed wait, the handle's drop, a read through the handle. A reading lags at most what the
+other workers allocated in their running quanta. `localSpaceStats` is itself a `Freeze` row, so the
+view's own reading shows among the top rows of a quiet session.
 
 **4. Level 0 with the switch** (J.6; ADR-030 H.3's R3, M.3): read, **not built, the refusal kept**.
 What it takes, by the argument that spares `InAttempt` a twin (RV-Y2's four conditions): (a) a
@@ -1479,37 +1482,62 @@ chain's open (broad) — so that what the owner's continuation and its shells ma
 global, the operands handed to a shell among it (ADR-030 M.3's "escape of the operands"); (b) the
 route global while the owner has live slots (today it tests a shell and an open chain, not the
 slots; the rows' `ByFlag` allocations in `Level0` mode would otherwise go local); (c) the three
-Level 0 modes then needing no twin, their `Unengaged` stores asserted by the verifying binary;
-(d) the issue's freeze in the reference executor's deterministic form at exact points; (e) the
-gates' Level 0 legs and the stage-7 and stage-8 differential forms with the switch, and
+Level 0 modes then needing no twin, their `Unengaged` stores asserted by the verifying binary; (d)
+the issue's freeze in the reference executor's deterministic form at exact points; (e) the gates'
+Level 0 legs and the stage-7 and stage-8 differential forms with the switch, and
 `tools/level0_diff.py`'s workloads under it. It touches WS-L2's files (`level0.rs`, the predictor's
-issue, `run_for`'s order of tests), the send path of the on twin and the gates; a slice of size M
-of its own, not this one's. Recorded for the administrator's word.
+issue, `run_for`'s order of tests), the send path of the on twin and the gates; a slice of size M of
+its own, not this one's. Recorded for the administrator's word.
 
-**5. The off form's leftovers.** (a) *`Interpreter::alloc`'s test* (the review RV-Y3's F7):
-`basicNew` and `basicNew:` allocate in their mode's form — the rows' `::<Plain>` call
-`alloc_instance_unengaged`, the global path with no test of the switch (main's `alloc_instance`,
-its request built in place as main's), and the on twin's table lists their `::<PlainLowLatency>`,
-the local route with none. The number boxes allocate through `mt_values` (`Values::alloc_float`,
-`alloc_integer`) and never through `Interpreter::alloc`: no test of the switch without it, and
-**global under it** — B.2's D.1 list names them local; an open point, not taken here. There is no
-`PushConsArray` path: brace arrays compile to sends. *The listings* (`tmp/agents/y4`, WS-Y2's tool
-with the renames `alloc_unengaged` and `alloc_instance_unengaged` and the generic `basic_new`s
-under main's names): against main deb0ea59, `step::<Plain>` and `send_at::<Plain>` identical at L0
-and L1, `basic_new`, `basic_new_size` and `new_instance` identical at both, `alloc_instance` main's
-but for alignment `nop`s after its last instruction and `alloc` identical (L0 and L1, depth 3); the hot store primitives'
-listings against m3 2f304e05 identical but `write_slot_trusted` and `indexed_size` by alignment
-`nop`s (against main, WS-Y3's span check as before). `__TEXT,__text` 4 971 928 bytes (m3) → 4 999 384
-(+27 456, +0.55 %; main deb0ea59 4 824 600). (b) *The escaped bit in the inline test*: C.3 (ii) as
-amended — cheap (a second compare and a bitmap load on the LX path alone) and sound (an LX granule's
-object is plain exactly when its escaped bit is clear) —, in the interpreter's on-twin form and
-arm64's predicate (the JIT context's `local_escaped`, appended last; the off emission's digest
-unchanged). The suite with `--low-latency --gc-compact always`, untimed: the out-of-line path's
-entries 18.1 M → 0.71 M under the reference executor, 15.6 M → 0.51 M interpreted, 15.4 M → 0.52 M
-with the JIT, below WS-Y3's 8.6 M before the orphans. **x86-64's inline predicate is WS-Y5's**, not
-in this branch's base: it takes the same addition where it tests (ii).
+**5. The off form's leftovers.** (a) *`Interpreter::alloc`'s test* (the reviews RV-Y3's F7 and
+RV-Y4's N3): `basicNew`, `basicNew:` and `shallowCopy` allocate in their mode's form — the rows'
+`::<Plain>` call `alloc_instance_unengaged` (`alloc_unengaged` for `shallowCopy`), the global path
+with no test of the switch (main's `alloc_instance`, its request built in place as main's), and
+`shallowCopy` fills its copy through `fill_slot_unengaged`, main's `fill_slot`; the on twin's table
+lists their `::<PlainLowLatency>`, the local route and the engaged stores with no test. The number
+boxes allocate through `mt_values` (`Values::alloc_float`, `alloc_integer`) and never through
+`Interpreter::alloc`: no test of the switch without it, and **global under it** — B.2's D.1 list
+names them local; an open point, not taken here. There is no `PushConsArray` path: brace arrays
+compile to sends. *Left testing the switch with it off* (one load and a branch an allocation or a
+store), for the holds' five placements to weigh: `Interpreter::new_object` and `new_array` (48
+calls, the reflective and diagnostic primitives' results: `method_literals`, `behavior_subclasses`,
+the process and actor records), `copy_array`, a safe callable's environment contexts built at each
+invocation (`build_environment`, its `alloc` and its stores) and `shallowCopy`'s copy of a shared
+receiver (`copy_shared`, a region-0 or shared region's object). *The listings* (WS-Y2's tool, with
+the renames `alloc_unengaged`, `alloc_instance_unengaged`, `fill_slot_unengaged` and the generic
+rows under main's names): against main deb0ea59, `step::<Plain>` and `send_at::<Plain>` identical at
+L0 and L1; `basic_new`, `basic_new_size` and `new_instance` identical at both, `alloc_instance`
+main's but for alignment `nop`s after its last instruction, `alloc` identical (depth 3);
+`shallow_copy::<Plain>` main's 472 instructions (m3's 486), but for WS-Y3's span check (`cmp`/`b.hi`
+to `lsr`/`cbnz`) and the argument registers of its call to `copy_shared`, whose own code the
+switch's test changed (WS-Y2); the hot store primitives' listings against m3 2f304e05 identical but
+`write_slot_trusted` and `indexed_size` by alignment `nop`s. `__TEXT,__text` 4 971 928 bytes (m3) to
+5 003 992 (+0.6 %; main deb0ea59 4 824 600). (b) *The escaped bit in the inline test*: C.3 (ii) as
+amended — cheap (a second compare and a bitmap load on the LX path alone) and sound (an LX
+granule's object is plain exactly when its escaped bit is clear) —, in the interpreter's on-twin
+form and both architectures' compiled predicates (the JIT context's `local_escaped`, appended last;
+ADR-036's notes of WS-Y4: x86-64 24 instructions of (ii) to arm64's 25, the model tests with the LX
+rule, eleven mutations; the off emission's digests unchanged). The suite with
+`--low-latency --gc-compact always`, untimed: the out-of-line path's entries 18.1 M to 0.51 M under
+the reference executor, 15.6 M to 0.49 M interpreted, 15.4 M to 0.49 M with the JIT on arm64, below
+WS-Y3's 8.6 M before the orphans.
+
+**6. The review RV-Y4's other points.** *The rule's reading of a compaction* (N2): the carved words
+a compaction hands the rule (`Readings::carved_to`) are the semispace's at its start, as a copy
+hands its from-space's — not the tail carved for space 3 above them, which is not the mutator's
+allocation of the semispace; without the switch the two are one. *The gate* (S1): the interpreter's
+`--low-latency` leg copies as before, and a fifth leg compacts (`scripts/check.sh`). *The ceiling's
+true peak* (N5): a stop empties space 3 (`local_after_stop`: its top 0, its tables cleared) but
+decommits none of its pages, so the memory held after a stop is what the rule accounts — the
+semispaces, the side tables, the region — plus space 3's committed pages, at most its high-water
+carved words since the heap began, which A.3 kept within the allocation bound at the stop before. On
+Windows' reservation arm that is commit charge past `--heap-limit`'s figure; elsewhere it is
+resident pages the system may reclaim. *Recommended, not built*: on Windows' reservation arm the
+stop that empties space 3 decommits its pages above a floor of a budget per worker (the words the
+next quanta carve again at once), so that the charge returns to the accounted figure plus that
+floor; elsewhere the pages stay, as the semispaces' do.
 
 **Open points for the holds**: the off form's five placements against main (D195 (4)) with
-`basic_new`'s rows in it; the per-allocation atomics of `objects` and `words` at many workers;
-the number boxes global under the switch; the compaction's evacuation is serial on the leader
-(space 3's live words at a stop: 0.6 M in all over the suite's 165 stops).
+`basic_new`'s and `shallowCopy`'s rows in it and the paths item 5 (a) lists; the number boxes global
+under the switch; the compaction's evacuation serial on the leader (space 3's live words at a stop:
+0.6 M in all over the suite's 165 stops); the decommit of N5 on Windows.

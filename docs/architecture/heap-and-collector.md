@@ -66,7 +66,7 @@ C.3's (i): the stored value's bits outside space 3, `base + 3·SPACE_STRIDE` (A.
 on to the store; in the on twin's form (ii) follows, the holder's granule entry compared with the
 running domain's — and since WS-Y4, where it is the domain's LX (a granule holding an escaped
 object, an adopted orphan's among them), the holder's own escaped bit read, a plain holder going on
-to the store (the suite's out-of-line entries 18.1 M to 0.71 M under the reference executor,
+to the store (the suite's out-of-line entries 18.1 M to 0.51 M under the reference executor,
 untimed) —; anything else takes the cold out-of-line path (`local_store_slow`), which escapes
 the value's closure where it is a plain local object and the holder is not one of its domain's
 ([below](#the-process-local-young-space)). It runs before the physical store (a
@@ -129,22 +129,27 @@ step — escapes every survivor in place unless nothing was allocated locally si
 **Global stops.** Every global stop takes space 3 and then empties the space, its tables and the
 pool (`SharedHeap::local_after_stop`); a domain finds its record stale by the stops' count. A copy
 treats space 3 as one more from-space whose objects are never labelled; since WS-Y4 a compaction
-marks space 3 in place and evacuates it to the semispace's tail
-([below](#sliding-compaction)), and a re-form's mark traces space 3, the copy that follows taking it
-([the re-form](#the-re-form)), so that every `--gc-compact` setting and the ceiling's `auto` hold
-under the switch. B.2's test counts space 3's carved words in the copy's need. The idle trigger's
-reading (ADR-032 E.10) counts the words the local space debited from the threshold since the last
-stop as allocated (WS-Y3b), so a quiet gap collects the escapes before they bring the threshold
-into a request. `SharedHeap::local_counters` answers the counters (local collections and their
-time, escapes, freezes by cause, chunks, stops), `RuntimeDiagnostics localSpace` reads them, and
+marks space 3 in place and evacuates it to the semispace's tail ([below](#sliding-compaction)), and
+a re-form's mark traces space 3, the copy that follows taking it ([the re-form](#the-re-form)), so
+that every `--gc-compact` setting and the ceiling's `auto` hold under the switch. B.2's test counts
+space 3's carved words in the copy's need. The idle trigger's reading (ADR-032 E.10) counts the
+words the local space debited from the threshold since the last stop as allocated (WS-Y3b), so a
+quiet gap collects the escapes before they bring the threshold into a request.
+`SharedHeap::local_counters` answers the counters (local collections and their time, escapes,
+freezes by cause, chunks, stops), `RuntimeDiagnostics localSpace` reads them, and
 `RuntimeDiagnostics collectLocalGarbage` runs the sender's local collection (D193 (3)). Since WS-Y4
 (the System view's group B; counts only, on slow paths only, nothing without the switch) also what
-is in force (the live and footprint bounds, the size cut), the words the route left global by
-reason (`Heap::local_note_global`), the local collections over 1 ms, the frames their roots read,
-the frozen words awaiting the next stop, the free pool's words, the live words the stops took from
-space 3 (a copy's lanes and a compaction's evacuation count them), the `Freeze` rows that froze the
-most by name (`Heap::local_note_freeze`), and per live domain its chunk words and freezes, published
-at its refills, collections and freezes for the Processes view (`local_process_counts`).
+is in force (the live and footprint bounds, the size cut), the words the route left global by reason
+(`Heap::local_note_global`), the local collections over 1 ms, the frames their roots read, the
+frozen words awaiting the next stop, the free pool's words, the live words the stops took from space
+3 (a copy's lanes and a compaction's evacuation count them), the `Freeze` rows that froze the most
+by name (`Heap::local_note_freeze`), and per live domain its chunk words and freezes, published at
+its refills, collections and freezes for the Processes view (`local_process_counts`). What is
+counted at every allocation — the objects and words allocated locally, the words left global —
+is the worker's (`LocalTally` in the handle, plain), added into the heap's counters at the worker's
+slow points (a refill, a local collection, the quantum's detach, a park, a managed wait, the
+handle's drop, a read through it; the review RV-Y4's S2). A compaction hands the rule the
+semispace's carved words without space 3's tail, as a copy hands its from-space's.
 
 **The interpreter's side** (`mt_interp::local_route`). `Interpreter::alloc` routes under the switch
 (one test of it; the mode's paths allocate through `alloc_as::<Mode::Store>`, the off twins' and the

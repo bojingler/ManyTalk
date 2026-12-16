@@ -844,3 +844,30 @@ fn an_lx_granule_s_plain_holder_answers_inline() {
     assert!(!heap.is_plain_local(value), "the value escaped");
     heap.local_detach();
 }
+
+/// The per-allocation counts are the worker's (the review RV-Y4's S2): a local allocation and a
+/// route's global allocation write no shared counter; the handle's read adds them, as its refills,
+/// collections, detach, parks and waits do.
+#[test]
+fn the_allocation_counts_are_the_worker_s_until_a_slow_point() {
+    let _serial = serial();
+    let (mut heap, class, _holder) = local_heap(small_budget());
+    heap.local_attach(92);
+    // The first allocation refills the domain's chunk, a slow point.
+    heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+    let before = SharedHeap::local_counters(&heap);
+    heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+    heap.alloc_local(AllocRequest::pointers(class, 3)).unwrap();
+    heap.local_note_global(3, &AllocRequest::pointers(class, 4));
+    let shared = SharedHeap::local_counters(&heap);
+    assert_eq!(
+        (shared.objects, shared.words, shared.global_words[3]),
+        (before.objects, before.words, before.global_words[3]),
+        "no shared counter written per allocation"
+    );
+    let read = heap.local_counters();
+    assert_eq!(read.objects, before.objects + 2);
+    assert_eq!(read.words, before.words + 4 + 5);
+    assert_eq!(read.global_words[3], before.global_words[3] + 6);
+    heap.local_detach();
+}

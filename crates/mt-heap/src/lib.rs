@@ -1423,6 +1423,7 @@ impl SharedHeap {
             lead_backoff: handshake::Backoff::new(),
             published: std::cell::Cell::new(None),
             running_domain: DomainId::NONE,
+            local_tally: local::LocalTally::default(),
         }
     }
 
@@ -2558,6 +2559,9 @@ pub struct Heap {
     /// The running domain (ADR-037 C.3; [`Heap::running_domain`]): [`DomainId::NONE`] until slice
     /// WS-Y3 attaches domains where a quantum starts.
     running_domain: DomainId,
+    /// This worker's per-allocation counts of the local space (ADR-037; the review RV-Y4's S2),
+    /// plain, added into the heap's counters at the worker's slow points.
+    pub(crate) local_tally: local::LocalTally,
 }
 
 impl std::fmt::Debug for Heap {
@@ -2755,6 +2759,7 @@ impl Heap {
         }
         let epoch = self.shared.handshake.epoch();
         self.publish_tlab();
+        self.local_flush_tally();
         let mut several = Several(roots);
         self.slot.park(&mut several, self.state.hash_state());
         let mut backoff = handshake::Backoff::new();
@@ -2989,6 +2994,7 @@ impl Heap {
     /// resumes once no leader holds it. Answers what `wait` answered.
     pub fn idle<R>(&mut self, roots: &mut [&mut dyn Roots], wait: impl FnOnce() -> R) -> R {
         self.publish_tlab();
+        self.local_flush_tally();
         let mut several = Several(roots);
         self.slot.go_idle(&mut several, self.state.hash_state());
         let result = wait();

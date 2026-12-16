@@ -1603,12 +1603,12 @@ struct Run {
 
 /// **Space 3 in a compaction** (ADR-037 H; ADR-034's amendment of slice WS-Y4): under
 /// `--low-latency` the mark marks space 3's objects where they lie, in a bitmap of its own (a bit a
-/// word, an object's first word's, made for the compaction), and scans them as any object; after the mark, the
-/// weak pass and the ephemerons' fixpoint, the leader evacuates them, in address order, to the
-/// tail carved above the semispace's top — each copy's words marked, its old header a forwarding
-/// one —, so that the summary and the slide take them as the semispace's last objects and every
-/// reference into space 3 maps through its forwarding header to new(copy). One layout at any
-/// thread count (A.8) holds: the tail's order is space 3's address order.
+/// word, an object's first word's, made for the compaction), and scans them as any object; after
+/// the mark, the weak pass and the ephemerons' fixpoint, the leader evacuates them, in address
+/// order, to the tail carved above the semispace's top — each copy's words marked, its old header
+/// a forwarding one —, so that the summary and the slide take them as the semispace's last
+/// objects and every reference into space 3 maps through its forwarding header to new(copy). One
+/// layout at any thread count (A.8) holds: the tail's order is space 3's address order.
 struct LocalPart<'a> {
     /// Space 3, one view for the stop.
     view: View<'a>,
@@ -1821,9 +1821,9 @@ impl<'a> Job<'a> {
     }
 
     /// Scans space 3's object at `j` (ADR-037 H; slice WS-Y4): counted and noted as a semispace
-    /// object's scan is — it becomes one of the tail's live objects —, its slots visited, a slot
-    /// into a discarded chunk cleared to `nil` (§28.4). No weak object or ephemeron is local (B.3),
-    /// and none passes the size cut (8 KiB), so its slots are visited at once.
+    /// object's scan is — it becomes one of the tail's live objects —, its slots visited, a
+    /// slot into a discarded chunk cleared to `nil` (§28.4). No weak object or ephemeron is local
+    /// (B.3), and none passes the size cut (8 KiB), so its slots are visited at once.
     fn scan_local(&self, lane: &mut Lane, j: usize) {
         let local = self
             .local
@@ -3363,13 +3363,13 @@ impl Leader<'_, '_> {
         }
     }
 
-    /// **The evacuation** (ADR-037 H; ADR-034's amendment of slice WS-Y4), after the mark, the
-    /// weak pass and the ephemerons' fixpoint, before the summary, on the leader: space 3's marked
+    /// **The evacuation** (ADR-037 H; ADR-034's amendment of slice WS-Y4), after the mark, the weak
+    /// pass and the ephemerons' fixpoint, before the summary, on the leader: space 3's marked
     /// objects, in address order, copied to the tail above the semispace's top — each copy's
     /// words marked as a scan marks them and its end recorded for every region whose start lies
-    /// inside it (A.2's first objects) —, each old header made a forwarding one to its copy, which
-    /// every later reference into space 3 maps through. Answers the tail's end: the semispace's
-    /// top when the collection started without the switch.
+    /// inside it (A.2's first objects) —, each old header made a forwarding one to its copy,
+    /// which every later reference into space 3 maps through. Answers the tail's end: the
+    /// semispace's top when the collection started without the switch.
     fn evacuate(&mut self) -> usize {
         let job = self.job;
         let Some(local) = &job.local else {
@@ -4727,7 +4727,10 @@ impl SharedHeap {
             method: Method::Compact,
             request,
             from_i: self.active.load(Ordering::Acquire),
-            carved_to: top,
+            // The semispace's carved words, as a copy reads its from-space's: the tail carved
+            // for space 3 under `--low-latency` is not the mutator's allocation of the semispace
+            // (ADR-037 H; the review RV-Y4's N2).
+            carved_to: carved,
             live,
             top: live,
             started,

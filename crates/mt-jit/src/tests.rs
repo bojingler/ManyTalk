@@ -1144,11 +1144,11 @@ impl LocalTables {
 /// again — and a sixth entry past the top; under the running domain, under none and under the
 /// other domain. Since slice WS-Y4 the escaped bitmap marks objects in the LX granule — its first
 /// (and so its second word's bit), one in its second bitmap word, its last two words' — and one
-/// in an L granule of each domain, whose entry answers before any bit is read; the holders take
-/// in the LX granule escaped and plain H0s on either side of each. The values: immediates, references of the other spaces, space 3's first and
-/// last words, the words around both ends of its stride and words in it with an immediate's
-/// tag bits; the holders: H0s in each granule, at its ends and around the top, below space 3's
-/// words and in other mappings below and above them.
+/// in an L granule of each domain, whose entry answers before any bit is read; the holders take in
+/// the LX granule escaped and plain H0s on either side of each. The values: immediates, references
+/// of the other spaces, space 3's first and last words, the words around both ends of its stride
+/// and words in it with an immediate's tag bits; the holders: H0s in each granule, at its ends and
+/// around the top, below space 3's words and in other mappings below and above them.
 pub(crate) fn local_cases() -> Vec<(LocalTables, Vec<(u64, u64)>)> {
     use mt_heap::{GRANULE_WORDS, OWNER_FROZEN, OWNER_LX, SPACE_STRIDE};
     let g = GRANULE_WORDS as u64;
@@ -1251,8 +1251,8 @@ pub(crate) fn local_cases() -> Vec<(LocalTables, Vec<(u64, u64)>)> {
 /// `tools/x64_golden_check.py` holds to them through each form's golden (`x64.rs`'s
 /// `golden_encodings`): the sixteen registers, ZF and CF, and a memory of the words the probe may
 /// read — the context's six, the top's word, the owner table's, the escaped bitmap's (slice
-/// WS-Y4) and the stack's —, any other read a failure. Run with Microsoft's convention's arguments, it answers `rax` at the `ret`,
-/// with the registers written.
+/// WS-Y4) and the stack's —, any other read a failure. Run with Microsoft's convention's
+/// arguments, it answers `rax` at the `ret`, with the registers written.
 struct X64Model {
     regs: [u64; 16],
     zf: bool,

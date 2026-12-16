@@ -369,7 +369,10 @@ a grant in the authority tables, which the barrier's slow path consults.
   under the tables' lock with the issuer's caches flushed, and returned without a world stop or an
   allocation.
 - **Allocation leases.** An allocation lease owns a fresh subdivision of its destination region,
-  parented under its issuing lease, so a return consolidates by ending.
+  parented under its issuing lease, so a return consolidates by ending. A primitive's fresh object
+  is filled under the lease's rule (`Interpreter::fill_slot`, each reference validated for the
+  destination); `shallowCopy` fills in its mode's store form since WS-Y4 (`fill_slot_as`, the off
+  form `fill_slot_unengaged`, ADR-037 F.3).
 - **Scopes.** `TaskScope` forks are child records of a scope record whose inline aggregate keeps
   K = 16 failures in aggregation order.
 - **Collections.** Parallel collections and reductions are compact operations whose invocations

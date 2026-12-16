@@ -550,6 +550,55 @@ impl Interpreter {
         }
         rt_set_slot(heap, object, index, value)
     }
+
+    /// [`fill_slot`](Self::fill_slot) with the store's post-write half in form `F` (ADR-037 F.3;
+    /// slice WS-Y4, the review RV-Y4's N3): `shallowCopy`'s fill in its mode's form —
+    /// `Unengaged` [`fill_slot_unengaged`](Self::fill_slot_unengaged), `Engaged` the engaged
+    /// store, `ByFlag` [`fill_slot`](Self::fill_slot).
+    #[inline(always)]
+    pub(crate) fn fill_slot_as<F: mt_heap::StoreForm>(
+        &self,
+        heap: &mut Heap,
+        rule: Resolution,
+        object: Oop,
+        index: usize,
+        value: Oop,
+    ) -> Result<(), VmError> {
+        match F::LOCAL {
+            mt_heap::LocalForm::Off => self.fill_slot_unengaged(heap, rule, object, index, value),
+            mt_heap::LocalForm::Flag => self.fill_slot(heap, rule, object, index, value),
+            mt_heap::LocalForm::On => {
+                if let Resolution::ValidateStores(_) | Resolution::Shared = rule
+                    && let Err(mt_authority::AccessFault::Boundary(violation)) =
+                        validate_store(&self.authority, heap, rule, heap.tag(object), value)
+                {
+                    return Err(VmError::FillRefused(violation));
+                }
+                crate::runtime::rt_set_slot_as::<F>(heap, object, index, value)
+            }
+        }
+    }
+
+    /// [`fill_slot`](Self::fill_slot) with no test of the switch (`mt_heap::Unengaged`): the
+    /// function `fill_slot` was before it, under the name of its form as WS-Y2's
+    /// `materialise_unengaged`, so that `shallowCopy::<Plain>`'s listing is main's.
+    #[doc(hidden)]
+    pub fn fill_slot_unengaged(
+        &self,
+        heap: &mut Heap,
+        rule: Resolution,
+        object: Oop,
+        index: usize,
+        value: Oop,
+    ) -> Result<(), VmError> {
+        if let Resolution::ValidateStores(_) | Resolution::Shared = rule
+            && let Err(mt_authority::AccessFault::Boundary(violation)) =
+                validate_store(&self.authority, heap, rule, heap.tag(object), value)
+        {
+            return Err(VmError::FillRefused(violation));
+        }
+        crate::runtime::rt_set_slot_as::<mt_heap::Unengaged>(heap, object, index, value)
+    }
 }
 
 /// `AllocationDomain class >> privateSelect:` with an `AllocationLease` (ADR-018 C.2; §4.21.4):

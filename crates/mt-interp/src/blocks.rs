@@ -184,9 +184,9 @@ impl Interpreter {
         // that the process's trace keeps nothing alive through them (the module documentation).
         process.stack[base..base + num_temps].fill(self.nil);
         process.frames[index].context = ctx;
-        // ADR-037 D.2's roots (slice WS-Y4): a frame below the top written — `Context >> sender`'s
-        // older frame — lowers the stack's mark to it, so that the domain's next collection reads
-        // it. The off twins' form has nothing here; the other forms test it out of line.
+        // ADR-037 D.2's roots (slice WS-Y4): an older frame written (`Context >> sender`'s)
+        // lowers the stack's mark to it, so that the domain's next collection reads it. The off
+        // twins' form has nothing here; the other forms test it out of line.
         match F::LOCAL {
             mt_heap::LocalForm::Off => {}
             mt_heap::LocalForm::On | mt_heap::LocalForm::Flag => {

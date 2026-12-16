@@ -170,8 +170,8 @@ fn a_ceiling_compacts_with_space_3_in_every_executor() {
 /// RV-Y3's hazard 7 (ADR-037 D.2's roots; slice WS-Y4): a block recursing 8 000 deep, each level
 /// allocating an Array and calling `Smalltalk at:put:` (`globalAtPut`, a `Freeze` row: the domain
 /// frozen by marking before it runs). Without the stack's low-water mark each freeze read every
-/// frame of the process — about n²/2 frames, 32 million at 8 000 —; with it each reads the frames
-/// since the last one, so the frames read stay a few per level. Every executor.
+/// frame of the process — about n²/2 frames, 32 million at 8 000 —; with it each reads the
+/// frames since the last one, so the frames read stay a few per level. Every executor.
 #[test]
 fn a_deep_recursion_through_a_freeze_row_reads_few_frames() {
     let Some(image) = kernel() else {
@@ -184,7 +184,8 @@ fn a_deep_recursion_through_a_freeze_row_reads_few_frames() {
          deep := [ :n | | a | a := Array new: 2. \
              n = 0 \
                  ifTrue: [ 0 ] \
-                 ifFalse: [ Smalltalk at: #YoungSpaceStopsProbe put: n. (deep value: n - 1) + a size - 1 ] ]. \
+                 ifFalse: [ Smalltalk at: #YoungSpaceStopsProbe put: n. \
+                     (deep value: n - 1) + a size - 1 ] ]. \
          before := RuntimeDiagnostics localSpace at: {FRAMES_READ}. \
          result := deep value: {depth}. \
          after := RuntimeDiagnostics localSpace at: {FRAMES_READ}. \

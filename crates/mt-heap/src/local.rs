@@ -391,16 +391,16 @@ pub const GLOBAL_REASONS: [&str; 9] = [
     "full",
 ];
 
-/// Counts `request`'s words as left global for the reason `GLOBAL_REASONS[reason]` in `heap`'s
-/// counters (a request past the address space's reach, which the heap refuses, counts nothing):
-/// the route's global path, under the switch alone (`RuntimeDiagnostics localSpace`'s
-/// `global*`, the System view's share of words local; slice WS-Y4).
-pub(crate) fn note_global(heap: &SharedHeap, reason: usize, request: &crate::AllocRequest) {
+/// Counts `request`'s words as left global for the reason `GLOBAL_REASONS[reason]` in the
+/// worker's `tally` (a request past the address space's reach, which the heap refuses, counts
+/// nothing): the route's global path, under the switch alone (`RuntimeDiagnostics localSpace`'s
+/// `global*`, the System view's share of words local; slice WS-Y4, per worker since RV-Y4's S2).
+pub(crate) fn note_global(tally: &LocalTally, reason: usize, request: &crate::AllocRequest) {
     if request.len >= 1 << 40 {
         return;
     }
     let words = header_words(request.len) + body_words(request.format, request.len);
-    LocalStats::add(&heap.local.stats.global[reason.min(8)], words as u64);
+    LocalTally::bump(&tally.global[reason.min(8)], words as u64);
     if reason == 2 && reporting() {
         *lock(&TAG_CLASSES)
             .get_or_insert_with(HashMap::new)
@@ -524,6 +524,27 @@ pub(crate) struct LocalStats {
     frozen_pending: AtomicU64,
     /// The `Freeze` rows' freezes by the row's name.
     freezes_by: Mutex<HashMap<&'static str, u64>>,
+}
+
+/// A worker's counts of what is counted at every allocation under the switch — the objects and
+/// words allocated locally, the words the route left global by reason —, plain (the review
+/// RV-Y4's S2: no shared line written per allocation, the counters' rule): added into the heap's
+/// [`LocalStats`] at the worker's slow points ([`Heap::local_flush_tally`]: a chunk's refill, a
+/// local collection, the quantum's detach, a safepoint's park, a managed wait, the handle's drop,
+/// a read of the counters through the handle), so that a reading lags at most what the other
+/// workers allocated since theirs.
+#[derive(Debug, Default)]
+pub(crate) struct LocalTally {
+    objects: std::cell::Cell<u64>,
+    words: std::cell::Cell<u64>,
+    global: [std::cell::Cell<u64>; 9],
+}
+
+impl LocalTally {
+    #[inline]
+    fn bump(cell: &std::cell::Cell<u64>, n: u64) {
+        cell.set(cell.get() + n);
+    }
 }
 
 /// A local collection over this many nanoseconds counts among the slow ones (the System view's
@@ -970,8 +991,8 @@ pub(crate) struct LocalSpace {
     /// E.10; slice WS-Y3b).
     debited: AtomicUsize,
     /// Per live domain, by its process's pid, its chunk words and its freezes so far, published at
-    /// its slow paths — a refill, a collection, a freeze — for the Processes view (slice WS-Y4):
-    /// a domain attached on another worker is out of the registry while it runs.
+    /// its slow paths — a refill, a collection, a freeze — for the Processes view (slice
+    /// WS-Y4): a domain attached on another worker is out of the registry while it runs.
     published: Mutex<HashMap<u64, (u64, u64)>>,
     pub(crate) stats: LocalStats,
 }
@@ -1143,13 +1164,13 @@ pub(crate) struct Dom {
 }
 
 /// **The process stack's low-water mark** for a local collection's roots (D.2; RV-Y3's hazard 7,
-/// slice WS-Y4): a domain's freeze by marking — and a live bound's escape, a whole freeze — leaves
-/// no plain local object reachable from its process; the frames that existed then and were not
-/// returned to since — every frame below the topmost one whose generation is at most
+/// slice WS-Y4): a domain's freeze by marking — and a live bound's escape, a whole freeze —
+/// leaves no plain local object reachable from its process; the frames that existed then and were
+/// not returned to since — every frame below the topmost one whose generation is at most
 /// [`generation`](Self::generation), the process's frame generation counter at that collection —
 /// were not written since, so they name no plain local object allocated after it, and the next
-/// collection reads its roots from that topmost frame up. A primitive that writes a frame below
-/// the top — `Context >> sender` materialising the sender's `Context` — lowers the mark to it
+/// collection reads its roots from that topmost frame up. A primitive that writes a frame below the
+/// top — `Context >> sender` materialising the sender's `Context` — lowers the mark to it
 /// ([`frame`](Self::frame); `Heap::local_frame_written`). Under the checking setting the frames
 /// below are read too and a plain local object found there is a violation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1320,8 +1341,8 @@ impl SharedHeap {
         words.as_ptr() as usize
     }
 
-    /// The escaped bitmap's first word's address, which compiled code's predicate (ii) reads for
-    /// a holder in an LX granule of the running domain (C.3; slice WS-Y4: `JitView::local_escaped`).
+    /// The escaped bitmap's first word's address, which compiled code's predicate (ii) reads for a
+    /// holder in an LX granule of the running domain (C.3; slice WS-Y4: `JitView::local_escaped`).
     pub(crate) fn local_escaped_address(&self) -> usize {
         let words: &[std::sync::atomic::AtomicU64] = &self.local.escaped.words;
         words.as_ptr() as usize
@@ -2073,6 +2094,7 @@ impl Heap {
     /// Detaches the attached domain (the quantum's end): its frame back into its record, the
     /// record back into the registry, the running domain none.
     pub fn local_detach(&mut self) {
+        self.local_flush_tally();
         let serial = self.shared.serial;
         let dom = SLOT.with(|slot| {
             if slot.serial.get() != serial || !slot.attached.get() {
@@ -2097,7 +2119,34 @@ impl Heap {
     /// [`GLOBAL_REASONS`]`[reason]` (under the switch alone; the System view's share of words
     /// local).
     pub fn local_note_global(&self, reason: usize, request: &AllocRequest) {
-        note_global(&self.shared, reason, request);
+        note_global(&self.local_tally, reason, request);
+    }
+
+    /// Adds this worker's [`LocalTally`] into the heap's counters and clears it (a slow point:
+    /// see the tally's list). Nothing to add without the switch.
+    pub(crate) fn local_flush_tally(&self) {
+        let tally = &self.local_tally;
+        let stats = &self.shared.local.stats;
+        let pairs = [
+            (&tally.objects, &stats.objects),
+            (&tally.words, &stats.words),
+        ];
+        for (cell, total) in pairs
+            .into_iter()
+            .chain(tally.global.iter().zip(&stats.global))
+        {
+            let n = cell.take();
+            if n > 0 {
+                LocalStats::add(total, n);
+            }
+        }
+    }
+
+    /// The local space's counters ([`SharedHeap::local_counters`]), this worker's tally added
+    /// first.
+    pub fn local_counters(&self) -> LocalCounters {
+        self.local_flush_tally();
+        self.shared.local_counters()
     }
 
     /// Counts a freeze by marking that `what` asks — a `Freeze` row's name (`row`), a native
@@ -2263,6 +2312,7 @@ impl Heap {
         let shared = self.shared.clone();
         let serial = shared.serial;
         let epoch = shared.local.epoch.load(Ordering::Acquire);
+        let mut refilled = false;
         let start = SLOT.with(|slot| {
             if slot.serial.get() != serial || !slot.attached.get() {
                 return Err(LocalRefused::Global);
@@ -2284,6 +2334,7 @@ impl Heap {
                 let (s, e) = shared.local_refill(dom, total)?;
                 slot.end.set(e);
                 top = s;
+                refilled = true;
             }
             slot.top.set(top + total);
             slot.since.set(slot.since.get() + total);
@@ -2322,9 +2373,11 @@ impl Heap {
         let k = request.alloc_class.index();
         self.alloc_stats.count[k] += 1;
         self.alloc_stats.words[k] += total as u64;
-        let stats = &shared.local.stats;
-        LocalStats::add(&stats.objects, 1);
-        LocalStats::add(&stats.words, total as u64);
+        LocalTally::bump(&self.local_tally.objects, 1);
+        LocalTally::bump(&self.local_tally.words, total as u64);
+        if refilled {
+            self.local_flush_tally();
+        }
         Ok(space.address(start))
     }
 
@@ -2338,6 +2391,7 @@ impl Heap {
         roots: &mut LocalRoots<'_>,
         escape: Option<FreezeCause>,
     ) -> LocalCollection {
+        self.local_flush_tally();
         let shared = self.shared.clone();
         let serial = shared.serial;
         let epoch = shared.local.epoch.load(Ordering::Acquire);
