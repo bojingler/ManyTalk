@@ -259,6 +259,9 @@ pub(super) struct World {
     /// reservations': from version 6 they resolve an OID to its home, whether or not that home's
     /// log holds the range); `None` before version 6, where a home's [`HomeFacts::ranges`] do.
     pub authority: Option<BTreeMap<u64, Vec<Reserved>>>,
+    /// Version 9: what each group's log shows of its outbox, for a refusal
+    /// `OutboxBacklogExceeded` (§2.4 L1021: a home's or its group's quota).
+    pub outbox: super::outbox::Backlog,
 }
 
 impl World {
