@@ -503,9 +503,10 @@ the JIT's predicate, the verifiers), the untimed runs and the simulation about 1
 about 1 (bookings and the quiet floor permitting), K's readings and the recommendation half a day.
 
 **J.6 What the prototype leaves to the build's amendment**: compaction with space 3 (H), Windows'
-reservation arm, weak objects and ephemerons local, Level 0 with the local space, the not-engaged
-form's cost (F.3), the audit beyond the hot primitives, (a') of E.3 unless (a)'s counts ask for it,
-and the default and the executors that engage the space (questions 3 and 4 below).
+reservation arm, weak objects and ephemerons local, Level 0 with the local space, the audit beyond
+the hot primitives, (a') of E.3 unless (a)'s counts ask for it, and the executors that engage the
+space (question 4 below). D193 settled the default (off, engaged by `--low-latency`) and the
+not-engaged form (a mode specialisation, F.3).
 
 ### K. The readings and the recommendation
 
@@ -532,13 +533,13 @@ timed ones from three holds (K.5; `crates/mt-conformance/benches/RESULTS.md`, "W
   a padding granule; no credit and debit against the global threshold for local words, so the heap
   rule and E.10's idle trigger read the semispace's words by construction; compaction (ADR-034)
   composing without the prototype's clearing after a slide; a reservation of its own, sized by
-  domains × budget. It would not by itself have removed K.4's footprint bias: that came from the
-  prototype's accounting of escaped words — they count in the global budget only at a freeze or at
-  their domain's end —, and sparse pins keep chunks out of the heap rule's sight in either layout;
-  what keeps W3 honest is the footprint bound (K.4). *What it would cost*: that reservation and its
-  address test on Windows (J.6), and at every stop (E.3 (a)) a copy out of space 3 instead of a flip
-  that takes the chunks with the semispace. The prototype chose the semispace to build faster, not
-  on a finding.
+  domains × budget. With space 3 escaped words count in the heap rule at the escape, by
+  construction, which removes the accounting half of K.4's footprint bias (the prototype counted
+  them only at a freeze or at their domain's end); the other half, sparse pins keeping chunks out of
+  the rule's sight, remains in either layout, and the footprint bound bounds it (K.4). *What it
+  would cost*: that reservation and its address test on Windows (J.6), and at every stop (E.3 (a)) a
+  copy out of space 3 instead of a flip that takes the chunks with the semispace. The prototype
+  chose the semispace to build faster, not on a finding.
 - *Departure (2): "in doubt, global" by effect category*, in place of B.2's audit: a primitive
   whose category is not Pure, ImmutableRead, ManagedReadWrite or Unclassified allocates global
   while it runs. The words it leaves global (the suite at 1 MiB): 1.25 M of 179.5 M, 0.70 %
@@ -639,7 +640,7 @@ latency is not compared).
   credited to the threshold at the carve and hidden from the heap rule while they lasted — and
   46.7 on 7bbd7ea4 and 43.3 on b39c1640, where the escaped list's overflow froze domains whole.
   The stops M3 leaves inside requests are longer: the longest 79 ms with the bound (027d9d58's
-  form) and 66 and 56 ms on 8d5da9d9, against base's longest 40 ms (untimed, the pair side by
+  form) and 65.9 and 55.5 ms on 8d5da9d9, against base's longest 40 ms (untimed, the pair side by
   side). WS-GC3's model read 250 to 13 on a larger run of its own, not this one.
 - *A domain's footprint needs a bound of its own.* D.3 bounds pinned words, not chunk words; with
   8 budgets the largest domains held 1.2 M words (W2, W3) instead of 3.6 M and 17.3 M. D193
@@ -670,13 +671,16 @@ every ratio and the robustness checks below).
   below; D150's form after five minutes by the administrator's grant for the night, as the
   integrator relayed it):
   - HD (`--reference`; Plain in its first part, 00:16:58–00:24:26, ended by two failed settle
-    guards when macOS's media analysis came back; the rest in HD2, 00:35:01–01:07:52): Plain,
-    loop, send, SmallInteger, Float and ifNotNil under M3 0.998 to 1.017 of base, test and addr
-    within ±1.5 %; garbage, a whole row this time, M3 0.727 / 0.701; the suite's wall under
-    `--reference` 52.72 / 52.87 s against M3 54.52 / 54.56 s, 1.034 / 1.032, ranges apart, on 3–4
-    rounds the deadline left. HF (02:41:03–03:06:43 under D55's floor, floor median 2.33 %), the
-    suite's wall under `--reference` on five rounds: 52.86 / 52.69 s against M3 54.50 / 54.51 s,
-    **1.031 / 1.034**, ranges apart.
+    guards when macOS's media analysis came back; Plain reported on rounds 0–3, since round 4 had 4
+    of its 8 configurations and its test-L1 run, read at 24.7 / 23.5 % after the first failed guard,
+    was marked and not rerun — HB's precedent; the rest in HD2, 00:35:01–01:07:52): Plain under M3
+    1.002 / 1.009, test 1.006 / 1.006, addr 1.004 / 1.001; loop, send, SmallInteger, Float and
+    ifNotNil under M3 0.998 to 1.017 of base, test and addr within ±1.5 %; garbage, a whole row this
+    time, M3 0.727 / 0.701; the suite's wall under `--reference` 52.72 / 52.87 s against M3 54.52 /
+    54.56 s, 1.034 / 1.032, ranges apart, on the 3–4 rounds the deadline left (round 4 and M3-L0's
+    round 3 deferred). HF (02:41:03–03:06:43 under D55's floor, floor median 2.33 %), the suite's
+    wall under `--reference` on five rounds: 52.86 / 52.69 s against M3 54.50 / 54.51 s, **1.031 /
+    1.034**, ranges apart.
   - HE (`--workers 1 --jit on`, 01:31:25–01:50:58): Float and ifNotNil within ±1.7 %; **the suite's
     wall under `--parallel --jit on` 30.92 / 30.88 s against M3 32.12 / 32.12 s, 1.039 / 1.040,
     ranges apart** — the mixed measure's price, the fewer threshold stops already inside it.
@@ -709,11 +713,12 @@ D193 builds M3 in this ADR's form, with phase 2's amendments: the domain keyed b
 ended at its settlement; persist + collect at an attempt's entry (E.5 parked, D192); per-chunk
 pinned-line bitmaps; the footprint bound beside D.3's (D193 (2), (6)); G's added escapes; the I1
 checker and the hole check in the heap verifier; behind `--low-latency`, off by default (D193
-(4)), with its budget `--gc-local-budget` (D193 (1)). *The space*: A's separate space 3 or the
-prototype's chunks in the semispace is the build's choice on these readings: the separate space's
-test saves 0 to 0.75 ns a compiled store and spares the credit and debit of local words against
-the threshold, and the footprint bound, not the layout, is what keeps the heap rule honest (K.1,
-K.4).
+(4)), with its budget `--gc-local-budget` (D193 (1)). *The space*: A.4's space 3, the form D193
+accepted, recommended over the prototype's chunks in the semispace on S2's corrected reasoning
+(K.1): space 3 gives escaped words back to the heap rule at the escape, by construction, where the
+prototype counted them only at a freeze or a domain's end; its test saves 0 to 0.75 ns a compiled
+store; and the sparse pins' fragmentation is bounded by the footprint bound in either layout
+(K.4). The build revisits the layout only on a reading, as an amendment.
 
 *The balance in D193 (8)'s form* (the readings advise against the build only where its total gain
 falls below twice its total cost), per workload, with what is measured on which:
@@ -727,18 +732,19 @@ falls below twice its total cost), per workload, with what is measured on which:
 - *The suite's wall* (the one mixed measure of a whole program set): **+3.1 / +3.4 % under
   `--reference` (HF, five rounds) and +3.9 / +4.0 % under `--parallel --jit on`, with no gain in
   wall time** — the threshold stops it removes (63 to 6, about 0.6 ms each) are already inside it.
-  On throughput this reading advises against: its gain is not twice its cost, it is none. M3's gain
-  on the suite is in pauses, which the wall does not count.
-- *HC*: the cost measured, about 5 % on a big evaluation's latency (order-affected, K.5); the gain,
-  that a global stop of 77 to 107 ms no longer halts every other process, not measured — HC runs
-  one request at a time, and within it the removed stops are under 1 % of a request.
+  On throughput alone it falls short of (8)'s 1:2: no throughput gain against 3–4 %. M3's gain on
+  the suite is in pauses, which the wall does not count.
+- *HC*: the cost measured, about 5 % on a big evaluation's latency (possibly order-affected, K.5);
+  the gain, that a global stop of 77 to 107 ms no longer halts every other process, not measured —
+  HC runs one request at a time, and within it the removed stops are under 1 % of a request.
 - *W3* (untimed): in-request stops 67 to 47 per 1 000, but the stops left are longer (79 ms
   against base's 40 ms) — gain and cost on one workload, neither timed.
 - *W1* (untimed): in-request stops 1.67 to 0 per 1 000, idle stops 25 to 1; its costs not read.
 
-So the gain M3 is built for — no global halt of the other processes — is real in every replay but in
-none of the measured ratios, and the one throughput measure of a whole program set shows a cost of 3
-to 4 % without a throughput gain. Under D193 (5) that cost is paid only with `--low-latency`,
+So the gain M3 is built for is measured where it shows: HC's timed hold read in-request global
+stops 100 to 0 per 1 000 and hiccups over 50 ms 15 to 0; what is not measured is its worth to the
+other processes a global stop halts. The one throughput measure of a whole program set shows a cost
+of 3 to 4 % without a throughput gain. Under D193 (5) that cost is paid only with `--low-latency`,
 provided the off form specialises (F.3: `test`, the predicate with nothing local, reads 1.028
 compiled). Whether the latency gain is worth a 3–4 % throughput cost with the switch on is the
 administrator's judgment under D193 (7) and (8); the readings do not settle it. Before the build:

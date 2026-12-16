@@ -55620,22 +55620,28 @@ to five minutes from a slot's start, then D150's 10 % form, the integrator's rea
 administrator's grant for the night. The drivers at nice 0.
 
 - *HD*, slot 00:10, `--reference`: D55's floor not met in five minutes (5.1–6.1 %); MEASURING
-  00:16:58–00:24:26 under D150's form (floor median 3.65 %): Plain's five rounds; then
-  `mediaanalysisd` (about 340 %) and two failed settle guards ended the hold. *HD2*, the rest
-  without Plain, `--waited-since 00:10`: MEASURING 00:35:01–01:07:52 under D150's form (floor
-  median 2.85 %); the suite's last round deferred at the deadline.
+  00:16:58–00:24:26 under D150's form (floor median 3.65 %): Plain; then `mediaanalysisd` (about
+  340 %) and two failed settle guards ended the hold (the first at 00:23:21). Plain is reported on
+  rounds 0–3: round 4 had 4 of its 8 configurations, and its test-L1 run (2 078 ms, read at 24.7 /
+  23.5 %) came after the first failed guard, marked and not rerun — HB's precedent, a round the
+  hold could not finish left out. *HD2*, the rest without Plain, `--waited-since 00:10`: MEASURING
+  00:35:01–01:07:52 under D150's form (floor median 2.85 %); the suite's round 4 and m3-L0's round 3
+  deferred at the deadline; 19 of the 255 values used were read at 5 % or more again.
 - *HE*, slot 01:25, `--workers 1 --jit on` and the suite under `--parallel --jit on`: MEASURING
-  01:31:25–01:50:58 under D150's form (floor median 2.04 %); nothing deferred; 5 runs rerun.
+  01:31:25–01:50:58 under D150's form (floor median 2.04 %); nothing deferred; 5 runs rerun, 3 of
+  the 100 values used read at 5 % or more again.
 - *HF*, slot 02:40, the suite under `--reference` whole: D55's floor met at 02:41:03 after 63 s
-  (median 2.33 %); MEASURING 02:41:03–03:06:43; nothing deferred; 3 runs rerun.
+  (median 2.33 %); MEASURING 02:41:03–03:06:43; nothing deferred; 3 runs rerun, 2 of the 20 values
+  used read at 5 % or more again.
 - In each window `pmset -g log` showed no Sleep, DarkWake or Wake; the machine on AC throughout.
 
-**HD**, `--reference` (Plain) (the doit's ms, median of the rounds with min–max, ratio to base):
+**HD**, `--reference` (Plain, rounds 0–3; the doit's ms, median of the rounds with min–max, ratio
+to base):
 
 | row | layout | base | test | addr | m3 |
 |---|---|---:|---:|---:|---:|
-| Plain (4–5 rounds) | L0 | 2043 (2040–2053) | 2055.5 (2044–2077) 1.006 | 2049 (2038–2077) 1.003 | 2049 (2044–2071) 1.003 |
-| Plain (4–5 rounds) | L1 | 2047 (2040–2055) | 2061 (2058–2078) 1.007 apart | 2051 (2036–2069) 1.002 | 2066 (2048–2079) 1.009 |
+| Plain (4 rounds) | L0 | 2043 (2040–2053) | 2055.5 (2044–2077) 1.006 | 2050.5 (2038–2077) 1.004 | 2048 (2044–2053) 1.002 |
+| Plain (4 rounds) | L1 | 2048 (2045–2055) | 2060.5 (2058–2064) 1.006 apart | 2051 (2036–2069) 1.001 | 2066 (2048–2079) 1.009 |
 
 **HD2**, `--reference` (the doit's ms, median of the rounds with min–max, ratio to base):
 
