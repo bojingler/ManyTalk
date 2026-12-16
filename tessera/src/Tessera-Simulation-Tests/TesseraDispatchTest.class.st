@@ -1,65 +1,9 @@
-"The outbox lifecycle at the home on a simulated group of three, with the test journal and recipient of NonProduction mode (TESSERA §6.4.1 L1593–L1619, §6.4.2, §6.4.5; §7.3's drain test L2479–L2486; TM6's slice 6h): the home dispatches (its configuration's dispatchMode #nonProduction) and the world keeps a journal and a recipient (useDispatch:seed:, the recipient's mode recipientMode, idempotent here). A sale enqueues a shipment, an outbox item; its leader registers the key's complete association, has each attempt authorized, dispatches it under its effect ID, reports its outcome, and compacts it once the journal acknowledges its resolution, each step an OutboxControl entry. The outbox quota is 1,000 bytes, a gate run's scaling of Appendix A's 32 MiB, which the run reports (withOutboxQuota:), so that a few sales fill it for the drain test. The cases read the replicas' outbox states (statesAt:), the journal's records and the recipient's orders through the world (journalRecordOf:, ordersOf:), the OutboxControl entries of the committed log (outboxControls), and the effect IDs from the receipts (effectIdsOf:). A lost reply of the recipient is resolved by another attempt under the same effect ID, and a new leader reports an attempt it did not make as of unknown outcome. The drain test's repeat with an UnresolvedDelivery (L2487) and the recipient without idempotency are TM6's slice 6h2."
+"The outbox lifecycle at the home on a simulated group of three, with the test journal and an idempotent test recipient of NonProduction mode (TESSERA §6.4.1 L1593–L1619, §6.4.2, §6.4.5; §7.3's drain test L2479–L2486; TM6's slice 6h; the ground is TesseraDispatchCase's). A sale enqueues a shipment, an outbox item; its leader registers the key's complete association, has each attempt authorized, dispatches it under its effect ID, reports its outcome, and compacts it once the journal acknowledges its resolution, each step an OutboxControl entry. The drain test runs items 1 to 4 with the journal made unavailable alone, every voter domain present (L2477): only the dispatch stops, and no committed result changes. A lost reply of the recipient is resolved by another attempt under the same effect ID, and a new leader reports an attempt it did not make as of unknown outcome, one it found recorded and one it found authorized and never made (crash point #afterDispatching). The recipient without idempotency is TesseraUnresolvedDeliveryTest's."
 Class {
 	#name : #TesseraDispatchTest,
-	#superclass : #TesseraGroupCase,
+	#superclass : #TesseraDispatchCase,
 	#category : 'Tessera-Simulation-Tests'
 }
-
-{ #category : #running }
-TesseraDispatchTest >> configure: aConfiguration [
-	"The home dispatches its outbox (§6.4.5), under an outbox quota of 1,000 bytes, which a few sales fill (§2.4 L1019; Appendix A's 32 MiB scaled, as a gate run may and must report)."
-	^ (aConfiguration withDispatchMode: #nonProduction) withOutboxQuota: 1000
-]
-
-{ #category : #helpers }
-TesseraDispatchTest >> effectIdsOf: aResponse [
-	"The effect IDs a committed response's receipt names (RCPT's effects, [ordinal, effectId] each)."
-	^ ((TesseraTce decode: aResponse receipt) last collect: [ :each | each last ]) asArray
-]
-
-{ #category : #helpers }
-TesseraDispatchTest >> journalRecordOf: anEffectId [
-	^ (world request: #journalRecordOf: with: anEffectId) observation value
-]
-
-{ #category : #helpers }
-TesseraDispatchTest >> ordersOf: anEffectId [
-	^ (world request: #ordersOf: with: anEffectId) observation value
-]
-
-{ #category : #helpers }
-TesseraDispatchTest >> outboxControls [
-	"The OutboxControl entries of the committed log, their changes decoded, in log order."
-	^ ((self ask: #committedLog) select: [ :each | each type = #outboxControl ]) collect: [ :each | (TesseraTce decode: each payload) at: 3 ]
-]
-
-{ #category : #running }
-TesseraDispatchTest >> recipientMode [
-	"The test recipient's mode: idempotent, with createIfAbsent (§6.4.2 L1623)."
-	^ #idempotent
-]
-
-{ #category : #helpers }
-TesseraDispatchTest >> replenish: anInteger token: aToken [
-	^ self submit: (self attempt: #replenish: with: { anInteger } token: aToken session: alice attempt: 1) at: self leader
-]
-
-{ #category : #helpers }
-TesseraDispatchTest >> sell: aToken [
-	^ self submit: (self attempt: #sellOneFor: with: { aToken } token: aToken session: alice attempt: 1) at: self leader
-]
-
-{ #category : #running }
-TesseraDispatchTest >> setUp [
-	super setUp.
-	(world request: #useDispatch:seed: withArguments: { self recipientMode. self seed } asReadOnlyCopy) observation value
-]
-
-{ #category : #helpers }
-TesseraDispatchTest >> statesAt: aNode [
-	"The outbox items of aNode's replica, { effectId. state. attempt } each."
-	^ ((self homeOf: aNode) request: #outboxStates) observation value
-]
 
 { #category : #tests }
 TesseraDispatchTest >> testItemsAreRegisteredDispatchedResolvedAndCompacted [
@@ -82,14 +26,9 @@ TesseraDispatchTest >> testItemsAreRegisteredDispatchedResolvedAndCompacted [
 	self assert: self digests asSet size equals: 1
 ]
 
-{ #category : #helpers }
-TesseraDispatchTest >> lookUpSale: aToken [
-	^ self lookUp: (self attempt: #sellOneFor: with: { aToken } token: aToken session: alice attempt: 1) at: self leader
-]
-
 { #category : #tests }
 TesseraDispatchTest >> testTheDrainTest [
-	"§7.3 L2479–L2486: with the journal unavailable, sales are admitted until the outbox quota is reached; (1) each item is charged at its full self-contained size; (2) the next is NotAdmitted(OutboxBacklogExceeded) after its evaluation and nothing is recorded against its key; (3) a mutation without effects, one whose condition for an effect is false, a strict read, a retry lookup and a control transition (a session's close) go on; (4) once the journal recovers every item is registered, dispatched, resolved and compacted, and the refused key commits."
+	"§7.3 L2479–L2486: with the journal unavailable, sales are admitted until the outbox quota is reached; (1) each item is charged at its full self-contained size; (2) the next is NotAdmitted(OutboxBacklogExceeded) after its evaluation and nothing is recorded against its key; (3) a mutation without effects, one whose condition for an effect is false, a strict read, a retry lookup and a control transition (a session's close) go on; (4) once the journal recovers every item is registered, dispatched, resolved and compacted, and the refused key commits. The journal unavailable alone, every voter domain present (L2477): only the dispatch stops, and no committed result changes — each sale's lookup answers its receipt after the recovery as before."
 	| var count var refused committed items backlog carol |
 	self fault: #(#journal #unavailable).
 	self assert: (self replenish: 20 token: 'r0') isCommitted.
@@ -124,7 +63,9 @@ TesseraDispatchTest >> testTheDrainTest [
 	self fault: #(#journal #available).
 	self runFor: 12000.
 	(1 to: 3) do: [ :node | self assert: (self statesAt: node) isEmpty description: 'every item compacted at every replica' ].
-	committed do: [ :each | self assert: (self ordersOf: (self effectIdsOf: each) first) size equals: 1 ].
+	committed doWithIndex: [ :each :i |
+		self assert: (self ordersOf: (self effectIdsOf: each) first) size equals: 1.
+		self assert: (self lookUpSale: 's' , i printString) receipt equals: each receipt ].
 	self assert: (self sell: refused first) isCommitted.
 	self assert: self digests asSet size equals: 1
 ]
@@ -173,5 +114,30 @@ TesseraDispatchTest >> testANewLeaderReportsAnAttemptItDidNotMakeAsUnknown [
 	record := self journalRecordOf: id.
 	self assert: record first equals: #acknowledged.
 	self assert: (record at: 2) >= 2.
+	self assert: self digests asSet size equals: 1
+]
+
+{ #category : #tests }
+TesseraDispatchTest >> testANewLeaderTakesUpAnAttemptAuthorizedAndNeverMade [
+	"The leader crashes after it commits Dispatching 1 and before it dispatches (crash point #afterDispatching): the attempt is authorized and recorded, and never made. The new leader reports its outcome unknown; the idempotent recipient's journal allows another attempt under the same effect ID, which creates the one order (§6.4.2 L1623)."
+	| sale id old record |
+	old := self leader.
+	self arm: #afterDispatching at: old.
+	self assert: (self replenish: 2 token: 'r1') isCommitted.
+	sale := self sell: 's1'.
+	self assert: sale isCommitted.
+	id := (self effectIdsOf: sale) first.
+	self runFor: 12000.
+	self deny: (self isUp: old).
+	self assert: (self statesAt: self leader) isEmpty.
+	self fault: { #restart. old } asReadOnlyCopy.
+	self runFor: 3000.
+	(1 to: 3) do: [ :node | self assert: (self statesAt: node) isEmpty ].
+	self assert: (self ordersOf: id) size equals: 1.
+	record := self journalRecordOf: id.
+	self assert: record first equals: #acknowledged.
+	self assert: (record at: 2) equals: 2.
+	self assert: record last first equals: #created.
+	self assert: self codesOfControls equals: #(1 2 2 3 5).
 	self assert: self digests asSet size equals: 1
 ]

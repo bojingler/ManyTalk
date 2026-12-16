@@ -4926,6 +4926,26 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
     `replenish:reorderingBelow:` for the drain test's item 3.
   - *Cases.* `TesseraDispatchTest` runs §7.3's drain test items 1 to 4 under an outbox quota
     scaled to 1,000 bytes, a lost reply resolved under the same effect ID, and a new leader
-    taking up an earlier attempt. Slice 6h2 adds the recipient without idempotency, the drain
-    test's repeat with a delivery left unresolved (L2487), and the journal unavailable alone
-    (L2477).
+    taking up an earlier attempt.
+
+- **Slice 6h2, unresolved deliveries** (§6.4.2 L1631, §6.4.1 L1615, §6.4.5 L1776, §7.3 L2477,
+  L2487; 2026-12-16).
+  - *The recipient without idempotency.* An attempt of unknown outcome leaves the item
+    UnresolvedDelivery n. The leader makes no further attempt and looks the item up every 5 s.
+    When the operator's reconciliation resolves it or authorizes one more attempt, the lookup's
+    answer releases the item from the poll's hold at once.
+  - *A crash point.* `#afterDispatching` crashes the leader between its commit of Dispatching n
+    and the dispatch. The new leader reports the attempt as of unknown outcome. With an
+    idempotent recipient that gives another attempt under the same ID; without idempotency it
+    gives UnresolvedDelivery, and the operator, finding no order, authorizes one more.
+  - *A loop found and fixed.* A backoff no longer shortens a hold an item is under. While the
+    journal was unavailable, an unresolved item's failed lookup had backed off 50 ms from a fresh
+    count, and the next pass polled it again: about 200 events per simulated second.
+  - *The drain test's repeat (L2487)* runs for 190 simulated seconds, over three `T_retire` (at
+    Appendix A's least, 60 s) and two certification intervals (60 s), under Raft timing ten
+    times slower. Item 3 holds in each minute while completions retire and a closed session is
+    compacted; then the operator resolves the delivery and item 4 holds. 3.8 s in the image.
+  - *The journal unavailable alone (L2477).* The drain test also checks that, once the journal
+    is back, each sale's lookup answers its receipt as before: only dispatch stopped.
+  - *Cases.* The helpers moved to `TesseraDispatchCase`; `TesseraUnresolvedDeliveryTest` and
+    `TesseraUnresolvedDrainTest` stand on it beside `TesseraDispatchTest`.

@@ -71,6 +71,14 @@ administrator's decisions T61 to T64; ROADMAP.md).
   recipient across the homes' crashes and injects their faults. §7.3's drain test runs items 1
   to 4. Histories are written in the format's version 9; `stock-1` gains
   `replenish:reorderingBelow:`.
+- **Unresolved deliveries** (slice 6h2; §6.4.2 L1631, §6.4.5 L1776, §7.3 L2477, L2487): with a
+  recipient without idempotency an attempt of unknown outcome — a lost reply, or one a crashed
+  leader recorded and never made — leaves its item `UnresolvedDelivery`; the leader makes no
+  further attempt and looks the item up every 5 s until the test, as the operator, resolves it or
+  authorizes one more. The drain test is repeated with a delivery left unresolved for three
+  minutes, while completions retire and a closed session is compacted, and with the journal
+  unavailable alone no committed result changes. A failed lookup of an unresolved item no longer
+  shortens its 5 s poll (it had polled every 50 ms while the journal was unavailable).
 
 ## Since TM5
 

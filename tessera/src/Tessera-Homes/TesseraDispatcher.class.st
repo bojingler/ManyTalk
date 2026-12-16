@@ -30,10 +30,11 @@ TesseraDispatcher >> asks [
 
 { #category : #retries }
 TesseraDispatcher >> backOff: someEffectIds at: aReading [
-	"A request for these items failed (an unavailable journal, a lost or ambiguous answer, no room for the entry): each is asked again no sooner than its backoff, 50 ms after its first failure, doubling to 5 s (Appendix A L3293)."
-	someEffectIds do: [ :each | | count |
-		count := (retries at: each ifAbsent: [ #(0 0) ]) first + 1.
-		retries at: each put: { count. aReading + ((50000 * (2 raisedTo: (count - 1 min: 7))) min: 5000000) } ]
+	"A request for these items failed (an unavailable journal, a lost or ambiguous answer, no room for the entry): each is asked again no sooner than its backoff, 50 ms after its first failure, doubling to 5 s (Appendix A L3293), and never sooner than a hold it is under already — an unresolved item's poll keeps its 5 s however its lookup fails."
+	someEffectIds do: [ :each | | held count |
+		held := retries at: each ifAbsent: [ #(0 0) ].
+		count := held first + 1.
+		retries at: each put: { count. (aReading + ((50000 * (2 raisedTo: (count - 1 min: 7))) min: 5000000)) max: held last } ]
 ]
 
 { #category : #attempts }

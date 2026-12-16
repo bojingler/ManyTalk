@@ -159,8 +159,13 @@ NonProduction mode, §6.4.1, §6.4.2, §6.4.5):
   it (its `effects`, each an item) until a change names it. The lifecycle (L1606) is pending →
   registered → dispatching (attempt n) → resolved → compacted; an item dispatching under attempt n
   may be dispatching again under a later attempt, or `unresolvedDelivery` under n, which only
-  reconciliation leaves: to `resolved`, or to dispatching under n + 1. `attempt` is the attempt a
-  `dispatching` or `unresolvedDelivery` change names, and otherwise the item's last. The items of
+  reconciliation leaves: to `resolved`, or to dispatching under a later attempt (an authorization
+  whose answer was lost uses up its number, so attempts need not follow one another). `attempt`
+  is the attempt a `dispatching` or `unresolvedDelivery` change names, and otherwise the item's
+  last, 0 before any. Where a new leader finds at the journal an attempt its home's entries do not
+  record — Registered here, resolved or unresolved there —, one entry carries the item's
+  `dispatching` change under that attempt and then its `resolved` or `unresolvedDelivery`; a
+  lookup's answer is the evidence for either (below, the `journal` event). The items of
   one key are registered together, in one entry. A compacted item has left the outbox: it no
   longer counts against the outbox quota (§2.4 L1019), and no change names it again. There is no
   discard (§6.4.5 L1780): an item leaves only by `compacted`. Each `outboxControl` entry takes the

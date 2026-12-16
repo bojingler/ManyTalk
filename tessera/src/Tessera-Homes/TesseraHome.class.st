@@ -3664,12 +3664,13 @@ TesseraHome >> journalRegistered: someEffectIds reply: aReply [
 
 { #category : #dispatch }
 TesseraHome >> journalAuthorized: anEffectId reply: aReply [
-	"The journal authorized attempt n: Dispatching n is committed (OBC code 2) before the instruction goes to the recipient (deliver:attempt:), so that a later leader knows an attempt may be out. A refusal — none allowed in the effect's state at the journal — has the item looked up, the journal's record deciding what comes next (journalLookedUp:reply:)."
+	"The journal authorized attempt n: Dispatching n is committed (OBC code 2) before the instruction goes to the recipient (deliver:attempt:), so that a later leader knows an attempt may be out. A simulated run may crash the leader between the two (crash point #afterDispatching): the attempt is authorized and recorded, and never made. A refusal — none allowed in the effect's state at the journal — has the item looked up, the journal's record deciding what comes next (journalLookedUp:reply:)."
 	| attempt |
 	aReply first = #authorized ifFalse: [ ^ self ask: #lookup: of: #journal with: { anEffectId } ids: { anEffectId } attempt: 0 ].
 	attempt := aReply last.
 	(#(#registered #dispatching #unresolvedDelivery) includes: (self outboxStateOf: anEffectId)) ifFalse: [ ^ self ].
 	(self commitOutbox: { { anEffectId. 2. attempt. #[] } }) ifFalse: [ ^ self ].
+	self crashPoint: #afterDispatching.
 	dispatcher noteDispatched: anEffectId.
 	self deliver: anEffectId attempt: attempt
 ]
@@ -3714,16 +3715,19 @@ TesseraHome >> journalAcknowledged: anEffectId reply: aReply [
 
 { #category : #dispatch }
 TesseraHome >> journalLookedUp: anEffectId reply: aReply [
-	"The journal's record of the effect, { state. attempts. resolution }, decides: resolved (or acknowledged) commits Resolved under its last attempt; #retryable — the operator authorized one further attempt, or an idempotent recipient's unknown outcome — has it authorized again; #unresolved commits UnresolvedDelivery where this home's entries do not record it yet, and is looked up again in 5 s; an attempt #dispatching at the journal that no answer of this term covers is reported #unknown (a new leader's case, §6.4.2); anything else holds the item back for its backoff."
+	"The journal's record of the effect, { state. attempts. resolution }, decides: resolved (or acknowledged) commits Resolved under its last attempt; #retryable — the operator authorized one further attempt, or an idempotent recipient's unknown outcome — has it authorized again; #unresolved commits UnresolvedDelivery where this home's entries do not record it yet, and is looked up again in 5 s; an attempt #dispatching at the journal that no answer of this term covers is reported #unknown (a new leader's case, §6.4.2); anything else holds the item back for its backoff. A record that shows the item can move on — resolved, or retryable — releases it from the poll's hold at once (TesseraDispatcher settle:)."
 	| state held attempt |
 	state := aReply first.
 	held := self outboxStateOf: anEffectId.
 	attempt := aReply size >= 2 ifTrue: [ aReply at: 2 ] ifFalse: [ 0 ].
 	(#(#resolved #acknowledged) includes: state) ifTrue: [
+		dispatcher settle: anEffectId.
 		(#(#registered #dispatching #unresolvedDelivery) includes: held) ifTrue: [
 			self commitOutbox: (self outboxChanges: 3 of: anEffectId attempt: attempt) ].
 		^ self ].
-	state = #retryable ifTrue: [ ^ dispatcher beRetryable: anEffectId ].
+	state = #retryable ifTrue: [
+		dispatcher settle: anEffectId.
+		^ dispatcher beRetryable: anEffectId ].
 	state = #unresolved ifTrue: [
 		(#(#registered #dispatching) includes: held) ifTrue: [ self commitOutbox: (self outboxChanges: 4 of: anEffectId attempt: attempt) ].
 		^ dispatcher pollLater: anEffectId at: log reading ].
