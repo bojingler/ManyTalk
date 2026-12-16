@@ -60,6 +60,18 @@ spins on `Processor yield` spends steps on whichever test shares its worker. And
 with `TesseraByteWriter join:` or a `TesseraByteWriter`, never by `ByteArray`'s `,` in a loop,
 which costs about 118 steps a byte.
 
+A simulated case that spans minutes is mostly Raft's heartbeats under the port's default timing:
+some 140 events a simulated second, whatever the home does. Such a case takes Raft timing × 10
+(`timing` `#(1500 3000 500 64)`, `electionTicks` 20000), as `TesseraRetirementRecordsTest`,
+`TesseraRetiredRangeTest` and `TesseraUnresolvedDrainTest` do. The expanding run's case had come
+within a thousandth of the budget; with it, `TesseraRetirementRecordsTest`'s two cases run under the
+reference executor in a fifth of the time they took. The runner prints a case's steps only once they
+pass 200 million (its "slow at size" lines), so a case near the budget is found by splitting it into
+probes run alone under the reference executor (`--filter "Class>>testProbe"`, quoted). A span that
+no scaling brings within the budget, such as §7.3's three `T_retire` for the drain test's repeat,
+runs as a gate run apart from the suites, a method that is not a test
+(`TesseraUnresolvedDrainTest>>gateRunAtTheLeastRetireTime`), and the suites run a shorter span.
+
 ## A simulated group
 
 `TesseraGroupCase` (in `Tessera-Simulation-Tests`) runs a home on a simulated group of three

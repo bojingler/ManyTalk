@@ -136,3 +136,15 @@ TesseraRetiredRangeTest >> testTheHorizonAbsorbsTheCoverageAndCertificationIsAsk
 	self assert: (self lookUpSale: 'a1' session: alice attempt: 1) disposition equals: #NoAdmissions.
 	self assert: self digests asSet size equals: 1
 ]
+
+{ #category : #running }
+TesseraRetiredRangeTest >> timing [
+	"Raft × 10: elections after 1.5 to 3 seconds, heartbeats every half second. These cases span minutes, and under the port's default the heartbeats are most of the events: the run around an open session had passed 200 million steps (TM6's slice 6d2a)."
+	^ #(1500 3000 500 64)
+]
+
+{ #category : #running }
+TesseraRetiredRangeTest >> electionTicks [
+	"Long enough for a leader under the slower timing."
+	^ 20000
+]

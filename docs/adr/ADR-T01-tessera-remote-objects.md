@@ -4846,10 +4846,29 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   while the retired range's upper end advances four a round). The 0a compaction cases keep markers
   for sessions closed by their callers; a session certified alone now retires in a range of one.
   The history writer now marks a close certified on a type-3 certification that holds its session
-  too, as the format says (the checker found it on the first such case). Not yet built:
-  - the sequence of steps 1 to 12 under 'Leaders that do not stay' in both regimes (L2501 to
-    L2506);
-  - the record bullet of 'Checkpoints withheld' (L2539).
+  too, as the format says (the checker found it on the first such case). Not yet built: the
+  sequence of steps 1 to 12 under 'Leaders that do not stay' in both regimes (L2501 to L2506).
+
+- **Slice 6d2a, the records once checkpoints are given back** (§7.3 'Checkpoints withheld', L2536
+  to L2539; 2026-12-16). With checkpoint storage withheld on two voters for 135 simulated seconds,
+  longer than the inclusion lag bound and `T_retire` together, sessions closed at the authority
+  and at the home are not compacted, no prefix is dropped, and the session-retirement records grow
+  round on round. Once the storage is back the leader's next checkpoint qualifies 6.4 s later,
+  within the bound; each closure waits its whole delay from that inclusion, and one retired range
+  is all that is left (`TesseraRetirementRecordsTest`).
+  - *Raft timing in cases that span minutes.* Under the port's default timing a group's
+    heartbeats were most of a long case's events, some 140 a simulated second: the expanding
+    run's case (step 7) had come within a thousandth of a test's step budget, and the range case
+    of steps 6 and 7 past 200 million steps. Both classes now take Raft timing × 10, as the drain
+    test's repeat does; [testing.md](../../tessera/docs/testing.md) says how a case near the budget
+    is found.
+  - *Found while reading: two of 0a's ledger cases have no case.* §7.3's 'Leaders that do not stay'
+    (L2501 to L2506) and 'A delayed anchor' (L2508 to L2513), items 55 and 56 of TM4's list, were
+    not built in TM4: no case changes the leader at intervals or starts a new leader's timer far
+    from the last one's, asserts a waiting tail's sampled span, or delays a compaction's commit or
+    the leader's knowledge of it. Phase 0a's report lists the ledger's cases of §7.3 among what was
+    tested without naming these two. They are slice 6d2b's, with the sequence above; the report's
+    next version says which were built when.
 
 - **Slice 6e, open sessions at a home** (§1.4 L616, L1092; Appendix A L3311; §7.3 L2532;
   2026-12-16). A home counts the sessions it has recorded that are open there

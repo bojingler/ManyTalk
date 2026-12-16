@@ -168,8 +168,10 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   leader's readiness; done 2026-12-15, the format's version 7 with it).
 - **6d** retired ranges, the horizon and pins (done 2026-12-16: SRR, the records of runs, the
   format's version 8 with it; step 7's count of session-retirement records and step 9's expanding
-  run). Still to build: the sequence of steps 1 to 12 under 'Leaders that do not stay', and the
-  record bullet of 'Checkpoints withheld'.
+  run). The record bullet of 'Checkpoints withheld' is 6d2a's (done 2026-12-16). Still to build,
+  as 6d2b: the sequence of steps 1 to 12 under 'Leaders that do not stay', with that case's
+  assertions of each term and waiting tail, and 'A delayed anchor', two ledger cases of 0a that
+  TM4 did not build.
 - **6e** the bound on open sessions at a home (done 2026-12-16).
 - **6f** the history format's version 7 and its checker, written apart (T27) (done with 6c and
   6d: versions 7 and 8 of the format, and the checker's rounds that read them).

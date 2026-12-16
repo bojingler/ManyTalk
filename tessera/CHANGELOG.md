@@ -86,6 +86,14 @@ administrator's decisions T61 to T64; ROADMAP.md).
 
 What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Left open by TM5'.
 
+- **Checkpoints withheld: the records come back within the bound** (slice 6d2a; §7.3 L2536 to
+  L2539): with checkpoint storage withheld on two voters, sessions closed at the authority and the
+  home for longer than the inclusion lag bound and `T_retire` together are not compacted, no prefix
+  is dropped, and the session-retirement records grow; once the storage is back the next checkpoint
+  qualifies within the bound, each closure waits its whole delay from that inclusion, and one
+  retired range is all that is left (`TesseraRetirementRecordsTest`). The cases of retired ranges
+  and of the records take Raft timing × 10: under the default the heartbeats were most of their
+  events, and the expanding run had come within a thousandth of a test's step budget.
 - **TESSERA v1.6** (2026-12-05): the administrator's revision, committed unedited in place of
   v1.5's fourteenth draft. It answers every finding that ADR-T01 had collected for the
   administrator (its note 'TESSERA v1.6'); edition 16's files and `P0-default-22` are unchanged.

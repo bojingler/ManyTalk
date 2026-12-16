@@ -156,6 +156,15 @@ builds the bound at the authority (2026-12-15: no session is issued while 100,00
 count the suites scale), and slice 6e the bound at a home. This report claims neither: its next
 version does, once both are built.
 
+**Two ledger cases were not run** (found 2026-12-16). "What was tested" below names the ledger's
+cases of §7.3 that 0a enables; two of them have no case: 'Leaders that do not stay' (L2501 to
+L2506: the leader changed at intervals, a new leader's timer started far from the last one's, each
+term's credit and each waiting tail's sampled span asserted) and 'A delayed anchor' (L2508 to
+L2513: a compaction's commit, or the leader's knowledge of it, held back past its period). The
+ledger's own cases (`TesseraLedgerTest`) and retirement across a change of leader are run. TM6's
+slice 6d2b builds the two ([ROADMAP.md](../ROADMAP.md)); this report's next version claims them
+once they are.
+
 ## Unresolved limitations
 
 The differences [profile.md](profile.md) lists, among them: the trust layer and `CodeControl`
