@@ -1312,6 +1312,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Diagnostics,
         system::idle_trigger_stats,
     ),
+    // ADR-037 (slice WS-Y3; the brief's item 11): the local space's counters, read-only.
+    entry("localSpaceStats", E::Diagnostics, system::local_space_stats),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     entry("clockMonotonicMillis", E::External, system::host_operation).safe(),
     entry("clockSleepMillis", E::Suspension, system::clock_sleep).safe(),
@@ -1414,6 +1416,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Diagnostics,
         concurrency::collect_code_garbage,
     ),
+    // ADR-037 E.3, D (the administrator's decision D193 (3); slice WS-Y3): a local collection of
+    // the sender's allocation domain; safe (it keeps nothing), so that no freeze comes first.
+    entry(
+        "collectLocalGarbage",
+        E::Diagnostics,
+        concurrency::collect_local_garbage,
+    )
+    .safe(),
     entry(
         "classTableIncludes",
         E::Diagnostics,
@@ -2389,7 +2399,9 @@ mod tests {
         // a receiver another execution may write (D178); slice WS-K76's `globalBoundClasses`,
         // `linkedClassesByName` and `linkedClassNamed`, the tools' walks of the globals and the
         // class list linear at size (the size audit's F7, F17); slice WS-K92's
-        // `idleTriggerStats`, the idle trigger's counts (ADR-032 E.10).
+        // `idleTriggerStats`, the idle trigger's counts (ADR-032 E.10); slice WS-Y3's
+        // `collectLocalGarbage` and `localSpaceStats`, the process-local young space's local
+        // collection on request and its counters (ADR-037 D, E.3; D193 (3)).
         assert_eq!(
             PRIMITIVES.len(),
             137 + 20
@@ -2413,6 +2425,7 @@ mod tests {
                 + 1
                 + 3
                 + 1
+                + 2
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

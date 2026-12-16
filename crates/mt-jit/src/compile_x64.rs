@@ -451,6 +451,9 @@ struct Cx {
     /// until slice WS-Y5 brings C.3's predicate to these templates, every reference store goes
     /// out of line, to the interpreter's on twin ([`Cx::emit_ref_store`]).
     local: bool,
+    /// Code compiled under `--low-latency`, in either mode (ADR-037 A.4; slice WS-Y3): `locate`
+    /// admits space 3's local objects.
+    heap_span: bool,
     /// The reference stores compiled out of line under the switch (`Output::local_stores`).
     local_stores: u32,
     pending: u32,
@@ -521,7 +524,14 @@ impl Cx {
         a.alu_load(Alu::Sub, Size::Q, out, m(CTX, ctx!(space_base)));
         a.mov(t1, out);
         a.shift(Shift::Shr, t1, SPACE_SHIFT as u8);
-        a.alu_imm(Alu::Cmp, Size::Q, t1, imm(SPACES_IN_SPAN));
+        // ADR-037 A.4 (slice WS-Y3): code compiled under `--low-latency` locates space 3's local
+        // objects too; without it the span is the one before the switch, byte for byte.
+        let spaces = if self.heap_span {
+            crate::compile::SPACES_IN_HEAP
+        } else {
+            SPACES_IN_SPAN
+        };
+        a.alu_imm(Alu::Cmp, Size::Q, t1, imm(spaces));
         a.jcc(Cond::Ae, fatal);
         field(a, out, out, 0, OFFSET_MASK.count_ones());
         a.shift(Shift::Shl, t1, 4);
@@ -1265,7 +1275,7 @@ pub(crate) fn compile(
     sites: u32,
     mode: CodeMode,
 ) -> Result<Output, CompileError> {
-    compile_as(info, stress, exit, helper, helpers, sites, mode, false)
+    compile_as(info, stress, exit, helper, helpers, sites, mode, false, false)
 }
 
 /// [`compile`] for `--low-latency`'s `Plain` code when `local` (ADR-037 F.3; slice WS-Y2;
@@ -1281,6 +1291,7 @@ pub(crate) fn compile_as(
     sites: u32,
     mode: CodeMode,
     local: bool,
+    heap_span: bool,
 ) -> Result<Output, CompileError> {
     compile_with(
         Asm::new(),
@@ -1291,7 +1302,7 @@ pub(crate) fn compile_as(
         helpers,
         sites,
         mode,
-        local,
+        (local, heap_span),
     )
     .map(|(out, _)| out)
 }
@@ -1308,7 +1319,7 @@ fn compile_with(
     helpers: Helpers,
     sites: u32,
     mode: CodeMode,
-    local: bool,
+    (local, heap_span): (bool, bool),
 ) -> Result<(Output, Asm), CompileError> {
     use Instruction as I;
     let an = analyse(info)?;
@@ -1327,6 +1338,7 @@ fn compile_with(
         stress,
         mode,
         local,
+        heap_span,
         local_stores: 0,
         pending: 0,
         reserve: max_depth + 1,
@@ -1756,7 +1768,7 @@ pub(crate) fn listing_as(
             helpers,
             0,
             *mode,
-            local,
+            (local, local),
         )
         .expect("the listing's methods compile");
         section(&mut out, name, &a);
@@ -1807,7 +1819,7 @@ pub(crate) fn compiled_instructions(
         helpers,
         sites,
         mode,
-        false,
+        (false, false),
     )
     .expect("the method compiles");
     (out.bytes, instructions(&a))
@@ -1834,6 +1846,7 @@ mod tests {
             stress: false,
             mode: CodeMode::Plain,
             local: false,
+            heap_span: false,
             local_stores: 0,
             pending: 0,
             reserve: 1,

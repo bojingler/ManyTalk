@@ -1952,6 +1952,8 @@ impl Jit {
             sites,
             mode,
             region.low_latency() && mode == CodeMode::Plain,
+            // ADR-037 A.4 (slice WS-Y3): every mode's code under the switch locates space 3.
+            region.low_latency(),
         );
         self.stats.compile_ns += u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let out = match compiled {
@@ -2348,6 +2350,12 @@ pub(crate) struct Ctx {
     /// predicate of `Plain` code compiled under `--low-latency` subtracts from a stored value.
     /// Last, so that no field compiled code read before the switch moves.
     pub(crate) local_base: u64,
+    /// Space 3's owner table's first word (ADR-037 A.4, C.3 (ii); slice WS-Y3): a word a granule,
+    /// which the predicate's (ii) compares with [`running_domain`](Self::running_domain).
+    pub(crate) local_owner: u64,
+    /// The running domain's owner entry (ADR-037 C.3's last bullet; slice WS-Y3): the domain's
+    /// number, an L chunk's entry; `u64::MAX`, which no entry is, where the worker runs none.
+    pub(crate) running_domain: u64,
 }
 
 /// A runtime that is never called: the context's placeholder before the entry fills it in.
@@ -2401,6 +2409,8 @@ impl Ctx {
             rt: std::ptr::null_mut::<Unset>() as *mut (dyn Runtime + 'static),
             jit: std::ptr::null_mut(),
             local_base: 0,
+            local_owner: 0,
+            running_domain: u64::MAX,
         }
     }
 
@@ -2440,6 +2450,12 @@ impl Ctx {
             .base()
             .wrapping_add(mt_heap::LOCAL_SPACE as u64 * mt_heap::SPACE_STRIDE);
         self.spaces = view.heap.spaces();
+        // ADR-037 C.3 (ii) (slice WS-Y3): the owner table and the running domain of the quantum.
+        self.local_owner = view.heap.local_owner() as u64;
+        self.running_domain = match view.heap.running_domain() {
+            0 => u64::MAX,
+            d => u64::from(d),
+        };
         self.methods = view.methods.as_ptr() as usize;
         self.methods_len = view.methods.len();
         self.code_epoch = std::ptr::from_ref(view.code_epoch) as usize;

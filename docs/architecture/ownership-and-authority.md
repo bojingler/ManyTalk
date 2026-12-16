@@ -258,3 +258,8 @@ instantiation — is compiled once per mode.
   (`basicAt:put:`, `instVarAt:put:`, the string builder's) store in their mode's form, and the
   on twin calls their `::<PlainLowLatency>` instantiation from the registry's second table
   (`entry_low_latency`; ADR-030 J.4 (a)), so that neither twin tests the switch there.
+- **The crossing's escape** (ADR-037 C.4; slice WS-Y3). The boundary engine's validations
+  (`validate`, `validate_store_into`, `validate_result`, `validate_structured`) escape their root
+  first under `--low-latency` (`SharedHeap::local_escape`): what crosses into another domain is
+  global before any check reads it, a reference-free root — an immediate, a completed value — in
+  O(1) (rule 0), and `objectId` escapes the object it names in the world's table.

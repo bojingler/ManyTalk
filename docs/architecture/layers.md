@@ -147,20 +147,25 @@ executor, and costs nothing where it is off
   instantiations (`LOW_LATENCY_FUNS`). The bytecodes' stores and the interpreter's own on
   their behalf — a materialised frame's temporaries, a new closure's slots, a `Context`
   materialised, `doesNotUnderstand:`'s `Message` — go through the `_as::<M::Store>` forms of the
-  barrier's and the runtime's stores. `InAttempt` has no twin: nothing is local in this slice,
-  and ADR-037 H's design, which WS-Y3 builds with the first local allocation, freezes a domain at
-  an attempt's entry and allocates an attempt's objects global, so that no local object exists
-  while it runs; Level 0's modes have none, since the switch is refused with `--level0` (the
-  command line, and `run_level0`'s assertion). A return's `pc` store, an immediate, never tests
-  (C.5).
-- **The reference executor** runs the same twins, chosen by the same test per dispatch; its own
-  decisions (from WS-Y3 a domain attached at a quantum's start, local collections at exact counts
-  of a domain's words) test the switch where they run.
+  barrier's and the runtime's stores. `InAttempt` has no twin: every way into an attempt freezes
+  the domain first and an attempt's objects are allocated global (WS-Y3; RV-Y2's (a), (b)), so
+  that no plain local object exists while it runs; Level 0's modes have none, since the switch is
+  refused with `--level0` (the command line, and the public `Interpreter::step` and `send`'s
+  assertions besides `run_level0`'s). A return's `pc` store, an immediate, never tests (C.5).
+- **The domain at the quantum** (WS-Y3). `run_low_latency` attaches the process's allocation
+  domain at the quantum's start (`Heap::local_attach`, the running domain set for the predicate's
+  (ii)) and detaches it at its end; `Interpreter::alloc` routes by B.1 and runs the domain's local
+  collection when it is due ([part 5](heap-and-collector.md#the-process-local-young-space)). The
+  reference executor does the same, so its local collections fall at exact counts of a domain's
+  words and repeat run by run.
 - **Compiled code.** The worker that makes its JIT gives the region the heap's switch
   (`Region::set_low_latency`); `Plain` code is then compiled with C.3's predicate before every
-  reference store: on arm64 four instructions (the context's `local_base`, a subtraction, a
-  shift, `cbz` to the miss), on x86-64, until WS-Y5, a jump to the miss in the store's place. The
-  miss's interpreter step is the on twin's, whose store takes the out-of-line path. Without the
+  reference store: on arm64 (i) in four instructions (the context's `local_base`, a subtraction,
+  a shift, `cbnz` past the test), then (ii) — the holder within space 3's allocated words and its
+  granule's owner entry the context's `running_domain`, read from `local_owner` — and the miss
+  otherwise (WS-Y3); on x86-64, until WS-Y5, a jump to the miss in the store's place. The miss's
+  interpreter step is the on twin's, whose store takes the out-of-line path. Code of either mode
+  compiled under the switch locates space 3 too (`locate`'s span four spaces, WS-Y3). Without the
   switch both emit the code they emitted before it existed, byte for byte (`mt-jit`'s test
   `the_off_emission_is_the_emitters_before_the_switch`, a digest over every template and 3 000
   generated methods).

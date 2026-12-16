@@ -447,6 +447,18 @@ RuntimeDiagnostics class >> collectGarbageCompacting [
 ]
 
 { #category : #memory }
+RuntimeDiagnostics class >> collectLocalGarbage [
+	"Runs a local collection of the sender's allocation domain and answers the number of local
+	collections so far (ADR-037 D, E.3; the administrator's decision D193 (3); slice WS-Y3): under
+	manytalk --low-latency the objects the sending process allocated in its local space and no
+	longer reaches are recycled in place, only that process waiting and nothing moving; the
+	collector's global stops take the local spaces as they take everything (collectGarbage).
+	Without the switch it collects nothing. It never fails."
+	<primitive: #collectLocalGarbage>
+	self primitiveFailed
+]
+
+{ #category : #memory }
 RuntimeDiagnostics class >> collectCodeGarbage [
 	"Runs a full collection led by the calling worker that first re-forms the frozen code region,
 	and answers the number of collections so far (ADR-033 G.7, H.9; §29; slice WS-FC3): where the
@@ -684,6 +696,27 @@ RuntimeDiagnostics class >> idleTrigger [
 	within the predicted pause put off; and the last idle collection's predicted pause and pause,
 	and the longest one's, in microseconds (Integers). All 0 with the trigger off. Counts only."
 	<primitive: #idleTriggerStats>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> localSpace [
+	"The process-local young space's counters, a read-only record { on. budgetWords. objects.
+	words. collections. collectionNanos. longestNanos. markedWords. walks. escapedObjects.
+	escapedWords. largestWalk. crossings. freezeBound. freezeFootprint. freezeAttempt.
+	freezePrimitive. freezeNative. freezeOverflow. freezeReflection. frozenWords. chunksCarved.
+	chunkWordsCarved. chunksReused. domains. domainsEnded. stops. stopChunkWords. spaceFull.
+	foreign. violations. carvedWords } (ADR-037; §29.1, §31; slice WS-Y3): whether the session
+	engaged it (manytalk --low-latency), the budget (--gc-local-budget), the objects and words
+	allocated locally, the local collections with their summed and longest time in nanoseconds and
+	the words they marked, the escape walks with the objects and words they escaped and the largest
+	walk, the escapes at the runtime's crossings, the freezes by cause — the live bound, the
+	footprint bound (fragmentation pressure, D193 (6)), an attempt's entry, an unaudited
+	primitive, a native step, the walk's overflow, reflection — and the words frozen whole, the
+	chunks carved and reused, the domains begun and ended, the global stops that took the space
+	and its words, the stops its exhaustion asked, and the checks' counts. All 0 without the
+	switch. Counts only."
+	<primitive: #localSpaceStats>
 	self primitiveFailed
 ]
 

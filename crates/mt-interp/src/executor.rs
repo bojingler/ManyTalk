@@ -600,6 +600,9 @@ impl<'vm> Executor<'vm> {
         process.wait_edge = None;
         process.last_wait = None;
         self.interp.world_outcomes().remove(&pid.0);
+        // ADR-037 C.4 (slice WS-Y3): what the new process starts with escapes (G's row "a new
+        // process's roots").
+        Interpreter::local_escape_process(self.heap, &mut process);
         self.sched.spawn(process, band, PoolId::DEFAULT);
         Ok(pid)
     }
@@ -1667,6 +1670,18 @@ impl<'vm> Executor<'vm> {
         }
     }
 
+    /// A process's true end under `--low-latency` (ADR-037 C.4, G; slice WS-Y3): its outcome's oop
+    /// and its remains escape — the world or a handle keeps them —, and its domain ends.
+    fn local_settled(&mut self, process: &mut Process, raw: Step) {
+        if !self.heap.low_latency() {
+            return;
+        }
+        if let Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) = raw {
+            self.heap.local_escape(v);
+        }
+        self.interp.local_end_of(self.heap, process);
+    }
+
     fn settle_from(&mut self, pid: Pid, mut process: Box<Process>, raw: Step, phase: SettlePhase) {
         // ADR-018 D.6: a process that ends fatally with structured obligations settles them
         // first — its operations cancelled, its settlement parked until their members settled.
@@ -1720,6 +1735,8 @@ impl<'vm> Executor<'vm> {
                 return;
             }
             process.child = None;
+            // ADR-037 C.4 (slice WS-Y3): the member is done; its domain ends.
+            self.local_settled(&mut process, raw);
             self.interp.recycle_process(process);
             self.sched.forget_settled(pid);
             return;
@@ -1869,6 +1886,9 @@ impl<'vm> Executor<'vm> {
             // A host's process: kept with its raw outcome for the host to read and re-arm. A
             // turn's process is never a host's (ADR-017 C.4), so no actor hold is kept here.
             debug_assert!(turn.is_none(), "a turn's process is never hosted");
+            // ADR-037 C.4 (slice WS-Y3): the process is done — its outcome, which the world keeps,
+            // and its remains escape; its domain ends.
+            self.local_settled(&mut process, raw);
             self.interp.world_outcomes().insert(pid.0, raw);
             self.sched.terminal(pid, Some(process));
         } else {
@@ -1895,6 +1915,9 @@ impl<'vm> Executor<'vm> {
                         .report_unhandled(&format!("actor turn end failed: {error}"));
                 }
             }
+            // ADR-037 C.4 (slice WS-Y3): the process is done; its remains escape and its domain
+            // ends.
+            self.local_settled(&mut process, raw);
             if process.invocation.is_some() {
                 // ADR-018 G.4: the worker keeps the native process for its next invocation.
                 self.interp.recycle_process(process);
@@ -1935,6 +1958,8 @@ impl<'vm> Executor<'vm> {
             match turn.kind {
                 MessageKind::Init => {
                     let behaviour = *v;
+                    // ADR-037 C.4, G (slice WS-Y3): the behaviour goes into the actor's record.
+                    self.heap.local_escape(behaviour);
                     self.interp.ledger.with_actor(turn.actor, |r| {
                         r.behaviour = behaviour;
                         r.initialized = true;

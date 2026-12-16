@@ -76,6 +76,11 @@ struct Way {
 const _: () = assert!(std::mem::size_of::<Way>() == 64);
 
 impl CodePlaces {
+    /// The objects the ways name, as keys (ADR-037's retention check; slice WS-Y3).
+    pub(crate) fn keys(&self) -> impl Iterator<Item = Oop> + '_ {
+        self.ways.iter().map(|w| w.oop).filter(|o| *o != Oop::NULL)
+    }
+
     /// No place known.
     pub(crate) fn new() -> CodePlaces {
         CodePlaces {

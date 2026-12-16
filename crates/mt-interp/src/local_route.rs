@@ -1,0 +1,325 @@
+//! The interpreter's side of ADR-037's process-local young space (the administrator's decisions
+//! D193 and D195; slice WS-Y3): the allocation route (B.1, B.2), a local collection's trigger and
+//! roots (D.1, D.2), the freezes the interpreter asks for (D.3: an attempt's entry, an unaudited
+//! primitive, a native step), the escapes of the runtime's crossings (C.4) and the checks (H: I1
+//! over the holders outside D.2's roots, at every local collection and every domain's end).
+//!
+//! Everything here runs under `--low-latency` alone: `Interpreter::alloc` tests the switch once
+//! and comes here out of line, `Plain`'s on twin calls the rest by its mode's constant
+//! (`Mode::LOW_LATENCY`), and the executor's paths test the switch where they run.
+
+use mt_core::layout::well_known_classes as wk;
+use mt_core::{Format, Oop, Tag};
+use mt_heap::{AllocRequest, FreezeCause, Heap, LocalCollection, LocalRefused, Roots, Visit};
+use mt_process::Process;
+
+use crate::{Interpreter, VmError};
+
+/// What the retention check keeps across a safe row's call (the brief's merge gate 3, RV-Y1's
+/// item (b)): the row, its receiver and arguments, and every oop the Rust holders outside D.2's
+/// roots named before the call.
+pub(crate) struct Retention {
+    row: &'static str,
+    kept: Vec<Oop>,
+    before: std::collections::HashSet<u64>,
+}
+
+/// Whether the retention check runs (`MANYTALK_LOCAL_RETAIN=1`; the stress runs and the audit's
+/// probes), read once a process.
+fn retention_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("MANYTALK_LOCAL_RETAIN").is_some_and(|v| v != "0"))
+}
+
+/// The interpreter's side of the local space: the route, the collections, the freezes, the
+/// escapes and the checks (`RuntimeDiagnostics localSpace` reads the heap's own counters).
+impl Interpreter {
+    /// The retention check's snapshot before a safe row's call (merge gate 3): under
+    /// `MANYTALK_LOCAL_RETAIN=1` and the on twin alone, every oop the Rust holders outside D.2's
+    /// roots name — the shared world, the authority tables, the ledger, the scheduler, and this
+    /// interpreter's String positions and code places (the method cache and the operation cache
+    /// key code and runtime objects, global by B.3).
+    pub(crate) fn local_retention_before(
+        &mut self,
+        heap: &Heap,
+        process: &Process,
+        entry: &crate::primitives::PrimitiveEntry,
+        base: usize,
+        arity: usize,
+    ) -> Option<Box<Retention>> {
+        if !retention_on()
+            || entry.escape != crate::primitives::EscapeClass::Safe
+            || !heap.low_latency()
+        {
+            return None;
+        }
+        let kept = process.stack[base.saturating_sub(1)..base + arity].to_vec();
+        Some(Box::new(Retention {
+            row: entry.name,
+            kept,
+            before: self.local_holder_oops(),
+        }))
+    }
+
+    /// The retention check after the call: no holder names anew the receiver, an argument or a
+    /// plain local object (an object the call allocated in its domain); each finding a violation.
+    #[allow(clippy::boxed_local)] // boxed in `send_at`, so that its frame keeps its size
+    pub(crate) fn local_retention_after(&mut self, heap: &Heap, retention: Box<Retention>) {
+        let after = self.local_holder_oops();
+        for raw in after.difference(&retention.before) {
+            let o = Oop::from_raw(*raw);
+            if heap.is_plain_local(o) || retention.kept.contains(&o) && o.is_reference() {
+                heap.local_violation(&format!(
+                    "retention: the safe row {} left {o:?} in a Rust holder outside D.2's roots",
+                    retention.row
+                ));
+            }
+        }
+    }
+
+    /// Every oop the Rust holders outside D.2's roots name (the retention check's reading).
+    fn local_holder_oops(&mut self) -> std::collections::HashSet<u64> {
+        let mut oops = std::collections::HashSet::new();
+        let mut add = |o: &mut Oop| {
+            oops.insert(o.raw());
+        };
+        self.world.trace(Visit::Read, &mut add);
+        self.authority.trace_roots(Visit::Read, &mut add);
+        crate::actors::trace_ledger(&self.ledger, &mut add);
+        self.sched.trace_roots(Visit::Read, &mut add);
+        oops.extend(self.char_positions.keys().map(Oop::raw));
+        oops.extend(self.code_places.keys().map(Oop::raw));
+        oops
+    }
+
+    /// `Interpreter::alloc` under `--low-latency` (B.1): the local route where every condition
+    /// holds — a due local collection first (D.1) —, else the global path. A space 3 carved out
+    /// asks a global stop, which empties it, and the request tries the route once more (build
+    /// notes 1).
+    #[inline(never)]
+    pub(crate) fn alloc_low_latency(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        request: AllocRequest,
+    ) -> Result<Oop, VmError> {
+        if self.local_route(heap, process, &request) {
+            if heap.local_due() {
+                self.local_collect(heap, process, None);
+            }
+            match heap.alloc_local(request) {
+                Ok(oop) => return Ok(oop),
+                Err(LocalRefused::Full) => {
+                    {
+                        let mut roots: [&mut dyn Roots; 2] = [process, self];
+                        heap.collect(&mut roots);
+                    }
+                    if self.local_route(heap, process, &request)
+                        && let Ok(oop) = heap.alloc_local(request)
+                    {
+                        return Ok(oop);
+                    }
+                }
+                Err(LocalRefused::Global) => {}
+            }
+        }
+        self.alloc_global(heap, process, request)
+    }
+
+    /// B.1's route, every condition on the request (B.1 as WS-Y1 amended it): the domain's own
+    /// process makes it — attached on this worker, outside an open attempt (tested on the
+    /// process's attempt, never the frame: C.6's `outside_attempt` allocations go global while one
+    /// runs, the review RV-Y2's condition (b)), no Level 0 shell or chain, no structured
+    /// invocation's process (G) —, under its own tag (its home region's, or its default lease's
+    /// fresh subdivision; a frame's `Context` under the runtime tag), no lease or region selected,
+    /// outside a `Freeze` row or a native step, not a weak format, an `Ephemeron`, a Symbol, code
+    /// or a safe callable (B.3). The size cut (8 KiB) is the heap's.
+    fn local_route(&self, heap: &Heap, process: &Process, request: &AllocRequest) -> bool {
+        if request.outside_attempt
+            || process.txn.is_some()
+            || process.attempt.is_some()
+            || process.kind.is_shell()
+            || process.level0_chain_open()
+            || process.invocation.is_some()
+            || !process.authority.alloc_stack.is_empty()
+            || matches!(request.format, Format::Weak | Format::Ephemeron)
+        {
+            return false;
+        }
+        if heap.local_attached() != Some(process.pid) || heap.local_blocked() {
+            return false;
+        }
+        let class = Some(request.class);
+        if [
+            wk::SYMBOL,
+            wk::COMPILED_METHOD,
+            wk::COMPILED_BLOCK,
+            wk::SAFE_CALLABLE,
+        ]
+        .into_iter()
+        .any(|k| self.well_known_class(k) == class)
+        {
+            return false;
+        }
+        let own = match process.authority.default {
+            Some(mt_authority::DefaultLease { sub: Some(sub), .. }) => request.tag == sub.tag(),
+            Some(_) => false,
+            None => process.authority.has_home() && process.authority.home_tag() == request.tag,
+        };
+        own || (request.tag == Tag::RUNTIME
+            && request.runtime
+            && self.well_known_class(wk::CONTEXT) == class)
+    }
+
+    /// A local collection of the attached domain (D.2), `escape` making it a freeze by marking
+    /// (D.3): its roots the process, the worker's `scratch`, the interpreter's `pinned` and
+    /// `parked` (RV-Y1), read-only. Under the checking setting I1 is checked over the holders
+    /// outside those roots first.
+    pub(crate) fn local_collect(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        escape: Option<FreezeCause>,
+    ) -> LocalCollection {
+        if heap.local_config().verify {
+            self.local_check_holders(heap, process.pid, "a local collection");
+        }
+        let scratch = &self.scratch;
+        let pinned = &self.pinned;
+        let parked = &mut self.parked;
+        heap.local_collect(
+            &mut |visit: &mut dyn FnMut(Oop)| {
+                process.trace(Visit::Read, &mut |o: &mut Oop| visit(*o));
+                scratch.iter().for_each(|&o| visit(o));
+                pinned.iter().for_each(|&o| visit(o));
+                parked
+                    .iter_mut()
+                    .for_each(|p| p.trace(Visit::Read, &mut |o: &mut Oop| visit(*o)));
+            },
+            escape,
+        )
+    }
+
+    /// The primitive row `entry`'s audit column in the on twin (B.2; WS-Y1's column): `Safe`,
+    /// nothing; `EscapeArgs`, the receiver's and the `arity` arguments' closures escape (from the
+    /// process's stack at `base`); `Freeze`, the domain freezes by marking and the route
+    /// allocates global while the row runs — answered `true`, the caller closing the stretch.
+    #[inline(never)]
+    pub(crate) fn local_before_row(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        entry: &crate::primitives::PrimitiveEntry,
+        base: usize,
+        arity: usize,
+    ) -> bool {
+        match entry.escape {
+            crate::primitives::EscapeClass::Safe => false,
+            crate::primitives::EscapeClass::EscapeArgs => {
+                for &o in &process.stack[base.saturating_sub(1)..base + arity] {
+                    heap.local_escape(o);
+                }
+                false
+            }
+            crate::primitives::EscapeClass::Freeze => {
+                self.local_freeze_for(heap, process, FreezeCause::Primitive)
+            }
+        }
+    }
+
+    /// The freeze by marking before a `Freeze` row or a native step runs (B.2; D.3), and the
+    /// stretch in which the route allocates global opened: `true`, the caller closing it with
+    /// `Heap::local_unblock`. Nothing without a domain attached for `process`.
+    pub(crate) fn local_freeze_for(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        cause: FreezeCause,
+    ) -> bool {
+        if heap.local_attached() == Some(process.pid) {
+            self.local_collect(heap, process, Some(cause));
+        }
+        heap.local_block();
+        true
+    }
+
+    /// The freeze at an attempt's entry (D.3; E.5's persist + collect, parked by D192): before the
+    /// first `InAttempt` step of `process`, interpreted or compiled, however its `Process.txn` was
+    /// set (RV-Y2's condition (a)) — the survivors escape in place unless nothing was allocated
+    /// locally since the last freeze. Its domain is attached for the collection where it is
+    /// parked, and detached again.
+    #[inline(never)]
+    pub(crate) fn local_attempt_entry(&mut self, heap: &mut Heap, process: &mut Process) {
+        if process.kind.is_shell() {
+            return;
+        }
+        if heap.local_attached() == Some(process.pid) {
+            if !heap.local_quiet() {
+                self.local_collect(heap, process, Some(FreezeCause::Attempt));
+            }
+            return;
+        }
+        let other = heap.local_attached();
+        heap.local_attach(process.pid);
+        if !heap.local_quiet() {
+            self.local_collect(heap, process, Some(FreezeCause::Attempt));
+        }
+        heap.local_detach();
+        if let Some(pid) = other {
+            heap.local_attach(pid);
+        }
+    }
+
+    /// Escapes every plain local object `process`'s roots reach (C.4): a new process's first
+    /// frames and bindings, which its creator filled, and an ending process's remains — its
+    /// result, its failure, what its settlement hands on.
+    pub(crate) fn local_escape_process(heap: &Heap, process: &mut Process) {
+        if !heap.low_latency() {
+            return;
+        }
+        process.trace(Visit::Read, &mut |o: &mut Oop| heap.local_escape(*o));
+    }
+
+    /// I1 over the holders outside D.2's roots (H; the brief's item 10: no holder outside them
+    /// names a plain local object of `pid`'s domain): the shared world, the scheduler's processes
+    /// but `pid`'s own, the ledger's records and the authority tables. Each finding is counted and
+    /// reported (`SharedHeap::local_violation`).
+    pub(crate) fn local_check_holders(&mut self, heap: &Heap, pid: u64, when: &str) {
+        let mut found: Vec<(&'static str, Oop)> = Vec::new();
+        let mut check = |kind: &'static str, o: Oop| {
+            if heap.is_plain_local_of(pid, o) {
+                found.push((kind, o));
+            }
+        };
+        self.world
+            .trace(Visit::Read, &mut |o: &mut Oop| check("the world", *o));
+        self.authority.trace_roots(Visit::Read, &mut |o: &mut Oop| {
+            check("the authority tables", *o)
+        });
+        crate::actors::trace_ledger(&self.ledger, &mut |o: &mut Oop| check("the ledger", *o));
+        // The running process is no scheduler's while it runs or settles: what the scheduler holds
+        // is every other process's.
+        self.sched.trace_roots(Visit::Read, &mut |o: &mut Oop| {
+            check("the scheduler's processes", *o);
+        });
+        for (kind, o) in found {
+            heap.local_violation(&format!(
+                "at {when}: {kind} names {o:?}, a plain local object of process {pid}"
+            ));
+        }
+    }
+
+    /// Ends `process`'s domain at its settlement (C.4): its remains escape first, I1 is checked
+    /// under the checking setting, and the heap ends the domain — its L chunks to the pool, its
+    /// LX chunks global in place.
+    pub(crate) fn local_end_of(&mut self, heap: &mut Heap, process: &mut Process) {
+        if !heap.low_latency() {
+            return;
+        }
+        Self::local_escape_process(heap, process);
+        if heap.local_config().verify {
+            self.local_check_holders(heap, process.pid, "a domain's end");
+        }
+        heap.local_end(process.pid);
+    }
+}

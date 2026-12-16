@@ -1782,6 +1782,10 @@ impl SharedHeap {
         if setting == previous {
             return Ok(previous);
         }
+        // ADR-037 H (slice WS-Y3): no compaction with space 3 yet (WS-Y4's).
+        if self.low_latency() && setting != Compaction::Never {
+            return Err(SettingRefused::LowLatency);
+        }
         let live = self.live.load(Ordering::Acquire);
         let capacity = self.capacity_words();
         let tails = self.threshold_words().saturating_sub(capacity);

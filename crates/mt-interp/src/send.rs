@@ -1019,12 +1019,31 @@ impl Interpreter {
                 } else {
                     (false, 0)
                 };
+                // ADR-037 B.2 (slice WS-Y3): the on twin routes the row by its audit column — an
+                // `EscapeArgs` row's receiver and arguments escape, a `Freeze` row freezes the
+                // domain and allocates global while it runs; compiled away in every other mode.
+                let blocked =
+                    M::LOW_LATENCY && self.local_before_row(heap, process, entry, base, arity);
+                // The retention check of the safe rows (merge gate 3), `MANYTALK_LOCAL_RETAIN=1`.
+                let retained = if M::LOW_LATENCY {
+                    self.local_retention_before(heap, process, entry, base, arity)
+                } else {
+                    None
+                };
                 // ADR-029 A.3 (`level0-bound`): the timed run's flag around the function.
                 #[cfg(feature = "level0-bound")]
                 crate::level0_bound::prim_begin();
                 let result = fun(self, heap, process, &call);
                 #[cfg(feature = "level0-bound")]
                 crate::level0_bound::prim_end();
+                if M::LOW_LATENCY && blocked {
+                    heap.local_unblock();
+                }
+                if M::LOW_LATENCY
+                    && let Some(retained) = retained
+                {
+                    self.local_retention_after(heap, retained);
+                }
                 let method = self.scratch[mark];
                 // ADR-028 B.5 (slice WS-L2.1): a barrier of the chain met inside the function —
                 // a refusal meant for a transaction, a conflict, a retry, noted by the faults'

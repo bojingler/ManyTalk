@@ -979,7 +979,7 @@ fn the_low_latency_emission_tests_every_reference_store() {
     let mut tested = 0;
     let mut check = |info: &MethodInfo<'_>, stress: bool| {
         let arm = |local: bool, mode: CodeMode| {
-            compile::compile_as(info, stress, exit, helper, helpers, 0, mode, local)
+            compile::compile_as(info, stress, exit, helper, helpers, 0, mode, local, local)
         };
         let (Ok(off), Ok(on), Ok(attempt)) = (
             arm(false, CodeMode::Plain),

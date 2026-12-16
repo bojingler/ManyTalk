@@ -874,6 +874,26 @@ pub fn collect_garbage(
     ret(small(heap.collections() as i64))
 }
 
+/// `RuntimeDiagnostics class >> collectLocalGarbage` (ADR-037 D, E.3; the administrator's decision
+/// D193 (3); slice WS-Y3): a local collection of the sender's allocation domain alone — its own
+/// process waits, no other — under `--low-latency`, where the process runs the on twin with its
+/// domain attached (the class-side selector beside `collectGarbage`, D6); nothing otherwise.
+/// Answers the local collections the heap ran so far. Safe in ADR-037 B.2's audit: it stores
+/// nothing and keeps nothing, so that no freeze comes before it.
+pub fn collect_local_garbage(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    if heap.low_latency() && heap.local_attached() == Some(process.pid) {
+        interp.local_collect(heap, process, None);
+    }
+    ret(small(
+        i64::try_from(heap.local_counters().collections).unwrap_or(i64::MAX),
+    ))
+}
+
 /// `RuntimeDiagnostics class >> collectGarbageCompacting` (ADR-034 B.4; slice WS-RC2): a full
 /// collection led by the calling worker that compacts the heap in place whatever the setting of
 /// `--gc-compact`, but under `never`, where it copies, so that code calling it runs on every build

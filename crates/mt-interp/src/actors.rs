@@ -1158,6 +1158,8 @@ impl Interpreter {
             parent: None,
             actor: None,
         };
+        // ADR-037 C.4, G (slice WS-Y3): the message enters the ledger, Rust memory.
+        heap.local_escape(message);
         match ledger.accept_message(
             aid,
             &mut reservation,
@@ -1519,6 +1521,10 @@ pub fn prim_spawn(
     let spec = call.arg(process, 1);
     let name = spec_field(interp, heap, spec, actor_spec::NAME);
     let reporter = spec_field(interp, heap, spec, actor_spec::REPORTER);
+    // ADR-037 C.4, G (slice WS-Y3): the record's oops enter the ledger.
+    for o in [reference, name, class, reporter, offered] {
+        heap.local_escape(o);
+    }
     // Acceptance: the actor, its home region, its init message.
     let aid = ledger.accept_actor(
         actor_reservation,
@@ -1562,6 +1568,8 @@ pub fn prim_spawn(
         parent: None,
         actor: None,
     };
+    // ADR-037 C.4, G (slice WS-Y3): the init message enters the ledger.
+    heap.local_escape(message);
     let queued = match ledger.accept_message(
         aid,
         &mut reservation,
@@ -2112,6 +2120,8 @@ impl Interpreter {
         let task = binding.task.map_or(Oop::NULL, |slot| self.scratch[slot]);
         init.handle = handle;
         let ledger = Arc::clone(&self.ledger);
+        // ADR-037 C.4, G (slice WS-Y3): the message enters the ledger.
+        heap.local_escape(message);
         ledger.accept_message_with(aid, reservation, init, message, kind, sender, |idx| {
             // Layouts were checked when the handles were made: a failure here is a broken
             // image, and the record still settles through `init.handle`.
@@ -2380,6 +2390,8 @@ pub fn prim_declare_environment(
         return Ok(PrimResult::Fail);
     }
     let environment = call.arg(process, 0);
+    // ADR-037 C.4, G (slice WS-Y3): the declared environment goes into the actor's record.
+    heap.local_escape(environment);
     if !environment.is_reference()
         || heap.format(environment) != mt_core::Format::Pointers
         || !heap.len(environment).is_multiple_of(2)

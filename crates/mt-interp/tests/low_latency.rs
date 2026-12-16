@@ -170,7 +170,9 @@ fn probe() -> i64 {
     (raw >> 1) as i64
 }
 
-/// The doits, each with the stores of the probe it makes: the bytecodes' own stores — a block's
+/// The doits, each with the stores of the probe it makes — into holders a collection of the heap
+/// made global first (since slice WS-Y3 a holder of the process's own local space takes the store
+/// inline, C.3 (ii)): the bytecodes' own stores — a block's
 /// into its outer context (`StoreOuterTemporary`), a method's into its materialised context
 /// (`StoreTemporary`): the on twin's form, compiled code's predicate —, the primitives' stores
 /// (`at:put:`, `instVarAt:put:`: the switch tested), and the stores of references, which pass
@@ -180,26 +182,29 @@ fn doits() -> Vec<(String, u64)> {
     vec![
         (
             format!(
-                "| var t b | t := 0. b := [ t := {k} ]. 1 to: 200 do: [ :i | b value ]. t = {k}"
+                "| var t b | t := 0. b := [ t := {k} ]. RuntimeDiagnostics collectGarbage. \
+                 1 to: 200 do: [ :i | b value ]. t = {k}"
             ),
             200,
         ),
         (
             format!(
-                "| var t b | t := 0. b := [ t ]. 1 to: 180 do: [ :i | t := {k} ]. b value = {k}"
+                "| var t b | t := 0. b := [ t ]. RuntimeDiagnostics collectGarbage. \
+                 1 to: 180 do: [ :i | t := {k} ]. b value = {k}"
             ),
             180,
         ),
         (
             format!(
-                "| a | a := Array new: 1. 1 to: 150 do: [ :i | a at: 1 put: {k} ]. a first = {k}"
+                "| a | a := Array new: 1. RuntimeDiagnostics collectGarbage. \
+                 1 to: 150 do: [ :i | a at: 1 put: {k} ]. a first = {k}"
             ),
             150,
         ),
         (
             format!(
-                "| m | m := Message basicNew. 1 to: 120 do: [ :i | m instVarAt: 1 put: {k} ]. \
-                 (m instVarAt: 1) = {k}"
+                "| m | m := Message basicNew. RuntimeDiagnostics collectGarbage. \
+                 1 to: 120 do: [ :i | m instVarAt: 1 put: {k} ]. (m instVarAt: 1) = {k}"
             ),
             120,
         ),
@@ -245,11 +250,16 @@ fn every_executor_tests_the_stores_as_the_switch_says() {
                     "true"
                 };
                 assert_eq!(answer, want, "{name}, --low-latency {low_latency}: {doit}");
-                let expected = if low_latency { stores } else { 0 };
-                assert_eq!(
-                    entries, expected,
-                    "{name}, --low-latency {low_latency}: the out-of-line path's entries: {doit}"
-                );
+                // Since slice WS-Y3 the out-of-line path also takes the escapes of the doit's
+                // local objects (a few, its answer's among them): at least the probe's stores.
+                if low_latency {
+                    assert!(
+                        entries >= stores && entries <= stores + 16,
+                        "{name}: the out-of-line path's entries {entries}, {stores} stores: {doit}"
+                    );
+                } else {
+                    assert_eq!(entries, 0, "{name}, the switch off: {doit}");
+                }
             }
         }
     }
@@ -266,8 +276,10 @@ fn compiled_stores_miss_to_the_on_twin() {
         return;
     }
     let k = probe();
-    let doit =
-        format!("| var t b | t := 0. b := [ t := {k} ]. 1 to: 200 do: [ :i | b value ]. t = {k}");
+    let doit = format!(
+        "| var t b | t := 0. b := [ t := {k} ]. RuntimeDiagnostics collectGarbage. \
+         1 to: 200 do: [ :i | b value ]. t = {k}"
+    );
     mt_interp::jit::collect_stats(true);
     let mut misses = Vec::new();
     for low_latency in [false, true] {
@@ -275,7 +287,11 @@ fn compiled_stores_miss_to_the_on_twin() {
         let mut session = open(Mode::Parallel { workers: 1 }, JIT_ON, low_latency);
         let (answer, entries) = session.eval(&doit);
         assert_eq!(answer, "true");
-        assert_eq!(entries, if low_latency { 200 } else { 0 });
+        if low_latency {
+            assert!((200..=216).contains(&entries), "{entries}");
+        } else {
+            assert_eq!(entries, 0);
+        }
         let t = mt_interp::jit::take_totals();
         assert!(t.entries > 0, "compiled code ran: {t:?}");
         misses.push(t.exits[mt_jit::EXIT_STEP_MISS as usize]);

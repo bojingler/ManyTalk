@@ -75,6 +75,9 @@ pub(crate) const BODY: u32 = (mt_heap::HEADER_WORDS * 8) as u32;
 /// `SPACES_IN_SPAN`.
 pub(crate) const SPACE_SHIFT: u32 = mt_heap::SPACE_SHIFT;
 pub(crate) const SPACES_IN_SPAN: u32 = (mt_heap::LOCATE_SPAN >> mt_heap::SPACE_SHIFT) as u32;
+/// The spaces code compiled under `--low-latency` locates (ADR-037 A.4; slice WS-Y3): space 3's
+/// local objects too.
+pub(crate) const SPACES_IN_HEAP: u32 = (mt_heap::HEAP_SPAN >> mt_heap::SPACE_SHIFT) as u32;
 /// A word's byte offset within its space.
 pub(crate) const OFFSET_MASK: u64 = mt_heap::SPACE_STRIDE - 1;
 /// H0's format kind, class index and SIZE fields, from `mt-core`'s constants (the integrator's
@@ -456,6 +459,10 @@ struct Cx {
     /// Whether every reference store tests ADR-037 C.3's predicate (`--low-latency`, `Plain`
     /// code alone; slice WS-Y2).
     local: bool,
+    /// Code compiled under `--low-latency`, in either mode (ADR-037 A.4; slice WS-Y3): `locate`
+    /// admits space 3's local objects — escaped and frozen ones stay there, global in place, so
+    /// that `InAttempt` code reads them too.
+    heap_span: bool,
     /// The reference stores compiled with the predicate ([`Output::local_stores`]).
     local_stores: u32,
     pending: u32,
@@ -559,7 +566,16 @@ impl Cx {
         a.ldr(t1, CTX, ctx!(space_base));
         a.sub(out, oop, t1);
         a.lsr_imm(t1, out, SPACE_SHIFT);
-        a.cmp_imm(t1, SPACES_IN_SPAN);
+        // ADR-037 A.4 (slice WS-Y3): code compiled under `--low-latency` locates space 3's local
+        // objects too; without it the span is the one before the switch, byte for byte.
+        a.cmp_imm(
+            t1,
+            if self.heap_span {
+                SPACES_IN_HEAP
+            } else {
+                SPACES_IN_SPAN
+            },
+        );
         a.b_cond(Cond::Hs, fatal);
         a.and_imm(out, out, OFFSET_MASK);
         a.add_lsl(t2, CTX, t1, 4);
@@ -734,7 +750,7 @@ impl Cx {
     /// byte for byte (the test `the_off_emission_is_the_emitters_before_the_switch`).
     fn emit_ref_store(&mut self, value: R, object: R, offset: u32, miss: Label) {
         if self.local && !mt_heap::STORE_SITE_OBSERVED {
-            self.local_predicate(value, miss);
+            self.local_predicate(value, object, miss);
             self.local_stores += 1;
         }
         self.emit_immediate_store(value, object, offset, miss);
@@ -751,16 +767,37 @@ impl Cx {
         }
     }
 
-    /// ADR-037 C.3's predicate (i) before a store of `value` (slice WS-Y2): its bits minus space
-    /// 3's base, shifted by `SPACE_SHIFT`, zero only inside space 3's stride — then to `slow`. An
-    /// immediate whose bits fall there takes `slow` too, where the interpreter's out-of-line path
-    /// tests `is_reference` first. Four instructions; clobbers `x2`.
-    fn local_predicate(&mut self, value: R, slow: Label) {
+    /// ADR-037 C.3's predicate before a store of `value` into the object whose H0 lies at the
+    /// address `object` (slices WS-Y2, WS-Y3): **(i)** its bits minus space 3's base, shifted by
+    /// `SPACE_SHIFT`, non-zero outside space 3's stride — the store, four instructions; inside it
+    /// **(ii)**: the holder's H0 address within space 3's words, below its allocated top, and its
+    /// granule's owner entry the running domain's (an L chunk of this domain) — the store; else
+    /// `slow`, where the interpreter's on twin executes the instruction and its store takes the
+    /// out-of-line path (an immediate whose bits fall in the stride included, which that path
+    /// tests first). Clobbers `x2`, `x16` and `x17`.
+    fn local_predicate(&mut self, value: R, object: R, slow: Label) {
+        let store = self.a.label();
         let a = &mut self.a;
         a.ldr(R(2), CTX, ctx!(local_base));
         a.sub(R(2), value, R(2));
         a.lsr_imm(R(2), R(2), SPACE_SHIFT);
-        a.cbz(R(2), slow);
+        a.cbnz(R(2), store);
+        // (ii): the holder's word offset in space 3's words, below its top.
+        a.ldr(R(2), CTX, ctx!(spaces) + 3 * 16);
+        a.sub(R(2), object, R(2));
+        a.ldr(T16, CTX, ctx!(spaces) + 3 * 16 + 8);
+        a.ldr(T16, T16, 0);
+        a.lsl_imm(T16, T16, 3);
+        a.cmp(R(2), T16);
+        a.b_cond(Cond::Hs, slow);
+        a.lsr_imm(R(2), R(2), 3 + mt_heap::GRANULE_SHIFT);
+        a.ldr(T16, CTX, ctx!(local_owner));
+        a.add_lsl(T16, T16, R(2), 3);
+        a.ldr(T16, T16, 0);
+        a.ldr(T17, CTX, ctx!(running_domain));
+        a.cmp(T16, T17);
+        a.b_cond(Cond::Ne, slow);
+        a.bind(store);
     }
 
     /// The literal `n` of the frame's method into `x0` (`n` below the method's literals, checked
@@ -1529,7 +1566,7 @@ pub(crate) fn compile(
     sites: u32,
     mode: CodeMode,
 ) -> Result<Output, CompileError> {
-    compile_as(info, stress, exit, helper, helpers, sites, mode, false)
+    compile_as(info, stress, exit, helper, helpers, sites, mode, false, false)
 }
 
 /// [`compile`] with ADR-037 C.3's predicate before every reference store when `local` (slice
@@ -1545,6 +1582,7 @@ pub(crate) fn compile_as(
     sites: u32,
     mode: CodeMode,
     local: bool,
+    heap_span: bool,
 ) -> Result<Output, CompileError> {
     use Instruction as I;
     debug_assert!(bitmask_imm(OFFSET_MASK).is_some());
@@ -1560,6 +1598,7 @@ pub(crate) fn compile_as(
         stress,
         mode,
         local,
+        heap_span,
         local_stores: 0,
         pending: 0,
         reserve: max_depth + 1,
@@ -2074,6 +2113,7 @@ mod tests {
             stress: false,
             mode: CodeMode::Plain,
             local: false,
+            heap_span: false,
             local_stores: 0,
             pending: 0,
             reserve: 1,

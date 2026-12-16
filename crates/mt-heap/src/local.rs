@@ -249,6 +249,19 @@ impl FreezeCause {
         FreezeCause::Reflection,
     ];
 
+    /// The cause's counter's name (`freeze_bound`, …).
+    pub const fn counter(self) -> &'static str {
+        match self {
+            FreezeCause::Bound => "freeze_bound",
+            FreezeCause::Footprint => "freeze_footprint",
+            FreezeCause::Attempt => "freeze_attempt",
+            FreezeCause::Primitive => "freeze_primitive",
+            FreezeCause::Native => "freeze_native",
+            FreezeCause::Overflow => "freeze_overflow",
+            FreezeCause::Reflection => "freeze_reflection",
+        }
+    }
+
     /// The cause's name in the counters (`RuntimeDiagnostics localSpace`).
     pub const fn name(self) -> &'static str {
         match self {
@@ -418,6 +431,121 @@ pub struct LocalCounters {
     pub carved_words: u64,
 }
 
+/// Every dropped heap's counters, summed: what `MANYTALK_LOCAL_REPORT` reports as the command
+/// returns ([`report_from_env`]).
+static TOTALS: std::sync::LazyLock<Mutex<LocalCounters>> =
+    std::sync::LazyLock::new(|| Mutex::new(LocalCounters::default()));
+
+impl Drop for LocalSpace {
+    fn drop(&mut self) {
+        let mine = self.stats.snapshot();
+        if mine.objects == 0 && mine.walks == 0 && mine.stops == 0 {
+            return;
+        }
+        let mut totals = lock(&TOTALS);
+        totals.engaged = true;
+        totals.budget_words = self.config.budget_words as u64;
+        totals.add(&mine);
+    }
+}
+
+impl LocalCounters {
+    /// Adds `other`'s counts (the maxima as maxima).
+    fn add(&mut self, other: &LocalCounters) {
+        self.objects += other.objects;
+        self.words += other.words;
+        self.collections += other.collections;
+        self.collection_ns += other.collection_ns;
+        self.max_collection_ns = self.max_collection_ns.max(other.max_collection_ns);
+        self.marked_words += other.marked_words;
+        self.walks += other.walks;
+        self.escaped_objects += other.escaped_objects;
+        self.escaped_words += other.escaped_words;
+        self.largest_walk = self.largest_walk.max(other.largest_walk);
+        self.crossings += other.crossings;
+        for (mine, theirs) in self.freezes.iter_mut().zip(other.freezes) {
+            *mine += theirs;
+        }
+        self.frozen_words += other.frozen_words;
+        self.chunks_carved += other.chunks_carved;
+        self.chunk_words_carved += other.chunk_words_carved;
+        self.chunks_reused += other.chunks_reused;
+        self.domains += other.domains;
+        self.domains_ended += other.domains_ended;
+        self.stops += other.stops;
+        self.stop_chunk_words += other.stop_chunk_words;
+        self.space_full += other.space_full;
+        self.foreign += other.foreign;
+        self.violations += other.violations;
+    }
+
+    /// The counters as `key=value` words, in a fixed order (`MANYTALK_LOCAL_REPORT`'s line,
+    /// `RuntimeDiagnostics localSpace`'s keys).
+    pub fn pairs(&self) -> Vec<(&'static str, u64)> {
+        let mut pairs = vec![
+            ("budget_words", self.budget_words),
+            ("objects", self.objects),
+            ("words", self.words),
+            ("collections", self.collections),
+            ("collection_ns", self.collection_ns),
+            ("max_collection_ns", self.max_collection_ns),
+            ("marked_words", self.marked_words),
+            ("walks", self.walks),
+            ("escaped_objects", self.escaped_objects),
+            ("escaped_words", self.escaped_words),
+            ("largest_walk", self.largest_walk),
+            ("crossings", self.crossings),
+        ];
+        for cause in FreezeCause::ALL {
+            pairs.push((cause.counter(), self.freezes[cause as usize]));
+        }
+        pairs.extend([
+            ("frozen_words", self.frozen_words),
+            ("chunks_carved", self.chunks_carved),
+            ("chunk_words_carved", self.chunk_words_carved),
+            ("chunks_reused", self.chunks_reused),
+            ("domains", self.domains),
+            ("domains_ended", self.domains_ended),
+            ("stops", self.stops),
+            ("stop_chunk_words", self.stop_chunk_words),
+            ("space_full", self.space_full),
+            ("foreign", self.foreign),
+            ("violations", self.violations),
+            ("carved_words", self.carved_words),
+        ]);
+        pairs
+    }
+}
+
+/// `MANYTALK_LOCAL_REPORT` (ADR-037; slice WS-Y3): when the variable names a file (or `1` or
+/// `stderr`), the local space's counters of every heap the command dropped, summed, as one line
+/// `local: <label>: key=value …` as the command returns; nothing when it is unset or no heap
+/// engaged the space.
+pub fn report_from_env(label: &str) {
+    use std::io::Write as _;
+    let Some(target) = std::env::var_os("MANYTALK_LOCAL_REPORT") else {
+        return;
+    };
+    let totals = lock(&TOTALS).clone();
+    let mut text = format!("local: {label}:");
+    for (key, value) in totals.pairs() {
+        text.push_str(&format!(" {key}={value}"));
+    }
+    text.push('\n');
+    let target = target.to_string_lossy();
+    if target == "1" || target == "stderr" {
+        eprint!("{text}");
+    } else if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(target.as_ref())
+    {
+        let _ = file.write_all(text.as_bytes());
+    } else {
+        eprintln!("local: cannot append to {target}");
+    }
+}
+
 impl LocalStats {
     fn add(cell: &AtomicU64, n: u64) {
         cell.fetch_add(n, Ordering::Relaxed);
@@ -491,6 +619,10 @@ pub(crate) struct LocalSpace {
     ids: Mutex<Ids>,
     /// The global stops that took the space: a domain's record and a worker's frame belong to one.
     epoch: AtomicU64,
+    /// Every recycling of space 3's words so far — a local collection's holes, a domain's chunks
+    /// pooled, a stop — so that a cache keyed by an address compares it at lookup (the worker's
+    /// String positions, WS-K54; the brief's item 9).
+    recycles: AtomicU64,
     pub(crate) stats: LocalStats,
 }
 
@@ -528,6 +660,7 @@ impl LocalSpace {
                 ..Ids::default()
             }),
             epoch: AtomicU64::new(0),
+            recycles: AtomicU64::new(0),
             stats: LocalStats::default(),
         })
     }
@@ -695,6 +828,8 @@ impl Dom {
 struct Slot {
     serial: Cell<u64>,
     attached: Cell<bool>,
+    /// Inside a `Freeze` row or a native step (B.2): the route allocates global while it runs.
+    blocked: Cell<u32>,
     top: Cell<usize>,
     end: Cell<usize>,
     since: Cell<usize>,
@@ -707,6 +842,7 @@ thread_local! {
         Slot {
             serial: Cell::new(0),
             attached: Cell::new(false),
+            blocked: Cell::new(0),
             top: Cell::new(0),
             end: Cell::new(0),
             since: Cell::new(0),
@@ -778,6 +914,13 @@ impl SharedHeap {
         &self.spaces[LOCAL_SPACE]
     }
 
+    /// The owner table's first word's address, which compiled code's predicate (ii) reads (C.3;
+    /// `JitView::local_owner`).
+    pub(crate) fn local_owner_address(&self) -> usize {
+        let words: &[std::sync::atomic::AtomicU64] = &self.local.owner.words;
+        words.as_ptr() as usize
+    }
+
     /// Space 3, for the copy that takes it (E.3 (a)).
     #[inline]
     pub(crate) fn local_space(&self) -> &Space {
@@ -788,6 +931,13 @@ impl SharedHeap {
     /// store of `value` into `holder` by a worker running `domain`, before the physical store.
     #[inline(always)]
     pub(crate) fn local_half<F: StoreForm>(&self, holder: Oop, value: Oop, domain: DomainId) {
+        // RV-Y2's condition (d) (slice WS-Y3; the test build `heap-verify` alone): with the switch
+        // on, an `Unengaged` store — `InAttempt`'s, the other modes' without a twin, C.5's omitted
+        // ones — never stores a plain local object, which no attempt's process holds (D.3).
+        #[cfg(feature = "heap-verify")]
+        if matches!(F::LOCAL, LocalForm::Off) && self.config.low_latency {
+            self.verify_unengaged(holder, value);
+        }
         let engaged = match F::LOCAL {
             LocalForm::Off => false,
             LocalForm::On => true,
@@ -804,6 +954,21 @@ impl SharedHeap {
                 return;
             }
             self.local_store_slow(holder, value, domain);
+        }
+    }
+
+    /// RV-Y2's condition (d) (the test build `heap-verify`): an `Unengaged` store's value with the
+    /// switch on is no plain local object; a fault otherwise.
+    #[cfg(feature = "heap-verify")]
+    #[cold]
+    #[inline(never)]
+    fn verify_unengaged(&self, holder: Oop, value: Oop) {
+        if self.is_plain_local(value) {
+            mt_core::no_alloc::disarm();
+            panic!(
+                "heap-verify (ADR-037 F.3, RV-Y2's condition (d)): an Unengaged store of the plain \
+                 local object {value:?} into {holder:?} with --low-latency on"
+            );
         }
     }
 
@@ -1076,6 +1241,7 @@ impl SharedHeap {
         space.reset();
         lock(&local.pool).free.clear();
         local.epoch.fetch_add(1, Ordering::AcqRel);
+        local.recycles.fetch_add(1, Ordering::Release);
         LocalStats::add(&local.stats.stops, 1);
         LocalStats::add(&local.stats.stop_chunk_words, top as u64);
     }
@@ -1087,6 +1253,16 @@ impl SharedHeap {
         counters.budget_words = self.local.config.budget_words as u64;
         counters.carved_words = self.space3().top() as u64;
         counters
+    }
+
+    /// The recycling count of space 3 that a cache keyed by `oop`'s address must compare at
+    /// lookup: `Some` for a reference into space 3, whose words a local collection or a domain's
+    /// end may hand to another object, `None` for every other (only a global stop moves those,
+    /// and a stop empties every such cache with the interpreter's trace).
+    #[inline]
+    pub fn local_recycles_for(&self, oop: Oop) -> Option<u64> {
+        (self.config.low_latency && oop.is_reference() && self.in_local_space(oop))
+            .then(|| self.local.recycles.load(Ordering::Acquire))
     }
 
     /// The local space's settings (`HeapConfig::local` as the heap took it).
@@ -1164,6 +1340,7 @@ impl SharedHeap {
             }
             self.local_debit(frozen.saturating_sub(dom.escaped_words));
             if !free.is_empty() {
+                local.recycles.fetch_add(1, Ordering::Release);
                 lock(&local.pool).free.extend(free);
             }
         }
@@ -1300,6 +1477,22 @@ impl Heap {
         if let Some(dom) = dom {
             lock(self.shared.local.shard(dom.pid)).insert(dom.pid, dom);
         }
+    }
+
+    /// Opens a stretch in which the route allocates global (B.2: a `Freeze` row or a native step
+    /// runs); [`local_unblock`](Self::local_unblock) closes it. Nested stretches count.
+    pub fn local_block(&self) {
+        SLOT.with(|slot| slot.blocked.set(slot.blocked.get() + 1));
+    }
+
+    /// Closes a stretch [`local_block`](Self::local_block) opened.
+    pub fn local_unblock(&self) {
+        SLOT.with(|slot| slot.blocked.set(slot.blocked.get().saturating_sub(1)));
+    }
+
+    /// Whether a stretch of [`local_block`](Self::local_block) is open on this worker.
+    pub fn local_blocked(&self) -> bool {
+        SLOT.with(|slot| slot.blocked.get() != 0)
     }
 
     /// The process whose domain this worker runs, if any.
@@ -1712,6 +1905,31 @@ impl SharedHeap {
             kept.push((s, e));
             holes_from_bits(s, e, &used, &mut holes);
         }
+        // I1's second clause (C.1), under the checking setting: an escaped object's referents are
+        // escaped or global — no slot of one names a plain object of the domain.
+        if local.config.verify {
+            for &(w, n) in &dom.escaped_ranges {
+                let mut at = w;
+                while at < w + n {
+                    let Some(shape) = space.shape_at(at) else {
+                        break;
+                    };
+                    if shape.format.holds_oops() {
+                        for k in 0..shape.len {
+                            let s = Oop::from_raw(space.load(at + shape.body_offset + k));
+                            if self.plain_local_domain(s) == Some(id) {
+                                self.local_violation(&format!(
+                                    "the escaped object at word {at} of domain {id} (pid {}) \
+                                     names the plain local object {s:?} in its slot {k}",
+                                    dom.pid
+                                ));
+                            }
+                        }
+                    }
+                    at += shape.total_words();
+                }
+            }
+        }
         // The hole check (K.2; build notes 2), independent of the line map's code: no word of a
         // survivor, an escaped object or a pin lies in a hole the collection hands out.
         if local.config.verify {
@@ -1731,6 +1949,9 @@ impl SharedHeap {
                 }
             }
         }
+        // Every cache keyed by an address learns of it at its next lookup (the item 9 of the
+        // brief: a String's positions).
+        local.recycles.fetch_add(1, Ordering::Release);
         // The holes opened (D.2 3.: a filler header each, so that the space stays parsable) or
         // poisoned whole (ADR-030 L.3).
         for &(s, e) in &holes {

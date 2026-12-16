@@ -959,6 +959,17 @@ fn parse_runtime_flag(
         "--low-latency" => {
             runtime.low_latency = true;
             refuse_low_latency_with_level0(runtime)?;
+            refuse_low_latency_with_compaction(runtime)?;
+        }
+        // ADR-037 A.2 (the administrator's decision D193 (1); slice WS-Y3): the local space's
+        // budget, spelled as the collector's switches; `MANYTALK_GC_LOCAL_BUDGET` when it is
+        // absent. Read only under `--low-latency`.
+        "--gc-local-budget" => {
+            runtime.gc_local_budget = Some(crate::session::parse_gc_local_budget(&value(
+                args,
+                i,
+                "--gc-local-budget",
+            )?)?);
         }
         // ADR-027 B.2, D62: the session's heap on zeroed semispaces, the Windows build's option
         // alone (D69 question 3 (a)). Handed to the image's load (`Session::open_with`).
@@ -1004,6 +1015,7 @@ fn parse_runtime_flag(
                 i,
                 "--gc-compact",
             )?)?);
+            refuse_low_latency_with_compaction(runtime)?;
         }
         // ADR-033 stage C, H.3 (slice WS-FC1): whether the load forms the frozen code region,
         // handed to the image's load (`RuntimeOptions::heap_config`); `MANYTALK_GC_FROZEN_CODE`
@@ -1056,6 +1068,20 @@ fn refuse_low_latency_with_level0(runtime: &RuntimeOptions) -> Result<(), String
         return Err(
             "`--low-latency` and `--level0` exclude each other: Level 0 with the process-local \
              young space is not built (ADR-037 F.3, J.6)"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// `--low-latency` with `--gc-compact always`, in either order, is a usage error (ADR-037 H; slice
+/// WS-Y3): under the switch every collection copies, taking space 3, until compaction with the
+/// local space is built (WS-Y4).
+fn refuse_low_latency_with_compaction(runtime: &RuntimeOptions) -> Result<(), String> {
+    if runtime.low_latency && runtime.gc_compact == Some(mt_heap::Compaction::Always) {
+        return Err(
+            "`--low-latency` and `--gc-compact always` exclude each other: under the switch every \
+             collection copies, taking the process-local young space (ADR-037 E.3 (a), H)"
                 .to_string(),
         );
     }

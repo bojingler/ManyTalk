@@ -289,6 +289,19 @@ impl Interpreter {
         index: usize,
         kind: NativeKind,
     ) -> Step {
+        // ADR-037 B.2 (slice WS-Y3; WS-Y1's audit): in the on twin a native frame's step is a
+        // `Freeze` row's, but `BuildDictionary`'s, which the audit read with its row — the domain
+        // frozen by marking first and the route global while the step runs. Compiled away in every
+        // other mode.
+        if M::LOW_LATENCY
+            && !matches!(kind, NativeKind::BuildDictionary { .. })
+            && !heap.local_blocked()
+        {
+            self.local_freeze_for(heap, process, mt_heap::FreezeCause::Native);
+            let step = self.step_native::<M>(heap, process, index, kind);
+            heap.local_unblock();
+            return step;
+        }
         // The measuring build `interp-stats` (slice WS-J0A): a native frame's step.
         #[cfg(feature = "interp-stats")]
         crate::interp_stats::count(crate::interp_stats::Counter::NativeSteps);

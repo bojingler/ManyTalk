@@ -189,6 +189,8 @@ pub mod level0_stats;
 pub mod level0_trace;
 pub use level0::Level0Form;
 pub mod local_grants;
+// ADR-037 (slice WS-Y3): the process-local young space's route, freezes, escapes and checks.
+mod local_route;
 pub mod placeholders;
 mod plans;
 pub mod primitives;
@@ -1908,6 +1910,12 @@ impl Interpreter {
     /// run, to the first poll past it, and leaves 0 then (B.3). Out of line, as `run_speculative`
     /// is, so that `run_for`'s loop keeps its layout (the review's note 9). A step whose
     /// `Process.txn` a test set without a record runs interpreted.
+    ///
+    /// Since slice WS-Y3 (ADR-037 D.3; RV-Y2's condition (a)), under `--low-latency` the process's
+    /// domain freezes first unless nothing was allocated locally since its last freeze, so that
+    /// no plain local object of the running domain exists while `InAttempt` runs — whichever way
+    /// `Process.txn` was set: `atomic:`'s boundary, a nested label, a retry, a family member's
+    /// activation, and a caller that clamps the attempt's budget.
     #[inline(never)]
     pub(crate) fn run_in_attempt(
         &mut self,
@@ -1915,6 +1923,9 @@ impl Interpreter {
         process: &mut Process,
         left: &mut u32,
     ) -> Step {
+        if heap.low_latency() {
+            self.local_attempt_entry(heap, process);
+        }
         if self.world.jit() && !self.world.level0() && process.attempt.is_some() {
             return self.run_jit::<transactions::InAttempt>(heap, process, left);
         }
@@ -1928,14 +1939,33 @@ impl Interpreter {
     /// else interpreted. Out of line, as `run_speculative` is, so that `run_for`'s `Plain` arms
     /// keep their code. Under the reference executor too (D195 (2)): `run_jit` runs interpreted
     /// there (B.8).
+    ///
+    /// Since slice WS-Y3 (ADR-037 H, C.3) the quantum attaches the process's allocation domain to
+    /// the worker — its record, its bump frame, the running domain — and detaches it at its end;
+    /// where the quantum ends with the process inside an attempt (an `atomic:` begun in it,
+    /// interpreted or compiled), the domain freezes first (D.3; RV-Y2's condition (a)).
     #[inline(never)]
     fn run_low_latency(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
         LOW_LATENCY_QUANTA.fetch_add(1, Ordering::Relaxed);
-        if self.world.jit() {
+        let outer = heap.local_attached();
+        if outer != Some(process.pid) {
+            heap.local_attach(process.pid);
+        }
+        let step = if self.world.jit() {
             self.run_jit::<transactions::PlainLowLatency>(heap, process, left)
         } else {
             self.run_mode::<transactions::PlainLowLatency>(heap, process, left)
+        };
+        if process.txn.is_some() && !heap.local_quiet() {
+            self.local_collect(heap, process, Some(mt_heap::FreezeCause::Attempt));
         }
+        if outer != Some(process.pid) {
+            heap.local_detach();
+            if let Some(pid) = outer {
+                heap.local_attach(pid);
+            }
+        }
+        step
     }
 
     /// The steps of a speculative attempt's shell (ADR-022 C.4; [`transactions::Speculative`]),
@@ -2023,6 +2053,10 @@ impl Interpreter {
         let step = if process.kind.is_shell() {
             exec::step::<transactions::Speculative>(self, heap, process)
         } else if process.txn.is_some() {
+            // ADR-037 D.3 (slice WS-Y3): the freeze at an attempt's entry, as `run_in_attempt`'s.
+            if heap.low_latency() {
+                self.local_attempt_entry(heap, process);
+            }
             exec::step::<transactions::InAttempt>(self, heap, process)
         } else if self.world.level0() {
             // ADR-037 F.3 (WS-Y2's review, carried by slice WS-Y3): Level 0's modes have no on
@@ -2056,7 +2090,26 @@ impl Interpreter {
     /// (ADR-018 C.6, A9.3; `allocation::alloc_under_lease`); an object the runtime creates for the
     /// execution ([`mt_heap::AllocRequest::for_runtime`]) is never charged, and every other
     /// allocation costs one more comparison.
+    ///
+    /// Under `--low-latency` (ADR-037 B.1; slice WS-Y3) one test of the heap's switch sends the
+    /// request to the local route out of line (`local_route`), which places it in the attached
+    /// domain's local space where every condition of the route holds, and here otherwise.
     pub fn alloc(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        request: mt_heap::AllocRequest,
+    ) -> Result<Oop, VmError> {
+        if heap.low_latency() {
+            return self.alloc_low_latency(heap, process, request);
+        }
+        self.alloc_global(heap, process, request)
+    }
+
+    /// [`alloc`](Self::alloc)'s global path: the heap's chunks, a lease's quota where the request
+    /// is the program's under one.
+    #[inline]
+    pub(crate) fn alloc_global(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -2330,6 +2383,8 @@ impl Interpreter {
 
     /// Records the logical element count of `oop` after a shrink.
     pub fn set_logical_len(&mut self, oop: Oop, len: usize) {
+        // ADR-037 C.4, G (slice WS-Y3): the world's table is keyed by the object's address.
+        self.shared_heap.local_escape(oop);
         let mut resized = self
             .world
             .resized

@@ -232,7 +232,7 @@ pub use local::{
     FOOTPRINT_BUDGETS, FreezeCause, GRANULE_SHIFT, GRANULE_WORDS, LINE_WORDS, LOCAL_SPACE,
     LocalCollection, LocalConfig, LocalCounters, LocalForm, LocalRefused, LocalRoots,
     MAX_LOCAL_WORDS, MIN_BUDGET_WORDS, OWNER_DOMAIN, OWNER_FROZEN, OWNER_LX, POISON, StoreForm,
-    Unengaged, local_slow_paths,
+    Unengaged, local_slow_paths, report_from_env as local_report_from_env,
 };
 pub use roots::{
     RecordDifference, RootRecord, TEST_BUILD, VisitRecords, VisitsDiffer, check_visits,
@@ -338,6 +338,8 @@ pub struct JitView<'h> {
     attention: usize,
     base: u64,
     spaces: [[usize; 2]; SPACES],
+    local_owner: usize,
+    running_domain: u32,
     heap: std::marker::PhantomData<&'h Heap>,
 }
 
@@ -357,6 +359,17 @@ impl JitView<'_> {
     /// words are allocated).
     pub fn spaces(&self) -> [[usize; 2]; SPACES] {
         self.spaces
+    }
+
+    /// Space 3's owner table's first word's address (ADR-037 A.4, C.3 (ii); slice WS-Y3): a word
+    /// a granule.
+    pub fn local_owner(&self) -> usize {
+        self.local_owner
+    }
+
+    /// The worker's running domain's number (ADR-037 C.3), 0 for none.
+    pub fn running_domain(&self) -> u32 {
+        self.running_domain
     }
 }
 /// The write guard's fault (ADR-033 stage C, G.8), out of line.
@@ -2627,6 +2640,8 @@ impl Heap {
             attention: std::ptr::from_ref(self.slot.attention_word()) as usize,
             base: self.shared.spaces[0].base,
             spaces,
+            local_owner: self.shared.local_owner_address(),
+            running_domain: self.running_domain.get(),
             heap: std::marker::PhantomData,
         })
     }
@@ -2688,6 +2703,9 @@ impl Heap {
     /// object at once agree because the check and the insertion run under the table's lock.
     pub fn object_id(&mut self, worker: WorkerId, oop: Oop) -> Result<ObjectId, IdExhausted> {
         debug_assert_eq!(worker, self.worker);
+        // ADR-037 C.4, G (slice WS-Y3): an object with an ID escapes (the IdTable keys it by its
+        // address, and any process may name it by the ID).
+        self.shared.local_escape(oop);
         let (space, i) = self.shared.locate(oop);
         let mut ids = lock(&self.shared.ids);
         let h0 = Header0::from_raw(space.load(i));
@@ -3084,6 +3102,9 @@ pub enum SettingRefused {
         /// What `never` holds.
         holds_words: usize,
     },
+    /// A compaction under `--low-latency` (ADR-037 H; slice WS-Y3): every collection copies,
+    /// taking space 3, until compaction with space 3 is built (WS-Y4).
+    LowLatency,
 }
 
 impl std::fmt::Display for SettingRefused {
@@ -3101,6 +3122,10 @@ impl std::fmt::Display for SettingRefused {
             ),
             SettingRefused::SerialOracle => f.write_str(
                 "this heap copies by the serial copy, the collector's oracle (--gc-threads 0)",
+            ),
+            SettingRefused::LowLatency => f.write_str(
+                "under --low-latency every collection copies, taking the process-local young \
+                 space (ADR-037 E.3 (a), H): the setting stays never",
             ),
             SettingRefused::Switched => f.write_str(
                 "auto has switched: the heap compacts until a full collection returns to the copy \

@@ -187,6 +187,16 @@ interfaces of milestone M2; this document does not restate it:
   holder reads, and are `EscapeArgs`; every other row, the creations (`childCreate`,
   `actorSpawn`, `scopeFork`, which hand the creator's bindings over too) and `futureValue` among
   them, stays `Freeze`.
+- **A process's allocation domain** (ADR-037 A, G; slice WS-Y3). Under `--low-latency` each
+  process allocates in a domain of its own, keyed by its pid while it lives
+  ([part 5](heap-and-collector.md#the-process-local-young-space)): a worker attaches it for the
+  on twin's quantum and detaches it after, so a migrated process finds its record on the next
+  worker; the domain ends at the process's settlement (the executor's `local_settled`: the
+  settled value escapes first, then the domain's chunks go to the pool), before its pid is freed.
+  What the runtime hands from one process to another escapes where it crosses: an actor's accepted
+  message and its arguments, the ledger's records (a scope's, a spawn's), a new process's roots
+  and its `Init` behaviour, a settled `Done` or `Unhandled` value. `RuntimeDiagnostics
+  collectLocalGarbage` collects the sender's domain alone (`concurrency::collect_local_garbage`).
 
 ### Outcomes, cancellation and escrow
 

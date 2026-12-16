@@ -682,6 +682,10 @@ pub fn validate(
     recipient: Recipient,
     mode: Mode,
 ) -> Decided<Result<(), Violation>> {
+    // ADR-037 C.4 (slice WS-Y3): a crossing escapes the value's closure first — a reference-free
+    // completed value, which rule 0 passes in O(1), as the one object it is (WS-Y1's amendment:
+    // completion escapes nothing; the crossing does).
+    heap.local_escape(root);
     // A reference-free value (ADR-016 §2) needs no table: admitted before the read lock.
     if !root.is_reference() || heap.is_reference_free(root) {
         return boundary_free();
@@ -708,6 +712,8 @@ pub fn validate_store_into(
     domain: Domain,
     target: Tag,
 ) -> Decided<Result<(), Violation>> {
+    // ADR-037 C.4 (slice WS-Y3): a crossing escapes the value's closure (rule 0's in O(1)).
+    heap.local_escape(value);
     if !value.is_reference() || heap.is_reference_free(value) {
         return boundary_free();
     }
@@ -839,6 +845,8 @@ pub fn validate_result(
     root: Oop,
     invoker: Principal,
 ) -> Decided<Result<(), Violation>> {
+    // ADR-037 C.4 (slice WS-Y3): a crossing escapes the value's closure (rule 0's in O(1)).
+    heap.local_escape(root);
     if !root.is_reference() || heap.is_reference_free(root) {
         return boundary_free();
     }
@@ -869,6 +877,8 @@ pub fn validate_structured(
     child: Pid,
     coverage: &[CoveredFootprint],
 ) -> Decided<Result<(), Violation>> {
+    // ADR-037 C.4 (slice WS-Y3): a crossing escapes the value's closure (rule 0's in O(1)).
+    heap.local_escape(root);
     if !root.is_reference() || heap.is_reference_free(root) {
         return boundary_free();
     }

@@ -93,9 +93,10 @@ fn the_contract_states_every_rows_escape_class() {
         documented(EscapeClass::Freeze).is_empty(),
         "freeze is every row not listed: the table lists none"
     );
-    // Slice WS-Y1's audit: 77 safe rows and 2 escapeArgs rows; a change of the audit changes the
-    // counts here, in ADR-037 B.2 and in the table together.
-    assert_eq!((safe.len(), escape_args.len()), (77, 2));
+    // Slice WS-Y1's audit: 77 safe rows and 2 escapeArgs rows, and slice WS-Y3's
+    // `collectLocalGarbage`; a change of the audit changes the counts here, in ADR-037 B.2 and in
+    // the table together.
+    assert_eq!((safe.len(), escape_args.len()), (78, 2));
     let names: BTreeSet<&str> = rows().into_iter().map(|row| row.name).collect();
     for name in safe.iter().chain(&escape_args) {
         assert!(names.contains(name.as_str()), "{name} is a row");
@@ -284,6 +285,10 @@ const SAFE_PROBES: &[(&str, &str)] = &[
     (
         "arrayAsReadOnlyCopy",
         "(Array with: i with: (1/3)) asReadOnlyCopy",
+    ),
+    (
+        "collectLocalGarbage",
+        "RuntimeDiagnostics collectLocalGarbage",
     ),
 ];
 

@@ -191,6 +191,9 @@ struct CharPosition {
     index: usize,
     /// The offset of the first byte of that character.
     offset: usize,
+    /// Space 3's recycling count when the position was taken, for a String of space 3 (ADR-037;
+    /// `mt_heap::SharedHeap::local_recycles_for`), `None` for any other: compared at every use.
+    recycles: Option<u64>,
 }
 
 impl CharPosition {
@@ -199,6 +202,7 @@ impl CharPosition {
         len: 0,
         index: 0,
         offset: 0,
+        recycles: None,
     };
 }
 
@@ -218,7 +222,14 @@ impl CharPosition {
 /// object only after a collection has moved or dropped the first — a discarded attempt's objects
 /// included, which the next collection drops (`Heap::discard_attempt`) —, and every collection
 /// traces the interpreter, whose trace empties these ways as it empties the method cache. Each
-/// way also keeps the String's byte count, compared at every use. Nothing else invalidates.
+/// way also keeps the String's byte count, compared at every use.
+///
+/// **Space 3** (ADR-037; slice WS-Y3, the brief's item 9 and RV-Y1's case): under `--low-latency`
+/// a local collection recycles lines in place and an ended domain's chunks are pooled, so that a
+/// String of space 3 may leave its address to another String with no collection that traces this
+/// worker's interpreter — on another worker, the process having moved. Each way of such a String
+/// keeps space 3's recycling count, which every recycling advances, and a way whose count differs
+/// from the one at the lookup is no match: an epoch compared at lookup.
 pub(crate) struct CharPositions {
     ways: [CharPosition; CharPositions::WAYS],
     /// The way the next String with none takes.
@@ -248,6 +259,14 @@ impl CharPositions {
     /// characters cost little to reach, and the ways stay with the long ones.
     const RECORD_FROM: usize = 32;
 
+    /// The Strings the ways name, as keys (ADR-037's retention check; slice WS-Y3).
+    pub(crate) fn keys(&self) -> impl Iterator<Item = Oop> + '_ {
+        self.ways
+            .iter()
+            .map(|w| w.string)
+            .filter(|o| *o != Oop::NULL)
+    }
+
     /// Forgets every position: at every collection, which may move or drop the Strings.
     pub(crate) fn clear(&mut self) {
         self.ways = [CharPosition::EMPTY; Self::WAYS];
@@ -256,7 +275,20 @@ impl CharPositions {
     /// The character at the 0-based character `index` of the completed value `string`, whose
     /// bytes are `bytes` (as [`lossy_chars`] reads them), `None` past the end: what [`char_at`]
     /// answers, decoded from the nearest of the start and the String's position.
+    #[cfg(test)]
     pub(crate) fn char_at(&mut self, string: Oop, bytes: &[u8], index: usize) -> Option<char> {
+        self.char_at_in(string, None, bytes, index)
+    }
+
+    /// [`char_at`](Self::char_at) for a String whose address space 3's recycling count
+    /// `recycles` qualifies (`None` outside space 3).
+    pub(crate) fn char_at_in(
+        &mut self,
+        string: Oop,
+        recycles: Option<u64>,
+        bytes: &[u8],
+        index: usize,
+    ) -> Option<char> {
         // A String never has more characters than bytes.
         if index >= bytes.len() {
             return None;
@@ -264,7 +296,7 @@ impl CharPositions {
         let way = self
             .ways
             .iter()
-            .position(|w| w.string == string && w.len == bytes.len());
+            .position(|w| w.string == string && w.len == bytes.len() && w.recycles == recycles);
         let (from_index, from_offset) = match way.map(|w| self.ways[w]) {
             Some(p) if index >= p.index || p.index - index < index => (p.index, p.offset),
             _ => (0, 0),
@@ -284,6 +316,7 @@ impl CharPositions {
             len: bytes.len(),
             index,
             offset,
+            recycles,
         };
         Some(c)
     }
@@ -384,7 +417,7 @@ fn string_char(
     if heap.is_ascii(receiver) {
         char_at(bytes, index, true)
     } else if heap.is_completed(receiver) {
-        positions.char_at(receiver, bytes, index)
+        positions.char_at_in(receiver, heap.local_recycles_for(receiver), bytes, index)
     } else {
         char_at(bytes, index, false)
     }

@@ -441,6 +441,50 @@ fn env_gc_placement() -> Option<mt_platform::Placement> {
     })
 }
 
+/// Parses `--gc-local-budget SIZE` (ADR-037 A.2; D193 (1); slice WS-Y3) into words: a size with
+/// K or M, a multiple of 32K (the granule a domain's chunks are carved in) from 32K to 1024M.
+pub fn parse_gc_local_budget(text: &str) -> Result<usize, String> {
+    let refused = || {
+        format!(
+            "`{text}` is not a local space's budget: a multiple of 32K from 32K to 1024M, with K \
+             or M (256K, 1M, 4M; ADR-037 A.2)"
+        )
+    };
+    let (digits, unit) = [("K", 1usize << 10), ("M", 1 << 20)]
+        .into_iter()
+        .find_map(|(suffix, unit)| Some((text.strip_suffix(suffix)?, unit)))
+        .ok_or_else(refused)?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(refused());
+    }
+    let bytes = digits
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_mul(unit))
+        .ok_or_else(refused)?;
+    let granule = mt_heap::GRANULE_WORDS * 8;
+    if bytes < granule || bytes > 1 << 30 || !bytes.is_multiple_of(granule) {
+        return Err(refused());
+    }
+    Ok(bytes / 8)
+}
+
+/// The environment's local budget (ADR-037 A.2: the option first): `MANYTALK_GC_LOCAL_BUDGET=SIZE`.
+/// A value that is no budget is reported on standard error and ignored, once a process.
+fn env_gc_local_budget() -> Option<usize> {
+    static READ: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let text = std::env::var("MANYTALK_GC_LOCAL_BUDGET").ok()?;
+        match parse_gc_local_budget(&text) {
+            Ok(words) => Some(words),
+            Err(e) => {
+                errln!("manytalk: MANYTALK_GC_LOCAL_BUDGET ignored: {e}");
+                None
+            }
+        }
+    })
+}
+
 /// `--gc-compact WHEN`'s and `MANYTALK_GC_COMPACT`'s value (ADR-034 B.1; slices WS-RC1,
 /// WS-RC2): `never`, `auto` or `always`. The measuring word `budget` is retired (B.3, the
 /// administrator's decision D116; slice WS-RC2d): `auto` took its meaning.
@@ -781,9 +825,15 @@ pub struct RuntimeOptions {
     /// WS-Y2): the session engages the process-local young space — off by default —, handed to
     /// the image's load ([`RuntimeOptions::heap_config`], `HeapConfig::low_latency`), which every
     /// executor reads: the interpreter's on twin, the JIT's predicate, the stores' test of the
-    /// switch elsewhere. In slice WS-Y2 it engages the store's predicate alone: nothing
-    /// allocates locally before WS-Y3. Not with either Level 0 form (a usage error).
+    /// switch elsewhere. Since slice WS-Y3 it reserves space 3, where the on twin's processes
+    /// allocate (ADR-037 A.4, B.1), every collection copying (no compaction: `--gc-compact
+    /// always` is a usage error with it). Not with either Level 0 form (a usage error).
     pub low_latency: bool,
+    /// `--gc-local-budget SIZE` in words (ADR-037 A.2; the administrator's decision D193 (1);
+    /// slice WS-Y3): the words a domain allocates locally between two of its local collections,
+    /// `MANYTALK_GC_LOCAL_BUDGET` when it is absent, 1 MiB by default
+    /// (`mt_heap::DEFAULT_BUDGET_WORDS`); read only under `--low-latency`.
+    pub gc_local_budget: Option<usize>,
     /// `--zeroed-semispaces` (ADR-027 B.2, the owner's decision D62; Windows only, D69 question 3
     /// (a)): the session's heap takes both semispaces as zeroed allocations committed at once —
     /// the ceiling's commit per process, at most 2 GiB, each semispace half the ceiling since the
@@ -886,6 +936,7 @@ impl Default for RuntimeOptions {
             speculation_window: mt_interp::DEFAULT_SPECULATION_WINDOW,
             level0: mt_interp::Level0Form::Off,
             low_latency: false,
+            gc_local_budget: None,
             #[cfg(windows)]
             zeroed_semispaces: false,
             heap_limit_words: None,
@@ -969,6 +1020,14 @@ impl RuntimeOptions {
             frozen: self.gc_frozen_code(),
             // ADR-037 F.3 (slice WS-Y2): `--low-latency`, which the heap holds for every executor.
             low_latency: self.low_latency,
+            // ADR-037 A.2, H (slice WS-Y3): the local space's budget and its checking settings;
+            // every collection copies under the switch, so the bounds are `never`'s.
+            local: self.local_config(),
+            compaction: if self.low_latency {
+                mt_heap::Compaction::Never
+            } else {
+                config.compaction
+            },
             ..config
         };
         // ADR-032 E.8 (the review's N3): the switch commits both semispaces whole when the heap is
@@ -1024,6 +1083,27 @@ impl RuntimeOptions {
     /// `MANYTALK_GC_COMPACT`, else `auto`, the default since slice WS-RC2.
     pub fn gc_compact(&self) -> mt_heap::Compaction {
         self.gc_compact.or_else(env_gc_compact).unwrap_or_default()
+    }
+
+    /// The local space's settings (ADR-037 A.2, H; slice WS-Y3): the budget — `--gc-local-budget`,
+    /// else `MANYTALK_GC_LOCAL_BUDGET`, else 1 MiB — and the checking settings the environment
+    /// gives (`MANYTALK_LOCAL_STRESS`, `MANYTALK_LOCAL_POISON`, `MANYTALK_LOCAL_VERIFY`,
+    /// `MANYTALK_LOCAL_FOOTPRINT`; a malformed one is reported and ignored).
+    pub fn local_config(&self) -> mt_heap::LocalConfig {
+        static READ: std::sync::OnceLock<mt_heap::LocalConfig> = std::sync::OnceLock::new();
+        let base = *READ.get_or_init(|| {
+            mt_heap::LocalConfig::from_env().unwrap_or_else(|e| {
+                errln!("manytalk: a local space's setting ignored: {e}");
+                mt_heap::LocalConfig::default()
+            })
+        });
+        mt_heap::LocalConfig {
+            budget_words: self
+                .gc_local_budget
+                .or_else(env_gc_local_budget)
+                .unwrap_or(mt_heap::DEFAULT_BUDGET_WORDS),
+            ..base
+        }
     }
 
     /// The idle trigger's setting (ADR-032 E.10: the option first): `--gc-idle`, else

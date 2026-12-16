@@ -970,6 +970,11 @@ impl Heap {
         if self.shared.in_region(oop) {
             return None;
         }
+        // ADR-037 B.1 (slice WS-Y3): a local object is never an attempt's (no attempt allocates
+        // locally), and lies in no chunk of the active space's table.
+        if self.shared.in_space3(oop) {
+            return None;
+        }
         self.publish_tlab();
         let i = self.shared.index(oop);
         let table = mt_core::sync::lock(&self.shared.chunks);

@@ -3288,6 +3288,33 @@ pub fn idle_trigger_stats(
     Ok(PrimResult::Return(record))
 }
 
+/// `RuntimeDiagnostics class >> localSpace` (ADR-037; §29.1, §31; slice WS-Y3, the brief's item
+/// 11): the process-local young space's counters, a read-only record `{ on. budgetWords. objects.
+/// words. collections. collectionNanos. longestNanos. markedWords. walks. escapedObjects.
+/// escapedWords. largestWalk. crossings. freezeBound. freezeFootprint. freezeAttempt.
+/// freezePrimitive. freezeNative. freezeOverflow. freezeReflection. frozenWords. chunksCarved.
+/// chunkWordsCarved. chunksReused. domains. domainsEnded. stops. stopChunkWords. spaceFull.
+/// foreign. violations. carvedWords }` — whether the session engaged it (`--low-latency`), its
+/// budget, then `mt_heap::LocalCounters::pairs`' counts in their order: the footprint bound's
+/// freezes apart (D193 (6)). All 0 without the switch. Counts only.
+pub fn local_space_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let counters = heap.local_counters();
+    let mut values = vec![interp.boolean(counters.engaged)];
+    values.extend(
+        counters
+            .pairs()
+            .into_iter()
+            .map(|(_, n)| small(i64::try_from(n).unwrap_or(i64::MAX))),
+    );
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
 /// `RuntimeDiagnostics class >> frozenCode` (ADR-033 stage C, H.1; §29.1, §31; slice WS-FC1): the
 /// frozen code region the session's load formed, a read-only record `{ setting. words. objects.
 /// outwardSlots. formMillis. loadMillis. reforms. declined. reclaimedWords. foldedWords. lastReform
