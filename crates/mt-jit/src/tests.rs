@@ -1001,8 +1001,8 @@ fn the_low_latency_emission_tests_every_reference_store() {
                 .position(|l| l.strip_suffix(':') == Some(store))
                 .expect("the store's label");
             assert!(
-                lines[at - 1].starts_with("{disp32} jne "),
-                "(ii)'s last branch to the miss before the store's label"
+                lines[at - 1].starts_with("{disp32} jb "),
+                "(ii)'s last branch to the miss before the store's label (the escaped bit's)"
             );
             assert!(is_store(lines[at + 1]), "the store after the predicate");
             predicates += 1;
@@ -1100,13 +1100,17 @@ pub(crate) struct LocalTables {
     pub(crate) owner: Vec<u64>,
     /// The running domain's owner entry, `u64::MAX` for none (`Ctx::running_domain`).
     pub(crate) running: u64,
+    /// The escaped bitmap, a bit per two words of space 3 (`Ctx::local_escaped` names its first
+    /// word; slice WS-Y4).
+    pub(crate) escaped: Vec<u64>,
 }
 
 impl LocalTables {
     /// C.3's answer for a store of `value` into the holder whose H0 lies at `holder`: `true` where
     /// the store needs no out-of-line path — (i) the value's bits outside space 3's stride, or
     /// (ii) the holder's H0 among space 3's allocated words and its granule's entry the running
-    /// domain's (an L chunk of it); `false` for the miss.
+    /// domain's (an L chunk of it), or since slice WS-Y4 the running domain's LX (a granule that
+    /// holds an escaped object) with the holder's own escaped bit clear; `false` for the miss.
     pub(crate) fn model(&self, value: u64, holder: u64) -> bool {
         if value.wrapping_sub(self.local_base) >= mt_heap::SPACE_STRIDE {
             return true;
@@ -1115,8 +1119,13 @@ impl LocalTables {
         if holder < self.words || holder >= end {
             return false;
         }
-        let granule = ((holder - self.words) / 8) as usize / mt_heap::GRANULE_WORDS;
-        self.owner[granule] == self.running
+        let word = ((holder - self.words) / 8) as usize;
+        let entry = self.owner[word / mt_heap::GRANULE_WORDS];
+        let bit = word / 2;
+        entry == self.running
+            || (self.running != u64::MAX
+                && entry == self.running | mt_heap::OWNER_LX
+                && self.escaped[bit / 64] >> (bit % 64) & 1 == 0)
     }
 
     /// The context's words the predicate reads, from these tables.
@@ -1126,13 +1135,17 @@ impl LocalTables {
             [self.words as usize, std::ptr::from_ref(&*self.top) as usize];
         ctx.local_owner = self.owner.as_ptr() as u64;
         ctx.running_domain = self.running;
+        ctx.local_escaped = self.escaped.as_ptr() as u64;
     }
 }
 
 /// The tables and the stores the model tests try (slice WS-Y5): space 3 with five granules
 /// allocated, the last in part — the running domain's L, its LX, F, another domain's L, its L
 /// again — and a sixth entry past the top; under the running domain, under none and under the
-/// other domain. The values: immediates, references of the other spaces, space 3's first and
+/// other domain. Since slice WS-Y4 the escaped bitmap marks objects in the LX granule — its first
+/// (and so its second word's bit), one in its second bitmap word, its last two words' — and one
+/// in an L granule of each domain, whose entry answers before any bit is read; the holders take
+/// in the LX granule escaped and plain H0s on either side of each. The values: immediates, references of the other spaces, space 3's first and
 /// last words, the words around both ends of its stride and words in it with an immediate's
 /// tag bits; the holders: H0s in each granule, at its ends and around the top, below space 3's
 /// words and in other mappings below and above them.
@@ -1145,6 +1158,13 @@ pub(crate) fn local_cases() -> Vec<(LocalTables, Vec<(u64, u64)>)> {
     let top = 4 * g + 100;
     let (d, other) = (5u64, 0x3FFF_FFFFu64);
     let owner = vec![d, d | OWNER_LX, OWNER_FROZEN, other, d, d];
+    // A bit per two words over the allocated words: the bits of words 0 (an L granule's), g and
+    // g + 1, g + 128, 2g − 2 and 2g − 1 (the LX granule's) and 3g + 40 (the other domain's L).
+    let mut escaped = vec![0u64; (top as usize / 2) / 64 + 1];
+    for w in [0, g, g + 128, 2 * g - 2, 3 * g + 40] {
+        let bit = w as usize / 2;
+        escaped[bit / 64] |= 1 << (bit % 64);
+    }
     let int = |v: i64| Oop::small_integer(v).map_or(1, Oop::raw);
     let values = [
         0,
@@ -1176,7 +1196,15 @@ pub(crate) fn local_cases() -> Vec<(LocalTables, Vec<(u64, u64)>)> {
         g - 2,
         g - 1,
         g,
+        g + 1,
         g + 2,
+        g + 64,
+        g + 126,
+        g + 128,
+        g + 130,
+        2 * g - 4,
+        2 * g - 2,
+        2 * g - 1,
         2 * g,
         3 * g + 40,
         4 * g,
@@ -1211,6 +1239,7 @@ pub(crate) fn local_cases() -> Vec<(LocalTables, Vec<(u64, u64)>)> {
                 top: Box::new(top),
                 owner: owner.clone(),
                 running,
+                escaped: escaped.clone(),
             };
             (tables, stores.clone())
         })
@@ -1221,8 +1250,8 @@ pub(crate) fn local_cases() -> Vec<(LocalTables, Vec<(u64, u64)>)> {
 /// listing's Intel-syntax text, which the encoder writes beside the bytes and
 /// `tools/x64_golden_check.py` holds to them through each form's golden (`x64.rs`'s
 /// `golden_encodings`): the sixteen registers, ZF and CF, and a memory of the words the probe may
-/// read — the context's four, the top's word, the owner table's and the stack's —, any other
-/// read a failure. Run with Microsoft's convention's arguments, it answers `rax` at the `ret`,
+/// read — the context's six, the top's word, the owner table's, the escaped bitmap's (slice
+/// WS-Y4) and the stack's —, any other read a failure. Run with Microsoft's convention's arguments, it answers `rax` at the `ret`,
 /// with the registers written.
 struct X64Model {
     regs: [u64; 16],
@@ -1392,6 +1421,13 @@ impl X64Model {
                     self.zf = v >> n == 0;
                     self.set(r, true, v >> n);
                 }
+                "bt" => {
+                    let (r, wide) = Self::reg(ops[0]).expect("a register");
+                    let (b, _) = Self::reg(ops[1]).expect("a bit register");
+                    assert!(wide, "{text}");
+                    // CF the bit the index names modulo 64; ZF unaffected.
+                    self.cf = (self.regs[r] >> (self.regs[b] % 64)) & 1 == 1;
+                }
                 "jmp" => pc = label(ops[0]),
                 "jne" | "je" | "jae" | "jb" => {
                     let taken = match op {
@@ -1419,7 +1455,8 @@ impl X64Model {
 /// x86-64's predicate (slice WS-Y5) computes ADR-037 C.3's answer, on every system: the probe of
 /// [`compile_x64::predicate_probe`] modelled instruction by instruction ([`X64Model`]) over
 /// [`local_cases`] answers [`LocalTables::model`]'s answer for each store, reads no word but the
-/// context's four, the top's, the owner table's and the stack's, keeps the store's value in `r8`
+/// context's six, the top's, the owner table's, the escaped bitmap's and the stack's, keeps the
+/// store's value in `r8`
 /// and its holder's H0 in `rcx`, and writes no register but the probe's own (`rax`, `rcx`, `r8`,
 /// the saved `rbx`) and the predicate's `r9` and `r10` — the registers it may clobber at the three
 /// stores. On Windows on x86-64 the same probe runs natively against the same model
@@ -1445,6 +1482,7 @@ fn the_x64_predicate_computes_c3s_answer() {
             (space3 + 8, ctx.spaces[mt_heap::LOCAL_SPACE][1] as u64),
             (offset_of!(Ctx, local_owner), ctx.local_owner),
             (offset_of!(Ctx, running_domain), ctx.running_domain),
+            (offset_of!(Ctx, local_escaped), ctx.local_escaped),
         ]
         .into_iter()
         .map(|(offset, v)| (CTX + offset as u64, v))
@@ -1452,6 +1490,9 @@ fn the_x64_predicate_computes_c3s_answer() {
         mem.insert(ctx.spaces[mt_heap::LOCAL_SPACE][1] as u64, *tables.top);
         for (k, &entry) in tables.owner.iter().enumerate() {
             mem.insert(ctx.local_owner + 8 * k as u64, entry);
+        }
+        for (k, &bits) in tables.escaped.iter().enumerate() {
+            mem.insert(ctx.local_escaped + 8 * k as u64, bits);
         }
         for (value, holder) in stores {
             let mut model = X64Model {

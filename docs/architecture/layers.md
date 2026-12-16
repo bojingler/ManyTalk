@@ -193,9 +193,9 @@ executor, and costs nothing where it is off
   granule's owner entry the context's `running_domain`, read from `local_owner`, or since WS-Y4
   the domain's LX with the holder's escaped bit clear, read from `local_escaped` — and the miss
   otherwise (arm64 since WS-Y3, x86-64 since WS-Y5, whose memory operands make (ii) eleven
-  instructions to arm64's fourteen). The miss's interpreter step is the on twin's, whose store
-  takes the out-of-line path. Code of either mode
-  compiled under the switch locates space 3 too (`locate`'s span four spaces, WS-Y3). Without the
+  instructions to arm64's fourteen to an L entry's answer, 24 to its 25 to an LX entry's). The
+  miss's interpreter step is the on twin's, whose store takes the out-of-line path. Code of
+  either mode compiled under the switch locates space 3 too (`locate`'s span four spaces, WS-Y3). Without the
   switch both emit the code they emitted before it existed, byte for byte (`mt-jit`'s test
   `the_off_emission_is_the_emitters_before_the_switch`, a digest over every template and 3 000
   generated methods).

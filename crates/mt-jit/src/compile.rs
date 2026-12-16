@@ -2244,8 +2244,8 @@ mod tests {
         // SAFETY: the code just published, which follows the C calling convention (four
         // arguments, the answer in `x0`), saves and restores `x19` and `x30`, writes only `x0`,
         // `x2`, `x10`, `x16` and `x17` besides and the two words at `kept`, and reads only `ctx`'s
-        // `local_base`, `spaces[3]`, `local_owner` and `running_domain`, the word `spaces[3][1]`
-        // names and the owner table's words.
+        // `local_base`, `spaces[3]`, `local_owner`, `running_domain` and `local_escaped`, the word
+        // `spaces[3][1]` names, the owner table's words and the escaped bitmap's.
         let fun = unsafe {
             std::mem::transmute::<
                 usize,

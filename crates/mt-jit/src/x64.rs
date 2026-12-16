@@ -1193,6 +1193,34 @@ mod tests {
             a.jcc(Cond::Ae, l);
             a.bind(l);
         });
+        // Its LX entry and the holder's escaped bit (slice WS-Y4): `local_escaped` at 512, the
+        // context's last field, after `running_domain`.
+        g(
+            "xor r10, qword ptr [rbx + 504]",
+            "4c 33 93 f8 01 00 00",
+            |a| a.alu_load(Alu::Xor, Size::Q, R10, m(RBX, 504)),
+        );
+        g("cmp r10, 1073741824", "49 81 fa 00 00 00 40", |a| {
+            a.alu_imm(Alu::Cmp, Size::Q, R10, 1 << 30)
+        });
+        g("shr r9, 10", "49 c1 e9 0a", |a| a.shift(Shift::Shr, R9, 10));
+        g("shr r9, 4", "49 c1 e9 04", |a| a.shift(Shift::Shr, R9, 4));
+        g(
+            "mov r10, qword ptr [rbx + 512]",
+            "4c 8b 93 00 02 00 00",
+            |a| a.load(Size::Q, R10, m(RBX, 512)),
+        );
+        g("bt r10, r9", "4d 0f a3 ca", |a| a.bt(R10, R9));
+        g("{disp32} je ext", "0f 84 00 00 00 00", |a| {
+            let l = a.label();
+            a.jcc(Cond::E, l);
+            a.bind(l);
+        });
+        g("{disp32} jb ext", "0f 82 00 00 00 00", |a| {
+            let l = a.label();
+            a.jcc(Cond::B, l);
+            a.bind(l);
+        });
     }
 
     #[test]

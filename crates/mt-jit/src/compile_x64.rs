@@ -709,7 +709,11 @@ impl Cx {
     /// inside it **(ii)**: the holder's H0 within space 3's words, its word index below the
     /// allocated top (the bump pointer's word, compared in memory), and its granule's owner entry
     /// (`Ctx::local_owner`, a word a granule) the running domain's (`Ctx::running_domain`, compared
-    /// in memory) — the store; else `slow`, where the interpreter's on twin executes the
+    /// in memory) — the store; or, since slice WS-Y4, the domain's LX (the entry xor the running
+    /// domain's is `OWNER_LX` alone: no entry is `u64::MAX` xor it, so where no domain runs none
+    /// passes) with the holder's escaped bit clear (`Ctx::local_escaped`, a bit per two words: the
+    /// bitmap word by the H0's byte offset over 1 024, its bit by the offset over 16, modulo 64 in
+    /// `bt`) — the store; else `slow`, where the interpreter's on twin executes the
     /// instruction and its store takes the out-of-line path (an immediate whose bits fall in the
     /// stride included, which that path tests first). A holder of another space lies in another
     /// mapping, so its H0 minus space 3's words is never below the top (the subtraction wraps).
@@ -720,11 +724,12 @@ impl Cx {
     /// the miss's stub reads `r9` or `r10`. Where x86-64 differs from arm64: memory operands take
     /// arm64's loads of space 3's base and first word into the subtractions and of the top and
     /// the running domain into the compares, and the scaled index the owner table's `add`, so
-    /// (ii) is eleven instructions to arm64's fourteen and two registers to its three; the top is
-    /// compared in words (the index shifted first), where arm64 shifts the top into bytes.
-    /// Encoded: (i) 20 bytes, (ii) 58 (the context's fields at 32-bit displacements, the branches
-    /// `rel32`), 78 in all to arm64's 72.
+    /// (ii) is eleven instructions to arm64's fourteen to the L entry's answer, 24 to its 25 to
+    /// the LX entry's, and two registers to its three; the top is compared in words (the index
+    /// shifted first), where arm64 shifts the top into bytes; with two registers the bit's index
+    /// is computed again after the bitmap word's load.
     fn local_predicate(&mut self, value: Reg, object: Reg, slow: Label) {
+        const { assert!(mt_heap::OWNER_LX <= i32::MAX as u64, "LX as a cmp's imm32") };
         debug_assert!(![value, object].iter().any(|r| [R9, R10].contains(r)));
         let space3 = ctx!(spaces) + imm(16 * mt_heap::LOCAL_SPACE);
         let store = self.a.label();
@@ -745,7 +750,22 @@ impl Cx {
         a.load(Size::Q, R10, m(CTX, ctx!(local_owner)));
         a.load(Size::Q, R10, Mem::idx(R10, R9, 3, 0));
         a.alu_load(Alu::Cmp, Size::Q, R10, m(CTX, ctx!(running_domain)));
+        a.jcc(Cond::E, store);
+        // Or its LX (slice WS-Y4) ...
+        a.alu_load(Alu::Xor, Size::Q, R10, m(CTX, ctx!(running_domain)));
+        a.alu_imm(Alu::Cmp, Size::Q, R10, mt_heap::OWNER_LX as i32);
         a.jcc(Cond::Ne, slow);
+        // ... with the holder's escaped bit clear: its bitmap word, then the bit in it.
+        a.mov(R9, object);
+        a.alu_load(Alu::Sub, Size::Q, R9, m(CTX, space3));
+        a.shift(Shift::Shr, R9, 10);
+        a.load(Size::Q, R10, m(CTX, ctx!(local_escaped)));
+        a.load(Size::Q, R10, Mem::idx(R10, R9, 3, 0));
+        a.mov(R9, object);
+        a.alu_load(Alu::Sub, Size::Q, R9, m(CTX, space3));
+        a.shift(Shift::Shr, R9, 4);
+        a.bt(R10, R9);
+        a.jcc(Cond::B, slow);
         a.bind(store);
     }
 

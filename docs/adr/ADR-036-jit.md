@@ -4643,3 +4643,54 @@ switch the code is the one before it. B.7 is unchanged.
   recorded here): `compile_x64.rs`' `the_local_predicate_answers_c3s_model` runs the probe
   natively over the same stores, beside mt-jit's other tests; the image suite's `--low-latency`
   legs, each paired with the reference executor's run without the switch.
+
+## Implementation notes (slice WS-Y4: B.5's (ii) with the escaped bit, both architectures, 2026-12-16)
+
+ADR-037 C.3 (ii) as WS-Y4 amended it: a holder whose granule's owner entry is the running
+domain's LX (a granule holding an escaped object, an adopted orphan's among them) is answered
+inline when its own escaped bit is clear (the interpreter's on twin does the same). The context
+gains `local_escaped`, the escaped bitmap's first word (a bit per two words of space 3), last,
+after `running_domain`, so that no offset read before moved (512 on both architectures). The L
+entry's path is as before but for its last branch, now to the store; the rest is reached only
+where the entry is not the running domain's.
+
+- **x86-64** (`compile_x64.rs`' `local_predicate`), after the owner entry's compare:
+
+  ```
+  je   store                               ; the domain's L
+  xor  r10, qword ptr [rbx + running_domain]
+  cmp  r10, 1073741824                     ; OWNER_LX alone: the domain's LX
+  jne  miss
+  mov  r9, rcx                             ; the holder's byte offset in space 3
+  sub  r9, qword ptr [rbx + spaces[3][0]]
+  shr  r9, 10                              ;   its bitmap word (two words a bit, 64 bits a word)
+  mov  r10, qword ptr [rbx + local_escaped]
+  mov  r10, qword ptr [r10 + r9*8]
+  mov  r9, rcx                             ; the offset again (two registers)
+  sub  r9, qword ptr [rbx + spaces[3][0]]
+  shr  r9, 4                               ;   its bit, modulo 64 in bt
+  bt   r10, r9
+  jb   miss                                ; escaped
+  store:
+  ```
+
+  The xor's compare holds where no domain runs (`u64::MAX`): no entry is `u64::MAX` xor LX.
+  28 instructions and 147 bytes in all (WS-Y5's 15 and 78), (ii) 24 to arm64's 25; arm64 29
+  words, 116 bytes (`orr` of LX into the running domain, the compare, the bitmap word by
+  `ldr [x16, x17, lsl #3]`, `lsrv` and `tbnz`). Registers clobbered as before: `r9`, `r10`, the
+  flags; `x2`, `x16`, `x17`.
+- **Tests.** `LocalTables` gains the escaped bitmap, which `lend` names in the context, and its
+  model the rule (the entry the running domain's L; or its LX with the holder's bit clear);
+  `local_cases` marks objects in the LX granule — its first word's (so its second's), one in its
+  second bitmap word, its last two words' — and one in an L granule of each domain (the entry
+  answers first), and takes holders in the LX granule escaped and plain on either side of each
+  (22 values by 30 holders under three running domains). Both architectures' predicates are held
+  to it: arm64's natively, x86-64's in the instruction model (`bt` added to it: CF the bit, ZF
+  unaffected) and natively on Windows. Eleven mutations each fail their test: on x86-64 `jb` to
+  `jae`, the bit's shift 5, the word's shift 9, the xor with `local_base`, the bitmap read from
+  `local_owner`, F for LX; on arm64 `tbnz` to `tbz`, the bit's shift 5, the word's shift 5, F for
+  LX, the bitmap read from `local_owner`. Eight goldens of the new forms in `golden_encodings`
+  (`tools/x64_golden_check.py`: 125 goldens), and the golden methods' `Plain` listing under the
+  switch (4 683 instructions, seven predicates) matched LLVM's assembler once (`--listing`, not
+  committed). `the_low_latency_emission_tests_every_reference_store` reads `jb` as (ii)'s last
+  branch. The off emission's digests are unchanged.
