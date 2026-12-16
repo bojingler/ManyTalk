@@ -77,3 +77,9 @@ TesseraDispatchCase >> statesAt: aNode [
 	"The outbox items of aNode's replica, { effectId. state. attempt } each."
 	^ ((self homeOf: aNode) request: #outboxStates) observation value
 ]
+
+{ #category : #helpers }
+TesseraDispatchCase >> sellTwo: aToken [
+	"Alice's two sales in one request through the leader, orders aToken , '-a' and aToken , '-b': two effects of one key (stock-1's sellOneFor:andOneFor:; §7.6 L2650)."
+	^ self submit: (self attempt: #sellOneFor:andOneFor: with: { aToken , '-a'. aToken , '-b' } token: aToken session: alice attempt: 1) at: self leader
+]

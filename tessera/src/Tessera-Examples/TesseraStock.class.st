@@ -1,4 +1,4 @@
-"I am the stock of TESSERA §1.2's example, a remote object: count items left, and notes, which only a turn that is then rejected writes (§7.2: a rejected turn that tentatively wrote fields, allocated objects and enqueued an instruction publishes none of them). sellOneFor: anOrderId reserves one item or fails with TesseraSoldOut, enqueues the shipment (TesseraShipOrder for: anOrderId) and answers what remains: ""on success, the stock change, recorded value of remaining, and shipment instruction belong to one transition""."
+"I am the stock of TESSERA §1.2's example, a remote object: count items left, and notes, which only a turn that is then rejected writes (§7.2: a rejected turn that tentatively wrote fields, allocated objects and enqueued an instruction publishes none of them). sellOneFor: anOrderId reserves one item or fails with TesseraSoldOut, enqueues the shipment (TesseraShipOrder for: anOrderId) and answers what remains: ""on success, the stock change, recorded value of remaining, and shipment instruction belong to one transition"". sellOneFor:andOneFor: sells two in one turn, two effects in one request, one shipment for each order (§7.6 L2650; TM6's slice 6j; the history format's version 10)."
 Class {
 	#name : #TesseraStock,
 	#superclass : #TesseraObject,
@@ -64,5 +64,15 @@ TesseraStock >> replenish: anInteger reorderingBelow: aThreshold [
 	"Replenish, then enqueue a reorder only while the count is still below aThreshold: a mutation whose turn enqueues an effect only on a condition that it may find false (§7.3 L2483, the drain test's item 3; TM6's slice 6h). Answers the count."
 	count := count + anInteger.
 	count < aThreshold ifTrue: [ Tessera outbox enqueue: (TesseraShipOrder for: 'reorder') ].
+	^ count
+]
+
+{ #category : #requests }
+TesseraStock >> sellOneFor: anOrderId andOneFor: anotherOrderId [
+	"Two sales in one turn, two effects in one request (§7.6 L2650; TM6's slice 6j): reserve two items, or fail sold out with neither taken, and enqueue a shipment for each order, in that order; answer what remains."
+	count < 2 ifTrue: [ ^ TesseraSoldOut new signal: 'sold out' ].
+	count := count - 2.
+	Tessera outbox enqueue: (TesseraShipOrder for: anOrderId).
+	Tessera outbox enqueue: (TesseraShipOrder for: anotherOrderId).
 	^ count
 ]

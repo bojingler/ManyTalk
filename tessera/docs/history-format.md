@@ -1,4 +1,4 @@
-# The history format of TESSERA's gate runs (version 9)
+# The history format of TESSERA's gate runs (version 10)
 
 The image's gate runs (milestone TM2 onward) write what happened in each run as a **history**, and
 a checker written apart from the implementation reads it (TESSERA §7.1: "a checker written
@@ -142,6 +142,13 @@ authority for the certification of closed runs of sessions, and closes them by r
   the history, as it is not for a certified `close` either.
 - `"version": 7`. Everything else is version 6's.
 
+**What version 10 changes from version 9** (TM6's slice 6j, 2026-12: §7.6's outbox cases, among
+them two effects in one request, L2650):
+
+- **`stock-1` gains `sellOneFor: a andOneFor: b`** (below): two sales in one request, whose
+  completion enqueues two instructions, so that one key's association holds two items.
+- `"version": 10`. Everything else is version 9's.
+
 **What version 9 changes from version 8** (TM6's slice 6h, 2026-12: a home registers, dispatches,
 resolves and compacts its outbox items with the test journal and the test recipient of
 NonProduction mode, §6.4.1, §6.4.2, §6.4.5):
@@ -218,8 +225,9 @@ closed sessions to retired ranges):
   whose range and run are one session as that session's `compact`, with its disposition, and cannot
   write any other.
 
-Since TM6's slice 6h every history a simulated run writes is of version 9 (from slice 6d until
-then, version 8; from slice 6c, version 7; from slice tessera-checker-gaps, version 6), and a
+Since TM6's slice 6j every history a simulated run writes is of version 10 (from slice 6h until
+then, version 9; from slice 6d, version 8; from slice 6c, version 7; from slice
+tessera-checker-gaps, version 6), and a
 node's caller across processes still writes version 5 (below, 'How the histories are made').
 
 **In every version** the header's `operations` names one of the operation specifications below,
@@ -639,6 +647,12 @@ This is TESSERA §1.2's example, as `Tessera-Examples` runs it.
   in the same transition. The result is `count`. Where `count` is at least `t` it enqueues
   nothing: a mutation whose turn enqueues an effect only on a condition that it finds false (§7.3
   L2483, the drain test's item 3).
+- **`sellOneFor: a andOneFor: b`** (from version 10; TM6's slice 6j): if `count < 2`, the
+  application failure of `sellOneFor:`, with its detail; nothing changes. Otherwise
+  `count := count - 2`, and the instructions `[{"sym": "shipOrder"}, a]` and
+  `[{"sym": "shipOrder"}, b]` go to the outbox in the same transition, in that order, ordinals 1
+  and 2; the result is `count`. Its two items are one key's, registered together (§6.4.1 L1595;
+  the `journal` event's association).
 - **Query `count`:** answers `count`.
 
 ## The operation specification `shop-1`
@@ -799,7 +813,9 @@ again (§1.5). Once its session is closed, a key with no completion is never adm
 
 ## How the histories are made
 
-A simulated world's `historyLines` writes version 9 for every run (TM6's slice 6h): where the run
+A simulated world's `historyLines` writes version 10 for every run (TM6's slice 6j), version 9's
+records with `stock-1`'s `sellOneFor:andOneFor:` among its requests. From slice 6h it wrote
+version 9 for every run: where the run
 has a test journal and recipient, the leaders' calls to them as `journal` and `recipient` events and
 the homes' `outboxControl` entries, and otherwise `"dispatch": "none"`. From slice 6d it wrote
 version 8, each compaction of a run as a `compactRange` entry. From slice 6c it wrote version 7,
