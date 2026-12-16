@@ -638,7 +638,7 @@ pub struct LocalCounters {
     pub frozen_pending_words: u64,
     /// The words of the free pool's chunks and the orphans' free lines now.
     pub pool_words: u64,
-    /// The words the route left global, by reason, in [`GLOBAL_REASONS`]' order.
+    /// The words the route left global, by reason, in `GLOBAL_REASONS`' order.
     pub global_words: [u64; 9],
     /// The `Freeze` rows that froze the most, by name, at most [`TOP_ROWS`], most first (not
     /// among [`pairs`](Self::pairs)).
@@ -799,7 +799,7 @@ fn top_of(rows: impl Iterator<Item = (&'static str, u64)>) -> Vec<(&'static str,
 /// `stderr`), the local space's counters of every heap the command dropped, summed, as one line
 /// `local: <label>: key=value …` as the command returns; nothing when it is unset or no heap
 /// engaged the space. A heap still alive is read as it stands: its live handles' tallies not yet
-/// added (each worker's allocations since its last slow point, [`LocalTally`]) are not in it — a
+/// added (each worker's allocations since its last slow point, `LocalTally`) are not in it — a
 /// dropped handle adds its own.
 pub fn report_from_env(label: &str) {
     use std::io::Write as _;
@@ -2135,7 +2135,7 @@ impl Heap {
     }
 
     /// Counts `request`'s words as left global by the route for the reason
-    /// [`GLOBAL_REASONS`]`[reason]` (under the switch alone; the System view's share of words
+    /// `GLOBAL_REASONS[reason]` (under the switch alone; the System view's share of words
     /// local).
     pub fn local_note_global(&self, reason: usize, request: &AllocRequest) {
         note_global(&self.local_tally, reason, request);

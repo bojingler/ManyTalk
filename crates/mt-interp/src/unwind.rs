@@ -1042,7 +1042,7 @@ impl Interpreter {
     /// Allocates an instance of `class` from its class record (format, branch, named slots)
     /// with `indexed` further elements. Under `mt_heap::ByFlag`'s form, testing the switch
     /// (`Interpreter::alloc`); `basicNew` and `basicNew:` allocate in their mode's form
-    /// ([`alloc_instance_as`](Self::alloc_instance_as)).
+    /// (`alloc_instance_as`).
     pub fn alloc_instance(
         &mut self,
         heap: &mut Heap,
