@@ -101,7 +101,10 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   and compacted, each term's waiting tail samples what §1.5 bounds, and nothing goes before
   `T_retire` of real time from its inclusion. §1.5's two examples, a 10 s and a 240 s tail
   (`TesseraWaitingTailTest`). Fixed in the simulated world: a home's wake now runs on its voter's
-  timer, where a leader fast by the rate bound had ticked a hundredth late by its own.
+  timer, where a leader fast by the rate bound had ticked a hundredth late by its own. Waiting that
+  begins late in a term ticks from where it began, and three broken ledgers — doubling from the
+  term's start, crediting across leaders, ticking once an interval — are each caught
+  (`TesseraLedgerVariantTest`; a configuration's `ledgerVariant`, which only a test sets).
 - **TESSERA v1.6** (2026-12-05): the administrator's revision, committed unedited in place of
   v1.5's fourteenth draft. It answers every finding that ADR-T01 had collected for the
   administrator (its note 'TESSERA v1.6'); edition 16's files and `P0-default-22` are unchanged.

@@ -733,7 +733,7 @@ TesseraHome >> commitBlock [
 
 { #category : #allocating }
 TesseraHome >> ensureReady [
-	"Leader readiness (§2.1) before state-dependent admission: the term this replica leads in, from its port, or nil when it leads none. A term it holds no block of yet gets one, its readiness entry (§1.1.1: a new leader commits a block of its own before it allocates anything), applied — with every entry before it — before it answers anything; where something waits on elapsed time then, waiting begins (§1.5), where the reservations run low a further range is asked for (askForFurtherRanges, TM4's slice 4f5), the identity authority is asked once for the runs of sessions closed there, the count of closures starting from that request (§1.5 L870: a new leader asks once when it is ready; certifier beginTerm, askForCertificationIfDue; TM6's slice 6c), and the dispatch of the outbox is taken up afresh, from the applied state and the journal (dispatcher beginTerm, dispatchDue; TM6's slice 6h). The block lies above every block of the home in the voter's log: the replica first applies what its voter knows committed, then asks it for the blocks after that (blocksOf:after:), entries of earlier terms that commit with its own first entry although the new leader does not know it yet, so that the block is disjoint from every earlier one by the committed order of the blocks (§1.1.1; tessera_nodes.rs found two blocks of one range under load, 2026-12-03). A voter whose log dropped those entries meanwhile (#compacted) leaves the replica unready this time. A block the voter's store has no room for in the readiness reserve (TesseraLogExhausted, §2.4) leaves the replica unready, and the refusal goes on. The leader's cache of verified objects and facts is lost when a replica that led finds it leads none, and when it comes to lead in another term (TesseraAttemptQueue forgetCache; §1.2 rule 8, 'A leader change may lose everything staged'; TM5's slice 5f)."
+	"Leader readiness (§2.1) before state-dependent admission: the term this replica leads in, from its port, or nil when it leads none. A term it holds no block of yet gets one, its readiness entry (§1.1.1: a new leader commits a block of its own before it allocates anything), applied — with every entry before it — before it answers anything; where something waits on elapsed time then, waiting begins (§1.5; keepsTicking), where the reservations run low a further range is asked for (askForFurtherRanges, TM4's slice 4f5), the identity authority is asked once for the runs of sessions closed there, the count of closures starting from that request (§1.5 L870: a new leader asks once when it is ready; certifier beginTerm, askForCertificationIfDue; TM6's slice 6c), and the dispatch of the outbox is taken up afresh, from the applied state and the journal (dispatcher beginTerm, dispatchDue; TM6's slice 6h). The block lies above every block of the home in the voter's log: the replica first applies what its voter knows committed, then asks it for the blocks after that (blocksOf:after:), entries of earlier terms that commit with its own first entry although the new leader does not know it yet, so that the block is disjoint from every earlier one by the committed order of the blocks (§1.1.1; tessera_nodes.rs found two blocks of one range under load, 2026-12-03). A voter whose log dropped those entries meanwhile (#compacted) leaves the replica unready this time. A block the voter's store has no room for in the readiness reserve (TesseraLogExhausted, §2.4) leaves the replica unready, and the refusal goes on. The leader's cache of verified objects and facts is lost when a replica that led finds it leads none, and when it comes to lead in another term (TesseraAttemptQueue forgetCache; §1.2 rule 8, 'A leader change may lose everything staged'; TM5's slice 5f)."
 	| term pending |
 	quarantined ifNotNil: [ ^ nil ].
 	term := log leaderTermFor: leaderTerm.
@@ -756,7 +756,7 @@ TesseraHome >> ensureReady [
 		do: [ :e |
 			leaderTerm := nil.
 			e pass ].
-	self somethingWaits ifTrue: [ self beginWaiting ].
+	self keepsTicking ifTrue: [ self beginWaiting ].
 	self askForFurtherRanges.
 	certifier beginTerm.
 	self askForCertificationIfDue.
@@ -1174,15 +1174,18 @@ TesseraHome >> somethingWaits [
 
 { #category : #'elapsed time' }
 TesseraHome >> wakeNext [
-	"Ask to be woken at the schedule's next offset from the tick at which waiting began: a sixty-fourth of the interval first, then each offset double the one before up to the interval, then one interval more each time."
+	"Ask to be woken at the schedule's next offset from the tick at which waiting began: a sixty-fourth of the interval first, then each offset double the one before up to the interval, then one interval more each time. The broken variant #ticksOncePerInterval goes one interval at a time from the first (TesseraHomeConfiguration ledgerVariant; §7.3 L2505)."
 	| interval next |
 	interval := configuration tickInterval.
-	next := tickOffset = 0
-		ifTrue: [ interval // 64 max: 1 ]
+	next := configuration ledgerVariant = #ticksOncePerInterval
+		ifTrue: [ tickOffset + interval ]
 		ifFalse: [
-			tickOffset < interval
-				ifTrue: [ tickOffset * 2 min: interval ]
-				ifFalse: [ tickOffset + interval ] ].
+			tickOffset = 0
+				ifTrue: [ interval // 64 max: 1 ]
+				ifFalse: [
+					tickOffset < interval
+						ifTrue: [ tickOffset * 2 min: interval ]
+						ifFalse: [ tickOffset + interval ] ] ].
 	log wakeAfter: next - tickOffset token: { tickEpoch. next } asReadOnlyCopy
 ]
 
@@ -1217,7 +1220,7 @@ TesseraHome >> worldWake: aToken [
 
 { #category : #'elapsed time' }
 TesseraHome >> wake: aToken [
-	"A wake this replica asked for (wakeAfter:token:): { #qualify. cut } asks again whether a checkpoint's copies qualify (qualify:); { #checkpoint } cuts a checkpoint where completions or closures wait for inclusion (checkpointWake); { #staging. pass } is a staging's deadline (stagingDeadline:); { #probe. token } a probe's (probeDeadline:; TM5's slice 5d2); { #certify. term } the leader's interval of requests for certification (certifyWake:; TM6's slice 6c); { #dispatch. term } the leader's next due retry of its outbox's dispatch (dispatchWake:; TM6's slice 6h); { epoch. offset } is the ledger's schedule — at the offset, commit a tick while something waits and this replica still leads the term its schedule began in (proposeTick), then take the work it makes due (takeDueWork: retireDue, compactDue); otherwise waiting has ended, and no wake follows. A wake of the schedule that falls due while the turn waits for its entry comes to wakeWhileEntryWaits: instead (TM5's slice 5e5a)."
+	"A wake this replica asked for (wakeAfter:token:): { #qualify. cut } asks again whether a checkpoint's copies qualify (qualify:); { #checkpoint } cuts a checkpoint where completions or closures wait for inclusion (checkpointWake); { #staging. pass } is a staging's deadline (stagingDeadline:); { #probe. token } a probe's (probeDeadline:; TM5's slice 5d2); { #certify. term } the leader's interval of requests for certification (certifyWake:; TM6's slice 6c); { #dispatch. term } the leader's next due retry of its outbox's dispatch (dispatchWake:; TM6's slice 6h); { epoch. offset } is the ledger's schedule — at the offset, commit a tick while something waits (keepsTicking) and this replica still leads the term its schedule began in (proposeTick), then take the work it makes due (takeDueWork: retireDue, compactDue); otherwise waiting has ended, and no wake follows. A wake of the schedule that falls due while the turn waits for its entry comes to wakeWhileEntryWaits: instead (TM5's slice 5e5a)."
 	aToken first = #qualify ifTrue: [ ^ self qualify: aToken last ].
 	aToken first = #checkpoint ifTrue: [ ^ self checkpointWake ].
 	aToken first = #staging ifTrue: [ ^ self stagingDeadline: aToken last ].
@@ -1225,7 +1228,7 @@ TesseraHome >> wake: aToken [
 	aToken first = #certify ifTrue: [ ^ self certifyWake: aToken last ].
 	aToken first = #dispatch ifTrue: [ ^ self dispatchWake: aToken last ].
 	(waiting and: [ aToken first = tickEpoch ]) ifFalse: [ ^ self ].
-	(leaderTerm notNil and: [ (log leaderTermFor: leaderTerm) = leaderTerm and: [ self somethingWaits ] ])
+	(leaderTerm notNil and: [ (log leaderTermFor: leaderTerm) = leaderTerm and: [ self keepsTicking ] ])
 		ifTrue: [
 			tickOffset := aToken last.
 			self proposeTick.
@@ -1236,9 +1239,9 @@ TesseraHome >> wake: aToken [
 
 { #category : #'elapsed time' }
 TesseraHome >> led [
-	"This replica's voter was elected. Where something waits, or the home dispatches its outbox and holds items (TM6's slice 6h), the new leader becomes ready at once — its readiness entry, then waiting begins (§1.5: at the start of a term where something waits then) and the dispatch is taken up —; where it holds a copy of a cut not yet known to qualify it asks after the copies (qualify:); where completions or closures wait for inclusion it cuts a checkpoint within half the inclusion lag bound (scheduleCheckpoint); otherwise nothing changes until a delivery needs readiness."
+	"This replica's voter was elected. Where something waits, or the home dispatches its outbox and holds items (TM6's slice 6h), the new leader becomes ready at once — its readiness entry, then waiting begins (§1.5: at the start of a term where something waits then) and the dispatch is taken up —; where it holds a copy of a cut not yet known to qualify it asks after the copies (qualify:); where completions or closures wait for inclusion it cuts a checkpoint within half the inclusion lag bound (scheduleCheckpoint); otherwise nothing changes until a delivery needs readiness. The broken variant #doublesFromTheTermsStart becomes ready, and ticks, at once whatever waits (keepsTicking)."
 	quarantined ifNotNil: [ ^ self ].
-	(self somethingWaits or: [ configuration dispatchesItems and: [ outbox notEmpty ] ]) ifTrue: [ self worldReady ].
+	(self keepsTicking or: [ configuration dispatchesItems and: [ outbox notEmpty ] ]) ifTrue: [ self worldReady ].
 	storedCut > (qualified ifNil: [ 0 ] ifNotNil: [ :known | known first ]) ifTrue: [
 		self worldReady ifTrue: [ self qualify: storedCut ] ].
 	self awaitsInclusion ifTrue: [ self scheduleCheckpoint ]
@@ -1401,8 +1404,8 @@ TesseraHome >> checkpoint [
 
 { #category : #'elapsed time' }
 TesseraHome >> credit: aReading term: aTerm [
-	"A tick's reading (a TCK's, or the one an INC carries): one that follows a tick of the same term adds the difference of their readings divided by the timer's rate bound, rounded down, so that the credited time stays a lower bound on the real time that passed (L785); the first tick of a term adds nothing, and nothing is added for the time between terms. Then it is the last tick."
-	(lastTick notNil and: [ lastTick first = aTerm ]) ifTrue: [
+	"A tick's reading (a TCK's, or the one an INC carries): one that follows a tick of the same term adds the difference of their readings divided by the timer's rate bound, rounded down, so that the credited time stays a lower bound on the real time that passed (L785); the first tick of a term adds nothing, and nothing is added for the time between terms. Then it is the last tick. The broken variant #creditsAcrossLeaders adds the difference across terms too, two leaders' readings compared (TesseraHomeConfiguration ledgerVariant; §7.3 L2505)."
+	(lastTick notNil and: [ lastTick first = aTerm or: [ configuration ledgerVariant = #creditsAcrossLeaders ] ]) ifTrue: [
 		creditedTime := creditedTime + ((aReading - lastTick last max: 0) / configuration rateBound) floor ].
 	lastTick := { aTerm. aReading } asReadOnlyCopy
 ]
@@ -2827,9 +2830,9 @@ TesseraHome >> worldRaiseFloor: someFloorBytes [
 
 { #category : #'elapsed time' }
 TesseraHome >> wakeWhileEntryWaits: aToken [
-	"A wake of the ledger's schedule, { epoch. offset }, that fell due while this replica's turn waits for its entry's commit (commit:type:): as wake: does, commit a tick at the offset while something waits — the voter appends it only as leader — and ask for the next wake, since a tick takes no part in the slot and may be proposed while an entry of the home is unresolved (§1.2, §1.5; §7.2 L2280's repeat with commits slowed; TM5's slice 5e5a). The tick stands in the log after the entry and before the next one, whose revision counts it (proposeTick, nextRevision). What takes the slot — the retirements and compactions the tick may make due — waits for the entry, and is taken before the slot's next group (TesseraAttemptQueue noteWorkDue, serveNext). Otherwise waiting has ended, and no wake follows."
+	"A wake of the ledger's schedule, { epoch. offset }, that fell due while this replica's turn waits for its entry's commit (commit:type:): as wake: does, commit a tick at the offset while something waits (keepsTicking) — the voter appends it only as leader — and ask for the next wake, since a tick takes no part in the slot and may be proposed while an entry of the home is unresolved (§1.2, §1.5; §7.2 L2280's repeat with commits slowed; TM5's slice 5e5a). The tick stands in the log after the entry and before the next one, whose revision counts it (proposeTick, nextRevision). What takes the slot — the retirements and compactions the tick may make due — waits for the entry, and is taken before the slot's next group (TesseraAttemptQueue noteWorkDue, serveNext). Otherwise waiting has ended, and no wake follows."
 	(waiting and: [ aToken first = tickEpoch ]) ifFalse: [ ^ self ].
-	(leaderTerm notNil and: [ self somethingWaits ]) ifFalse: [ ^ waiting := false ].
+	(leaderTerm notNil and: [ self keepsTicking ]) ifFalse: [ ^ waiting := false ].
 	tickOffset := aToken last.
 	self proposeTick.
 	self wakeNext.
@@ -3806,4 +3809,10 @@ TesseraHome >> worldDispatched: anAnswer [
 TesseraHome >> dispatchReport [
 	"The leader's dispatch, for a run's report: { requests made. requests outstanding }."
 	^ { dispatcher asks. dispatcher outstanding } asReadOnlyCopy
+]
+
+{ #category : #'elapsed time' }
+TesseraHome >> keepsTicking [
+	"Whether the leader's ledger keeps its schedule of ticks: while something waits (§1.5), and always for the broken variant #doublesFromTheTermsStart, which ticks from its term's start while nothing waits and so starts no offsets when waiting begins later (TesseraHomeConfiguration ledgerVariant; §7.3 L2505)."
+	^ self somethingWaits or: [ configuration ledgerVariant = #doublesFromTheTermsStart ]
 ]

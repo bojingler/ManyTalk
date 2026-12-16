@@ -4898,9 +4898,24 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
     before `T_retire` from its inclusion. `TesseraWaitingTailTest` scripts §1.5's two examples at
     the default interval of 60 s: the 10 s tail samples at least 3.75 s and not half of L, and the
     240 s tail at least 60 s and not L less one interval.
+  - *Waiting that begins late, and the broken ledgers* (L2505; second part). A term begins with
+    nothing waiting and no tick: §1.5 lets a leader tick at its term's start while nothing waits,
+    a tick that starts no offsets, and this one does not, so the idle term of L2505 credits
+    nothing and has no span to assert. Waiting that begins 8 s into a term, past the interval,
+    gets a tick as it begins and the doubling offsets from that tick, and the term deposed 2 s
+    after samples at least (L − c) / 2 since (`TesseraLedgerVariantTest`). The broken ledgers the
+    case must catch are a configuration's `ledgerVariant`, which only a test sets
+    (`withLedgerVariant:`; a field of `TesseraHomeConfiguration`'s version 4):
+    `#doublesFromTheTermsStart` ticks at its term's start and starts no offsets when waiting
+    begins, and samples nothing of a term deposed within an interval of it; `#creditsAcrossLeaders`
+    credits the gap between two leaders' readings, and retires a completion 33 s after its
+    inclusion when a leader's timer starts months higher; `#ticksOncePerInterval` credits next to
+    nothing under terms of 1 to 4 s, and retires nothing in 40 terms where §1.5's schedule retires
+    in some 32. A ledger that credits from a tick that never committed has no variant: a home
+    applies committed ticks only, and a reading proposed in an earlier term reaches the credited
+    time only by crediting across terms, which `#creditsAcrossLeaders` is.
   - Still to build: the whole sequence of steps 1 to 12 under such churn (a gate run apart from
-    the suites), the idle term and waiting that begins late (L2505), the broken variants of the
-    ledger (L2505), and 'A delayed anchor' (L2508 to L2513).
+    the suites) and 'A delayed anchor' (L2508 to L2513).
 
 - **Slice 6e, open sessions at a home** (§1.4 L616, L1092; Appendix A L3311; §7.3 L2532;
   2026-12-16). A home counts the sessions it has recorded that are open there

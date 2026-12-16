@@ -182,3 +182,44 @@ TesseraChurnCase >> tailCutAt: aCutOffset endingAt: anEndOffset [
 	tail := self tails detect: [ :each | each first = leader and: [ (each at: 2) = term ] ].
 	^ tail
 ]
+
+{ #category : #terms }
+TesseraChurnCase >> tailOf: aNode term: aTerm since: aReading [
+	"The waiting tail of aNode's term aTerm from the moment waiting began, aReading on its timer (§1.5: 'from a tick at which waiting began to the end of the term'), however the leader ticked before: { L. c. span. offsets }, L from aReading to the term's end, c and the span over the ticks proposed from aReading on — the span from the first of them, which should have been proposed as waiting began, to the last committed one, 0 when none of them committed —, and offsets the readings of those ticks less aReading. A leader that proposed no tick since aReading sampled nothing of the tail."
+	| log committed position ending endTime endReading rate readings proposed c span |
+	log := self ask: #log.
+	committed := self ticks.
+	position := (1 to: log size) detect: [ :i | | line | line := log at: i. (line at: 2) = aNode and: [ (line at: 3) = #leader and: [ (line at: 4) = aTerm ] ] ].
+	ending := (log copyFrom: position + 1 to: log size) detect: [ :each | (each at: 2) = aNode and: [ (each at: 3) = #reading ] ] ifNone: [ nil ].
+	endTime := ending ifNil: [ self now ] ifNotNil: [ ending first ].
+	endReading := ending ifNil: [ (world request: #readingOf: with: aNode) observation value ] ifNotNil: [ ending at: 4 ].
+	rate := self timerRates at: aNode.
+	readings := ((committed select: [ :each | (each at: 2) = aTerm ]) collect: [ :each | each at: 4 ]) asArray.
+	proposed := (log select: [ :each | (each at: 2) = aNode and: [ (each at: 3) = #tickProposed and: [ (each at: 6) = aTerm and: [ (each at: 7) >= aReading ] ] ] ]) asArray.
+	c := proposed inject: 0 into: [ :most :each | | done |
+		done := (readings includes: (each at: 7))
+			ifTrue: [ (self commitTimeOf: (each at: 5) after: each first in: log) ifNil: [ endTime ] ]
+			ifFalse: [ endTime ].
+		most max: done - each first ].
+	span := (proposed notEmpty and: [ readings includes: (proposed first at: 7) ])
+		ifTrue: [ ((proposed select: [ :each | readings includes: (each at: 7) ]) inject: 0 into: [ :most :each | most max: (each at: 7) ]) - (proposed first at: 7) ]
+		ifFalse: [ 0 ].
+	^ { endReading - aReading. c * 1000 * rate. span. (proposed collect: [ :each | (each at: 7) - aReading ]) asArray } asReadOnlyCopy
+]
+
+{ #category : #helpers }
+TesseraChurnCase >> lateWaitingTail [
+	"§7.3 L2505: a term that begins with nothing waiting (depose), waiting that begins more than a tick interval later (a probe, 8 seconds in at a tick interval of 6.4), and the term deposed 2 seconds after, within one interval. Answers { the term's ticks before waiting began. the tail since waiting began (tailOf:term:since:) }."
+	| leader term before since |
+	self probe: false.
+	leader := self depose.
+	term := ((self ask: #leaders) detect: [ :each | each first = leader ]) last.
+	self runFor: 8000.
+	since := (world request: #readingOf: with: leader) observation value.
+	before := ((self ask: #log) select: [ :each | (each at: 2) = leader and: [ (each at: 3) = #tickProposed and: [ (each at: 6) = term ] ] ]) size.
+	self probe: true.
+	self runFor: 2000.
+	self depose.
+	self probe: false.
+	^ { before. self tailOf: leader term: term since: since }
+]
