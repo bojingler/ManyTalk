@@ -533,7 +533,13 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
   clean release build of `manytalk` took 33 and 33 s for main and 34 and 30 s for the branch,
   alternating. No timed reading in this slice: the five placements' reading of the off form
   (ADR-029 G.2) comes at the end of the build, a condition of its merge (D195 (4)).
-- **The gate's legs** (D195 (2)): ⟨GATE⟩
+- **The gate's legs** (D195 (2)): `scripts/check.sh` runs the whole image suite with
+  `--low-latency` under the reference executor, under the parallel one interpreted (`--jit off`)
+  and, among the JIT's gates, with the JIT on, in the tail beside its other runs, each paired with
+  the reference executor's run without the switch (`tools/level0_diff.py results
+  --complete-pair`; the JIT's leg also its counts). On 5d2a3fd7 the legs took 70, 75 and 39 s and
+  the tail 105 s against 96 s on main's last check (deb0ea59; its longest run, 105 s now, sets
+  it), the whole check 5 min 27 s.
 
 ### G. What escapes
 
@@ -1012,7 +1018,9 @@ the base) and `the_low_latency_emission_tests_every_reference_store`; `mt-interp
 primitives', references passing inline; compiled stores missing to the twin); `manytalk`'s
 `the_low_latency_switch_is_parsed_for_the_sessions_and_refused_with_level0`.
 
-**The gate's legs** (`scripts/check.sh`): ⟨GATE⟩
+**The gate's legs** (`scripts/check.sh`): F.3 as built; the check passed on 5d2a3fd7 (10:49:01 to
+10:54:28), the three legs paired with the oracle and the JIT's leg entering compiled code, in
+attempts too.
 
 **Open for WS-Y3**: the freeze at an attempt's entry with the first local allocation (or
 `InAttempt` takes a twin); (ii) inline with space 3's chunk table and its granule, in the on twin
