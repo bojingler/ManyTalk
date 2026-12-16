@@ -179,7 +179,8 @@ pub fn stats_from_env() -> bool {
 }
 
 /// The JIT's counts as one line — `jit-stats: <label>: compiled=… exit_…=… gc_stress=…`
-/// (`Stats::line`, then the collections GC stress forced, [`mt_heap::gc_stress_collections`]) —
+/// (`Stats::line`, since slice WS-Y2 the quanta of `Plain`'s on twin, `low_latency_quanta`, then
+/// the collections GC stress forced, [`mt_heap::gc_stress_collections`]) —
 /// appended to the file `MANYTALK_JIT_STATS` names, or written on standard error for `1` or
 /// `stderr`; nothing when it is unset.
 pub fn report_from_env(label: &str) {
@@ -190,12 +191,13 @@ pub fn report_from_env(label: &str) {
     // Since slice WS-J1c with the collections GC stress forced (`gc_stress`), so that a run that
     // claims `MANYTALK_GC_STRESS` shows it took effect.
     // Since slice WS-Y2 with the quanta `Plain`'s on twin ran (`low_latency_quanta`; ADR-037
-    // F.3), so that a run that claims `--low-latency` shows it took effect.
+    // F.3), so that a run that claims `--low-latency` shows it took effect; `gc_stress` stays
+    // the line's last count, as its readers take it.
     let text = format!(
-        "jit-stats: {label}: {} gc_stress={} low_latency_quanta={}\n",
+        "jit-stats: {label}: {} low_latency_quanta={} gc_stress={}\n",
         take_totals().line(),
-        mt_heap::gc_stress_collections(),
-        crate::low_latency_quanta()
+        crate::low_latency_quanta(),
+        mt_heap::gc_stress_collections()
     );
     let target = target.to_string_lossy();
     if target == "1" || target == "stderr" {
