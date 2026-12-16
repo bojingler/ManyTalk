@@ -162,8 +162,9 @@ L2506: the leader changed at intervals, a new leader's timer started far from th
 term's credit and each waiting tail's sampled span asserted) and 'A delayed anchor' (L2508 to
 L2513: a compaction's commit, or the leader's knowledge of it, held back past its period). The
 ledger's own cases (`TesseraLedgerTest`) and retirement across a change of leader are run. TM6's
-slice 6d2b builds the two ([ROADMAP.md](../ROADMAP.md)); this report's next version claims them
-once they are.
+slice 6d2b builds them (2026-12-16; [ROADMAP.md](../ROADMAP.md)), but for L2512, the late commit
+across a change of leader, which the simulated Raft node cannot yet hold back per entry; this
+report's next version claims what is built.
 
 ## Unresolved limitations
 

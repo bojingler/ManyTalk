@@ -4935,9 +4935,23 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
     verified inclusion, below `T_retire`; the one that doubles from its term's start for a tick
     before the home's creation, its first term's start. A case that runs a broken variant on
     purpose answers `isCounterexample` and is left out of `--every`; 226 histories, all accepted.
+  - *Across a change of leader, and an inclusion held back* (L2512, L2513; fourth part). Late
+    knowledge across a change of leader: the compaction commits at once, its leader is cut off
+    before it hears, and the new leader, which learns of the commit at second 65, ticks within
+    50 ms of knowing, whose committed position covers the compaction, as §1.5 asks ('as soon as
+    it knows'). A tick added to `applyThrough:` for that purpose was tried and not kept: the case
+    passes without it. L2512 itself, the late commit across a change of leader, is not built: no
+    majority may hold the compaction eligible in its own term while a new leader is elected, and
+    the simulated validation stall is per voter, so a voter that holds the compaction unvalidated
+    cannot vote either; the case needs eligibility held per entry in the Raft node.
+    `TesseraHeldInclusionTest`: an inclusion record (INC) held back both ways (the world's hold
+    now fires in `proposeInclusion:…` too) retires the completion 65.2 s after the INC's tick, no
+    sooner than `T_retire` and as soon as the credited time allows. With the followers' checkpoint
+    storage withheld 40 s, the completion retires 73.5 s after the storage came back; a leader
+    that records the inclusion on its own copy alone (`#includesBeforeVerifying`, the fifth
+    variant) retires it 34.2 s after, the counterexample.
   - Still to build: the whole sequence of steps 1 to 12 under such churn (a gate run apart from
-    the suites), the late commit across a change of leader, and an inclusion record held back
-    both ways (L2512, L2513).
+    the suites), and L2512's late commit across a change of leader.
 
 - **Slice 6e, open sessions at a home** (§1.4 L616, L1092; Appendix A L3311; §7.3 L2532;
   2026-12-16). A home counts the sessions it has recorded that are open there

@@ -1430,13 +1430,16 @@ TesseraHome >> keepCopy [
 
 { #category : #checkpoints }
 TesseraHome >> qualify: aCut [
-	"Where this replica leads and the cut is not known to qualify: when verified copies of it with one checksum are on as many voters as Appendix A asks (TesseraProfile checkpointCopies), commit the inclusion record (INC), which the voter takes its tick for as it appends it, and keep its position, as a tick's is kept (TesseraAttemptQueue noteAhead:after:; nextRevision); ask again later in any case, until the record is applied (a record lost with a leader is proposed again). A cut older than the copy this replica's store now holds is asked after no more: a store keeps its latest copy alone, so the later cut is the one that can qualify. What goes to the port is read-only at every level, so that it crosses to the log's actor."
-	| copies best |
+	"Where this replica leads and the cut is not known to qualify: when verified copies of it with one checksum are on as many voters as Appendix A asks (TesseraProfile checkpointCopies), commit the inclusion record (INC), which the voter takes its tick for as it appends it, and keep its position, as a tick's is kept (TesseraAttemptQueue noteAhead:after:; nextRevision); ask again later in any case, until the record is applied (a record lost with a leader is proposed again). A cut older than the copy this replica's store now holds is asked after no more: a store keeps its latest copy alone, so the later cut is the one that can qualify. What goes to the port is read-only at every level, so that it crosses to the log's actor. The broken variant #includesBeforeVerifying records the inclusion on one copy, before it holds the verifications that make the manifest qualify, which §7.3 'A delayed anchor' must catch (L2513; TesseraHomeConfiguration ledgerVariant)."
+	| copies needed best |
 	(qualified notNil and: [ qualified first >= aCut ]) ifTrue: [ ^ self ].
 	aCut < storedCut ifTrue: [ ^ self ].
 	(leaderTerm notNil and: [ (log leaderTermFor: leaderTerm) = leaderTerm ]) ifFalse: [ ^ self ].
 	copies := log holders select: [ :each | each last notNil and: [ (each last at: 1) = configuration home and: [ (each last at: 2) = aCut ] ] ].
-	best := (copies collect: [ :each | each last at: 3 ]) detect: [ :sum | (copies count: [ :each | (each last at: 3) = sum ]) >= TesseraProfile checkpointCopies ] ifNone: [ nil ].
+	needed := configuration ledgerVariant = #includesBeforeVerifying
+		ifTrue: [ 1 ]
+		ifFalse: [ TesseraProfile checkpointCopies ].
+	best := (copies collect: [ :each | each last at: 3 ]) detect: [ :sum | (copies count: [ :each | (each last at: 3) = sum ]) >= needed ] ifNone: [ nil ].
 	best ifNotNil: [ | holders |
 		holders := ((copies select: [ :each | (each last at: 3) = best ]) collect: [ :each | each first ]) asArray asReadOnlyCopy.
 		queue noteAhead: (log proposeInclusion: { configuration home. aCut. best. holders } asReadOnlyCopy) after: appliedIndex ].

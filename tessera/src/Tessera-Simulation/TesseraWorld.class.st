@@ -937,20 +937,22 @@ TesseraWorld >> propose: aType home: aHome payload: someBytes replica: aReplica 
 
 { #category : #ports }
 TesseraWorld >> proposeInclusion: someFields replica: aReplica incarnation: anIncarnation [
-	"A leader's inclusion record (INC, TesseraHomeEntries inclusionHome:cut:sum:holders:committed:reading:): its voter, as leader, takes its commit index and then its timer's reading as it appends it, since the record carries a tick (§1.5); someFields { home. cut. C. holders }; answers its position { index. term }, or nil where nothing was appended. Nobody waits for its commit; a voter that does not lead appends nothing, nor one whose store has no room left in the reclamation reserve (§2.4; noted { time. node. #exhausted. #checkpointControl }), and the replica asks again when it next asks whether the copies qualify."
-	| node actions payload position |
+	"A leader's inclusion record (INC, TesseraHomeEntries inclusionHome:cut:sum:holders:committed:reading:): its voter, as leader, takes its commit index and then its timer's reading as it appends it, since the record carries a tick (§1.5); someFields { home. cut. C. holders }; answers its position { index. term }, or nil where nothing was appended. Nobody waits for its commit; a voter that does not lead appends nothing, nor one whose store has no room left in the reclamation reserve (§2.4; noted { time. node. #exhausted. #checkpointControl }), and the replica asks again when it next asks whether the copies qualify. A hold armed for the INC fires as it is appended (fireHoldFor:payload:at:; §7.3 L2513; TM6's slice 6d2b)."
+	| node actions payload bytes position |
 	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ nil ].
 	node := nodes at: aReplica first.
 	node isLeader ifFalse: [ ^ nil ].
 	leases ifNotNil: [ leases advance: aReplica first ].
 	payload := TesseraHomeEntries inclusionHome: someFields first cut: (someFields at: 2) sum: (someFields at: 3) holders: (someFields at: 4) committed: node commitIndex reading: (self readingOf: aReplica first).
+	bytes := TesseraTce encode: payload.
 	actions := OrderedCollection new.
-	position := [ node propose: #checkpointControl home: someFields first payload: (TesseraTce encode: payload) into: actions ]
+	position := [ node propose: #checkpointControl home: someFields first payload: bytes into: actions ]
 		on: TesseraStoreRefused, TesseraLogExhausted
 		do: [ :e |
 			(e isKindOf: TesseraLogExhausted) ifTrue: [ log add: { time. aReplica first. #exhausted. #checkpointControl } ].
 			e return: nil ].
 	position ifNil: [ ^ nil ].
+	self fireHoldFor: aReplica first payload: bytes at: position first.
 	self perform: actions from: aReplica first.
 	^ position
 ]

@@ -150,3 +150,37 @@ TesseraDelayedAnchorTest >> isCounterexample [
 	"The case of the broken anchor runs a counterexample."
 	^ self selector = #testAnAnchorAtTheProposalIsCaught
 ]
+
+{ #category : #tests }
+TesseraDelayedAnchorTest >> testANewLeaderAnchorsAnEarlierTermsCompactionAsSoonAsItKnows [
+	"§1.5 'A commit' across a change of leader: a majority holds the compaction eligible at once, the acknowledgments to its leader are slowed by 65 seconds, and the leader is cut off alone before it hears. The other two elect a leader, whose own entries commit at once too, but which hears of it only when the slowed acknowledgments arrive, at second 65; it then applies the compaction of the earlier term, and so knows it committed, and proposes a tick at once — 'a leader proposes one as soon as it knows that the compaction is committed' —, whose committed position covers the compaction: the anchor, and the baseline in the home's state. The record outlives the period of real time after the commit, as its anchor came 65 seconds after it, and goes once the period has been credited since the anchor."
+	| held index proposed old others log commit newLeader known anchor |
+	old := self leader.
+	held := self compactionHeldAs: #acks.
+	index := held first.
+	proposed := held last.
+	others := (#(1 2 3) reject: [ :each | each = old ]) asArray asReadOnlyCopy.
+	self fault: { #partition. { { old } asReadOnlyCopy. others } asReadOnlyCopy } asReadOnlyCopy.
+	self runFor: proposed + 70000 - self now.
+	log := self ask: #log.
+	commit := (log detect: [ :each | (each at: 2) = #eligibleMajority and: [ (each at: 3) >= index ] ]) first.
+	newLeader := ((self ask: #leaders) detect: [ :each | others includes: each first ]) first.
+	known := (log detect: [ :each | (each at: 2) = newLeader and: [ (each at: 3) = #committed and: [ (each at: 4) >= index ] ] ]) first.
+	self assert: commit - proposed < 1000 description: 'committed at once'.
+	self assert: known - proposed >= 65000 description: 'the new leader learned of it at second 65'.
+	anchor := self anchorOf: index.
+	self assert: (self proposalTimeOf: anchor first) - known < 50 description: 'the new leader ticked as soon as it knew'.
+	self assert: (self recordAt: index on: newLeader) last equals: (self creditedThrough: anchor first).
+	self fault: #(#heal).
+	self runFor: 2000.
+	self assert: self now - commit > 60000.
+	self assert: (self recordAt: index) notNil description: 'kept past the period of real time after the commit'.
+	self runFor: known + 61000 + 6400 + 2000 - self now.
+	self assert: (self recordAt: index) isNil description: 'dropped once the period has been credited since the anchor'
+]
+
+{ #category : #helpers }
+TesseraDelayedAnchorTest >> recordAt: anIndex on: aNode [
+	"aNode's record of the disposition of the compaction at anIndex, { revision. index. session. disposition. baseline }, or nil once it is dropped (the checkpoint's records, its 22nd field)."
+	^ ((self contentAt: aNode) at: 22) detect: [ :each | (each at: 2) = anIndex ] ifNone: [ nil ]
+]
