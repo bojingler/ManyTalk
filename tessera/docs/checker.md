@@ -5,19 +5,19 @@ the implementation"; the branch's decision T27): the oracle of §7.2 and the exe
 §7.8, in Rust, from the specification (`spec/TESSERA_foundation_specification.md`, edition 16's
 `spec/TESSERA-A1-edition-16.md`, and for the status answers 8 and 9 the port's edition MT-1,
 [edition.md](edition.md) §2, decision T40) and the history format
-([history-format.md](history-format.md), versions 1 to 7) alone. Its authors read no line of the
+([history-format.md](history-format.md), versions 1 to 8) alone. Its authors read no line of the
 Smalltalk. It lives in `crates/mt-conformance`:
 
 | File | What |
 |---|---|
 | `tests/tessera_support/json.rs` | a JSON reader of its own (ADR-007: no JSON crate) |
-| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 7, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
+| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 8, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
 | `tests/tessera_support/tce.rs` | edition 16's `TCE-1` (R1), R2's values and R6's `KEY`, `BIND` and `QUERY` with their declared dependencies, for receipts (R7), read observations (R8) and retirements |
 | `tests/tessera_support/sha384.rs` | edition 16's `H` (R0), SHA-384, for the digests of keys, bindings and queries |
-| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, in version 3 for each home of the group and the log that binds them, in version 4 for each group's log, in version 5 each completion's dependency set, in version 6 the identity authority's reservations as events, and in version 7 the closure of a certified range of sessions |
+| `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, in version 3 for each home of the group and the log that binds them, in version 4 for each group's log, in version 5 each completion's dependency set, in version 6 the identity authority's reservations as events, in version 7 the closure of a certified range of sessions, and in version 8 the compaction of a run of sessions to a retired range with its record of dispositions |
 | `tests/tessera_support/oracle/shop2.rs` | `shop-2`: the shelves each home's log publishes, in every group, and what a turn or a query that reaches them gives (§1.1.3, §1.1.4, §1.2), with version 6's `republish:` |
 | `tests/tessera_oracle.rs` | the oracle on the fixtures, and on a directory of gate histories |
-| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-v5-*` for version 5's, `*-v6-*` for version 6's, `*-v7-*` for version 7's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
+| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-v5-*` for version 5's, `*-v6-*` for version 6's, `*-v7-*` for version 7's, `*-v8-*` for version 8's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
 | `tests/tessera_model.rs` | the executable model of §7.8 for 0a, on `stateright` |
 | `tests/tessera_staging_model.rs` | the executable model of §7.8's staging progress (L2797–L2818) and its staging faults, on `stateright` (TM5) |
 | `tests/tessera_query_model.rs` | the executable model of §7.8's queries with declared dependencies and the joined query after a publication (L2815, L2816) and their faults, on `stateright` (TM5) |
@@ -39,8 +39,10 @@ completion's dependency set (TESSERA v1.6 §1.3 L571, §2.1 L911; below, 'The de
 from slice tessera-checker-gaps, with version 6, the identity authority's further reservations as
 events, by which an OID resolves to its home whether or not that home's log holds its range
 (§1.1.1, §1.1.2, §1.2 rule 5), and `shop-2`'s `republish:` (§1.1.3; below, 'Reservations and
-`republish:`'); and from TM6's slice 6c, with version 7, the closure of a certified range of
-sessions (§1.5; below, 'Range closures').
+`republish:`'); from TM6's slice 6c, with version 7, the closure of a certified range of
+sessions (§1.5; below, 'Range closures'); and from TM6's slice 6d, with version 8, the compaction
+of a run of sessions to a retired range, with its record of dispositions (§1.5; below, 'Retired
+ranges').
 A history whose `operations` names another specification, or a home of one, is refused as
 unsupported: the oracle cannot compute its results again (§7.2, L2121).
 
@@ -116,7 +118,8 @@ recorded part is taken, and what the specification fixes of it is checked.
   an observation after the key's completion and its retirement, and its disposition is the
   completion's outcome; `ClosedSession` only after a close of the key's session, for a key with no
   completion; `SessionRetired` only after a compaction of the session, and a disposition it carries
-  is the compaction's, and none once given is followed by one (§1.5). A logged status observation's
+  is the compaction's (from version 8 that of the record whose run holds the session, below), and
+  none once given is followed by one (§1.5). A logged status observation's
   answer is the status at its own revision: R8's code, edition 16's 4 or the port's edition's 8 or
   9 for `RetiredRequest`, and 5 or the disposition's 6 or 7 for `SessionRetired`.
 - **Retirement** (version 2; §1.5 'Retirement'): each key a retirement names meets the four
@@ -208,8 +211,8 @@ recorded part is taken, and what the specification fixes of it is checked.
   home: no lookup, retry, query or failure is placed at it. Like every entry it comes after its
   home's creation (check `placement`). Its place among the home's entries that take its slot of
   serialized admission (a `mutationCompletion`, a `strictObservation` of any kind, a `noOp` and a
-  `sessionControl` `close`, the format's list, and version 7's `closeRange`) follows TESSERA v1.6's
-  L954 'Within two entries':
+  `sessionControl` `close`, the format's list, version 7's `closeRange` and version 8's
+  `compactRange`) follows TESSERA v1.6's L954 'Within two entries':
   the next one is an observation "unless its preceding state-dependent entry was one and other
   work waits for the slot: a ready attempt, or a transition of the home's own control work, which
   then goes first. Where no other work waits, an observation follows an observation, and the
@@ -506,9 +509,9 @@ in its dependency set. Before version 6 it is no operation of `shop-2`.
 
 **Version 7** (TM6's slice 6c; the format's 'What version 7 changes from version 6') is version 6
 with the `sessionControl` record `{"control": "closeRange", "range": [low, high]}`, the closure of
-a certified range of sessions (RSC). The reader refuses it before version 7, and in version 7 one
-whose range is not `[low, high]` with `low` ≤ `high`; it refuses a version above 7. Every history
-of versions 1 to 6 reads and is judged as before.
+a certified range of sessions (RSC). The reader refuses it before version 7, and from version 7
+one whose range is not `[low, high]` with `low` ≤ `high`. Every history of versions 1 to 6 reads
+and is judged as before.
 
 **What a range closure does** (TESSERA v1.6 §1.5 'Evidence for closing a session at a home' L820,
 'Monotonic IDs, retired ranges, and horizons' L853 to L856, condition 4; §1.4 rules 1 and 4). Each
@@ -557,9 +560,89 @@ certified `close`, so the checker cannot judge that the identity authority close
 the range at the authority (L820, L822: a session closed at a home at its caller's request and
 still open at the authority is in no certified range; L865), that the home resolved its inherited
 proposals before closing, or that it asked for certification at the profile's interval and count
-(L855, L870), cleared the count, or committed a certified range as soon as it held it. Nor are
-retired ranges, the horizon, the merging of coverage and markers, or the records of dispositions of
-a range's compaction: the format still compacts one session at a time (below, 'Not yet checked').
+(L855, L870), cleared the count, or committed a certified range as soon as it held it. The
+compaction of a run to a retired range is version 8's (below, 'Retired ranges').
+
+## Retired ranges (version 8)
+
+**Version 8** (TM6's slice 6d; the format's 'What version 8 changes from version 7') is version 7
+with the `sessionControl` record `{"control": "compactRange", "range": [low, high], "admitted":
+[s, ...]}`, the compaction of a run of closed sessions to the retired range
+`SessionRetiredRange(low, high)` (SRR). The reader refuses it before version 8, and in version 8
+one whose range is not `[low, high]` with `low` ≤ `high` or whose `admitted` is not an array of
+session IDs in ascending order, each once; it refuses a version above 8. Every history of versions
+1 to 7 reads and is judged as before: a `compact` keeps its meaning.
+
+**What a compaction of a run does** (TESSERA v1.6 §1.5 'The disposition of a compacted session'
+L837 to L848, 'Monotonic IDs, retired ranges, and horizons' L856 to L858, 'Pinned sessions' L863
+to L867; §1.4 rule 1). Its **run** is the sessions of its range that no earlier compaction retired,
+neither a `compact` nor a `compactRange` (L845: "those of its range that were not already retired
+when it commits"), sessions the home never saw among them (L857); what an earlier compaction
+inside the range retired is absorbed and keeps its record. So, from the entry on:
+
+- a key of a session of the run answers `SessionRetired` with the disposition of this entry's
+  record, `HadAdmissions` where a key was admitted under its session at the home and
+  `NoAdmissions` otherwise (as the home's completions give it), or with none; never with the other
+  one (check `disposition` for a reply, `observation` for a logged answer, `status-order` for a
+  status other than `SessionRetired`);
+- a session retired earlier keeps the disposition of the record that retired it, whatever range
+  absorbs it later (L845: "A disposition is read only from the record of the compaction that
+  retired the session, which is the one record whose run holds it"; §7.3 step 12, L2528: "a token
+  of B must never read `NoAdmissions` from them");
+- no key of a session of the run is admitted (check `admission`; §1.5 'Compacting a closed
+  session': "After compaction, every request bearing `sessionId` returns `SessionRetired`");
+- a `compactRange` takes the home's slot of serialized admission, as the format's list says from
+  version 8 (above, 'Observations of publication').
+
+**What the oracle decides a history can show** (check `compaction` unless named otherwise), each
+from the specification:
+
+- *A run holding a session open at the home*: neither its own `close` nor a `closeRange` closed it
+  before the entry. Condition 1 ("`SessionClose(sessionId)` is committed at the home") fails, and
+  L863 says a session still open pins: "no retired range may contain it".
+- *A run holding a session inside its delay*: `T_retire` is not credited since the verified
+  inclusion of the closure that first closed it, its own `close` where that came first, the first
+  `closeRange` that holds it otherwise (condition 4; L856: "Condition 4 holds for a run when it
+  holds for every ID in it, each measured from verified inclusion of the `SessionClose` that first
+  covered that ID"). A session that a wider range first closed is measured from that range.
+- *A run with a completion not retired* (condition 2).
+- *A range outside the certified coverage*: a session of `[low, high]` that no `closeRange` before
+  the entry holds and no `compactRange` before it holds either. L853 lets a home close a range on
+  the authority's certification, L865 says a session open at the authority pins at every home
+  "because no certified range can contain it", and L2852 names the broken variant: "a retired range
+  that contains a pinned session or a session still open at the authority, or that is committed
+  without the authority's certification" (§7.3 step 6, L2522: a range "without the authority's
+  certification" must be refused). A session closed at its caller's request and compacted alone,
+  a `compact`, is not coverage: a range that absorbs its marker needs a certification of it, which
+  §7.3 step 10 (L2526) presents before the range absorbs the markers.
+- *`admitted` naming a session with no admission* (check `disposition`): its disposition is
+  `NoAdmissions` (L839: "A session of the run that the home never saw has this disposition").
+- *`admitted` leaving out a session with an admission* (check `disposition`): its keys would read
+  `NoAdmissions`, which "proves ... that the key never ran there" (L839).
+- *`admitted` naming a session outside the run* (check `disposition`): outside the range, or of the
+  range and retired by an earlier compaction. "A record names the sessions of its run under which a
+  key was admitted" (L845), and the runs of two records never overlap.
+
+A run that retires no session, one that only absorbs `compact`s and ranges, is still an entry and
+keeps no record (L845: "A compaction whose run is empty retires no session and records nothing";
+§7.3 step 10: such a range "must add no record of dispositions"); its `admitted` must then be
+empty, by the last rule above. Conditions 3 and 5 are not in the format, as for a `compact`.
+
+**Not checked of a retired range.** The history carries no disposition period and no disposition
+bound (Appendix A: 30 days, which a gate run may scale to no less than 60 seconds and must report;
+65,536 units of 8 bytes), so a `SessionRetired` with no disposition is accepted at any time after
+the compaction, and neither the period (L846), the anchor of a record's period (§1.5 'Anchors': the
+first tick whose committed position covers the compaction), the bound's units (L847: two for each
+sub-run, one for the baseline, one for each session named), the dropping of the oldest record
+first, nor that a record which alone passes the bound is not kept, is checked. Header fields for
+the period and the bound would let the checker require the disposition until the period has passed
+by the ledger while the bound holds. Nor is what a history cannot show at a point: that no marker
+remains once the range that absorbs it is eligible (L2523, §7.3 step 7), that the ranges on either
+side of a pin are joined once it clears (L867, L870), that the upper end of a growing range
+advances (§7.3 step 9), or that the home's session-retirement records stay within their bound
+(L870): each is a progress obligation of the run, and a history ends at any point. The horizon is
+a retired range (L859) and is checked as one; the merging of retired ranges and coverage records
+as home state is not in the format.
 
 ## What the fixtures cover
 
@@ -732,8 +815,31 @@ range that holds its session; `ClosedSession` for a key of session 10 beside the
 (the version 1 fixture `r-v-closed-while-open` has the shape with no closure at all); `closed` for
 session 10 there (`r-v2-closed-without-close` with no closure at all); and `ClosedSession` for a
 compacted session that a later range holds; and the reader's refusal of `closeRange` in version 6
-(a fixture), and in version 7 of a range that is not `[low, high]` with `low` ≤ `high`, without a
-range, and of version 8.
+(a fixture), and in version 7 of a range that is not `[low, high]` with `low` ≤ `high` and without
+a range.
+
+For version 8 (slice tessera-checker-v8) they cover the range `[5, 9]` compacted once `T_retire` is
+credited since its closure's inclusion, its record naming the recorded session 6 admitted: gap
+tokens of sessions 5, 7 and 9, which the home never saw, and a request of session 8 answered
+`SessionRetired` with `NoAdmissions`, session 6's retired key with `HadAdmissions`, and a later gap
+token with none; a session closed at its caller's request and compacted alone with
+`HadAdmissions`, then absorbed by the range `[5, 9]`, whose run leaves it out and names nothing
+admitted, its key still `HadAdmissions` and a gap token of session 8 `NoAdmissions`; and two runs,
+`[5, 6]` and `[8, 9]`, compacted apart beside session 7, open at the home with a completion (a gap
+token of it `Unrecorded`), then joined by the range `[5, 9]` once session 7's key is retired, the
+authority certifies it closed (`[7, 7]`) and its delay has passed, its run session 7 alone,
+admitted. And these seeded defects: a run holding session 7 while it is open at the home (§7.3 step
+6, "a range that includes A"); a range holding session 7, closed at its caller's request alone, that
+no certification covers, conditions 1, 2 and 4 met (L2852); a run compacted once `T_retire` is
+credited since the inclusion of the range `[5, 7]` but not of the wider `[5, 9]`, which first closed
+sessions 8 and 9; a run with a completion not retired (condition 2); `admitted` leaving out session
+6, whose key then answers `NoAdmissions` (rejected at the entry, the logged observation and the
+reply), naming session 7, under which nothing was admitted, and naming session 6, which a `compact`
+retired before the range absorbed it; a key of that absorbed session answered `NoAdmissions` after
+the range (§7.3 step 12); and a key admitted under a session that a retired range holds. And the
+reader's refusal of `compactRange` in version 7 (a fixture), and in version 8 of a range that is
+not `[low, high]` with `low` ≤ `high`, without a range or without `admitted`, of an `admitted` that
+is not an array of session IDs, out of order or naming a session twice, and of version 9.
 
 ## What the model checks
 
@@ -994,23 +1100,40 @@ and dependency assumptions.
     `[lo, hi]` (§1.5 L853), which version 6 wrote for one session as that session's `close`.
   - Version 7: the certified coverage is the union of the `closeRange` ranges; a `close` entry
     does not say whether it rests on a certification or on a caller's request, and is not taken as
-    coverage. The coverage decides only the note on a range closed again.
+    coverage. The coverage decides the note on a range closed again, and from version 8 whether a
+    retired range is certified.
   - Version 7: a `closeRange` whose range the coverage already holds is accepted with a note
     (above, 'Range closures'), where the format says that the same range again is not committed.
+  - Version 8: a retired range must lie within the certified coverage together with the ranges
+    retired before (the format), and a `compact` is no range: a range that absorbs the marker of a
+    session that no certification covers is rejected (above, 'Retired ranges').
+  - Version 8: the run of a `compactRange` is computed from the log before it, the format's
+    definition; `admitted` is compared with the sessions of the run under which a completion
+    committed before the entry (§1.5 L837: "none committed and none was recorded as rejected").
+  - Version 8: a `compactRange` takes the home's slot of serialized admission, and a `compact`
+    does not, as the format's list has them (above, 'Observations of publication'). §1.2 counts
+    retirement and session closure among the state-dependent transitions (L517), and says nothing
+    of a compaction apart; counting one more entry in the slot only breaks a run of observations
+    of publication, so the oracle's findings there can only be fewer.
+  - Version 8: a `compact` of a session that an earlier compaction retired has an empty run and
+    keeps no record (L845); it is accepted, its conditions checked as before, and the session keeps
+    the first record's disposition.
 
 ## Not yet checked
 
-- **The disposition period** (§1.5 'For how long'): a compaction's record is kept at least the
-  period after the compaction commits, measured from the first tick whose committed position covers
-  it, unless the disposition bound forces an earlier drop. The header carries neither the period nor
-  the bound, so `sessionRetired` with no disposition is accepted at any time after the compaction.
-  A header field for the period (and the bound) would let the checker require the disposition until
-  the period has passed by the ledger.
-- **Retired ranges** (§1.5 'Monotonic IDs, retired ranges, and horizons'): from version 7 a
-  `SessionClose` of `[lo, hi]` and its coverage are in the format (above, 'Range closures'), but a
-  compaction is still of one session: retired ranges, horizons, the absorption of markers and their
-  records of dispositions do not appear; nor the bound on a home's session-retirement records
-  (L870). What the history cannot show of a range closure is listed above.
+- **The disposition period and bound** (§1.5 'For how long', 'A bound'): a compaction's record, a
+  `compact`'s or (version 8) a `compactRange`'s whose run is not empty, is kept at least the period
+  after the compaction commits, measured from the first tick whose committed position covers it,
+  unless the disposition bound forces an earlier drop. The header carries neither the period nor
+  the bound, so `sessionRetired` with no disposition is accepted at any time after the compaction,
+  and the bound's drops are not checked. Header fields for the period and the bound would let the
+  checker require the disposition until the period has passed by the ledger while the records stay
+  within the bound.
+- **Retired ranges** (§1.5 'Monotonic IDs, retired ranges, and horizons'): from version 8 the
+  compaction of a run is checked (above, 'Retired ranges'); not the progress obligations of a
+  history's end (L2523, L867, L870, §7.3 steps 7 and 9), nor the bound on a home's
+  session-retirement records (L870). What the history cannot show of a range closure is listed
+  above ('Range closures').
 - **The evidence for a close** beyond the session record: a verified statement of issuance and the
   authority's certification are not in the format (`certified` is taken at its word), nor are
   administrative closes, nor that the leader resolved its inherited proposals before closing; a
