@@ -151,8 +151,10 @@ checker's history (`tessera/docs/testing.md`).
 - Loopback only, and no security layer until TM7: anyone on the machine may ask a node or the
   authority for a session, and the authority for the deployment's facts or a voter's lease. The
   authority's statements are TS-0's, signed by nothing.
-- A session's close and the authority's certification of a closed session do not yet travel
-  between processes.
-- One home per group, of the root class given at start.
-- No checkpoints yet: a restarted node replays its whole log (TM4 brings compaction).
+- A caller closes its session at the authority's process (its wire's record 3; §1.5 L822); the
+  homes learn of it by their own requests for certification over the same wire (record 4), at the
+  interval a run's fourth scaled interval gives (TM6's slice 6k).
+- Every home of a deployment is in one group (T52), a node running a replica of each.
+- Outbox items are not dispatched across processes: the test journal and recipient have no
+  process of their own yet (TM6's slice 6k's second part).
 - The ports are fixed when the nodes start; membership does not change.

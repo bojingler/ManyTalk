@@ -98,6 +98,11 @@ administrator's decisions T61 to T64; ROADMAP.md).
   across a change of leader; two effects in one request registered whole after retirement,
   compaction and failover; another binding or effect set for a journaled key quarantined. The
   history format's version 10 adds `stock-1`'s `sellOneFor:andOneFor:`.
+- **Sessions across processes** (slice 6k1; §1.5 L822, L845 to L870): a caller closes its session
+  at the identity authority's process, and the homes, which ask it for the certification of
+  closed runs at a scaled interval, close the certified range and compact it once `T_retire` has
+  passed. The retirement run across processes shows it, and its caller writes the history in the
+  format's version 10. The profile's difference 21 ends.
 
 ## Since TM5
 

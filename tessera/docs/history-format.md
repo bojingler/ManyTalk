@@ -9,7 +9,7 @@ and this format, never from the Smalltalk.
 ## Versions
 
 The header's `version` names the version a history is written in. The checker reads versions 1
-to 8, and refuses in a history what its version does not know. A history keeps the meaning of its
+to 10, and refuses in a history what its version does not know. A history keeps the meaning of its
 version: nothing below changes a record, a response or a field of an earlier version.
 
 **What version 2 changes from version 1** (milestone TM4: retirement, session closure and
@@ -142,50 +142,6 @@ authority for the certification of closed runs of sessions, and closes them by r
   the history, as it is not for a certified `close` either.
 - `"version": 7`. Everything else is version 6's.
 
-**What version 10 changes from version 9** (TM6's slice 6j, 2026-12: §7.6's outbox cases, among
-them two effects in one request, L2650):
-
-- **`stock-1` gains `sellOneFor: a andOneFor: b`** (below): two sales in one request, whose
-  completion enqueues two instructions, so that one key's association holds two items.
-- `"version": 10`. Everything else is version 9's.
-
-**What version 9 changes from version 8** (TM6's slice 6h, 2026-12: a home registers, dispatches,
-resolves and compacts its outbox items with the test journal and the test recipient of
-NonProduction mode, §6.4.1, §6.4.2, §6.4.5):
-
-- **The header's `profile`** gains `"dispatch"`: `"none"` where no item leaves the outbox (Phase
-  0a; every history before version 9 is of this kind) or `"nonProduction"` where the run has a
-  test journal and recipient, and then `"recipient"`: `"idempotent"` (it offers `createIfAbsent`,
-  §6.4.2 L1623), `"nonIdempotent"` (each call makes an order, L1631) or `"seenBeforeCreate"` (the
-  defect of §7.6 L2649: it marks an effect ID seen before it creates the order).
-- **The outbox's control transitions are entries**: type `outboxControl` (OBC; §6.4.1 L1615,
-  'Each home-side state change is an OutboxControl transition and may be batched'), record
-  `{"changes": [{"effectId": e, "state": s, "attempt": n}, ...]}`, at least one change, `e` an
-  effect ID's hex, `s` one of `"registered"`, `"dispatching"`, `"resolved"`,
-  `"unresolvedDelivery"`, `"compacted"`. An item is **pending** from the completion that enqueued
-  it (its `effects`, each an item) until a change names it. The lifecycle (L1606) is pending →
-  registered → dispatching (attempt n) → resolved → compacted; an item dispatching under attempt n
-  may be dispatching again under a later attempt, or `unresolvedDelivery` under n, which only
-  reconciliation leaves: to `resolved`, or to dispatching under a later attempt (an authorization
-  whose answer was lost uses up its number, so attempts need not follow one another). `attempt`
-  is the attempt a `dispatching` or `unresolvedDelivery` change names, and otherwise the item's
-  last, 0 before any. Where a new leader finds at the journal an attempt its home's entries do not
-  record — Registered here, resolved or unresolved there —, one entry carries the item's
-  `dispatching` change under that attempt and then its `resolved` or `unresolvedDelivery`; a
-  lookup's answer is the evidence for either (below, the `journal` event). The items of
-  one key are registered together, in one entry. A compacted item has left the outbox: it no
-  longer counts against the outbox quota (§2.4 L1019), and no change names it again. There is no
-  discard (§6.4.5 L1780): an item leaves only by `compacted`. Each `outboxControl` entry takes the
-  home's slot of serialized admission, as a retirement does.
-- **The leader's calls to the journal and the recipient are events**, `journal` and `recipient`
-  (below, 'Events'), each with the answer the caller got: a run notes every call a home's leader
-  makes, at the time the journal or the recipient handles it.
-- **A refusal**: `notAdmitted` with `"OutboxBacklogExceeded"` (§2.4 L1021): an effect-producing
-  request whose items do not fit what is left of the outbox quota, refused after its evaluation; it
-  records nothing against its key.
-- **`stock-1` gains `replenish: n reorderingBelow: t`** (below).
-- `"version": 9`. Everything else is version 8's.
-
 **What version 8 changes from version 7** (TM6's slice 6d, 2026-12: a home compacts runs of
 closed sessions to retired ranges):
 
@@ -225,10 +181,54 @@ closed sessions to retired ranges):
   whose range and run are one session as that session's `compact`, with its disposition, and cannot
   write any other.
 
+**What version 9 changes from version 8** (TM6's slice 6h, 2026-12: a home registers, dispatches,
+resolves and compacts its outbox items with the test journal and the test recipient of
+NonProduction mode, §6.4.1, §6.4.2, §6.4.5):
+
+- **The header's `profile`** gains `"dispatch"`: `"none"` where no item leaves the outbox (Phase
+  0a; every history before version 9 is of this kind) or `"nonProduction"` where the run has a
+  test journal and recipient, and then `"recipient"`: `"idempotent"` (it offers `createIfAbsent`,
+  §6.4.2 L1623), `"nonIdempotent"` (each call makes an order, L1631) or `"seenBeforeCreate"` (the
+  defect of §7.6 L2649: it marks an effect ID seen before it creates the order).
+- **The outbox's control transitions are entries**: type `outboxControl` (OBC; §6.4.1 L1615,
+  'Each home-side state change is an OutboxControl transition and may be batched'), record
+  `{"changes": [{"effectId": e, "state": s, "attempt": n}, ...]}`, at least one change, `e` an
+  effect ID's hex, `s` one of `"registered"`, `"dispatching"`, `"resolved"`,
+  `"unresolvedDelivery"`, `"compacted"`. An item is **pending** from the completion that enqueued
+  it (its `effects`, each an item) until a change names it. The lifecycle (L1606) is pending →
+  registered → dispatching (attempt n) → resolved → compacted; an item dispatching under attempt n
+  may be dispatching again under a later attempt, or `unresolvedDelivery` under n, which only
+  reconciliation leaves: to `resolved`, or to dispatching under a later attempt (an authorization
+  whose answer was lost uses up its number, so attempts need not follow one another). `attempt`
+  is the attempt a `dispatching` or `unresolvedDelivery` change names, and otherwise the item's
+  last, 0 before any. Where a new leader finds at the journal an attempt its home's entries do not
+  record — Registered here, resolved or unresolved there —, one entry carries the item's
+  `dispatching` change under that attempt and then its `resolved` or `unresolvedDelivery`; a
+  lookup's answer is the evidence for either (below, the `journal` event). The items of
+  one key are registered together, in one entry. A compacted item has left the outbox: it no
+  longer counts against the outbox quota (§2.4 L1019), and no change names it again. There is no
+  discard (§6.4.5 L1780): an item leaves only by `compacted`. Each `outboxControl` entry takes the
+  home's slot of serialized admission, as a retirement does.
+- **The leader's calls to the journal and the recipient are events**, `journal` and `recipient`
+  (below, 'Events'), each with the answer the caller got: a run notes every call a home's leader
+  makes, at the time the journal or the recipient handles it.
+- **A refusal**: `notAdmitted` with `"OutboxBacklogExceeded"` (§2.4 L1021): an effect-producing
+  request whose items do not fit what is left of the outbox quota, refused after its evaluation; it
+  records nothing against its key.
+- **`stock-1` gains `replenish: n reorderingBelow: t`** (below).
+- `"version": 9`. Everything else is version 8's.
+
+**What version 10 changes from version 9** (TM6's slice 6j, 2026-12: §7.6's outbox cases, among
+them two effects in one request, L2650):
+
+- **`stock-1` gains `sellOneFor: a andOneFor: b`** (below): two sales in one request, whose
+  completion enqueues two instructions, so that one key's association holds two items.
+- `"version": 10`. Everything else is version 9's.
+
 Since TM6's slice 6j every history a simulated run writes is of version 10 (from slice 6h until
 then, version 9; from slice 6d, version 8; from slice 6c, version 7; from slice
-tessera-checker-gaps, version 6), and a
-node's caller across processes still writes version 5 (below, 'How the histories are made').
+tessera-checker-gaps, version 6). A node's caller across processes writes version 5, and its
+retirement run version 10 since slice 6k (below, 'How the histories are made').
 
 **In every version** the header's `operations` names one of the operation specifications below,
 `stock-1`, `shop-1` or (from version 2) `shop-2`, and `initial` is that specification's starting
@@ -834,8 +834,11 @@ whole committed log, the entries a compaction dropped among them. The shop of th
 (`TesseraShopFixture`) is written as `shop-2` from version 2 and as `shop-1` in version 1. Across
 processes, a node's caller writes version 5 since slice 5q, for one home as for a deployment of
 several (`TesseraNodeCaller writeHistory:configurations:entries:`; TM5's slice 5i3); until then
-version 2 for one home and version 3 for several. It stays at version 5: the caller does not see the
-authority's further reservations, which version 6 would have to carry.
+version 2 for one home and version 3 for several. The retirement case across processes writes
+version 10 since TM6's slice 6k, for the closure and compaction of a certified range
+(`closeRange`, `compactRange`): the caller, which does not see the authority reserve, writes a
+`reservation` event at time 0 for each further range a home's `rangeReservation` entry took
+(`noteReservationsIn:`); a range no home took holds nothing the history names.
 
 `python3 tessera/tools/export_histories.py`, from the repository's root, builds the project's
 image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and writes each history

@@ -225,9 +225,9 @@ record is ADR-T01 (its section G, and the notes of each milestone).
     digest of its deployment's name, every node running one corpus.
 20. **Leases across processes** last 20 seconds, with a margin of 10 seconds and Δ_guard of
     20.404 seconds, reported by every run (T39); on a simulated group they last 60 minutes.
-21. **Sessions across processes:** a session's close and the authority's certification of a
-    closed session are not carried between processes yet; on a simulated group and in one image
-    they are.
+21. **Sessions across processes** (ended by TM6's slice 6k; the profile's next version drops
+    it): a caller closes its session at the authority's process, and the homes ask it for the
+    certification of closed runs over its wire, as on a simulated group.
 22. **Further ranges are keyed by their number** at the identity authority, so that a lost answer
     reserves nothing more; the text keys them only at Phase 1's authority home.
 23. **Client retry:** the façade in one image retries at once, three deliveries at most, with no

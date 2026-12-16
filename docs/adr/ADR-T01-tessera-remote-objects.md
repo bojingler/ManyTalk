@@ -5095,3 +5095,12 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   - *Another association for a journaled key* (L2651, L1597). A world fault registers the key's
     association with another binding and with another effect set: both are quarantined and
     authorize nothing; the same key with another binding at the home is `RequestIdConflict`.
+- **Slice 6k1, sessions across processes** (§1.5 L822, L845 to L870; T62; 2026-12-16). The node
+  loop already asked the authority's process for certification over its wire (record 4) and
+  committed what it certified; what was missing was a caller's close between processes and a run
+  that shows it. The caller closes a session at the authority's process (record 3,
+  `TesseraAuthorityClient close:as:`); the retirement run across processes, whose intervals gain
+  a fourth, the certification interval (15 s, `TesseraNodeMain scale:by:`), now also has the home
+  close the certified range and compact it once `T_retire` has passed. Its caller writes the
+  history in version 10, with a `reservation` event for each further range a home's log shows it
+  took (`noteReservationsIn:`). The profile's difference 21 ends.

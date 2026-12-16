@@ -152,18 +152,14 @@ TesseraNodeMain class >> configurationFromFacts: someFacts index: anIndex root: 
 
 { #category : #running }
 TesseraNodeMain class >> runNode: anId peerPorts: somePorts clientPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName homes: someHomes scaled: someIntervalsOrNil [
-	"Run node anId as runNode:…classes:scaled: does, with a replica of each of the deployment's homes in someHomes, { rootName. classNames } each in the order of the deployment's homes (TM5's slice 5i1; T52): each home's configuration built from the deployment's facts (configurationFromFacts:index:root:classes:), its replica reaching the one loop through an address that names its home, the loop holding them all (TesseraNodeLoop address:peers:group:store:homes:timing:), and one server answering callers for each home, a delivery going to the home it names (serveHomes:authorityPort:port:). A deployment of one home runs as before, its address and its loop naming no home. The server's task captures only values: the replicas' references with each home's facts, read-only. The loop holds the node's machine credential as a replica of the group (machineCredentialFrom:node:), under which the node's replicas answer each other's stagings (TM5's slice 5i2), and the records of the homes' first reservations of OIDs, from the same facts, by which they route a declared OID before they look it up (TesseraNodeLoop firstRanges:; TESSERA v1.6, slice 5m)."
+	"Run node anId as runNode:…classes:scaled: does, with a replica of each of the deployment's homes in someHomes, { rootName. classNames } each in the order of the deployment's homes (TM5's slice 5i1; T52): each home's configuration built from the deployment's facts (configurationFromFacts:index:root:classes:), its replica reaching the one loop through an address that names its home, the loop holding them all (TesseraNodeLoop address:peers:group:store:homes:timing:), and one server answering callers for each home, a delivery going to the home it names (serveHomes:authorityPort:port:). A deployment of one home runs as before, its address and its loop naming no home. someIntervalsOrNil, when given, are a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros }, and a fourth, when given, the interval of the leader's requests for certification (certificationMicros; Appendix A L3312's 6 hours scaled with T_retire; TM6's slice 6k). The server's task captures only values: the replicas' references with each home's facts, read-only. The loop holds the node's machine credential as a replica of the group (machineCredentialFrom:node:), under which the node's replicas answer each other's stagings (TM5's slice 5i2), and the records of the homes' first reservations of OIDs, from the same facts, by which they route a declared OID before they look it up (TesseraNodeLoop firstRanges:; TESSERA v1.6, slice 5m)."
 	| deployment facts named base configurations replicas served loop clientPort runner |
 	SystemClock continuousMicros.
 	deployment := aName utf8Encoded.
 	facts := self deploymentFactsAt: anAuthorityPort deployment: deployment disk: SystemData.
 	configurations := ((1 to: someHomes size) collect: [ :index | | made |
 		made := self configurationFromFacts: facts index: index root: (someHomes at: index) first classes: ((someHomes at: index) at: 2).
-		someIntervalsOrNil isNil
-			ifTrue: [ made ]
-			ifFalse: [
-				(made withTicksOf: someIntervalsOrNil first rateBound: TesseraProfile timerRateBound)
-					withRetirementAfter: (someIntervalsOrNil at: 2) inclusionLag: (someIntervalsOrNil at: 3) ] ]) asArray asReadOnlyCopy.
+		self scale: made by: someIntervalsOrNil ]) asArray asReadOnlyCopy.
 	named := someHomes size > 1.
 	base := TesseraNodeAddress node: anId inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife.
 	replicas := (configurations collect: [ :each |
@@ -221,4 +217,16 @@ TesseraNodeMain class >> machineCredentialFromIssuer: someCredentialBytes machin
 			roles: { TesseraTrustRecords replicaOfGroup: aGroupNumber }
 			publicKey: ('TS-0 ' , aMachineId utf8Decoded) utf8Encoded)
 		privateKey: #[]
+]
+
+{ #category : #configuration }
+TesseraNodeMain class >> scale: aConfiguration by: someIntervalsOrNil [
+	"aConfiguration under a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros }, and a fourth, when given, the certification interval in microseconds (TM6's slice 6k), the count Appendix A's 1,024; aConfiguration as it is when none are given."
+	| scaled |
+	someIntervalsOrNil isNil ifTrue: [ ^ aConfiguration ].
+	scaled := (aConfiguration withTicksOf: someIntervalsOrNil first rateBound: TesseraProfile timerRateBound)
+		withRetirementAfter: (someIntervalsOrNil at: 2) inclusionLag: (someIntervalsOrNil at: 3).
+	^ someIntervalsOrNil size >= 4
+		ifTrue: [ scaled withCertificationEvery: (someIntervalsOrNil at: 4) count: TesseraProfile certificationCount ]
+		ifFalse: [ scaled ]
 ]

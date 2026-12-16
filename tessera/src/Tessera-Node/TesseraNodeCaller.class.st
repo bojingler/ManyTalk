@@ -495,3 +495,82 @@ TesseraNodeCaller >> writeHistory: aName configurations: someConfigurations entr
 	((TesseraHistoryWriter new version: 5; yourself) linesFor: history asArray log: faults asArray entries: someEntries configurations: someConfigurations voters: ports size) do: [ :line | Transcript show: line; cr ].
 	Transcript show: '<<< tessera-history'; cr
 ]
+
+{ #category : #sessions }
+TesseraNodeCaller >> closeAtAuthority: aCallerName port: aPort [
+	"Close aCallerName's session at the identity authority's process on aPort (§1.5 L822: 'close at the authority to close everywhere'; its wire's record 3; TM6's slice 6k): the authority's certification that it is closed there, or nil where the authority could not be reached or refused. The homes learn of it by their own requests for certification, not from me; the history has no event for it, as it has none for a certification (the format's version 7)."
+	| client |
+	client := TesseraAuthorityClient connectToPort: aPort within: 10000.
+	client isNil ifTrue: [ ^ nil ].
+	^ [ [ client close: (self sessionNumberOf: aCallerName) as: aCallerName ] on: Error do: [ :e | e return: nil ] ]
+		ensure: [ client close ]
+]
+
+{ #category : #history }
+TesseraNodeCaller >> includesRange: aCode of: aSessionNumber [
+	"Whether the entries kept so far hold a record of aCode — 78, a certified range's closure (RSC), or 92, a retired range (SRR) — whose range [low, high], its third and fourth fields, holds aSessionNumber."
+	^ collected values anySatisfy: [ :each | | record |
+		record := TesseraTce decode: each payload.
+		record first = aCode and: [ aSessionNumber between: (record at: 3) and: (record at: 4) ] ]
+]
+
+{ #category : #history }
+TesseraNodeCaller >> noteReservationsIn: someEntries [
+	"The history's reservation events (the format's version 6) for the further ranges, numbered 2 or later, that the homes took, from their rangeReservation entries (RSV [79, home, kind, incarnation, number, low, high]): a caller across processes does not see the authority reserve them, and a range a home never took holds no OID or effect ID that the history names. Each is noted at time 0, as made before anything the run did with it."
+	someEntries do: [ :each | | record |
+		record := TesseraTce decode: each payload.
+		(record first = 79 and: [ (record at: 5) >= 2 ]) ifTrue: [
+			faults add: { 0. #reservation. record at: 2. #(#oids #effectIds) at: (record at: 3). record at: 5. record at: 6. record at: 7 } asReadOnlyCopy ] ]
+]
+
+{ #category : #'gate cases' }
+TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName root: aRootName classes: someNames scaled: someIntervals [
+	"TM4's slice 4g's retirement across processes (retirementCaseWithPorts:deployment:root:classes:scaled:), and with it TM6's slice 6k's session closed at the identity authority and compacted across processes (§1.5 L822, L845 to L870; ending the profile's difference 21): bob, whose session holds one completion, closes it at the authority's process on anAuthorityPort; the home's leader learns of it from its own request for certification, at the interval someIntervals' fourth names, closes the certified range (closeRange) and, once T_retire has been credited since the range's inclusion and bob's completion is retired, compacts it to a retired range (compactRange). The caller waits for both, the retired key and the retired range, for four times T_retire at most, and writes the history in the format's version 10, its reservation events from the log (noteReservationsIn:)."
+	| caller first bobs bobSession closed deadline var retired var ranged var last again read configuration entries |
+	caller := self ports: someClientPorts.
+	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
+	(caller sessionFor: 'alice') ifFalse: [ ^ 'no node issued the session' ].
+	(caller sessionFor: 'bob') ifFalse: [ ^ 'no node issued bob''s session' ].
+	first := caller submit: #replenish: with: #(2) token: 'tm4-retire' as: 'alice' within: 60000.
+	first isNil ifTrue: [ ^ 'no node committed the request' ].
+	(first at: 2) isCommitted ifFalse: [ ^ 'unexpected: ' , (first at: 2) kind ].
+	bobs := caller submit: #replenish: with: #(1) token: 'tm6-bob' as: 'bob' within: 60000.
+	(bobs notNil and: [ (bobs at: 2) isCommitted ]) ifFalse: [ ^ 'bob''s request did not commit' ].
+	bobSession := caller sessionNumberOf: 'bob'.
+	closed := caller closeAtAuthority: 'bob' port: anAuthorityPort.
+	closed isNil ifTrue: [ ^ 'the authority did not close bob''s session' ].
+	Transcript show: 'committed at node ' , first first printString , '; bob''s session ' , bobSession printString , ' closed at the authority'; cr.
+	deadline := SystemClock monotonicMillis + ((someIntervals at: 2) // 1000 * 4).
+	retired := nil.
+	ranged := false.
+	last := nil.
+	[ (retired isNil or: [ ranged not ]) and: [ SystemClock monotonicMillis < deadline ] ] whileTrue: [
+		20 timesRepeat: [
+			SystemClock sleepMillis: 100.
+			1 to: someClientPorts size do: [ :node | caller collectEntriesFrom: node ] ].
+		ranged := caller includesRange: 92 of: bobSession.
+		retired isNil ifTrue: [ | response |
+			response := caller submit: #replenish: with: #(2) token: 'tm4-retire' as: 'alice' within: 10000.
+			response isNil ifFalse: [ last := (response at: 2) kind ].
+			(response notNil and: [ (response at: 2) kind = #retiredRequest ]) ifTrue: [ retired := response ] ] ].
+	retired isNil ifTrue: [ ^ 'the key did not retire within four times T_retire; the last answer ' , last printString , '; the log kept: ' , caller collectedSummary ].
+	ranged ifFalse: [
+		^ 'bob''s session was not compacted within four times T_retire: closed by range '
+			, (caller includesRange: 78 of: bobSession) printString , '; the log kept: ' , caller collectedSummary ].
+	again := caller submit: #replenish: with: #(5) token: 'tm4-retire' as: 'alice' within: 30000.
+	again isNil ifTrue: [ ^ 'no node answered the retry under another binding' ].
+	read := caller query: #count within: 30000.
+	read isNil ifTrue: [ ^ 'no node answered the read' ].
+	1 to: someClientPorts size do: [ :node | caller collectEntriesFrom: node ].
+	entries := caller collectedEntries.
+	(entries isNil or: [ entries size < (read at: 2) revision ]) ifTrue: [
+		^ 'the log kept has a gap: a compaction dropped entries before they were fetched; the log kept: ' , caller collectedSummary , ', the read at revision ' , (read at: 2) revision printString ].
+	configuration := TesseraNodeMain scale: (TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: aName utf8Encoded) deployment: aName utf8Encoded root: aRootName classes: someNames) by: someIntervals.
+	caller noteReservationsIn: entries.
+	caller writeHistory: 'tm6-retirement' configuration: configuration entries: entries version: 10.
+	^ 'retirement: retried at node ' , retired first printString , ': ' , (retired at: 2) kind , ' ' , (retired at: 2) disposition printString
+		, '; under another binding: ' , (again at: 2) kind , ' ' , (again at: 2) disposition printString
+		, '; read ' , (read at: 2) result printString
+		, '; bob''s session ' , bobSession printString , ' closed by range and compacted'
+		, '; T_retire ' , ((someIntervals at: 2) // 1000000) printString , ' s, certification every ' , ((someIntervals at: 4) // 1000000) printString , ' s'
+]

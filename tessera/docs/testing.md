@@ -459,7 +459,14 @@ entries before the caller had them. It
 runs without the step budget (`--no-step-limit`), as a caller waiting minutes must. The checker
 judges its history in the format's version 2: the retirement after the completion's verified
 inclusion and `T_retire` credited by the ledger (§1.5). With `TESSERA_KEEP_HISTORIES` set to a
-directory, the case keeps the history there, and the caller's line beside it.
+directory, the case keeps the history there, and the caller's line beside it. Since TM6's slice
+6k the same run closes a session across processes: bob's session holds one completion, and the
+caller closes it at the authority's process (its wire's record 3). The leader, which asks the
+authority for certification every 15 s (the run's fourth scaled interval, Appendix A's 6 hours
+to 24 hours of `T_retire`), closes the certified range, and compacts it to a retired range once
+`T_retire` has been credited since its inclusion and bob's completion is retired. The caller
+waits for both and writes the history in version 10, with the `closeRange` and `compactRange`
+entries, which the checker judges.
 
 Its fifth case stages across the homes of a group (TM5's slice 5i3): the authority's process
 makes a deployment of two homes, each node runs a replica of each (`homes:`), and the caller
@@ -468,7 +475,7 @@ home, then sends the second home requests that declare for reading the item, an 
 first home under which nothing is published, and an OID of a home never issued: the leader
 stages each (a fetch, an observation, a lookup at the authority's process) and each commits,
 since none sends to what it declares. A further request's reply is lost and the harness kills
-the leader; the retry commits once. The caller writes the history in the format's version 3
+the leader; the retry commits once. The caller writes the history in the format's version 5
 (`writeHistory:configurations:entries:`). Both homes are the simulated cases' shop
 (`TesseraShopFixture`, `shop-1`), whose results the checker computes again.
 

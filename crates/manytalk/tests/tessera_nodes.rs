@@ -1070,15 +1070,20 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
 
 /// A gate run's scaled intervals for the retirement case (Appendix A: `T_retire` no less than 60
 /// seconds, the tick interval scaled with it; reported): ticks every 6.4 s, `T_retire` 60 s, an
-/// inclusion lag bound of 12.8 s, in microseconds.
-const RETIREMENT_SCALE: &str = "#(6400000 60000000 12800000)";
+/// inclusion lag bound of 12.8 s, and a leader's requests for certification every 15 s (Appendix
+/// A's 6 hours to 24 hours of `T_retire`; TM6's slice 6k), in microseconds.
+const RETIREMENT_SCALE: &str = "#(6400000 60000000 12800000 15000000)";
 
 /// TM4's slice 4g: a key retires across processes (§1.5 'Retirement', §1.4 rule 2). The nodes run
 /// with a gate run's scaled intervals; the caller commits a request, keeps the committed log as
 /// it runs (the nodes compact theirs once a checkpoint qualifies), retries the key until it is
 /// answered `retiredRequest`, retries it under another binding, which a retired key answers the
-/// same way without running, and reads the count, which shows the request ran once. It reports
-/// how soon after the commit it saw an inclusion record cover the completion.
+/// same way without running, and reads the count, which shows the request ran once (3: its 2 and
+/// bob's 1). It reports how soon after the commit it saw an inclusion record cover the
+/// completion. With it, TM6's slice 6k: bob closes his session at the identity authority's
+/// process (§1.5 L822), the home learns of it from its own request for certification, closes the
+/// certified range and, `T_retire` after its inclusion, compacts it to a retired range; the
+/// profile's difference 21 ends.
 #[test]
 fn a_key_retires_across_processes() {
     let Some((corpus, tessera)) = roots() else {
@@ -1124,7 +1129,7 @@ fn a_key_retires_across_processes() {
         ready.insert(id);
     }
     let mut more = Vec::new();
-    for port in clients {
+    for port in clients.iter().chain(authority) {
         more.push("--connect".to_string());
         more.push(port.to_string());
     }
@@ -1132,9 +1137,11 @@ fn a_key_retires_across_processes() {
     more.push("--no-step-limit".to_string());
     more.push("--eval".to_string());
     more.push(format!(
-        "TesseraNodeCaller retirementCaseWithPorts: {} deployment: 'tessera-tm3' \
-         root: #TesseraStock classes: #(#TesseraStock) scaled: {RETIREMENT_SCALE}",
-        literal(clients)
+        "TesseraNodeCaller retirementCaseWithPorts: {} authorityPort: {} \
+         deployment: 'tessera-tm3' root: #TesseraStock classes: #(#TesseraStock) \
+         scaled: {RETIREMENT_SCALE}",
+        literal(clients),
+        authority[0]
     ));
     let more: Vec<&str> = more.iter().map(String::as_str).collect();
     let mut caller = node(&tessera, &corpus, &dir.join("caller"), &more)
@@ -1158,15 +1165,17 @@ fn a_key_retires_across_processes() {
         panic!("the caller did not finish: {seen:#?}\n{}", errors(&dir));
     };
     assert!(
-        answer.contains("retiredRequest #WasCommitted; under another binding: retiredRequest #WasCommitted; read 2;"),
+        answer.contains("retiredRequest #WasCommitted; under another binding: retiredRequest #WasCommitted; read 3;")
+            && answer.contains("closed by range and compacted"),
         "the caller's line: {answer}\n{seen:#?}\n{}",
         errors(&dir)
     );
     println!("the caller, {}", answer.trim().trim_matches('\''));
-    // The run's history, in the format's version 5 (version 2 from TM4's slice 4g until slice
-    // 5q): the checker written apart (T27) finds the retirement after the completion's verified
-    // inclusion and `T_retire` credited by the ledger (§1.5), and every answer the caller
-    // received standing.
+    // The run's history, in the format's version 10 (version 5 from slice 5q until TM6's slice
+    // 6k, version 2 from TM4's slice 4g): the checker written apart (T27) finds the retirement
+    // after the completion's verified inclusion and `T_retire` credited by the ledger (§1.5), the
+    // range's closure on the authority's certification and its compaction (`closeRange`,
+    // `compactRange`), and every answer the caller received standing.
     // `TESSERA_KEEP_HISTORIES`, a directory, keeps a copy, and the caller's line beside it (the
     // conformance report's values).
     let Some((name, history)) = caller_history(&seen) else {
@@ -1179,6 +1188,15 @@ fn a_key_retires_across_processes() {
         "the history holds no retirement: {}",
         history.join("\n")
     );
+    for control in ["closeRange", "compactRange"] {
+        assert!(
+            history
+                .iter()
+                .any(|line| line.contains(&format!("\"control\":\"{control}\""))),
+            "the history holds no {control}: {}",
+            history.join("\n")
+        );
+    }
     let file = dir.join(format!("{name}.jsonl"));
     std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
     if let Some(keep) = std::env::var_os("TESSERA_KEEP_HISTORIES") {
