@@ -75,10 +75,12 @@ administrator's decisions T61 to T64; ROADMAP.md).
   recipient without idempotency an attempt of unknown outcome — a lost reply, or one a crashed
   leader recorded and never made — leaves its item `UnresolvedDelivery`; the leader makes no
   further attempt and looks the item up every 5 s until the test, as the operator, resolves it or
-  authorizes one more. The drain test is repeated with a delivery left unresolved for three
-  minutes, while completions retire and a closed session is compacted, and with the journal
-  unavailable alone no committed result changes. A failed lookup of an unresolved item no longer
-  shortens its 5 s poll (it had polled every 50 ms while the journal was unavailable).
+  authorizes one more. The drain test is repeated with a delivery left unresolved, while
+  completions retire and a closed session is compacted: for three `T_retire` in a gate run apart
+  from the suites, and for 1.58 in the suites. With the journal unavailable alone no committed
+  result changes. While the journal is unavailable, a failed lookup of an unresolved item no
+  longer shortens its 5 s poll (it had polled every 50 ms), and a leader decodes only the
+  pending items that are due.
 
 ## Since TM5
 

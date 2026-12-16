@@ -3570,22 +3570,23 @@ TesseraHome >> dispatchDue [
 
 { #category : #dispatch }
 TesseraHome >> registrationsDue: aReading [
-	"Register each key whose pending items are all in the outbox, count of them as their OBX says, and none outstanding or held back: one request to the journal with the key's complete association, its JREG built from the items alone (§6.4.1 L1593–L1597; TesseraRecords journalRegistrationOf:). The items of a key are registered together, so a key's pending items are always all of its items."
-	| groups |
+	"Register each key whose pending items are all in the outbox, count of them as their OBX says, and none outstanding or held back: one request to the journal with the key's complete association, its JREG built from the items alone (§6.4.1 L1593–L1597; TesseraRecords journalRegistrationOf:). The items of a key are registered together and held back together, so a key's pending items are always all of its items, and only the items that are due are decoded: a pass while the journal is unavailable, every item held back, costs no decoding (TM6's slice 6h2: decoding every pending item at each answer and wake took some 2 million steps a simulated second)."
+	| ready groups |
+	ready := ((self canonicalKeysOf: outbox) collect: [ :pair | pair last ]) select: [ :each |
+		(outbox at: each) first = #pending and: [ (dispatcher isBusy: each) not and: [ dispatcher isDue: each at: aReading ] ] ].
+	ready isEmpty ifTrue: [ ^ self ].
 	groups := Dictionary new.
-	((self canonicalKeysOf: outbox) select: [ :pair | (outbox at: pair last) first = #pending ]) do: [ :pair | | obx |
-		obx := TesseraTce decode: (outbox at: pair last) last.
-		(groups at: (TesseraRecords digestOf: (obx at: 2)) ifAbsentPut: [ OrderedCollection new ]) add: { pair last. obx } ].
-	(self canonicalKeysOf: groups) do: [ :pair | | members ids held |
+	ready do: [ :each | | obx |
+		obx := TesseraTce decode: (outbox at: each) last.
+		(groups at: (TesseraRecords digestOf: (obx at: 2)) ifAbsentPut: [ OrderedCollection new ]) add: { each. obx } ].
+	(self canonicalKeysOf: groups) do: [ :pair | | members |
 		members := groups at: pair last.
-		ids := (members collect: [ :each | each first ]) asArray.
-		held := ids detect: [ :each | (dispatcher isBusy: each) or: [ (dispatcher isDue: each at: aReading) not ] ] ifNone: [ nil ].
-		(held isNil and: [ members size = ((members first last at: 6) at: 2) ]) ifTrue: [
+		members size = ((members first last at: 6) at: 2) ifTrue: [
 			self
 				ask: #register:
 				of: #journal
 				with: { TesseraTce encode: (TesseraRecords journalRegistrationOf: (members collect: [ :each | each last ]) asArray) }
-				ids: ids
+				ids: (members collect: [ :each | each first ]) asArray
 				attempt: 0 ] ]
 ]
 

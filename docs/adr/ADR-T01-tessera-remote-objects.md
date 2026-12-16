@@ -4941,10 +4941,19 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   - *A loop found and fixed.* A backoff no longer shortens a hold an item is under. While the
     journal was unavailable, an unresolved item's failed lookup had backed off 50 ms from a fresh
     count, and the next pass polled it again: about 200 events per simulated second.
-  - *The drain test's repeat (L2487)* runs for 190 simulated seconds, over three `T_retire` (at
-    Appendix A's least, 60 s) and two certification intervals (60 s), under Raft timing ten
-    times slower. Item 3 holds in each minute while completions retire and a closed session is
-    compacted; then the operator resolves the delivery and item 4 holds. 3.8 s in the image.
+  - *The drain test's repeat (L2487).* `T_retire` is Appendix A's least, 60 s, the
+    certification interval 60 s, under Raft timing ten times slower. Item 3 holds at each round
+    of 47.5 s while completions retire and a closed session is compacted; then the operator
+    resolves the delivery and item 4 holds. The gate run apart from the suites
+    (`gateRunAtTheLeastRetireTime`) holds the delivery for four rounds, 190 simulated seconds,
+    three `T_retire` and three certification intervals, in 1.8 s in the image. The suites' case
+    holds it for two rounds, 1.58 `T_retire`, enough for the retirement and the compaction: the
+    elapsed-time ledger's ticks, checkpoints and retirements over three `T_retire` pass a test's
+    step budget whatever `T_retire` is scaled to, since their cost goes with the cycles.
+  - *A second cost found.* A leader decoded every pending item's OBX and hashed its key at every
+    pass of the dispatch, though the backoff held them all back: about 2 million steps a
+    simulated second while the journal was unavailable. It now decodes only the items that are
+    due (`registrationsDue:`).
   - *The journal unavailable alone (L2477).* The drain test also checks that, once the journal
     is back, each sale's lookup answers its receipt as before: only dispatch stopped.
   - *Cases.* The helpers moved to `TesseraDispatchCase`; `TesseraUnresolvedDeliveryTest` and
