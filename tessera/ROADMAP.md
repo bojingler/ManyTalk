@@ -179,8 +179,9 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   lost reply resolved under the same effect ID; a new leader taking up an earlier attempt; the
   history format's version 9; 6h2 done the same day: the recipient without idempotency,
   UnresolvedDelivery and the operator's reconciliation, a crash between Dispatching and the
-  dispatch, the drain test's repeat with a delivery left unresolved for three minutes (L2487),
-  and the journal made unavailable alone with every voter domain present (L2477)).
+  dispatch, the drain test's repeat with a delivery left unresolved (L2487: three `T_retire` in
+  a gate run apart from the suites, 1.58 in them, within a test's step budget), and the journal
+  made unavailable alone with every voter domain present (L2477)).
 - **6i** the outbox quota across a group's homes; **6j** §7.6's outbox cases; **6k** the runs
   across processes; **6l** the models; **6z** the close-out and the conformance report.
 
