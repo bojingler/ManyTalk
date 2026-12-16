@@ -320,3 +320,12 @@ TesseraRecords class >> classesSelector [
 	"The port's operation that names classes (ADR-T01 D.11, the decision T54): a strict query sending it, with an Array of OIDs, to any object of a home is answered with the names of the classes of the objects those OIDs name there (TesseraHome classesOutcomeOf:), so that a level1 copy makes stand-ins of the right classes for the objects of another home it keeps; no method of the receiver's class runs."
 	^ #tesseraClassesOf:
 ]
+
+{ #category : #records }
+TesseraRecords class >> journalRegistrationOf: someOutboxItems [
+	"JREG (R8) of one key's complete association, from its OBX items alone (§6.4.1 L1593–L1597, §1.5: the self-contained item holds all of it; TM6's slice 6h): the key, binding, transition and receipt digest the items share, and their effects as [ordinal, effectId, instruction] in the order of their ordinals. someOutboxItems are the decoded OBX structures, [32, KEY, BIND, H(RCPT), transition, [ordinal, count, effectId], instruction]."
+	| items first |
+	items := someOutboxItems asArray sorted: [ :a :b | ((a at: 6) at: 1) <= ((b at: 6) at: 1) ].
+	first := items first.
+	^ { 33. first at: 2. first at: 3. first at: 5. first at: 4. (items collect: [ :each | { (each at: 6) at: 1. (each at: 6) at: 3. each at: 7 } ]) asArray }
+]

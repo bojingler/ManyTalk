@@ -275,3 +275,9 @@ TesseraNodeLogPort >> wantCertification: aRequest [
 	self isGone ifTrue: [ ^ self ].
 	inbox nextPut: { #wantCertification. { aRequest } asReadOnlyCopy. nil } asReadOnlyCopy
 ]
+
+{ #category : #inspecting }
+TesseraNodeLogPort >> wantDispatch: aRequest [
+	"Nothing yet: a node's loop carries no request to a journal or a recipient until the journal has a process of its own (TM6's slice 6k); its home's items stay in the outbox, as in Phase 0a."
+	^ self
+]

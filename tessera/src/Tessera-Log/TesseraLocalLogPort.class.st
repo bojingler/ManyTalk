@@ -162,3 +162,9 @@ TesseraLocalLogPort >> wantCertification: aRequest [
 	"Nothing: TM1's one-replica log asks no identity authority (TM6's slice 6c), as for a further range (wantRange:); its home closes sessions on the certifications a caller presents."
 	^ self
 ]
+
+{ #category : #inspecting }
+TesseraLocalLogPort >> wantDispatch: aRequest [
+	"Nothing: TM1's one-replica log reaches no journal and no recipient (TM6's slice 6h), as it reaches no identity authority (wantCertification:); its home's items stay in the outbox, as in Phase 0a."
+	^ self
+]

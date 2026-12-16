@@ -1,8 +1,8 @@
-"I write a simulated run as a history in the format of tessera/docs/history-format.md, the only interface to the checker written apart from the implementation (TESSERA §7.1, §7.2, §7.8; the branch's decision T27): a header, then the callers' invocations and the replies they received, the replies and deliveries dropped, the faults injected — in the order of their simulated time, numbered by seq (timedPairsFor:log:) —, then the committed log's entries, each record decoded. linesFor:log:entries:configurations:voters: answers the lines, one JSON object each, for the group's homes in the order they opened (linesFor:log:entries:configuration:voters: for one); linesFor:log:groups: for several groups. Values are written as the format says: Integers as numbers ({""int"": …} past 2^53), Strings as strings, Symbols as {""sym"": …}, ByteArrays as {""hex"": …}, Arrays as arrays, live references as {""ref"": oid hex, ""timeline"": …}; a rejection's detail of reasons 5, 10 and 11, a list of its elements (edition 16 R7), as an array of them (detail:; slice 5q, before which no such detail could be written). I write the format's version 2 (TM4's slice 4g), unless told version: 1 to 5; since slice 5q the simulated world and the node caller tell me version 5 for every run (TesseraWorld historyLines, TesseraNodeCaller). Version 1 is the version the checker read before version 2. Version 2 adds the home's first reservations and the retirement intervals to the header (profileOf:), the responses closedSession, retiredRequest and sessionRetired, and the records of retirement (each key mapped back from the digest the RET names to the key of the completion it retires, keysByDigest), session control, ticks, checkpoint control and further ranges. Version 3 (TM5's slice 5a4) writes several homes of one group: the header lists the homes, each with its operation specification, initial state and first reservations (homeOf:); each invocation names its home, the event's seventh element; a binding and a query carry their declared dependencies (declared:); and a home's creation is a placementControl entry, homeCreate (§2.1), where versions 1 and 2 write an installation. Version 4 (TM5's follow-up slice 5j) writes several groups: the header lists each group with its voters and its homes as version 3 lists them, and each entry names its group, whose index and term it carries (entry:group:); a version 4 history of one group means what version 3's does. Version 5 (slice 5q; TESSERA v1.6 §1.3 L571, §2.1 L906, L911) writes version 4's layout for every shape, one home included, a completion's dependency set as its dependencies, { oid. version } each, the TRN's expected versions (dependencies:), and an observation of publication as an entry of type publicationObservation. Versions 1 and 2 write the first home alone. The shop of the simulated cases is the operation specification shop-2 from version 2, shop-1 in version 1 (operationsOf:). Revisions are counted per home (revisions), OIDs published across homes (published: an OID names its home)."
+"I write a simulated run as a history in the format of tessera/docs/history-format.md, the only interface to the checker written apart from the implementation (TESSERA §7.1, §7.2, §7.8; the branch's decision T27): a header, then the callers' invocations and the replies they received, the replies and deliveries dropped, the faults injected — in the order of their simulated time, numbered by seq (timedPairsFor:log:) —, then the committed log's entries, each record decoded. linesFor:log:entries:configurations:voters: answers the lines, one JSON object each, for the group's homes in the order they opened (linesFor:log:entries:configuration:voters: for one); linesFor:log:groups: for several groups. Values are written as the format says: Integers as numbers ({""int"": …} past 2^53), Strings as strings, Symbols as {""sym"": …}, ByteArrays as {""hex"": …}, Arrays as arrays, live references as {""ref"": oid hex, ""timeline"": …}; a rejection's detail of reasons 5, 10 and 11, a list of its elements (edition 16 R7), as an array of them (detail:; slice 5q, before which no such detail could be written). I write the format's version 2 (TM4's slice 4g), unless told version: 1 to 9; the simulated world tells me the version it writes (TesseraWorld historyLines: version 9 since TM6's slice 6h), the node caller version 5 (TesseraNodeCaller). Version 1 is the version the checker read before version 2. Version 2 adds the home's first reservations and the retirement intervals to the header (profileOf:), the responses closedSession, retiredRequest and sessionRetired, and the records of retirement (each key mapped back from the digest the RET names to the key of the completion it retires, keysByDigest), session control, ticks, checkpoint control and further ranges. Version 3 (TM5's slice 5a4) writes several homes of one group: the header lists the homes, each with its operation specification, initial state and first reservations (homeOf:); each invocation names its home, the event's seventh element; a binding and a query carry their declared dependencies (declared:); and a home's creation is a placementControl entry, homeCreate (§2.1), where versions 1 and 2 write an installation. Version 4 (TM5's follow-up slice 5j) writes several groups: the header lists each group with its voters and its homes as version 3 lists them, and each entry names its group, whose index and term it carries (entry:group:); a version 4 history of one group means what version 3's does. Version 5 (slice 5q; TESSERA v1.6 §1.3 L571, §2.1 L906, L911) writes version 4's layout for every shape, one home included, a completion's dependency set as its dependencies, { oid. version } each, the TRN's expected versions (dependencies:), and an observation of publication as an entry of type publicationObservation. Versions 6 to 8 add the authority's further reservations as events, a certified range's closure (closeRange) and a run's compaction (compactRange). Version 9 (TM6's slice 6h) adds the profile's dispatch and recipient (recipient, the world's test recipient's mode, or nil where the run has none: recipient:), the outbox's control transitions (OBC, outboxControl) and the leaders' calls to the test journal and recipient as journal and recipient events (dispatchPairs:, from the world's log). Versions 1 and 2 write the first home alone. The shop of the simulated cases is the operation specification shop-2 from version 2, shop-1 in version 1 (operationsOf:). Revisions are counted per home (revisions), OIDs published across homes (published: an OID names its home)."
 Class {
 	#name : #TesseraHistoryWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'published', 'revisions', 'version', 'keysByDigest' ],
+	#instVars : [ 'published', 'revisions', 'version', 'keysByDigest', 'recipient' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -265,14 +265,14 @@ TesseraHistoryWriter >> value: aValue [
 
 { #category : #initialization }
 TesseraHistoryWriter >> version: anInteger [
-	"Write the format's version anInteger, 1 to 8 (version 2 TM4's slice 4g, version 3 TM5's slice 5a4, version 4 TM5's follow-up slice 5j, version 5 slice 5q, version 6 slice tessera-checker-gaps: the authority's further reservations as events; version 7 TM6's slice 6c: the closure of a certified range, closeRange; version 8 TM6's slice 6d: the compaction of a run to a retired range, compactRange)."
-	(#(1 2 3 4 5 6 7 8) includes: anInteger) ifFalse: [ ^ TesseraEncodingError new signal: 'no history format version ' , anInteger printString ].
+	"Write the format's version anInteger, 1 to 9 (version 2 TM4's slice 4g, version 3 TM5's slice 5a4, version 4 TM5's follow-up slice 5j, version 5 slice 5q, version 6 slice tessera-checker-gaps: the authority's further reservations as events; version 7 TM6's slice 6c: the closure of a certified range, closeRange; version 8 TM6's slice 6d: the compaction of a run to a retired range, compactRange; version 9 TM6's slice 6h: the outbox's control transitions and the calls to the test journal and recipient)."
+	(#(1 2 3 4 5 6 7 8 9) includes: anInteger) ifFalse: [ ^ TesseraEncodingError new signal: 'no history format version ' , anInteger printString ].
 	version := anInteger
 ]
 
 { #category : #records }
 TesseraHistoryWriter >> recordOfVersion2: aPayload [
-	"Version 2's records of the entries version 1 did not know (record:). A retired key is named by its digest, H of its KEY's canonical bytes, as the RET names it, and by the key itself where a completion of the log holds it. A range's closure (RSC, 78; TM6's slice 6a) is written from version 7 as closeRange with its range [low, high], whatever its size (TM6's slice 6c); in versions 2 to 6 one of one session, which a certification of that session commits, is written as that session's close, the record they know, and one of more sessions has no record. A compaction of a run to a retired range (SRR, 92; TM6's slice 6d) is written from version 8 as compactRange with its range and its admitted sessions; in versions 2 to 7 one whose range is one session is written as that session's compact, with the disposition its admitted sessions give, and one of a larger range has no record."
+	"Version 2's records of the entries version 1 did not know (record:). A retired key is named by its digest, H of its KEY's canonical bytes, as the RET names it, and by the key itself where a completion of the log holds it. A range's closure (RSC, 78; TM6's slice 6a) is written from version 7 as closeRange with its range [low, high], whatever its size (TM6's slice 6c); in versions 2 to 6 one of one session, which a certification of that session commits, is written as that session's close, the record they know, and one of more sessions has no record. A compaction of a run to a retired range (SRR, 92; TM6's slice 6d) is written from version 8 as compactRange with its range and its admitted sessions; in versions 2 to 7 one whose range is one session is written as that session's compact, with the disposition its admitted sessions give, and one of a larger range has no record. An outbox control transition (OBC, 93; TM6's slice 6h) is written from version 9, its changes each { effectId. state. attempt }; earlier versions have no record of it."
 	| code |
 	code := aPayload first.
 	code = 70 ifTrue: [ ^ self object: { 'committed' -> (aPayload at: 3). 'reading' -> (aPayload at: 4) } ].
@@ -293,6 +293,12 @@ TesseraHistoryWriter >> recordOfVersion2: aPayload [
 		^ self object: { 'control' -> 'compactRange'. 'range' -> (self value: { aPayload at: 3. aPayload at: 4 }). 'admitted' -> (self value: (aPayload at: 5) asArray) } ].
 	(code = 92 and: [ (aPayload at: 3) = (aPayload at: 4) ]) ifTrue: [
 		^ self object: { 'control' -> 'compact'. 'session' -> (aPayload at: 3). 'disposition' -> (((aPayload at: 5) includes: (aPayload at: 3)) ifTrue: [ 'hadAdmissions' ] ifFalse: [ 'noAdmissions' ]) } ].
+	(code = 93 and: [ version >= 9 ]) ifTrue: [
+		^ self object: { 'changes' -> (self array: ((aPayload at: 3) collect: [ :each |
+			self object: {
+				'effectId' -> (TesseraTce hexOf: each first).
+				'state' -> (#('registered' 'dispatching' 'resolved' 'unresolvedDelivery' 'compacted') at: (each at: 2)).
+				'attempt' -> (each at: 3) } ]) asArray) } ].
 	^ TesseraEncodingError new signal: 'no record of the history format for code ' , code printString
 ]
 
@@ -359,7 +365,7 @@ TesseraHistoryWriter >> homeOf: aConfiguration [
 
 { #category : #writing }
 TesseraHistoryWriter >> timedPairsFor: aHistory log: aLog [
-	"The invocations, replies, drops and faults of a run as { time. order. pairs } each, in the order of their simulated time and, at one time, of their record (eventPairs:, faultPairs:): the events of every version between the header and the entries. From version 6 the authority's further reservations too (reservationPairs:)."
+	"The invocations, replies, drops and faults of a run as { time. order. pairs } each, in the order of their simulated time and, at one time, of their record (eventPairs:, faultPairs:): the events of every version between the header and the entries. From version 6 the authority's further reservations too (reservationPairs:), and from version 9 the calls to the test journal and recipient (dispatchPairs:; TM6's slice 6h)."
 	| timed |
 	timed := OrderedCollection new.
 	aHistory doWithIndex: [ :each :i | | pairs |
@@ -367,13 +373,14 @@ TesseraHistoryWriter >> timedPairsFor: aHistory log: aLog [
 		pairs ifNotNil: [ timed add: { each first. i. pairs } ] ].
 	aLog doWithIndex: [ :each :i |
 		(each at: 2) = #fault ifTrue: [ timed add: { each first. aHistory size + i. self faultPairs: each } ].
-		((each at: 2) = #reservation and: [ version >= 6 ]) ifTrue: [ timed add: { each first. aHistory size + i. self reservationPairs: each } ] ].
+		((each at: 2) = #reservation and: [ version >= 6 ]) ifTrue: [ timed add: { each first. aHistory size + i. self reservationPairs: each } ].
+		((each at: 2) = #dispatch and: [ version >= 9 ]) ifTrue: [ timed add: { each first. aHistory size + i. self dispatchPairs: each } ] ].
 	^ timed asArray sorted: [ :a :b | a first < b first or: [ a first = b first and: [ (a at: 2) <= (b at: 2) ] ] ]
 ]
 
 { #category : #writing }
 TesseraHistoryWriter >> profileOf: aConfiguration [
-	"The header's profile, from the configuration of the first home: its block and reserve sizes; in version 2 its first reservations, which version 3 and 4 give for each home (homeOf:); from version 2 the retirement intervals the run used."
+	"The header's profile, from the configuration of the first home: its block and reserve sizes; in version 2 its first reservations, which version 3 and 4 give for each home (homeOf:); from version 2 the retirement intervals the run used; from version 9 its dispatch, none or nonProduction, and with nonProduction the run's recipient (TM6's slice 6h)."
 	| var profile |
 	profile := { 'blockSerials' -> aConfiguration blockSerials. 'blockEffects' -> aConfiguration blockEffects. 'reserveSerials' -> aConfiguration reserveSerials. 'reserveEffects' -> aConfiguration reserveEffects }.
 	version = 2 ifTrue: [
@@ -384,6 +391,9 @@ TesseraHistoryWriter >> profileOf: aConfiguration [
 		profile := profile , {
 			'retireMicros' -> aConfiguration retireAfter.
 			'inclusionLagMicros' -> aConfiguration inclusionLag } ].
+	version >= 9 ifTrue: [
+		profile := profile , { 'dispatch' -> aConfiguration dispatchMode asString }.
+		(aConfiguration dispatchesItems and: [ recipient notNil ]) ifTrue: [ profile := profile , { 'recipient' -> recipient asString } ] ].
 	^ self object: profile
 ]
 
@@ -455,4 +465,49 @@ TesseraHistoryWriter >> isCertification: someBytes of: aSession [
 	statement ifNil: [ ^ false ].
 	statement statementType = 2 ifTrue: [ ^ true ].
 	^ statement statementType = 3 and: [ statement body size = 2 and: [ aSession between: statement body first and: statement body last ] ]
+]
+
+{ #category : #initialization }
+TesseraHistoryWriter >> recipient: aMode [
+	"The mode of the run's test recipient, #idempotent, #nonIdempotent or #seenBeforeCreate, or nil where the run has none (version 9's profile; TM6's slice 6h)."
+	recipient := aMode
+]
+
+{ #category : #writing }
+TesseraHistoryWriter >> dispatchPairs: aLogLine [
+	"{ time. #dispatch. home. target. operation. arguments. answer } (TesseraWorldDispatch; TM6's slice 6h): the pairs of a journal or recipient event, the format's version 9. A fault answer (unavailable, lost, ambiguous) is written alone, without the answer's other fields."
+	| home target operation arguments answer what fault pairs |
+	home := aLogLine at: 3.
+	target := aLogLine at: 4.
+	operation := aLogLine at: 5.
+	arguments := aLogLine at: 6.
+	answer := aLogLine at: 7.
+	what := answer first.
+	fault := #(#unavailable #lost #ambiguous) includes: what.
+	target = #recipient ifTrue: [
+		^ { 'kind' -> 'recipient'. 'home' -> home.
+			'op' -> (recipient = #nonIdempotent ifTrue: [ 'create' ] ifFalse: [ 'createIfAbsent' ]).
+			'effectId' -> (TesseraTce hexOf: arguments first).
+			'order' -> (self value: (arguments at: 3) asArray).
+			'answer' -> what asString } ].
+	pairs := home isNil ifTrue: [ { 'kind' -> 'journal' } ] ifFalse: [ { 'kind' -> 'journal'. 'home' -> home } ].
+	operation = #register: ifTrue: [ | registration |
+		registration := TesseraTce decode: arguments first.
+		^ pairs , { 'op' -> 'register'. 'key' -> (self key: (registration at: 2)).
+			'effectIds' -> (self array: ((registration at: 6) collect: [ :each | TesseraTce hexOf: (each at: 2) ]) asArray).
+			'answer' -> what asString } ].
+	operation = #authorize: ifTrue: [
+		^ pairs , { 'op' -> 'authorize'. 'effectId' -> (TesseraTce hexOf: arguments first). 'answer' -> what asString } ,
+			(what = #authorized ifTrue: [ { 'attempt' -> answer last } ] ifFalse: [ #() ]) ].
+	operation = #report:attempt:outcome:evidence: ifTrue: [
+		^ pairs , { 'op' -> 'report'. 'effectId' -> (TesseraTce hexOf: arguments first). 'attempt' -> (arguments at: 2). 'outcome' -> (arguments at: 3) asString. 'answer' -> what asString } ].
+	operation = #acknowledge: ifTrue: [
+		^ pairs , { 'op' -> 'acknowledge'. 'effectId' -> (TesseraTce hexOf: arguments first). 'answer' -> what asString } ].
+	operation = #lookup: ifTrue: [
+		^ pairs , { 'op' -> 'lookup'. 'effectId' -> (TesseraTce hexOf: arguments first). 'answer' -> what asString } ,
+			((fault not and: [ answer size >= 2 ]) ifTrue: [ { 'attempt' -> (answer at: 2) } ] ifFalse: [ #() ]) ].
+	operation = #reconcile ifTrue: [
+		^ pairs , { 'op' -> 'reconcile'. 'effectId' -> (TesseraTce hexOf: arguments first).
+			'resolution' -> ((arguments at: 2) = #resolve ifTrue: [ 'resolve' ] ifFalse: [ 'another' ]). 'answer' -> what asString } ].
+	^ pairs , { 'op' -> operation asString. 'answer' -> what asString }
 ]

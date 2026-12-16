@@ -165,7 +165,7 @@ TesseraTestJournal >> reply: aBlock [
 
 { #category : #dispatch }
 TesseraTestJournal >> report: anEffectId attempt: anInteger outcome: anOutcome evidence: someEvidence [
-	"What attempt anInteger of an effect came to: #created, #exists or #rejected — the recipient's definite answers — resolve it with someEvidence, { #resolved }; #unknown — a lost or ambiguous reply, a crash — leaves it #retryable for a recipient with atomic idempotency, #unresolved otherwise (UnresolvedDelivery, §6.4.2 L1631). { #stale } for an attempt that is not the latest, or an effect not dispatching."
+	"What attempt anInteger of an effect came to: #created, #exists or #rejected — the recipient's definite answers — resolve it with someEvidence, { #resolved }; #unknown — a lost or ambiguous reply, a crash — leaves it #retryable for a recipient with atomic idempotency, #unresolved otherwise (UnresolvedDelivery, §6.4.2 L1631). A report of the latest attempt again, once the effect has left #dispatching under it, answers the state that attempt left — #retryable, #unresolved, or #resolved, an acknowledged one too —, so that a leader whose answer was lost may report again (TM6's slice 6h). { #stale } for an attempt that is not the latest, or an effect not dispatching."
 	^ self reply: [ self reported: anEffectId attempt: anInteger outcome: anOutcome evidence: someEvidence ]
 ]
 
@@ -173,6 +173,8 @@ TesseraTestJournal >> report: anEffectId attempt: anInteger outcome: anOutcome e
 TesseraTestJournal >> reported: anEffectId attempt: anInteger outcome: anOutcome evidence: someEvidence [
 	| effect next |
 	effect := effects at: anEffectId ifAbsent: [ nil ].
+	(effect notNil and: [ (effect at: 2) = anInteger and: [ #(#retryable #unresolved #resolved #acknowledged) includes: effect first ] ])
+		ifTrue: [ ^ { effect first = #acknowledged ifTrue: [ #resolved ] ifFalse: [ effect first ] } ].
 	(effect notNil and: [ effect first = #dispatching and: [ (effect at: 2) = anInteger ] ]) ifFalse: [ ^ { #stale } ].
 	(#(#created #exists #rejected) includes: anOutcome) ifTrue: [
 		effects at: anEffectId put: { #resolved. anInteger. { anOutcome. someEvidence } asReadOnlyCopy } asReadOnlyCopy.
@@ -189,4 +191,10 @@ TesseraTestJournal >> setIdempotentRecipient: aBoolean [
 	effects := Dictionary new.
 	idempotentRecipient := aBoolean.
 	fault := nil
+]
+
+{ #category : #dispatch }
+TesseraTestJournal >> statusOf: anEffectId [
+	"A leader's lookup of the effect's record, { state. attempts. resolution } or { #unknown }, as a call under the faults set (TM6's slice 6h: a new leader, or one that lost track of an answer, asks the journal where an item stands); lookup: is the operator's read, which no fault touches."
+	^ self reply: [ self lookup: anEffectId ]
 ]

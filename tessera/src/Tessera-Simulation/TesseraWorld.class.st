@@ -14,11 +14,13 @@ Observations of publication (TM5's slices 5e1 and 5e2; §2.3): observe:home:toke
 
 Slow entries (TM5's slice 5e3a; §7.2 L2237, L2294: a group's entries slower than the staging deadline while its suppliers answer fetches at once): { #slowAcks. node. ticks } has every acknowledgment the voter sends (#appended) take ticks longer than the network's delay from now on, ticks 0 ending it (slowAcks). Its heartbeats and votes are not slowed, so no election follows; a leader whose followers are all slowed commits each entry no sooner than ticks after it appends it, while every replica answers a fetch at once from its applied state.
 
-Renewals and a rise of the floor (TM5's slice 5e4b; §6.5.3; §1.2 rule 5, 'When the floor refuses one'): { #renew. node } has the node's machine sign what its replicas supply and answer under a credential of the next epoch from then on (supplierCredentialOf:home:, at the epoch TesseraWorldLeases epochOfMachine: gives), { #renew. #authority } renews the authority's credential for its lookup answers, and { #raiseFloor. identities } has the issuer sign its next floor, revoking those credential identities, and puts it on the way to every replica that is up as { #floor. replica. incarnation. bytes }, which the replica's home takes (TesseraHome worldRaiseFloor:, raiseFloor:); the lease holders keep their floors, and a replica that boots later starts from its configuration's (TesseraWorldLeases raiseFloorRevoking:)."
+Renewals and a rise of the floor (TM5's slice 5e4b; §6.5.3; §1.2 rule 5, 'When the floor refuses one'): { #renew. node } has the node's machine sign what its replicas supply and answer under a credential of the next epoch from then on (supplierCredentialOf:home:, at the epoch TesseraWorldLeases epochOfMachine: gives), { #renew. #authority } renews the authority's credential for its lookup answers, and { #raiseFloor. identities } has the issuer sign its next floor, revoking those credential identities, and puts it on the way to every replica that is up as { #floor. replica. incarnation. bytes }, which the replica's home takes (TesseraHome worldRaiseFloor:, raiseFloor:); the lease holders keep their floors, and a replica that boots later starts from its configuration's (TesseraWorldLeases raiseFloorRevoking:).
+
+The test journal and recipient of NonProduction mode (TM6's slice 6h; §6.4.1, §6.4.2, §6.4.5): told to use them (useDispatch:seed:, the recipient #idempotent, #nonIdempotent or #seenBeforeCreate), a world holds a TesseraWorldDispatch (dispatch), which keeps a TesseraTestJournal and a TesseraTestRecipient as the world's own objects — mutable, they never cross to the test —, kept across every crash and restart of the homes, as a journal outside image rollback is. A leader's request to either (its port's wantDispatch:, carried by wantDispatch:replica:incarnation:) arrives after a network delay from the component's own seeded generator ({ #dispatchCall. replica. incarnation. request }), is performed there and noted in the world's log for the history ({ time. #dispatch. home. target. operation. arguments. answer }, the format's journal and recipient events, version 9), and its answer goes back after another delay ({ #dispatched. replica. incarnation. { token. answer } }, worldDispatched:). Faults are events: { #journal. #unavailable } and #available, #loseReply and #ambiguous for the next answer, the same for { #recipient. ... }, { #recipient. #crashBetweenSeenAndCreate } for the defect's recipient, and { #reconcile. effectId. #resolve or #another }, the test as the operator (§6.4.5 L1776). dispatchReport, journalRecordOf: and ordersOf: read the component for the cases. Without it a leader's requests go nowhere, as in Phase 0a."
 Class {
 	#name : #TesseraWorld,
 	#superclass : #IdentityObject,
-	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches', 'observing', 'observationLog', 'slowAcks', 'deferred', 'heldObservations', 'heldFetches' ],
+	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches', 'observing', 'observationLog', 'slowAcks', 'deferred', 'heldObservations', 'heldFetches', 'dispatch' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -131,6 +133,7 @@ TesseraWorld >> handle: anEvent [
 	anEvent first = #wake ifTrue: [ ^ self tellHome: anEvent selector: #worldWake: arguments: { anEvent at: 4 } ].
 	anEvent first = #rangeGrant ifTrue: [ ^ self tellHome: anEvent selector: #worldRangeGranted: arguments: { anEvent at: 4 } ].
 	anEvent first = #certificationGrant ifTrue: [ ^ self tellHome: anEvent selector: #worldCertified: arguments: { anEvent at: 4 } ].
+	anEvent first = #dispatched ifTrue: [ ^ self tellHome: anEvent selector: #worldDispatched: arguments: { anEvent at: 4 } ].
 	anEvent first = #fetched ifTrue: [ ^ self tellHome: anEvent selector: #worldFetched:token: arguments: { anEvent at: 4. anEvent at: 5 } ].
 	anEvent first = #observed ifTrue: [ ^ self tellHome: anEvent selector: #worldObserved:token: arguments: { anEvent at: 4. anEvent at: 5 } ].
 	anEvent first = #lookedUp ifTrue: [ ^ self tellHome: anEvent selector: #worldLookedUp:token: arguments: { anEvent at: 4. anEvent at: 5 } ].
@@ -139,13 +142,14 @@ TesseraWorld >> handle: anEvent [
 	anEvent first = #rate ifTrue: [ ^ self setRate: (anEvent at: 3) of: (anEvent at: 2) ].
 	anEvent first = #checkpoint ifTrue: [ ^ self checkpointAt: (anEvent at: 2) ].
 	anEvent first = #validate ifTrue: [ ^ self endStall: anEvent ].
+	(dispatch notNil and: [ anEvent first = #dispatchCall ]) ifTrue: [ ^ dispatch handle: anEvent ].
 	(leases notNil and: [ #(#leaseRequest #leasePropose #leaseGrants #leaseGrant #leaseDue #rangeRequest #certificationRequest #lookupRequest) includes: anEvent first ]) ifTrue: [ ^ leases handle: anEvent ].
 	^ log add: { time. #unknownEvent. anEvent }
 ]
 
 { #category : #faults }
 TesseraWorld >> inject: aFault [
-	"{ #crash. node }, { #restart. node }, { #partition. groups }, { #heal }, { #corrupt. node. index } (storage hands back other bytes for an acknowledged entry, §2.1), { #rebuild. node } (a stopped voter rebuilt from its peers: its process ends, its log is emptied under its identity, and it boots and catches up), { #diverge. node. oid } (the applied version of an object in the node's replica of the home opened first no longer matches, as a diverged replica's would), { #withhold. node. aBoolean } (§7.3: the node's checkpoint storage taken away, or given back), { #damageCheckpoint. node } (storage hands back other bytes for every copy it holds), { #suspend. node. ticks } (the voter's machine suspended: its events put off to the resume, its timer counting on; §7.6 L2699), { #stallValidation. node. ticks } (its validation deferred for a while; 4f's Q10), { #silenceSupplier. node. home } and { #answerFetches. node. home } (the node's replica of the home answers no stager's fetch from now on, each lost, or answers them again; §1.2 rule 6, a supplier that does not answer; TM5's slice 5b3b), { #slowSupplier. node. home. ticks. bytes } (from now on the replica's answer to a stager's fetch that carries more than bytes bytes of members arrives ticks later than the network's delay — an answer with no members, as a probe's is, comes at once —, ticks 0 ending it; §1.2 rule 6, 'Bytes and time are two bounds'; TM5's slice 5d1), { #signEach. node. home. aBoolean } (the replica's machine signs one member to a reply, or a whole reply again: the replica answers a fetch with its root alone and the rest omitted; TM5's slice 5d1), { #slowAcks. node. ticks } (every acknowledgment the voter sends takes ticks more than the network's delay from now on, ticks 0 ending it: its group's entries slower than the staging deadline while its suppliers answer at once; §7.2 L2237, L2294; TM5's slice 5e3a), { #holdObservations. home } and { #releaseObservations. home } (every request for observations of the home made from now on waits, as one waits for a leader, and the release sends every request that waits; §7.2 L2285; TM5's slice 5e5b) and { #holdFetchesOf. oid } and { #releaseFetchesOf. oid } (every stager's fetch of that root made from now on is noted as sent and waits before it travels, and the release sends every one that waits, in the order they were made, each after the network's delay; §7.2 L2287; TM5's slice 5e5c). Under leases (TM4's slice 4f3; TesseraWorldLeases): { #authority. #stop } and { #authority. #start } (the identity authority's process ends, and starts again on its journal), { #authorityRate. aRate } (the authority's clock runs at aRate from now, §7.6 L2699), { #withholdGrant. node. aBoolean } (the grants given out to the node lost from now on, or no longer), { #withholdRanges. aBoolean } (the authority answers no request for a range, while it goes on granting leases; TM4's slice 4f5, L2403), { #refuseSigner. node } (its holders refuse the authority's key, L2386), { #withholdLookups. aBoolean } (the authority answers no lookup, which it holds, or answers those held; §7.2 L2278; TM5's slice 5e4a), { #lookupAnsweredBy. node } (the node's machine answers lookups in the authority's place, under its own credential, nil the authority again; L2271), { #renew. node } (the node's machine — or the authority's, node #authority, for its lookups — holds a credential of the next epoch from now on; TM5's slice 5e4b) and { #raiseFloor. identities } (the issuer's next floor, revoking the credential identities given besides those revoked before, handed to every replica of every home on a voter that is up: raiseFloor:; §7.2 L2270, L2300; TM5's slice 5e4b), and the broken variants { #keepLeaseAcrossRestart. node } (L2377) and { #measureFromLastSending. node } (L2706)."
+	"{ #crash. node }, { #restart. node }, { #partition. groups }, { #heal }, { #corrupt. node. index } (storage hands back other bytes for an acknowledged entry, §2.1), { #rebuild. node } (a stopped voter rebuilt from its peers: its process ends, its log is emptied under its identity, and it boots and catches up), { #diverge. node. oid } (the applied version of an object in the node's replica of the home opened first no longer matches, as a diverged replica's would), { #withhold. node. aBoolean } (§7.3: the node's checkpoint storage taken away, or given back), { #damageCheckpoint. node } (storage hands back other bytes for every copy it holds), { #suspend. node. ticks } (the voter's machine suspended: its events put off to the resume, its timer counting on; §7.6 L2699), { #stallValidation. node. ticks } (its validation deferred for a while; 4f's Q10), { #silenceSupplier. node. home } and { #answerFetches. node. home } (the node's replica of the home answers no stager's fetch from now on, each lost, or answers them again; §1.2 rule 6, a supplier that does not answer; TM5's slice 5b3b), { #slowSupplier. node. home. ticks. bytes } (from now on the replica's answer to a stager's fetch that carries more than bytes bytes of members arrives ticks later than the network's delay — an answer with no members, as a probe's is, comes at once —, ticks 0 ending it; §1.2 rule 6, 'Bytes and time are two bounds'; TM5's slice 5d1), { #signEach. node. home. aBoolean } (the replica's machine signs one member to a reply, or a whole reply again: the replica answers a fetch with its root alone and the rest omitted; TM5's slice 5d1), { #slowAcks. node. ticks } (every acknowledgment the voter sends takes ticks more than the network's delay from now on, ticks 0 ending it: its group's entries slower than the staging deadline while its suppliers answer at once; §7.2 L2237, L2294; TM5's slice 5e3a), { #holdObservations. home } and { #releaseObservations. home } (every request for observations of the home made from now on waits, as one waits for a leader, and the release sends every request that waits; §7.2 L2285; TM5's slice 5e5b) and { #holdFetchesOf. oid } and { #releaseFetchesOf. oid } (every stager's fetch of that root made from now on is noted as sent and waits before it travels, and the release sends every one that waits, in the order they were made, each after the network's delay; §7.2 L2287; TM5's slice 5e5c). With a test journal and recipient (TesseraWorldDispatch; TM6's slice 6h): { #journal. #unavailable | #available | #loseReply | #ambiguous } and the same for #recipient (§6.4.5 L1773–L1775), { #recipient. #crashBetweenSeenAndCreate } (the defect's recipient stops after marking an ID seen; §7.6 L2649) and { #reconcile. effectId. #resolve | #another } (the test as the operator, L1776). Under leases (TM4's slice 4f3; TesseraWorldLeases): { #authority. #stop } and { #authority. #start } (the identity authority's process ends, and starts again on its journal), { #authorityRate. aRate } (the authority's clock runs at aRate from now, §7.6 L2699), { #withholdGrant. node. aBoolean } (the grants given out to the node lost from now on, or no longer), { #withholdRanges. aBoolean } (the authority answers no request for a range, while it goes on granting leases; TM4's slice 4f5, L2403), { #refuseSigner. node } (its holders refuse the authority's key, L2386), { #withholdLookups. aBoolean } (the authority answers no lookup, which it holds, or answers those held; §7.2 L2278; TM5's slice 5e4a), { #lookupAnsweredBy. node } (the node's machine answers lookups in the authority's place, under its own credential, nil the authority again; L2271), { #renew. node } (the node's machine — or the authority's, node #authority, for its lookups — holds a credential of the next epoch from now on; TM5's slice 5e4b) and { #raiseFloor. identities } (the issuer's next floor, revoking the credential identities given besides those revoked before, handed to every replica of every home on a voter that is up: raiseFloor:; §7.2 L2270, L2300; TM5's slice 5e4b), and the broken variants { #keepLeaseAcrossRestart. node } (L2377) and { #measureFromLastSending. node } (L2706)."
 	log add: { time. #fault } , aFault.
 	aFault first = #crash ifTrue: [ ^ self crash: (aFault at: 2) ].
 	aFault first = #restart ifTrue: [ ^ self boot: (aFault at: 2) ].
@@ -186,6 +190,8 @@ TesseraWorld >> inject: aFault [
 	aFault first = #releaseFetchesOf ifTrue: [
 		^ (heldFetches removeKey: (aFault at: 2) ifAbsent: [ #() ]) do: [ :each |
 			self schedule: { #deliver. each first. each last } after: (delays first + (random nextBelow: delays last - delays first + 1)) ] ].
+	(dispatch notNil and: [ #(#journal #recipient) includes: aFault first ]) ifTrue: [ ^ dispatch fault: aFault ].
+	(dispatch notNil and: [ aFault first = #reconcile ]) ifTrue: [ ^ dispatch reconcile: (aFault at: 2) as: (aFault at: 3) ].
 	leases isNil ifTrue: [ ^ self ].
 	aFault first = #authority ifTrue: [ ^ leases authority: (aFault at: 2) ].
 	aFault first = #authorityRate ifTrue: [ ^ clocks at: #authority put: { time. self authorityReading. aFault at: 2 } ].
@@ -493,8 +499,8 @@ TesseraWorld >> committedLog [
 
 { #category : #inspecting }
 TesseraWorld >> historyLines [
-	"The run as a history in the format of tessera/docs/history-format.md, one JSON line each, read-only: for the checker written apart (T27). Since TM6's slice 6d every run is written in the format's version 8, version 7's with the compaction of a run to a retired range as its own record (compactRange); since slice 6c it was version 7, version 6's with the closure of a certified range as its own record (closeRange); since slice tessera-checker-gaps it was version 6, version 5's with the identity authority's further reservations as events (noteReservation:); since slice 5q it was version 5, which names each group and each home, and carries each completion's dependency set (historyLinesOfVersion:). Until then a run of one home was written in version 2, one of several homes in one group in version 3 (TM5's slice 5a4), and one whose homes are open in more than one group in version 4 (TM5's follow-up slice 5j)."
-	^ self historyLinesOfVersion: 8
+	"The run as a history in the format of tessera/docs/history-format.md, one JSON line each, read-only: for the checker written apart (T27). Since TM6's slice 6h every run is written in the format's version 9, version 8's with the outbox's control transitions as entries and the leaders' calls to the test journal and recipient as events (outboxControl; journal, recipient); since slice 6d it was version 8, version 7's with the compaction of a run to a retired range as its own record (compactRange); since slice 6c it was version 7, version 6's with the closure of a certified range as its own record (closeRange); since slice tessera-checker-gaps it was version 6, version 5's with the identity authority's further reservations as events (noteReservation:); since slice 5q it was version 5, which names each group and each home, and carries each completion's dependency set (historyLinesOfVersion:). Until then a run of one home was written in version 2, one of several homes in one group in version 3 (TM5's slice 5a4), and one whose homes are open in more than one group in version 4 (TM5's follow-up slice 5j)."
+	^ self historyLinesOfVersion: 9
 ]
 
 { #category : #homes }
@@ -794,10 +800,10 @@ TesseraWorld >> putOffForSuspension: anEvent [
 
 { #category : #faults }
 TesseraWorld >> nodeOfEvent: anEvent [
-	"The voter an event is for — a message's destination, the voter named by a timer or a holder's event, or the voter of the replica an event for a replica names — or nil for the world's own (faults, callers' replies, the authority's traffic)."
+	"The voter an event is for — a message's destination, the voter named by a timer or a holder's event, or the voter of the replica an event for a replica names — or nil for the world's own (faults, callers' replies, the authority's traffic, the journal's and the recipient's calls)."
 	anEvent first = #net ifTrue: [ ^ anEvent at: 3 ].
 	(#(#timer #leaseGrant #leaseDue #validate) includes: anEvent first) ifTrue: [ ^ anEvent at: 2 ].
-	(#(#deliver #arm #apply #answer #serve #probe #wake #checkpoint #led #rangeGrant #fetched #observed #lookedUp #floor) includes: anEvent first) ifTrue: [ ^ (anEvent at: 2) first ].
+	(#(#deliver #arm #apply #answer #serve #probe #wake #checkpoint #led #rangeGrant #fetched #observed #lookedUp #floor #dispatched) includes: anEvent first) ifTrue: [ ^ (anEvent at: 2) first ].
 	^ nil
 ]
 
@@ -815,9 +821,10 @@ TesseraWorld >> endStall: anEvent [
 
 { #category : #inspecting }
 TesseraWorld >> historyLinesOfVersion: anInteger [
-	"The run as a history in the format's version anInteger: version 1 as the checker read it before TM4's slice 4g, version 2 for one home (TM4), version 3 for every home open in the first group, in the order they opened (TM5's slice 5a4), of its voters and its log (committedLog; TM5's slice 5c), versions 4 and 5 for every group in which a home is open, by number, each with its voters, its homes in the order they opened and its log (committedLogOfGroup:; TM5's follow-up slice 5j; version 5 slice 5q, which adds the dependency sets). Versions 1 and 2 write the home opened first; before any opened, the world's configuration."
+	"The run as a history in the format's version anInteger: version 1 as the checker read it before TM4's slice 4g, version 2 for one home (TM4), version 3 for every home open in the first group, in the order they opened (TM5's slice 5a4), of its voters and its log (committedLog; TM5's slice 5c), versions 4 and later for every group in which a home is open, by number, each with its voters, its homes in the order they opened and its log (committedLogOfGroup:; TM5's follow-up slice 5j; version 5 slice 5q, which adds the dependency sets; version 9 TM6's slice 6h, which adds the test recipient's mode to the profile). Versions 1 and 2 write the home opened first; before any opened, the world's configuration."
 	| homes writer |
 	writer := TesseraHistoryWriter new version: anInteger; yourself.
+	writer recipient: (dispatch ifNotNil: [ :each | each mode ]).
 	anInteger >= 4 ifTrue: [
 		^ (writer linesFor: history log: log groups: (((1 to: groupNames size) select: [ :each | (self homesOfGroup: each) notEmpty ]) collect: [ :each |
 			{ each. perGroup. (self homesOfGroup: each) collect: [ :home | configurations at: home ]. self committedLogOfGroup: each } ]) asArray) asReadOnlyCopy ].
@@ -1402,4 +1409,37 @@ TesseraWorld >> wantCertification: aRequest replica: aReplica incarnation: anInc
 	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ self ].
 	leases ifNil: [ ^ self ].
 	leases wantCertification: aRequest replica: aReplica incarnation: anIncarnation
+]
+
+{ #category : #dispatch }
+TesseraWorld >> useDispatch: aMode seed: aSeed [
+	"Give the deployment a test journal and a test recipient of aMode (#idempotent, #nonIdempotent or #seenBeforeCreate), which my TesseraWorldDispatch keeps as my own objects, across every crash and restart of the homes (§6.4.5; TM6's slice 6h); its delays drawn from a generator of its own, so that a run without it draws what it did before. A home dispatches only where its configuration's dispatchMode is #nonProduction."
+	dispatch := TesseraWorldDispatch world: self recipient: aMode seed: aSeed delays: delays.
+	^ true
+]
+
+{ #category : #dispatch }
+TesseraWorld >> wantDispatch: aRequest replica: aReplica incarnation: anIncarnation [
+	"A leader's request to the test journal or the test recipient, { home. target. operation. arguments. token } (TesseraHome ask:of:with:ids:attempt:; TM6's slice 6h): carried by my dispatch component, its answer delivered to the replica as worldDispatched:; dropped where the incarnation is gone or I have no journal, as in Phase 0a."
+	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ self ].
+	dispatch ifNil: [ ^ self ].
+	dispatch want: aRequest replica: aReplica incarnation: anIncarnation
+]
+
+{ #category : #dispatch }
+TesseraWorld >> dispatchReport [
+	"{ recipient mode. requests performed. orders the recipient made }, or nil without a journal (TM6's slice 6h)."
+	^ dispatch ifNotNil: [ :each | each report ]
+]
+
+{ #category : #dispatch }
+TesseraWorld >> journalRecordOf: anEffectId [
+	"The test journal's record of an effect, { state. attempts. resolution } or { #unknown } (TM6's slice 6h)."
+	^ dispatch journalRecordOf: anEffectId
+]
+
+{ #category : #dispatch }
+TesseraWorld >> ordersOf: anEffectId [
+	"Every order the test recipient made under an effect ID, { effectId. instruction. order } each (TM6's slice 6h)."
+	^ dispatch ordersOf: anEffectId
 ]

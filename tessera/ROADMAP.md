@@ -173,8 +173,14 @@ without a scaling clause scaled in the suites with one run at the profile's coun
 - **6e** the bound on open sessions at a home (done 2026-12-16).
 - **6f** the history format's version 7 and its checker, written apart (T27) (done with 6c and
   6d: versions 7 and 8 of the format, and the checker's rounds that read them).
-- **6g, 6h** the test journal and recipient (6g done 2026-12-16: the doubles and their cases;
-  the world's events that carry them come with 6h), and the outbox lifecycle at the home.
+- **6g, 6h** the test journal and recipient (6g done 2026-12-16: the doubles and their cases),
+  and the outbox lifecycle at the home (6h1 done 2026-12-16: registration, authorization,
+  dispatch, resolution and compaction by OutboxControl entries; §7.3's drain test items 1 to 4; a
+  lost reply resolved under the same effect ID; a new leader taking up an earlier attempt; the
+  history format's version 9). Left for **6h2**: the recipient without idempotency
+  (UnresolvedDelivery, the reconciliation's poll, at most one attempt outstanding), the drain
+  test's repeat with a delivery left unresolved (L2487), and the journal made unavailable alone
+  with every voter domain present (L2477).
 - **6i** the outbox quota across a group's homes; **6j** §7.6's outbox cases; **6k** the runs
   across processes; **6l** the models; **6z** the close-out and the conformance report.
 

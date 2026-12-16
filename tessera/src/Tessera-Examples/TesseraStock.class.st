@@ -58,3 +58,11 @@ TesseraStock >> setCount: anInteger [
 	count := anInteger.
 	notes := nil
 ]
+
+{ #category : #requests }
+TesseraStock >> replenish: anInteger reorderingBelow: aThreshold [
+	"Replenish, then enqueue a reorder only while the count is still below aThreshold: a mutation whose turn enqueues an effect only on a condition that it may find false (§7.3 L2483, the drain test's item 3; TM6's slice 6h). Answers the count."
+	count := count + anInteger.
+	count < aThreshold ifTrue: [ Tessera outbox enqueue: (TesseraShipOrder for: 'reorder') ].
+	^ count
+]

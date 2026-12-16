@@ -4894,3 +4894,38 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   `TesseraTestJournalTest` holds a case for each rule and the defect's counterexample. The world's
   events that carry registration, authorization, dispatch and report, with their delays and
   faults, come with the home's side in 6h.
+
+- **Slice 6h1, the outbox lifecycle at the home** (§6.4.1 L1593 to L1619, §6.4.2, §6.4.5, §7.3
+  L2479 to L2486; 2026-12-16).
+  - *Where it applies.* A home's configuration says whether its items leave the outbox
+    (`dispatchMode`). It is `#none` by default, as in Phase 0a, so every earlier run is unchanged;
+    `#nonProduction` has the leader dispatch to the test journal and recipient. Edition 16's OBX
+    has no field for the mode (L1769), so the configuration's holds for every item of the home.
+  - *The item.* An item is `{ state. attempt. OBX }`. Each state change is an `OutboxControl`
+    entry, OBC `[93, homeId, changes]`, a slot entry that every replica applies. The codes are 1
+    Registered, 2 Dispatching n, 3 Resolved, 4 UnresolvedDelivery n and 5 compacted, which
+    removes the item. The backlog, which the quota holds, counts an item until it is compacted
+    (L1019). The checkpoint's outbox rows gain the attempt.
+  - *The leader's steps.* The leader registers a key's complete association, the JREG built from
+    its OBX items alone (`TesseraRecords journalRegistrationOf:`, L1595). It has each attempt
+    authorized, and commits Dispatching n before it dispatches under the effect ID with the order
+    `[home, revision, ordinal]` (L1619). It reports the outcome, commits Resolved, and compacts
+    the item with the journal's acknowledgment as evidence. An unknown outcome is reported as
+    such: an idempotent recipient gets another attempt under the same ID, and one without
+    idempotency leaves the item UnresolvedDelivery, which the leader looks up every 5 s.
+  - *Its memory.* The dispatcher (`TesseraDispatcher`) is the leader's memory of its requests,
+    begun afresh each term as the certifier is. A new leader therefore reports an earlier term's
+    attempt as of unknown outcome. Failed requests wait Appendix A's backoff, 50 ms doubling to
+    5 s, without jitter so that a run stays a function of its seed (L3293).
+  - *The world.* `TesseraWorldDispatch` keeps the journal and recipient inside the world, across
+    the homes' crashes; mutable, they never cross to a test. It carries each request after a
+    seeded delay, notes each call for the history, and injects the faults as events. The world
+    gained an instance variable, and its subclass `TesseraMisstatingWorld` was removed and
+    defined again around the new version, unchanged.
+  - *History.* The format's version 9 writes the OBC entries and the calls, and `stock-1` gains
+    `replenish:reorderingBelow:` for the drain test's item 3.
+  - *Cases.* `TesseraDispatchTest` runs §7.3's drain test items 1 to 4 under an outbox quota
+    scaled to 1,000 bytes, a lost reply resolved under the same effect ID, and a new leader
+    taking up an earlier attempt. Slice 6h2 adds the recipient without idempotency, the drain
+    test's repeat with a delivery left unresolved (L2487), and the journal unavailable alone
+    (L2477).

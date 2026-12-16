@@ -121,19 +121,22 @@ TesseraTestJournalTest >> testCreateIfAbsentMakesOneOrderAndRejectsOtherData [
 
 { #category : #tests }
 TesseraTestJournalTest >> testReconciliationResolvesOrAuthorizesOneFurtherAttempt [
-	"§6.4.1 L1615, §6.4.5 L1776: an unresolved effect is left only by reconciliation, the operator's part: it resolves the effect with its own evidence, or authorizes one further attempt; neither applies to an effect that is not unresolved. A report of an attempt that is not the latest is stale."
+	"§6.4.1 L1615, §6.4.5 L1776: an unresolved effect is left only by reconciliation, the operator's part: it resolves the effect with its own evidence, or authorizes one further attempt; neither applies to an effect that is not unresolved. A report of the latest attempt again answers the state it left (a lost answer reported again; TM6's slice 6h); one of an attempt that is not the latest is stale."
 	| journal |
 	journal := TesseraTestJournal forIdempotentRecipient: false.
 	journal register: (self registrationOf: 't1' effects: { { 0. 7. self instruction: 1 }. { 1. 9. self instruction: 2 } } binding: #(1 1)).
 	journal authorize: 7.
 	journal report: 7 attempt: 1 outcome: #unknown evidence: nil.
+	self assert: (journal report: 7 attempt: 1 outcome: #unknown evidence: nil) equals: #(#unresolved).
 	self assert: (journal reconcile: 7 resolve: 'delivered by hand' utf8Encoded) equals: #(#resolved).
 	self assert: (journal lookup: 7) last first equals: #reconciled.
 	journal authorize: 9.
 	journal report: 9 attempt: 1 outcome: #unknown evidence: nil.
 	self assert: (journal reconcileAuthorizingAnother: 9) equals: #(#retryable).
-	self assert: (journal report: 9 attempt: 1 outcome: #created evidence: nil) equals: #(#stale).
+	self assert: (journal report: 9 attempt: 1 outcome: #created evidence: nil) equals: #(#retryable).
 	self assert: (journal authorize: 9) equals: #(#authorized 2).
+	self assert: (journal report: 9 attempt: 1 outcome: #created evidence: nil) equals: #(#stale).
+	self assert: (journal report: 9 attempt: 2 outcome: #created evidence: #[1]) equals: #(#resolved).
 	self assert: (journal report: 9 attempt: 2 outcome: #created evidence: #[1]) equals: #(#resolved).
 	self assert: (journal reconcile: 9 resolve: #[2]) equals: #(#refused #resolved).
 	self assert: (journal reconcileAuthorizingAnother: 9) equals: #(#refused #resolved)

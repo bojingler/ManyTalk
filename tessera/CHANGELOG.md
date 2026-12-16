@@ -60,6 +60,17 @@ administrator's decisions T61 to T64; ROADMAP.md).
   recipient creates one order per effect ID (`createIfAbsent`), or one per call without
   idempotency, or shows the defect of marking an ID seen before creating its order. Both can be
   made unavailable, lose a reply or answer ambiguously.
+- **The outbox lifecycle at the home** (slice 6h1; §6.4.1, §6.4.2, §6.4.5, §7.3): where its
+  configuration says so (`dispatchMode` `#nonProduction`), a home's leader registers each key's
+  items with the test journal, has each attempt authorized, dispatches it to the test recipient
+  under its effect ID with its order `[home, revision, ordinal]`, reports what it came to, and
+  compacts the item once the journal acknowledges the resolution; every state change is an
+  `OutboxControl` entry (OBC 93), and the outbox quota counts an item until it is compacted. A
+  lost reply is resolved by another attempt under the same effect ID; a new leader reports an
+  attempt of an earlier term as of unknown outcome. A simulated world keeps the journal and
+  recipient across the homes' crashes and injects their faults. §7.3's drain test runs items 1
+  to 4. Histories are written in the format's version 9; `stock-1` gains
+  `replenish:reorderingBelow:`.
 
 ## Since TM5
 

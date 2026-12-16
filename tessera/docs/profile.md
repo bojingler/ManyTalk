@@ -125,13 +125,21 @@ open at a home, which then refuses a first use `LimitExceeded(openSessions)`
 | Group storage `Q` | 8 GiB a voter (a gate run's stores are smaller, reported) | `storageQuota` |
 | Normal admission; reserves | 70% of `Q`; reclamation 10%, election and readiness 5%, recovery 15% | `normalAdmission`, `reclamationReserve`, `readinessReserve`, `recoveryReserve` |
 | Per-home quota | 1 GiB | `homeQuota` |
-| Outbox quota | 32 MiB a home, 256 MiB a group | `outboxQuota`, `groupOutboxQuota` |
+| Outbox quota | 32 MiB a home, 256 MiB a group; an item counts until it is compacted (TM6's slice 6h) | `outboxQuota`, `groupOutboxQuota` |
 | `T_retire` | 24 hours (a gate run scales it to no less than 60 s, reported) | `retireMicros` |
 | Tick interval | 60 seconds, scaled with `T_retire` | `tickIntervalMicros` |
 | Inclusion lag bound | 1 hour | `inclusionLagMicros` |
 | Session dispositions | 30 days; 65,536 units of 8 bytes | `dispositionPeriodMicros`, `dispositionBound` |
 | Checkpoints | full copies; a prefix dropped once verified copies are on two voters | `checkpointCopies` |
 | Retirement | at most 1,024 keys a transition (the port's) | `retirementBatch` |
+
+**Dispatch** (§6.4.1, §6.4.5; TM6's slice 6h). Phase 0 runs in NonProduction mode. A home's
+configuration says whether its outbox items leave it (`dispatchMode`: `#none`, as in Phase 0a, the
+default; `#nonProduction`, the test journal and recipient, which a simulated run gives its world).
+A leader retries a request to the journal or the recipient after Appendix A's backoff, from 50 ms
+doubling to 5 s (L3293), without the jitter a caller adds, and looks an unresolved item up again
+every 5 s. Edition 16's outbox item records no dispatch mode (L1769): the configuration's holds
+for every item of the home. Across processes items stay in the outbox until TM6's slice 6k.
 
 **Identity reservations** (§1.1.1). 2^20 OIDs and 2^16 effect IDs reserved to a home at a time;
 blocks of 2^14 OIDs and 2^8 effect IDs; a home asks for more when fewer than four blocks remain,

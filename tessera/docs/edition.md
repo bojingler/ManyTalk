@@ -115,7 +115,8 @@ a log or a history knows them.
   inclusion record; RET 74 a retirement; SCL 75 a session's close; SRT 76 a session's compaction;
   OBP 77 an observation of publication (TM5's slice 5e1); RSC 78 a certified range's close and
   coverage (TM6's slice 6a); RSV 79 a further range of the home's reservations (TM4's slice 4f5);
-  SRR 92 a run's compaction to a retired range (TM6's slice 6d).
+  SRR 92 a run's compaction to a retired range (TM6's slice 6d); OBC 93 the state changes of
+  outbox items (TM6's slice 6h).
 - **An entry** (`TesseraLogEntry`) is seven fields: group, term, index, home, type, payload,
   checksum. The types are §2.1's eighteen, then the port's: 19 AllocationBlock, 20
   AuthorityRecord, 21 RangeReservation.
