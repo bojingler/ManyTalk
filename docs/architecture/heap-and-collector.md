@@ -64,7 +64,10 @@ site has one shipped body: the process-local young space's escape test, which a 
 with `--low-latency` (`HeapConfig::low_latency`, fixed for the heap's life). Its inline part is
 C.3's (i): the stored value's bits outside space 3, `base + 3·SPACE_STRIDE` (A.4, ADR-033 G.2), go
 on to the store; in the on twin's form (ii) follows, the holder's granule entry compared with the
-running domain's; anything else takes the cold out-of-line path (`local_store_slow`), which escapes
+running domain's — and since WS-Y4, where it is the domain's LX (a granule holding an escaped
+object, an adopted orphan's among them), the holder's own escaped bit read, a plain holder going on
+to the store (the suite's out-of-line entries 18.1 M to 0.71 M under the reference executor,
+untimed) —; anything else takes the cold out-of-line path (`local_store_slow`), which escapes
 the value's closure where it is a plain local object and the holder is not one of its domain's
 ([below](#the-process-local-young-space)). It runs before the physical store (a
 compare-exchange's before the exchange), so that an escape is complete before the store publishes
@@ -169,7 +172,7 @@ global object of the active space names one of the domain's; `MANYTALK_LOCAL_RET
 N-th safe row's call (B.2's retention); the test build `heap-verify` asserts every `Unengaged`
 store's value is no plain local object (RV-Y2's (d)). Compiled code under the switch locates space 3
 (a span of four spaces) and, on arm64, tests (ii) inline from the context's owner table and running
-domain.
+domain, since WS-Y4 the holder's escaped bit too for an LX entry (`JitView::local_escaped`).
 
 ## Collection rounds
 

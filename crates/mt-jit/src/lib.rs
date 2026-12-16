@@ -2356,6 +2356,9 @@ pub(crate) struct Ctx {
     /// The running domain's owner entry (ADR-037 C.3's last bullet; slice WS-Y3): the domain's
     /// number, an L chunk's entry; `u64::MAX`, which no entry is, where the worker runs none.
     pub(crate) running_domain: u64,
+    /// Space 3's escaped bitmap's first word (ADR-037 C.3 (ii); slice WS-Y4): the predicate reads
+    /// a holder's bit where its granule's entry is the running domain's LX.
+    pub(crate) local_escaped: u64,
 }
 
 /// A runtime that is never called: the context's placeholder before the entry fills it in.
@@ -2411,6 +2414,7 @@ impl Ctx {
             local_base: 0,
             local_owner: 0,
             running_domain: u64::MAX,
+            local_escaped: 0,
         }
     }
 
@@ -2452,6 +2456,7 @@ impl Ctx {
         self.spaces = view.heap.spaces();
         // ADR-037 C.3 (ii) (slice WS-Y3): the owner table and the running domain of the quantum.
         self.local_owner = view.heap.local_owner() as u64;
+        self.local_escaped = view.heap.local_escaped() as u64;
         self.running_domain = match view.heap.running_domain() {
             0 => u64::MAX,
             d => u64::from(d),

@@ -771,8 +771,10 @@ impl Cx {
     /// address `object` (slices WS-Y2, WS-Y3): **(i)** its bits minus space 3's base, shifted by
     /// `SPACE_SHIFT`, non-zero outside space 3's stride — the store, four instructions; inside it
     /// **(ii)**: the holder's H0 address within space 3's words, below its allocated top, and its
-    /// granule's owner entry the running domain's (an L chunk of this domain) — the store; else
-    /// `slow`, where the interpreter's on twin executes the instruction and its store takes the
+    /// granule's owner entry the running domain's (an L chunk of this domain) — the store; or,
+    /// since slice WS-Y4, the domain's LX (a granule holding an escaped object, an adopted
+    /// orphan's among them) with the holder's own escaped bit clear — the store; else `slow`,
+    /// where the interpreter's on twin executes the instruction and its store takes the
     /// out-of-line path (an immediate whose bits fall in the stride included, which that path
     /// tests first). Clobbers `x2`, `x16` and `x17`.
     fn local_predicate(&mut self, value: R, object: R, slow: Label) {
@@ -796,7 +798,19 @@ impl Cx {
         a.ldr(T16, T16, 0);
         a.ldr(T17, CTX, ctx!(running_domain));
         a.cmp(T16, T17);
+        a.b_cond(Cond::Eq, store);
+        // The domain's LX: the holder's escaped bit (a bit per two words) clear — the store.
+        a.orr_imm(T17, T17, mt_heap::OWNER_LX);
+        a.cmp(T16, T17);
         a.b_cond(Cond::Ne, slow);
+        a.ldr(R(2), CTX, ctx!(spaces) + 3 * 16);
+        a.sub(R(2), object, R(2));
+        a.lsr_imm(R(2), R(2), 4);
+        a.lsr_imm(T17, R(2), 6);
+        a.ldr(T16, CTX, ctx!(local_escaped));
+        a.ldr_idx(T16, T16, T17);
+        a.lsrv(T16, T16, R(2));
+        a.tbnz(T16, 0, slow);
         a.bind(store);
     }
 

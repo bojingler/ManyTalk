@@ -340,6 +340,7 @@ pub struct JitView<'h> {
     base: u64,
     spaces: [[usize; 2]; SPACES],
     local_owner: usize,
+    local_escaped: usize,
     running_domain: u32,
     heap: std::marker::PhantomData<&'h Heap>,
 }
@@ -366,6 +367,12 @@ impl JitView<'_> {
     /// a granule.
     pub fn local_owner(&self) -> usize {
         self.local_owner
+    }
+
+    /// Space 3's escaped bitmap's first word's address (ADR-037 A.4, C.3 (ii); slice WS-Y4): a
+    /// bit per two words, an object's first word's.
+    pub fn local_escaped(&self) -> usize {
+        self.local_escaped
     }
 
     /// The worker's running domain's number (ADR-037 C.3), 0 for none.
@@ -2646,6 +2653,7 @@ impl Heap {
             base: self.shared.spaces[0].base,
             spaces,
             local_owner: self.shared.local_owner_address(),
+            local_escaped: self.shared.local_escaped_address(),
             running_domain: self.running_domain.get(),
             heap: std::marker::PhantomData,
         })

@@ -1320,6 +1320,13 @@ impl SharedHeap {
         words.as_ptr() as usize
     }
 
+    /// The escaped bitmap's first word's address, which compiled code's predicate (ii) reads for
+    /// a holder in an LX granule of the running domain (C.3; slice WS-Y4: `JitView::local_escaped`).
+    pub(crate) fn local_escaped_address(&self) -> usize {
+        let words: &[std::sync::atomic::AtomicU64] = &self.local.escaped.words;
+        words.as_ptr() as usize
+    }
+
     /// Space 3, for the copy that takes it (E.3 (a)).
     #[inline]
     pub(crate) fn local_space(&self) -> &Space {
@@ -1344,13 +1351,20 @@ impl SharedHeap {
         };
         // C.3 (i): the value's bits outside space 3 → done.
         if engaged && self.in_local_space(value) {
-            // C.3 (ii), the on twin's: the holder a plain-chunk object of the running domain.
+            // C.3 (ii), the on twin's: the holder a plain object of the running domain — its
+            // granule's entry the domain's L; or, since slice WS-Y4, the domain's LX (an escaped
+            // object or an adopted orphan's in the granule) with the holder's escaped bit clear.
             if matches!(F::LOCAL, LocalForm::On)
                 && domain != DomainId::NONE
                 && self.in_local_space(holder)
-                && self.local_owner_of(holder) == u64::from(domain.get())
             {
-                return;
+                let entry = self.local_owner_of(holder);
+                let own = u64::from(domain.get());
+                if entry == own
+                    || (entry == own | OWNER_LX && !self.local.escaped_at(self.local_index(holder)))
+                {
+                    return;
+                }
             }
             self.local_store_slow(holder, value, domain);
         }

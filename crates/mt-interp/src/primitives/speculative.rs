@@ -89,13 +89,13 @@ on_receiver!(
     /// `Behavior >> basicNew` on a runtime class: a fresh instance in the attempt's chunks.
     basic_new,
     is_runtime_behavior,
-    super::objects::basic_new
+    super::objects::basic_new::<mt_authority::Plain>
 );
 on_receiver!(
     /// `Behavior >> basicNew:` on a runtime class.
     basic_new_size,
     is_runtime_behavior,
-    super::objects::basic_new_size
+    super::objects::basic_new_size::<mt_authority::Plain>
 );
 on_receiver!(
     /// `Behavior >> superclass`.

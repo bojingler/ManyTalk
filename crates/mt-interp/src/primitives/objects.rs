@@ -694,30 +694,33 @@ macro_rules! recorded_receiver_or_fail {
     };
 }
 
-/// `Behavior >> basicNew`.
-pub fn basic_new(
+/// `Behavior >> basicNew`, allocating in mode `M`'s form (ADR-037 F.3, ADR-030 J.4 (a); slice
+/// WS-Y4, the review RV-Y3's F7): `::<Plain>`, the row's function, tests nothing — the global
+/// path, main's —; `::<PlainLowLatency>`, the on twin's (`LOW_LATENCY_FUNS`), the local route
+/// with no test of the switch.
+pub fn basic_new<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    new_instance(interp, heap, process, call, 0)
+    new_instance::<M>(interp, heap, process, call, 0)
 }
 
-/// `Behavior >> basicNew:`.
-pub fn basic_new_size(
+/// `Behavior >> basicNew:`, allocating in mode `M`'s form as [`basic_new`].
+pub fn basic_new_size<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
     match int_arg(call, process, 0) {
-        Some(n) if n >= 0 => new_instance(interp, heap, process, call, n as usize),
+        Some(n) if n >= 0 => new_instance::<M>(interp, heap, process, call, n as usize),
         _ => Ok(PrimResult::Fail),
     }
 }
 
-fn new_instance(
+fn new_instance<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -746,7 +749,7 @@ fn new_instance(
     if !process.authority.holds_fresh_tag(tag) && interp.authority.is_sealed(tag) {
         return Ok(PrimResult::Fail);
     }
-    let object = interp.alloc_instance(heap, process, index, indexed, tag)?;
+    let object = interp.alloc_instance_as::<M::Store>(heap, process, index, indexed, tag)?;
     ret(object)
 }
 

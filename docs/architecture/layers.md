@@ -176,6 +176,11 @@ executor, and costs nothing where it is off
   `MANYTALK_LOCAL_VERIFY` the frames below the mark are read and a plain local object there is a
   violation. A recursion 8 000 deep through a `Freeze` row reads four frames a level where it read
   the whole stack at each (`young_space_stops.rs`).
+- **Allocation's off form** (WS-Y4; the review RV-Y3's F7). `basicNew` and `basicNew:` allocate in
+  their mode's form (`alloc_instance_as::<M::Store>`): their rows' `::<Plain>` call
+  `alloc_instance_unengaged`, the global path with no test of the switch, the function
+  `alloc_instance` was before it; the on twin's table gives them `::<PlainLowLatency>`, the local
+  route with none. `Interpreter::alloc` keeps its one test for every other caller.
 - **The command line** (WS-Y4). `--low-latency` takes every `--gc-compact` setting: the refusal of
   `always` with the switch and the session's `never` under it (WS-Y3) are gone, a compaction
   taking space 3 as a copy does
@@ -185,7 +190,8 @@ executor, and costs nothing where it is off
   reference store, on both architectures (`local_predicate` in `compile.rs` and
   `compile_x64.rs`): (i) in four instructions (the context's `local_base`, a subtraction, a shift,
   a branch past the test), then (ii) — the holder within space 3's allocated words and its
-  granule's owner entry the context's `running_domain`, read from `local_owner` — and the miss
+  granule's owner entry the context's `running_domain`, read from `local_owner`, or since WS-Y4
+  the domain's LX with the holder's escaped bit clear, read from `local_escaped` — and the miss
   otherwise (arm64 since WS-Y3, x86-64 since WS-Y5, whose memory operands make (ii) eleven
   instructions to arm64's fourteen). The miss's interpreter step is the on twin's, whose store
   takes the out-of-line path. Code of either mode

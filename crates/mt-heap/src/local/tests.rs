@@ -812,3 +812,35 @@ fn a_compaction_with_space_3_lays_out_alike_at_any_thread_count() {
     };
     assert_eq!(layout(1), layout(4));
 }
+
+/// C.3 (ii) with the escaped bit (slice WS-Y4): a store into a plain holder of the running
+/// domain whose granule's entry is LX — it holds an escaped object, an adopted orphan's or the
+/// domain's own — is answered inline, the holder's escaped bit clear; into the escaped object of
+/// that granule it takes the out-of-line path, which escapes the value.
+#[test]
+fn an_lx_granule_s_plain_holder_answers_inline() {
+    let _serial = serial();
+    let (mut heap, class, holder) = local_heap(small_budget());
+    heap.local_attach(91);
+    let escaped = heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+    let plain = heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+    heap.set_slot_as::<Engaged>(holder, 0, escaped);
+    assert!(!heap.is_plain_local(escaped) && heap.is_plain_local(plain));
+    let w = heap.local_index(plain);
+    let own = u64::from(heap.running_domain().get());
+    assert_eq!(heap.local.owner_of(w), own | OWNER_LX, "the granule is LX");
+    let value = heap.alloc_local(AllocRequest::pointers(class, 1)).unwrap();
+    assert_eq!(
+        entries(|| heap.set_slot_as::<Engaged>(plain, 0, value)),
+        0,
+        "a plain holder in an LX granule: inline"
+    );
+    assert!(heap.is_plain_local(value));
+    assert_eq!(
+        entries(|| heap.set_slot_as::<Engaged>(escaped, 0, value)),
+        1,
+        "the escaped holder: out of line"
+    );
+    assert!(!heap.is_plain_local(value), "the value escaped");
+    heap.local_detach();
+}

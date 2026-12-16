@@ -108,7 +108,9 @@ shell between threads is one release-acquire pair, hand-over H10 (ADR-015 §2), 
 
 **The guards** (B.2) let an attempt read completed values, read-only identity objects, sealed
 bindings and its own allocations, write only the latter, and call a primitive only through its
-speculative instantiation (`PrimitiveEntry.fun_speculative`). Any other access, `objectId`,
+speculative instantiation (`PrimitiveEntry.fun_speculative`; `basicNew`'s and `basicNew:`'s guard
+their receiver and run the row's `::<Plain>`, the allocation with no test of `--low-latency`, which
+Level 0 excludes, since WS-Y4). Any other access, `objectId`,
 `thisContext`, a signal, a non-local return out of it or a moved code epoch drops it before any
 effect. Nothing inside an attempt runs a handler, delivers a cancellation, parks or issues an
 attempt.

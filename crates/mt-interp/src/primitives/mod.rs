@@ -654,12 +654,16 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         ownership::basic_resize,
     ),
     entry("shallowCopy", E::ManagedReadWrite, objects::shallow_copy).safe(),
-    entry("basicNew", E::ManagedReadWrite, objects::basic_new)
+    entry("basicNew", E::ManagedReadWrite, objects::basic_new::<Plain>)
         .speculative(speculative::basic_new)
         .safe(),
-    entry("basicNewSize", E::ManagedReadWrite, objects::basic_new_size)
-        .speculative(speculative::basic_new_size)
-        .safe(),
+    entry(
+        "basicNewSize",
+        E::ManagedReadWrite,
+        objects::basic_new_size::<Plain>,
+    )
+    .speculative(speculative::basic_new_size)
+    .safe(),
     entry(
         "behaviorSuperclass",
         E::ImmutableRead,
@@ -1647,6 +1651,10 @@ pub struct PrimitiveRegistry {
 /// list, and `tests/low_latency.rs` runs the stores. Every other row stores in
 /// `mt_heap::ByFlag`'s form.
 pub static LOW_LATENCY_FUNS: &[(&str, PrimFn)] = &[
+    // Slice WS-Y4 (the review RV-Y3's F7): the hot allocating rows, in their mode's allocation
+    // form — `::<Plain>` the global path with no test of the switch, this the local route.
+    ("basicNew", objects::basic_new::<PlainLowLatency>),
+    ("basicNewSize", objects::basic_new_size::<PlainLowLatency>),
     ("instVarAtPut", objects::inst_var_at_put::<PlainLowLatency>),
     ("basicAtPut", objects::basic_at_put::<PlainLowLatency>),
     (
@@ -1666,6 +1674,11 @@ pub static LOW_LATENCY_FUNS: &[(&str, PrimFn)] = &[
         exceptions::exception_signal::<PlainLowLatency>,
     ),
 ];
+
+/// The rows of [`LOW_LATENCY_FUNS`] listed for their allocations alone (slice WS-Y4, the review
+/// RV-Y3's F7): no `InAttempt` form, their `::<Plain>` serving every mode but the on twin.
+#[cfg(test)]
+const ALLOCATING_ROWS: [&str; 2] = ["basicNew", "basicNewSize"];
 
 /// The on twin's rows of [`LOW_LATENCY_FUNS`] by the address of the row of [`PRIMITIVES`] they
 /// stand for: that row with its function in the on twin's form, made once and kept.
@@ -2030,8 +2043,12 @@ mod tests {
                 Some((_, fun)) => {
                     assert!(std::ptr::fn_addr_eq(on.fun, *fun), "{}", row.name);
                     assert!(!std::ptr::fn_addr_eq(on.fun, row.fun), "{}", row.name);
+                    // A store row is mode-generic (its `InAttempt` form its own); since slice
+                    // WS-Y4 an allocating row (`basicNew`, `basicNew:`) is listed too, whose
+                    // `::<Plain>` serves every other mode: it stores nothing, and an attempt
+                    // allocates global (B.1, the review RV-Y2's (b)), which its off form does.
                     assert!(
-                        row.fun_in_attempt.is_some(),
+                        row.fun_in_attempt.is_some() || ALLOCATING_ROWS.contains(&row.name),
                         "{}: a mode-generic row",
                         row.name
                     );

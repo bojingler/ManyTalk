@@ -140,6 +140,10 @@ index moves.
   `entry_low_latency` where `Mode::LOW_LATENCY` holds, a constant, and `entry` otherwise; length,
   lookup, names and effects are the rows'. A row whose function comes to store in its mode's form
   is listed there, or the on twin runs its off form (the unit test holds the table to the list).
+  Since WS-Y4 `basicNew` and `basicNew:` are listed for their allocations (the review RV-Y3's F7):
+  `::<Plain>` allocates on the global path with no test of the switch, `::<PlainLowLatency>` on the
+  local route; with no `InAttempt` form, their `::<Plain>` serves every other mode, an attempt's
+  objects being global in any case.
 - **`compilerCompile`** is `Compiler compile: aString in: aBehavior classified: aSymbol`, the
   method twin of `compilerEvaluate` over `mt_boot::compile_method_into_image`. It compiles a method
   in a class's scope through the boot's own lowering and installs nothing, equal slot by slot to

@@ -1040,7 +1040,9 @@ impl Interpreter {
     }
 
     /// Allocates an instance of `class` from its class record (format, branch, named slots)
-    /// with `indexed` further elements.
+    /// with `indexed` further elements. Under `mt_heap::ByFlag`'s form, testing the switch
+    /// (`Interpreter::alloc`); `basicNew` and `basicNew:` allocate in their mode's form
+    /// ([`alloc_instance_as`](Self::alloc_instance_as)).
     pub fn alloc_instance(
         &mut self,
         heap: &mut Heap,
@@ -1049,11 +1051,66 @@ impl Interpreter {
         indexed: usize,
         tag: mt_core::Tag,
     ) -> Result<Oop, VmError> {
+        let request = Self::instance_request(heap, class, indexed, tag)?;
+        self.alloc(heap, process, request)
+    }
+
+    /// [`alloc_instance`](Self::alloc_instance) in the off twins' form, `mt_heap::Unengaged`
+    /// (ADR-037 F.3; slice WS-Y4, the review RV-Y3's F7): the global path with no test of the
+    /// switch — the function `alloc_instance` was before it, public under the name of its form
+    /// as WS-Y2's `materialise_unengaged`, so that `basicNew::<Plain>`'s listing is main's.
+    #[doc(hidden)]
+    pub fn alloc_instance_unengaged(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        class: ClassIndex,
+        indexed: usize,
+        tag: mt_core::Tag,
+    ) -> Result<Oop, VmError> {
+        let request = Self::instance_request(heap, class, indexed, tag)?;
+        self.alloc_unengaged(heap, process, request)
+    }
+
+    /// [`alloc_instance`](Self::alloc_instance) in form `F` (ADR-037 F.3; slice WS-Y4): the
+    /// mode's form of `basicNew` and `basicNew:` — `Unengaged` the global path with no test
+    /// ([`alloc_instance_unengaged`](Self::alloc_instance_unengaged)), `Engaged` the local route
+    /// with none, `ByFlag` [`alloc_instance`](Self::alloc_instance).
+    #[inline(always)]
+    pub(crate) fn alloc_instance_as<F: mt_heap::StoreForm>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        class: ClassIndex,
+        indexed: usize,
+        tag: mt_core::Tag,
+    ) -> Result<Oop, VmError> {
+        match F::LOCAL {
+            mt_heap::LocalForm::Off => {
+                self.alloc_instance_unengaged(heap, process, class, indexed, tag)
+            }
+            mt_heap::LocalForm::On => {
+                let request = Self::instance_request(heap, class, indexed, tag)?;
+                self.alloc_low_latency(heap, process, request)
+            }
+            mt_heap::LocalForm::Flag => self.alloc_instance(heap, process, class, indexed, tag),
+        }
+    }
+
+    /// The request of an instance of `class` with `indexed` further elements, from its class
+    /// record.
+    #[inline(always)]
+    fn instance_request(
+        heap: &Heap,
+        class: ClassIndex,
+        indexed: usize,
+        tag: mt_core::Tag,
+    ) -> Result<mt_heap::AllocRequest, VmError> {
         let record = heap
             .classes()
             .get(class)
             .ok_or(VmError::Layout("class record"))?;
-        let request = mt_heap::AllocRequest {
+        Ok(mt_heap::AllocRequest {
             class,
             format: record.format,
             branch: record.branch,
@@ -1062,8 +1119,7 @@ impl Interpreter {
             alloc_class: mt_core::AllocationClass::Application,
             runtime: false,
             outside_attempt: false,
-        };
-        self.alloc(heap, process, request)
+        })
     }
 
     /// As [`alloc_instance`](Self::alloc_instance) for an object the runtime creates for the

@@ -3939,4 +3939,56 @@ Under `--low-latency` every collection copies: the heap's compaction setting is 
 session, `--gc-compact always` is refused with the switch, `RuntimeDiagnostics
 compactionSetting:` answers its refusal (`SettingRefused::LowLatency`), and the slide oracle and
 the frozen region's re-form are not taken (`collectCodeGarbage` collects without re-forming).
-Compaction with space 3 (ADR-037 H) is slice WS-Y4's.
+Compaction with space 3 (ADR-037 H) is slice WS-Y4's. *Superseded by the amendment below.*
+
+## Amendment (ADR-037 H, slice WS-Y4, 2026-12-16): compaction with space 3
+
+Under `--low-latency` a compaction takes space 3 as a copy does (ADR-037 E.3 (a)), and every
+setting holds: `--gc-compact always`, `auto` under a ceiling, a requested compaction; WS-Y3's
+refusals are gone (`SettingRefused::LowLatency` removed, the session's `never` under the switch
+removed, `manytalk` takes `--low-latency` with `--gc-compact always`). What changed, by phase:
+
+- **The tail** (A.3 for space 3). Before the side tables' commit the leader carves space 3's carved
+  words off the active semispace above its top (`collect_world_by_compaction`): ADR-037 A.3 keeps
+  the active space's top and space 3's carved words within the allocation bound together, so the
+  tail fits the reservation, and on Windows' reservation arm the carve commits it; a refused carve
+  leaves the collection to the copy, as refused side tables do (C.4). The job's top, its regions
+  and the tables' share cover the semispace and the tail.
+- **The mark** (A.2). A reference into space 3 is claimed in a bitmap of space 3's own, a bit a
+  word (made for the collection: space 3's mark table has a bit per two words and cannot tell an
+  object's first word), and the object is pushed for its scan past the stack's bound (no rescan
+  walks space 3, which is parsable only by its domains' records); its scan counts and notes it as
+  any object's and visits its slots, a slot into a discarded chunk cleared. No weak object or
+  ephemeron is local (ADR-037 B.3). An ephemeron whose key is an unmarked identity object of
+  space 3 waits in the leader's list, released between marking phases once the key is marked and
+  cleared at the fixpoint's end (no header of space 3 is threaded); the weak policy keeps a value
+  referent of space 3 as one of the semispace; the weak pass clears a referent whose bit is clear.
+- **The evacuation** (new, on the leader, after the weak pass and before A.2's check): the marked
+  objects of space 3, in its address order, copied to the tail back to back — each copy's words
+  marked as a scan marks them, its end recorded for the regions whose start it spans (A.2's first
+  objects) —, each old header made a forwarding header to its copy.
+- **The summary, the plan and the slide** (A.3, A.4) are unchanged: the copies are the semispace's
+  last objects. The slide's rewrite (in place and in a shadow's buffer), the roots' second visit
+  (A.5's records compared as before: the first visit wrote nothing), the ephemeron roots and the
+  `IdTable`'s rekey map a reference into space 3 through its forwarding header to new(copy) —
+  outside the semispace's stride first, so that the region's address test and this one cost the
+  semispace's references one compare as before. The rebuilt chunk table has the tail as its last
+  chunk; the install empties space 3 (`local_after_stop`) and counts the evacuated words.
+- **One layout at any thread count** (A.8) holds: the tail's order is space 3's, whatever thread
+  marked what (`mt-heap`'s `a_compaction_with_space_3_lays_out_alike_at_any_thread_count`, at 1
+  and 4 threads). **The layout oracle** (E.4) does not know space 3 and is not taken under the
+  switch; the parallel compaction's own checks (A.2's before the slide, A.5's records, the heap
+  verifier after it) run.
+- **B.2's test** counts space 3's carved words in the copy's need and its pages beside the active
+  semispace's (`fits_under`), so that `auto` compacts where the copy that would take space 3 does
+  not fit.
+- **The re-form** (ADR-033 G.7): its mark traces space 3 (a bitmap of its own), so that a region
+  object only a local object names is reached; the copy that follows takes space 3 and maps its
+  references into the region as any other's.
+
+Tests: `mt-heap`'s `a_compaction_evacuates_space_3_and_empties_it`, `a_compaction_clears_and_
+follows_weak_referents_and_keys_in_space_3`, the layout test; `crates/manytalk/tests/
+young_space_stops.rs`: `--gc-compact always` and a 64 MiB ceiling over 40 MB live (an out of memory
+under the switch before the slice) in the three executors. The image suite with `--low-latency
+--gc-compact always` under the three executors (untimed): every outcome the oracle's, no
+violation.
