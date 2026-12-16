@@ -44,8 +44,9 @@ administrator's decisions T61 to T64; ROADMAP.md).
   for its run, naming the sessions with admissions; a run that retires nothing records nothing. The
   retired ranges are in the checkpoint and the digest; the horizon, the range from the first
   session, moves the home's request for certification above it. A session closed by its caller
-  outside coverage still compacts to its own marker. The history format's version 8 writes each
-  range as `compactRange`.
+  outside coverage still compacts to its own marker. While sessions keep closing round after
+  round, the retired range's upper end advances and the session-retirement records stay bounded.
+  The history format's version 8 writes each range as `compactRange`.
 
 ## Since TM5
 

@@ -77,7 +77,7 @@ TesseraHistoryWriter >> faultPairs: aLogLine [
 
 { #category : #records }
 TesseraHistoryWriter >> invocation: anEvent [
-	"{ time. #invoke. delivery. node. operation. request. home }: the pairs of an invoke event; nil for the opening of the home, which no caller sends. A request to close a session is written as op close with its session, its requester (authority for the authority's certification relayed) and whether it carries the certification; the checker's format takes it with its version 2 (TM4's slice 4g). A query's binding carries the QUERY's declared dependencies, which version 3 writes (binding:)."
+	"{ time. #invoke. delivery. node. operation. request. home }: the pairs of an invoke event; nil for the opening of the home, which no caller sends. A request to close a session is written as op close with its session, its requester (authority for the authority's certification relayed) and whether it carries the certification (isCertification:of:); the checker's format takes it with its version 2 (TM4's slice 4g). A query's binding carries the QUERY's declared dependencies, which version 3 writes (binding:)."
 	| request op |
 	(anEvent at: 5) = #open ifTrue: [ ^ nil ].
 	request := anEvent at: 6.
@@ -90,7 +90,7 @@ TesseraHistoryWriter >> invocation: anEvent [
 			'op' -> 'close'.
 			'node' -> (anEvent at: 4).
 			'session' -> request session.
-			'certified' -> (request statement notNil and: [ ([ (TesseraStatement fromSigned: request statement) statementType ] on: Error do: [ :e | e return: nil ]) = 2 ]) } ].
+			'certified' -> (self isCertification: request statement of: request session) } ].
 	op = #readStale: ifTrue: [ | query |
 		query := TesseraTce decode: request first.
 		^ { 'kind' -> 'invoke'. 'caller' -> 'query'. 'connection' -> (anEvent at: 3). 'attempt' -> ('d' , (anEvent at: 3) printString). 'op' -> 'readStale'. 'node' -> (anEvent at: 4). 'query' -> (self queryBinding: query). 'minimum' -> (request last ifNotNil: [ :position | self object: { 'lineage' -> position first. 'timeline' -> (position at: 2). 'revision' -> (position at: 3) } ]) } ].
@@ -444,4 +444,15 @@ TesseraHistoryWriter >> detail: aDetail [
 TesseraHistoryWriter >> reservationPairs: aLogLine [
 	"{ time. #reservation. home. kind. number. low. high } (TesseraWorld noteReservation:): the pairs of a reservation event, the format's version 6."
 	^ { 'kind' -> 'reservation'. 'home' -> (aLogLine at: 3). 'what' -> (aLogLine at: 4) asString. 'number' -> (aLogLine at: 5). 'range' -> (self value: { aLogLine at: 6. aLogLine at: 7 }) }
+]
+
+{ #category : #records }
+TesseraHistoryWriter >> isCertification: someBytes of: aSession [
+	"Whether a close's statement is the identity authority's certification that aSession is closed there, the history's certified (history-format.md): one of type 2, or one of type 3 naming a range [low, high] that holds aSession (§1.5 L820: a certification of one session is a range of one; TM6's slice 6a; until slice 6d only type 2 was written so). Read as structure: the writer verifies nothing, the home does."
+	| statement |
+	someBytes ifNil: [ ^ false ].
+	statement := [ TesseraStatement fromSigned: someBytes ] on: Error do: [ :e | e return: nil ].
+	statement ifNil: [ ^ false ].
+	statement statementType = 2 ifTrue: [ ^ true ].
+	^ statement statementType = 3 and: [ statement body size = 2 and: [ aSession between: statement body first and: statement body last ] ]
 ]

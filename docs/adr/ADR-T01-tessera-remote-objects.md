@@ -4841,10 +4841,12 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   checker reads it from slice tessera-checker-v8 (written apart, T27).
 
   The cases: §7.3 steps 6 and 7, the horizon, and a marker absorbed with no record
-  (`TesseraRetiredRangeTest`). The 0a compaction cases keep markers for sessions closed by their
-  callers; a session certified alone now retires in a range of one. Not yet built:
+  (`TesseraRetiredRangeTest`); step 7's count of session-retirement records and step 9's expanding
+  run (`TesseraRetirementRecordsTest`: six rounds of four sessions, the records held at 5 or 6
+  while the retired range's upper end advances four a round). The 0a compaction cases keep markers
+  for sessions closed by their callers; a session certified alone now retires in a range of one.
+  The history writer now marks a close certified on a type-3 certification that holds its session
+  too, as the format says (the checker found it on the first such case). Not yet built:
   - the sequence of steps 1 to 12 under 'Leaders that do not stay' in both regimes (L2501 to
     L2506);
-  - step 9's expanding run;
-  - step 7's count of session-retirement records against L870's bound;
   - the record bullet of 'Checkpoints withheld' (L2539).
