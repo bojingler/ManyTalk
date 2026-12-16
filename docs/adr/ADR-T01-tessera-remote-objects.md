@@ -5070,3 +5070,28 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
     is back, each sale's lookup answers its receipt as before: only dispatch stopped.
   - *Cases.* The helpers moved to `TesseraDispatchCase`; `TesseraUnresolvedDeliveryTest` and
     `TesseraUnresolvedDrainTest` stand on it beside `TesseraDispatchTest`.
+- **Slice 6j, §7.6's outbox lifecycle cases** (L2647 to L2651, in 0c's gate since v1.6's second
+  draft, T63; 2026-12-16). No change to the home was needed; the cases are the test doubles'.
+  - *A failure at each step* (L2647; `TesseraEffectGateTest`). At the home's commit (crash point
+    `#beforeApply`, the caller retrying under the same key), at the registration (the journal
+    away, then a lost reply), at the authorization (a lost reply, which uses up its attempt's
+    number) and at the dispatch and the order's creation (the recipient away): each effect ends
+    with one order, every item compacted, the replicas alike. A lost reply at the recipient and a
+    crash between Dispatching and the dispatch were 6h's.
+  - *Concurrent dispatch* (L2649). Four keys' items go through the journal and the recipient
+    side by side. And one effect is dispatched by two leaders: a world fault holds the deposed
+    leader's packet on its way (`{ #recipient. #holdNext. ms }`, L1631's packet that "can
+    arrive"), its successor's attempt creates the order and the late packet finds it (`exists`).
+  - *The defect that marks "seen" before it creates* (L2649, L1629;
+    `TesseraSeenBeforeCreateTest`). The run shows the counterexample, an item resolved and
+    compacted with no order, and is left out of the export of every case.
+  - *An ambiguous answer without idempotency* (L2649, L1631). UnresolvedDelivery, and no further
+    attempt across a change of leader.
+  - *Two effects in one request* (L2650; `TesseraTwoEffectsTest`). Through retirement, the
+    session's closure and compaction, a later checkpoint and the log's compaction past the entry,
+    and a failover, the new leader registers the complete association from the outbox items alone
+    and dispatches both. `stock-1` gains `sellOneFor:andOneFor:`, the history format's version 10,
+    which the checker reads after its round written apart (T27).
+  - *Another association for a journaled key* (L2651, L1597). A world fault registers the key's
+    association with another binding and with another effect set: both are quarantined and
+    authorize nothing; the same key with another binding at the home is `RequestIdConflict`.

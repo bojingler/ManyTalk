@@ -1,8 +1,8 @@
-"I carry a simulated deployment's requests to its test journal and test recipient of NonProduction mode (TESSERA §6.4.1, §6.4.2, §6.4.5; TM6's slice 6h): a plain object a TesseraWorld owns once it is told to use them (useDispatch:seed:), which keeps the journal (TesseraTestJournal) and the recipient (TesseraTestRecipient, mode #idempotent, #nonIdempotent or #seenBeforeCreate) as the world's own objects, kept across every crash and restart of the homes as a journal outside image rollback is, and never handed to a test: they are mutable, and only what is read-only at every level crosses an actor. A leader's request { home. target. operation. arguments. token } arrives after a network delay ({ #dispatchCall. replica. incarnation. request }; want:replica:incarnation:), is performed (perform:) and noted in the world's log as { time. #dispatch. home. target. operation. arguments. answer }, which the history writes as a journal or recipient event (version 9), and its answer goes back after another delay as { #dispatched. replica. incarnation. { token. answer } }. My delays come from a generator of my own, seeded apart, so that a run without dispatch draws and schedules exactly what it did before. Faults (fault:): { #journal. #unavailable | #available | #loseReply | #ambiguous }, the same for #recipient, and { #recipient. #crashBetweenSeenAndCreate } for the defect's recipient; reconcile:as: is the test as the operator (§6.4.5 L1776), noted as a journal event of its own. report, journalRecordOf: and ordersOf: answer read-only copies for the cases."
+"I carry a simulated deployment's requests to its test journal and test recipient of NonProduction mode (TESSERA §6.4.1, §6.4.2, §6.4.5; TM6's slice 6h): a plain object a TesseraWorld owns once it is told to use them (useDispatch:seed:), which keeps the journal (TesseraTestJournal) and the recipient (TesseraTestRecipient, mode #idempotent, #nonIdempotent or #seenBeforeCreate) as the world's own objects, kept across every crash and restart of the homes as a journal outside image rollback is, and never handed to a test: they are mutable, and only what is read-only at every level crosses an actor. A leader's request { home. target. operation. arguments. token } arrives after a network delay ({ #dispatchCall. replica. incarnation. request }; want:replica:incarnation:), is performed (perform:) and noted in the world's log as { time. #dispatch. home. target. operation. arguments. answer }, which the history writes as a journal or recipient event (version 9), and its answer goes back after another delay as { #dispatched. replica. incarnation. { token. answer } }. My delays come from a generator of my own, seeded apart, so that a run without dispatch draws and schedules exactly what it did before. Faults (fault:): { #journal. #unavailable | #available | #loseReply | #ambiguous }, the same for #recipient, { #recipient. #crashBetweenSeenAndCreate } for the defect's recipient, { #recipient. #holdNext. ms }, which holds the next call to the recipient on its way ms longer — a packet of an earlier attempt that arrives late, after its sender was deposed (§6.4.2 L1631: 'A worker lease expiring does not prove its earlier packet cannot arrive'; TM6's slice 6j; held) —, and { #journal. #replace. effectId. #binding | #effects }, an attempt to register another binding or another effect set for the key that registered the effect (§6.4.1 L1597; replace:with:), its answer noted in the world's log as { time. #replacement. effectId. answer }; reconcile:as: is the test as the operator (§6.4.5 L1776), noted as a journal event of its own. report, journalRecordOf: and ordersOf: answer read-only copies for the cases."
 Class {
 	#name : #TesseraWorldDispatch,
 	#superclass : #IdentityObject,
-	#instVars : [ 'world', 'mode', 'journal', 'recipient', 'random', 'delays', 'calls' ],
+	#instVars : [ 'world', 'mode', 'journal', 'recipient', 'random', 'delays', 'calls', 'held' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -20,7 +20,7 @@ TesseraWorldDispatch >> delay [
 
 { #category : #faults }
 TesseraWorldDispatch >> fault: aFault [
-	"{ #journal | #recipient. #unavailable | #available | #loseReply | #ambiguous }, or { #recipient. #crashBetweenSeenAndCreate }."
+	"{ #journal | #recipient. #unavailable | #available | #loseReply | #ambiguous }, { #recipient. #crashBetweenSeenAndCreate }, { #recipient. #holdNext. ms } or { #journal. #replace. effectId. #binding | #effects }."
 	| target what |
 	target := aFault first = #journal ifTrue: [ journal ] ifFalse: [ recipient ].
 	what := aFault at: 2.
@@ -28,7 +28,9 @@ TesseraWorldDispatch >> fault: aFault [
 	what = #available ifTrue: [ ^ target beAvailable ].
 	what = #loseReply ifTrue: [ ^ target loseNextReply ].
 	what = #ambiguous ifTrue: [ ^ target ambiguousNextReply ].
-	what = #crashBetweenSeenAndCreate ifTrue: [ ^ recipient crashBetweenSeenAndCreate ]
+	what = #crashBetweenSeenAndCreate ifTrue: [ ^ recipient crashBetweenSeenAndCreate ].
+	what = #holdNext ifTrue: [ ^ held := aFault at: 3 ].
+	what = #replace ifTrue: [ ^ self replace: (aFault at: 3) with: (aFault at: 4) ]
 ]
 
 { #category : #events }
@@ -105,6 +107,31 @@ TesseraWorldDispatch >> setWorld: aWorld recipient: aMode seed: aSeed delays: so
 
 { #category : #events }
 TesseraWorldDispatch >> want: aRequest replica: aReplica incarnation: anIncarnation [
-	"A leader's request on its way, arriving after a network delay."
-	world schedule: { #dispatchCall. aReplica. anIncarnation. aRequest } asReadOnlyCopy after: self delay
+	"A leader's request on its way, arriving after a network delay; the call to the recipient that a #holdNext fault holds arrives that much later (held)."
+	| var delay |
+	delay := self delay.
+	((aRequest at: 2) = #recipient and: [ held notNil ]) ifTrue: [
+		delay := delay + held.
+		held := nil ].
+	world schedule: { #dispatchCall. aReplica. anIncarnation. aRequest } asReadOnlyCopy after: delay
+]
+
+{ #category : #faults }
+TesseraWorldDispatch >> replace: anEffectId with: aKind [
+	"An attempt to register another association for the key that registered anEffectId (§6.4.1 L1597; §7.6 L2651): its JREG with another binding (aKind #binding: the arguments replaced) or another effect set (#effects: the first instruction replaced), registered with the journal; the answer, which must be quarantined, is noted in the world's log as { time. #replacement. effectId. answer }."
+	| bytes entry other answer |
+	bytes := journal registrationNaming: anEffectId.
+	bytes ifNil: [ ^ world note: { world now. #replacement. anEffectId. #(#unregistered) } asReadOnlyCopy ].
+	entry := TesseraTce decode: bytes.
+	other := aKind = #binding
+		ifTrue: [ entry copy at: 3 put: ((entry at: 3) copy at: 4 put: { TesseraValues structureOf: 'another' }; yourself); yourself ]
+		ifFalse: [ entry copy at: 6 put: ((entry at: 6) collect: [ :each | each first = 1 ifTrue: [ { each first. each at: 2. TesseraValues structureOf: 'another' } ] ifFalse: [ each ] ]); yourself ].
+	answer := journal register: (TesseraTce encode: other).
+	world note: { world now. #replacement. anEffectId. answer asReadOnlyCopy } asReadOnlyCopy
+]
+
+{ #category : #accessing }
+TesseraWorldDispatch >> registrationOf: anEffectId [
+	"The bytes of the association the journal registered for the key that names anEffectId — a JREG, { 33. key. binding. transition. receipt digest. effects } —, or nil: bytes, which cross to a case's actor."
+	^ journal registrationNaming: anEffectId
 ]

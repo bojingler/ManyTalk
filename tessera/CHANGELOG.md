@@ -90,6 +90,14 @@ administrator's decisions T61 to T64; ROADMAP.md).
   edge are admitted one at a time. A stalled outbox holds back its neighbour's effects until its
   items are compacted. A new leader holds the same account. The home's configuration carries the
   group's quota, and the profile reports the ratio, 1/8 (`TesseraGroupOutboxQuotaTest`).
+- **§7.6's outbox lifecycle cases** (slice 6j; L2647 to L2651): a failure at the home's commit,
+  the registration, the authorization, the dispatch and the order's creation, each ending with one
+  order per effect; four keys dispatched side by side, and one effect dispatched by a deposed
+  leader whose packet arrives after its successor's; a recipient that marks "seen" before it
+  creates, whose lost order the run shows; an ambiguous answer without idempotency, not retried
+  across a change of leader; two effects in one request registered whole after retirement,
+  compaction and failover; another binding or effect set for a journaled key quarantined. The
+  history format's version 10 adds `stock-1`'s `sellOneFor:andOneFor:`.
 
 ## Since TM5
 

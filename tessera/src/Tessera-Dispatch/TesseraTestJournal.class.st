@@ -198,3 +198,9 @@ TesseraTestJournal >> statusOf: anEffectId [
 	"A leader's lookup of the effect's record, { state. attempts. resolution } or { #unknown }, as a call under the faults set (TM6's slice 6h: a new leader, or one that lost track of an answer, asks the journal where an item stands); lookup: is the operator's read, which no fault touches."
 	^ self reply: [ self lookup: anEffectId ]
 ]
+
+{ #category : #accessing }
+TesseraTestJournal >> registrationNaming: anEffectId [
+	"The bytes registered for the key whose association names anEffectId, or nil (TM6's slice 6j: what a case alters to try another association under the key)."
+	^ registrations values detect: [ :bytes | ((TesseraTce decode: bytes) at: 6) anySatisfy: [ :each | (each at: 2) = anEffectId ] ] ifNone: [ nil ]
+]

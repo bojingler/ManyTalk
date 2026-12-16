@@ -89,3 +89,25 @@ TesseraUnresolvedDeliveryTest >> unresolvedSale [
 	self assert: self stateEverywhere asArray equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery).
 	^ (self effectIdsOf: sale) first
 ]
+
+{ #category : #tests }
+TesseraUnresolvedDeliveryTest >> testAnAmbiguousAnswerAcrossAChangeOfLeaderIsNotRetried [
+	"§7.6 L2649, the ambiguous non-idempotent recipient (§6.4.2 L1631: 'A crash, timeout, or ambiguous response produces UnresolvedDelivery(effectId) and suspends blind retry'; TM6's slice 6j): the recipient makes the order and answers ambiguously. The item is UnresolvedDelivery 1, and the leader then crashes: the new leader, which finds the attempt at the journal, makes no further one, concurrent or replacing, while the item waits for reconciliation. The recipient holds the one order."
+	| sale id old |
+	self fault: #(#recipient #ambiguous).
+	self assert: (self replenish: 2 token: 'r1') isCommitted.
+	sale := self sell: 's1'.
+	self assert: sale isCommitted.
+	id := (self effectIdsOf: sale) first.
+	self runFor: 3000.
+	self assert: (self journalRecordOf: id) first equals: #unresolved.
+	old := self leader.
+	self fault: { #crash. old } asReadOnlyCopy.
+	self runFor: 6000.
+	self fault: { #restart. old } asReadOnlyCopy.
+	self runFor: 6000.
+	self assert: self stateEverywhere asArray equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery).
+	self assert: ((self journalRecordOf: id) at: 2) = 1 description: 'one attempt authorized, no blind retry across the change of leader'.
+	self assert: (self ordersOf: id) size equals: 1.
+	self assert: ((self ask: #log) count: [ :each | (each at: 2) = #dispatch and: [ (each at: 4) = #recipient ] ]) equals: 1
+]

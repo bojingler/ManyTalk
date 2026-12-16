@@ -1525,3 +1525,9 @@ TesseraWorld >> outboxAccountOf: aNode [
 	"aNode's group outbox account, { total. { home. backlog. reserved } of each home } (TesseraOutboxAccount report; TM6's slice 6i): what a run reports."
 	^ (nodes at: aNode) outboxAccount report
 ]
+
+{ #category : #inspecting }
+TesseraWorld >> registrationOf: anEffectId [
+	"The bytes of the association the test journal registered for the key that names anEffectId, or nil (TM6's slice 6j)."
+	^ dispatch registrationOf: anEffectId
+]

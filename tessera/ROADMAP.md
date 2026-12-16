@@ -189,7 +189,7 @@ without a scaling clause scaled in the suites with one run at the profile's coun
 - **6i** the outbox quota across a group's homes (done 2026-12-16: the leader's account and the
   reservation before a proposal; the per-home storage quota beside the store's shares, and §7.3's
   general exhaustion with concurrent homes and entries of the largest size, L2490 to L2497, are
-  still to build); **6j** §7.6's outbox cases; **6k** the runs
+  still to build); **6j** §7.6's outbox cases (done 2026-12-16); **6k** the runs
   across processes; **6l** the models; **6z** the close-out and the conformance report, with
   the gate runs apart from the suites (§7.3's steps 1 to 12 under leaders that do not stay, in
   both regimes; the drain test's repeat at three `T_retire`).
