@@ -171,6 +171,7 @@ NonProduction mode, §6.4.1, §6.4.2, §6.4.5):
 - **A refusal**: `notAdmitted` with `"OutboxBacklogExceeded"` (§2.4 L1021): an effect-producing
   request whose items do not fit what is left of the outbox quota, refused after its evaluation; it
   records nothing against its key.
+- **`stock-1` gains `replenish: n reorderingBelow: t`** (below).
 - `"version": 9`. Everything else is version 8's.
 
 **What version 8 changes from version 7** (TM6's slice 6d, 2026-12: a home compacts runs of
@@ -628,6 +629,11 @@ This is TESSERA §1.2's example, as `Tessera-Examples` runs it.
   result is `count`.
 - **`sellOneThenChangeMindFor: orderId`:** an application failure with detail `[{"sym":
   "signal"}, {"sym": "Error"}, "the buyer changed their mind"]`; nothing changes.
+- **`replenish: n reorderingBelow: t`** (from version 9; TM6's slice 6h): `count := count + n`;
+  then, only if `count < t`, the instruction `[{"sym": "shipOrder"}, "reorder"]` goes to the outbox
+  in the same transition. The result is `count`. Where `count` is at least `t` it enqueues
+  nothing: a mutation whose turn enqueues an effect only on a condition that it finds false (§7.3
+  L2483, the drain test's item 3).
 - **Query `count`:** answers `count`.
 
 ## The operation specification `shop-1`
