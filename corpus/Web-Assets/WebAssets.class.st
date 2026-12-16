@@ -7623,14 +7623,15 @@ customElements.define(''mt-approvals'', MtApprovals);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 89659 bytes, in 12 literals of at most 8192 bytes."
+	"web/mt-processes.js, 90496 bytes, in 12 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
 // docs/web-tools.md). Two kinds of facts, labelled as such in the page:
 //   lifecycle.self   {}  → { name, priority }            the session''s own task: logical lifecycle
 //                                                        state it holds authority for (§8.11.7)
 //   diag.processes   {}  → { processes: [{ pid, name, band, pool, state, waitKind, steps,
-//                                          inTransaction }],
+//                                          inTransaction, workers, workerParts, localWords,
+//                                          localFreezes }],
 //                            ledger: { children, childrenCapacity, ... } }
 //   diag.attempts    {}  → { total, byState, retries, families, members, byMember,
 //                             attempts: [{ pid, name, retries, state, waitKind, reads, redo,
@@ -7714,9 +7715,9 @@ WebAssets class >> mtProcessesJs [
 // decision D43; slice WS-E9.2):
 //   diag.workers     {}  → { executor, total, busy, attempts, spinning, sleeping, pools: [{ pool,
 //                             workers, busy, attempts, spinning, sleeping }] }   counts only
-//   lifecycle.actors {}  → { kept, limit, actors: [{ ref, name, role, state, turn, control,
 '.
-		'//                             closable, reason }] }
+		'//   lifecycle.actors {}  → { kept, limit, actors: [{ ref, name, role, state, turn, control,
+//                             closable, reason }] }
 //   lifecycle.closeActor { ref } → { ref, state }
 // diag.processes'' rows carry `workers` — the workers active for the process: the one running it,
 // those running its speculative attempts, those running the members of its structured operations —
@@ -7761,6 +7762,8 @@ const COLUMNS = [
   [''steps'', ''Steps''],
   [''workers'', ''Workers''],
   [''inTransaction'', ''Transaction''],
+  [''localWords'', ''Local words''],
+  [''localFreezes'', ''Local freezes''],
 ];
 // The columns of "This session''s actors" (lifecycle.actors; slice WS-E9.2).
 const SESSION_ACTOR_COLUMNS = [
@@ -7887,7 +7890,8 @@ export function describeAttemptKind(row) {
 /**
  * The Level 0 line''s opening for each form of the flag (ADR-022 A.1, ADR-028 A.2): the mode
  * diag.levelZero answers and how the line names it. Since slice WS-K12 (ADR-028 O.4) the line shows
- * under `serve --level0=broad` too, whose mode is `broad`.
+'.
+		' * under `serve --level0=broad` too, whose mode is `broad`.
  */
 const LEVEL0_FORMS = {
   restricted: ''Restricted Level 0 (serve --level0)'',
@@ -7895,8 +7899,7 @@ const LEVEL0_FORMS = {
 };
 
 /**
-'.
-		' * diag.levelZero''s record as the Level 0 line says it (ADR-022 N.1, N.3; slice WS-E9.2): the
+ * diag.levelZero''s record as the Level 0 line says it (ADR-022 N.1, N.3; slice WS-E9.2): the
  * session''s counts in the record''s order, the drops by their non-zero causes, after the form''s
  * name. Empty unless the mode is a form of Level 0 — restricted, or since slice WS-K12 broad.
  */
@@ -8058,14 +8061,14 @@ function describeAccessEdge(edge, context, process) {
   }
   return retrying
     ? `${who} waits for access to a shared storage that a grant held by ${process(edge.targetPid)} suspends`
-    : `${who} waits for access to a shared storage on ${process(edge.targetPid)}, which holds a grant suspending it or is queued ahead of it`;
+'.
+		'    : `${who} waits for access to a shared storage on ${process(edge.targetPid)}, which holds a grant suspending it or is queued ahead of it`;
 }
 
 const ACTIVITY_LIMIT = 50;
 
 /**
-'.
-		' * An activity event in words (ADR-035 K.3; slice WS-MV2): { kind, session, role, name } — kind one
+ * An activity event in words (ADR-035 K.3; slice WS-MV2): { kind, session, role, name } — kind one
  * of sessionOpened, sessionClosed, workspaceOpened, workspaceClosed, evaluationStarted,
  * evaluationEnded, evaluationCancelled, gap — as "session 3 (this tab) opened", "an evaluation
  * started in MCP workspace session 5". Pure: mirrored by tools/browser_check.py.
@@ -8299,13 +8302,13 @@ class MtProcesses extends HTMLElement {
       inTransaction: tr.dataset.transaction === ''true'',
       cycle: tr.dataset.cycle === ''true'',
       self: tr.dataset.self === ''true'',
-      evaluation: tr.dataset.evaluation === '''' ? null : tr.dataset.evaluation,
+'.
+		'      evaluation: tr.dataset.evaluation === '''' ? null : tr.dataset.evaluation,
       control: tr.querySelector(''.mt-table-control button'')?.dataset.control ?? null,
     }));
   }
 
-'.
-		'  /** Asks the image for lifecycle.self and the diagnostics and shows the answers. */
+  /** Asks the image for lifecycle.self and the diagnostics and shows the answers. */
   async refresh() {
     const generation = ++this.#generation;
     this.#setStatus(''Refreshing'', ''busy'');
@@ -8480,6 +8483,13 @@ class MtProcesses extends HTMLElement {
           // when none.
           td.textContent = Number.isInteger(value) && value > 0 ? String(value) : '''';
           td.title = describeWorkerParts(row.workerParts);
+        } else if (key === ''localWords'' || key === ''localFreezes'') {
+          // ADR-037 (slice WS-Y4): the process''s local domain under --low-latency, blank without it.
+          td.textContent = Number.isInteger(value) ? value.toLocaleString(''en-US'') : '''';
+          td.title = key === ''localWords''
+'.
+		'            ? ''The words of the chunks the process\''s local domain holds now (--low-latency; ADR-037), as its last refill, collection or freeze published them''
+            : ''The freezes of the process\''s local domain so far: by marking (an attempt\''s entry, an unaudited primitive, a native step, the live bound) and whole (the footprint bound) (--low-latency; ADR-037)'';
         } else {
           td.textContent = value === null || value === undefined ? (key === ''name'' ? ''(unnamed)'' : '''') : String(value);
         }
@@ -8488,8 +8498,7 @@ class MtProcesses extends HTMLElement {
           td.title = `The MCP workspace ${workspace[2]}: an agent''s durable session (role mcp), the MCP endpoint''s`;
         }
         if (key === ''name'' && isSelf) {
-'.
-		'          td.textContent += ''  ← this connection'';
+          td.textContent += ''  ← this connection'';
         } else if (key === ''name'' && evaluation !== null) {
           const role = workspaces.has(evaluation.session) ? ` [mcp] ${workspaces.get(evaluation.session)}` : '''';
           td.textContent += evaluation.own ? ''  ← this tab\''s evaluation'' : `  ← session ${evaluation.session}${role}''s evaluation`;
@@ -8645,7 +8654,8 @@ class MtProcesses extends HTMLElement {
   /** The line above the processes table over diag.workers (D43; slice WS-E9.2). */
   #renderWorkers(workers) {
     const failedAnswer = !workers || workers.error;
-    this.#workersData = failedAnswer ? null : { ...workers };
+'.
+		'    this.#workersData = failedAnswer ? null : { ...workers };
     this.#workersLine.textContent = failedAnswer
       ? `Workers: not available (${workers && workers.error ? (workers.error.message || workers.error) : ''no answer''}).`
       : describeWorkers(workers);
@@ -8661,8 +8671,7 @@ class MtProcesses extends HTMLElement {
    */
   #renderSessionActors(answer) {
     this.#sessionActorRows.replaceChildren();
-'.
-		'    const failedAnswer = !answer || answer.error;
+    const failedAnswer = !answer || answer.error;
     const rows = !failedAnswer && Array.isArray(answer.actors) ? answer.actors : [];
     this.#sessionActorData = rows.map((row) => ({ ...row }));
     if (failedAnswer) {
@@ -8809,7 +8818,8 @@ class MtProcesses extends HTMLElement {
     }
     this.#attemptsCount.textContent = `${notes.join(''; '')}.`;
     if (records.length === 0) {
-      this.#attemptsHost.replaceChildren(this.#empty(restricted
+'.
+		'      this.#attemptsHost.replaceChildren(this.#empty(restricted
         ? ''No transaction is in progress and no Level 0 attempt is live: no process is inside an attempt or at its retry point, and no send runs ahead of its observation.''
         : ''No transaction is in progress: no process is inside an attempt or at its retry point.''));
       return;
@@ -8822,8 +8832,7 @@ class MtProcesses extends HTMLElement {
       tr.dataset.waitKind = String(row.waitKind ?? '''');
       tr.dataset.depth = String(Number.isInteger(row.depth) ? Math.min(row.depth, 4) : 0);
       tr.title = row.state === ''retrying''
-'.
-		'        ? ''At its retry point between two attempts: rolled back, no log; it runs its block again from the start''
+        ? ''At its retry point between two attempts: rolled back, no log; it runs its block again from the start''
         : ''An attempt in progress: what it read and wrote is provisional until it commits'';
       tr.dataset.kind = isLevelZeroAttempt(row) ? ''level0'' : ''transaction'';
       if (typeof row.member === ''string'') {
@@ -8994,7 +9003,8 @@ class MtProcesses extends HTMLElement {
     }
   }
 
-  /** What an access edge''s sentence needs: the process names and the retrying transactions. */
+'.
+		'  /** What an access edge''s sentence needs: the process names and the retrying transactions. */
   #edgeContext() {
     const names = new Map();
     for (const row of this.#processData) {
@@ -9021,8 +9031,7 @@ class MtProcesses extends HTMLElement {
     if (actors && actors.error) {
       problems.push(`diag.actors: ${actors.error.message || actors.error}`);
     }
-'.
-		'    if (chains && chains.error) {
+    if (chains && chains.error) {
       problems.push(`diag.waitChains: ${chains.error.message || chains.error}`);
     }
     const actorList = actors && Array.isArray(actors.actors) ? actors.actors : [];
@@ -9199,7 +9208,8 @@ class MtProcesses extends HTMLElement {
     stopButton.type = ''button'';
     stopButton.className = ''mt-button mt-button-danger mt-toolbar-end'';
     stopButton.textContent = ''Stop server…'';
-    stopButton.title = ''Ask the listener actor to stop (server.stop): every connection closes and manytalk serve exits'';
+'.
+		'    stopButton.title = ''Ask the listener actor to stop (server.stop): every connection closes and manytalk serve exits'';
     stopButton.addEventListener(''click'', () => this.#stopServer());
     bar.append(refreshButton, autoLabel, endedLabel, stopButton);
 
@@ -9216,8 +9226,7 @@ class MtProcesses extends HTMLElement {
     selfKind.className = ''mt-kind'';
     selfKind.dataset.kind = ''lifecycle'';
     selfKind.textContent = ''lifecycle'';
-'.
-		'    selfKind.title = ''Logical lifecycle state the session holds authority for (§8.11.7): lifecycle.self'';
+    selfKind.title = ''Logical lifecycle state the session holds authority for (§8.11.7): lifecycle.self'';
     selfHeading.append('' '', selfKind);
     this.#self = document.createElement(''p'');
     this.#self.className = ''mt-processes-self'';
@@ -9315,13 +9324,13 @@ class MtProcesses extends HTMLElement {
     this.#level0Badge.className = ''mt-kind mt-level0-badge'';
     this.#level0Badge.dataset.kind = ''level0'';
     this.#level0Badge.textContent = ''Level 0'';
-    this.#level0Badge.title = ''The session runs restricted Level 0 (manytalk serve --level0): its speculative attempts are listed here beside the transactions (diag.attempts, diag.levelZero)'';
+'.
+		'    this.#level0Badge.title = ''The session runs restricted Level 0 (manytalk serve --level0): its speculative attempts are listed here beside the transactions (diag.attempts, diag.levelZero)'';
     this.#level0Badge.hidden = true;
     attemptsHeading.append('' '', this.#kindBadge(''diag.attempts, diag.levelZero''), '' '', this.#level0Badge);
     const attemptsNote = document.createElement(''p'');
     attemptsNote.className = ''mt-processes-note'';
-'.
-		'    attemptsNote.textContent = ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics attempts answers — the transactions in progress, whose reads and writes stay provisional until they commit: each with its process, the attempts it discarded so far, its state (running, parked, committing, or retrying at its retry point between two attempts), the wait kind of a parked one, the sizes of its read set, redo buffer and undo log, its open atomicNested: layers and the transaction-local grants it holds; counts and pids, never contents, locations or versions. Inside a transaction a parallel collection or reduction runs its invocations as a family of closed children (§20.1): each family is shown under its parent\''s attempt with its counts, its members below it — head or candidate, running, complete, awaiting their turn or re-executing —, a complete member\''s candidate outcome provisional until the family\''s owner establishes it in logical order (§20.12.1). Under manytalk serve --level0 (restricted Level 0, badge Level 0) the speculative attempts are listed beside the transactions — the owner\''s pid and name, the state (issued, running, done or dropped), the method and its slot — with the session\''s counts above the table: an attempt runs a send ahead of its first observation, which accepts its result or drops it and executes the send itself; counts and names, never a value (§21.6). No logical lifecycle operation shows an attempt, a member or a transaction-local grant.'';
+    attemptsNote.textContent = ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics attempts answers — the transactions in progress, whose reads and writes stay provisional until they commit: each with its process, the attempts it discarded so far, its state (running, parked, committing, or retrying at its retry point between two attempts), the wait kind of a parked one, the sizes of its read set, redo buffer and undo log, its open atomicNested: layers and the transaction-local grants it holds; counts and pids, never contents, locations or versions. Inside a transaction a parallel collection or reduction runs its invocations as a family of closed children (§20.1): each family is shown under its parent\''s attempt with its counts, its members below it — head or candidate, running, complete, awaiting their turn or re-executing —, a complete member\''s candidate outcome provisional until the family\''s owner establishes it in logical order (§20.12.1). Under manytalk serve --level0 (restricted Level 0, badge Level 0) the speculative attempts are listed beside the transactions — the owner\''s pid and name, the state (issued, running, done or dropped), the method and its slot — with the session\''s counts above the table: an attempt runs a send ahead of its first observation, which accepts its result or drops it and executes the send itself; counts and names, never a value (§21.6). No logical lifecycle operation shows an attempt, a member or a transaction-local grant.'';
     this.#attemptsCount = document.createElement(''p'');
     this.#attemptsCount.className = ''mt-processes-note mt-attempts-count'';
     this.#level0Line = document.createElement(''p'');
@@ -9419,7 +9428,8 @@ class MtProcesses extends HTMLElement {
     this.#activityList.setAttribute(''aria-label'', ''Activity, newest first'');
     this.#activityList.dataset.count = ''0'';
     activitySection.append(activityHeading, this.#activityNote, this.#activityList);
-    body.append(selfSection, actorsOwnSection, tableSection, attemptsSection, actorsSection, ledgerSection, collectionsSection, activitySection);
+'.
+		'    body.append(selfSection, actorsOwnSection, tableSection, attemptsSection, actorsSection, ledgerSection, collectionsSection, activitySection);
 
     this.#status = document.createElement(''div'');
     this.#status.className = ''mt-processes-status'';
@@ -9430,8 +9440,7 @@ class MtProcesses extends HTMLElement {
   }
 
   #kindBadge(operations = ''diag.processes'') {
-'.
-		'    const badge = document.createElement(''span'');
+    const badge = document.createElement(''span'');
     badge.className = ''mt-kind'';
     badge.dataset.kind = ''diagnostics'';
     badge.textContent = ''diagnostics'';
@@ -11183,7 +11192,7 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> mtSystemJs [
-	"web/mt-system.js, 42283 bytes, in 6 literals of at most 8192 bytes."
+	"web/mt-system.js, 49793 bytes, in 7 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/web-tools.md "The System
 // reporter"). What the session runs with and what its heap does now, every number an
@@ -11199,6 +11208,9 @@ WebAssets class >> mtSystemJs [
 //                              compactionLastMillis, compactionMaxMillis, switches },
 //                      collections, compactions, copyThreads, ledger, actors, weakReferences,
 //                      levelZero (null without a Level 0 form),
+//                      localSpace: { on } without --low-latency, else { on, inForce, words,
+//                                  freezes, collections, escapes, now, stops, topRows,
+//                                  checks } (slice WS-Y4; ToolSession localSpaceDiagnostics),
 //                      tunables: [{ name, value, kind, min, max, choices, settable, reason,
 //                                   option }] }
 //                                         one reply, built from RuntimeDiagnostics workers,
@@ -11217,13 +11229,19 @@ WebAssets class >> mtSystemJs [
 //                                  from the next collection, never inside one; refused { reason,
 //                                  text } where the runtime refuses it (ADR-032 B, D.4 and ADR-034
 //                                  B.1 as amended by slice WS-E10.2)
-// Five sections, each under the diagnostics badge: Options in effect (the session''s runtime
+// Six sections, each under the diagnostics badge: Options in effect (the session''s runtime
 // options, docs/cli.md: the executor and its workers, the secondary pool, the seed, Level 0''s
 // mode, the speculation window, the ledger''s capacities, the mailbox capacity, the heap''s ceiling
 // or fixed size, the copy threads in force with the start''s knee, V₀, the placement and
 // --gc-compact''s setting in force), The heap now (live words, threshold, carved and touched words,
 // the side tables, the collections with their last, longest and total pause and the share of the
-// session''s wall time in pauses, the compactions and auto''s switches), The copy threads'' count-up
+// session''s wall time in pauses, the compactions and auto''s switches), The process-local young
+// space (slice WS-Y4, ADR-037 under --low-latency: what is in force, the words allocated locally
+// and those the route left global by reason with the local share, the freezes by cause — the
+// footprint bound''s first, the fragmentation pressure of the administrator''s decision D193 (6) —,
+// the local collections, the escapes, the space now, the global stops'' take, the Freeze rows that
+// froze the most and the checks; a line saying it is not engaged without the switch), The copy
+// threads'' count-up
 // (RuntimeDiagnostics copyThreads with its steps), Counts (the admission ledger, the actors, the
 // weak references and, under a Level 0 form, Level 0''s counts) and Tunables (one row a parameter:
 // its value in force, its allowed range, a new value and Apply). Words are shown with MiB beside
@@ -11247,6 +11265,7 @@ const MIB = 1024 * 1024;
 export const SECTIONS = [
   [''options'', ''Options in effect''],
   [''heap'', ''The heap now''],
+  [''localSpace'', ''The process-local young space''],
   [''copyThreads'', ''The copy threads\'' count-up''],
   [''counts'', ''Counts''],
   [''tunables'', ''Tunables''],
@@ -11323,7 +11342,8 @@ export function describeCollection(reply, wordBytes = 8) {
   const what = reply.compacting
     ? (reply.compacted ? ''Compacting collection'' : ''Compacting collection (copied: a requested compaction copies under never)'')
     : ''Collection'';
-  return `${what} ${formatGeneric(reply.collections)}: pause ${formatMillis(reply.pauseMillis)} · `
+'.
+		'  return `${what} ${formatGeneric(reply.collections)}: pause ${formatMillis(reply.pauseMillis)} · `
     + `${change(''liveWords'', ''live'')} · ${change(''carvedWords'', ''carved'')} · ${change(''touchedWords'', ''touched'')}`;
 }
 
@@ -11340,8 +11360,7 @@ function loadSettings() {
       if (stored.sections && typeof stored.sections === ''object'') {
         for (const [key] of SECTIONS) {
           if (typeof stored.sections[key] === ''boolean'') {
-'.
-		'            settings.sections[key] = stored.sections[key];
+            settings.sections[key] = stored.sections[key];
           }
         }
       }
@@ -11438,6 +11457,72 @@ const COPY_ROWS = [
   [''mismatch'', ''Observer\''s mismatch'', (v) => formatGeneric(v)],
 ];
 
+// The process-local young space''s parts (slice WS-Y4; ToolSession localSpaceDiagnostics).
+const LOCAL_IN_FORCE_ROWS = [
+  [''budgetWords'', ''Budget (--gc-local-budget)'', (v, r, w) => formatWords(v, w)],
+  [''liveBoundWords'', ''Live bound (four budgets)'', (v, r, w) => formatWords(v, w)],
+  [''footprintBoundWords'', ''Footprint bound'', (v, r, w) => (v === 0 ? ''none'' : formatWords(v, w))],
+  [''sizeCutWords'', ''Size cut (larger objects go global)'', (v, r, w) => formatWords(v, w)],
+];
+const LOCAL_WORDS_ROWS = [
+'.
+		'  [''localShare'', ''Share of the words allocated locally'', (v) => formatShare(v)],
+  [''localWords'', ''Words allocated locally'', (v, r, w) => formatWords(v, w)],
+  [''localObjects'', ''Objects allocated locally'', (v) => formatGeneric(v)],
+  [''globalWords'', ''Words the route left global'', (v, r, w) => formatWords(v, w)],
+  [''global'', ''Global by reason'', (v, r, w) => (v && typeof v === ''object''
+    ? Object.entries(v).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${formatWords(n, w)}`).join('' · '') || ''none''
+    : formatGeneric(v))],
+];
+const LOCAL_FREEZE_ROWS = [
+  [''footprint'', ''Footprint bound — fragmentation pressure (D193 (6))'', (v) => formatGeneric(v)],
+  [''bound'', ''Live bound'', (v) => formatGeneric(v)],
+  [''attempt'', ''An attempt\''s entry'', (v) => formatGeneric(v)],
+  [''primitive'', ''An unaudited primitive (Freeze row)'', (v) => formatGeneric(v)],
+  [''native'', ''A native step'', (v) => formatGeneric(v)],
+  [''overflow'', ''The escape walk\''s overflow'', (v) => formatGeneric(v)],
+  [''reflection'', ''Reflection across processes'', (v) => formatGeneric(v)],
+  [''frozenWords'', ''Words frozen whole'', (v, r, w) => formatWords(v, w)],
+];
+const LOCAL_COLLECTION_ROWS = [
+  [''count'', ''Local collections'', (v) => formatGeneric(v)],
+  [''totalMillis'', ''Their time in all'', (v) => formatMillis(v)],
+  [''longestMillis'', ''The longest'', (v) => formatMillis(v)],
+  [''overOneMs'', ''Over 1 ms'', (v) => formatGeneric(v)],
+  [''markedWords'', ''Words marked'', (v, r, w) => formatWords(v, w)],
+  [''framesRead'', ''Frames their roots read'', (v) => formatGeneric(v)],
+];
+const LOCAL_ESCAPE_ROWS = [
+  [''walks'', ''Escaping stores and crossings walked'', (v) => formatGeneric(v)],
+  [''escapedObjects'', ''Objects escaped'', (v) => formatGeneric(v)],
+  [''escapedWords'', ''Words escaped'', (v, r, w) => formatWords(v, w)],
+  [''largestWalk'', ''The largest walk'', (v, r, w) => formatWords(v, w)],
+  [''crossings'', ''Escapes at the runtime\''s crossings'', (v) => formatGeneric(v)],
+];
+const LOCAL_NOW_ROWS = [
+  [''domains'', ''Domains alive'', (v) => formatGeneric(v)],
+  [''carvedWords'', ''Words carved in space 3'', (v, r, w) => formatWords(v, w)],
+  [''frozenPendingWords'', ''Frozen words awaiting the next global stop'', (v, r, w) => formatWords(v, w)],
+  [''poolWords'', ''Free pool'', (v, r, w) => formatWords(v, w)],
+];
+const LOCAL_STOP_ROWS = [
+  [''stops'', ''Global stops that took the space'', (v) => formatGeneric(v)],
+  [''chunkWords'', ''Chunk words they took'', (v, r, w) => formatWords(v, w)],
+  [''copiedWords'', ''Live local words they took out'', (v, r, w) => formatWords(v, w)],
+  [''spaceFull'', ''Stops the space\''s exhaustion asked'', (v) => formatGeneric(v)],
+];
+const LOCAL_CHECK_ROWS = inOrder([''foreign'', ''violations'']);
+
+/** The Freeze rows that froze the most as rows of a list: each row''s name and its freezes. */
+function topRowsOf(rows) {
+  return (Array.isArray(rows) ? rows : []).map((row, k) => ({
+    key: `row${k + 1}`,
+    label: formatGeneric(row && row.row),
+    text: `${formatGeneric(row && row.freezes)} freezes`,
+    value: row && row.freezes,
+  }));
+}
+
 const WORD_KEYS = /Words$/;
 
 /** Rows for a record: the known keys in their order, then every other key under its own name. */
@@ -11480,6 +11565,8 @@ class MtSystem extends HTMLElement {
   #collectLine = null;
   #stepsBody = null;
   #levelZeroPart = null;
+  #localParts = null;
+  #localNote = null;
   #tunableRows = null;
   #tunableState = new Map();
   #busy = false;
@@ -11488,8 +11575,7 @@ class MtSystem extends HTMLElement {
     if (this.#status === null) {
       this.#build();
     }
-'.
-		'    this.#unsubscribe.push(
+    this.#unsubscribe.push(
       client.events.on(''client.state'', (state) => {
         if (state === ''connected'') {
           if (this.#isShown()) {
@@ -11597,7 +11683,8 @@ class MtSystem extends HTMLElement {
     this.#busy = true;
     this.#collectButton.disabled = true;
     this.#compactButton.disabled = true;
-    this.#setStatus(compacting ? ''Collecting garbage, compacting…'' : ''Collecting garbage…'', ''busy'');
+'.
+		'    this.#setStatus(compacting ? ''Collecting garbage, compacting…'' : ''Collecting garbage…'', ''busy'');
     try {
       const reply = await client.request(''system.collectGarbage'', { compacting: Boolean(compacting) });
       this.#lastCollection = reply;
@@ -11719,6 +11806,7 @@ class MtSystem extends HTMLElement {
     const wordBytes = this.#wordBytes();
     this.#fill(''options'', rowsOf(data.options, OPTION_ROWS, wordBytes));
     this.#fill(''heap'', rowsOf(data.heap, HEAP_ROWS, wordBytes));
+    this.#renderLocalSpace(data.localSpace, wordBytes);
     this.#fill(''copyThreads'', rowsOf(data.copyThreads, COPY_ROWS, wordBytes, [''steps'']));
     this.#renderSteps(data.copyThreads && Array.isArray(data.copyThreads.steps) ? data.copyThreads.steps : [], wordBytes);
     this.#fill(''ledger'', rowsOf(data.ledger, LEDGER_ROWS, wordBytes));
@@ -11727,16 +11815,34 @@ class MtSystem extends HTMLElement {
     const levelZero = data.levelZero && typeof data.levelZero === ''object'' ? data.levelZero : null;
     this.#levelZeroPart.hidden = levelZero === null;
     this.#fill(''levelZero'', levelZero === null ? [] : rowsOf(levelZero, LEVEL0_ROWS, wordBytes));
-'.
-		'    this.#renderTunables(Array.isArray(data.tunables) ? data.tunables : []);
+    this.#renderTunables(Array.isArray(data.tunables) ? data.tunables : []);
     // Sections a later runtime adds to the answer: listed generically under Counts.
     const known = new Set([''wordBytes'', ''options'', ''heap'', ''collections'', ''compactions'', ''copyThreads'', ''ledger'',
-      ''actors'', ''weakReferences'', ''levelZero'', ''tunables'']);
+      ''actors'', ''weakReferences'', ''levelZero'', ''tunables'', ''localSpace'']);
     const extra = Object.entries(data).filter(([key]) => !known.has(key))
       .map(([key, value]) => ({ key, label: key, text: formatGeneric(value), value }));
     this.#fill(''other'', extra);
     this.#lists.get(''other'').parentElement.hidden = extra.length === 0;
     this.#applyCompactState();
+  }
+
+  /** The local space''s parts (slice WS-Y4), or the line that it is not engaged. */
+  #renderLocalSpace(local, wordBytes) {
+    const on = Boolean(local && typeof local === ''object'' && local.on === true);
+    this.#localParts.hidden = !on;
+    this.#localNote.textContent = on
+      ? ''Engaged (--low-latency): each process collects its own short-lived objects; the stop-the-world collector runs for what processes share and keep.''
+      : ''Not engaged: the session runs without --low-latency, and nothing of the local space is counted.'';
+    const part = (key) => (on && local[key] && typeof local[key] === ''object'' ? local[key] : null);
+    this.#fill(''localInForce'', rowsOf(part(''inForce''), LOCAL_IN_FORCE_ROWS, wordBytes));
+    this.#fill(''localWords'', rowsOf(part(''words''), LOCAL_WORDS_ROWS, wordBytes));
+    this.#fill(''localFreezes'', rowsOf(part(''freezes''), LOCAL_FREEZE_ROWS, wordBytes));
+    this.#fill(''localCollections'', rowsOf(part(''collections''), LOCAL_COLLECTION_ROWS, wordBytes));
+    this.#fill(''localEscapes'', rowsOf(part(''escapes''), LOCAL_ESCAPE_ROWS, wordBytes));
+    this.#fill(''localNow'', rowsOf(part(''now''), LOCAL_NOW_ROWS, wordBytes));
+    this.#fill(''localStops'', rowsOf(part(''stops''), LOCAL_STOP_ROWS, wordBytes));
+    this.#fill(''localTopRows'', on ? topRowsOf(local.topRows) : []);
+    this.#fill(''localChecks'', rowsOf(part(''checks''), LOCAL_CHECK_ROWS, wordBytes));
   }
 
   #fill(key, rows) {
@@ -11783,7 +11889,8 @@ class MtSystem extends HTMLElement {
     const names = tunables.map((t) => `${t && t.name}:${t && t.kind}`).join('','');
     if (this.#tunableRows.dataset.shape !== names) {
       this.#tunableRows.replaceChildren(...tunables.map((t) => this.#tunableRow(t)));
-      this.#tunableRows.dataset.shape = names;
+'.
+		'      this.#tunableRows.dataset.shape = names;
     }
     for (const tunable of tunables) {
       if (!tunable || typeof tunable.name !== ''string'') {
@@ -11935,8 +12042,7 @@ class MtSystem extends HTMLElement {
     badge.className = ''mt-kind'';
     badge.dataset.kind = ''diagnostics'';
     badge.textContent = ''diagnostics'';
-'.
-		'    badge.title = `Implementation observations outside the logical lifecycle APIs (§31): ${operations} — never facts to decide on`;
+    badge.title = `Implementation observations outside the logical lifecycle APIs (§31): ${operations} — never facts to decide on`;
     return badge;
   }
 
@@ -11994,7 +12100,8 @@ class MtSystem extends HTMLElement {
     intervalSelect.setAttribute(''aria-label'', ''Auto-refresh interval'');
     intervalSelect.title = ''The auto-refresh interval (kept for this tab)'';
     for (const seconds of INTERVALS) {
-      const option = document.createElement(''option'');
+'.
+		'      const option = document.createElement(''option'');
       option.value = String(seconds);
       option.textContent = `${seconds} s`;
       intervalSelect.append(option);
@@ -12044,6 +12151,28 @@ class MtSystem extends HTMLElement {
       ''Diagnostics (§29.1, §31): the live words the last collection left, the threshold (the live words and the budget the heap rule placed above them), the words carved and the pages touched or planned as the heap\''s marks hold them, the collections with their pauses and the share of the session\''s wall time spent in them, the compactions and auto\''s switches (ADR-032 E, ADR-034 B). Counts only, never an address.'');
     heap.append(this.#list(''heap''));
 
+    const local = this.#section(''localSpace'', ''The process-local young space'',
+      ''diag.system (RuntimeDiagnostics localSpace)'',
+      ''Diagnostics (ADR-037, §29.1, §31): under --low-latency what is in force, the share of the words allocated locally and those the route left global by reason, the freezes by cause — the footprint bound\''s first, the fragmentation pressure (the administrator\''s decision D193 (6)) —, the local collections, the escapes, the space now, what the global stops took, the Freeze rows that froze the most (B.2\''s audit\''s next candidates) and the checks. Counts only, never an object or an address.'');
+    this.#localNote = document.createElement(''p'');
+    this.#localNote.className = ''mt-processes-note mt-system-local-note'';
+    this.#localNote.setAttribute(''role'', ''status'');
+    this.#localParts = document.createElement(''div'');
+    this.#localParts.className = ''mt-system-parts mt-system-local-parts'';
+    this.#localParts.hidden = true;
+    this.#localParts.append(
+      this.#part(''In force'', this.#list(''localInForce'')),
+      this.#part(''Words'', this.#list(''localWords'')),
+      this.#part(''Freezes by cause'', this.#list(''localFreezes'')),
+      this.#part(''Local collections'', this.#list(''localCollections'')),
+      this.#part(''Escapes'', this.#list(''localEscapes'')),
+      this.#part(''The space now'', this.#list(''localNow'')),
+      this.#part(''Global stops'', this.#list(''localStops'')),
+      this.#part(''Freeze rows that froze the most'', this.#list(''localTopRows'')),
+      this.#part(''Checks'', this.#list(''localChecks'')),
+    );
+    local.append(this.#localNote, this.#localParts);
+
     const copy = this.#section(''copyThreads'', ''The copy threads\'' count-up'',
       ''diag.system (RuntimeDiagnostics copyThreads)'',
       ''Diagnostics (ADR-032 D.3 to D.5, §31): the count-up at the session\''s start — its knee, the break-even volume V₀, the placement, its time and why it ended, its steps — and the threads the last collection copied with, with the observer\''s comparison. The start\''s knee stays reported when Tunables sets the count.'');
@@ -12088,14 +12217,14 @@ class MtSystem extends HTMLElement {
 
     const tunables = this.#section(''tunables'', ''Tunables'',
       ''diag.system tunables; system.set (RuntimeDiagnostics copyThreads:, compactionSetting:)'',
-'.
-		'      ''Parameters the session may change while it runs, each with its value in force and its allowed range: a new value applies from the next collection, never inside one (ADR-032 B, D.4 and ADR-034 B.1 as amended). Where the runtime refuses a value — copy threads above the processors less one or where a seed must repeat, never while auto has switched or where the heap holds more than never from the start would — the row says why. Diagnostics: no decision of an application may depend on them.'');
+      ''Parameters the session may change while it runs, each with its value in force and its allowed range: a new value applies from the next collection, never inside one (ADR-032 B, D.4 and ADR-034 B.1 as amended). Where the runtime refuses a value — copy threads above the processors less one or where a seed must repeat, never while auto has switched or where the heap holds more than never from the start would — the row says why. Diagnostics: no decision of an application may depend on them.'');
     const tunablesTable = document.createElement(''table'');
     tunablesTable.className = ''mt-table mt-system-tunables'';
     const tunablesHead = document.createElement(''thead'');
     const tunablesHeadRow = document.createElement(''tr'');
     for (const title of [''Parameter'', ''Option'', ''In force'', ''Allowed'', ''New value'', '''', ''Result'']) {
-      const th = document.createElement(''th'');
+'.
+		'      const th = document.createElement(''th'');
       th.scope = ''col'';
       th.className = ''mt-table-head'';
       th.textContent = title;
@@ -12107,7 +12236,7 @@ class MtSystem extends HTMLElement {
     tunablesTable.append(tunablesHead, this.#tunableRows);
     tunables.append(tunablesTable);
 
-    body.append(options, heap, copy, counts, tunables);
+    body.append(options, heap, local, copy, counts, tunables);
 
     this.#status = document.createElement(''div'');
     this.#status.className = ''mt-processes-status'';

@@ -3,7 +3,8 @@
 //   lifecycle.self   {}  → { name, priority }            the session's own task: logical lifecycle
 //                                                        state it holds authority for (§8.11.7)
 //   diag.processes   {}  → { processes: [{ pid, name, band, pool, state, waitKind, steps,
-//                                          inTransaction }],
+//                                          inTransaction, workers, workerParts, localWords,
+//                                          localFreezes }],
 //                            ledger: { children, childrenCapacity, ... } }
 //   diag.attempts    {}  → { total, byState, retries, families, members, byMember,
 //                             attempts: [{ pid, name, retries, state, waitKind, reads, redo,
@@ -133,6 +134,8 @@ const COLUMNS = [
   ['steps', 'Steps'],
   ['workers', 'Workers'],
   ['inTransaction', 'Transaction'],
+  ['localWords', 'Local words'],
+  ['localFreezes', 'Local freezes'],
 ];
 // The columns of "This session's actors" (lifecycle.actors; slice WS-E9.2).
 const SESSION_ACTOR_COLUMNS = [
@@ -849,6 +852,12 @@ class MtProcesses extends HTMLElement {
           // when none.
           td.textContent = Number.isInteger(value) && value > 0 ? String(value) : '';
           td.title = describeWorkerParts(row.workerParts);
+        } else if (key === 'localWords' || key === 'localFreezes') {
+          // ADR-037 (slice WS-Y4): the process's local domain under --low-latency, blank without it.
+          td.textContent = Number.isInteger(value) ? value.toLocaleString('en-US') : '';
+          td.title = key === 'localWords'
+            ? 'The words of the chunks the process\'s local domain holds now (--low-latency; ADR-037), as its last refill, collection or freeze published them'
+            : 'The freezes of the process\'s local domain so far: by marking (an attempt\'s entry, an unaudited primitive, a native step, the live bound) and whole (the footprint bound) (--low-latency; ADR-037)';
         } else {
           td.textContent = value === null || value === undefined ? (key === 'name' ? '(unnamed)' : '') : String(value);
         }

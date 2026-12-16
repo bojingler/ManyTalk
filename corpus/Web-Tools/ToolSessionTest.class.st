@@ -310,7 +310,8 @@ ToolSessionTest >> testListsProcessesAsDiagnostics [
 	self assert: 'default' equals: (mine at: 'pool').
 	self assert: (mine includesKey: 'name').
 	self assert: false equals: (mine at: 'inTransaction').
-	self assert: 10 equals: mine size.
+	"Since slice WS-Y4 two more keys, localWords and localFreezes (ADR-037; null without manytalk --low-latency)."
+	self assert: 12 equals: mine size.
 	ledger := result at: 'ledger'.
 	self assert: ledger size equals: 10.
 	self assert: (ledger at: 'children') >= 1.
@@ -4311,12 +4312,57 @@ ToolSessionTest >> testListsTheSuperclassPackageOfEachClass [
 ]
 
 { #category : #'tests - system' }
+ToolSessionTest >> testAnswersTheLocalSpaceInTheSystemDiagnostics [
+	"diag.system's localSpace (ADR-037; the administrator's decision D193 (6); slice WS-Y4, the System view's group B; section 31): without manytalk --low-latency { on } alone, false, and diag.processes' rows carry localWords and localFreezes null — nothing of the local space is counted. With it the record has its fifty elements and the reply its ten groups: what is in force as RuntimeDiagnostics localSpace answers it (the live bound four budgets), the freezes by cause with the footprint bound's among them, the share of the words allocated locally between 0 and 1, the collections, escapes, the space now, the global stops, the Freeze rows that froze the most as { row, freezes } and the checks — counts only —; and every process row's localWords and localFreezes are Integers."
+	| raw result local rows |
+	RuntimeDiagnostics collectLocalGarbage.
+	raw := RuntimeDiagnostics localSpace.
+	result := (self replyTo: '{"id": 1, "op": "diag.system", "args": {}}') at: 'result'.
+	local := result at: 'localSpace'.
+	rows := ((self replyTo: '{"id": 2, "op": "diag.processes", "args": {}}') at: 'result') at: 'processes'.
+	self deny: rows isEmpty.
+	(raw at: 1) == true ifFalse: [
+		self assert: #('on') equals: (self keysOf: local).
+		self assert: (local at: 'on') == false.
+		rows do: [ :row |
+			self assert: (row at: 'localWords') isNil.
+			self assert: (row at: 'localFreezes') isNil ].
+		^ self ].
+	self assert: 50 equals: raw size.
+	self assert: (local at: 'on') == true.
+	self assert: #('checks' 'collections' 'escapes' 'freezes' 'inForce' 'now' 'on' 'stops' 'topRows' 'words') equals: (self keysOf: local).
+	self assert: #('budgetWords' 'footprintBoundWords' 'liveBoundWords' 'sizeCutWords') equals: (self keysOf: (local at: 'inForce')).
+	self assert: (raw at: 2) equals: ((local at: 'inForce') at: 'budgetWords').
+	self assert: (raw at: 2) * 4 equals: ((local at: 'inForce') at: 'liveBoundWords').
+	self assert: (raw at: 38) equals: ((local at: 'inForce') at: 'sizeCutWords').
+	self assert: #('attempt' 'bound' 'footprint' 'frozenWords' 'native' 'overflow' 'primitive' 'reflection') equals: (self keysOf: (local at: 'freezes')).
+	self assert: ((local at: 'freezes') at: 'footprint') >= (raw at: 15).
+	self assert: #('global' 'globalWords' 'localObjects' 'localShare' 'localWords') equals: (self keysOf: (local at: 'words')).
+	self assert: #('attempt' 'blocked' 'class' 'detached' 'execution' 'format' 'full' 'size' 'tag') equals: (self keysOf: ((local at: 'words') at: 'global')).
+	self assert: (((local at: 'words') at: 'localShare') isNil or: [ ((local at: 'words') at: 'localShare') between: 0 and: 1 ]).
+	self assert: #('count' 'framesRead' 'longestMillis' 'markedWords' 'overOneMs' 'totalMillis') equals: (self keysOf: (local at: 'collections')).
+	self assert: ((local at: 'collections') at: 'count') >= (raw at: 5).
+	self assert: #('crossings' 'escapedObjects' 'escapedWords' 'largestWalk' 'walks') equals: (self keysOf: (local at: 'escapes')).
+	self assert: #('carvedWords' 'domains' 'frozenPendingWords' 'poolWords') equals: (self keysOf: (local at: 'now')).
+	self assert: ((local at: 'now') at: 'domains') >= 1.
+	self assert: #('chunkWords' 'copiedWords' 'spaceFull' 'stops') equals: (self keysOf: (local at: 'stops')).
+	(local at: 'topRows') do: [ :each |
+		self assert: #('freezes' 'row') equals: (self keysOf: each).
+		self assert: (each at: 'row') isString.
+		self assert: (each at: 'freezes') >= 1 ].
+	self assert: #('foreign' 'violations') equals: (self keysOf: (local at: 'checks')).
+	rows do: [ :row |
+		self assert: (row at: 'localWords') isInteger.
+		self assert: (row at: 'localFreezes') isInteger ]
+]
+
+{ #category : #'tests - system' }
 ToolSessionTest >> testAnswersTheSystemDiagnosticsInOneReply [
 	"diag.system (slice WS-E10.2, the System reporter; section 31, 29.1): one reply with every section — the options the session runs with (the executor and workers as diag.workers counts them, the seed, Level 0's mode, the speculation window, the ledger's capacities, the mailbox capacity, the ceiling or the fixed heap, the copy threads in force, the knee, the placement, the compaction setting in force), the heap now with the pauses' share of the session's wall time, the collections', compactions' and copy threads' records under their names (the count-up's steps as records), the ledger's fifteen counts, the actors' and the weak references' counts, Level 0's record under a Level 0 form and null otherwise, and the two tunables."
 	| result options heap tunables workers |
 	RuntimeDiagnostics collectGarbage.
 	result := (self replyTo: '{"id": 1, "op": "diag.system", "args": {}}') at: 'result'.
-	self assert: #('actors' 'collections' 'compactions' 'copyThreads' 'heap' 'ledger' 'levelZero' 'options' 'tunables' 'weakReferences' 'wordBytes') equals: (self keysOf: result).
+	self assert: #('actors' 'collections' 'compactions' 'copyThreads' 'heap' 'ledger' 'levelZero' 'localSpace' 'options' 'tunables' 'weakReferences' 'wordBytes') equals: (self keysOf: result).
 	self assert: 8 equals: (result at: 'wordBytes').
 	options := result at: 'options'.
 	self assert: #('breakEvenWords' 'ceilingWords' 'compaction' 'copyThreads' 'countedUp' 'executor' 'fixedWords' 'knee' 'ledgerCapacities' 'levelZero' 'mailboxCapacity' 'placement' 'pools' 'secondaryPool' 'seed' 'speculationWindow' 'workers') equals: (self keysOf: options).

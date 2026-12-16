@@ -12,6 +12,9 @@
 //                              compactionLastMillis, compactionMaxMillis, switches },
 //                      collections, compactions, copyThreads, ledger, actors, weakReferences,
 //                      levelZero (null without a Level 0 form),
+//                      localSpace: { on } without --low-latency, else { on, inForce, words,
+//                                  freezes, collections, escapes, now, stops, topRows,
+//                                  checks } (slice WS-Y4; ToolSession localSpaceDiagnostics),
 //                      tunables: [{ name, value, kind, min, max, choices, settable, reason,
 //                                   option }] }
 //                                         one reply, built from RuntimeDiagnostics workers,
@@ -30,13 +33,19 @@
 //                                  from the next collection, never inside one; refused { reason,
 //                                  text } where the runtime refuses it (ADR-032 B, D.4 and ADR-034
 //                                  B.1 as amended by slice WS-E10.2)
-// Five sections, each under the diagnostics badge: Options in effect (the session's runtime
+// Six sections, each under the diagnostics badge: Options in effect (the session's runtime
 // options, docs/cli.md: the executor and its workers, the secondary pool, the seed, Level 0's
 // mode, the speculation window, the ledger's capacities, the mailbox capacity, the heap's ceiling
 // or fixed size, the copy threads in force with the start's knee, V₀, the placement and
 // --gc-compact's setting in force), The heap now (live words, threshold, carved and touched words,
 // the side tables, the collections with their last, longest and total pause and the share of the
-// session's wall time in pauses, the compactions and auto's switches), The copy threads' count-up
+// session's wall time in pauses, the compactions and auto's switches), The process-local young
+// space (slice WS-Y4, ADR-037 under --low-latency: what is in force, the words allocated locally
+// and those the route left global by reason with the local share, the freezes by cause — the
+// footprint bound's first, the fragmentation pressure of the administrator's decision D193 (6) —,
+// the local collections, the escapes, the space now, the global stops' take, the Freeze rows that
+// froze the most and the checks; a line saying it is not engaged without the switch), The copy
+// threads' count-up
 // (RuntimeDiagnostics copyThreads with its steps), Counts (the admission ledger, the actors, the
 // weak references and, under a Level 0 form, Level 0's counts) and Tunables (one row a parameter:
 // its value in force, its allowed range, a new value and Apply). Words are shown with MiB beside
@@ -60,6 +69,7 @@ const MIB = 1024 * 1024;
 export const SECTIONS = [
   ['options', 'Options in effect'],
   ['heap', 'The heap now'],
+  ['localSpace', 'The process-local young space'],
   ['copyThreads', 'The copy threads\' count-up'],
   ['counts', 'Counts'],
   ['tunables', 'Tunables'],
@@ -250,6 +260,71 @@ const COPY_ROWS = [
   ['mismatch', 'Observer\'s mismatch', (v) => formatGeneric(v)],
 ];
 
+// The process-local young space's parts (slice WS-Y4; ToolSession localSpaceDiagnostics).
+const LOCAL_IN_FORCE_ROWS = [
+  ['budgetWords', 'Budget (--gc-local-budget)', (v, r, w) => formatWords(v, w)],
+  ['liveBoundWords', 'Live bound (four budgets)', (v, r, w) => formatWords(v, w)],
+  ['footprintBoundWords', 'Footprint bound', (v, r, w) => (v === 0 ? 'none' : formatWords(v, w))],
+  ['sizeCutWords', 'Size cut (larger objects go global)', (v, r, w) => formatWords(v, w)],
+];
+const LOCAL_WORDS_ROWS = [
+  ['localShare', 'Share of the words allocated locally', (v) => formatShare(v)],
+  ['localWords', 'Words allocated locally', (v, r, w) => formatWords(v, w)],
+  ['localObjects', 'Objects allocated locally', (v) => formatGeneric(v)],
+  ['globalWords', 'Words the route left global', (v, r, w) => formatWords(v, w)],
+  ['global', 'Global by reason', (v, r, w) => (v && typeof v === 'object'
+    ? Object.entries(v).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${formatWords(n, w)}`).join(' · ') || 'none'
+    : formatGeneric(v))],
+];
+const LOCAL_FREEZE_ROWS = [
+  ['footprint', 'Footprint bound — fragmentation pressure (D193 (6))', (v) => formatGeneric(v)],
+  ['bound', 'Live bound', (v) => formatGeneric(v)],
+  ['attempt', 'An attempt\'s entry', (v) => formatGeneric(v)],
+  ['primitive', 'An unaudited primitive (Freeze row)', (v) => formatGeneric(v)],
+  ['native', 'A native step', (v) => formatGeneric(v)],
+  ['overflow', 'The escape walk\'s overflow', (v) => formatGeneric(v)],
+  ['reflection', 'Reflection across processes', (v) => formatGeneric(v)],
+  ['frozenWords', 'Words frozen whole', (v, r, w) => formatWords(v, w)],
+];
+const LOCAL_COLLECTION_ROWS = [
+  ['count', 'Local collections', (v) => formatGeneric(v)],
+  ['totalMillis', 'Their time in all', (v) => formatMillis(v)],
+  ['longestMillis', 'The longest', (v) => formatMillis(v)],
+  ['overOneMs', 'Over 1 ms', (v) => formatGeneric(v)],
+  ['markedWords', 'Words marked', (v, r, w) => formatWords(v, w)],
+  ['framesRead', 'Frames their roots read', (v) => formatGeneric(v)],
+];
+const LOCAL_ESCAPE_ROWS = [
+  ['walks', 'Escaping stores and crossings walked', (v) => formatGeneric(v)],
+  ['escapedObjects', 'Objects escaped', (v) => formatGeneric(v)],
+  ['escapedWords', 'Words escaped', (v, r, w) => formatWords(v, w)],
+  ['largestWalk', 'The largest walk', (v, r, w) => formatWords(v, w)],
+  ['crossings', 'Escapes at the runtime\'s crossings', (v) => formatGeneric(v)],
+];
+const LOCAL_NOW_ROWS = [
+  ['domains', 'Domains alive', (v) => formatGeneric(v)],
+  ['carvedWords', 'Words carved in space 3', (v, r, w) => formatWords(v, w)],
+  ['frozenPendingWords', 'Frozen words awaiting the next global stop', (v, r, w) => formatWords(v, w)],
+  ['poolWords', 'Free pool', (v, r, w) => formatWords(v, w)],
+];
+const LOCAL_STOP_ROWS = [
+  ['stops', 'Global stops that took the space', (v) => formatGeneric(v)],
+  ['chunkWords', 'Chunk words they took', (v, r, w) => formatWords(v, w)],
+  ['copiedWords', 'Live local words they took out', (v, r, w) => formatWords(v, w)],
+  ['spaceFull', 'Stops the space\'s exhaustion asked', (v) => formatGeneric(v)],
+];
+const LOCAL_CHECK_ROWS = inOrder(['foreign', 'violations']);
+
+/** The Freeze rows that froze the most as rows of a list: each row's name and its freezes. */
+function topRowsOf(rows) {
+  return (Array.isArray(rows) ? rows : []).map((row, k) => ({
+    key: `row${k + 1}`,
+    label: formatGeneric(row && row.row),
+    text: `${formatGeneric(row && row.freezes)} freezes`,
+    value: row && row.freezes,
+  }));
+}
+
 const WORD_KEYS = /Words$/;
 
 /** Rows for a record: the known keys in their order, then every other key under its own name. */
@@ -292,6 +367,8 @@ class MtSystem extends HTMLElement {
   #collectLine = null;
   #stepsBody = null;
   #levelZeroPart = null;
+  #localParts = null;
+  #localNote = null;
   #tunableRows = null;
   #tunableState = new Map();
   #busy = false;
@@ -530,6 +607,7 @@ class MtSystem extends HTMLElement {
     const wordBytes = this.#wordBytes();
     this.#fill('options', rowsOf(data.options, OPTION_ROWS, wordBytes));
     this.#fill('heap', rowsOf(data.heap, HEAP_ROWS, wordBytes));
+    this.#renderLocalSpace(data.localSpace, wordBytes);
     this.#fill('copyThreads', rowsOf(data.copyThreads, COPY_ROWS, wordBytes, ['steps']));
     this.#renderSteps(data.copyThreads && Array.isArray(data.copyThreads.steps) ? data.copyThreads.steps : [], wordBytes);
     this.#fill('ledger', rowsOf(data.ledger, LEDGER_ROWS, wordBytes));
@@ -541,12 +619,31 @@ class MtSystem extends HTMLElement {
     this.#renderTunables(Array.isArray(data.tunables) ? data.tunables : []);
     // Sections a later runtime adds to the answer: listed generically under Counts.
     const known = new Set(['wordBytes', 'options', 'heap', 'collections', 'compactions', 'copyThreads', 'ledger',
-      'actors', 'weakReferences', 'levelZero', 'tunables']);
+      'actors', 'weakReferences', 'levelZero', 'tunables', 'localSpace']);
     const extra = Object.entries(data).filter(([key]) => !known.has(key))
       .map(([key, value]) => ({ key, label: key, text: formatGeneric(value), value }));
     this.#fill('other', extra);
     this.#lists.get('other').parentElement.hidden = extra.length === 0;
     this.#applyCompactState();
+  }
+
+  /** The local space's parts (slice WS-Y4), or the line that it is not engaged. */
+  #renderLocalSpace(local, wordBytes) {
+    const on = Boolean(local && typeof local === 'object' && local.on === true);
+    this.#localParts.hidden = !on;
+    this.#localNote.textContent = on
+      ? 'Engaged (--low-latency): each process collects its own short-lived objects; the stop-the-world collector runs for what processes share and keep.'
+      : 'Not engaged: the session runs without --low-latency, and nothing of the local space is counted.';
+    const part = (key) => (on && local[key] && typeof local[key] === 'object' ? local[key] : null);
+    this.#fill('localInForce', rowsOf(part('inForce'), LOCAL_IN_FORCE_ROWS, wordBytes));
+    this.#fill('localWords', rowsOf(part('words'), LOCAL_WORDS_ROWS, wordBytes));
+    this.#fill('localFreezes', rowsOf(part('freezes'), LOCAL_FREEZE_ROWS, wordBytes));
+    this.#fill('localCollections', rowsOf(part('collections'), LOCAL_COLLECTION_ROWS, wordBytes));
+    this.#fill('localEscapes', rowsOf(part('escapes'), LOCAL_ESCAPE_ROWS, wordBytes));
+    this.#fill('localNow', rowsOf(part('now'), LOCAL_NOW_ROWS, wordBytes));
+    this.#fill('localStops', rowsOf(part('stops'), LOCAL_STOP_ROWS, wordBytes));
+    this.#fill('localTopRows', on ? topRowsOf(local.topRows) : []);
+    this.#fill('localChecks', rowsOf(part('checks'), LOCAL_CHECK_ROWS, wordBytes));
   }
 
   #fill(key, rows) {
@@ -853,6 +950,28 @@ class MtSystem extends HTMLElement {
       'Diagnostics (§29.1, §31): the live words the last collection left, the threshold (the live words and the budget the heap rule placed above them), the words carved and the pages touched or planned as the heap\'s marks hold them, the collections with their pauses and the share of the session\'s wall time spent in them, the compactions and auto\'s switches (ADR-032 E, ADR-034 B). Counts only, never an address.');
     heap.append(this.#list('heap'));
 
+    const local = this.#section('localSpace', 'The process-local young space',
+      'diag.system (RuntimeDiagnostics localSpace)',
+      'Diagnostics (ADR-037, §29.1, §31): under --low-latency what is in force, the share of the words allocated locally and those the route left global by reason, the freezes by cause — the footprint bound\'s first, the fragmentation pressure (the administrator\'s decision D193 (6)) —, the local collections, the escapes, the space now, what the global stops took, the Freeze rows that froze the most (B.2\'s audit\'s next candidates) and the checks. Counts only, never an object or an address.');
+    this.#localNote = document.createElement('p');
+    this.#localNote.className = 'mt-processes-note mt-system-local-note';
+    this.#localNote.setAttribute('role', 'status');
+    this.#localParts = document.createElement('div');
+    this.#localParts.className = 'mt-system-parts mt-system-local-parts';
+    this.#localParts.hidden = true;
+    this.#localParts.append(
+      this.#part('In force', this.#list('localInForce')),
+      this.#part('Words', this.#list('localWords')),
+      this.#part('Freezes by cause', this.#list('localFreezes')),
+      this.#part('Local collections', this.#list('localCollections')),
+      this.#part('Escapes', this.#list('localEscapes')),
+      this.#part('The space now', this.#list('localNow')),
+      this.#part('Global stops', this.#list('localStops')),
+      this.#part('Freeze rows that froze the most', this.#list('localTopRows')),
+      this.#part('Checks', this.#list('localChecks')),
+    );
+    local.append(this.#localNote, this.#localParts);
+
     const copy = this.#section('copyThreads', 'The copy threads\' count-up',
       'diag.system (RuntimeDiagnostics copyThreads)',
       'Diagnostics (ADR-032 D.3 to D.5, §31): the count-up at the session\'s start — its knee, the break-even volume V₀, the placement, its time and why it ended, its steps — and the threads the last collection copied with, with the observer\'s comparison. The start\'s knee stays reported when Tunables sets the count.');
@@ -915,7 +1034,7 @@ class MtSystem extends HTMLElement {
     tunablesTable.append(tunablesHead, this.#tunableRows);
     tunables.append(tunablesTable);
 
-    body.append(options, heap, copy, counts, tunables);
+    body.append(options, heap, local, copy, counts, tunables);
 
     this.#status = document.createElement('div');
     this.#status.className = 'mt-processes-status';

@@ -56,7 +56,14 @@ handles (§28.1, §31):
   attempts ([part 6](transactions.md)), the leases and scopes
   ([part 3](ownership-and-authority.md)), the collector's counters, and since M8 the workers'
   counts, each process's Workers column and restricted Level 0's mode, counts and attempts
-  ([part 8](level0.md)).
+  ([part 8](level0.md)), and since WS-Y4 the process-local young space under `--low-latency`:
+  `diag.system`'s `localSpace` (`ToolSession >> localSpaceDiagnostics`, `RuntimeDiagnostics
+  localSpace` grouped — what is in force, the words local and global by reason, the freezes by
+  cause with the footprint bound's first as D193 (6)'s pressure, the local collections, escapes,
+  the space now, the stops' take, the `Freeze` rows that froze the most, the checks; `{ on }` alone
+  without the switch), shown by the System view's section of its own, and each process's local
+  words and freezes in the Processes view's table
+  ([part 5](heap-and-collector.md#the-process-local-young-space)).
 - Later subsections add `test.run`, the `changes.*` operations and `approvals.answer`.
 
 ## Browsing code

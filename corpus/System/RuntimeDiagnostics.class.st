@@ -232,7 +232,9 @@ RuntimeDiagnostics class >> processes [
 	workers active for the process — the one running it, those running its speculative attempts
 	and those running the members of its structured operations at any depth — and workerParts is
 	the read-only { running. attempts. members } it is the sum of; and a process another worker
-	runs under the parallel executor is listed with its name and steps (the class comment)."
+	runs under the parallel executor is listed with its name and steps (the class comment). Since
+	slice WS-Y4 (ADR-037) two more: localWords and localFreezes, the process's local domain's
+	chunk words and freezes under manytalk --low-latency (nil without it, 0 without a domain)."
 	<primitive: #processesSnapshot>
 	self primitiveFailed
 ]
@@ -715,7 +717,16 @@ RuntimeDiagnostics class >> localSpace [
 	primitive, a native step, the walk's overflow, reflection — and the words frozen whole, the
 	chunks carved and reused, the domains begun and ended, the global stops that took the space
 	and its words, the stops its exhaustion asked, and the checks' counts. All 0 without the
-	switch. Counts only."
+	switch. Counts only. Since slice WS-Y4 (the System view's group B; the earlier elements in
+	their places) the record goes on with { stopWords. slowCollections. framesRead.
+	liveBoundWords. footprintBoundWords. sizeCutWords. frozenPendingWords. poolWords.
+	globalAttempt. globalExecution. globalTag. globalDetached. globalBlocked. globalFormat.
+	globalClass. globalSize. globalFull. topRows }: the live words the global stops took from the
+	space (copied out, or evacuated by a compaction), the local collections over 1 ms, the frames
+	their roots read (bounded by the stack's low-water mark), the live and footprint bounds and
+	the size cut in words, the frozen words awaiting the next global stop, the free pool's words,
+	the words the local route left global by reason, and the Freeze rows that froze the most, an
+	Array of read-only { row. freezes } (the row's name a Symbol), most first."
 	<primitive: #localSpaceStats>
 	self primitiveFailed
 ]
