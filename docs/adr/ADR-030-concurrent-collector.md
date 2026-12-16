@@ -1502,3 +1502,11 @@ L.3's poisoning as `MANYTALK_LOCAL_POISON`: the words a local collection recycle
 a poison word instead of a filler header, with the I1 checker and the hole check at every local
 collection and every domain's end (`MANYTALK_LOCAL_VERIFY`) and the local GC stress
 (`MANYTALK_LOCAL_STRESS`). The record stays parked (D84, D93).
+
+## Note (ADR-037, slice WS-Y3b, 2026-12-16): D.2's column gains a class
+
+D.2's freeze column, as ADR-037 B.2 reads it, has a fourth class since slice WS-Y3b, `handover`:
+a primitive that hands other processes its closures — a creation the creator's dynamic bindings
+too — escapes them first and allocates global while it runs, without freezing the domain (D.2's
+default stays the freeze). D.2's native frames are read per kind: those that move their own
+process's frames run as the bytecodes do.

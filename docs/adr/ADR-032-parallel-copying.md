@@ -4257,3 +4257,16 @@ it releases the round (`SharedHeap::local_after_stop`). The tail budget and Wind
 count space 3's carved words. The words a domain escapes lower the threshold at the escape
 (ADR-037's build notes 3), and a domain that finds space 3 carved out asks a global stop. E.10's
 idle trigger counts global words as before; the local spaces' words are not in its measure.
+
+## Note (ADR-037, slice WS-Y3b, 2026-12-16): E.10 reads the escaped words, the ceiling counts space 3
+
+Under `--low-latency` E.10's reading (`SharedHeap::idle_reading`) adds to the words allocated
+since the last collection the words the local space debited from the threshold since it — the
+escaped words, a whole freeze's, the orphans' past their allowance —, which the heap rule counts
+as global at the escape though no global chunk holds them: before, the reading saw the global
+chunks alone, a few words a request under the switch, so the trigger never found a gap worth a
+collection while the escapes lowered the threshold to a stop inside a request (the recorded MCP
+sequence W1 under the switch: no idle stop, its threshold stops inside requests; with the reading,
+none inside a request after the setup and two idle stops, ADR-037's notes of WS-Y3b). And the copy's to-space
+reservation holds what a stop copies out of space 3: space 3's carve and the mutators' share the
+allocation bound (ADR-037 A.3 as built; the review RV-Y3's F1).

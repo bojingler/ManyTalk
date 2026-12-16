@@ -5576,3 +5576,14 @@ admitted three — in the off form a different span check of the same instructio
 post-write half tests (ii) in the on twin's form: the holder's granule's owner entry against the
 running domain, the store inline when they agree. G.2's region keeps its space; the region's
 re-form is not taken under the switch (ADR-034's note of WS-Y3).
+
+## Note (ADR-037; slice WS-Y3b, 2026-12-16): B.8's recorder and space 3
+
+B.8's recorder (the test build `barrier-verify`) records a store at its slot's word in the
+holder's space, and the interval's snapshot is the active space's. A holder in space 3 is not
+recorded since slice WS-Y3b: its word marked the active space's word at the same index as
+recorded, which could hide a bypass there, and under `--low-latency` — most stores into local
+objects, the global stops few (267 intervals in the suite against about 2 100) — its records
+filled a worker's log past its end (WS-Y5's check on 6cee240d: the interval after collection 150
+lost 238 212 records, the verifier's abort). The local space's own check
+(`MANYTALK_LOCAL_VERIFY`, ADR-037 H) covers its objects.

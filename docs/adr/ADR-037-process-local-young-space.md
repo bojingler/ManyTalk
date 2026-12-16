@@ -89,7 +89,9 @@ the budget, as a worker's TLABs grow today (`next_chunk_words`) — so a short p
 objects, at most the live bound before it freezes (D.3). An MCP session holds about ten domains,
 seven of them actors (WS-GC3): about 10 MiB at 1 MiB, 40 MiB at 4 MiB; the global semispace's
 mean falls from 11 to 3 MiB. The local spaces count in the ceiling, `--heap-limit` and
-`--heap-fixed`. A parked domain keeps its space until it next runs or the next global stop takes
+`--heap-fixed` (*as built by slice WS-Y3b*, the review RV-Y3's F1: space 3's carved words and the
+active space's top stay within the allocation bound together, both carved under the chunk table's
+lock, a local carve past it refused into the global route). A parked domain keeps its space until it next runs or the next global stop takes
 it (E.3).
 
 **A.4 Where it lies: a fourth space.** The local spaces are chunks of one space of their own at
@@ -120,7 +122,12 @@ request, whatever site makes it — a weak format and an `Ephemeron` go global (
 every ephemeron, `shallowCopy` keeps a weak receiver's format, and D.2 has no weak pass), and so
 do the classes B.3 keeps global (`Symbol`, `CompiledMethod`, `CompiledBlock`, `SafeCallable`;
 the prototype's exclusions). A Symbol would escape at once in any case: `intern` stores it into
-the symbol table, a global holder, through the store site (`rt_set_bookkeeping_slot`).
+the symbol table, a global holder, through the store site (`rt_set_bookkeeping_slot`). *Amended
+by slice WS-Y3b*: a frame's `Context` under the runtime tag goes local whatever the request's
+runtime flag (`materialise` asks without it, and WS-Y3's route kept the suite's 67 M words of
+materialised Contexts global, so each store of a local object into a captured temporary escaped
+it); the route's other conditions stay — a materialisation for a process other than the one
+attached on the worker, inside an attempt or as an `outside_attempt` request goes global.
 
 **B.2 The sites.** ADR-030 D.1's list — `basicNew`, `basicNew:`, a `BlockClosure`, the `Context`
 of a frame, the number boxes, `PushConsArray` and the value constructors — and the primitives the
@@ -196,7 +203,27 @@ exception (§7), not read through; `objectId` and `basicResize` (C.4, G); the ho
 every row not reached — among the words the safe rows leave, `sharedStorageCreate` 0.30 % of the
 suite's, `actorSend`'s message 0.29 % (escapeArgs: the runtime's), `actorSpawn` 0.16 %, the
 diagnostics' snapshots, `fileRead` 0.06 % of the sequence's; among the calls `futureValue`
-0.02 %, the rest under 0.015 % each. **The tests** (`crates/manytalk/tests/young_space_audit.rs`;
+0.02 %, the rest under 0.015 % each. *As amended by slice WS-Y3b* (the suite's freezes by
+cause, ADR-037's notes of WS-Y3: 130 K before unaudited rows, most of them reads, and 93 K before
+native steps under the reference executor): a fourth class, **handover** — a row that hands other processes its receiver's and
+arguments' closures, what it allocates while it runs and, a creation, the creator's dynamic
+bindings, keys and values, and nothing else of the domain's: those closures and bindings escape
+before it runs, its allocations are global while it runs, what a new process starts with escapes
+at its spawn, and the domain's other objects stay local, no freeze (G's "a new process's roots";
+`childCreate`, `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate`, `regionCreate`) —;
+**46 more safe rows** read by the rule above, the reads and fresh answers the suite froze most
+before (`futureValue` with its failure paths read through: the description published once by
+`compare_exchange_slot`, the exception reconstructed fresh; `exceptionSignal`, `exceptionReturn`,
+`contextSender`, `actorState`, `actorControlReference`, `transactionIsActive`, the dynamic
+bindings' bind and unbind, `objectIsReadOnly`, the behaviours' and code's reads, the diagnostics'
+snapshots, the host's `clockWallMillis`, `entropyBytes`, `transcriptFlush`, `stdioWriteLine`,
+`fileAppend` and the journal's and sources' comparisons, `processAwaitEvent` and others, each in
+`corpus/PRIMITIVES.md` with its reason): 124 safe, 2 escapeArgs, 6 handover; and **the native
+frames read per kind**: a handler's search and return, an unwind's continuation, a fault's
+completion, `allocateDuring:`'s return, a parked send reissued (whose primitive `send_at` routes by
+its own row), the fault scope's answer and a parked access re-executed move their own process's
+frames and send in it, as `BuildDictionary`'s steps do, and run as the bytecodes do; a scope's
+exit, a structured join, the transactions' boundaries and the Level 0 frames stay `Freeze`. **The tests** (`crates/manytalk/tests/young_space_audit.rs`;
 the unit tests of the default and of `READ_OF`): the table against the registry, every other row
 `Freeze`, D.1's sites safe, no safe row of the authority, reflective-modification or creation
 categories; each safe row's probe — its function reached through a send (`==`, which the runtime
@@ -257,7 +284,11 @@ running domain and the holder is not** → the slow path.
 crossings — a fork's, a future's, a scope's and a collection's arguments and captures, actors'
 messages and replies (§15), `validate_result`, failure export (§7) — walk the value before it
 becomes visible to another process; a process's end (`Executor::settle`) walks its result, and a
-process's domain then frees its L chunks and turns its LX chunks into F (an actor's lives on);
+process's domain then frees its L chunks and turns its LX chunks into F (an actor's lives on;
+*amended by slice WS-Y3b*: a chunk with a pinned line becomes an orphan, F until the next domain
+that needs a chunk adopts it — its free lines that domain's holes, its escaped objects pinned
+where they are, its granules' LX bits kept —, so that the dead words of a short process's chunk
+are allocated again before the next stop rather than counted against its threshold);
 an ID (`objectId`) escapes its object; reflection across processes (a debugger's frames,
 `suspendedContext`, the web tools' and MCP's inspectors of another process's objects) freezes the
 target domain (D.2's default). *Amended by slice WS-Y1 (its review's item 3; the integrator's
@@ -1166,3 +1197,152 @@ chunks whole; the local space then saves fewer threshold stops than it causes. T
 WS-Y4 and the administrator: the audit of the rows the freezes come from (most are reads), a
 native step's class read per kind as `BuildDictionary`'s was, and the domain's end crediting a
 frozen chunk's dead words back at the next stop rather than at the end.
+
+## Implementation notes of slice WS-Y3b (gate 7's departure, RV-Y3's findings; 2026-12-16)
+
+On branch ws-y3 after aacf9b23 (WS-Y3, reviewed by RV-Y3). The goal, the integrator's: the switch
+pays for itself again — the suite's threshold stops at 1 MiB near the prototype's, the freezes by
+marking down by an order of magnitude, W1's global stops near the prototype's one — with every
+`Freeze` row keeping its meaning (a freeze and global allocation while it runs).
+
+**What drove the departure, by lever.** (f) *The tag rule's 67 M words were the frames'
+Contexts* (class 49, `Tag::RUNTIME`, the request's runtime flag clear: `materialise` asks
+without `for_runtime`, which WS-Y3's route required); every store of a local object into a
+captured temporary escaped it, 37 M words in all. B.1 as amended routes them; local words 94 M to
+162 M, escaped words 37 M to 5.0 M. (a) *The audit* (B.2 as amended): 46 more safe rows read by
+WS-Y1's rule, each with a probe in `young_space_audit.rs` under the retention check and the
+checks, and the class **handover** for six rows that hand other processes their closures (the
+creations with the creator's dynamic bindings, which escape first) and allocate global while they
+run, no freeze. (b) *The native steps per kind*: the reference executor's 93 K freezes before a
+native step against the parallel executor's 2.9 K were its parked sends' reissues (`Resend`):
+counted by kind with something allocated since the last freeze, 113 903 under `--reference`
+against 21 797 under `--parallel --jit off` — on one worker a send that waits (a future's value,
+an actor's reply) parks and is reissued far more often than where the awaited process ran
+meanwhile on another worker —, beside 6 110 handler searches in both and `BuildDictionary`'s
+395 K steps (safe since WS-Y1); those kinds move their own process's frames and now run as the
+bytecodes do (90 native freezes remain). (c) *Creations* are
+**handover**: `childCreate`, `actorSpawn`, `scopeFork` (and `actorClose`, `sharedStorageCreate`,
+`regionCreate`). (d) *`atomicRun`*: the quiet flag lives in the domain's record, which attaches and
+detaches carry (K.1's bug is absent); the row's freeze leaves the domain quiet, so the attempt's
+own entry freezes nothing (no `attemptEntry` freeze in the suite); 7 404 row freezes, fewer than
+144 of them empty. (e) *The domain's end*: the suite's 65 416 domain ends froze 157 M words of
+chunks with an escaped object whole, 76 M of them debited past the allowance — after (f) the
+threshold stops' main cause. Built not as a credit at the stop but as **orphans** (C.4 as
+amended): an ended domain's chunk with a pinned line stays F until the next domain that needs a
+chunk adopts it, its free lines that domain's holes; nothing is debited at the ends now (51 852
+adoptions; chunks carved 31 315 to 5 537). Its cost: an adopter's objects in a granule whose
+owner entry carries LX take the store's out-of-line path, which answers there (C.3 (ii) compares
+the whole entry): the suite's out-of-line entries 8.6 M to 18.2 M. An escaped-bit test in the
+inline predicate would take them back, for WS-Y4's timed holds to weigh.
+
+**The counts** (the suite at 1 MiB, untimed; `gc-log` for the stops, `MANYTALK_LOCAL_REPORT` for
+the rest; before = WS-Y3 on aacf9b23):
+
+| | WS-Y3, `--reference` | WS-Y3b, `--reference` | `--parallel --jit off` | `--parallel --jit on` |
+|---|---|---|---|---|
+| threshold stops (base 67, the prototype's 5) | 97 | 7 | 8 | 8 |
+| requested, runner, compacting stops | 149, 4, 2 | 151, 4, 2 | 146, 4, 2 | 146, 4, 2 |
+| local words | 94 M | 162 M | 151 M | 151 M |
+| local collections | 223 855 | 23 795 | 23 869 | 23 881 |
+| freezes before a row | 130 348 | 22 970 | 23 129 | 23 139 |
+| freezes before a native step | 93 281 | 90 | 89 | 89 |
+| escaped words | 37 M (40 %) | 5.0 M (3.1 %) | 4.9 M | 4.9 M |
+
+The freezes by row now (`--reference`): `atomicRun` 7 404, `allocationDomainSelect` 2 390,
+`behaviorModifyOf` 1 343, `globalAtPut` 1 276, `sharedWatchCell` 856, `compiledMethodAssemble`
+765, `transferClaim` 637, `transferState` 629, the rest under 520 each; the empty ones 5 119
+(`globalAtPut` 1 255, `behaviorModifyOf` 942, `transferState` 626, `transferClaim` 611). The
+words still global by rule: objects past 8 KiB 10.1 M, the execution's own 2.3 M, a blocked
+route (a `Freeze` or handover row running) 1.7 M, an attempt's 1.7 M.
+
+**The merge gates again** (untimed, on the Mac, 2026-12-16; on 0da20b2c — the stress runs and the
+soak on a build with or without 01bd98f4's idle reading, rebuilt as they started; its five rows
+after them; `scripts/check.sh` on the final commit): (1) the nine runs (three executors at 256 KiB, 1 MiB and 4 MiB) paired with the reference
+executor's run without the switch: every outcome the oracle's; (2) the three stress runs
+(`MANYTALK_LOCAL_STRESS=1000`, poisoned lines, `MANYTALK_LOCAL_VERIFY` with H's new scan,
+`MANYTALK_LOCAL_RETAIN=97`): every outcome the oracle's, no violation, `foreign=0`; the JIT soak's
+selection over seeds 1 to 20 under the checks: 1 071 outcomes the oracle's; the reference executor
+at `MANYTALK_LOCAL_STRESS=7` with poisoned lines: every outcome the oracle's (124 s); (3)
+`young_space_audit.rs`: the 46 new probes, the handovers under the checks, the ceiling's case; (4)
+RV-Y1's String case in the three executors; (5) the determinism doit twice at 256 KiB: the same
+counters (199 local collections, 44 domains) but the times; (6) the off form against main deb0ea59:
+`step::<Plain>` and `send_at::<Plain>` identical at L0 and L1, every listed function's verdict at L0
+as at WS-Y3; at L1 `create_block` and `materialise` identical (placement differences at WS-Y3),
+`step_structured_join` 215 instructions (WS-Y3's 214, main's 209), `primitives::fault` 65 (68, 67).
+`idle.rs` and `local.rs`, 01bd98f4's, hold none of the listed functions.
+
+**W1** (the administrator's recorded MCP sequence, 607 requests from the 1 000th, the prototype's
+parameters: `--workers 4 --jit on`, 1 MiB; no request failed in any run). *First reading*, the
+build before its last two changes, beside WS-Y3's replay and the prototype's (K.4): global stops 4
+threshold and 2 requested — WS-Y3's 24 threshold, 1 idle and 2 requested, the base's 25 idle and 1
+threshold, the prototype's 1 —; local words 33.5 M (22.0 M; the prototype's 34.5 M); local
+collections 7 555 (26 899; the prototype's 136); escaped words 2.1 M (8.1 M; the prototype's
+0.76 M); the words the tag rule kept global 1 152 (11.5 M: the Contexts); freezes before a row
+7 522 (`processAwaitEvent` 1 287, `sourcesDiverged` 1 179, `fileAppend` 662, `sourcesCompare` 610,
+`stdioWriteLine` 607), none before a native step; 14 971 orphans adopted, nothing debited at the
+ends. *The idle trigger*: none of its stops under the switch, because E.10's reading counted the
+words allocated in global chunks alone — under the switch a few a request — while the escapes
+lowered the threshold to a stop inside a request; the reading now adds the words the local space
+debited since the last stop (ADR-032's note of WS-Y3b), and those five rows are audited safe.
+*Second reading*, base (the same binary without the switch) and the build side by side, each
+stop's end in wall-clock time against each request's send and reply (`gc-log` with a wall-clock
+field and the replay's wall-clock stamps, a measuring patch of this reading alone): the base 30
+stops — the setup's 4 inside its first request (`open_workspace`: two at the image's load, two
+requested; 3.7 to 6.4 ms), 1 threshold stop inside request 120 (0.63 ms; 1.65 a 1 000 requests,
+K.4's 1.67), 25 idle stops in gaps (0.48 to 6.2 ms) —; the build 6 — the setup's same 4, none
+inside a later request, 2 idle in gaps (4.2 and 0.68 ms) —; local collections 3 292, escaped
+words 1.0 M, freezes before a row 3 177, the out-of-line path's entries 4.2 M.
+
+**RV-Y3's notes on Contexts.** (1) *Escaped Contexts*: measured, not seen — escaped words fell to
+3.1 % of the local words with the Contexts local. (4) The route's attached-domain test stays for
+them (B.1 as amended). (5) `validate` escapes its root before any test may refuse it (C.4; WS-Y3).
+(7) *A deep recursion through a `Freeze` row*: a block recursing to depth n, each level
+allocating and calling `globalAtPut`, collects in 13, 56, 214 and 624 ms over 1 000 to 8 000
+levels — quadratic, with or without materialised Contexts: each freeze reads the whole process
+stack as its roots (D.2), while what it marks is linear (escaped objects are not entered). The
+remedy, for WS-Y4: the stack's low-water mark since the last freeze bounds the frames a freeze
+must read (a frame below it was not returned to since, so it names nothing allocated after the
+last freeze, unless a primitive writes into it through its Context, which would lower the mark).
+
+**The review RV-Y3's findings.** *F1* (a stop's copy aborted, the switch ran past
+`--heap-limit`): A.3 as built — space 3's carve and the global carve within the allocation bound
+together, under the chunk table's lock; the side tables carved to what they cover and space 3's
+commit ahead within the room on Windows; the review's case in `young_space_audit.rs`
+(`the_ceiling_counts_the_local_spaces`: exit 134 and a silent pass before, an orderly out of
+memory now, as without the switch). *F2*: one walk stack per thread, reserved at its first
+attach (a walk inside a no-allocation zone on a thread without one freezes whole). *F3*
+(departure, recorded): **an actor's domain lives one turn**, not across its turns (A.1, D.2, H
+describe one living between turns): a turn ends its process and its domain, and what the turn
+keeps escapes into the actor's record — the build's actors keep their state in the record, not
+in a process that lives between turns, so a domain across turns needs a process that does; the
+orphans (C.4 as amended) recover the turn's chunks. *F4* (not built, recorded): **the reflection
+freeze** (C.4, G's row) has no caller: `local_freeze_parked` and `FreezeCause::Reflection` wait
+for the first primitive that reaches another process's frames or objects by reflection — a
+debugger's frames, `suspendedContext`, an inspector of another process's objects —, which must
+call it on the target's pid before it reads. *F5*: (a) `MANYTALK_LOCAL_VERIFY` reads H's main
+clause at every local collection: a survivor naming another domain's plain object (during the
+mark), an escaped object a domain's record names, and — the reference executor's one worker
+attached — every global object of the active space (a seeded-defect test,
+`the_check_reads_h_s_main_clause`); (b) `check.sh` requires `foreign=0`; (c) a fourth leg, the
+reference executor with `MANYTALK_LOCAL_STRESS=7` and poisoned lines, paired and counted (its
+checks off: with them, H's scan at each of its 2.6 M collections took the suite to 823 s); (d)
+**compiled `InAttempt` stores carry no `Unengaged` assertion, by argument**: an attempt's
+process holds no plain local object — every way into an attempt freezes the domain first
+(RV-Y2's (a)) and the route sends every allocation inside one global (B.1, tested on the
+process's open attempt) —, and the interpreter's `InAttempt` stores, which the verifying binary
+asserts, store what compiled code would; (e) the verify legs give a test 60 s. *F6*: a handle's
+drop detaches its domain, and debug builds assert that no other heap's domain is attached on the
+thread at an attach. *F7*: `Interpreter::alloc`'s test of the switch on every allocation that
+passes no twin (`basicNew` among them) is not in the listed off form (gate 6 lists the bytecodes'
+and the hot store primitives' paths; `alloc` is called out of line), one load and a branch,
+for WS-Y4's timed holds; the O(1) of a completed root corrected in `ownership-and-authority.md`.
+
+**WS-Y5's verifying leg's abort** (its check on 6cee240d, the integrator's question): the barrier
+verifier's failed interval, whose one line was the message ("the interval after collection 150
+overflowed …; worker 0's log lost 238 212 records past its 4 194 304"), then its abort. The store
+site's recorder logged the stores into space-3 holders at their word in space 3, which (i)
+marked the active space's word at the same index as recorded, hiding a bypass there, and (ii)
+filled the logs: under the switch most stores are into local objects and the global stops few
+(267 intervals against 2 100), so the largest log held 4.04 M of 4.19 M records on a passing run
+and passed its end under load. The recorder now skips a holder in space 3 (ADR-033 B.8's snapshot
+is the active space's).
