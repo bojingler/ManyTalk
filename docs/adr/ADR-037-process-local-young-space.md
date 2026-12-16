@@ -1,17 +1,17 @@
 # ADR-037: A process-local young space: ADR-030's level one revisited on today's heap — one local space per allocation domain, an escape test at the store site, escapes in place, non-moving local collections, every global stop taking the local spaces
 
-Status: **Proposed** (draft of 2026-12-15; the administrator's decision D191, "Yes, please start
-M3."). Written by slice WS-Y0, round GC0's design round; documents only, no code changed. Phase
-1 wrote the design's outline and the prototype's plan (J); phase 2 (the same day) built the
-prototype on the measuring branch ws-y0-proto, which never merges, and filled K with its readings
-and a recommendation. Nothing is built on main before the administrator's word on the design
-(D191).
+Status: **Accepted** by the administrator's decision D193 (2026-12-15), conditional on its item
+(7): built once the holds' last rows advise nothing against it (K.5, K.6). Drafted on D191 ("Yes,
+please start M3."). Written by slice WS-Y0, round GC0's design round; documents only, no code
+changed. Phase 1 wrote the design's outline and the prototype's plan (J); phase 2 (the same day)
+built the prototype on the measuring branch ws-y0-proto, which never merges, and filled K with its
+readings and a recommendation.
 Date: 2026-12-15
 Spec: §1.3, §2.2, §3.3, §4.10, §6.8, §6.9, §7, §15, §16.7, §17, §22 to §26, §27.6.8, §28.3, §28.5,
 §29, §29.1, §34.4. ADR-002, -005, -011 (WS-K91's amendment), -015, -018, -019, -020, -022, -023,
 -028, -030 (D), -030A, -031 (the notes of WS-GC1 to WS-GC3, on their branches), -032 (E.10), -033
 (B, G), -034, -036 (B.1, B.2, B.5, B.7); the administrator's decisions D84, D93, D101, D135, D189,
-D190, D191.
+D190, D191, D192, D193.
 
 ## Context
 
@@ -75,12 +75,12 @@ actor's space with each turn, so that the state a turn leaves in its actor escap
 per domain keeps it local across turns, the actor's record among the domain's roots. A process's
 domain ends with it; an actor's lives with the actor.
 
-**A.2 The budget**: the words a domain allocates locally between two of its local collections.
-*Recommended* 1 MiB. WS-GC3's grid: local collections a request in the recorded sequence 2.6 at
-256 KiB, 0.66 at 1 MiB, 0.16 at 4 MiB; in the reference suite 6 730 (288 ms of CPU), 1 560 (74 ms),
-308 (15 ms). A domain's chunks grow lazily — the first 32 KiB, doubling to the budget, as a
-worker's TLABs grow today (`next_chunk_words`) — so a short process holds little. **The live
-bound** stays ADR-030 D.4's four budgets (D.3).
+**A.2 The budget**: the words a domain allocates locally between two of its local collections: 1 MiB
+by default, set by `--gc-local-budget` (D193 (1)). WS-GC3's grid: local collections a request in the
+recorded sequence 2.6 at 256 KiB, 0.66 at 1 MiB, 0.16 at 4 MiB; in the reference suite 6 730 (288 ms
+of CPU), 1 560 (74 ms), 308 (15 ms). A domain's chunks grow lazily — the first 32 KiB, doubling to
+the budget, as a worker's TLABs grow today (`next_chunk_words`) — so a short process holds little.
+**The live bound** stays ADR-030 D.4's four budgets (D.3).
 
 **A.3 Memory.** A domain holds its free lines (at most a budget), its survivors and its escaped
 objects, at most the live bound before it freezes (D.3). An MCP session holds about ten domains,
@@ -200,6 +200,10 @@ collection reach the budget. Never at a store: the slow path walks or freezes, i
 **freezes**: its chunks become F (global in place, O(chunks)), counted in the global heap's
 words, and the domain goes on in a fresh chunk. A freeze also follows an attempt's entry, an
 unaudited primitive (B.2), a reflective read (C.4) and a walk's overflow; each is counted by cause.
+*The footprint bound* (phase 2, K.4; adopted by D193 (2) and (6)): the domain freezes the same way
+when its chunk words pass a number of budgets after a collection (8 in the prototype, a knob for
+the build to tune), since sparse pins otherwise keep chunks the heap rule does not see; a system
+counter counts these freezes, shown on the browser's System view as fragmentation pressure.
 
 **D.4 Its fixed cost**: the roots' walk over one domain, the bitmaps' clearing (8 KiB a MiB of
 chunk), the line maps and the pool. WS-GC3 assumed 20 µs; the suite's 1 560 local collections
@@ -242,7 +246,7 @@ that a domain's in-flight data stays local across a stop and its later stores in
 escape nothing. *Not recommended* (b): the local spaces as roots, left in place, which needs every
 domain's trace inside the stop and gains nothing over (a'). Beside them, ADR-033 C.3's young
 stage in this form: `RuntimeDiagnostics collectLocalGarbage` (D6: a class-side selector beside
-`collectGarbage`), the sender's domain alone, offered only on a reading. The prototype builds (a)
+`collectGarbage`), the sender's domain alone, offered (D193 (3)). The prototype builds (a)
 and counts what each stop takes from space 3 and the escapes after it that (a') would have saved.
 The suite's 154 requested stops stay under every form.
 
@@ -342,10 +346,11 @@ largest 8 194); the suite 185 000 and 4.4 M words. Local collections: 0.02 ms of
 the suite 74 ms against 52 ms of threshold stops removed: a latency measure, not a throughput
 one (WS-GC3). F's numbers are modelled until J reads them.
 
-**F.3 Not engaged.** Whether the space can be switched off at run time (`--gc-local`, a name for
-the build), and what the switch costs where it is off — a mode specialisation (ADR-030 J.4 (a)) or a
-test per store —, is the build's question; the prototype reads the base, the test alone and the
-whole (J.3).
+**F.3 Not engaged.** The space is engaged by `--low-latency` and off without it (D193 (4)); with
+the switch the escape test may cost up to 5 % on store-bound code, and nothing measurable without
+it (D193 (5); (8): the 5 % is the store's cost alone, the whole weighed gain against cost). The off
+form must therefore be a mode specialisation (ADR-030 J.4 (a)), not a test per store: the
+prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled store (K.5).
 
 ### G. What escapes
 
@@ -362,9 +367,9 @@ whole (J.3).
 | Reflection across processes | the target domain freezes (C.4) |
 | A process's end | its result escapes; its LX chunks become F (C.4) |
 | *Found by phase 2's I1 checker* (K.2), each closed on ws-y0-proto: | |
-| An actor's message at `accept_message` (its three sites) | escapes at the accept |
-| An actor's record: its reference, name, behaviour, reporter and environment (`accept_actor`, the init turn's behaviour, `declareEnvironment:`) | each escapes before the ledger holds it |
-| A structured scope's record (`accept_scope`): its callable, receiver, inputs, bindings and minimal failures | each escapes when the record is accepted |
+| An actor's message at `accept_message` (its three sites; §15) | escapes at the accept |
+| An actor's record (§15): its reference, name, behaviour, reporter and environment (`accept_actor`, the init turn's behaviour, `declareEnvironment:`) | each escapes before the ledger holds it |
+| A structured scope's record (§7; `accept_scope`): its callable, receiver, inputs, bindings and minimal failures | each escapes when the record is accepted |
 | A new process's roots (the structured spawn, `spawn_invocation`, the host's spawn) | escape before it is scheduled |
 | A process's remains: its result and its exceptions, `TestSkipped` held by the world and a parked process | escape at the process's true end (its settlement), not at its `Done` step |
 | `basicResize`'s object | escapes (the world table names it) |
@@ -432,7 +437,7 @@ gain nothing (the scaling rows allocate inside them). **What level one leaves to
 (ADR-030 E, a concurrent global collector, parked by D93): the stop's length on large live sets,
 which only a collector that marks beside the mutators shortens.
 
-**I.4 The sentence for the README, should it be built**: "Each process collects its own
+**I.4 The sentence for the README**: "With `--low-latency`, each process collects its own
 short-lived objects without stopping the others; the stop-the-world collector runs rarely, for
 what processes share and keep."
 
@@ -515,22 +520,25 @@ timed ones from three holds (K.5; `crates/mt-conformance/benches/RESULTS.md`, "W
 
 **K.1 What was built, and where it departs from J.1.**
 
-- *Departure (1): local chunks inside the active semispace*, not A's space 3. A chunk is carved
-  off the semispace's bump pointer, granule-aligned (4 KiB) with a granule of padding, its words
+- *Departure (1): local chunks inside the active semispace*, not A's space 3. A chunk is carved off
+  the semispace's bump pointer, granule-aligned (4 KiB) with a granule of padding, its words
   credited to the threshold at the carve and debited when they turn global; a table of one u32 a
   granule names the domain (0: global), bit 31 marking a chunk that holds an escaped object. The
-  test reads the value's granule entry, a load, where A.4 compares the value's address with
-  space 3's range. *Its cost*, read in HB (the JIT): the table's load against A.4's address test
-  (the `addr` configuration, nothing local) is 0 to 0.75 ns a compiled store (storeRef: test +1.75
-  ns at both layouts, addr +1.75 and +1.0); under the interpreter the two are equal within the
-  noise (HA). *What the separate space would have bought*: that 0 to 0.75 ns; chunks carved back
-  to back without a padding granule; no credit and debit against the global threshold, so the heap
-  rule and E.10's idle trigger read global words by construction — the credit is what K.4's
-  footprint finding is about —; compaction (ADR-034) composing without the prototype's clearing
-  after a slide; a reservation of its own, sized by domains × budget. *What it would cost*: that
-  reservation and its address test on Windows (J.6), and at every stop (E.3 (a)) a copy out of
-  space 3 instead of a flip that takes the chunks with the semispace. The prototype chose the
-  semispace to build faster, not on a finding.
+  test reads the value's granule entry, a load, where A.4 compares the value's address with space
+  3's range. *Its cost*, read in HB (the JIT): the table's load against A.4's address test (the
+  `addr` configuration, nothing local) is 0 to 0.75 ns a compiled store (storeRef: test +1.75 ns at
+  both layouts, addr +1.75 and +1.0); under the interpreter the two are equal within the noise (HA).
+  *What the separate space would have bought*: that 0 to 0.75 ns; chunks carved back to back without
+  a padding granule; no credit and debit against the global threshold for local words, so the heap
+  rule and E.10's idle trigger read the semispace's words by construction; compaction (ADR-034)
+  composing without the prototype's clearing after a slide; a reservation of its own, sized by
+  domains × budget. It would not by itself have removed K.4's footprint bias: that came from the
+  prototype's accounting of escaped words — they count in the global budget only at a freeze or at
+  their domain's end —, and sparse pins keep chunks out of the heap rule's sight in either layout;
+  what keeps W3 honest is the footprint bound (K.4). *What it would cost*: that reservation and its
+  address test on Windows (J.6), and at every stop (E.3 (a)) a copy out of space 3 instead of a flip
+  that takes the chunks with the semispace. The prototype chose the semispace to build faster, not
+  on a finding.
 - *Departure (2): "in doubt, global" by effect category*, in place of B.2's audit: a primitive
   whose category is not Pure, ImmutableRead, ManagedReadWrite or Unclassified allocates global
   while it runs. The words it leaves global (the suite at 1 MiB): 1.25 M of 179.5 M, 0.70 %
@@ -615,9 +623,10 @@ latency is not compared).
 
 - The suite: threshold stops 67 to 5 (`--reference`), 65 to 6 (`--parallel` JIT off), 63 to 6
   (JIT on); 7 with the footprint bound; the requested ones about 150 either way.
-- The recorded sequence (W1, the default heap): global stops 26 to 1 (25 idle stops to none: E.10
-  counts global words), in-request 1.67 to 0 per 1 000; 136 local collections, 0.022 ms a request
-  (8d5da9d9), p99 0.32 ms, longest 0.41 ms. At 1 GB: 8 to 6 stops, none inside requests either way.
+- The recorded sequence (W1, the default heap): global stops 26 to 1 (base: 25 idle stops and one
+  threshold stop; M3: one idle stop, E.10 counting global words), in-request 1.67 to 0 per 1 000;
+  136 local collections, 0.022 ms a request (8d5da9d9), p99 0.32 ms, longest 0.41 ms. At 1 GB: 8 to
+  6 stops, none inside requests either way.
 - The heavy session (W2): read with its setup (the ballast's 14 evaluations and the driver's three
   requested collections), 200 to 145 in-request stops per 1 000; the replay phase alone, 100 to 0,
   and hiccups over 50 ms in 3 of 13 big evaluations to none. The first reading counted requests
@@ -625,72 +634,127 @@ latency is not compared).
   evaluation: 94 ms (7bbd7ea4), 175 ms (b39c1640), 16.2 ms (8d5da9d9), 10.1 ms with the footprint
   bound (longest 0.07 ms); WS-GC3's model with the cut 7.1 ms. 14.1 M escapes, about 41 ns a walk.
 - The data-building session (W3): in-request stops 67 to 47 per 1 000 with the footprint bound
-  (027d9d58), local 0.20 ms a request, longest 0.3 ms. Without the bound (8d5da9d9) the reading was
-  33 — biased: the domain's sparse pins kept up to 17.3 M words of chunks (135 budgets), credited
-  to the threshold at the carve and hidden from the heap rule while they lasted. WS-GC3's model
-  read 250 to 13 on a larger run of its own, not this one.
+  (027d9d58), local 0.20 ms a request, longest 0.3 ms. Without the bound the reading was 33 on
+  8d5da9d9 — biased: the domain's sparse pins kept up to 17.3 M words of chunks (135 budgets),
+  credited to the threshold at the carve and hidden from the heap rule while they lasted — and
+  46.7 on 7bbd7ea4 and 43.3 on b39c1640, where the escaped list's overflow froze domains whole.
+  The stops M3 leaves inside requests are longer: the longest 79 ms with the bound (027d9d58's
+  form) and 66 and 56 ms on 8d5da9d9, against base's longest 40 ms (untimed, the pair side by
+  side). WS-GC3's model read 250 to 13 on a larger run of its own, not this one.
 - *A domain's footprint needs a bound of its own.* D.3 bounds pinned words, not chunk words; with
-  8 budgets the largest domains held 1.2 M words (W2, W3) instead of 3.6 M and 17.3 M. A build may
-  instead debit a chunk's pinned lines as they are pinned; with A's separate space the question is
-  the reservation's.
+  8 budgets the largest domains held 1.2 M words (W2, W3) instead of 3.6 M and 17.3 M. D193
+  adopts the bound (its freezes counted by a system counter on the browser's System view, D193
+  (6)); its number is a knob for the build to tune. A build may also debit a chunk's pinned lines
+  as they are pinned.
 
 **K.5 The timed readings** (the release machine; the rule fixed first and accepted by the
-integrator at 12:47; arms from `git archive`s at L0 and L1; RESULTS.md has the builds, the times
-and every ratio).
+integrator at 12:47; arms from `git archive`s at L0 and L1; RESULTS.md has the builds, the times,
+every ratio and the robustness checks below).
 
-- *HA, the interpreter* (MEASURING 19:45:07–19:58:46 under D150's form, the floor coming after
-  macOS's media analysis; the store rows first by a change made mid-hold for the time left,
-  recorded with the hold): storeRef, test against base +2.3 ns a store (1.010 at both layouts),
-  addr the same, M3 1.010 and 1.021, every range overlapping base's; storeOld within 1.5 %; object
-  and Array under M3 1.044 / 1.028 and 1.039 / 1.027 (Array apart at both layouts, above 1.03 at
-  L0 alone); garbage under M3 0.71 / 0.70. Not measured: Plain, loop, send, SmallInteger, Float,
-  ifNotNil, the suite.
+- *HA, the interpreter* (2026-12-15, MEASURING 19:45:07–19:58:46 under D150's form, the floor
+  coming after macOS's media analysis; the store rows first by a change made mid-hold for the time
+  left, recorded with the hold): storeRef, test against base +2.3 ns a store (1.010 at both
+  layouts), addr the same, M3 1.010 and 1.021, every range overlapping base's; storeOld, test
+  +0.5 / +3.0 ns a store (1.002, 1.014), addr +0.5 / +1.0, M3 0 / +3.25, all overlapping; object
+  and Array under M3 1.044 / 1.028 and 1.039 / 1.027 (Array apart at both layouts, both above 1.03
+  at L0 alone); garbage under M3 0.71 / 0.70 (4 and 3 rounds).
 - *HB, the JIT* (`run --workers 1 --jit on`; MEASURING 20:47:39–21:13:42 under D150's form): the
   test +1.75 ns a store on storeRef (1.028 at both layouts, ranges apart), storeOld +2.0 / +1.5 ns;
   addr +1.75 / +1.0 ns; M3 storeRef 1.032 at both layouts, ranges apart — **the escape test's
   price under the rule: about 2 ns a compiled store**; M3 object 1.079 / 1.062 and Array 1.073 /
   1.053, apart — the price of the route and the local collections in allocation-heavy compiled
-  code, 6 to 8 %; garbage 0.62 / 0.62; Plain, loop, send and SmallInteger within ±4 %, overlapping.
-  Not measured: Float, ifNotNil, the suite.
+  code, 6 to 8 %; garbage 0.62 / 0.62. Plain within 1 %; loop, send and SmallInteger run 24 to 36
+  ms, where 1 ms is 3 to 4 %, so they cannot resolve 1.03 (loop's test 1.042 at L1, send 0.97 —
+  faster — at both layouts, every range overlapping).
+- *The night's holds* (2026-12-16, the same arms and rule, rounds ordered by the corrected form
+  below; D150's form after five minutes by the administrator's grant for the night, as the
+  integrator relayed it):
+  - HD (`--reference`; Plain in its first part, 00:16:58–00:24:26, ended by two failed settle
+    guards when macOS's media analysis came back; the rest in HD2, 00:35:01–01:07:52): Plain,
+    loop, send, SmallInteger, Float and ifNotNil under M3 0.998 to 1.017 of base, test and addr
+    within ±1.5 %; garbage, a whole row this time, M3 0.727 / 0.701; the suite's wall under
+    `--reference` 52.72 / 52.87 s against M3 54.52 / 54.56 s, 1.034 / 1.032, ranges apart, on 3–4
+    rounds the deadline left. HF (02:41:03–03:06:43 under D55's floor, floor median 2.33 %), the
+    suite's wall under `--reference` on five rounds: 52.86 / 52.69 s against M3 54.50 / 54.51 s,
+    **1.031 / 1.034**, ranges apart.
+  - HE (`--workers 1 --jit on`, 01:31:25–01:50:58): Float and ifNotNil within ±1.7 %; **the suite's
+    wall under `--parallel --jit on` 30.92 / 30.88 s against M3 32.12 / 32.12 s, 1.039 / 1.040,
+    ranges apart** — the mixed measure's price, the fewer threshold stops already inside it.
 - *HC, the heavy 1 GB session* (MEASURING 21:32:22–22:07:38 under D55's floor; 027d9d58's
-  gc-timeline builds at L0; medians of five): in-request global stops 100 to 0 per 1 000;
-  **hiccups over 50 ms inside requests, 3 a run (15 in 15 runs, 23 % of the big evaluations), to
-  none in any run**; local pauses 3.98 ms a request, p99 0.044 ms, longest 0.06 ms; the longest
-  global stop 99 to 67 ms, outside requests; the requests' latency p50 19.3 against 19.5 ms, p95
-  10.60 against 11.17 s (+5.4 %), their sum 50.2 against 52.5 s (+4.6 %): the big evaluations pay
-  about 5 % for their escapes and the route.
+  gc-timeline builds at L0; medians of five): in-request global stops 100 to 0 per 1 000; hiccups
+  over 50 ms inside requests, 3 a run (15 in 5 runs, 15 of the 65 big evaluations, 23 %), to none
+  in any run; local pauses, summed, 3.98 ms a request, p99 0.044 ms, longest 0.06 ms; the runs'
+  longest global stop, a median of five, 99 ms (the longest of all 107 ms) against 67 ms, outside
+  requests; the requests' latency p50 19.3 against 19.5 ms, p95 10.60 against 11.17 s (+5.4 %),
+  their sum 50.2 against 52.5 s (+4.6 %). The +5 % is put down to the escapes (about 14 M a run)
+  and the route by inference, not measured apart. Base's three stops, 77 to 107 ms, sat inside
+  big evaluations of 10.6 s, under 1 % of their latency, while M3 makes those requests 0.5 to 0.7 s
+  slower. HC replays one request at a time, so it cannot show what M3 is for: a global stop
+  halts every other process too (a browser, other clients), a local collection only its own.
+- *The order of the rounds.* HA, HB and HC ran under a form whose reversal undid its rotation:
+  base came first against test-L0 and m3-L0 in 4 of 5 rounds of HA's and HB's rows (3 of 5 for
+  the other pairs), and in all 5 of HC's. The ratios at L0 under test and M3 carry that — among
+  them HB's storeRef, object and Array under M3 at L0 (1.032, 1.079, 1.073) and HA's object and
+  Array under M3 at L0 (1.044, 1.039) —, as does HC's +5 %; the stop counts are structural. The
+  night's holds rotate by k // 2, which gives 3:2 or 2:3 for every pair over five rounds.
+- *Robustness.* A rerun read at 5 % or more again was used as read: 25 of HA's 187 values, 74 of
+  HB's 361, ten of HB's read at 10 % or more (jit/storeRef/addr-L0/4 at 40.5 %). With every such
+  value dropped the verdicts hold: HB's storeRef under M3 1.032 / 1.032 and its object and Array
+  apart as before, HA's no row above 1.03 at both layouts.
 - In every hold `pmset -g log` showed no sleep or wake in the lock's window, the machine on AC.
 
-**K.6 The recommendation.**
+**K.6 The recommendation, and D193 (8)'s balance.**
 
-*Build M3*, ADR-030 D's level one in this ADR's form, with phase 2's amendments: the domain keyed
-by its process and ended at its settlement; persist + collect at an attempt's entry (E.5 parked,
-D192); per-chunk pinned-line bitmaps; a footprint bound beside D.3's (a knob, its number the
-build's); G's added escapes; the I1 checker and the hole check in the heap verifier; and A's
-separate space 3 rather than the prototype's chunks in the semispace — its test saves 0 to 0.75 ns
-a compiled store, which alone would not decide it, but it keeps the global heap's words honest by
-construction where the semispace needed a credit and a debit, and K.4's footprint bias came from
-exactly that. What it buys, measured: the heavy session's hiccups over 50 ms from 23 % of its big
-evaluations to none, with local pauses under 0.1 ms; global stops inside the recorded sequence's
-requests from 1.7 per 1 000 to none, and its idle stops from 25 to 1; the suite's threshold stops
-from 67 to 5–7. What it costs: about 2 ns a compiled store (3 % of a store-bound loop) and 1 %
-under the interpreter; 6 to 8 % on allocation-heavy compiled code and 3 to 4 % interpreted; about
-5 % on a big evaluation's latency; garbage-heavy code runs 30 to 38 % faster. Before the build:
-B.2's audit of the hot primitives (the effect rule leaves 0.7 % global and is a stopgap), the
-holds' unmeasured rows (rebooked by the integrator), and, if wanted, J.4's hour on x86-64. The
-not-engaged form (F.3): `test` is the predicate with nothing local, +1.75 ns a compiled store,
-the price of a build that keeps the test where the space is off.
+D193 builds M3 in this ADR's form, with phase 2's amendments: the domain keyed by its process and
+ended at its settlement; persist + collect at an attempt's entry (E.5 parked, D192); per-chunk
+pinned-line bitmaps; the footprint bound beside D.3's (D193 (2), (6)); G's added escapes; the I1
+checker and the hole check in the heap verifier; behind `--low-latency`, off by default (D193
+(4)), with its budget `--gc-local-budget` (D193 (1)). *The space*: A's separate space 3 or the
+prototype's chunks in the semispace is the build's choice on these readings: the separate space's
+test saves 0 to 0.75 ns a compiled store and spares the credit and debit of local words against
+the threshold, and the footprint bound, not the layout, is what keeps the heap rule honest (K.1,
+K.4).
+
+*The balance in D193 (8)'s form* (the readings advise against the build only where its total gain
+falls below twice its total cost), per workload, with what is measured on which:
+
+- *The rows* (one row a program shape, gain and cost on different rows): allocation of objects
+  that live costs 6 to 8 % compiled (object, Array) and 3 to 4 % interpreted (at L0; L1 below 1.03);
+  allocation of garbage gains 38 % compiled and 27 to 30 % interpreted; a store costs about 2 ns
+  compiled (3 % of a store-bound loop) and 1 % interpreted, with no gain; the other rows are level.
+  The administrator's 1:5 is garbage's gain against the allocation rows' cost: a ratio of
+  different rows, not one program's.
+- *The suite's wall* (the one mixed measure of a whole program set): **+3.1 / +3.4 % under
+  `--reference` (HF, five rounds) and +3.9 / +4.0 % under `--parallel --jit on`, with no gain in
+  wall time** — the threshold stops it removes (63 to 6, about 0.6 ms each) are already inside it.
+  On throughput this reading advises against: its gain is not twice its cost, it is none. M3's gain
+  on the suite is in pauses, which the wall does not count.
+- *HC*: the cost measured, about 5 % on a big evaluation's latency (order-affected, K.5); the gain,
+  that a global stop of 77 to 107 ms no longer halts every other process, not measured — HC runs
+  one request at a time, and within it the removed stops are under 1 % of a request.
+- *W3* (untimed): in-request stops 67 to 47 per 1 000, but the stops left are longer (79 ms
+  against base's 40 ms) — gain and cost on one workload, neither timed.
+- *W1* (untimed): in-request stops 1.67 to 0 per 1 000, idle stops 25 to 1; its costs not read.
+
+So the gain M3 is built for — no global halt of the other processes — is real in every replay but in
+none of the measured ratios, and the one throughput measure of a whole program set shows a cost of 3
+to 4 % without a throughput gain. Under D193 (5) that cost is paid only with `--low-latency`,
+provided the off form specialises (F.3: `test`, the predicate with nothing local, reads 1.028
+compiled). Whether the latency gain is worth a 3–4 % throughput cost with the switch on is the
+administrator's judgment under D193 (7) and (8); the readings do not settle it. Before the build:
+B.2's audit of the hot primitives (the effect rule leaves 0.7 % global and is a stopgap) and, if
+wanted, J.4's hour on x86-64, which needs the x86-64 predicate first.
 
 ## Consequences
 
-- Should it be built, a process's own garbage is collected by that process alone, and the
+- With `--low-latency`, a process's own garbage is collected by that process alone, and the
   stop-the-world collector runs for what processes share and keep: rarer stops, as long as today's.
 - Every reference store pays a test where it is engaged; ADR-033's store site gets its post-write
   body, and the JIT's helper emits it.
 - The collector gains a fourth space, a registry column and an invariant (I1) that the verifiers
   check; "in doubt, global" keeps every unaudited path on today's collector.
 
-## Amendments to earlier records (should it be built; each by the slice that builds it)
+## Amendments to earlier records (each by the slice that builds it)
 
 - **ADR-030**: D is revisited here (a note; the record stays parked, D84, D93).
 - **ADR-033**: B's post-write half takes C.3's predicate (the local space in the young zone's
@@ -707,13 +771,15 @@ the price of a build that keeps the test where the space is off.
 
 ## Open questions (the administrator's; with the prototype's readings)
 
-1. **The unit and the budget**: the allocation domain (A.1), 1 MiB (A.2)?
-2. **Escapes in place and non-moving local collections** (C.2, D.5), the freeze in place (E.1)?
-3. **Every global stop takes the local spaces** (E.3 (a)), and whether `collectLocalGarbage` is
-   offered?
+1. **The unit and the budget**: answered by D193 (1): the allocation domain (A.1), 1 MiB by
+   default, `--gc-local-budget`.
+2. **Escapes in place and non-moving local collections** (C.2, D.5), the freeze in place (E.1):
+   answered by D193 (2): "I confirm the 'escaped' bit and the freeze".
+3. **Every global stop takes the local spaces** (E.3 (a)), and `collectLocalGarbage`: answered by
+   D193 (3): (a), and `collectLocalGarbage` is offered.
 4. **Which executors engage it**: *recommended* both, the reference executor's local collections
-   falling at exact counts, with one gate leg run with the space off as the differential's oracle;
-   and the default (on everywhere after a go/no-go like the JIT's, D164 (2), or under `serve` and
-   `mcp` alone)?
-5. **The per-store cost's tolerance** (ADR-030 open question 7's form; D100's reporting form
-   otherwise)?
+   falling at exact counts, with one gate leg run with the space off as the differential's oracle.
+   Open; D193 (4) settles the default (off, engaged by `--low-latency`).
+5. **The per-store cost's tolerance**: answered by D193 (5) and (8): up to 5 % on store-bound code
+   with `--low-latency`, nothing measurable without it; the build as a whole weighed gain against
+   cost, advised against only where its total gain falls below twice its total cost (K.6).

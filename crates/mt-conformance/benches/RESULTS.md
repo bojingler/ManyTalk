@@ -55477,7 +55477,9 @@ at 12:47; changes on the integrator's word recorded with their times):
   `manytalk run --workers 1 --jit on`, then the suite under `--parallel --jit on`. HC: WS-GC1's
   heavy 1 GB session (`tools/mcp_replay.py --mix evalbig`, 30 requests, seed 41, log-normal gaps
   of median 2.99 s and sigma 0.72, a 1 024 MiB ballast, `--workers 4 --jit on`), base and m3 on
-  the gc-timeline arms at L0, read on the replay phase's requests.
+  the gc-timeline arms at L0, read on the replay phase's requests; each run with
+  `MANYTALK_SUPERVISOR_LIMITS` raised (the supervisor's watchdog off for long runs) and, for m3,
+  `MANYTALK_LOCAL_LOG` (about 640 KB of local collections a run).
 - *The form.* WS-K90's driver adapted (the slice's own, outside the repository): D164 (8) — D55's
   floor first, D150's 10 % form after 30 minutes of waiting in the slot —, MEASURING and HOLD with
   O_EXCL, a floor of ten readings, a settle guard before every command and a reading after it, a run
@@ -55525,9 +55527,10 @@ the slots):
   20:59:36, one failed settle guard at 21:00:37; 109 runs marked and rerun. Measured: storeRef,
   storeOld, object, Array, garbage, Plain, loop, send, SmallInteger. Not measured: Float,
   ifNotNil and the suite.
-- *HC*, slot 21:30 (the administrator's grant of 20:57 for tonight, D150's form after 5 minutes,
-  not needed): D55's floor met at 21:32:22 after 141 s (median 2.66 %), MEASURING
-  21:32:22–22:07:38, nothing marked, nothing deferred.
+- *HC*, slot 21:30 (the administrator's grant of 20:57 for tonight, "Use the 10% fallback if all
+  that does not help", read by the integrator as D150's form after 5 minutes; not needed): D55's
+  floor met at 21:32:22 after 141 s (median 2.66 %), MEASURING 21:32:22–22:07:38, nothing marked,
+  nothing deferred.
 - In each window `pmset -g log` showed no Sleep, DarkWake or Wake; the machine on AC throughout.
 
 **HA, the interpreter** (`manytalk run --reference`; the doit's ms, the median of the rounds with
@@ -55575,9 +55578,9 @@ medians of five runs a configuration):
 | | base | m3 |
 |---|---|---|
 | global stops inside requests, per 1 000 | 100 (3 of 30, in every run) | 0 (in every run) |
-| hiccups over 50 ms inside requests | 3 a run (15 in 15 runs: 23 % of the big evaluations) | 0 |
-| longest global stop | 99 ms | 67 ms (outside requests) |
-| local pauses a request; p99; longest | – | 3.98 ms; 0.044 ms; 0.06 ms |
+| hiccups over 50 ms inside requests | 3 a run (15 in 5 runs: 15 of the 65 big evaluations, 23 %) | 0 |
+| the runs' longest global stop (a median of five; the longest of all) | 99 ms (107 ms) | 67 ms, outside requests |
+| local pauses a request, summed; p99; longest | – | 3.98 ms; 0.044 ms; 0.06 ms |
 | request latency p50 / p95 / sum | 19.3 ms / 10.60 s / 50.2 s | 19.5 ms / 11.17 s / 52.5 s |
 
 *The rule's verdicts.* HA: no row above 1.03 at both layouts with ranges apart (object and Array
@@ -55585,7 +55588,111 @@ under m3 above 1.03 at L0 alone, layout swings by the rule). HB: m3 on storeRef 
 and on object (1.079, 1.062) and Array (1.073, 1.053), ranges apart — the design's price, about 2
 ns a compiled store and 6 to 8 % on allocation-heavy compiled code —; test on storeOld above 1.03
 at L0 alone. HC: the hiccups go from 23 % of the big evaluations to none; the big evaluations'
-latency rises about 5 %.
+latency rises about 5 % (its cause, the escapes and the route, inferred, not measured apart).
+Base's three stops, 77 to 107 ms, sat inside big evaluations of 10.6 s, under 1 % of their
+latency, while m3 makes those requests 0.5 to 0.7 s slower; HC replays one request at a time and
+cannot show what m3 is for, that a global stop no longer halts the other processes.
+
+*Notes on the three holds above* (written after an independent review of the records):
+- *The order of the rounds.* The form's reversal undid its rotation: base came first against
+  test-L0 and m3-L0 in 4 of 5 rounds of HA's and HB's rows (3 of 5 for the other pairs), and in all
+  5 of HC's. The ratios at L0 under test and m3 carry it — HB's storeRef, object and Array under m3
+  at L0 (1.032, 1.079, 1.073), HA's object and Array under m3 at L0 (1.044, 1.039) among them —,
+  and so may HC's +5 %; HC's stop counts are structural. The night's holds below rotate by k // 2:
+  3:2 or 2:3 for every pair over five rounds.
+- *Marked values.* A rerun read at 5 % or more again was used as read: 25 of HA's 187 values, 74 of
+  HB's 361; ten of HB's were read at 10 % or more (jit/storeRef/addr-L0/4 at 40.5 %). With every
+  such value dropped the verdicts hold: HB's storeRef under m3 1.032 / 1.032 and its object and
+  Array apart as before (object at L1 then has no clean base value), HA's no row above 1.03 at
+  both layouts.
+- HA's garbage had 4 rounds at L0 and 3 at L1, and 3 for m3 at L0 too.
+- HB's loop, send and SmallInteger rows run 24 to 36 ms, where 1 ms is 3 to 4 %: they cannot
+  resolve 1.03 (loop's test 1.042 at L1; send 0.97, faster, at both layouts).
+- HA's storeOld per store: test +0.5 / +3.0 ns, addr +0.5 / +1.0 ns, m3 0 / +3.25 ns (L0 / L1).
+
+## WS-Y0, the night's holds (ws-y0-proto b39c1640, 2026-12-16)
+
+The rows and suites HA and HB left, on the integrator's word of 2026-12-15 23:33 (the decision
+D193 builds M3 unless these readings advise against it): the same arms, configurations, form and
+decision rules, the rounds rotated by k // 2 and reversed every other (changed before HD's lock,
+on the integrator's word of 23:48: 3:2 or 2:3 for every pair over five rounds); D55's floor for up
+to five minutes from a slot's start, then D150's 10 % form, the integrator's reading of the
+administrator's grant for the night. The drivers at nice 0.
+
+- *HD*, slot 00:10, `--reference`: D55's floor not met in five minutes (5.1–6.1 %); MEASURING
+  00:16:58–00:24:26 under D150's form (floor median 3.65 %): Plain's five rounds; then
+  `mediaanalysisd` (about 340 %) and two failed settle guards ended the hold. *HD2*, the rest
+  without Plain, `--waited-since 00:10`: MEASURING 00:35:01–01:07:52 under D150's form (floor
+  median 2.85 %); the suite's last round deferred at the deadline.
+- *HE*, slot 01:25, `--workers 1 --jit on` and the suite under `--parallel --jit on`: MEASURING
+  01:31:25–01:50:58 under D150's form (floor median 2.04 %); nothing deferred; 5 runs rerun.
+- *HF*, slot 02:40, the suite under `--reference` whole: D55's floor met at 02:41:03 after 63 s
+  (median 2.33 %); MEASURING 02:41:03–03:06:43; nothing deferred; 3 runs rerun.
+- In each window `pmset -g log` showed no Sleep, DarkWake or Wake; the machine on AC throughout.
+
+**HD**, `--reference` (Plain) (the doit's ms, median of the rounds with min–max, ratio to base):
+
+| row | layout | base | test | addr | m3 |
+|---|---|---:|---:|---:|---:|
+| Plain (4–5 rounds) | L0 | 2043 (2040–2053) | 2055.5 (2044–2077) 1.006 | 2049 (2038–2077) 1.003 | 2049 (2044–2071) 1.003 |
+| Plain (4–5 rounds) | L1 | 2047 (2040–2055) | 2061 (2058–2078) 1.007 apart | 2051 (2036–2069) 1.002 | 2066 (2048–2079) 1.009 |
+
+**HD2**, `--reference` (the doit's ms, median of the rounds with min–max, ratio to base):
+
+| row | layout | base | test | addr | m3 |
+|---|---|---:|---:|---:|---:|
+| loop | L0 | 257 (257–258) | 258 (258–259) 1.004 | 258 (257–258) 1.004 | 260 (260–262) 1.012 apart |
+| loop | L1 | 258 (257–260) | 258 (258–259) 1.000 | 258 (257–259) 1.000 | 261 (260–262) 1.012 |
+| send | L0 | 477 (476–484) | 477 (474–537) 1.000 | 478 (476–480) 1.002 | 482 (479–486) 1.010 |
+| send | L1 | 478 (475–482) | 476 (474–483) 0.996 | 476 (474–481) 0.996 | 481 (479–482) 1.006 |
+| SmallInteger | L0 | 309 (307–310) | 310 (307–311) 1.003 | 310 (310–312) 1.003 | 312 (311–313) 1.010 apart |
+| SmallInteger | L1 | 310 (306–317) | 310 (309–311) 1.000 | 310 (308–310) 1.000 | 312 (311–313) 1.006 |
+| Float | L0 | 496 (491–499) | 493 (487–499) 0.994 | 493 (491–498) 0.994 | 495 (484–504) 0.998 |
+| Float | L1 | 496 (490–497) | 489 (486–491) 0.986 | 491 (487–497) 0.990 | 497 (491–500) 1.002 |
+| ifNotNil | L0 | 1155 (1133–1170) | 1161 (1155–1164) 1.005 | 1164 (1156–1169) 1.008 | 1165 (1151–1172) 1.009 |
+| ifNotNil | L1 | 1147 (1139–1157) | 1163 (1152–1180) 1.014 | 1158 (1153–1173) 1.010 | 1166 (1163–1186) 1.017 apart |
+| garbage | L0 | 66 (66–67) | 67 (66–68) 1.015 | 67 (67–67) 1.015 | 48 (47–48) 0.727 apart |
+| garbage | L1 | 67 (66–67) | 67 (66–68) 1.000 | 67 (66–68) 1.000 | 47 (47–48) 0.701 apart |
+
+**HE**, `--workers 1 --jit on` (the doit's ms, median of the rounds with min–max, ratio to base):
+
+| row | layout | base | test | addr | m3 |
+|---|---|---:|---:|---:|---:|
+| Float | L0 | 356 (353–364) | 359 (351–373) 1.008 | 355 (351–358) 0.997 | 356 (353–365) 1.000 |
+| Float | L1 | 357 (350–360) | 355 (352–358) 0.994 | 353 (349–356) 0.989 | 361 (353–375) 1.011 |
+| ifNotNil | L0 | 356 (353–357) | 360 (356–361) 1.011 | 361 (356–363) 1.014 | 358 (353–362) 1.006 |
+| ifNotNil | L1 | 354 (352–356) | 358 (357–360) 1.011 apart | 358 (357–360) 1.011 apart | 360 (356–363) 1.017 |
+
+**HD2**, the suite under `--reference` (the summary's seconds, median of the rounds with
+min–max):
+
+| layout | base | m3 | m3 / base |
+|---|---:|---:|---:|
+| L0 | 52.72 (52.58–52.81), 4 rounds | 54.52 (54.52–54.55), 3 rounds | 1.034 apart |
+| L1 | 52.87 (52.71–53.26), 4 rounds | 54.56 (54.46–54.92), 4 rounds | 1.032 apart |
+
+**HE**, the suite under `--parallel --jit on` (the summary's seconds, median of the rounds with
+min–max):
+
+| layout | base | m3 | m3 / base |
+|---|---:|---:|---:|
+| L0 | 30.92 (30.89–30.99), 5 rounds | 32.12 (31.98–32.18), 5 rounds | 1.039 apart |
+| L1 | 30.88 (30.75–30.93), 5 rounds | 32.12 (31.93–32.17), 5 rounds | 1.040 apart |
+
+**HF**, the suite under `--reference` (the summary's seconds, median of the rounds with
+min–max):
+
+| layout | base | m3 | m3 / base |
+|---|---:|---:|---:|
+| L0 | 52.86 (52.61–53.05), 5 rounds | 54.50 (54.43–54.72), 5 rounds | 1.031 apart |
+| L1 | 52.69 (52.61–52.87), 5 rounds | 54.51 (54.32–54.62), 5 rounds | 1.034 apart |
+
+*The rule's verdicts.* No row of HD, HD2 or HE above 1.03 at both layouts (the highest, ifNotNil
+under m3 1.009 / 1.017 interpreted and 1.006 / 1.017 compiled, loop and send 1.006 to 1.012);
+garbage under m3 0.727 / 0.701. The suite's wall under m3, ranges apart at both layouts: 1.031 /
+1.034 under `--reference` (HF, five rounds; HD2's 3–4 rounds read 1.034 / 1.032 and stay HD2's),
+1.039 / 1.040 under `--parallel --jit on` (HE) — the design's price on the mixed measure, 3 to 4 %,
+the fewer threshold stops already inside it. ADR-037 K.6 weighs it in D193 (8)'s form.
 
 ## Commands
 
