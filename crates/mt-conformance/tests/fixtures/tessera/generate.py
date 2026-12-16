@@ -5444,6 +5444,413 @@ def m_v8_dispatch_in_the_profile(g: Group):
     g.mark("line", 1)
 
 
+# ----- slice tessera-checker-v10: version 10, two effects in one request (§7.6 L2650) -----------
+
+TWO_SALES = "sellOneFor:andOneFor:"
+
+
+def v10(g: Group, recipient: str = "idempotent", dispatch: str = "nonProduction"):
+    """Makes `g` a version 10 history (slice tessera-checker-v10): version 9's, with stock-1's
+    `sellOneFor: a andOneFor: b`, two sales in one request, whose key owns two items (TM6's slice
+    6j; TESSERA v1.6 §7.6 L2650)."""
+    v9(g, recipient, dispatch)
+    g.version = 10
+
+
+def stock10(
+    g: Group, recipient: str = "idempotent", dispatch: str = "nonProduction", count: int = 4
+) -> Home:
+    """Version 10, home 2 of group 1, stock-1, opened and replenished with `count`."""
+    v10(g, recipient, dispatch)
+    h = g.home(2)
+    g.open(2)
+    stock_request(g, 2, "r-1", "replenish:", [count], ("committed", count, []))
+    h.stock = count
+    return h
+
+
+def items_of(g: Group, k: dict) -> list:
+    """The items the last completion at home 2 enqueued under key `k`, in ordinal order: each its
+    key, effect ID and instruction's [homeId, revision, ordinal] (§6.4.1 L1619)."""
+    rev = g.homes[2].revision
+    return [
+        {"key": k, "id": e["effectId"], "order": [2, rev, e["ordinal"]]} for e in g.last_effects
+    ]
+
+
+def sell_two(g: Group, token: str, a: str, b: str) -> list:
+    """The format's `sellOneFor: a andOneFor: b` at home 2 under alice's key `token`, committed
+    (the count 2 or more): the count less 2, `[#shipOrder, a]` and `[#shipOrder, b]` enqueued in
+    that order, ordinals 1 and 2. Returns the two items."""
+    h = g.homes[2]
+    h.stock -= 2
+    stock_request(g, 2, token, TWO_SALES, [a, b], ("committed", h.stock, [ship(a), ship(b)]))
+    return items_of(g, key("alice", 5, token))
+
+
+def register_key(g: Group, items: list, answer: str = "registered", ids=None) -> int:
+    """A register of the items' key at home 2: its complete association, the items' effect IDs
+    in ordinal order (§6.4.1 L1595), or the effect IDs `ids` (another association)."""
+    named = [it["id"] for it in items] if ids is None else ids
+    return journal(g, "register", answer, key=items[0]["key"], effectIds=named)
+
+
+def both_registered(g: Group, items: list):
+    """The key's complete association registered, then its items' changes to registered, together
+    in one entry (the format: "The items of one key are registered together, in one entry")."""
+    register_key(g, items)
+    obc(g, *[(it, "registered", 0) for it in items])
+
+
+def created_and_resolved(g: Group, it: dict, n: int = 1):
+    """Attempt `n` of the item authorized and dispatched, the order created, its outcome reported
+    and resolved."""
+    dispatching9(g, it, n)
+    deliver(g, it, "created")
+    resolved9(g, it, n)
+
+
+@fixture3
+def a_v10_two_sales(g: Group):
+    """The format's stock-1, version 10 (`sellOneFor: a andOneFor: b`), §7.2 L2121: with the count
+    3, two sales in one request commit, the count 1, two items enqueued, ordinals 1 and 2; the
+    journal is unavailable and they stay pending. Two more sales in one request are sold out below
+    a count of 2: rejected with reason 1 and `sellOneFor:`'s detail, nothing changed (the count
+    still 1), and as a query they fail alike (§2.3); one sale then commits, the count 0, and a
+    strict read answers it."""
+    h = stock10(g, count=3)
+    items = sell_two(g, "o-12", "o-1", "o-2")
+    register_key(g, items, "unavailable")
+    stock_request(g, 2, "o-34", TWO_SALES, ["o-3", "o-4"], SOLD_OUT_REJECTION)
+    q = {"receiver": h.root, "selector": TWO_SALES, "args": ["o-5", "o-6"], "declared": []}
+    g.invoke(2, "dave", 5, "d-1", "query", query=q)
+    g.noop(2)
+    g.reply(5, "d-1", {"kind": "queryFailed", "reason": 1, "detail": SOLD_OUT})
+    sell9(g, "o-7")
+    q = h.count()
+    g.invoke(2, "dave", 6, "d-2", "query", query=q)
+    _, r = g.read(2, 0, q)
+    g.reply(6, "d-2", {"kind": "read", "result": 0, "revision": r})
+
+
+@fixture3
+def a_v10_two_effects_lifecycle(g: Group):
+    """§6.4.1 L1595 to L1615, §6.4.2 L1623 to L1627, §2.4 L1021, the format's version 10: two
+    sales in one request, the count 4 to 2; the journal is unavailable at the registration of its
+    key; two more sales in one request, which would enqueue, are refused OutboxBacklogExceeded
+    while the items are held. The key's complete association is registered, and both items in one
+    outboxControl. The first item's reply is lost and its outcome retried under its effect ID
+    (exists); the second is created and resolved first; both acknowledged and compacted in one
+    entry, and the refused key then commits, the count 0."""
+    h = stock10(g, count=4)
+    a, b = sell_two(g, "o-12", "o-1", "o-2")
+    register_key(g, [a, b], "unavailable")
+    refused(g, "o-34", TWO_SALES, ["o-3", "o-4"], "o-34a")
+    both_registered(g, [a, b])
+    dispatching9(g, a, 1)
+    deliver(g, a, "lost")
+    report(g, a, 1, "unknown", "retryable")
+    created_and_resolved(g, b)
+    dispatching9(g, a, 2)
+    deliver(g, a, "exists")
+    resolved9(g, a, 2, "exists")
+    acknowledge(g, a)
+    acknowledge(g, b)
+    obc(g, (a, "compacted", 2), (b, "compacted", 1))
+    h.stock -= 2
+    k, bnd = key("alice", 5, "o-34"), binding3(TWO_SALES, ["o-3", "o-4"], h.root)
+    g_request(g, 2, "alice", 2, "o-34b", k, bnd, ("committed", h.stock, [ship("o-3"), ship("o-4")]))
+
+
+@fixture3
+def a_v10_l2650_two_effects_in_one_request(g: Group):
+    """§7.6 L2650 ("two effects in one request: commit with journal unavailable, retire the result,
+    close and compact the session, replace its checkpoint, ..., fail over, restore journal
+    availability, then register the original complete association"), §6.4.1 L1610 ("The outbox
+    remains pending and independently recoverable, including after result or session
+    retirement"): bob's two sales in one request commit under session 6 with the journal
+    unavailable; the key is retired, bob closes the session and it is compacted with
+    HadAdmissions, a further checkpoint is included, and the leader changes; then the journal
+    registers the original complete association, and both items go through their lifecycle."""
+    h = stock10(g, count=2)
+    kb, bb = key("bob", 6, "o-12"), binding3(TWO_SALES, ["o-1", "o-2"], h.root)
+    h.stock -= 2
+    g_request(g, 2, "bob", 2, "o-12", kb, bb, ("committed", h.stock, [ship("o-1"), ship("o-2")]))
+    a, b = items_of(g, kb)
+    register_key(g, [a, b], "unavailable")
+    g.retire(2, kb)
+    g.close_request(2, "bob", 3, "c-1", 6, False)
+    g.close(2, 6)
+    g.reply(3, "c-1", {"kind": "closed"})
+    g.include(2)
+    g.tick(2, RETIRE_SPAN)
+    g.compact(2, 6, "hadAdmissions")
+    g.include(2)
+    g.new_term(2)
+    both_registered(g, [a, b])
+    created_and_resolved(g, a)
+    created_and_resolved(g, b)
+    acknowledge(g, a)
+    acknowledge(g, b)
+    obc(g, (a, "compacted", 1), (b, "compacted", 1))
+
+
+@fixture3
+def a_v10_replacement_quarantined(g: Group):
+    """§6.4.1 L1597 ("Re-registration of the same association is idempotent. A different binding
+    or effect set for that key is quarantined; it cannot authorize a second set"), §7.6 L2651 ("an
+    attempt to replace the binding or effect set of a journaled key"): a sale's key and a key of
+    two sales; the latter's complete association is registered with its answer lost, then again
+    (registered); attempts to register it with one of its items, with both in the other order, and
+    with the sale's item beside them are quarantined; the sale's own key is registered, and the
+    three items go through their lifecycle."""
+    stock10(g, count=3)
+    c = sell9(g, "o-0")
+    a, b = sell_two(g, "o-12", "o-1", "o-2")
+    register_key(g, [a, b], "lost")
+    register_key(g, [a, b])
+    register_key(g, [a, b], "quarantined", ids=[a["id"]])
+    register_key(g, [a, b], "quarantined", ids=[b["id"], a["id"]])
+    register_key(g, [a, b], "quarantined", ids=[a["id"], b["id"], c["id"]])
+    obc(g, (a, "registered", 0), (b, "registered", 0))
+    registered9(g, c)
+    for it in (a, b, c):
+        created_and_resolved(g, it)
+        compacted9(g, it, 1)
+
+
+@fixture3
+def a_v10_items_apart(g: Group):
+    """§6.4.1 L1606, L1615, §6.4.2 L1631, the format ("Dispatch order": none across the ordinals
+    of one request, §6.4.1): a recipient without idempotency; the two items of one key, registered
+    together, then each on its own: the first's reply is ambiguous and it is unresolvedDelivery,
+    while the second is created, resolved and compacted; the first is then reconciled to another
+    attempt, created, resolved and compacted."""
+    stock10(g, "nonIdempotent", count=2)
+    a, b = sell_two(g, "o-12", "o-1", "o-2")
+    both_registered(g, [a, b])
+    dispatching9(g, a, 1)
+    deliver(g, a, "ambiguous")
+    report(g, a, 1, "unknown", "unresolved")
+    obc(g, (a, "unresolvedDelivery", 1))
+    created_and_resolved(g, b)
+    compacted9(g, b, 1)
+    reconcile(g, a, "another", "retryable")
+    created_and_resolved(g, a, 2)
+    compacted9(g, a, 2)
+
+
+@fixture3
+def r_v10_two_sales_not_sold_out(g: Group):
+    """The format's stock-1 (version 10): with the count 2, two sales in one request recorded sold
+    out; the count is not below 2, so they commit."""
+    stock10(g, count=2)
+    g.mark("reject", stock_request(g, 2, "o-12", TWO_SALES, ["o-1", "o-2"], SOLD_OUT_REJECTION))
+
+
+@fixture3
+def r_v10_two_sales_below_two_committed(g: Group):
+    """The format's stock-1 (version 10): with the count 1, two sales in one request committed,
+    the count -1; below a count of 2 they are sold out, and nothing changes."""
+    stock10(g, count=1)
+    outcome = ("committed", -1, [ship("o-1"), ship("o-2")])
+    g.mark("reject", stock_request(g, 2, "o-12", TWO_SALES, ["o-1", "o-2"], outcome))
+
+
+@fixture3
+def r_v10_two_sales_count_off(g: Group):
+    """The format's stock-1 (version 10): with the count 3, two sales in one request commit with
+    the result 2; the count falls by 2, to 1."""
+    stock10(g, count=3)
+    outcome = ("committed", 2, [ship("o-1"), ship("o-2")])
+    g.mark("reject", stock_request(g, 2, "o-12", TWO_SALES, ["o-1", "o-2"], outcome))
+
+
+@fixture3
+def r_v10_two_sales_instructions_swapped(g: Group):
+    """The format's stock-1 (version 10): `[#shipOrder, a]` and `[#shipOrder, b]` go to the outbox
+    "in that order, ordinals 1 and 2"; recorded the other way round."""
+    stock10(g, count=3)
+    outcome = ("committed", 1, [ship("o-2"), ship("o-1")])
+    g.mark("reject", stock_request(g, 2, "o-12", TWO_SALES, ["o-1", "o-2"], outcome))
+
+
+@fixture3
+def r_v10_two_sales_one_instruction(g: Group):
+    """The format's stock-1 (version 10): two sales in one request commit with one instruction;
+    they enqueue two."""
+    stock10(g, count=3)
+    outcome = ("committed", 1, [ship("o-1")])
+    g.mark("reject", stock_request(g, 2, "o-12", TWO_SALES, ["o-1", "o-2"], outcome))
+
+
+@fixture3
+def r_v10_two_sales_ordinals_reversed(g: Group):
+    """The format's stock-1 (version 10): the two instructions in order, but their ordinals 2 and
+    1; they are ordinals 1 and 2."""
+    stock10(g, count=3)
+    outcome = ("committed", 1, [ship("o-1"), ship("o-2")])
+    seq = stock_request(g, 2, "o-12", TWO_SALES, ["o-1", "o-2"], outcome)
+    effects = g.events[seq - 1]["record"]["effects"]
+    effects[0]["ordinal"], effects[1]["ordinal"] = 2, 1
+    g.mark("reject", seq)
+
+
+@fixture3
+def r_v10_backlog_two_sales_sold_out(g: Group):
+    """§2.4 L1021, L1022, §7.3 item 3: with the count 1 and a sale's item held, two sales in one
+    request, which are sold out and enqueue nothing, refused OutboxBacklogExceeded."""
+    stock10(g, count=2)
+    sell9(g, "o-0")
+    g.mark("reject", refused(g, "o-12", TWO_SALES, ["o-1", "o-2"], "o-12a"))
+
+
+@fixture3
+def r_v9_two_sales_before_version_10(g: Group):
+    """The format: stock-1's `sellOneFor: a andOneFor: b` is version 10's; in a version 9 history
+    it is no operation of stock-1, refused as unsupported (§7.2 L2121)."""
+    stock9(g)
+    outcome = ("committed", 1, [ship("o-1"), ship("o-2")])
+    g.mark("reject", stock_request(g, 2, "o-12", TWO_SALES, ["o-1", "o-2"], outcome))
+
+
+@fixture3
+def r_v10_register_one_of_two(g: Group):
+    """§6.4.1 L1595 ("durably register the complete association"), L1597, §7.6 L2650: the first
+    registration of a key of two sales names its first item alone, and the journal registers it."""
+    stock10(g)
+    a, b = sell_two(g, "o-12", "o-1", "o-2")
+    g.mark("reject", register_key(g, [a, b], ids=[a["id"]]))
+
+
+@fixture3
+def r_v10_register_out_of_order(g: Group):
+    """§6.4.1 L1595 (the complete association, `requestKey → [(ordinal, effectId, ...), ...]`):
+    the first registration of a key of two sales names its items in the other order, and the
+    journal registers it."""
+    stock10(g)
+    a, b = sell_two(g, "o-12", "o-1", "o-2")
+    g.mark("reject", register_key(g, [a, b], "lost", ids=[b["id"], a["id"]]))
+
+
+@fixture3
+def r_v10_register_item_of_another_key(g: Group):
+    """§6.4.1 L1595, L1597: the first registration of a key of two sales names a sale's item of
+    another key beside its own two, and the journal registers it."""
+    stock10(g)
+    c = sell9(g, "o-0")
+    a, b = sell_two(g, "o-12", "o-1", "o-2")
+    g.mark("reject", register_key(g, [a, b], ids=[a["id"], b["id"], c["id"]]))
+
+
+@fixture3
+def r_v10_replacement_registered(g: Group):
+    """§6.4.1 L1597 ("A different binding or effect set for that key is quarantined; it cannot
+    authorize a second set"), §7.6 L2651: the key's complete association registered, an attempt
+    to register it with its first item alone is answered registered."""
+    stock10(g)
+    a, b = sell_two(g, "o-12", "o-1", "o-2")
+    register_key(g, [a, b])
+    g.mark("reject", register_key(g, [a, b], ids=[a["id"]]))
+
+
+@fixture3
+def r_v10_re_registration_quarantined(g: Group):
+    """§6.4.1 L1597 ("Re-registration of the same association is idempotent"): the key's complete
+    association registered (its answer lost), and registered again: answered quarantined."""
+    stock10(g)
+    a, b = sell_two(g, "o-12", "o-1", "o-2")
+    register_key(g, [a, b], "lost")
+    g.mark("reject", register_key(g, [a, b], "quarantined"))
+
+
+@fixture3
+def r_v10_quarantined_without_registration(g: Group):
+    """The format's 'Events' (`quarantined`: "another association under a registered key"),
+    §6.4.1 L1597: the journal unavailable at the first registration of the key's complete
+    association, and the second answered quarantined, the journal holding none of the key."""
+    stock10(g)
+    a, b = sell_two(g, "o-12", "o-1", "o-2")
+    register_key(g, [a, b], "unavailable")
+    g.mark("reject", register_key(g, [a, b], "quarantined"))
+
+
+@fixture3
+def r_v10_quarantined_cannot_authorize(g: Group):
+    """§6.4.1 L1597 ("it cannot authorize a second set"), L1601: a key of two sales registered; an
+    attempt to register it with a sale's item of another key beside its own is quarantined; the
+    journal then authorizes that item, which no registration of its own key holds."""
+    stock10(g)
+    c = sell9(g, "o-0")
+    a, b = sell_two(g, "o-12", "o-1", "o-2")
+    register_key(g, [a, b])
+    register_key(g, [a, b], "quarantined", ids=[a["id"], b["id"], c["id"]])
+    g.mark("reject", authorize(g, c, attempt=1))
+
+
+@fixture3
+def r_v10_registered_one_without_the_other(g: Group):
+    """The format ("The items of one key are registered together, in one entry"), §6.4.1 L1595:
+    the key's complete association registered, and the home's outboxControl registers its first
+    item alone."""
+    stock10(g)
+    a, b = sell_two(g, "o-12", "o-1", "o-2")
+    register_key(g, [a, b])
+    g.mark("reject", obc(g, (a, "registered", 0)))
+
+
+@fixture3
+def r_v10_compacted_on_the_others_evidence(g: Group):
+    """§6.4.5 (compaction evidence), per item: both items of a key resolved; the journal
+    acknowledges the first alone, and the home compacts both in one entry."""
+    stock10(g)
+    a, b = sell_two(g, "o-12", "o-1", "o-2")
+    both_registered(g, [a, b])
+    created_and_resolved(g, a)
+    created_and_resolved(g, b)
+    acknowledge(g, a)
+    acknowledge(g, b, "unavailable")
+    g.mark("reject", obc(g, (a, "compacted", 1), (b, "compacted", 1)))
+
+
+@fixture3
+def r_v10_dispatching_on_the_others_authorization(g: Group):
+    """§6.4.1 L1601 ("→ authorized external dispatch"), per item: both items of a key registered;
+    the journal authorizes attempt 1 of the first, and the home commits both dispatching under
+    attempt 1."""
+    stock10(g)
+    a, b = sell_two(g, "o-12", "o-1", "o-2")
+    both_registered(g, [a, b])
+    authorize(g, a, attempt=1)
+    g.mark("reject", obc(g, (a, "dispatching", 1), (b, "dispatching", 1)))
+
+
+@fixture3
+def r_v10_resolved_on_the_others_report(g: Group):
+    """§6.4.1 L1606, per item: both items of a key dispatched under attempt 1 and created; the
+    journal resolves the first's report, and the home commits the second resolved."""
+    stock10(g)
+    a, b = sell_two(g, "o-12", "o-1", "o-2")
+    both_registered(g, [a, b])
+    for it in (a, b):
+        dispatching9(g, it, 1)
+        deliver(g, it, "created")
+    report(g, a, 1, "created", "resolved")
+    g.mark("reject", obc(g, (b, "resolved", 1)))
+
+
+@fixture3
+def r_v10_order_of_the_other_ordinal(g: Group):
+    """§6.4.1 L1619 ("Each instruction carries (homeId, home revision, ordinal)"): the second
+    item of a key dispatched naming ordinal 1, the first item's."""
+    stock10(g)
+    a, b = sell_two(g, "o-12", "o-1", "o-2")
+    both_registered(g, [a, b])
+    dispatching9(g, b, 1)
+    wrong = dict(b, order=[2, b["order"][1], 1])
+    g.mark("reject", deliver(g, wrong, "created"))
+
+
 def m_v2_invocation_home(h: Hist):
     """The reader: a field of version 3, an invocation's home, in a version 2 history."""
     h.version = 2

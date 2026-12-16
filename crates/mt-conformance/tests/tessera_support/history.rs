@@ -1,4 +1,4 @@
-//! The history reader: `tessera/docs/history-format.md`, versions 1 to 9, into Rust values.
+//! The history reader: `tessera/docs/history-format.md`, versions 1 to 10, into Rust values.
 //! Malformed input is an error naming its line, and so is what the history's version does not
 //! know: an entry type, a status answer or a field of another version.
 //!
@@ -77,6 +77,13 @@
 //! version as the version 1 reader read it, a refusal's reason, and the oracle judges from version
 //! 9. Whether the changes follow the lifecycle and rest on the journal's answers, and whether the
 //! profile allows the events, is the oracle's to judge. Everything else is version 8's.
+//!
+//! Version 10 (TM6's slice 6j: §7.6's outbox cases, two effects in one request, L2650) adds
+//! `stock-1`'s request `sellOneFor: a andOneFor: b`, whose completion enqueues two instructions,
+//! so that one key's association holds two items. It is an operation of the specification, not
+//! a field or a record, so the reader reads it in every version, as it reads any binding, and the
+//! oracle refuses it before version 10 as no operation of `stock-1` (unsupported, as version 9's
+//! `replenish:reorderingBelow:` before version 9). Everything else is version 9's.
 //!
 //! The header's `operations` names the operation specification, `stock-1`, `shop-1` or (from
 //! version 2) `shop-2`, and its `initial` the starting state, read by the specification:
@@ -891,7 +898,7 @@ pub struct GroupSpec {
 /// version 4 `groups` holds every group, and `homes` is empty and `voters` 0 as well.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The format's version, 1 to 9.
+    /// The format's version, 1 to 10.
     pub version: u64,
     /// The operation specification: `stock-1`, `shop-1`, or a name the checker does not know.
     pub operations: String,
@@ -1827,7 +1834,7 @@ fn homes(j: &Json) -> R<Vec<HomeSpec>> {
     Ok(out)
 }
 
-/// The `groups` of versions 4 to 9: at least one, each with its `group`, its `voters` and its
+/// The `groups` of versions 4 to 10: at least one, each with its `group`, its `voters` and its
 /// `homes` as version 3 gives them, in the order of their IDs, no group twice and no home in two
 /// groups (a home is served by one group, §1.1.2).
 fn groups(j: &Json) -> R<Vec<GroupSpec>> {
@@ -1878,15 +1885,15 @@ fn header(j: &Json) -> R<Header> {
         return Err("the header's \"format\" is not \"tessera-history\"".into());
     }
     let version = uint(j, "version")?;
-    if !(1..=9).contains(&version) {
+    if !(1..=10).contains(&version) {
         return Err(format!(
-            "the header's \"version\" is {version}, not 1, 2, 3, 4, 5, 6, 7, 8 or 9"
+            "the header's \"version\" is {version}, not 1, 2, 3, 4, 5, 6, 7, 8, 9 or 10"
         ));
     }
     let p = field(j, "profile")?;
-    // Version 3 gives each home's in `homes`, and versions 4 to 9 each group's in `groups` (from
+    // Version 3 gives each home's in `homes`, and versions 4 to 10 each group's in `groups` (from
     // version 5 whatever the run's shape, one home in one group included), and none of them has
-    // these; versions 1 and 2 have no `homes`, and only versions 4 to 9 have `groups`.
+    // these; versions 1 and 2 have no `homes`, and only versions 4 to 10 have `groups`.
     if version >= 3 {
         let per = if version >= 4 {
             "of its \"groups\""
@@ -2341,7 +2348,7 @@ fn event(j: &Json, version: u64) -> R<(u64, Body)> {
         }
         "entry" => {
             let kind = string(j, "type")?;
-            // Versions 4 to 9: every entry names the group whose log holds it.
+            // Versions 4 to 10: every entry names the group whose log holds it.
             let group = match (j.get("group"), version >= 4) {
                 (_, true) => Some(uint(j, "group")?),
                 (None, false) => None,

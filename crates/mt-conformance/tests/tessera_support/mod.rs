@@ -6,7 +6,7 @@
 //! on what assumptions, and how to run it on a directory of histories.
 //!
 //! - [`json`]: a JSON reader of its own (ADR-007);
-//! - [`history`]: the format's JSON Lines, versions 1 to 9, into Rust values, malformed input an
+//! - [`history`]: the format's JSON Lines, versions 1 to 10, into Rust values, malformed input an
 //!   error naming the line; the operation specifications `stock-1`, `shop-1` and `shop-2`;
 //! - [`tce`]: edition 16's canonical encoding, for receipts and the digests of keys, bindings
 //!   (with their declared dependencies) and queries (R1, R2, R6, R7);
@@ -21,7 +21,9 @@
 //!   closure of a certified range of sessions (§1.5); in version 8 the compaction of a run of
 //!   sessions to a retired range, with its record of dispositions (§1.5); and in version 9 the
 //!   outbox lifecycle against the test journal and the test recipient (§6.4.1, §6.4.2, §6.4.5)
-//!   and the refusal `OutboxBacklogExceeded` (§2.4).
+//!   and the refusal `OutboxBacklogExceeded` (§2.4); in version 10 `stock-1`'s two sales in one
+//!   request, and a key whose association holds two items through the lifecycle (§6.4.1 L1595 to
+//!   L1597).
 
 #![allow(dead_code)]
 

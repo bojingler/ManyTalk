@@ -37,10 +37,9 @@
 //!   committed instruction leaves the outbox only by being resolved"; §1.5: "The item itself is
 //!   compacted only under §6.4.1"; §2.4 L1019). The format has no other record that removes an
 //!   item, so a discard can show itself only so;
-//! - a `register` of other than its key's complete association, the key's effect IDs in ordinal
-//!   order (§6.4.1 L1595, L1597; §7.6 L2650: "register the original complete association"), or of
-//!   a key no committed completion of the home holds; a call naming an effect ID of no item, or
-//!   of another home's;
+//! - a `register` of a key no committed completion of the home holds; a call naming an effect ID
+//!   of no item, or of another home's; and the registrations of a key, judged by what the journal
+//!   holds (below, 'One key, several items');
 //! - an attempt authorized for an effect that no registration that took effect holds, once the
 //!   effect is resolved, or numbered at or below an attempt the journal had already given or
 //!   shown ("one more than the effect's last"); for a recipient without idempotency, attempt n
@@ -61,10 +60,35 @@
 //!   and an instruction's `[homeId, revision, ordinal]` that is not its item's (L1619);
 //! - in a run whose profile dispatches nothing, any `outboxControl`, journal call or dispatch.
 //!
+//! **One key, several items** (version 10's `stock-1` `sellOneFor:andOneFor:`, the first
+//! operation whose key owns two items; §6.4.1 L1595 to L1597, §7.6 L2650 and L2651). Every rule
+//! above holds per item, each item by its own effect ID, so neither item's journal answers,
+//! changes or dispatches stand for the other's. What the key adds, from what the journal holds of
+//! it: the association of the first `register` of the key that took effect (answered
+//! `registered`, `lost` or `ambiguous` while the journal held none of the key):
+//!
+//! - the first association that takes effect is the key's complete association, every item of the
+//!   key, in ordinal order, and none of another key or of none (L1595: "durably register the
+//!   complete association"; held otherwise, it would quarantine the complete one, L1597);
+//! - a `register` of another association once the journal holds one is quarantined: answered
+//!   `registered`, it is a journal that "authorize[s] a second set" (L1597), and the items only it
+//!   names hold no registration that took effect, so no attempt of theirs may be authorized;
+//! - a `register` of the association the journal holds is idempotent ("Re-registration of the same
+//!   association is idempotent"), never `quarantined`, and `quarantined` answers only another
+//!   association under a registered key (the format's 'Events');
+//! - an `outboxControl` that registers an item of a key registers every item of the key, in that
+//!   one entry (the format: "The items of one key are registered together, in one entry").
+//!
+//! A `register` of another association that the journal quarantines, or that changed nothing
+//! (`unavailable`), is accepted: §7.6 L2651 has the gate attempt "to replace the binding or effect
+//! set of a journaled key", and the history writes such an attempt as a call, which the oracle
+//! cannot tell from a leader's error. The binding a registration carries is not in the event, so
+//! another binding under the same effect set is not judged.
+//!
 //! The refusal `OutboxBacklogExceeded` is judged by each home's oracle (`Oracle::outbox_refusal`)
 //! from what [`Backlog`] gathers of each group's log.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::super::history::{
     Body, Dispatch, Entry, Fault, History, ItemState, JournalAnswer, JournalCall, JournalState,
@@ -274,6 +298,10 @@ struct Lifecycle {
     items: HashMap<Oid, Item>,
     /// Each key's complete association at its home: its effect IDs in ordinal order.
     associations: HashMap<(u64, Key), Vec<Oid>>,
+    /// The association the journal holds for each key at its home (§6.4.1 L1597: "The journal is
+    /// keyed by the stable logical request key"): the effect IDs of the first `register` of the
+    /// key that took effect, and the `seq` of its answer.
+    held: HashMap<(u64, Key), (u64, Vec<Oid>)>,
     shown: HashMap<Oid, Shown>,
     at_home: HashMap<Oid, HomeItem>,
     v: Verdict,
@@ -319,6 +347,7 @@ pub(super) fn check(h: &History) -> Verdict {
         kind,
         items,
         associations,
+        held: HashMap::new(),
         shown: HashMap::new(),
         at_home: HashMap::new(),
         v: Verdict::default(),
@@ -345,6 +374,7 @@ pub(super) fn check(h: &History) -> Verdict {
                     for c in changes {
                         l.change(ev.seq, e, c);
                     }
+                    l.together(ev.seq, e, changes);
                 }
             }
             _ => {}
@@ -391,41 +421,7 @@ impl Lifecycle {
     /// recorded.
     fn journal(&mut self, seq: u64, home: Option<u64>, call: &JournalCall, answer: JournalAnswer) {
         if let JournalCall::Register { key, effect_ids } = call {
-            let home = home.unwrap_or_default();
-            match self.associations.get(&(home, key.clone())) {
-                None => {
-                    let msg = format!(
-                        "home {home}'s leader registers key {key}, of which no committed \
-                         completion with instructions is at the home: the order is home commit, \
-                         then durable registration of the complete association (§6.4.1 L1601)"
-                    );
-                    self.reject(Check::Journal, seq, msg);
-                }
-                Some(ids) if ids != effect_ids => {
-                    let msg = format!(
-                        "home {home}'s leader registers key {key} with {} effect ID(s) {}, where \
-                         its complete association is {} in ordinal order (§6.4.1 L1595, L1597: \
-                         the journal registers the complete association; §7.6 L2650)",
-                        effect_ids.len(),
-                        hexes(effect_ids),
-                        hexes(ids)
-                    );
-                    self.reject(Check::Journal, seq, msg);
-                }
-                Some(_) => {}
-            }
-            let took = match answer {
-                JournalAnswer::Registered => true,
-                JournalAnswer::Fault(f) => took_effect(f),
-                _ => false,
-            };
-            for id in effect_ids {
-                let s = self.shown.entry(*id).or_default();
-                s.registration |= took;
-                if answer == JournalAnswer::Registered {
-                    s.registered.push((seq, home, key.clone()));
-                }
-            }
+            self.register(seq, home.unwrap_or_default(), key, effect_ids, answer);
             return;
         }
         let id = call
@@ -563,6 +559,171 @@ impl Lifecycle {
         }
         for msg in wrong {
             self.reject(Check::Journal, seq, msg);
+        }
+    }
+
+    /// A `register` of `key` at `home` naming `named` (the module's 'One key, several items'):
+    /// judged against the key's complete association and what the journal holds of the key, then
+    /// recorded.
+    fn register(&mut self, seq: u64, home: u64, key: &Key, named: &[Oid], answer: JournalAnswer) {
+        let complete = self.associations.get(&(home, key.clone())).cloned();
+        if complete.is_none() {
+            let msg = format!(
+                "home {home}'s leader registers key {key}, of which no committed completion with \
+                 instructions is at the home: the order is home commit, then durable registration \
+                 of the complete association (§6.4.1 L1601)"
+            );
+            self.reject(Check::Journal, seq, msg);
+        }
+        let took = match answer {
+            JournalAnswer::Registered => true,
+            JournalAnswer::Fault(f) => took_effect(f),
+            _ => false,
+        };
+        let said = match answer {
+            JournalAnswer::Fault(Fault::Lost) => "its answer lost",
+            JournalAnswer::Fault(_) => "its answer ambiguous",
+            _ => "answered registered",
+        };
+        let held = self.held.get(&(home, key.clone())).cloned();
+        let mut wrong = Vec::new();
+        match &held {
+            None if took => {
+                if let Some(ids) = complete.as_deref()
+                    && ids != named
+                {
+                    wrong.push(format!(
+                        "home {home}'s leader registers key {key} with effect ID(s) {}, and the \
+                         registration takes effect ({said}) as the association the journal holds \
+                         of the key, where its complete association is {} in ordinal order: {}. \
+                         The journal must register the complete association before dispatch \
+                         (§6.4.1 L1595); holding another, it quarantines the complete one (L1597; \
+                         §7.6 L2650: \"register the original complete association\")",
+                        hexes(named),
+                        hexes(ids),
+                        self.mismatch(home, key, ids, named)
+                    ));
+                }
+                self.held.insert((home, key.clone()), (seq, named.to_vec()));
+            }
+            None if answer == JournalAnswer::Quarantined => wrong.push(format!(
+                "the journal answers quarantined to a register of key {key} at home {home} while \
+                 it holds no association of the key: quarantine is for another association under \
+                 a registered key (the format's 'Events'; §6.4.1 L1597)"
+            )),
+            None => {}
+            Some((at, first))
+                if first.as_slice() == named && answer == JournalAnswer::Quarantined =>
+            {
+                wrong.push(format!(
+                    "the journal answers quarantined to a register of key {key} at home {home} \
+                     naming {}, the association it holds since seq {at}: \"Re-registration of \
+                     the same association is idempotent\" (§6.4.1 L1597)",
+                    hexes(named)
+                ));
+            }
+            Some((at, first))
+                if first.as_slice() != named && answer == JournalAnswer::Registered =>
+            {
+                wrong.push(format!(
+                    "the journal answers registered to a register of key {key} at home {home} \
+                     naming {}, where it holds the association {} since seq {at}: \"A \
+                     different binding or effect set for that key is quarantined; it cannot \
+                     authorize a second set\" (§6.4.1 L1597; §7.6 L2651)",
+                    hexes(named),
+                    hexes(first)
+                ));
+            }
+            // The same association again, answered registered or a fault, is idempotent; another
+            // one answered quarantined or a fault is quarantined (L1597).
+            Some(_) => {}
+        }
+        // A registration takes effect for the effect IDs it names only as the association the
+        // journal holds: the first that took effect, or the same again. Another association is
+        // quarantined, whatever its answer, and authorizes none of them.
+        let registers = took
+            && held
+                .as_ref()
+                .is_none_or(|(_, first)| first.as_slice() == named);
+        for id in named {
+            let s = self.shown.entry(*id).or_default();
+            s.registration |= registers;
+            if answer == JournalAnswer::Registered {
+                s.registered.push((seq, home, key.clone()));
+            }
+        }
+        for msg in wrong {
+            self.reject(Check::Journal, seq, msg);
+        }
+    }
+
+    /// How `named` differs from `complete`, the complete association of `key` at `home`: the
+    /// items it leaves out, those of another key or of none, and an order other than the
+    /// ordinals'.
+    fn mismatch(&self, home: u64, key: &Key, complete: &[Oid], named: &[Oid]) -> String {
+        let mut parts = Vec::new();
+        let left: Vec<Oid> = complete
+            .iter()
+            .filter(|id| !named.contains(id))
+            .copied()
+            .collect();
+        if !left.is_empty() {
+            parts.push(format!("it leaves out {}", hexes(&left)));
+        }
+        for id in named.iter().filter(|id| !complete.contains(id)) {
+            parts.push(match self.items.get(id) {
+                Some(item) if item.home == home && item.key != *key => {
+                    format!("{id} is an item of key {}", item.key)
+                }
+                Some(item) if item.home != home => format!("{id} is an item of home {}", item.home),
+                _ => format!("{id} is no item"),
+            });
+        }
+        let mut seen = HashSet::new();
+        if named.iter().any(|id| !seen.insert(*id)) {
+            parts.push("it names an effect ID twice".to_string());
+        }
+        if parts.is_empty() {
+            parts.push("its effect IDs are not in ordinal order".to_string());
+        }
+        parts.join("; ")
+    }
+
+    /// An `outboxControl` seen committed at `seq`: every key with an item that it registers has
+    /// all its items registered in it (the format, version 9: "The items of one key are
+    /// registered together, in one entry"; §6.4.1 L1595, the complete association).
+    fn together(&mut self, seq: u64, e: &Entry, changes: &[OutboxChange]) {
+        let registered: HashSet<Oid> = changes
+            .iter()
+            .filter(|c| c.state == ItemState::Registered)
+            .map(|c| c.effect_id)
+            .collect();
+        let mut keys: Vec<Key> = Vec::new();
+        for c in changes.iter().filter(|c| c.state == ItemState::Registered) {
+            if let Some(item) = self.items.get(&c.effect_id)
+                && item.home == e.home
+                && !keys.contains(&item.key)
+            {
+                keys.push(item.key.clone());
+            }
+        }
+        for key in keys {
+            let Some(all) = self.associations.get(&(e.home, key.clone())) else {
+                continue;
+            };
+            let (with, left): (Vec<Oid>, Vec<Oid>) =
+                all.iter().copied().partition(|id| registered.contains(id));
+            if !left.is_empty() {
+                let msg = format!(
+                    "home {}'s outboxControl registers {} of key {key} without {}: the items of \
+                     one key are registered together, in one entry (the format, version 9), as \
+                     the journal registers the key's complete association (§6.4.1 L1595)",
+                    e.home,
+                    hexes(&with),
+                    hexes(&left)
+                );
+                self.reject(Check::Outbox, seq, msg);
+            }
         }
     }
 

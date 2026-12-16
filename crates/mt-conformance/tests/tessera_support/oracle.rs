@@ -132,6 +132,13 @@
 //! was held ([`Oracle::outbox_refusal`]). An `outboxControl` takes the home's slot of serialized
 //! admission.
 //!
+//! **What version 10 adds** (TM6's slice 6j; TESSERA v1.6 §6.4.1 L1595 to L1597, §7.6 L2650):
+//! `stock-1`'s `sellOneFor: a andOneFor: b`, two sales in one request ([`TWO_SALES`]), whose
+//! committed completion enqueues two instructions, ordinals 1 and 2, so that one key's
+//! association holds two items. Their lifecycle is judged per item as version 9's; what a key of
+//! several items adds — its complete association registered first, another one quarantined, and
+//! its items registered together in one entry — is [`outbox`]'s.
+//!
 //! **Stale reads** (§2.3) stand outside every order: each answer is checked against the state at
 //! the revision it names, which the committed log holds, in the home's timeline and the run's one
 //! recovery lineage, no lower than a minimum position given and in its lineage and timeline. A
@@ -181,15 +188,19 @@ pub enum Check {
     /// UnresolvedDelivery left only by reconciliation, L1615), names a compacted item again, or
     /// compacts one that is not resolved (no discard, L1780); a change that comes before the
     /// journal's answer that allows it (registered, authorized with its attempt, resolved,
-    /// acknowledged, or a reconciliation); and the journal's or the recipient's events in a run
-    /// whose profile dispatches nothing.
+    /// acknowledged, or a reconciliation); an `outboxControl` that registers some items of a key
+    /// and not the others (the format: "The items of one key are registered together, in one
+    /// entry"); and the journal's or the recipient's events in a run whose profile dispatches
+    /// nothing.
     Outbox,
     /// Version 9 ([`outbox`]; §6.4.1, §6.4.2): a call to the test journal that the
-    /// specification forbids, or an answer of the journal that its contract forbids: a
-    /// registration of other than its key's complete association; an attempt authorized for an
-    /// effect not registered, once it is resolved, under a number not above the effect's last,
-    /// or, for a recipient without idempotency, beyond the one attempt that each reconciliation
-    /// allows (L1631: "durably authorize at most one outbound attempt").
+    /// specification forbids, or an answer of the journal that its contract forbids: a first
+    /// registration of a key that takes effect with other than its complete association (L1595);
+    /// another association answered `registered` where the journal holds one, and the same
+    /// association, or one of a key it holds none of, answered `quarantined` (L1597); an attempt
+    /// authorized for an effect not registered, once it is resolved, under a number not above the
+    /// effect's last, or, for a recipient without idempotency, beyond the one attempt that each
+    /// reconciliation allows (L1631: "durably authorize at most one outbound attempt").
     Journal,
     /// Version 9 ([`outbox`]; §6.4.1 L1619, §6.4.2, §7.6 L2649): a dispatch to the test
     /// recipient that is not under the effect's latest authorization still open, a second order
@@ -1261,16 +1272,21 @@ struct Completed<'a> {
 
 /// The `stock-1` requests that read the count in every outcome: a sale (the block form one too,
 /// the format's reading) and a replenishment, from version 9 also one that reorders below a
-/// threshold.
+/// threshold, and from version 10 two sales in one request.
 const STOCK_READS: &[&str] = &[
     "replenish:",
     "sellOneFor:",
     "<block>",
     "replenish:reorderingBelow:",
+    "sellOneFor:andOneFor:",
 ];
 
 /// Version 9's `stock-1` request `replenish: n reorderingBelow: t` (the format; §7.3 L2483).
 const REORDERING: &str = "replenish:reorderingBelow:";
+
+/// Version 10's `stock-1` request `sellOneFor: a andOneFor: b`, two sales in one request (the
+/// format; TM6's slice 6j, §7.6 L2650: "two effects in one request").
+const TWO_SALES: &str = "sellOneFor:andOneFor:";
 
 /// The `shop-1` and `shop-2` requests that read the items in every outcome.
 const SHOP_READS: &[&str] = &["stock:count:", "ship:of:"];
@@ -3910,16 +3926,18 @@ impl<'h> Oracle<'h> {
 
     /// Whether the request enqueues an instruction where its evaluation reads `state`: `Some` as
     /// the operation specification says it (a `stock-1` sale, the block form among them, while
-    /// the count is 1 or more, and version 9's `replenish: n reorderingBelow: t` while the count
-    /// plus `n` is below `t`; a `shop-1` or `shop-2` shipment of `n` of a label held `n` times or
-    /// more; every other request never), `None` where the oracle cannot say (such a request sent
-    /// to an object other than the root, or with other arguments).
+    /// the count is 1 or more, version 9's `replenish: n reorderingBelow: t` while the count plus
+    /// `n` is below `t`, and version 10's two sales in one request while the count is 2 or more;
+    /// a `shop-1` or `shop-2` shipment of `n` of a label held `n` times or more; every other
+    /// request never), `None` where the oracle cannot say (such a request sent to an object other
+    /// than the root, or with other arguments).
     fn may_enqueue(&self, b: &Binding, state: &State) -> Option<bool> {
         let selector = b.selector.as_str();
         let effectful = match self.h.header.operations.as_str() {
             "stock-1" => {
                 matches!(selector, "sellOneFor:" | "<block>")
                     || (selector == REORDERING && self.h.header.version >= 9)
+                    || (selector == TWO_SALES && self.h.header.version >= 10)
             }
             "shop-1" | "shop-2" => selector == "ship:of:",
             _ => return None,
@@ -3933,6 +3951,7 @@ impl<'h> Oracle<'h> {
         match (state, b.args.as_slice()) {
             (State::Stock(count), [_]) if selector == "sellOneFor:" => Some(*count >= 1),
             (State::Stock(count), [.., _]) if selector == "<block>" => Some(*count >= 1),
+            (State::Stock(count), [_, _]) if selector == TWO_SALES => Some(*count >= 2),
             (State::Stock(count), [Value::Int(n), Value::Int(t)])
                 if selector == REORDERING && *n >= 0 =>
             {
@@ -4069,7 +4088,10 @@ impl<'h> Oracle<'h> {
     /// `stock-1` for a keyed request, with the count `count`, in a history of `version`: from
     /// version 9 also `replenish: n reorderingBelow: t`, which adds `n` and then, only while the
     /// count is below `t`, enqueues `[#shipOrder, 'reorder']` (the format; §7.3 L2483, "a mutation
-    /// whose turn enqueues an effect only on a condition that it finds false").
+    /// whose turn enqueues an effect only on a condition that it finds false"); from version 10
+    /// also `sellOneFor: a andOneFor: b`, sold out below a count of 2 with `sellOneFor:`'s failure
+    /// and nothing changed, otherwise the count less 2 and `[#shipOrder, a]` and `[#shipOrder, b]`
+    /// enqueued in that order, ordinals 1 and 2 (the format; §7.6 L2650).
     fn stock_request(b: &Binding, count: i128, version: u64) -> RequestOutcome {
         let sale = |order: &Value| {
             if count < 1 {
@@ -4100,6 +4122,25 @@ impl<'h> Oracle<'h> {
             ),
             ("sellOneFor:", [order]) => sale(order),
             ("<block>", [.., order]) => sale(order),
+            (TWO_SALES, [a, b]) if version >= 10 => {
+                if count < 2 {
+                    RequestOutcome::Outcome(
+                        Outcome::Rejected {
+                            reason: 1,
+                            detail: sold_out(),
+                        },
+                        State::Stock(count),
+                    )
+                } else {
+                    RequestOutcome::Outcome(
+                        Outcome::Committed {
+                            result: Value::Int(count - 2),
+                            effects: vec![ship(a), ship(b)],
+                        },
+                        State::Stock(count - 2),
+                    )
+                }
+            }
             (REORDERING, [Value::Int(n), Value::Int(t)]) if version >= 9 && *n >= 0 => {
                 let after = count + n;
                 let effects = if after < *t {
@@ -4298,12 +4339,19 @@ impl<'h> Oracle<'h> {
         }
     }
 
-    /// `stock-1` for a strict query, with the count `count`, in a history of `version`.
+    /// `stock-1` for a strict query, with the count `count`, in a history of `version`. A sale
+    /// sent as a query fails as its request is rejected, sold out, and otherwise would store
+    /// (§2.3); so do version 10's two sales in one request, below a count of 2.
     fn stock_query(q: &Query, count: i128, version: u64) -> QueryOutcome {
         match (q.selector.as_str(), q.args.as_slice()) {
             ("count", []) => QueryOutcome::Read(Value::Int(count)),
             ("replenish:", [_]) => QueryOutcome::MutationRequiresRequest,
             (REORDERING, [_, _]) if version >= 9 => QueryOutcome::MutationRequiresRequest,
+            (TWO_SALES, [_, _]) if version >= 10 && count < 2 => QueryOutcome::Fails {
+                reason: 1,
+                detail: sold_out(),
+            },
+            (TWO_SALES, [_, _]) if version >= 10 => QueryOutcome::MutationRequiresRequest,
             ("sellOneFor:", [_]) if count < 1 => QueryOutcome::Fails {
                 reason: 1,
                 detail: sold_out(),
