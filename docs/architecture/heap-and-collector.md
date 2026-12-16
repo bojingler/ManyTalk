@@ -50,6 +50,15 @@ body is behind features no shipped build enables (the census's store hook, and `
 the test in `scripts/check.sh` that no store bypasses it), so the shipped machine code is the same
 as without it.
 
+**A stand-in's header** (branch TESSERA; ADR-T01 D.1, the decision T10; ADR-001's amendment).
+`SharedHeap::seal_stand_in`, the `standInNew` primitive's last step, sets H0's `REMOTE` on a fresh
+identity byte object of the stand-in's size and writes its H1 with the OID's hash and tag 1,
+before any other worker reaches it; `SharedHeap::is_remote` reads the bit. Nothing clears it: a
+copy keeps H0 but for the GC bits, a sliding compaction moves the words as they are, and the image
+saves and restores them. The heap verifier checks after every collection that the bit marks a
+stand-in's shape alone, as the loader does
+([part 7](syntax-sources-image.md#packages-declarations-and-the-image-format)).
+
 ## Collection rounds
 
 An allocation that finds the space above the threshold leads a round of the safepoint handshake

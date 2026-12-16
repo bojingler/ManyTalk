@@ -84,6 +84,22 @@ index moves.
 `Random` (xoshiro128**, SmallInteger arithmetic only) binds `entropyBytes` itself;
 `schedulerSeed` answers a LargeInteger past the SmallIntegers.
 
+**The third root** (branch TESSERA; ADR-T01 B.1, D.1–D.5, D.11; the decisions T10 and T53 to
+T57). `Kernel-Objects` adds `RemoteObject`, a third root under `Object`, which the boot planner
+admits (`mt_boot::plan`, F.7), and `RemoteStandIn`, the stand-ins' protocol; `basicNew` refuses
+both and `isAbstract` answers true for both. `Object` itself stays refused as a superclass, by
+the planner, `classDefine` and the classifier alike, which name the three roots. A resident of a
+`RemoteObject` subclass is an identity object of its home's region; outside its home it is a
+stand-in ([part 2](object-header.md#formats)), made by `standInNew` alone
+(`RemoteStandIn class >> for:oid:timeline:`) and read by `standInOid` and `standInTimeline`. A
+message the protocol does not define goes to the class side's `remoteForward:arguments:to:`, and a
+copy to its `remoteCopyOf:mode:in:`; by default both signal `RemoteRouteMissing`, and TESSERA's
+packages route them to the home. Every deep copy walks with `RemoteDeepCopies`, a `DeepCopies`
+that defers the stand-ins it meets until its walk is complete and then asks each one's route once.
+TESSERA's route copies in a deeply immutable remote object and refuses a mutable one with
+`DeepCopyRefused`, which `deepCopyIfRefused:` answers with its block. `level1Copy` keeps the
+stand-ins (`RemoteLevel1Copies`). A graph without stand-ins is copied as before.
+
 ## The primitive table and the versions
 
 - **Versions.** `manytalk version` prints the image format, bytecode and runtime layout versions
@@ -102,6 +118,39 @@ index moves.
 - **Notifications and tool operations.** `SystemChange` has the six kinds of C.7, and
   `ToolSession` the eighteen operation names of D.1, D.3, D.5 and D.7 (`diag.workers` and
   `lifecycle.actors` cut, D37).
+
+**The branch TESSERA's rows** (ADR-T01 F; `corpus/PRIMITIVES.md`,
+`corpus/Web-Server/PRIMITIVES.md`). Beside the stand-in's three (above) and the transactions' seven
+([part 6](transactions.md#the-attempt-record-and-its-vocabulary)), the kernel table gains:
+
+- **A Float's bytes** (H9; E.2, the branch's decision T12): `floatIeeeBytes` and
+  `floatFromIeeeBytes`, `Float >> ieeeBytes` and `Float class >> fromIeeeBytes:`, eight IEEE 754
+  bytes most significant first over `mt_values::float_ieee_bytes`, every NaN the canonical one.
+- **SHA-384** (H6): `sha384Digest`, `Sha384 class >> digest:` and `hexDigest:` in `Kernel-Text`,
+  FIPS 180-4 written with `std` alone (`primitives::sha384`).
+- **Bulk byte copies** (H11): `byteBufferReplaceFrom`, behind `ByteBuffer >>
+  replaceFrom:to:with:startingAt:`, a managed write through the mode
+  ([part 3](ownership-and-authority.md#attempt-modes)) that stores what the inherited loop stores,
+  overlapping ranges of one buffer included; and the pure `byteArrayCopyFrom`, behind
+  `ByteArray >> copyFrom:to:`. Any other input runs the inherited method.
+- **Clean blocks** (H10; T18): `blockCleanRefusal`, `blockCleanParts` and
+  `methodCleanBlockAtCopying`. A closure is clean when its code and every block nested in it refer
+  to no `self`, `super`, instance or class-side variable or `thisContext`, capture no outer `var`
+  cell and make no non-local return. `BlockClosure >> cleanParts` answers
+  `{ homeMethod. blockIndex. copiedValues }`, the index counted depth first in literal order, and
+  `CompiledMethod >> cleanBlockAt:copying:` makes an equal closure from them
+  ([part 7](syntax-sources-image.md#capture-and-authority-plans)); a refusal signals
+  `CleanBlockError`.
+
+The digest and the copies run whole in the one step of their send, unpolled: an entry of 1 MiB,
+the largest a turn hands them, takes milliseconds. The four pure rows and `byteBufferReplaceFrom`
+join the kernel table's third column, so Level 0's speculative attempts run them; the
+stand-in's and the clean blocks' rows are guards there. The host rows `netConnect`,
+`clockContinuousMicros` and the data directory's seven join `Web-Server`'s
+([part 4](processes-and-scheduler.md#system-services-and-the-web-listener-as-actors)).
+`CleanBlockError`, `DeepCopyRefused` and `RemoteRouteMissing` have typed escape schemas, so each
+crosses a transaction's boundary as itself. Runtime layout version 11 is the stand-in's; the image
+format and bytecode versions stay 1 and 2.
 
 ## Defining classes at run time
 

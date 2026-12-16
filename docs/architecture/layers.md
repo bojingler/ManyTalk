@@ -26,7 +26,8 @@ mt-ledger         admission records (children, endpoints, actors; lease and scop
                   from M4.0), minimal failure representation, settlement walkers
 mt-values         descriptors, equality domains, completion, semantic =/hash,
                   == as representation identity, the numeric domain's total order
-                  (integers, fractions, scaled decimals, floats; §1.8.4)
+                  (integers, fractions, scaled decimals, floats; §1.8.4); on the branch
+                  TESSERA a Float's eight IEEE 754 bytes (ADR-T01 E.2, F row H9)
 mt-heap           shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake,
                   IdTable, image I/O; the parallel copy and its copy threads, the heap rule,
                   the count-up (ADR-032); the tag census; the weak policy, the ephemeron
@@ -55,6 +56,20 @@ Above the crates, the image carries the kernel written in ManyTalk, built from `
 the one writer of code modification (parts [7](syntax-sources-image.md) and
 [10](web-tools-and-mcp.md)), and the web tools with their server
 ([part 10](web-tools-and-mcp.md)).
+
+**The command's grants on the branch TESSERA** (ADR-T01 F rows H5 and H12; the branch's decisions
+T28, T32 and T48). `manytalk run` takes four options for a node that serves until it is stopped.
+`--no-step-limit` runs the evaluation without the step budget (`Session::run_own_unbounded`) until
+it answers, fails, deadlocks or a signal's default action stops the process, and keeps no copy of
+its Transcript. `--project … --build-dir <dir>` builds the project's image into `<dir>`
+([part 7](syntax-sources-image.md#packages-declarations-and-the-image-format)).
+`--connect <port>`, repeatable, grants `netConnect` a loopback port besides those of the image's
+own open listeners (`HostSettings::connect_ports`). `--data-dir <dir>` grants one data directory,
+made when it is missing, its canonical path fixed before anything runs (`HostSettings::data_root`)
+and locked for the process, so that a second process over it is refused. `manytalk test` grants
+each run, and each child under `--jobs`, a scratch data directory of its own, removed at its end.
+No other command grants a port beyond its listeners' or a data directory; the services behind the
+grants are [part 4](processes-and-scheduler.md#system-services-and-the-web-listener-as-actors)'s.
 
 ## The JIT
 
@@ -100,6 +115,15 @@ the invariants of ADR-036 B:
 4. A return pops its frame and jumps to its caller's continuation, which the worker finds in its
    own table by the send site the caller's record names.
 
+**A send to a stand-in** (branch TESSERA; ADR-T01 D.2, the decision T10; ADR-036's amendment of
+2026-12-03). `send_prelude` reads a receiver's H0 once, for its class index and its `REMOTE` bit. A
+stand-in's selector is looked up in `RemoteStandIn`'s own method dictionary, and a miss is sent to
+the stand-in's class as `remoteForward:arguments:to:` (`Interpreter::remote_forward`), in the
+interpreter's send and the JIT's helper alike; a speculative attempt drops instead. `REMOTE` is
+`Header0::SEND_PRELUDE_MASK`, so every compiled cache hit tests the receiver's H0 against it and a
+fill records no stand-in: no inline cache serves one. On `main` the mask is 0 and the test is not
+emitted ([part 2](object-header.md#formats) describes the stand-in).
+
 The process's two stacks are `mt_core::Stack`s with `#[repr(C)]` headers, and the frame record is
 `#[repr(C)]` with a code field (ADR-003's amendments), for every build.
 
@@ -120,6 +144,16 @@ Code inside a transaction's attempt is compiled too (D.3; WS-J3b1 on arm64, WS-J
   the interpreter's store, undo entry included.
 - **Both architectures** use the same templates; x86-64's compares `rax` with the context's words
   where arm64 loads them into registers.
+- **Step limits and recorded reads** (branch TESSERA; ADR-019 B.12 and C.12 as amended for
+  ADR-T01 F rows H3 and H14). `run_for` reads the least live step limit of an attempt before each
+  dispatch — one load and one compare without one — and hands the attempt's mode at most the
+  steps left under it, keeping the rest of the quantum (`run_metered`); compiled code given that
+  budget ends at its first poll past it. Every change that can lower the limit, a handler search
+  that ends a pause among them (`mt_interp::unwind`), answers `Step::ModeSwitch`, so that the
+  dispatch reads it again. An attempt that records its owned reads runs interpreted:
+  `run_in_attempt` enters no compiled code while the record is on, since compiled code loads owned
+  slots inline, past the mode's hook
+  ([part 6](transactions.md#private-storage-and-the-attempts-chunks)).
 
 ### The quantum
 
@@ -185,8 +219,8 @@ it did.
 ### Foreign calls
 
 Windows' foreign calls live in one crate, `mt-platform`, behind five safe
-wrappers, so that `mt-net`, `mt-heap`, `mt-sched` and the CLI hold no Windows `unsafe` (ADR-007,
-D52):
+wrappers (six on the branch TESSERA, with the continuous clock's below), so that `mt-net`,
+`mt-heap`, `mt-sched` and the CLI hold no Windows `unsafe` (ADR-007, D52):
 
 | Wrapper for | Windows call |
 |---|---|
@@ -195,6 +229,17 @@ D52):
 | a socket's readability | `WSAPoll` |
 | a reservation of address space | `VirtualAlloc`, `VirtualFree` |
 | a high-resolution timer | `HighResolutionTimer`, a waitable timer and an event (ADR-026 B.4) |
+| the continuous clock (branch TESSERA) | `QueryInterruptTime`, from an api set |
+
+**The continuous clock** (branch TESSERA; ADR-T01 F row H13, the branch's decisions T43 and T46;
+ADR-007's amendment of 2026-12-03). `mt_platform::continuous_micros` answers microseconds since the
+machine's boot on a clock that keeps counting while it sleeps, a lease holder's timer, which
+`Instant` is not on macOS or Linux: `clock_gettime` with `CLOCK_MONOTONIC` on macOS, with
+`CLOCK_BOOTTIME` on 64-bit Linux, and `QueryInterruptTime` on Windows, linked from the api set
+`api-ms-win-core-realtime-l1-1-1` because Windows 11's `kernel32` does not export it. Elsewhere,
+and where the call fails, it answers `None`, and the primitive fails, so no lease rests on a clock
+that is not there. `mt-net` reads it for `clockContinuousMicros`, never answering below a reading
+the process answered before, and so depends on `mt-platform` on every platform.
 
 ### The Windows arms
 
@@ -238,5 +283,6 @@ atomics the macOS suites run (ADR-024 A.4, D.4).
 
 `mt-platform` serves macOS and Linux too (D94; ADR-032 D.8; WS-R1P.4): the
 machine's memory for the heap's ceiling, its cores by L3 slice for the copy threads' count-up,
-the copy threads' placement and the pages a heap gives back. Each foreign function sits behind a
-safe wrapper with its `std`-only fallback (ADR-007's note of 2026-11-12).
+the copy threads' placement and the pages a heap gives back, and on the branch TESSERA the
+continuous clock ([above](#foreign-calls)). Each foreign function sits behind a safe wrapper with
+its `std`-only fallback (ADR-007's note of 2026-11-12).

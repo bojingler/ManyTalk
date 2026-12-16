@@ -177,6 +177,12 @@ Suspending authority through retained aliases (§4.15.6) uses a **quiescence han
 The same handshake serves transfer acceptance, registration, sealing and GC. Boundary validation
 (§7) runs under the acceptance lock and the handshake, so mutation cannot invalidate it.
 
+**Stand-ins at a boundary** (branch TESSERA; ADR-T01 D.1, the decision T10). The boundary engine
+(`mt_authority::boundary`) reads a reference's H0 once: a stand-in, an object with `REMOTE`
+([part 2](object-header.md#formats)), passes for every recipient and stops the walk, before the
+class rules and whatever its class, as a protocol object such as an `ActorReference` does. Its
+body is an OID and a timeline, immutable bytes that grant nothing.
+
 ## Transaction-local grants
 
 Inside a transaction (M6; ADR-020 H.2, H.5, H.7, I; WS-A10.2), a plan admitted inside an attempt
@@ -240,3 +246,17 @@ instantiation — is compiled once per mode.
 - **The chain's mode** (`Mode::CHAIN`) is the one `run_level0` dispatches to. Its access is the
   transactions' `AttemptAccess` over the chain's record: an owned store logged and a shared one
   buffered ([part 8](level0.md)).
+- **Owned reads** (branch TESSERA; ADR-T01 F row H14; ADR-019 C.12 as amended). Before the load
+  of every read its dispatch admits as owned — `read_slot`, `read_byte`, `read_word`,
+  `read_bytes`, and a whole-object read `resolve_object_in` admits on either path — the barrier
+  tells the mode, `AccessMode::read_owned` with the object's tag, and a refusal is the read's
+  fault. `Plain`'s hook is the trait's empty default, inlined away, and so is the speculative
+  mode's; an attempt's mode records the object while its code has asked for its owned reads
+  ([part 6](transactions.md#private-storage-and-the-attempts-chunks)). A primitive that reads an
+  object it authorized a write of says so (`read_owned_trusted`).
+- **Bulk owned writes** (branch TESSERA; ADR-T01 F row H11; ADR-019 C.2).
+  `write_owned_bytes_trusted` writes a range of a byte object's bytes for `byteBufferReplaceFrom`:
+  it tells the mode of every 64-bit unit the range touches before the first store, so that a unit
+  the mode refuses leaves the object as it was and an attempt logs each unit of an object older
+  than it once, the entry a byte store makes; then it writes each unit by one read-modify-write of
+  its word.

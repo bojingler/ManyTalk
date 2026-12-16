@@ -79,6 +79,12 @@ from M4 `fork:under:` and the parallel collection operations. The corpus passes 
   (`safe_callable.ENVIRONMENT`), read-only and of no process, which every invocation shares,
   across processes and workers, allocating nothing: the verifier's manifest rule guarantees no
   code stores into it, and no reflection reaches it (§6.8.2, §6.9.7).
+- **Clean blocks** (branch TESSERA; ADR-T01 F row H10, the branch's decision T18; ADR-005's
+  amendment). A clean closure's captured values are read with the capture engine's own readers
+  (`capture::manifest_entries`, `captured_value`), in its manifest's order of immutable bindings,
+  and a closure rebuilt from them in another process or actor gets one synthetic `Context` per
+  scope level, as a safe callable's activation builds its environment. Neither compiler records
+  anything new ([part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions)).
 
 ## Sealed class-side state
 
@@ -195,7 +201,8 @@ Beside the manager, `Kernel-Shared` holds the facilities of D19's forms (ADR-021
   values — name, requirements, the two policies, the comment — lowered from the manifests and
   sealed with `SystemDictionary`'s class side. `compilerCompile` compiles under the class's
   package's temporaries policy from them.
-- **The boot planner's refusals.** It refuses a third direct subclass of `Object`
+- **The boot planner's refusals.** It refuses a third direct subclass of `Object` — on the branch
+  TESSERA a fourth, `RemoteObject` being the third root (ADR-T01 B.1, the decision T10) —
   (`BootErrorKind::Branch`, F.7) and a second class without a superclass (WS-K10).
 - **Declarations** (value classes, escape schemas) are data in the Tonel class header, loaded
   through privileged primitives.
@@ -207,6 +214,14 @@ The image format carries:
   state, value descriptors, equality domains, escape-schema descriptors, code-modification epoch;
 - the heap;
 - the symbol table.
+
+On the branch TESSERA (runtime layout version 11; ADR-005's notes, ADR-T01 D.1) the loader also
+refuses H0's `REMOTE` on any object that is not a stand-in — an identity byte object of 24 bytes,
+not completed, of tag 1 —, as it refuses a mark its object does not support
+([part 2](object-header.md#formats)). Under `manytalk run --project … --build-dir <dir>` a
+project's image is built into `<dir>/<name>.mtimage` (`ResolvedProject::image_in`; ADR-T01 F row
+H12, the branch's decision T28) instead of the project's `build/`, so that processes started
+together on one project each build and load their own.
 
 ## The one writer
 
@@ -294,6 +309,10 @@ The back end mirrors `mt_compiler` and `mt_bytecode::verifier`:
   variables with their declaring classes; Smalltalk's globals; the primitive table's effects. It
   reads every class-side name's form from its declaring class's declarations record
   (`Class >> classSideDeclarations`, an immutable read of the metaclass's `{ name. form }` pairs).
+  Its receiver kind is `mt_compiler::boundaries`' (`ReceiverKind::of_chain`): on the branch
+  TESSERA a method below the third root `RemoteObject` has an owned receiver, a resident of its
+  home's region, and one below `RemoteStandIn` a shareable one, a stand-in, which crosses every
+  boundary as an `ActorReference` does (ADR-T01 B.1, D.1).
 - **`BindingRules`** decides ADR-012 §2's verdicts under `#immutable` and `#classic`.
 - **`CodeGenerator`** (with `CodeScope` and `ManifestBuilder`) emits bytecode version 2 exactly as
   `mt_compiler::codegen` does: the special selectors, the inlined control forms (the `ifNil:`

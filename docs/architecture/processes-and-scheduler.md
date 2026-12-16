@@ -32,6 +32,15 @@ continuation with that process's authority.
 checks and safepoint polls when `mask_depth == 0`. Only the runtime masks, during continuation
 establishment, publication, authority return and settlement.
 
+**Step limits** (branch TESSERA; ADR-T01 F row H3; ADR-019 B.12 as amended, the branch's decision
+T47). `Process.steps`, the count a quantum spends, also bounds a transaction's attempt.
+`Process::step_limit` answers the least limit of the attempt record's live meters that count —
+one load and one compare without a meter —, dropping those whose activations are gone;
+`has_live_meter` asks for one, paused or not. A handler search that moves below the activation of
+a pause ends it there (`Process::end_pauses_above`), as an unwinding through it would, so that
+nothing outside the pause runs uncounted. The meters and pauses are the record's
+([part 6](transactions.md#conflicts-and-retry)).
+
 ## The scheduler
 
 The scheduler runs N workers (default cores − 1) over per-worker deques and a global injection
@@ -136,6 +145,10 @@ The admission ledger (§27.6) holds slabs of `ChildRecord` (in sixteen shards), 
   reserved records; settlement walks their intrusive links without allocating.
 - **Fault injection.** Every allocation carries an `AllocationClass` (Application, Admission,
   Settlement, Reporting).
+- **Reasons.** The minimal failure's reason codes (§27.6.4, a minimum) are `mt_ledger::Reason`'s
+  seven, `VmFault` the runtime's own; on the branch TESSERA an eighth, `StepLimit` (7), is the
+  failure a transaction's attempt is delivered when its step limit is reached (ADR-019 B.12 and
+  L.7 as amended for ADR-T01 H3).
 
 ## Futures, tasks and transfers
 
@@ -306,6 +319,22 @@ save, class definition, header change and new version, and a package's `package.
 definition (WS-E8.2). It writes through `mt-net`'s `fileWrite`, which the host confines to the
 package directories' Tonel files (`mt_net::sources`; ADR-021 D.6). A removal is a warning naming
 what to delete by hand.
+
+**Outgoing connections and the data directory** (branch TESSERA; ADR-T01 F rows H4 and H5;
+ADR-008's and ADR-021's amendments; the branch's decisions T32 and T48). Two more of the host's
+grants ([part 1](layers.md#the-crates)) reach `mt-net`'s blocking-service pool beside `fileRead`
+and `fileWrite`, both external effects refused inside a transaction:
+
+- **`netConnect`** (`Operation::Connect`) connects to `127.0.0.1` alone, at a port the host admits
+  before any attempt — one an open listener of the pool is bound to (`ServicePool::listens_on`),
+  or one granted at the start — and enters the connection in the handle table as an accepted one,
+  held by the process that connected. A refusal, or a connection not made in time, answers `nil`.
+- **The data directory's seven operations** (`Operation::Data`, `mt_net::data`) append with or
+  without a sync, read a range of at most 16 MiB, size, list, delete, replace atomically — a
+  temporary file beside the target, synced, renamed over it, the directory synced — and truncate.
+  Each starts from the canonical directory the host fixed; a path is relative, at most four plain
+  names checked before any I/O, and no symbolic link on it is followed. The data primitives reach
+  nothing else, and `fileRead` and `fileWrite` do not reach the directory.
 
 ## Structured execution
 

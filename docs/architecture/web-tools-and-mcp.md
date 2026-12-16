@@ -27,6 +27,24 @@ is an actor, and every connection is a task of its own
 - **No privilege.** Editing adds none: whoever holds the session token can evaluate code, which
   already grants everything (ADR-021 D.8; `SECURITY.md`).
 
+**Host services beside the server** (branch TESSERA; ADR-T01 F rows H4, H5 and H13; ADR-008's
+amendment). `corpus/Web-Server` also wraps three services for TESSERA's nodes, each an external
+effect refused inside a transaction:
+
+- `NetSocket class >> connectToPort:timeoutMillis:` connects to a port of `127.0.0.1`, the one
+  address it can name, and serves the connection as an accepted one; it answers `nil` when the
+  connection is refused or not made in time, and signals `NetError` for a port the process was not
+  granted.
+- `SystemData`'s class side reads and writes the data directory: an append with an optional sync,
+  a ranged read, a size, a listing, a delete, an atomic replace and a truncate. A path of one to
+  four plain names, and every number and byte argument, is checked before the host is asked, and a
+  refused or failed operation signals `SystemDataError`.
+- `SystemClock class >> continuousMicros` answers microseconds since the machine's boot on a clock
+  that keeps counting while it sleeps.
+
+The grants are the command's ([part 1](layers.md#the-crates)), the operations `mt-net`'s
+([part 4](processes-and-scheduler.md#system-services-and-the-web-listener-as-actors)).
+
 Every operation runs under its process's authority, and its namespace says what kind of fact it
 handles (§28.1, §31):
 
