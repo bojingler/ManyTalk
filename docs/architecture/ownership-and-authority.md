@@ -252,7 +252,8 @@ instantiation — is compiled once per mode.
   `--low-latency` — the runtime's stores and the primitives' off the hot loops —, and each has an
   `_as::<…, F>` twin through which the interpreter stores in its mode's form (`Mode::Store`):
   `Unengaged` in every mode but `PlainLowLatency`, whose `Engaged` tests the escape predicate with
-  no test of the switch. The access mode is the same `Plain` in both twins; only the store's form differs.
+  no test of the switch. The access mode is the same `Plain` in both twins; only the store's form
+  differs.
   `write_slot_resolving` has its `_as` twin too: the primitives that store on hot loops
   (`basicAt:put:`, `instVarAt:put:`, the string builder's) store in their mode's form, and the
   on twin calls their `::<PlainLowLatency>` instantiation from the registry's second table

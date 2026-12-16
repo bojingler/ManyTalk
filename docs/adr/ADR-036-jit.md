@@ -4542,4 +4542,3 @@ unchanged: nothing moves outside a stop (ADR-037 D.5).
   at space 3's base — the one value (i) cannot tell from a local reference — reaches the
   out-of-line path once per store under every executor with the switch and never without it, and
   under the JIT the compiled store misses at each (200 more misses than without the switch).
-

@@ -1075,4 +1075,3 @@ store in its mode's form is listed in `LOW_LATENCY_FUNS` (its test holds the tab
 not the functions to it). **Open for WS-Y5**: x86-64's inline predicate in
 place of the out-of-line form, and the run of the x86-64 legs (the JIT's on form there has run
 only as emission on the Mac).
-

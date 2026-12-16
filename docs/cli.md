@@ -584,9 +584,10 @@ local space is not built (J.6).
 - **How**: the interpreter runs `Plain`'s on twin (`PlainLowLatency`), chosen once per dispatch,
   whose own stores test without reading the switch, and so do the primitives that store on hot
   loops (`at:put:`, `instVarAt:put:`, the string builder's appends); the other primitives' and the
-  runtime's stores test the switch first; the JIT compiles `Plain` code with the test inline on arm64 (four
-  instructions before each reference store, the miss to the interpreter's on twin) and, on
-  x86-64 until slice WS-Y5, sends every compiled reference store to the interpreter's on twin.
+  runtime's stores test the switch first; the JIT compiles `Plain` code with the test inline on
+  arm64 (four instructions before each reference store, the miss to the interpreter's on twin)
+  and, on x86-64 until slice WS-Y5, sends every compiled reference store to the interpreter's on
+  twin.
   Code inside a transaction's attempt tests nothing: no local object exists there (ADR-037 H).
 - **Without it** the interpreter runs its off twins, whose instructions are those before the
   switch existed, and the JIT emits the code it emitted before, byte for byte (ADR-037 F.3).
