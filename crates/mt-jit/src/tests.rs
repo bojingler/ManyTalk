@@ -827,6 +827,97 @@ fn the_x64_golden_listing_holds() {
     }
 }
 
+/// The digest of what a template set emits for the golden methods and 3 000 generated ones, in
+/// both modes, with and without the exit stress: FNV-1a over each method's bytes, entry points and
+/// continuations (ADR-037 F.3; slice WS-Y2). `compile` is the code without `--low-latency`.
+fn emission_digest(compile: CompileFn) -> u64 {
+    use generated::{Gen, Rng};
+    let mut h: u64 = 0xCBF2_9CE4_8422_2325;
+    let mut eat = |bytes: &[u8]| {
+        for &b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3);
+        }
+    };
+    let (exit, helper) = (0x7F00_1000_0040, 0x7F00_1000_0100);
+    let helpers = Helpers {
+        create_block: 0x7F12_3456_7000,
+        send: 0x7F12_3456_8000,
+        store: 0x7F12_3456_9000,
+    };
+    let mut emit = |info: &MethodInfo<'_>, stress: bool, sites: u32, mode: CodeMode| match compile(
+        info, stress, exit, helper, helpers, sites, mode,
+    ) {
+        Ok(out) => {
+            eat(&out.bytes);
+            for e in &out.entries {
+                eat(&[e.pc, e.entry, e.resume, e.depth]
+                    .map(u32::to_le_bytes)
+                    .concat());
+            }
+            for c in &out.conts {
+                eat(&[c.entry, c.pc, c.depth].map(u32::to_le_bytes).concat());
+            }
+            eat(&out.max_depth.to_le_bytes());
+        }
+        Err(e) => eat(format!("{e:?}").as_bytes()),
+    };
+    for (_, code, temps, args, literals, stress, mode) in golden_methods() {
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: temps,
+            num_args: args,
+            literals,
+        };
+        emit(&info, stress, 0, mode);
+    }
+    let mut rng = Rng(0x5EED_F0FF_0E3D_1E57);
+    for _ in 0..3000 {
+        let temps = rng.below(7) as u16;
+        let args = rng.below(u64::from(temps) + 1) as u16;
+        let literals = rng.below(40) as u16;
+        let stress = rng.below(3) == 0;
+        let sites = rng.below(1 << 20) as u32;
+        let code = Gen {
+            rng: Rng(rng.next() | 1),
+            temps,
+            literals,
+        }
+        .method();
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: temps,
+            num_args: args,
+            literals: usize::from(literals),
+        };
+        for mode in [CodeMode::Plain, CodeMode::InAttempt] {
+            emit(&info, stress, sites, mode);
+        }
+    }
+    h
+}
+
+/// Without `--low-latency` both template sets emit what they emitted before the switch existed,
+/// byte for byte (ADR-037 F.3, the administrator's decision D195 (3): "the JIT emits today's
+/// store and allocation sequences when the switch is off"; slice WS-Y2): the digest of
+/// [`emission_digest`]'s corpus — every template in both modes, with and without the exit stress,
+/// and 3 000 generated methods — is the one main's emitters gave at the slice's base (deb0ea59's
+/// `compile.rs` and `compile_x64.rs`, m3 be59e826). A change to the emitters' off form changes
+/// it; a deliberate one writes the new digests here with its reason. Not in the builds that
+/// observe every store, whose stores are branches to the interpreter.
+#[test]
+fn the_off_emission_is_the_emitters_before_the_switch() {
+    if mt_heap::STORE_SITE_OBSERVED {
+        return;
+    }
+    let arm64 = emission_digest(compile::compile);
+    let x64 = emission_digest(compile_x64::compile);
+    assert_eq!(
+        (arm64, x64),
+        (0x08A1_AA26_536D_CD48, 0x5C61_AEE7_2379_F426),
+        "the off emission's digests (arm64, x86-64): {arm64:#018x}, {x64:#018x}"
+    );
+}
+
 /// x86-64's `InAttempt` templates (ADR-036 D.3 as built; slice WS-J3b2), read in their listing on
 /// every system: "every template" compiled in `InAttempt` compares the attempt's code epoch where
 /// arm64's does — at each of its three inline caches' hits (two sends, a super send), after its
