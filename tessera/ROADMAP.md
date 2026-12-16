@@ -170,9 +170,9 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   format's version 8 with it; step 7's count of session-retirement records and step 9's expanding
   run). The record bullet of 'Checkpoints withheld' is 6d2a's (done 2026-12-16). 6d2b, two ledger
   cases of 0a that TM4 did not build: 'Leaders that do not stay' in both regimes, each term's
-  waiting tail and §1.5's two examples, late waiting and the ledger's broken variants (done
-  2026-12-16); still to build, the sequence of steps 1 to 12 under such churn, and 'A delayed
-  anchor'.
+  waiting tail and §1.5's two examples, late waiting and the ledger's broken variants, and 'A
+  delayed anchor' for one term (done 2026-12-16); still to build, the sequence of steps 1 to 12
+  under such churn, the late commit across a change of leader, and an inclusion held back.
 - **6e** the bound on open sessions at a home (done 2026-12-16).
 - **6f** the history format's version 7 and its checker, written apart (T27) (done with 6c and
   6d: versions 7 and 8 of the format, and the checker's rounds that read them).

@@ -105,6 +105,11 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   begins late in a term ticks from where it began, and three broken ledgers — doubling from the
   term's start, crediting across leaders, ticking once an interval — are each caught
   (`TesseraLedgerVariantTest`; a configuration's `ledgerVariant`, which only a test sets).
+- **A delayed anchor, a first part** (slice 6d2b; §7.3 L2508 to L2511): a session's compaction
+  whose commit, or whose news to the leader, is held back 65 s under a disposition period of 60 s
+  (the world's `#holdOnProposal`): the record is kept for the period after the commit, and its
+  baseline is the first tick the leader proposes once it knows; a ledger that anchors as the
+  compaction is proposed drops it within a second of the commit (`TesseraDelayedAnchorTest`).
 - **TESSERA v1.6** (2026-12-05): the administrator's revision, committed unedited in place of
   v1.5's fourteenth draft. It answers every finding that ADR-T01 had collected for the
   administrator (its note 'TESSERA v1.6'); edition 16's files and `P0-default-22` are unchanged.

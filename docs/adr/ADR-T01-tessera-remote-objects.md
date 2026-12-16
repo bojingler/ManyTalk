@@ -4914,8 +4914,24 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
     in some 32. A ledger that credits from a tick that never committed has no variant: a home
     applies committed ticks only, and a reading proposed in an earlier term reaches the credited
     time only by crediting across terms, which `#creditsAcrossLeaders` is.
+  - *A delayed anchor* (L2508 to L2511; third part). The world arms a hold
+    (`{ #holdOnProposal. code. kind. ticks }`, a new ivar `holds`, so `TesseraWorld`'s version
+    3) that fires as the first group's leader appends an entry of that record code, before any
+    message carries it: the other voters' validation stalled (a late commit: no majority holds
+    the entry eligible until then), or their acknowledgments slowed (late knowledge). With the
+    disposition period scaled to 60 s, a session's compaction (SRT) is held for 65 s. Under a late
+    commit the run's clock records the majority at second 65, the ticks proposed meanwhile follow
+    the compaction with committed positions that do not cover it, the anchor is the first tick
+    proposed once the leader knew, and the record is kept for the period of real time after the
+    commit. Under late knowledge the compaction commits at once, ticks read after the commit do
+    not show it, and the baseline in the home's state is the credited time after the first tick
+    proposed once the leader knew (`TesseraDelayedAnchorTest`). The implementation already did
+    both; the cases show it. A ledger that anchors the period as the compaction is proposed
+    (`#anchorsAtTheProposal`, the configuration's fourth variant: the record's baseline taken as
+    the compaction is applied) drops the record within a second of the commit.
   - Still to build: the whole sequence of steps 1 to 12 under such churn (a gate run apart from
-    the suites) and 'A delayed anchor' (L2508 to L2513).
+    the suites), the late commit across a change of leader, and an inclusion record held back
+    both ways (L2512, L2513).
 
 - **Slice 6e, open sessions at a home** (§1.4 L616, L1092; Appendix A L3311; §7.3 L2532;
   2026-12-16). A home counts the sessions it has recorded that are open there

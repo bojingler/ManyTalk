@@ -30,6 +30,7 @@ TesseraMisstatedSupplierTest >> setUp [
 	configuration := self newHomeConfiguration.
 	world := TesseraMisstatingWorld spawnSeed: self seed groups: self groupCount voters: 3 timing: self timing delays: self delays.
 	self usesLeases ifTrue: [ (world request: #useAuthority:seed:timing: withArguments: { authority. self seed. self authorityTiming } asReadOnlyCopy) observation value ].
+	self prepareWorld.
 	(world request: #startWithQuota: with: self storeQuota) observation value.
 	self runFor: self electionTicks.
 	root := self openHome: configuration.

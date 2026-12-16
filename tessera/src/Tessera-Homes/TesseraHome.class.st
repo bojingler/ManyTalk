@@ -1703,11 +1703,15 @@ TesseraHome >> unitsOf: aRecord [
 
 { #category : #sessions }
 TesseraHome >> keepRecord: aRecord [
-	"Keep a compaction's record of its disposition within the disposition bound (§1.5 'A bound'): a record that alone passes the bound is never kept, and its sessions have no disposition from its commit; otherwise, where keeping it passes the bound, the oldest records are dropped first. recordStats counts both for the report."
+	"Keep a compaction's record of its disposition within the disposition bound (§1.5 'A bound'): a record that alone passes the bound is never kept, and its sessions have no disposition from its commit; otherwise, where keeping it passes the bound, the oldest records are dropped first. recordStats counts both for the report. A record waits for its anchor (applyTick:at:); the broken variant #anchorsAtTheProposal takes the credited time as the compaction is applied — the reading of the last tick before it, taken before the compaction was even proposed — for its baseline, which §7.3's late commit must catch (L2510; TesseraHomeConfiguration ledgerVariant)."
+	| kept |
 	(self unitsOf: aRecord) > configuration dispositionBound ifTrue: [
 		recordStats := { recordStats first. recordStats at: 2. (recordStats at: 3) + 1 } asReadOnlyCopy.
 		^ self ].
-	records addLast: aRecord.
+	kept := configuration ledgerVariant = #anchorsAtTheProposal
+		ifTrue: [ ((aRecord copyFrom: 1 to: 4) , { creditedTime }) asReadOnlyCopy ]
+		ifFalse: [ aRecord ].
+	records addLast: kept.
 	[ (records inject: 0 into: [ :sum :each | sum + (self unitsOf: each) ]) > configuration dispositionBound ] whileTrue: [
 		self dropRecord: records first byBound: true ]
 ]
