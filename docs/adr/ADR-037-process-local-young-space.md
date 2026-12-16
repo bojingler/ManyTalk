@@ -1497,7 +1497,7 @@ the local route with none. The number boxes allocate through `mt_values` (`Value
 with the renames `alloc_unengaged` and `alloc_instance_unengaged` and the generic `basic_new`s
 under main's names): against main deb0ea59, `step::<Plain>` and `send_at::<Plain>` identical at L0
 and L1, `basic_new`, `basic_new_size` and `new_instance` identical at both, `alloc_instance` main's
-but for alignment `nop`s after its last instruction and `alloc` identical (L0, depth 3); the hot store primitives'
+but for alignment `nop`s after its last instruction and `alloc` identical (L0 and L1, depth 3); the hot store primitives'
 listings against m3 2f304e05 identical but `write_slot_trusted` and `indexed_size` by alignment
 `nop`s (against main, WS-Y3's span check as before). `__TEXT,__text` 4 971 928 bytes (m3) → 4 999 384
 (+27 456, +0.55 %; main deb0ea59 4 824 600). (b) *The escaped bit in the inline test*: C.3 (ii) as
