@@ -4639,10 +4639,34 @@ switch the code is the one before it. B.7 is unchanged.
   form's). arm64's `local_predicate` runs natively over the same stores against the same model, the
   value in `x10` and the holder's H0 in `x1` as its stores hold them, both read back after it
   (`compile.rs`' `the_local_predicate_answers_c3s_model`).
-- **On x86-64** (the evening window of 2026-12-16 on the administrator's Windows machine, to be
-  recorded here): `compile_x64.rs`' `the_local_predicate_answers_c3s_model` runs the probe
-  natively over the same stores, beside mt-jit's other tests; the image suite's `--low-latency`
-  legs, each paired with the reference executor's run without the switch.
+- **On x86-64, as run** (2026-12-16, 20:37 to 20:51, untimed, on m3 2f4909d9: WS-Y4's form of the
+  predicate, below; the administrator's Windows machine and the Linux machine side by side):
+  - *The unit tests.* On Windows mt-jit's 47 lib tests passed, among them `compile_x64.rs`'
+    `the_local_predicate_answers_c3s_model` (the probe natively over `local_cases`' 1 914 stores),
+    the special selectors' templates and the unwinding tests; mt-heap's 18 local-space tests (the
+    space's Windows reservation arm, its first run, ADR-037's notes of WS-Y3); mt-interp's
+    `tests/low_latency.rs` (compiled x86-64 stores under the switch missing to the on twin). On
+    Linux the same, with a scratch test (never committed) running the same probe natively in a
+    mapping of its own, called as `extern "win64"`: 1 914 stores, each C.3's answer.
+  - *The image suite's `--low-latency` legs*, each paired with the reference executor's run
+    without the switch, every leg with `MANYTALK_LOCAL_VERIFY=1`: the reference executor's every
+    outcome the oracle's on both machines; the interpreter's (`--parallel --jit off`, the
+    verifying binary; 63 workers on Windows, 127 on Linux) and the JIT's on Windows (`--parallel
+    --jit on`: 22 009 methods compiled, 2.66 M entries, 16 607 reference stores compiled with the
+    predicate) every outcome the oracle's but one, `ActorReclamationTest>>
+    testATableFullOfBusyActorsRefusesASpawn`, which timed out at the default 10 s: the run left
+    out the legs' `--timeout 60` (ADR-037's notes of WS-Y3b, the review RV-Y3's F5 (e)). The test
+    alone, 10 runs a form, `--parallel` at the default workers (min, median, max): without the
+    switch 82, 88, 102 ms on Windows (`--jit on` 68, 71, 75) and 121, 124, 126 ms on Linux; with
+    it 96, 99, 107 ms (`--jit on` 81, 84.5, 89) and 132, 136.5, 141 ms; with it and the local
+    checks 23.8, 24.1, 27.4 s and 20.5, 20.9, 23.0 s, every run passing at `--timeout 60`. The
+    cause is the checks' walk of the holders outside each local collection's roots (O(world +
+    ledger + scheduler) a collection, RV-Y3's F5 (e)), which the legs' `--timeout 60` allows for.
+    With the switch alone the medians read 12.5 % slower interpreted and 19 % compiled on Windows,
+    10 % on Linux: untimed and actor-heavy (an actor's domain lives one turn, the review RV-Y3's
+    F3), a row for the holds, not a finding. Every leg's local space allocated locally, and its
+    checks found no violation. The first Windows step was at 20:45:30 for the diagnostic and at
+    20:37:47 for the run, the last at 20:51:10; Linux was clean at 20:49:54.
 
 ## Implementation notes (slice WS-Y4: B.5's (ii) with the escaped bit, 2026-12-16)
 

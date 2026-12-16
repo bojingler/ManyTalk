@@ -565,7 +565,10 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
   instructions, `mov`, `sub` from the context's `local_base`, `shr`, `jne` past (ii); (ii) in
   eleven, the holder's word index below space 3's top and its granule's owner entry the context's
   `running_domain`, both compared in memory; 78 bytes, `r9` and `r10` clobbered), the miss the
-  interpreter's on twin; the off emission's digest and the golden listing unchanged.
+  interpreter's on twin; the off emission's digest and the golden listing unchanged. Run on x86-64
+  on 2026-12-16 in WS-Y4's form (ADR-036's notes of WS-Y5, as run): the predicate natively over the
+  model's stores on both x86 machines, and the image suite's legs with the switch, every outcome
+  the oracle's but one test that the run's missing `--timeout 60` left to the local checks' cost.
 - **The off form's proof.** *The listings* (ADR-029 H.2's method): release builds of main deb0ea59
   and of the branch from `git archive`s in trees of one path length, at L0 and at L1 (`-C
   metadata=placement-1`), their `objdump` listings compared instruction by instruction with the
@@ -1140,7 +1143,8 @@ store in its mode's form is listed in `LOW_LATENCY_FUNS` (its test holds the tab
 not the functions to it). **Open for WS-Y5**: x86-64's inline predicate in
 place of the out-of-line form, and the run of the x86-64 legs (the JIT's on form there has run
 only as emission on the Mac). *Built by WS-Y5* (F.3's JIT bullet; ADR-036's notes of WS-Y5); the
-x86-64 legs run in the evening window on the administrator's Windows machine.
+x86-64 legs ran on 2026-12-16 on the administrator's Windows machine and the Linux machine
+(ADR-036's notes of WS-Y5, as run).
 
 ## Implementation notes of slice WS-Y3 (the space, its domains, its collections; 2026-12-16)
 
@@ -1192,7 +1196,9 @@ earlier one's domain) needs two lives at once, which a pid does not have. (2) *N
 re-form under the switch* (H): WS-Y4's. (3) *Every freeze by marking is a local collection*:
 the counters count them among the collections, and the reasons apart (`freeze_*`). (4) *The
 Windows arm* (the space committed as it is carved) is compiled and linted here, not yet run
-(the evening window's, with WS-Y5's x86-64 predicate).
+(the evening window's, with WS-Y5's x86-64 predicate). *Run* on 2026-12-16 with WS-Y5's: mt-heap's
+18 local-space tests and the image suite's `--low-latency` legs on the administrator's Windows
+machine, every leg's local space allocated locally with no violation (ADR-036's notes of WS-Y5).
 
 **The merge gates** (untimed, on the Mac, 2026-12-16; the image suite's 2 461 tests, each run paired
 with the reference executor's run without the switch, `tools/level0_diff.py results`): (1) the suite

@@ -84,8 +84,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   Without the switch the JIT emits what it emitted before, byte for byte (the emission digest and
   the golden listing unchanged). Tested on the Mac: per method as many predicates as arm64's, the
   x86-64 predicate modelled instruction by instruction and arm64's run natively against one model
-  of the test over 1 386 stores, its instruction forms checked against LLVM's assembler; its
-  native run on x86-64 is the evening window's, on the administrator's Windows machine.
+  of the test over 1 386 stores, its instruction forms checked against LLVM's assembler. Run on
+  x86-64 on the administrator's Windows machine and the Linux machine (in WS-Y4's form): the
+  predicate natively over its model's 1 914 stores, the local space's Windows arm's tests, and the
+  image suite's `--low-latency` legs, every outcome the oracle's but one test that the run's
+  missing `--timeout 60` left to the local checks' cost (24 s with them, 0.1 s without).
 
 - **`--low-latency`: the process-local young space's switch, and its store test in every
   executor** (slice WS-Y2, the first of ADR-037's build under the administrator's decision D195;
