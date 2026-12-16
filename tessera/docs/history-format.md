@@ -168,11 +168,11 @@ closed sessions to retired ranges):
   absorbs `compact`s and ranges) is still an entry, and records no disposition: no record is kept
   for it (L845).
 - **Records of dispositions.** Each `compact` and each `compactRange` whose run is not empty keeps
-  one record, held for at least the profile's disposition period after the entry commits and
-  counted against the disposition bound as §1.5 'A bound' counts it: two units for each sub-run of
-  its run (one for a `compact`), one for its baseline, and one for each session it names with
-  admissions; where the bound is passed, the oldest record goes first, and a record that alone
-  passes the bound is not kept.
+  one record, held for at least the profile's disposition period after the entry commits and counted
+  against the disposition bound as §1.5 'A bound' counts it: two units for each sub-run of its run
+  (a `compact`'s run is one sub-run, its session), one for its baseline, and one for each session it
+  names with admissions (a `compact`'s session where it had admissions); where the bound is passed,
+  the oldest record goes first, and a record that alone passes the bound is not kept.
 - `"version": 8`. Everything else is version 7's. A version 7 history writes a compaction of a run
   whose range and run are one session as that session's `compact`, with its disposition, and cannot
   write any other.
