@@ -1876,6 +1876,12 @@ impl Interpreter {
                 self.run_in_attempt(heap, process, &mut left)
             } else if self.world.level0() {
                 self.run_level0(heap, process, &mut left)
+            } else if heap.low_latency() {
+                // ADR-037 F.3 (the administrator's decision D195 (3); slice WS-Y2): with
+                // `--low-latency` the quantum runs `Plain`'s on twin, interpreted or compiled —
+                // one test of the heap's switch per dispatch, never one per store; out of line,
+                // so that the off twins' arms below keep their code.
+                self.run_low_latency(heap, process, &mut left)
             } else if self.world.jit() {
                 // ADR-036 B.1, D.1 (slice WS-J1a): with the session's JIT on, the `Plain` quantum
                 // runs in `run_jit`, compiled code where it can; one test of the session's flag.
@@ -1913,6 +1919,22 @@ impl Interpreter {
             return self.run_jit::<transactions::InAttempt>(heap, process, left);
         }
         self.run_mode::<transactions::InAttempt>(heap, process, left)
+    }
+
+    /// The steps of `Plain`'s on twin ([`transactions::PlainLowLatency`]; ADR-037 F.3, the
+    /// administrator's decision D195 (3); slice WS-Y2), for a session whose heap engaged the local
+    /// space (`--low-latency`): through compiled code where the session's JIT is on — its code
+    /// emitted with C.3's predicate in every reference store (`mt_jit::Region::low_latency`) —,
+    /// else interpreted. Out of line, as `run_speculative` is, so that `run_for`'s `Plain` arms
+    /// keep their code. Under the reference executor too (D195 (2)): `run_jit` runs interpreted
+    /// there (B.8).
+    #[inline(never)]
+    fn run_low_latency(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+        if self.world.jit() {
+            self.run_jit::<transactions::PlainLowLatency>(heap, process, left)
+        } else {
+            self.run_mode::<transactions::PlainLowLatency>(heap, process, left)
+        }
     }
 
     /// The steps of a speculative attempt's shell (ADR-022 C.4; [`transactions::Speculative`]),
@@ -1997,6 +2019,9 @@ impl Interpreter {
             } else {
                 exec::step::<transactions::Level0>(self, heap, process)
             }
+        } else if heap.low_latency() {
+            // ADR-037 F.3 (slice WS-Y2): `Plain`'s on twin under `--low-latency`.
+            exec::step::<transactions::PlainLowLatency>(self, heap, process)
         } else {
             exec::step::<mt_authority::Plain>(self, heap, process)
         };

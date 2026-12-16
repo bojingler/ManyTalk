@@ -132,6 +132,34 @@ Code inside a transaction's attempt is compiled too (D.3; WS-J3b1 on arm64, WS-J
 - **Both architectures** use the same templates; x86-64's compares `rax` with the context's words
   where arm64 loads them into registers.
 
+### Under `--low-latency`
+
+The process-local young space's switch (ADR-037 F.3; D193 (4), D195; WS-Y2) is honoured by every
+executor, and costs nothing where it is off ([part 5](heap-and-collector.md#semispaces-handles-and-the-store-site)):
+
+- **The interpreter's twins.** `Mode` (`mt_interp::transactions`) has a store form, `Mode::Store`,
+  and the constant `Mode::LOW_LATENCY` derived from it. `Plain`'s twin `PlainLowLatency` differs
+  from it in that alone; `run_for` chooses it once per dispatch where the heap's switch is on
+  (`run_low_latency`, out of line), interpreted or through `run_jit::<PlainLowLatency>`, and so do
+  `Interpreter::step` and `Interpreter::send`. The bytecodes' stores and the interpreter's own on
+  their behalf — a materialised frame's temporaries, a new closure's slots, a `Context`
+  materialised, `doesNotUnderstand:`'s `Message` — go through the `_as::<M::Store>` forms of the
+  barrier's and the runtime's stores. `InAttempt` has no twin: with the switch on an attempt
+  freezes its domain at the entry and allocates global (ADR-037 H), so no local object exists
+  while it runs; Level 0's modes have none, since the switch is refused with `--level0`. A
+  return's `pc` store, an immediate, never tests (C.5).
+- **The reference executor** runs the same twins, chosen by the same test per dispatch; its own
+  decisions (from WS-Y3 a domain attached at a quantum's start, local collections at exact counts
+  of a domain's words) test the switch where they run.
+- **Compiled code.** The worker that makes its JIT gives the region the heap's switch
+  (`Region::set_low_latency`); `Plain` code is then compiled with C.3's predicate before every
+  reference store: on arm64 four instructions (the context's `local_base`, a subtraction, a
+  shift, `cbz` to the miss), on x86-64, until WS-Y5, a jump to the miss in the store's place. The
+  miss's interpreter step is the on twin's, whose store takes the out-of-line path. Without the
+  switch both emit the code they emitted before it existed, byte for byte (`mt-jit`'s test
+  `the_off_emission_is_the_emitters_before_the_switch`, a digest over every template and 3 000
+  generated methods).
+
 ### The quantum
 
 The parallel executor's quantum under the JIT is `JIT_QUANTUM_SCALE` (8) times the scheduler's

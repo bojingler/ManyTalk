@@ -15,7 +15,7 @@
 use std::sync::Arc;
 
 use mt_authority::{
-    AccessFault, Selection, Trusted, bytes_trusted, read_slot_trusted, write_slot_trusted,
+    AccessFault, Selection, Trusted, bytes_trusted, read_slot_trusted, write_slot_trusted_as,
 };
 use mt_core::layout::{
     class_object, globals_table, special_objects, symbol_table, well_known_classes,
@@ -90,14 +90,32 @@ pub(crate) fn rt_slot(heap: &Heap, oop: Oop, index: usize) -> Result<Oop, VmErro
 /// inside an attempt attached to the worker, into an object outside the attempt's chunks
 /// (`mt_authority::write_slot_trusted`); a site that runs only outside attempts keeps this
 /// accessor, and the check holds it to that.
-#[inline]
+///
+/// The store's post-write half is `mt_heap::ByFlag`'s (ADR-037 F.3): the runtime's form, one test
+/// of the switch; [`rt_set_slot_as`] names another.
+#[inline(always)]
 pub(crate) fn rt_set_slot(
     heap: &mut Heap,
     oop: Oop,
     index: usize,
     value: Oop,
 ) -> Result<(), VmError> {
-    write_slot_trusted(heap, oop, index, value, T).map_err(|f| match f {
+    rt_set_slot_as::<mt_heap::ByFlag>(heap, oop, index, value)
+}
+
+/// [`rt_set_slot`] with the store's post-write half in form `F` (ADR-037 C.3, F.3; the
+/// administrator's decision D195 (3); slice WS-Y2): the interpreter's own stores on behalf of a
+/// bytecode in its mode's form (`Mode::Store`) — a materialised frame's temporary, a new
+/// closure's slots, `doesNotUnderstand:`'s `Message` —, and `mt_heap::Unengaged` for a store of
+/// an immediate (C.5: it escapes nothing), such as a return's `pc` into its `Context`.
+#[inline]
+pub(crate) fn rt_set_slot_as<F: mt_heap::StoreForm>(
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+) -> Result<(), VmError> {
+    write_slot_trusted_as::<F>(heap, oop, index, value, T).map_err(|f| match f {
         AccessFault::Immutable => VmError::Layout("write into a completed value"),
         _ => VmError::Layout("slot write"),
     })
@@ -108,17 +126,33 @@ pub(crate) fn rt_set_slot(
 /// symbol table under its lock, a handle's outcome slots (only settlement writes them), the
 /// process's state the entry checkpoint restores (C.4), an object the runtime allocated outside
 /// the attempt's chunks to outlive it (C.6). Every call states its reason in a comment; it is
-/// never for application storage older than an attempt, which the mode writes.
-#[inline]
+/// never for application storage older than an attempt, which the mode writes. The store's
+/// post-write half is `mt_heap::ByFlag`'s (ADR-037 F.3); [`rt_set_bookkeeping_slot_as`] names
+/// another.
+#[inline(always)]
 pub(crate) fn rt_set_bookkeeping_slot(
     heap: &mut Heap,
     oop: Oop,
     index: usize,
     value: Oop,
 ) -> Result<(), VmError> {
-    mt_authority::write_bookkeeping_slot_trusted(heap, oop, index, value, T).map_err(|f| match f {
-        AccessFault::Immutable => VmError::Layout("write into a completed value"),
-        _ => VmError::Layout("slot write"),
+    rt_set_bookkeeping_slot_as::<mt_heap::ByFlag>(heap, oop, index, value)
+}
+
+/// [`rt_set_bookkeeping_slot`] with the store's post-write half in form `F` (ADR-037 C.3, F.3;
+/// slice WS-Y2): a frame's `Context` materialised on behalf of a bytecode, in its mode's form.
+#[inline]
+pub(crate) fn rt_set_bookkeeping_slot_as<F: mt_heap::StoreForm>(
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+) -> Result<(), VmError> {
+    mt_authority::write_bookkeeping_slot_trusted_as::<F>(heap, oop, index, value, T).map_err(|f| {
+        match f {
+            AccessFault::Immutable => VmError::Layout("write into a completed value"),
+            _ => VmError::Layout("slot write"),
+        }
     })
 }
 
@@ -131,8 +165,9 @@ pub(crate) fn rt_set_bookkeeping_slot(
 /// behalf into storage the program could write itself: an older frame's `Context`
 /// (`StoreOuterTemporary`, `contextTempAt:put:`), an exception's `signalContext` (§17.4, §19.5).
 /// With `Plain` it is [`rt_set_slot`]'s store. `Err` carries the fault for `raise_fault`
-/// (`NoSuchSlot` for a missing slot).
-#[inline]
+/// (`NoSuchSlot` for a missing slot). The store's post-write half is `mt_heap::ByFlag`'s (ADR-037
+/// F.3); [`rt_set_owned_slot_as`] names another.
+#[inline(always)]
 pub(crate) fn rt_set_owned_slot<A: mt_authority::AccessMode>(
     mode: &mut A,
     tables: &mt_authority::SharedTables,
@@ -141,7 +176,21 @@ pub(crate) fn rt_set_owned_slot<A: mt_authority::AccessMode>(
     index: usize,
     value: Oop,
 ) -> Result<(), AccessFault> {
-    mt_authority::write_owned_slot_trusted(mode, tables, heap, oop, index, value, T)
+    rt_set_owned_slot_as::<A, mt_heap::ByFlag>(mode, tables, heap, oop, index, value)
+}
+
+/// [`rt_set_owned_slot`] with the store's post-write half in form `F` (ADR-037 C.3, F.3; slice
+/// WS-Y2): `StoreOuterTemporary` in its mode's form.
+#[inline]
+pub(crate) fn rt_set_owned_slot_as<A: mt_authority::AccessMode, F: mt_heap::StoreForm>(
+    mode: &mut A,
+    tables: &mt_authority::SharedTables,
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+) -> Result<(), AccessFault> {
+    mt_authority::write_owned_slot_trusted_as::<A, F>(mode, tables, heap, oop, index, value, T)
 }
 
 /// [`rt_set_owned_slot`] for byte `index` of a byte object (ADR-019 C.2, C.11): the mode is told

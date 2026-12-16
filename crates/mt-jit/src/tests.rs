@@ -918,6 +918,123 @@ fn the_off_emission_is_the_emitters_before_the_switch() {
     );
 }
 
+/// With `--low-latency` (ADR-037 C.3, F.3; slice WS-Y2) `Plain` code tests the predicate before
+/// every reference store and before nothing else: on arm64 the four words of `local_predicate`
+/// (the load of space 3's base, the subtraction, the shift, the branch to the miss), on x86-64,
+/// until slice WS-Y5, a jump out of line in the store's place. Counted per method over the golden
+/// methods and the generated ones, the two agree — arm64's predicates are as many as the stores
+/// x86-64 takes out of line —, and the stores x86-64 keeps are the returns' `pc` (C.5: an
+/// immediate, which escapes nothing). Without the switch arm64 emits no predicate, nor in
+/// `InAttempt` code compiled without it (the region asks for the predicate in `Plain` code alone).
+#[test]
+fn the_low_latency_emission_tests_every_reference_store() {
+    use generated::{Gen, Rng};
+    use std::mem::offset_of;
+
+    use crate::Ctx;
+    use crate::a64::{Asm, R};
+    if mt_heap::STORE_SITE_OBSERVED {
+        return;
+    }
+    let word = |f: &dyn Fn(&mut Asm)| {
+        let mut a = Asm::new();
+        f(&mut a);
+        a.code[0]
+    };
+    let base_load = word(&|a| a.ldr(R(2), R(19), offset_of!(Ctx, local_base) as u32));
+    let shift = word(&|a| a.lsr_imm(R(2), R(2), mt_heap::SPACE_SHIFT));
+    let predicates = |bytes: &[u8]| {
+        let words: Vec<u32> = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|w| u32::from_le_bytes(*w))
+            .collect();
+        let at: Vec<usize> = (0..words.len())
+            .filter(|&i| words[i] == base_load)
+            .collect();
+        // Each load begins the four words, the shift its third.
+        assert!(at.iter().all(|&i| words.get(i + 2) == Some(&shift)));
+        at.len()
+    };
+    let helpers = Helpers {
+        create_block: 0x7F12_3456_7000,
+        send: 0x7F12_3456_8000,
+        store: 0x7F12_3456_9000,
+    };
+    let (exit, helper) = (0x7F00_1000_0040, 0x7F00_1000_0100);
+    let x64_stores = |info: &MethodInfo<'_>, stress: bool, local: bool| {
+        let text = compile_x64::listing_as(
+            &[("m", *info, stress, CodeMode::Plain)],
+            exit,
+            helper,
+            helpers,
+            local,
+        );
+        let body = text.split("## m\n").nth(1).expect("the method's section");
+        body.lines()
+            .filter(|l| l.contains("mov qword ptr [rcx + ") && l.ends_with(", r8"))
+            .count()
+    };
+    let mut tested = 0;
+    let mut check = |info: &MethodInfo<'_>, stress: bool| {
+        let arm = |local: bool, mode: CodeMode| {
+            compile::compile_as(info, stress, exit, helper, helpers, 0, mode, local)
+        };
+        let (Ok(off), Ok(on), Ok(attempt)) = (
+            arm(false, CodeMode::Plain),
+            arm(true, CodeMode::Plain),
+            arm(false, CodeMode::InAttempt),
+        ) else {
+            return;
+        };
+        assert_eq!(predicates(&off.bytes), 0, "a predicate without the switch");
+        assert_eq!(
+            predicates(&attempt.bytes),
+            0,
+            "a predicate in InAttempt code"
+        );
+        let (kept, all) = (
+            x64_stores(info, stress, true),
+            x64_stores(info, stress, false),
+        );
+        assert_eq!(predicates(&on.bytes), all - kept, "{:?}", info.bytecodes);
+        tested += usize::from(all > kept);
+    };
+    for (_, code, temps, args, literals, stress, mode) in golden_methods() {
+        if mode == CodeMode::Plain {
+            let info = MethodInfo {
+                bytecodes: &code,
+                num_temps: temps,
+                num_args: args,
+                literals,
+            };
+            check(&info, stress);
+        }
+    }
+    let mut rng = Rng(0x0057_0E5D_1A7E_0C41);
+    for _ in 0..500 {
+        let temps = rng.below(7) as u16;
+        let args = rng.below(u64::from(temps) + 1) as u16;
+        let literals = rng.below(40) as u16;
+        let stress = rng.below(3) == 0;
+        let code = Gen {
+            rng: Rng(rng.next() | 1),
+            temps,
+            literals,
+        }
+        .method();
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: temps,
+            num_args: args,
+            literals: usize::from(literals),
+        };
+        check(&info, stress);
+    }
+    assert!(tested > 100, "{tested} methods with a reference store");
+}
+
 /// x86-64's `InAttempt` templates (ADR-036 D.3 as built; slice WS-J3b2), read in their listing on
 /// every system: "every template" compiled in `InAttempt` compares the attempt's code epoch where
 /// arm64's does — at each of its three inline caches' hits (two sends, a super send), after its

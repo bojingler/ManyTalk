@@ -16,8 +16,8 @@ use mt_authority::Plain;
 
 use crate::placeholders::{global_names, message_object, primitive_declaration};
 use crate::primitives::{PrimCall, PrimResult, PrimitiveEntry, TxClass};
-use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot, rt_slot};
-use crate::transactions::{InAttempt, Level0, Level0Chain, Mode, Speculative};
+use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot_as, rt_slot};
+use crate::transactions::{InAttempt, Level0, Level0Chain, Mode, PlainLowLatency, Speculative};
 use crate::{Interpreter, Step, VmError};
 
 /// What [`Interpreter::send_prelude`] answers: the class a send looks its method up in, and
@@ -607,6 +607,9 @@ impl Interpreter {
             } else {
                 self.send_in::<Level0>(heap, process, selector, arity, lookup_class)
             }
+        } else if heap.low_latency() {
+            // ADR-037 F.3 (slice WS-Y2): `Plain`'s on twin under `--low-latency`.
+            self.send_in::<PlainLowLatency>(heap, process, selector, arity, lookup_class)
         } else {
             self.send_in::<Plain>(heap, process, selector, arity, lookup_class)
         }
@@ -1235,7 +1238,7 @@ impl Interpreter {
             let arguments = self.new_runtime_array(heap, process, arity)?;
             let base = process.stack.len() - arity;
             for i in 0..arity {
-                rt_set_slot(heap, arguments, i, process.stack[base + i])?;
+                rt_set_slot_as::<M::Store>(heap, arguments, i, process.stack[base + i])?;
             }
             self.scratch.push(arguments);
             let message = self.new_runtime_object(
@@ -1246,13 +1249,13 @@ impl Interpreter {
             )?;
             let arguments = self.scratch[mark + 1];
             let selector = self.scratch[mark];
-            rt_set_slot(
+            rt_set_slot_as::<M::Store>(
                 heap,
                 message,
                 message_object::PLACEHOLDER_SELECTOR,
                 selector,
             )?;
-            rt_set_slot(
+            rt_set_slot_as::<M::Store>(
                 heap,
                 message,
                 message_object::PLACEHOLDER_ARGUMENTS,

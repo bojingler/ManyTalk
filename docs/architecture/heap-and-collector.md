@@ -23,8 +23,10 @@ D84) — a non-moving one with a level one in an execution context and a global,
 recycling garbage in place, the forced collection the only stop — and its alternative, concurrent
 marking (ADR-030A, parked by D93). Zoning by age and by provenance (ADR-033) is Proposed, its
 prototypes read on a branch that never merges; only its stage C, the frozen code region, is built.
-[ADR-037](../adr/ADR-037-process-local-young-space.md), the young space's design round (D191), is
-Proposed.
+[ADR-037](../adr/ADR-037-process-local-young-space.md), the process-local young space (D191's design
+round), was accepted by D193 and is being built under D195 (slice WS-Y2 onwards): so far its
+switch, `--low-latency`, and the store site's post-write half ([below](#semispaces-handles-and-the-store-site));
+nothing is allocated locally yet (WS-Y3).
 
 ## Semispaces, handles and the store site
 
@@ -52,6 +54,22 @@ and a concurrent marker's half would fill and that the JIT takes (B.9). It ships
 body is behind features no shipped build enables (the census's store hook, and `barrier-verify`,
 the test in `scripts/check.sh` that no store bypasses it), so the shipped machine code is the same
 as without it.
+
+**The post-write half** (ADR-037 C.3, F.3; D193, D195; WS-Y2; `mt_heap::local`). Since D195 the
+site has one shipped body: the process-local young space's escape test, which a session engages
+with `--low-latency` (`HeapConfig::low_latency`, fixed for the heap's life). Its inline part is
+C.3's (i): the stored value's bits outside space 3, `base + 3·SPACE_STRIDE` (A.4, ADR-033 G.2), go
+on to the store; a value there takes the cold out-of-line path (`local_store_slow`), which tests
+`is_reference` first and, while space 3 is empty, finds nothing — WS-Y3 carves its chunks and adds
+(ii), the chunk table's compare, and the escape walk there. It runs before the physical store (a
+compare-exchange's before the exchange), so that an escape is complete before the store publishes
+the value. A store path names its **form** by a type (`StoreForm`): `Unengaged`, no half at all —
+the interpreter's off twins, whose instructions are those before D195 —; `Engaged`, the predicate
+with no test of the switch — `Plain`'s on twin —; and `ByFlag`, one test of the switch first —
+`set_slot`, `set_slot_seqcst` and `compare_exchange_slot` themselves, so every primitive's and the
+runtime's store. `Heap::set_slot_as::<F>` is the handle's store in form `F`. The handle carries the
+running domain (`Heap::running_domain`, C.3's last bullet), which WS-Y3 sets where a quantum
+starts and which is none until then.
 
 ## Collection rounds
 

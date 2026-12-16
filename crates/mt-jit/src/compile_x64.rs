@@ -447,6 +447,10 @@ struct Cx {
     stress: bool,
     /// The mode the code is compiled for (slices WS-J3b1, WS-J3b2).
     mode: CodeMode,
+    /// Whether the code serves `--low-latency` (`Plain` code alone; ADR-037 F.3; slice WS-Y2):
+    /// until slice WS-Y5 brings C.3's predicate to these templates, every reference store goes
+    /// out of line, to the interpreter's on twin ([`Cx::emit_ref_store`]).
+    local: bool,
     pending: u32,
     /// The code's reserve: its deepest point plus one, which helper calls write into the context.
     reserve: u32,
@@ -671,7 +675,24 @@ impl Cx {
 
     /// `emit_ref_store` (B.5; `compile.rs`'s): the plain 64-bit store of `value` at
     /// `object + offset`, or a jump to `miss` in the builds that observe every store.
+    ///
+    /// Under `--low-latency` (`Plain` code; ADR-037 F.3; slice WS-Y2) a jump to `miss` too, the
+    /// out-of-line path always: the interpreter's on twin executes the instruction and its store
+    /// tests C.3's predicate. A correct form until slice WS-Y5 brings the inline predicate to the
+    /// x86-64 templates (arm64's `local_predicate`); without the switch the emission is the one
+    /// before it existed, byte for byte (the golden listing; the test
+    /// `the_off_emission_is_the_emitters_before_the_switch`).
     fn emit_ref_store(&mut self, value: Reg, object: Reg, offset: i32, miss: Label) {
+        if self.local {
+            self.a.jmp(miss);
+        } else {
+            self.emit_immediate_store(value, object, offset, miss);
+        }
+    }
+
+    /// [`emit_ref_store`](Self::emit_ref_store) of a value the compiler knows to be an immediate
+    /// (ADR-037 C.5: it escapes nothing, so it stays inline under `--low-latency`).
+    fn emit_immediate_store(&mut self, value: Reg, object: Reg, offset: i32, miss: Label) {
         if mt_heap::STORE_SITE_OBSERVED {
             self.a.jmp(miss);
         } else {
@@ -986,7 +1007,8 @@ impl Cx {
         self.a.jcc(Cond::E, stub);
         let pc_value = Oop::small_integer(i64::from(next)).map_or(0, Oop::raw);
         self.a.mov_imm(R8, pc_value);
-        self.emit_ref_store(R8, RCX, imm(BODY + 8 * context::PC as u32), stub);
+        // ADR-037 C.5: the `pc` is an immediate, which escapes nothing.
+        self.emit_immediate_store(R8, RCX, imm(BODY + 8 * context::PC as u32), stub);
         let a = &mut self.a;
         a.bind(plain);
         // The caller, the record below the top, in `r10`; the frames' header in `r11`, their
@@ -1229,7 +1251,8 @@ impl Cx {
 /// arm64's does (ADR-036 D.3 as built) — the code epoch compared at an inline cache's hit, after
 /// a backward jump's poll and at a sealed binding's read; the two owned stores tested against the
 /// window, a miss through the store helper.
-#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+// The off form: the tests' entry; the region compiles through `compile_as`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn compile(
     info: &MethodInfo<'_>,
     stress: bool,
@@ -1239,11 +1262,39 @@ pub(crate) fn compile(
     sites: u32,
     mode: CodeMode,
 ) -> Result<Output, CompileError> {
-    compile_with(Asm::new(), info, stress, exit, helper, helpers, sites, mode).map(|(out, _)| out)
+    compile_as(info, stress, exit, helper, helpers, sites, mode, false)
 }
 
-/// [`compile`] with the encoder `a` (one that writes a listing, for the golden listing), which it
-/// answers beside the code.
+/// [`compile`] for `--low-latency`'s `Plain` code when `local` (ADR-037 F.3; slice WS-Y2;
+/// `compile.rs`'s `compile_as`): every reference store out of line ([`Cx::emit_ref_store`]).
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compile_as(
+    info: &MethodInfo<'_>,
+    stress: bool,
+    exit: usize,
+    helper: usize,
+    helpers: Helpers,
+    sites: u32,
+    mode: CodeMode,
+    local: bool,
+) -> Result<Output, CompileError> {
+    compile_with(
+        Asm::new(),
+        info,
+        stress,
+        exit,
+        helper,
+        helpers,
+        sites,
+        mode,
+        local,
+    )
+    .map(|(out, _)| out)
+}
+
+/// [`compile_as`] with the encoder `a` (one that writes a listing, for the golden listing), which
+/// it answers beside the code.
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn compile_with(
     a: Asm,
@@ -1254,6 +1305,7 @@ fn compile_with(
     helpers: Helpers,
     sites: u32,
     mode: CodeMode,
+    local: bool,
 ) -> Result<(Output, Asm), CompileError> {
     use Instruction as I;
     let an = analyse(info)?;
@@ -1271,6 +1323,7 @@ fn compile_with(
         helper,
         stress,
         mode,
+        local,
         pending: 0,
         reserve: max_depth + 1,
         stubs: Vec::new(),
@@ -1636,6 +1689,18 @@ pub(crate) fn listing(
     helper: usize,
     helpers: Helpers,
 ) -> String {
+    listing_as(methods, exit, helper, helpers, false)
+}
+
+/// [`listing`] of the code `--low-latency` compiles when `local` (ADR-037 F.3; slice WS-Y2).
+#[cfg(test)]
+pub(crate) fn listing_as(
+    methods: &[(&str, MethodInfo<'_>, bool, CodeMode)],
+    exit: usize,
+    helper: usize,
+    helpers: Helpers,
+    local: bool,
+) -> String {
     use std::fmt::Write as _;
 
     use crate::x64::Line;
@@ -1686,6 +1751,7 @@ pub(crate) fn listing(
             helpers,
             0,
             *mode,
+            local,
         )
         .expect("the listing's methods compile");
         section(&mut out, name, &a);
@@ -1736,6 +1802,7 @@ pub(crate) fn compiled_instructions(
         helpers,
         sites,
         mode,
+        false,
     )
     .expect("the method compiles");
     (out.bytes, instructions(&a))
@@ -1761,6 +1828,7 @@ mod tests {
             helper: 0,
             stress: false,
             mode: CodeMode::Plain,
+            local: false,
             pending: 0,
             reserve: 1,
             stubs: Vec::new(),

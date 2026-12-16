@@ -777,6 +777,13 @@ pub struct RuntimeOptions {
     /// (ADR-028 A.2): `--level0=broad` runs broader Level 0 (stage 8), `levelZeroMode` answering
     /// `#broad`, its continuation running on past stores as a chain of segments (slice WS-L2.1).
     pub level0: mt_interp::Level0Form,
+    /// `--low-latency` (ADR-037 F.3; the administrator's decisions D193 (4) and D195; slice
+    /// WS-Y2): the session engages the process-local young space — off by default —, handed to
+    /// the image's load ([`RuntimeOptions::heap_config`], `HeapConfig::low_latency`), which every
+    /// executor reads: the interpreter's on twin, the JIT's predicate, the stores' test of the
+    /// switch elsewhere. In slice WS-Y2 it engages the store's predicate alone: nothing
+    /// allocates locally before WS-Y3. Not with either Level 0 form (a usage error).
+    pub low_latency: bool,
     /// `--zeroed-semispaces` (ADR-027 B.2, the owner's decision D62; Windows only, D69 question 3
     /// (a)): the session's heap takes both semispaces as zeroed allocations committed at once —
     /// the ceiling's commit per process, at most 2 GiB, each semispace half the ceiling since the
@@ -878,6 +885,7 @@ impl Default for RuntimeOptions {
             orec_stripes: mt_authority::StripeTable::DEFAULT_STRIPES,
             speculation_window: mt_interp::DEFAULT_SPECULATION_WINDOW,
             level0: mt_interp::Level0Form::Off,
+            low_latency: false,
             #[cfg(windows)]
             zeroed_semispaces: false,
             heap_limit_words: None,
@@ -959,6 +967,8 @@ impl RuntimeOptions {
         // by default since slice WS-FC4 (D136) —; on Windows too since slice WS-FC2.
         let config = mt_heap::HeapConfig {
             frozen: self.gc_frozen_code(),
+            // ADR-037 F.3 (slice WS-Y2): `--low-latency`, which the heap holds for every executor.
+            low_latency: self.low_latency,
             ..config
         };
         // ADR-032 E.8 (the review's N3): the switch commits both semispaces whole when the heap is

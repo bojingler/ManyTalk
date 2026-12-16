@@ -40,7 +40,9 @@ use mt_process::{
 
 use crate::placeholders::{exception_object, global_names};
 use crate::primitives::{PrimCall, PrimResult};
-use crate::runtime::{require, rt_bytes, rt_set_owned_slot, rt_set_slot, rt_slot, small};
+use crate::runtime::{
+    require, rt_bytes, rt_set_owned_slot, rt_set_slot, rt_set_slot_as, rt_slot, small,
+};
 use crate::send::activate_method;
 use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
@@ -78,8 +80,15 @@ impl Interpreter {
             return Step::Error(VmError::NotRunnable);
         };
         let f = process.frames[top];
+        // ADR-037 C.5 (slice WS-Y2): the `pc` is an immediate, which escapes nothing — the store
+        // without the space's post-write half, whatever the mode.
         if f.is_materialised()
-            && let Err(e) = rt_set_slot(heap, f.context, context::PC, small(i64::from(f.pc)))
+            && let Err(e) = rt_set_slot_as::<mt_heap::Unengaged>(
+                heap,
+                f.context,
+                context::PC,
+                small(i64::from(f.pc)),
+            )
         {
             return Step::Error(e);
         }

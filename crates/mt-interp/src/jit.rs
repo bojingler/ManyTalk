@@ -236,7 +236,7 @@ impl Interpreter {
         process: &mut Process,
         left: &mut u32,
     ) -> Step {
-        let Some(mut jit) = self.jit.take().or_else(|| self.make_jit()) else {
+        let Some(mut jit) = self.jit.take().or_else(|| self.make_jit(heap)) else {
             return self.run_mode::<M>(heap, process, left);
         };
         // B.6: a quantum's start synchronises with the code published since.
@@ -261,8 +261,11 @@ impl Interpreter {
 
     /// This worker's JIT over the session's region, made once: `None`, and the worker runs
     /// interpreted, under the reference executor (B.8), without a region, or for a run nested in
-    /// a helper call while the worker's JIT is taken out.
-    fn make_jit(&mut self) -> Option<Box<Jit>> {
+    /// a helper call while the worker's JIT is taken out. Since slice WS-Y2 it gives the region
+    /// the heap's switch `--low-latency` before this worker compiles anything (ADR-037 F.3:
+    /// `Plain` code with C.3's predicate; `mt_jit::Region::set_low_latency`) — every worker of a
+    /// session the same value, its heap's.
+    fn make_jit(&mut self, heap: &Heap) -> Option<Box<Jit>> {
         if self.jit_made {
             return None;
         }
@@ -271,6 +274,7 @@ impl Interpreter {
             mt_sched::Mode::Reference { .. } => None,
             _ => self.world.jit_region().map(Arc::clone),
         }?;
+        region.set_low_latency(heap.low_latency());
         Some(Box::new(Jit::new(region)))
     }
 
@@ -683,9 +687,10 @@ impl<M: Mode> Runtime for Rt<'_, M> {
             self.result = Some(Step::Error(VmError::NotRunnable));
             return false;
         };
+        // ADR-037 F.3 (slice WS-Y2): in the mode's form, as the interpreter's `PushClosure`.
         match self
             .interp
-            .create_block(self.heap, process, fi, literal as usize)
+            .create_block_in::<M::Store>(self.heap, process, fi, literal as usize)
         {
             Ok(closure) => {
                 process.stack.push(closure);

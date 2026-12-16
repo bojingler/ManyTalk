@@ -5394,6 +5394,30 @@ Seeded for the slice and never committed, `emit_ref_store` storing plainly in th
 — compiled code's stores past the recorder — was caught at once: "the interval after collection 4:
 3 oop slots changed without a record (a store bypassed the site, ADR-033 B.8)", the run aborting.
 
+## Amendment (ADR-037 C.3, F.3: B's post-write half takes the local space's predicate; slice WS-Y2, 2026-12-16)
+
+ADR-037's amendment of B, applied by the slice that builds its first part (the administrator's
+decision D195). **Space 3 is taken**: A.2's numbering's empty fourth space, `base + 3·SPACE_STRIDE`,
+is ADR-037 A.4's local space (`mt_heap::LOCAL_SPACE`), empty until slice WS-Y3 carves its chunks;
+zones, which are not built (D135), find their numbering closed there. **B.3's place is the local
+space's**: the site's post-write half has a shipped body, ADR-037 C.3's escape test with the local
+space in the young zone's place — (i) inline, the value's bits outside space 3 go on (B.3's form:
+one subtraction, a shift and a compare with a branch; an immediate whose bits fall in the range
+reaches the out-of-line path, which tests `is_reference` first), the out-of-line path cold
+(`local_store_slow`) under B.4's may-nots. It runs where B.6 puts the halves, at the site, before a
+plain or SeqCst store and, for a compare-exchange, before the exchange (not after it, as the census
+hook): the escape's bits must precede the store that publishes the value (ADR-037's amendment of
+ADR-015); an exchange that fails stored nothing, and a value it escaped stays global, which is
+safe. **B.8's no-op holds where the switch is off, by form**: the site is generic over a store form
+(`StoreForm`) — `Unengaged` (no half; the interpreter's off twins), `Engaged` (the predicate, no
+test of the switch; `Plain`'s on twin) and `ByFlag` (one test of `HeapConfig::low_latency`; the
+three physical stores themselves, so every primitive's and the runtime's store) —, so the
+interpreter's off twins compile the site to what it was, while the runtime's stores pay one test
+of the switch (ADR-030 J.4's rule for runtime paths). B.9's elisions as ADR-036 B.5 takes them
+(ADR-036's notes of slice WS-Y2). The bypass test (`barrier-verify`) and the region verifier are
+unchanged: under them compiled code still stores through the interpreter, whose site runs the half
+in its form.
+
 ## Implementation notes of slice WS-K87 (ADR-033 G.8; ADR-034 E.4; ADR-032 B.1; 2026-12-11)
 
 On branch `ws-k87` from int-d186 da4c0f69: the verifiers made cheaper, the same checks after the

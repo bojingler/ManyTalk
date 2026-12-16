@@ -488,7 +488,9 @@ pub(crate) fn tx(attempt: &mut Attempt) -> Tx<'_> {
 /// restricted Level 0's, as skeletons whose access is `Plain`'s: [`Level0`], a continuation's
 /// under `--level0`, and [`Speculative`], a speculative attempt's shell's. Slice M9.0 (ADR-028
 /// B.5) declared the constant [`Mode::CHAIN`] of a fifth, broader Level 0's [`Level0Chain`] mode,
-/// which slice WS-L2.1 instantiates, the one mode that answers `true`.
+/// which slice WS-L2.1 instantiates, the one mode that answers `true`. Since slice WS-Y2 (ADR-037
+/// F.3; the administrator's decision D195 (3)) a sixth, [`PlainLowLatency`], `Plain`'s twin with
+/// `--low-latency` on, the one mode whose [`Mode::LOW_LATENCY`] answers `true`.
 pub trait Mode: Copy + 'static {
     /// Whether this is an attempt's mode: a constant, so the arms that only an attempt needs
     /// (the logging of older contexts' stores, the staged refusals, `fun_in_attempt`) compile
@@ -515,6 +517,27 @@ pub trait Mode: Copy + 'static {
     /// [`InAttempt`]'s are compiled, `run_jit::<M>` running each in its own code; Level 0's
     /// modes run interpreted (D.4 (b)). `None` by default.
     const JIT: Option<mt_jit::CodeMode> = None;
+    /// The form of the store site's post-write half in this mode's own stores (ADR-037 C.3, F.3;
+    /// the administrator's decision D195 (3); slice WS-Y2) — the bytecodes' stores into heap
+    /// slots and the interpreter's own on their behalf (a materialised frame's temporaries, a new
+    /// closure's slots, a `Context` materialised): `mt_heap::Unengaged` in every mode but
+    /// [`PlainLowLatency`], whose `mt_heap::Engaged` tests C.3's predicate at each. A primitive's
+    /// stores and the runtime's are `mt_heap::ByFlag`'s, whatever the mode.
+    ///
+    /// Which modes have an on twin (F.3, as built): `Plain`'s alone. With the switch on an
+    /// attempt's entry freezes its domain and an attempt allocates in its labelled chunks of the
+    /// global heap (ADR-037 H, D.3, B.1), so no plain local object exists while [`InAttempt`]
+    /// runs — a family's members are attempts too —, and `--low-latency` is refused with either
+    /// Level 0 form (J.6: Level 0 with the local space is the build's later amendment), so
+    /// [`Level0`], [`Speculative`] and [`Level0Chain`] never run with it.
+    type Store: mt_heap::StoreForm;
+    /// Whether this is a twin of `--low-latency` (ADR-037 F.3; D195 (3)): the constant on `Mode`
+    /// that the switch's twins differ by, derived from [`Mode::Store`] — `true` for
+    /// [`PlainLowLatency`] alone.
+    const LOW_LATENCY: bool = matches!(
+        <Self::Store as mt_heap::StoreForm>::LOCAL,
+        mt_heap::LocalForm::On
+    );
     /// The barrier's mode for one access.
     type Access<'a>: AccessMode;
     /// The access over the process's record (`Process.attempt`), borrowed for one access.
@@ -524,6 +547,29 @@ pub trait Mode: Copy + 'static {
 impl Mode for Plain {
     const IN_ATTEMPT: bool = false;
     const JIT: Option<mt_jit::CodeMode> = Some(mt_jit::CodeMode::Plain);
+    type Store = mt_heap::Unengaged;
+    type Access<'a> = Plain;
+
+    #[inline(always)]
+    fn access(_: &mut Option<Box<Attempt>>) -> Plain {
+        Plain
+    }
+}
+
+/// `Plain`'s twin with `--low-latency` on (ADR-037 F.3; the administrator's decision D195 (3);
+/// slice WS-Y2): ordinary execution, its access the barrier's `Plain`, every constant `Plain`'s
+/// but [`Mode::Store`], `mt_heap::Engaged` — its own stores test C.3's predicate, with no test of
+/// the switch. `Interpreter::run_for` chooses it once per dispatch where the heap engaged the
+/// local space (`SharedHeap::low_latency`), interpreted and compiled alike: its compiled code is
+/// `Plain`'s mode's, emitted with the predicate in the session's code region. `Plain` itself, the
+/// off twin, keeps its instructions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PlainLowLatency;
+
+impl Mode for PlainLowLatency {
+    const IN_ATTEMPT: bool = false;
+    const JIT: Option<mt_jit::CodeMode> = Some(mt_jit::CodeMode::Plain);
+    type Store = mt_heap::Engaged;
     type Access<'a> = Plain;
 
     #[inline(always)]
@@ -540,6 +586,7 @@ pub struct InAttempt;
 impl Mode for InAttempt {
     const IN_ATTEMPT: bool = true;
     const JIT: Option<mt_jit::CodeMode> = Some(mt_jit::CodeMode::InAttempt);
+    type Store = mt_heap::Unengaged;
     type Access<'a> = AttemptAccess<'a>;
 
     #[inline]
@@ -564,6 +611,7 @@ pub struct Level0;
 impl Mode for Level0 {
     const IN_ATTEMPT: bool = false;
     const LEVEL0: bool = true;
+    type Store = mt_heap::Unengaged;
     type Access<'a> = Plain;
 
     #[inline(always)]
@@ -586,6 +634,7 @@ pub struct Speculative;
 impl Mode for Speculative {
     const IN_ATTEMPT: bool = true;
     const SPECULATIVE: bool = true;
+    type Store = mt_heap::Unengaged;
     type Access<'a> = SpeculativeAccess<'a>;
 
     #[inline]
@@ -616,6 +665,7 @@ impl Mode for Level0Chain {
     const IN_ATTEMPT: bool = false;
     const LEVEL0: bool = true;
     const CHAIN: bool = true;
+    type Store = mt_heap::Unengaged;
     type Access<'a> = AttemptAccess<'a, true>;
 
     #[inline]

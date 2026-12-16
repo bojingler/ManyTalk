@@ -37,7 +37,7 @@
 
 use mt_authority::tm::Location;
 use mt_authority::{
-    AccessFault, AccessMode, Denied, read_binding, read_slot, write_binding, write_slot,
+    AccessFault, AccessMode, Denied, read_binding, read_slot, write_binding_as, write_slot_as,
 };
 use mt_bytecode::layout::{block, method};
 use mt_bytecode::{Instruction, SpecialSelector};
@@ -48,7 +48,7 @@ use mt_process::{FaultCompletion, FrameKind, Pending, Process, ProcessState, Ret
 
 use crate::blocks::HomeStatus;
 use crate::level0::{Resolution, SendSite};
-use crate::runtime::{declares_var, require, rt_int, rt_set_owned_slot, rt_slot, special};
+use crate::runtime::{declares_var, require, rt_int, rt_set_owned_slot_as, rt_slot, special};
 use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
 
@@ -693,7 +693,7 @@ fn exec<M: Mode>(
             // ADR-029 A.2 (`level0-bound`): `g` on every activation on the side stack.
             #[cfg(feature = "level0-bound")]
             crate::level0_bound::guard_event();
-            let ctx = interp.materialise(heap, process, fi)?;
+            let ctx = interp.materialise_in::<M::Store>(heap, process, fi)?;
             process.stack.push(ctx);
             Ok(Exec::Next)
         }
@@ -716,7 +716,8 @@ fn exec<M: Mode>(
             // `IdentityObject` and `Object` declare none (`behaviorInstallMethod`).
             #[cfg(feature = "interp-stats")]
             crate::interp_stats::count(crate::interp_stats::Counter::BytecodeBarrierAccesses);
-            let accessed = write_slot(
+            // ADR-037 F.3 (slice WS-Y2): the store's post-write half in the mode's form.
+            let accessed = write_slot_as::<_, M::Store>(
                 &mut M::access(&mut process.attempt),
                 &interp.authority,
                 &mut process.authority,
@@ -834,7 +835,7 @@ fn exec<M: Mode>(
                 return Ok(e);
             }
             let value = peek(process)?;
-            interp.write_temp(heap, process, fi, n as usize, value)?;
+            interp.write_temp_in::<M::Store>(heap, process, fi, n as usize, value)?;
             if matches!(instruction, I::PopStoreTemporary(_)) {
                 process.stack.pop();
             }
@@ -861,7 +862,7 @@ fn exec<M: Mode>(
             // or of a block created before the attempt — is undo-logged like an object slot,
             // through the mode (ADR-019 C.11); the attempt's own contexts need nothing, since a
             // discard takes them away. With `Plain` the trusted store.
-            let stored = rt_set_owned_slot(
+            let stored = rt_set_owned_slot_as::<_, M::Store>(
                 &mut M::access(&mut process.attempt),
                 &interp.authority,
                 heap,
@@ -911,7 +912,7 @@ fn exec<M: Mode>(
             // repeated sharing first (ADR-019 D.1, D.4, D.7); a sealed one refuses (ADR-014).
             #[cfg(feature = "interp-stats")]
             crate::interp_stats::count(crate::interp_stats::Counter::BytecodeBarrierAccesses);
-            let accessed = write_binding(
+            let accessed = write_binding_as::<_, M::Store>(
                 &mut M::access(&mut process.attempt),
                 &interp.authority,
                 &mut process.authority,
@@ -957,7 +958,7 @@ fn exec<M: Mode>(
                 return Ok(e);
             }
             let value = pop(process)?;
-            interp.write_temp(heap, process, fi, n as usize, value)?;
+            interp.write_temp_in::<M::Store>(heap, process, fi, n as usize, value)?;
             Ok(Exec::Next)
         }
         I::Send { selector, arity } => {
@@ -1237,7 +1238,7 @@ fn exec<M: Mode>(
             if let Some(e) = level0_barrier::<M>(interp, heap, process) {
                 return Ok(e);
             }
-            let closure = interp.create_block(heap, process, fi, block as usize)?;
+            let closure = interp.create_block_in::<M::Store>(heap, process, fi, block as usize)?;
             process.stack.push(closure);
             Ok(Exec::Next)
         }

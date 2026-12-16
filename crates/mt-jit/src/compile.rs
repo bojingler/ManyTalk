@@ -450,6 +450,9 @@ struct Cx {
     stress: bool,
     /// The mode the code is compiled for (slice WS-J3b1).
     mode: CodeMode,
+    /// Whether every reference store tests ADR-037 C.3's predicate (`--low-latency`, `Plain`
+    /// code alone; slice WS-Y2).
+    local: bool,
     pending: u32,
     /// The code's reserve: its deepest point plus one, which helper calls write into the context.
     reserve: u32,
@@ -718,12 +721,40 @@ impl Cx {
     /// that observe every store (`mt_heap::STORE_SITE_OBSERVED`: `barrier-verify`,
     /// `frozen-verify`) no store is emitted: a branch to `miss`, so that the interpreter executes
     /// the instruction and stores through `set_slot`, where the recorder and the guard see it.
+    ///
+    /// Under `--low-latency` (`Plain` code; ADR-037 C.3, F.3; slice WS-Y2) the store site's
+    /// post-write half comes first, inline: C.3's predicate (i), the value outside space 3 → the
+    /// store; else `miss`, where the interpreter's on twin executes the instruction and its store
+    /// takes the out-of-line path. Without it the emission is the one before the switch existed,
+    /// byte for byte (the test `the_off_emission_is_the_emitters_before_the_switch`).
     fn emit_ref_store(&mut self, value: R, object: R, offset: u32, miss: Label) {
+        if self.local && !mt_heap::STORE_SITE_OBSERVED {
+            self.local_predicate(value, miss);
+        }
+        self.emit_immediate_store(value, object, offset, miss);
+    }
+
+    /// [`emit_ref_store`](Self::emit_ref_store) of a value the compiler knows to be an immediate
+    /// (ADR-037 C.5: such a store escapes nothing, so it never tests the predicate): the plain
+    /// 64-bit store, or the branch to `miss` in the builds that observe every store.
+    fn emit_immediate_store(&mut self, value: R, object: R, offset: u32, miss: Label) {
         if mt_heap::STORE_SITE_OBSERVED {
             self.a.b(miss);
         } else {
             self.str_any(value, object, offset);
         }
+    }
+
+    /// ADR-037 C.3's predicate (i) before a store of `value` (slice WS-Y2): its bits minus space
+    /// 3's base, shifted by `SPACE_SHIFT`, zero only inside space 3's stride — then to `slow`. An
+    /// immediate whose bits fall there takes `slow` too, where the interpreter's out-of-line path
+    /// tests `is_reference` first. Four instructions; clobbers `x2`.
+    fn local_predicate(&mut self, value: R, slow: Label) {
+        let a = &mut self.a;
+        a.ldr(R(2), CTX, ctx!(local_base));
+        a.sub(R(2), value, R(2));
+        a.lsr_imm(R(2), R(2), SPACE_SHIFT);
+        a.cbz(R(2), slow);
     }
 
     /// The literal `n` of the frame's method into `x0` (`n` below the method's literals, checked
@@ -1042,7 +1073,8 @@ impl Cx {
         self.a.b_cond(Cond::Eq, stub);
         let pc_value = Oop::small_integer(i64::from(next)).map_or(0, Oop::raw);
         self.a.mov_imm(R(10), pc_value);
-        self.emit_ref_store(R(10), R(1), BODY + 8 * context::PC as u32, stub);
+        // ADR-037 C.5: the `pc` is an immediate, which escapes nothing.
+        self.emit_immediate_store(R(10), R(1), BODY + 8 * context::PC as u32, stub);
         let a = &mut self.a;
         a.bind(plain);
         // The caller: the record below the top.
@@ -1480,7 +1512,8 @@ pub(crate) fn tables(
 /// Compiles `info`'s bytecodes for `mode`; `stress` compiles B.1's exit stress (every entry point
 /// exits once before it runs), `exit` is the trampoline's exit, `helper` the helper trampoline,
 /// `sites` the first send site's number in the inline caches.
-#[cfg_attr(target_arch = "x86_64", allow(dead_code))]
+// The off form: the tests' entry; the region compiles through `compile_as`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn compile(
     info: &MethodInfo<'_>,
     stress: bool,
@@ -1489,6 +1522,23 @@ pub(crate) fn compile(
     helpers: Helpers,
     sites: u32,
     mode: CodeMode,
+) -> Result<Output, CompileError> {
+    compile_as(info, stress, exit, helper, helpers, sites, mode, false)
+}
+
+/// [`compile`] with ADR-037 C.3's predicate before every reference store when `local` (slice
+/// WS-Y2; `--low-latency`'s `Plain` code): [`compile`] is the form without it.
+#[cfg_attr(target_arch = "x86_64", allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compile_as(
+    info: &MethodInfo<'_>,
+    stress: bool,
+    exit: usize,
+    helper: usize,
+    helpers: Helpers,
+    sites: u32,
+    mode: CodeMode,
+    local: bool,
 ) -> Result<Output, CompileError> {
     use Instruction as I;
     debug_assert!(bitmask_imm(OFFSET_MASK).is_some());
@@ -1503,6 +1553,7 @@ pub(crate) fn compile(
         helper,
         stress,
         mode,
+        local,
         pending: 0,
         reserve: max_depth + 1,
         stubs: Vec::new(),
@@ -2014,6 +2065,7 @@ mod tests {
             helper: 0,
             stress: false,
             mode: CodeMode::Plain,
+            local: false,
             pending: 0,
             reserve: 1,
             stubs: Vec::new(),

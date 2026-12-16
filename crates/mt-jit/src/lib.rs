@@ -374,6 +374,10 @@ pub struct Region {
     recheck: AtomicU64,
     flushes: AtomicU64,
     stress: bool,
+    /// Whether `Plain` code is compiled with ADR-037 C.3's predicate in every reference store
+    /// (`--low-latency`; slice WS-Y2): set from the session's heap before anything compiles
+    /// ([`Region::set_low_latency`]).
+    low_latency: AtomicBool,
     /// Every worker's flag "executing compiled code", read by the flush.
     workers: Mutex<Vec<Weak<Executing>>>,
 }
@@ -703,6 +707,7 @@ impl Region {
             recheck: AtomicU64::new(u64::MAX),
             flushes: AtomicU64::new(0),
             stress,
+            low_latency: AtomicBool::new(false),
             workers: Mutex::new(Vec::new()),
         }))
     }
@@ -737,6 +742,21 @@ impl Region {
     /// Whether code is compiled with the exit stress.
     pub fn stress(&self) -> bool {
         self.stress
+    }
+
+    /// Compiles `Plain` code with ADR-037 C.3's predicate in every reference store, or without
+    /// it (the administrator's decision D195 (3): "the JIT emits today's store and allocation
+    /// sequences when the switch is off"; slice WS-Y2): the session's switch `--low-latency`, as
+    /// its heap holds it (`mt_heap::SharedHeap::low_latency`), set before anything compiles — the
+    /// worker that makes its JIT sets it, every worker of a session the same value. `InAttempt`
+    /// code never tests: no plain local object exists while an attempt runs (ADR-037 H, F.3).
+    pub fn set_low_latency(&self, on: bool) {
+        self.low_latency.store(on, Ordering::Relaxed);
+    }
+
+    /// Whether `Plain` code is compiled with C.3's predicate ([`Region::set_low_latency`]).
+    pub fn low_latency(&self) -> bool {
+        self.low_latency.load(Ordering::Relaxed)
     }
 
     /// The flush count, which a frame's code field carries beside the index (B.10).
@@ -1917,7 +1937,8 @@ impl Jit {
         }
         let started = std::time::Instant::now();
         let sites = table.sites;
-        let compiled = templates::compile(
+        // ADR-037 F.3 (slice WS-Y2): `Plain` code with C.3's predicate under `--low-latency`.
+        let compiled = templates::compile_as(
             info,
             region.stress,
             region.exit,
@@ -1925,6 +1946,7 @@ impl Jit {
             helper_addresses(),
             sites,
             mode,
+            region.low_latency() && mode == CodeMode::Plain,
         );
         self.stats.compile_ns += u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let out = match compiled {
@@ -2316,6 +2338,10 @@ pub(crate) struct Ctx {
     process: *mut Process,
     rt: *mut (dyn Runtime + 'static),
     jit: *mut Jit,
+    /// Space 3's base, `base + 3·SPACE_STRIDE` (ADR-037 A.4, C.3 (i); slice WS-Y2): what the
+    /// predicate of `Plain` code compiled under `--low-latency` subtracts from a stored value.
+    /// Last, so that no field compiled code read before the switch moves.
+    pub(crate) local_base: u64,
 }
 
 /// A runtime that is never called: the context's placeholder before the entry fills it in.
@@ -2368,6 +2394,7 @@ impl Ctx {
             process: std::ptr::null_mut(),
             rt: std::ptr::null_mut::<Unset>() as *mut (dyn Runtime + 'static),
             jit: std::ptr::null_mut(),
+            local_base: 0,
         }
     }
 
@@ -2402,6 +2429,10 @@ impl Ctx {
         self.true_object = view.true_object.raw();
         self.false_object = view.false_object.raw();
         self.space_base = view.heap.base();
+        self.local_base = view
+            .heap
+            .base()
+            .wrapping_add(mt_heap::LOCAL_SPACE as u64 * mt_heap::SPACE_STRIDE);
         self.spaces = view.heap.spaces();
         self.methods = view.methods.as_ptr() as usize;
         self.methods_len = view.methods.len();

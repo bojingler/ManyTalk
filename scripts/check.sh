@@ -31,9 +31,12 @@
 #         region formed — the reference executor and 15 workers (barrier-verify, ADR-033 B.8), and
 #         since slice WS-RC1 --gc-compact always with the heap verifier after every compaction
 #         (ADR-034 E.4), the region verifier after every collection in all three (slice WS-FC4) —
-#         and one run without the region (`--gc-frozen-code off`), and the JIT's gates: the exit
-#         stress in two shards, the verifying binary with the JIT on, the differential (its
-#         level0_diff runs eight at once); then the JIT's pairing;
+#         and one run without the region (`--gc-frozen-code off`), since slice WS-Y2 the image suite
+#         with the process-local young space engaged (`--low-latency`) under the reference
+#         executor and the parallel one interpreted, and the JIT's gates: the exit stress in two
+#         shards, the verifying binary with the JIT on, the differential (its level0_diff runs
+#         eight at once), since slice WS-Y2 the suite with the JIT on and `--low-latency`; then
+#         the `--low-latency` legs' pairing and the JIT's pairing;
 #   4. the verdict: every lane's and run's outcome; `all gates passed` only when every one passed.
 # An interrupt (SIGINT, SIGHUP, SIGTERM) stops every process the check started, and only those
 # (below).
@@ -681,6 +684,28 @@ tail_compact_noregion() {
     step "done"
 }
 
+# ADR-037 F.3 (the administrator's decision D195 (2): "one gate leg runs with the switch on";
+# slice WS-Y2): the whole image suite with the process-local young space engaged, `--low-latency`,
+# under the reference executor and under the parallel one interpreted (`--jit off`): the
+# interpreter's on twin and the stores that test the switch. The JIT's leg is among the JIT's
+# gates below. Each run's results are paired with the reference executor's run above after the
+# tail (`tools/level0_diff.py results`): every test run, every outcome and message the oracle's.
+# Nothing is allocated locally before slice WS-Y3, so the legs show the switch's paths agree with
+# the oracle; from WS-Y3 on they run the space.
+tail_low_latency_reference() {
+    step "the image suite with --low-latency, the reference executor (ADR-037 F.3; D195 (2))"
+    ./target/release/manytalk test --image "$image" --low-latency \
+        --coverage -o "$check_dir/low-latency-reference.json"
+    step "done"
+}
+
+tail_low_latency_interp() {
+    step "the image suite with --low-latency, the parallel executor, the interpreter (--jit off) (ADR-037 F.3; D195 (2))"
+    ./target/release/manytalk test --image "$image" --parallel --jit off --low-latency \
+        --coverage -o "$check_dir/low-latency-interp.json"
+    step "done"
+}
+
 # --- The JIT's gates (ADR-036 B.8, B.11; slice WS-J1c) --------------------------------------------
 # The differential: the image suite, the stage-6 soak's selection over seeds 1..20 and
 # tools/level0_diff.py's workloads (the stage-7 and stage-8 gates' kinds over seeds 1..50) and rows
@@ -745,14 +770,15 @@ case $jit_system in
 esac
 jit_off=$("${jit_clean[@]}" "$jit_release" run --image "$image" --parallel --jit on --eval nil 2>&1 > /dev/null \
     | grep 'the JIT is off' || true)
-tail_runs=(legs parallel verify_reference verify_workers compact_region compact_noregion)
+tail_runs=(legs parallel verify_reference verify_workers compact_region compact_noregion
+    low_latency_reference low_latency_interp)
 if [[ $jit_compiles -eq 0 ]]; then
     echo "check.sh: the JIT's gates skip on this system ($jit_system), where --jit on runs interpreted (the JIT compiles for macOS on arm64 and Windows on x86-64): ${jit_off:-no notice}"
 elif [[ -n $jit_off ]]; then
     echo "check.sh: the JIT's gates FAILED: on $jit_system the JIT must run, and --jit on said: $jit_off"
     exit 1
 else
-    tail_runs+=(jit_stress_1 jit_stress_2 jit_verify jit_differential)
+    tail_runs+=(jit_stress_1 jit_stress_2 jit_verify jit_differential jit_low_latency)
     # The exit stress's two shards: the oracle's classes by their durations, longest first.
     python3 -B tools/suite_shards.py plan --tests "$check_dir/reference.json" --shards 2 --out "$jit_dir/stress-plan"
 fi
@@ -804,6 +830,14 @@ tail_jit_verify() {
         --gc-compact always --gc-frozen-code on --timeout 60
     step "done"
 }
+# ADR-037 F.3 (D195 (2); slice WS-Y2): the JIT's leg with `--low-latency` — `Plain` code compiled
+# with C.3's predicate before every reference store (on x86-64 until slice WS-Y5 every compiled
+# reference store out of line), its misses run by the interpreter's on twin; paired below.
+tail_jit_low_latency() {
+    step "the JIT's leg with --low-latency: the image suite, --parallel --jit on (ADR-037 F.3; D195 (2))"
+    jit_suite low-latency "$jit_release" -- --parallel --low-latency
+    step "done"
+}
 # Each of the lane's runs whatever another answered; the lane fails when one did. The workloads'
 # and the rows' runs eight at once (slice WS-K85; tools/level0_diff.py --jobs: the report as at
 # one, each run with its own stats file).
@@ -828,6 +862,16 @@ mkdir -p "$check_dir/tail"
 side_by_side "the tail's run" "$check_dir/tail/" tail_ "${tail_runs[@]}"
 tail_failed=(${side_failed[@]+"${side_failed[@]}"})
 
+# ADR-037 F.3 (slice WS-Y2): the `--low-latency` legs against the reference executor's run, the
+# oracle, whatever a run answered: every test run, every outcome and message equal.
+step "the --low-latency legs' pairing against the reference executor's run (ADR-037 F.3; tools/level0_diff.py results)"
+if ! python3 -B tools/level0_diff.py results \
+    --complete-pair "$check_dir/reference.json" "$check_dir/low-latency-reference.json" \
+    --complete-pair "$check_dir/reference.json" "$check_dir/low-latency-interp.json"; then
+    echo "check.sh: the --low-latency legs' pairing FAILED"
+    tail_failed+=(low-latency-pairing)
+fi
+
 if [[ $jit_compiles -eq 1 && -z $jit_off ]]; then
     # The pairing, whatever a run answered, so that a failure names every disagreement.
     # Each run compiled and entered compiled code; the stress's settings moved their counts —
@@ -848,8 +892,9 @@ if [[ $jit_compiles -eq 1 && -z $jit_off ]]; then
         --complete-pair "$check_dir/reference.json" "$jit_dir/parallel.json" \
         --complete-pair "$check_dir/reference.json" "$jit_dir/stress-1.json,$jit_dir/stress-2.json" \
         --complete-pair "$check_dir/reference.json" "$jit_dir/verify.json" \
+        --complete-pair "$check_dir/reference.json" "$jit_dir/low-latency.json" \
         --selected-pair "$check_dir/reference.json" "$jit_dir/soak.json" "${jit_soak_filters[@]/#--filter/--selection}" \
-        --jit-stats "$jit_dir/parallel.stats,$jit_dir/stress-1.stats,$jit_dir/stress-2.stats,$jit_dir/verify.stats,$jit_dir/soak.stats" \
+        --jit-stats "$jit_dir/parallel.stats,$jit_dir/stress-1.stats,$jit_dir/stress-2.stats,$jit_dir/verify.stats,$jit_dir/soak.stats,$jit_dir/low-latency.stats" \
         --jit-count "$jit_dir/stress-1.stats" flushes 1000 --jit-count "$jit_dir/stress-2.stats" flushes 1000 \
         --jit-count "$jit_dir/stress-1.stats" exit_stress 1 --jit-count "$jit_dir/stress-2.stats" exit_stress 1 \
         --jit-ratio "$jit_dir/stress-1.stats" exit_stress entries 0.9 \
@@ -860,6 +905,7 @@ if [[ $jit_compiles -eq 1 && -z $jit_off ]]; then
         --jit-sum "$jit_dir/stress-1.stats,$jit_dir/stress-2.stats" attempt_entries 1 \
         --jit-count "$jit_dir/verify.stats" attempt_entries 1 \
         --jit-count "$jit_dir/soak.stats" attempt_entries 1 \
+        --jit-count "$jit_dir/low-latency.stats" attempt_entries 1 \
         || status=$?
     if [[ $status -ne 0 ]]; then
         echo "check.sh: the JIT's pairing FAILED"

@@ -1480,3 +1480,17 @@ stores (B.1), shipped as a no-op (B.8, slice WS-Z0) and checked by the test buil
 in `scripts/check.sh`; compiled code emits it through one helper with the elisions B.9 allows. Its
 item 6 (references embedded in code are roots) is taken by ADR-033 B.9, as roots of every minor
 collection. The record stays parked (D84, D93).
+
+## Note (ADR-037, slice WS-Y2, 2026-12-16): J.4 (a) built for M3
+
+J.4's way (a) is built for ADR-037's process-local young space (the administrator's decision
+D195 (3)), its level one revisited: `Mode` carries a store form (`Mode::Store`, the constant
+`Mode::LOW_LATENCY` derived from it), and `Plain` alone has an engaged twin (`PlainLowLatency`) —
+`InAttempt` needs none, since an attempt's entry freezes its domain and its allocations are
+global (M.1's reading, ADR-037 H), and Level 0's modes are refused with the switch (R3's
+position). The hot primitives take J.4's alternative, a test of the heap's switch at their store,
+not a column per mode (ADR-037 F.3, as built, gives the reason); the runtime paths test it as J.4
+recommends. The listing of the off twin's `step`, `exec` and `send_at` against main's is ADR-037
+F.3's; the five placements' reading comes at the end of the build. The record stays parked (D84,
+D93).
+

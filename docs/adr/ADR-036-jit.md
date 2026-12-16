@@ -4501,3 +4501,45 @@ the exit stress:
 - separately built Fractions;
 - nil against references, SmallIntegers, a Character, a Float, a Fraction and `true` on either
   side, with the inlined `ifNil:ifNotNil:`.
+
+## Implementation notes (slice WS-Y2: B.5's `emit_ref_store` with ADR-037's predicate, 2026-12-16)
+
+ADR-037's amendment of B.5, applied by the first slice of its build (the administrator's decision
+D195 (3): "the JIT emits today's store and allocation sequences when the switch is off"). B.7 is
+unchanged: nothing moves outside a stop (ADR-037 D.5).
+
+- **The switch reaches the templates through the region.** `Region::set_low_latency`, set by the
+  worker that makes its JIT from its heap's switch (`mt_interp`'s `make_jit`; every worker of a
+  session the same value, before it compiles), and `Jit::compile` compiles `Plain` code with the
+  predicate where it is set (`compile_as(…, local)`; `compile` is the off form, the tests' entry).
+  `InAttempt` code never tests: no local object exists while an attempt runs (ADR-037 H, F.3).
+- **arm64** (`compile.rs`): `emit_ref_store` emits ADR-037 C.3's (i) before the store,
+  `ldr x2, [x19, #local_base]; sub x2, value, x2; lsr x2, x2, #42; cbz x2, miss` — the value's bits
+  minus space 3's base, shifted by `SPACE_SHIFT`, zero only inside space 3 —, four instructions and
+  `x2` clobbered (free at each of the three store templates). The miss is the instruction's step
+  stub: the interpreter's on twin executes it and its store takes the out-of-line path. The
+  context's `local_base` (`base + 3·SPACE_STRIDE`, taken with the other runtime words) is the
+  context's last field, so that no offset compiled code read before moved. The prototype's
+  address form subtracted `space_base` and compared the shifted value with 3, a fifth instruction.
+- **C.5's omissions, as built**: a return's store of the `pc` into a materialised `Context`, a
+  SmallInteger, emits no predicate (`emit_immediate_store`), on both architectures; a store into a
+  holder the same compiled run allocated does not occur, since compiled code allocates through
+  the runtime (`createBlock`); a store of a literal, `nil`, `true` or `false` pushed just before
+  is not recognised by the baseline templates and tests (a later lever, ADR-037 C.5).
+- **x86-64** (`compile_x64.rs`), until slice WS-Y5 brings the predicate: under the switch every
+  compiled reference store jumps to the miss — the out-of-line call always, correct, the JIT on;
+  the `pc`'s store stays inline.
+- **The off emission is the one before the switch, byte for byte**: the test
+  `the_off_emission_is_the_emitters_before_the_switch` digests (FNV-1a) what each template set
+  emits — bytes, entry points, continuations — for the golden methods and 3 000 generated ones in
+  both modes, with and without the exit stress; written at the slice's base (main deb0ea59's
+  emitters, the branch's first commit, before the emitters changed): arm64 `0x08a1aa26536dcd48`,
+  x86-64 `0x5c61aee72379f426`, the same after the change. The x86-64 golden listing is unchanged
+  too. `the_low_latency_emission_tests_every_reference_store` counts, per method over the golden
+  and 500 generated ones, arm64's predicates against the stores x86-64 takes out of line (equal,
+  over a hundred methods with a store), none in `InAttempt` code or without the switch.
+- **Behaviour** (`mt-interp`'s `tests/low_latency.rs`): a store of a SmallInteger whose bits lie
+  at space 3's base — the one value (i) cannot tell from a local reference — reaches the
+  out-of-line path once per store under every executor with the switch and never without it, and
+  under the JIT the compiled store misses at each (200 more misses than without the switch).
+

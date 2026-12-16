@@ -9,6 +9,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **`--low-latency`: the process-local young space's switch, and its store test in every
+  executor** (slice WS-Y2, the first of ADR-037's build under the administrator's decision D195;
+  ADR-037 C.3, F.3; `docs/cli.md`, "The process-local young space"). `run`, `test`, `serve`,
+  `verify --fixpoint` and `mcp` take `--low-latency`, off by default and refused with `--level0`;
+  with it every store of a reference into a heap slot tests, before it stores, whether its value
+  lies in the local space (space 3), and a value there takes an out-of-line path — which finds
+  nothing yet: nothing is allocated locally before WS-Y3, and the answers are the same with the
+  switch and without it. The interpreter runs `Plain`'s on twin (`PlainLowLatency`), chosen once
+  per dispatch, whose stores test with no test of the switch; the primitives' and the runtime's
+  stores test the switch first; under the reference executor alike; the JIT compiles `Plain` code
+  with the test inline on arm64 (four instructions before each reference store) and, until WS-Y5,
+  sends each compiled reference store to the interpreter on x86-64. Without the switch the
+  interpreter's off twins keep their instructions (ADR-029 H.2's listing: none added) and the JIT
+  emits what it emitted before, byte for byte (a digest test over every template and 3 000
+  generated methods). `scripts/check.sh` runs the image suite with the switch under the reference
+  executor, the parallel interpreter and the JIT, each paired with the reference executor's run.
+
 - **ADR-037 (Accepted, D193): a process-local young space, prototyped and measured** (slice WS-Y0,
   the administrator's decisions D191 and D193; documents only on main). ADR-030's level one
   revisited on today's heap: one local space per process, an escape test at the store site with
