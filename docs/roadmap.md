@@ -308,6 +308,16 @@ of round GC0 that D189 took.
   0.81 of its time interpreted, 0.22 compiled).
 - **The architecture in ten parts** (WS-D3): [architecture.md](architecture.md) is an index, each
   part a file of its own, the heap and the collector a part of their own (part 5).
+- **The young space's design round done** (WS-Y0; D191 to D193;
+  [ADR-037](adr/ADR-037-process-local-young-space.md), Accepted on D193's condition): a prototype
+  on a measuring branch that never merges, untimed counts and six holds. A heavy session's
+  global stops inside requests go from 3 a run to none and local pauses stay under 0.1 ms; a
+  compiled store pays about 2 ns, allocation-heavy compiled code 6 to 8 %, garbage-heavy code runs
+  30 to 38 % faster, and the image suite's wall takes 1.03 (reference) to 1.04 (JIT) of its time.
+  It is built behind `--low-latency` (D193), the switch off costing nothing measurable.
+- **The architecture's parts follow the modules** (D194): a change to a module updates its part
+  in the same change, or says `Architecture: unchanged (reason)`; a bug fix changes the CHANGELOG
+  alone.
 
 The [README](../README.md) gives the status in short, a line per release.
 
@@ -437,6 +447,17 @@ profiling round, every program's —
 ### Smaller items
 
 Each is recorded in the documents for the stream that next works there:
+- **The young space's build** (D193), on the administrator's judgment above: B.2's audit of the
+  hot primitives first, then the space, the store's test in both executors and the x86-64
+  template (the prototype has none), `--low-latency` and `--gc-local-budget`, the local
+  collection and the freezes, `collectLocalGarbage` and the System view's counters; the off form
+  shown unmeasurable before it lands, and the readings taken again on the built layout with a
+  concurrent client beside the big evaluations (ADR-037 K.6, J.6).
+- **The System view's pressure counters** (WS-E11; not urgent): the idle trigger's counts on the
+  page, the collections by trigger and their pauses in buckets, the transactions' totals and a
+  JIT reading; the young space's own counters come with its build.
+- **D194's check** (WS-D4): each part names its modules and `scripts/check.sh` fails a change
+  that touches a module without its part or the line `Architecture: unchanged (reason)`.
 - **The size audit's slices** ([size-sensitivity-audit.md](size-sensitivity-audit.md), section
   9; the administrator, 2026-12-08: test runs are not to be trusted to find size edge cases, and
   applications will add many classes and methods), in D179's order after 0.8.1:
@@ -589,11 +610,13 @@ Each is recorded in the documents for the stream that next works there:
   baseline staying 0.8.0's (D182), measured again with the next release outside the 0.8 series.
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
-- **A process-local young space** (D191; [ADR-037](adr/ADR-037-process-local-young-space.md),
-  Proposed): its prototype runs on a measuring branch for the four questions — copying or marking
-  a big evaluation's frozen data, which allocation sites go local, whether a requested collection
-  takes the local spaces, a local collection's fixed cost — and the escape test's cost a store;
-  whether it is built is the administrator's decision on the readings.
+- **The young space's build** (D193 (7), (8); [ADR-037](adr/ADR-037-process-local-young-space.md)
+  K.6): the last readings are in. On the image suite the space costs 3 to 4 % of the wall, and
+  on throughput alone it falls short of D193 (8)'s 1:2, with no wall-time gain. Its gain shows
+  where it was measured, a heavy session's stops inside requests and pauses over 50 ms going to
+  none; what that is worth to the other processes a global stop halts is not measured. Whether
+  the build goes ahead on that balance is the administrator's judgment; which executors engage
+  the space (ADR-037's question 4) is open too.
 - **The decision queue:** no question in it is open. Its thirteen items are decided
   ([decisions.md](decisions.md), "The decision queue").
 
