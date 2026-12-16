@@ -1,4 +1,4 @@
-# The history format of TESSERA's gate runs (version 7)
+# The history format of TESSERA's gate runs (version 8)
 
 The image's gate runs (milestone TM2 onward) write what happened in each run as a **history**, and
 a checker written apart from the implementation reads it (TESSERA §7.1: "a checker written
@@ -9,7 +9,7 @@ and this format, never from the Smalltalk.
 ## Versions
 
 The header's `version` names the version a history is written in. The checker reads versions 1
-to 7, and refuses in a history what its version does not know. A history keeps the meaning of its
+to 8, and refuses in a history what its version does not know. A history keeps the meaning of its
 version: nothing below changes a record, a response or a field of an earlier version.
 
 **What version 2 changes from version 1** (milestone TM4: retirement, session closure and
@@ -142,9 +142,44 @@ authority for the certification of closed runs of sessions, and closes them by r
   the history, as it is not for a certified `close` either.
 - `"version": 7`. Everything else is version 6's.
 
-Since TM6's slice 6c every history a simulated run writes is of version 7 (from slice
-tessera-checker-gaps until then, version 6), and a node's caller across processes still writes
-version 5 (below, 'How the histories are made').
+**What version 8 changes from version 7** (TM6's slice 6d, 2026-12: a home compacts runs of
+closed sessions to retired ranges):
+
+- **The compaction of a run of sessions is a record of its own**: a `sessionControl` entry
+  `{"control": "compactRange", "range": [low, high], "admitted": [s, ...]}`, `low` ≤ `high`, the
+  `SessionRetiredRange(low, high)` of §1.5 ('Monotonic IDs, retired ranges, and horizons', L856 to
+  L858; 'The disposition of a compacted session', L845). Its **run** is the sessions of `[low,
+  high]` that no earlier compaction retired — neither a `compact` nor a `compactRange` — and it
+  retires them, those the home never saw among them; the earlier compactions inside the range are
+  absorbed, and their sessions keep the dispositions their own records gave them. `admitted` names,
+  in ascending order, the sessions of the run under which a key was admitted at the home; every
+  other session of the run has `noAdmissions`. A key of a session of the run answers
+  `sessionRetired` from this entry on, with the disposition of the record of the compaction that
+  retired its session (`hadAdmissions` where `admitted` names it, `noAdmissions` otherwise), until
+  that record is dropped (below) and then with none, never the other one.
+- **When a home commits one.** The range lies within the home's certified coverage (`closeRange`
+  entries before it) together with the ranges retired before; every session of its run is closed
+  at the home, by its own `close` or under a `closeRange`, and has had `T_retire` credited since the
+  verified inclusion (`inclusion`) of the closure that first closed it (condition 4); no completion
+  under a session of the run is left unretired (condition 2). A session still open, still inside
+  its delay, or not covered pins: no `compactRange` holds it, and the runs on either side of it are
+  compacted apart (§1.5 'Pinned sessions'). A session closed by its caller and not covered is
+  compacted alone, a `compact`, as in version 2. A run that retires no session (one that only
+  absorbs `compact`s and ranges) is still an entry, and records no disposition: no record is kept
+  for it (L845).
+- **Records of dispositions.** Each `compact` and each `compactRange` whose run is not empty keeps
+  one record, held for at least the profile's disposition period after the entry commits and
+  counted against the disposition bound as §1.5 'A bound' counts it: two units for each sub-run of
+  its run (one for a `compact`), one for its baseline, and one for each session it names with
+  admissions; where the bound is passed, the oldest record goes first, and a record that alone
+  passes the bound is not kept.
+- `"version": 8`. Everything else is version 7's. A version 7 history writes a compaction of a run
+  whose range and run are one session as that session's `compact`, with its disposition, and cannot
+  write any other.
+
+Since TM6's slice 6d every history a simulated run writes is of version 8 (from slice 6c until
+then, version 7; from slice tessera-checker-gaps, version 6), and a node's caller across processes
+still writes version 5 (below, 'How the histories are made').
 
 **In every version** the header's `operations` names one of the operation specifications below,
 `stock-1`, `shop-1` or (from version 2) `shop-2`, and `initial` is that specification's starting
@@ -412,7 +447,9 @@ compaction loses none.
   `{"control": "compact", "session": n, "disposition": "noAdmissions" | "hadAdmissions"}` (SRT,
   'Compacting a closed session'), the disposition the compaction records; from version 7 also
   `{"control": "closeRange", "range": [low, high]}` (RSC), the closure of a certified range
-  (above, 'What version 7 changes').
+  (above, 'What version 7 changes'); from version 8 also `{"control": "compactRange", "range":
+  [low, high], "admitted": [s, ...]}` (SRR), the compaction of a run of closed sessions to a
+  retired range (above, 'What version 8 changes').
 - `tick` (TCK, §1.5 'Ticks'): `{"committed": n, "reading": µs}`, the highest log index its
   leader knew to be committed as it proposed the tick, then its timer's reading in microseconds.
 - `checkpointControl`: `{"control": "cut"}` (CPT), a checkpoint's cut: the checkpoint holds the log
@@ -441,15 +478,15 @@ compaction loses none.
   OID is published there if the home's creation or a completion at or before the entry published it,
   and spent if nothing is published under it and its serial lies in an allocation block of a term
   earlier than the entry's (§1.1.1, 'Spent OIDs'). It takes the home's slot of serialized admission,
-  as a `mutationCompletion`, the other observations, a `noOp` and a session's close
-  (`sessionControl` close, and from version 7 `closeRange`) do. An observation of publication
-  follows another of its home's only where no other work waited for the slot (a ready attempt, or a
-  transition of the home's own control work, which then goes first), and the home makes no entry
-  between them to make room for it; while work waits, there is at most one of them for every two of
-  those entries, and one more (§2.3 L954 'Within two entries', 'Coalesced'; TESSERA v1.6). Until the
-  port's slice 5l a home that held a request just after an observation, with nothing else ready,
-  committed a `noOp` first, as the fourteenth draft of v1.5 required; histories written since have
-  none there.
+  as a `mutationCompletion`, the other observations, a `noOp`, a session's close (`sessionControl`
+  close, and from version 7 `closeRange`) and from version 8 a run's compaction (`compactRange`) do.
+  An observation of publication follows another of its home's only where no other work waited for
+  the slot (a ready attempt, or a transition of the home's own control work, which then goes first),
+  and the home makes no entry between them to make room for it; while work waits, there is at most
+  one of them for every two of those entries, and one more (§2.3 L954 'Within two entries',
+  'Coalesced'; TESSERA v1.6). Until the port's slice 5l a home that held a request just after an
+  observation, with nothing else ready, committed a `noOp` first, as the fourteenth draft of v1.5
+  required; histories written since have none there.
 
 `revision` is the home revision the entry advanced the home to: every entry of the home advances
 it by one.
@@ -667,7 +704,8 @@ again (§1.5). Once its session is closed, a key with no completion is never adm
 
 ## How the histories are made
 
-A simulated world's `historyLines` writes version 7 for every run (TM6's slice 6c), each range
+A simulated world's `historyLines` writes version 8 for every run (TM6's slice 6d), each
+compaction of a run as a `compactRange` entry. From slice 6c it wrote version 7, each range
 closure as a `closeRange` entry, whether a delivery's certification or the home's own request to the
 authority made it. From slice tessera-checker-gaps it wrote version 6: the world notes each further
 range the identity authority reserves (a leader's request for one, which the world carries to the
@@ -677,7 +715,7 @@ for a run whose homes are open in more than one group (the cases of `TesseraSeve
 the others built on `TesseraSeveralGroupsCase`; slice 5j), version 3 for a run of several homes in
 one group (the cases of `TesseraSeveralHomesTest`) and version 2 for a run of one.
 `historyLinesOfVersion:` writes the version it is told, version 3 and below of a world of several
-groups its first group alone. In versions 4 to 7 each group in which a home is open is written with
+groups its first group alone. In versions 4 to 8 each group in which a home is open is written with
 its voters, its homes and its whole committed log, the entries a compaction dropped among them. The
 shop of the simulated cases (`TesseraShopFixture`) is written as `shop-2` from version 2 and as
 `shop-1` in version 1. Across processes, a node's caller writes version 5 since slice 5q, for one
