@@ -128,37 +128,38 @@ copy treating space 3 as one more from-space whose objects are never labelled, a
 space, its tables and the pool (`SharedHeap::local_after_stop`); a domain finds its record stale by
 the stops' count. The idle trigger's reading (ADR-032 E.10) counts the words the local space debited
 from the threshold since the last stop as allocated (WS-Y3b), so a quiet gap collects the escapes
-before they bring the threshold into a request. `SharedHeap::local_counters` answers the counters (local collections and their
-time, escapes, freezes by cause, chunks, stops), `RuntimeDiagnostics localSpace` reads them, and
-`RuntimeDiagnostics collectLocalGarbage` runs the sender's local collection (D193 (3)).
+before they bring the threshold into a request. `SharedHeap::local_counters` answers the counters
+(local collections and their time, escapes, freezes by cause, chunks, stops), `RuntimeDiagnostics
+localSpace` reads them, and `RuntimeDiagnostics collectLocalGarbage` runs the sender's local
+collection (D193 (3)).
 
 **The interpreter's side** (`mt_interp::local_route`). `Interpreter::alloc` routes under the switch
 (one test of it; the mode's paths allocate through `alloc_as::<Mode::Store>`, the off twins' and the
 attempts' form global with no test, the on twin's local with none) by ADR-037 B.1 — outside an
 attempt (the process's open attempt read, not the frame's mode, C.6), no lease, region or chain, not
-a weak format, `Ephemeron`, a Symbol or code, the process's own tag or a frame's `Context` under
-the runtime tag (WS-Y3b: the suite's 67 M words the tag rule kept global were these) — and runs a
-local collection
-when the domain's words since the last pass the budget (or the stress count,
+a weak format, `Ephemeron`, a Symbol or code, the process's own tag or a frame's `Context` under the
+runtime tag (WS-Y3b: the suite's 67 M words the tag rule kept global were these) — and runs a local
+collection when the domain's words since the last pass the budget (or the stress count,
 `MANYTALK_LOCAL_STRESS`), its roots D.2's: the process, the interpreter's scratch, pinned and
 parked. A row's `EscapeClass` decides around its call (B.2): `EscapeArgs` escapes the receiver's and
 arguments' closures first, `Handover` (WS-Y3b) those and the process's dynamic bindings and blocks
 local allocation while it runs, `Freeze` freezes by marking and blocks local allocation while it
 runs, as a native step of the kinds that hand something over does (a scope's exit, a structured
-join, the transactions' and Level 0's frames; the handler, unwind, fault, `allocateDuring:`,
-resend and re-execute steps move their own process's frames and run as the bytecodes do). Every way into an attempt freezes first (`run_in_attempt`, the `InAttempt` step
-and `run_low_latency`'s quantum that opened one; RV-Y2's (a)). The crossings escape: the boundary
-engine's validations (C.4: a reference-free root in O(1)), the ledger's accepted messages and
-records, a spawned process's roots, a settled process's value, `objectId`. Under
-`MANYTALK_LOCAL_VERIFY` each local collection first checks I1 over the holders outside its roots
-(the world, the authority tables, the ledger, the scheduler) and the escaped objects' referents,
-and H's main clause (WS-Y3b, RV-Y3's F5 (a)): no survivor names another domain's plain object, no
-escaped object a registry's record names and — the reference executor's one worker attached — no
-global object of the active space names one of the domain's;
-`MANYTALK_LOCAL_RETAIN=N` checks every N-th safe row's call (B.2's retention); the test build
-`heap-verify` asserts every `Unengaged` store's value is no plain local object (RV-Y2's (d)).
-Compiled code under the switch locates space 3 (a span of four spaces) and, on arm64, tests (ii)
-inline from the context's owner table and running domain.
+join, the transactions' and Level 0's frames; the handler, unwind, fault, `allocateDuring:`, resend
+and re-execute steps move their own process's frames and run as the bytecodes do). Every way into an
+attempt freezes first (`run_in_attempt`, the `InAttempt` step and `run_low_latency`'s quantum that
+opened one; RV-Y2's (a)). The crossings escape: the boundary engine's validations (C.4: a
+reference-free root in O(1)), the ledger's accepted messages and records, a spawned process's roots,
+a settled process's value, `objectId`. Under `MANYTALK_LOCAL_VERIFY` each local collection first
+checks I1 over the holders outside its roots (the world, the authority tables, the ledger, the
+scheduler) and the escaped objects' referents, and H's main clause (WS-Y3b, RV-Y3's F5 (a)): no
+survivor names another domain's plain object, no escaped object a registry's record or an orphan
+names (an adopter takes its orphan's) and — the reference executor's one worker attached — no
+global object of the active space names one of the domain's; `MANYTALK_LOCAL_RETAIN=N` checks every
+N-th safe row's call (B.2's retention); the test build `heap-verify` asserts every `Unengaged`
+store's value is no plain local object (RV-Y2's (d)). Compiled code under the switch locates space 3
+(a span of four spaces) and, on arm64, tests (ii) inline from the context's owner table and running
+domain.
 
 ## Collection rounds
 

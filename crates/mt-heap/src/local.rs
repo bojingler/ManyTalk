@@ -812,9 +812,32 @@ struct Ids {
 struct Pool {
     free: Vec<(usize, usize)>,
     /// The chunks of ended domains that hold escaped objects (C.4 as amended by slice WS-Y3b):
-    /// global in place (F) until a domain adopts one, `(start, end, free words)` — the free words
-    /// those of its lines no escaped object pins.
-    orphans: Vec<(usize, usize, usize)>,
+    /// global in place (F) until a domain adopts one.
+    orphans: Vec<Orphan>,
+}
+
+/// An ended domain's chunk that holds escaped objects (C.4 as amended by slice WS-Y3b).
+#[derive(Default)]
+struct Orphan {
+    /// Its words, `(start, end)`.
+    chunk: Run,
+    /// The words of its lines no escaped object pins.
+    free: usize,
+    /// Its escaped objects' ranges, kept under the checking setting (`MANYTALK_LOCAL_VERIFY`):
+    /// H's scan reads them while it is an orphan, its adopter's checks once adopted (the review
+    /// of WS-Y3b's delta, its item 1).
+    escaped: Vec<Run>,
+}
+
+/// An orphan as its adopter takes it ([`SharedHeap::local_adopt`]).
+struct Adopted {
+    chunk: Run,
+    /// Its free line runs, the adopter's holes.
+    holes: Vec<Run>,
+    /// Its escaped objects' ranges (under the checking setting).
+    escaped: Vec<Run>,
+    /// Its pinned words.
+    pinned: usize,
 }
 
 /// Space 3's side and its tables (A.4), boxed in the [`SharedHeap`]: empty, reserving nothing,
@@ -991,6 +1014,9 @@ pub(crate) struct Dom {
     next_chunk_words: usize,
     /// Its own escaped words in its chunks (counted in the heap rule at the escape).
     escaped_words: usize,
+    /// The pinned words of the orphans it adopted, counted in the heap rule at their escapes in
+    /// the ended domains: a whole freeze does not count them again.
+    adopted_pinned: usize,
     /// No plain local object allocated since its last freeze by marking or global stop (D.3; the
     /// prototype's flag kept across attaches).
     quiet: bool,
@@ -1018,6 +1044,7 @@ impl Dom {
             since: 0,
             next_chunk_words: GRANULE_WORDS,
             escaped_words: 0,
+            adopted_pinned: 0,
             quiet: true,
             stress: 0,
             marked: Vec::new(),
@@ -1044,6 +1071,7 @@ impl Dom {
         self.since = 0;
         self.next_chunk_words = GRANULE_WORDS;
         self.escaped_words = 0;
+        self.adopted_pinned = 0;
         self.escaped_ranges.clear();
     }
 
@@ -1438,7 +1466,11 @@ impl SharedHeap {
         for &(s, e) in &dom.chunks {
             self.local.set_owner(s, e, OWNER_FROZEN);
         }
-        self.local_debit(words.saturating_sub(dom.escaped_words));
+        self.local_debit(
+            words
+                .saturating_sub(dom.escaped_words)
+                .saturating_sub(dom.adopted_pinned),
+        );
         let stats = &self.local.stats;
         LocalStats::add(&stats.freezes[cause as usize], 1);
         LocalStats::add(&stats.frozen_words, words as u64);
@@ -1587,21 +1619,22 @@ impl SharedHeap {
     /// poisoning setting) as a local collection's are. Its escaped objects stay pinned where they
     /// are, global as before; they count in the adopter's footprint (its chunk words), not in its
     /// live bound. `None` when no orphan has room.
-    fn local_adopt(&self, id: u32, total: usize) -> Option<(Run, Vec<Run>)> {
+    fn local_adopt(&self, id: u32, total: usize) -> Option<Adopted> {
         let local = &self.local;
-        let (s, e, free) = {
+        let orphan = {
             let mut pool = lock(&local.pool);
             let k = pool
                 .orphans
                 .iter()
-                .position(|&(_, _, free)| free >= total.max(LINE_WORDS * 8))?;
+                .position(|orphan| orphan.free >= total.max(LINE_WORDS * 8))?;
             let orphan = pool.orphans.swap_remove(k);
-            for g in (orphan.0 >> GRANULE_SHIFT)..(orphan.1 >> GRANULE_SHIFT) {
+            for g in (orphan.chunk.0 >> GRANULE_SHIFT)..(orphan.chunk.1 >> GRANULE_SHIFT) {
                 let lx = local.owner.load(g) & OWNER_LX;
                 local.owner.store(g, u64::from(id) | lx);
             }
             orphan
         };
+        let ((s, e), free) = (orphan.chunk, orphan.free);
         let lines = (e - s) / LINE_WORDS;
         let mut used = vec![0u64; lines.div_ceil(64)];
         for (l, word) in used.iter_mut().enumerate() {
@@ -1620,7 +1653,12 @@ impl SharedHeap {
             });
         ORPHANS_ADOPTED.fetch_add(1, Ordering::Relaxed);
         ORPHAN_WORDS_ADOPTED.fetch_add(free as u64, Ordering::Relaxed);
-        Some(((s, e), holes))
+        Some(Adopted {
+            chunk: (s, e),
+            holes,
+            escaped: orphan.escaped,
+            pinned: e - s - free,
+        })
     }
 
     /// A domain's number for process `pid`.
@@ -1668,7 +1706,20 @@ impl SharedHeap {
                     }
                     frozen += e - s;
                     dead += e - s - pinned;
-                    orphans.push((s, e, e - s - pinned));
+                    let escaped = if local.config.verify {
+                        dom.escaped_ranges
+                            .iter()
+                            .copied()
+                            .filter(|&(w, _)| w >= s && w < e)
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    orphans.push(Orphan {
+                        chunk: (s, e),
+                        free: e - s - pinned,
+                        escaped,
+                    });
                 } else {
                     local.set_owner(s, e, 0);
                     free.push((s, e));
@@ -2144,10 +2195,14 @@ impl SharedHeap {
             .max(total.next_multiple_of(GRANULE_WORDS));
         // An ended domain's orphan first (C.4 as amended by slice WS-Y3b): its free lines become
         // this domain's holes, its escaped objects stay where they are, pinned.
-        if let Some((chunk, holes)) = self.local_adopt(dom.id, total) {
-            dom.chunks.push(chunk);
-            dom.holes = holes;
+        if let Some(adopted) = self.local_adopt(dom.id, total) {
+            dom.chunks.push(adopted.chunk);
+            dom.holes = adopted.holes;
             dom.hole = 0;
+            dom.adopted_pinned += adopted.pinned;
+            // Under the checking setting the adopter's checks read the orphan's escaped objects
+            // (I1's second clause, the hole check, H's scan; the review of WS-Y3b's delta).
+            dom.escaped_ranges.extend(adopted.escaped);
             while dom.hole < dom.holes.len() {
                 let (s, e) = dom.holes[dom.hole];
                 dom.hole += 1;
@@ -2399,15 +2454,16 @@ impl SharedHeap {
 
     /// H's main clause at a local collection of domain `id` (the review RV-Y3's F5 (a)): no slot
     /// of an escaped object of space 3 and none of a global object of the active space names a
-    /// plain object of the domain. The escaped objects are read through the domains' records of
-    /// them (kept under the checking setting): every record in the registry — every domain but
-    /// those other workers run now, which read theirs at their own collections — besides the
-    /// collecting domain's own (`own`, read by I1's second clause before). The active space is
+    /// plain object of the domain. The escaped objects are read through the records of them
+    /// kept under the checking setting: every domain's record in the registry — every domain but
+    /// those other workers run now, which read theirs at their own collections; the collecting
+    /// domain's own, I1's second clause read them before — and every orphan's in the pool (an
+    /// adopter takes its orphan's into its record). The active space is
     /// read below its chunks' published tops (the collecting worker published its own first)
     /// while one worker is attached — the reference executor's: under several, another worker's
     /// dedicated chunk may hold an object whose header and fill are not written yet, and its old
-    /// words are no object's. The objects a whole freeze or a domain's end made global in place
-    /// (F chunks) are read where a live domain's record names them as escaped only: a domain's
+    /// words are no object's. The objects a whole freeze made global in place (F chunks) are
+    /// read where a record names them as escaped only: a domain's
     /// chunks are parsable by its own records alone (its holes, its abandoned tails). The frozen
     /// region's (the image's) are not read: its stores pass the site as any global's, and the
     /// region verifier (`frozen-verify`) guards them.
@@ -2455,6 +2511,14 @@ impl SharedHeap {
                     if w + n <= top {
                         parse(space, w, w + n, "the escaped object");
                     }
+                }
+            }
+        }
+        // The orphans' escaped objects (the review of WS-Y3b's delta, its item 1).
+        for orphan in lock(&local.pool).orphans.iter() {
+            for &(w, n) in &orphan.escaped {
+                if w + n <= top {
+                    parse(space, w, w + n, "an orphan's escaped object");
                 }
             }
         }
