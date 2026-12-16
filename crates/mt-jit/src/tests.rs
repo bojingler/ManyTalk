@@ -1419,10 +1419,11 @@ impl X64Model {
 /// x86-64's predicate (slice WS-Y5) computes ADR-037 C.3's answer, on every system: the probe of
 /// [`compile_x64::predicate_probe`] modelled instruction by instruction ([`X64Model`]) over
 /// [`local_cases`] answers [`LocalTables::model`]'s answer for each store, reads no word but the
-/// context's four, the top's, the owner table's and the stack's, and writes no register but the
-/// probe's own (`rax`, `rcx`, `r8`, the saved `rbx`) and the predicate's `r9` and `r10` — the
-/// registers it may clobber at the three stores. On Windows on x86-64 the same probe runs
-/// natively against the same model (`compile_x64.rs`' `the_local_predicate_answers_c3s_model`).
+/// context's four, the top's, the owner table's and the stack's, keeps the store's value in `r8`
+/// and its holder's H0 in `rcx`, and writes no register but the probe's own (`rax`, `rcx`, `r8`,
+/// the saved `rbx`) and the predicate's `r9` and `r10` — the registers it may clobber at the three
+/// stores. On Windows on x86-64 the same probe runs natively against the same model
+/// (`compile_x64.rs`' `the_local_predicate_answers_c3s_model`).
 #[test]
 fn the_x64_predicate_computes_c3s_answer() {
     use std::mem::offset_of;
@@ -1465,6 +1466,13 @@ fn the_x64_predicate_computes_c3s_answer() {
             let want = tables.model(value, holder);
             assert_eq!(got, u64::from(want), "value {value:#x}, holder {holder:#x}");
             assert_eq!(model.regs[3], SAVED_RBX, "rbx restored");
+            // The store after the predicate stores `r8` at `rcx`: the predicate keeps both (the
+            // review RV-Y5: the probe writes them before it, so the list below cannot tell).
+            assert_eq!(
+                (model.regs[8], model.regs[1]),
+                (value, holder),
+                "the store's r8 and rcx kept"
+            );
             let written: Vec<&str> = model
                 .written
                 .iter()

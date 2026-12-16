@@ -4605,36 +4605,39 @@ switch the code is the one before it. B.7 is unchanged.
   registers: the interpreter's on twin executes the instruction and its store takes the
   out-of-line path, as on arm64. A return's `pc` store stays `emit_immediate_store` (C.5).
 - **Where x86-64 differs from arm64.** Memory operands take arm64's loads of space 3's base and
-  first word into the subtractions and of the top and the running domain into the compares, and
-  the scaled index takes the owner table's `add`: (ii) is 11 instructions to arm64's 14, two
-  registers to its three (`x2`, `x16`, `x17`). `shr` sets ZF from its result, so (i)'s `jne` needs no `test`
-  (arm64's `cbnz` tests the register). The top is compared in words, the index shifted first,
-  where arm64 shifts the top into bytes. The bytes are more, 78 to arm64's 72: the context's
-  fields lie past 127 bytes (32-bit displacements) and every branch is `rel32`. Under the builds
-  that observe every store (`barrier-verify`, `frozen-verify`) the store is the jump to the miss,
-  as before, and no predicate is counted, as on arm64 (WS-Y2's x86-64 form counted them).
+  first word into the subtractions and of the top and the running domain into the compares, and the
+  scaled index takes the owner table's `add`: (ii) is 11 instructions to arm64's 14, two registers
+  to its three (`x2`, `x16`, `x17`). `shr` sets ZF from its result, so (i)'s `jne` needs no `test`
+  (arm64's `cbnz` tests the register). The top is compared in words, the index shifted first, where
+  arm64 shifts the top into bytes. The bytes are more, 78 to arm64's 72: the context's fields lie
+  past 127 bytes (32-bit displacements) and every branch is `rel32`. Under the builds that observe
+  every store (`barrier-verify`, `frozen-verify`) the store is the jump to the miss, as before, and
+  no predicate is counted, as on arm64 (WS-Y2's x86-64 form counted them).
 - **The off form.** Without the switch `emit_ref_store` emits what it emitted before:
   `the_off_emission_is_the_emitters_before_the_switch` keeps both digests (arm64
   `0x08a1aa26536dcd48`, x86-64 `0x5c61aee72379f426`), and `the_x64_golden_listing_holds` the golden
   listing, unchanged.
 - **Tests that run on the Mac.** `the_low_latency_emission_tests_every_reference_store` now reads
-  x86-64's predicates in its listing, per method over the golden methods and 500 generated ones:
-  as many as arm64's (and as arm64's `local_stores`), each in its form and followed by its store;
+  x86-64's predicates in its listing, per method over the golden methods and 500 generated ones: as
+  many as arm64's (and as arm64's `local_stores`), each in its form and followed by its store;
   x86-64's stores the same with the switch as without it, each reference store behind a predicate
   and the rest the returns' `pc`; none without the switch or in `InAttempt` code.
   `the_x64_predicate_computes_c3s_answer` models the probe `predicate_probe` (the predicate wrapped
-  as `f(value, holder, ctx)`) instruction by instruction from its listing's text, over
-  `local_cases` — space 3 with five granules allocated (the running domain's L, its LX, F, another
-  domain's L, its L in part), under the running domain, none and the other, 22 values by 21
-  holders, 1 386 stores — against C.3's model (`LocalTables::model`): each answer the model's, no
-  word read but the context's four, the top's, the owner table's and the stack's, no register
-  written but the probe's own and `r9`, `r10`. Four mutations of the form (`jae` to `ja`, the
-  granule's shift less one, the entry compared with another field, the index shifted by four)
-  each fail it. The text is held to the bytes by nine goldens of the predicate's forms in
-  `x64.rs`' `golden_encodings`, which `tools/x64_golden_check.py` assembles at every check; the
-  listing of the golden methods compiled under the switch (4 592 instructions) matched LLVM's
-  assembler once (`--listing`; not committed, the golden listing being the off form's). arm64's
-  `local_predicate` runs natively over the same stores against the same model
+  as `f(value, holder, ctx)`) instruction by instruction from its listing's text, over `local_cases`
+  — space 3 with five granules allocated (the running domain's L, its LX, F, another domain's L, its
+  L in part), under the running domain, none and the other, 22 values by 21 holders, 1 386 stores —
+  against C.3's model (`LocalTables::model`): each answer the model's, no word read but the
+  context's four, the top's, the owner table's and the stack's, the store's `r8` and `rcx` holding
+  the value and the holder's H0 after it (the review RV-Y5: the probe's own writes of both hid a
+  predicate that clobbered them), and no other register written but the probe's `rax` and `rbx`
+  (restored) and the predicate's `r9` and `r10`. Five mutations of the form (`jae` to `ja`, the
+  granule's shift less one, the entry compared with another field, the index shifted by four, the
+  owner entry loaded into `r8`) each fail it. The text is held to the bytes by nine goldens of the
+  predicate's forms in `x64.rs`' `golden_encodings`, which `tools/x64_golden_check.py` assembles at
+  every check; the listing of the golden methods compiled under the switch (4 592 instructions)
+  matched LLVM's assembler once (`--listing`; not committed, the golden listing being the off
+  form's). arm64's `local_predicate` runs natively over the same stores against the same model, the
+  value in `x10` and the holder's H0 in `x1` as its stores hold them, both read back after it
   (`compile.rs`' `the_local_predicate_answers_c3s_model`).
 - **On x86-64** (the evening window of 2026-12-16 on the administrator's Windows machine, to be
   recorded here): `compile_x64.rs`' `the_local_predicate_answers_c3s_model` runs the probe
