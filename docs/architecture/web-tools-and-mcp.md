@@ -1,5 +1,17 @@
 # 10. The web tools and the code-modification path
 
+**Modules:** `web` · `claude-code` · `corpus/Web-Server` · `corpus/Web-Tools` ·
+`corpus/Mcp-Server` · `corpus/System/ChangeJournal*.st` · `corpus/System/CodeRegistry*.st` ·
+`corpus/System/CodeDependent.class.st` · `crates/manytalk/src/serve.rs` ·
+`crates/manytalk/src/mcp.rs` · `crates/manytalk/src/channel.rs` · `crates/manytalk/src/journal.rs` ·
+`crates/manytalk/src/journal` · `crates/manytalk/src/supervisor.rs` ·
+`crates/manytalk/src/takeover.rs` · `crates/manytalk/src/sources.rs` ·
+`crates/manytalk/src/token_holders.rs` · `crates/manytalk/src/project.rs` ·
+`crates/mt-net/src/admission.rs` · `crates/mt-net/src/handshake.rs` ·
+`crates/mt-net/src/sources.rs` · `tools/plugin_check.py` ·
+`claude-code/plugins/*/skills/*/SKILL.md` · `claude-code/plugins/*/commands/*.md` ·
+`corpus/System/PackageManager.class.st` · `corpus/System/RuntimeDiagnostics.class.st`
+
 The image serves its own development tools (decision D4): `manytalk serve` drives an in-image HTTP
 and WebSocket server, a page in the browser speaks JSON to its connection's `ToolSession`, and
 every change of code goes through the one writer, `PackageManager`. The same operations serve an

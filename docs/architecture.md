@@ -13,6 +13,22 @@ decisions cited by number (D37, D94) are in [decisions.md](decisions.md); terms 
 Its ten parts are files of their own in `architecture/`, named by subject; the contents link each
 part and its sections and say what each part holds.
 
+**The parts follow the modules** (the administrator's decision D194; slice WS-D4). Each part names,
+under its title, the modules it covers — crates, single source files where a crate spans parts,
+corpus packages, the tools a part describes —, and [what no part describes](#what-no-part-describes)
+lists the rest with its reason. A change to a module updates, in the same change, the part that
+names it, or says in its commit message that the architecture it describes is unchanged, with a
+line `Architecture: unchanged (reason)`, kept on one line; a bug fix changes the CHANGELOG and no
+other document. A file belongs to a part that names the file itself, where one does; else to the
+rows of [tests](#tests), which no part's pattern takes back; else to the entries that name it most
+specifically: one that names the file before one that names a directory above it, a deeper
+directory before a shallower one. Where two parts name it alike, either part's update keeps the
+rule. `tools/architecture_check.py`, in `scripts/check.sh`'s lane P, holds the commits since
+`origin/main` to the rule, each against its own map and its parent's — those that descend from
+D194's commit or were committed after it; older history, a branch's public commits among it, is
+neither judged nor annotated —, every tracked file to the map and every part's entry to a file
+([the development guide](development.md#conventions)).
+
 ## Contents
 
 ### 1. [Layers](architecture/layers.md)
@@ -213,3 +229,35 @@ endpoint, with a change journal, a change stream, approvals, recovery and the Cl
 [10.9]: architecture/web-tools-and-mcp.md#the-change-journal-and-recovery
 [10.10]: architecture/web-tools-and-mcp.md#the-change-stream-and-the-dependency-registry
 [10.11]: architecture/web-tools-and-mcp.md#the-claude-code-plugin
+
+## What no part describes
+
+The paths below are in no part; `tools/architecture_check.py` reads these tables' first column as
+patterns of the map (D194) and wants a reason in the second. Everything else the repository tracks
+is in a part. A row may name a path the tree does not hold yet (`tessera`).
+
+### Tests
+
+Tests, benchmarks and fixtures alone need no part's change (D194). A path these rows match is a
+test whatever a part's pattern says; only a part that names the file itself, without a pattern,
+takes it back.
+
+| Paths | Why no part describes them |
+|---|---|
+| `crates/*/tests` · `crates/*/benches` · `crates/*/examples` · `**/tests.rs` · `**/*_tests.rs` · `crates/mt-jit/golden` | Tests, benchmarks, measuring programs and fixtures: they hold the code to what the parts describe |
+| `corpus/Kernel-Tests` · `corpus/Kernel-Compiler-Tests` · `corpus/Conformance-*` | The image's tests and the conformance packages |
+| `corpus/**/*Test.class.st` · `corpus/**/*Fixture.class.st` | A package's own test classes and their fixtures, beside its code |
+| `claude-code/plugins/*/evals` | The plugin's evaluations: tests of its skills |
+
+### Other paths
+
+| Paths | Why no part describes them |
+|---|---|
+| `corpus/Examples-ProgrammingModel` · `examples` | Examples that run: the programming model's ([docs/programming-model](programming-model/README.md)) and the example project |
+| `corpus/Web-Assets` | Generated: `web/embed.py` writes it from `web/` (part 10) |
+| `Cargo.lock` · `THIRD-PARTY-NOTICES.txt` | Generated: by cargo, and by `tools/third_party_notices.py` (D161) |
+| `**/*.md` · `docs` · `spec` · `LICENSE` | Documents: the specification, the guides, the records, the corpus's contracts (`PRIMITIVES.md`) and these parts; the plugin's skills and commands are part 10's |
+| `conformance` | The conformance matrix and the stages' plans: data the gates read ([conformance](conformance.md)) |
+| `tools` · `scripts` · `.cargo` · `rust-toolchain.toml` · `.gitignore` · `.gitattributes` | The development's tools, gates, scripts and settings ([the development guide](development.md)); a tool a part describes is in that part |
+| `spikes` | Experiments of the design rounds, recorded in their ADRs; nothing of ManyTalk is built from them |
+| `tessera` | TESSERA, an application project in the tree once its branch merges: its own documents and its design record (ADR-T01) describe it; what it adds to the kernel is in the parts |

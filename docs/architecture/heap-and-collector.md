@@ -1,5 +1,8 @@
 # 5. The heap and the collector
 
+**Modules:** `crates/mt-heap` · `crates/mt-heap/src/ids.rs` · `crates/mt-heap/src/image.rs` ·
+`crates/mt-sched/src/quiet.rs` · `corpus/System/RuntimeDiagnostics.class.st`
+
 One `SharedHeap` serves every worker. Its collector is one stop-the-world collector whose copy the
 stopped workers and the heap's copy threads run together (D93; ADR-032, decided by D94; WS-R1P.1;
 ManyTalk 0.4), under ADR-032 E's heap rule and ceiling (WS-R1P.3). Sliding compaction (ADR-034;

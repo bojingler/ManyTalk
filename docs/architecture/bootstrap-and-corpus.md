@@ -1,5 +1,13 @@
 # 9. Bootstrap phases and the ManyTalk-native corpus
 
+**Modules:** `crates/mt-boot` · `crates/mt-boot/src/image.rs` · `crates/mt-boot/src/declared.rs` ·
+`crates/mt-boot/src/projection.rs` · `crates/manytalk/src/build.rs` ·
+`crates/mt-interp/src/primitives` · `crates/mt-interp/src/class_order.rs` ·
+`crates/mt-interp/src/subclasses.rs` · `corpus/Kernel-Objects` · `corpus/Kernel-Collections` ·
+`corpus/Kernel-Numbers` · `corpus/Kernel-Text` · `corpus/Kernel-Exceptions` ·
+`corpus/Kernel-Closures` · `corpus/Kernel-Values` · `corpus/System` · `corpus/SUnit` ·
+`tools/baseline_check.py`
+
 The image is built from the corpus's Tonel sources in three phases: Rust lowering, an in-image boot
 that runs the corpus's own initialisation, and self-hosting, reached as the in-image compiler and
 its fixpoint. Build-time initialisation lives in the corpus, so no run initialises anything at its

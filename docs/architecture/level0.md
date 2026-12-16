@@ -1,5 +1,8 @@
 # 8. Level 0
 
+**Modules:** `crates/mt-interp/src/level0*.rs` · `crates/mt-process/src/level0.rs` ·
+`crates/mt-interp/src/primitives/speculative.rs` · `tools/level0_diff.py` · `tools/level0_bound.py`
+
 Level 0 is implicit ordered speculation (spec Part VI), under which an execution's committed
 projection must stay a permitted reference trace (§21.4). ManyTalk has two forms behind a session
 flag, off by default: restricted Level 0 (`--level0`), where a pure or immutable-read send runs
