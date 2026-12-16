@@ -216,3 +216,21 @@ TesseraWorldLogPort >> wantDispatch: aRequest [
 	"Have the world carry a request of the home's leader to the test journal or the test recipient, aRequest { home. target. operation. arguments. token } (TesseraHome ask:of:with:ids:attempt:; TM6's slice 6h), its answer delivered to this replica as worldDispatched: { token. reply }, as wantCertification: carries a request to the authority."
 	world send: #wantDispatch:replica:incarnation: withArguments: { aRequest. replica. incarnation } asReadOnlyCopy
 ]
+
+{ #category : #outbox }
+TesseraWorldLogPort >> reserveOutbox: someBytes quota: aQuota [
+	"Reserve the charge of my home's effectful transition within its group's outbox quota aQuota at the voter, as leader, before it is proposed (TesseraRaftNode reserveOutbox:home:quota:; §2.4 L1021; TM6's slice 6i): #reserved, #full, or #notLeader."
+	^ self ask: #reserveOutbox:quota:replica:incarnation:replyTo: with: { someBytes. aQuota. replica. incarnation }
+]
+
+{ #category : #outbox }
+TesseraWorldLogPort >> reportOutbox: someBytes [
+	"My home's replica has applied outbox items of someBytes in all: the voter's account (TesseraRaftNode reportOutbox:home:) takes it, and the home's reservation is over. Answered once taken, so that a reservation that follows comes after it."
+	^ self ask: #reportOutbox:replica:incarnation:replyTo: with: { someBytes. replica. incarnation }
+]
+
+{ #category : #outbox }
+TesseraWorldLogPort >> releaseOutbox [
+	"My home's reserved transition is resolved: the voter's account drops its reservation (TesseraRaftNode releaseOutbox:)."
+	^ self ask: #releaseOutboxOf:incarnation:replyTo: with: { replica. incarnation }
+]

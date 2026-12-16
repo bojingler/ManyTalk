@@ -125,7 +125,7 @@ open at a home, which then refuses a first use `LimitExceeded(openSessions)`
 | Group storage `Q` | 8 GiB a voter (a gate run's stores are smaller, reported) | `storageQuota` |
 | Normal admission; reserves | 70% of `Q`; reclamation 10%, election and readiness 5%, recovery 15% | `normalAdmission`, `reclamationReserve`, `readinessReserve`, `recoveryReserve` |
 | Per-home quota | 1 GiB | `homeQuota` |
-| Outbox quota | 32 MiB a home, 256 MiB a group; an item counts until it is compacted (TM6's slice 6h) | `outboxQuota`, `groupOutboxQuota` |
+| Outbox quota | 32 MiB a home, 256 MiB a group, a ratio of 1/8 (L1095); an item counts until it is compacted (TM6's slice 6h); the group's leader reserves each effectful transition's charge across the homes (slice 6i) | `outboxQuota`, `groupOutboxQuota`, `outboxQuotaRatio` |
 | `T_retire` | 24 hours (a gate run scales it to no less than 60 s, reported) | `retireMicros` |
 | Tick interval | 60 seconds, scaled with `T_retire` | `tickIntervalMicros` |
 | Inclusion lag bound | 1 hour | `inclusionLagMicros` |

@@ -55,23 +55,12 @@ TesseraHome >> commit: someBytes type: aType [
 
 { #category : #evaluating }
 TesseraHome >> evaluateLeaving: aBlock [
-	"Run aBlock, a turn's evaluation, inside a transaction it leaves by TesseraTurnLeft; answer the entry's bytes, or the NotAdmitted response of a refusal. A refusal leaves by TesseraTurnRefused with the leader's counters, which outlive the abandoned transaction, so that the IDs the evaluation took stay burned (§1.1.1). The evaluation proper runs under the turn's work bound (TesseraProfile turnWork; leaveFromRequest:arguments:blocks:key:, leaveFromQuery:arguments:): at the bound the kernel ends the whole attempt, no handler or ensure: block inside it running, and delivers its TransactionFailure here, at the atomic: send (isStepLimit; hood item H3), which answers NotAdmitted(LimitExceeded(turnWork)) (edition 16 §1.3; ADR-T01 G item 3); the rollback loses no ID, since IDs are taken after the evaluation (leaveCommitting:turn:key:binding:). Any other failure is a fault of the port and goes on to the caller."
-	^ [ [ [ Transaction atomic: [
-			[ aBlock value ] on: Error do: [ :e |
-				(self isRefusal: e)
-					ifTrue: [ (TesseraTurnRefused reason: (self reasonOfRefusal: e) serials: table nextSerial effects: nextEffect) signal ]
-					ifFalse: [ e pass ] ] ] ]
-			on: TesseraTurnLeft do: [ :e | e return: e entry ] ]
-		on: TesseraTurnRefused
-		do: [ :e |
-			table advanceSerialTo: e nextSerial.
-			nextEffect := nextEffect max: e nextEffect.
-			e return: (TesseraResponse notAdmitted: e messageText asSymbol) ] ]
-		on: TransactionFailure
-		do: [ :e |
-			e isStepLimit
-				ifTrue: [ e return: (TesseraResponse notAdmitted: #'LimitExceeded(turnWork)') ]
-				ifFalse: [ e pass ] ]
+	"Run aBlock, a turn's evaluation, inside a transaction it leaves by TesseraTurnLeft; answer the entry's bytes, or the NotAdmitted response of a refusal (evaluateLeavingCharged:, without the outbox charge)."
+	| left |
+	left := self evaluateLeavingCharged: aBlock.
+	^ (left isKindOf: TesseraResponse)
+		ifTrue: [ left ]
+		ifFalse: [ left first ]
 ]
 
 { #category : #evaluating }
@@ -130,10 +119,8 @@ TesseraHome >> leaveRejecting: aRejection key: aKey binding: aBinding [
 
 { #category : #evaluating }
 TesseraHome >> leaveWith: aStructure [
-	| bytes |
-	bytes := TesseraTce encode: aStructure.
-	bytes size > TesseraProfile entryBound ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(entryBytes)' ].
-	^ (TesseraTurnLeft entry: bytes) signal: 'the turn leaves its transaction'
+	"Leave the transaction with the entry aStructure, which charges the outbox quota nothing."
+	^ self leaveWith: aStructure charge: 0
 ]
 
 { #category : #evaluating }
@@ -665,8 +652,8 @@ TesseraHome >> failedPreconditionOf: someBlocks in: aTurn [
 
 { #category : #evaluating }
 TesseraHome >> leaveCommitting: anObject turn: aTurn key: aKey binding: aBinding [
-	"Publish what the turn made reachable — from the published objects it wrote (writtenPublished), its result, its instructions — and what it froze (with the immutable flag, §1.1.3), encode its result, its effects and the versions of what it changed, refuse what breaks §1.1.3's rules (violationAtCommit:changed:) or passes a bound of the profile (the effects' count and bytes, the result, the dependency set — the configuration's dependencySet, the profile's unless a run scales it —, the transition), refuse a transition with effects whose items the outbox quota cannot hold (§2.4, 'Outbox backlog isolation': NotAdmitted(OutboxBacklogExceeded), nothing recorded; a transition without effects is not held back by it), charge the transition (R5.5: the objects' term from the bytes already encoded, the dependency charge for each object of the dependency set), and leave with it, its expected versions the dependency set's (TESSERA v1.6 §1.3 L571, §2.1 L911; dependenciesOf:written:, slice 5q). What the turn did not write is neither traced nor encoded."
-	| instructions written dependencies fresh outcome structures effects changed violation charge |
+	"Publish what the turn made reachable — from the published objects it wrote (writtenPublished), its result, its instructions — and what it froze (with the immutable flag, §1.1.3), encode its result, its effects and the versions of what it changed, refuse what breaks §1.1.3's rules (violationAtCommit:changed:) or passes a bound of the profile (the effects' count and bytes, the result, the dependency set — the configuration's dependencySet, the profile's unless a run scales it —, the transition), refuse a transition with effects whose items the outbox quota cannot hold (§2.4, 'Outbox backlog isolation': NotAdmitted(OutboxBacklogExceeded), nothing recorded; a transition without effects is not held back by it), charge the transition (R5.5: the objects' term from the bytes already encoded, the dependency charge for each object of the dependency set), and leave with it, its expected versions the dependency set's (TESSERA v1.6 §1.3 L571, §2.1 L911; dependenciesOf:written:, slice 5q), and with its items' outbox charge, which the leader reserves within the group's quota before it proposes the entry (evaluateAttempt:staging:; TM6's slice 6i). What the turn did not write is neither traced nor encoded."
+	| instructions written dependencies fresh outcome structures effects changed violation charge outboxCharge |
 	aTurn violation ifNotNil: [ :rejection | ^ self leaveRejecting: rejection key: aKey binding: aBinding turn: aTurn ].
 	instructions := aTurn instructions.
 	instructions size > TesseraProfile effectsPerRequest ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(effectsPerRequest)' ].
@@ -688,20 +675,25 @@ TesseraHome >> leaveCommitting: anObject turn: aTurn key: aKey binding: aBinding
 	changed isString ifTrue: [ ^ self leaveRejecting: (TesseraRecords applicationFailure: { #notPersistable. changed }) key: aKey binding: aBinding turn: aTurn ].
 	violation := self violationAtCommit: aTurn changed: changed.
 	violation ifNotNil: [ ^ self leaveRejecting: violation key: aKey binding: aBinding turn: aTurn ].
-	(effects notEmpty and: [ self outboxBacklog + (self outboxChargeOf: effects key: aKey binding: aBinding outcome: outcome) > configuration outboxQuota ])
+	outboxCharge := effects isEmpty
+		ifTrue: [ 0 ]
+		ifFalse: [ self outboxChargeOf: effects key: aKey binding: aBinding outcome: outcome ].
+	(effects notEmpty and: [ self outboxBacklog + outboxCharge > configuration outboxQuota ])
 		ifTrue: [ ^ TesseraNotAdmitted new signal: 'OutboxBacklogExceeded' ].
 	charge := (TesseraRecords chargeOfBinding: aBinding dependencies: dependencies size objects: #() outcome: outcome effects: (structures collect: [ :each | { aKey. each } ]))
 		+ (changed inject: 0 into: [ :sum :pair | sum + pair last size ]).
 	charge > TesseraProfile transitionBound ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(transitionBytes)' ].
-	^ self leaveWith: (TesseraHomeEntries
-		transitionKey: aKey
-		binding: aBinding
-		outcome: outcome
-		versions: (changed collect: [ :pair | pair first ])
-		effects: effects asArray
-		nextSerial: table nextSerial
-		nextEffect: nextEffect
-		expected: dependencies)
+	^ self
+		leaveWith: (TesseraHomeEntries
+			transitionKey: aKey
+			binding: aBinding
+			outcome: outcome
+			versions: (changed collect: [ :pair | pair first ])
+			effects: effects asArray
+			nextSerial: table nextSerial
+			nextEffect: nextEffect
+			expected: dependencies)
+		charge: outboxCharge
 ]
 
 { #category : #applying }
@@ -784,23 +776,29 @@ TesseraHome >> isSpent: aSerial [
 
 { #category : #applying }
 TesseraHome >> applyThrough: anIndex [
-	"Apply every committed entry through anIndex that this replica has not applied, in index order, each with the index it advances to in one transaction, so that the index is never marked applied before its entry is installed (§2.2); an entry of another home of the group advances the index alone. A replica that has applied nothing starts from its voter's verified checkpoint, if any (restoreIfFresh, §5.1); one whose log dropped entries it has not applied — a compacted prefix, or a leader's checkpoint installed in their place (#compacted) — starts again from that checkpoint (resetFromCopy; TM4's slice 4b2). A checkpoint a CPT captured goes to the voter's store once its entry's transaction is over (keepCopy); after an inclusion record (INC) that names a later cut, the voter's store drops its log's prefix through that cut, as far as its own copy covers it (compactThrough:, §2.4), and a leader where something came to wait — a retirement delay the INC started — begins waiting (§1.5). A consistency fault (§2.1) aborts its entry and quarantines this replica, which applies nothing more."
+	"Apply every committed entry through anIndex that this replica has not applied, in index order, each with the index it advances to in one transaction, so that the index is never marked applied before its entry is installed (§2.2); an entry of another home of the group advances the index alone. A replica that has applied nothing starts from its voter's verified checkpoint, if any (restoreIfFresh, §5.1); one whose log dropped entries it has not applied — a compacted prefix, or a leader's checkpoint installed in their place (#compacted) — starts again from that checkpoint (resetFromCopy; TM4's slice 4b2). A checkpoint a CPT captured goes to the voter's store once its entry's transaction is over (keepCopy); after an inclusion record (INC) that names a later cut, the voter's store drops its log's prefix through that cut, as far as its own copy covers it (compactThrough:, §2.4), and a leader where something came to wait — a retirement delay the INC started — begins waiting (§1.5). Where the pass changed the outbox — an entry that enqueued items or compacted some, each of which changes their count, or a state set aside for a checkpoint's —, the replica reports its backlog to its voter, which keeps the group's outbox account from its replicas' reports (the log's reportOutbox:; TesseraOutboxAccount; §2.4 L1019; TM6's slice 6i). A consistency fault (§2.1) aborts its entry and quarantines this replica, which applies nothing more."
+	| before |
 	quarantined ifNotNil: [ ^ appliedIndex ].
+	before := outbox.
 	self restoreIfFresh.
-	^ [ | var entries |
+	^ [ | var entries var moved |
+		moved := false.
 		entries := log entriesFrom: appliedIndex + 1.
 		(entries = #compacted and: [ self resetFromCopy ]) ifTrue: [ entries := log entriesFrom: appliedIndex + 1 ].
 		entries = #compacted ifTrue: [ entries := #() ].
 		entries do: [ :entry |
-			entry index <= anIndex ifTrue: [ | known |
+			entry index <= anIndex ifTrue: [ | known held |
 				known := qualified.
+				held := outbox size.
 				Transaction atomic: [
 					entry home = configuration home ifTrue: [ self apply: entry payload at: { entry index. entry term } ].
 					appliedIndex := entry index ].
+				outbox size = held ifFalse: [ moved := true ].
 				pendingCopy ifNotNil: [ self keepCopy ].
 				qualified == known ifFalse: [
 					log compactThrough: qualified first.
 					(leaderTerm notNil and: [ waiting not and: [ self somethingWaits ] ]) ifTrue: [ self beginWaiting ] ] ] ].
+		(moved or: [ outbox ~~ before ]) ifTrue: [ log reportOutbox: self outboxBacklog ].
 		appliedIndex ]
 		on: TesseraConsistencyFault
 		do: [ :e |
@@ -2167,8 +2165,8 @@ TesseraHome >> refusalOfBinding: aBinding staging: aStaging [
 
 { #category : #serving }
 TesseraHome >> evaluateAttempt: anAttempt staging: aStaging [
-	"A key's attempt in progress on its own binding (§1.2 serialized admission, steps 3 and 4; §1.4's outcome decision), after the leader's readiness (ensureReady, §2.1; a replica that leads no term answers a redirect, §2.3) and, before its evaluation, a further block when the blocks held cannot supply a turn (ensureBlocks, §1.1.1): its completion once committed and applied; #recorded where the applied state settles the key by then — a completion, a retired key, or its session closed or retired at the home (§1.4 rules 1 to 4; a key under a closed session never runs) —, which only an observation answers (§6.2); or the response of an attempt that proposed nothing. aStaging is the staging of its declared dependencies, or nil (TesseraWaitingGroup staging); step 3 checks it at the serialization point (refusalOfBinding:staging:; §1.2 rule 3; TM5's slice 5b3), and the turn reads what it staged (§1.2 rule 7; TM5's slice 5b4). A block whose code this image does not hold makes the request malformed (T22). A completion committed makes a leader cut a checkpoint within half the inclusion lag bound (scheduleCheckpoint, §1.5), and take up the dispatch of the items it enqueued (dispatchDue; TM6's slice 6h). An entry the voter's store has no room for (TesseraLogExhausted, §2.4) is not appended: the IDs its evaluation took stay burned (burnCountersOf:), and the refusal goes on to serveNext, which answers it."
-	| key binding arguments blocks refusal entry |
+	"A key's attempt in progress on its own binding (§1.2 serialized admission, steps 3 and 4; §1.4's outcome decision), after the leader's readiness (ensureReady, §2.1; a replica that leads no term answers a redirect, §2.3) and, before its evaluation, a further block when the blocks held cannot supply a turn (ensureBlocks, §1.1.1): its completion once committed and applied; #recorded where the applied state settles the key by then — a completion, a retired key, or its session closed or retired at the home (§1.4 rules 1 to 4; a key under a closed session never runs) —, which only an observation answers (§6.2); or the response of an attempt that proposed nothing. aStaging is the staging of its declared dependencies, or nil (TesseraWaitingGroup staging); step 3 checks it at the serialization point (refusalOfBinding:staging:; §1.2 rule 3; TM5's slice 5b3), and the turn reads what it staged (§1.2 rule 7; TM5's slice 5b4). A block whose code this image does not hold makes the request malformed (T22). A transition with effects reserves its items' outbox charge within the group's outbox quota at the voter, as leader, before it is proposed, so that the homes of a group together never pass it (§2.4 L1019 to L1021; TM6's slice 6i; the log's reserveOutbox:quota:, TesseraOutboxAccount): where the group's quota cannot hold it the attempt is NotAdmitted(OutboxBacklogExceeded) and records nothing, the IDs its evaluation took staying burned, while the home's other work goes on; the reservation is released once the transition is resolved, applied or not appended (releaseOutbox). A completion committed makes a leader cut a checkpoint within half the inclusion lag bound (scheduleCheckpoint, §1.5), and take up the dispatch of the items it enqueued (dispatchDue; TM6's slice 6h). An entry the voter's store has no room for (TesseraLogExhausted, §2.4) is not appended: the IDs its evaluation took stay burned (burnCountersOf:), and the refusal goes on to serveNext, which answers it."
+	| key binding arguments blocks refusal left entry outboxCharge |
 	key := self keyFrom: anAttempt key.
 	binding := self bindingFrom: anAttempt binding.
 	(self isOwnReference: (binding at: 2)) ifFalse: [ ^ TesseraResponse malformed: 'a receiver that is not an object of this home' ].
@@ -2182,13 +2180,19 @@ TesseraHome >> evaluateAttempt: anAttempt staging: aStaging [
 	refusal := (self refusalOfSession: key statement: anAttempt statement) ifNil: [ self refusalOfBinding: binding staging: aStaging ].
 	refusal ifNotNil: [ ^ refusal ].
 	self ensureBlocks.
-	entry := self evaluateLeaving: [ self leaveFromRequest: binding arguments: arguments blocks: blocks key: key staging: aStaging ].
-	(entry isKindOf: TesseraResponse) ifTrue: [ ^ entry ].
-	[ self commit: entry type: #mutationCompletion ]
+	left := self evaluateLeavingCharged: [ self leaveFromRequest: binding arguments: arguments blocks: blocks key: key staging: aStaging ].
+	(left isKindOf: TesseraResponse) ifTrue: [ ^ left ].
+	entry := left first.
+	outboxCharge := left last.
+	(outboxCharge > 0 and: [ (log reserveOutbox: outboxCharge quota: configuration groupOutboxQuota) = #full ]) ifTrue: [
+		self burnCountersOf: entry.
+		^ TesseraResponse notAdmitted: #OutboxBacklogExceeded ].
+	[ [ self commit: entry type: #mutationCompletion ]
 		on: TesseraLogExhausted
 		do: [ :e |
 			self burnCountersOf: entry.
-			e pass ].
+			e pass ] ]
+		ensure: [ outboxCharge > 0 ifTrue: [ log releaseOutbox ] ].
 	self scheduleCheckpoint.
 	self dispatchDue.
 	^ completions at: (TesseraRecords digestOf: key)
@@ -3822,4 +3826,34 @@ TesseraHome >> dispatchReport [
 TesseraHome >> keepsTicking [
 	"Whether the leader's ledger keeps its schedule of ticks: while something waits (§1.5), and always for the broken variant #doublesFromTheTermsStart, which ticks from its term's start while nothing waits and so starts no offsets when waiting begins later (TesseraHomeConfiguration ledgerVariant; §7.3 L2505)."
 	^ self somethingWaits or: [ configuration ledgerVariant = #doublesFromTheTermsStart ]
+]
+
+{ #category : #evaluating }
+TesseraHome >> evaluateLeavingCharged: aBlock [
+	"Run aBlock, a turn's evaluation, inside a transaction it leaves by TesseraTurnLeft; answer { the entry's bytes. its outbox charge } — what its effects charge the outbox quota, 0 for an entry without effects (TesseraTurnLeft charge; TM6's slice 6i) —, or the NotAdmitted response of a refusal. A refusal leaves by TesseraTurnRefused with the leader's counters, which outlive the abandoned transaction, so that the IDs the evaluation took stay burned (§1.1.1). The evaluation proper runs under the turn's work bound (TesseraProfile turnWork; leaveFromRequest:arguments:blocks:key:, leaveFromQuery:arguments:): at the bound the kernel ends the whole attempt, no handler or ensure: block inside it running, and delivers its TransactionFailure here, at the atomic: send (isStepLimit; hood item H3), which answers NotAdmitted(LimitExceeded(turnWork)) (edition 16 §1.3; ADR-T01 G item 3); the rollback loses no ID, since IDs are taken after the evaluation (leaveCommitting:turn:key:binding:). Any other failure is a fault of the port and goes on to the caller."
+	^ [ [ [ Transaction atomic: [
+			[ aBlock value ] on: Error do: [ :e |
+				(self isRefusal: e)
+					ifTrue: [ (TesseraTurnRefused reason: (self reasonOfRefusal: e) serials: table nextSerial effects: nextEffect) signal ]
+					ifFalse: [ e pass ] ] ] ]
+			on: TesseraTurnLeft do: [ :e | e return: { e entry. e charge } ] ]
+		on: TesseraTurnRefused
+		do: [ :e |
+			table advanceSerialTo: e nextSerial.
+			nextEffect := nextEffect max: e nextEffect.
+			e return: (TesseraResponse notAdmitted: e messageText asSymbol) ] ]
+		on: TransactionFailure
+		do: [ :e |
+			e isStepLimit
+				ifTrue: [ e return: (TesseraResponse notAdmitted: #'LimitExceeded(turnWork)') ]
+				ifFalse: [ e pass ] ]
+]
+
+{ #category : #evaluating }
+TesseraHome >> leaveWith: aStructure charge: anInteger [
+	"Leave the transaction with the entry aStructure, encoded, and what its effects charge the outbox quota, anInteger bytes (TesseraTurnLeft; TM6's slice 6i); an entry past the profile's entry bound is refused."
+	| bytes |
+	bytes := TesseraTce encode: aStructure.
+	bytes size > TesseraProfile entryBound ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(entryBytes)' ].
+	^ (TesseraTurnLeft entry: bytes charge: anInteger) signal: 'the turn leaves its transaction'
 ]

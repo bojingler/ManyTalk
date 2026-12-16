@@ -176,7 +176,7 @@ TesseraProfile class >> outboxQuota [
 
 { #category : #outbox }
 TesseraProfile class >> groupOutboxQuota [
-	"Appendix A, Outbox quota: 256 MiB of pending outbox items per group (§2.4). A group of the port carries one home, whose own quota is the smaller."
+	"Appendix A, Outbox quota: 256 MiB of outbox items per group, counted until they are compacted (§2.4 L1019). The group's leader keeps the account across its homes and reserves each effectful transition's charge from it before proposing it (TesseraOutboxAccount; TM6's slice 6i); a home's configuration carries it (TesseraHomeConfiguration groupOutboxQuota)."
 	^ 268435456
 ]
 
@@ -401,4 +401,10 @@ TesseraProfile class >> certificationIntervalMicros [
 TesseraProfile class >> openSessionsAtAHome [
 	"Appendix A, Open sessions (L3311): at most 10,000 sessions recorded at a home and open there (§1.4 L616): while a home holds that many, an attempt under a session it has not recorded, other than a request to close it, ends at step 3 with NotAdmitted(LimitExceeded(openSessions)) and records nothing (L1092: never for a recorded session). The suites scale it, and one run holds it at this count (decision T64; TM6's slice 6e)."
 	^ 10000
+]
+
+{ #category : #outbox }
+TesseraProfile class >> outboxQuotaRatio [
+	"The ratio of a home's outbox quota to its group's, which a deployment MUST report (§2.4 L1095): 1/8 under Appendix A, so that no single home can consume the group's quota alone, though eight stalled homes can; a run that scales the quotas reports its own (TesseraHomeConfiguration outboxQuota / groupOutboxQuota)."
+	^ self outboxQuota / self groupOutboxQuota
 ]

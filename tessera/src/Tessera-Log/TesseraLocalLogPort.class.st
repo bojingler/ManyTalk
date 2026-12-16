@@ -168,3 +168,21 @@ TesseraLocalLogPort >> wantDispatch: aRequest [
 	"Nothing: TM1's one-replica log reaches no journal and no recipient (TM6's slice 6h), as it reaches no identity authority (wantCertification:); its home's items stay in the outbox, as in Phase 0a."
 	^ self
 ]
+
+{ #category : #outbox }
+TesseraLocalLogPort >> reserveOutbox: someBytes quota: aQuota [
+	"The local log carries one home, whose own outbox quota, checked as it evaluates, is below its group's (TM6's slice 6i): every reservation is granted."
+	^ #reserved
+]
+
+{ #category : #outbox }
+TesseraLocalLogPort >> reportOutbox: someBytes [
+	"Nobody keeps a group's account on the local log."
+	^ true
+]
+
+{ #category : #outbox }
+TesseraLocalLogPort >> releaseOutbox [
+	"Nobody keeps a group's account on the local log."
+	^ true
+]

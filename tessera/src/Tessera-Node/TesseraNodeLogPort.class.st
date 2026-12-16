@@ -281,3 +281,21 @@ TesseraNodeLogPort >> wantDispatch: aRequest [
 	"Nothing yet: a node's loop carries no request to a journal or a recipient until the journal has a process of its own (TM6's slice 6k); its home's items stay in the outbox, as in Phase 0a."
 	^ self
 ]
+
+{ #category : #outbox }
+TesseraNodeLogPort >> reserveOutbox: someBytes quota: aQuota [
+	"Reserve the charge of my home's effectful transition within its group's outbox quota aQuota at the voter, as leader, before it is proposed (TesseraRaftNode reserveOutbox:home:quota:; §2.4 L1021; TM6's slice 6i): #reserved, #full, or #notLeader, also when the loop is gone."
+	^ self ask: #reserveOutbox with: { someBytes. home. aQuota } otherwise: #notLeader
+]
+
+{ #category : #outbox }
+TesseraNodeLogPort >> reportOutbox: someBytes [
+	"My home's replica has applied outbox items of someBytes in all, which the voter's account takes (TesseraRaftNode reportOutbox:home:). Answered once taken."
+	^ self ask: #reportOutbox with: { someBytes. home } otherwise: true
+]
+
+{ #category : #outbox }
+TesseraNodeLogPort >> releaseOutbox [
+	"My home's reserved transition is resolved: the voter's account drops its reservation (TesseraRaftNode releaseOutbox:)."
+	^ self ask: #releaseOutbox with: { home } otherwise: true
+]

@@ -2394,9 +2394,19 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     when the outbox quota is exhausted. The port does not: only the evaluation shows whether a
     transition has effects, and L1022 keeps a mutation without effects eligible. This is a
     finding against the text, for the administrator.
-  - **One home per group.** A group of the port carries one home, so the group's quota of
-    256 MiB is never reached before the home's 32 MiB; a check across the homes of a group comes
-    with several homes in one group.
+  - **Across the homes of a group** (TM6's slice 6i; L1019 to L1021, L1095). The group's quota
+    is held by the voter that leads, as leader memory beside its store's shares
+    (`TesseraOutboxAccount`). Each replica reports its home's applied backlog to its voter after
+    a pass of applying that changed its outbox, followers too, so that a voter that comes to lead
+    holds the same account. A home's effectful transition reserves its charge, which leaves the
+    evaluation's transaction with the entry (`TesseraTurnLeft`), before it is proposed, and
+    releases it once the transition is resolved; a home has one unresolved entry at a time, so one
+    reservation. A transition the group's quota cannot hold is refused as the home's own quota
+    refuses one. Between the report of an applied transition and its release the charge counts
+    twice, which refuses more and never less; a change of leadership drops the reservations. The
+    home's configuration carries the group's quota, every home of a group alike, and the profile
+    reports the ratio (`outboxQuotaRatio`, 1/8). Still to build: the per-home storage quota beside
+    the store's shares, and §7.3's general exhaustion with concurrent homes (L2490 to L2497).
   - **Phase 0a.** No item leaves the outbox before Phase 0c's registration and dispatch (TM6),
     so a full outbox refuses effects for good; item 4 of the drain test (L2479–2486) and its
     repetition with an `UnresolvedDelivery` are 0c's.

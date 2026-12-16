@@ -1497,3 +1497,31 @@ TesseraWorld >> fireHoldFor: aNode payload: someBytes at: anIndex [
 			slowAcks at: each put: hold last.
 			self fault: { #slowAcks. each. 0 } asReadOnlyCopy at: time + hold last ] ]
 ]
+
+{ #category : #ports }
+TesseraWorld >> reserveOutbox: someBytes quota: aQuota replica: aReplica incarnation: anIncarnation replyTo: aQueue [
+	"The replica's voter, as leader, reserves the charge of its home's effectful transition within the group's outbox quota (TesseraRaftNode reserveOutbox:home:quota:; §2.4 L1021; TM6's slice 6i); #notLeader for a replica whose incarnation is gone. Answered at once."
+	(SharedQueue on: aQueue) nextPut: ((self isCurrent: aReplica incarnation: anIncarnation)
+		ifTrue: [ (nodes at: aReplica first) reserveOutbox: someBytes home: (aReplica at: 2) quota: aQuota ]
+		ifFalse: [ #notLeader ])
+]
+
+{ #category : #ports }
+TesseraWorld >> reportOutbox: someBytes replica: aReplica incarnation: anIncarnation replyTo: aQueue [
+	"The replica's home has applied outbox items of someBytes in all, which its voter's account takes (TesseraRaftNode reportOutbox:home:); nothing for a replica whose incarnation is gone. Answered at once."
+	(self isCurrent: aReplica incarnation: anIncarnation) ifTrue: [ (nodes at: aReplica first) reportOutbox: someBytes home: (aReplica at: 2) ].
+	(SharedQueue on: aQueue) nextPut: true
+]
+
+{ #category : #ports }
+TesseraWorld >> releaseOutboxOf: aReplica incarnation: anIncarnation replyTo: aQueue [
+	"The replica's home's reserved transition is resolved, and its voter's account drops the reservation (TesseraRaftNode releaseOutbox:); nothing for a replica whose incarnation is gone. Answered at once."
+	(self isCurrent: aReplica incarnation: anIncarnation) ifTrue: [ (nodes at: aReplica first) releaseOutbox: (aReplica at: 2) ].
+	(SharedQueue on: aQueue) nextPut: true
+]
+
+{ #category : #inspecting }
+TesseraWorld >> outboxAccountOf: aNode [
+	"aNode's group outbox account, { total. { home. backlog. reserved } of each home } (TesseraOutboxAccount report; TM6's slice 6i): what a run reports."
+	^ (nodes at: aNode) outboxAccount report
+]

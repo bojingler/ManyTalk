@@ -2,11 +2,13 @@
 
 Under fencing mechanism 3 (§6.4.3; TM4's slice 4f2) my owner gives me a fence (fence:), the lease holder of my incarnation (TesseraLeaseHolder; nil keeps TM2's plain Raft, for the Raft tests alone). Without a live lease I write nothing durably and report nothing: an append, a vote request or a snapshot is left unanswered, a message of a later term is ignored, a follower or candidate does not campaign, and a leader steps down in memory, so that a leased voter can be elected (leadership stays Raft's, L1693; 4f's Q3), and a proposal answers nil. With one, I validate the fence after every durable write and before every report (validate): what is durable then becomes eligible — my log through its last entry, by index and term, and my term and vote — and my store records it, after the validation and never before (recordEligibility:by:, L1677). A report never names more than is eligible (L1675): an append's acknowledgment and its refusal's hint are capped at my eligible index, a vote is granted only when the eligible vote is that grant, also a repeated grant found on my disk, and as leader I count my own entries toward a quorum only through my eligible index. After a restart I start from my store's record of eligibility, nothing beyond it eligible until I validate again (L1676). Bytes written while my lease had lapsed become eligible when a later live lease validates them after they were durable (T42; 4f's Q2).
 
-The simulated group under leases (TM4's slice 4f3): I tell my fence of every validation with what it made eligible (the fence's validated:, { logIndex. logTerm. term. vote }), so that a world's oracle can check when each happened. A world may defer my validation (deferValidation:, its fault #stallValidation; 4f's Q10): validate then answers false and makes nothing eligible, so that what I write meanwhile is reported no further than what was eligible before — a write not acknowledged, a vote not granted, a leader's own entry not counted (L2686–L2688) — until my owner lets me validate again (deferValidation: false, revalidate). A truncation lowers what is eligible in memory as my store lowers its record (lowerEligibleTo:), so that an index whose entry has changed is never named before it is validated again. Every durable write of mine marks me unvalidated (from my boot, and at each append, truncation, term or vote written, snapshot installed), and a validation that finds nothing written since the last one makes the same eligible again without reading my store, whose reads verify checksums: a heartbeat costs no read."
+The simulated group under leases (TM4's slice 4f3): I tell my fence of every validation with what it made eligible (the fence's validated:, { logIndex. logTerm. term. vote }), so that a world's oracle can check when each happened. A world may defer my validation (deferValidation:, its fault #stallValidation; 4f's Q10): validate then answers false and makes nothing eligible, so that what I write meanwhile is reported no further than what was eligible before — a write not acknowledged, a vote not granted, a leader's own entry not counted (L2686–L2688) — until my owner lets me validate again (deferValidation: false, revalidate). A truncation lowers what is eligible in memory as my store lowers its record (lowerEligibleTo:), so that an index whose entry has changed is never named before it is validated again. Every durable write of mine marks me unvalidated (from my boot, and at each append, truncation, term or vote written, snapshot installed), and a validation that finds nothing written since the last one makes the same eligible again without reading my store, whose reads verify checksums: a heartbeat costs no read.
+
+The group's outbox account (TM6's slice 6i; §2.4 L1019 to L1021): as leader memory, as the store's shares are, I keep a TesseraOutboxAccount (outboxAccount) of what each home's replica on me has applied of outbox items and of the charge each home reserved for an effectful transition before proposing it; the replicas report to me and reserve through their ports. Its reservations are cleared as I become leader (becomeLeader:into:), so that none of an earlier term stands; the reports stand, since they are of applied state."
 Class {
 	#name : #TesseraRaftNode,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies', 'classBytes', 'countedBase', 'countedThrough', 'countedTerm', 'fence', 'eligible', 'eligibleVote', 'deferred', 'unvalidated' ],
+	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies', 'classBytes', 'countedBase', 'countedThrough', 'countedTerm', 'fence', 'eligible', 'eligibleVote', 'deferred', 'unvalidated', 'outbox' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -81,6 +83,7 @@ TesseraRaftNode >> becomeLeader: aTime into: someActions [
 	role := #leader.
 	leader := id.
 	copies := Dictionary new.
+	self outboxAccount clearReservations.
 	peers do: [ :each |
 		nextIndex at: each put: store lastIndex + 1.
 		matchIndex at: each put: 0 ].
@@ -502,4 +505,29 @@ TesseraRaftNode >> add: someCopies of: aNode to: aCollection [
 	"Add { aNode. copy } to aCollection for each of someCopies, or { aNode. nil } when there are none (holders)."
 	(someCopies isNil or: [ someCopies isEmpty ]) ifTrue: [ ^ aCollection add: { aNode. nil } asReadOnlyCopy ].
 	someCopies do: [ :copy | aCollection add: { aNode. copy } asReadOnlyCopy ]
+]
+
+{ #category : #outbox }
+TesseraRaftNode >> outboxAccount [
+	"The group's outbox account I keep as leader memory (TesseraOutboxAccount; §2.4 L1019 to L1021; TM6's slice 6i)."
+	^ outbox ifNil: [ outbox := TesseraOutboxAccount new ]
+]
+
+{ #category : #outbox }
+TesseraRaftNode >> reserveOutbox: someBytes home: aHome quota: aQuota [
+	"As leader, reserve the charge of aHome's effectful transition within the group's outbox quota aQuota before it is proposed (TesseraOutboxAccount reserve:home:quota:): #reserved, #full, or #notLeader where I do not lead, and nothing is proposed."
+	self isLeader ifFalse: [ ^ #notLeader ].
+	^ self outboxAccount reserve: someBytes home: aHome quota: aQuota
+]
+
+{ #category : #outbox }
+TesseraRaftNode >> reportOutbox: someBytes home: aHome [
+	"aHome's replica on me has applied outbox items of someBytes in all (TesseraOutboxAccount report:home:)."
+	self outboxAccount report: someBytes home: aHome
+]
+
+{ #category : #outbox }
+TesseraRaftNode >> releaseOutbox: aHome [
+	"aHome's reserved transition is resolved (TesseraOutboxAccount release:)."
+	self outboxAccount release: aHome
 ]

@@ -81,6 +81,15 @@ administrator's decisions T61 to T64; ROADMAP.md).
   result changes. While the journal is unavailable, a failed lookup of an unresolved item no
   longer shortens its 5 s poll (it had polled every 50 ms), and a leader decodes only the
   pending items that are due.
+- **The outbox quota across a group's homes** (slice 6i; §2.4 L1019 to L1021, L1095): the group's
+  leader keeps an account of every home's applied outbox backlog, which each replica reports to its
+  voter as it applies, and reserves an effectful transition's charge from the group's quota before
+  the transition is proposed. Where the group's quota cannot hold it, the attempt is
+  `NotAdmitted(OutboxBacklogExceeded)` and records nothing, though its home's own quota would
+  admit it; mutations without effects, reads and lookups go on. Two homes' sales at the quota's
+  edge are admitted one at a time. A stalled outbox holds back its neighbour's effects until its
+  items are compacted. A new leader holds the same account. The home's configuration carries the
+  group's quota, and the profile reports the ratio, 1/8 (`TesseraGroupOutboxQuotaTest`).
 
 ## Since TM5
 
