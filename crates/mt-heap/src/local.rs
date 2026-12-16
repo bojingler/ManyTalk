@@ -517,6 +517,9 @@ pub(crate) struct LocalStats {
     // Slice WS-Y4 (the System view's group B; the rule: counts only, slow paths only, nothing
     // without the switch).
     stop_words: AtomicU64,
+    /// The compactions that took space 3 (the gate's compacting leg reads it; the review
+    /// RV-Y4's delta).
+    compactions: AtomicU64,
     slow_collections: AtomicU64,
     frames_read: AtomicU64,
     global: [AtomicU64; 9],
@@ -617,6 +620,9 @@ pub struct LocalCounters {
     /// The live words of space 3 the global stops took (copied out, or evacuated by a
     /// compaction; E.3 (a), slice WS-Y4): what (a') would have kept local.
     pub stop_words: u64,
+    /// The compactions under the switch, which took space 3 (H; slice WS-Y4): the report's
+    /// `compactions`, not among `localSpace`'s keys.
+    pub compactions: u64,
     /// Local collections over [`SLOW_COLLECTION_NS`] (1 ms).
     pub slow_collections: u64,
     /// Frames the local collections' roots read (RV-Y3's hazard 7; slice WS-Y4): bounded by the
@@ -698,6 +704,7 @@ impl LocalCounters {
         self.foreign += other.foreign;
         self.violations += other.violations;
         self.stop_words += other.stop_words;
+        self.compactions += other.compactions;
         self.slow_collections += other.slow_collections;
         self.frames_read += other.frames_read;
         self.live_bound_words = self.live_bound_words.max(other.live_bound_words);
@@ -791,7 +798,9 @@ fn top_of(rows: impl Iterator<Item = (&'static str, u64)>) -> Vec<(&'static str,
 /// `MANYTALK_LOCAL_REPORT` (ADR-037; slice WS-Y3): when the variable names a file (or `1` or
 /// `stderr`), the local space's counters of every heap the command dropped, summed, as one line
 /// `local: <label>: key=value …` as the command returns; nothing when it is unset or no heap
-/// engaged the space.
+/// engaged the space. A heap still alive is read as it stands: its live handles' tallies not yet
+/// added (each worker's allocations since its last slow point, [`LocalTally`]) are not in it — a
+/// dropped handle adds its own.
 pub fn report_from_env(label: &str) {
     use std::io::Write as _;
     let Some(target) = std::env::var_os("MANYTALK_LOCAL_REPORT") else {
@@ -808,8 +817,9 @@ pub fn report_from_env(label: &str) {
     for (key, value) in totals.pairs() {
         text.push_str(&format!(" {key}={value}"));
     }
-    // Not among `localSpace`'s keys, whose record keeps its layout (slice WS-Y3b).
+    // Not among `localSpace`'s keys, whose record keeps its layout (slices WS-Y3b, WS-Y4).
     text.push_str(&format!(" ceiling_refusals={}", totals.ceiling_refusals));
+    text.push_str(&format!(" compactions={}", totals.compactions));
     text.push_str(&format!(
         " slow_paths={} freeze_empty={} end_frozen={} end_debited={} orphans_adopted={} \
          orphan_words_adopted={}",
@@ -903,6 +913,7 @@ impl LocalStats {
             violations: g(&self.violations),
             carved_words: 0,
             stop_words: g(&self.stop_words),
+            compactions: g(&self.compactions),
             slow_collections: g(&self.slow_collections),
             frames_read: g(&self.frames_read),
             live_bound_words: 0,
@@ -1756,6 +1767,14 @@ impl SharedHeap {
     pub(crate) fn local_note_stop_words(&self, words: usize) {
         if words > 0 {
             LocalStats::add(&self.local.stats.stop_words, words as u64);
+        }
+    }
+
+    /// Counts a compaction under the switch (H; the review RV-Y4's delta: the gate's compacting
+    /// leg shows it compacted); nothing without it.
+    pub(crate) fn local_note_compaction(&self) {
+        if self.config.low_latency {
+            LocalStats::add(&self.local.stats.compactions, 1);
         }
     }
 

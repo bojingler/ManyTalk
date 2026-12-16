@@ -4710,6 +4710,7 @@ impl SharedHeap {
         // ADR-037 E.3 (a), H (slice WS-Y4): the compaction took the local spaces, as a copy does;
         // space 3 is emptied, the words it evacuated counted.
         self.local_note_stop_words(evacuated);
+        self.local_note_compaction();
         self.local_after_stop();
         // ADR-023 D.4: the holders of ephemeron roots learn their pairs' fates.
         std::mem::take(&mut *lock(&job.roots)).settle();

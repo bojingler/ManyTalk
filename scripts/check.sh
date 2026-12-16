@@ -956,6 +956,15 @@ for report in "${local_reports[@]}"; do
         tail_failed+=(low-latency-local)
     fi
 done
+# Since slice WS-Y4 (the review RV-Y4's delta) the compacting leg shows that it compacted with
+# the local space (a compaction counted under the switch, live words of space 3 taken at the
+# stops), so that a dropped flag or a fall back to copying does not pass as a second copying leg.
+if ! line=$(cat "$check_dir/low-latency-compact.local" 2> /dev/null) \
+    || [[ ! $line =~ \ compactions=[1-9][0-9]*(\ |$) ]] \
+    || [[ ! $line =~ \ stop_words=[1-9][0-9]*(\ |$) ]]; then
+    echo "check.sh: the compacting leg did not compact with the local space: ${line:-no counters}"
+    tail_failed+=(low-latency-compact-count)
+fi
 
 if [[ $jit_compiles -eq 1 && -z $jit_off ]]; then
     # The pairing, whatever a run answered, so that a failure names every disagreement.

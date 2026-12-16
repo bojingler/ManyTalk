@@ -1526,16 +1526,18 @@ WS-Y3's 8.6 M before the orphans.
 a compaction hands the rule (`Readings::carved_to`) are the semispace's at its start, as a copy
 hands its from-space's — not the tail carved for space 3 above them, which is not the mutator's
 allocation of the semispace; without the switch the two are one. *The gate* (S1): the interpreter's
-`--low-latency` leg copies as before, and a fifth leg compacts (`scripts/check.sh`). *The ceiling's
-true peak* (N5): a stop empties space 3 (`local_after_stop`: its top 0, its tables cleared) but
-decommits none of its pages, so the memory held after a stop is what the rule accounts — the
-semispaces, the side tables, the region — plus space 3's committed pages, at most its high-water
-carved words since the heap began, which A.3 kept within the allocation bound at the stop before. On
-Windows' reservation arm that is commit charge past `--heap-limit`'s figure; elsewhere it is
-resident pages the system may reclaim. *Recommended, not built*: on Windows' reservation arm the
-stop that empties space 3 decommits its pages above a floor of a budget per worker (the words the
-next quanta carve again at once), so that the charge returns to the accounted figure plus that
-floor; elsewhere the pages stay, as the semispaces' do.
+`--low-latency` leg copies as before, and a fifth leg compacts (`scripts/check.sh`), which shows
+that it did: `MANYTALK_LOCAL_REPORT`'s `compactions`, counted under the switch alone (not among
+`localSpace`'s keys), and its `stop_words` above 0 (the review's delta). *The ceiling's true peak*
+(N5): a stop empties space 3 (`local_after_stop`: its top 0, its tables cleared) but decommits none
+of its pages, so the memory held after a stop is what the rule accounts — the semispaces, the side
+tables, the region — plus space 3's committed pages, at most its high-water carved words since the
+heap began, which A.3 kept within the allocation bound at the stop before. On Windows' reservation
+arm that is commit charge past `--heap-limit`'s figure; elsewhere it is resident pages the system
+may reclaim. *Recommended, not built*: on Windows' reservation arm the stop that empties space 3
+decommits its pages above a floor of a budget per worker (the words the next quanta carve again at
+once), so that the charge returns to the accounted figure plus that floor; elsewhere the pages stay,
+as the semispaces' do.
 
 **Open points for the holds**: the off form's five placements against main (D195 (4)) with
 `basic_new`'s and `shallowCopy`'s rows in it and the paths item 5 (a) lists; the number boxes global
