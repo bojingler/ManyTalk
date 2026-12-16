@@ -478,6 +478,13 @@ they are ready, the later rebasing. M8's shared files are in ADR-022 L.7, M7's i
   a measuring feature's command-line effect updates [docs/cli.md](cli.md) in the same change.
   `tools/cli_doc_check.py`, in `scripts/check.sh`'s lane P, fails on a command, option, variable
   or feature the page does not name, and on one it names that the sources no longer have.
+- **The architecture's parts** (the administrator's decision D194, 2026-12-15): a change to a
+  module — a crate, a source file of one, a corpus package — updates, in the same change, the part
+  of [the architecture](architecture.md) that describes it, or says in its commit message that the
+  architecture it describes is unchanged, with a line `Architecture: unchanged (reason)`: a bug
+  fix changes the CHANGELOG and no other document. Tests, benchmarks and fixtures alone need
+  neither. Each part names the modules it covers; from slice WS-D4 on, a check in
+  `scripts/check.sh` fails a change that does neither.
 
 ## Debugging and fault injection
 

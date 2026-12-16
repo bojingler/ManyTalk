@@ -9,6 +9,21 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **ADR-037 (Accepted, D193): a process-local young space, prototyped and measured** (slice WS-Y0,
+  the administrator's decisions D191 and D193; documents only on main). ADR-030's level one
+  revisited on today's heap: one local space per process, an escape test at the store site with
+  escapes in place, non-moving local collections with line recycling, a live bound and a footprint
+  bound, every global stop taking the local spaces; behind `--low-latency`, off by default, its
+  budget `--gc-local-budget` (1 MiB). A prototype on a measuring branch that never merges answered
+  its four questions and was timed (`crates/mt-conformance/benches/RESULTS.md`, "WS-Y0"): on the
+  heavy 1 GB MCP session the global stops over 50 ms inside requests went from 23 % of the big
+  evaluations to none, local pauses never above 0.06 ms; its costs about 2 ns a compiled store, 6 to
+  8 % on allocation-heavy compiled code (3 to 4 % interpreted), about 5 % on a big evaluation's
+  latency and 3 to 4 % on the image suite's wall, with no wall-time gain; the garbage row runs 27 to
+  38 % faster. E.5's alternative, collecting at an attempt's end, is parked (D192). D193 builds it
+  in this form unless the last readings advise against it, weighing the whole gain against the whole
+  cost (K.6).
+
 - **The idle trigger: one collection when an image has been quiet** (slice WS-K92, round GC0's
   M1, the administrator's decision D189; ADR-032 E.10; `docs/cli.md`, "The idle trigger"). Once no
   worker has stepped a process, no process is runnable and no request is in progress for 0.5 s,
