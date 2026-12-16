@@ -79,8 +79,8 @@ TesseraWorldLogPort >> proposeTickFor: aHome [
 
 { #category : #ticks }
 TesseraWorldLogPort >> wakeAfter: someMicros token: aToken [
-	"Have the home's actor woken after someMicros microseconds of simulated time (whole ticks of a millisecond, rounded up) with aToken (TesseraHome worldWake:)."
-	world send: #wake:incarnation:after:token: withArguments: { replica. incarnation. (someMicros + 999) // 1000. aToken } asReadOnlyCopy
+	"Have the home's actor woken once its voter's timer has run someMicros microseconds, with aToken (TesseraHome worldWake:; TesseraWorld wake:incarnation:afterReading:token:): on the voter's own timer, as a real home's wake is, whole ticks of a millisecond rounded up; at rate 1 that is someMicros of simulated time."
+	world send: #wake:incarnation:afterReading:token: withArguments: { replica. incarnation. someMicros. aToken } asReadOnlyCopy
 ]
 
 { #category : #checkpoints }

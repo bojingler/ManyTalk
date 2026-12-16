@@ -1,0 +1,184 @@
+"The ground of §7.3's 'Leaders that do not stay' (TESSERA L2501 to L2506; §1.5 'Elapsed time across a change of leader'; TM6's slice 6d2b): a simulated group of three whose leader is changed at intervals (depose: the leader cut off alone until the other two elect one, with no leader meanwhile, then the cut healed, so that it learns the new term and steps down), whose voters' timers start far apart and run one fast by the rate bound, one slow by it and one at real time (prepareWorld, timerBases, timerRates), and whose terms are read back from the world's log (tails): each term's waiting tail from its first tick to the term's end, its length L on the leader's own timer, the longest time c one of its ticks was outstanding — to its commit as the world first saw it, or to the term's end for one that never committed —, and its sampled span, the difference between the readings of its first tick and of its last committed one. assertTails: asserts §1.5's bounds: a span of at least (L − c) / 2 where L − c exceeds a sixty-fourth of the tick interval, and of at least L less one tick interval and c in a tail longer than two intervals; nothing of a shorter tail. T_retire 60 seconds, ticks of 6.4 seconds, an inclusion lag bound of 12.8 seconds, as a gate run may scale them and must report them (Appendix A; decision T64)."
+Class {
+	#name : #TesseraChurnCase,
+	#superclass : #TesseraGroupCase,
+	#category : 'Tessera-Simulation-Tests'
+}
+
+{ #category : #running }
+TesseraChurnCase >> configure: aConfiguration [
+	"T_retire 60 seconds, ticks of 6.4 seconds under the rate bound 1.01, an inclusion lag bound of 12.8 seconds (TesseraRetirementTest's)."
+	^ (aConfiguration withTicksOf: 6400000 rateBound: 101 / 100) withRetirementAfter: 60000000 inclusionLag: 12800000
+]
+
+{ #category : #running }
+TesseraChurnCase >> timerBases [
+	"Each voter's timer at its boot, in microseconds: node 1 about four months, node 2 ten seconds, node 3 some thirty years, so that each new leader's timer starts far above or far below the last one's (L2501)."
+	^ #(10000000000000 10000000 1000000000000000)
+]
+
+{ #category : #running }
+TesseraChurnCase >> timerRates [
+	"Each voter's timer rate against the run's clock: node 1 fast by the rate bound, node 2 slow by it, node 3 at real time (L2504: one leader's timer run fast by the rate bound and another's slow)."
+	^ { 101 / 100. 100 / 101. 1 }
+]
+
+{ #category : #running }
+TesseraChurnCase >> prepareWorld [
+	"Before the voters boot: each one's timer base and rate (timerBases, timerRates; TesseraWorld timerBase:node:, setRate:of:)."
+	#(1 2 3) do: [ :each |
+		self assert: (world request: #timerBase:node: withArguments: { self timerBases at: each. each } asReadOnlyCopy) observation value equals: #set.
+		(world request: #setRate:of: withArguments: { self timerRates at: each. each } asReadOnlyCopy) observation value ]
+]
+
+{ #category : #helpers }
+TesseraChurnCase >> currentLeader [
+	"The voter that leads in the highest term, while a cut-off leader may still believe it leads in an earlier one."
+	| leaders |
+	leaders := self ask: #leaders.
+	self assert: leaders notEmpty description: 'a leader'.
+	^ (leaders inject: leaders first into: [ :best :each | (each last > best last) ifTrue: [ each ] ifFalse: [ best ] ]) first
+]
+
+{ #category : #helpers }
+TesseraChurnCase >> depose [
+	"Change the leader with no leader for part of the change: cut the leader off alone until the other two have elected one among them, then heal the cut, so that the old leader learns the new term and steps down. Answers the new leader."
+	| old others var looks var elected |
+	old := self currentLeader.
+	others := (#(1 2 3) reject: [ :each | each = old ]) asArray asReadOnlyCopy.
+	self fault: { #partition. { { old } asReadOnlyCopy. others } asReadOnlyCopy } asReadOnlyCopy.
+	looks := 0.
+	elected := nil.
+	[ elected isNil and: [ looks < 400 ] ] whileTrue: [
+		self runFor: 50.
+		looks := looks + 1.
+		elected := (self ask: #leaders) detect: [ :each | others includes: each first ] ifNone: [ nil ] ].
+	self assert: elected notNil description: 'the other two elect a leader'.
+	self fault: #(#heal).
+	self runFor: 100.
+	^ elected first
+]
+
+{ #category : #terms }
+TesseraChurnCase >> commitTimeOf: anIndex after: aTime in: aLog [
+	"When the world first saw an entry at anIndex or past it committed by any voter, at aTime or later ({ time. node. #committed. index } lines), or nil."
+	^ (aLog detect: [ :each | (each at: 2) isInteger and: [ (each at: 3) = #committed and: [ (each at: 4) >= anIndex and: [ each first >= aTime ] ] ] ] ifNone: [ nil ])
+		ifNotNil: [ :line | line first ]
+]
+
+{ #category : #terms }
+TesseraChurnCase >> tailOf: aLeaderLine at: aPosition in: aLog committed: someTicks [
+	"The waiting tail of the term that aLeaderLine ({ time. node. #leader. term }, at aPosition of aLog) begins, from its first tick to the term's end — the leader's next #reading line, its step down, stop or crash, or now —, or nil for a term that proposed no tick: { node. term. L. c. span. proposed. committed. end }, L, c and span in microseconds on the leader's own timer (§1.5 'What a term credits'). A tick counts as committed when the committed log holds it (someTicks, { index. term. committedPosition. reading } each); c is the longest time one of the tail's ticks was outstanding, to its commit as the world first saw it, or to the term's end for one that never committed, the run's milliseconds taken at the leader's rate, exactly (a Fraction where it falls between microseconds); the span is the difference between the readings of the first tick and the last committed one, 0 when the first never committed. Something waits throughout every tail of a run under a probe (probe:)."
+	| node term start proposed ending endTime endReading rate readings first c span |
+	node := aLeaderLine at: 2.
+	term := aLeaderLine at: 4.
+	start := aLeaderLine first.
+	proposed := (aLog select: [ :each | (each at: 2) = node and: [ (each at: 3) = #tickProposed and: [ (each at: 6) = term ] ] ]) asArray.
+	proposed isEmpty ifTrue: [ ^ nil ].
+	ending := (aLog copyFrom: aPosition + 1 to: aLog size) detect: [ :each | (each at: 2) = node and: [ (each at: 3) = #reading ] ] ifNone: [ nil ].
+	endTime := ending ifNil: [ self now ] ifNotNil: [ ending first ].
+	endReading := ending ifNil: [ (world request: #readingOf: with: node) observation value ] ifNotNil: [ ending at: 4 ].
+	rate := self timerRates at: node.
+	readings := ((someTicks select: [ :each | (each at: 2) = term ]) collect: [ :each | each at: 4 ]) asArray.
+	first := (proposed first) at: 7.
+	c := proposed inject: 0 into: [ :most :each | | done |
+		done := (readings includes: (each at: 7))
+			ifTrue: [ (self commitTimeOf: (each at: 5) after: each first in: aLog) ifNil: [ endTime ] ]
+			ifFalse: [ endTime ].
+		most max: done - each first ].
+	span := (readings includes: first)
+		ifTrue: [ (readings inject: first into: [ :most :each | most max: each ]) - first ]
+		ifFalse: [ 0 ].
+	^ { node. term. endReading - first. c * 1000 * rate. span. proposed size. (proposed select: [ :each | readings includes: (each at: 7) ]) size. endTime } asReadOnlyCopy
+]
+
+{ #category : #terms }
+TesseraChurnCase >> tails [
+	"The waiting tail of every term that proposed a tick, in the order the terms began (tailOf:at:in:committed:): the run's report of each term, its length on its own timer, its sampled span, and how many of its ticks committed (L2501)."
+	| log committed var out |
+	log := self ask: #log.
+	committed := self ticks.
+	out := OrderedCollection new.
+	log doWithIndex: [ :each :i |
+		((each at: 2) isInteger and: [ (each at: 3) = #leader ]) ifTrue: [
+			(self tailOf: each at: i in: log committed: committed) ifNotNil: [ :tail | out add: tail ] ] ].
+	^ out asArray
+]
+
+{ #category : #terms }
+TesseraChurnCase >> assertTails: someTails [
+	"§7.3 L2503 'What each term credited', of every waiting tail (tails): where L − c exceeds a sixty-fourth of the tick interval, a sampled span of at least (L − c) / 2; in a tail longer than twice the tick interval, at least L less one tick interval and c. Nothing is asserted of a shorter tail. The world's events fall on whole milliseconds, so a leader proposes a tick up to a millisecond after its offset and the bound is exact only to that: each is asserted less one millisecond on the leader's timer. Answers how many tails each bound was asserted of, { half. lessOneInterval }."
+	| interval var halves var longs |
+	interval := configuration tickInterval.
+	halves := 0.
+	longs := 0.
+	someTails do: [ :each | | length c span slack |
+		length := each at: 3.
+		c := each at: 4.
+		span := each at: 5.
+		slack := (1000 * (self timerRates at: each first)) ceiling.
+		length - c > (interval // 64) ifTrue: [
+			halves := halves + 1.
+			self assert: span + slack >= ((length - c) / 2) description: 'term ' , (each at: 2) printString , ' sampled at least (L - c) / 2' ].
+		length > (2 * interval) ifTrue: [
+			longs := longs + 1.
+			self assert: span + slack >= (length - interval - c) description: 'term ' , (each at: 2) printString , ' sampled at least L less one interval and c' ] ].
+	^ { halves. longs }
+]
+
+{ #category : #terms }
+TesseraChurnCase >> assertRealTimeDelays [
+	"§7.3 L2504 'Whether each record lived long enough', against the run's clock, which the home does not see: no completion retired and no session compacted before T_retire of real time has passed from the verified inclusion of its event — the commit of the first INC whose cut covers the completion, or the session's SessionClose. Every completion before a retirement is taken as one it may retire, so a case runs one completion at a time; a compaction (SRT) is measured from its session's SessionClose. Answers { retirements. compactions } measured."
+	| log entries decoded commitOf includedAt delay var retirements var compactions |
+	log := self ask: #log.
+	entries := self ask: #committedLog.
+	decoded := entries collect: [ :each | { each index. each type. [ TesseraTce decode: each payload ] on: Error do: [ :e | e return: #(0) ] } ].
+	commitOf := [ :anIndex | (self commitTimeOf: anIndex after: 0 in: log) ifNil: [ self now ] ].
+	includedAt := [ :anIndex | | inc |
+		inc := decoded detect: [ :each | (each at: 3) first = 73 and: [ ((each at: 3) at: 3) >= anIndex ] ] ifNone: [ nil ].
+		inc ifNil: [ nil ] ifNotNil: [ commitOf value: inc first ] ].
+	delay := configuration retireAfter // 1000.
+	retirements := 0.
+	compactions := 0.
+	decoded do: [ :each |
+		(each at: 2) = #retirement ifTrue: [
+			(decoded select: [ :other | (other at: 2) = #mutationCompletion and: [ other first < each first ] ]) do: [ :completion | | included |
+				included := includedAt value: completion first.
+				self assert: included notNil description: 'a retired completion was included'.
+				self assert: (commitOf value: each first) - included >= delay description: 'retired no sooner than T_retire of real time after its inclusion'.
+				retirements := retirements + 1 ] ].
+		(each at: 3) first = 76 ifTrue: [ | close included |
+			close := decoded detect: [ :other | (other at: 3) first = 75 and: [ ((other at: 3) at: 3) = ((each at: 3) at: 3) ] ] ifNone: [ nil ].
+			self assert: close notNil description: 'a compacted session was closed'.
+			included := includedAt value: close first.
+			self assert: included notNil description: 'a compacted session''s close was included'.
+			self assert: (commitOf value: each first) - included >= delay description: 'compacted no sooner than T_retire of real time after the inclusion of its close'.
+			compactions := compactions + 1 ] ].
+	^ { retirements. compactions }
+]
+
+{ #category : #helpers }
+TesseraChurnCase >> compactions [
+	"How many sessions the committed log compacts alone (SRT, [76, …])."
+	^ ((self ask: #committedLog) select: [ :each | each type = #sessionControl and: [ ([ TesseraTce decode: each payload ] on: Error do: [ :e | e return: #(0) ]) first = 76 ] ]) size
+]
+
+{ #category : #helpers }
+TesseraChurnCase >> tailCutAt: aCutOffset endingAt: anEndOffset [
+	"A scripted waiting tail (§1.5's examples): under a probe, a new leader's term begins (depose), waiting from its start; the leader is cut off alone 0.1 second before its timer reaches aCutOffset microseconds past its first tick, so that the tick due there never commits, and the cut heals once its timer reaches anEndOffset, where it learns the new term and steps down. Answers the term's tail (tails)."
+	| leader term first rate var tail |
+	self probe: true.
+	leader := self depose.
+	term := ((self ask: #leaders) detect: [ :each | each first = leader ]) last.
+	self runFor: 200.
+	first := (self ask: #log) detect: [ :each | (each at: 2) = leader and: [ (each at: 3) = #tickProposed and: [ (each at: 6) = term ] ] ].
+	rate := self timerRates at: leader.
+	self runFor: first first + (aCutOffset / 1000 / rate) floor - 100 - self now.
+	self fault: { #partition. { { leader } asReadOnlyCopy. (#(1 2 3) reject: [ :each | each = leader ]) asArray asReadOnlyCopy } asReadOnlyCopy } asReadOnlyCopy.
+	self runFor: first first + (anEndOffset / 1000 / rate) ceiling - self now.
+	self fault: #(#heal).
+	self runFor: 1000.
+	self probe: false.
+	tail := self tails detect: [ :each | each first = leader and: [ (each at: 2) = term ] ].
+	^ tail
+]

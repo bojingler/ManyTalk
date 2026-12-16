@@ -4870,6 +4870,38 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
     tested without naming these two. They are slice 6d2b's, with the sequence above; the report's
     next version says which were built when.
 
+- **Slice 6d2b, leaders that do not stay** (§7.3 L2501 to L2504; §1.5 'Elapsed time across a
+  change of leader'; 2026-12-16; first part).
+  - *The world.* A voter's timer starts at a boot base (`timerBase:node:`, for a voter that is
+    not up, so that no running timer jumps: a lease holder measures on its voter's timer). The
+    log notes each tick a leader appends, with its index, term and reading, and a voter's reading
+    when it steps down, stops or crashes.
+  - *A wake runs on the voter's own timer.* The world's port had turned a home's wake after N
+    microseconds into N/1000 ticks of the run's clock, while the voter's timer ran at its rate. A
+    leader fast by the rate bound so ticked a hundredth late by its own timer: §1.5's example of a
+    10 s tail sampled 3.789 s where its ticks fall at 3.75 s. In a tail longer than two intervals a
+    fast leader's ticks would have come more than one interval apart, past the bound of L less
+    one interval and c. `TesseraWorld>>wake:incarnation:afterReading:token:` waits until the
+    voter's timer has run the microseconds, as a real home's wake runs on the oscillator its timer
+    reads; at rate 1 nothing changes. Each wake is asked from the one before, so a tail's ticks
+    still drift a millisecond a wake; the bounds are asserted less one millisecond on the leader's
+    timer.
+  - *The cases.* `TesseraChurnCase` changes the leader by cutting it off alone until the other two
+    elect one, so that there is no leader for part of each change, and heals the cut. The three
+    voters' timers start some four months, ten seconds and thirty years in, and run fast by the
+    rate bound, slow by it, and at real time. Each term's waiting tail is read back from the log:
+    its length L on the leader's timer, the longest time c a tick was outstanding, its sampled
+    span. `TesseraLeadersThatDoNotStayTest` runs a completion and a closed session under terms of
+    15 to 25 s, and under terms of 1 to 4 s (33 terms through all three voters). In both, the
+    completion is retired and the session compacted; every tail meets (L − c) / 2, and the longer
+    ones L less one interval and c; against the run's clock nothing was retired or compacted
+    before `T_retire` from its inclusion. `TesseraWaitingTailTest` scripts §1.5's two examples at
+    the default interval of 60 s: the 10 s tail samples at least 3.75 s and not half of L, and the
+    240 s tail at least 60 s and not L less one interval.
+  - Still to build: the whole sequence of steps 1 to 12 under such churn (a gate run apart from
+    the suites), the idle term and waiting that begins late (L2505), the broken variants of the
+    ledger (L2505), and 'A delayed anchor' (L2508 to L2513).
+
 - **Slice 6e, open sessions at a home** (§1.4 L616, L1092; Appendix A L3311; §7.3 L2532;
   2026-12-16). A home counts the sessions it has recorded that are open there
   (`openRecordedSessions`). A session record lasts from the first outcome under the session until

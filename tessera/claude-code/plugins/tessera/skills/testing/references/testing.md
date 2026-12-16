@@ -89,7 +89,14 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   yet), `#beforeReply`;
 - run a voter's timer fast or slow (`timerRate:at:`) for the ledger of elapsed time (§1.5), and
   read the committed ticks (`ticks`) and every replica's credited time (`ledgers`); a subclass
-  scales the tick interval in `configure:` (`withTicksOf:rateBound:`) and reports it;
+  scales the tick interval in `configure:` (`withTicksOf:rateBound:`) and reports it. A voter's
+  timer may start at a base of its own, set before the voters boot (`prepareWorld`, the world's
+  `timerBase:node:`); a home's wakes run on its voter's timer. `TesseraChurnCase` changes the
+  leader with no leader for part of each change (`depose`) and reads each term's waiting tail
+  back from the world's log (`tails`: its length L on the leader's own timer, the longest time c
+  a tick was outstanding, its sampled span), asserting §1.5's bounds (`assertTails:`) and that
+  nothing was retired or compacted before `T_retire` of the run's clock
+  (`assertRealTimeDelays`);
 - have the leader take a full checkpoint (`checkpointAt:`, §5.1), and read what qualified
   (`inclusions`, every replica's last inclusion record) and how far each voter's log was
   compacted (`bases`: `{ node. base. used }`); the world's `log` notes `#restored`,

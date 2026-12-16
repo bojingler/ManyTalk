@@ -116,6 +116,7 @@ TesseraGroupCase >> setUp [
 	configuration := self newHomeConfiguration.
 	world := TesseraWorld spawnSeed: self seed groups: self groupCount voters: 3 timing: self timing delays: self delays.
 	self usesLeases ifTrue: [ (world request: #useAuthority:seed:timing: withArguments: { authority. self seed. self authorityTiming } asReadOnlyCopy) observation value ].
+	self prepareWorld.
 	(world request: #startWithQuota: with: self storeQuota) observation value.
 	self runFor: self electionTicks.
 	root := self openHome: configuration.
@@ -387,4 +388,10 @@ TesseraGroupCase >> reserve: aKind number: aNumber for: aHome [
 	range := (authority request: #range:of:for:incarnation: withArguments: { aNumber. aKind. aHome. 1 }) observation value.
 	(world request: #noteReservation: with: { aHome. aKind. aNumber. range first. range last } asReadOnlyCopy) observation value.
 	^ range
+]
+
+{ #category : #running }
+TesseraGroupCase >> prepareWorld [
+	"What a case sets in the world before its voters boot: nothing here; a case of leaders that do not stay sets each voter's timer base (TesseraWorld timerBase:node:; TM6's slice 6d2b)."
+	^ self
 ]

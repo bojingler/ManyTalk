@@ -94,6 +94,14 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   retired range is all that is left (`TesseraRetirementRecordsTest`). The cases of retired ranges
   and of the records take Raft timing × 10: under the default the heartbeats were most of their
   events, and the expanding run had come within a thousandth of a test's step budget.
+- **Leaders that do not stay, a first part** (slice 6d2b; §7.3 L2501 to L2504; §1.5): a
+  completion and a closed session under a leader changed every 15 to 25 s, and every 1 to 4 s,
+  with no leader for part of each change and the voters' timers far apart, one fast and one slow
+  by the rate bound (`TesseraLeadersThatDoNotStayTest`, on `TesseraChurnCase`): both are retired
+  and compacted, each term's waiting tail samples what §1.5 bounds, and nothing goes before
+  `T_retire` of real time from its inclusion. §1.5's two examples, a 10 s and a 240 s tail
+  (`TesseraWaitingTailTest`). Fixed in the simulated world: a home's wake now runs on its voter's
+  timer, where a leader fast by the rate bound had ticked a hundredth late by its own.
 - **TESSERA v1.6** (2026-12-05): the administrator's revision, committed unedited in place of
   v1.5's fourteenth draft. It answers every finding that ADR-T01 had collected for the
   administrator (its note 'TESSERA v1.6'); edition 16's files and `P0-default-22` are unchanged.
