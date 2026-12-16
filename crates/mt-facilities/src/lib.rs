@@ -259,7 +259,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         TxClass::Forbidden,
         endpoints::state,
-    ),
+    )
+    .safe(),
     entry("transferClaim", E::Suspension, endpoints::claim),
     entry("transferAbandon", E::Authority, endpoints::abandon),
     // ADR-019: transfer publication (H.2, H.3).

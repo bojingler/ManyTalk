@@ -186,7 +186,8 @@ interfaces of milestone M2; this document does not restate it:
   and `sharedAtPut` hand their arguments to another domain, an actor's mailbox and a cell every
   holder reads, and are `EscapeArgs`; since WS-Y3b `actorState`, `actorName`,
   `actorControlReference`, `sharedSize`, `sharedMode`, `sharedControlReference`, `futureValue`,
-  `actorsSnapshot`, `processesSnapshot`, `processEventCount` and `processAwaitEvent` are `Safe`,
+  `actorsSnapshot`, `processesSnapshot`, `processEventCount`, `processAwaitEvent` and
+  `transferState` are `Safe`,
   and the creations (`childCreate`, `actorSpawn`, `scopeFork`), `actorClose` and
   `sharedStorageCreate` `Handover` —
   their closures and a creator's bindings escape, their allocations are global while they run,

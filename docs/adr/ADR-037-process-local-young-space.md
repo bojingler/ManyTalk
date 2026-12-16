@@ -211,14 +211,14 @@ bindings, keys and values, and nothing else of the domain's: those closures and 
 before it runs, its allocations are global while it runs, what a new process starts with escapes
 at its spawn, and the domain's other objects stay local, no freeze (G's "a new process's roots";
 `childCreate`, `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate`, `regionCreate`) —;
-**46 more safe rows** read by the rule above, the reads and fresh answers the suite froze most
+**47 more safe rows** read by the rule above, the reads and fresh answers the suite froze most
 before (`futureValue` with its failure paths read through: the description published once by
 `compare_exchange_slot`, the exception reconstructed fresh; `exceptionSignal`, `exceptionReturn`,
 `contextSender`, `actorState`, `actorControlReference`, `transactionIsActive`, the dynamic
 bindings' bind and unbind, `objectIsReadOnly`, the behaviours' and code's reads, the diagnostics'
 snapshots, the host's `clockWallMillis`, `entropyBytes`, `transcriptFlush`, `stdioWriteLine`,
 `fileAppend` and the journal's and sources' comparisons, `processAwaitEvent` and others, each in
-`corpus/PRIMITIVES.md` with its reason): 124 safe, 2 escapeArgs, 6 handover; and **the native
+`corpus/PRIMITIVES.md` with its reason): 125 safe, 2 escapeArgs, 6 handover; and **the native
 frames read per kind**: a handler's search and return, an unwind's continuation, a fault's
 completion, `allocateDuring:`'s return, a parked send reissued (whose primitive `send_at` routes by
 its own row), the fault scope's answer and a parked access re-executed move their own process's
@@ -1209,7 +1209,7 @@ marking down by an order of magnitude, W1's global stops near the prototype's on
 Contexts* (class 49, `Tag::RUNTIME`, the request's runtime flag clear: `materialise` asks
 without `for_runtime`, which WS-Y3's route required); every store of a local object into a
 captured temporary escaped it, 37 M words in all. B.1 as amended routes them; local words 94 M to
-162 M, escaped words 37 M to 5.0 M. (a) *The audit* (B.2 as amended): 46 more safe rows read by
+162 M, escaped words 37 M to 5.0 M. (a) *The audit* (B.2 as amended): 47 more safe rows read by
 WS-Y1's rule, each with a probe in `young_space_audit.rs` under the retention check and the
 checks, and the class **handover** for six rows that hand other processes their closures (the
 creations with the creator's dynamic bindings, which escape first) and allocate global while they
@@ -1248,7 +1248,12 @@ the rest; before = WS-Y3 on aacf9b23):
 | freezes before a native step | 93 281 | 90 | 89 | 89 |
 | escaped words | 37 M (40 %) | 5.0 M (3.1 %) | 4.9 M | 4.9 M |
 
-The freezes by row now (`--reference`): `atomicRun` 7 404, `allocationDomainSelect` 2 390,
+With the last six rows audited (`processAwaitEvent`, the four host rows and `transferState`;
+after the table's runs), `--reference`: freezes by marking 22 650 — 22 559 before a row, 90
+before a native step, 1 at the footprint bound — against WS-Y3's 223 629 (9.9 times fewer), local
+collections 23 362 against 223 855; what remains is mostly `atomicRun`'s, whose attempt's entry
+freezes in any case (D.3), and rows of categories the audit leaves (authority, reflective
+modification, code). The freezes by row at the table's runs (`--reference`): `atomicRun` 7 404, `allocationDomainSelect` 2 390,
 `behaviorModifyOf` 1 343, `globalAtPut` 1 276, `sharedWatchCell` 856, `compiledMethodAssemble`
 765, `transferClaim` 637, `transferState` 629, the rest under 520 each; the empty ones 5 119
 (`globalAtPut` 1 255, `behaviorModifyOf` 942, `transferState` 626, `transferClaim` 611). The
