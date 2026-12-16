@@ -9,9 +9,11 @@ group (§1.1.2), written by `Group`, each home with its own revision, keys, rece
 (TM5's slice 5e1) version 3's observations of publication (§2.3 'Observations of publication'),
 and (TM5's slice 5e2) the rejections NotYetPublished and ObjectGone at one home that name another
 home and the revision of an observation of publication there (§1.2 rule 5); and the later versions'
-fixtures (`*-v4-*` to `*-v8-*`), each section below naming its slice, version 7's (slice
-tessera-checker-v7) the closure of a certified range of sessions (§1.5), and version 8's (slice
-tessera-checker-v8) the compaction of a run of sessions to a retired range (§1.5).
+fixtures (`*-v4-*` to `*-v9-*`), each section below naming its slice, version 7's (slice
+tessera-checker-v7) the closure of a certified range of sessions (§1.5), version 8's (slice
+tessera-checker-v8) the compaction of a run of sessions to a retired range (§1.5), and version
+9's (slice tessera-checker-v9) the outbox lifecycle against the test journal and recipient
+(§6.4.1, §6.4.2, §6.4.5).
 
 A history is written in version 1 unless it holds an entry or an invocation that only version 2
 knows (`V2_TYPES`, `close`), or asks for version 2: then its header is version 2's, with the
@@ -1810,7 +1812,9 @@ class Group:
     first staying the header's. With `version` 7 (slice tessera-checker-v7), version 6's and the
     `sessionControl` record `closeRange`, the closure of a certified range of sessions. With
     `version` 8 (slice tessera-checker-v8), version 7's and the `sessionControl` record
-    `compactRange`, the compaction of a run of sessions to a retired range."""
+    `compactRange`, the compaction of a run of sessions to a retired range. With `version` 9
+    (slice tessera-checker-v9), version 8's, the profile's `dispatch` (and `recipient`), the
+    entry `outboxControl` and the events `journal` and `recipient`."""
 
     def __init__(self, version=None):
         self.version = version
@@ -1832,6 +1836,10 @@ class Group:
         # Version 6: the further ranges the identity authority reserved, by (home, what), in
         # order (number 2 onward; the first is the header's).
         self.reserved: dict[tuple[int, str], list] = {}
+        # Version 9: the profile's dispatch and recipient, and the last completion's effects.
+        self.dispatch = "nonProduction"
+        self.recipient = "idempotent"
+        self.last_effects: list[dict] = []
 
     def at_least(self, version: int) -> bool:
         return self.version is not None and self.version >= version
@@ -2031,6 +2039,7 @@ class Group:
                 deps = [self.dependency(x) for x in sorted(set(changed) | set(read))]
             record["dependencies"] = deps
         seq, rev = self.entry(home, "mutationCompletion", record)
+        self.last_effects = effects
         for x in published or []:
             self.pub_of.setdefault(x, home)
         if outcome[0] == "committed":
@@ -2175,13 +2184,18 @@ class Group:
 
     def write(self, name: str, directory: str = HERE):
         groups = sorted({h.group for h in self.homes.values() if h.group is not None})
+        profile = V3_PROFILE
+        if self.at_least(9):
+            profile = {**V3_PROFILE, "dispatch": self.dispatch}
+            if self.dispatch == "nonProduction":
+                profile["recipient"] = self.recipient
         if groups:
             header = {
                 "format": "tessera-history",
                 "version": self.version if self.at_least(5) else 4,
                 "timeline": TIMELINE,
                 "maxBatch": 1,
-                "profile": V3_PROFILE,
+                "profile": profile,
                 "groups": [
                     {
                         "group": grp,

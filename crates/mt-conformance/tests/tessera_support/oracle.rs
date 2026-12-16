@@ -1260,8 +1260,17 @@ struct Completed<'a> {
 }
 
 /// The `stock-1` requests that read the count in every outcome: a sale (the block form one too,
-/// the format's reading) and a replenishment.
-const STOCK_READS: &[&str] = &["replenish:", "sellOneFor:", "<block>"];
+/// the format's reading) and a replenishment, from version 9 also one that reorders below a
+/// threshold.
+const STOCK_READS: &[&str] = &[
+    "replenish:",
+    "sellOneFor:",
+    "<block>",
+    "replenish:reorderingBelow:",
+];
+
+/// Version 9's `stock-1` request `replenish: n reorderingBelow: t` (the format; §7.3 L2483).
+const REORDERING: &str = "replenish:reorderingBelow:";
 
 /// The `shop-1` and `shop-2` requests that read the items in every outcome.
 const SHOP_READS: &[&str] = &["stock:count:", "ship:of:"];
@@ -3901,13 +3910,17 @@ impl<'h> Oracle<'h> {
 
     /// Whether the request enqueues an instruction where its evaluation reads `state`: `Some` as
     /// the operation specification says it (a `stock-1` sale, the block form among them, while
-    /// the count is 1 or more; a `shop-1` or `shop-2` shipment of `n` of a label held `n` times
-    /// or more; every other request never), `None` where the oracle cannot say (a shipment or a
-    /// sale sent to an object other than the root, or with other arguments).
+    /// the count is 1 or more, and version 9's `replenish: n reorderingBelow: t` while the count
+    /// plus `n` is below `t`; a `shop-1` or `shop-2` shipment of `n` of a label held `n` times or
+    /// more; every other request never), `None` where the oracle cannot say (such a request sent
+    /// to an object other than the root, or with other arguments).
     fn may_enqueue(&self, b: &Binding, state: &State) -> Option<bool> {
         let selector = b.selector.as_str();
         let effectful = match self.h.header.operations.as_str() {
-            "stock-1" => matches!(selector, "sellOneFor:" | "<block>"),
+            "stock-1" => {
+                matches!(selector, "sellOneFor:" | "<block>")
+                    || (selector == REORDERING && self.h.header.version >= 9)
+            }
             "shop-1" | "shop-2" => selector == "ship:of:",
             _ => return None,
         };
@@ -3920,6 +3933,11 @@ impl<'h> Oracle<'h> {
         match (state, b.args.as_slice()) {
             (State::Stock(count), [_]) if selector == "sellOneFor:" => Some(*count >= 1),
             (State::Stock(count), [.., _]) if selector == "<block>" => Some(*count >= 1),
+            (State::Stock(count), [Value::Int(n), Value::Int(t)])
+                if selector == REORDERING && *n >= 0 =>
+            {
+                Some(count + n < *t)
+            }
             (
                 State::Shop(items) | State::Shop2 { items, .. },
                 [Value::Int(n), Value::Str(label)],
@@ -4014,7 +4032,7 @@ impl<'h> Oracle<'h> {
             ));
         }
         match state {
-            State::Stock(count) => Self::stock_request(b, *count),
+            State::Stock(count) => Self::stock_request(b, *count, self.h.header.version),
             State::Shop(items) => Self::shop_request(b, items),
             State::Shop2 { items, kept } => {
                 let turn = Turn {
@@ -4048,8 +4066,11 @@ impl<'h> Oracle<'h> {
         shop2::claim(reason, detail)
     }
 
-    /// `stock-1` for a keyed request, with the count `count`.
-    fn stock_request(b: &Binding, count: i128) -> RequestOutcome {
+    /// `stock-1` for a keyed request, with the count `count`, in a history of `version`: from
+    /// version 9 also `replenish: n reorderingBelow: t`, which adds `n` and then, only while the
+    /// count is below `t`, enqueues `[#shipOrder, 'reorder']` (the format; §7.3 L2483, "a mutation
+    /// whose turn enqueues an effect only on a condition that it finds false").
+    fn stock_request(b: &Binding, count: i128, version: u64) -> RequestOutcome {
         let sale = |order: &Value| {
             if count < 1 {
                 RequestOutcome::Outcome(
@@ -4079,6 +4100,21 @@ impl<'h> Oracle<'h> {
             ),
             ("sellOneFor:", [order]) => sale(order),
             ("<block>", [.., order]) => sale(order),
+            (REORDERING, [Value::Int(n), Value::Int(t)]) if version >= 9 && *n >= 0 => {
+                let after = count + n;
+                let effects = if after < *t {
+                    vec![ship(&Value::Str("reorder".into()))]
+                } else {
+                    Vec::new()
+                };
+                RequestOutcome::Outcome(
+                    Outcome::Committed {
+                        result: Value::Int(after),
+                        effects,
+                    },
+                    State::Stock(after),
+                )
+            }
             ("sellOneThenChangeMindFor:", [_]) => RequestOutcome::Outcome(
                 Outcome::Rejected {
                     reason: 1,
@@ -4207,7 +4243,7 @@ impl<'h> Oracle<'h> {
             ));
         }
         match state {
-            State::Stock(count) => Self::stock_query(q, *count),
+            State::Stock(count) => Self::stock_query(q, *count, self.h.header.version),
             State::Shop(items) => Self::shop_query(q, items),
             State::Shop2 { items, kept } => {
                 let turn = Turn {
@@ -4262,11 +4298,12 @@ impl<'h> Oracle<'h> {
         }
     }
 
-    /// `stock-1` for a strict query, with the count `count`.
-    fn stock_query(q: &Query, count: i128) -> QueryOutcome {
+    /// `stock-1` for a strict query, with the count `count`, in a history of `version`.
+    fn stock_query(q: &Query, count: i128, version: u64) -> QueryOutcome {
         match (q.selector.as_str(), q.args.as_slice()) {
             ("count", []) => QueryOutcome::Read(Value::Int(count)),
             ("replenish:", [_]) => QueryOutcome::MutationRequiresRequest,
+            (REORDERING, [_, _]) if version >= 9 => QueryOutcome::MutationRequiresRequest,
             ("sellOneFor:", [_]) if count < 1 => QueryOutcome::Fails {
                 reason: 1,
                 detail: sold_out(),
