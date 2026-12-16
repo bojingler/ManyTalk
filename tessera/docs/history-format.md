@@ -1,4 +1,4 @@
-# The history format of TESSERA's gate runs (version 8)
+# The history format of TESSERA's gate runs (version 9)
 
 The image's gate runs (milestone TM2 onward) write what happened in each run as a **history**, and
 a checker written apart from the implementation reads it (TESSERA §7.1: "a checker written
@@ -142,6 +142,37 @@ authority for the certification of closed runs of sessions, and closes them by r
   the history, as it is not for a certified `close` either.
 - `"version": 7`. Everything else is version 6's.
 
+**What version 9 changes from version 8** (TM6's slice 6h, 2026-12: a home registers, dispatches,
+resolves and compacts its outbox items with the test journal and the test recipient of
+NonProduction mode, §6.4.1, §6.4.2, §6.4.5):
+
+- **The header's `profile`** gains `"dispatch"`: `"none"` where no item leaves the outbox (Phase
+  0a; every history before version 9 is of this kind) or `"nonProduction"` where the run has a
+  test journal and recipient, and then `"recipient"`: `"idempotent"` (it offers `createIfAbsent`,
+  §6.4.2 L1623), `"nonIdempotent"` (each call makes an order, L1631) or `"seenBeforeCreate"` (the
+  defect of §7.6 L2649: it marks an effect ID seen before it creates the order).
+- **The outbox's control transitions are entries**: type `outboxControl` (OBC; §6.4.1 L1615,
+  'Each home-side state change is an OutboxControl transition and may be batched'), record
+  `{"changes": [{"effectId": e, "state": s, "attempt": n}, ...]}`, at least one change, `e` an
+  effect ID's hex, `s` one of `"registered"`, `"dispatching"`, `"resolved"`,
+  `"unresolvedDelivery"`, `"compacted"`. An item is **pending** from the completion that enqueued
+  it (its `effects`, each an item) until a change names it. The lifecycle (L1606) is pending →
+  registered → dispatching (attempt n) → resolved → compacted; an item dispatching under attempt n
+  may be dispatching again under a later attempt, or `unresolvedDelivery` under n, which only
+  reconciliation leaves: to `resolved`, or to dispatching under n + 1. `attempt` is the attempt a
+  `dispatching` or `unresolvedDelivery` change names, and otherwise the item's last. The items of
+  one key are registered together, in one entry. A compacted item has left the outbox: it no
+  longer counts against the outbox quota (§2.4 L1019), and no change names it again. There is no
+  discard (§6.4.5 L1780): an item leaves only by `compacted`. Each `outboxControl` entry takes the
+  home's slot of serialized admission, as a retirement does.
+- **The leader's calls to the journal and the recipient are events**, `journal` and `recipient`
+  (below, 'Events'), each with the answer the caller got: a run notes every call a home's leader
+  makes, at the time the journal or the recipient handles it.
+- **A refusal**: `notAdmitted` with `"OutboxBacklogExceeded"` (§2.4 L1021): an effect-producing
+  request whose items do not fit what is left of the outbox quota, refused after its evaluation; it
+  records nothing against its key.
+- `"version": 9`. Everything else is version 8's.
+
 **What version 8 changes from version 7** (TM6's slice 6d, 2026-12: a home compacts runs of
 closed sessions to retired ranges):
 
@@ -181,9 +212,9 @@ closed sessions to retired ranges):
   whose range and run are one session as that session's `compact`, with its disposition, and cannot
   write any other.
 
-Since TM6's slice 6d every history a simulated run writes is of version 8 (from slice 6c until
-then, version 7; from slice tessera-checker-gaps, version 6), and a node's caller across processes
-still writes version 5 (below, 'How the histories are made').
+Since TM6's slice 6h every history a simulated run writes is of version 9 (from slice 6d until
+then, version 8; from slice 6c, version 7; from slice tessera-checker-gaps, version 6), and a
+node's caller across processes still writes version 5 (below, 'How the histories are made').
 
 **In every version** the header's `operations` names one of the operation specifications below,
 `stock-1`, `shop-1` or (from version 2) `shop-2`, and `initial` is that specification's starting
@@ -346,7 +377,9 @@ answered `outcomeUnknown` (§1.4, rule 5: "`Unavailable(reason)` ... is not a su
   bound); in version 5 also `"LimitExceeded(dependencySet)"` (Appendix A L3282); in version 8
   also `"LimitExceeded(openSessions)"` (§1.4 L616, L1092; Appendix A L3311: the first use of a
   session while the home holds as many recorded open sessions as the profile allows, never for a
-  recorded session; TM6's slice 6e). It says that this delivery proposed nothing and will not
+  recorded session; TM6's slice 6e); in version 9 also `"OutboxBacklogExceeded"` (§2.4 L1021:
+  an effect-producing request whose items do not fit what is left of the outbox quota, refused
+  after its evaluation; TM6's slice 6h). It says that this delivery proposed nothing and will not
   execute (§1.4). A reason that §1.4 requires recorded is never a refusal.
 - `bindingNotRetained`, `malformed`, `unauthorized`. `bindingNotRetained` means what `notAdmitted`
   with `"BindingNotRetained"` means.
@@ -409,6 +442,48 @@ among others, `withhold`, `authority`, `suspend` and `damageCheckpoint`), with `
 - A `rangeReservation` entry names a range a `reservation` event with a smaller `seq` reserved to
   its home under the same number; a home's log need not hold every range reserved to it.
 
+**`journal`** (version 9): a call of a home's leader to the test journal (§6.4.1, §6.4.5), or the
+test's own reconciliation, with the answer the caller got.
+
+```json
+{"seq": 40, "time": 91000, "kind": "journal", "home": 2, "op": "authorize",
+ "effectId": "<hex>", "answer": "authorized", "attempt": 1}
+```
+
+- `op` `"register"`: `key` (as a completion's), `effectIds` (the hexes of the key's effects, in
+  ordinal order); the registration of the key's complete association. `answer` `"registered"`
+  or `"quarantined"` (another association under a registered key, which authorizes nothing).
+- `op` `"authorize"`: `effectId`; `answer` `"authorized"`, with `attempt` the attempt it authorizes
+  (1, 2, …, one more than the effect's last), or `"refused"` (none allowed in its state).
+- `op` `"report"`: `effectId`, `attempt`, `outcome` (`"created"`, `"exists"`, `"rejected"` — the
+  recipient's definite answers — or `"unknown"`); `answer` `"resolved"`, `"retryable"` (the
+  outcome unknown, the recipient idempotent: another attempt may be authorized), `"unresolved"`
+  (the outcome unknown, the recipient without idempotency) or `"stale"` (not the latest attempt).
+- `op` `"acknowledge"`: `effectId`; `answer` `"acknowledged"` (the compaction evidence, given for
+  a resolved effect) or `"refused"`.
+- `op` `"lookup"`: `effectId`; `answer` the effect's state at the journal: `"registered"`,
+  `"dispatching"`, `"retryable"`, `"unresolved"`, `"resolved"`, `"acknowledged"` or `"unknown"`,
+  and `attempt`, its last.
+- `op` `"reconcile"` (no `home`: the test as the operator, §6.4.5 L1776): `effectId`,
+  `"resolution": "resolve" | "another"`; `answer` `"resolved"`, `"retryable"` or `"refused"`.
+- In each, `answer` may instead be a fault: `"unavailable"` (the call was refused and changed
+  nothing), `"lost"` or `"ambiguous"` (the call took effect, and its answer was lost or
+  ambiguous; the event's other answer fields are then absent).
+
+**`recipient`** (version 9): a dispatch of a home's leader to the test recipient (§6.4.2).
+
+```json
+{"seq": 41, "time": 92000, "kind": "recipient", "home": 2, "op": "createIfAbsent",
+ "effectId": "<hex>", "order": [2, 17, 0], "answer": "created"}
+```
+
+- `op` `"createIfAbsent"` (an idempotent recipient, or the defect) or `"create"` (one without
+  idempotency); `order` the instruction's `[homeId, revision, ordinal]` (§6.4.1 L1619), the
+  revision that of the completion that enqueued it.
+- `answer` `"created"`, `"exists"` (the same instruction under the effect ID found), `"rejected"`
+  (other instruction data under the ID), or a fault as a journal call's, or `"crashed"` (the
+  defect's recipient stopped between marking the ID seen and creating the order).
+
 **`entry`**: an entry of the group's committed log, in log order, written once it is known to be
 committed. The log is evidence where §7.2 says the oracle decides from the committed prefix (an
 OID spent at a revision, §1.1.1, L2139; the revision a status names), for checking the stock and
@@ -456,6 +531,8 @@ compaction loses none.
   (above, 'What version 7 changes'); from version 8 also `{"control": "compactRange", "range":
   [low, high], "admitted": [s, ...]}` (SRR), the compaction of a run of closed sessions to a
   retired range (above, 'What version 8 changes').
+- `outboxControl` (OBC; version 9): `{"changes": [{"effectId", "state", "attempt"}, ...]}`
+  (above, 'What version 9 changes').
 - `tick` (TCK, §1.5 'Ticks'): `{"committed": n, "reading": µs}`, the highest log index its
   leader knew to be committed as it proposed the tick, then its timer's reading in microseconds.
 - `checkpointControl`: `{"control": "cut"}` (CPT), a checkpoint's cut: the checkpoint holds the log
@@ -485,7 +562,8 @@ compaction loses none.
   and spent if nothing is published under it and its serial lies in an allocation block of a term
   earlier than the entry's (§1.1.1, 'Spent OIDs'). It takes the home's slot of serialized admission,
   as a `mutationCompletion`, the other observations, a `noOp`, a session's close (`sessionControl`
-  close, and from version 7 `closeRange`) and from version 8 a run's compaction (`compactRange`) do.
+  close, and from version 7 `closeRange`), from version 8 a run's compaction (`compactRange`) and
+  from version 9 an `outboxControl` do.
   An observation of publication follows another of its home's only where no other work waited for
   the slot (a ready attempt, or a transition of the home's own control work, which then goes first),
   and the home makes no entry between them to make room for it; while work waits, there is at most
@@ -710,24 +788,27 @@ again (§1.5). Once its session is closed, a key with no completion is never adm
 
 ## How the histories are made
 
-A simulated world's `historyLines` writes version 8 for every run (TM6's slice 6d), each
-compaction of a run as a `compactRange` entry. From slice 6c it wrote version 7, each range
-closure as a `closeRange` entry, whether a delivery's certification or the home's own request to the
-authority made it. From slice tessera-checker-gaps it wrote version 6: the world notes each further
-range the identity authority reserves (a leader's request for one, which the world carries to the
-authority, and a case's own reservation through `TesseraGroupCase>>reserve:number:for:`) and writes
-it as a `reservation` event. From slice 5q it wrote version 5 for every run; until then version 4
-for a run whose homes are open in more than one group (the cases of `TesseraSeveralGroupsTest` and
-the others built on `TesseraSeveralGroupsCase`; slice 5j), version 3 for a run of several homes in
-one group (the cases of `TesseraSeveralHomesTest`) and version 2 for a run of one.
-`historyLinesOfVersion:` writes the version it is told, version 3 and below of a world of several
-groups its first group alone. In versions 4 to 8 each group in which a home is open is written with
-its voters, its homes and its whole committed log, the entries a compaction dropped among them. The
-shop of the simulated cases (`TesseraShopFixture`) is written as `shop-2` from version 2 and as
-`shop-1` in version 1. Across processes, a node's caller writes version 5 since slice 5q, for one
-home as for a deployment of several (`TesseraNodeCaller writeHistory:configurations:entries:`; TM5's
-slice 5i3); until then version 2 for one home and version 3 for several. It stays at version 5: the
-caller does not see the authority's further reservations, which version 6 would have to carry.
+A simulated world's `historyLines` writes version 9 for every run (TM6's slice 6h): where the run
+has a test journal and recipient, the leaders' calls to them as `journal` and `recipient` events and
+the homes' `outboxControl` entries, and otherwise `"dispatch": "none"`. From slice 6d it wrote
+version 8, each compaction of a run as a `compactRange` entry. From slice 6c it wrote version 7,
+each range closure as a `closeRange` entry, whether a delivery's certification or the home's own
+request to the authority made it. From slice tessera-checker-gaps it wrote version 6: the world
+notes each further range the identity authority reserves (a leader's request for one, which the
+world carries to the authority, and a case's own reservation through
+`TesseraGroupCase>>reserve:number:for:`) and writes it as a `reservation` event. From slice 5q it
+wrote version 5 for every run; until then version 4 for a run whose homes are open in more than one
+group (the cases of `TesseraSeveralGroupsTest` and the others built on `TesseraSeveralGroupsCase`;
+slice 5j), version 3 for a run of several homes in one group (the cases of
+`TesseraSeveralHomesTest`) and version 2 for a run of one. `historyLinesOfVersion:` writes the
+version it is told, version 3 and below of a world of several groups its first group alone. In
+versions 4 to 9 each group in which a home is open is written with its voters, its homes and its
+whole committed log, the entries a compaction dropped among them. The shop of the simulated cases
+(`TesseraShopFixture`) is written as `shop-2` from version 2 and as `shop-1` in version 1. Across
+processes, a node's caller writes version 5 since slice 5q, for one home as for a deployment of
+several (`TesseraNodeCaller writeHistory:configurations:entries:`; TM5's slice 5i3); until then
+version 2 for one home and version 3 for several. It stays at version 5: the caller does not see the
+authority's further reservations, which version 6 would have to carry.
 
 `python3 tessera/tools/export_histories.py`, from the repository's root, builds the project's
 image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and writes each history
