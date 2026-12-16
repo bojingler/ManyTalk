@@ -184,9 +184,15 @@ interfaces of milestone M2; this document does not restate it:
   `sharedAt`, `futureState`, `actorCurrent`, `actorMessageSelector`, the re-dispatch
   `actorMessageRun` and the fresh read-only copy `arrayAsReadOnlyCopy` — are `Safe`; `actorSend`
   and `sharedAtPut` hand their arguments to another domain, an actor's mailbox and a cell every
-  holder reads, and are `EscapeArgs`; every other row, the creations (`childCreate`,
-  `actorSpawn`, `scopeFork`, which hand the creator's bindings over too) and `futureValue` among
-  them, stays `Freeze`.
+  holder reads, and are `EscapeArgs`; since WS-Y3b `actorState`, `actorName`,
+  `actorControlReference`, `sharedSize`, `sharedMode`, `sharedControlReference`, `futureValue`,
+  `actorsSnapshot`, `processesSnapshot`, `processEventCount` and `processAwaitEvent` are `Safe`,
+  and the creations (`childCreate`, `actorSpawn`, `scopeFork`), `actorClose` and
+  `sharedStorageCreate` `Handover` —
+  their closures and a creator's bindings escape, their allocations are global while they run,
+  and the domain's other objects stay local —; every other row stays `Freeze`. A domain's end
+  leaves its chunks with escaped objects as orphans the next domains adopt (C.4 as amended), and
+  an actor's domain lives one turn (ADR-037's notes of WS-Y3b, F3).
 - **A process's allocation domain** (ADR-037 A, G; slice WS-Y3). Under `--low-latency` each
   process allocates in a domain of its own, keyed by its pid while it lives
   ([part 5](heap-and-collector.md#the-process-local-young-space)): a worker attaches it for the

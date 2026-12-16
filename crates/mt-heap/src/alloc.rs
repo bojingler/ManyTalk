@@ -536,6 +536,19 @@ impl Heap {
         // sorted by `start` while workers open chunks at once (`Chunk`; the collector finds an
         // object's chunk by halves).
         let mut table = mt_core::sync::lock(&self.shared.chunks);
+        // ADR-037 A.3 (the review RV-Y3's F1): under `--low-latency` space 3's carved words count
+        // against the allocation bound with the active space's — read under this lock, which
+        // space 3's carve takes too (`SharedHeap::local_chunk`) —, so that a global stop's copy,
+        // which takes both, stays within the to-space's reservation and the ceiling holds.
+        let limit = if self.shared.low_latency() {
+            limit.min(
+                self.shared
+                    .allocation_bound()
+                    .saturating_sub(self.shared.local_space().top()),
+            )
+        } else {
+            limit
+        };
         let start = space.acquire(words, limit)?;
         debug_assert!(
             table.chunks.last().is_none_or(|c| c.end <= start),

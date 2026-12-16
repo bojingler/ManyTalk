@@ -180,6 +180,16 @@ fn probe() -> i64 {
 fn doits() -> Vec<(String, u64)> {
     let k = probe();
     vec![
+        // First, before any domain of the session ended: a domain that adopts an ended one's
+        // chunk (C.4 as amended by slice WS-Y3b) allocates beside escaped objects, in granules
+        // whose owner entries carry LX, and its stores into those holders take the out-of-line
+        // path, which answers there.
+        (
+            "| var t a | a := Array new: 4. 1 to: 300 do: [ :i | [ t := Array new: 2 ] value. \
+             a at: i \\\\ 4 + 1 put: t ]. a size"
+                .to_string(),
+            0,
+        ),
         (
             format!(
                 "| var t b | t := 0. b := [ t := {k} ]. RuntimeDiagnostics collectGarbage. \
@@ -207,12 +217,6 @@ fn doits() -> Vec<(String, u64)> {
                  1 to: 120 do: [ :i | m instVarAt: 1 put: {k} ]. (m instVarAt: 1) = {k}"
             ),
             120,
-        ),
-        (
-            "| var t a | a := Array new: 4. 1 to: 300 do: [ :i | [ t := Array new: 2 ] value. \
-             a at: i \\\\ 4 + 1 put: t ]. a size"
-                .to_string(),
-            0,
         ),
     ]
 }
@@ -339,7 +343,8 @@ fn a_string_recycled_at_its_address_reads_its_own_characters() {
     let doit = "| ca cb a b s2 r var s1 | \
          ca := Array new: 61 withAll: $a. ca at: 1 put: (Character value: 233). \
          a := (String withAll: ca) asByteArray. \
-         cb := Array new: 42 withAll: $b. 1 to: 20 do: [ :i | cb at: i put: (Character value: 233) ]. \
+         cb := Array new: 42 withAll: $b. \
+         1 to: 20 do: [ :i | cb at: i put: (Character value: 233) ]. \
          b := (String withAll: cb) asByteArray. \
          RuntimeDiagnostics collectLocalGarbage. \
          s1 := a decodeUtf8From: 1 to: 62. (s1 at: 50) = $a ifFalse: [ ^ #s1 ]. s1 := nil. \

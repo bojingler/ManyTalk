@@ -1393,6 +1393,8 @@ pub fn child_create(
     child.stack.push(callable);
     // The creator (the running process) stays rooted while the child's environment is built.
     activate_safe_callable_for(interp, heap, &mut child, 0, Some(process))?;
+    // ADR-037 G (slice WS-Y3b): what the child starts with escapes, the row a creation.
+    Interpreter::local_escape_process(heap, &mut child);
     interp.sched.spawn(Box::new(child), priority, pool);
     let answer = interp.scratch[if controlled { mark + 2 } else { mark + 1 }];
     interp.scratch.truncate(mark);

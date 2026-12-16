@@ -110,7 +110,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use mt_core::{Branch, ClassIndex, Format, Header0, Header1, Oop};
@@ -142,9 +142,30 @@ pub const MIN_BUDGET_WORDS: usize = GRANULE_WORDS;
 /// The domains space 3's reservation is sized for, each holding at most the footprint bound
 /// (build notes 1): the reservation is this many times the footprint's words.
 pub const DOMAINS_RESERVED: usize = 1024;
-/// The escape walk's stack, reserved with each domain's record: the walk allocates nothing, and
-/// overflows into a whole freeze (C.2).
+/// The escape walk's stack, one per thread, reserved at the thread's first attach (the review
+/// RV-Y3's F2: one a domain reserved 512 KiB for each process, a commit on Windows): the walk
+/// never nests — it runs under its domain's shard lock and calls nothing that walks —, allocates
+/// nothing once reserved, and overflows into a whole freeze (C.2), as does a walk on a thread
+/// whose stack is not reserved inside a settlement's no-allocation zone.
 const WALK_STACK: usize = 1 << 16;
+
+thread_local! {
+    static WALK: RefCell<Vec<Oop>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A run of space 3's words, `(start, end)`.
+type Run = (usize, usize);
+
+/// Reserves this thread's walk stack, once.
+fn reserve_walk_stack() {
+    WALK.with(|stack| {
+        if let Ok(mut stack) = stack.try_borrow_mut()
+            && stack.capacity() < WALK_STACK
+        {
+            stack.reserve_exact(WALK_STACK);
+        }
+    });
+}
 /// An owner entry's domain bits.
 pub const OWNER_DOMAIN: u64 = (1 << 30) - 1;
 /// An owner entry's LX bit: the granule holds an escaped object's header.
@@ -373,11 +394,83 @@ pub const GLOBAL_REASONS: [&str; 9] = [
 /// The words each reason left global in this process, `MANYTALK_LOCAL_REPORT`'s `global_*`.
 static GLOBAL_WORDS: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
 
-/// Counts `request`'s words as left global for the reason `GLOBAL_REASONS[reason]`.
+/// Counts `request`'s words as left global for the reason `GLOBAL_REASONS[reason]` (a request
+/// past the address space's reach, which the heap refuses, counts nothing).
 pub fn note_global(reason: usize, request: &crate::AllocRequest) {
+    if request.len >= 1 << 40 {
+        return;
+    }
     let words = header_words(request.len) + body_words(request.format, request.len);
     GLOBAL_WORDS[reason.min(8)].fetch_add(words as u64, Ordering::Relaxed);
+    if reason == 2 && reporting() {
+        *lock(&TAG_CLASSES)
+            .get_or_insert_with(HashMap::new)
+            .entry(request.class.get())
+            .or_default() += words as u64;
+    }
 }
+
+/// The words the route's tag rule left global, by class index (the report's `tag_class_*`, under
+/// `MANYTALK_LOCAL_REPORT` alone; slice WS-Y3b's look at what it keeps global).
+static TAG_CLASSES: Mutex<Option<HashMap<u32, u64>>> = Mutex::new(None);
+
+/// Whether `MANYTALK_LOCAL_REPORT` is set, read once a process: the freezes are then counted by
+/// what asked them (a row's name, a native frame's kind), for the report alone.
+fn reporting() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("MANYTALK_LOCAL_REPORT").is_some())
+}
+
+/// The freezes by marking that did freeze, by what asked them (slice WS-Y3b; the report's
+/// `freeze_by_*`): a `Freeze` row's name, a native frame's kind, `atomicEntry`.
+static FREEZES_BY: Mutex<Option<HashMap<&'static str, u64>>> = Mutex::new(None);
+
+/// The freezes by marking that found no plain local object reachable — the domain's words since
+/// its last freeze all dead (the report's `freeze_empty`).
+static FREEZES_EMPTY: AtomicU64 = AtomicU64::new(0);
+
+/// The words domain ends froze (their LX chunks), and the words of those the heap rule was debited
+/// past the allowance (`MANYTALK_LOCAL_REPORT`'s `end_frozen`, `end_debited`).
+static END_FROZEN: AtomicU64 = AtomicU64::new(0);
+static END_DEBITED: AtomicU64 = AtomicU64::new(0);
+/// The orphans adopted and their free words (`orphans_adopted`, `orphan_words_adopted`).
+static ORPHANS_ADOPTED: AtomicU64 = AtomicU64::new(0);
+static ORPHAN_WORDS_ADOPTED: AtomicU64 = AtomicU64::new(0);
+
+/// Counts a freeze by marking that `what` asked, under `MANYTALK_LOCAL_REPORT` alone (cold: a
+/// freeze collects the domain).
+pub fn note_freeze(what: &'static str) {
+    if reporting() {
+        *lock(&FREEZES_BY)
+            .get_or_insert_with(HashMap::new)
+            .entry(what)
+            .or_default() += 1;
+        LAST_FREEZE.with(|last| last.set(what));
+    }
+}
+
+/// The native steps a domain's process took with something allocated since its last freeze, by
+/// kind (`MANYTALK_LOCAL_REPORT` alone: `native_by_*`; slice WS-Y3b's reading of the native
+/// freezes).
+static NATIVE_BY: Mutex<Option<HashMap<&'static str, u64>>> = Mutex::new(None);
+
+/// Counts a native step of kind `what` for the report.
+pub fn note_native(what: &'static str) {
+    if reporting() {
+        *lock(&NATIVE_BY)
+            .get_or_insert_with(HashMap::new)
+            .entry(what)
+            .or_default() += 1;
+    }
+}
+
+thread_local! {
+    /// What asked this thread's last freeze (the report's `freeze_empty_by_*`).
+    static LAST_FREEZE: Cell<&'static str> = const { Cell::new("other") };
+}
+
+/// The freezes that marked nothing, by what asked them (`MANYTALK_LOCAL_REPORT` alone).
+static FREEZES_EMPTY_BY: Mutex<Option<HashMap<&'static str, u64>>> = Mutex::new(None);
 
 /// The out-of-line path's entries in this process (ADR-037 C.3), counted on the cold path alone:
 /// what a test reads to see the predicate engaged.
@@ -410,6 +503,7 @@ pub(crate) struct LocalStats {
     chunks_carved: AtomicU64,
     chunk_words_carved: AtomicU64,
     chunks_reused: AtomicU64,
+    ceiling_refusals: AtomicU64,
     domains: AtomicU64,
     domains_ended: AtomicU64,
     stops: AtomicU64,
@@ -459,6 +553,8 @@ pub struct LocalCounters {
     pub chunks_carved: u64,
     /// Words of the chunks carved.
     pub chunk_words_carved: u64,
+    /// Carves the ceiling refused (A.3): the allocation took the global route.
+    pub ceiling_refusals: u64,
     /// Chunks taken again from the pool.
     pub chunks_reused: u64,
     /// Domains begun and ended.
@@ -528,6 +624,7 @@ impl LocalCounters {
         self.frozen_words += other.frozen_words;
         self.chunks_carved += other.chunks_carved;
         self.chunk_words_carved += other.chunk_words_carved;
+        self.ceiling_refusals += other.ceiling_refusals;
         self.chunks_reused += other.chunks_reused;
         self.domains += other.domains;
         self.domains_ended += other.domains_ended;
@@ -596,8 +693,52 @@ pub fn report_from_env(label: &str) {
     for (key, value) in totals.pairs() {
         text.push_str(&format!(" {key}={value}"));
     }
+    // Not among `localSpace`'s keys, whose record keeps its layout (slice WS-Y3b).
+    text.push_str(&format!(" ceiling_refusals={}", totals.ceiling_refusals));
     for (name, words) in GLOBAL_REASONS.iter().zip(&GLOBAL_WORDS) {
         text.push_str(&format!(" global_{name}={}", words.load(Ordering::Relaxed)));
+    }
+    text.push_str(&format!(
+        " slow_paths={} freeze_empty={} end_frozen={} end_debited={} orphans_adopted={} \
+         orphan_words_adopted={}",
+        SLOW_PATHS.load(Ordering::Relaxed),
+        FREEZES_EMPTY.load(Ordering::Relaxed),
+        END_FROZEN.load(Ordering::Relaxed),
+        END_DEBITED.load(Ordering::Relaxed),
+        ORPHANS_ADOPTED.load(Ordering::Relaxed),
+        ORPHAN_WORDS_ADOPTED.load(Ordering::Relaxed)
+    ));
+    let mut tags: Vec<(u32, u64)> = lock(&TAG_CLASSES)
+        .as_ref()
+        .map(|m| m.iter().map(|(k, v)| (*k, *v)).collect())
+        .unwrap_or_default();
+    tags.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    for (class, words) in tags.into_iter().take(8) {
+        text.push_str(&format!(" tag_class_{class}={words}"));
+    }
+    let mut by: Vec<(&str, u64)> = lock(&FREEZES_BY)
+        .as_ref()
+        .map(|m| m.iter().map(|(k, v)| (*k, *v)).collect())
+        .unwrap_or_default();
+    by.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    for (what, n) in by.into_iter().take(24) {
+        text.push_str(&format!(" freeze_by_{what}={n}"));
+    }
+    let mut empty: Vec<(&str, u64)> = lock(&FREEZES_EMPTY_BY)
+        .as_ref()
+        .map(|m| m.iter().map(|(k, v)| (*k, *v)).collect())
+        .unwrap_or_default();
+    empty.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    for (what, n) in empty.into_iter().take(8) {
+        text.push_str(&format!(" freeze_empty_by_{what}={n}"));
+    }
+    let mut native: Vec<(&str, u64)> = lock(&NATIVE_BY)
+        .as_ref()
+        .map(|m| m.iter().map(|(k, v)| (*k, *v)).collect())
+        .unwrap_or_default();
+    native.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    for (what, n) in native {
+        text.push_str(&format!(" native_by_{what}={n}"));
     }
     text.push('\n');
     let target = target.to_string_lossy();
@@ -639,6 +780,7 @@ impl LocalStats {
             frozen_words: g(&self.frozen_words),
             chunks_carved: g(&self.chunks_carved),
             chunk_words_carved: g(&self.chunk_words_carved),
+            ceiling_refusals: g(&self.ceiling_refusals),
             chunks_reused: g(&self.chunks_reused),
             domains: g(&self.domains),
             domains_ended: g(&self.domains_ended),
@@ -669,6 +811,10 @@ struct Ids {
 #[derive(Default)]
 struct Pool {
     free: Vec<(usize, usize)>,
+    /// The chunks of ended domains that hold escaped objects (C.4 as amended by slice WS-Y3b):
+    /// global in place (F) until a domain adopts one, `(start, end, free words)` — the free words
+    /// those of its lines no escaped object pins.
+    orphans: Vec<(usize, usize, usize)>,
 }
 
 /// Space 3's side and its tables (A.4), boxed in the [`SharedHeap`]: empty, reserving nothing,
@@ -691,8 +837,22 @@ pub(crate) struct LocalSpace {
     /// pooled, a stop — so that a cache keyed by an address compares it at lookup (the worker's
     /// String positions, WS-K54; the brief's item 9).
     recycles: AtomicU64,
+    /// The dead words of the chunks domains' ends froze since the last global stop (slice
+    /// WS-Y3b): the stop takes them, so they count against the threshold only past
+    /// [`FROZEN_ALLOWANCE_BUDGETS`] budgets.
+    frozen_dead: AtomicUsize,
+    /// The words debited from the threshold since the last stop (escapes, whole freezes, the
+    /// orphans past their allowance): global words the idle trigger reads as allocated (ADR-032
+    /// E.10; slice WS-Y3b).
+    debited: AtomicUsize,
     pub(crate) stats: LocalStats,
 }
+
+/// The budgets of dead words in frozen chunks the domains' ends may leave between two global
+/// stops before they count against the threshold (slice WS-Y3b; ADR-037's notes of WS-Y3, the
+/// domain's end): below it the next stop credits them, above it they count as before, so that
+/// space 3's committed words stay bounded between stops.
+pub const FROZEN_ALLOWANCE_BUDGETS: usize = 16;
 
 /// A side table's words for space 3 reserving `words` words, one word per `ratio` of them.
 fn side_words(words: usize, ratio: usize) -> usize {
@@ -729,6 +889,8 @@ impl LocalSpace {
             }),
             epoch: AtomicU64::new(0),
             recycles: AtomicU64::new(0),
+            frozen_dead: AtomicUsize::new(0),
+            debited: AtomicUsize::new(0),
             stats: LocalStats::default(),
         })
     }
@@ -801,8 +963,11 @@ impl LocalSpace {
         ]
         .into_iter()
         .all(|(table, need)| {
+            // Carved to `need` exactly: on Windows' reservation arm nothing is committed ahead
+            // of the space's own carve (the review RV-Y3's F1: 16 MiB per table at the first
+            // chunk otherwise, outside the ceiling).
             let top = table.top();
-            need <= top || table.acquire(need - top, usize::MAX).is_some()
+            need <= top || table.acquire(need - top, need).is_some()
         })
     }
 }
@@ -831,8 +996,6 @@ pub(crate) struct Dom {
     quiet: bool,
     /// Allocations since its last stress collection.
     stress: u32,
-    /// The escape walk's stack, reserved once (C.2).
-    stack: Vec<Oop>,
     /// A local collection's marked objects, `(word, words)`.
     marked: Vec<(usize, usize)>,
     /// The escaped objects' ranges, kept under the checking setting for the hole check.
@@ -857,7 +1020,6 @@ impl Dom {
             escaped_words: 0,
             quiet: true,
             stress: 0,
-            stack: Vec::with_capacity(WALK_STACK),
             marked: Vec::new(),
             escaped_ranges: Vec::new(),
             collections: 0,
@@ -1169,14 +1331,43 @@ impl SharedHeap {
         if dom.epoch != self.local.epoch.load(Ordering::Acquire) {
             return false;
         }
+        let local = &self.local;
+        if !mt_core::no_alloc::is_active() {
+            reserve_walk_stack();
+        }
+        let (objects, words, overflow) = WALK.with(|stack| match stack.try_borrow_mut() {
+            Ok(mut stack) if stack.capacity() > 0 => self.walk_with(dom, value, &mut stack),
+            _ => (0, 0, true),
+        });
+        // The escape's bits before the store that publishes the reference (ADR-037's amendment of
+        // ADR-015).
+        std::sync::atomic::fence(Ordering::Release);
+        // Build notes 3: escaped words count in the heap rule at the escape.
+        self.local_debit(words);
+        let stats = &local.stats;
+        LocalStats::add(&stats.walks, 1);
+        LocalStats::add(&stats.escaped_objects, objects);
+        LocalStats::add(&stats.escaped_words, words as u64);
+        stats
+            .largest_walk
+            .fetch_max(words as u64, Ordering::Relaxed);
+        if overflow {
+            self.freeze_whole(dom, FreezeCause::Overflow);
+        }
+        overflow
+    }
+
+    /// The walk's loop on this thread's stack: the objects and words it escaped, and whether the
+    /// stack overflowed.
+    fn walk_with(&self, dom: &mut Dom, value: Oop, stack: &mut Vec<Oop>) -> (u64, usize, bool) {
         let space = self.space3();
         let top = space.top();
         let local = &self.local;
-        dom.stack.clear();
-        dom.stack.push(value);
+        stack.clear();
+        stack.push(value);
         let (mut objects, mut words) = (0u64, 0usize);
         let mut overflow = false;
-        while let Some(o) = dom.stack.pop() {
+        while let Some(o) = stack.pop() {
             if !o.is_reference() || !self.in_local_space(o) {
                 continue;
             }
@@ -1211,33 +1402,18 @@ impl SharedHeap {
                     if !s.is_reference() || !self.in_local_space(s) {
                         continue;
                     }
-                    if dom.stack.len() == dom.stack.capacity() {
+                    if stack.len() == stack.capacity() {
                         overflow = true;
                         break;
                     }
-                    dom.stack.push(s);
+                    stack.push(s);
                 }
             }
             if overflow {
                 break;
             }
         }
-        // The escape's bits before the store that publishes the reference (ADR-037's amendment of
-        // ADR-015).
-        std::sync::atomic::fence(Ordering::Release);
-        // Build notes 3: escaped words count in the heap rule at the escape.
-        self.local_debit(words);
-        let stats = &local.stats;
-        LocalStats::add(&stats.walks, 1);
-        LocalStats::add(&stats.escaped_objects, objects);
-        LocalStats::add(&stats.escaped_words, words as u64);
-        stats
-            .largest_walk
-            .fetch_max(words as u64, Ordering::Relaxed);
-        if overflow {
-            self.freeze_whole(dom, FreezeCause::Overflow);
-        }
-        overflow
+        (objects, words, overflow)
     }
 
     /// Words of space 3 that became global (an escape, a freeze) count in the global heap's
@@ -1247,6 +1423,7 @@ impl SharedHeap {
         if words == 0 {
             return;
         }
+        self.local.debited.fetch_add(words, Ordering::Relaxed);
         let _ = self
             .threshold
             .try_update(Ordering::AcqRel, Ordering::Acquire, |t| {
@@ -1307,9 +1484,15 @@ impl SharedHeap {
             table.reset();
         }
         space.reset();
-        lock(&local.pool).free.clear();
+        {
+            let mut pool = lock(&local.pool);
+            pool.free.clear();
+            pool.orphans.clear();
+        }
         local.epoch.fetch_add(1, Ordering::AcqRel);
         local.recycles.fetch_add(1, Ordering::Release);
+        local.frozen_dead.store(0, Ordering::Release);
+        local.debited.store(0, Ordering::Release);
         LocalStats::add(&local.stats.stops, 1);
         LocalStats::add(&local.stats.stop_chunk_words, top as u64);
     }
@@ -1345,8 +1528,21 @@ impl SharedHeap {
         eprintln!("local: I1 violation: {what}");
     }
 
+    /// The words debited from the threshold since the last stop (escapes, whole freezes, orphans
+    /// past their allowance): what the idle trigger counts as allocated beside the global chunks'
+    /// words (ADR-032 E.10 as amended by slice WS-Y3b). 0 without the switch.
+    pub(crate) fn local_debited(&self) -> usize {
+        if !self.config.low_latency {
+            return 0;
+        }
+        self.local.debited.load(Ordering::Acquire)
+    }
+
     /// A chunk of at least `words` words (a multiple of the granule) for domain `id`: from the
-    /// pool, else carved off space 3 with its tables. `None` when the space is carved out.
+    /// pool, else carved off space 3 with its tables. `None` when the space is carved out, or when
+    /// the carve would pass the ceiling (A.3: space 3's carved words count against it with the
+    /// active space's), so that the allocation takes the global route and its collection — which
+    /// empties space 3 — or its orderly out-of-memory failure.
     fn local_chunk(&self, id: u32, words: usize) -> Option<(usize, usize)> {
         let local = &self.local;
         let mut pool = lock(&local.pool);
@@ -1357,7 +1553,23 @@ impl SharedHeap {
             return Some((s, e));
         }
         let space = self.space3();
-        let start = space.acquire(words, usize::MAX)?;
+        // A.3 (the review RV-Y3's F1): the active space's top and space 3's carved words stay
+        // within the allocation bound together — the ceiling's copying bound, `--heap-limit`'s and
+        // `--heap-fixed`'s, the reservation without one —, so that a global stop's copy, which
+        // takes both, never passes the to-space's reservation (`copy_parallel`'s tail budget).
+        // Under the chunk table's lock, as the global carve (`open_chunk`), so the two carves see
+        // each other's tops; the limit bounds the commit ahead on Windows' reservation arm too.
+        let start = {
+            let _table = lock(&self.chunks);
+            let room = self
+                .allocation_bound()
+                .saturating_sub(self.active_space().top());
+            space.acquire(words, room)
+        };
+        let Some(start) = start else {
+            LocalStats::add(&local.stats.ceiling_refusals, 1);
+            return None;
+        };
         if !local.cover(start + words) {
             return None;
         }
@@ -1366,6 +1578,49 @@ impl SharedHeap {
         LocalStats::add(&local.stats.chunks_carved, 1);
         LocalStats::add(&local.stats.chunk_words_carved, words as u64);
         Some((start, start + words))
+    }
+
+    /// An orphan (an ended domain's chunk holding escaped objects) with at least `total` free
+    /// words, adopted by domain `id` (C.4 as amended by slice WS-Y3b): its granules the domain's
+    /// (their LX bits kept), its free line runs — the lines no escaped object pins, which held the
+    /// ended domain's plain objects, dead by I1 — answered as holes, filled (poisoned under the
+    /// poisoning setting) as a local collection's are. Its escaped objects stay pinned where they
+    /// are, global as before; they count in the adopter's footprint (its chunk words), not in its
+    /// live bound. `None` when no orphan has room.
+    fn local_adopt(&self, id: u32, total: usize) -> Option<(Run, Vec<Run>)> {
+        let local = &self.local;
+        let (s, e, free) = {
+            let mut pool = lock(&local.pool);
+            let k = pool
+                .orphans
+                .iter()
+                .position(|&(_, _, free)| free >= total.max(LINE_WORDS * 8))?;
+            let orphan = pool.orphans.swap_remove(k);
+            for g in (orphan.0 >> GRANULE_SHIFT)..(orphan.1 >> GRANULE_SHIFT) {
+                let lx = local.owner.load(g) & OWNER_LX;
+                local.owner.store(g, u64::from(id) | lx);
+            }
+            orphan
+        };
+        let lines = (e - s) / LINE_WORDS;
+        let mut used = vec![0u64; lines.div_ceil(64)];
+        for (l, word) in used.iter_mut().enumerate() {
+            *word = local.pins.load(s / LINE_WORDS / 64 + l);
+        }
+        let mut holes = Vec::new();
+        holes_from_bits(s, e, &used, &mut holes);
+        let space = self.space3();
+        for &(hs, he) in &holes {
+            self.local_fill(space, hs, he);
+        }
+        let _ = local
+            .frozen_dead
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |d| {
+                Some(d.saturating_sub(free))
+            });
+        ORPHANS_ADOPTED.fetch_add(1, Ordering::Relaxed);
+        ORPHAN_WORDS_ADOPTED.fetch_add(free as u64, Ordering::Relaxed);
+        Some(((s, e), holes))
     }
 
     /// A domain's number for process `pid`.
@@ -1390,26 +1645,53 @@ impl SharedHeap {
 
     /// Ends `dom` (C.4): its L chunks to the pool, its LX chunks F (global in place, their words
     /// counted), its number free.
-    fn end_dom(&self, mut dom: Box<Dom>) {
+    fn end_dom(&self, dom: &mut Dom) {
         let local = &self.local;
         if dom.epoch == local.epoch.load(Ordering::Acquire) {
             let mut frozen = 0;
+            let mut dead = 0;
             let mut free = Vec::new();
+            let mut orphans = Vec::new();
             for &(s, e) in &dom.chunks {
-                let lx = (s >> GRANULE_SHIFT..e >> GRANULE_SHIFT)
-                    .any(|g| local.owner.load(g) & OWNER_LX != 0);
-                if lx {
-                    local.set_owner(s, e, OWNER_FROZEN);
+                // The chunk's lines an escaped object pins (C.2: every escape pins its lines);
+                // the others hold the ended domain's plain objects, dead by I1.
+                let pinned = (s / LINE_WORDS..e / LINE_WORDS)
+                    .filter(|&line| LocalSpace::bit(&local.pins, line))
+                    .count()
+                    * LINE_WORDS;
+                if pinned > 0 {
+                    // F, global in place, each granule's LX bit kept: an adopter's on-twin store
+                    // test (C.3 (ii)) must not take an escaped object for a plain-chunk holder.
+                    for g in (s >> GRANULE_SHIFT)..(e >> GRANULE_SHIFT) {
+                        let lx = local.owner.load(g) & OWNER_LX;
+                        local.owner.store(g, OWNER_FROZEN | lx);
+                    }
                     frozen += e - s;
+                    dead += e - s - pinned;
+                    orphans.push((s, e, e - s - pinned));
                 } else {
                     local.set_owner(s, e, 0);
                     free.push((s, e));
                 }
             }
-            self.local_debit(frozen.saturating_sub(dom.escaped_words));
-            if !free.is_empty() {
+            // The orphans' dead words (their escaped words counted at the escape): the next
+            // domains that need a chunk adopt the orphans and allocate into those words
+            // (`local_chunk`), so the heap rule is debited only for what the orphans hold past
+            // the allowance, until the next stop takes them (slice WS-Y3b: without the adoption
+            // the suite's 65 K domain ends froze 157 M words, 76 M of them debited — most of the
+            // threshold stops).
+            let allowance = FROZEN_ALLOWANCE_BUDGETS * local.config.budget_words;
+            let before = local.frozen_dead.fetch_add(dead, Ordering::AcqRel);
+            let debit =
+                (before + dead).saturating_sub(allowance) - before.saturating_sub(allowance);
+            self.local_debit(debit);
+            END_FROZEN.fetch_add(frozen as u64, Ordering::Relaxed);
+            END_DEBITED.fetch_add(debit as u64, Ordering::Relaxed);
+            if !free.is_empty() || !orphans.is_empty() {
                 local.recycles.fetch_add(1, Ordering::Release);
-                lock(&local.pool).free.extend(free);
+                let mut pool = lock(&local.pool);
+                pool.free.extend(free);
+                pool.orphans.extend(orphans);
             }
         }
         dom.chunks.clear();
@@ -1427,8 +1709,8 @@ impl SharedHeap {
             return;
         }
         let dom = lock(self.local.shard(pid)).remove(&pid);
-        if let Some(dom) = dom {
-            self.end_dom(dom);
+        if let Some(mut dom) = dom {
+            self.end_dom(&mut dom);
         }
     }
 }
@@ -1493,11 +1775,18 @@ impl Heap {
     /// Attaches process `pid`'s domain to this worker for a quantum (ADR-037 H): its record into
     /// the thread's slot, a new one at the process's first quantum, its frame into the slot's
     /// cells, the running domain set. Nothing without the switch.
+    ///
+    /// The slot is the thread's, one for every heap (the review RV-Y3's F6): a domain of another
+    /// heap still attached on this thread — two heaps under `--low-latency` driven from one thread
+    /// without a detach between, which no executor does (a worker serves one heap; the tests that
+    /// make several heaps on a thread detach or drop each first) — loses its record here, its
+    /// chunks left to that heap's next stop. Debug builds assert it does not happen.
     pub fn local_attach(&mut self, pid: u64) {
         if !self.shared.low_latency() {
             return;
         }
         self.local_detach();
+        reserve_walk_stack();
         let shared = &*self.shared;
         let epoch = shared.local.epoch.load(Ordering::Acquire);
         let taken = lock(shared.local.shard(pid)).remove(&pid);
@@ -1513,6 +1802,10 @@ impl Heap {
         }
         let id = dom.id;
         SLOT.with(|slot| {
+            debug_assert!(
+                !slot.attached.get() || slot.serial.get() == shared.serial,
+                "a domain of another heap is attached on this thread (F6)"
+            );
             slot.serial.set(shared.serial);
             slot.attached.set(true);
             slot.top.set(dom.top);
@@ -1590,8 +1883,8 @@ impl Heap {
                 slot.dom.borrow_mut().take()
             });
             self.running_domain = DomainId::NONE;
-            if let Some(dom) = dom {
-                self.shared.end_dom(dom);
+            if let Some(mut dom) = dom {
+                self.shared.end_dom(&mut dom);
             }
             return;
         }
@@ -1731,6 +2024,10 @@ impl Heap {
         let serial = shared.serial;
         let epoch = shared.local.epoch.load(Ordering::Acquire);
         let started = Instant::now();
+        // H's check reads the active space below its chunks' published tops (F5 (a)).
+        if shared.local.config.verify {
+            self.publish_tlab();
+        }
         let result = SLOT.with(|slot| {
             if slot.serial.get() != serial || !slot.attached.get() {
                 return None;
@@ -1839,6 +2136,20 @@ impl SharedHeap {
         let words = dom
             .next_chunk_words
             .max(total.next_multiple_of(GRANULE_WORDS));
+        // An ended domain's orphan first (C.4 as amended by slice WS-Y3b): its free lines become
+        // this domain's holes, its escaped objects stay where they are, pinned.
+        if let Some((chunk, holes)) = self.local_adopt(dom.id, total) {
+            dom.chunks.push(chunk);
+            dom.holes = holes;
+            dom.hole = 0;
+            while dom.hole < dom.holes.len() {
+                let (s, e) = dom.holes[dom.hole];
+                dom.hole += 1;
+                if e - s >= total {
+                    return Ok((s, e));
+                }
+            }
+        }
         let Some((s, e)) = self.local_chunk(dom.id, words) else {
             LocalStats::add(&self.local.stats.space_full, 1);
             return Err(LocalRefused::Full);
@@ -1889,6 +2200,7 @@ impl SharedHeap {
                 stack.push(w);
             };
             roots(&mut |o: Oop| push(o, &mut stack));
+            let verify = local.config.verify;
             while let Some(w) = stack.pop() {
                 let Some(shape) = space.shape_at(w) else {
                     continue;
@@ -1898,7 +2210,21 @@ impl SharedHeap {
                 if shape.format.holds_oops() {
                     let b = w + shape.body_offset;
                     for k in 0..shape.len {
-                        push(Oop::from_raw(space.load(b + k)), &mut stack);
+                        let s = Oop::from_raw(space.load(b + k));
+                        // H's main clause, foreign objects (the review RV-Y3's F5 (a)): no
+                        // survivor of this domain names another domain's plain object; the other
+                        // domain's survivors are read at its own collections.
+                        if verify
+                            && let Some(other) = self.plain_local_domain(s)
+                            && other != id
+                        {
+                            self.local_violation(&format!(
+                                "the object at word {w} of domain {id} (pid {}) names the plain \
+                                 object {s:?} of domain {other} in its slot {k}",
+                                dom.pid
+                            ));
+                        }
+                        push(s, &mut stack);
                     }
                 }
             }
@@ -1915,6 +2241,16 @@ impl SharedHeap {
         let escape = escape.or((live > bound).then_some(FreezeCause::Bound));
         // A freeze by marking (D.3, E.1): every survivor escapes where it lies, its words counted.
         if let Some(cause) = escape {
+            if dom.marked.is_empty() {
+                FREEZES_EMPTY.fetch_add(1, Ordering::Relaxed);
+                if reporting() {
+                    let what = LAST_FREEZE.with(|last| last.replace("other"));
+                    *lock(&FREEZES_EMPTY_BY)
+                        .get_or_insert_with(HashMap::new)
+                        .entry(what)
+                        .or_default() += 1;
+                }
+            }
             for &(w, n) in &dom.marked {
                 LocalSpace::set_bit(&local.escaped, w / 2);
                 local.owner.words[w >> GRANULE_SHIFT].fetch_or(OWNER_LX, Ordering::Relaxed);
@@ -1998,6 +2334,11 @@ impl SharedHeap {
                 }
             }
         }
+        // H's main clause (the review RV-Y3's F5 (a)), under the checking setting: no global or
+        // escaped object names a plain object of the domain.
+        if local.config.verify {
+            self.verify_main_clause(id, dom.pid);
+        }
         // The hole check (K.2; build notes 2), independent of the line map's code: no word of a
         // survivor, an escaped object or a pin lies in a hole the collection hands out.
         if local.config.verify {
@@ -2048,6 +2389,89 @@ impl SharedHeap {
             collection.froze = true;
         }
         collection
+    }
+
+    /// H's main clause at a local collection of domain `id` (the review RV-Y3's F5 (a)): no slot
+    /// of an escaped object of space 3 and none of a global object of the active space names a
+    /// plain object of the domain. The escaped objects are read through the domains' records of
+    /// them (kept under the checking setting): every record in the registry — every domain but
+    /// those other workers run now, which read theirs at their own collections — besides the
+    /// collecting domain's own (`own`, read by I1's second clause before). The active space is
+    /// read below its chunks' published tops (the collecting worker published its own first)
+    /// while one worker is attached — the reference executor's: under several, another worker's
+    /// dedicated chunk may hold an object whose header and fill are not written yet, and its old
+    /// words are no object's. The objects a whole freeze or a domain's end made global in place
+    /// (F chunks) are read where a live domain's record names them as escaped only: a domain's
+    /// chunks are parsable by its own records alone (its holes, its abandoned tails). The frozen
+    /// region's (the image's) are not read: its stores pass the site as any global's, and the
+    /// region verifier (`frozen-verify`) guards them.
+    fn verify_main_clause(&self, id: u32, pid: u64) {
+        let local = &self.local;
+        let space = self.space3();
+        let top = space.top();
+        let named = |what: &str, at: usize, k: usize, s: Oop| {
+            self.local_violation(&format!(
+                "{what} at word {at} names the plain local object {s:?} of domain {id} (pid \
+                 {pid}) in its slot {k} (H)"
+            ));
+        };
+        let parse = |view: &Space, start: usize, end: usize, what: &str| {
+            let mut at = start;
+            while at < end {
+                let Some(shape) = view.shape_at(at) else {
+                    break;
+                };
+                let n = shape.total_words();
+                if n == 0 || at + n > end {
+                    break;
+                }
+                if shape.format.holds_oops() {
+                    for k in 0..shape.len {
+                        let s = Oop::from_raw(view.load(at + shape.body_offset + k));
+                        if s.is_reference()
+                            && self.in_local_space(s)
+                            && self.plain_local_domain(s) == Some(id)
+                        {
+                            named(what, at, k, s);
+                        }
+                    }
+                }
+                at += n;
+            }
+        };
+        for shard in local.registry.iter() {
+            let shard = lock(shard);
+            for dom in shard.values() {
+                if dom.epoch != local.epoch.load(Ordering::Acquire) {
+                    continue;
+                }
+                for &(w, n) in &dom.escaped_ranges {
+                    if w + n <= top {
+                        parse(space, w, w + n, "the escaped object");
+                    }
+                }
+            }
+        }
+        let attached = self
+            .slots
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|slot| slot.is_attached())
+            .count();
+        if attached > 1 {
+            return;
+        }
+        let chunks: Vec<(usize, usize)> = lock(&self.chunks)
+            .chunks
+            .iter()
+            .filter(|c| !c.discarded)
+            .map(|c| (c.start, c.top))
+            .collect();
+        let active = self.active_space();
+        for (start, end) in chunks {
+            parse(active, start, end, "the global object");
+        }
     }
 
     /// Words `s..e` of space 3 handed back: poisoned under the poisoning setting, else opened by a

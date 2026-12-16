@@ -40,7 +40,9 @@ pub struct IdleReading {
     /// The words allocated in those chunks, exactly: their tops as the workers published them
     /// (every idle worker publishes its TLAB's top as it waits, `Heap::idle`). What the trigger's
     /// worthwhile test reads, so that one small allocation, which carves a TLAB, is not a tenth of
-    /// a small heap grown.
+    /// a small heap grown. Under `--low-latency` both counts add the words escaped or frozen in
+    /// the local space since the last collection, which the heap rule counts as global at the
+    /// escape (ADR-037 build notes 3; slice WS-Y3b).
     pub allocated_words: usize,
     /// B: the budget the rule placed above the last copy's live words (the logical threshold less
     /// L).
@@ -88,14 +90,20 @@ impl SharedHeap {
         // t = L + tails; A = the top less t.
         let tails = threshold.saturating_sub(capacity);
         let top = live.saturating_add(tails);
-        let carved = self.used_words().saturating_sub(top);
+        // ADR-037 (slice WS-Y3b): under `--low-latency` the words escaped and frozen since the
+        // last stop are global words the heap rule counts at the escape (its threshold lowered by
+        // them) though no global chunk holds them: counted here too, so that a quiet gap collects
+        // them rather than the threshold in a request (W1: no idle stop under the switch before).
+        let debited = self.local_debited();
+        let carved = self.used_words().saturating_sub(top) + debited;
         // The chunks mutators carved since: those at or above the copy's top.
         let allocated = mt_core::sync::lock(&self.chunks)
             .chunks
             .iter()
             .filter(|chunk| chunk.start >= top)
             .map(|chunk| chunk.top.saturating_sub(chunk.start))
-            .sum();
+            .sum::<usize>()
+            + debited;
         let stats = self.stats();
         IdleReading {
             live_words: live,

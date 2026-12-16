@@ -3,11 +3,12 @@
 //! (`mt_interp::primitives::EscapeClass`, ADR-030 D.2), its statement in `corpus/PRIMITIVES.md`
 //! ("The young space's audit"), and a test per class, as far as it can be mechanical.
 //!
-//! - **The contract**: the document's *safe* and *escapeArgs* rows are exactly the registry's, over
-//!   the kernel's, the facilities' and the transactions' tables, every other row *freeze*; ADR-030
-//!   D.1's sites among the primitives (`basicNew`, `basicNew:`) are safe; and no row of a category
-//!   that writes the runtime's tables on the program's behalf — authority, reflective modification,
-//!   and for a safe row independent creation — is audited out of *freeze*.
+//! - **The contract**: the document's *safe*, *escapeArgs* and *handover* (slice WS-Y3b) rows are
+//!   exactly the registry's, over the kernel's, the facilities' and the transactions' tables,
+//!   every other row *freeze*; ADR-030 D.1's sites among the primitives (`basicNew`, `basicNew:`)
+//!   are safe; and no safe row of a category that writes the runtime's tables on the program's
+//!   behalf — authority, reflective modification, independent creation — and no handover row that
+//!   writes code is audited out of *freeze*.
 //! - ***safe***: a row's calls keep nothing past the call. A doit under the reference executor runs
 //!   each safe row's probe — its selector sent with fresh receivers and arguments, built from the
 //!   iteration's index, reaching the row's function — a hundred times, twice, and reads the live
@@ -20,6 +21,10 @@
 //!   `sharedAtPut` stores is the very object a child process reads from the cell, the argument
 //!   `actorSend` carries is the very object the actor's turn stores, and both stay live after the
 //!   sender drops them. A copy would need no escape; these do.
+//! - ***handover***: a row that hands other processes its closures, a creation the creator's
+//!   bindings too (ADR-037 B.2 as amended by slice WS-Y3b): writes no code; its creations, an
+//!   actor's close, a storage and a region run under the space's checks with local objects handed
+//!   over ([`the_safe_rows_probes_keep_the_local_space_s_invariants`]).
 //! - ***freeze***: the default of every row (`PrimitiveEntry::new`; the registry's unit test
 //!   `a_row_the_audit_has_not_reached_freezes_its_domain`), and every row the contract does not
 //!   list.
@@ -93,12 +98,19 @@ fn the_contract_states_every_rows_escape_class() {
         documented(EscapeClass::Freeze).is_empty(),
         "freeze is every row not listed: the table lists none"
     );
-    // Slice WS-Y1's audit: 77 safe rows and 2 escapeArgs rows, and slice WS-Y3's
-    // `collectLocalGarbage`; a change of the audit changes the counts here, in ADR-037 B.2 and in
-    // the table together.
-    assert_eq!((safe.len(), escape_args.len()), (78, 2));
+    let handover = of_class(EscapeClass::Handover);
+    assert_eq!(
+        documented(EscapeClass::Handover),
+        handover,
+        "the handover rows"
+    );
+    // Slice WS-Y1's audit: 77 safe rows and 2 escapeArgs rows; slice WS-Y3's
+    // `collectLocalGarbage`; slice WS-Y3b's 46 safe rows and 6 handover rows (`childCreate`,
+    // `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate`, `regionCreate`). A change of
+    // the audit changes the counts here, in ADR-037 B.2 and in the table together.
+    assert_eq!((safe.len(), escape_args.len(), handover.len()), (124, 2, 6));
     let names: BTreeSet<&str> = rows().into_iter().map(|row| row.name).collect();
-    for name in safe.iter().chain(&escape_args) {
+    for name in safe.iter().chain(&escape_args).chain(&handover) {
         assert!(names.contains(name.as_str()), "{name} is a row");
     }
     // ADR-030 D.1's sites among the primitives.
@@ -126,6 +138,12 @@ fn the_contract_states_every_rows_escape_class() {
                 row.name,
                 row.effect
             ),
+            EscapeClass::Handover => assert!(
+                !matches!(row.effect, E::ReflectiveModification),
+                "{}: a handover writes no code ({:?})",
+                row.name,
+                row.effect
+            ),
             EscapeClass::Freeze => {}
         }
     }
@@ -140,8 +158,8 @@ fn the_contract_states_every_rows_escape_class() {
 /// `stdioReadLine` runs to the host's refusal here, which grants the line channel to `manytalk
 /// mcp`'s serving process alone, and reaches the host's read in
 /// [`stdio_read_line_reaches_the_hosts_read_through_the_line_channel`]. The doit's prelude
-/// ([`prelude`]) binds `log`, `actor`, `fut`, `task`, `binding`, `long`, `bytes`, `block` and
-/// `ref`.
+/// ([`prelude`]) binds `log`, `control` (the actor's control), `actor`, `fut`, `task`,
+/// `binding`, `long`, `bytes`, `block` and `ref`.
 const SAFE_PROBES: &[(&str, &str)] = &[
     (
         "identityEqual",
@@ -290,6 +308,86 @@ const SAFE_PROBES: &[(&str, &str)] = &[
         "collectLocalGarbage",
         "RuntimeDiagnostics collectLocalGarbage",
     ),
+    // Slice WS-Y3b's audit (ADR-037 B.2): the rows the suite froze most before it.
+    ("objectIsReadOnly", "(Array new: 1) isReadOnly"),
+    ("contextSender", "[ thisContext sender ] value"),
+    ("contextMethod", "thisContext method"),
+    ("contextReceiver", "thisContext receiver"),
+    ("behaviorPackage", "Array package"),
+    ("behaviorCategory", "Array category"),
+    ("behaviorCategoryOf", "Behavior primCategoryOf: Array"),
+    ("behaviorCommentOf", "Behavior primCommentOf: Array"),
+    ("metaclassSoleInstance", "Array class soleInstance"),
+    ("objectIsInRegion", "(Array new: 1) basicIsInRegion"),
+    ("escapeSchemaFor", "ExceptionEscapeSchema for: Error"),
+    ("methodHeader", "(Object >> #basicSize) header"),
+    (
+        "methodPrimitiveName",
+        "(Object >> #basicSize) primitiveName",
+    ),
+    ("compiledBlockMethod", "block compiledBlock method"),
+    (
+        "valueIsAscii",
+        "RuntimeDiagnostics isAscii: (String new: 3 withAll: $a)",
+    ),
+    ("globalIncludesKey", "Smalltalk includesKey: #Array"),
+    ("allocationDomainCurrent", "AllocationDomain current"),
+    ("clockWallMillis", "SystemClock wallMillis"),
+    ("entropyBytes", "Random entropyBytes: 4"),
+    ("transcriptFlush", "Transcript flush"),
+    ("level0Mode", "RuntimeDiagnostics levelZeroMode"),
+    ("scheduleStatus", "ScheduleScript status"),
+    (
+        "exceptionSignal",
+        "[ Error new signal: 'probe' ] on: Error do: [ :e | e return: i ]",
+    ),
+    ("transactionIsActive", "Transaction isActive"),
+    ("actorState", "actor state"),
+    ("actorName", "actor name"),
+    ("sharedSize", "ref size"),
+    ("sharedMode", "ref mode"),
+    ("futureValue", "fut value"),
+    ("processEventCount", "Processor eventCount"),
+    ("actorControlReference", "control reference"),
+    ("dynamicBindingBind", "binding value: i during: [ i ]"),
+    ("dynamicBindingUnbind", "binding value: i during: [ nil ]"),
+    (
+        "exceptionReturn",
+        "[ Error new signal ] on: Error do: [ :e | e return: i ]",
+    ),
+    ("exportProjectionFor", "ExportProjection for: Array"),
+    ("methodBytecodes", "(Object >> #basicSize) bytecodes"),
+    ("methodTemps", "(Object >> #basicSize) temps"),
+    (
+        "sharedControlReference",
+        "(SharedStorage managedSize: 1 initial: 0) readWrite",
+    ),
+    ("attemptsSnapshot", "RuntimeDiagnostics attempts: 4"),
+    ("actorsSnapshot", "RuntimeDiagnostics actors"),
+    ("processesSnapshot", "RuntimeDiagnostics processes"),
+    (
+        "processAwaitEvent",
+        "Processor awaitEventAfter: Processor eventCount + 1 forMillis: 0",
+    ),
+    // The host's line channel and journal are `manytalk mcp`'s: here each call reaches the row's
+    // function and the host's refusal.
+    (
+        "stdioWriteLine",
+        "[ SystemStdio primWriteLine: i printString ] on: Error do: [ :e | e return: i ]",
+    ),
+    (
+        "fileAppend",
+        "[ SystemJournal primAppend: 'p' line: i printString sync: 0 ] \
+         on: Error do: [ :e | e return: i ]",
+    ),
+    (
+        "sourcesCompare",
+        "[ SystemJournal primCompare ] on: Error do: [ :e | e return: i ]",
+    ),
+    (
+        "sourcesDiverged",
+        "[ SystemSources primDiverged: nil texts: 0 ] on: Error do: [ :e | e return: i ]",
+    ),
 ];
 
 /// The doit's objects the probes share: an actor recording into a shared log, a completed future,
@@ -301,8 +399,9 @@ fn prelude() -> &'static str {
          compile: 'probeIdentical: anObject <primitive: #identityEqual> ^ #failed' \
          in: Array classified: #probes). \
      log := SharedStorage size: 4 initial: 0. \
-     actor := (Actor spawn: ActorTestRecorder \
-         with: (ActorSpec build: [ :spec | spec arguments: log ])) reference. \
+     control := Actor spawn: ActorTestRecorder \
+         with: (ActorSpec build: [ :spec | spec arguments: log ]). \
+     actor := control reference. \
      fut := [ 3 ] future. fut value. \
      task := actor request: #currentActor. task observation value. \
      binding := DynamicBinding default: 7. \
@@ -407,7 +506,7 @@ fn a_safe_rows_calls_keep_nothing_past_the_call() {
     // collection, a hundred three-slot Arrays a round.
     let control = "keep add: (Array new: 3)";
     let mut doit = format!(
-        "| log actor fut task binding long bytes block ref keep probes | {} \
+        "| log control actor fut task binding long bytes block ref keep probes | {} \
          keep := OrderedCollection new. probes := Array new: {}. ",
         prelude(),
         SAFE_PROBES.len() + 1
@@ -427,10 +526,14 @@ fn a_safe_rows_calls_keep_nothing_past_the_call() {
         control_first >= 500 && control_second >= 500,
         "the reading sees what a probe keeps: {control_first}, {control_second} words"
     );
+    // `contextSender` materialises a live frame of the doit's own the first time it reads its
+    // sender — the measure's block, whose context the process keeps in its frame (its own
+    // record, which the rule admits) —: a context once, in the first round, never again.
+    let once = |row: &str| if row == "contextSender" { 32 } else { 0 };
     let kept: Vec<String> = SAFE_PROBES
         .iter()
         .zip(&growth)
-        .filter(|(_, (first, second))| *first > 0 || *second > 0)
+        .filter(|((row, _), (first, second))| *first > once(row) || *second > 0)
         .map(|((row, _), (first, second))| format!("{row}: {first} and {second} words"))
         .collect();
     assert!(
@@ -453,7 +556,7 @@ fn the_safe_rows_probes_keep_the_local_space_s_invariants() {
         return;
     };
     let mut doit = format!(
-        "| log actor fut task binding long bytes block ref keep probes | {} \
+        "| log control actor fut task binding long bytes block ref keep probes | {} \
          keep := OrderedCollection new. probes := Array new: {}. ",
         prelude(),
         SAFE_PROBES.len()
@@ -461,7 +564,24 @@ fn the_safe_rows_probes_keep_the_local_space_s_invariants() {
     for (k, (_, probe)) in SAFE_PROBES.iter().enumerate() {
         doit.push_str(&format!("probes at: {} put: [ :i | {probe} ]. ", k + 1));
     }
-    doit.push_str("probes do: [ :p | 1 to: 100 do: [ :i | p value: i ] ]. #done");
+    // Slice WS-Y3b's handovers under the same checks: a child (`childCreate`) and a scope's
+    // fork (`scopeFork`) each handed a fresh read-only value, with the creator's dynamic binding
+    // set to it (the bindings escape with the creation), the prelude's actor and one a round
+    // closed again (`actorSpawn`, `actorClose`), a storage over a fresh String
+    // (`sharedStorageCreate`) and a region (`regionCreate`).
+    doit.push_str(
+        "probes do: [ :p | 1 to: 100 do: [ :i | p value: i ] ]. \
+         1 to: 20 do: [ :i | | v | v := (Array with: i with: i printString) asReadOnlyCopy. \
+             binding value: v during: [ \
+                 ([ v first ] future value) = i ifFalse: [ ^ #childFailed ]. \
+                 (TaskScope run: [ :scope | (scope fork: [ v size ]) value ]) = 2 \
+                     ifFalse: [ ^ #forkFailed ] ]. \
+             (Actor spawn: ActorTestRecorder \
+                 with: (ActorSpec build: [ :spec | spec arguments: log ])) close. \
+             SharedStorage size: 2 initial: i printString. \
+             OwnedRegion create ]. \
+         #done",
+    );
     let report = image.with_file_name("probes-local.report");
     let _ = std::fs::remove_file(&report);
     let out = common::manytalk_command()
@@ -606,4 +726,63 @@ fn stdio_read_line_reaches_the_hosts_read_through_the_line_channel() {
     let _ = child.wait();
     assert_eq!(parse_errors, 100, "every line was read and answered");
     assert!(ended, "the end of the input stopped the command");
+}
+
+/// ADR-037 A.3 (the review RV-Y3's F1): space 3's carved words count against the ceiling with the
+/// active space's. Twenty futures each keep 450 local Arrays of 1 000 slots (3.6 MB a domain,
+/// parked between yields) while the doit keeps twenty Arrays of 100 000 slots and allocates on;
+/// at a 64 MiB ceiling the local spaces and the global live data passed the to-space's
+/// reservation together, and the stop's copy aborted the process ("to-space holds at most the
+/// live data plus chunk tails", exit 134). With the collection in place of the doit's arrays the
+/// switch ran past `--heap-limit` silently. Now both end as without the switch: an orderly out of
+/// memory, exit 1.
+#[test]
+fn the_ceiling_counts_the_local_spaces() {
+    let Some(image) = kernel() else {
+        return;
+    };
+    let futures = "futures := (1 to: 20) collect: [ :k | [ | a | a := Array new: 450. \
+                   1 to: 450 do: [ :i | a at: i put: (Array new: 1000) ]. \
+                   1 to: 50 do: [ :j | Processor yield ]. a size ] future ]. \
+                   1 to: 10 do: [ :j | Processor yield ]. ";
+    let doits = [
+        format!(
+            "| futures keep | {futures} keep := (1 to: 20) collect: [ :i | Array new: 100000 ]. \
+             1 to: 20000 do: [ :i | Array new: 5000 ]. \
+             (futures inject: 0 into: [ :s :f | s + f value ]) + keep size"
+        ),
+        format!(
+            "| futures | {futures} RuntimeDiagnostics collectGarbage. \
+             futures inject: 0 into: [ :s :f | s + f value ]"
+        ),
+    ];
+    for doit in &doits {
+        for switch in [None, Some("--low-latency")] {
+            let mut command = common::manytalk_command();
+            command.args([
+                "run",
+                "--image",
+                image.to_str().unwrap(),
+                "--heap-limit",
+                "64M",
+            ]);
+            command.args(switch);
+            let out = command
+                .args(["--eval", doit])
+                .env_remove("MANYTALK_GC_STRESS")
+                .output()
+                .expect("the manytalk binary runs");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(
+                out.status.code(),
+                Some(1),
+                "{switch:?}: an orderly failure past the ceiling: {}{stderr}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+            assert!(
+                !stderr.contains("to-space holds"),
+                "{switch:?}: no copy past the to-space: {stderr}"
+            );
+        }
+    }
 }

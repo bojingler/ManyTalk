@@ -232,7 +232,8 @@ pub use local::{
     FOOTPRINT_BUDGETS, FreezeCause, GRANULE_SHIFT, GRANULE_WORDS, LINE_WORDS, LOCAL_SPACE,
     LocalCollection, LocalConfig, LocalCounters, LocalForm, LocalRefused, LocalRoots,
     MAX_LOCAL_WORDS, MIN_BUDGET_WORDS, OWNER_DOMAIN, OWNER_FROZEN, OWNER_LX, POISON, StoreForm,
-    Unengaged, local_slow_paths, note_global as local_note_global,
+    Unengaged, local_slow_paths, note_freeze as local_note_freeze,
+    note_global as local_note_global, note_native as local_note_native,
     report_from_env as local_report_from_env, with_local_config,
 };
 pub use roots::{
@@ -2572,6 +2573,9 @@ impl Deref for Heap {
 
 impl Drop for Heap {
     fn drop(&mut self) {
+        // ADR-037 H (the review RV-Y3's F6): a domain this handle attached goes back to its
+        // heap's registry, so the thread's slot names no domain of a heap whose handle is gone.
+        self.local_detach();
         self.publish_tlab();
         // ADR-033 B.4, B.8 (test build `barrier-verify`): the slot's log has no registered thread
         // any more, and this thread's thread-local no longer names it.

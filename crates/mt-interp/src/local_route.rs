@@ -46,13 +46,46 @@ fn retention_due() -> bool {
         })
 }
 
+/// A native frame kind's name for the report's freezes by cause (`MANYTALK_LOCAL_REPORT`).
+fn native_kind_name(kind: &mt_process::NativeKind) -> &'static str {
+    use mt_process::NativeKind as K;
+    match kind {
+        K::ScopeExit { .. } => "nativeScopeExit",
+        K::StructuredJoin { .. } => "nativeStructuredJoin",
+        K::AtomicBoundary { .. } => "nativeAtomicBoundary",
+        K::NestedBoundary { .. } => "nativeNestedBoundary",
+        K::ChildBoundary { .. } => "nativeChildBoundary",
+        K::AccessWait { .. } => "nativeAccessWait",
+        K::BuildDictionary { .. } => "nativeBuildDictionary",
+        K::HandlerSearch { .. } => "nativeHandlerSearch",
+        K::HandlerRun { .. } => "nativeHandlerRun",
+        K::UnwindContinue(_) => "nativeUnwindContinue",
+        K::AfterFault(_) => "nativeAfterFault",
+        K::AllocateDuring { .. } => "nativeAllocateDuring",
+        K::Resend { .. } => "nativeResend",
+        K::FaultScope => "nativeFaultScope",
+        K::ReExecute { .. } => "nativeReExecute",
+        _ => "nativeOther",
+    }
+}
+
 /// The interpreter's side of the local space: the route, the collections, the freezes, the
 /// escapes and the checks (`RuntimeDiagnostics localSpace` reads the heap's own counters).
 impl Interpreter {
-    /// The on twin's native step (ADR-037 B.2; WS-Y1's audit): a native frame's step is a
-    /// `Freeze` row's, but `BuildDictionary`'s, which the audit read with its row — the domain
-    /// frozen by marking first and the route global while the step runs. Out of line, so that
-    /// `step_native` stays the function it was in every other mode.
+    /// The on twin's native step (ADR-037 B.2; WS-Y1's audit, slice WS-Y3b's per kind): the
+    /// kinds the audit read run as the bytecodes do — `BuildDictionary`'s steps (read with its
+    /// row), a handler search's `handles:` sends and a handler's return (`HandlerSearch`,
+    /// `HandlerRun`), an unwind's continuation (`UnwindContinue`), a fault's completion
+    /// (`AfterFault`), `allocateDuring:`'s return (`AllocateDuring`), a parked send reissued
+    /// (`Resend`: the reissued primitive is routed by its own row at `send_at`), the fault
+    /// scope's answer (`FaultScope`) and a parked access re-executed (`ReExecute`): each moves its
+    /// own process's frames and stack, sends in its own process and keeps nothing past the step
+    /// in Rust memory; the unwinder's exit protocols it may begin are those a bytecode's return
+    /// begins too. Every other kind — a scope's exit and a structured join, which close records
+    /// and deliver outcomes across processes, a transaction's boundaries, the Level 0 frames —
+    /// is a `Freeze` row's: the domain frozen by marking first and the route global while the
+    /// step runs. Out of line, so that `step_native` stays the function it was in every other
+    /// mode.
     #[inline(never)]
     pub(crate) fn step_native_low_latency(
         &mut self,
@@ -61,9 +94,30 @@ impl Interpreter {
         index: usize,
         kind: mt_process::NativeKind,
     ) -> crate::Step {
+        use mt_process::NativeKind as K;
         type On = crate::transactions::PlainLowLatency;
-        if matches!(kind, mt_process::NativeKind::BuildDictionary { .. }) || heap.local_blocked() {
+        let read = matches!(
+            kind,
+            K::BuildDictionary { .. }
+                | K::HandlerSearch { .. }
+                | K::HandlerRun { .. }
+                | K::UnwindContinue(_)
+                | K::AfterFault(_)
+                | K::AllocateDuring { .. }
+                | K::Resend { .. }
+                | K::FaultScope
+                | K::ReExecute { .. }
+        );
+        // The report's native steps by kind (`MANYTALK_LOCAL_REPORT` alone): what a domain's
+        // process steps through, frozen or not.
+        if heap.local_attached() == Some(process.pid) && !heap.local_quiet() {
+            mt_heap::local_note_native(native_kind_name(&kind));
+        }
+        if read || heap.local_blocked() {
             return self.step_native::<On>(heap, process, index, kind);
+        }
+        if heap.local_attached() == Some(process.pid) && !heap.local_quiet() {
+            mt_heap::local_note_freeze(native_kind_name(&kind));
         }
         self.local_freeze_for(heap, process, mt_heap::FreezeCause::Native);
         let step = self.step_native::<On>(heap, process, index, kind);
@@ -224,11 +278,10 @@ impl Interpreter {
             Some(_) => false,
             None => process.authority.has_home() && process.authority.home_tag() == request.tag,
         };
-        if own
-            || (request.tag == Tag::RUNTIME
-                && request.runtime
-                && self.well_known_class(wk::CONTEXT) == class)
-        {
+        // A frame's `Context` (`materialise`: runtime-protected, never `for_runtime`, slice
+        // WS-Y3b's finding — the suite's 67 M words the tag rule left global were these): the
+        // process's own record, B.1's hint.
+        if own || (request.tag == Tag::RUNTIME && self.well_known_class(wk::CONTEXT) == class) {
             Ok(())
         } else {
             Err(2)
@@ -285,7 +338,25 @@ impl Interpreter {
                 }
                 false
             }
+            crate::primitives::EscapeClass::Handover => {
+                // B.2's handover (slice WS-Y3b; G's "a new process's roots"): what the row hands
+                // other processes — its receiver's and arguments' closures, a creator's dynamic
+                // bindings — escapes first; the row's allocations are global while it runs; the
+                // domain's other objects stay local.
+                for &o in &process.stack[base.saturating_sub(1)..base + arity] {
+                    heap.local_escape(o);
+                }
+                for &(key, value) in &process.dyn_bindings {
+                    heap.local_escape(key);
+                    heap.local_escape(value);
+                }
+                heap.local_block();
+                true
+            }
             crate::primitives::EscapeClass::Freeze => {
+                if heap.local_attached() == Some(process.pid) && !heap.local_quiet() {
+                    mt_heap::local_note_freeze(entry.name);
+                }
                 self.local_freeze_for(heap, process, FreezeCause::Primitive)
             }
         }
@@ -319,6 +390,7 @@ impl Interpreter {
         }
         if heap.local_attached() == Some(process.pid) {
             if !heap.local_quiet() {
+                mt_heap::local_note_freeze("attemptEntry");
                 self.local_collect(heap, process, Some(FreezeCause::Attempt));
             }
             return;
@@ -326,6 +398,7 @@ impl Interpreter {
         let other = heap.local_attached();
         heap.local_attach(process.pid);
         if !heap.local_quiet() {
+            mt_heap::local_note_freeze("attemptEntry");
             self.local_collect(heap, process, Some(FreezeCause::Attempt));
         }
         heap.local_detach();

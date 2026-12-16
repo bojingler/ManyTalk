@@ -856,7 +856,14 @@ to another process or domain but through the store site or the boundary engine, 
 escape a local value (ADR-037 C.3, C.4); and re-enters Smalltalk only by frames of its own
 process. A row is **escapeArgs** when it hands its
 receiver's and arguments' closures to another domain as its purpose and nothing else of its
-domain's. The interpreter's paths a row ends in — a send or an activation it pushes, a signal it
+domain's. A row is **handover** (slice WS-Y3b) when it hands other processes its receiver's and
+arguments' closures, what it allocates while it runs and — a creation: a child, an actor, a
+scope's fork — the creator's dynamic bindings, keys and values, and nothing else of the domain's:
+those closures and bindings escape before it runs, its allocations are global while it runs (the
+handles, records, templates, callables, descriptions and storage the ledger, the authority tables
+and the other processes name), what a new process starts with escapes at its spawn, and the
+domain's other objects stay local — no freeze (ADR-037 G's "a new process's roots"). The
+interpreter's paths a row ends in — a send or an activation it pushes, a signal it
 raises (`raise_fault`, `signal_from_primitive`), a park — are routed with the bytecodes' (ADR-037
 C.4; ADR-030 D.2's rows), not by the row's class — but `behaviorMethodDictionary`'s native
 frame, below. Every row whose allocations the column lets go local still passes ADR-037 B.1's
@@ -913,11 +920,45 @@ and code — stay global.
 | safe | `arrayAsReadOnlyCopy` | a fresh runtime Array filled through `rt_set_slot`, then read-only (tag 1): every crossing validates it element by element in the boundary engine |
 | escapeArgs | `actorSend` | validates each argument for the actor with the boundary engine and accepts the message into the actor's mailbox (the ledger): its arguments become the actor's; the message and its handles are the runtime's Admission objects |
 | escapeArgs | `sharedAtPut` | publishes its value into a cell that every holder of the storage reads (`set_slot_seqcst`, or a granted cell's store): the value escapes before the store, so that its bits precede the publishing store |
+| safe | `objectIsReadOnly`, `objectIsInRegion`, `valueIsAscii` | one header read (the tag, the branch and subdivision, the ASCII kind): reads only |
+| safe | `contextSender` | a dead context's recorded sender, or the next frame below a live context of its own process (`live_frame_of_context` checks the context's process), materialised there (`materialise`, the bytecodes' path) and recorded through `rt_set_bookkeeping_slot`, the store site; nothing kept |
+| safe | `contextMethod`, `contextReceiver` | one slot of a runtime-made context: reads only |
+| safe | `behaviorPackage`, `behaviorCategory`, `behaviorCategoryOf`, `metaclassSoleInstance`, `escapeSchemaFor` | a recorded class's slot, or its descriptor checked against the schema class: reads only |
+| safe | `behaviorCommentOf` | the comment slot, or a fresh empty String (`new_string`) |
+| safe | `methodHeader` | a fresh Array of the code's header fields, filled through `fill_slot` after its allocation, the receiver read afresh from the process's stack |
+| safe | `methodPrimitiveName`, `compiledBlockMethod` | one slot of runtime-made code, or of its primitive declaration: reads only |
+| safe | `globalIncludesKey` | the globals table searched by the key's bytes: reads only |
+| safe | `allocationDomainCurrent` | the top of its own process's selection stack: reads only |
+| safe | `clockWallMillis`, `entropyBytes` | `host_operation`, as `clockMonotonicMillis`: the host answers a SmallInteger, or a ByteArray it allocates itself, and keeps no oop past the call (the `Host` trait's contract) |
+| safe | `transcriptFlush` | the host flushes its transcript's bytes: no oop handed or kept |
+| safe | `level0Mode` | the session's Level 0 form as an interned Symbol, which stays global (B.3) |
+| safe | `scheduleStatus` | the scheduler's script status as fresh Arrays of interned Symbols, held in the interpreter's scratch across the allocations, filled through `rt_set_slot` |
+| safe | `exceptionSignal` | the signalling frame of its own process materialised (`materialise`) and stored into the exception in its mode's form through the store site (a region-0 exception through the mode's shared write); a `HandlerSearch` frame pushed on its own process, whose steps send `handles:` there; nothing kept |
+| safe | `transactionIsActive` | one field of its own process: reads only |
+| safe | `actorState` | the actor's record read under the ledger's lock, answered as an interned Symbol (the interpreter's symbol cache holds Symbols, global by B.3) |
+| safe | `actorName`, `sharedSize`, `sharedMode` | a runtime-made reference's slot, its storage's size: reads only |
+| safe | `futureValue` | a pending handle parks (the pid alone into the waiters, a checkpoint by its name); a completed one answers its outcome, escaped at settlement; a failed or cancelled one materialises its description once, publishing it into the handle by `compare_exchange_slot` (the store site, which escapes it), and reconstructs a fresh exception (`failure::reconstruct`: raw allocation filled through `rt_set_slot`, the description held in `Pins`) signalled in its own process; nothing kept |
+| safe | `processEventCount` | its own process's event count, from the scheduler: no oop |
+| safe | `actorControlReference` | the control's principal checked against the ledger's record, its reference slot answered: reads only |
+| safe | `dynamicBindingBind`, `dynamicBindingUnbind` | its own process's binding stack, its record: no heap store, nothing else kept |
+| safe | `exceptionReturn` | the handler of its own process found and the unwinder run there to it (`Pending::HandlerReturn`), as a handler's native return frame does |
+| safe | `exportProjectionFor`, `methodBytecodes` | a recorded class's projection slot, or a fresh ByteArray of the code's bytecodes (`new_byte_value`) |
+| safe | `methodTemps` | fresh Arrays of the code's temporaries' names and kinds, held in the interpreter's scratch across the allocations, filled through `fill_slot` |
+| safe | `sharedControlReference` | the principal checked, a fresh `SharedReference` (runtime-protected, global by the route's tag rule) over the control's storage |
+| safe | `attemptsSnapshot`, `actorsSnapshot`, `processesSnapshot` | the diagnostics' snapshots: counts, ids and states read under the scheduler's, the ledger's and the families' locks, no `Arc` kept; a String name copied into a fresh String, any other name rooted in the interpreter's scratch; fresh read-only rows filled through `rt_set_slot` and `fill_slot` |
+| safe | `processAwaitEvent` | its own process's event count against the epoch, a deadline parked on: SmallIntegers and Booleans, no oop |
+| safe | `stdioWriteLine`, `fileAppend`, `sourcesCompare`, `sourcesDiverged` | `host_operation`, as `stdioReadLine`: the host copies the line's, the path's and the paths' bytes out of its arguments and answers a SmallInteger, `nil` or a ByteArray it allocates itself, keeping no oop past the call (the `Host` trait's contract) |
+| handover | `actorClose` | the drained requests settled with a failure description and the discarded one-way messages reported to the actor's reporter, both allocated while it runs (global); the control checked against the ledger; nothing of the closer's but its receiver handed over |
+| handover | `sharedStorageCreate` | the initial value, admissible for repeated sharing, fills cells every holder of the storage reads; the storage and its control are allocated while it runs (global), held in `Pins` |
+| handover | `regionCreate` | the region's descriptor, registrations and control allocated while it runs (global), the region registered in the authority tables and an actor's in the ledger |
+| handover | `childCreate` | the capture plan's template built through the boundary engine (escaped), the one-shot callable, the handles and the ledger's records allocated global while it runs, the creator's bindings inherited where they pass the child's boundary (`validate`, which escapes them), the child's roots escaped at its spawn |
+| handover | `actorSpawn` | the spec's name and arguments validated for the actor (escaped), the spawner's bindings offered in a runtime Array filled through `rt_set_slot`, the records allocated global while it runs and escaped into the ledger, the init turn's roots escaped at its spawn |
+| handover | `scopeFork` | the blocks read through the barrier, the owner's bindings snapshot (`binding_snapshot`), the scope's records escaped into the ledger and each invocation's roots at its spawn, every allocation global while it runs |
 
-Rows the audit read and left *freeze*: `childCreate`, `actorSpawn`, `scopeFork` and the structured
-operations hand the creator's dynamic bindings and environment to the new process besides their
-arguments (`binding_snapshot`; ADR-037 G's "a new process's roots"); `futureValue`'s failure paths
-publish a description they materialise into the handle and reconstruct the exception (§7), which
-this slice did not read through; `objectId` names its receiver in the world's table of IDs
+Rows the audit read and left *freeze*: the structured operations but `scopeFork` hand the
+creator's dynamic bindings and environment to the new processes besides their arguments
+(`binding_snapshot`; slice WS-Y3b classed `childCreate`, `actorSpawn` and `scopeFork` as
+*handover*, above); `atomicRun` enters an attempt, before which the domain freezes in any case
+(ADR-037 D.3); `objectId` names its receiver in the world's table of IDs
 (ADR-037 C.4), `basicResize` its object in the world's table (G); the host services (`fileRead`
 and its kin) submit their arguments to the blocking-service pool.

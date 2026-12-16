@@ -953,9 +953,9 @@ fn parse_runtime_flag(
             runtime.level0 = Level0Form::Broad;
             refuse_low_latency_with_level0(runtime)?;
         }
-        // ADR-037 F.3 (the administrator's decisions D193 (4), D195; slice WS-Y2): the process-local
-        // young space, off by default, handed to the image's load (`RuntimeOptions::heap_config`,
-        // `HeapConfig::low_latency`), which every executor reads.
+        // ADR-037 F.3 (the administrator's decisions D193 (4), D195; slice WS-Y2): the
+        // process-local young space, off by default, handed to the image's load
+        // (`RuntimeOptions::heap_config`, `HeapConfig::low_latency`), which every executor reads.
         "--low-latency" => {
             runtime.low_latency = true;
             refuse_low_latency_with_level0(runtime)?;

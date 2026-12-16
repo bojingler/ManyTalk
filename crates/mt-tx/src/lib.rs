@@ -86,7 +86,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "transactionIsActive",
         E::ProcessState,
         transactions::prim_transaction_is_active,
-    ),
+    )
+    .safe(),
     // Outside an attempt the row fails into its body, which evaluates the block at once; inside
     // one its attempt instantiation registers the block (ADR-019 H.4, C.1).
     PrimitiveEntry::new(
@@ -99,7 +100,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "attemptsSnapshot",
         E::Diagnostics,
         transactions::prim_attempts_snapshot,
-    ),
+    )
+    .safe(),
     // ADR-020 O, A.7 (slice M6.0): `Transaction atomicNested:`'s primitive — a layer of the
     // attempt inside a transaction, `atomicRun`'s entry outside one (G; WS-T3.1).
     PrimitiveEntry::new(

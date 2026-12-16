@@ -34,7 +34,8 @@
 #         and one run without the region (`--gc-frozen-code off`), since slice WS-Y2 the image suite
 #         with the process-local young space engaged (`--low-latency`) under the reference
 #         executor and the parallel one interpreted — since slice WS-Y3 with the local space's
-#         checks on, the interpreter's leg under the verifying binary —, and the JIT's gates: the
+#         checks on, the interpreter's leg under the verifying binary; since slice WS-Y3b a
+#         stress leg with the recycled words poisoned —, and the JIT's gates: the
 #         exit stress in two shards, the verifying binary with the JIT on, the differential (its
 #         level0_diff runs eight at once), since slice WS-Y2 the suite with the JIT on and
 #         `--low-latency`; then the `--low-latency` legs' pairing, their local spaces' counts and
@@ -697,28 +698,50 @@ tail_compact_noregion() {
 # review RV-Y2's finding 4: no suite value falls in space 3, so the outcomes alone would agree
 # with the switch dropped). Since slice WS-Y3 the legs run the space with its checks on
 # (`MANYTALK_LOCAL_VERIFY=1`: I1 over the Rust holders outside a local collection's roots before
-# each, the escaped objects' referents, the hole check), each writing its counters
-# (`MANYTALK_LOCAL_REPORT`), which the check reads after the tail: objects allocated locally, no
-# violation; the interpreter's leg runs the verifying binary, whose `heap-verify` asserts that no
-# `Unengaged` store stores a plain local object with the switch on (the review RV-Y2's
-# condition (d)).
+# each, the escaped objects' referents, the hole check, and since slice WS-Y3b H's main clause —
+# no global, escaped or foreign object names a plain local one; the review RV-Y3's F5 (a)), each
+# writing its counters (`MANYTALK_LOCAL_REPORT`), which the check reads after the tail: objects
+# allocated locally, no violation, no walk of a domain another worker runs (`foreign=0`, F5 (b));
+# the interpreter's leg runs the verifying binary, whose `heap-verify` asserts that no `Unengaged`
+# store stores a plain local object with the switch on (the review RV-Y2's condition (d)). The
+# checks' cost grows with the world at each local collection, so the legs give a test 60 s
+# (F5 (e): `ActorReclamationTest>>testATableFullOfBusyActorsRefusesASpawn`, 0.09 s plain, 19 s
+# under them). Since slice WS-Y3b a fourth leg runs the reference executor with a local
+# collection at every seventh local allocation and the recycled words poisoned
+# (`MANYTALK_LOCAL_STRESS=7`, `MANYTALK_LOCAL_POISON=1`; F5 (c)), paired and counted as the
+# others: a reference into a recycled word reads poison, which the pairing sees (124 s untimed
+# on the Mac). Its checks are off: H's scan of the active space at each of its 2.7 M local
+# collections took the suite to 823 s.
 tail_low_latency_reference() {
     step "the image suite with --low-latency, the reference executor (ADR-037 F.3; D195 (2))"
     rm -f "$check_dir/low-latency-reference.stats" "$check_dir/low-latency-reference.local"
     MANYTALK_JIT_STATS="$check_dir/low-latency-reference.stats" MANYTALK_LOCAL_VERIFY=1 \
-        MANYTALK_LOCAL_REPORT="$check_dir/low-latency-reference.local" ./target/release/manytalk test \
-        --image "$image" --low-latency --coverage -o "$check_dir/low-latency-reference.json"
+        MANYTALK_LOCAL_REPORT="$check_dir/low-latency-reference.local" \
+        ./target/release/manytalk test --image "$image" --low-latency --timeout 60 \
+        --coverage -o "$check_dir/low-latency-reference.json"
     step "done"
 }
 
 tail_low_latency_interp() {
-    step "the image suite with --low-latency, the parallel executor, the interpreter (--jit off), the verifying binary (ADR-037 F.3, H; D195 (2))"
+    step "the image suite with --low-latency, --parallel --jit off, the verifying binary" \
+        "(ADR-037 F.3, H; D195 (2))"
     rm -f "$check_dir/low-latency-interp.stats" "$check_dir/low-latency-interp.local"
     MANYTALK_JIT_STATS="$check_dir/low-latency-interp.stats" MANYTALK_LOCAL_VERIFY=1 \
         MANYTALK_LOCAL_REPORT="$check_dir/low-latency-interp.local" \
         ./target/barrier-verify/release/manytalk test \
-        --image "$image" --parallel --jit off --low-latency \
+        --image "$image" --parallel --jit off --low-latency --timeout 60 \
         --coverage -o "$check_dir/low-latency-interp.json"
+    step "done"
+}
+
+tail_low_latency_stress() {
+    step "the image suite with --low-latency, the reference executor, a local collection at" \
+        "every seventh local allocation, the recycled words poisoned (ADR-037 H; RV-Y3's F5 (c))"
+    rm -f "$check_dir/low-latency-stress.local"
+    MANYTALK_LOCAL_STRESS=7 MANYTALK_LOCAL_POISON=1 \
+        MANYTALK_LOCAL_REPORT="$check_dir/low-latency-stress.local" \
+        ./target/release/manytalk test --image "$image" --low-latency --timeout 60 \
+        --coverage -o "$check_dir/low-latency-stress.json"
     step "done"
 }
 
@@ -787,7 +810,7 @@ esac
 jit_off=$("${jit_clean[@]}" "$jit_release" run --image "$image" --parallel --jit on --eval nil 2>&1 > /dev/null \
     | grep 'the JIT is off' || true)
 tail_runs=(legs parallel verify_reference verify_workers compact_region compact_noregion
-    low_latency_reference low_latency_interp)
+    low_latency_reference low_latency_interp low_latency_stress)
 if [[ $jit_compiles -eq 0 ]]; then
     echo "check.sh: the JIT's gates skip on this system ($jit_system), where --jit on runs interpreted (the JIT compiles for macOS on arm64 and Windows on x86-64): ${jit_off:-no notice}"
 elif [[ -n $jit_off ]]; then
@@ -851,10 +874,11 @@ tail_jit_verify() {
 # reference store out of line), its misses run by the interpreter's on twin; paired below, its
 # counts showing compiled stores under the switch (`local_stores`) and the twin's quanta.
 tail_jit_low_latency() {
-    step "the JIT's leg with --low-latency: the image suite, --parallel --jit on (ADR-037 F.3; D195 (2))"
+    step "the JIT's leg with --low-latency: the image suite, --parallel --jit on" \
+        "(ADR-037 F.3; D195 (2))"
     rm -f "$jit_dir/low-latency.local"
     jit_suite low-latency "$jit_release" MANYTALK_LOCAL_VERIFY=1 \
-        MANYTALK_LOCAL_REPORT="$jit_dir/low-latency.local" -- --parallel --low-latency
+        MANYTALK_LOCAL_REPORT="$jit_dir/low-latency.local" -- --parallel --low-latency --timeout 60
     step "done"
 }
 # Each of the lane's runs whatever another answered; the lane fails when one did. The workloads'
@@ -883,24 +907,29 @@ tail_failed=(${side_failed[@]+"${side_failed[@]}"})
 
 # ADR-037 F.3 (slice WS-Y2): the `--low-latency` legs against the reference executor's run, the
 # oracle, whatever a run answered: every test run, every outcome and message equal.
-step "the --low-latency legs' pairing against the reference executor's run (ADR-037 F.3; tools/level0_diff.py results)"
+step "the --low-latency legs' pairing against the reference executor's run" \
+    "(ADR-037 F.3; tools/level0_diff.py results)"
 if ! python3 -B tools/level0_diff.py results \
     --complete-pair "$check_dir/reference.json" "$check_dir/low-latency-reference.json" \
     --complete-pair "$check_dir/reference.json" "$check_dir/low-latency-interp.json" \
+    --complete-pair "$check_dir/reference.json" "$check_dir/low-latency-stress.json" \
     --jit-count "$check_dir/low-latency-reference.stats" low_latency_quanta 1 \
     --jit-count "$check_dir/low-latency-interp.stats" low_latency_quanta 1; then
     echo "check.sh: the --low-latency legs' pairing FAILED"
     tail_failed+=(low-latency-pairing)
 fi
-# ADR-037 H (slice WS-Y3): each leg's local space ran — objects allocated locally — and its checks
-# found no violation (`violations=0` in its counters' line).
+# ADR-037 H (slice WS-Y3): each leg's local space ran — objects allocated locally — and its
+# checks found no violation (`violations=0` in its counters' line) and no walk of a domain another
+# worker runs (`foreign=0`; the review RV-Y3's F5 (b)).
 step "the --low-latency legs' local spaces: objects allocated locally, no violation (ADR-037 H)"
-local_reports=("$check_dir/low-latency-reference.local" "$check_dir/low-latency-interp.local")
+local_reports=("$check_dir/low-latency-reference.local" "$check_dir/low-latency-interp.local"
+    "$check_dir/low-latency-stress.local")
 if [[ $jit_compiles -eq 1 && -z $jit_off ]]; then
     local_reports+=("$jit_dir/low-latency.local")
 fi
 for report in "${local_reports[@]}"; do
     if ! line=$(cat "$report" 2>/dev/null) || [[ ! $line =~ \ violations=0(\ |$) ]] \
+        || [[ ! $line =~ \ foreign=0(\ |$) ]] \
         || [[ $line =~ \ objects=0(\ |$) ]] || [[ ! $line =~ \ objects= ]]; then
         echo "check.sh: the local space's counts FAILED in $report: ${line:-no counters}"
         tail_failed+=(low-latency-local)

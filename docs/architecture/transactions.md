@@ -131,7 +131,10 @@ See: ADR-019 A and its "Implementation notes (M5.0)".
   `Unengaged` and `Plain`'s on twin `PlainLowLatency`'s `Engaged`: ADR-037 F.3; `InAttempt` has
   no on twin, since under ADR-037 H's design, which WS-Y3 builds with the first local
   allocation, an attempt allocates global and its entry freezes its domain);
-  `PrimitiveEntry.tx` with ADR-019 H.2's classification and the `fun_in_attempt` slot;
+  `PrimitiveEntry.tx` with ADR-019 H.2's classification and the `fun_in_attempt` slot (beside
+  ADR-037 B.2's `escape` column: since WS-Y3b `transactionIsActive` and `attemptsSnapshot`, reads
+  of the process's attempt and of the diagnostics' records, are `Safe`; `atomicRun` stays `Freeze`,
+  its attempt's entry freezing the domain in any case);
   `TxHooks`, the `transactions` module and `retry_attempt`; `sharedAt` and `sharedAtPut` through
   the mode.
 - **`mt-tx`:** `mt_tx::PRIMITIVES` and `mt_tx::install`.

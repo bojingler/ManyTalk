@@ -353,6 +353,8 @@ fn the_freezes_escape_in_place_and_the_bounds_freeze_whole() {
     assert_eq!(counters.freezes[FreezeCause::Bound as usize], 2);
     assert!(live.iter().all(|&o| !heap.is_plain_local(o)));
     assert!(heap.local_chunks().is_empty());
+    // One heap's domain on a thread at a time (F6): the first heap's handle goes first.
+    drop(heap);
     // The footprint bound: sparse survivors keep more chunk words than eight budgets hold.
     let (mut heap, class, _) = local_heap(LocalConfig {
         footprint_budgets: 2,
@@ -414,15 +416,18 @@ fn the_walks_overflow_freezes_the_domain_whole() {
     assert!(heap.is_plain_local(fresh));
 }
 
-/// C.4: a domain's end gives its L chunks to the pool, which the next domain takes, and turns its
-/// LX chunks F: their escaped objects global in place.
+/// C.4 (as amended by slice WS-Y3b): a domain's end gives its L chunks to the pool and makes its
+/// chunks with escaped objects orphans, F until the next domain that needs a chunk adopts one —
+/// its free lines that domain's holes, its escaped objects pinned where they are —, then a pooled
+/// chunk, before any fresh carve.
 #[test]
-fn a_domains_end_pools_its_plain_chunks_and_freezes_its_escaped_ones() {
+fn a_domains_end_pools_its_plain_chunks_and_orphans_its_escaped_ones() {
     let _serial = serial();
     let (mut heap, class, holder) = local_heap(small_budget());
     heap.local_attach(21);
     let kept = heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
     heap.set_slot_as::<Engaged>(holder, 0, kept);
+    heap.set_slot_as::<Engaged>(kept, 0, Oop::small_integer(7).unwrap());
     // A second chunk with plain objects alone.
     while heap.local_chunks().len() < 2 {
         heap.alloc_local(AllocRequest::pointers(class, 30)).unwrap();
@@ -432,15 +437,28 @@ fn a_domains_end_pools_its_plain_chunks_and_freezes_its_escaped_ones() {
     heap.local_end(21);
     assert!(!heap.is_plain_local(kept));
     assert_eq!(heap.local_counters().domains_ended, 1);
-    // The next domain takes the pooled chunk, not a fresh carve.
+    // The next domain adopts the orphan: no carve, its objects outside the escaped one's lines.
     heap.local_attach(22);
     let carved = heap.local_counters().chunks_carved;
+    let base = heap.spaces[LOCAL_SPACE].base;
+    let line = move |o: Oop| ((o.raw() - base) >> 3) as usize / LINE_WORDS;
     let o = heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
     assert_eq!(heap.local_counters().chunks_carved, carved);
-    assert_eq!(heap.local_counters().chunks_reused, 1);
-    assert_eq!(heap.local_chunks(), vec![chunks[1]]);
-    assert!(heap.is_plain_local(o));
+    assert_eq!(heap.local_chunks(), vec![chunks[0]]);
+    assert!(heap.is_plain_local(o) && line(o) != line(kept));
+    assert!(!heap.is_plain_local(kept));
     assert_eq!(heap.slot(holder, 0), kept);
+    assert_eq!(heap.slot(kept, 0), Oop::small_integer(7).unwrap());
+    // Once its holes are spent, the pooled chunk: still no carve.
+    while heap.local_chunks().len() < 2 {
+        let o = heap.alloc_local(AllocRequest::pointers(class, 30)).unwrap();
+        assert_ne!(line(o), line(kept));
+    }
+    assert_eq!(heap.local_counters().chunks_carved, carved);
+    assert_eq!(heap.local_counters().chunks_reused, 1);
+    assert_eq!(heap.local_chunks(), vec![chunks[0], chunks[1]]);
+    assert_eq!(heap.slot(kept, 0), Oop::small_integer(7).unwrap());
+    heap.local_detach();
 }
 
 /// E.3 (a): every global stop takes space 3 — a plain local object a root holds and an escaped
@@ -543,5 +561,44 @@ fn a_carved_out_space_refuses_and_a_stop_empties_it() {
     heap.collect(&mut []);
     assert_eq!(heap.local_space().top(), 0);
     assert!(heap.alloc_local(AllocRequest::pointers(class, 1)).is_ok());
+    heap.local_detach();
+}
+
+/// H's main clause under the checking setting (the review RV-Y3's F5 (a)): a plain local object
+/// named by a global object, by an escaped object or by another domain's object — stores that
+/// bypassed the post-write half (`Unengaged`) — is a violation at the next local collection.
+#[cfg(not(feature = "heap-verify"))]
+#[test]
+fn the_check_reads_h_s_main_clause() {
+    let _serial = serial();
+    let (mut heap, class, holder) = local_heap(small_budget());
+    heap.local_attach(21);
+    let a = heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+    heap.local_detach();
+    heap.local_attach(22);
+    let b = heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+    // A foreign object: domain 22's `b` names domain 21's plain `a`.
+    heap.set_slot_as::<Unengaged>(b, 0, a);
+    collect_from(&mut heap, &[b], None);
+    assert_eq!(heap.local_counters().violations, 1, "the foreign object");
+    heap.set_slot_as::<Unengaged>(b, 0, Oop::small_integer(0).unwrap());
+    heap.local_detach();
+    heap.local_attach(21);
+    // A global object names `a`.
+    heap.set_slot_as::<Unengaged>(holder, 0, a);
+    collect_from(&mut heap, &[a], None);
+    assert_eq!(heap.local_counters().violations, 2, "the global object");
+    heap.set_slot_as::<Unengaged>(holder, 0, Oop::small_integer(0).unwrap());
+    // An escaped object names a plain one of its domain.
+    let c = heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+    let d = heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+    heap.set_slot_as::<Engaged>(holder, 1, c);
+    heap.set_slot_as::<Unengaged>(c, 0, d);
+    collect_from(&mut heap, &[d], None);
+    assert!(
+        heap.local_counters().violations >= 3,
+        "the escaped object: {:?}",
+        heap.local_counters()
+    );
     heap.local_detach();
 }

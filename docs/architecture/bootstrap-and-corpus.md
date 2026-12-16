@@ -104,10 +104,14 @@ index moves.
   carries an `EscapeClass` beside its transaction and Level 0 classes, one byte in the row's padding
   (the row stays 48 bytes): `Freeze`, the default of every constructor — the allocation domain
   freezes before the row runs and the row's allocations are global while it runs —, `Safe` — its
-  allocations may go local — or `EscapeArgs` — its receiver's and arguments' closures escape
-  first. The audit read the rows in the census's ranking
-  (WS-GC3: the administrator's recorded MCP sequence and the image suite) and gave 77 rows `Safe`
-  (78 with WS-Y3's `collectLocalGarbage`)
+  allocations may go local —, `EscapeArgs` — its receiver's and arguments' closures escape
+  first — or, since WS-Y3b, `Handover` — a row that hands other processes its closures and, a
+  creation, the creator's dynamic bindings, which escape first, its allocations global while it
+  runs, no freeze. The audit read the rows in the census's ranking (WS-GC3: the administrator's
+  recorded MCP sequence and the image suite) and gave 77 rows `Safe` (78 with WS-Y3's
+  `collectLocalGarbage`, 124 with WS-Y3b's reads of the suite's hottest freezes; `Handover` for
+  `childCreate`, `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate` and
+  `regionCreate`)
   and 2 `EscapeArgs` (`actorSend`, `sharedAtPut`), each with the reason its code gives in
   `corpus/PRIMITIVES.md`'s "The young space's audit": they take 99.9 % of the primitives' calls in
   both and allocate 94 % of the words the census gives the primitives in the sequence, 88 % in the

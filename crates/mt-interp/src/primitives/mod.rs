@@ -422,14 +422,24 @@ pub enum EscapeClass {
     /// into the fresh local chunk the freeze leaves, and the next local collection would recycle
     /// them.
     Freeze,
+    /// Audited (slice WS-Y3b; ADR-037 B.2, G's "a new process's roots"): a row that hands other
+    /// processes its receiver's and arguments' closures, what it allocates while it runs and —
+    /// a creation, a child, an actor or a scope's fork — the creator's dynamic bindings, keys and
+    /// values, and nothing else of the domain's: those closures and bindings escape before it
+    /// runs, its allocations are global while it runs (the handles, records, templates,
+    /// callables, descriptions and storage the ledger, the authority tables and the other
+    /// processes name), and what a new process starts with escapes at its spawn. The domain's
+    /// other local objects stay local: no freeze.
+    Handover,
 }
 
 impl EscapeClass {
     /// Every class.
-    pub const ALL: [EscapeClass; 3] = [
+    pub const ALL: [EscapeClass; 4] = [
         EscapeClass::Safe,
         EscapeClass::EscapeArgs,
         EscapeClass::Freeze,
+        EscapeClass::Handover,
     ];
 
     /// The class's name in `corpus/PRIMITIVES.md`.
@@ -438,6 +448,7 @@ impl EscapeClass {
             EscapeClass::Safe => "safe",
             EscapeClass::EscapeArgs => "escapeArgs",
             EscapeClass::Freeze => "freeze",
+            EscapeClass::Handover => "handover",
         }
     }
 }
@@ -594,7 +605,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::object_is_read_only,
     )
-    .speculative(objects::object_is_read_only),
+    .speculative(objects::object_is_read_only)
+    .safe(),
     entry(
         "performWithArguments",
         E::Unclassified,
@@ -715,7 +727,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::behavior_category,
     )
-    .speculative(speculative::behavior_category),
+    .speculative(speculative::behavior_category)
+    .safe(),
     entry(
         "behaviorComment",
         E::ImmutableRead,
@@ -727,7 +740,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::behavior_package,
     )
-    .speculative(speculative::behavior_package),
+    .speculative(speculative::behavior_package)
+    .safe(),
     entry(
         "classVariableNames",
         E::ImmutableRead,
@@ -749,7 +763,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::metaclass_sole_instance,
     )
-    .speculative(speculative::metaclass_sole_instance),
+    .speculative(speculative::metaclass_sole_instance)
+    .safe(),
     // ADR-021's reflection row declared by slice M7.0 as an always-failing placeholder: the
     // lazy numeric object ID of §2.1 (D.3; ADR-001's side table), built by WS-A11.1.
     // ADR-021 D.3 (slice WS-A11.1): the lazy ID observed, reserved on first observation (§2.5).
@@ -909,13 +924,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         processes::process_is_terminated,
     )
     .in_attempt(processes::process_is_terminated_in_attempt),
-    entry("contextSender", E::ProcessState, processes::context_sender),
-    entry("contextMethod", E::ProcessState, processes::context_method),
+    entry("contextSender", E::ProcessState, processes::context_sender).safe(),
+    entry("contextMethod", E::ProcessState, processes::context_method).safe(),
     entry(
         "contextReceiver",
         E::ProcessState,
         processes::context_receiver,
-    ),
+    )
+    .safe(),
     entry("contextPC", E::ProcessState, processes::context_pc),
     entry("contextHome", E::ProcessState, processes::context_home),
     entry(
@@ -945,12 +961,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "dynamicBindingBind",
         E::ProcessState,
         processes::dynamic_binding_bind,
-    ),
+    )
+    .safe(),
     entry(
         "dynamicBindingUnbind",
         E::ProcessState,
         processes::dynamic_binding_unbind,
-    ),
+    )
+    .safe(),
     entry(
         "processLocalIsBound",
         E::ProcessState,
@@ -994,7 +1012,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         blocks::compiled_block_method,
     )
-    .speculative(speculative::compiled_block_method),
+    .speculative(speculative::compiled_block_method)
+    .safe(),
     entry(
         "compiledBlockManifest",
         E::ImmutableRead,
@@ -1020,7 +1039,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         blocks::method_primitive_name,
     )
-    .speculative(speculative::method_primitive_name),
+    .speculative(speculative::method_primitive_name)
+    .safe(),
     entry("methodPragmas", E::ManagedReadWrite, blocks::method_pragmas).safe(),
     entry(
         "safeCallableCreate",
@@ -1062,14 +1082,17 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::method_bytecodes,
     )
-    .speculative(speculative::method_bytecodes),
+    .speculative(speculative::method_bytecodes)
+    .safe(),
     entry("methodLiterals", E::ImmutableRead, objects::method_literals)
         .speculative(speculative::method_literals)
         .safe(),
     entry("methodHeader", E::ImmutableRead, objects::method_header)
-        .speculative(speculative::method_header),
+        .speculative(speculative::method_header)
+        .safe(),
     entry("methodTemps", E::ImmutableRead, objects::method_temps)
-        .speculative(speculative::method_temps),
+        .speculative(speculative::method_temps)
+        .safe(),
     entry(
         "methodDisassemble",
         E::ImmutableRead,
@@ -1087,12 +1110,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Unclassified,
         exceptions::exception_signal::<Plain>,
     )
-    .in_attempt(exceptions::exception_signal::<InAttempt>),
+    .in_attempt(exceptions::exception_signal::<InAttempt>)
+    .safe(),
     entry(
         "exceptionReturn",
         E::ProcessState,
         exceptions::exception_return,
-    ),
+    )
+    .safe(),
     entry(
         "exceptionRetry",
         E::ProcessState,
@@ -1125,14 +1150,18 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "escapeSchemaFor",
         E::ImmutableRead,
         objects::escape_schema_for,
-    ),
+    )
+    .safe(),
     entry(
         "exportProjectionFor",
         E::ImmutableRead,
         objects::export_projection_for,
-    ),
+    )
+    .safe(),
     // Ownership
-    entry("regionCreate", E::Authority, ownership::region_create),
+    // ADR-037 B.2 (slice WS-Y3b): a handover — the region's records enter the authority tables
+    // and the ledger.
+    entry("regionCreate", E::Authority, ownership::region_create).escape(EscapeClass::Handover),
     entry(
         "regionControlDescriptor",
         E::ImmutableRead,
@@ -1184,7 +1213,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "allocationDomainCurrent",
         E::ProcessState,
         ownership::allocation_domain_current,
-    ),
+    )
+    .safe(),
     // The selection of an existing region, lease or shared region (ADR-019 H.2, C.4, C.6).
     entry_tx(
         "allocationDomainSelect",
@@ -1213,7 +1243,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ManagedReadWrite,
         system::global_includes_key,
     )
-    .speculative(system::global_includes_key),
+    .speculative(system::global_includes_key)
+    .safe(),
     entry("globalKeys", E::ManagedReadWrite, system::global_keys).speculative(system::global_keys),
     // The tools' walks of the bound classes, and the linked classes by name (slice WS-K76): a
     // binding's `VALUE` read through the mode, as `globalAt` reads it; the classes are code
@@ -1249,7 +1280,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     )
     .safe(),
     entry("transcriptWrite", E::External, system::transcript_write),
-    entry("transcriptFlush", E::External, system::transcript_flush),
+    entry("transcriptFlush", E::External, system::transcript_flush).safe(),
     entry(
         "compilerEvaluate",
         E::ReflectiveModification,
@@ -1319,8 +1350,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     entry("clockMonotonicMillis", E::External, system::host_operation).safe(),
     entry("clockSleepMillis", E::Suspension, system::clock_sleep).safe(),
-    entry("clockWallMillis", E::External, system::host_operation),
-    entry("entropyBytes", E::External, system::host_operation),
+    entry("clockWallMillis", E::External, system::host_operation).safe(),
+    entry("entropyBytes", E::External, system::host_operation).safe(),
     entry("fileRead", E::External, system::host_service),
     // ADR-021 D.6 (slice WS-E8.4): the whole-file write of `manytalk serve --sources-dir`; an
     // external effect, which the effect gate refuses inside a transaction before effect.
@@ -1335,19 +1366,19 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // ADR-035 C.3 (slice WS-MC1b): the stdio channel of `manytalk mcp`, which the host grants
     // under that command alone — the next line of its input, a line to its output.
     entry("stdioReadLine", E::External, system::host_operation).safe(),
-    entry("stdioWriteLine", E::External, system::host_operation),
+    entry("stdioWriteLine", E::External, system::host_operation).safe(),
     // ADR-035 J.3, J.4, J.7 (slice WS-RJ1): the change journal, which the host grants under
     // `manytalk mcp --project` and `serve --project --mcp` — the confined append, the sources
     // root's snapshot and comparison, the hash of a write, the start's record and an offered entry.
-    entry("fileAppend", E::External, system::host_operation),
+    entry("fileAppend", E::External, system::host_operation).safe(),
     entry("sourcesSnapshot", E::External, system::host_operation),
-    entry("sourcesCompare", E::External, system::host_operation),
+    entry("sourcesCompare", E::External, system::host_operation).safe(),
     entry("sourcesWritten", E::External, system::host_operation),
     entry("journalRecovery", E::External, system::host_operation),
     entry("journalEntry", E::External, system::host_operation),
     // ADR-035 K.7, K.8 (slice WS-MV5): the poll of the sources root against what the image last
     // read or wrote there, and the image's taking a file in, under every sources root.
-    entry("sourcesDiverged", E::External, system::host_operation),
+    entry("sourcesDiverged", E::External, system::host_operation).safe(),
     entry("sourcesRebase", E::External, system::host_operation),
     // Concurrency and scheduling (ADR-011 A.1, B, C.4, G; M2 slice 1). The harness's checkpoints
     // run inside an attempt and are never rolled back (ADR-019 B.8, H.2).
@@ -1378,7 +1409,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "scheduleStatus",
         E::Diagnostics,
         concurrency::schedule_status,
-    ),
+    )
+    .safe(),
     entry(
         "scheduleInstalled",
         E::Diagnostics,
@@ -1393,7 +1425,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "processesSnapshot",
         E::Diagnostics,
         concurrency::processes_snapshot,
-    ),
+    )
+    .safe(),
     // The scheduler's workers, counts only (ADR-021 D.7, ADR-022 J row 9; slice WS-E9.2).
     entry(
         "workersSnapshot",
@@ -1436,14 +1469,16 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Diagnostics,
         objects::value_is_reference_free,
     ),
-    entry("valueIsAscii", E::Diagnostics, text::value_is_ascii),
+    entry("valueIsAscii", E::Diagnostics, text::value_is_ascii).safe(),
     entry("faultInject", E::Diagnostics, concurrency::fault_inject),
     entry("faultClear", E::Diagnostics, concurrency::fault_clear),
+    // ADR-037 B.2, G (slice WS-Y3b): a handover — its closures and the creator's bindings escape.
     entry(
         "childCreate",
         E::IndependentCreation,
         concurrency::child_create,
-    ),
+    )
+    .escape(EscapeClass::Handover),
     entry(
         "taskObservation",
         E::ProcessState,
@@ -1464,7 +1499,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "level0Mode",
         E::Diagnostics,
         crate::level0::prim_level0_mode,
-    ),
+    )
+    .safe(),
     entry(
         "level0Stats",
         E::Diagnostics,
@@ -1514,12 +1550,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "behaviorCategoryOf",
         E::ImmutableRead,
         objects::behavior_category_of,
-    ),
+    )
+    .safe(),
     entry(
         "behaviorCommentOf",
         E::ImmutableRead,
         objects::behavior_comment_of,
-    ),
+    )
+    .safe(),
     // Slice WS-K43's review: the methods whose frames hold a global binding of a name, found
     // without a copy of every method dictionary and frame (code.references, code.removeClass).
     entry(
@@ -1556,7 +1594,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "objectIsInRegion",
         E::ImmutableRead,
         objects::object_is_in_region,
-    ),
+    )
+    .safe(),
     entry(
         "exceptionEnclosingSelectors",
         E::ProcessState,
@@ -2334,7 +2373,7 @@ mod tests {
         );
         assert_eq!(
             EscapeClass::ALL.map(EscapeClass::symbol),
-            ["safe", "escapeArgs", "freeze"]
+            ["safe", "escapeArgs", "freeze", "handover"]
         );
         // The young space's sites of ADR-030 D.1 among the primitives are audited safe.
         for name in ["basicNew", "basicNewSize"] {

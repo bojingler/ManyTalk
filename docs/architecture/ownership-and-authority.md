@@ -261,5 +261,7 @@ instantiation — is compiled once per mode.
 - **The crossing's escape** (ADR-037 C.4; slice WS-Y3). The boundary engine's validations
   (`validate`, `validate_store_into`, `validate_result`, `validate_structured`) escape their root
   first under `--low-latency` (`SharedHeap::local_escape`): what crosses into another domain is
-  global before any check reads it, a reference-free root — an immediate, a completed value — in
-  O(1) (rule 0), and `objectId` escapes the object it names in the world's table.
+  global before any check reads it — an immediate or a global root in O(1), a local root by the
+  walk over its local closure (rule 0's completed value included: a completed value with
+  referents walks them, the review RV-Y3's F7) —, and `objectId` escapes the object it names in
+  the world's table.

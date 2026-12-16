@@ -106,12 +106,15 @@ const fn entry_tx(name: &'static str, effect: E, tx: TxClass, fun: PrimFn) -> Pr
 /// classes those of ADR-019 H.2 (the category's, or the exception the row names).
 pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Shared storage (§4.14; ADR-011 E)
+    // ADR-037 B.2 (slice WS-Y3b): a handover — the initial value fills cells every holder of
+    // the storage reads.
     entry_tx(
         "sharedStorageCreate",
         E::ManagedReadWrite,
         TxClass::Forbidden,
         shared::storage_create,
-    ),
+    )
+    .escape(EscapeClass::Handover),
     // Inside an attempt the cells go through TL2 (ADR-019 D.3–D.4; slice WS-T1.2): the
     // attempt's instantiations read in its view and buffer the write for its commit.
     entry("sharedAt", E::ManagedReadWrite, shared::at)
@@ -138,13 +141,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     )
     .in_attempt(shared::await_at_put_in::<InAttempt>),
     entry("sharedReadOnly", E::ManagedReadWrite, shared::read_only),
-    entry("sharedSize", E::ImmutableRead, shared::size),
-    entry("sharedMode", E::ImmutableRead, shared::mode),
+    entry("sharedSize", E::ImmutableRead, shared::size).safe(),
+    entry("sharedMode", E::ImmutableRead, shared::mode).safe(),
     entry(
         "sharedControlReference",
         E::ManagedReadWrite,
         shared::control_reference,
-    ),
+    )
+    .safe(),
     // A process's events (slice WS-K89; ADR-011 B.1, C.4 as amended): watched cells, the event
     // count and the wait for an event or a deadline, each forbidden inside a transaction.
     entry_tx(
@@ -170,13 +174,15 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         TxClass::Forbidden,
         events::event_count,
-    ),
+    )
+    .safe(),
     entry_tx(
         "processAwaitEvent",
         E::Suspension,
         TxClass::Forbidden,
         events::await_event,
-    ),
+    )
+    .safe(),
     // Transfer units (§4.17)
     entry("transferUnitDefine", E::Authority, transfer::unit_define),
     entry("transferUnitUnseal", E::Authority, transfer::unit_unseal),
@@ -189,7 +195,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         futures::future_state,
     )
     .safe(),
-    entry("futureValue", E::Suspension, futures::future_value),
+    entry("futureValue", E::Suspension, futures::future_value).safe(),
     // Slice WS-K89: a settlement that signals the watching process (forbidden in a transaction,
     // as the lifecycle observations are).
     entry_tx(
@@ -273,22 +279,27 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         failure::prim_reconstruct,
     ),
     // Actors (§13–15, §31.1; ADR-017 G)
-    entry("actorSpawn", E::IndependentCreation, actors::SPAWN),
+    // ADR-037 B.2, G (slice WS-Y3b): a handover — its spec and the spawner's bindings escape.
+    entry("actorSpawn", E::IndependentCreation, actors::SPAWN).escape(EscapeClass::Handover),
     entry("actorSend", E::IndependentCreation, actors::SEND).escape(EscapeClass::EscapeArgs),
-    entry("actorClose", E::Authority, actors::CLOSE),
+    // ADR-037 B.2 (slice WS-Y3b): a handover — the drained requests' failure description and the
+    // reports it allocates go to other processes.
+    entry("actorClose", E::Authority, actors::CLOSE).escape(EscapeClass::Handover),
     // ADR-019: a lifecycle observation of another execution (H.2).
     entry_tx(
         "actorState",
         E::ProcessState,
         TxClass::Forbidden,
         actors::STATE,
-    ),
-    entry("actorName", E::ImmutableRead, actors::NAME),
+    )
+    .safe(),
+    entry("actorName", E::ImmutableRead, actors::NAME).safe(),
     entry(
         "actorControlReference",
         E::ProcessState,
         actors::CONTROL_REFERENCE,
-    ),
+    )
+    .safe(),
     entry("actorCurrent", E::ProcessState, actors::CURRENT).safe(),
     // ADR-019: the turn's own control (H.2).
     entry_tx(
@@ -305,7 +316,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         actors::MESSAGE_RUN,
     )
     .safe(),
-    entry("actorsSnapshot", E::Diagnostics, actors::SNAPSHOT),
+    entry("actorsSnapshot", E::Diagnostics, actors::SNAPSHOT).safe(),
     // Slice WS-MV3b: §13.3's declared initialization environment, from the init turn; a turn
     // never begins inside an attempt, and its environment is no attempt's to roll back.
     entry_tx(
@@ -324,7 +335,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Structured execution (§10–12, §4.15–4.23; ADR-018 J): every row fails into its method
     // body until its stream lands (slice M4.0).
     entry("scopeRun", E::Authority, structured::SCOPE_RUN),
-    entry("scopeFork", E::Authority, structured::SCOPE_FORK),
+    // ADR-037 B.2, G (slice WS-Y3b): a handover — its blocks and the owner's bindings escape.
+    entry("scopeFork", E::Authority, structured::SCOPE_FORK).escape(EscapeClass::Handover),
     entry("scopeJoin", E::Suspension, structured::SCOPE_JOIN),
     // ADR-019: a lifecycle observation (H.2).
     entry_tx(

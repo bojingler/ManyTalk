@@ -160,7 +160,13 @@ executor, and costs nothing where it is off
   (ii)) and detaches it at its end; `Interpreter::alloc` routes by B.1 and runs the domain's local
   collection when it is due ([part 5](heap-and-collector.md#the-process-local-young-space)). The
   reference executor does the same, so its local collections fall at exact counts of a domain's
-  words and repeat run by run.
+  words and repeat run by run. Since WS-Y3b the on twin's native step (`step_native_low_latency`)
+  reads the frame's kind — a handler's search and return, an unwind's continuation, a fault's
+  completion, `allocateDuring:`'s return, a parked send reissued, the fault scope's answer and a
+  parked access re-executed run as the bytecodes do, the other kinds freeze first —, `send_at`'s
+  row class `Handover` escapes the row's closures and the process's dynamic bindings before the
+  call and allocates global while it runs, and the route takes a frame's `Context` under the
+  runtime tag local.
 - **Compiled code.** The worker that makes its JIT gives the region the heap's switch
   (`Region::set_low_latency`); `Plain` code is then compiled with C.3's predicate before every
   reference store: on arm64 (i) in four instructions (the context's `local_base`, a subtraction,

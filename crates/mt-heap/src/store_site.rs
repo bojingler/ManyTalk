@@ -114,9 +114,17 @@ impl SharedHeap {
         // test of the switch first in `ByFlag`'s.
         self.local_half::<F>(holder, value, domain);
         // ADR-033 B.8 (test build `barrier-verify`): the bypass test's recorder, the slot's word
-        // in its space.
+        // in its space. A holder in space 3 (ADR-037 A.4) is not recorded: the interval's
+        // snapshot is the active space's, so its word would mark the active space's word at the
+        // same index — hiding a bypass there — and, the stores into local objects being most of a
+        // `--low-latency` run's and its global stops few, fill the worker's log until the
+        // interval overflows (slice WS-Y5's check on 6cee240d: worker 0's log lost 238 212
+        // records past its 4 194 304, the verifier's abort). The local space's own check
+        // (`MANYTALK_LOCAL_VERIFY`) covers its objects.
         #[cfg(feature = "barrier-verify")]
-        crate::barrier_verify::record(self, body + index);
+        if !self.in_space3(holder) {
+            crate::barrier_verify::record(self, body + index);
+        }
         // The measuring build `interp-stats` (slice WS-J0A; ADR-033 B.9's input to J0): the call.
         #[cfg(feature = "interp-stats")]
         crate::interp_stats::count(crate::interp_stats::Counter::StoreSite);
