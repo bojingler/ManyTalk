@@ -689,19 +689,25 @@ tail_compact_noregion() {
 # under the reference executor and under the parallel one interpreted (`--jit off`): the
 # interpreter's on twin and the stores that test the switch. The JIT's leg is among the JIT's
 # gates below. Each run's results are paired with the reference executor's run above after the
-# tail (`tools/level0_diff.py results`): every test run, every outcome and message the oracle's.
-# Nothing is allocated locally before slice WS-Y3, so the legs show the switch's paths agree with
-# the oracle; from WS-Y3 on they run the space.
+# tail (`tools/level0_diff.py results`): every test run, every outcome and message the oracle's;
+# and each run's counts (`MANYTALK_JIT_STATS`) show the switch took effect: the quanta the
+# interpreter's on twin ran (`low_latency_quanta`), which a run without it counts at 0 (the
+# review RV-Y2's finding 4: no suite value falls in space 3, so the outcomes alone would agree
+# with the switch dropped). Nothing is allocated locally before slice WS-Y3, so the legs show the
+# switch's paths agree with the oracle; from WS-Y3 on they run the space.
 tail_low_latency_reference() {
     step "the image suite with --low-latency, the reference executor (ADR-037 F.3; D195 (2))"
-    ./target/release/manytalk test --image "$image" --low-latency \
-        --coverage -o "$check_dir/low-latency-reference.json"
+    rm -f "$check_dir/low-latency-reference.stats"
+    MANYTALK_JIT_STATS="$check_dir/low-latency-reference.stats" ./target/release/manytalk test \
+        --image "$image" --low-latency --coverage -o "$check_dir/low-latency-reference.json"
     step "done"
 }
 
 tail_low_latency_interp() {
     step "the image suite with --low-latency, the parallel executor, the interpreter (--jit off) (ADR-037 F.3; D195 (2))"
-    ./target/release/manytalk test --image "$image" --parallel --jit off --low-latency \
+    rm -f "$check_dir/low-latency-interp.stats"
+    MANYTALK_JIT_STATS="$check_dir/low-latency-interp.stats" ./target/release/manytalk test \
+        --image "$image" --parallel --jit off --low-latency \
         --coverage -o "$check_dir/low-latency-interp.json"
     step "done"
 }
@@ -832,7 +838,8 @@ tail_jit_verify() {
 }
 # ADR-037 F.3 (D195 (2); slice WS-Y2): the JIT's leg with `--low-latency` — `Plain` code compiled
 # with C.3's predicate before every reference store (on x86-64 until slice WS-Y5 every compiled
-# reference store out of line), its misses run by the interpreter's on twin; paired below.
+# reference store out of line), its misses run by the interpreter's on twin; paired below, its
+# counts showing compiled stores under the switch (`local_stores`) and the twin's quanta.
 tail_jit_low_latency() {
     step "the JIT's leg with --low-latency: the image suite, --parallel --jit on (ADR-037 F.3; D195 (2))"
     jit_suite low-latency "$jit_release" -- --parallel --low-latency
@@ -867,7 +874,9 @@ tail_failed=(${side_failed[@]+"${side_failed[@]}"})
 step "the --low-latency legs' pairing against the reference executor's run (ADR-037 F.3; tools/level0_diff.py results)"
 if ! python3 -B tools/level0_diff.py results \
     --complete-pair "$check_dir/reference.json" "$check_dir/low-latency-reference.json" \
-    --complete-pair "$check_dir/reference.json" "$check_dir/low-latency-interp.json"; then
+    --complete-pair "$check_dir/reference.json" "$check_dir/low-latency-interp.json" \
+    --jit-count "$check_dir/low-latency-reference.stats" low_latency_quanta 1 \
+    --jit-count "$check_dir/low-latency-interp.stats" low_latency_quanta 1; then
     echo "check.sh: the --low-latency legs' pairing FAILED"
     tail_failed+=(low-latency-pairing)
 fi
@@ -906,6 +915,8 @@ if [[ $jit_compiles -eq 1 && -z $jit_off ]]; then
         --jit-count "$jit_dir/verify.stats" attempt_entries 1 \
         --jit-count "$jit_dir/soak.stats" attempt_entries 1 \
         --jit-count "$jit_dir/low-latency.stats" attempt_entries 1 \
+        --jit-count "$jit_dir/low-latency.stats" local_stores 1 \
+        --jit-count "$jit_dir/low-latency.stats" low_latency_quanta 1 \
         || status=$?
     if [[ $status -ne 0 ]]; then
         echo "check.sh: the JIT's pairing FAILED"

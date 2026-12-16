@@ -451,6 +451,8 @@ struct Cx {
     /// until slice WS-Y5 brings C.3's predicate to these templates, every reference store goes
     /// out of line, to the interpreter's on twin ([`Cx::emit_ref_store`]).
     local: bool,
+    /// The reference stores compiled out of line under the switch (`Output::local_stores`).
+    local_stores: u32,
     pending: u32,
     /// The code's reserve: its deepest point plus one, which helper calls write into the context.
     reserve: u32,
@@ -685,6 +687,7 @@ impl Cx {
     fn emit_ref_store(&mut self, value: Reg, object: Reg, offset: i32, miss: Label) {
         if self.local {
             self.a.jmp(miss);
+            self.local_stores += 1;
         } else {
             self.emit_immediate_store(value, object, offset, miss);
         }
@@ -1324,6 +1327,7 @@ fn compile_with(
         stress,
         mode,
         local,
+        local_stores: 0,
         pending: 0,
         reserve: max_depth + 1,
         stubs: Vec::new(),
@@ -1672,6 +1676,7 @@ fn compile_with(
             entries,
             conts,
             max_depth,
+            local_stores: cx.local_stores,
         },
         cx.a,
     ))
@@ -1829,6 +1834,7 @@ mod tests {
             stress: false,
             mode: CodeMode::Plain,
             local: false,
+            local_stores: 0,
             pending: 0,
             reserve: 1,
             stubs: Vec::new(),

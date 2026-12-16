@@ -1930,6 +1930,7 @@ impl Interpreter {
     /// there (B.8).
     #[inline(never)]
     fn run_low_latency(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+        LOW_LATENCY_QUANTA.fetch_add(1, Ordering::Relaxed);
         if self.world.jit() {
             self.run_jit::<transactions::PlainLowLatency>(heap, process, left)
         } else {
@@ -1957,8 +1958,19 @@ impl Interpreter {
     /// generation with the shared table's, and forgets the predictor's records and the method
     /// cache's summary bytes after a reset (`Interpreter::level0_forget`): one relaxed load per
     /// quantum, with the flag on only.
+    ///
+    /// Since slice WS-Y2 (ADR-037 F.3) a session whose heap engaged the local space
+    /// (`--low-latency`) never runs here: Level 0's modes have no on twin, so the pair is refused
+    /// wherever it is wired — the command line refuses it as a usage error, and this asserts it
+    /// for any other wiring (a `World` given a Level 0 form over such a heap), one load per Level
+    /// 0 quantum.
     #[inline(never)]
     fn run_level0(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+        assert!(
+            !heap.low_latency(),
+            "Level 0 with the process-local young space engaged: its modes have no on twin \
+             (ADR-037 F.3, J.6); `--low-latency` and `--level0` exclude each other"
+        );
         if let Some(predictor) = self.level0.as_deref() {
             let generation = self.world.level0_lessons().generation();
             if predictor.generation != generation {
@@ -2546,6 +2558,18 @@ impl Roots for Interpreter {
         self.operations.clear();
         self.char_positions.clear();
     }
+}
+
+/// The quanta `Plain`'s on twin ran in this process (ADR-037 F.3; slice WS-Y2), counted in
+/// `run_low_latency` alone, which the switch's sessions reach: `MANYTALK_JIT_STATS` reports it as
+/// `low_latency_quanta`, so that a gate leg that claims `--low-latency` shows it took effect,
+/// under every executor.
+static LOW_LATENCY_QUANTA: AtomicU64 = AtomicU64::new(0);
+
+/// The quanta `Plain`'s on twin ran in this process so far (`MANYTALK_JIT_STATS`'
+/// `low_latency_quanta`).
+pub fn low_latency_quanta() -> u64 {
+    LOW_LATENCY_QUANTA.load(Ordering::Relaxed)
 }
 
 #[cfg(test)]

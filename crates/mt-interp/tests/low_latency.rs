@@ -286,3 +286,14 @@ fn compiled_stores_miss_to_the_on_twin() {
         "the compiled store missed at each probe: {misses:?}"
     );
 }
+
+/// Level 0's modes have no on twin (ADR-037 F.3): a `World` given a Level 0 form over a heap that
+/// engaged the local space refuses to run Level 0's quantum, whatever wired the pair (the command
+/// line refuses it before any session).
+#[test]
+#[should_panic(expected = "Level 0 with the process-local young space engaged")]
+fn level0_over_a_low_latency_heap_is_refused() {
+    let mut session = open(Mode::Reference { seed: 1 }, JIT_OFF, true);
+    session.interp.world.set_level0(true);
+    let _ = session.eval("3 + 4");
+}

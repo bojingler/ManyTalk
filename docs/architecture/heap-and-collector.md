@@ -25,8 +25,8 @@ marking (ADR-030A, parked by D93). Zoning by age and by provenance (ADR-033) is 
 prototypes read on a branch that never merges; only its stage C, the frozen code region, is built.
 [ADR-037](../adr/ADR-037-process-local-young-space.md), the process-local young space (D191's design
 round), was accepted by D193 and is being built under D195 (slice WS-Y2 onwards): so far its
-switch, `--low-latency`, and the store site's post-write half ([below](#semispaces-handles-and-the-store-site));
-nothing is allocated locally yet (WS-Y3).
+switch, `--low-latency`, and the store site's post-write half
+([below](#semispaces-handles-and-the-store-site)); nothing is allocated locally yet (WS-Y3).
 
 ## Semispaces, handles and the store site
 

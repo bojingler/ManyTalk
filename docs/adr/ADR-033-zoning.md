@@ -5394,7 +5394,7 @@ Seeded for the slice and never committed, `emit_ref_store` storing plainly in th
 — compiled code's stores past the recorder — was caught at once: "the interval after collection 4:
 3 oop slots changed without a record (a store bypassed the site, ADR-033 B.8)", the run aborting.
 
-## Amendment (ADR-037 C.3, F.3: B's post-write half takes the local space's predicate; slice WS-Y2, 2026-12-16)
+## Amendment (ADR-037 C.3, F.3: the local space's predicate in B; slice WS-Y2, 2026-12-16)
 
 ADR-037's amendment of B, applied by the slice that builds its first part (the administrator's
 decision D195). **Space 3 is taken**: A.2's numbering's empty fourth space, `base + 3·SPACE_STRIDE`,

@@ -462,19 +462,23 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
   `Context` materialised, `doesNotUnderstand:`'s `Message` — go through `_as::<…, M::Store>` forms
   of the barrier's and the runtime's stores. `SharedHeap::set_slot`, `set_slot_seqcst` and
   `compare_exchange_slot` themselves are `ByFlag`'s, so every other store tests the switch.
-- **Which modes have an on twin: `Plain`'s alone.** `InAttempt` needs none: with the switch on an
-  attempt's entry freezes its domain (E.5's persist + collect, H) and it allocates in its labelled
-  chunks of the global heap (B.1: local only outside an attempt), and a family's members are
-  attempts too (`Process.txn` set): no plain local object of the running domain exists while
-  `InAttempt` runs, interpreted or compiled. Level 0's three modes need none: `--low-latency` is
-  refused with either Level 0 form, a usage error, until J.6's "Level 0 with the local space" is
-  built. *What it binds*: WS-Y3 builds the freeze at an attempt's entry with the first local
-  allocation, or `InAttempt` takes a twin.
+- **Which modes have an on twin: `Plain`'s alone.** `InAttempt` needs none, by H's design, which
+  WS-Y3 builds with the first local allocation (nothing is local in this slice): with the switch
+  on an attempt's entry freezes its domain (E.5's persist + collect) and the attempt allocates in
+  its labelled chunks of the global heap (B.1: local only outside an attempt), and a family's
+  members are attempts too (`Process.txn` set), so that no plain local object of the running
+  domain exists while `InAttempt` runs, interpreted or compiled. Level 0's three modes need none:
+  `--low-latency` is refused with either Level 0 form — a usage error at the command line, and an
+  assertion in `run_level0` for any other wiring — until J.6's "Level 0 with the local space" is
+  built. *What it binds*: the four conditions under "Open for WS-Y3" in the slice's notes, or
+  `InAttempt` takes a twin.
 - **The twin and its choice.** `PlainLowLatency` (`mt_interp::transactions`) is `Plain` but for
   `Mode::Store = Engaged`; its access is the barrier's `Plain`, its compiled code `Plain`'s mode's.
   `run_for` tests the heap's switch once per dispatch, after Level 0's test and before the JIT's,
-  and runs the twin out of line (`run_low_latency`), so that its `Plain` arms keep their code;
-  `Interpreter::step` and `Interpreter::send` (the re-dispatched sends) choose the same way.
+  and runs the twin out of line (`run_low_latency`), so that its `Plain` arms keep their code.
+  Two more places choose the same way, each with one test of the switch that the off form pays
+  there, outside `step`, `exec` and `send_at`: `Interpreter::send`, the re-dispatched send of
+  `perform:` and its kin, once per such send, and `Interpreter::step`, the hosts' one-step API.
 - **The hot primitives: a test of the switch** (ADR-030 J.4's runtime form, not (a)). Their
   stores — `basicAt:put:` (with it `at:put:`), `instVarAt:put:`, `contextTempAt:put:`, the string
   builder's — are `ByFlag`'s: one load and a branch per store, paid without the switch too, outside
@@ -511,9 +515,9 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
   branch targets within them included: **no instruction added, none moved**. Of the 68 functions
   they call, 63 are main's, among them the off forms the slice gave names of their own
   (`write_slot_as::<Plain, Unengaged>`, `write_binding_as`, `rt_set_owned_slot_as`'s and the
-  trusted stores' `Unengaged` instantiations, `materialise_unengaged`, `create_block`,
-  `write_temp`: the off forms of the three are functions of their own, public, so that their
-  calling convention stays `materialise`'s — as generic instantiations local to the crate LLVM
+  trusted stores' `Unengaged` instantiations, `materialise_unengaged`, `create_block_unengaged`,
+  `write_temp_unengaged`: the off forms of the three are functions of their own, public, so that
+  their calling convention stays the old functions' — as generic instantiations local to the crate LLVM
   passed their result in `x0`, six moves fewer in `step` and four instructions more in
   `materialise`). Five differ, each named: `step_scope_exit` and `unwind`, whose own
   instructions are main's, call the runtime's trusted store in `ByFlag`'s form, which tests the
@@ -537,9 +541,13 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
   `--low-latency` under the reference executor, under the parallel one interpreted (`--jit off`)
   and, among the JIT's gates, with the JIT on, in the tail beside its other runs, each paired with
   the reference executor's run without the switch (`tools/level0_diff.py results
-  --complete-pair`; the JIT's leg also its counts). On 5d2a3fd7 the legs took 70, 75 and 39 s and
-  the tail 105 s against 96 s on main's last check (deb0ea59; its longest run, 105 s now, sets
-  it), the whole check 5 min 27 s.
+  --complete-pair`). No value of the suite falls in space 3, so the outcomes alone would agree
+  with the switch dropped (the review RV-Y2): each leg's counts (`MANYTALK_JIT_STATS`) show it took
+  effect — the quanta the on twin ran (`low_latency_quanta`, at least 1, under every executor)
+  and, in the JIT's leg, the reference stores compiled under the switch (`local_stores`, at least
+  1) beside its entries into compiled code. On 5d2a3fd7 the legs took 70, 75 and 39 s and the
+  tail 105 s against 96 s on main's last check (deb0ea59; its longest run, 105 s now, sets it),
+  the whole check 5 min 27 s.
 
 ### G. What escapes
 
@@ -986,7 +994,7 @@ wanted, J.4's hour on x86-64, which needs the x86-64 predicate first.
    with `--low-latency`, nothing measurable without it; the build as a whole weighed gain against
    cost, advised against only where its total gain falls below twice its total cost (K.6).
 
-## Implementation notes of slice WS-Y2 (the switch and the store's post-write half; D195; 2026-12-16)
+## Implementation notes of slice WS-Y2 (the switch, the store's post-write half; D195; 2026-12-16)
 
 On branch ws-y2 from m3 (main deb0ea59 with D195's record); F.3 as built has the design and the
 off form's proof, question 4 the executors. What the slice built, by crate:
@@ -1002,11 +1010,14 @@ off form's proof, question 4 the executors. What the slice built, by crate:
 - **`mt-interp`**: `Mode::Store` and `Mode::LOW_LATENCY`; `PlainLowLatency`; `run_for`'s
   `run_low_latency`, `Interpreter::step`'s and `send`'s choice; the bytecodes' stores in their
   mode's form (`exec`, `does_not_understand`, `runtime`'s `_as` forms); `materialise`,
-  `create_block` and `write_temp` with a function per form (`*_unengaged`/the old name,
-  `*_engaged`, `*_in::<F>` choosing); a return's `pc` store `Unengaged` in every mode (C.5); the
-  JIT's region given the heap's switch where a worker makes its JIT.
+  `create_block` and `write_temp` with a function per form (`*_unengaged`, `*_engaged`, the old
+  name `ByFlag`'s as every old name, `*_in::<F>` choosing); a return's `pc` store `Unengaged` in
+  every mode (C.5); the JIT's region given the heap's switch where a worker makes its JIT;
+  `run_level0`'s assertion that Level 0 never runs over a heap with the switch; the on twin's
+  quanta counted (`low_latency_quanta`, in `MANYTALK_JIT_STATS`' line).
 - **`mt-jit`**: `Region::set_low_latency`, `compile_as(…, local)`, arm64's `local_predicate`,
-  x86-64's out-of-line form, `emit_immediate_store`; the context's `local_base`.
+  x86-64's out-of-line form, `emit_immediate_store`; the context's `local_base`; the stores
+  compiled under the switch counted (`Stats::local_stores`).
 - **`manytalk`**: `--low-latency` for `run`, `test`, `serve`, `verify --fixpoint` and `mcp`, refused
   with either Level 0 form and by `build`; `RuntimeOptions::low_latency` into the heap's
   configuration.
@@ -1022,8 +1033,15 @@ primitives', references passing inline; compiled stores missing to the twin); `m
 10:54:28), the three legs paired with the oracle and the JIT's leg entering compiled code, in
 attempts too.
 
-**Open for WS-Y3**: the freeze at an attempt's entry with the first local allocation (or
-`InAttempt` takes a twin); (ii) inline with space 3's chunk table and its granule, in the on twin
+**Open for WS-Y3**: `InAttempt`'s want of a twin rests on four conditions (the review RV-Y2):
+(1) the freeze at every way into `Process.txn` — an attempt's entry, a nested `atomicNested:`
+layer's label, a retry, a family member's activation (`activate_member_entry`); (2) B.1's
+"outside an attempt" tested on the process's open attempt, so that C.6's allocations
+`outside_attempt` (`alloc.rs`) go global while an attempt runs; (3) never E.5's T-local without a
+twin; (4) a verifying build in which an `Unengaged` store with the switch on asserts that its
+value is no plain local object. Beside them C.4's Rust channels — the boundary engine's
+crossings, settlement, IDs and completion, reflection across processes —, which this slice left as
+they were; (ii) inline with space 3's chunk table and its granule, in the on twin
 and in compiled code (the context's register for the running domain beside `local_base`); the
 running domain attached where a quantum starts, the reference executor's included; the
 out-of-line path's walk; whether `set_slot_seqcst`'s stores may be `Unengaged` — a shared

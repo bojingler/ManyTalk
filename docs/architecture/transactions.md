@@ -129,7 +129,8 @@ See: ADR-019 A and its "Implementation notes (M5.0)".
 - **`mt-interp`, `mt-facilities`:** `Step::ModeSwitch`, which `run_for` absorbs by re-dispatching
   on the mode (since slice WS-Y2 every mode with a store form, `Mode::Store`, the off twins'
   `Unengaged` and `Plain`'s on twin `PlainLowLatency`'s `Engaged`: ADR-037 F.3; `InAttempt` has
-  no on twin, since an attempt allocates global and its entry freezes its domain, ADR-037 H);
+  no on twin, since under ADR-037 H's design, which WS-Y3 builds with the first local
+  allocation, an attempt allocates global and its entry freezes its domain);
   `PrimitiveEntry.tx` with ADR-019 H.2's classification and the `fun_in_attempt` slot;
   `TxHooks`, the `transactions` module and `retry_attempt`; `sharedAt` and `sharedAtPut` through
   the mode.

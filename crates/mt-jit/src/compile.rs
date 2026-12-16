@@ -198,6 +198,9 @@ pub(crate) struct Output {
     /// The send sites' continuations, by ordinal.
     pub(crate) conts: Vec<OutCont>,
     pub(crate) max_depth: u32,
+    /// The reference stores compiled under `--low-latency` (ADR-037 F.3; slice WS-Y2): each tests
+    /// C.3's predicate inline (arm64) or goes out of line (x86-64, until WS-Y5); 0 without it.
+    pub(crate) local_stores: u32,
 }
 
 /// An entry point of [`Output`]: the `pc`, the byte offsets of the entry and of the resumption
@@ -453,6 +456,8 @@ struct Cx {
     /// Whether every reference store tests ADR-037 C.3's predicate (`--low-latency`, `Plain`
     /// code alone; slice WS-Y2).
     local: bool,
+    /// The reference stores compiled with the predicate ([`Output::local_stores`]).
+    local_stores: u32,
     pending: u32,
     /// The code's reserve: its deepest point plus one, which helper calls write into the context.
     reserve: u32,
@@ -730,6 +735,7 @@ impl Cx {
     fn emit_ref_store(&mut self, value: R, object: R, offset: u32, miss: Label) {
         if self.local && !mt_heap::STORE_SITE_OBSERVED {
             self.local_predicate(value, miss);
+            self.local_stores += 1;
         }
         self.emit_immediate_store(value, object, offset, miss);
     }
@@ -1554,6 +1560,7 @@ pub(crate) fn compile_as(
         stress,
         mode,
         local,
+        local_stores: 0,
         pending: 0,
         reserve: max_depth + 1,
         stubs: Vec::new(),
@@ -1901,6 +1908,7 @@ pub(crate) fn compile_as(
         entries,
         conts,
         max_depth,
+        local_stores: cx.local_stores,
     })
 }
 
@@ -2066,6 +2074,7 @@ mod tests {
             stress: false,
             mode: CodeMode::Plain,
             local: false,
+            local_stores: 0,
             pending: 0,
             reserve: 1,
             stubs: Vec::new(),

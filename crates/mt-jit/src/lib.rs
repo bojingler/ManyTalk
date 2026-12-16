@@ -1439,6 +1439,9 @@ pub struct Stats {
     pub budget: u64,
     /// The region's growths (slice WS-K80): merged by the maximum.
     pub grows: u64,
+    /// The reference stores compiled under `--low-latency` (ADR-037 F.3; slice WS-Y2), each with
+    /// C.3's predicate (arm64) or out of line (x86-64): what shows a run's code serves the switch.
+    pub local_stores: u64,
 }
 
 impl Stats {
@@ -1468,6 +1471,7 @@ impl Stats {
         self.ic_bytes = self.ic_bytes.max(other.ic_bytes);
         self.budget = self.budget.max(other.budget);
         self.grows = self.grows.max(other.grows);
+        self.local_stores += other.local_stores;
     }
 
     /// The exits of every cause.
@@ -1481,7 +1485,7 @@ impl Stats {
             "compiled={} refused={} bytecode_bytes={} code_bytes={} compile_ns={} entries={} \
              not_entered={} interpreted={} helper_sends={} entered={} ic_fills={} mirrored={} \
              flushes={} attempt_compiled={} attempt_entries={} helper_stores={} steps={} \
-             deferred={} ic_bytes={} budget={} grows={}",
+             deferred={} ic_bytes={} budget={} grows={} local_stores={}",
             self.compiled,
             self.refused,
             self.bytecode_bytes,
@@ -1503,6 +1507,7 @@ impl Stats {
             self.ic_bytes,
             self.budget,
             self.grows,
+            self.local_stores,
         );
         for (name, n) in EXIT_NAMES.iter().zip(self.exits.iter()).skip(1) {
             s.push_str(&format!(" exit_{name}={n}"));
@@ -2036,6 +2041,7 @@ impl Jit {
         }
         self.stats.bytecode_bytes += info.bytecodes.len() as u64;
         self.stats.code_bytes += out.bytes.len() as u64;
+        self.stats.local_stores += u64::from(out.local_stores);
         self.hold(idx, record);
         Ok(())
     }

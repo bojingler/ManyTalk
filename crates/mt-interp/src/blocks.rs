@@ -206,12 +206,24 @@ impl Interpreter {
     /// one of the attempt's own, which a rollback discards, so the store needs no undo entry
     /// (ADR-019 C.3); a store into an older frame's materialised `Context` goes through
     /// `StoreOuterTemporary` or `contextTempAt:put:`, which log it. The store into a
-    /// materialised `Context` takes the off twins' form, `mt_heap::Unengaged` (ADR-037 F.3): the
-    /// bytecodes alone write temporaries, each in its mode's form
-    /// (`write_temp_in`), and this function, the off twins', keeps the
-    /// calling convention and the instructions it had before the switch (the listing's
-    /// comparison, ADR-029 H.2).
+    /// materialised `Context` takes `mt_heap::ByFlag`'s post-write half (ADR-037 F.3), as every
+    /// store under an old name does; the bytecodes store in their mode's form (`write_temp_in`).
     pub fn write_temp(
+        &self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        i: usize,
+        value: Oop,
+    ) -> Result<(), VmError> {
+        self.write_temp_as::<mt_heap::ByFlag>(heap, process, index, i, value)
+    }
+
+    /// [`write_temp`](Self::write_temp) in the off twins' form, `mt_heap::Unengaged` (ADR-037
+    /// F.3; slice WS-Y2): its own function, public as `write_temp` is, so that the off twins call
+    /// code of `write_temp`'s calling convention and instructions before the switch existed (the
+    /// listing's comparison, ADR-029 H.2).
+    pub fn write_temp_unengaged(
         &self,
         heap: &mut Heap,
         process: &mut Process,
@@ -247,11 +259,9 @@ impl Interpreter {
         value: Oop,
     ) -> Result<(), VmError> {
         match F::LOCAL {
-            mt_heap::LocalForm::Off => self.write_temp(heap, process, index, i, value),
+            mt_heap::LocalForm::Off => self.write_temp_unengaged(heap, process, index, i, value),
             mt_heap::LocalForm::On => self.write_temp_engaged(heap, process, index, i, value),
-            mt_heap::LocalForm::Flag => {
-                self.write_temp_as::<mt_heap::ByFlag>(heap, process, index, i, value)
-            }
+            mt_heap::LocalForm::Flag => self.write_temp(heap, process, index, i, value),
         }
     }
 
@@ -314,12 +324,24 @@ impl Interpreter {
     /// process's home region whatever allocation domain is selected — a closure is an object the
     /// runtime creates for the execution itself (ADR-018 C.2), so under an allocation lease it
     /// stays child-private and a store of it into fresh storage is refused (§6.8.11). Nothing is
-    /// copied. The frame's materialisation and the closure's fill take the off twins' form,
-    /// `mt_heap::Unengaged` (ADR-037 F.3): `PushClosure` alone creates closures, interpreted and
-    /// compiled, each in its mode's form (`create_block_in`), and this
-    /// function, the off twins', keeps the calling convention and the instructions it had
-    /// before the switch (the listing's comparison, ADR-029 H.2).
+    /// copied. The frame's materialisation and the closure's fill take `mt_heap::ByFlag`'s
+    /// post-write half (ADR-037 F.3), as every store under an old name does; `PushClosure`
+    /// creates in its mode's form, interpreted and compiled (`create_block_in`).
     pub fn create_block(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        literal: usize,
+    ) -> Result<Oop, VmError> {
+        self.create_block_as::<mt_heap::ByFlag>(heap, process, index, literal)
+    }
+
+    /// [`create_block`](Self::create_block) in the off twins' form, `mt_heap::Unengaged`
+    /// (ADR-037 F.3; slice WS-Y2): its own function, public as `create_block` is, so that the off
+    /// twins call code of `create_block`'s calling convention and instructions before the switch
+    /// existed (the listing's comparison, ADR-029 H.2).
+    pub fn create_block_unengaged(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -352,11 +374,9 @@ impl Interpreter {
         literal: usize,
     ) -> Result<Oop, VmError> {
         match F::LOCAL {
-            mt_heap::LocalForm::Off => self.create_block(heap, process, index, literal),
+            mt_heap::LocalForm::Off => self.create_block_unengaged(heap, process, index, literal),
             mt_heap::LocalForm::On => self.create_block_engaged(heap, process, index, literal),
-            mt_heap::LocalForm::Flag => {
-                self.create_block_as::<mt_heap::ByFlag>(heap, process, index, literal)
-            }
+            mt_heap::LocalForm::Flag => self.create_block(heap, process, index, literal),
         }
     }
 

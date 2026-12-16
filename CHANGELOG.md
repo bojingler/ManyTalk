@@ -24,7 +24,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   interpreter's off twins keep their instructions (ADR-029 H.2's listing: none added) and the JIT
   emits what it emitted before, byte for byte (a digest test over every template and 3 000
   generated methods). `scripts/check.sh` runs the image suite with the switch under the reference
-  executor, the parallel interpreter and the JIT, each paired with the reference executor's run.
+  executor, the parallel interpreter and the JIT, each paired with the reference executor's run
+  and each showing by its `MANYTALK_JIT_STATS` counts that the switch took effect
+  (`low_latency_quanta`, the JIT's `local_stores`).
 
 - **ADR-037 (Accepted, D193): a process-local young space, prototyped and measured** (slice WS-Y0,
   the administrator's decisions D191 and D193; documents only on main). ADR-030's level one

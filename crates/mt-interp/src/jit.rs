@@ -189,10 +189,13 @@ pub fn report_from_env(label: &str) {
     };
     // Since slice WS-J1c with the collections GC stress forced (`gc_stress`), so that a run that
     // claims `MANYTALK_GC_STRESS` shows it took effect.
+    // Since slice WS-Y2 with the quanta `Plain`'s on twin ran (`low_latency_quanta`; ADR-037
+    // F.3), so that a run that claims `--low-latency` shows it took effect.
     let text = format!(
-        "jit-stats: {label}: {} gc_stress={}\n",
+        "jit-stats: {label}: {} gc_stress={} low_latency_quanta={}\n",
         take_totals().line(),
-        mt_heap::gc_stress_collections()
+        mt_heap::gc_stress_collections(),
+        crate::low_latency_quanta()
     );
     let target = target.to_string_lossy();
     if target == "1" || target == "stderr" {

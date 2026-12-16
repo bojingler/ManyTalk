@@ -764,10 +764,14 @@ compiled for attempts, the entries into their code and their stores made through
 (`steps`), the lookups and compilations a full region deferred (`deferred`), the largest
 inline-cache array of one worker in bytes (`ic_bytes`), the region's size (`budget`) and its
 growths (`grows`), exits by cause and, since slice WS-J1c, the collections `MANYTALK_GC_STRESS` forced
-(`jit-stats: <the command line>: compiled=… attempt_entries=… exit_step_return=… gc_stress=…`)
-—, a reading beside the measurements (ADR-036 E.5) and what
-`scripts/check.sh`'s JIT gates read to know a run's settings took effect and, since slice
-WS-J3b3, that its attempts ran compiled (`attempt_entries`), nothing a program observes.
+(`jit-stats: <the command line>: compiled=… attempt_entries=… exit_step_return=… gc_stress=…`),
+since slice WS-Y2 the reference stores compiled under `--low-latency` (`local_stores`: each with
+the store's test inline on arm64, out of line on x86-64) and the quanta the interpreter's
+`--low-latency` twin ran, under either executor and with the JIT off too (`low_latency_quanta`;
+[the process-local young space](#the-process-local-young-space)) —, a reading beside the
+measurements (ADR-036 E.5) and what `scripts/check.sh`'s JIT gates read to know a run's settings
+took effect and, since slice WS-J3b3, that its attempts ran compiled (`attempt_entries`), nothing
+a program observes.
 **`MANYTALK_JIT_CENSUS`** (slice WS-K80, measuring only) names a file (or `1` or `stderr`) to
 which a line is appended at each decision of the full region and before each flush of its payback:
 `jit-census: event=… size=… used=… entries=… live_entries=… live_bytes=… dead_bytes=… steps=…
