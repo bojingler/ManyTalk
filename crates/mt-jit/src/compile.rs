@@ -201,8 +201,8 @@ pub(crate) struct Output {
     /// The send sites' continuations, by ordinal.
     pub(crate) conts: Vec<OutCont>,
     pub(crate) max_depth: u32,
-    /// The reference stores compiled under `--low-latency` (ADR-037 F.3; slice WS-Y2): each tests
-    /// C.3's predicate inline (arm64) or goes out of line (x86-64, until WS-Y5); 0 without it.
+    /// The reference stores compiled under `--low-latency` (ADR-037 F.3; slices WS-Y2, WS-Y5):
+    /// each tests C.3's predicate inline, on both architectures; 0 without it.
     pub(crate) local_stores: u32,
 }
 
@@ -2174,5 +2174,76 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// arm64's predicate run (slices WS-Y3, WS-Y5): `local_predicate` wrapped as
+    /// `f(value, holder, ctx) -> 1 or 0` — the value in `x0`, the holder's H0 address in `x1`, the
+    /// context in `x19` — answers `tests.rs`' C.3 model over
+    /// [`local_cases`](crate::tests::local_cases), the same stores x86-64's predicate is held to.
+    #[test]
+    fn the_local_predicate_answers_c3s_model() {
+        let mut region = mt_platform::CodeRegion::new(1 << 16).expect("a MAP_JIT region");
+        let mut cx = Cx {
+            a: Asm::new(),
+            helpers: Helpers {
+                create_block: 0,
+                send: 0,
+                store: 0,
+            },
+            exit: 0,
+            helper: 0,
+            stress: false,
+            mode: CodeMode::Plain,
+            local: true,
+            heap_span: true,
+            local_stores: 0,
+            pending: 0,
+            reserve: 1,
+            stubs: Vec::new(),
+            slow_stores: Vec::new(),
+            method_exit: Label(0),
+            fatal: Label(0),
+            labels: Vec::new(),
+            resume: Vec::new(),
+        };
+        cx.a.stp_pre(CTX, R(30), SP, -16);
+        cx.a.mov(CTX, R(2));
+        let slow = cx.a.label();
+        let out = cx.a.label();
+        cx.local_predicate(R(0), R(1), slow);
+        cx.a.movz(R(0), 1, 0);
+        cx.a.b(out);
+        cx.a.bind(slow);
+        cx.a.movz(R(0), 0, 0);
+        cx.a.bind(out);
+        cx.a.ldp_post(CTX, R(30), SP, 16);
+        cx.a.ret();
+        cx.a.finish().unwrap();
+        let bytes = cx.a.bytes();
+        region.write(0, &bytes).unwrap();
+        region.publish(bytes.len()).unwrap();
+        // SAFETY: the code just published, which follows the C calling convention (three
+        // arguments, the answer in `x0`), saves and restores `x19` and `x30`, writes only `x0`,
+        // `x2`, `x16` and `x17` besides and reads only `ctx`'s `local_base`, `spaces[3]`,
+        // `local_owner` and `running_domain`, the word `spaces[3][1]` names and the owner table's
+        // words.
+        let fun = unsafe {
+            std::mem::transmute::<usize, unsafe extern "C" fn(u64, u64, *mut Ctx) -> u64>(
+                region.base(),
+            )
+        };
+        let mut tried = 0;
+        for (tables, stores) in crate::tests::local_cases() {
+            let mut ctx = Ctx::new(0);
+            tables.lend(&mut ctx);
+            for (value, holder) in stores {
+                // SAFETY: as above; `ctx` and the tables it names live across the call.
+                let got = unsafe { fun(value, holder, &raw mut ctx) };
+                let want = u64::from(tables.model(value, holder));
+                assert_eq!(got, want, "value {value:#x}, holder {holder:#x}");
+                tried += 1;
+            }
+        }
+        assert!(tried > 1000, "{tried}");
     }
 }

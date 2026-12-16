@@ -49,6 +49,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   which overflowed it under the switch and hid the active space's words at the same index, and a log
   a quarter full ends its interval by a collection (the verifying build's).
 
+- **The young space's store test inline on x86-64** (slice WS-Y5, under D195; ADR-037 C.3,
+  F.3; ADR-036's notes of WS-Y5). With `--low-latency` the JIT's x86-64 code tests the store's
+  predicate before each reference store as arm64's does — (i) the value outside the local space in
+  four instructions, (ii) the holder in the running process's own local chunk in eleven —, where
+  until now every compiled reference store under the switch went to the interpreter's on twin.
+  Without the switch the JIT emits what it emitted before, byte for byte (the emission digest and
+  the golden listing unchanged). Tested on the Mac: per method as many predicates as arm64's, the
+  x86-64 predicate modelled instruction by instruction and arm64's run natively against one model
+  of the test over 1 386 stores, its instruction forms checked against LLVM's assembler; its
+  native run on x86-64 is the evening window's, on the administrator's Windows machine.
+
 - **`--low-latency`: the process-local young space's switch, and its store test in every
   executor** (slice WS-Y2, the first of ADR-037's build under the administrator's decision D195;
   ADR-037 C.3, F.3; `docs/cli.md`, "The process-local young space"). `run`, `test`, `serve`,

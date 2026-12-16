@@ -270,9 +270,11 @@ fn every_executor_tests_the_stores_as_the_switch_says() {
 }
 
 /// With the switch on, compiled `Plain` code tests the predicate inline and takes the miss to
-/// the interpreter's on twin at each store of the probe (ADR-037 C.3, F.3; arm64's
-/// `local_predicate`, x86-64's jump out of line until slice WS-Y5): the block's compiled store
-/// misses 200 times more than with the switch off, and the store is counted once, by the twin.
+/// the interpreter's on twin at each store of the probe (ADR-037 C.3, F.3; `local_predicate` on
+/// arm64 since slice WS-Y2, on x86-64 since WS-Y5): the probe's bits fall in space 3's stride and
+/// the holder, a context the global stop left global, is no L chunk's, so the block's compiled
+/// store misses 200 times more than with the switch off, and the store is counted once, by the
+/// twin.
 #[test]
 fn compiled_stores_miss_to_the_on_twin() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);

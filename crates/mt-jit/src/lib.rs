@@ -1439,8 +1439,8 @@ pub struct Stats {
     pub budget: u64,
     /// The region's growths (slice WS-K80): merged by the maximum.
     pub grows: u64,
-    /// The reference stores compiled under `--low-latency` (ADR-037 F.3; slice WS-Y2), each with
-    /// C.3's predicate (arm64) or out of line (x86-64): what shows a run's code serves the switch.
+    /// The reference stores compiled under `--low-latency` (ADR-037 F.3; slices WS-Y2, WS-Y5),
+    /// each with C.3's predicate inline: what shows a run's code serves the switch.
     pub local_stores: u64,
 }
 

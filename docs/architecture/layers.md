@@ -169,11 +169,13 @@ executor, and costs nothing where it is off
   runtime tag local.
 - **Compiled code.** The worker that makes its JIT gives the region the heap's switch
   (`Region::set_low_latency`); `Plain` code is then compiled with C.3's predicate before every
-  reference store: on arm64 (i) in four instructions (the context's `local_base`, a subtraction,
-  a shift, `cbnz` past the test), then (ii) — the holder within space 3's allocated words and its
+  reference store, on both architectures (`local_predicate` in `compile.rs` and
+  `compile_x64.rs`): (i) in four instructions (the context's `local_base`, a subtraction, a shift,
+  a branch past the test), then (ii) — the holder within space 3's allocated words and its
   granule's owner entry the context's `running_domain`, read from `local_owner` — and the miss
-  otherwise (WS-Y3); on x86-64, until WS-Y5, a jump to the miss in the store's place. The miss's
-  interpreter step is the on twin's, whose store takes the out-of-line path. Code of either mode
+  otherwise (arm64 since WS-Y3, x86-64 since WS-Y5, whose memory operands make (ii) eleven
+  instructions to arm64's fourteen). The miss's interpreter step is the on twin's, whose store
+  takes the out-of-line path. Code of either mode
   compiled under the switch locates space 3 too (`locate`'s span four spaces, WS-Y3). Without the
   switch both emit the code they emitted before it existed, byte for byte (`mt-jit`'s test
   `the_off_emission_is_the_emitters_before_the_switch`, a digest over every template and 3 000
@@ -282,7 +284,8 @@ See: ADR-036 C.3, B.7; WS-J2a.
   committed in the other, and a growth is charged to the system's commit charge by its size, not
   to the process's private bytes.
 - Compiled code reaches a space's words below the reservation's own bump pointer, as the views
-  do.
+  do; under `--low-latency` the predicate's (ii) compares the holder with space 3's reservation's
+  carved top, committed as it is carved (WS-Y3's Windows arm, WS-Y5's predicate).
 - The region registers its unwind data — the trampolines' frames, compiled code at the entry's
   depth from an `int3` just before it — so that Windows' stack walks pass through compiled code
   (`RtlAddFunctionTable`). The test of ADR-036's notes of WS-J2b and WS-J2c unwinds from every

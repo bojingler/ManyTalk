@@ -548,7 +548,12 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
   compiled under it tests (i) before every reference store in four arm64 instructions, its miss
   the interpreter's on twin; C.5's omission of an immediate's store kept (a return's `pc`);
   `InAttempt` code tests nothing. **x86-64**: every compiled reference store out of line under the
-  switch, until WS-Y5 brings the predicate — correct, the JIT on.
+  switch, until WS-Y5 brings the predicate — correct, the JIT on. *As built by slice WS-Y5*:
+  x86-64 tests (i) and (ii) inline as arm64 does (ADR-036's notes of slice WS-Y5: (i) in four
+  instructions, `mov`, `sub` from the context's `local_base`, `shr`, `jne` past (ii); (ii) in
+  eleven, the holder's word index below space 3's top and its granule's owner entry the context's
+  `running_domain`, both compared in memory; 78 bytes, `r9` and `r10` clobbered), the miss the
+  interpreter's on twin; the off emission's digest and the golden listing unchanged.
 - **The off form's proof.** *The listings* (ADR-029 H.2's method): release builds of main deb0ea59
   and of the branch from `git archive`s in trees of one path length, at L0 and at L1 (`-C
   metadata=placement-1`), their `objdump` listings compared instruction by instruction with the
@@ -1025,7 +1030,8 @@ wanted, J.4's hour on x86-64, which needs the x86-64 predicate first.
   place); A.2's numbering's space 3 taken (applied by slice WS-Y2: (i) inline, the out-of-line
   path's entry, the store forms).
 - **ADR-036**: B.5's `emit_ref_store` emits the predicate; B.7 unchanged (D.5) (applied by slice
-  WS-Y2: arm64's predicate, x86-64's out-of-line form until WS-Y5).
+  WS-Y2: arm64's predicate, x86-64's out-of-line form until WS-Y5; (ii) on arm64 by WS-Y3; x86-64's
+  predicate, (i) and (ii), by WS-Y5).
 - **ADR-032**: E's readings on the global words; the copy takes space 3 (E.3); E.10 on the global
   words.
 - **ADR-034**: compaction with space 3 (H).
@@ -1114,7 +1120,8 @@ its `ByFlag` test is conservative (the I1 checker can confirm it); a row whose f
 store in its mode's form is listed in `LOW_LATENCY_FUNS` (its test holds the table to the list,
 not the functions to it). **Open for WS-Y5**: x86-64's inline predicate in
 place of the out-of-line form, and the run of the x86-64 legs (the JIT's on form there has run
-only as emission on the Mac).
+only as emission on the Mac). *Built by WS-Y5* (F.3's JIT bullet; ADR-036's notes of WS-Y5); the
+x86-64 legs run in the evening window on the administrator's Windows machine.
 
 ## Implementation notes of slice WS-Y3 (the space, its domains, its collections; 2026-12-16)
 

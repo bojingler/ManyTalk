@@ -447,14 +447,13 @@ struct Cx {
     stress: bool,
     /// The mode the code is compiled for (slices WS-J3b1, WS-J3b2).
     mode: CodeMode,
-    /// Whether the code serves `--low-latency` (`Plain` code alone; ADR-037 F.3; slice WS-Y2):
-    /// until slice WS-Y5 brings C.3's predicate to these templates, every reference store goes
-    /// out of line, to the interpreter's on twin ([`Cx::emit_ref_store`]).
+    /// Whether every reference store tests ADR-037 C.3's predicate inline (`--low-latency`,
+    /// `Plain` code alone; slices WS-Y2, WS-Y5; [`Cx::local_predicate`]).
     local: bool,
     /// Code compiled under `--low-latency`, in either mode (ADR-037 A.4; slice WS-Y3): `locate`
     /// admits space 3's local objects.
     heap_span: bool,
-    /// The reference stores compiled out of line under the switch (`Output::local_stores`).
+    /// The reference stores compiled with the predicate (`Output::local_stores`).
     local_stores: u32,
     pending: u32,
     /// The code's reserve: its deepest point plus one, which helper calls write into the context.
@@ -688,19 +687,66 @@ impl Cx {
     /// `emit_ref_store` (B.5; `compile.rs`'s): the plain 64-bit store of `value` at
     /// `object + offset`, or a jump to `miss` in the builds that observe every store.
     ///
-    /// Under `--low-latency` (`Plain` code; ADR-037 F.3; slice WS-Y2) a jump to `miss` too, the
-    /// out-of-line path always: the interpreter's on twin executes the instruction and its store
-    /// tests C.3's predicate. A correct form until slice WS-Y5 brings the inline predicate to the
-    /// x86-64 templates (arm64's `local_predicate`); without the switch the emission is the one
-    /// before it existed, byte for byte (the golden listing; the test
+    /// Under `--low-latency` (`Plain` code; ADR-037 C.3, F.3; slices WS-Y2, WS-Y5) the store
+    /// site's post-write half comes first, inline: C.3's predicate
+    /// ([`local_predicate`](Self::local_predicate)), its miss the interpreter's on twin, whose
+    /// store takes the out-of-line path. Without the switch the emission is the one before it
+    /// existed, byte for byte (the golden listing; the test
     /// `the_off_emission_is_the_emitters_before_the_switch`).
     fn emit_ref_store(&mut self, value: Reg, object: Reg, offset: i32, miss: Label) {
-        if self.local {
-            self.a.jmp(miss);
+        if self.local && !mt_heap::STORE_SITE_OBSERVED {
+            self.local_predicate(value, object, miss);
             self.local_stores += 1;
-        } else {
-            self.emit_immediate_store(value, object, offset, miss);
         }
+        self.emit_immediate_store(value, object, offset, miss);
+    }
+
+    /// ADR-037 C.3's predicate before a store of `value` into the object whose H0 lies at the
+    /// address `object` (slice WS-Y5; `compile.rs`'s `local_predicate`, instruction for
+    /// instruction where the two architectures allow): **(i)** its bits minus space 3's base
+    /// (`Ctx::local_base`), shifted by `SPACE_SHIFT`, non-zero outside space 3's stride — the
+    /// store, four instructions (`shr` sets ZF from its result, so no `test` precedes `jne`);
+    /// inside it **(ii)**: the holder's H0 within space 3's words, its word index below the
+    /// allocated top (the bump pointer's word, compared in memory), and its granule's owner entry
+    /// (`Ctx::local_owner`, a word a granule) the running domain's (`Ctx::running_domain`, compared
+    /// in memory) — the store; else `slow`, where the interpreter's on twin executes the
+    /// instruction and its store takes the out-of-line path (an immediate whose bits fall in the
+    /// stride included, which that path tests first). A holder of another space lies in another
+    /// mapping, so its H0 minus space 3's words is never below the top (the subtraction wraps).
+    ///
+    /// Clobbers `r9`, `r10` and the flags, free at each of the three stores (`storeTemporary`'s
+    /// materialised frame, `storeReceiverVariable`'s barrier, `storeOuterTemporary`): the value is
+    /// in `r8`, the holder's H0 in `rcx`, the holder in `rax`, and nothing after the store or in
+    /// the miss's stub reads `r9` or `r10`. Where x86-64 differs from arm64: memory operands take
+    /// arm64's loads of space 3's base and first word into the subtractions and of the top and
+    /// the running domain into the compares, and the scaled index the owner table's `add`, so
+    /// (ii) is eleven instructions to arm64's fourteen and two registers to its three; the top is
+    /// compared in words (the index shifted first), where arm64 shifts the top into bytes.
+    /// Encoded: (i) 20 bytes, (ii) 58 (the context's fields at 32-bit displacements, the branches
+    /// `rel32`), 78 in all to arm64's 72.
+    fn local_predicate(&mut self, value: Reg, object: Reg, slow: Label) {
+        debug_assert!(![value, object].iter().any(|r| [R9, R10].contains(r)));
+        let space3 = ctx!(spaces) + imm(16 * mt_heap::LOCAL_SPACE);
+        let store = self.a.label();
+        let a = &mut self.a;
+        a.mov(R9, value);
+        a.alu_load(Alu::Sub, Size::Q, R9, m(CTX, ctx!(local_base)));
+        a.shift(Shift::Shr, R9, SPACE_SHIFT as u8);
+        a.jcc(Cond::Ne, store);
+        // (ii): the holder's word index in space 3's words, below its top.
+        a.mov(R9, object);
+        a.alu_load(Alu::Sub, Size::Q, R9, m(CTX, space3));
+        a.shift(Shift::Shr, R9, 3);
+        a.load(Size::Q, R10, m(CTX, space3 + 8));
+        a.alu_load(Alu::Cmp, Size::Q, R9, m(R10, 0));
+        a.jcc(Cond::Ae, slow);
+        // Its granule's owner entry, the running domain's.
+        a.shift(Shift::Shr, R9, mt_heap::GRANULE_SHIFT as u8);
+        a.load(Size::Q, R10, m(CTX, ctx!(local_owner)));
+        a.load(Size::Q, R10, Mem::idx(R10, R9, 3, 0));
+        a.alu_load(Alu::Cmp, Size::Q, R10, m(CTX, ctx!(running_domain)));
+        a.jcc(Cond::Ne, slow);
+        a.bind(store);
     }
 
     /// [`emit_ref_store`](Self::emit_ref_store) of a value the compiler knows to be an immediate
@@ -1280,8 +1326,9 @@ pub(crate) fn compile(
     )
 }
 
-/// [`compile`] for `--low-latency`'s `Plain` code when `local` (ADR-037 F.3; slice WS-Y2;
-/// `compile.rs`'s `compile_as`): every reference store out of line ([`Cx::emit_ref_store`]).
+/// [`compile`] for `--low-latency`'s `Plain` code when `local` (ADR-037 F.3; slices WS-Y2, WS-Y5;
+/// `compile.rs`'s `compile_as`): C.3's predicate before every reference store
+/// ([`Cx::emit_ref_store`]).
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compile_as(
@@ -1827,6 +1874,56 @@ pub(crate) fn compiled_instructions(
     (out.bytes, instructions(&a))
 }
 
+/// ADR-037 C.3's predicate as `emit_ref_store` emits it under `--low-latency` (slice WS-Y5),
+/// wrapped as `f(value, holder, ctx) -> 1 or 0` for the model tests (Microsoft's convention:
+/// `rcx`, `rdx`, `r8`): the context into `rbx` (saved around it), the value into `r8` and the
+/// holder's H0 address into `rcx`, as the three stores hold them, then [`Cx::local_predicate`]
+/// and 1 where the store would follow, 0 at its miss. Assembled into `a` (with a listing for
+/// `tests.rs`' model of the instructions, which runs on every system; bare for the run on
+/// x86-64).
+#[cfg(test)]
+pub(crate) fn predicate_probe(a: Asm) -> Asm {
+    let mut cx = Cx {
+        a,
+        helpers: Helpers {
+            create_block: 0,
+            send: 0,
+            store: 0,
+        },
+        exit: 0,
+        helper: 0,
+        stress: false,
+        mode: CodeMode::Plain,
+        local: true,
+        heap_span: true,
+        local_stores: 0,
+        pending: 0,
+        reserve: 1,
+        stubs: Vec::new(),
+        slow_stores: Vec::new(),
+        method_exit: Label(0),
+        fatal: Label(0),
+        labels: Vec::new(),
+        resume: Vec::new(),
+    };
+    cx.a.push(CTX);
+    cx.a.mov(CTX, R8);
+    cx.a.mov(R8, RCX);
+    cx.a.mov(RCX, RDX);
+    let slow = cx.a.label();
+    let out = cx.a.label();
+    cx.local_predicate(R8, RCX, slow);
+    cx.a.mov_imm(RAX, 1);
+    cx.a.jmp(out);
+    cx.a.bind(slow);
+    cx.a.alu(Alu::Xor, Size::D, RAX, RAX);
+    cx.a.bind(out);
+    cx.a.pop(CTX);
+    cx.a.ret();
+    cx.a.finish().expect("the probe's labels bound");
+    cx.a
+}
+
 #[cfg(all(test, windows, target_arch = "x86_64"))]
 mod tests {
     use super::*;
@@ -1915,5 +2012,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// x86-64's predicate run (slice WS-Y5): [`predicate_probe`] written, published and called
+    /// over `tests.rs`' [`local_cases`](crate::tests::local_cases) answers C.3's model for each
+    /// store, as its model of the instructions does on every system
+    /// (`the_x64_predicate_computes_c3s_answer`). Without B.6's serialising step, as above.
+    #[test]
+    fn the_local_predicate_answers_c3s_model() {
+        let mut region = mt_platform::CodeRegion::new(1 << 16).expect("a dual-mapped region");
+        let bytes = predicate_probe(Asm::new()).bytes();
+        region.write(0, &bytes).unwrap();
+        region.publish(bytes.len()).unwrap();
+        // SAFETY: the code just published, which follows Microsoft's x64 convention (three
+        // arguments, the answer in `rax`), saves and restores `rbx`, writes only volatile
+        // registers besides and reads only `ctx`'s `local_base`, `spaces[3]`, `local_owner` and
+        // `running_domain`, the word `spaces[3][1]` names and the owner table's words.
+        let fun = unsafe {
+            std::mem::transmute::<usize, unsafe extern "C" fn(u64, u64, *mut Ctx) -> u64>(
+                region.base(),
+            )
+        };
+        let mut tried = 0;
+        for (tables, stores) in crate::tests::local_cases() {
+            let mut ctx = Ctx::new(0);
+            tables.lend(&mut ctx);
+            for (value, holder) in stores {
+                // SAFETY: as above; `ctx` and the tables it names live across the call.
+                let got = unsafe { fun(value, holder, &raw mut ctx) };
+                let want = u64::from(tables.model(value, holder));
+                assert_eq!(got, want, "value {value:#x}, holder {holder:#x}");
+                tried += 1;
+            }
+        }
+        assert!(tried > 1000, "{tried}");
     }
 }

@@ -869,10 +869,10 @@ tail_jit_verify() {
         --gc-compact always --gc-frozen-code on --timeout 60
     step "done"
 }
-# ADR-037 F.3 (D195 (2); slice WS-Y2): the JIT's leg with `--low-latency` — `Plain` code compiled
-# with C.3's predicate before every reference store (on x86-64 until slice WS-Y5 every compiled
-# reference store out of line), its misses run by the interpreter's on twin; paired below, its
-# counts showing compiled stores under the switch (`local_stores`) and the twin's quanta.
+# ADR-037 F.3 (D195 (2); slices WS-Y2, WS-Y5): the JIT's leg with `--low-latency` — `Plain` code
+# compiled with C.3's predicate before every reference store (inline on arm64 and, since slice
+# WS-Y5, on x86-64), its misses run by the interpreter's on twin; paired below, its counts
+# showing compiled stores under the switch (`local_stores`) and the twin's quanta.
 tail_jit_low_latency() {
     step "the JIT's leg with --low-latency: the image suite, --parallel --jit on" \
         "(ADR-037 F.3; D195 (2))"
