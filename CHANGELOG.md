@@ -48,7 +48,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   from 1.65 a 1 000 requests without the switch to none, the idle trigger now counting the
   escaped words as allocated (ADR-037's notes of WS-Y3b; the timed readings are WS-Y4's). The barrier
   verifier's log no longer records stores into the local space, which overflowed it under the
-  switch and hid the active space's words at the same index.
+  switch and hid the active space's words at the same index, and a log a quarter full ends its
+  interval by a collection (the verifying build's).
 
 - **`--low-latency`: the process-local young space's switch, and its store test in every
   executor** (slice WS-Y2, the first of ADR-037's build under the administrator's decision D195;

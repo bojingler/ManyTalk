@@ -2125,6 +2125,12 @@ impl SharedHeap {
     /// that holds `total` words, else a pooled or fresh chunk, the chunk sizes doubling to the
     /// budget. Answers the range to bump through.
     fn local_refill(&self, dom: &mut Dom, total: usize) -> Result<(usize, usize), LocalRefused> {
+        // ADR-033 B.8 (the test build `barrier-verify`; slice WS-Y3b): a store log past its mark
+        // ends its interval by the global stop this refusal leads to.
+        #[cfg(feature = "barrier-verify")]
+        if self.barrier_verify_wants_stop() {
+            return Err(LocalRefused::Full);
+        }
         while dom.hole < dom.holes.len() {
             let (s, e) = dom.holes[dom.hole];
             dom.hole += 1;

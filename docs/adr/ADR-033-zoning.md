@@ -5586,4 +5586,10 @@ recorded, which could hide a bypass there, and under `--low-latency` — most st
 objects, the global stops few (267 intervals in the suite against about 2 100) — its records
 filled a worker's log past its end (WS-Y5's check on 6cee240d: the interval after collection 150
 lost 238 212 records, the verifier's abort). The local space's own check
-(`MANYTALK_LOCAL_VERIFY`, ADR-037 H) covers its objects.
+(`MANYTALK_LOCAL_VERIFY`, ADR-037 H) covers its objects. With the local space's stores out of the
+logs the intervals stayed too long for them — WS-Y3b's suite has some 190 global stops under
+the switch, its stores into global objects alone passed a log's end after collection 55 —, so a
+log a quarter full now asks its interval's end: the heap's threshold is lowered, so that the next
+chunk a mutator opens collects, and the local space's next refill refuses, which leads a global
+stop at once (a log held at most 1.6 M of its 4.2 M records in the suite since). The verifying
+build alone collects more often; no outcome changes.

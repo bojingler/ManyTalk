@@ -55,8 +55,9 @@ and a concurrent marker's half would fill and that the JIT takes (B.9). It ships
 body is behind features no shipped build enables (the census's store hook, and `barrier-verify`,
 the test in `scripts/check.sh` that no store bypasses it — the active space's stores, which its
 interval snapshot covers; a holder in space 3 is not recorded since WS-Y3b, whose stores filled
-the log of a `--low-latency` run past its end), so the shipped machine code is the same as
-without it.
+the log of a `--low-latency` run past its end, and a log a quarter full asks its interval's end —
+the threshold lowered, the local space's next refill refused into a global stop —, since under
+the switch the global stops are few), so the shipped machine code is the same as without it.
 
 **The post-write half** (ADR-037 C.3, F.3; D193, D195; WS-Y2; `mt_heap::local`). Since D195 the
 site has one shipped body: the process-local young space's escape test, which a session engages

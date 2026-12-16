@@ -1345,4 +1345,7 @@ marked the active space's word at the same index as recorded, hiding a bypass th
 filled the logs: under the switch most stores are into local objects and the global stops few
 (267 intervals against 2 100), so the largest log held 4.04 M of 4.19 M records on a passing run
 and passed its end under load. The recorder now skips a holder in space 3 (ADR-033 B.8's snapshot
-is the active space's).
+is the active space's); and since WS-Y3b's suite stops even less often (its stores into global
+objects alone passed a log's end after collection 55 in WS-Y3b's own check), a log a quarter full
+asks its interval's end — the threshold lowered and the local space's next refill refused into a
+global stop (ADR-033's note of WS-Y3b) —: the suite's largest log 1.6 M of 4.2 M records since.
