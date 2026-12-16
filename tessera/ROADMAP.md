@@ -171,9 +171,9 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   run). The record bullet of 'Checkpoints withheld' is 6d2a's (done 2026-12-16). 6d2b, two ledger
   cases of 0a that TM4 did not build: 'Leaders that do not stay' in both regimes, each term's
   waiting tail and §1.5's two examples, late waiting and the ledger's broken variants, and 'A
-  delayed anchor' but for L2512 (done 2026-12-16); still to build, the sequence of steps 1 to 12
-  under such churn, and L2512's late commit across a change of leader, which needs eligibility
-  held per entry in the simulated Raft node.
+  delayed anchor' but for L2512 (done 2026-12-16). L2512's late commit across a change of leader
+  needs eligibility held per entry in the simulated Raft node, and waits for it; the sequence of
+  steps 1 to 12 under such churn, a gate run apart from the suites, is 6z's.
 - **6e** the bound on open sessions at a home (done 2026-12-16).
 - **6f** the history format's version 7 and its checker, written apart (T27) (done with 6c and
   6d: versions 7 and 8 of the format, and the checker's rounds that read them).
@@ -187,7 +187,9 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   a gate run apart from the suites, 1.58 in them, within a test's step budget), and the journal
   made unavailable alone with every voter domain present (L2477)).
 - **6i** the outbox quota across a group's homes; **6j** §7.6's outbox cases; **6k** the runs
-  across processes; **6l** the models; **6z** the close-out and the conformance report.
+  across processes; **6l** the models; **6z** the close-out and the conformance report, with
+  the gate runs apart from the suites (§7.3's steps 1 to 12 under leaders that do not stay, in
+  both regimes; the drain test's repeat at three `T_retire`).
 
 ## TM7: the security layer
 
