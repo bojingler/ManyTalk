@@ -4870,3 +4870,27 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   (`TesseraHomeTest>>openSessionsAtTheProfilesCount`), recorded 10,000 sessions by their first uses
   and refused the next in 132 s in the image; with a count that asked `isClosedOrRetired:` of each
   record, it took 212 s. The history format's version 8 names the refusal.
+
+- **Slice 6g, the test journal and recipient** (§6.4.1 L1593 to L1619, §6.4.2 L1621 to L1631,
+  §6.4.5 L1767 to L1780, §7.6 L2649; 2026-12-16). A new package, `Tessera-Dispatch`, holds the
+  doubles of NonProduction mode as plain objects whose state is what a durable journal and
+  recipient keep. Their owner (the world in 6h, a process of its own in 6k) keeps them across the
+  homes' crashes.
+  - `TesseraTestJournal` registers a key's complete association, a JREG keyed by H of its KEY.
+    The same bytes again are idempotent; other bytes for the key are quarantined and authorize
+    nothing (R8).
+  - The journal authorizes each outbound attempt before its dispatch. For a recipient without
+    atomic idempotency it allows at most one outstanding, and leaves an unknown outcome
+    `#unresolved` until reconciliation (L1631). For an idempotent recipient it allows another
+    attempt under the same effect ID.
+  - Reconciliation is the test's part as operator: resolve, or authorize one further attempt
+    (`reconcile:resolve:`, `reconcileAuthorizingAnother:`). `acknowledge:` gives a resolution's
+    compaction evidence; there is no discard.
+  - `TesseraTestRecipient` offers `createIfAbsent:instruction:order:` and `lookup:` in its
+    idempotent mode, an order each time in its non-idempotent mode, and in a third mode the
+    defect of L2649, an ID marked seen before its order is created.
+  - Both have §6.4.5's faults: unavailable, a lost reply, an ambiguous reply.
+
+  `TesseraTestJournalTest` holds a case for each rule and the defect's counterexample. The world's
+  events that carry registration, authorization, dispatch and report, with their delays and
+  faults, come with the home's side in 6h.

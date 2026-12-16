@@ -52,6 +52,14 @@ administrator's decisions T61 to T64; ROADMAP.md).
   of another session is refused `LimitExceeded(openSessions)` before it is evaluated and records
   nothing. A recorded session is never refused for it, a caller's close is still admitted, and the
   refused request is admitted once a recorded session closes.
+- **The test journal and recipient** (slice 6g; §6.4.1, §6.4.2, §6.4.5): NonProduction mode's
+  doubles, in a new package `Tessera-Dispatch`. The journal registers a key's complete association
+  (idempotent for the same bytes, quarantined for others), authorizes each outbound attempt — at
+  most one outstanding for a recipient without idempotency, whose unknown outcome stays unresolved
+  until reconciliation —, takes the operator's reconciliation and acknowledges a resolution. The
+  recipient creates one order per effect ID (`createIfAbsent`), or one per call without
+  idempotency, or shows the defect of marking an ID seen before creating its order. Both can be
+  made unavailable, lose a reply or answer ambiguously.
 
 ## Since TM5
 

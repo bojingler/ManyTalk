@@ -1,0 +1,192 @@
+"I am the test journal of NonProduction mode (TESSERA §6.4.5 L1769; §6.4.1 L1593–L1619; TM6's slice 6g): the independent journal outside image rollback that durably registers a key's complete association before any dispatch, authorizes each outbound attempt, records what each attempt's report says, and keeps the reconciliation, in which a test takes the operator's part. My state is what a durable journal keeps; whoever owns me (a simulated world, a process of its own) keeps me across the homes' crashes and restorations, and I perform no action outside the test environment.
+
+Registration (register:): a JREG (edition 16 R8, [33, KEY, BIND, transition, H(RCPT), effects]; TesseraRecords journalRegistrationKey:binding:transition:receipt:effects:) keyed by the stable request key — H of its KEY, not placement or lineage (L1597). The same bytes again are #registered again (idempotent); other bytes for a registered key — another binding or effect set — are #quarantined, recorded apart, and authorize nothing (L1597, R8: accepted only if its bytes are the same). Each effect of a registration is then known by its effect ID, in state #registered.
+
+Authorization (authorize:): durable before dispatch (L1602's order), attempt n + 1 of an effect at a time. For a recipient with atomic idempotency (createIfAbsent, L1623) an attempt whose outcome is unknown may be followed by another under the same effect ID; for one without, at most one attempt is ever outstanding: a second while one is unreported is #refused, and an unknown outcome leaves the effect #unresolved — UnresolvedDelivery, suspending blind retry (L1631) — until reconciliation.
+
+Reports (report:attempt:outcome:evidence:): #created, #exists and #rejected are the recipient's definite answers, which resolve the effect with their evidence; #unknown — a lost reply, an ambiguous one, a crash — leaves it #retryable (idempotent recipient) or #unresolved. A report of an attempt that is not the latest is #stale.
+
+Reconciliation, the operator's part (L1615, L1776): reconcile:resolve: resolves an #unresolved effect with the operator's evidence; reconcileAuthorizingAnother: allows one further attempt. acknowledge: answers the compaction evidence for a resolved effect (L1771), H of its resolution, after which its home may compact the item; there is no discard (L1780).
+
+Faults (§6.4.5 L1773–L1776): beUnavailable refuses every call, recording nothing, until beAvailable; loseNextReply has the next call take effect and its answer lost; ambiguousNextReply has it take effect and answer #ambiguous. Every answer is a read-only Array, its first element the status."
+Class {
+	#name : #TesseraTestJournal,
+	#superclass : #IdentityObject,
+	#instVars : [ 'registrations', 'quarantined', 'effects', 'idempotentRecipient', 'fault' ],
+	#category : 'Tessera-Dispatch'
+}
+
+{ #category : #'instance creation' }
+TesseraTestJournal class >> forIdempotentRecipient: aBoolean [
+	"A journal for a recipient with atomic idempotency (true: createIfAbsent) or without it (false)."
+	^ self new setIdempotentRecipient: aBoolean
+]
+
+{ #category : #reconciliation }
+TesseraTestJournal >> acknowledge: anEffectId [
+	"The home has the effect's item Resolved: { #acknowledged. evidence }, the compaction evidence (§1.5; §6.4.5 L1771), H of the resolution, after which the item may be compacted; the same again for an effect acknowledged already. { #refused. state } for one not resolved: there is no discard (L1780)."
+	^ self reply: [ self acknowledged: anEffectId ]
+]
+
+{ #category : #private }
+TesseraTestJournal >> acknowledged: anEffectId [
+	| effect |
+	effect := effects at: anEffectId ifAbsent: [ nil ].
+	effect isNil ifTrue: [ ^ #(#refused #unknown) ].
+	(effect first = #resolved or: [ effect first = #acknowledged ]) ifFalse: [ ^ { #refused. effect first } ].
+	effects at: anEffectId put: { #acknowledged. effect at: 2. effect at: 3 } asReadOnlyCopy.
+	^ { #acknowledged. TesseraRecords digestOf: { anEffectId. (effect at: 3) first asString utf8Encoded. effect at: 2 } }
+]
+
+{ #category : #faults }
+TesseraTestJournal >> ambiguousNextReply [
+	"The next call takes effect and answers { #ambiguous } (§6.4.5: an ambiguous reply)."
+	fault := #ambiguous
+]
+
+{ #category : #private }
+TesseraTestJournal >> anotherAuthorized: anEffectId [
+	| effect |
+	effect := effects at: anEffectId ifAbsent: [ nil ].
+	effect isNil ifTrue: [ ^ #(#refused #unknown) ].
+	effect first = #unresolved ifFalse: [ ^ { #refused. effect first } ].
+	effects at: anEffectId put: { #retryable. effect at: 2. nil } asReadOnlyCopy.
+	^ { #retryable }
+]
+
+{ #category : #dispatch }
+TesseraTestJournal >> authorize: anEffectId [
+	"Authorize the next outbound attempt of a registered effect, durably, before its dispatch (§6.4.1 L1602): { #authorized. n }. Refused { #refused. state } where its state allows none: resolved, unresolved, or — for a recipient without atomic idempotency — an attempt still unreported (§6.4.2 L1631); { #unknown } for an effect no registration names."
+	^ self reply: [ self authorized: anEffectId ]
+]
+
+{ #category : #private }
+TesseraTestJournal >> authorized: anEffectId [
+	| effect state |
+	effect := effects at: anEffectId ifAbsent: [ nil ].
+	effect isNil ifTrue: [ ^ { #unknown } ].
+	state := effect first.
+	((state = #registered or: [ state = #retryable ]) or: [ state = #dispatching and: [ idempotentRecipient ] ]) ifFalse: [ ^ { #refused. state } ].
+	effects at: anEffectId put: { #dispatching. (effect at: 2) + 1. nil } asReadOnlyCopy.
+	^ { #authorized. (effect at: 2) + 1 }
+]
+
+{ #category : #faults }
+TesseraTestJournal >> beAvailable [
+	fault = #unavailable ifTrue: [ fault := nil ]
+]
+
+{ #category : #faults }
+TesseraTestJournal >> beUnavailable [
+	"Refuse every call, recording nothing, until beAvailable (§6.4.5: injected unavailability)."
+	fault := #unavailable
+]
+
+{ #category : #accessing }
+TesseraTestJournal >> lookup: anEffectId [
+	"The effect's record { state. attempts. resolution or nil }, or { #unknown }, read without a fault (the reconciliation interface's read)."
+	^ effects at: anEffectId ifAbsent: [ #(#unknown) ]
+]
+
+{ #category : #faults }
+TesseraTestJournal >> loseNextReply [
+	"The next call takes effect and its answer is lost: it answers { #lost } (§6.4.5: a lost reply)."
+	fault := #lost
+]
+
+{ #category : #accessing }
+TesseraTestJournal >> quarantined [
+	"The registrations quarantined, { keyDigest. bytes } each, in their order."
+	^ quarantined asArray asReadOnlyCopy
+]
+
+{ #category : #reconciliation }
+TesseraTestJournal >> reconcile: anEffectId resolve: someEvidence [
+	"The operator resolves an unresolved effect with its own evidence (§6.4.1 L1615; §6.4.5 L1776): { #resolved }, or { #refused. state } for an effect not unresolved."
+	^ self reply: [ self reconciled: anEffectId resolve: someEvidence ]
+]
+
+{ #category : #reconciliation }
+TesseraTestJournal >> reconcileAuthorizingAnother: anEffectId [
+	"The operator allows one further attempt of an unresolved effect (§6.4.1 L1615: reconciliation either resolves the item or authorizes one further attempt): { #retryable }, or { #refused. state } for an effect not unresolved."
+	^ self reply: [ self anotherAuthorized: anEffectId ]
+]
+
+{ #category : #private }
+TesseraTestJournal >> reconciled: anEffectId resolve: someEvidence [
+	| effect |
+	effect := effects at: anEffectId ifAbsent: [ nil ].
+	effect isNil ifTrue: [ ^ #(#refused #unknown) ].
+	effect first = #unresolved ifFalse: [ ^ { #refused. effect first } ].
+	effects at: anEffectId put: { #resolved. effect at: 2. { #reconciled. someEvidence } asReadOnlyCopy } asReadOnlyCopy.
+	^ { #resolved }
+]
+
+{ #category : #registration }
+TesseraTestJournal >> register: someBytes [
+	"Register a key's complete association, a JREG's canonical bytes (§6.4.1 L1593, L1597): { #registered. H of the bytes } the first time and for the same bytes again; { #quarantined } for other bytes under a registered key, recorded apart, authorizing nothing; { #malformed } for what is no JREG."
+	^ self reply: [ self registered: someBytes ]
+]
+
+{ #category : #private }
+TesseraTestJournal >> registered: someBytes [
+	| entry key known |
+	entry := [ TesseraTce decode: someBytes ] on: Error do: [ :e | e return: nil ].
+	(entry isArray and: [ entry size = 6 and: [ entry first = 33 ] ]) ifFalse: [ ^ { #malformed } ].
+	key := TesseraRecords digestOf: (entry at: 2).
+	known := registrations at: key ifAbsent: [ nil ].
+	known isNil ifTrue: [
+		registrations at: key put: someBytes.
+		(entry at: 6) do: [ :each | effects at: (each at: 2) put: { #registered. 0. nil } asReadOnlyCopy ].
+		^ { #registered. TesseraSha384 digestOf: someBytes } ].
+	known = someBytes ifTrue: [ ^ { #registered. TesseraSha384 digestOf: someBytes } ].
+	quarantined add: { key. someBytes } asReadOnlyCopy.
+	^ { #quarantined }
+]
+
+{ #category : #accessing }
+TesseraTestJournal >> registrationOf: aKey [
+	"The bytes registered for a request key (a KEY structure), or nil."
+	^ registrations at: (TesseraRecords digestOf: aKey) ifAbsent: [ nil ]
+]
+
+{ #category : #private }
+TesseraTestJournal >> reply: aBlock [
+	"The answer of a call that aBlock performs, under the fault set: none performed while unavailable; performed, and its answer replaced, once, under a lost or ambiguous reply."
+	| answer |
+	fault = #unavailable ifTrue: [ ^ #(#unavailable) ].
+	answer := aBlock value.
+	(fault = #lost or: [ fault = #ambiguous ]) ifTrue: [ | replaced |
+		replaced := { fault } asReadOnlyCopy.
+		fault := nil.
+		^ replaced ].
+	^ answer asReadOnlyCopy
+]
+
+{ #category : #dispatch }
+TesseraTestJournal >> report: anEffectId attempt: anInteger outcome: anOutcome evidence: someEvidence [
+	"What attempt anInteger of an effect came to: #created, #exists or #rejected — the recipient's definite answers — resolve it with someEvidence, { #resolved }; #unknown — a lost or ambiguous reply, a crash — leaves it #retryable for a recipient with atomic idempotency, #unresolved otherwise (UnresolvedDelivery, §6.4.2 L1631). { #stale } for an attempt that is not the latest, or an effect not dispatching."
+	^ self reply: [ self reported: anEffectId attempt: anInteger outcome: anOutcome evidence: someEvidence ]
+]
+
+{ #category : #private }
+TesseraTestJournal >> reported: anEffectId attempt: anInteger outcome: anOutcome evidence: someEvidence [
+	| effect next |
+	effect := effects at: anEffectId ifAbsent: [ nil ].
+	(effect notNil and: [ effect first = #dispatching and: [ (effect at: 2) = anInteger ] ]) ifFalse: [ ^ { #stale } ].
+	(#(#created #exists #rejected) includes: anOutcome) ifTrue: [
+		effects at: anEffectId put: { #resolved. anInteger. { anOutcome. someEvidence } asReadOnlyCopy } asReadOnlyCopy.
+		^ { #resolved } ].
+	next := idempotentRecipient ifTrue: [ #retryable ] ifFalse: [ #unresolved ].
+	effects at: anEffectId put: { next. anInteger. nil } asReadOnlyCopy.
+	^ { next }
+]
+
+{ #category : #initialization }
+TesseraTestJournal >> setIdempotentRecipient: aBoolean [
+	registrations := Dictionary new.
+	quarantined := OrderedCollection new.
+	effects := Dictionary new.
+	idempotentRecipient := aBoolean.
+	fault := nil
+]
