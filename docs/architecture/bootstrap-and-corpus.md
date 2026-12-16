@@ -181,6 +181,12 @@ D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A1
 - `classUpdate` regenerates the method for an added `local`, `dynamic` or `once` class variable.
 - `Heap::collect` keeps the longest pause, the live words and the roots of the last collection
   for `collections`, and a lease record names its region in `RuntimeDiagnostics leases`.
+- `localSpaceStats` (`RuntimeDiagnostics localSpace`; ADR-037, WS-Y3) answers the local space's
+  counters in `mt_heap::LocalCounters::pairs`' order; WS-Y4 appended the System view's group B —
+  the bounds in force, the words the route left global by reason, the slow collections, the
+  frames the collections' roots read, the frozen and pooled words, the stops' words — and last
+  `topRows`, the `Freeze` rows that froze the most as read-only `{ row. freezes }` records (the
+  row's name a Symbol), the earlier elements in their places.
 - `AuthorityTables` keeps a sorted index of each region's valid range registrations, so that
   §4.13.4's disjointness test costs O(log n).
 

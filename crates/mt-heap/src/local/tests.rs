@@ -602,3 +602,213 @@ fn the_check_reads_h_s_main_clause() {
     );
     heap.local_detach();
 }
+
+/// A heap with the local space engaged at the smallest budget under `--gc-compact always`, a
+/// pointers class and a global holder of 8 slots (ADR-037 H; slice WS-Y4).
+fn compacting_heap() -> (Heap, ClassIndex, Oop) {
+    let mut heap = crate::with_local_config(small_budget(), || {
+        Heap::new(HeapConfig {
+            initial_words: 1 << 18,
+            max_words: 1 << 22,
+            low_latency: true,
+            compaction: crate::Compaction::Always,
+            ..HeapConfig::default()
+        })
+    });
+    let class = define(&mut heap, Format::Pointers);
+    let w = heap.worker();
+    let holder = heap
+        .alloc(w, &mut RootSet::new(), AllocRequest::pointers(class, 8))
+        .unwrap();
+    (heap, class, holder)
+}
+
+/// ADR-037 H, ADR-034's amendment (slice WS-Y4): a compaction takes space 3 as a copy does — its
+/// reached objects, plain and escaped, evacuated to the semispace's tail in address order and
+/// slid with the rest, every reference to them (a root, a global slot, a local slot) rewritten,
+/// an ID kept, the dead ones dropped — and empties it.
+#[test]
+fn a_compaction_evacuates_space_3_and_empties_it() {
+    let _serial = serial();
+    let (mut heap, class, holder) = compacting_heap();
+    // Global garbage below the holder's survivors, so that the slide moves.
+    let w = heap.worker();
+    for _ in 0..200 {
+        heap.alloc(w, &mut RootSet::new(), AllocRequest::pointers(class, 30))
+            .unwrap();
+    }
+    let global = heap
+        .alloc(w, &mut RootSet::new(), AllocRequest::pointers(class, 1))
+        .unwrap();
+    heap.set_slot(global, 0, Oop::small_integer(41).unwrap());
+    heap.local_attach(61);
+    let plain = heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+    let inner = heap.alloc_local(AllocRequest::pointers(class, 1)).unwrap();
+    heap.set_slot_as::<Engaged>(plain, 0, inner);
+    heap.set_slot_as::<Engaged>(plain, 1, global);
+    heap.set_slot_as::<Engaged>(inner, 0, Oop::small_integer(17).unwrap());
+    let escaped = heap.alloc_local(AllocRequest::pointers(class, 1)).unwrap();
+    heap.set_slot_as::<Engaged>(escaped, 0, Oop::small_integer(23).unwrap());
+    heap.set_slot_as::<Engaged>(holder, 0, escaped);
+    let w = heap.worker();
+    let id = heap.object_id(w, escaped).unwrap();
+    for _ in 0..50 {
+        heap.alloc_local(AllocRequest::pointers(class, 8)).unwrap();
+    }
+    let before = heap.stats().compactions;
+    let mut roots = RootSet::new();
+    roots.push(holder);
+    roots.push(plain);
+    heap.collect(&mut [&mut roots]);
+    assert_eq!(
+        heap.stats().compactions,
+        before + 1,
+        "the collection compacted"
+    );
+    let (holder, plain) = (roots[0], roots[1]);
+    assert!(!heap.in_local_space(plain) && heap.contains(plain));
+    let inner = heap.slot(plain, 0);
+    assert!(!heap.in_local_space(inner));
+    assert_eq!(heap.slot(inner, 0), Oop::small_integer(17).unwrap());
+    assert_eq!(
+        heap.slot(heap.slot(plain, 1), 0),
+        Oop::small_integer(41).unwrap()
+    );
+    let escaped = heap.slot(holder, 0);
+    assert!(!heap.in_local_space(escaped));
+    assert_eq!(heap.slot(escaped, 0), Oop::small_integer(23).unwrap());
+    let w = heap.worker();
+    assert_eq!(heap.object_id(w, escaped).unwrap(), id, "the ID kept");
+    assert_eq!(heap.local_space().top(), 0, "space 3 emptied");
+    let counters = heap.local_counters();
+    assert_eq!(counters.stops, 1);
+    // The three reached objects' words: 4 + 3 + 3 (two header words each).
+    assert_eq!(counters.stop_words, 10, "{counters:?}");
+    // The domain goes on in a fresh chunk.
+    let fresh = heap.alloc_local(AllocRequest::pointers(class, 1)).unwrap();
+    assert!(heap.is_plain_local(fresh));
+    heap.local_detach();
+}
+
+/// ADR-023's weak objects and ephemerons over space 3 in a compaction (slice WS-Y4): a weak slot
+/// naming an unreached escaped object cleared, a reached one followed to its copy; an ephemeron
+/// whose key is an unreached escaped object cleared, one whose key something else reaches kept.
+#[test]
+fn a_compaction_clears_and_follows_weak_referents_and_keys_in_space_3() {
+    let _serial = serial();
+    let (mut heap, class, holder) = compacting_heap();
+    let weak_class = define(&mut heap, Format::Weak);
+    let eph_class = define(&mut heap, Format::Ephemeron);
+    let w = heap.worker();
+    let weak = heap
+        .alloc(
+            w,
+            &mut RootSet::new(),
+            AllocRequest::new(weak_class, Format::Weak, 2),
+        )
+        .unwrap();
+    let mut ephemerons = Vec::new();
+    for _ in 0..2 {
+        ephemerons.push(
+            heap.alloc(
+                w,
+                &mut RootSet::new(),
+                AllocRequest::new(eph_class, Format::Ephemeron, 2),
+            )
+            .unwrap(),
+        );
+    }
+    heap.local_attach(71);
+    let dead = heap.alloc_local(AllocRequest::pointers(class, 1)).unwrap();
+    let live = heap.alloc_local(AllocRequest::pointers(class, 1)).unwrap();
+    heap.set_slot_as::<Engaged>(live, 0, Oop::small_integer(5).unwrap());
+    let dead_key = heap.alloc_local(AllocRequest::pointers(class, 1)).unwrap();
+    let live_key = heap.alloc_local(AllocRequest::pointers(class, 1)).unwrap();
+    let value = heap.alloc_local(AllocRequest::pointers(class, 1)).unwrap();
+    heap.set_slot_as::<Engaged>(value, 0, Oop::small_integer(9).unwrap());
+    heap.set_slot(weak, 0, dead);
+    heap.set_slot(weak, 1, live);
+    heap.set_slot(ephemerons[0], 0, dead_key);
+    heap.set_slot(ephemerons[0], 1, value);
+    heap.set_slot(ephemerons[1], 0, live_key);
+    heap.set_slot(ephemerons[1], 1, value);
+    heap.set_slot_as::<Engaged>(holder, 0, live);
+    heap.set_slot_as::<Engaged>(holder, 1, live_key);
+    let mut roots = RootSet::new();
+    roots.push(holder);
+    roots.push(weak);
+    roots.push(ephemerons[0]);
+    roots.push(ephemerons[1]);
+    let before = heap.stats().compactions;
+    heap.collect(&mut [&mut roots]);
+    assert_eq!(heap.stats().compactions, before + 1);
+    let (holder, weak, cleared, kept) = (roots[0], roots[1], roots[2], roots[3]);
+    assert_eq!(heap.slot(weak, 0), heap.nil());
+    let live = heap.slot(weak, 1);
+    assert_eq!(live, heap.slot(holder, 0));
+    assert!(!heap.in_local_space(live));
+    assert_eq!(heap.slot(live, 0), Oop::small_integer(5).unwrap());
+    assert_eq!(
+        heap.slot(cleared, 0),
+        heap.nil(),
+        "the unreached key's ephemeron"
+    );
+    assert_eq!(heap.slot(cleared, 1), heap.nil());
+    assert_eq!(
+        heap.slot(kept, 0),
+        heap.slot(holder, 1),
+        "the reached key followed"
+    );
+    let value = heap.slot(kept, 1);
+    assert!(!heap.in_local_space(value));
+    assert_eq!(heap.slot(value, 0), Oop::small_integer(9).unwrap());
+    assert_eq!(heap.local_space().top(), 0);
+    heap.local_detach();
+}
+
+/// The compaction's evacuation keeps A.8's one layout at any thread count (slice WS-Y4): the
+/// tail holds space 3's reached objects in its address order, so that the heap after a
+/// compaction at four threads is the heap after one at one thread, word for word.
+#[test]
+fn a_compaction_with_space_3_lays_out_alike_at_any_thread_count() {
+    let _serial = serial();
+    let layout = |threads: u32| {
+        let mut heap = crate::with_local_config(small_budget(), || {
+            Heap::new(HeapConfig {
+                initial_words: 1 << 18,
+                max_words: 1 << 22,
+                low_latency: true,
+                compaction: crate::Compaction::Always,
+                copy_threads: threads,
+                ..HeapConfig::default()
+            })
+        });
+        let class = define(&mut heap, Format::Pointers);
+        let w = heap.worker();
+        let holder = heap
+            .alloc(w, &mut RootSet::new(), AllocRequest::pointers(class, 64))
+            .unwrap();
+        heap.local_attach(81);
+        let mut previous = holder;
+        for k in 0..64 {
+            let a = heap.alloc_local(AllocRequest::pointers(class, 3)).unwrap();
+            heap.set_slot_as::<Engaged>(a, 0, Oop::small_integer(k).unwrap());
+            if k % 3 == 0 {
+                heap.set_slot_as::<Engaged>(holder, k as usize, a);
+            } else {
+                heap.set_slot_as::<Engaged>(previous, 1, a);
+            }
+            previous = a;
+            heap.alloc_local(AllocRequest::pointers(class, 5)).unwrap();
+        }
+        let mut roots = RootSet::new();
+        roots.push(holder);
+        heap.collect(&mut [&mut roots]);
+        heap.local_detach();
+        let space = heap.active_space();
+        (0..space.top())
+            .map(|i| space.load(i))
+            .collect::<Vec<u64>>()
+    };
+    assert_eq!(layout(1), layout(4));
+}

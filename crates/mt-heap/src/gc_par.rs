@@ -725,6 +725,9 @@ mod imp {
         last_tag: u32,
         objects: u64,
         words: u64,
+        /// The words of space 3's objects it copied (ADR-037 E.3 (a); the System view's words
+        /// copied out by global stops, slice WS-Y4).
+        local_words: u64,
         discarded_cleared: u64,
         #[cfg(feature = "gc-census")]
         census_moves: Vec<(u64, u64, u64)>,
@@ -786,6 +789,7 @@ mod imp {
                 last_tag: 0,
                 objects: 0,
                 words: 0,
+                local_words: 0,
                 discarded_cleared: 0,
                 #[cfg(feature = "gc-census")]
                 census_moves: Vec::new(),
@@ -1300,6 +1304,7 @@ mod imp {
             let h0 = Header0::from_raw(raw);
             let shape = shape_of(src, i, h0);
             let n = shape.total_words();
+            lane.local_words += u64::from(is_local) * n as u64;
             let label = if self.chunk_labels.is_empty() || is_local {
                 u32::MAX
             } else {
@@ -1485,6 +1490,7 @@ mod imp {
         ) {
             let shape = shape_of(src, i, h0);
             let n = shape.total_words();
+            lane.local_words += u64::from(is_local) * n as u64;
             // ADR-037 E.3 (a): space 3's objects are never labelled (slice WS-Y3).
             let label = if is_local {
                 u32::MAX
@@ -2460,6 +2466,7 @@ mod imp {
             } = leader;
             lanes.push(lane);
             let (mut objects, mut discarded_cleared, mut live_words) = (0, 0, 0);
+            let mut local_words = 0u64;
             #[cfg(feature = "gc-census")]
             let mut census_moves = Vec::new();
             #[cfg(feature = "gc-log")]
@@ -2470,6 +2477,7 @@ mod imp {
                 objects += lane.objects;
                 discarded_cleared += lane.discarded_cleared;
                 live_words += lane.words;
+                local_words += lane.local_words;
                 #[cfg(feature = "gc-log")]
                 {
                     lane_min = lane_min.min(lane.words);
@@ -2504,6 +2512,8 @@ mod imp {
                 }
             }
             lap!(laps, census_ns);
+            // ADR-037 E.3 (a) (slice WS-Y4): the live words the stop took from space 3.
+            self.local_note_stop_words(usize::try_from(local_words).unwrap_or(usize::MAX));
             let ephemeron_roots = if roots_taken {
                 std::mem::take(&mut *lock(&job.roots))
             } else {

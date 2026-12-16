@@ -166,7 +166,20 @@ executor, and costs nothing where it is off
   parked access re-executed run as the bytecodes do, the other kinds freeze first —, `send_at`'s
   row class `Handover` escapes the row's closures and the process's dynamic bindings before the
   call and allocates global while it runs, and the route takes a frame's `Context` under the
-  runtime tag local.
+  runtime tag local. Since WS-Y4 a local collection reads the process's roots from **the stack's
+  low-water mark** (RV-Y3's hazard 7): the topmost frame whose generation stamp the domain's last
+  collection that left nothing plain reachable saw (a freeze by marking, the live bound's escape,
+  a whole freeze), and every frame above it — the frames below were not returned to since, so
+  they name nothing allocated after it (`Process::local_roots_from`, `trace_local_roots`;
+  `Heap::local_stack_mark`). `materialise` lowers the mark to an older frame it writes
+  (`Context >> sender`'s), in every form but the off twins', which have nothing there; under
+  `MANYTALK_LOCAL_VERIFY` the frames below the mark are read and a plain local object there is a
+  violation. A recursion 8 000 deep through a `Freeze` row reads four frames a level where it read
+  the whole stack at each (`young_space_stops.rs`).
+- **The command line** (WS-Y4). `--low-latency` takes every `--gc-compact` setting: the refusal of
+  `always` with the switch and the session's `never` under it (WS-Y3) are gone, a compaction
+  taking space 3 as a copy does
+  ([part 5](heap-and-collector.md#sliding-compaction)).
 - **Compiled code.** The worker that makes its JIT gives the region the heap's switch
   (`Region::set_low_latency`); `Plain` code is then compiled with C.3's predicate before every
   reference store, on both architectures (`local_predicate` in `compile.rs` and

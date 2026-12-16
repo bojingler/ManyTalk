@@ -184,7 +184,28 @@ impl Interpreter {
         // that the process's trace keeps nothing alive through them (the module documentation).
         process.stack[base..base + num_temps].fill(self.nil);
         process.frames[index].context = ctx;
+        // ADR-037 D.2's roots (slice WS-Y4): a frame below the top written — `Context >> sender`'s
+        // older frame — lowers the stack's mark to it, so that the domain's next collection reads
+        // it. The off twins' form has nothing here; the other forms test it out of line.
+        match F::LOCAL {
+            mt_heap::LocalForm::Off => {}
+            mt_heap::LocalForm::On | mt_heap::LocalForm::Flag => {
+                if index + 1 < process.frames.len() {
+                    Self::local_frame_below_top(heap, index);
+                }
+            }
+        }
         Ok(ctx)
+    }
+
+    /// [`materialise_as`](Self::materialise_as)'s note of a frame written below the top (slice
+    /// WS-Y4): the attached domain's stack mark lowered to it, under the switch alone.
+    #[cold]
+    #[inline(never)]
+    fn local_frame_below_top(heap: &Heap, index: usize) {
+        if heap.low_latency() {
+            heap.local_frame_written(index);
+        }
     }
 
     /// Reads a temporary of frame `index` from the stack or its context.

@@ -1291,12 +1291,8 @@ impl SharedHeap {
     /// and under `auto` copies where B.2's test passes
     /// ([`copy_fits`](Self::copy_fits)).
     pub(crate) fn method_for(&self, cause: Cause, threads: usize) -> Method {
-        // ADR-037 H (slice WS-Y3): under `--low-latency` every collection copies, the copy taking
-        // space 3 (E.3 (a)); compaction with space 3 is WS-Y4's, and `manytalk` refuses
-        // `--gc-compact always` with the switch.
-        if self.low_latency() {
-            return Method::Copy;
-        }
+        // ADR-037 H (slice WS-Y4): under `--low-latency` too — a compaction marks space 3 and
+        // evacuates it to the semispace's tail (`crate::compact`), as a copy takes it (E.3 (a)).
         match cause {
             Cause::Save | Cause::CountUp(_) => Method::Copy,
             Cause::Compacting if self.compaction() == Compaction::Never => Method::Copy,
@@ -1386,14 +1382,26 @@ impl SharedHeap {
         let lane =
             crate::gc_par::lane_chunk_words(serial, threads, self.live.load(Ordering::Acquire));
         let labels = lock(&self.chunks).label_count();
+        // ADR-037 E.3 (a), H (slice WS-Y4): under `--low-latency` the copy takes space 3 too —
+        // its carved words copied with the semispace's, its pages held through the copy.
+        let local = if self.low_latency() {
+            self.local_space().top()
+        } else {
+            0
+        };
         let worst = carved
+            .saturating_add(local)
             .saturating_add(threads.saturating_mul(lane))
             .saturating_add(labels.saturating_mul(serial));
         let side = side_table_words(&self.config, state.side_touched);
         // ADR-033 stage C (G.2): the frozen region's words count once against the ceiling —
         // since slice WS-FC3 the region as it stands, or as a re-form would leave it (H.9).
         let ceiling = ceiling.saturating_sub(region_words);
-        active.saturating_add(idle.max(worst)).saturating_add(side) <= ceiling
+        active
+            .saturating_add(local)
+            .saturating_add(idle.max(worst))
+            .saturating_add(side)
+            <= ceiling
     }
 
     /// Commits the idle semispace ahead of a copy by `threads` threads, up to the bound the copy
@@ -1781,10 +1789,6 @@ impl SharedHeap {
         let previous = self.compaction();
         if setting == previous {
             return Ok(previous);
-        }
-        // ADR-037 H (slice WS-Y3): no compaction with space 3 yet (WS-Y4's).
-        if self.low_latency() && setting != Compaction::Never {
-            return Err(SettingRefused::LowLatency);
         }
         let live = self.live.load(Ordering::Acquire);
         let capacity = self.capacity_words();

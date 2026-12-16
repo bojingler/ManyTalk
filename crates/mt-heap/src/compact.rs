@@ -1388,6 +1388,8 @@ impl Compactor {
 enum Work {
     /// A claimed object to scan, by its first word.
     Object(usize),
+    /// A marked object of space 3 to scan, by its first word (ADR-037 H; slice WS-Y4).
+    Local(usize),
     /// The slots `start..end` of a scanned pointer object, to visit.
     Slots(usize, usize),
     /// The chunks `from..to` of the collection's table, walked for claimed, unscanned objects.
@@ -1599,12 +1601,78 @@ struct Run {
     steps: Mutex<Vec<(usize, usize, usize)>>,
 }
 
+/// **Space 3 in a compaction** (ADR-037 H; ADR-034's amendment of slice WS-Y4): under
+/// `--low-latency` the mark marks space 3's objects where they lie, in a bitmap of its own (a bit a
+/// word, an object's first word's, made for the compaction), and scans them as any object; after the mark, the
+/// weak pass and the ephemerons' fixpoint, the leader evacuates them, in address order, to the
+/// tail carved above the semispace's top — each copy's words marked, its old header a forwarding
+/// one —, so that the summary and the slide take them as the semispace's last objects and every
+/// reference into space 3 maps through its forwarding header to new(copy). One layout at any
+/// thread count (A.8) holds: the tail's order is space 3's address order.
+struct LocalPart<'a> {
+    /// Space 3, one view for the stop.
+    view: View<'a>,
+    /// Its carved words.
+    top: usize,
+    /// The compaction's bitmap over them: a bit a word, an object's first word's.
+    marks: Box<[AtomicU64]>,
+    /// The tail's first word in the semispace: the semispace's top when the collection started.
+    tail: usize,
+}
+
+impl LocalPart<'_> {
+    /// Whether `w`'s bits lie in space 3's stride.
+    #[inline(always)]
+    fn covers(&self, w: Oop) -> bool {
+        w.raw().wrapping_sub(self.view.base) < crate::space::SPACE_STRIDE
+    }
+
+    /// Word index of `w`, a reference into space 3 below its top.
+    #[inline]
+    fn index(&self, w: Oop) -> usize {
+        let j = ((w.raw() - self.view.base) >> 3) as usize;
+        assert!(
+            j < self.top,
+            "{w:?} lies above space 3's carved words (ADR-037 H)"
+        );
+        j
+    }
+
+    #[inline]
+    fn marked(&self, j: usize) -> bool {
+        self.marks[j / 64].load(Ordering::Relaxed) >> (j % 64) & 1 == 1
+    }
+
+    /// Sets object `j`'s bit; `true` when this call set it.
+    #[inline]
+    fn claim(&self, j: usize) -> bool {
+        let bit = 1u64 << (j % 64);
+        self.marks[j / 64].fetch_or(bit, Ordering::AcqRel) & bit == 0
+    }
+
+    /// The copy of the evacuated object `w` (its forwarding header's address).
+    #[inline]
+    fn forwarded(&self, w: Oop) -> Oop {
+        let j = self.index(w);
+        match Header0::from_raw(self.view.load(j)).forwarding_address() {
+            Some(a) if a != 0 => Oop::from_raw(a),
+            _ => panic!(
+                "ADR-037 H: a reference {w:?} into space 3 to an object the compaction did not \
+                 evacuate"
+            ),
+        }
+    }
+}
+
 /// One compaction, shared by its threads.
 pub(crate) struct Job<'a> {
     /// The active semispace, one view for the whole stop (A.9).
     space: View<'a>,
-    /// Its carved words when the collection started.
+    /// Its carved words when the collection started — under `--low-latency` with space 3's
+    /// carved words as the tail above them ([`LocalPart`]).
     top: usize,
+    /// Space 3 under `--low-latency` ([`LocalPart`]); `None` otherwise.
+    local: Option<LocalPart<'a>>,
     /// The side tables, one borrow for the whole stop (A.9; slice WS-RC3).
     side: Side<'a>,
     /// The chunk table when the collection started, for the rescan's walk.
@@ -1676,9 +1744,19 @@ impl<'a> Job<'a> {
         if !w.is_reference() {
             return false;
         }
-        // ADR-033 stage C (G.3): the frozen region is neither marked nor traced.
-        if crate::space::in_region_range(self.space.base, w.raw()) {
-            return false;
+        // Outside the semispace's stride: the frozen region (ADR-033 stage C, G.3), neither marked
+        // nor traced, or space 3 under `--low-latency` (ADR-037 H; slice WS-Y4), marked in place;
+        // anything else fails the index's assertion, as before.
+        if w.raw().wrapping_sub(self.space.base) >= crate::space::SPACE_STRIDE {
+            if crate::space::in_region_range(self.space.base, w.raw()) {
+                return false;
+            }
+            if let Some(local) = &self.local
+                && local.covers(w)
+            {
+                self.visit_local(lane, local, w);
+                return false;
+            }
         }
         let i = self.space.index(w);
         if self.side.marked(i) {
@@ -1726,6 +1804,52 @@ impl<'a> Job<'a> {
             lane.work.push(Work::Object(i));
         } else {
             self.overflowed.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// A reference into space 3 (ADR-037 H; slice WS-Y4): its object's bit claimed in space 3's
+    /// mark bitmap and the object pushed for its scan — always, past the stack's bound too, so
+    /// that no rescan walks space 3, which is parsable only by its domains' records (its holes,
+    /// its abandoned tails).
+    #[cold]
+    #[inline(never)]
+    fn visit_local(&self, lane: &mut Lane, local: &LocalPart<'_>, w: Oop) {
+        let j = local.index(w);
+        if local.claim(j) {
+            lane.work.push(Work::Local(j));
+        }
+    }
+
+    /// Scans space 3's object at `j` (ADR-037 H; slice WS-Y4): counted and noted as a semispace
+    /// object's scan is — it becomes one of the tail's live objects —, its slots visited, a slot
+    /// into a discarded chunk cleared to `nil` (§28.4). No weak object or ephemeron is local (B.3),
+    /// and none passes the size cut (8 KiB), so its slots are visited at once.
+    fn scan_local(&self, lane: &mut Lane, j: usize) {
+        let local = self
+            .local
+            .as_ref()
+            .expect("space 3's work only with space 3");
+        let shape = local
+            .view
+            .shape_at(j)
+            .expect("space 3's marked objects have valid headers");
+        let n = shape.total_words();
+        lane.objects += 1;
+        lane.words += n as u64;
+        lane.note((local.view.load(j + 1) >> 32) as u32, self.census_span);
+        match shape.format {
+            Format::Pointers | Format::CompiledCode => {
+                for s in j + shape.body_offset..j + n {
+                    if self.visit(lane, Oop::from_raw(local.view.load(s))) {
+                        local.view.store(s, self.nil.raw());
+                        lane.discarded_cleared += 1;
+                    }
+                }
+            }
+            Format::Weak | Format::Ephemeron => {
+                panic!("ADR-037 B.3: a weak object or an ephemeron at word {j} of space 3")
+            }
+            Format::Bytes | Format::Words => {}
         }
     }
 
@@ -2407,13 +2531,22 @@ impl<'a> Job<'a> {
     /// Rewrites each reference slot of `start..end` to new(target), from the tables alone.
     fn rewrite_range(&self, start: usize, end: usize) {
         for s in start..end {
-            let w = Oop::from_raw(self.space.load(s));
+            let mut w = Oop::from_raw(self.space.load(s));
             if !w.is_reference() {
                 continue;
             }
-            // ADR-033 stage C: a reference into the frozen region stays as it is.
-            if crate::space::in_region_range(self.space.base, w.raw()) {
-                continue;
+            if w.raw().wrapping_sub(self.space.base) >= crate::space::SPACE_STRIDE {
+                // ADR-033 stage C: a reference into the frozen region stays as it is.
+                if crate::space::in_region_range(self.space.base, w.raw()) {
+                    continue;
+                }
+                // ADR-037 H (slice WS-Y4): a reference into space 3 maps through its object's
+                // copy in the tail.
+                if let Some(local) = &self.local
+                    && local.covers(w)
+                {
+                    w = local.forwarded(w);
+                }
             }
             let j = self.space.index(w);
             debug_assert!(
@@ -2431,15 +2564,25 @@ impl<'a> Job<'a> {
     /// [`rewrite_range`](Self::rewrite_range) over words of a shadow's buffer (D132).
     fn rewrite_words(&self, words: &[AtomicU64]) {
         for word in words {
-            let w = Oop::from_raw(word.load(Ordering::Relaxed));
+            let mut w = Oop::from_raw(word.load(Ordering::Relaxed));
             if !w.is_reference() {
                 continue;
             }
-            // ADR-033 stage C: a reference into the frozen region stays as it is, in a shadow's
-            // buffer as in place (slice WS-FC4: its gate's compacting comparison at 4 threads and
-            // more found the address test missing here, where only a helper's shadow slides).
-            if crate::space::in_region_range(self.space.base, w.raw()) {
-                continue;
+            if w.raw().wrapping_sub(self.space.base) >= crate::space::SPACE_STRIDE {
+                // ADR-033 stage C: a reference into the frozen region stays as it is, in a
+                // shadow's buffer as in place (slice WS-FC4: its gate's compacting comparison at
+                // 4 threads and more found the address test missing here, where only a helper's
+                // shadow slides).
+                if crate::space::in_region_range(self.space.base, w.raw()) {
+                    continue;
+                }
+                // ADR-037 H (slice WS-Y4): space 3's references through their copies, as in
+                // place.
+                if let Some(local) = &self.local
+                    && local.covers(w)
+                {
+                    w = local.forwarded(w);
+                }
             }
             let j = self.space.index(w);
             debug_assert!(
@@ -2462,6 +2605,7 @@ impl<'a> Job<'a> {
     fn process(&self, lane: &mut Lane, work: Work) {
         match work {
             Work::Object(i) => self.scan(lane, i),
+            Work::Local(j) => self.scan_local(lane, j),
             Work::Slots(b, e) => self.slots(lane, b, e),
             Work::Rescan(from, to) => self.rescan(lane, from, to),
             Work::Count(k) => self.count(k),
@@ -2782,16 +2926,27 @@ fn visit_roots(
 /// What a compaction does to one root it is handed in its rewrite visit (A.5): a discarded chunk's
 /// object becomes `new_nil` (counted), an oop of the semispace new(oop) — its bit asserted in every
 /// build (A.3's guard) —, anything else stays.
-struct Mapping<'a> {
+struct Mapping<'a, 'l> {
     space: View<'a>,
     side: Side<'a>,
+    /// Space 3 under `--low-latency` (ADR-037 H; slice WS-Y4): a root into it maps through its
+    /// object's copy in the tail.
+    local: Option<&'l LocalPart<'a>>,
     new_nil: Oop,
     discarded: u64,
 }
 
-impl Mapping<'_> {
-    fn map(&mut self, o: Oop) -> Oop {
-        if !o.is_reference() || !self.space.covers(o.raw()) {
+impl Mapping<'_, '_> {
+    fn map(&mut self, mut o: Oop) -> Oop {
+        if !o.is_reference() {
+            return o;
+        }
+        if let Some(local) = self.local
+            && local.covers(o)
+        {
+            o = local.forwarded(o);
+        }
+        if !self.space.covers(o.raw()) {
             return o;
         }
         let i = self.space.index(o);
@@ -2823,6 +2978,12 @@ struct Leader<'j, 'a> {
     symbols_dropped: u64,
     weak_cleared: u64,
     rescans: u64,
+    /// The ephemerons and ephemeron roots whose key is a space 3 object not marked yet, by its
+    /// word (ADR-037 H; slice WS-Y4): released by the leader between marking phases once the key
+    /// is marked, cleared or left unreached at the fixpoint's end.
+    local_pending: Vec<(usize, Waiter)>,
+    /// Space 3's words the evacuation copied into the tail (ADR-037 H; slice WS-Y4).
+    evacuated: usize,
     /// What the plan answered (A.4, D132; B.4's record, the tests).
     plan: PlanReadings,
     /// Slice WS-RC5's what-ifs (measuring build `gc-log`; [`what_if`]).
@@ -2833,6 +2994,37 @@ struct Leader<'j, 'a> {
 impl Leader<'_, '_> {
     /// A marking phase, then a rescan after each one that overflowed, until none does (A.2).
     fn mark(&mut self) {
+        loop {
+            self.mark_phases();
+            if !self.release_local() {
+                return;
+            }
+        }
+    }
+
+    /// The waiters on space 3 keys marked since they waited released into the leader's lane
+    /// (ADR-037 H; slice WS-Y4): `true` when one was, for another marking phase.
+    fn release_local(&mut self) -> bool {
+        let Some(local) = &self.job.local else {
+            return false;
+        };
+        let mut released = false;
+        let mut k = 0;
+        while k < self.local_pending.len() {
+            let (j, waiter) = self.local_pending[k];
+            if local.marked(j) {
+                self.local_pending.swap_remove(k);
+                self.job.release(&mut self.lane, waiter);
+                released = true;
+            } else {
+                k += 1;
+            }
+        }
+        released
+    }
+
+    /// A marking phase and its rescans (A.2).
+    fn mark_phases(&mut self) {
         let job = self.job;
         job.lead_phase(&mut self.lane, &mut self.weak);
         while job.overflowed.swap(false, Ordering::AcqRel) {
@@ -2906,6 +3098,19 @@ impl Leader<'_, '_> {
         if crate::space::in_region_range(job.space.base, key.raw()) {
             return KeyState::Reached;
         }
+        // ADR-037 H (slice WS-Y4): a key in space 3 is reached when marked or a value; otherwise
+        // the caller holds its waiter in `local_pending` ([`Leader::local_key`]).
+        if let Some(local) = &job.local
+            && local.covers(key)
+        {
+            let j = local.index(key);
+            let h0 = Header0::from_raw(local.view.load(j));
+            return if local.marked(j) || h0.branch() == Branch::Value {
+                KeyState::Reached
+            } else {
+                KeyState::Pending(usize::MAX)
+            };
+        }
         let ki = job.space.index(key);
         if job.side.marked(ki) {
             return KeyState::Reached;
@@ -2921,6 +3126,15 @@ impl Leader<'_, '_> {
 
     fn defer(&mut self, ki: usize, waiter: Waiter) {
         lock(&self.job.deferred).defer(self.job.space, None, ki, waiter);
+        self.ephemerons_deferred += 1;
+    }
+
+    /// Defers `waiter` on `key`, an unmarked identity object of space 3 (ADR-037 H; slice WS-Y4):
+    /// held by the leader, never threaded through the key's header (space 3's objects are
+    /// evacuated with their headers as they are).
+    fn defer_local(&mut self, key: Oop, waiter: Waiter) {
+        let local = self.job.local.as_ref().expect("a space 3 key with space 3");
+        self.local_pending.push((local.index(key), waiter));
         self.ephemerons_deferred += 1;
     }
 
@@ -2949,6 +3163,7 @@ impl Leader<'_, '_> {
         match self.key_state(key) {
             KeyState::Reached => self.visit_slots(at),
             KeyState::Discarded => self.clear_ephemeron(at),
+            KeyState::Pending(usize::MAX) => self.defer_local(key, Waiter::Heap(at)),
             KeyState::Pending(ki) => self.defer(ki, Waiter::Heap(at)),
         }
     }
@@ -2962,6 +3177,7 @@ impl Leader<'_, '_> {
             match self.key_state(key) {
                 KeyState::Reached => self.job.reach_root(&mut self.lane, k),
                 KeyState::Discarded => {}
+                KeyState::Pending(usize::MAX) => self.defer_local(key, Waiter::Root(k as u32)),
                 KeyState::Pending(ki) => self.defer(ki, Waiter::Root(k as u32)),
             }
         }
@@ -3013,6 +3229,19 @@ impl Leader<'_, '_> {
                             if crate::space::in_region_range(job.space.base, w.raw()) {
                                 continue;
                             }
+                            // ADR-037 H (slice WS-Y4): an unmarked value in space 3 is kept here
+                            // as one in the semispace is.
+                            if let Some(local) = &job.local
+                                && local.covers(w)
+                            {
+                                let j = local.index(w);
+                                let h0 = Header0::from_raw(local.view.load(j));
+                                if !local.marked(j) && h0.branch() == Branch::Value {
+                                    self.weak_values += 1;
+                                    job.visit(&mut self.lane, w);
+                                }
+                                continue;
+                            }
                             // A referent marked already, or in a discarded chunk, is the weak
                             // pass's; an unmarked value is kept here.
                             let i = job.space.index(w);
@@ -3038,6 +3267,12 @@ impl Leader<'_, '_> {
     /// are cleared; the roots still deferred stay unreached.
     fn finish_ephemerons(&mut self) {
         let job = self.job;
+        // ADR-037 H (slice WS-Y4): the waiters on space 3 keys still unmarked.
+        for (_, waiter) in std::mem::take(&mut self.local_pending) {
+            if let Waiter::Heap(at) = waiter {
+                self.clear_ephemeron(at);
+            }
+        }
         let left = {
             let mut deferred = lock(&job.deferred);
             if deferred.is_empty() {
@@ -3108,12 +3343,74 @@ impl Leader<'_, '_> {
                 if w.is_reference() && crate::space::in_region_range(job.space.base, w.raw()) {
                     continue;
                 }
+                // ADR-037 H (slice WS-Y4): a referent in space 3 by its own bitmap; a marked one
+                // maps through its copy at the slide.
+                if let Some(local) = &job.local
+                    && w.is_reference()
+                    && local.covers(w)
+                {
+                    if !local.marked(local.index(w)) {
+                        job.space.store(s, job.nil.raw());
+                        self.weak_cleared += 1;
+                    }
+                    continue;
+                }
                 if w.is_reference() && !job.side.marked(job.space.index(w)) {
                     job.space.store(s, job.nil.raw());
                     self.weak_cleared += 1;
                 }
             }
         }
+    }
+
+    /// **The evacuation** (ADR-037 H; ADR-034's amendment of slice WS-Y4), after the mark, the
+    /// weak pass and the ephemerons' fixpoint, before the summary, on the leader: space 3's marked
+    /// objects, in address order, copied to the tail above the semispace's top — each copy's
+    /// words marked as a scan marks them and its end recorded for every region whose start lies
+    /// inside it (A.2's first objects) —, each old header made a forwarding one to its copy, which
+    /// every later reference into space 3 maps through. Answers the tail's end: the semispace's
+    /// top when the collection started without the switch.
+    fn evacuate(&mut self) -> usize {
+        let job = self.job;
+        let Some(local) = &job.local else {
+            return job.top;
+        };
+        let side = job.side;
+        let mut dest = local.tail;
+        for (k, word) in local.marks.iter().enumerate() {
+            let mut bits = word.load(Ordering::Relaxed);
+            while bits != 0 {
+                let j = k * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let n = local
+                    .view
+                    .shape_at(j)
+                    .expect("space 3's marked objects have valid headers")
+                    .total_words();
+                let end = dest + n;
+                assert!(
+                    end <= job.top,
+                    "ADR-037 H: space 3's marked words pass the tail carved for them"
+                );
+                for w in 0..n {
+                    job.space.store(dest + w, local.view.load(j + w));
+                }
+                side.claim(dest);
+                side.claim(dest + 1);
+                side.set_range(dest + 2, end);
+                let mut r = dest / REGION_WORDS + 1;
+                while r * REGION_WORDS < end {
+                    side.regions[r].start.store(end, Ordering::Relaxed);
+                    r += 1;
+                }
+                local
+                    .view
+                    .store(j, Header0::forwarding(job.space.address(dest).raw()).raw());
+                dest = end;
+            }
+        }
+        self.evacuated = dest - local.tail;
+        dest
     }
 
     /// The marked objects' first words, in address order (the check before the slide).
@@ -3748,7 +4045,17 @@ impl SharedHeap {
     ) -> bool {
         let started = Instant::now();
         let active = &self.spaces[self.active.load(Ordering::Acquire)];
-        let top = active.top();
+        let carved = active.top();
+        // ADR-037 H (slice WS-Y4): under `--low-latency` a tail of space 3's carved words above
+        // the semispace's top, where the evacuation copies space 3's marked objects (A.3 as built:
+        // the two carves stay within the allocation bound together, so the tail fits the
+        // reservation); the compaction runs over both.
+        let tail = if self.low_latency() {
+            self.local_space().top()
+        } else {
+            0
+        };
+        let top = carved + tail;
         // The side tables (A.3, C.4): made at the first compaction over the semispace's
         // reservation's share — on Windows' reservation arm a reservation of their own (slice
         // WS-RC3) —, a refusal leaving the collection to the copy.
@@ -3787,7 +4094,17 @@ impl SharedHeap {
         // what this call committed of them with the rest, so that no page stays committed that
         // the rule's marks, reset in the refused round's pause, no longer count (WS-RC2's review
         // n2) — and the collection copies (C.4; `collect_world`).
-        if !side.take_up(top + 1) {
+        // ADR-037 H (slice WS-Y4): the tail carved off the semispace (committed first on Windows'
+        // reservation arm), a refusal leaving the collection to the copy as the tables' does.
+        let refused = !side.take_up(top + 1)
+            || (tail > 0
+                && active
+                    .acquire(tail, usize::MAX)
+                    .inspect(|&start| {
+                        assert_eq!(start, carved, "the tail lies on the semispace's top");
+                    })
+                    .is_none());
+        if refused {
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
             {
                 // SAFETY: inside the pause, the work between rounds cancelled and joined before
@@ -3807,7 +4124,7 @@ impl SharedHeap {
         crate::gc_census::collection_begins();
         let free_side = or_abort("leader", || {
             self.compact(
-                active, top, side, roots, lent, cause, threads, request, started,
+                active, top, carved, side, roots, lent, cause, threads, request, started,
             )
         });
         drop(held);
@@ -3838,6 +4155,7 @@ impl SharedHeap {
         &self,
         active: &Space,
         top: usize,
+        carved: usize,
         tables: &SideTables,
         roots: &mut [&mut dyn Roots],
         lent: &[&WorkerSlot],
@@ -3922,9 +4240,23 @@ impl SharedHeap {
         let cap = CAP.with(std::cell::Cell::get);
         #[cfg(not(test))]
         let cap = SHADOW_CAP;
+        // ADR-037 H (slice WS-Y4): space 3, viewed once, under `--low-latency` alone; its tail
+        // `carved..top`.
+        let local = self.low_latency().then(|| {
+            let view = self.local_space().view();
+            LocalPart {
+                view,
+                top: top - carved,
+                marks: (0..(top - carved).div_ceil(64))
+                    .map(|_| AtomicU64::new(0))
+                    .collect(),
+                tail: carved,
+            }
+        });
         let job = Job {
             space,
             top,
+            local,
             side,
             chunks: &from_chunks,
             nil: self.nil(),
@@ -3983,6 +4315,8 @@ impl SharedHeap {
             symbols_dropped: 0,
             weak_cleared: 0,
             rescans: 0,
+            local_pending: Vec::new(),
+            evacuated: 0,
             plan: PlanReadings::default(),
             #[cfg(feature = "gc-log")]
             what_if: None,
@@ -4058,15 +4392,22 @@ impl SharedHeap {
                 leader.settle_symbols(table);
             }
             leader.process_weak();
+            // ADR-037 H (slice WS-Y4): space 3's marked objects to the tail.
+            let tail_end = leader.evacuate();
             // ADR-034 A.2, E.4 (the test builds): the check before the slide.
             #[cfg(any(test, feature = "heap-verify"))]
             let marked = leader.marked_objects();
             #[cfg(any(test, feature = "heap-verify"))]
-            if let Err(fault) =
-                crate::verify::verify_marked(space, top, marked.iter().copied(), &|i| {
-                    side.marked(i)
-                })
-            {
+            if let Err(fault) = crate::verify::verify_marked(
+                space,
+                top,
+                marked.iter().copied(),
+                &|i| side.marked(i),
+                &|o| match &job.local {
+                    Some(local) if local.covers(o) => local.forwarded(o),
+                    _ => o,
+                },
+            ) {
                 panic!("heap-verify (ADR-034 A.2, E.4) before the slide: {fault}");
             }
             #[cfg(feature = "gc-log")]
@@ -4109,6 +4450,7 @@ impl SharedHeap {
             let mut mapping = Mapping {
                 space,
                 side,
+                local: job.local.as_ref(),
                 new_nil,
                 discarded: 0,
             };
@@ -4156,6 +4498,21 @@ impl SharedHeap {
                     new_ids.insert(oop, id);
                     continue;
                 }
+                // ADR-037 H (slice WS-Y4): an object of space 3 by its copy if it was evacuated
+                // (marked); a dead one's ID goes with it.
+                let oop = match &job.local {
+                    Some(local) if local.covers(oop) => {
+                        let j = local.index(oop);
+                        if Header0::from_raw(local.view.load(j))
+                            .forwarding_address()
+                            .is_none()
+                        {
+                            continue;
+                        }
+                        local.forwarded(oop)
+                    }
+                    _ => oop,
+                };
                 let i = space.index(oop);
                 if side.marked(i) {
                     if drop_id {
@@ -4168,7 +4525,19 @@ impl SharedHeap {
             // The chunk table rebuilt (A.6, A.7): [new(start), new(top)), empty ones dropped,
             // neighbours of one label merged.
             let mut chunks: Vec<Chunk> = Vec::new();
-            for c in from_chunks.iter().filter(|c| !c.discarded) {
+            // ADR-037 H (slice WS-Y4): the tail, space 3's evacuated objects, after the chunks.
+            let tail_chunk = (tail_end > carved).then_some(Chunk {
+                start: carved,
+                end: tail_end,
+                top: tail_end,
+                attempt: None,
+                discarded: false,
+            });
+            for c in from_chunks
+                .iter()
+                .filter(|c| !c.discarded)
+                .chain(tail_chunk.iter())
+            {
                 let (start, end) = (side.new_index(c.start), side.new_index(c.top));
                 if end == start {
                     continue;
@@ -4255,6 +4624,7 @@ impl SharedHeap {
             weak_cleared,
             rescans,
             plan,
+            evacuated,
             #[cfg(feature = "gc-log")]
             what_if,
             ..
@@ -4337,6 +4707,10 @@ impl SharedHeap {
         lock(&self.chunks).replace(chunks);
         *lock(&self.ids) = new_ids;
         *lock(&self.spare_ids) = old_ids;
+        // ADR-037 E.3 (a), H (slice WS-Y4): the compaction took the local spaces, as a copy does;
+        // space 3 is emptied, the words it evacuated counted.
+        self.local_note_stop_words(evacuated);
+        self.local_after_stop();
         // ADR-023 D.4: the holders of ephemeron roots learn their pairs' fates.
         std::mem::take(&mut *lock(&job.roots)).settle();
         let censused = census.is_taken();

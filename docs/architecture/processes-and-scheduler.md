@@ -204,6 +204,13 @@ interfaces of milestone M2; this document does not restate it:
   message and its arguments, the ledger's records (a scope's, a spawn's), a new process's roots
   and its `Init` behaviour, a settled `Done` or `Unhandled` value. `RuntimeDiagnostics
   collectLocalGarbage` collects the sender's domain alone (`concurrency::collect_local_garbage`).
+  A local collection reads the process's roots from the stack's low-water mark (WS-Y4;
+  `Process::local_roots_from`, `trace_local_roots`, `trace_below`): the frames from the topmost
+  one the domain's last collection that left nothing plain reachable saw — found by the frames'
+  generation stamps, which every push takes afresh — and the value stack from the lowest receiver
+  slot among them, the rest as `Roots::trace` hands it ([part 1](layers.md#under---low-latency)).
+  `RuntimeDiagnostics processes`' records gain `localWords` and `localFreezes` (WS-Y4): the
+  domain's chunk words and freezes as its last slow path published them, `nil` without the switch.
 
 ### Outcomes, cancellation and escrow
 

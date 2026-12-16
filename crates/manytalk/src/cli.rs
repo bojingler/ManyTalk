@@ -175,11 +175,12 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
                             the Symbols and the completed values (ADR-033 G.1; the same commands
                             and `mcp`; not `build`); default MANYTALK_GC_FROZEN_CODE, else on
   --low-latency             engage the process-local young space, off by default (ADR-037; the
-                            same commands and `mcp`; not `build`): every reference store tests
-                            whether it publishes a process's local object — under either
-                            executor, interpreted and compiled; without it the stores are as
-                            before; in this release it engages that test alone, and nothing is
-                            allocated locally yet; not with --level0 (either form)
+                            same commands and `mcp`; not `build`): each process allocates its
+                            short-lived objects locally and collects them without stopping the
+                            others, every reference store testing whether it publishes one —
+                            under every executor, interpreted and compiled; every collection of
+                            the heap, a copy or a compaction, takes the local spaces; without it
+                            the stores are as before; not with --level0 (either form)
   --jit <on|off>            run bytecodes as compiled code between sends (ADR-036; the same
                             commands and `mcp`): on by default under the parallel executor
                             (--parallel or --workers), off the opt-out; the reference executor,
@@ -959,7 +960,6 @@ fn parse_runtime_flag(
         "--low-latency" => {
             runtime.low_latency = true;
             refuse_low_latency_with_level0(runtime)?;
-            refuse_low_latency_with_compaction(runtime)?;
         }
         // ADR-037 A.2 (the administrator's decision D193 (1); slice WS-Y3): the local space's
         // budget, spelled as the collector's switches; `MANYTALK_GC_LOCAL_BUDGET` when it is
@@ -1015,7 +1015,6 @@ fn parse_runtime_flag(
                 i,
                 "--gc-compact",
             )?)?);
-            refuse_low_latency_with_compaction(runtime)?;
         }
         // ADR-033 stage C, H.3 (slice WS-FC1): whether the load forms the frozen code region,
         // handed to the image's load (`RuntimeOptions::heap_config`); `MANYTALK_GC_FROZEN_CODE`
@@ -1068,20 +1067,6 @@ fn refuse_low_latency_with_level0(runtime: &RuntimeOptions) -> Result<(), String
         return Err(
             "`--low-latency` and `--level0` exclude each other: Level 0 with the process-local \
              young space is not built (ADR-037 F.3, J.6)"
-                .to_string(),
-        );
-    }
-    Ok(())
-}
-
-/// `--low-latency` with `--gc-compact always`, in either order, is a usage error (ADR-037 H; slice
-/// WS-Y3): under the switch every collection copies, taking space 3, until compaction with the
-/// local space is built (WS-Y4).
-fn refuse_low_latency_with_compaction(runtime: &RuntimeOptions) -> Result<(), String> {
-    if runtime.low_latency && runtime.gc_compact == Some(mt_heap::Compaction::Always) {
-        return Err(
-            "`--low-latency` and `--gc-compact always` exclude each other: under the switch every \
-             collection copies, taking the process-local young space (ADR-037 E.3 (a), H)"
                 .to_string(),
         );
     }

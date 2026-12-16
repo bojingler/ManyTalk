@@ -123,15 +123,25 @@ whole past it in escaped words); chunk words past the footprint bound (8 budgets
 whole, counted apart; a freeze by marking — an attempt's entry, an unaudited primitive, a native
 step — escapes every survivor in place unless nothing was allocated locally since the last.
 
-**Global stops.** Every global stop copies (no compaction or re-form under the switch: WS-Y4's), its
-copy treating space 3 as one more from-space whose objects are never labelled, and then empties the
-space, its tables and the pool (`SharedHeap::local_after_stop`); a domain finds its record stale by
-the stops' count. The idle trigger's reading (ADR-032 E.10) counts the words the local space debited
-from the threshold since the last stop as allocated (WS-Y3b), so a quiet gap collects the escapes
-before they bring the threshold into a request. `SharedHeap::local_counters` answers the counters
-(local collections and their time, escapes, freezes by cause, chunks, stops), `RuntimeDiagnostics
-localSpace` reads them, and `RuntimeDiagnostics collectLocalGarbage` runs the sender's local
-collection (D193 (3)).
+**Global stops.** Every global stop takes space 3 and then empties the space, its tables and the
+pool (`SharedHeap::local_after_stop`); a domain finds its record stale by the stops' count. A copy
+treats space 3 as one more from-space whose objects are never labelled; since WS-Y4 a compaction
+marks space 3 in place and evacuates it to the semispace's tail
+([below](#sliding-compaction)), and a re-form's mark traces space 3, the copy that follows taking it
+([the re-form](#the-re-form)), so that every `--gc-compact` setting and the ceiling's `auto` hold
+under the switch. B.2's test counts space 3's carved words in the copy's need. The idle trigger's
+reading (ADR-032 E.10) counts the words the local space debited from the threshold since the last
+stop as allocated (WS-Y3b), so a quiet gap collects the escapes before they bring the threshold
+into a request. `SharedHeap::local_counters` answers the counters (local collections and their
+time, escapes, freezes by cause, chunks, stops), `RuntimeDiagnostics localSpace` reads them, and
+`RuntimeDiagnostics collectLocalGarbage` runs the sender's local collection (D193 (3)). Since WS-Y4
+(the System view's group B; counts only, on slow paths only, nothing without the switch) also what
+is in force (the live and footprint bounds, the size cut), the words the route left global by
+reason (`Heap::local_note_global`), the local collections over 1 ms, the frames their roots read,
+the frozen words awaiting the next stop, the free pool's words, the live words the stops took from
+space 3 (a copy's lanes and a compaction's evacuation count them), the `Freeze` rows that froze the
+most by name (`Heap::local_note_freeze`), and per live domain its chunk words and freezes, published
+at its refills, collections and freezes for the Processes view (`local_process_counts`).
 
 **The interpreter's side** (`mt_interp::local_route`). `Interpreter::alloc` routes under the switch
 (one test of it; the mode's paths allocate through `alloc_as::<Mode::Store>`, the off twins' and the
@@ -248,6 +258,21 @@ The survivors lie from the base in address order with no gap, the layout oracle'
 count, and the collections fall where the copy's fall. The side tables, 2.2 % of the semispace, are
 made at the first compaction. An image's save copies.
 
+**With space 3** (`--low-latency`; ADR-037 H, ADR-034's amendment of WS-Y4). The compaction carves
+a tail of space 3's carved words above the semispace's top before its mark (A.3 keeps the two
+carves within the allocation bound together, so the tail fits the reservation; a refused carve
+leaves the collection to the copy, as refused side tables do). The mark marks space 3's objects
+where they lie, in a bitmap of its own (a bit a word), and scans them as any object, pushing them
+past the stack's bound so that no rescan walks space 3; an ephemeron whose key is an unmarked
+local object waits in a list the leader releases between marking phases, and the weak pass reads
+a local referent's bit. After the weak pass the leader **evacuates** the marked objects, in space
+3's address order, to the tail — each copy's words marked, its end recorded for the regions it
+spans, its old header a forwarding one —, so that the summary, the plan and the slide take them as
+the semispace's last objects; the slide's rewrite, the roots' second visit, the ephemeron roots
+and the `IdTable`'s rekey map a reference into space 3 through its forwarding header to new(copy).
+The tail's order is space 3's, so the layout stays one at any thread count. The layout oracle is
+not taken under the switch.
+
 **Shadow slides** bound the chains of those waits (ADR-034 A.4 as amended; D132; WS-RC6):
 
 - **The plan**, one sweep, makes a region whose chain would pass 256 regions a shadow where its
@@ -352,7 +377,9 @@ removed at an install since — covers the copy's shortfall in B.2's test (G.7, 
 1. **a full mark** from the roots at the collection's threads (the leader and the helpers that take
    the seats of the heap's job slot), the region traced and the outward list no root, every object
    that holds oops traced strongly but the symbol table's array, so that the mark is a superset of
-   what the copy reaches;
+   what the copy reaches — under `--low-latency` space 3's objects too, in a bitmap of their own,
+   so that a region object only a local object names is reached (WS-Y4; the copy that follows
+   takes space 3 and maps its references into the region as any other's);
 2. **the fold-in's selection**: G.1's rule run from the methods the class table's method
    dictionaries hold over the marked semispace (never a binding, an object of a tag above 1 or an
    open attempt's), what fits the reservation;

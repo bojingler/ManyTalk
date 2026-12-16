@@ -231,10 +231,9 @@ pub use local::{
     BOUND_BUDGETS, ByFlag, DEFAULT_BUDGET_WORDS, DOMAINS_RESERVED, DomainId, Engaged,
     FOOTPRINT_BUDGETS, FreezeCause, GRANULE_SHIFT, GRANULE_WORDS, LINE_WORDS, LOCAL_SPACE,
     LocalCollection, LocalConfig, LocalCounters, LocalForm, LocalRefused, LocalRoots,
-    MAX_LOCAL_WORDS, MIN_BUDGET_WORDS, OWNER_DOMAIN, OWNER_FROZEN, OWNER_LX, POISON, StoreForm,
-    Unengaged, local_slow_paths, note_freeze as local_note_freeze,
-    note_global as local_note_global, note_native as local_note_native,
-    report_from_env as local_report_from_env, with_local_config,
+    MAX_LOCAL_WORDS, MIN_BUDGET_WORDS, OWNER_DOMAIN, OWNER_FROZEN, OWNER_LX, POISON,
+    SLOW_COLLECTION_NS, StackMark, StoreForm, TOP_ROWS, Unengaged, local_slow_paths,
+    note_native as local_note_native, report_from_env as local_report_from_env, with_local_config,
 };
 pub use roots::{
     RecordDifference, RootRecord, TEST_BUILD, VisitRecords, VisitsDiffer, check_visits,
@@ -3108,9 +3107,6 @@ pub enum SettingRefused {
         /// What `never` holds.
         holds_words: usize,
     },
-    /// A compaction under `--low-latency` (ADR-037 H; slice WS-Y3): every collection copies,
-    /// taking space 3, until compaction with space 3 is built (WS-Y4).
-    LowLatency,
 }
 
 impl std::fmt::Display for SettingRefused {
@@ -3128,10 +3124,6 @@ impl std::fmt::Display for SettingRefused {
             ),
             SettingRefused::SerialOracle => f.write_str(
                 "this heap copies by the serial copy, the collector's oracle (--gc-threads 0)",
-            ),
-            SettingRefused::LowLatency => f.write_str(
-                "under --low-latency every collection copies, taking the process-local young \
-                 space (ADR-037 E.3 (a), H): the setting stays never",
             ),
             SettingRefused::Switched => f.write_str(
                 "auto has switched: the heap compacts until a full collection returns to the copy \

@@ -835,9 +835,13 @@ impl SharedHeap {
         // Step 2: ADR-034 A.2's check before the slide.
         let objects = marker.objects(top);
         let bits = &marker.bits;
-        if let Err(fault) =
-            crate::verify::verify_marked(space, top, objects.iter().copied(), &|i| bits.get(i))
-        {
+        if let Err(fault) = crate::verify::verify_marked(
+            space,
+            top,
+            objects.iter().copied(),
+            &|i| bits.get(i),
+            &|o| o,
+        ) {
             panic!("heap-verify (ADR-034 A.2, E.4) before the slide: {fault}");
         }
         // Step 3, the summary (A.3).

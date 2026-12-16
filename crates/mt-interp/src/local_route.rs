@@ -117,7 +117,7 @@ impl Interpreter {
             return self.step_native::<On>(heap, process, index, kind);
         }
         if heap.local_attached() == Some(process.pid) && !heap.local_quiet() {
-            mt_heap::local_note_freeze(native_kind_name(&kind));
+            heap.local_note_freeze(native_kind_name(&kind), false);
         }
         self.local_freeze_for(heap, process, mt_heap::FreezeCause::Native);
         let step = self.step_native::<On>(heap, process, index, kind);
@@ -217,12 +217,12 @@ impl Interpreter {
                         {
                             return Ok(oop);
                         }
-                        mt_heap::local_note_global(8, &request);
+                        heap.local_note_global(8, &request);
                     }
-                    Err(LocalRefused::Global) => mt_heap::local_note_global(7, &request),
+                    Err(LocalRefused::Global) => heap.local_note_global(7, &request),
                 }
             }
-            Err(reason) => mt_heap::local_note_global(reason, &request),
+            Err(reason) => heap.local_note_global(reason, &request),
         }
         self.alloc_unengaged(heap, process, request)
     }
@@ -298,15 +298,40 @@ impl Interpreter {
         process: &mut Process,
         escape: Option<FreezeCause>,
     ) -> LocalCollection {
+        // The stack's low-water mark (RV-Y3's hazard 7; slice WS-Y4): the frames below the
+        // topmost one that existed at the domain's last collection that left nothing plain
+        // reachable were not written since, so the roots are read from it up — a deep recursion
+        // through a `Freeze` row reads a few frames a freeze, not the whole stack.
+        let mark = heap.local_stack_mark();
+        let (frame, stack) = if heap.local_attached() == Some(process.pid) {
+            process.local_roots_from(mark.generation, mark.frame)
+        } else {
+            (0, 0)
+        };
         if heap.local_config().verify {
             self.local_check_holders(heap, process.pid, "a local collection");
+            // The frames and slots the mark skips name no plain local object of the domain.
+            let mut found = Vec::new();
+            process.trace_below(frame, stack, &mut |o: &mut Oop| {
+                if heap.is_attached_plain_local(*o) {
+                    found.push(*o);
+                }
+            });
+            for o in found {
+                heap.local_violation(&format!(
+                    "below the stack's mark (frame {frame}, slot {stack}) of process {} lies \
+                     the plain local object {o:?}",
+                    process.pid
+                ));
+            }
         }
+        let frames_read = process.frames.len() - frame;
         let scratch = &self.scratch;
         let pinned = &self.pinned;
         let parked = &mut self.parked;
-        heap.local_collect(
+        let collected = heap.local_collect(
             &mut |visit: &mut dyn FnMut(Oop)| {
-                process.trace(Visit::Read, &mut |o: &mut Oop| visit(*o));
+                process.trace_local_roots(frame, stack, &mut |o: &mut Oop| visit(*o));
                 scratch.iter().for_each(|&o| visit(o));
                 pinned.iter().for_each(|&o| visit(o));
                 parked
@@ -314,7 +339,15 @@ impl Interpreter {
                     .for_each(|p| p.trace(Visit::Read, &mut |o: &mut Oop| visit(*o)));
             },
             escape,
-        )
+        );
+        if collected.collected {
+            heap.local_note_frames(frames_read);
+        }
+        // Nothing plain is reachable from the process any more: its frames now are the mark's.
+        if collected.escaped || collected.froze {
+            heap.local_set_stack_mark(process.generation());
+        }
+        collected
     }
 
     /// The primitive row `entry`'s audit column in the on twin (B.2; WS-Y1's column): `Safe`,
@@ -355,7 +388,7 @@ impl Interpreter {
             }
             crate::primitives::EscapeClass::Freeze => {
                 if heap.local_attached() == Some(process.pid) && !heap.local_quiet() {
-                    mt_heap::local_note_freeze(entry.name);
+                    heap.local_note_freeze(entry.name, true);
                 }
                 self.local_freeze_for(heap, process, FreezeCause::Primitive)
             }
@@ -390,7 +423,7 @@ impl Interpreter {
         }
         if heap.local_attached() == Some(process.pid) {
             if !heap.local_quiet() {
-                mt_heap::local_note_freeze("attemptEntry");
+                heap.local_note_freeze("attemptEntry", false);
                 self.local_collect(heap, process, Some(FreezeCause::Attempt));
             }
             return;
@@ -398,7 +431,7 @@ impl Interpreter {
         let other = heap.local_attached();
         heap.local_attach(process.pid);
         if !heap.local_quiet() {
-            mt_heap::local_note_freeze("attemptEntry");
+            heap.local_note_freeze("attemptEntry", false);
             self.local_collect(heap, process, Some(FreezeCause::Attempt));
         }
         heap.local_detach();

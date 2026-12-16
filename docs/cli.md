@@ -194,9 +194,8 @@ A's amendment of 2026-11-19; until then they were accepted and changed nothing).
   never speculates, ADR-022 A.1, I; the build forms no frozen region, ADR-033 G.1, G.5); after the
   command every one is an unknown option of it (`inspect` takes its path alone).
 - **`--low-latency` with `--level0`** (either form), in either order, is refused ("`--low-latency`
-  and `--level0` exclude each other: …"; ADR-037 F.3, J.6), and so is **`--low-latency` with
-  `--gc-compact always`** ("… exclude each other: under the switch every collection copies …";
-  ADR-037 H; slice WS-Y3).
+  and `--level0` exclude each other: …"; ADR-037 F.3, J.6). It takes every `--gc-compact` setting
+  since slice WS-Y4 (WS-Y3 refused `always` with it; ADR-037 H).
 - **`--seeds` and `--timeout`** are `test`'s alone: given to `run`, `serve` or
   `verify --fixpoint`, before the command or after it, either is refused ("`--seeds` is not a run
   option: it applies to `test` alone").
@@ -238,7 +237,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-compact WHEN` | `auto`, `never` or `always` | `auto` | `MANYTALK_GC_COMPACT` | all four | use | Which full collections compact the heap in place instead of copying it; changeable while the session runs ([at run time](#compaction)) | [ADR-034 B.1, B.3](adr/ADR-034-sliding-compaction.md); D116 |
 | `--gc-idle SETTING` | `off`, `on` or `<T ms>:<quarter\|half\|grown10[@ms][+…]>:<fits ms>[:once][:<backstop s>]` | `on` (`500:half+grown10@10:100:180`) under `serve` and `mcp`, `off` under `run`, `test` and `verify --fixpoint` | `MANYTALK_GC_IDLE` | all four and `mcp` | use | The idle trigger: one collection of the heap once the image has been quiet for T, worthwhile and fitting, once a quiet gap, and the memory backstop ([the idle trigger](#the-idle-trigger)) | [ADR-032 E.10](adr/ADR-032-parallel-copying.md); D189 |
 | `--gc-frozen-code on\|off` | `on` or `off` | `on` (since slice WS-FC4; D136) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)) | [ADR-033 G, H](adr/ADR-033-zoning.md); D133, D135, D136 |
-| `--low-latency` | — | off | — | all four and `mcp` | use, an experiment | Engages the process-local young space under every executor, interpreted and compiled: each process allocates its short-lived objects in a local space of its own and collects them without stopping the others; every collection of the heap copies ([the process-local young space](#the-process-local-young-space)); not with `--level0` (either form) nor `--gc-compact always` | [ADR-037](adr/ADR-037-process-local-young-space.md); D193, D195 |
+| `--low-latency` | — | off | — | all four and `mcp` | use, an experiment | Engages the process-local young space under every executor, interpreted and compiled: each process allocates its short-lived objects in a local space of its own and collects them without stopping the others; every collection of the heap takes the local spaces, a copy or a compaction alike ([the process-local young space](#the-process-local-young-space)); not with `--level0` (either form) | [ADR-037](adr/ADR-037-process-local-young-space.md); D193, D195 |
 | `--gc-local-budget SIZE` | a multiple of `32K` from `32K` to `1024M`, with K or M | `1M` | `MANYTALK_GC_LOCAL_BUDGET` | all four and `mcp` | use | The words a process allocates locally between two of its local collections, under `--low-latency` alone ([the process-local young space](#the-process-local-young-space)) | [ADR-037 A.2](adr/ADR-037-process-local-young-space.md); D193 (1) |
 | `--jit on\|off` | `on` or `off` | `on` under the parallel executor (since slice WS-J5a, the candidate of J5's go/no-go; D164 (2)); the reference executor, every command's default, never compiles | `MANYTALK_JIT` | all four and `mcp`, `on` under the parallel executor alone | use | Whether the session runs bytecodes as compiled code between sends, arm64 on macOS and x86-64 on Windows, inside a transaction's attempt too ([the JIT](#the-jit)); `off` the opt-out; beside `--level0` (either form) accepted, and nothing compiled | [ADR-036](adr/ADR-036-jit.md); D164, D167 |
 | `--jit-code-limit <size>` | a size with `K`, `M` or `G` (powers of 1024), from `16K` to `1024G` (on Windows `4095M`) | `1G` | `MANYTALK_JIT_CODE_LIMIT` | all four and `mcp`, with the JIT on | use | The size the JIT's code region grows up to from its first 64 MiB, below `1G` lowering the default and above it raising it; at the limit a full region waits for its payback alone ([the JIT](#the-jit)); beside `MANYTALK_JIT_CODE_BUDGET` the region keeps the budget's fixed size | [ADR-036](adr/ADR-036-jit.md) A.4; D185 |
@@ -590,12 +589,13 @@ local space is not built (J.6).
   only that process waiting; a process whose survivors pass four budgets, or whose chunks pass
   eight after a collection (fragmentation), freezes its local objects global in place. Every
   collection of the heap — the threshold's, a request's, the idle trigger's, an image's save —
-  copies, taking every local object it reaches with it and emptying space 3; compaction and the
-  frozen region's re-form are not taken under the switch (`--gc-compact always` is refused,
-  `RuntimeDiagnostics compactionSetting:` answers its refusal and `collectCodeGarbage` collects
-  without re-forming). `RuntimeDiagnostics collectLocalGarbage` runs the sender's local
-  collection on request, and `RuntimeDiagnostics localSpace` answers the counters. The answers are
-  the same with the switch and without it.
+  takes every local object it reaches and empties space 3: a copy copies them with the semispace,
+  and since slice WS-Y4 a compaction (`--gc-compact always`, the ceiling's `auto`, a requested
+  one) moves them to the compacted semispace's end and a re-form (`collectCodeGarbage`, the
+  ceiling's) reads them, as without the switch (ADR-037 H). `RuntimeDiagnostics
+  collectLocalGarbage` runs the sender's local collection on request, and `RuntimeDiagnostics
+  localSpace` answers the counters, which the browser's System view shows (slice WS-Y4). The
+  answers are the same with the switch and without it.
 - **How**: the interpreter runs `Plain`'s on twin (`PlainLowLatency`), chosen once per dispatch,
   whose own stores test without reading the switch, and so do the primitives that store on hot
   loops (`at:put:`, `instVarAt:put:`, the string builder's appends); the other primitives' and the

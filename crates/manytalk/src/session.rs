@@ -1018,14 +1018,10 @@ impl RuntimeOptions {
         // by default since slice WS-FC4 (D136) —; on Windows too since slice WS-FC2.
         let config = mt_heap::HeapConfig {
             frozen: self.gc_frozen_code(),
-            // ADR-037 F.3 (slice WS-Y2): `--low-latency`, which the heap holds for every executor.
+            // ADR-037 F.3 (slice WS-Y2): `--low-latency`, which the heap holds for every executor;
+            // since slice WS-Y4 with every compaction setting (ADR-037 H: a compaction evacuates
+            // space 3 to the semispace's tail).
             low_latency: self.low_latency,
-            // ADR-037 H (slice WS-Y3): every collection copies under the switch.
-            compaction: if self.low_latency {
-                mt_heap::Compaction::Never
-            } else {
-                config.compaction
-            },
             ..config
         };
         // ADR-032 E.8 (the review's N3): the switch commits both semispaces whole when the heap is
