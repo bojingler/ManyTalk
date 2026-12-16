@@ -606,8 +606,8 @@ frame is gone is dropped where the limit is read (`Process::step_limit`).
   not reached never moves a quantum boundary. `Interpreter::step`, the one-step API, makes the same
   test per call. Contract: the abort comes at the limit under the interpreter, and under compiled
   code at the first poll past it (ADR-036 D.3; J3's compiled attempt mode takes the clamped budget,
-  one of zero or less at entry included). As built every step inside an attempt is interpreted
-  (ADR-036 D.1).
+  one of zero or less at entry included). As built, an attempt runs compiled code (ADR-036 D.3),
+  save one that records its owned reads, which runs interpreted (C.12).
 - **The abort** is F.6's `abort_exhausted` path (ADR-020): every frame above the boundary is
   dropped without running its cleanups — `ensure:` and `ifCurtailed:` blocks inside do not run: a
   cleanup could pass the limit, and all it could do is rolled back; native frames' bounded
@@ -750,8 +750,8 @@ paused and charges a count, so that the meter's owner counts its own work by suc
   reads the least limit again before the next step, as after `stepLimit:during:`'s entry. A meter
   whose frame ends only raises it; the dispatch then comes back at the old limit and reads it again
   (H3's path). J3's compiled attempt mode thus inherits one rule: the budget it takes is clamped at
-  each dispatch, and a `ModeSwitch` ends the dispatch (ADR-036 D.3). As built every step inside an
-  attempt is interpreted, and nothing on main changes.
+  each dispatch, and a `ModeSwitch` ends the dispatch (ADR-036 D.3). The compiled attempt mode, as
+  built, keeps it, and nothing on main changes.
 - **What bounds an uncounted region.** No separate cap: a meter that does not carry the key keeps
   counting, so an owner that wants its own work bounded opens one around it — keyless, or under a
   second key it never pauses — whose limit ends the attempt as any limit does. Without one a pause
