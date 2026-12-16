@@ -1992,6 +1992,137 @@ mod tests {
         assert_eq!(differ, LOW_LATENCY_FUNS.len());
     }
 
+    /// The sources of the crate the store forms are read in (the lint below).
+    const SOURCES: &[(&str, &str)] = &[
+        ("exec.rs", include_str!("../exec.rs")),
+        ("send.rs", include_str!("../send.rs")),
+        ("unwind.rs", include_str!("../unwind.rs")),
+        ("runtime.rs", include_str!("../runtime.rs")),
+        ("blocks.rs", include_str!("../blocks.rs")),
+        ("lib.rs", include_str!("../lib.rs")),
+        ("transactions.rs", include_str!("../transactions.rs")),
+        ("primitives/mod.rs", include_str!("mod.rs")),
+        ("primitives/blocks.rs", include_str!("blocks.rs")),
+        ("primitives/concurrency.rs", include_str!("concurrency.rs")),
+        ("primitives/exceptions.rs", include_str!("exceptions.rs")),
+        ("primitives/numbers.rs", include_str!("numbers.rs")),
+        ("primitives/objects.rs", include_str!("objects.rs")),
+        ("primitives/ownership.rs", include_str!("ownership.rs")),
+        ("primitives/processes.rs", include_str!("processes.rs")),
+        ("primitives/speculative.rs", include_str!("speculative.rs")),
+        ("primitives/system.rs", include_str!("system.rs")),
+        ("primitives/text.rs", include_str!("text.rs")),
+    ];
+
+    /// The functions generic over the mode (`fn name<M`), each with its body's text: from its
+    /// `fn` to the next item at its own indentation or less (a lint's reading, not a parser's).
+    fn generic_functions() -> Vec<(String, String)> {
+        let mut functions = Vec::new();
+        for (_, text) in SOURCES {
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                let trimmed = line.trim_start();
+                let indent = line.len() - trimmed.len();
+                let Some(rest) = ["pub fn ", "pub(crate) fn ", "fn "]
+                    .iter()
+                    .find_map(|p| trimmed.strip_prefix(p))
+                else {
+                    continue;
+                };
+                let Some(name_end) = rest.find(['<', '(']) else {
+                    continue;
+                };
+                if !rest[name_end..].starts_with("<M") {
+                    continue;
+                }
+                let mut body = String::new();
+                for next in &lines[i + 1..] {
+                    let t = next.trim_start();
+                    let at = next.len() - t.len();
+                    if !t.is_empty() && at <= indent && !t.starts_with('}') && !t.starts_with(')') {
+                        break;
+                    }
+                    body.push_str(next);
+                    body.push('\n');
+                }
+                functions.push((rest[..name_end].to_string(), body));
+            }
+        }
+        functions
+    }
+
+    /// ADR-037 F.3 (WS-Y2's review, carried by slice WS-Y3): **every row whose function stores in
+    /// its mode's form is listed in [`LOW_LATENCY_FUNS`]**, and every listed row's does — a row
+    /// left off would run its off form, `Unengaged`, under the on twin: a store with the switch
+    /// on that tests nothing. A lint over the crate's sources: a function generic over the mode
+    /// stores in its form when its body names `M::Store` or calls such a function with `::<M>`,
+    /// read to a fixpoint; each row of the kernel's table whose `fun` is a generic function's
+    /// `::<Plain>` is held to the list by that reading.
+    #[test]
+    fn every_row_storing_in_its_modes_form_is_on_the_on_twins_list() {
+        let functions = generic_functions();
+        let mut stores: std::collections::HashSet<String> = functions
+            .iter()
+            .filter(|(_, body)| body.contains("M::Store"))
+            .map(|(name, _)| name.clone())
+            .collect();
+        loop {
+            let before = stores.len();
+            for (name, body) in &functions {
+                if stores.contains(name) {
+                    continue;
+                }
+                let calls = stores.iter().any(|callee| {
+                    [format!("{callee}::<M>"), format!("{callee}::<M,")]
+                        .iter()
+                        .any(|form| body.contains(form.as_str()))
+                });
+                if calls {
+                    stores.insert(name.clone());
+                }
+            }
+            if stores.len() == before {
+                break;
+            }
+        }
+        assert!(stores.contains("basic_at_put") && stores.contains("begin_signal"));
+        // The kernel's table: each `module::function::<Plain>` with the row's name, the string
+        // literal before it.
+        let table = include_str!("mod.rs");
+        let table = &table[..table.find("pub static LOW_LATENCY_FUNS").expect("the list")];
+        let mut rows = Vec::new();
+        for (at, _) in table.match_indices("::<Plain>") {
+            let head = &table[..at];
+            let line = &head[head.rfind('\n').map_or(0, |n| n + 1)..];
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            let function = head
+                .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .next()
+                .expect("a function's name");
+            let name_end = head.rfind('"').expect("the row's name");
+            let name_start = head[..name_end].rfind('"').expect("the row's name") + 1;
+            rows.push((head[name_start..name_end].to_string(), function.to_string()));
+        }
+        assert!(rows.len() >= 10, "the generic rows: {rows:?}");
+        let listed: Vec<&str> = LOW_LATENCY_FUNS.iter().map(|(name, _)| *name).collect();
+        for (row, function) in &rows {
+            assert_eq!(
+                stores.contains(function),
+                listed.contains(&row.as_str()),
+                "{row} ({function}): a row whose function stores in its mode's form is listed in \
+                 LOW_LATENCY_FUNS, and only such a row"
+            );
+        }
+        for name in &listed {
+            assert!(
+                rows.iter().any(|(row, _)| row == name),
+                "{name}: listed, but no generic row"
+            );
+        }
+    }
+
     #[test]
     fn a_row_is_admitted_inside_a_speculative_attempt_exactly_when_it_has_the_third_column() {
         // ADR-022 C.4, N.1 (slices M8.0, WS-L1.1): `L0Class::of_entry` admits a row with a

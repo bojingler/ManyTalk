@@ -2025,6 +2025,12 @@ impl Interpreter {
         } else if process.txn.is_some() {
             exec::step::<transactions::InAttempt>(self, heap, process)
         } else if self.world.level0() {
+            // ADR-037 F.3 (WS-Y2's review, carried by slice WS-Y3): Level 0's modes have no on
+            // twin, as `run_level0` asserts.
+            assert!(
+                !heap.low_latency(),
+                "Level 0 with the process-local young space engaged (ADR-037 F.3, J.6)"
+            );
             // ADR-028 B.5 (slice WS-L2.1): a process with an open chain steps in its mode.
             if process.level0_chain_open() {
                 exec::step::<transactions::Level0Chain>(self, heap, process)

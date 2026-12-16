@@ -565,9 +565,10 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
   with the switch dropped (the review RV-Y2): each leg's counts (`MANYTALK_JIT_STATS`) show it took
   effect — the quanta the on twin ran (`low_latency_quanta`, at least 1, under every executor)
   and, in the JIT's leg, the reference stores compiled under the switch (`local_stores`, at least
-  1) beside its entries into compiled code. On 5d2a3fd7 the legs took 70, 75 and 39 s and the
-  tail 105 s against 96 s on main's last check (deb0ea59; its longest run, 105 s now, sets it),
-  the whole check 5 min 27 s.
+  1) beside its entries into compiled code. On the slice's last check (8f4c0793, the review
+  RV-Y2's fixes rebased onto m3, 12:18:47 to 12:24:18) the legs took 68, 73 and 38 s and the tail
+  108 s against 96 s on main's last check (deb0ea59; its longest run sets it), the whole check
+  5 min 31 s; on 5d2a3fd7 before it 70, 75, 39 and 105 s.
 
 ### G. What escapes
 
@@ -1053,7 +1054,8 @@ the base) and `the_low_latency_emission_tests_every_reference_store`; `mt-interp
 primitives', references passing inline; compiled stores missing to the twin); `manytalk`'s
 `the_low_latency_switch_is_parsed_for_the_sessions_and_refused_with_level0`.
 
-**The gate's legs** (`scripts/check.sh`): F.3 as built; the check passed on 5d2a3fd7 (10:49:01 to
+**The gate's legs** (`scripts/check.sh`): F.3 as built; the slice's last check passed on 8f4c0793
+(the review RV-Y2's fixes rebased onto m3; 12:18:47 to 12:24:18; 5d2a3fd7's before it, 10:49:01 to
 10:54:28), the three legs paired with the oracle and the JIT's leg entering compiled code, in
 attempts too.
 
