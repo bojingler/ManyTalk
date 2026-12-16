@@ -106,7 +106,13 @@ numbering for zones, which are not built (D135); the count-up's scratch heap sta
 the stop-the-world collector"; ADR-030 D.1). An allocation goes local only when the domain's own
 process makes it under its home or default-lease tag (`alloc_stack` empty), outside an attempt
 (ADR-030 M.1), for no explicit lease or region, at an audited site, and below a size (8 KiB, a
-judgement: a larger object goes global, so a hole never has to fit it).
+judgement: a larger object goes global, so a hole never has to fit it). *Amended by slice WS-Y1
+(its review's item 5)*: the format and the class are route conditions too, decided on the
+request, whatever site makes it — a weak format and an `Ephemeron` go global (`basicNew` builds
+every ephemeron, `shallowCopy` keeps a weak receiver's format, and D.2 has no weak pass), and so
+do the classes B.3 keeps global (`Symbol`, `CompiledMethod`, `CompiledBlock`, `SafeCallable`;
+the prototype's exclusions). A Symbol would escape at once in any case: `intern` stores it into
+the symbol table, a global holder, through the store site (`rt_set_bookkeeping_slot`).
 
 **B.2 The sites.** ADR-030 D.1's list — `basicNew`, `basicNew:`, a `BlockClosure`, the `Context`
 of a frame, the number boxes, `PushConsArray` and the value constructors — and the primitives the
@@ -115,21 +121,31 @@ audit finds safe. WS-GC3: D.1's list leaves 12 % of an MCP session's words globa
 in the census's ranking by site. The audit's form is ADR-030 D.2's registry column `escape`:
 `Safe` (stores only through the store site, hands no reference to Rust memory or another domain;
 its allocations may go local), `EscapeArgs` (the receiver's and arguments' closures escape before
-it runs), `Freeze` (the domain freezes first; the default for every primitive not audited).
+it runs), `Freeze` (the domain freezes first and the row's allocations are global while it runs,
+the prototype's form; the default for every primitive not audited).
 
-*Amended by slice WS-Y1 (2026-12-16; the build's first slice, D195 (4)): the audit.* **The
-column**: `mt_interp::primitives::EscapeClass` on `PrimitiveEntry` (`escape`), one byte in the
-row's padding (the row stays 48 bytes), `Freeze` from every constructor, `Safe` or `EscapeArgs`
-given row by row (`PrimitiveEntry::safe`, `escape`); nothing reads it on this branch but the tests,
-and WS-Y3 routes allocation by it. It replaces K.1's departure (2), the prototype's category rule,
-for the build. **The rule** a row is read against, its own function and the helpers it calls:
-*safe* when on every path it stores a reference into a heap slot only through the store site
-(D101, ADR-033 B.1) or as a fresh object's fill, keeps no reference past the call in Rust memory
-but its own process's record, hands none to another process or domain but through the store site
-or the boundary engine (C.3, C.4), and re-enters Smalltalk only by frames of its own process;
-*escapeArgs* when it hands its receiver's and arguments' closures to another domain as its purpose
-and nothing else of its domain's. The interpreter's paths a row ends in (a send, an activation, a
-signal, a park) are routed with the bytecodes' (C.4; ADR-030 D.2's rows), not by the column.
+*Amended by slice WS-Y1 (2026-12-16; the build's first slice, D195 (4); its review's fixes the
+same day): the audit.* **The column**: `mt_interp::primitives::EscapeClass` on `PrimitiveEntry`
+(`escape`), one byte in the row's padding (the row stays 48 bytes), `Freeze` from every
+constructor, `Safe` or `EscapeArgs` given row by row (`PrimitiveEntry::safe`, `escape`); nothing
+reads it on this branch but the tests, and WS-Y3 routes allocation by it. It replaces K.1's
+departure (2), the prototype's category rule, for the build. **`Freeze` is the freeze and the
+prototype's rule together**: the domain freezes first *and the row's allocations are global while
+it runs*. The freeze alone would not do: a creation (`childCreate`, `actorSpawn`, `scopeFork`)
+would allocate the handles and the `Task` the ledger names (`ChildInit.handle`, `accept_bound`)
+into the fresh chunk the freeze leaves, and the next local collection would recycle them. **The
+rule** a row is read against, its own function and the helpers it calls: *safe* when on every
+path it stores a reference into a heap slot only through the store site (D101, ADR-033 B.1) or as
+a fresh object's fill; keeps no reference past the call in Rust memory but its own process's
+record, an oop kept as an untraced key — an address in a cache — counting as a kept reference;
+holds one across an allocation inside the call only in a root a local collection reads (its
+process, the interpreter's `scratch`, `pinned` with the facilities' `Pins`, `parked`; D.2 as
+amended), since a local collection may run at that allocation (D.1); hands none to another
+process or domain but through the store site or the boundary engine (C.3, C.4); and re-enters
+Smalltalk only by frames of its own process. *escapeArgs* when it hands its receiver's and
+arguments' closures to another domain as its purpose and nothing else of its domain's. The
+interpreter's paths a row ends in (a send, an activation, a signal, a park) are routed with the
+bytecodes' (C.4; ADR-030 D.2's rows), not by the column — but one native frame, below.
 **The rows** (`corpus/PRIMITIVES.md`, "The young space's audit", each with its reason): read in the
 census's ranking by allocated words and by calls (WS-GC3's census of the administrator's recorded
 MCP sequence, 300 requests, and of the reference suite; interpreted), **77 safe** — the object and
@@ -142,39 +158,50 @@ the clock and stdio host rows, `checkpointReach`, `processYield`, the dynamic bi
 of the facilities `sharedAt`, `futureState`, `taskObservation`, `actorCurrent`,
 `actorMessageSelector`, `actorMessageRun` and `arrayAsReadOnlyCopy` —; **2 escapeArgs**:
 `actorSend` (its arguments into an actor's mailbox) and `sharedAtPut` (its value into a cell every
-holder reads; escaping first puts the bits before the publishing store, ADR-015's row). **The
-share**: the census gives the primitives 8.3 % of the sequence's words and 11.7 % of the suite's
-(beside D.1's `basicNew` sites, 15.2 % and 20.3 %); the safe rows allocate 94.5 % of those in the
-sequence (7.9 % of all its words), 88.0 % in the suite (10.3 %), 93.1 % in WS-GC2's MCP edit mix;
-the rows not frozen take 99.93 %, 99.85 % and 99.91 % of the primitives' calls. **What stays
-`Freeze`**, read and left: the creations (`childCreate`, `actorSpawn`, `scopeFork`, the structured
-operations), which hand the creator's dynamic bindings and environment over besides their
-arguments (G's "a new process's roots"); `futureValue`, whose failure paths publish a description
-they materialise into the handle and reconstruct the exception (§7), not read through;
-`objectId` and `basicResize` (C.4, G); the host services; and every row not reached — among the
-words the safe rows leave, `sharedStorageCreate` 0.30 % of the suite's, `actorSend`'s message
-0.29 % (escapeArgs: the runtime's), `actorSpawn` 0.16 %, the diagnostics' snapshots, `fileRead`
-0.06 % of the sequence's; among the calls `futureValue` 0.02 %, the rest under 0.015 % each. **The
-tests** (`crates/manytalk/tests/young_space_audit.rs`): the table against the registry, every
-other row `Freeze`, D.1's sites safe, no safe row of the authority, reflective-modification or
-creation categories; each safe row's probe — its selector sent a hundred times, twice, to fresh
-objects under the reference executor — leaving no live word after a requested collection (a
-control that keeps its objects reads 620 words); each escapeArgs row's argument reaching the other
-domain as itself and staying live there; the registry's unit test of the default. **Open points
-for WS-Y3**: (1) `stringAt`'s positions (`CharPositions`, WS-K54) key a completed String by its
-address in each worker's interpreter and are emptied at every collection that traces it: a local
-collection recycles in place, and a process that ran on another worker may have left a local
-String's address there, so a local collection must empty every worker's positions, or the
-positions must take no local String (the method cache, `code_places` and the operation cache key
-code and runtime objects, global by B.3); (2) C.4 lists a value's completion among the escapes,
-where the prototype escaped a completed value at its crossing (the boundary engine): the safe
-rows that answer completed values (the string and byte rows, `valueComplete`, `methodPragmas`'
-pairs, the numbers' boxes) count on the prototype's form, since an escape at completion would make
-their allocations escaped at birth; (3) the prototype never froze for a primitive (its unaudited
-rows allocated global while they ran): the rows left `Freeze` are 0.07 % of the sequence's
-primitive calls and 0.15 % of the suite's, which WS-Y3 reads against the prototype's form; (4) the
-host rows are safe because a `Host` holds no root (`Host` traces nothing), which the trait's
-documentation does not yet state.
+holder reads; escaping first puts the bits before the publishing store, ADR-015's row). Three of
+them carry a condition. *`behaviorMethodDictionary`'s native frame*: ADR-030 D.2 makes a native
+frame's steps `Freeze` by default; this audit reads `NativeKind::BuildDictionary`'s steps
+(`step_build_dictionary`) with the row — they allocate nothing and store no reference into a heap
+slot, keep the snapshot and the dictionary in the process's own frame and send `new` and
+`at:put:` in its own process —, so the build routes that kind's steps as safe and every other
+native kind's as `Freeze`. *The host rows* (`clockSleepMillis`, `clockMonotonicMillis`,
+`stdioReadLine`) rest on the `Host` trait's contract, now stated in its documentation: a host
+holds no oop past a call (it has no root of its own). *`stringAt`* rests on WS-Y3's fix of the
+worker's positions (`CharPositions`, WS-K54), a merge gate of WS-Y3: the positions key a completed
+String by its address and byte count in each worker's interpreter and are emptied at every
+collection that traces it, while a local collection recycles in place and a process that ran on
+another worker may have left a local String's address there. The review's case: `s1` (`'é'`
+followed by 60 `$a`) read at a high index on worker A, its process moved to worker B, `s1`
+recycled by a local collection there and `s2` (20 `'é'` followed by 22 `$b`, the same 62 bytes)
+allocated at its address; back on A, `s2 at: 30` answers `$é` from `s1`'s position where `$b` is
+right. The fix compares an epoch the local collections advance at lookup, or records global
+Strings only (the method cache, `code_places` and the operation cache key code and runtime
+objects, global by B.3). **The share**: the census gives the primitives 8.3 % of the sequence's
+words and 11.7 % of the suite's (beside D.1's `basicNew` sites, 15.2 % and 20.3 %); the safe rows
+allocate 94.5 % of those in the sequence (7.9 % of all its words), 88.0 % in the suite (10.3 %),
+93.1 % in WS-GC2's MCP edit mix; the rows not frozen take 99.93 %, 99.85 % and 99.91 % of the
+primitives' calls. **What stays `Freeze`**, read and left: the creations (`childCreate`,
+`actorSpawn`, `scopeFork`, the structured operations), which hand the creator's dynamic bindings
+and environment over besides their arguments (G's "a new process's roots"); `futureValue`, whose
+failure paths publish a description they materialise into the handle and reconstruct the
+exception (§7), not read through; `objectId` and `basicResize` (C.4, G); the host services; and
+every row not reached — among the words the safe rows leave, `sharedStorageCreate` 0.30 % of the
+suite's, `actorSend`'s message 0.29 % (escapeArgs: the runtime's), `actorSpawn` 0.16 %, the
+diagnostics' snapshots, `fileRead` 0.06 % of the sequence's; among the calls `futureValue`
+0.02 %, the rest under 0.015 % each. **The tests** (`crates/manytalk/tests/young_space_audit.rs`;
+the unit tests of the default and of `READ_OF`): the table against the registry, every other row
+`Freeze`, D.1's sites safe, no safe row of the authority, reflective-modification or creation
+categories; each safe row's probe — its function reached through a send (`==`, which the runtime
+answers before any lookup, through a method compiled to name `identityEqual`), a hundred times,
+twice, on fresh objects under the reference executor — leaving no live word after a requested
+collection (a control that keeps its objects reads 620 words); `stdioReadLine`, which only the
+MCP endpoint's serving process may run, also reached a hundred times through `manytalk mcp`'s line
+channel; each escapeArgs row's argument reaching the other domain as itself and staying live
+there; every reader of `behaviorReadOf` a safe row. **Open points for WS-Y3**: `stringAt`'s
+positions (above, a merge gate); the prototype never froze for a primitive, so the rows left
+`Freeze` — 0.07 % of the sequence's primitive calls, 0.15 % of the suite's — are read against
+its form; the retention check over Rust holders outside D.2's roots, GC stress under
+`--low-latency` and the I1 verifier's extension (the review's list).
 
 **B.3 Never local**: Symbols, code, method dictionaries and class definitions; weak objects and
 ephemerons (ADR-030 N.1's level-one clearing is a later choice; ADR-023 A.4 allows a later
@@ -223,10 +250,16 @@ crossings — a fork's, a future's, a scope's and a collection's arguments and c
 messages and replies (§15), `validate_result`, failure export (§7) — walk the value before it
 becomes visible to another process; a process's end (`Executor::settle`) walks its result, and a
 process's domain then frees its L chunks and turns its LX chunks into F (an actor's lives on);
-an ID (`objectId`) and a value's completion (§1.3, a completed value crossing in O(1) without a
-walk) escape their object; reflection across processes (a debugger's frames, `suspendedContext`,
-the web tools' and MCP's inspectors of another process's objects) freezes the target domain
-(D.2's default).
+an ID (`objectId`) escapes its object; reflection across processes (a debugger's frames,
+`suspendedContext`, the web tools' and MCP's inspectors of another process's objects) freezes the
+target domain (D.2's default). *Amended by slice WS-Y1 (its review's item 3; the integrator's
+choice, the form the administrator's readings were taken on)*: **a completed value escapes where
+it crosses, not at its completion** (§1.3) — the prototype's form. A reference-free completed
+value crosses in O(1) without a visit, by the boundary engine's rule 0 (`mt_authority::boundary`:
+`validate`, `validate_store_into` and their siblings answer a root that is no reference or is
+reference-free before any table): that test is where the build escapes the root, the one object
+such a value is. Completion itself escapes nothing, so a value a domain completes and keeps stays
+local.
 
 **C.5 Where the test is omitted** (the administrator's "the compiler should know"). The bytecode
 is unchanged (bytecode 2): the interpreter tests at the site at run time. Compiled code omits the
@@ -245,7 +278,11 @@ collection reach the budget. Never at a store: the slow path walks or freezes, i
 
 1. *Roots*: the domain's `Process` (frames, value stack, handlers, bindings), the actor's record
    for an actor, the worker's `scratch` and the allocation's lent roots, read through a read-only
-   visitor of the existing `Roots` walks (no slot rewritten).
+   visitor of the existing `Roots` walks (no slot rewritten). *Amended by slice WS-Y1 (its
+   review's item 2)*: also the interpreter's `pinned` — the embedder's handles and the
+   facilities' `Pins`, which hold oops across an allocation inside a primitive — and `parked`, the
+   processes a host steps outside the scheduler: a local collection runs at an allocation (D.1),
+   inside a primitive too, and every oop a runtime path holds there must be a root it reads.
 2. *Mark*: from each root reference into this domain's L and LX chunks, a plain object is marked
    and scanned; escaped, foreign and global objects are not entered (their referents are escaped
    or global by I1). No weak object is local (B.3), so no weak pass.
@@ -422,7 +459,8 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
 | Transactions' write sets (§16, §17) | none exist locally: the domain freezes at an attempt's entry (ADR-030 M.1, WS-GC3's P), so a commit's write-back and a rollback store global values only |
 | Safe callables and their environments (WS-K91) | built global (B.3); a local collection does not assume that a frame's outer context is its own domain's |
 | Weak references and ephemerons | allocated global (B.3); a local referent stored into one escapes and is cleared by a global stop (ADR-023 A.4) |
-| An ID, a value's completion | the object escapes (C.4) |
+| An ID | the object escapes (C.4) |
+| A value's completion | nothing escapes at completion; a completed value escapes where it crosses, a reference-free one at the boundary engine's rule 0 (C.4, as WS-Y1 amended it) |
 | Reflection across processes | the target domain freezes (C.4) |
 | A process's end | its result escapes; its LX chunks become F (C.4) |
 | *Found by phase 2's I1 checker* (K.2), each closed on ws-y0-proto: | |

@@ -49,6 +49,13 @@ Dependencies point downward. Two traits break the cycles the runtime would other
   the collection's stop it is — once in a copy, twice in a sliding compaction's (to mark, then to
   rewrite) — and given the same oops in the same order each time (ADR-034 A.5; WS-RC0).
 
+The interpreter reaches the tool that hosts it through a third trait, `Host` (`mt_interp::traits`:
+the transcript, the compilers' entries, the `Web-*` operations), which roots nothing: a host keeps
+no oop past a call, so that every collection, a global stop or a domain's local collection
+(ADR-037), finds every live object among the roots it reads; the young space's audit counts three
+host rows safe on that contract (slice WS-Y1;
+[part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions)).
+
 How the interpreter and authority treat a store or a conflict inside a transaction is decided by
 mode-specialised dispatch ([part 3](ownership-and-authority.md#attempt-modes)), not by a trait: the
 `TxPolicy` trait an earlier layer map named was never built (ADR-019).

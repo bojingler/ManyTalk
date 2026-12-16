@@ -145,7 +145,8 @@ Conventions:
   D.2's column `escape`, `mt_interp::primitives::EscapeClass`; the administrator's decisions D193,
   D195): *safe* — its allocations may go local —, *escapeArgs* — its receiver's and arguments'
   closures escape before it runs, its allocations global — or *freeze* — the allocation domain
-  freezes before it runs —, the default of every row the audit has not reached. The audit's rows,
+  freezes before it runs and the row's allocations are global while it runs —, the default of
+  every row the audit has not reached. The audit's rows,
   each with the reason its code gives, are listed under "The young space's audit" below; every
   other row of every table is *freeze*. Nothing reads the class until the build routes allocation
   by it under `--low-latency` (slice WS-Y3).
@@ -838,22 +839,28 @@ the row's `escape`; ADR-030 D.2's column), read row by row in the census's ranki
 words the primitives allocate and the calls they take in WS-GC3's census of the administrator's
 recorded MCP sequence and of the image suite (ADR-031's notes of WS-GC2 and WS-GC3), the string,
 printing and collection rows first. **Every row of every table not listed here is *freeze***: the
-allocation domain freezes before it runs.
+allocation domain freezes before it runs and the row's allocations are global while it runs.
 
 The audit reads a row's own function and the helpers it calls. A row is **safe** when, on every
 path, it stores a reference into a heap slot only through the store site (D101; ADR-033 B.1:
 `set_slot`, `set_slot_seqcst`, `compare_exchange_slot`, whatever accessor reaches them —
 `rt_set_slot`, `fill_slot`, the barrier's `write_slot`) or as a fresh object's fill; keeps no
 reference past the call in Rust memory but its own process's record (no world, ledger,
-scheduler, interpreter or heap table); hands none to another process or domain but through the
-store site or the boundary engine, both of which escape a local value (ADR-037 C.3, C.4); and
-re-enters Smalltalk only by frames of its own process. A row is **escapeArgs** when it hands its
+scheduler, interpreter or heap table; an oop kept as an untraced key, an address in a cache,
+counts as a kept reference); holds one across an allocation inside the call only in a root a
+local collection reads (its process, the interpreter's `scratch`, `pinned` with the facilities'
+`Pins`, `parked`; ADR-037 D.2), since a local collection may run at that allocation; hands none
+to another process or domain but through the store site or the boundary engine, both of which
+escape a local value (ADR-037 C.3, C.4); and re-enters Smalltalk only by frames of its own
+process. A row is **escapeArgs** when it hands its
 receiver's and arguments' closures to another domain as its purpose and nothing else of its
 domain's. The interpreter's paths a row ends in — a send or an activation it pushes, a signal it
 raises (`raise_fault`, `signal_from_primitive`), a park — are routed with the bytecodes' (ADR-037
-C.4; ADR-030 D.2's rows), not by the row's class. Every row whose allocations the column lets go
-local still passes ADR-037 B.1's route: Symbols, code, weak objects, an explicit lease's or
-region's storage and an attempt's allocations stay global.
+C.4; ADR-030 D.2's rows), not by the row's class — but `behaviorMethodDictionary`'s native
+frame, below. Every row whose allocations the column lets go local still passes ADR-037 B.1's
+route, its format and class among its conditions: an explicit lease's or region's storage, an
+attempt's allocations, weak formats and `Ephemeron`, and the classes B.3 keeps global — Symbols
+and code — stay global.
 
 | Class | Rows | Why: its stores, its Rust references, its re-entries |
 |---|---|---|
@@ -867,12 +874,12 @@ region's storage and an attempt's allocations stay global.
 | safe | `basicSize` | the header's length: reads only |
 | safe | `shallowCopy` | the copy allocated in the process's allocation domain and filled slot by slot through `fill_slot` (`rt_set_slot`), a shared receiver read through the mode; bytes and words copied; nothing kept |
 | safe | `basicNew`, `basicNewSize` | an instance from `alloc_instance` under `instance_tag`, its slots `nil`: no store (ADR-030 D.1's sites) |
-| safe | `valueComplete` | rewrites the receiver's header (COMPLETED, the hash, the value tag) and stores no reference; a completed value crosses only through the boundary engine (ADR-037 C.4); construction storage of a shared region completes in a world stop, which takes the local spaces (E.3 (a)) |
+| safe | `valueComplete` | rewrites the receiver's header (COMPLETED, the hash, the value tag) and stores no reference; completion escapes nothing, and a completed value escapes where it crosses, in the boundary engine (ADR-037 C.4, rule 0 for a reference-free one); construction storage of a shared region, which is never local (ADR-037 B.1: a region's storage), completes in a world stop |
 | safe | `valueDescriptor`, `behaviorSuperclass`, `behaviorPackageOf`, `globalBinding` | read a recorded class's slot, the globals table or the class variables: reads only |
 | safe | `behaviorName`, `behaviorNameOf` | the NAME slot's Symbol, or a fresh String (`new_string`) for a metaclass |
 | safe | `behaviorInstVarNames`, `behaviorSubclasses` | a fresh Array copy of the slot's Array (`copy_array`, `fill_slot`) |
-| safe | `behaviorInstanceShape` | interns a Symbol (`intern`), which stays global (ADR-037 B.3) |
-| safe | `behaviorMethodDictionary` | a runtime Array snapshot of the dictionary filled through `rt_set_slot`; its native frame (`BuildDictionary`) holds the snapshot and the dictionary in its own process's frame and sends `IdentityDictionary new` and `at:put:` |
+| safe | `behaviorInstanceShape` | interns a Symbol (`intern`), which stays global (ADR-037 B.1, B.3) |
+| safe | `behaviorMethodDictionary` | a runtime Array snapshot of the dictionary filled through `rt_set_slot`; its native frame's steps (`NativeKind::BuildDictionary`, `step_build_dictionary`), read with the row, allocate nothing and store no reference into a heap slot: they keep the snapshot and the dictionary in the process's own frame and send `IdentityDictionary new` and `at:put:` in it, so the build routes that native kind's steps as safe where ADR-030 D.2 makes a native frame's steps freeze by default |
 | safe | `behaviorMethodAt` | reads the method dictionary (`own_method`) |
 | safe | `behaviorReadOf` | runs on its argument one of `READ_OF`'s ten readers — the rows `behaviorSuperclass`, `behaviorSubclasses`, `behaviorInstVarNames`, `behaviorInstanceShape`, `classVariableNames`, `classSideDeclarations`, `behaviorMethodDictionary`, `behaviorMethodAt`, `globalBinding`, `valueDescriptor`, all safe —, its receiver held in the interpreter's scratch for the call |
 | safe | `classVariableNames`, `classSideDeclarations` | fresh Arrays of the bindings' keys or of the record's Symbols, filled through `rt_set_slot` and `fill_slot` |
@@ -882,17 +889,17 @@ region's storage and an attempt's allocations stay global.
 | safe | `blockValue`, `blockValueWithArguments` | activates the closure in its own process (`activate_block`), the arguments read through the barrier onto its own stack |
 | safe | `blockNumArgs` | the block's arity: reads only |
 | safe | `characterCodePoint`, `characterFromCodePoint` | immediates in, immediates out |
-| safe | `stringAt` | reads the bytes through the barrier; the worker's `CharPositions` keeps a completed String's address as a key, never traced and never read through, emptied at every collection that traces the interpreter (WS-K54) — a local collection on another worker must empty it too (ADR-037 B.2's open point) |
+| safe | `stringAt` | reads the bytes through the barrier; the worker's `CharPositions` keeps a completed String's address as a key (WS-K54), emptied at every collection that traces that worker's interpreter, which a local collection on another worker does not: safe on WS-Y3's fix of the positions — an epoch compared at lookup, or global Strings alone recorded —, a merge gate of WS-Y3 (ADR-037 B.2 states the failing case) |
 | safe | `stringSize` | reads the bytes through the barrier |
-| safe | `stringAsSymbol` | copies the bytes; the Symbol, global (ADR-037 B.3), enters the symbol table through `rt_set_bookkeeping_slot` under the table's lock |
+| safe | `stringAsSymbol` | copies the bytes; the Symbol, global (ADR-037 B.1, B.3), enters the symbol table through `rt_set_bookkeeping_slot` under the table's lock — a store into a global holder through the store site, so a Symbol escapes there in any case |
 | safe | `symbolAsString`, `stringEncodeUtf8`, `bytesDecodeUtf8`, `byteBufferAsByteArray` | copy bytes into a fresh completed byte value (`new_byte_value`, `new_string`): no reference stored |
 | safe | `stringBuilderNextPut`, `stringBuilderNextPutAll` | write bytes into the builder's buffer and its counts; a grown buffer is stored into the builder through `write_slot_resolving`, the store site, and a region-0 builder refuses a process-owned buffer (`BoundaryViolation`) |
 | safe | `integerArithmetic`, `integerCompare`, `integerAsFloat`, `smallIntegerMaxVal`, `floatArithmetic`, `floatCompare`, `numberCompare`, `floatFunction`, `floatTruncated` | immediates, or fresh boxes of words (`alloc_float`, `alloc_integer`, the big integers' operations; ADR-030 D.1's number boxes): no reference stored |
 | safe | `floatPrintString` | a fresh completed String (`new_string`) |
 | safe | `globalAt` | a binding's value read through the mode (`rt_binding_value`) |
 | safe | `codeModificationState` | the code-modification epoch, or a binding's or a declarations record's tag: reads only |
-| safe | `clockSleepMillis` | parks on its deadline (`WaitReason::Sleep`: the pid in the timer); a process outside the scheduler sleeps in the host, which holds no root (`Host` traces nothing), so it keeps no oop past the call |
-| safe | `clockMonotonicMillis`, `stdioReadLine` | the host answers a SmallInteger, or a ByteArray it allocates itself; it holds no root |
+| safe | `clockSleepMillis` | parks on its deadline (`WaitReason::Sleep`: the pid in the timer); a process outside the scheduler sleeps in the host, which keeps no oop past a call (the `Host` trait's contract: it holds no root) |
+| safe | `clockMonotonicMillis`, `stdioReadLine` | the host answers a SmallInteger, or a ByteArray it allocates itself, and keeps no oop past the call (the `Host` trait's contract) |
 | safe | `checkpointReach` | records a pass under the name's text (a Rust `String`) and may park on a checkpoint id: no oop kept |
 | safe | `processYield` | sets the worker's yield flag and answers the receiver |
 | safe | `dynamicBindingIsBound`, `dynamicBindingValue` | read the process's own bindings |

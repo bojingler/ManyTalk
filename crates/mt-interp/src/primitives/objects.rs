@@ -2793,3 +2793,49 @@ pub fn primitive_effect(
         None => ret(interp.nil),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{MODIFY_OF, READ_OF};
+    use crate::primitives::{EscapeClass, PRIMITIVES, PrimitiveEntry};
+
+    #[test]
+    fn every_reader_behavior_read_of_runs_is_a_safe_row() {
+        // ADR-037 B.2 (slice WS-Y1; its review's item 7): `behaviorReadOf` is safe because every
+        // reader it runs on its argument is the function of a safe row of the kernel's table. A
+        // reader added to `READ_OF` must be a row's and audited safe first. A linker that folded
+        // two functions into one (slice WS-K61) could only add rows to a reader's, and those must
+        // be safe too; `behaviorModifyOf`'s rows, code modification, are none of them.
+        assert_eq!(READ_OF.len(), 10);
+        for (selector, reader, _) in READ_OF {
+            let rows: Vec<&PrimitiveEntry> = PRIMITIVES
+                .iter()
+                .filter(|row| std::ptr::fn_addr_eq(row.fun, reader))
+                .collect();
+            let selector = String::from_utf8_lossy(selector);
+            assert!(!rows.is_empty(), "{selector}'s reader is a row's function");
+            for row in rows {
+                assert_eq!(row.escape, EscapeClass::Safe, "{selector}: {}", row.name);
+            }
+        }
+        let read_of = PRIMITIVES
+            .iter()
+            .find(|row| row.name == "behaviorReadOf")
+            .expect("the row");
+        assert_eq!(read_of.escape, EscapeClass::Safe);
+        for (selector, modifier, _) in MODIFY_OF {
+            for row in PRIMITIVES
+                .iter()
+                .filter(|row| std::ptr::fn_addr_eq(row.fun, modifier))
+            {
+                assert_eq!(
+                    row.escape,
+                    EscapeClass::Freeze,
+                    "{}: {}",
+                    String::from_utf8_lossy(selector),
+                    row.name
+                );
+            }
+        }
+    }
+}

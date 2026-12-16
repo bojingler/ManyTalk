@@ -384,7 +384,8 @@ impl L0Class {
 /// registry column `escape`; slice WS-Y1's audit; the administrator's decisions D193, D195): what
 /// the build (`--low-latency`) does before the row's function runs and where its allocations may
 /// go. **[`Freeze`](Self::Freeze) is the default of every row not audited**
-/// ([`PrimitiveEntry::new`]); the audit gives [`Safe`](Self::Safe) or
+/// ([`PrimitiveEntry::new`]): the domain freezes first and the row's allocations are global while
+/// it runs. The audit gives [`Safe`](Self::Safe) or
 /// [`EscapeArgs`](Self::EscapeArgs) to a row one by one ([`PrimitiveEntry::escape()`]), each with
 /// its reason in `corpus/PRIMITIVES.md` ("The young space's audit"). The class covers the row's own
 /// function and the helpers it calls; the interpreter's paths it ends in — a send or a block's
@@ -397,9 +398,13 @@ pub enum EscapeClass {
     /// Audited: on every path the function stores a reference into a heap slot only through the
     /// store site (D101; ADR-033 B.1: `set_slot`, `set_slot_seqcst`, `compare_exchange_slot`,
     /// whatever accessor reaches them) or as a fresh object's fill; keeps no reference past the
-    /// call in Rust memory but its own process's record; hands none to another process or domain
-    /// but through the store site or the boundary engine (both of which escape a local value,
-    /// ADR-037 C.3, C.4); and re-enters Smalltalk only by frames of its own process. Its
+    /// call in Rust memory but its own process's record — an oop kept as an untraced key, an
+    /// address in a cache, counts as a kept reference —, and holds one across an allocation
+    /// inside the call only in a root a local collection reads (its process, the interpreter's
+    /// `scratch`, `pinned` — the facilities' `Pins` — or `parked`; ADR-037 D.2 as amended), since
+    /// a local collection may run at that allocation (D.1); hands none to another process or
+    /// domain but through the store site or the boundary engine (both of which escape a local
+    /// value, ADR-037 C.3, C.4); and re-enters Smalltalk only by frames of its own process. Its
     /// allocations may go local.
     Safe,
     /// Audited: the function hands its receiver's and arguments' closures to another domain or
@@ -407,8 +412,13 @@ pub enum EscapeClass {
     /// mailbox, a value into shared storage), and nothing else of the domain's: they escape
     /// before it runs, and its own allocations are global.
     EscapeArgs,
-    /// The domain freezes before the function runs (ADR-037 D.3's whole freeze): every row the
-    /// audit has not reached, and those it found handing more than their arguments over.
+    /// The domain freezes before the function runs (ADR-037 D.3's whole freeze) **and the row's
+    /// allocations are global while it runs** (the prototype's form, ADR-037 K.1): every row the
+    /// audit has not reached, and those it found handing more than their arguments over. The
+    /// freeze alone would not do: a creation (`childCreate`, `actorSpawn`, `scopeFork`) would
+    /// then allocate the handles and `Task` the ledger names (`ChildInit.handle`, `accept_bound`)
+    /// into the fresh local chunk the freeze leaves, and the next local collection would recycle
+    /// them.
     Freeze,
 }
 

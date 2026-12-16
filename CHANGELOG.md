@@ -27,15 +27,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **The young space's audit of the primitives** (slice WS-Y1, the build's first slice; ADR-037 B.2,
   the administrator's decision D195). Every primitive row carries a class for the process-local
   young space, `EscapeClass` (ADR-030 D.2's column `escape`), one byte in the row's padding:
-  `Freeze`, the default — the allocation domain freezes before the row runs —, `Safe` — its
-  allocations may go local — or `EscapeArgs` — its arguments escape first. Read row by row in the
+  `Freeze`, the default — the allocation domain freezes before the row runs and the row's
+  allocations are global while it runs —, `Safe` — its allocations may go local — or `EscapeArgs`
+  — its arguments escape first. Read row by row in the
   census's ranking, 77 rows are safe and 2 escapeArgs (`actorSend`, `sharedAtPut`), each with the
   reason its code gives in `corpus/PRIMITIVES.md`'s new section "The young space's audit"; they
   take 99.9 % of the primitives' calls in the administrator's recorded MCP sequence and the image
   suite, and allocate 94 % and 88 % of the words those censuses give the primitives. Nothing reads
   the column yet; tests hold the table to the registry, read that no safe row's calls leave a live
   word behind and that an escapeArgs row's argument reaches another domain as itself
-  (`crates/manytalk/tests/young_space_audit.rs`). Nothing changes for a program.
+  (`crates/manytalk/tests/young_space_audit.rs`). ADR-037 now escapes a completed value where it
+  crosses, not at its completion, takes the interpreter's pinned oops among a local collection's
+  roots and names format and class among the route's conditions; the `Host` trait states that a
+  host keeps no oop past a call. Nothing changes for a program.
 
 - **The idle trigger: one collection when an image has been quiet** (slice WS-K92, round GC0's
   M1, the administrator's decision D189; ADR-032 E.10; `docs/cli.md`, "The idle trigger"). Once no

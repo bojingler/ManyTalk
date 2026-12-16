@@ -10,12 +10,12 @@
 //!   and for a safe row independent creation — is audited out of *freeze*.
 //! - ***safe***: a row's calls keep nothing past the call. A doit under the reference executor runs
 //!   each safe row's probe — its selector sent with fresh receivers and arguments, built from the
-//!   iteration's index — a hundred times, twice, and reads the live words a requested collection
-//!   leaves before, between and after ([`SAFE_PROBES`]): a function that kept a receiver, an
-//!   argument or a result in Rust memory, in its own tables or in another domain would leave them
-//!   live, and the probe reads every one of them as growth. Every safe row needs its probe, so a
-//!   row the audit adds is probed when it is added. A control that keeps its objects shows the
-//!   reading sees them.
+//!   iteration's index, reaching the row's function — a hundred times, twice, and reads the live
+//!   words a requested collection leaves before, between and after ([`SAFE_PROBES`]): a function
+//!   that kept a receiver, an argument or a result in Rust memory, in its own tables or in another
+//!   domain would leave them live, and the probe reads every one of them as growth. Every safe row
+//!   needs its probe, so a row the audit adds is probed when it is added. A control that keeps its
+//!   objects shows the reading sees them.
 //! - ***escapeArgs***: a row hands its argument itself to another domain, which keeps it: the value
 //!   `sharedAtPut` stores is the very object a child process reads from the cell, the argument
 //!   `actorSend` carries is the very object the actor's turn stores, and both stay live after the
@@ -132,11 +132,20 @@ fn the_contract_states_every_rows_escape_class() {
 
 /// Each safe row's probe: Smalltalk whose evaluation, with `i` the iteration's index, sends the
 /// row's selector (through its corpus method) to fresh receivers and arguments and drops whatever
-/// it answers. `==` is answered by the runtime with the row's own computation before any lookup
-/// (D190). The doit's prelude ([`prelude`]) binds `log`, `actor`, `fut`, `task`, `binding`, `long`,
-/// `bytes`, `block` and `ref`.
+/// it answers, the row's function reached on every call (the review's item 10, checked once with
+/// the measuring build `interp-stats`' counts by primitive). `==` is answered by the runtime before
+/// any lookup (D190), so `identityEqual` is reached through `probeIdentical:`, a method the prelude
+/// compiles to name it; `clockSleepMillis` sleeps a millisecond, so that it parks;
+/// `stdioReadLine` runs to the host's refusal here, which grants the line channel to `manytalk
+/// mcp`'s serving process alone, and reaches the host's read in
+/// [`stdio_read_line_reaches_the_hosts_read_through_the_line_channel`]. The doit's prelude
+/// ([`prelude`]) binds `log`, `actor`, `fut`, `task`, `binding`, `long`, `bytes`, `block` and
+/// `ref`.
 const SAFE_PROBES: &[(&str, &str)] = &[
-    ("identityEqual", "(Array new: 1) == (Array new: 2)"),
+    (
+        "identityEqual",
+        "(Array new: 1) probeIdentical: (Array new: 2)",
+    ),
     ("semanticEqual", "IdentityObject new = IdentityObject new"),
     ("semanticHash", "IdentityObject new hash"),
     ("identityHash", "IdentityObject new identityHash"),
@@ -247,7 +256,7 @@ const SAFE_PROBES: &[(&str, &str)] = &[
         "codeModificationState",
         "RuntimeDiagnostics codeModificationEpoch",
     ),
-    ("clockSleepMillis", "SystemClock sleepMillis: 0"),
+    ("clockSleepMillis", "SystemClock sleepMillis: 1"),
     ("clockMonotonicMillis", "SystemClock monotonicMillis"),
     (
         "stdioReadLine",
@@ -280,9 +289,13 @@ const SAFE_PROBES: &[(&str, &str)] = &[
 
 /// The doit's objects the probes share: an actor recording into a shared log, a completed future,
 /// a request's task, a dynamic binding, a long String that is no ASCII value (so that `at:` takes
-/// the worker's positions, WS-K54), its bytes, a block, and a shared cell.
+/// the worker's positions, WS-K54), its bytes, a block, and a shared cell; and `Array >>
+/// probeIdentical:`, which names `identityEqual` under another selector than `==`.
 fn prelude() -> &'static str {
-    "log := SharedStorage size: 4 initial: 0. \
+    "Array addSelector: #probeIdentical: withMethod: (Compiler \
+         compile: 'probeIdentical: anObject <primitive: #identityEqual> ^ #failed' \
+         in: Array classified: #probes). \
+     log := SharedStorage size: 4 initial: 0. \
      actor := (Actor spawn: ActorTestRecorder \
          with: (ActorSpec build: [ :spec | spec arguments: log ])) reference. \
      fut := [ 3 ] future. fut value. \
@@ -462,4 +475,63 @@ fn an_escape_args_rows_argument_reaches_another_domain_as_itself() {
         kept.len() == 1 && kept[0].0 >= 300 && kept[0].1 >= 300,
         "the other domain keeps what it was handed: {printed}"
     );
+}
+
+#[test]
+fn stdio_read_line_reaches_the_hosts_read_through_the_line_channel() {
+    // `stdioReadLine`'s probe under `run` stops at the host's refusal: the line channel is
+    // `manytalk mcp`'s serving process's alone (slice WS-MC1b). Here a hundred lines, none of them
+    // JSON, each read by that process through the row's whole path — the host's read and the
+    // ByteArray it answers (`Host::net_operation`) — and answered with a parse error, then the end
+    // of the input, which stops the command.
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+    let Some(image) = kernel() else {
+        return;
+    };
+    let mut child = common::manytalk_command()
+        .args(["mcp", "--image", image.to_str().unwrap()])
+        .env_remove("MANYTALK_GC_STRESS")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the manytalk binary runs");
+    let mut stdin = child.stdin.take().expect("its input");
+    for k in 0..100 {
+        writeln!(stdin, "line {k} is no JSON").expect("the line is written");
+    }
+    drop(stdin);
+    let stdout = BufReader::new(child.stdout.take().expect("its output"));
+    let (send, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in stdout.lines().map_while(Result::ok) {
+            let _ = send.send(line);
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut parse_errors = 0;
+    while let Ok(line) = lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        if line.contains("-32700") {
+            parse_errors += 1;
+        }
+    }
+    // The output's end comes with the command's; its exit is waited for a little longer.
+    let stop = Instant::now() + Duration::from_secs(30);
+    let mut ended = false;
+    while Instant::now() < stop {
+        if child.try_wait().ok().flatten().is_some() {
+            ended = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !ended {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    assert_eq!(parse_errors, 100, "every line was read and answered");
+    assert!(ended, "the end of the input stopped the command");
 }
