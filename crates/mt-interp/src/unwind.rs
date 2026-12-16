@@ -1068,7 +1068,22 @@ impl Interpreter {
         indexed: usize,
         tag: mt_core::Tag,
     ) -> Result<Oop, VmError> {
-        let request = Self::instance_request(heap, class, indexed, tag)?;
+        // The request built in place, as before the switch (not through `instance_request`,
+        // whose answer by value compiles to other stores): the listing is main's.
+        let record = heap
+            .classes()
+            .get(class)
+            .ok_or(VmError::Layout("class record"))?;
+        let request = mt_heap::AllocRequest {
+            class,
+            format: record.format,
+            branch: record.branch,
+            tag,
+            len: record.instance_size as usize + indexed,
+            alloc_class: mt_core::AllocationClass::Application,
+            runtime: false,
+            outside_attempt: false,
+        };
         self.alloc_unengaged(heap, process, request)
     }
 
