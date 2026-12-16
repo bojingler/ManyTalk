@@ -265,14 +265,14 @@ TesseraHistoryWriter >> value: aValue [
 
 { #category : #initialization }
 TesseraHistoryWriter >> version: anInteger [
-	"Write the format's version anInteger, 1 to 7 (version 2 TM4's slice 4g, version 3 TM5's slice 5a4, version 4 TM5's follow-up slice 5j, version 5 slice 5q, version 6 slice tessera-checker-gaps: the authority's further reservations as events; version 7 TM6's slice 6c: the closure of a certified range, closeRange)."
-	(#(1 2 3 4 5 6 7) includes: anInteger) ifFalse: [ ^ TesseraEncodingError new signal: 'no history format version ' , anInteger printString ].
+	"Write the format's version anInteger, 1 to 8 (version 2 TM4's slice 4g, version 3 TM5's slice 5a4, version 4 TM5's follow-up slice 5j, version 5 slice 5q, version 6 slice tessera-checker-gaps: the authority's further reservations as events; version 7 TM6's slice 6c: the closure of a certified range, closeRange; version 8 TM6's slice 6d: the compaction of a run to a retired range, compactRange)."
+	(#(1 2 3 4 5 6 7 8) includes: anInteger) ifFalse: [ ^ TesseraEncodingError new signal: 'no history format version ' , anInteger printString ].
 	version := anInteger
 ]
 
 { #category : #records }
 TesseraHistoryWriter >> recordOfVersion2: aPayload [
-	"Version 2's records of the entries version 1 did not know (record:). A retired key is named by its digest, H of its KEY's canonical bytes, as the RET names it, and by the key itself where a completion of the log holds it. A range's closure (RSC, 78; TM6's slice 6a) is written from version 7 as closeRange with its range [low, high], whatever its size (TM6's slice 6c); in versions 2 to 6 one of one session, which a certification of that session commits, is written as that session's close, the record they know, and one of more sessions has no record."
+	"Version 2's records of the entries version 1 did not know (record:). A retired key is named by its digest, H of its KEY's canonical bytes, as the RET names it, and by the key itself where a completion of the log holds it. A range's closure (RSC, 78; TM6's slice 6a) is written from version 7 as closeRange with its range [low, high], whatever its size (TM6's slice 6c); in versions 2 to 6 one of one session, which a certification of that session commits, is written as that session's close, the record they know, and one of more sessions has no record. A compaction of a run to a retired range (SRR, 92; TM6's slice 6d) is written from version 8 as compactRange with its range and its admitted sessions; in versions 2 to 7 one whose range is one session is written as that session's compact, with the disposition its admitted sessions give, and one of a larger range has no record."
 	| code |
 	code := aPayload first.
 	code = 70 ifTrue: [ ^ self object: { 'committed' -> (aPayload at: 3). 'reading' -> (aPayload at: 4) } ].
@@ -289,6 +289,10 @@ TesseraHistoryWriter >> recordOfVersion2: aPayload [
 	(code = 78 and: [ version >= 7 ]) ifTrue: [ ^ self object: { 'control' -> 'closeRange'. 'range' -> (self value: { aPayload at: 3. aPayload at: 4 }) } ].
 	(code = 78 and: [ (aPayload at: 3) = (aPayload at: 4) ]) ifTrue: [ ^ self object: { 'control' -> 'close'. 'session' -> (aPayload at: 3) } ].
 	code = 79 ifTrue: [ ^ self object: { 'kind' -> ((aPayload at: 3) = 1 ifTrue: [ 'oids' ] ifFalse: [ 'effectIds' ]). 'number' -> (aPayload at: 5). 'range' -> (self value: { aPayload at: 6. aPayload at: 7 }) } ].
+	(code = 92 and: [ version >= 8 ]) ifTrue: [
+		^ self object: { 'control' -> 'compactRange'. 'range' -> (self value: { aPayload at: 3. aPayload at: 4 }). 'admitted' -> (self value: (aPayload at: 5) asArray) } ].
+	(code = 92 and: [ (aPayload at: 3) = (aPayload at: 4) ]) ifTrue: [
+		^ self object: { 'control' -> 'compact'. 'session' -> (aPayload at: 3). 'disposition' -> (((aPayload at: 5) includes: (aPayload at: 3)) ifTrue: [ 'hadAdmissions' ] ifFalse: [ 'noAdmissions' ]) } ].
 	^ TesseraEncodingError new signal: 'no record of the history format for code ' , code printString
 ]
 

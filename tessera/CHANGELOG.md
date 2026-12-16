@@ -36,6 +36,16 @@ administrator's decisions T61 to T64; ROADMAP.md).
   is. A session closed at the home and open at the authority makes it ask once, not again. The
   request travels in the simulated world and between processes; the history format's version 7
   writes each range closure as `closeRange`.
+- **Retired ranges, the horizon and pins** (slice 6d; §1.5, L845 to L870): a leader compacts each
+  maximal run of closed sessions within its certified coverage whose delay has passed to one
+  retired range, SRR [92, …], those the home never saw among them. An open session, one inside its
+  delay or one not covered pins, and the runs on either side join once it is retired. A range
+  absorbs the markers inside it, whose sessions keep their own dispositions, and keeps one record
+  for its run, naming the sessions with admissions; a run that retires nothing records nothing. The
+  retired ranges are in the checkpoint and the digest; the horizon, the range from the first
+  session, moves the home's request for certification above it. A session closed by its caller
+  outside coverage still compacts to its own marker. The history format's version 8 writes each
+  range as `compactRange`.
 
 ## Since TM5
 

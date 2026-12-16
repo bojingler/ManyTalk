@@ -116,13 +116,13 @@ TesseraSupplierTest >> testABundleCarriesTheClosureBreadthFirst [
 
 { #category : #tests }
 TesseraSupplierTest >> testACheckpointCarriesThePublications [
-	"The publication of each object is applied state (CKC position 25; TM5's slice 5b2): a replica recovered from a checkpoint taken after a later turn answers the fetch with the same items, each with the revision that published it, not the cut's. Since TM6's slice 6a the content has 27 positions, the range closures and the certified coverage last."
+	"The publication of each object is applied state (CKC position 25; TM5's slice 5b2): a replica recovered from a checkpoint taken after a later turn answers the fetch with the same items, each with the revision that published it, not the cut's. Since TM6's slice 6d the content has 28 positions, the range closures, the certified coverage and the retired ranges last (6a had 27)."
 	| catalogue published replica content |
 	catalogue := self publishCatalogue.
 	published := self ask: home to: #revision.
 	self assert: (self submit: #stock:count: with: #('widget' 2) token: 'later') isCommitted.
 	content := TesseraTce decode: (self ask: home to: #checkpointBytes).
-	self assert: content size equals: 27.
+	self assert: content size equals: 28.
 	self assert: ((content at: 25) detect: [ :each | each first = catalogue ]) last equals: published.
 	replica := TesseraHome spawnWith: configuration log: log.
 	self assert: (self ask: replica to: #recoverFrom: with: (self ask: home to: #checkpointBytes)) equals: (self ask: home to: #revision).

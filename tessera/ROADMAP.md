@@ -166,7 +166,10 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   sessions, the wire's records for a close and a certification (done 2026-12-15).
 - **6c** a home asks the authority for certifications (at its interval, past its count, at a new
   leader's readiness; done 2026-12-15, the format's version 7 with it).
-- **6d** retired ranges, the horizon and pins; the session-retirement records and their bound.
+- **6d** retired ranges, the horizon and pins (done 2026-12-16: SRR, the records of runs, the
+  format's version 8 with it). Still to build: the sequence of steps 1 to 12 under 'Leaders that do
+  not stay', step 9's expanding run, the count of session-retirement records against L870's bound,
+  and the record bullet of 'Checkpoints withheld'.
 - **6e** the bound on open sessions at a home.
 - **6f** the history format's version 7 and its checker, written apart (T27).
 - **6g, 6h** the test journal and recipient, and the outbox lifecycle at the home.

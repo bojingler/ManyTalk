@@ -108,8 +108,12 @@ three deliveries at most (difference 23); a caller of nodes (`TesseraNodeCaller`
 between deliveries. At most 64 attempts coalesce per key (above).
 
 **Sessions.** `T_session` 7 days, on the identity authority's clock (`sessionLifetimeMicros`); a
-gate run may scale it to no less than 60 seconds, and reports it. Retired ranges and their
-certification are Phase 0c's, not enabled.
+gate run may scale it to no less than 60 seconds, and reports it. Phase 0c's certified coverage
+and retired ranges are built since TM6's slices 6a to 6d: a home asks the identity authority for
+certification at least every 6 hours, and at once past 1,024 sessions closed at the home outside
+coverage since it last asked (Appendix A L3312; `TesseraProfile`'s values, which a gate run scales
+and reports), and the authority answers at most 64 runs a request (`certifiedRunsPerAnswer`, the
+port's).
 
 **Quotas, reserves and intervals** (§1.5, §2.4).
 

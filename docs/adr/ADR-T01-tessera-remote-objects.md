@@ -4809,3 +4809,42 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   4 with the home and a token, `[4, low, limit, home, token]`, answered with them again so that a
   node routes it to the home that asked. The history format's version 7 writes every RSC as
   `closeRange [low, high]`; the checker reads it from the round that follows.
+
+- **Slice 6d, retired ranges, the horizon and pins** (§1.5 L845 to L870; §7.3 L2522, L2523, L2527;
+  2026-12-16). On its ticks (`compactDue`) a leader compacts each maximal run of IDs within the
+  certified coverage that is not retired whole already. Every ID of the run is retired already, a
+  marker's, or closed with `T_retire` credited since the inclusion of the closure that first closed
+  it and no completion left under it. The run is compacted by SRR [92, homeId, low, high,
+  admitted] (log type sessionControl, a slot entry), `admitted` naming the sessions of its run
+  under which a key completed. An open session, one inside its delay, one with a completion not
+  retired, or one not covered pins: no range holds it, and the runs on either side retire apart and
+  join once it is retired. Every replica applying it:
+  - retires the run, the IDs of the range no marker or retired range holds yet (L845), dropping
+    their session records, keys, retirement evidence and closures;
+  - absorbs the markers inside the range;
+  - merges the range into `retiredRanges` (CKC position 28, in the digest);
+  - drops the coverage inside it (L855);
+  - keeps a record of the run's disposition, `{ revision. index. runs. admitted. baseline }`, under
+    the disposition bound as a marker's record is (2 units a sub-run, 1, and 1 an admitted
+    session, L847); a run that retires nothing keeps no record.
+
+  A session closed by its caller outside the coverage still compacts alone to its marker (SRT).
+  The port's decisions:
+  - a retired range lies within certified coverage and the ranges retired before (L2852's broken
+    variant), so a marker outside the coverage is absorbed only once a certification covers it;
+  - a run that only absorbs markers is committed (L2523).
+
+  The horizon is the retired range from 1001; the leader asks for certification from the first ID
+  that is neither covered nor retired. Rule 1, a close, a range's closure and the coverage read the
+  retired ranges (`isRetired:`); an SCL no longer closes again a session a range closed. The
+  history format's version 8 writes SRR as `compactRange` with its range and `admitted`, and the
+  checker reads it from slice tessera-checker-v8 (written apart, T27).
+
+  The cases: §7.3 steps 6 and 7, the horizon, and a marker absorbed with no record
+  (`TesseraRetiredRangeTest`). The 0a compaction cases keep markers for sessions closed by their
+  callers; a session certified alone now retires in a range of one. Not yet built:
+  - the sequence of steps 1 to 12 under 'Leaders that do not stay' in both regimes (L2501 to
+    L2506);
+  - step 9's expanding run;
+  - step 7's count of session-retirement records against L870's bound;
+  - the record bullet of 'Checkpoints withheld' (L2539).

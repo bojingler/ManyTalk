@@ -493,8 +493,8 @@ TesseraWorld >> committedLog [
 
 { #category : #inspecting }
 TesseraWorld >> historyLines [
-	"The run as a history in the format of tessera/docs/history-format.md, one JSON line each, read-only: for the checker written apart (T27). Since TM6's slice 6c every run is written in the format's version 7, version 6's with the closure of a certified range as its own record (closeRange); since slice tessera-checker-gaps it was version 6, version 5's with the identity authority's further reservations as events (noteReservation:); since slice 5q it was version 5, which names each group and each home, and carries each completion's dependency set (historyLinesOfVersion:). Until then a run of one home was written in version 2, one of several homes in one group in version 3 (TM5's slice 5a4), and one whose homes are open in more than one group in version 4 (TM5's follow-up slice 5j)."
-	^ self historyLinesOfVersion: 7
+	"The run as a history in the format of tessera/docs/history-format.md, one JSON line each, read-only: for the checker written apart (T27). Since TM6's slice 6d every run is written in the format's version 8, version 7's with the compaction of a run to a retired range as its own record (compactRange); since slice 6c it was version 7, version 6's with the closure of a certified range as its own record (closeRange); since slice tessera-checker-gaps it was version 6, version 5's with the identity authority's further reservations as events (noteReservation:); since slice 5q it was version 5, which names each group and each home, and carries each completion's dependency set (historyLinesOfVersion:). Until then a run of one home was written in version 2, one of several homes in one group in version 3 (TM5's slice 5a4), and one whose homes are open in more than one group in version 4 (TM5's follow-up slice 5j)."
+	^ self historyLinesOfVersion: 8
 ]
 
 { #category : #homes }
