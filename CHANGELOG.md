@@ -9,10 +9,35 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **The process-local young space's remaining parts** (slice WS-Y4, ADR-037 H as built, ADR-034's
+  amendment; the administrator's decisions D193 and D195). *Compaction with the local space*:
+  `--low-latency` takes every `--gc-compact` setting — `always`, the ceiling's `auto`, a requested
+  compaction —; a compaction marks the local space's objects where they lie and moves the reached
+  ones to the compacted semispace's end, in their order, so the layout stays one at any thread
+  count, and a frozen region's re-form reads them too. A heap whose live words sit between half
+  its ceiling and the ceiling, which ran out of memory under the switch, compacts as it does
+  without it. *Deep recursion through an unaudited primitive*: a local collection reads the
+  process's frames from the stack's low-water mark since its last freeze (the frames' generation
+  stamps), so that a recursion 8 000 deep calling `Smalltalk at:put:` reads four frames a level
+  where it read the whole stack at each (its local collections 106 ms where they took 730,
+  untimed). *The System view*: a section "The process-local young space" — what is in force, the
+  share of the words allocated locally and the words left global by reason, the freezes by cause
+  with the footprint bound's first as the fragmentation pressure D193 (6) asks for, the local
+  collections (over 1 ms, the frames read), the escapes, the space now, what the global stops took,
+  the unaudited primitives that froze the most and the checks —, and the Processes view's columns
+  Local words and Local freezes (`RuntimeDiagnostics localSpace` and `processes` appended,
+  `diag.system`'s `localSpace`; nothing counted without the switch). *The store test*: a holder in a
+  granule that holds an escaped object is answered inline when it is plain itself (the interpreter
+  and arm64's compiled code), the suite's out-of-line entries 18.1 M to 0.71 M. *Without the
+  switch*: `basicNew` and `basicNew:` no longer test it (their rows' off forms main's instructions,
+  ADR-029 H.2's listing). `scripts/check.sh`'s interpreter leg under the switch compacts
+  (`--gc-compact always`). Level 0 with the switch stays refused (ADR-037's notes of WS-Y4: its
+  reading); Float and LargeInteger boxes are allocated global under the switch.
+
 - **The process-local young space under `--low-latency`** (slice WS-Y3, ADR-037's second build slice
   under D193 and D195; ADR-037 A to H; `docs/cli.md`, "The process-local young space"). With the
-  switch each process allocates its short-lived objects — closures, contexts, arrays, number boxes,
-  what `basicNew` and the audited primitives make, up to 8 KiB each — in a local space of its own
+  switch each process allocates its short-lived objects — closures, contexts, arrays, what
+  `basicNew` and the audited primitives make, up to 8 KiB each — in a local space of its own
   (space 3, `base + 3·SPACE_STRIDE`), outside transactions' attempts; an object that would become
   reachable from another process escapes in place, at the store that would publish it or where the
   runtime hands it over (the boundary engine, an actor's message, a new process's roots, a settled
@@ -26,8 +51,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   its free lines reused. The local spaces count against `--heap-limit` and `--heap-fixed` with the
   global heap: past the ceiling an allocation takes the global route and its orderly out-of-memory
   failure (the review RV-Y3's F1: a stop's copy aborted the process before). Every collection of the
-  heap takes the local spaces with it (every collection copies under the switch; `--gc-compact
-  always` is refused with it). `RuntimeDiagnostics collectLocalGarbage` collects the sender's space
+  heap takes the local spaces with it (WS-Y3 copied every collection under the switch and refused
+  `--gc-compact always` with it; WS-Y4 compacts too). `RuntimeDiagnostics collectLocalGarbage` collects the sender's space
   on request (D193 (3)), `RuntimeDiagnostics localSpace` answers the counters, the footprint bound's
   freezes apart (D193 (6)). The reference executor's local collections fall at exact counts, run
   after run. The JIT's code under the switch locates the local space and tests C.3's (ii) inline on
