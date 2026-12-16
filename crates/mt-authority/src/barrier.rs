@@ -1169,7 +1169,10 @@ pub fn read_slot_resolving<M: AccessMode>(
     }
 }
 
-/// [`write_slot`] for primitives: a miss is resolved inline instead of being reported.
+/// [`write_slot`] for primitives: a miss is resolved inline instead of being reported. The
+/// store's post-write half is [`ByFlag`]'s (ADR-037 F.3); [`write_slot_resolving_as`] names
+/// another.
+#[inline(always)]
 pub fn write_slot_resolving<M: AccessMode>(
     mode: &mut M,
     tables: &SharedTables,
@@ -1179,11 +1182,26 @@ pub fn write_slot_resolving<M: AccessMode>(
     index: usize,
     value: Oop,
 ) -> Result<(), AccessFault> {
-    match write_slot(mode, tables, ctx, heap, oop, index, value) {
+    write_slot_resolving_as::<M, ByFlag>(mode, tables, ctx, heap, oop, index, value)
+}
+
+/// [`write_slot_resolving`] with the store's post-write half in form `F` (ADR-037 C.3, F.3;
+/// slice WS-Y2): the primitives that store on hot loops in their mode's form (`Mode::Store`), so
+/// that their off form tests nothing and `Plain`'s on twin's tests the predicate (ADR-030 J.4
+/// (a)).
+pub fn write_slot_resolving_as<M: AccessMode, F: StoreForm>(
+    mode: &mut M,
+    tables: &SharedTables,
+    ctx: &mut AuthorityContext,
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+) -> Result<(), AccessFault> {
+    match write_slot_as::<M, F>(mode, tables, ctx, heap, oop, index, value) {
         Ok(()) => Ok(()),
-        Err(Denied::Retry) => {
-            write_slot(mode, tables, ctx, heap, oop, index, value).map_err(fault_after_refill)
-        }
+        Err(Denied::Retry) => write_slot_as::<M, F>(mode, tables, ctx, heap, oop, index, value)
+            .map_err(fault_after_refill),
         Err(Denied::Fault(f)) => Err(f),
         Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
         Err(Denied::Turn) => Err(AccessFault::Turn),

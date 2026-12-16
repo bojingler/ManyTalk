@@ -121,6 +121,15 @@ index moves.
   `stdioReadLine` reached through `manytalk mcp`'s line channel, each escapeArgs row's argument
   reaching another domain as itself; `objects.rs`' unit test: every reader of `behaviorReadOf` a
   safe row); the build routes allocation by it under `--low-latency` (WS-Y3).
+- **The on twin's table** (ADR-037 F.3, ADR-030 J.4 (a); slice WS-Y2, D195 (3)). The registry
+  (`PrimitiveRegistry`) holds a second table of the same length after the rows, for `Plain`'s twin
+  under `--low-latency`: each row the first table's, but where `LOW_LATENCY_FUNS` gives the
+  function `::<PlainLowLatency>` — the rows whose functions store on hot loops in their mode's form
+  (`basicAt:put:`, `instVarAt:put:`, the string builder's `nextPut:` and `nextPutAll:`,
+  `contextTempAt:put:`, `signal`), whose `::<Plain>` form tests nothing. `send_at::<M>` reads
+  `entry_low_latency` where `Mode::LOW_LATENCY` holds, a constant, and `entry` otherwise; length,
+  lookup, names and effects are the rows'. A row whose function comes to store in its mode's form
+  is listed there, or the on twin runs its off form (the unit test holds the table to the list).
 - **`compilerCompile`** is `Compiler compile: aString in: aBehavior classified: aSymbol`, the
   method twin of `compilerEvaluate` over `mt_boot::compile_method_into_image`. It compiles a method
   in a class's scope through the boot's own lowering and installs nothing, equal slot by slot to

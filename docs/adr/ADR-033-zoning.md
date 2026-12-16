@@ -5411,9 +5411,10 @@ ADR-015); an exchange that fails stored nothing, and a value it escaped stays gl
 safe. **B.8's no-op holds where the switch is off, by form**: the site is generic over a store form
 (`StoreForm`) — `Unengaged` (no half; the interpreter's off twins), `Engaged` (the predicate, no
 test of the switch; `Plain`'s on twin) and `ByFlag` (one test of `HeapConfig::low_latency`; the
-three physical stores themselves, so every primitive's and the runtime's store) —, so the
-interpreter's off twins compile the site to what it was, while the runtime's stores pay one test
-of the switch (ADR-030 J.4's rule for runtime paths). B.9's elisions as ADR-036 B.5 takes them
+three physical stores themselves, so the runtime's store and every primitive's but the hot store
+primitives', which store in their mode's form) —, so the interpreter's off twins and those
+primitives compile the site to what it was, while the runtime's stores pay one test of the switch
+(ADR-030 J.4's rule for runtime paths). B.9's elisions as ADR-036 B.5 takes them
 (ADR-036's notes of slice WS-Y2). The bypass test (`barrier-verify`) and the region verifier are
 unchanged: under them compiled code still stores through the interpreter, whose site runs the half
 in its form.

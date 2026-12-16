@@ -1488,9 +1488,9 @@ D195 (3)), its level one revisited: `Mode` carries a store form (`Mode::Store`, 
 `Mode::LOW_LATENCY` derived from it), and `Plain` alone has an engaged twin (`PlainLowLatency`) —
 `InAttempt` needs none, since an attempt's entry freezes its domain and its allocations are
 global (M.1's reading, ADR-037 H), and Level 0's modes are refused with the switch (R3's
-position). The hot primitives take J.4's alternative, a test of the heap's switch at their store,
-not a column per mode (ADR-037 F.3, as built, gives the reason); the runtime paths test it as J.4
-recommends. The listing of the off twin's `step`, `exec` and `send_at` against main's is ADR-037
+position). The hot primitives take (a) as well, as a second table of the registry for the
+engaged twin rather than a column (ADR-037 F.3, as built); the runtime paths and the other
+primitives test the heap's switch as J.4 recommends. The listing of the off twin's `step`, `exec` and `send_at` against main's is ADR-037
 F.3's; the five placements' reading comes at the end of the build. The record stays parked (D84,
 D93).
 

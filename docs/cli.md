@@ -582,8 +582,9 @@ local space is not built (J.6).
   release finds nothing: no object is allocated locally yet (slice WS-Y3 allocates, collects and
   escapes). The answers are the same with the switch and without it.
 - **How**: the interpreter runs `Plain`'s on twin (`PlainLowLatency`), chosen once per dispatch,
-  whose own stores test without reading the switch; the primitives' and the runtime's stores test
-  the switch first; the JIT compiles `Plain` code with the test inline on arm64 (four
+  whose own stores test without reading the switch, and so do the primitives that store on hot
+  loops (`at:put:`, `instVarAt:put:`, the string builder's appends); the other primitives' and the
+  runtime's stores test the switch first; the JIT compiles `Plain` code with the test inline on arm64 (four
   instructions before each reference store, the miss to the interpreter's on twin) and, on
   x86-64 until slice WS-Y5, sends every compiled reference store to the interpreter's on twin.
   Code inside a transaction's attempt tests nothing: no local object exists there (ADR-037 H).

@@ -40,9 +40,7 @@ use mt_process::{
 
 use crate::placeholders::{exception_object, global_names};
 use crate::primitives::{PrimCall, PrimResult};
-use crate::runtime::{
-    require, rt_bytes, rt_set_owned_slot, rt_set_slot, rt_set_slot_as, rt_slot, small,
-};
+use crate::runtime::{require, rt_bytes, rt_set_slot, rt_set_slot_as, rt_slot, small};
 use crate::send::activate_method;
 use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
@@ -691,7 +689,8 @@ impl Interpreter {
                         mt_authority::ModeFault::Guard => mt_authority::AccessFault::Guard,
                     })
             } else {
-                rt_set_owned_slot(
+                // ADR-037 F.3 (slice WS-Y2): in the mode's form, its off form testing nothing.
+                crate::runtime::rt_set_owned_slot_as::<_, M::Store>(
                     &mut M::access(&mut process.attempt),
                     &self.authority,
                     heap,

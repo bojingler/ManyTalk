@@ -1,7 +1,7 @@
 //! Objects, reflection, behaviours and values (`corpus/PRIMITIVES.md` "Objects and reflection",
 //! "Values").
 
-use mt_authority::{AccessFault, read_slot_resolving, write_slot_resolving};
+use mt_authority::{AccessFault, read_slot_resolving};
 use mt_bytecode::layout::{block, method};
 use mt_core::layout::{
     class_object, global_binding, method_dictionary, special_objects, well_known_classes,
@@ -282,7 +282,8 @@ pub fn inst_var_at_put<M: Mode>(
             &refusal,
         );
     }
-    let written = write_slot_resolving(
+    // ADR-037 F.3 (slice WS-Y2): the store in the mode's form, its off form testing nothing.
+    let written = mt_authority::write_slot_resolving_as::<_, M::Store>(
         &mut M::access(&mut process.attempt),
         &interp.authority,
         &mut process.authority,
@@ -479,7 +480,8 @@ pub fn basic_at_put<M: Mode>(
             ),
             _ => return Ok(PrimResult::Fail),
         },
-        _ => mt_authority::write_slot(
+        // ADR-037 F.3 (slice WS-Y2): the store in the mode's form, its off form testing nothing.
+        _ => mt_authority::write_slot_as::<_, M::Store>(
             &mut M::access(&mut process.attempt),
             &interp.authority,
             &mut process.authority,

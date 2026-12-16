@@ -9,9 +9,7 @@ use mt_heap::Heap;
 use mt_process::Process;
 
 use super::{PrimCall, PrimResult, fault, int_arg};
-use crate::runtime::{
-    rt_int, rt_set_bookkeeping_slot, rt_set_owned_slot, rt_slot, small, symbol_is,
-};
+use crate::runtime::{rt_int, rt_set_bookkeeping_slot, rt_slot, small, symbol_is};
 use crate::transactions::Mode;
 use crate::{Interpreter, VmError};
 
@@ -356,7 +354,8 @@ pub fn context_temp_at_put<M: Mode>(
     let slot = context::NAMED_SLOTS + i as usize - 1;
     // Through the mode (ADR-019 C.3, C.11): with `Plain` the trusted store, inside an attempt the
     // undo entry first for a context older than the attempt.
-    let stored = rt_set_owned_slot(
+    // ADR-037 F.3 (slice WS-Y2): the store in the mode's form, its off form testing nothing.
+    let stored = crate::runtime::rt_set_owned_slot_as::<_, M::Store>(
         &mut M::access(&mut process.attempt),
         &interp.authority,
         heap,

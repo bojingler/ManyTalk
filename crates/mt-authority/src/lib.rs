@@ -273,8 +273,8 @@ pub use barrier::{
     write_bookkeeping_slot_trusted, write_bookkeeping_slot_trusted_as, write_byte,
     write_byte_trusted, write_owned_byte_trusted, write_owned_slot_trusted,
     write_owned_slot_trusted_as, write_shared_byte_trusted, write_shared_slot_trusted, write_slot,
-    write_slot_as, write_slot_resolving, write_slot_trusted, write_slot_trusted_as, write_word,
-    write_word_trusted,
+    write_slot_as, write_slot_resolving, write_slot_resolving_as, write_slot_trusted,
+    write_slot_trusted_as, write_word, write_word_trusted,
 };
 pub use batch::{BATCH_TAGS, SubdivisionBatch};
 pub use boundary::{

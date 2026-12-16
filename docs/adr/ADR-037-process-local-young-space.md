@@ -479,15 +479,20 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
   Two more places choose the same way, each with one test of the switch that the off form pays
   there, outside `step`, `exec` and `send_at`: `Interpreter::send`, the re-dispatched send of
   `perform:` and its kin, once per such send, and `Interpreter::step`, the hosts' one-step API.
-- **The hot primitives: a test of the switch** (ADR-030 J.4's runtime form, not (a)). Their
-  stores — `basicAt:put:` (with it `at:put:`), `instVarAt:put:`, `contextTempAt:put:`, the string
-  builder's — are `ByFlag`'s: one load and a branch per store, paid without the switch too, outside
-  `step`, `exec` and `send_at`. The reason: (a) for them is a fourth `fun` column, a change of the
-  registry row's shape that slice WS-Y1's `escape` column makes at the same time, while a primitive
-  stores once a call, behind a call through a pointer, its arguments' checks and the barrier's
-  dispatch, so that the test is a small share of the call. The five placements' reading at the end
-  of the build reads it with the guard rows; should it show there, (a) after WS-Y1's column is the
-  remedy.
+- **The hot primitives: ADR-030 J.4 (a), a table per store form** (main's ruling on the review
+  RV-Y2's finding 1: they must not test the switch with it off, D195 (3)). The rows whose
+  functions are mode-generic and store references on hot loops — `basicAt:put:` (every
+  `at:put:`), `instVarAt:put:`, the string builder's `nextPut:` and `nextPutAll:` — and those
+  beside them (`contextTempAt:put:`, `signal`'s `signalContext`) store in their mode's form
+  (`write_slot_as`, `write_slot_resolving_as`, `rt_set_owned_slot_as` with `M::Store`): their
+  `fun`, `::<Plain>`, tests nothing. The registry holds a second table of the same length, the
+  on twin's (`PrimitiveRegistry::entry_low_latency`): each row the first's but where
+  `LOW_LATENCY_FUNS` gives the function `::<PlainLowLatency>`, whose stores test the predicate.
+  `send_at::<M>` picks the table by `Mode::LOW_LATENCY`, a constant, so that the interpreter's
+  calls and the JIT's helper sends (`send_for_jit::<M>`) take it alike, and nothing is tested at a
+  call. The row stays 48 bytes with WS-Y1's `escape` byte, and the registry, a field of every
+  interpreter, keeps its size (the second table lies in the same vector, after the first). Every
+  other row stores in `ByFlag`'s form, testing the switch: the primitives off the hot loops.
 - **The reference executor** runs the same twins: `run_for`'s test per dispatch is its flag test
   (D195 (3)). Its own decisions from WS-Y3 on — a domain attached at a quantum's start, local
   collections at exact counts of a domain's local words, so that its collection points stay per
@@ -510,33 +515,48 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
   and of the branch from `git archive`s in trees of one path length, at L0 and at L1 (`-C
   metadata=placement-1`), their `objdump` listings compared instruction by instruction with the
   addresses, `adrp` pages and their page offsets and the calls into the system's stubs left out.
+  On the branch as merged (rebased onto WS-Y1, with the review RV-Y2's fixes), at both layouts:
   `step::<Plain>` (`exec` inlined; 2 640 instructions, 10 560 bytes) and `send_at::<Plain>` (352
-  instructions, 1 408 bytes) are main's at both layouts, every instruction and operand, the
-  branch targets within them included: **no instruction added, none moved**. Of the 68 functions
-  they call, 63 are main's, among them the off forms the slice gave names of their own
-  (`write_slot_as::<Plain, Unengaged>`, `write_binding_as`, `rt_set_owned_slot_as`'s and the
+  instructions, 1 408 bytes) are main's, every instruction and operand, the branch targets within
+  them included: **no instruction added, none moved**; and so are the hot store primitives' off
+  forms, the `fun` of their rows — `basic_at_put::<Plain>` (317 instructions),
+  `inst_var_at_put::<Plain>` (264), `string_builder_next_put::<Plain>` (104) and
+  `string_builder_next_put_all::<Plain>` (221), with `context_temp_at_put::<Plain>` (185) and
+  `exception_signal::<Plain>` (359). Of the 94 functions these eight call directly, 86 are main's,
+  among them the off forms the slice gave names of their own (`write_slot_as::<Plain,
+  Unengaged>`, `write_slot_resolving_as`, `write_binding_as`, `rt_set_owned_slot_as`'s and the
   trusted stores' `Unengaged` instantiations, `materialise_unengaged`, `create_block_unengaged`,
-  `write_temp_unengaged`: the off forms of the three are functions of their own, public, so that
-  their calling convention stays the old functions' — as generic instantiations local to the crate LLVM
-  passed their result in `x0`, six moves fewer in `step` and four instructions more in
-  `materialise`). Five differ, each named: `step_scope_exit` and `unwind`, whose own
-  instructions are main's, call the runtime's trusted store in `ByFlag`'s form, which tests the
-  switch; `shared::write_location`, the shared stores' versioned protocol out of line, tests it at
+  `write_temp_unengaged`: the off forms of the last three are functions of their own, public, so
+  that their calling convention stays the old functions' — as generic instantiations local to the
+  crate LLVM passed their result in `x0`, six moves fewer in `step` and four instructions more in
+  `materialise`); two are no functions (a stub, an outlined `grow_one`). Six differ, each named:
+  `step_scope_exit` and `unwind`, whose own instructions are main's, call the runtime's trusted
+  store in `ByFlag`'s form, which tests the switch; `shared::write_location`, the shared stores'
+  versioned protocol out of line (from `signal` only for an exception of region 0), tests it at
   its two SeqCst stores (`ByFlag`; 218 → 257 instructions: the test, (i) and the cold call each);
-  `rt_set_owned_slot::<Plain>`'s off form is one instruction shorter (a null test folded into the
-  range test); `does_not_understand::<Plain>` ends with two more alignment `nop`s. The other
-  modes' `step` and `send_at` (`InAttempt`, `Level0`, `Speculative`, `Level0Chain`, and
-  `Level0Chain`'s `exec`) are main's but for alignment `nop`s after their last instruction and one
-  call to a function the linker folded under another name. *The JIT*: its off emission is the one
-  before the switch, byte for byte (ADR-036's notes of slice WS-Y2: a digest over every template
-  and 3 000 generated methods, written at the slice's base). *Size and build* (untimed in D55's
-  sense: no hold; the machine at about 8 % CPU before): the release binary's `__TEXT,__text`
-  grows by 45 568 bytes at L0 (4 824 600 → 4 870 168, +0.94 %) and 45 504 at L1 — the on twin's
-  instantiations about 20 KB (`step::<PlainLowLatency>` 10 560 bytes), the forms' own copies of
-  the store functions about 17 KB, the rest `ByFlag`'s test inlined at the runtime's stores; a
-  clean release build of `manytalk` took 33 and 33 s for main and 34 and 30 s for the branch,
-  alternating. No timed reading in this slice: the five placements' reading of the off form
-  (ADR-029 G.2) comes at the end of the build, a condition of its merge (D195 (4)).
+  `write_slot_trusted`'s off form, `does_not_understand::<Plain>` and `primitives::fault` differ
+  by alignment `nop`s after their last instruction (+10, −2, −3). One call further from the
+  primitives (depth 2), `builder_slot::<Plain>` and `class_name_of` differ by trailing `nop`s,
+  `read_bytes::<AttemptAccess>` by a constant's page offset, and `shared::write_cell` tests the
+  switch at its SeqCst store as `write_location` does. The other modes' `step` and `send_at`
+  (`InAttempt`, `Level0`, `Speculative`, `Level0Chain`, and `Level0Chain`'s `exec`) are main's but
+  for alignment `nop`s after their last instruction and one call to a function the linker folded
+  under another name. *What still tests the switch without it*: a scan of the binary for the
+  switch's load and branch finds 181 tests in 73 functions — the shared and trusted stores'
+  `ByFlag` forms, `run_for`'s, `send`'s and `step`'s choice, the image builder's —, none in a
+  bytecode's path and none in the hot store primitives; the primitives that reach one within two
+  calls store on construction, reflection, class definition, concurrency and shared storage, or
+  signal an error (`signal_class` through `send`). *The JIT*: its off emission is the one before
+  the switch, byte for byte (ADR-036's notes of slice WS-Y2: a digest over every template and
+  3 000 generated methods, written at the slice's base; the test passes on the branch as merged).
+  *Size and build* (untimed in D55's sense: no hold): the release binary's `__TEXT,__text` grows
+  by 53 632 bytes at L0 against its base with WS-Y1 (4 824 728 → 4 878 360, +1.11 %; against main
+  deb0ea59 4 824 600, L1 4 824 472 → 4 878 040) — the on twin's instantiations about 20 KB
+  (`step::<PlainLowLatency>` 10 560 bytes), the forms' own copies of the store functions and the
+  hot primitives' on forms about 25 KB, the rest `ByFlag`'s test inlined at the runtime's stores; a
+  clean release build of `manytalk` took 31 to 33 s for main and 29 to 34 s for the branch. No
+  timed reading in this slice: the five placements' reading of the off form (ADR-029 G.2) comes at
+  the end of the build, a condition of its merge (D195 (4)).
 - **The gate's legs** (D195 (2)): `scripts/check.sh` runs the whole image suite with
   `--low-latency` under the reference executor, under the parallel one interpreted (`--jit off`)
   and, among the JIT's gates, with the JIT on, in the tail beside its other runs, each paired with
@@ -1005,8 +1025,9 @@ off form's proof, question 4 the executors. What the slice built, by crate:
   (`local_slow_paths`), the running domain on the worker's handle; the store site generic over
   the form (`store_site::<F>`, `set_slot_in::<F>`, `Heap::set_slot_as::<F>`), the three physical
   stores `ByFlag`'s, a compare-exchange's half before the exchange.
-- **`mt-authority`**: `write_slot_as`, `write_binding_as`, `write_slot_trusted_as`,
-  `write_owned_slot_trusted_as`, `write_bookkeeping_slot_trusted_as`; the old names `ByFlag`'s.
+- **`mt-authority`**: `write_slot_as`, `write_slot_resolving_as`, `write_binding_as`,
+  `write_slot_trusted_as`, `write_owned_slot_trusted_as`, `write_bookkeeping_slot_trusted_as`; the
+  old names `ByFlag`'s.
 - **`mt-interp`**: `Mode::Store` and `Mode::LOW_LATENCY`; `PlainLowLatency`; `run_for`'s
   `run_low_latency`, `Interpreter::step`'s and `send`'s choice; the bytecodes' stores in their
   mode's form (`exec`, `does_not_understand`, `runtime`'s `_as` forms); `materialise`,
@@ -1014,7 +1035,10 @@ off form's proof, question 4 the executors. What the slice built, by crate:
   name `ByFlag`'s as every old name, `*_in::<F>` choosing); a return's `pc` store `Unengaged` in
   every mode (C.5); the JIT's region given the heap's switch where a worker makes its JIT;
   `run_level0`'s assertion that Level 0 never runs over a heap with the switch; the on twin's
-  quanta counted (`low_latency_quanta`, in `MANYTALK_JIT_STATS`' line).
+  quanta counted (`low_latency_quanta`, in `MANYTALK_JIT_STATS`' line); the hot store primitives
+  (`basicAt:put:`, `instVarAt:put:`, the string builder's, `contextTempAt:put:`, `signal`) in
+  their mode's form, the registry's second table for the on twin (`LOW_LATENCY_FUNS`,
+  `PrimitiveRegistry::entry_low_latency`) and `send_at`'s choice of it by `Mode::LOW_LATENCY`.
 - **`mt-jit`**: `Region::set_low_latency`, `compile_as(…, local)`, arm64's `local_predicate`,
   x86-64's out-of-line form, `emit_immediate_store`; the context's `local_base`; the stores
   compiled under the switch counted (`Stats::local_stores`).
@@ -1046,8 +1070,9 @@ and in compiled code (the context's register for the running domain beside `loca
 running domain attached where a quantum starts, the reference executor's included; the
 out-of-line path's walk; whether `set_slot_seqcst`'s stores may be `Unengaged` — a shared
 location takes only values that pass the sharing check, which no plain local object passes, so
-its `ByFlag` test is conservative (the I1 checker can confirm it); the hot primitives' (a), should
-the five placements' reading find their test. **Open for WS-Y5**: x86-64's inline predicate in
+its `ByFlag` test is conservative (the I1 checker can confirm it); a row whose function comes to
+store in its mode's form is listed in `LOW_LATENCY_FUNS` (its test holds the table to the list,
+not the functions to it). **Open for WS-Y5**: x86-64's inline predicate in
 place of the out-of-line form, and the run of the x86-64 legs (the JIT's on form there has run
 only as emission on the Mac).
 

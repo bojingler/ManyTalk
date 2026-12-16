@@ -909,7 +909,14 @@ impl Interpreter {
             Resolved::Body | Resolved::Unknown => Marker::None,
             Resolved::Marker(m) => m,
             Resolved::Primitive(id) => {
-                let entry = self.registry.entry(id);
+                // ADR-037 F.3 (main's ruling on RV-Y2's finding 1; slice WS-Y2): `Plain`'s on
+                // twin reads the on twin's table, whose store primitives test the predicate; a
+                // constant, so that no twin tests the switch at a call.
+                let entry = if M::LOW_LATENCY {
+                    self.registry.entry_low_latency(id)
+                } else {
+                    self.registry.entry(id)
+                };
                 // The measuring build `interp-stats` (slice WS-J0A): the primitive's call.
                 #[cfg(feature = "interp-stats")]
                 crate::interp_stats::primitive(id, entry.name);

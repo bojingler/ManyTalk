@@ -142,7 +142,9 @@ executor, and costs nothing where it is off
   and the constant `Mode::LOW_LATENCY` derived from it. `Plain`'s twin `PlainLowLatency` differs
   from it in that alone; `run_for` chooses it once per dispatch where the heap's switch is on
   (`run_low_latency`, out of line), interpreted or through `run_jit::<PlainLowLatency>`, and so do
-  `Interpreter::step` and `Interpreter::send`. The bytecodes' stores and the interpreter's own on
+  `Interpreter::step` and `Interpreter::send`. `send_at::<M>` reads the registry's on twin's table
+  under the twin (`Mode::LOW_LATENCY`), whose hot store primitives are their `PlainLowLatency`
+  instantiations (`LOW_LATENCY_FUNS`). The bytecodes' stores and the interpreter's own on
   their behalf — a materialised frame's temporaries, a new closure's slots, a `Context`
   materialised, `doesNotUnderstand:`'s `Message` — go through the `_as::<M::Store>` forms of the
   barrier's and the runtime's stores. `InAttempt` has no twin: nothing is local in this slice,

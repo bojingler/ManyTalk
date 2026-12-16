@@ -49,7 +49,7 @@ use mt_core::Oop;
 use mt_heap::Heap;
 use mt_process::{FaultCompletion, Process, WaitReason};
 
-use crate::transactions::{InAttempt, Speculative};
+use crate::transactions::{InAttempt, PlainLowLatency, Speculative};
 use crate::{Interpreter, Step, VmError};
 
 /// The read-only record of the diagnostics primitives (tag 1, immediates and Symbols), shared
@@ -441,6 +441,7 @@ impl EscapeClass {
 }
 
 /// One row of the table.
+#[derive(Clone, Copy)]
 pub struct PrimitiveEntry {
     /// The symbolic name used in `<primitive: #name>` pragmas.
     pub name: &'static str,
@@ -1568,10 +1569,71 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
 /// resolving to the first table that defines it (a later table may not redefine a kernel
 /// primitive; debug builds assert it).
+///
+/// Since slice WS-Y2 (ADR-037 F.3; ADR-030 J.4 (a)) `entries` holds two tables of one length:
+/// the rows the tables gave, which every mode but `Plain`'s on twin reads ([`entry`](Self::entry)),
+/// then the on twin's table ([`entry_low_latency`](Self::entry_low_latency)), each row the
+/// first table's but where [`LOW_LATENCY_FUNS`] gives the row's function in the on twin's form.
+/// `send_at::<M>` picks the table with `Mode::LOW_LATENCY`, a constant, so that neither twin
+/// tests the switch at a call and the off twin's code is what it was; the registry's size, a
+/// field of every interpreter, stays what it was.
 #[derive(Clone)]
 pub struct PrimitiveRegistry {
     entries: Vec<&'static PrimitiveEntry>,
     index: HashMap<&'static [u8], u16>,
+}
+
+/// `Plain`'s on twin's functions of the rows whose stores take their mode's form (ADR-037 F.3;
+/// ADR-030 J.4 (a); the administrator's decision D195 (3), main's ruling on the review RV-Y2's
+/// finding 1; slice WS-Y2): the primitives that store references on hot loops —
+/// `basicAt:put:` (every `at:put:`), `instVarAt:put:`, the string builder's `nextPut:` and
+/// `nextPutAll:` — and the mode-generic ones beside them (`contextTempAt:put:`, `signal`'s
+/// `signalContext`). Their `fun` (`::<Plain>`) stores in the off form, `mt_heap::Unengaged`,
+/// testing nothing; the on twin calls the function here (`::<PlainLowLatency>`), whose stores
+/// test C.3's predicate with no test of the switch. **A row whose function stores in its mode's
+/// form must be listed here**, or the on twin would run its off form: the test
+/// `the_on_twins_table_differs_from_the_rows_at_the_listed_rows_alone` holds the table to the
+/// list, and `tests/low_latency.rs` runs the stores. Every other row stores in
+/// `mt_heap::ByFlag`'s form.
+pub static LOW_LATENCY_FUNS: &[(&str, PrimFn)] = &[
+    ("instVarAtPut", objects::inst_var_at_put::<PlainLowLatency>),
+    ("basicAtPut", objects::basic_at_put::<PlainLowLatency>),
+    (
+        "stringBuilderNextPut",
+        text::string_builder_next_put::<PlainLowLatency>,
+    ),
+    (
+        "stringBuilderNextPutAll",
+        text::string_builder_next_put_all::<PlainLowLatency>,
+    ),
+    (
+        "contextTempAtPut",
+        processes::context_temp_at_put::<PlainLowLatency>,
+    ),
+    (
+        "exceptionSignal",
+        exceptions::exception_signal::<PlainLowLatency>,
+    ),
+];
+
+/// The on twin's rows of [`LOW_LATENCY_FUNS`] by the address of the row of [`PRIMITIVES`] they
+/// stand for: that row with its function in the on twin's form, made once and kept.
+fn low_latency_rows() -> &'static HashMap<usize, &'static PrimitiveEntry> {
+    static ROWS: OnceLock<HashMap<usize, &'static PrimitiveEntry>> = OnceLock::new();
+    ROWS.get_or_init(|| {
+        LOW_LATENCY_FUNS
+            .iter()
+            .map(|&(name, fun)| {
+                let row = PRIMITIVES
+                    .iter()
+                    .find(|row| row.name == name)
+                    .unwrap_or_else(|| panic!("{name}: no row of the kernel's table"));
+                let on: &'static PrimitiveEntry =
+                    Box::leak(Box::new(PrimitiveEntry { fun, ..*row }));
+                (std::ptr::from_ref(row) as usize, on)
+            })
+            .collect()
+    })
 }
 
 impl Default for PrimitiveRegistry {
@@ -1584,7 +1646,7 @@ impl Default for PrimitiveRegistry {
 impl std::fmt::Debug for PrimitiveRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PrimitiveRegistry")
-            .field("entries", &self.entries.len())
+            .field("entries", &self.len())
             .finish()
     }
 }
@@ -1608,6 +1670,17 @@ impl PrimitiveRegistry {
                 }
             }
         }
+        // ADR-037 F.3 (slice WS-Y2): the on twin's table after the rows, one row an id.
+        let on = low_latency_rows();
+        let twin: Vec<&'static PrimitiveEntry> = entries
+            .iter()
+            .map(|&row| {
+                on.get(&(std::ptr::from_ref(row) as usize))
+                    .copied()
+                    .unwrap_or(row)
+            })
+            .collect();
+        entries.extend(twin);
         PrimitiveRegistry { entries, index }
     }
 
@@ -1621,9 +1694,15 @@ impl PrimitiveRegistry {
         self.entries[usize::from(id)]
     }
 
+    /// The entry at `id` for `Plain`'s on twin (ADR-037 F.3; slice WS-Y2): [`entry`](Self::entry)'s
+    /// row, its function in the on twin's form where [`LOW_LATENCY_FUNS`] gives one.
+    pub fn entry_low_latency(&self, id: u16) -> &'static PrimitiveEntry {
+        self.entries[self.len() + usize::from(id)]
+    }
+
     /// Number of primitives.
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.entries.len() / 2
     }
 
     /// Whether the registry is empty.
@@ -1631,9 +1710,14 @@ impl PrimitiveRegistry {
         self.entries.is_empty()
     }
 
+    /// The rows the tables gave, in registry order (the first of `entries`' two tables).
+    fn rows(&self) -> &[&'static PrimitiveEntry] {
+        &self.entries[..self.len()]
+    }
+
     /// `name → effect` for every entry (`mt_boot::BootOptions::primitive_effects`).
     pub fn table(&self) -> Vec<(&'static str, E)> {
-        self.entries.iter().map(|e| (e.name, e.effect)).collect()
+        self.rows().iter().map(|e| (e.name, e.effect)).collect()
     }
 
     /// Whether `name` is in the registry and implemented: its row is no placeholder
@@ -1646,7 +1730,7 @@ impl PrimitiveRegistry {
 
     /// Every primitive name, in registry order.
     pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.entries.iter().map(|e| e.name)
+        self.rows().iter().map(|e| e.name)
     }
 }
 
@@ -1865,6 +1949,48 @@ pub(crate) fn int_arg(call: &PrimCall, process: &Process, i: usize) -> Option<i6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR-037 F.3 (slice WS-Y2): the on twin's table is the rows' but at the rows of
+    /// [`LOW_LATENCY_FUNS`], each of the kernel's table, its function another (its stores test
+    /// the predicate) and every other column the row's; the registry's length, lookup, names and
+    /// effects are the rows'.
+    #[test]
+    fn the_on_twins_table_differs_from_the_rows_at_the_listed_rows_alone() {
+        let registry = PrimitiveRegistry::default();
+        assert_eq!(registry.len(), PRIMITIVES.len());
+        assert_eq!(registry.names().count(), PRIMITIVES.len());
+        let mut differ = 0;
+        for id in 0..registry.len() as u16 {
+            let (row, on) = (registry.entry(id), registry.entry_low_latency(id));
+            let listed = LOW_LATENCY_FUNS.iter().find(|(name, _)| *name == row.name);
+            assert_eq!(on.name, row.name);
+            assert_eq!(on.effect, row.effect);
+            assert_eq!(on.tx, row.tx);
+            assert_eq!(on.implemented, row.implemented);
+            assert_eq!(on.escape, row.escape, "{}: WS-Y1's column", row.name);
+            assert!(
+                on.fun_in_attempt.map(|f| f as usize) == row.fun_in_attempt.map(|f| f as usize)
+                    && on.fun_speculative.map(|f| f as usize)
+                        == row.fun_speculative.map(|f| f as usize),
+                "{}",
+                row.name
+            );
+            match listed {
+                Some((_, fun)) => {
+                    assert!(std::ptr::fn_addr_eq(on.fun, *fun), "{}", row.name);
+                    assert!(!std::ptr::fn_addr_eq(on.fun, row.fun), "{}", row.name);
+                    assert!(
+                        row.fun_in_attempt.is_some(),
+                        "{}: a mode-generic row",
+                        row.name
+                    );
+                    differ += 1;
+                }
+                None => assert!(std::ptr::eq(on, row), "{}", row.name),
+            }
+        }
+        assert_eq!(differ, LOW_LATENCY_FUNS.len());
+    }
 
     #[test]
     fn a_row_is_admitted_inside_a_speculative_attempt_exactly_when_it_has_the_third_column() {

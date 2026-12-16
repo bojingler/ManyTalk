@@ -791,7 +791,7 @@ impl<M: Mode> Runtime for Rt<'_, M> {
     /// nothing: the interpreter executes the instruction and raises it.
     fn owned_store(&mut self, process: &mut Process, object: Oop, slot: usize, value: Oop) -> bool {
         M::IN_ATTEMPT
-            && crate::runtime::rt_set_owned_slot(
+            && crate::runtime::rt_set_owned_slot_as::<_, M::Store>(
                 &mut M::access(&mut process.attempt),
                 &self.interp.authority,
                 self.heap,

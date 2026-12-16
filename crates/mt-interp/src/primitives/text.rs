@@ -1,9 +1,7 @@
 //! Characters, strings, symbols and bytes (`corpus/PRIMITIVES.md` "Text, symbols, bytes,
 //! characters").
 
-use mt_authority::{
-    Access, AccessFault, Denied, Trusted, read_bytes, write_byte_trusted, write_slot_resolving,
-};
+use mt_authority::{Access, AccessFault, Denied, Trusted, read_bytes, write_byte_trusted};
 use std::borrow::Cow;
 
 use mt_core::Tag;
@@ -693,7 +691,8 @@ fn append_to_builder<M: Mode>(
             write_byte_trusted(heap, grown, i, *b, Trusted::primitive())
                 .map_err(|_| VmError::Layout("buffer copy"))?;
         }
-        let written = write_slot_resolving(
+        // ADR-037 F.3 (slice WS-Y2): in the mode's form, its off form testing nothing.
+        let written = mt_authority::write_slot_resolving_as::<_, M::Store>(
             &mut M::access(&mut process.attempt),
             &interp.authority,
             &mut process.authority,
@@ -751,7 +750,8 @@ fn append_to_builder<M: Mode>(
         ),
         (sb::PLACEHOLDER_CHARACTER_COUNT, small(chars_before + chars)),
     ] {
-        let written = write_slot_resolving(
+        // ADR-037 F.3 (slice WS-Y2): in the mode's form, its off form testing nothing.
+        let written = mt_authority::write_slot_resolving_as::<_, M::Store>(
             &mut M::access(&mut process.attempt),
             &interp.authority,
             &mut process.authority,

@@ -249,7 +249,11 @@ instantiation — is compiled once per mode.
   ([part 5](heap-and-collector.md#semispaces-handles-and-the-store-site)): `write_slot`,
   `write_binding`, `write_slot_trusted`, `write_owned_slot_trusted` and
   `write_bookkeeping_slot_trusted` keep their names in `ByFlag`'s form, which tests the switch
-  `--low-latency` — the primitives' and the runtime's stores —, and each has an `_as::<…, F>`
-  twin through which the interpreter stores in its mode's form (`Mode::Store`): `Unengaged` in
-  every mode but `PlainLowLatency`, whose `Engaged` tests the escape predicate with no test of the
-  switch. The access mode is the same `Plain` in both twins; only the store's form differs.
+  `--low-latency` — the runtime's stores and the primitives' off the hot loops —, and each has an
+  `_as::<…, F>` twin through which the interpreter stores in its mode's form (`Mode::Store`):
+  `Unengaged` in every mode but `PlainLowLatency`, whose `Engaged` tests the escape predicate with
+  no test of the switch. The access mode is the same `Plain` in both twins; only the store's form differs.
+  `write_slot_resolving` has its `_as` twin too: the primitives that store on hot loops
+  (`basicAt:put:`, `instVarAt:put:`, the string builder's) store in their mode's form, and the
+  on twin calls their `::<PlainLowLatency>` instantiation from the registry's second table
+  (`entry_low_latency`; ADR-030 J.4 (a)), so that neither twin tests the switch there.

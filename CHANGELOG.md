@@ -17,8 +17,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   lies in the local space (space 3), and a value there takes an out-of-line path — which finds
   nothing yet: nothing is allocated locally before WS-Y3, and the answers are the same with the
   switch and without it. The interpreter runs `Plain`'s on twin (`PlainLowLatency`), chosen once
-  per dispatch, whose stores test with no test of the switch; the primitives' and the runtime's
-  stores test the switch first; under the reference executor alike; the JIT compiles `Plain` code
+  per dispatch, whose stores test with no test of the switch, and so do the primitives that store
+  on hot loops (`at:put:`, `instVarAt:put:`, the string builder's), whose on forms the registry
+  holds in a table of the twin's; the other primitives' and the runtime's stores test the switch
+  first; under the reference executor alike; the JIT compiles `Plain` code
   with the test inline on arm64 (four instructions before each reference store) and, until WS-Y5,
   sends each compiled reference store to the interpreter on x86-64. Without the switch the
   interpreter's off twins keep their instructions (ADR-029 H.2's listing: none added) and the JIT
