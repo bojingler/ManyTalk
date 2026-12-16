@@ -10,15 +10,6 @@ TesseraRetirementRecordsTest >> closeAtTheAuthority: aSession [
 	^ (authority request: #closeSession:requestedBy: with: aSession session with: aSession caller) observation value
 ]
 
-{ #category : #helpers }
-TesseraRetirementRecordsTest >> closeAtTheHome: aSession [
-	"aSession closed at the home at its caller's request, after a sale under it, recorded as rejected (no stock: an admission all the same), so that the home records it."
-	| sale |
-	sale := self submit: (self attempt: #sellOneFor: with: { 'sale-' , aSession session printString } token: 'sale-' , aSession session printString session: aSession attempt: 1) at: self leader.
-	self assert: (sale isCommitted or: [ sale isRejected ]).
-	self assert: (self close: aSession closeRequest at: self leader) kind equals: #closed
-]
-
 { #category : #running }
 TesseraRetirementRecordsTest >> configure: aConfiguration [
 	^ (((aConfiguration withTicksOf: 6400000 rateBound: 101 / 100) withRetirementAfter: 60000000 inclusionLag: 12800000) withCertificationEvery: 120000000 count: 3)
@@ -58,28 +49,38 @@ TesseraRetirementRecordsTest >> retirementRecords [
 
 { #category : #tests }
 TesseraRetirementRecordsTest >> testTheRecordsStayBoundedWhileAnExpandingRunRetires [
-	"§7.3 steps 7 and 9 (L2523, L2524), §1.5 L870: six rounds of four sessions, 30 seconds apart, each session used, closed at the authority and at the home. The home asks past its count and closes the certified runs; from the second round on, the retired range's upper end advances at every round (by the four sessions whose delay passed: 1006, 1010, … 1022 in this run), and the records stay at the sessions of the last delay and a few more (5, then 6, in this run; asserted: at most 8, and no more after the sixth round than after the second), however many have retired. Once every delay has passed, one retired range holds them all and nothing else is left: no closure, no marker, no coverage. Every session's token answers SessionRetired(HadAdmissions)."
+	"§7.3 steps 7 and 9 (L2523, L2524), §1.5 L870: five rounds of four sessions, 30 seconds apart, each closed at the authority and at the home by its caller — the first and the last after a sale under them, the others unseen until their close. The home asks past its count and closes the certified runs; from the second round on, the retired range's upper end advances at every round (by the four sessions whose delay passed), and the records stay at the sessions of the last delay and a few more (asserted: at most 8, and no more after the fifth round than after the second), however many have retired. Once every delay has passed, one retired range holds them all and nothing else is left: no closure, no marker, no coverage. The first and last sessions' tokens answer SessionRetired(HadAdmissions), the others' SessionRetired(NoAdmissions). About 250 simulated seconds, within a test's step budget under every executor leg."
 	| sessions ends counts |
 	sessions := OrderedCollection new.
 	ends := OrderedCollection new.
 	counts := OrderedCollection new.
-	1 to: 6 do: [ :round | | batch |
+	1 to: 5 do: [ :round | | batch |
 		batch := (1 to: 4) collect: [ :each | self issue: 'r' , round printString , '-' , each printString ].
-		batch do: [ :each |
+		batch doWithIndex: [ :each :i |
 			self closeAtTheAuthority: each.
-			self closeAtTheHome: each ].
+			self closeAtTheHome: each selling: ((round = 1 and: [ i = 1 ]) or: [ round = 5 and: [ i = 4 ] ]) ].
 		sessions addAll: batch.
 		self runFor: 30000.
 		counts add: self retirementRecords.
 		ends add: self highestRetired ].
 	self assert: (ends at: 2) > 0 description: 'the first round retires once its delay passes'.
-	self assert: ((2 to: 5) allSatisfy: [ :each | (ends at: each + 1) > (ends at: each) ]) description: 'the upper end advances throughout'.
+	self assert: ((2 to: 4) allSatisfy: [ :each | (ends at: each + 1) > (ends at: each) ]) description: 'the upper end advances throughout'.
 	self assert: (counts allSatisfy: [ :each | each <= 8 ]) description: 'the records stay bounded'.
 	self assert: counts last <= (counts at: 2) description: 'the records do not grow with the sessions retired'.
-	self runFor: 150000.
+	self runFor: 100000.
 	self assert: ((self contentAt: self leader) at: 28) equals: { { sessions first session. sessions last session } }.
 	self assert: self retirementRecords = 1 description: 'one retired range and nothing else'.
 	self assert: (self lookUpSale: 'late-1' session: sessions first) disposition equals: #HadAdmissions.
-	self assert: (self lookUpSale: 'late-2' session: sessions last) disposition equals: #HadAdmissions.
+	self assert: (self lookUpSale: 'late-2' session: (sessions at: 10)) disposition equals: #NoAdmissions.
+	self assert: (self lookUpSale: 'late-3' session: sessions last) disposition equals: #HadAdmissions.
 	self assert: self digests asSet size equals: 1
+]
+
+{ #category : #helpers }
+TesseraRetirementRecordsTest >> closeAtTheHome: aSession selling: aBoolean [
+	"aSession closed at the home at its caller's request, with its statement of issuance; where aBoolean, after a sale under it, recorded as rejected (no stock: an admission all the same), so that the home records it."
+	aBoolean ifTrue: [ | sale |
+		sale := self submit: (self attempt: #sellOneFor: with: { 'sale-' , aSession session printString } token: 'sale-' , aSession session printString session: aSession attempt: 1) at: self leader.
+		self assert: (sale isCommitted or: [ sale isRejected ]) ].
+	self assert: (self close: aSession closeRequest at: self leader) kind equals: #closed
 ]
