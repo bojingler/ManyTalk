@@ -401,3 +401,9 @@ TesseraGroupCase >> isCounterexample [
 	"Whether this case runs a broken variant on purpose, one that §7.3 says the run must catch, so that its history is a counterexample for the checker and none of the run's histories (TesseraGroupTest printEveryCase): no, here."
 	^ false
 ]
+
+{ #category : #running }
+TesseraGroupCase >> outrunsTheHistoryFormat [
+	"Whether this case's run holds what the history format cannot yet express, so that the checker would judge its history wrongly, and its history is left out of the export of every case (TesseraGroupTest printEveryCase; TM6's slice 6j): no, here. A case that answers yes says why in its comment, and the format's next round is to carry it."
+	^ false
+]

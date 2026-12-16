@@ -847,7 +847,11 @@ to `tessera/build/histories/<scenario>.jsonl` (or the directory `--out` names), 
 --test tessera_oracle -- --nocapture` checks each one ([checker.md](checker.md)). With `--every` it
 writes the history of every simulated group case, except a case that runs a broken variant on
 purpose (`isCounterexample`, TM6's slice 6d2b): its history is a counterexample for the checker
-to reject, not one of the run's. The directory is not emptied first; empty it before a run.
+to reject, not one of the run's. So is a case whose run holds what the format cannot yet express
+(`outrunsTheHistoryFormat`, TM6's slice 6j): a recipient event is noted when the recipient
+handles the call, with no attempt and no time of sending, so a deposed leader's packet that
+arrives after its successor's attempt was reported (§6.4.2 L1631) reads as a dispatch outside the
+latest authorization. The directory is not emptied first; empty it before a run.
 
 TM3's gate across processes (`crates/manytalk/tests/tessera_nodes.rs`) writes its own: its caller,
 `TesseraNodeCaller` in a process of its own, records an `invoke` for each delivery once its

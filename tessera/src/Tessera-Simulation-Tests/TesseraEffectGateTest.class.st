@@ -173,3 +173,9 @@ TesseraEffectGateTest >> sellAtOnce: someTokens [
 	self runFor: 3000.
 	^ replies collect: [ :each | each next ]
 ]
+
+{ #category : #running }
+TesseraEffectGateTest >> outrunsTheHistoryFormat [
+	"The deposed leader's late packet: the format notes a recipient call when the recipient handles it, with no attempt and no time of sending, so the packet sent under attempt 1 and handled after attempt 2 was reported reads as a dispatch outside the latest authorization, which the checker rejects (§6.4.2 L1631 allows it: 'A worker lease expiring does not prove its earlier packet cannot arrive'). Its history waits for the format to carry the attempt a call was sent under."
+	^ self selector = #testADeposedLeadersPacketArrivesAfterItsSuccessors
+]

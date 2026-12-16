@@ -110,11 +110,13 @@ TesseraGroupTest >> queryOf: aSelector with: someArguments [
 
 { #category : #histories }
 TesseraGroupTest class >> printEveryCase [
-	"Write to the Transcript a line 'case <class> <selector>' for every test of every simulated group case (TesseraGroupCase's subclasses), for tessera/tools/export_histories.py --every, which runs each in a process of its own (exportHistoryOf:selector:): a case leaves its world's actors behind, which a process of its own ends, as the test runner's does. A case that runs a broken variant on purpose (isCounterexample: a ledger §7.3 must catch) is left out: its history is a counterexample, which the checker is to reject, not one of the run's (TM6's slice 6d2b). Answers how many."
+	"Write to the Transcript a line 'case <class> <selector>' for every test of every simulated group case (TesseraGroupCase's subclasses), for tessera/tools/export_histories.py --every, which runs each in a process of its own (exportHistoryOf:selector:): a case leaves its world's actors behind, which a process of its own ends, as the test runner's does. A case that runs a broken variant on purpose (isCounterexample: a ledger §7.3 must catch) is left out: its history is a counterexample, which the checker is to reject, not one of the run's (TM6's slice 6d2b). So is a case whose run holds what the format cannot yet express (outrunsTheHistoryFormat; TM6's slice 6j). Answers how many."
 	| var count |
 	count := 0.
 	TesseraGroupCase allSubclasses asArray do: [ :class |
-		((class selectors asArray select: [ :each | each beginsWith: 'test' ]) reject: [ :each | (class selector: each) isCounterexample ]) do: [ :selector |
+		((class selectors asArray select: [ :each | each beginsWith: 'test' ]) reject: [ :each | | case |
+			case := class selector: each.
+			case isCounterexample or: [ case outrunsTheHistoryFormat ] ]) do: [ :selector |
 			Transcript show: 'case ' , class name asString , ' ' , selector asString; cr.
 			count := count + 1 ] ].
 	^ count
