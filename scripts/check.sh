@@ -34,8 +34,9 @@
 #         and one run without the region (`--gc-frozen-code off`), since slice WS-Y2 the image suite
 #         with the process-local young space engaged (`--low-latency`) under the reference
 #         executor and the parallel one interpreted — since slice WS-Y3 with the local space's
-#         checks on, the interpreter's leg under the verifying binary; since slice WS-Y3b a
-#         stress leg with the recycled words poisoned —, and the JIT's gates: the
+#         checks on, the interpreter's leg under the verifying binary, since slice WS-Y4 with
+#         --gc-compact always; since slice WS-Y3b a stress leg with the recycled words
+#         poisoned —, and the JIT's gates: the
 #         exit stress in two shards, the verifying binary with the JIT on, the differential (its
 #         level0_diff runs eight at once), since slice WS-Y2 the suite with the JIT on and
 #         `--low-latency`; then the `--low-latency` legs' pairing, their local spaces' counts and
@@ -711,7 +712,11 @@ tail_compact_noregion() {
 # (`MANYTALK_LOCAL_STRESS=7`, `MANYTALK_LOCAL_POISON=1`; F5 (c)), paired and counted as the
 # others: a reference into a recycled word reads poison, which the pairing sees (124 s untimed
 # on the Mac). Its checks are off: H's scan of the active space at each of its 2.7 M local
-# collections took the suite to 823 s.
+# collections took the suite to 823 s. Since slice WS-Y4 the interpreter's leg compacts every full
+# and requested collection (`--gc-compact always`; ADR-037 H, ADR-034's amendment of the slice):
+# space 3 marked in place and evacuated to the semispace's tail, the verifying binary's A.2 check
+# before every slide and its heap verifier after every compaction; the other legs copy (90 s
+# untimed on the Mac, the copying leg's 70 to 75).
 tail_low_latency_reference() {
     step "the image suite with --low-latency, the reference executor (ADR-037 F.3; D195 (2))"
     rm -f "$check_dir/low-latency-reference.stats" "$check_dir/low-latency-reference.local"
@@ -723,13 +728,13 @@ tail_low_latency_reference() {
 }
 
 tail_low_latency_interp() {
-    step "the image suite with --low-latency, --parallel --jit off, the verifying binary" \
-        "(ADR-037 F.3, H; D195 (2))"
+    step "the image suite with --low-latency, --parallel --jit off, --gc-compact always, the" \
+        "verifying binary (ADR-037 F.3, H; D195 (2))"
     rm -f "$check_dir/low-latency-interp.stats" "$check_dir/low-latency-interp.local"
     MANYTALK_JIT_STATS="$check_dir/low-latency-interp.stats" MANYTALK_LOCAL_VERIFY=1 \
         MANYTALK_LOCAL_REPORT="$check_dir/low-latency-interp.local" \
         ./target/barrier-verify/release/manytalk test \
-        --image "$image" --parallel --jit off --low-latency --timeout 60 \
+        --image "$image" --parallel --jit off --low-latency --gc-compact always --timeout 60 \
         --coverage -o "$check_dir/low-latency-interp.json"
     step "done"
 }
