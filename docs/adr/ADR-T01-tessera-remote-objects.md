@@ -4929,6 +4929,12 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
     both; the cases show it. A ledger that anchors the period as the compaction is proposed
     (`#anchorsAtTheProposal`, the configuration's fourth variant: the record's baseline taken as
     the compaction is applied) drops the record within a second of the commit.
+  - *The checker and the broken ledgers.* The export's `--every` first wrote the cases of the
+    broken ledgers too, and the checker, written apart, rejected two of them for what they are:
+    the ledger that credits across leaders for a retirement after 12.8 s credited since the
+    verified inclusion, below `T_retire`; the one that doubles from its term's start for a tick
+    before the home's creation, its first term's start. A case that runs a broken variant on
+    purpose answers `isCounterexample` and is left out of `--every`; 226 histories, all accepted.
   - Still to build: the whole sequence of steps 1 to 12 under such churn (a gate run apart from
     the suites), the late commit across a change of leader, and an inclusion record held back
     both ways (L2512, L2513).

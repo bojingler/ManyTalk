@@ -93,3 +93,9 @@ TesseraLedgerVariantTest >> testALeaderThatTicksOncePerIntervalIsCaught [
 	self assert: (self countOf: #retirement) equals: 0.
 	self assert: (self ledgers allSatisfy: [ :each | (each at: 2) < (configuration retireAfter // 4) ]) description: 'credited time that stands still'
 ]
+
+{ #category : #running }
+TesseraLedgerVariantTest >> isCounterexample [
+	"A case that runs a broken ledger (ledgerVariant) runs a counterexample."
+	^ self ledgerVariant notNil
+]

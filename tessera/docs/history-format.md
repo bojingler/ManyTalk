@@ -825,7 +825,10 @@ authority's further reservations, which version 6 would have to carry.
 image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and writes each history
 to `tessera/build/histories/<scenario>.jsonl` (or the directory `--out` names), for the checker's
 `TESSERA_HISTORIES`: `TESSERA_HISTORIES=$PWD/tessera/build/histories cargo test -p mt-conformance
---test tessera_oracle -- --nocapture` checks each one ([checker.md](checker.md)).
+--test tessera_oracle -- --nocapture` checks each one ([checker.md](checker.md)). With `--every` it
+writes the history of every simulated group case, except a case that runs a broken variant on
+purpose (`isCounterexample`, TM6's slice 6d2b): its history is a counterexample for the checker
+to reject, not one of the run's. The directory is not emptied first; empty it before a run.
 
 TM3's gate across processes (`crates/manytalk/tests/tessera_nodes.rs`) writes its own: its caller,
 `TesseraNodeCaller` in a process of its own, records an `invoke` for each delivery once its

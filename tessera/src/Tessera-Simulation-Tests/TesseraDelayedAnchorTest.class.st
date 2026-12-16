@@ -144,3 +144,9 @@ TesseraDelayedAnchorTest >> testAnAnchorAtTheProposalIsCaught [
 	self assert: self now - commit <= 1000.
 	self assert: (self recordAt: index) isNil description: 'the counterexample: the record dropped within a second of the commit'
 ]
+
+{ #category : #running }
+TesseraDelayedAnchorTest >> isCounterexample [
+	"The case of the broken anchor runs a counterexample."
+	^ self selector = #testAnAnchorAtTheProposalIsCaught
+]
