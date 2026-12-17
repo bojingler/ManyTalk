@@ -36,14 +36,9 @@ count-up-knobs = ["mt-heap/count-up-knobs"]
 [dependencies]
 mt-core = { path = "../mt-core" }
 mt-heap = { path = "../mt-heap" }
-mt-values = { path = "../mt-values" }
 mt-ledger = { path = "../mt-ledger" }
 mt-authority = { path = "../mt-authority" }
-mt-process = { path = "../mt-process" }
 mt-sched = { path = "../mt-sched" }
-mt-bytecode = { path = "../mt-bytecode" }
-mt-interp = { path = "../mt-interp" }
-mt-syntax = { path = "../mt-syntax" }
 # The platform crate on every platform: the measuring feature `timer-period` of `platform_costs`
 # on Windows (ADR-025 V3), and since slice WS-P9.1 `gc_costs`' `prelude` row, whose child process
 # places its own count-up as `manytalk`'s session places the count-up (ADR-032 D.3, D.4, G.2).
@@ -51,8 +46,13 @@ mt-syntax = { path = "../mt-syntax" }
 mt-platform = { path = "../mt-platform" }
 
 [dev-dependencies]
-# The facilities, transactions, the compiler and the image builder: some tests' and benches'
-# alone; the library names none of them (cargo 1.100's `unused_dependencies`).
+# The crates the tests and benches alone name: the library names mt-core, mt-ledger and
+# mt-sched, and the features need mt-heap, mt-authority and mt-platform (cargo 1.100's
+# `unused_dependencies`).
+mt-values = { path = "../mt-values" }
+mt-process = { path = "../mt-process" }
+mt-bytecode = { path = "../mt-bytecode" }
+mt-interp = { path = "../mt-interp" }
 mt-facilities = { path = "../mt-facilities" }
 mt-tx = { path = "../mt-tx" }
 mt-compiler = { path = "../mt-compiler" }
