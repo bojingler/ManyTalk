@@ -220,6 +220,13 @@ See: ADR-011 C.3–C.4; WS-F2.
   reached from the executor through `Interpreter::set_failure_encoder`, since the encoder lives
   above `mt-interp`. `futureValue` delivers it typed or as `IndependentFailure`; it lives in
   `mt-facilities` with `futureException` and `futureAwaitOutcome`.
+- **Fatal ends.** A process no host admitted that ends in a fatal VM error has it reported on the
+  session's reporter as its settlement begins (`Executor::settle`; ADR-011 A.1, slice WS-K96) and
+  settles the minimal `VmFault`; out of memory outside a lease settles an `ApplicationExhaustion`
+  record marked `OUT_OF_MEMORY` instead, which its first observation — `futures`'
+  `failure_payload`, an aggregate's `minimal_description`, an actor's reporter — makes a typed
+  `ResourceExhausted` in the observer's context (`Interpreter::exhaustion_description`; the
+  administrator's decision of 2026-12-17, D199). A host's process keeps its raw outcome.
 - **Cancellation.** A cancelled child publishes a `CancellationDescription`. The cancellation
   capability is a bearer handle over the child record.
 - **Escrow.** A transfer-mode child's `TransferResult` is published into escrow by a resumable

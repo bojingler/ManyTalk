@@ -894,7 +894,10 @@ alone, with no time at all (question 8).
 - *`--heap-limit SIZE` becomes the ceiling*, in the same unit, any size the address space allows
   (E.9), above or below the quarter. The rule adapts below it; at it, a request that does not fit
   after a collection is `OutOfMemory` with J.2's two cases unchanged (`ResourceExhausted` under a
-  lease, the fatal error in plain code); a limit below the image stays a usage error. The unit
+  lease, the fatal error in plain code); a limit below the image stays a usage error. *Amended
+  2026-12-17 (the administrator's decision of 2026-12-17, D199; slice WS-K96):* J.2's cases are
+  three: in plain code the fatal error ends the main process as before, and any other process,
+  reported, whose creator meets `ResourceExhausted` where it observes it (ADR-011 C.3). The unit
   changes what today's lines mean: `docs/getting-started.md`'s `--heap-limit 64M` and the tests of
   `crates/manytalk/tests/heap_limit.rs` at `32M` (under the new unit a 16 MiB bound, below the
   25 MiB the load's threshold takes) move to `--heap-fixed` or to twice their size (WS-R1P.3).

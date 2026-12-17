@@ -462,7 +462,9 @@ The export is three pieces (ADR-019 L.3–L.7; WS-X1.1):
 - **The trusted encoder** (`mt_facilities::failure`) runs with a `Placement`: outside the
   attempt's chunks with the runtime tag, never charged to a lease. It copies out every value of the
   attempt it would hold (`Encoder::out`: the value's class, slots copied recursively, completed
-  again; bounded by the payload budget and `MAX_DEPTH`).
+  again; bounded by the payload budget and `MAX_DEPTH`). A description names the encoding process
+  as its origin unless `Limits::origin` names another (slice WS-K96: the typed `ResourceExhausted`
+  a creator's observation makes for a process that ran out of memory, D199).
 - **`mt_tx::export`** holds the hooks: the entry's reservation, reused per receiving domain; the
   export, which first arms the reservation with the tag and the origin, so that a delivery under
   exhaustion only adds the reason and the packed record, inside a `NoAllocZone`, whatever phase

@@ -565,10 +565,25 @@ Done(v), Transfer(ep)  → v is a transfer_result whose unit the producer owns �
 Terminated(Unhandled e)→ Failed(encode(e))                          (F)
 Terminated(Cancelled)  → Cancelled(description of the request)      -- an exception escaping cancellation cleanup already
                                                                        arrives as Unhandled: failure over cancellation (§8.5)
-Error(e)               → Failed(minimal VmFault)
+Error(e)               → Failed(minimal VmFault)                   -- reported first (A.1; slice WS-K96)
+Error(OutOfMemory)     → Failed(minimal ApplicationExhaustion, OUT_OF_MEMORY)  -- a typed ResourceExhausted at
+                                                                       its first observation (D199; slice WS-K96)
 then: write STATE/OUTCOME of the handle; drain waiters; abandon_endpoints_of(pid); the process's region stays
       Domain::Process(pid) and becomes inaccessible (Companion §1.2); free the record; slot Terminal.
 ```
+
+*Amended 2026-12-17 (the administrator's decision of 2026-12-17, D199; slice WS-K96):* a process
+that runs out of memory outside a lease (`Error(Allocation(OutOfMemory))`) and is not a host's
+settles a minimal record of reason `ApplicationExhaustion` marked with the flag `OUT_OF_MEMORY`
+(the flags byte's value 8: bit 3 of the flags, bit 19 of the packed word) — allocating nothing
+while its live set is still rooted —,
+and its first observation makes it a typed `ResourceExhausted` description in the observer's
+context (`Interpreter::exhaustion_description`): a `Future`'s or a `Task`'s `value` signals
+`ResourceExhausted`, `exception` answers it, a structured aggregate holds the typed entry, an
+actor's reporter is told it; where that cannot be allocated, the `#minimal` description of reason
+`applicationExhaustion` stands in. A host's process keeps its raw outcome, the command's fatal
+error. Every other `Error(e)` stays `Failed(minimal VmFault)`. "Fix notes (WS-K96, after
+0.8.1)" below.
 
 Exactly one terminal outcome is published (§8.5) because the outcome slot is write-once and
 written by the settling worker alone.
@@ -4394,7 +4409,7 @@ wait reason, process record, bytecode or image format changes.
 - **Not changed.** `SharedQueue >> next` and `nextPut:` still wait by `Processor yield`; a consumer
   of several inputs waits with the count instead.
 
-## Fix notes (WS-K96, after 0.8.1): a process's fatal VM error is reported (2026-12-17)
+## Fix notes (WS-K96, after 0.8.1): fatal errors reported, out of memory at the creator (2026-12-17)
 
 Found by slice WS-K95: under `--heap-fixed 24M` sixty-four Tasks that ran out of memory outside a
 lease settled `Failed` with the minimal `VmFault` and printed nothing, on 0.8.1 too, so the
@@ -4420,15 +4435,47 @@ process is not reported there: its command reads the raw outcome and prints its 
 unchanged. The settlement is unchanged: `Failed` with the minimal `VmFault` (C.3). A one-way
 turn's failure is still reported to its actor's reporter beside it (ADR-017 C.6).
 
-**Not changed, and the administrator's answer.** Whether an out-of-memory outside a lease in a
-process other than the main one should settle as a catchable exhaustion, as a fork's
-materialisation already settles `ApplicationExhaustion`, was put to the administrator (2026-12-17,
-about 11:12): yes, at the creator, where it observes the process, while the main process's still
-ends the program; that is a slice of its own.
+**Out of memory is a resource failure at the creator** (the administrator's decision of
+2026-12-17, D199: "not in the task, but merely where it was created"; the main process's still
+ends the program). Before, an out-of-memory in a process other than the host's settled the
+minimal `VmFault` like any fatal error, which its creator met as `IndependentFailure` carrying a
+`#minimal` description of reason `#vmFault` — catchable, but as a defect of the VM, where a
+fork's materialisation that found no memory already settles `ApplicationExhaustion` (§27.6.7).
+`Executor::assemble` now settles `Error(Allocation(OutOfMemory))` as C.3's amended row says: a
+minimal record, `ApplicationExhaustion` with `DETAIL_OMITTED` and the new flag `OUT_OF_MEMORY`,
+because at result assembly the process's frames still root everything it allocated, so a
+description made there fails exactly when the process filled the heap itself. The record is made
+a typed `ResourceExhausted` (its message `process N ran out of memory outside an allocation
+lease`, its `ORIGIN` that process's pid) where it is first observed, in the observer's context,
+once the process and its live set are gone: `futures::failure_payload` (`value`, `exception`,
+`awaitOutcome`, a transfer receiver's `claim`), `Interpreter::minimal_description` (a
+`ScopeFailure`'s, `CollectionFailure`'s or `ReductionFailure`'s entries) and a one-way turn's
+report to its actor's reporter. F.2's hook takes the origin a description names
+(`FailureEncoder`'s last argument, `mt_facilities::failure::Limits::origin`): `None` at
+settlement, the encoding process's as before, and the failed process's pid here. A
+transactional operation's member hands in the same record (`settle_family_member`, which
+allocates nothing); its owner's delivery of the aggregate, inside the transaction's attempt, is
+the record's only observation (a wait on a future is refused there), so the typed description is
+made there too, an allocation of the attempt that is discarded with it (the review RV-K96). Where
+the observer itself finds no memory, or the encoding inside an attempt retries or exhausts its
+witnesses, the `#minimal` description of reason `applicationExhaustion` stands in. A one-way or
+init turn's description is made after its settlement, while the turn's frames still root what it
+allocated: a turn whose own frames filled the heap leaves no room, and its reporter is told the
+failure without a description (the report line names it). Other VM errors — an element count
+beyond the allocation limit among them — keep the minimal `VmFault`. The typed description is
+§19.11's, made by the trusted encoder: F-34.3-182's `IndependentFailure` stays the delivery of a
+`#descriptive` or `#minimal` description.
 
 **Tests.** `crates/manytalk/tests/heap_limit.rs`: a Task out of memory under `--heap-fixed 32M`
 reports its line and the program goes on with `#failed`, a request's and a one-way turn of an
-actor likewise, under the reference executor and four workers with the JIT off and on, each run
-held to a minute; the main process's out-of-memory prints its own line once and no other.
+actor likewise, the reporter told `ResourceExhausted`; `ResourceExhausted` caught from a Task's
+`value` — also of a Task that filled the heap itself —, a `future`'s, an actor's reply, and a
+`ScopeFailure`'s and a `CollectionFailure`'s entry tagged `ResourceExhausted`, `exception`'s
+reconstruction naming the process, an element count beyond the limit still `#vmFault`; a
+transactional operation's member — `parallelCollect:`, `parallelDo:` and
+`parallelReduceFixed:initial:` inside `Transaction atomic:` — a typed `ResourceExhausted` entry,
+also when the transaction then aborts; under the reference executor and four
+workers with the JIT off and on, each run held to a minute; the main process's out-of-memory
+prints its own line once and no other, exit status 1.
 `crates/manytalk/tests/serve.rs`: under `serve` a Task's report reaches a subscribed tab as
 `transcript.output` and not standard error.

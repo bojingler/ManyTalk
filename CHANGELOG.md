@@ -241,6 +241,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **Out of memory in a process is `ResourceExhausted` where it was created** (the administrator's
+  decision of 2026-12-17, D199; slice WS-K96; ADR-011 C.3, ADR-031 J.2, ADR-032 E.8). A process
+  other than the main one that runs out of memory outside an allocation lease — a Task, a
+  `future`, a scope's fork, an invocation of a structured operation, an actor's turn — ends, its
+  fatal error reported (Fixed, below), and its creator now meets `ResourceExhausted` wherever it
+  observes it: a Task's or a `future`'s `value` signals it, `exception` answers it, an actor's reply
+  signals it and its reporter is told it, a `ScopeFailure`'s, `CollectionFailure`'s or
+  `ReductionFailure`'s entry is a typed `ResourceExhausted` description — inside a transaction too,
+  a transactional operation's member —, so `on: ResourceExhausted do:` catches it, the class a
+  lease's refusal signals. Until now the creator met `IndependentFailure` carrying a
+  minimal `#vmFault`, a VM defect's. The process settles a record that allocates nothing — its
+  frames still hold all it allocated, so a description made then would fail exactly when it filled
+  the heap itself — and the creator's first observation makes the typed description in its own
+  context, the process and its live set gone; where even that finds no memory, the minimal
+  description of reason `#applicationExhaustion` stands in. The main process's out of memory still
+  ends the program, exit status 1; other fatal errors, an element count beyond the allocation limit
+  among them, keep the minimal `#vmFault`.
+
 - **Identity is the VM's** (slice WS-K93; the administrator's decision D190; ADR-004's amendment,
   ADR-036's notes, ADR-023's amendment). The runtime answers `==` and `~~` before any lookup, for
   every receiver: the special selector, a send of either, every `perform:` form and the JIT's
@@ -516,9 +534,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   requested, semispace capacity 4194304 words` — the pid, the process's name when it has one,
   what it is (`a Task`, `a Future`, `a fork of a TaskScope`, `an invocation of a structured
   operation`, `a turn of actor 'hog' for #makeRoomAtLast:`, `the init turn of actor …`) and the
-  error as the command's own line gives it. The settlement stays `Failed` with the minimal
-  `VmFault`; the main process's line, `manytalk run: fatal interpreter error: …`, is unchanged and
-  still the only one for it.
+  error as the command's own line gives it. The main process's line, `manytalk run: fatal
+  interpreter error: …`, is unchanged and still the only one for it.
 - **A panic of a world stop's leader ends the process at once** (slice WS-K88; found on the
   administrator's Linux machine). A panic between a round's open and its close — a verifier's
   fault after a collection, a quiescence round's work — unwound the leader while the other
