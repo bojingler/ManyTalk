@@ -961,8 +961,8 @@ impl SlotModel {
                     // Idle helpers are interchangeable: the first one pops.
                     if popper {
                         popper = false;
-                        for k in 0..TOKENS {
-                            if s.queue[k] > 0 {
+                        for (k, &queued) in s.queue.iter().enumerate() {
+                            if queued > 0 {
                                 out.push(Action::Pop(h, Token::at(k)));
                             }
                         }

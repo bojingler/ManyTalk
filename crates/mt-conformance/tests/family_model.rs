@@ -442,9 +442,9 @@ impl Reads {
 
     fn entries(&self) -> Vec<(u8, u8)> {
         let mut out = Vec::new();
-        for l in 0..LOCS {
+        for (l, &versions) in self.0.iter().enumerate() {
             for v in 0..16 {
-                if self.0[l] & 1 << v != 0 {
+                if versions & 1 << v != 0 {
                     out.push((l as u8, v));
                 }
             }
@@ -2051,8 +2051,8 @@ fn commit_writes(s: &mut State, redo: &Redo) {
 /// The verdict member `i`'s access to `l` gets in its actual entry state E_i: every
 /// predecessor's grant has returned (I.6), every later position's is still active (§20.13.1).
 fn entry_verdict(sc: &Scenario, i: usize, l: u8) -> u8 {
-    for k in i + 1..sc.members {
-        if sc.plan[k] == Some(l) {
+    for (k, &planned) in sc.plan.iter().enumerate().take(sc.members).skip(i + 1) {
+        if planned == Some(l) {
             return 2 << k;
         }
     }

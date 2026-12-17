@@ -435,8 +435,8 @@ impl ChainModel {
         if checkpoint < s.released {
             s.broken |= BROKE_F;
         }
-        for later in usize::from(checkpoint)..3 {
-            s.segs[later] = Seg::default();
+        for later in s.segs.iter_mut().skip(usize::from(checkpoint)) {
+            *later = Seg::default();
         }
         s.stale = None;
         s.owner = if cancelled {
