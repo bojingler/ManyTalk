@@ -5,8 +5,8 @@ Status: Accepted as built (2026-11-17, the administrator's decision D111, at rel
 parallel copying alone, and asked for the build's design before anything is built. Documents only;
 no code changed. Date: 2026-11-11. Spec: §3.2, §29, §29.1, §34.4. ADR-001, -011, -024, -025, -026,
 -027, -030 (off-ramp 1, WS-R1P), -030A, -031; roadmap decisions D82, D84, D85, D92, D93; [the engine
-plan](../engine-plan.md). Amendment E.11, the low-space signal, **Proposed** (2026-12-17, slice
-WS-K97).
+plan](../engine-plan.md). Amendment E.11, the low-space signal, accepted by the administrator's
+decision D200 (2026-12-17; slice WS-K97), not built yet.
 
 ## Context
 
@@ -1060,25 +1060,26 @@ global heap when the image has been quiet for a while:
   weak reference cleared, a Symbol dropped, `RuntimeDiagnostics collections` counting one more —,
   only under the two commands that turn it on, or where it is asked for.
 
-**E.11 Low space: the almost-out-of-memory signal** *(**Proposed** 2026-12-17 by slice WS-K97, a
-design round after WS-K95's bounded look; nothing built; the administrator's decision to come, to be
-recorded as D200; spec §27.6, §29.1, §31; ADR-011 A.1, ADR-018 C.6, ADR-034 B.2, ADR-037 A.3 and
-E.3; this section's number is not the slice WS-E11, whose amendment of the same day, at the end of
-this record, counts E's collections by trigger and which E.11 reads)*. The heap has one memory
-signal today, the out of memory of a request that does not fit after a collection (E.8):
+**E.11 Low space: the almost-out-of-memory signal** *(proposed 2026-12-17 by slice WS-K97, a design
+round after WS-K95's bounded look; **accepted by the administrator's decision D200 (2026-12-17)**,
+its questions as recommended and every registered MCP client and browser tab told, E.11.9 and
+E.11.10; nothing built yet; spec §27.6, §29.1, §31; ADR-011 A.1, ADR-018 C.6, ADR-034 B.2, ADR-037
+A.3 and E.3; this section's number is not the slice WS-E11, whose amendment of the same day, at the
+end of this record, counts E's collections by trigger and which E.11 reads)*. The heap has one
+memory signal today, the out of memory of a request that does not fit after a collection (E.8):
 `ResourceExhausted` under a lease (ADR-018 C.6), otherwise a fatal error of the process, which the
-administrator's decision of 2026-12-17, about 11:12 (D199, to be recorded) turns, for a process
-other than the main one, into a catchable exhaustion where the process was created ("not in the
-task, but merely where it was created. So 'Task 0' would end the program fatally in any case").
-Before that point nothing tells anyone: WS-K95 found a program whose live set nearly filled
-`--heap-fixed 24M` collecting back to back, each collection freeing about 0.6 % of the heap's room
-in about 2 ms, 98 % of the time in collections at one worker, a run of a second taking minutes or
-never ending, and under `--heap-limit 24M` every collection compacting (16 104 compactions). On
-WS-K95's option "declare out-of-memory once collections free almost nothing several times in a row"
-the administrator said, 2026-12-17 about 11:14: "this is a good idea. But maybe not actually
-out-of-memory, but something like almost-out-of-memory", and about 11:15: "We may even have a less
-strict trigger for almost-out-of-memory". So: a signal, not an error; an early, looser trigger; the
-strict one ("collections free almost nothing") its second level.
+administrator's decision of 2026-12-17, about 11:12 (D199) turns, for a process other than the main
+one, into a catchable exhaustion where the process was created ("not in the task, but merely where
+it was created. So 'Task 0' would end the program fatally in any case"). Before that point nothing
+tells anyone: WS-K95 found a program whose live set nearly filled `--heap-fixed 24M` collecting back
+to back, each collection freeing about 0.6 % of the heap's room in about 2 ms, 98 % of the time in
+collections at one worker, a run of a second taking minutes or never ending, and under `--heap-limit
+24M` every collection compacting (16 104 compactions). On WS-K95's option "declare out-of-memory
+once collections free almost nothing several times in a row" the administrator said, 2026-12-17
+about 11:14: "this is a good idea. But maybe not actually out-of-memory, but something like
+almost-out-of-memory", and about 11:15: "We may even have a less strict trigger for
+almost-out-of-memory". So: a signal, not an error; an early, looser trigger; the strict one
+("collections free almost nothing") its second level.
 
 **E.11.1 The readings, none on the allocation path.** At the end of every collection of the global
 heap, inside the leader's round where E's rule reads (`SharedHeap::rule_after`, both methods): L,
@@ -1176,22 +1177,22 @@ recalled from the systems' sources and documentation, general knowledge where no
 *The ManyTalk form.* Three parts, no syntax (D6: class-side messages and a wait, Squeak's shape):
 
 1. **The reporter, always.** At each entry into low space and into critical, one line on standard
-   error under `run`, `test`, `serve` and `mcp`, written after the round's release, never inside
-   the stop, at most one a minute per level (the counts carry the rest). The low level's line states
-   a fact, since a supported tight ceiling or a one-off burst meets it (E.11.2): `manytalk: low
-   space: 82 % of the heap's bound live after a collection (37.0 of 45.1 MiB, --heap-limit 64M;
-   ADR-032 E.11)`. The critical line states the row and the time share it read, and advises:
-   `manytalk: critical: 5 collections in a row left under 2 % of the heap's bound free (0.6 %; 98 %
-   of the time since in collections); give the program more memory or let it free some`.
-   `RuntimeDiagnostics lowSpace` (a primitive of the *diagnostics* category, `corpus/PRIMITIVES.md`)
-   answers a read-only record `{ state. signals. episodes. criticals. liveWords. boundWords.
-   roomWords. lowestRoomWords. inRow. sinceMillis. waiting }` — `#normal`, `#low` or `#critical`,
-   the signals and episodes so far, the last collection's words, the least room since the episode
-   began, the critical row's length, the episode's age in wall-clock milliseconds (a diagnostic, no
-   decision reads it, and it differs between runs of a seed) and the processes waiting (part 2).
-   `gc-log` marks the collection that enters or leaves a level (`low_space=enter|leave|critical`);
-   the System view's "The heap now" shows the state, the episodes and the least room, and `test`'s
-   results file names the episodes of its run.
+   error under `run`, `test`, `serve` and `mcp`, written after the round's release, never inside the
+   stop, at most one a minute per level (the counts carry the rest). The low level's line states a
+   fact, since a supported tight ceiling or a one-off burst meets it (E.11.2): `manytalk: low space:
+   82 % of the heap's bound live after a collection (37.0 of 45.1 MiB, --heap-limit 64M; ADR-032
+   E.11)`. The critical line states the row and the time share it read, and advises: `manytalk:
+   critical: 5 collections in a row left under 2 % of the heap's bound free (0.6 %; 98 % of the time
+   since in collections); give the program more memory or let it free some`. `RuntimeDiagnostics
+   lowSpace` (a primitive of the *diagnostics* category, `corpus/PRIMITIVES.md`) answers a read-only
+   record `{ state. signals. episodes. criticals. liveWords. boundWords. roomWords. lowestRoomWords.
+   inRow. sinceMillis. waiting. changes }` — `#normal`, `#low` or `#critical`, the signals (entries)
+   and episodes so far, the last collection's words, the least room since the episode began, the
+   critical row's length, the episode's age in wall-clock milliseconds (a diagnostic, no decision
+   reads it, and it differs between runs of a seed) and the processes waiting (part 2). `gc-log`
+   marks the collection that enters or leaves a level (`low_space=enter|leave|critical`); the System
+   view's "The heap now" shows the state, the episodes and the least room, and `test`'s results file
+   names the episodes of its run.
 2. **The watcher, by choice** (Squeak's low-space watcher, in the form of slice WS-K89's
    `awaitEventAfter:`, `corpus/PRIMITIVES.md`'s `processAwaitEvent`). `RuntimeDiagnostics
    awaitLowSpaceAfter: aCount` answers the heap's signal count, a SmallInteger, at once when it is
@@ -1212,7 +1213,9 @@ recalled from the systems' sources and documentation, general knowledge where no
    instead), request a compacting collection, save; then read `lowSpace` for the details. A process
    that waits for low space waits for allocation alone: with every process parked the executor
    reports the deadlock as today (the wait is no pending service). Like every park it is a
-   cancellation point; it is forbidden inside a transaction, as `awaitEventAfter:` is.
+   cancellation point; it is forbidden inside a transaction, as `awaitEventAfter:` is. Its
+   registration form, `watchLowSpace`, which raises a process's event count at every level change,
+   entries and exits (the record's last field, `changes`, counts them), is E.11.10's.
 3. **Not the allocating process, and not the main process unasked.** The process whose request
    led the collection that crossed the line is whoever allocated then, rarely the program's hog —
    Squeak's interrupt of the preempted process shows the cost —, and a signal there would make every
@@ -1263,12 +1266,12 @@ The signal is the heap's, not a process's: the heap is shared, and so is its roo
   comfortable runs on a loaded machine. (5) The early signal now comes at most 18 % into a leak's
   run, and the critical line tells the user what is wrong at once, which is what WS-K95 found
   missing.
-- ***Recommended: never; critical is a second signal.*** The alternative, should the administrator
-  choose it (question 2), is specified so that it can be built at once: at critical, with the row's
-  intervals at least half in pauses (E.7's counts under the reference executor), the request that
-  leads the next allocation-driven collection is refused as out of memory on E.8's paths, the row
-  starting again after each refusal, so refusals fall at least five collections apart; a setting
-  turns it off.
+- ***Recommended, and decided by D200: never; critical is a second signal.*** The alternative, had
+  the administrator chosen it (question 2), is specified so that it can be built at once: at
+  critical, with the row's intervals at least half in pauses (E.7's counts under the reference
+  executor), the request that leads the next allocation-driven collection is refused as out of
+  memory on E.8's paths, the row starting again after each refusal, so refusals fall at least five
+  collections apart; a setting turns it off.
 
 **E.11.6 The counts behind the values** (untimed, on a second build machine, 32 cores, other work
 beside: so collections and words count, times only show the order of things; release builds of main
@@ -1365,31 +1368,117 @@ collections, as its live set is built at once.
 |---|---|---|---|
 | WS-LS0 | F2 and F3: the TLAB bounded by the room, a request above half of it in its own chunk; space 3's stop led only when still refused, a domain's chunk taking the room, one worker's TLAB bounded under `--low-latency` | S–M | an `mt-heap` test: a fixed heap whose room holds fewer than four of today's chunks, four workers' allocators in turn allocating objects of 202 words: words allocated per collection at least 0.8 of the room (main about 0.3); the default heap's chunk sizes unchanged; a `--low-latency` leg: four domains refused at once lead one stop, not four, and a domain whose chunk is larger than the room fills the room before it stops |
 | WS-LS1 | E.11.1 to E.11.3 in `mt-heap`'s rule step (fixed heaps too), WS-E11's `LocalSpaceFull` read as allocation-driven where needed, the counters, `RuntimeDiagnostics lowSpace`, the reporter's lines, `gc-log`'s marks; `docs/cli.md`, `corpus/PRIMITIVES.md`, `RuntimeDiagnostics`' class comment, the architecture's `mt-heap` and session parts, the CHANGELOG | M | the reproducer under `--reference --heap-fixed 24M` at seed 1: low within its first 10 collections and critical within 40 (a replay of the counts: the 5th and the 24th), each line once; at 28M and at the default: never; 200 `collectGarbage` in a heap held at x 0.99: low, never critical; a heap held between 0.7 and 0.8: one episode, dropped below 0.6 and raised again: two; under `--reference --low-latency --heap-fixed 24M` critical within 100 global stops (the 58th in the replay; the 996th while the space-3 stop reads as requested); the suite at the default and at `--heap-limit 48M`: no episode (in `scripts/check.sh`'s suite legs, a guard on E.11.2's margin) |
-| WS-LS2 | E.11.4 part 2: `awaitLowSpaceAfter:` in `awaitEventAfter:`'s form, wait kind `#lowSpace`, the executor's wake at its scheduling points, the deadlock rule; the System view's row; `corpus/PRIMITIVES.md`, the class comment, `docs/web-tools.md`, the CHANGELOG | S–M | an SUnit test: a `Task` waiting is woken once by a heap pushed past 3/4 (an image-level `--heap-fixed` run, the test runner's leg), at the same step at every run of a seed under the reference executor; a watcher behind a signal answers at once; a wake that finds the count unmoved parks again; a signal from an idle worker's collection wakes a watcher; every process parked with a watcher among them reports the deadlock |
-| WS-LS3 | Only if question 2 chooses it: E.11.5's refusal at critical | S | the reproducer at 24M ends with its tasks' exhaustions within a bound, the main process's report naming the episode; at 25M it finishes as before |
+| WS-LS2 | E.11.4 part 2: `awaitLowSpaceAfter:` in `awaitEventAfter:`'s form, wait kind `#lowSpace`, the executor's wake at its scheduling points, the deadlock rule; E.11.10's registration, `watchLowSpace` and `unwatchLowSpace` (withdrawn by `unwatchAll` too), and `lowSpaceChanges`; the System view's row; `corpus/PRIMITIVES.md`, the class comment, `docs/web-tools.md`, the CHANGELOG | S–M | an SUnit test: a `Task` waiting is woken once by a heap pushed past 3/4 (an image-level `--heap-fixed` run, the test runner's leg), at the same step at every run of a seed under the reference executor; a watcher behind a signal answers at once; a process registered with `watchLowSpace` and waiting in `awaitEventAfter:forMillis:` is woken by an entry and by an exit; a wake that finds the count unmoved parks again; a signal from an idle worker's collection wakes a watcher; every process parked with a watcher among them reports the deadlock |
+| WS-LS3 | Not built: D200 decided question 2 as never (E.11.5) | — | — |
+| WS-LS4 | E.11.10: the endpoint's low-space notice (its kind, the coalescing per workspace, no gate, the watch task, the `notices` count, a workspace opened in low space), `image_info`'s field, the round's and `probe:`'s comparison; the tabs' `system.lowSpace` push and the page's banner; the workflow skill's text; `docs/claude-code.md`, `docs/web-tools.md`, the plugin's references, the class comments, the CHANGELOG | S–M | E.11.10's: `McpEndpointTest` and `ToolSessionTest` from a stubbed reading, and a `manytalk mcp` test under `--heap-fixed` that keeps and drops an Array, `missedWakes` 0 |
 
-WS-LS0 is independent and may come first; WS-LS1 comes after WS-E11 and before WS-LS2. Not in 0.8.2
+WS-LS0 is independent and may come first; WS-LS1 comes after WS-E11, then WS-LS2, then WS-LS4. Not
+in 0.8.2
 (the administrator's plan). The values are the record's judgements in E.2's sense: constants of
 `mt-heap` beside `TARGET_SHARE`, the administrator's to change.
 
-**E.11.9 Questions for the administrator (defaults apply until decided).**
+**E.11.9 The decisions (D200, 2026-12-17).** The administrator, about 13:46: "I am fine with every
+default from ws-k97. However, 'built like the existing MCP event wait' brings me to the idea that
+this should also be told to any registered MCP client." Every question was decided as recommended,
+and the clients are told (E.11.10):
 
 1. *The levels and their values*: low at x ≥ 3/4, left at x ≤ 0.6; critical after 5
-   allocation-driven collections in a row under 2 % free, left at 5 %. *Default: as proposed*, the
-   forcing tests' bounds taken from the counts (E.11.8).
-2. *The harder bound* (E.11.5): *default: never; critical is a second signal.* Otherwise the
-   refusal at critical with the time share's condition, and a setting to turn it off.
-3. *The program's form*: *default: the reporter and the watcher's await in `awaitEventAfter:`'s
-   form* (E.11.4 parts 1 and 2). Otherwise, or later, the asynchronous `LowSpaceWarning` in the main
-   process, or in processes that ask for it, at their next cancellation poll.
-4. *The reporter's lines under `run` and `test`*: *default: on standard error, at most one a minute
-   per level, the low level's a statement and the critical one's advice*; otherwise only the
-   counters and `gc-log`.
-5. *F1 and E.2*: whether the needed space-3 stop also counts as full in E.2's rate, which moves
-   `--low-latency`'s collection points. *Default: E.11 reads it, keyed on WS-E11's trigger, needed
-   stops only; E.2 follows in the young space's next slice (D197), read there.*
-6. *The names*: `lowSpace`, `awaitLowSpaceAfter:`, `#low`, `#critical` (Squeak's vocabulary, and
-   WS-K89's `awaitEventAfter:`; VisualWorks' `lowSpaceAction` likewise). *Default: as proposed.*
+   allocation-driven collections in a row under 2 % free, left at 5 %; the forcing tests' bounds
+   from the counts (E.11.8). *Decided as proposed.*
+2. *The harder bound* (E.11.5): *decided: never; critical is a second signal.* WS-LS3 is not built.
+3. *The program's form*: *decided: the reporter and the watcher's await in `awaitEventAfter:`'s
+   form* (E.11.4 parts 1 and 2); the asynchronous `LowSpaceWarning` stays an option for later.
+4. *The reporter's lines under `run` and `test`*: *decided: on standard error, at most one a
+   minute per level, the low level's a statement and the critical one's advice.*
+5. *F1 and E.2*: *decided: E.11 reads the space-3 stop, keyed on WS-E11's trigger, needed stops
+   only; E.2 follows in the young space's next slice (D197), read there.*
+6. *The names*: *decided: `lowSpace`, `awaitLowSpaceAfter:`, `#low`, `#critical`*, and E.11.10's
+   `watchLowSpace`, `unwatchLowSpace` and `system.lowSpace` in the same vocabulary.
+
+**E.11.10 Telling the clients: the MCP endpoint and the browser tools (D200).** Every MCP client
+registered with the session's endpoint (ADR-035; `manytalk mcp`, `serve --mcp`) is told each level's
+entry and exit, and so is every browser tab.
+
+- *Which message.* What the endpoint sends, and what Claude Code does with each (ADR-035 K.4's
+  table and ADR-035 E.11):
+  - The protocol's logging notification (`notifications/message`, at a level per E.11 level): the
+    endpoint sends none (ADR-035 E.11), revision 2026-07-28 deprecates it, and nothing says Claude
+    Code shows it to the model. Not taken.
+  - `notifications/resources/updated` on a resource the client subscribes to (a `manytalk://heap`):
+    Claude Code subscribes to no resource in either era, and the 2026-07-28 form
+    (`subscriptions/listen`) reaches no model either (K.4). Not taken.
+  - **A notice** (K.4 item 1), the endpoint's channel for "something the model should know": it
+    heads the reply to the workspace's next call and reaches the model, pull for every client, as
+    the gap notice (`gapNotice:why:`, a notice of no target) already does; and it rides the push
+    paths notices have, the watch task (item 5), which completes with it, and the `notices` tool
+    that the plugin's prompt hook calls between turns (item 7), which counts it. **Taken.**
+    `image_info` (and `manytalk://image`) shows the present state beside, for a client that asks.
+- *Who is registered.* A client registered with the endpoint is one with a workspace open (C.4):
+  the notices, the watch task and the hook's counts are a workspace's, and an MCP client reaches
+  the image's state through one. Over stdio that is the one client of the process; over HTTP a
+  legacy session (`Mcp-Session-Id`) or a 2026-07-28 caller is registered by the workspaces it
+  opened — every holder of the MCP token is one client there (D.3), and each workspace is told. A
+  client with no workspace open has nowhere a notice could wait; it reads `image_info`. D145's grant
+  does not matter: it concerns replacing other writers' code, and the notice grants nothing and
+  carries no authority, so every open workspace is told, whichever Claude Code session opened it,
+  or none. A workspace opened while the heap is in low space or critical is told the present state
+  with its first reply.
+- *Rate: every entry and every exit, coalesced per workspace.* The exit matters to a model: told
+  that the heap is low, it would otherwise go on reporting it or holding back. The endpoint keeps
+  per workspace the state it last delivered; at a level change it replaces that workspace's
+  undelivered low-space notice, if any, by one of the present state, and a workspace whose state is
+  back where it was delivered gets none. So a reply heads at most one, however many changes came
+  between two calls, and nothing more limits it: the reporter's minute is standard error's alone.
+- *What it carries* (§31: the level and counts, no process, object, class, address or text of the
+  program's): `{ kind: "lowSpace", state, since, episodes, criticals, liveWords, boundWords,
+  lowestRoomWords }` — `low`, `critical` or `normal`, the change's time as the other notices give
+  theirs, the counts of `RuntimeDiagnostics lowSpace` — and one line of text: `low space: 82 % of
+  the heap's bound live after a collection (37.0 of 45.1 MiB; episode 2)`, `critical: 5 collections
+  in a row left under 2 % of the heap's bound free`, `low space ended: 41 % of the heap's bound
+  live`. A statement, no instruction: results are data (D.7), and what Claude does with it is the
+  skill's. It never holds a call: the notice gate (item 2) is for changes to code a workspace
+  depends on, so a workspace whose only undelivered notice is a low-space one is not refused
+  `dependenciesChanged`. A new kind among notices and a new field of `image_info` are additions;
+  the slice weighs them under ADR-035 E.10's rule (the toolset increments where it reads them as a
+  changed shape).
+- *How it rides the endpoint's event wait (WS-K89), without a poll.* At its start the endpoint
+  registers its process as a low-space watcher, `RuntimeDiagnostics watchLowSpace`, in the form of
+  `sharedWatchCell` (`corpus/PRIMITIVES.md`): every later level change — an entry or an exit —
+  signals the process (`Scheduler::signal_event`), raising its event count and ending its `Processor
+  awaitEventAfter:forMillis:` in `McpEndpoint >> awaitEventAfter:over:`; `unwatchLowSpace` and
+  `Processor unwatchAll` withdraw it. The signal comes from the executor, at the scheduling points
+  where it compares the heap's count of level changes (one relaxed load; the wake of E.11.4 part 2's
+  waiters, which count entries alone, beside it), so a change made by any collection — an idle
+  worker's E.10 collection, a save's, one inside another client's request — reaches the endpoint
+  after its stop. The endpoint's round compares that count, answered by a primitive without
+  allocating (`RuntimeDiagnostics lowSpaceChanges`, a SmallInteger), with the one it handled last,
+  and when it moved reads `lowSpace` and posts the notice to every open workspace; `probe:`, the
+  backstop's allocation-free look, compares the same count, so a signal missed is found within
+  `backstopMillis` and counted in `missedWakes`, as every input is.
+- *The browser tools' tabs: told too.* A tab's session polls its socket and pumps between polls
+  (`ToolSession >> pump`); the pump compares the same count with the one it pushed last — a load,
+  nothing allocated while it is unchanged — and pushes `{ "event": "system.lowSpace", "data": {
+  state, episodes, criticals, liveWords, boundWords, lowestRoomWords } }` at each change, and the
+  present state with `session.attached` when it is not `normal`, so a tab that reattaches learns it.
+  The page shows a banner over the tools while the state is `low` or `critical`, as it does while
+  an approval waits, and the System view's row (E.11.4 part 1). An MCP workspace's own session
+  (`waitsForEvents`) needs nothing: the endpoint tells its client.
+- *The skill* (ADR-035 K.4 item 8; `claude-code/`'s workflow skill): on a low-space notice, tell
+  the user once and go on; on critical, tell the user that the image is at its memory bound and
+  that a larger `--heap-limit` at the next start, or less held in the image (closed workspaces,
+  results not kept), would help, and act on neither unasked; on its end, nothing. A watch task's
+  result that is only a low-space notice wakes Claude to report it, never to act.
+- *Forcing tests* (each fails on main): in `Mcp-Server`, `McpEndpointTest` over the recording
+  transport with the endpoint's low-space reading stubbed (a fixture's seam): a change heads the
+  next reply of every open workspace with exactly one low-space notice; two changes between calls
+  head one, of the present state; a workspace whose only pending notice is one is not gated; a watch
+  task completes with it; `notices` counts it; a workspace opened in low space is told with its
+  first reply; an exit is told. End to end, a `manytalk mcp` test under `--heap-fixed` a few MiB
+  above the image's words: a workspace's evaluation keeps an Array that brings the heap past 3/4
+  and a later reply heads the `low` notice; the Array dropped and `RuntimeDiagnostics
+  collectGarbage` evaluated, the next reply heads `normal`; the endpoint's `missedWakes` stays 0. In
+  `Web-Tools`, `ToolSessionTest`: the pump pushes `system.lowSpace` once per change from a stubbed
+  reading, and `session.attached` carries a state that is not `normal`.
 
 ### F. What else the build carries or leaves (item 6; the administrator's to decide, question 10)
 

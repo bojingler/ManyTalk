@@ -502,16 +502,19 @@ Each is recorded in the documents for the stream that next works there:
   LargeInteger boxes allocated global under the switch; the compaction's evacuation of space 3,
   serial on the leader; the decommit of a worker's local pages on Windows (N5).
 - **Low space, the almost-out-of-memory signal** (WS-K97 after WS-K95, reviewed by RV-K97; the
-  administrator's words of 2026-12-17; [ADR-032 E.11](adr/ADR-032-parallel-copying.md),
-  **Proposed**, D200 to record; not in 0.8.2): low space when a collection leaves three quarters of
-  the heap's bound live, critical when five allocation-driven ones in a row leave under 2 % free,
-  read in words so that a seed repeats them; a line on standard error, `RuntimeDiagnostics
+  administrator's words of 2026-12-17; [ADR-032 E.11](adr/ADR-032-parallel-copying.md), accepted
+  by D200, every default as recommended; not in 0.8.2): low space when a collection leaves three
+  quarters of the heap's bound live, critical when five allocation-driven ones in a row leave under
+  2 % free, read in words so that a seed repeats them; a line on standard error, `RuntimeDiagnostics
   lowSpace` and a watcher's `awaitLowSpaceAfter:` (Squeak's low-space watcher in WS-K89's
-  `awaitEventAfter:` form), never an error, the out of memory and D199's exhaustion unchanged (the
-  harder bound question 2). Slices WS-LS0 (S–M: a TLAB bounded by the room, WS-K95's chunk
-  suspicion confirmed — at a fixed heap near its live words 4 to 16 workers used 11 to 38 % of the
-  words carved, one worker 96 % —, and space 3's three like faults), WS-LS1 (M, after WS-E11, whose
-  `LocalSpaceFull` trigger it reads as allocation-driven: F1) and WS-LS2 (S–M).
+  `awaitEventAfter:` form), never an error, the out of memory and D199's exhaustion unchanged; by
+  D200 each level's entry and exit told to every MCP client with a workspace open, as a notice
+  heading its next reply (no gate; the watch task and the prompt hook's count carry it), through
+  the endpoint's event wait, and to every browser tab (`system.lowSpace`, a banner). Slices WS-LS0
+  (S–M: a TLAB bounded by the room, WS-K95's chunk suspicion confirmed — at a fixed heap near its
+  live words 4 to 16 workers used 11 to 38 % of the words carved, one worker 96 % —, and space 3's
+  three like faults), WS-LS1 (M, after WS-E11, whose `LocalSpaceFull` trigger it reads as
+  allocation-driven: F1), WS-LS2 (S–M) and WS-LS4 (S–M, the clients).
 - **The size audit's slices** ([size-sensitivity-audit.md](size-sensitivity-audit.md), section
   9; the administrator, 2026-12-08: test runs are not to be trusted to find size edge cases, and
   applications will add many classes and methods), in D179's order after 0.8.1:
