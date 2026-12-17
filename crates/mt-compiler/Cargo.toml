@@ -11,6 +11,5 @@ description = "Scope analysis, capture manifests, non-local-return analysis, dec
 workspace = true
 
 [dependencies]
-mt-core = { path = "../mt-core" }
 mt-bytecode = { path = "../mt-bytecode" }
 mt-syntax = { path = "../mt-syntax" }

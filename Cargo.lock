@@ -180,7 +180,6 @@ name = "mt-compiler"
 version = "0.8.2"
 dependencies = [
  "mt-bytecode",
- "mt-core",
  "mt-syntax",
 ]
 
