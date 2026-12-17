@@ -249,15 +249,51 @@ fn two_processes_exchange_a_request() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Free loopback ports, each found by binding port 0; all are held until every one is known, then
-/// released. Another program taking one in between fails the test, never passes it wrongly.
+/// `count` loopback ports free now, for the processes started next: drawn from 20000 to 31999,
+/// below the ephemeral ranges of macOS (49152 on) and Linux (32768 on), whose ports a machine gives
+/// to the outgoing connections its processes open. A port that binding port 0 chose and let go
+/// lies in that range, and on a loaded machine another process's connection took one before the
+/// node it was chosen for listened on it ("cannot listen", in a full check of 2026-12-17). Each
+/// port drawn is bound once to see it free, and none is given out twice in this process, whose
+/// cases run side by side.
 fn free_ports(count: usize) -> Vec<u16> {
-    let held: Vec<std::net::TcpListener> = (0..count)
-        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port"))
-        .collect();
-    held.iter()
-        .map(|listener| listener.local_addr().expect("its address").port())
-        .collect()
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static GIVEN: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+    static DRAWS: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos() as u64);
+    let seed = nanos ^ (u64::from(std::process::id()) << 32);
+    let mut given = GIVEN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut ports = Vec::with_capacity(count);
+    for _ in 0..100_000 {
+        if ports.len() == count {
+            break;
+        }
+        // splitmix64 over the seed and the draw's number: a spread of ports, std alone (ADR-007)
+        let mut x = seed.wrapping_add(
+            DRAWS
+                .fetch_add(1, Ordering::Relaxed)
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15),
+        );
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        x ^= x >> 31;
+        let port = 20_000 + (x % 12_000) as u16;
+        if !given.contains(&port) && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            given.insert(port);
+            ports.push(port);
+        }
+    }
+    assert_eq!(
+        ports.len(),
+        count,
+        "free loopback ports from 20000 to 31999"
+    );
+    ports
 }
 
 /// Ports as a ManyTalk literal array, `#(7401 7402 7403)`.
