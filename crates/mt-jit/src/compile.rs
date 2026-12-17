@@ -778,38 +778,41 @@ impl Cx {
     /// out-of-line path (an immediate whose bits fall in the stride included, which that path
     /// tests first). Clobbers `x2`, `x16` and `x17`.
     ///
-    /// Since slice WS-Y7 (ADR-037's notes of the slice) shorter by two instructions on each path
-    /// of (ii), its answer the same for every store (the model test): the holder's byte offset in
-    /// space 3, kept in `x2` for the LX path, compared with the top shifted in the compare
-    /// (`cmp x2, x16, lsl #3`, where an `lsl` came first), its granule's entry loaded by a scaled
-    /// index (where an `add` came first), and the escaped bitmap's word and bit taken from the
-    /// kept offset (where the offset was computed again). The prototype's predicate (WS-Y0's
-    /// `local_test`, a granule table for value and holder) ran 20 instructions on its local path;
-    /// this one runs 16 there, 4 outside space 3.
+    /// Since slice WS-Y7 (ADR-037's notes of the slice) four instructions shorter to an L entry's
+    /// answer, its answer the same for every store (the model test): space 3's base and its top's
+    /// address loaded by one `ldp`, the top compared shifted (`cmp x2, x16, lsl #3`, where an
+    /// `lsl` came first), the owner table's address and the running domain loaded by one `ldp`
+    /// (adjacent in the context), the owner entry by a scaled index (where an `add` came first).
+    /// The prototype's predicate (WS-Y0's `local_test`, a granule table for value and holder) ran
+    /// 20 instructions on its local path; this one runs 14 to an L entry's answer (18 before),
+    /// 25 to an LX entry's (29 before), 4 outside space 3.
     fn local_predicate(&mut self, value: R, object: R, slow: Label) {
+        const { assert!(ctx!(running_domain) == ctx!(local_owner) + 8, "one ldp") };
         let store = self.a.label();
+        let space3 = ctx!(spaces) + 3 * 16;
         let a = &mut self.a;
         a.ldr(R(2), CTX, ctx!(local_base));
         a.sub(R(2), value, R(2));
         a.lsr_imm(R(2), R(2), SPACE_SHIFT);
         a.cbnz(R(2), store);
         // (ii): the holder's byte offset in space 3's words, its word below the top.
-        a.ldr(R(2), CTX, ctx!(spaces) + 3 * 16);
+        a.ldp(R(2), T16, CTX, space3 as i32);
         a.sub(R(2), object, R(2));
-        a.ldr(T16, CTX, ctx!(spaces) + 3 * 16 + 8);
         a.ldr(T16, T16, 0);
         a.cmp_lsl(R(2), T16, 3);
         a.b_cond(Cond::Hs, slow);
-        a.lsr_imm(T17, R(2), 3 + mt_heap::GRANULE_SHIFT);
-        a.ldr(T16, CTX, ctx!(local_owner));
-        a.ldr_idx(T16, T16, T17);
-        a.ldr(T17, CTX, ctx!(running_domain));
+        // Its granule's owner entry, the running domain's.
+        a.lsr_imm(R(2), R(2), 3 + mt_heap::GRANULE_SHIFT);
+        a.ldp(T16, T17, CTX, ctx!(local_owner) as i32);
+        a.ldr_idx(T16, T16, R(2));
         a.cmp(T16, T17);
         a.b_cond(Cond::Eq, store);
         // The domain's LX: the holder's escaped bit (a bit per two words) clear — the store.
         a.orr_imm(T17, T17, mt_heap::OWNER_LX);
         a.cmp(T16, T17);
         a.b_cond(Cond::Ne, slow);
+        a.ldr(R(2), CTX, space3);
+        a.sub(R(2), object, R(2));
         a.lsr_imm(T17, R(2), 10);
         a.ldr(T16, CTX, ctx!(local_escaped));
         a.ldr_idx(T16, T16, T17);

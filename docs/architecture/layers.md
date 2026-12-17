@@ -207,8 +207,9 @@ executor, and costs nothing where it is off
   context's `running_domain`, read from `local_owner`, or since WS-Y4 the domain's LX with the
   holder's escaped bit clear, read from `local_escaped` — and the miss otherwise (arm64 since
   WS-Y3, x86-64 since WS-Y5, whose memory operands make (ii) eleven instructions to an L entry's
-  answer, 24 to an LX entry's; arm64's twelve and 21 since WS-Y7, the holder's offset kept for the
-  LX path, the top compared shifted and the owner entry loaded by a scaled index, the same answer
+  answer, 24 to an LX entry's; arm64's ten and 21 since WS-Y7, fourteen and 25 before: space 3's
+  base with its top's address and the owner table's address with the running domain each loaded
+  by one `ldp`, the top compared shifted, the owner entry loaded by a scaled index, the same answer
   for every store). A `Plain` method's reference stores into an instance variable, a materialised
   context or an outer one meet it; a primitive's store (`at:put:`) is the on twin's, through the
   send helper. The miss's interpreter step is the on

@@ -269,7 +269,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   instructions a store or an object with the switch over without it: a primitive's store
   (`at:put:`) under the JIT +106 to +48, `basicNew` +259 to below the off form, `new:` +175 to
   below it, an actor's turn +11 500 to +6 000. Compiled code's own store test, met by a method's
-  instance-variable stores, is two instructions shorter on arm64, its answer the same. Without the
+  instance-variable stores, is four instructions shorter on arm64 (ten where fourteen to a local
+  holder's answer), its answer the same. Without the
   switch nothing changed: the off twins' listings are main's.
 
 - **Identity is the VM's** (slice WS-K93; the administrator's decision D190; ADR-004's amendment,
