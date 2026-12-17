@@ -630,3 +630,22 @@ TesseraAuthorityTest >> testAnIdNeverIssuedIsNeverClosedNorCertified [
 	self assert: (TesseraStatement fromSigned: (again closeSession: next requestedBy: 'caller-B' utf8Encoded)) body asArray equals: { next }.
 	self assert: again closedRuns equals: { { ids first. next } }
 ]
+
+{ #category : #'gate runs' }
+TesseraAuthorityTest >> openSessionsAtTheAuthoritysCount [
+	"The run at the profile's count that decision T64 asks for, apart from the suites, whose step budget it passes (§1.5 L813, §7.3 L2537, Appendix A L3317; TM6's slice 6z): 100,000 sessions open at the identity authority under its default bound, the profile's (TesseraProfile openSessionsAtTheAuthority), the next request refused LimitExceeded(openSessions) with nothing recorded, and the same count open after a restart, which replays the journal. The journal's store holds 256 MiB here, the suites' 1 MB being too small for 100,000 records. Run apart from the suites: (TesseraAuthorityTest selector: #testAtItsBoundTheAuthorityIssuesNoSessionUntilOneCloses) setUp; openSessionsAtTheAuthoritysCount. Answers { the sessions open. the refusal's text, or nil. whether the refusal recorded nothing. the sessions open after the restart. the journal's bytes. the microseconds it took }."
+	| store authority count started size refused |
+	store := TesseraMemoryStore node: 0 quota: 256 * 1024 * 1024.
+	authority := self authorityOn: store incarnation: 1 machines: 3.
+	count := TesseraProfile openSessionsAtTheAuthority.
+	started := SystemClock continuousMicros.
+	1 to: count do: [ :each | authority issueSessionTo: 'caller-A' utf8Encoded ].
+	size := authority journal size.
+	refused := [ authority issueSessionTo: 'caller-B' utf8Encoded. nil ]
+		on: TesseraOpenSessionsExceeded
+		do: [ :e | e return: e messageText ].
+	^ { authority openSessionCount. refused. authority journal size = size.
+		[ authority crash. authority restart. authority openSessionCount ] value.
+		store used.
+		SystemClock continuousMicros - started }
+]
