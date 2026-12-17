@@ -553,6 +553,18 @@ SHA-256 beside it.
 
 ### Fixed
 
+- **The Processes view's Cancel… is within reach again in a narrow window** (found by 0.8.2's
+  release gate, step 4: the browser legs `--cancel-evaluation` and `--cancel` failed on the Mac).
+  The two local columns WS-Y4 added, Local words and Local freezes, pushed the processes table's
+  Server control column out of a 1 200-pixel window, where no click reached its Cancel… button.
+  The local columns now show only where some process has a local domain, that is under
+  `--low-latency` (blank without it, as before), and the table scrolls sideways where the window is
+  narrower than its columns. The browser assets in the image regenerated (`web/embed.py`).
+- **The benches find the release binary under Cargo 1.100** (found by 0.8.2's release gate, step
+  5: `family_costs` printed no rows). Cargo 1.100 builds a bench into
+  `target/release/build/<package>/<hash>/out/`, not `target/release/deps/`, so the benches'
+  `beside_bench` looked for `manytalk` one directory below `target/release/`; it now takes the
+  nearest of the five directories above the bench that holds the binary.
 - **A collection's helper no longer calls through half a published reference** (slices WS-K98 and
   WS-K99, the review RV-K99; ADR-032 A.3's note of 2026-12-17). The heap's job slot, where a
   collection's leader offers its job — the copy, the compaction, the frozen region's re-form, the

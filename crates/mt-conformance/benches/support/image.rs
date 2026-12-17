@@ -42,17 +42,24 @@ pub fn binary_name() -> String {
     format!("manytalk{}", std::env::consts::EXE_SUFFIX)
 }
 
-/// The release binary next to the running bench, `target/release/manytalk` (`manytalk.exe` on
+/// The release binary beside the running bench, `target/release/manytalk` (`manytalk.exe` on
 /// Windows), or `None` where the bench's own path cannot be read; every bench that runs `manytalk`
 /// looks for it here unless `--manytalk` names it.
+///
+/// Cargo up to 1.99 built a bench into `target/release/deps/`, one directory below the binary;
+/// Cargo 1.100 builds it into `target/release/build/<package>/<hash>/out/`, four below. The
+/// nearest of the five directories above the bench that holds the binary is taken, and where none
+/// does, `deps/`'s parent as before, which the caller's not-found message names.
 pub fn beside_bench() -> Option<PathBuf> {
-    Some(
-        std::env::current_exe()
-            .ok()?
-            .parent()?
-            .parent()?
-            .join(binary_name()),
-    )
+    let exe = std::env::current_exe().ok()?;
+    let name = binary_name();
+    let found = exe
+        .ancestors()
+        .skip(1)
+        .take(5)
+        .map(|dir| dir.join(&name))
+        .find(|path| path.is_file());
+    found.or_else(|| Some(exe.parent()?.parent()?.join(name)))
 }
 
 /// The release `manytalk` and the image it runs the doits on.
