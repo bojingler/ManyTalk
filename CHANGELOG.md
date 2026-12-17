@@ -258,6 +258,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   description of reason `#applicationExhaustion` stands in. The main process's out of memory still
   ends the program, exit status 1; other fatal errors, an element count beyond the allocation limit
   among them, keep the minimal `#vmFault`.
+- **The process-local young space's on form toward the prototype's cost** (slice WS-Y7, the
+  administrator's decision D197 (3); ADR-037's notes of WS-Y7). With `--low-latency`: a
+  primitive's call costs the off form's and one test where an audited safe row runs (its class
+  and the retention check's setting read inline, the store inlined whole); an allocation the local
+  route takes bumps in the worker's frame for its process, B.1's conditions read from the request
+  and the process and the rest held by the frame until it ends or a collection is due, so that
+  every local collection falls where it fell; an actor's turn reuses the ended domain's record,
+  counts a chunk's pinned lines by the bitmap's words and hashes the space's maps cheaply. Untimed,
+  instructions a store or an object with the switch over without it: a primitive's store
+  (`at:put:`) under the JIT +106 to +48, `basicNew` +259 to below the off form, `new:` +175 to
+  below it, an actor's turn +11 500 to +6 000. Compiled code's own store test, met by a method's
+  instance-variable stores, is two instructions shorter on arm64, its answer the same. Without the
+  switch nothing changed: the off twins' listings are main's.
 
 - **Identity is the VM's** (slice WS-K93; the administrator's decision D190; ADR-004's amendment,
   ADR-036's notes, ADR-023's amendment). The runtime answers `==` and `~~` before any lookup, for

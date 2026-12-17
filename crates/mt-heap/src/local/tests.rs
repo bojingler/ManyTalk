@@ -322,6 +322,110 @@ fn the_budget_and_the_stress_count_make_a_collection_due() {
     assert!(!heap.local_due());
 }
 
+/// The fast path (slice WS-Y7): refused until a slow allocation opens the frame for the attached
+/// process, then bumping where the slow path would, with the same objects; refused for another
+/// process, inside a blocked stretch, after a detach, a collection, a freeze or a stop, and at
+/// the due point, so that every collection falls where the slow path alone puts it.
+#[test]
+fn the_fast_path_bumps_where_the_slow_path_would() {
+    let _serial = serial();
+    let (mut heap, class, holder) = local_heap(small_budget());
+    let request = AllocRequest::pointers(class, 6);
+    heap.local_attach(7);
+    // No frame yet: the first request is the slow path's.
+    assert!(heap.alloc_local_fast(&request, 7).is_none());
+    let a = heap.alloc_local(request).unwrap();
+    let b = heap
+        .alloc_local_fast(&request, 7)
+        .expect("the frame is open");
+    assert_eq!(
+        b.raw() - a.raw(),
+        8 * 8,
+        "bumped right after the slow path's object"
+    );
+    assert!(heap.is_plain_local(b));
+    assert_eq!(heap.len(b), 6);
+    assert_eq!(heap.class_index(b), class);
+    assert!((0..6).all(|i| heap.slot(b, i) == heap.nil()));
+    // Another process, a blocked stretch: refused, nothing changed.
+    assert!(heap.alloc_local_fast(&request, 8).is_none());
+    heap.local_block();
+    assert!(heap.alloc_local_fast(&request, 7).is_none());
+    heap.local_unblock();
+    assert!(
+        heap.alloc_local_fast(&request, 7).is_none(),
+        "the slow path opens it again"
+    );
+    let c = heap.alloc_local(request).unwrap();
+    assert_eq!(c.raw() - b.raw(), 8 * 8);
+    assert!(heap.alloc_local_fast(&request, 7).is_some());
+    // A detach and an attach close it.
+    heap.local_detach();
+    heap.local_attach(7);
+    assert!(heap.alloc_local_fast(&request, 7).is_none());
+    heap.alloc_local(request).unwrap();
+    // A collection closes it.
+    collect_from(&mut heap, &[], None);
+    assert!(heap.alloc_local_fast(&request, 7).is_none());
+    heap.alloc_local(request).unwrap();
+    // A freeze closes it.
+    heap.local_freeze(FreezeCause::Bound);
+    assert!(heap.alloc_local_fast(&request, 7).is_none());
+    let d = heap.alloc_local(request).unwrap();
+    // A store escaping a local object keeps it (no frame changed) ...
+    heap.set_slot_as::<Engaged>(holder, 0, d);
+    assert!(heap.alloc_local_fast(&request, 7).is_some());
+    // ... and a global stop closes it (its count).
+    let mut roots = RootSet::new();
+    roots.push(holder);
+    heap.collect(&mut [&mut roots]);
+    assert!(heap.alloc_local_fast(&request, 7).is_none());
+    heap.local_detach();
+}
+
+/// The due point (slice WS-Y7; D.1): the fast path stops below it, so that a domain allocating
+/// through it is due its collection after the very allocation the slow path alone makes it due,
+/// and a stress setting keeps the frame shut (every collection the stress count's).
+#[test]
+fn the_fast_path_stops_at_the_due_point() {
+    let _serial = serial();
+    let due_after = |fast: bool| {
+        let (mut heap, class, _) = local_heap(small_budget());
+        let request = AllocRequest::pointers(class, 14);
+        heap.local_attach(9);
+        let mut n = 0;
+        let mut fast_ones = 0;
+        while !heap.local_due() {
+            if fast && heap.alloc_local_fast(&request, 9).is_some() {
+                fast_ones += 1;
+            } else {
+                heap.alloc_local(request).unwrap();
+            }
+            n += 1;
+        }
+        heap.local_detach();
+        (n, fast_ones)
+    };
+    let (slow, none) = due_after(false);
+    let (fast, fast_ones) = due_after(true);
+    assert_eq!(none, 0);
+    assert_eq!(slow, fast, "the collection falls after the same allocation");
+    assert!(
+        fast_ones > slow / 2,
+        "most of them fast ({fast_ones} of {fast})"
+    );
+
+    let (mut heap, class, _) = local_heap(LocalConfig {
+        stress_every: 3,
+        ..small_budget()
+    });
+    heap.local_attach(10);
+    let request = AllocRequest::pointers(class, 1);
+    heap.alloc_local(request).unwrap();
+    assert!(heap.alloc_local_fast(&request, 10).is_none());
+    heap.local_detach();
+}
+
 /// D.3: a freeze by marking escapes every survivor in place, once per stretch of local allocation
 /// (the quiet flag); the live bound escapes the survivors past four budgets and freezes whole
 /// past it in escaped words; the footprint bound freezes whole, counted apart.
@@ -458,6 +562,48 @@ fn a_domains_end_pools_its_plain_chunks_and_orphans_its_escaped_ones() {
     assert_eq!(heap.local_counters().chunks_reused, 1);
     assert_eq!(heap.local_chunks(), vec![chunks[0], chunks[1]]);
     assert_eq!(heap.slot(kept, 0), Oop::small_integer(7).unwrap());
+    heap.local_detach();
+}
+
+/// Slice WS-Y7 (item 3, an actor's turn): an ended domain's record is the thread's next new
+/// domain's, its state [`Dom::new`]'s — no chunk, quiet, no stack mark, its own number — and a
+/// domain's end counts its chunk's pinned lines by the bitmap's words as by its lines.
+#[test]
+fn an_ended_domains_record_starts_the_next_one_afresh() {
+    let _serial = serial();
+    let (mut heap, class, holder) = local_heap(small_budget());
+    heap.local_attach(31);
+    let kept = heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+    for _ in 0..40 {
+        heap.alloc_local(AllocRequest::pointers(class, 6)).unwrap();
+    }
+    heap.set_slot_as::<Engaged>(holder, 0, kept);
+    heap.local_set_stack_mark(5);
+    let (s, e) = heap.local_chunks()[0];
+    let by_line = (s / LINE_WORDS..e / LINE_WORDS)
+        .filter(|&line| LocalSpace::bit(&heap.local.pins, line))
+        .count();
+    assert!(by_line > 0);
+    assert_eq!(heap.local.pinned_lines(s, e), by_line);
+    let first = heap.running_domain();
+    heap.local_end(31);
+    assert!(
+        SLOT.with(|slot| slot.spare.borrow().is_some()),
+        "kept as the spare"
+    );
+    heap.local_attach(32);
+    assert!(SLOT.with(|slot| slot.spare.borrow().is_none()), "taken");
+    assert!(heap.local_quiet());
+    assert!(heap.local_chunks().is_empty());
+    assert_eq!(heap.local_stack_mark(), StackMark::NONE);
+    assert_eq!(heap.local_attached(), Some(32));
+    assert_eq!(
+        heap.running_domain(),
+        first,
+        "the ended domain's number, free again"
+    );
+    let o = heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+    assert!(heap.is_plain_local(o) && !heap.is_plain_local(kept));
     heap.local_detach();
 }
 

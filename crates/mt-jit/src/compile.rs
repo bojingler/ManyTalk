@@ -777,6 +777,15 @@ impl Cx {
     /// where the interpreter's on twin executes the instruction and its store takes the
     /// out-of-line path (an immediate whose bits fall in the stride included, which that path
     /// tests first). Clobbers `x2`, `x16` and `x17`.
+    ///
+    /// Since slice WS-Y7 (ADR-037's notes of the slice) shorter by two instructions on each path
+    /// of (ii), its answer the same for every store (the model test): the holder's byte offset in
+    /// space 3, kept in `x2` for the LX path, compared with the top shifted in the compare
+    /// (`cmp x2, x16, lsl #3`, where an `lsl` came first), its granule's entry loaded by a scaled
+    /// index (where an `add` came first), and the escaped bitmap's word and bit taken from the
+    /// kept offset (where the offset was computed again). The prototype's predicate (WS-Y0's
+    /// `local_test`, a granule table for value and holder) ran 20 instructions on its local path;
+    /// this one runs 16 there, 4 outside space 3.
     fn local_predicate(&mut self, value: R, object: R, slow: Label) {
         let store = self.a.label();
         let a = &mut self.a;
@@ -784,18 +793,16 @@ impl Cx {
         a.sub(R(2), value, R(2));
         a.lsr_imm(R(2), R(2), SPACE_SHIFT);
         a.cbnz(R(2), store);
-        // (ii): the holder's word offset in space 3's words, below its top.
+        // (ii): the holder's byte offset in space 3's words, its word below the top.
         a.ldr(R(2), CTX, ctx!(spaces) + 3 * 16);
         a.sub(R(2), object, R(2));
         a.ldr(T16, CTX, ctx!(spaces) + 3 * 16 + 8);
         a.ldr(T16, T16, 0);
-        a.lsl_imm(T16, T16, 3);
-        a.cmp(R(2), T16);
+        a.cmp_lsl(R(2), T16, 3);
         a.b_cond(Cond::Hs, slow);
-        a.lsr_imm(R(2), R(2), 3 + mt_heap::GRANULE_SHIFT);
+        a.lsr_imm(T17, R(2), 3 + mt_heap::GRANULE_SHIFT);
         a.ldr(T16, CTX, ctx!(local_owner));
-        a.add_lsl(T16, T16, R(2), 3);
-        a.ldr(T16, T16, 0);
+        a.ldr_idx(T16, T16, T17);
         a.ldr(T17, CTX, ctx!(running_domain));
         a.cmp(T16, T17);
         a.b_cond(Cond::Eq, store);
@@ -803,13 +810,11 @@ impl Cx {
         a.orr_imm(T17, T17, mt_heap::OWNER_LX);
         a.cmp(T16, T17);
         a.b_cond(Cond::Ne, slow);
-        a.ldr(R(2), CTX, ctx!(spaces) + 3 * 16);
-        a.sub(R(2), object, R(2));
-        a.lsr_imm(R(2), R(2), 4);
-        a.lsr_imm(T17, R(2), 6);
+        a.lsr_imm(T17, R(2), 10);
         a.ldr(T16, CTX, ctx!(local_escaped));
         a.ldr_idx(T16, T16, T17);
-        a.lsrv(T16, T16, R(2));
+        a.lsr_imm(T17, R(2), 4);
+        a.lsrv(T16, T16, T17);
         a.tbnz(T16, 0, slow);
         a.bind(store);
     }
