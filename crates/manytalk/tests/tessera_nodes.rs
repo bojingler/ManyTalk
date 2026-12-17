@@ -1490,6 +1490,17 @@ fn staging_across_homes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The drain case's group as `start_drain_group` started it: its ports (peers, clients, the
+/// authority's and the journal's), its processes (slots 0 to 2 the nodes, 3 the authority, 4 the
+/// journal), the lines' channel and every line read so far.
+struct DrainGroup {
+    ports: Vec<u16>,
+    processes: Processes,
+    lines: Sender<(usize, String)>,
+    received: Receiver<(usize, String)>,
+    seen: Vec<String>,
+}
+
 /// Whether a process of `processes` has ended: a node that cannot listen on its port ends at once.
 fn any_ended(processes: &mut Processes) -> bool {
     processes
@@ -1505,19 +1516,7 @@ fn any_ended(processes: &mut Processes) -> bool {
 /// `free_ports` chose may be taken by another process before the one it was chosen for listens
 /// on it (the test binaries run side by side): a group in which a process ended saying it cannot
 /// listen is stopped and started again on fresh ports, in a fresh directory, at most three times.
-/// Answers the ports, the processes (slots 0 to 2 the nodes, 3 the authority, 4 the journal), the
-/// lines' channel and every line read so far.
-fn start_drain_group(
-    tessera: &Path,
-    corpus: &Path,
-    dir: &Path,
-) -> (
-    Vec<u16>,
-    Processes,
-    Sender<(usize, String)>,
-    Receiver<(usize, String)>,
-    Vec<String>,
-) {
+fn start_drain_group(tessera: &Path, corpus: &Path, dir: &Path) -> DrainGroup {
     for attempt in 1..=3 {
         let ports = free_ports(8);
         let (lines, received) = std::sync::mpsc::channel();
@@ -1561,7 +1560,13 @@ fn start_drain_group(
             }
         }
         if ready.len() == 5 {
-            return (ports, processes, lines, received, seen);
+            return DrainGroup {
+                ports,
+                processes,
+                lines,
+                received,
+                seen,
+            };
         }
         let errors = errors(dir);
         if ended && errors.contains("cannot listen") && attempt < 3 {
@@ -1592,8 +1597,13 @@ fn the_outbox_drains_across_the_journals_restart() {
         return;
     };
     let dir = scratch("drain");
-    let (ports, mut processes, lines, received, mut seen) =
-        start_drain_group(&tessera, &corpus, &dir);
+    let DrainGroup {
+        ports,
+        mut processes,
+        lines,
+        received,
+        mut seen,
+    } = start_drain_group(&tessera, &corpus, &dir);
     let (_, rest) = ports.split_at(3);
     let (clients, rest) = rest.split_at(3);
     let journal = rest[1];
