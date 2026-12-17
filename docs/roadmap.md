@@ -359,9 +359,11 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 
 **0.8.2, then 0.9.0** (D198): 0.8.2 is cut from main once WS-Y7 (D197: the young space's on form
 toward the prototype's cost) joins what this push carries, its release gates as 0.8.1's (the JIT
-off binding, 0.8.0's baseline). Then 0.9.0: ADR-038's and ADR-039's slices once the administrator
-has answered their questions (image format 2), the §34.4 baseline measured again and the checks'
-arm decided (D172).
+off binding, 0.8.0's baseline). Then 0.9.0: ADR-038's and ADR-039's slices (both Accepted by D201:
+image format 2, no older format loaded before 1.0) — S1 and M1 in one batch (the hashed symbol
+table and method dictionaries, the format's one move), M2 (the cache sized from the image, its
+clears in O(1), `--method-cache-sets`), then one hold for S2 and M3 —, the §34.4 baseline measured
+again and the checks' arm decided (D172).
 Before the table's items resume, round PF's second round (D187 (4)): the runtime's findings of the
 profiling round, every program's —
 - trusted slot reads in one locate, with the resized objects' table made weak or a header bit (one
@@ -521,15 +523,19 @@ Each is recorded in the documents for the stream that next works there:
     walk ends inexact after `walkAttempts`;
   - at the 0.9 boundary, each with its ADR: Symbol interning (F8; L, image format; three quarters
     of a class's load at application size since WS-K81) and the method cache with hashed method
-    dictionaries (F6; L, object layout and image format). Designed by WS-S0, both **Proposed**:
-    [ADR-038](adr/ADR-038-symbol-interning.md) (a hashed symbol table; a class's load through
-    `PackageManager` at application size 78 ms, about 60 % of it the sorted table's shifts at
-    average places) and
+    dictionaries (F6; L, object layout and image format). Designed by WS-S0, reviewed by RV-S0,
+    both **Accepted** by D201: [ADR-038](adr/ADR-038-symbol-interning.md) (a hashed symbol table,
+    Symbols weak, the frozen region's selectors and class names collected only at a re-form; a
+    class's load through `PackageManager` at application size 78 ms, about 60 % of it the sorted
+    table's shifts at average places) and
     [ADR-039](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md) (hashed method
-    dictionaries, the cache sized from the image with clears in O(1); 68 % of the suite's misses
-    follow the global epoch's moves, left to the administrator), one image format 2, format-1
-    images refused and rebuilt; slices S1 (L) and M1 (M to L) in one batch, then M2 and one hold;
-    RV-S0 reviewed both and the records carry its fixes;
+    dictionaries, the cache sized from the image with clears in O(1) and `--method-cache-sets` to
+    override it), one image format 2, no older format loaded before 1.0; slices S1 (L) and M1 (M
+    to L) in one batch, then M2 (S-M), then one hold (S2, M3); no stopgap in the 0.8 series;
+  - selective invalidation of the method cache and the inline caches (D201 (4): only the entries a
+    method change affects; 68 % of the suite's misses and nearly all of a load's follow the global
+    epoch today): a record of its own, the installation of a selector no class implements without
+    an epoch move first (ADR-039 C.4); bound to no release, no condition of 0.9.0;
   - F24, found by RV-K94 and not yet measured: a doit's boundary warnings walk every class and
     every method's pragmas (`doit_warnings_in_image`), O(C + M) for each `run --eval`, MCP
     evaluation and `Session::doit_warnings`; the audit proposes the table kept per
@@ -674,10 +680,6 @@ Each is recorded in the documents for the stream that next works there:
   three checks met on main with the JIT on at both layouts (G.5 9.15×, Q.2 8.60×, D38 3.43×);
   whether the §34.4 checks bind the shipped arm again, as D172 foresaw, is the administrator's
   decision; until then 0.8.1's gates bind with the JIT off (D172, D181).
-- **0.9.0's design questions:** [ADR-038](adr/ADR-038-symbol-interning.md) and
-  [ADR-039](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md) (Proposed) each end with
-  their questions (the format change, weak Symbols, the block-move stopgap, selective invalidation,
-  the cache's ceiling, a format-1 default image), every default agreed by the review RV-S0.
 - **Low space** ([ADR-032 E.11](adr/ADR-032-parallel-copying.md), Proposed): its six questions
   (E.11.9: the levels' values, the harder bound, the program's form, the reporter's lines, the
   young space's stops, the names), every default agreed by the review RV-K97.
