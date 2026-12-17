@@ -91,8 +91,11 @@ mt-conformance` ([checker.md](checker.md)).
   the test journal and recipient with their faults, reconciliation as the only way out of
   `UnresolvedDelivery`, the home and group quotas with the drain test, and scoped progress (L2791,
   L2796, L2800); the outbox's deliberate faults (L2854, L2865 and eleven more) each yield a
-  counterexample. Its 24 tests pass in about 12 s. It models a journal that loses an
-  authorization; a journal that loses a whole registration (L1620) it does not yet model.
+  counterexample. Its 32 tests pass in about 18 s. It models a journal that loses an
+  authorization, and one that loses a whole registration (L1620), with the home's and the
+  operator's answers to it (slice 6n); four faults of those answers (a registration again on the
+  home's own, a compaction on no evidence, a new registration on no finding or over an
+  authorization the lost registration gave) each yield a counterexample.
 - **The oracle of §7.2 in the history format's version 11** ([history-format.md](history-format.md)):
   closures of certified ranges, a session's first closure the earlier of its own and its range's
   (version 7); compaction of runs to retired ranges, each token's answer under them, and the
@@ -166,8 +169,8 @@ cases of old backups and fences (L2643 to L2655), which wait for restoration (de
 The differences [profile.md](profile.md) lists, among them those above; across processes, one group
 and one case of each half. What the oracle cannot see is named in [checker.md](checker.md), 'Not
 yet checked'. Not run yet, by decision T66: §7.3's steps 1 to 12 under leaders that do not stay in
-both regimes of terms (slice 6n). The outbox model does not yet model
-a journal that loses a whole registration (L1620), which the simulated cases run. This report's
+both regimes of terms (slice 6n). The outbox model, like the simulated
+cases, runs a journal that loses a whole registration (L1620). This report's
 runs are those of v1.6's third draft (2026-12-17), whose line numbers it cites. The findings
 against the specification's text that the branch has sent to the administrator, and the
 administrator's answers, are listed in the design record (ADR-T01).

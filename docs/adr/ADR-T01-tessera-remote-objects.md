@@ -5213,3 +5213,25 @@ does not yet model a journal that loses a whole registration (L1620), which the 
   precedes the commit and is not the anchor. The broken ledger, which ticks at its start too
   (`#anchorsAtTheNewLeadersFirstTick`), drops the record within seconds of the commit: the
   counterexample.
+- *The outbox model learns a lost registration* (§6.4.1 L1620; T27; by an agent written apart,
+  branch `tessera-outbox-l1620`). The journal's loss of a key's whole registration is a budgeted
+  event: the leader notices it at a lookup, never registers the key again on its own, and takes an
+  item not yet `Resolved` to `UnresolvedDelivery`; the operator's reconciliation resolves an item
+  whose order it finds, makes a new registration with one further attempt, and gives a `Resolved`
+  item the compaction evidence in place of the journal's acknowledgement. A new property, (R): a
+  key past `Pending` is registered again only by reconciliation. Four faults each yield a
+  counterexample: a registration again on the home's own, a compaction on no evidence, a new
+  registration on no finding, and one over an authorization the lost registration gave. 32 tests,
+  about 18 s; the sweep runs 352 fault combinations. Findings against the text, sent to the
+  administrator: (1) at a recipient without idempotency, the operator's finding that makes a new
+  registration safe must also establish that no attempt authorized under the lost registration can
+  still be dispatched, which neither the journal (it lost it) nor the home (it has not recorded it)
+  shows; the model's first run found two orders that way; (2) L1620 grants a new registration only
+  "where the recipient's idempotency makes that safe", and whether one on the operator's finding is
+  meant at a recipient without idempotency (L1616, L1636, L1770) is not said; (3) "Registered or
+  later" is safe only if no attempt is authorized while the home holds the item `Pending`, which
+  batched `OutboxControl` changes (L1616) would allow; (4) a leader that holds the journal's
+  acknowledgement from before the loss compacts under L1618, not on reconciliation's evidence. The
+  implementation's test journal refuses a reconciliation of a forgotten effect (difference 30), so
+  the simulated cases run the loss and the item's `UnresolvedDelivery`, and the model the paths
+  after it.

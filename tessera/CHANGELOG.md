@@ -22,6 +22,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   ticks at its start, as §1.5 allows (`#ticksAtItsStart`), and the broken ledger that takes the new
   leader's first tick for the anchor (`#anchorsAtTheNewLeadersFirstTick`) drops the record within
   seconds of the commit, the counterexample.
+- **The outbox model learns a lost registration** (§6.4.1 L1620; §7.8; T27): the journal that
+  loses a key's whole registration, the home that never registers it again on its own and takes
+  its items to `UnresolvedDelivery`, and the operator's reconciliation; a new property (R) and four
+  faults that each yield a counterexample (`tessera_outbox_model.rs`, 32 tests in about 18 s). Four
+  findings against L1620's text go to the administrator (ADR-T01).
 
 ## TM6 — Phase 0c, reclamation at scale and the outbox (2026-12-17)
 

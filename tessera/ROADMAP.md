@@ -214,7 +214,8 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   Raft node's eligibility held from one entry on, the port's new leader and one that ticks at its
   start, and the broken ledger that takes the new leader's first tick for the anchor (done
   2026-12-17); §7.3's steps 1 to 12 under leaders that do not stay, in both regimes of terms, a
-  gate run apart from the suites; the outbox model taught L1620's lost registration (T27).
+  gate run apart from the suites; the outbox model taught L1620's lost registration (T27; done
+  2026-12-17, four findings against the text sent to the administrator).
 
 ## TM7: the security layer
 

@@ -1355,7 +1355,8 @@ for items that do not fit. Progress (rows 1, 2, 3 and 5 of §2.5) is checked per
 reachable graph, exact under weak fairness, with §7.3's drain test, two effects in one request (§7.6
 L2655), a group quota shared by two homes, and L2800's scoped progress, in which one delivery stays
 unresolved for ever while work without effects, the read, the retry and the reclamation of the
-item's own completion and session complete. A sweep runs 260 fault combinations at each recipient.
+item's own completion and session complete. A sweep runs 352 fault combinations (176 at each
+recipient).
 L2854 and outbox items charged to the general budget are found by the progress check alone; L2865, a
 second authorization, a dispatch before registration, compaction before acknowledgement, a blind
 retry out of `UnresolvedDelivery`, quota checks skipped at the home and at the group, a new leader
@@ -1363,6 +1364,22 @@ that dispatches under an attempt it found, a reconciliation on a timeout, a part
 an accepted replacement each yield a counterexample naming the properties they break. The journal
 that loses an authorization it gave (L2796, §6.3 L1542) shows an effect dispatched twice, and the
 seen-before-create recipient that crashes (§7.6 L2654) shows an effect resolved with no order.
+The journal's loss of a key's whole registration (§6.4.1 L1620) is an event as well. The leader
+notices it at a lookup that finds no registration, never registers the key again on its own, and
+takes an item not yet `Resolved` to `UnresolvedDelivery`, from `Registered` or from `Dispatching`.
+Only the operator's reconciliation goes further. It resolves an item whose order it finds. It makes
+a new registration with one further attempt: at an idempotent recipient, or at one without
+idempotency once it has established that the recipient holds no order and that nothing authorized
+under the lost registration can still arrive. It gives a `Resolved` item the compaction evidence in
+place of the journal's acknowledgement. Every property holds with it, the sweep's 352 combinations
+included, and so does a new one, (R): a key whose items its home holds `Registered` or later is
+registered again only by reconciliation. A home that registers again on its own, one that compacts a
+`Resolved` item on no evidence, and a reconciliation that makes the new registration on no finding,
+or on one that leaves out an attempt the lost registration authorized, each yield a counterexample
+(slice 6n; the last is a finding against L1620's text, which the design record lists). The checker's
+reading of version 11 has the journal refuse a reconciliation of a forgotten effect, as the
+implementation's test journal does (the profile's difference 30), so the histories show none of the
+reconciliation paths the model runs.
 Moves, restoration, Production mode, allocation, the ledger and session records, and dispatch order
 are not modelled; the file's header lists all it leaves out, and its fairness and dependency
 assumptions.
