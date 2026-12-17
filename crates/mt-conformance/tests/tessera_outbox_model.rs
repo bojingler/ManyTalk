@@ -123,22 +123,23 @@
 //! allows one (registered, an unknown outcome at an idempotent recipient, or a reconciliation that
 //! allowed another), records `UnresolvedDelivery` for an unknown outcome at a recipient without
 //! idempotency (L1631), resolves on a definite outcome of the latest attempt, and acknowledges a
-//! resolved effect. What is assumed is that it keeps all of it: `the_journal_assumption_and_its_
-//! failing_variant` runs the journal that loses an authorization it gave, and shows (N) and (O)
-//! falling. *The recipient*: `createIfAbsent` atomically creates one order or recognizes it
-//! (§6.4.2), a recipient without idempotency makes one order for each dispatch it handles (a crash
-//! of it is a dispatch lost, with no order, or handled with its reply lost or ambiguous), and a
-//! dispatch in flight may arrive at any time until it is handled or lost. `the_recipient_
-//! assumption_and_its_failing_variant` runs the recipient that writes "seen" before it creates the
-//! order and crashes between, and shows (V) falling (§7.6 L2649). *The operator*, through the
-//! reconciliation interface, sees the recipient's orders and decides only once no dispatch of the
-//! effect is in flight (L1631, L1765); `fault_a_reconciliation_on_a_timeout` runs one that does
-//! not. *The identity authority*: effect IDs are unique and given with each item (allocation from
-//! reservations is the 0a model's). *The directory* names one group for the homes and a caller's
-//! delivery reaches the current leader. *A voter's storage* keeps what it acknowledged: a home's
-//! committed state is never lost. *The old lineage is fenced*: there is one lineage and no
-//! restoration. *The timer* plays no part (no delay is measured). *Machine trust* (L2793): every
-//! answer comes from the true journal, recipient or leader.
+//! resolved effect. What is assumed is that it keeps all of it:
+//! `the_journal_assumption_and_its_failing_variant` runs the journal that loses an authorization
+//! it gave, and shows (N) and (O) falling ("An effect is dispatched twice", §6.3 L1541). *The
+//! recipient*: `createIfAbsent` atomically creates one order or recognizes it (§6.4.2), a
+//! recipient without idempotency makes one order for each dispatch it handles (a crash of it is a
+//! dispatch lost, with no order, or handled with its reply lost or ambiguous), and a dispatch in
+//! flight may arrive at any time until it is handled or lost.
+//! `the_recipient_assumption_and_its_failing_variant` runs the recipient that writes "seen" before
+//! it creates the order and crashes between, and shows (V) falling (§7.6 L2649). *The operator*,
+//! through the reconciliation interface, sees the recipient's orders and decides only once no
+//! dispatch of the effect is in flight (L1631, L1765); `fault_a_reconciliation_on_a_timeout` runs
+//! one that does not. *The identity authority*: effect IDs are unique and given with each item
+//! (allocation from reservations is the 0a model's). *The directory* names one group for the homes
+//! and a caller's delivery reaches the current leader. *A voter's storage* keeps what it
+//! acknowledged: a home's committed state is never lost. *The old lineage is fenced*: there is one
+//! lineage and no restoration. *The timer* plays no part (no delay is measured). *Machine trust*
+//! (L2793): every answer comes from the true journal, recipient or leader.
 //!
 //! # Not modelled
 //!
@@ -2192,7 +2193,8 @@ fn every_combination_of_faults_holds() {
 
 /// The journal keeps what it has registered, its dispatch state included (§6.4.1 L1595). A journal
 /// that loses an authorization it gave lets a second attempt be authorized and dispatched while the
-/// first may still arrive: (N) and (O) fall at a recipient without idempotency.
+/// first may still arrive: (N) and (O) fall at a recipient without idempotency, as §6.3's row for
+/// the journal (L1541) says: "An effect is dispatched twice".
 #[test]
 fn the_journal_assumption_and_its_failing_variant() {
     holds(
