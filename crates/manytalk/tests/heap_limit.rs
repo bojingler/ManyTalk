@@ -86,12 +86,18 @@ const EXECUTORS: [&[&str]; 2] = [&[], &["--workers", "4"]];
 const LARGE: &str = "(Array new: 8000000) size";
 
 /// ADR-031 J.2: the existing fatal error, exit status 1: plain code has no other path, with or
-/// without the limit.
+/// without the limit. Since slice WS-K96 the main process's line is the one report: the command's
+/// own, once, and no process's report beside it (ADR-011 A.1).
 fn assert_fatal_out_of_memory(output: &Output, what: &str) {
     assert_eq!(output.status.code(), Some(1), "{what}: {}", stderr(output));
     let text = stderr(output);
     assert!(
-        text.contains("fatal interpreter error: allocation failed: out of memory"),
+        text.contains("manytalk run: fatal interpreter error: allocation failed: out of memory"),
+        "{what}: {text}"
+    );
+    assert_eq!(
+        text.matches("fatal interpreter error").count(),
+        1,
         "{what}: {text}"
     );
 }
@@ -547,6 +553,150 @@ fn a_settlement_at_the_limit_still_progresses() {
             let output = limited(image, bound, settle, executor);
             assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
             assert_eq!(stdout(&output).trim(), "#settled");
+        }
+    }
+}
+
+/// The executors a process's fatal error is reported under (slice WS-K96): the reference executor
+/// and four parallel workers, the JIT off and on.
+const EVERY_EXECUTOR: [&[&str]; 3] = [
+    &[],
+    &["--workers", "4", "--jit", "off"],
+    &["--workers", "4", "--jit", "on"],
+];
+
+/// [`limited`] held to a minute: a run still going then is killed and fails the test, so that a
+/// program waiting for a process that never settles fails instead of hanging the suite.
+fn limited_within(image: &str, bound: [&str; 2], expression: &str, extra: &[&str]) -> Output {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+    let mut args = bound.to_vec();
+    args.extend_from_slice(extra);
+    args.extend_from_slice(&["run", "--image", image, "--eval", expression]);
+    let mut child = common::manytalk_command()
+        .args(&args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the manytalk binary runs");
+    let read = |mut pipe: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = pipe.read_to_end(&mut bytes);
+            bytes
+        })
+    };
+    let out = read(Box::new(child.stdout.take().unwrap()));
+    let err = read(Box::new(child.stderr.take().unwrap()));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "{args:?}: still running after 60 s, killed: {}",
+                String::from_utf8_lossy(&err.join().unwrap())
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let output = Output {
+        status,
+        stdout: out.join().unwrap(),
+        stderr: err.join().unwrap(),
+    };
+    assert!(
+        !stderr(&output).contains("panicked"),
+        "{expression}: {}",
+        stderr(&output)
+    );
+    output
+}
+
+/// The one line of `text` that reports a process's fatal error (slice WS-K96).
+fn process_report(text: &str) -> &str {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("fatal interpreter error"))
+        .collect();
+    assert_eq!(lines.len(), 1, "one report: {text}");
+    lines[0]
+}
+
+/// ADR-011 A.1's "settle(pid, process, VmFault(e)); report" (slice WS-K96; found by WS-K95): a
+/// Task that runs out of memory outside a lease ends with the fatal error, which is reported on
+/// standard error — its pid, that it is a Task, the words requested and the capacity — where it was
+/// dropped before; the Task still settles `Failed`, so the program waiting for it goes on and the
+/// command ends with the program's answer; under every executor.
+#[test]
+fn a_task_out_of_memory_reports_its_fatal_error() {
+    let Some(image) = kernel() else { return };
+    let task = "| t | t := Task execute: [ (Array new: 8000000) size ]. \
+                t awaitOutcome. t observation state";
+    for executor in EVERY_EXECUTOR {
+        let output = limited_within(image, ["--heap-fixed", "32M"], task, executor);
+        let text = stderr(&output);
+        assert_eq!(output.status.code(), Some(0), "{executor:?}: {text}");
+        assert_eq!(stdout(&output).trim(), "#failed", "{executor:?}");
+        let line = process_report(&text);
+        let (_, rest) = line
+            .split_once("fatal interpreter error in process ")
+            .unwrap_or_else(|| panic!("{executor:?}: {line}"));
+        let (pid, rest) = rest.split_once(' ').expect("the pid");
+        assert!(pid.parse::<u64>().is_ok(), "{executor:?}: {line}");
+        assert!(
+            rest.starts_with(
+                "(a Task): allocation failed: out of memory: 8000002 words requested, \
+                 semispace capacity "
+            ),
+            "{executor:?}: {line}"
+        );
+        assert!(capacity_words(&output) > 0, "{executor:?}: {line}");
+    }
+}
+
+/// The same for an actor's turn (slice WS-K96): a request's turn that runs out of memory is
+/// reported naming its actor and selector, and its requester learns the failure; a one-way turn's
+/// as well, beside the actor's own report of the failed message, and the actor goes on with its
+/// next message.
+#[test]
+fn an_actor_turn_out_of_memory_reports_its_fatal_error() {
+    let Some(image) = kernel() else { return };
+    let spawn =
+        "Actor spawn: OrderedCollection with: (ActorSpec build: [ :spec | spec name: 'hog' ])";
+    let request = format!(
+        "| c t | c := {spawn}. \
+         t := c reference request: #makeRoomAtLast: with: 4000000. \
+         t awaitOutcome. t observation state"
+    );
+    let one_way = format!(
+        "| c | c := {spawn}. \
+         c reference send: #makeRoomAtLast: with: 4000000. \
+         (c reference request: #size) value"
+    );
+    let turn = "(a turn of actor 'hog' for #makeRoomAtLast:): allocation failed: out of memory: \
+                8000002 words requested";
+    for executor in EVERY_EXECUTOR {
+        for (program, answer) in [(&request, "#failed"), (&one_way, "0")] {
+            let output = limited_within(image, ["--heap-fixed", "32M"], program, executor);
+            let text = stderr(&output);
+            assert_eq!(output.status.code(), Some(0), "{executor:?}: {text}");
+            assert_eq!(
+                stdout(&output).lines().last().map(str::trim),
+                Some(answer),
+                "{executor:?}: {}",
+                stdout(&output)
+            );
+            let line = process_report(&text);
+            let (_, rest) = line
+                .split_once("fatal interpreter error in process ")
+                .unwrap_or_else(|| panic!("{executor:?}: {line}"));
+            let (pid, rest) = rest.split_once(' ').expect("the pid");
+            assert!(pid.parse::<u64>().is_ok(), "{executor:?}: {line}");
+            assert!(rest.starts_with(turn), "{executor:?}: {line}");
         }
     }
 }

@@ -50,6 +50,12 @@
 //! endpoints are abandoned (§4.20.4) — a `Ready` unit goes to managed discard through
 //! `AuthorityTables::discard` — with their records freed once their producers have settled.
 //!
+//! **A fatal end is reported first** (A.1's "settle; report", slice WS-K96): a process that ends
+//! in `Step::Error` and that no host admitted — a host reads its own processes' raw outcome and
+//! reports them itself — has its error reported through the host's `report_unhandled` as its
+//! settlement begins, one line naming its pid and what it is ([`Executor::settle`]); its outcome
+//! is still the minimal `VmFault`.
+//!
 //! # Structured children (ADR-018 D.3, D.6, E.7, F.3–F.6; WS-F3)
 //!
 //! A fork of a task scope settles as a child whose record names its scope and position
@@ -110,8 +116,8 @@ use std::time::{Duration, Instant};
 use mt_authority::boundary::{Mode, Recipient, validate};
 use mt_authority::{Domain, EndpointId, RegionId, UnitId};
 use mt_core::layout::{
-    cancellation_description, future_object, scoped_result, task_object, transfer_receiver,
-    well_known_classes,
+    actor_message, cancellation_description, future_object, scoped_result, task_object,
+    transfer_receiver, well_known_classes,
 };
 use mt_core::{
     AllocationClass, CheckpointId, ChildIdx, EndpointIdx, ErrorCategory, FaultOperation,
@@ -128,7 +134,7 @@ use mt_process::{
 };
 use mt_sched::{IdleKind, IdleOutcome, IdleSetting, Reach, Scheduler, SlotState};
 
-use crate::runtime::{rt_set_slot, small};
+use crate::runtime::{rt_bytes, rt_set_slot, rt_slot, small};
 use crate::structured::ResultRule;
 use crate::{Interpreter, Step, VmError};
 
@@ -1648,6 +1654,18 @@ impl<'vm> Executor<'vm> {
     /// allocation-free, before anything of the outcome is assembled — no attempt outlives its
     /// process, and no chunk stays undecided.
     pub fn settle(&mut self, pid: Pid, mut process: Box<Process>, raw: Step) {
+        // A.1's "Error(e) → settle(pid, process, VmFault(e)); report" (slice WS-K96): a host
+        // reports the fatal error of a process it admitted from the raw outcome it reads
+        // (`manytalk run`'s "fatal interpreter error"); every other process's — a Task's, a
+        // `future`'s, a fork's, an invocation's, an actor's turn's — is reported here, through
+        // the session's reporter, before it settles and before a D.6 park can delay it. The
+        // settlement itself stays `Failed` with the minimal `VmFault`.
+        if let Step::Error(error) = raw
+            && !process.hosted
+        {
+            let report = self.fatal_report(&process, &error);
+            self.interp.host_mut().report_unhandled(&report);
+        }
         self.interp
             .end_attempt_at_settlement(self.heap, &mut process);
         // ADR-022 C.8 (slice WS-L1.1): a process that ends with live speculative attempts drops
@@ -1665,6 +1683,65 @@ impl<'vm> Executor<'vm> {
         // the turn passes to the next waiter. Nothing while no access of the process ever queued.
         process.leave_access_waits();
         self.settle_from(pid, process, raw, SettlePhase::Assemble);
+    }
+
+    /// The report of the fatal error `error` that ended `process`, a process no host admitted
+    /// (A.1; slice WS-K96): `fatal interpreter error in process 7 (a Task): allocation failed:
+    /// out of memory: 8000002 words requested, semispace capacity 4194304 words` — the pid, the
+    /// process's name when it has one (a turn's is its actor's, which its role names), what it is
+    /// where the runtime knows it, and the error in the words of the host's own line.
+    fn fatal_report(&self, process: &Process, error: &VmError) -> String {
+        let mut who = format!("process {}", process.pid);
+        if process.turn.is_none()
+            && let Some(name) = self.interp.process_name(self.heap, process)
+        {
+            who.push_str(&format!(" '{name}'"));
+        }
+        if let Some(role) = self.process_role(process) {
+            who.push_str(&format!(" ({role})"));
+        }
+        format!("fatal interpreter error in {who}: {error}")
+    }
+
+    /// What `process` is, for a report: an actor's turn (with its actor and, but for the init
+    /// turn, its selector), a scope's fork, a Task, a `future` or an invocation of a structured
+    /// operation; `None` where the records do not say.
+    fn process_role(&self, process: &Process) -> Option<String> {
+        let ledger = &self.interp.ledger;
+        if let Some(turn) = process.turn {
+            let actor = self.interp.actor_label(self.heap, turn.actor);
+            if turn.kind == MessageKind::Init {
+                return Some(format!("the init turn of {actor}"));
+            }
+            let selector = ledger
+                .with_actor(turn.actor, |r| r.active.map(|a| a.message))
+                .flatten()
+                .and_then(|m| rt_slot(self.heap, m, actor_message::SELECTOR).ok())
+                .and_then(|s| rt_bytes(self.heap, s).ok())
+                .map(|b| String::from_utf8_lossy(b).into_owned());
+            return Some(match selector {
+                Some(selector) => format!("a turn of {actor} for #{selector}"),
+                None => format!("a turn of {actor}"),
+            });
+        }
+        if let Some(idx) = process.child {
+            if ledger.fork_of(idx).is_some() {
+                return Some("a fork of a TaskScope".to_owned());
+            }
+            let handle = ledger.with_child(idx, |r| r.handle)?;
+            let kind = rt_slot(self.heap, handle, future_object::KIND).ok()?;
+            let symbols = &self.interp.outcome_symbols;
+            return if kind.is_reference() && kind == symbols.task {
+                Some("a Task".to_owned())
+            } else if kind.is_reference() && kind == symbols.future {
+                Some("a Future".to_owned())
+            } else {
+                None
+            };
+        }
+        process
+            .invocation
+            .map(|_| "an invocation of a structured operation".to_owned())
     }
 
     /// Records the `#leaseReturned` pass of a settling holder (ADR-018 I) when `lease_pass`

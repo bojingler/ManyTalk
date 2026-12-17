@@ -502,6 +502,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `build` reports the boot's steps (`boot: Smalltalk … done in 0.04 s, 1474837 steps`). Forced by
   `an_application_of_4000_classes_builds` and a count of the boot's steps at A, 2A and 4A classes
   (`manytalk/tests/project.rs`) and of the keys a table's search reads (`mt-boot`'s inspect tests).
+- **A process's fatal VM error is reported, no longer dropped** (slice WS-K96; found by WS-K95,
+  on 0.8.1 too; ADR-011 A.1's "settle; report"). A process other than the one the command runs —
+  a Task, a `future`, a scope's fork, an invocation of a structured operation, an actor's turn —
+  that met a fatal VM error, such as running out of memory outside a lease under `--heap-fixed`,
+  settled `Failed` with the minimal `VmFault` and nothing reached standard error: an unhandled
+  `ZeroDivide` in a Task printed its report, a Task out of memory nothing, and a program waiting
+  for it spun with no sign of why. Its settlement now reports one line through the session's
+  reporter, where an unhandled exception's report goes — standard error under `run`, the
+  `Transcript` service under `serve` and `mcp`, the test's quiet record under `test` —, in every
+  executor, the JIT on or off:
+  `fatal interpreter error in process 7 (a Task): allocation failed: out of memory: 8000002 words
+  requested, semispace capacity 4194304 words` — the pid, the process's name when it has one,
+  what it is (`a Task`, `a Future`, `a fork of a TaskScope`, `an invocation of a structured
+  operation`, `a turn of actor 'hog' for #makeRoomAtLast:`, `the init turn of actor …`) and the
+  error as the command's own line gives it. The settlement stays `Failed` with the minimal
+  `VmFault`; the main process's line, `manytalk run: fatal interpreter error: …`, is unchanged and
+  still the only one for it.
 - **A panic of a world stop's leader ends the process at once** (slice WS-K88; found on the
   administrator's Linux machine). A panic between a round's open and its close — a verifier's
   fault after a collection, a quiescence round's work — unwound the leader while the other

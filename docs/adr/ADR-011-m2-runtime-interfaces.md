@@ -124,6 +124,11 @@ loop
     Error(e)             → settle(pid, process, VmFault(e)); report
 ```
 
+*Amended 2026-12-17 (slice WS-K96; "Fix notes (WS-K96, after 0.8.1)" below):* the report of
+`Error(e)` comes first, through the session's reporter, for every process a host did not admit; a
+host's own process is reported by the host from the raw outcome it reads. Until then no process
+but the host's was reported.
+
 `run_for` is `Session::run_bounded` moved into `Interpreter` with the budget as an argument;
 `Step::Yield` is answered when the budget is spent or `processYield` ran. The quantum is the
 reference mode's preemption model: with the same seed the same preemption points, the same
@@ -4388,3 +4393,42 @@ wait reason, process record, bytecode or image format changes.
   forbidden inside a transaction and a barrier for Level 0 (`corpus/PRIMITIVES.md`).
 - **Not changed.** `SharedQueue >> next` and `nextPut:` still wait by `Processor yield`; a consumer
   of several inputs waits with the count instead.
+
+## Fix notes (WS-K96, after 0.8.1): a process's fatal VM error is reported (2026-12-17)
+
+Found by slice WS-K95: under `--heap-fixed 24M` sixty-four Tasks that ran out of memory outside a
+lease settled `Failed` with the minimal `VmFault` and printed nothing, on 0.8.1 too, so the
+program that waited for them spun with no sign of why, where an unhandled `ZeroDivide` in a Task
+prints its report. A.1's loop says `Error(e) → settle(pid, process, VmFault(e)); report`; only the
+host's processes were reported, by the command (`manytalk run: fatal interpreter error: …`), and
+`Executor::assemble` turned every other process's `Step::Error` into the minimal record and
+dropped the error.
+
+**Fix.** `Executor::settle`, the one entry of every process's end under both executors and with
+the JIT on or off, reports `Step::Error(e)` of a process that is not `hosted` before anything else
+of its settlement — before B.7's rollback and before ADR-018 D.6 parks the settlement of an owner
+until its members settle — through the host's `report_unhandled`, the reporter an unhandled
+exception's report takes: standard error under `run`, the `Transcript` service under `serve` and
+`mcp` (ADR-021 D.5), the quiet record of a test under `test`. One line, `fatal interpreter error
+in process <pid>[ '<name>'][ (<role>)]: <e>`, the name the `Process` object's (not a turn's,
+whose role names its actor), the role read from the records — `a turn of actor
+'<name>' for #<selector>` or `the init turn of actor …` (`Interpreter::actor_label`'s name,
+`an unnamed actor (identity hash N)` without one), `a fork of a TaskScope`, `a Task` or `a
+Future` (the handle's kind), `an invocation of a structured operation` — and `e` as the command's
+line gives it, for an out-of-memory the words requested and the semispace capacity. A host's
+process is not reported there: its command reads the raw outcome and prints its own line,
+unchanged. The settlement is unchanged: `Failed` with the minimal `VmFault` (C.3). A one-way
+turn's failure is still reported to its actor's reporter beside it (ADR-017 C.6).
+
+**Not changed, and the administrator's answer.** Whether an out-of-memory outside a lease in a
+process other than the main one should settle as a catchable exhaustion, as a fork's
+materialisation already settles `ApplicationExhaustion`, was put to the administrator (2026-12-17,
+about 11:12): yes, at the creator, where it observes the process, while the main process's still
+ends the program; that is a slice of its own.
+
+**Tests.** `crates/manytalk/tests/heap_limit.rs`: a Task out of memory under `--heap-fixed 32M`
+reports its line and the program goes on with `#failed`, a request's and a one-way turn of an
+actor likewise, under the reference executor and four workers with the JIT off and on, each run
+held to a minute; the main process's out-of-memory prints its own line once and no other.
+`crates/manytalk/tests/serve.rs`: under `serve` a Task's report reaches a subscribed tab as
+`transcript.output` and not standard error.
