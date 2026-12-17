@@ -652,6 +652,18 @@ impl<'vm> Executor<'vm> {
             .0
     }
 
+    /// [`run_until`](Self::run_until) answering the steps it counted too: every step this worker
+    /// ran until the target settled or the budget was spent — `manytalk build`'s count of its
+    /// boot's steps, which a machine's speed does not move (slice WS-K94, the size audit's F22).
+    pub fn run_until_counted(
+        &mut self,
+        target: Pid,
+        budget: Option<u64>,
+        deadline: Option<Instant>,
+    ) -> (Run, u64) {
+        self.run_until_counting(target, budget, deadline, Counted::Every)
+    }
+
     /// [`run_until`](Self::run_until) whose step `budget` counts the quanta of the processes
     /// whose pid is at least `first` (`manytalk test`, slice WS-K77; the size audit's F19): the
     /// test's process, its children and the actor turns begun after it, never a process an
