@@ -5123,3 +5123,27 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   drainCaseWithPorts:…`, `tessera_nodes.rs`) kills the journal's process with items pending,
   sells until `NotAdmitted(OutboxBacklogExceeded)`, and starts the journal again: the items
   drain and the refused key commits.
+- **Slice 6l, the models apart** (T27; 2026-12-17). Two models on `stateright`, each written from
+  v1.6 alone by an agent that read no line of the implementation, beside the 0a, staging and query
+  models. `tessera_reclaim_model.rs` adds §7.8's reclamation: an abstract identity authority that
+  closes sessions at their callers' request or at `T_session`'s end and certifies only closed runs;
+  one home with abstract Raft whose commits are events apart from their proposals; the ledger of
+  §1.5 with its anchors, the rate bound taken as 1 and the tick interval as the unit of time, so
+  that the doubling offsets and terms shorter than the tick interval are not modelled; urgency
+  standing for the profile's bounds; and an unbounded stream of sessions above a pin whose retired
+  IDs fold into their ranges, which makes L2822's records independent of the number of sessions a
+  finite check (a cycle issues sessions, and the maximum does not change with the window). Its 14
+  tests run in about 13 s; every reclamation fault of L2834 to L2950 that one home can show is
+  found, the dependency variants for the timer and the authority show what falls, and the claims
+  L2867 to L2870 fail. `tessera_outbox_model.rs` models §7.8's outbox items: the lifecycle of §6.4.1
+  against the test journal and recipient of §6.4.5, reconciliation as the only way out of
+  `UnresolvedDelivery`, the home and group quotas of §2.4 with §7.3's drain test, L2795's scoped
+  progress, and the outbox's deliberate faults (L2849, L2859 and eleven more), each with its
+  counterexample; its 24 tests run in about 12 s, the largest configuration of 2.1 M states. It
+  makes one reading explicit that the specification leaves implicit, and checks it: a leader that
+  finds at the journal an authorized attempt it did not get treats it as possibly dispatched, since
+  one that dispatches under it makes a second order at a recipient without idempotency. The two
+  agents reported nine wording points of v1.6 to the administrator (§6.4.1's compaction rule,
+  L1019's "reconciled", that resume rule, a journal that no longer knows a recorded item, L2791's
+  "registered", L856's "first covered", the rate factor in L2826's bound, L2526's "count must
+  clear", and L2850's party).

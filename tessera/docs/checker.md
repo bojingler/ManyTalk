@@ -1,4 +1,4 @@
-# The checker of TESSERA's gate histories (Phase 0a, and Phase 0b's staging)
+# The checker of TESSERA's gate histories (Phase 0a, Phase 0b's staging and Phase 0c)
 
 A checker written apart from the implementation (TESSERA §7.1: "a checker written independently of
 the implementation"; the branch's decision T27): the oracle of §7.2 and the executable model of
@@ -22,6 +22,8 @@ Smalltalk. It lives in `crates/mt-conformance`:
 | `tests/tessera_model.rs` | the executable model of §7.8 for 0a, on `stateright` |
 | `tests/tessera_staging_model.rs` | the executable model of §7.8's staging progress (L2797–L2818) and its staging faults, on `stateright` (TM5) |
 | `tests/tessera_query_model.rs` | the executable model of §7.8's queries with declared dependencies and the joined query after a publication (L2815, L2816) and their faults, on `stateright` (TM5) |
+| `tests/tessera_reclaim_model.rs` | the executable model of §7.8's session reclamation (L2781, L2822, L2824, L2826) and its faults, on `stateright` (TM6) |
+| `tests/tessera_outbox_model.rs` | the executable model of §7.8's outbox items (L2786, L2791, L2795, L2849) against the test journal and recipient, and their faults, on `stateright` (TM6) |
 
 Scope: Phase 0a — one home in one group of three voters (or one), the operation specifications
 `stock-1` and `shop-1`, `maxBatch` a parameter (default 1); stale reads (§2.3); and from TM4, with
@@ -62,8 +64,9 @@ Every `*.jsonl` under the directory, recursively, is read and checked, whatever 
 verdict is printed, and
 the test fails naming every history rejected, with each finding: the check, the event (`seq`), and
 why. With `TESSERA_HISTORIES` unset the test passes with a note. The fixtures and the model run
-with `cargo test -p mt-conformance --test tessera_oracle`, `--test tessera_model` and
-`--test tessera_staging_model`; the fixtures
+with `cargo test -p mt-conformance --test tessera_oracle`, `--test tessera_model`,
+`--test tessera_staging_model`, `--test tessera_query_model`, `--test tessera_reclaim_model` and
+`--test tessera_outbox_model`; the fixtures
 are rewritten by `python3 -B crates/mt-conformance/tests/fixtures/tessera/generate.py`.
 
 TM3's gate across processes (`crates/manytalk/tests/tessera_nodes.rs`) includes this module by
@@ -1184,6 +1187,76 @@ sessions, the rounds of §2.3, a closure member by member, an attempt that await
 its deadline, the floor, the cache, deletion, lookups at the identity authority, home batches and
 the log-free path are not modelled; the file's header lists all it leaves out, and its fairness
 and dependency assumptions.
+
+## What the reclamation model checks
+
+[tessera_reclaim_model.rs](../../crates/mt-conformance/tests/tessera_reclaim_model.rs) models §7.8's
+session reclamation from the specification alone, and states it in its own words; it runs with
+`cargo test -p mt-conformance --test tessera_reclaim_model`. An abstract identity authority issues
+sessions in order, closes them at their callers' request or at the end of `T_session`, and certifies
+only closed runs. One home with abstract Raft (a commit is an event apart from its proposal, and a
+change of leader keeps a prefix of what was proposed) commits completions, closures on a caller's
+evidence, closures of certified ranges with their coverage, the records of verified inclusions,
+retirements, and compactions to markers and to retired ranges with their records of dispositions. A
+pin without a time bound (an incomplete table, never reconciled) sits under the sessions. Time
+passes in units of the tick interval, with the ledger of §1.5 and its anchors (verified inclusion;
+the first tick that covers a compaction's commit). Urgency stands for the profile's bounds. In
+stream mode sessions are issued without end above the pin and fold into their ranges, so the state
+space is finite. It checks, in every reachable state: nothing retired or compacted before its delay
+of real time from inclusion; no record of dispositions dropped before its period from its commit
+unless the bound forces it; the disposition bound; every record's run retires a session, and no two
+runs overlap; the session-retirement records within L870's bound; nothing compacted while
+incomplete, and no range holding a session open at the authority or outside coverage; closure only
+on evidence; early certification only on the count; §1.4's status order, every status true of its
+key, and no key run twice or after its session closed; under a leader that stays, reclamation within
+the lag bound and one delay (L2826). Progress (§2.5, row 5) is checked by the same search for fair
+components as the 0a model's, under churn (L2824) and late inclusion (L2826) too. For L2822 it shows
+a cycle that issues sessions, records that do not grow with the run's window, and a home restricted
+to markers that does. The faults of L2834–L2844, L2850–L2852, L2858, L2871, L2939/L2948, L2944,
+L2945, L2947 and L2950, and two variants of the dependencies (a timer past its rate bound; an
+authority that forgets an open session), each yield a counterexample naming the property they break,
+or a fair component. The claims L2867–L2870 are shown to fail. Recovery, checkpoint replacement,
+terms shorter than the tick interval, §2.4's budgets, admission and staging, and the outbox are not
+modelled; the file's header lists all it leaves out, with its fairness and dependency assumptions.
+
+## What the outbox model checks
+
+[tessera_outbox_model.rs](../../crates/mt-conformance/tests/tessera_outbox_model.rs) models §7.8's
+outbox lifecycle from the specification alone, and states it in its own words; it runs with `cargo
+test -p mt-conformance --test tessera_outbox_model`. One home, or two homes of one group, admit
+effect-producing requests whose completions enqueue one or two items, a mutation that enqueues an
+effect only on a condition it finds false, a mutation without effects, a strict read and a retry;
+each item is charged at its size to its home's and its group's outbox quotas until it is compacted,
+and a general budget holds completions until they are retired. Each home's leader registers a key's
+complete association with the test journal from the outbox item alone, asks for authorization,
+dispatches to the test recipient (idempotent, without idempotency, or the broken recipient that
+writes "seen" before it creates the order), reports, asks for the acknowledgement and compacts. Each
+home-side change is an `OutboxControl` commit; a change of leader loses what the leader learned, and
+a new leader resumes by looking each item up at the journal, taking an open attempt it did not get
+as possibly dispatched. The journal and the recipient going down, lost and ambiguous answers and
+replies, a lost dispatch, a timer that fires while a dispatch may still arrive, a crash between seen
+and create, the gate's replacement attempt and the operator's reconciliation are events; Raft is one
+committed log. It checks, in every reachable state: the journal holds each key's complete
+association and no other; no dispatch before registration or outside an open authorization; one
+attempt outstanding at a recipient without idempotency; at most one order per effect ID; a
+resolution only with its order; `UnresolvedDelivery` left only after a reconciliation; compaction
+only after an acknowledged resolution; the home's changes in lifecycle order and each backed by a
+journal answer; neither quota exceeded; and `OutboxBacklogExceeded` only after evaluation and only
+for items that do not fit. Progress (rows 1, 2, 3 and 5 of §2.5) is checked per obligation over the
+reachable graph, exact under weak fairness, with §7.3's drain test, two effects in one request (§7.6
+L2650), a group quota shared by two homes, and L2795's scoped progress, in which one delivery stays
+unresolved for ever while work without effects, the read, the retry and the reclamation of the
+item's own completion and session complete. A sweep runs 260 fault combinations at each recipient.
+L2849 and outbox items charged to the general budget are found by the progress check alone; L2859, a
+second authorization, a dispatch before registration, compaction before acknowledgement, a blind
+retry out of `UnresolvedDelivery`, quota checks skipped at the home and at the group, a new leader
+that dispatches under an attempt it found, a reconciliation on a timeout, a partial association and
+an accepted replacement each yield a counterexample naming the properties they break. The journal
+that loses an authorization it gave (L2791, §6.3 L1541) shows an effect dispatched twice, and the
+seen-before-create recipient that crashes (§7.6 L2649) shows an effect resolved with no order.
+Moves, restoration, Production mode, allocation, the ledger and session records, and dispatch order
+are not modelled; the file's header lists all it leaves out, and its fairness and dependency
+assumptions.
 
 ## Assumptions
 

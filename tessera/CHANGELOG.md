@@ -112,6 +112,14 @@ administrator's decisions T61 to T64; ROADMAP.md).
   items drain and the refused key commits. A node now gives the authority's certifications to its
   home as a simulated world does, so that a closure's commit that finds leadership lost ends the
   home's leadership.
+- **The models of Phase 0c, apart** (slice 6l; T27): two executable models of §7.8 on
+  `stateright`, written from the specification alone. The reclamation model checks retirement,
+  closure at the authority and certified ranges, compaction to markers, retired ranges and the
+  horizon, a pin without a time bound, retirement under churn and late inclusion (L2781, L2822,
+  L2824, L2826), and finds every reclamation fault one home can show; the outbox model checks an
+  item's lifecycle against the test journal and recipient with their faults, reconciliation, the
+  quotas with the drain test, and scoped progress (L2786, L2791, L2795), and finds the outbox's
+  faults (L2849 among them).
 
 ## Since TM5
 

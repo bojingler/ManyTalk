@@ -192,7 +192,8 @@ without a scaling clause scaled in the suites with one run at the profile's coun
   still to build); **6j** §7.6's outbox cases (done 2026-12-16); **6k** the runs
   across processes (6k1, a session closed at the authority's process and its range compacted
   across processes, done 2026-12-16; 6k2, the journal's process and the drain test's item 4
-  across processes, done 2026-12-17); **6l** the models; **6z** the close-out and the conformance report,
+  across processes, done 2026-12-17); **6l** the models (done 2026-12-17: the reclamation
+  model and the outbox model, each with its faults); **6z** the close-out and the conformance report,
   with the gate runs apart from the suites (§7.3's steps 1 to 12 under leaders that do not stay, in
   both regimes; the drain test's repeat at three `T_retire`).
 
