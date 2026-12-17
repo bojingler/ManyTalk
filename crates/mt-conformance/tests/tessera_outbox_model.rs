@@ -332,6 +332,8 @@ struct KeyCfg {
     sizes: Vec<u8>,
     /// The key's session, where its retirement and its session's compaction are modelled.
     session: Option<u8>,
+    /// A key whose caller sends only once this one is decided.
+    after: Option<u8>,
 }
 
 fn effect(home: u8, sizes: &[u8], session: Option<u8>) -> KeyCfg {
@@ -340,6 +342,7 @@ fn effect(home: u8, sizes: &[u8], session: Option<u8>) -> KeyCfg {
         kind: Kind::Effect,
         sizes: sizes.to_vec(),
         session,
+        after: None,
     }
 }
 
@@ -349,6 +352,7 @@ fn without(kind: Kind, home: u8, session: Option<u8>) -> KeyCfg {
         kind,
         sizes: Vec::new(),
         session,
+        after: None,
     }
 }
 
@@ -980,11 +984,11 @@ impl Outbox {
                     it.orders = 1;
                 }
             }
-            Recipient::NonIdempotent => it.orders += 1,
+            Recipient::NonIdempotent => it.orders = (it.orders + 1).min(2),
             Recipient::SeenBeforeCreate => {
                 if !it.seen {
                     it.seen = true;
-                    it.orders += 1;
+                    it.orders = 1;
                 }
             }
         }
@@ -1075,7 +1079,10 @@ impl Model for Outbox {
         let cfg = &self.cfg;
         for (k, kc) in cfg.keys.iter().enumerate() {
             let k8 = k as u8;
-            if !s.done[k] && self.general_room(s, kc.home) {
+            if !s.done[k]
+                && kc.after.is_none_or(|a| s.done[usize::from(a)])
+                && self.general_room(s, kc.home)
+            {
                 out.push(Action::Admit(k8));
             }
             if s.journal_up && self.registrable(s, k).is_some() {
@@ -1219,7 +1226,7 @@ impl Model for Outbox {
                 {
                     s.broke |= PN;
                 }
-                it.sent += 1;
+                it.sent = (it.sent + 1).min(3);
                 it.packets.push((n, t));
                 it.packets.sort_unstable();
                 it.know = Know::Sent(n);
@@ -1352,7 +1359,7 @@ impl Model for Outbox {
                     it.journal = J::Resolved;
                 } else {
                     it.journal = J::Another(n);
-                    it.again += 1;
+                    it.again = (it.again + 1).min(3);
                 }
             }
             Action::Retire(k) => s.retired[usize::from(k)] = true,
@@ -1748,15 +1755,50 @@ fn holds(name: &str, cfg: Config, owed: Option<&[Owed]>, witnesses: &[&str]) {
     );
 }
 
+/// The safety properties by their bits.
+const PROPERTIES: [(u16, &str); 10] = [
+    (PG, G_),
+    (PB, B_),
+    (PN, N_),
+    (PO, O_),
+    (PV, V_),
+    (PU, U_),
+    (PC, C_),
+    (PL, L_),
+    (PQ, Q_),
+    (PK, K_),
+];
+
+/// A counterexample's actions up to the first state that breaks the property: `stateright` keeps
+/// the latest state it found breaking it, and the steps after the first are no part of it.
+fn trimmed(model: &Outbox, path: Vec<Action>, property: &str) -> Vec<String> {
+    let bit = PROPERTIES
+        .iter()
+        .find(|(_, n)| *n == property)
+        .map(|(b, _)| *b)
+        .expect("a safety property");
+    let mut s = model.init_states().remove(0);
+    let mut out = Vec::new();
+    for a in path {
+        if s.broke & bit != 0 {
+            break;
+        }
+        out.push(format!("{a:?}"));
+        s = model.next_state(&s, a).expect("a step of the path");
+    }
+    out
+}
+
 /// A fault's run must break each property named, with a replayable counterexample.
 #[track_caller]
 fn fails(name: &str, cfg: Config, properties: &[&'static str]) {
     let started = Instant::now();
-    let checker = Outbox::new(cfg)
+    let checker = Outbox::new(cfg.clone())
         .checker()
         .finish_when(HasDiscoveries::AllOf(properties.iter().copied().collect()))
         .spawn_bfs()
         .join();
+    let replay = Outbox::new(cfg);
     for &property in properties {
         let path = checker.discovery(property);
         assert!(
@@ -1764,12 +1806,11 @@ fn fails(name: &str, cfg: Config, properties: &[&'static str]) {
             "{name} must break {property}; found {:?}",
             checker.discoveries().keys()
         );
-        let actions: Vec<String> = path
-            .expect("a counterexample")
-            .into_actions()
-            .iter()
-            .map(|a| format!("{a:?}"))
-            .collect();
+        let actions = trimmed(
+            &replay,
+            path.expect("a counterexample").into_actions(),
+            property,
+        );
         eprintln!(
             "{name}: {property} broken in {} steps: {}",
             actions.len(),
@@ -1842,14 +1883,17 @@ fn drain(recipient: Recipient) -> Config {
 
 /// L2795: a recipient without idempotency, one ambiguous reply, and no reconciliation ever: the
 /// item of key 0 may be left `UnresolvedDelivery` for ever. Its quota (two bytes, one item) is
-/// then full, and key 1's item never fits; key 2 enqueues an effect only on a condition it finds
-/// false, key 3 has none. A general budget of two completions makes reclamation matter.
+/// then full, and key 1's item, whose caller sends once key 0 is decided, never fits; key 2
+/// enqueues an effect only on a condition it finds false, key 3 has none. A general budget of two
+/// completions makes reclamation matter.
 fn scoped() -> Config {
+    let mut first_full = effect(0, &[2], None);
+    first_full.after = Some(0);
     let mut c = Config::new(
         Recipient::NonIdempotent,
         vec![
             effect(0, &[2], Some(0)),
-            effect(0, &[2], None),
+            first_full,
             without(Kind::Conditional, 0, Some(1)),
             without(Kind::Plain, 0, Some(1)),
         ],
@@ -2034,6 +2078,84 @@ fn a_group_quota_shared_by_two_homes() {
     );
 }
 
+/// Every fault of the lifecycle at once, once each, at each recipient: a change of leader, the
+/// journal and the recipient down, a lost journal answer, a lost and an ambiguous reply, a lost
+/// dispatch and a timer that fires early.
+#[test]
+fn the_lifecycle_under_every_fault_at_once() {
+    for recipient in [Recipient::Idempotent, Recipient::NonIdempotent] {
+        let cfg = one_item(recipient)
+            .with(ELECT, 1)
+            .with(JDOWN, 1)
+            .with(RDOWN, 1)
+            .with(JLOST, 1)
+            .with(RLOST, 1)
+            .with(AMBIG, 1)
+            .with(PLOST, 1)
+            .with(EARLY, 1);
+        holds(
+            &format!("every fault, {recipient:?}"),
+            cfg,
+            None,
+            &[W_RESUMED],
+        );
+    }
+}
+
+/// Every combination of up to three of the lifecycle's faults, once each, at each recipient, for
+/// a key with one item, and of up to two for a key with two items: each holds, every obligation
+/// owed.
+#[test]
+fn every_combination_of_faults_holds() {
+    let started = Instant::now();
+    let faults = [ELECT, JDOWN, RDOWN, JLOST, RLOST, AMBIG, PLOST, EARLY];
+    let mut configs = Vec::new();
+    for recipient in [Recipient::Idempotent, Recipient::NonIdempotent] {
+        for (sizes, most) in [(&[1u8][..], 3), (&[1u8, 1][..], 2)] {
+            for mask in 0u32..(1 << faults.len()) {
+                if mask.count_ones() > most {
+                    continue;
+                }
+                let mut c = Config::new(recipient, vec![effect(0, sizes, Some(0))]);
+                for (b, &f) in faults.iter().enumerate() {
+                    if mask & (1 << b) != 0 {
+                        c.budget[f] = 1;
+                    }
+                }
+                configs.push(c);
+            }
+        }
+    }
+    let n = configs.len();
+    let mut states = 0;
+    for cfg in configs {
+        let name = format!(
+            "{:?}, items {:?}, budgets {:?}",
+            cfg.recipient, cfg.keys[0].sizes, cfg.budget
+        );
+        let found = safety(cfg.clone());
+        assert!(
+            found.broken.is_empty(),
+            "{name}: broken: {:?}\n{}",
+            found.broken,
+            found.paths.join("\n")
+        );
+        let model = Outbox::new(cfg);
+        let p = progress(&model, &model.every_obligation());
+        assert!(
+            p.stuck.is_empty(),
+            "{name}: progress fails:\n{}",
+            p.stuck.join("\n")
+        );
+        states += p.states;
+    }
+    eprintln!(
+        "{n} configurations, {states} states in all, every property holds, every obligation \
+         discharged ({:.1?})",
+        started.elapsed()
+    );
+}
+
 // ----- the dependencies' assumptions and their failing variants (L2791) --------------------------
 
 /// The journal keeps what it has registered, its dispatch state included (§6.4.1 L1595). A journal
@@ -2041,6 +2163,14 @@ fn a_group_quota_shared_by_two_homes() {
 /// first may still arrive: (N) and (O) fall at a recipient without idempotency.
 #[test]
 fn the_journal_assumption_and_its_failing_variant() {
+    holds(
+        "the journal keeps its authorizations",
+        one_item(Recipient::NonIdempotent)
+            .with(ELECT, 1)
+            .with(AMBIG, 1),
+        None,
+        &[W_UNRESOLVED],
+    );
     fails(
         "the journal forgets",
         one_item(Recipient::NonIdempotent).with(FORGET, 1),
@@ -2053,6 +2183,15 @@ fn the_journal_assumption_and_its_failing_variant() {
 /// effect is resolved with no order (§7.6 L2649): (V) falls.
 #[test]
 fn the_recipient_assumption_and_its_failing_variant() {
+    holds(
+        "seen before create, no crash",
+        one_item(Recipient::SeenBeforeCreate)
+            .with(ELECT, 1)
+            .with(AMBIG, 1)
+            .with(EARLY, 1),
+        None,
+        &[W_RESUMED],
+    );
     fails(
         "seen before create",
         one_item(Recipient::SeenBeforeCreate).with(CRASH, 1),
