@@ -51,6 +51,25 @@ answered, and a restart replays the journal. It answers three things on its port
 - **leases**: each voter asks for one, and asks again when no more than the margin is left
   (Appendix A: 60-minute leases, a margin of 30 minutes; a test may scale them, decision T39).
 
+## The non-production journal
+
+A deployment whose homes dispatch their outbox (§6.4.5's NonProduction mode, L1769) runs a test
+journal and a test recipient in a process of their own, started by `TesseraJournalMain` with a
+build directory, a data directory and a loopback port of its own (TM6's slice 6k2):
+
+```sh
+manytalk run --project tessera --kernel corpus \
+    --build-dir journal/build --data-dir journal/data --no-step-limit \
+    --eval "TesseraJournalMain runJournal: 7404 recipient: #idempotent"
+```
+
+It writes `tessera journal ready`. The recipient is `#idempotent` (it offers `createIfAbsent`),
+`#nonIdempotent` or `#seenBeforeCreate`, as the simulated runs' recipients are. Every call a
+home's leader makes — register, authorize, deliver, report, acknowledge, look up — is recorded in
+its data directory before it is answered, and a restart replays the records, so that the journal
+answers on as it would have, as a durable journal outside image rollback does (§6.4.1 L1593). It
+is a test journal: no fault is injected into it, and a production journal is not part of Phase 0.
+
 ## Starting a group of three
 
 Choose seven free loopback ports: the authority's, three peer ports and three client ports,
@@ -102,6 +121,16 @@ and the same for nodes 2 and 3, with their own id, directories and grants. A nod
   node answers a request, a status lookup and a query without references once its home has
   answered them, after a staging too; it waits at most 50 s, then refuses the delivery. A
   deployment of one home stages nothing across homes, as before.
+- **Dispatching the outbox** (TM6's slice 6k2): with the journal's process on port 7404, start
+  every node with `runNode: 1 … root: #TesseraStock classes: #(#TesseraStock) scaled: nil
+  journalPort: 7404 outboxQuota: 2000000` and grant it the port (`--connect 7404`). The home's
+  items then leave the outbox through the journal's process, under an outbox quota of that many
+  bytes for the home and its group alike (Appendix A's 2 MB, or a run's scaled value, which it
+  reports); `outboxQuota: nil` keeps the profile's. A call that finds the journal's process down
+  is answered unavailable at once, and one whose connection ends before its answer is answered
+  lost: the leader backs off and asks again, and the items wait in the outbox, a full outbox
+  refusing new effects (`NotAdmitted(OutboxBacklogExceeded)`) until they drain. Without
+  `journalPort:` a home dispatches nothing, as in Phase 0a.
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; so does `SIGKILL`, which is a crash.
 - **One process per data directory**, enforced: two nodes over one directory would corrupt each
   other's log and could vote twice in a term (§2.1), so `run` locks its directory, and a second
@@ -155,6 +184,7 @@ checker's history (`tessera/docs/testing.md`).
   homes learn of it by their own requests for certification over the same wire (record 4), at the
   interval a run's fourth scaled interval gives (TM6's slice 6k).
 - Every home of a deployment is in one group (T52), a node running a replica of each.
-- Outbox items are not dispatched across processes: the test journal and recipient have no
-  process of their own yet (TM6's slice 6k's second part).
+- Outbox items are dispatched across processes only to the non-production journal's process, a
+  test journal and recipient (TM6's slice 6k2); the gate's case runs it with one home, though
+  `runNode:…homes:…scaled:journalPort:outboxQuota:` takes several.
 - The ports are fixed when the nodes start; membership does not change.

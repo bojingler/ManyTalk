@@ -228,7 +228,8 @@ them two effects in one request, L2650):
 Since TM6's slice 6j every history a simulated run writes is of version 10 (from slice 6h until
 then, version 9; from slice 6d, version 8; from slice 6c, version 7; from slice
 tessera-checker-gaps, version 6). A node's caller across processes writes version 5, and its
-retirement run version 10 since slice 6k (below, 'How the histories are made').
+retirement and drain runs version 10 since slices 6k and 6k2 (below, 'How the histories are
+made').
 
 **In every version** the header's `operations` names one of the operation specifications below,
 `stock-1`, `shop-1` or (from version 2) `shop-2`, and `initial` is that specification's starting
@@ -838,7 +839,16 @@ version 2 for one home and version 3 for several. The retirement case across pro
 version 10 since TM6's slice 6k, for the closure and compaction of a certified range
 (`closeRange`, `compactRange`): the caller, which does not see the authority reserve, writes a
 `reservation` event at time 0 for each further range a home's `rangeReservation` entry took
-(`noteReservationsIn:`); a range no home took holds nothing the history names.
+(`noteReservationsIn:`); a range no home took holds nothing the history names. The drain case
+across processes (TM6's slice 6k2) writes version 10 too, `"dispatch": "nonProduction"` and
+`"recipient": "idempotent"` in its profile: its journal and recipient events are the calls the
+non-production journal's process noted (`TesseraNodeCaller noteJournalCallsAt:`), each with the
+answer the journal gave and at the time it handled the call, on the caller's time line (both
+read the clock that counts through sleep, H13). A call that found the journal's process down
+reached no journal and is no event, as a delivery that finds no node is none. Where a call's
+connection ended before its answer reached the leader, the leader got `lost`, and the history
+shows what the journal answered: the checker lets a change follow only an answer that allows it,
+so an answer the leader never got permits nothing it then commits.
 
 `python3 tessera/tools/export_histories.py`, from the repository's root, builds the project's
 image, runs its simulated scenarios (`TesseraGroupTest exportHistories`), and writes each history

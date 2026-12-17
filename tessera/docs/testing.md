@@ -479,6 +479,20 @@ the leader; the retry commits once. The caller writes the history in the format'
 (`writeHistory:configurations:entries:`). Both homes are the simulated cases' shop
 (`TesseraShopFixture`, `shop-1`), whose results the checker computes again.
 
+Its sixth case is §7.3's drain test across processes (L2478–L2486; TM6's slice 6k2): the nodes
+dispatch the stock's outbox (`journalPort:outboxQuota:`, [deploying.md](deploying.md)) to the
+non-production journal's process (`TesseraJournalMain`, an idempotent test recipient) under an
+outbox quota of 420 bytes, two sales' items. The caller replenishes, sells once and waits until
+the sale's item is compacted; the harness then kills the journal's process. The caller sells
+until a sale is refused `NotAdmitted(OutboxBacklogExceeded)`, against no key, and shows that a
+mutation without effects, a retry of an admitted sale (answered from its record) and a strict
+read go on; the harness starts the journal again over its data directory, which replays its
+records. The caller waits until the items drain, sends the refused key again, which commits,
+and reads the count, which shows every sale ran once. It writes the history in the format's
+version 10 with the journal's calls as the journal's process noted them, each at the time it
+handled it on the caller's time line (both read the clock that counts through sleep, H13), and
+the checker judges the items' lifecycle against them.
+
 Run them with `cargo test -p manytalk --test tessera_nodes`. Their processes build their own
 images, so a run takes about three minutes, and the retirement case five.
 

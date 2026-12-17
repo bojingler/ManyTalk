@@ -5104,3 +5104,22 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
   close the certified range and compact it once `T_retire` has passed. Its caller writes the
   history in version 10, with a `reservation` event for each further range a home's log shows it
   took (`noteReservationsIn:`). The profile's difference 21 ends.
+- **Slice 6k2, the journal's process and the drain test across processes** (§6.4.5 L1769,
+  §6.4.1 L1593, §7.3 L2478 to L2486; 2026-12-17). The test journal and recipient run in a process
+  of their own (`TesseraJournalMain`, `TesseraJournalLoop`): every call a leader makes is
+  recorded before it is answered (`TesseraJournalRecords`, the authority journal's mechanism over
+  a log type of the port's own, `journalRecord`, code 23) and replayed at a restart, each answer
+  checked against the one recorded. A node's loop carries its homes' calls on one connection
+  (`TesseraJournalLink`, wire `TesseraJournalWire`, whose values are tagged: TCE-1 has no text)
+  and answers every call: `unavailable` at once without a connection, `lost` for a call
+  outstanding on one that ends, so that no effect stays busy at its leader; the answers reach
+  the home as a simulated world gives them (`worldDispatched:`). With it, the loop gives the
+  authority's certifications as `worldCertified:` too: a closure's commit that finds leadership
+  lost ended the turn by an unhandled error before, leaving the home believing it led. The
+  journal's notes are timed by the clock that counts through sleep (H13), and so is the caller's
+  history, which is version 10 with the journal's calls; a call outstanding when the connection
+  ends shows in the history with the journal's answer, which the checker's rule — a change
+  follows only an answer that allows it — reads safely. The drain case (`TesseraNodeCaller
+  drainCaseWithPorts:…`, `tessera_nodes.rs`) kills the journal's process with items pending,
+  sells until `NotAdmitted(OutboxBacklogExceeded)`, and starts the journal again: the items
+  drain and the refused key commits.

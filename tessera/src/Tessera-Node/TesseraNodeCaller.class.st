@@ -97,8 +97,8 @@ TesseraNodeCaller >> nodeAfter: aNode response: aResponse [
 
 { #category : #accessing }
 TesseraNodeCaller >> now [
-	"Milliseconds since I was made, the events' time, for the reader."
-	^ SystemClock monotonicMillis - origin
+	"Milliseconds since I was made, the events' time, for the reader: on the continuous clock, which the non-production journal's process notes its calls by (noteJournalCallsAt:), so that the processes of one machine share one time line (hood item H13; TM6's slice 6k2)."
+	^ (SystemClock continuousMicros - origin) // 1000
 ]
 
 { #category : #delivering }
@@ -126,7 +126,7 @@ TesseraNodeCaller >> setPorts: someClientPorts [
 	faults := OrderedCollection new.
 	deliveries := 0.
 	attempts := 0.
-	origin := SystemClock monotonicMillis.
+	origin := SystemClock continuousMicros.
 	collected := Dictionary new.
 	homeFacts := Dictionary new
 ]
@@ -282,16 +282,14 @@ TesseraNodeCaller >> collectedEntries [
 
 { #category : #history }
 TesseraNodeCaller >> historyLinesFor: aConfiguration entries: someEntries version: anInteger [
-	"The run as the checker's history in the format's version anInteger (TesseraHistoryWriter version:)."
-	^ (TesseraHistoryWriter new version: anInteger; yourself) linesFor: history asArray log: faults asArray entries: someEntries configuration: aConfiguration voters: ports size
+	"The run as the checker's history in the format's version anInteger, with no test recipient (historyLinesFor:entries:version:recipient:)."
+	^ self historyLinesFor: aConfiguration entries: someEntries version: anInteger recipient: nil
 ]
 
 { #category : #history }
 TesseraNodeCaller >> writeHistory: aName configuration: aConfiguration entries: someEntries version: anInteger [
-	"Write the run's history on the Transcript between a line '>>> tessera-history aName' and a line '<<< tessera-history', in the format's version anInteger, for a harness to hand to the checker (T27)."
-	Transcript show: '>>> tessera-history ' , aName; cr.
-	(self historyLinesFor: aConfiguration entries: someEntries version: anInteger) do: [ :line | Transcript show: line; cr ].
-	Transcript show: '<<< tessera-history'; cr
+	"Write the run's history with no test recipient (writeHistory:configuration:entries:version:recipient:)."
+	^ self writeHistory: aName configuration: aConfiguration entries: someEntries version: anInteger recipient: nil
 ]
 
 { #category : #'the retirement' }
@@ -573,4 +571,142 @@ TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts authorityPor
 		, '; read ' , (read at: 2) result printString
 		, '; bob''s session ' , bobSession printString , ' closed by range and compacted'
 		, '; T_retire ' , ((someIntervals at: 2) // 1000000) printString , ' s, certification every ' , ((someIntervals at: 4) // 1000000) printString , ' s'
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> submitOrRefusal: aSelector with: someArguments token: aToken as: aCallerName within: someMillis [
+	"Deliver a keyed request declaring nothing as submit:with:reading:token:as:within: does, until one node answers with a recorded outcome or refuses to admit it (NotAdmitted, §6.2: the outbox quota reached, TM6's slice 6k2): { node. response }; nil when none does in someMillis."
+	| var node deadline |
+	node := 1.
+	deadline := SystemClock monotonicMillis + someMillis.
+	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | attempt response |
+		attempt := self attemptFor: aSelector with: someArguments reading: #() token: aToken as: aCallerName.
+		response := self deliver: [ :client | client submit: attempt ] operation: #submit: request: attempt to: node.
+		(response notNil and: [ #(#committed #rejected #requestIdConflict #retiredRequest) includes: response kind ]) ifTrue: [
+			leader := node.
+			^ { node. response } ].
+		(response notNil and: [ response kind = #notAdmitted and: [ response text asString = 'OutboxBacklogExceeded' ] ]) ifTrue: [
+			leader := node.
+			^ { node. response } ].
+		node := self nodeAfter: node response: response.
+		SystemClock sleepMillis: 100 ].
+	^ nil
+]
+
+{ #category : #history }
+TesseraNodeCaller >> noteJournalCallsAt: aPort [
+	"The calls the non-production journal's process on aPort recorded, as the history's journal and recipient events (the format's version 9; TM6's slice 6k2), each at the time the journal handled it on my time line (now: the continuous clock); whether its notes were read. A call that found the journal's process down reached no journal and is no event, as a delivery that finds no node is none."
+	| client notes |
+	client := TesseraJournalClient connectToPort: aPort within: 10000.
+	client isNil ifTrue: [ ^ false ].
+	notes := [ [ client notes ] on: NetError, TesseraFrameError do: [ :e | e return: nil ] ] ensure: [ client close ].
+	notes isNil ifTrue: [ ^ false ].
+	notes do: [ :each |
+		faults add: { (each first - origin) // 1000 max: 0. #dispatch. each at: 2. each at: 3. each at: 4. each at: 5. each at: 6 } asReadOnlyCopy ].
+	^ true
+]
+
+{ #category : #history }
+TesseraNodeCaller >> compactedItems [
+	"How many distinct outbox items the entries kept so far show compacted: the effect IDs that outbox controls (OBC [93, home, changes], each change [effectId, code, attempt, evidence]) name with code 5 (TM6's slice 6k2)."
+	| ids |
+	ids := Set new.
+	collected do: [ :each |
+		each type = #outboxControl ifTrue: [ | record |
+			record := TesseraTce decode: each payload.
+			record first = 93 ifTrue: [ (record at: 3) do: [ :change | (change at: 2) = 5 ifTrue: [ ids add: change first ] ] ] ] ].
+	^ ids size
+]
+
+{ #category : #history }
+TesseraNodeCaller >> waitForCompacted: aCount within: someMillis [
+	"Whether the entries kept show at least aCount outbox items compacted (compactedItems) within someMillis, the committed entries collected from every node each 100 ms."
+	| deadline |
+	deadline := SystemClock monotonicMillis + someMillis.
+	[ 1 to: ports size do: [ :node | self collectEntriesFrom: node ].
+	  self compactedItems >= aCount ifTrue: [ ^ true ].
+	  SystemClock monotonicMillis < deadline ] whileTrue: [ SystemClock sleepMillis: 100 ].
+	^ false
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> waitUntilJournal: aPort is: aBoolean within: someMillis [
+	"Whether the non-production journal's process on aPort takes connections (aBoolean true) or refuses them (false) within someMillis, asked every 100 ms (TM6's slice 6k2: the harness kills it and starts it again)."
+	| deadline |
+	deadline := SystemClock monotonicMillis + someMillis.
+	[ | socket |
+	  socket := [ NetSocket connectToPort: aPort timeoutMillis: 1000 ] on: NetError do: [ :e | e return: nil ].
+	  socket isNil ifFalse: [ socket close ].
+	  socket notNil = aBoolean ifTrue: [ ^ true ].
+	  SystemClock monotonicMillis < deadline ] whileTrue: [ SystemClock sleepMillis: 100 ].
+	^ false
+]
+
+{ #category : #history }
+TesseraNodeCaller >> historyLinesFor: aConfiguration entries: someEntries version: anInteger recipient: aModeOrNil [
+	"The run as the checker's history in the format's version anInteger (TesseraHistoryWriter version:), its test recipient's mode aModeOrNil in the profile where the home dispatches (version 9; TM6's slice 6k2)."
+	^ (TesseraHistoryWriter new version: anInteger; recipient: aModeOrNil; yourself) linesFor: history asArray log: faults asArray entries: someEntries configuration: aConfiguration voters: ports size
+]
+
+{ #category : #history }
+TesseraNodeCaller >> writeHistory: aName configuration: aConfiguration entries: someEntries version: anInteger recipient: aModeOrNil [
+	"Write the run's history on the Transcript between a line '>>> tessera-history aName' and a line '<<< tessera-history', in the format's version anInteger with the test recipient's mode aModeOrNil, for a harness to hand to the checker (T27)."
+	Transcript show: '>>> tessera-history ' , aName; cr.
+	(self historyLinesFor: aConfiguration entries: someEntries version: anInteger recipient: aModeOrNil) do: [ :line | Transcript show: line; cr ].
+	Transcript show: '<<< tessera-history'; cr
+]
+
+{ #category : #'gate cases' }
+TesseraNodeCaller class >> drainCaseWithPorts: someClientPorts journalPort: aJournalPort deployment: aName root: aRootName classes: someNames quota: aByteCount [
+	"TM6's slice 6k2: §7.3's drain test across processes (L2478 to L2486), its item 4 with the journal's process killed and started again. The nodes dispatch the home's outbox to the non-production journal's process on aJournalPort under an outbox quota of aByteCount bytes for the home and its group (TesseraNodeMain dispatch:quota:). A sale's item is registered, dispatched, resolved, acknowledged and compacted; then the harness kills the journal's process (my line 'kill the journal'), and sales are admitted until one is refused NotAdmitted(OutboxBacklogExceeded), against no key (items 1 and 2), while a mutation without effects, a retry answered from its record and a strict read go on (item 3); the harness starts the journal again over its data directory (my line 'restart the journal'), which replays what it recorded; the items drain — registered, dispatched, resolved, compacted — and the refused key commits under its key (item 4). The history, in the format's version 10, holds the journal's calls as its process noted them (noteJournalCallsAt:) beside my events and the group's log."
+	| caller stock sale var admitted var refused var count mutation retried var read again configuration entries |
+	caller := self ports: someClientPorts.
+	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
+	(caller sessionFor: 'alice') ifFalse: [ ^ 'no node issued the session' ].
+	stock := caller submit: #replenish: with: #(10) token: 'tm6-drain-stock' as: 'alice' within: 60000.
+	(stock notNil and: [ stock last isCommitted ]) ifFalse: [ ^ 'the stock did not commit' ].
+	sale := caller submit: #sellOneFor: with: #(1) token: 'tm6-drain-1' as: 'alice' within: 60000.
+	(sale notNil and: [ sale last isCommitted ]) ifFalse: [ ^ 'the first sale did not commit' ].
+	(caller waitForCompacted: 1 within: 60000) ifFalse: [ ^ 'the first sale''s item was not compacted: ' , caller collectedSummary ].
+	Transcript show: 'drain: the first item compacted; kill the journal'; cr.
+	(caller waitUntilJournal: aJournalPort is: false within: 60000) ifFalse: [ ^ 'the journal did not end' ].
+	admitted := 0.
+	refused := nil.
+	count := 2.
+	[ refused isNil and: [ count <= 7 ] ] whileTrue: [ | answer |
+		answer := caller submitOrRefusal: #sellOneFor: with: { count } asReadOnlyCopy token: 'tm6-drain-' , count printString as: 'alice' within: 60000.
+		answer isNil ifTrue: [ ^ 'no node answered sale ' , count printString ].
+		answer last kind = #notAdmitted
+			ifTrue: [ refused := count ]
+			ifFalse: [
+				answer last isCommitted ifFalse: [ ^ 'sale ' , count printString , ': ' , answer last kind ].
+				admitted := admitted + 1.
+				count := count + 1 ] ].
+	refused isNil ifTrue: [ ^ 'no sale was refused within six' ].
+	admitted < 1 ifTrue: [ ^ 'no sale was admitted before the refusal' ].
+	mutation := caller submit: #replenish: with: #(1) token: 'tm6-drain-more' as: 'alice' within: 30000.
+	(mutation notNil and: [ mutation last isCommitted ]) ifFalse: [ ^ 'a mutation without effects did not commit while the quota was full' ].
+	retried := caller submit: #sellOneFor: with: #(2) token: 'tm6-drain-2' as: 'alice' within: 30000.
+	(retried notNil and: [ retried last isCommitted ]) ifFalse: [ ^ 'the retry of an admitted sale was not answered from its record' ].
+	read := caller query: #count within: 30000.
+	read isNil ifTrue: [ ^ 'no node answered the read while the quota was full' ].
+	Transcript show: 'drain: the quota reached at sale ' , refused printString , '; restart the journal'; cr.
+	(caller waitUntilJournal: aJournalPort is: true within: 300000) ifFalse: [ ^ 'the journal did not come back' ].
+	(caller waitForCompacted: admitted + 1 within: 120000) ifFalse: [ ^ 'the items did not drain: ' , caller collectedSummary ].
+	again := caller submit: #sellOneFor: with: { refused } asReadOnlyCopy token: 'tm6-drain-' , refused printString as: 'alice' within: 60000.
+	(again notNil and: [ again last isCommitted ]) ifFalse: [ ^ 'the refused key did not commit after the drain' ].
+	(caller waitForCompacted: admitted + 2 within: 120000) ifFalse: [ ^ 'the refused key''s item did not drain: ' , caller collectedSummary ].
+	read := caller query: #count within: 30000.
+	read isNil ifTrue: [ ^ 'no node answered the last read' ].
+	1 to: someClientPorts size do: [ :node | caller collectEntriesFrom: node ].
+	entries := caller collectedEntries.
+	entries isNil ifTrue: [ ^ 'the log kept has a gap: ' , caller collectedSummary ].
+	(caller noteJournalCallsAt: aJournalPort) ifFalse: [ ^ 'the journal''s notes could not be read' ].
+	configuration := TesseraNodeMain
+		dispatch: (TesseraNodeMain configurationFrom: (TesseraNodeMain newAuthority: aName utf8Encoded) deployment: aName utf8Encoded root: aRootName classes: someNames)
+		quota: aByteCount.
+	caller noteReservationsIn: entries.
+	caller writeHistory: 'tm6-drain' configuration: configuration entries: entries version: 10 recipient: #idempotent.
+	^ 'drain: ' , admitted printString , ' sales admitted, sale ' , refused printString , ' refused OutboxBacklogExceeded; a mutation without effects, a retry and a read went on; after the journal''s restart '
+		, (admitted + 2) printString , ' items compacted; the refused key committed; read ' , (read at: 2) result printString
 ]

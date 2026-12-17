@@ -271,15 +271,16 @@ TesseraNodeLogPort >> rangeOf: anOid [
 
 { #category : #inspecting }
 TesseraNodeLogPort >> wantCertification: aRequest [
-	"Have the loop ask the identity authority's process for the runs of sessions closed there, aRequest { home. low. limit. token } (TesseraHome askForCertificationIfDue; TM6's slice 6c), its answer sent to the home as certified: { token. statements. more }, as wantRange: asks for a range."
+	"Have the loop ask the identity authority's process for the runs of sessions closed there, aRequest { home. low. limit. token } (TesseraHome askForCertificationIfDue; TM6's slice 6c), its answer sent to the home as worldCertified: { token. statements. more } (TM6's slice 6k2), as wantRange: asks for a range."
 	self isGone ifTrue: [ ^ self ].
 	inbox nextPut: { #wantCertification. { aRequest } asReadOnlyCopy. nil } asReadOnlyCopy
 ]
 
 { #category : #inspecting }
 TesseraNodeLogPort >> wantDispatch: aRequest [
-	"Nothing yet: a node's loop carries no request to a journal or a recipient until the journal has a process of its own (TM6's slice 6k); its home's items stay in the outbox, as in Phase 0a."
-	^ self
+	"Have the loop carry a home's call to the non-production journal's process, aRequest { home. target. operation. arguments. token } (TesseraHome ask:of:with:ids:attempt:; TM6's slice 6k2), its answer sent to the home as worldDispatched: { token. answer }, as wantCertification: asks the authority. A loop given no journal's port answers #(#unavailable) at once (TesseraNodeLoop wantDispatch:)."
+	self isGone ifTrue: [ ^ self ].
+	inbox nextPut: { #wantDispatch. { aRequest } asReadOnlyCopy. nil } asReadOnlyCopy
 ]
 
 { #category : #outbox }

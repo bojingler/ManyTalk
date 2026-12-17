@@ -1,14 +1,16 @@
 "I am one TESSERA node's loop (the TESSERA session's TM3 design, slice 3c): I own everything of the node that blocks — its voter (TesseraRaftNode) over its store (a TesseraFileStore over the process's data directory), the listener its peers connect to, its connections to them and its deadlines — and I run in the one process that holds them (a connection is its process's, WS-MV3b), never in an actor, whose waiting turn would block its mailbox. Each pass (pass) answers the questions on my inbox — the home replica's port (TesseraNodeLogPort) and a controller put them there —, takes the connections peers made, reads every whole frame their connections hold (TesseraFrameReader; never waiting for one) and steps the voter on each message, fires the voter's deadlines, performs what the voter asks — a message written as a frame (TesseraPeerWire) on my connection to that peer, the home's waiting proposal answered on its reply cell once the voter committed it ({ index. term }) or left leadership first (#lost), the home told when the voter is elected (led) —, connects to every peer I hold no connection to once its backoff has passed, wakes the home where it asked to be woken (wake:) — a wake of the ledger's schedule that falls due while the home's proposal waits going on that proposal's reply cell, where the waiting turn takes it, since a tick may be proposed while an entry of the home is unresolved (wakeWaitingProposal:; §1.2; TM5's slice 5e5a) —, and tells the home to apply what the voter committed (applyThrough:, §2.2). A message to a peer I hold no connection to is lost, as Raft allows: the voter sends again; so is one beyond the frame bound, such as a checkpoint larger than a frame, which I note (#unsent). The home's ticks and inclusion records (§1.5) are appended by the voter as leader, which takes its commit index and then my monotonic clock's reading in microseconds (proposeTick:into:, proposeInclusion:into:); nobody waits for their commit, and the home is answered the position each was appended at, or nil, so that the entry it proposes next names the revision it will be applied at (TesseraHome nextRevision; TM5's slice 5e5a). The home's full checkpoints (TM4's slice 4b) go to the voter's store on its question; after an inclusion record the store drops its log's prefix through the cut (#compactThrough, TM4's slice 4b2), committed entries some of which are gone are answered #compacted, and a leader's checkpoint the voter installs in place of entries is noted (#installed). Time is milliseconds since I started; timing is the voter's { electionMin. electionMax. heartbeat. batch } in milliseconds, the batch small enough that an append of entries at the entry bound fits a frame. stop answers the waiting proposal #lost, sets the life cell to 2 — so that the home's port answers its questions itself from then on and never waits on a loop that is gone —, answers what is still on the inbox, detaches the voter from its store and closes every connection. run: runs loops pass after pass, passMillis apart at least, until each is stopped: one in a node's process, three in one process for a test in one image.
 
-Under fencing mechanism 3 (§6.4.3; TM4's slice 4f4) my owner gives me, before I start, my voter's lease holder and the identity authority's port (lease:authorityPort:): the holder becomes my voter's fence and reads the clock that counts through sleep afresh whenever it is asked (TesseraLeaseHolder timer:, hood item H13; L2699). Each pass, after my peers' frames and before the voter's deadlines, I read what the authority sent on my connection to it (readAuthority): a grant the holder takes (take:) makes the voter validate what it holds durably (revalidate), so that a voter whose lease had lapsed reports again at once; a further range of the home's reservations goes to the home (rangeGranted:; TM4's slice 4f5), the answer to a request the home put on my inbox (#wantRange) that I sent on the same connection (askRange:), or lost with it; a refusal is noted. After the voter's actions I take the holder's validations, which no oracle reads in a process (counted for status), and, once its due time has come, send the request the holder has due (serviceLease) — a new one, or a repeat under the same ID on Appendix A's backoff — on my connection to the authority, which I make after a backoff when I hold none; a request is asked of the holder only while I hold a connection, and one lost with its connection is repeated on the holder's backoff. Without a holder I am TM3's plain loop. status's ninth element is { live. milliseconds remaining. validations } under a holder, nil without one.
+Under fencing mechanism 3 (§6.4.3; TM4's slice 4f4) my owner gives me, before I start, my voter's lease holder and the identity authority's port (lease:authorityPort:): the holder becomes my voter's fence and reads the clock that counts through sleep afresh whenever it is asked (TesseraLeaseHolder timer:, hood item H13; L2699). Each pass, after my peers' frames and before the voter's deadlines, I read what the authority sent on my connection to it (readAuthority): a grant the holder takes (take:) makes the voter validate what it holds durably (revalidate), so that a voter whose lease had lapsed reports again at once; a further range of the home's reservations goes to the home (rangeGranted:; TM4's slice 4f5), the answer to a request the home put on my inbox (#wantRange) that I sent on the same connection (askRange:), or lost with it; the runs closed at the authority go to the home as a simulated world gives them (worldCertified:, which ends the home's leadership where a closure's commit finds it lost; TM6's slices 6c and 6k2); a refusal is noted. After the voter's actions I take the holder's validations, which no oracle reads in a process (counted for status), and, once its due time has come, send the request the holder has due (serviceLease) — a new one, or a repeat under the same ID on Appendix A's backoff — on my connection to the authority, which I make after a backoff when I hold none; a request is asked of the holder only while I hold a connection, and one lost with its connection is repeated on the holder's backoff. Without a holder I am TM3's plain loop. status's ninth element is { live. milliseconds remaining. validations } under a holder, nil without one.
 
 Several homes of my group (TM5's slice 5i1): homes holds { home ID. replica } for each home whose replica runs on my node, in the order the homes opened (address:peers:group:store:homes:timing:); a node of one home holds { nil. replica }, which takes every question as its one home's (address:peers:group:store:home:timing:). Each home has at most one waiting proposal (pending, by the home its proposal names; §1.2, one unresolved entry per home), so that a proposal of one home leaves another's waiting: a commit answers each whose entry it reached, leaving leadership answers them all #lost. applyThrough: and led go to every replica; a wake to the replica whose port asked for it (TesseraNodeLogPort home), or onto that home's waiting proposal alone; a further range to the home the authority's answer names (replicaOf:). The store is told the homes (TesseraFileStore homes:), so that a compaction keeps what each of them still needs.
 
-Staging across the homes of my node (TM5's slice 5i2, T52): my replicas take their turns as a simulated group's do (TesseraHome worldServe:, worldFetched:token:, worldObserved:token:, worldLookedUp:token:, worldWake:), a home whose queue still holds ready groups asking for its next turn through its port (#serve; TesseraNodeLogPort yieldServing:), and I never wait on a replica. A stager's fetch (#fetch) goes to my replica of the fetched object's home as a delivery ({ fetch. #fetch:. { #stager. replica. token. credential. group } }), whose answer the supplier's port signs with supplier — the signed machine credential of my node as a replica of my group, and the group's number, which my owner gives me from the deployment's facts (supplierCredential:group:; TesseraNodeMain machineCredentialFrom:node:) — and sends to the stager; a request for observations of publication (#observe) goes to my replica of the observed home as a delivery, its answer carrying the same credential. A lookup (#lookUp) waits in lookups, { home. token. oids } each, until the authority answers it on my connection to it, and goes again on each new connection; its answer goes to the home it names as a TesseraLookupAnswer. #groupOf answers my group's number for a home I run a replica of, nil for any other. #rangeOf answers the record { home. low. high } of the first reservation of OIDs of a home of my deployment that holds an OID, from the records my owner gives me before I start (ranges, firstRanges:; TESSERA v1.6, slice 5m), nil for any other OID: what a replica routes a declared OID by before it looks it up at the authority (§1.2 rule 5, L444). Without supplier, fetches and observations are dropped, and a stager's deadline ends the staging."
+Staging across the homes of my node (TM5's slice 5i2, T52): my replicas take their turns as a simulated group's do (TesseraHome worldServe:, worldFetched:token:, worldObserved:token:, worldLookedUp:token:, worldWake:), a home whose queue still holds ready groups asking for its next turn through its port (#serve; TesseraNodeLogPort yieldServing:), and I never wait on a replica. A stager's fetch (#fetch) goes to my replica of the fetched object's home as a delivery ({ fetch. #fetch:. { #stager. replica. token. credential. group } }), whose answer the supplier's port signs with supplier — the signed machine credential of my node as a replica of my group, and the group's number, which my owner gives me from the deployment's facts (supplierCredential:group:; TesseraNodeMain machineCredentialFrom:node:) — and sends to the stager; a request for observations of publication (#observe) goes to my replica of the observed home as a delivery, its answer carrying the same credential. A lookup (#lookUp) waits in lookups, { home. token. oids } each, until the authority answers it on my connection to it, and goes again on each new connection; its answer goes to the home it names as a TesseraLookupAnswer. #groupOf answers my group's number for a home I run a replica of, nil for any other. #rangeOf answers the record { home. low. high } of the first reservation of OIDs of a home of my deployment that holds an OID, from the records my owner gives me before I start (ranges, firstRanges:; TESSERA v1.6, slice 5m), nil for any other OID: what a replica routes a declared OID by before it looks it up at the authority (§1.2 rule 5, L444). Without supplier, fetches and observations are dropped, and a stager's deadline ends the staging.
+
+The non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1769): where my owner gives me its port before I start (journalPort:), a home's call to the test journal or the test recipient (#wantDispatch, its port's wantDispatch:) goes on my connection to that process (TesseraJournalLink), whose answers I give each pass, after the authority's, to the home they name as a simulated world gives them (worldDispatched:). Without a journal's port, or while its process cannot be reached, every call is answered #(#unavailable) at once, and a call outstanding on a connection that ends is answered #(#lost), so that no effect stays busy at its leader."
 Class {
 	#name : #TesseraNodeLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'listener', 'ports', 'outgoing', 'retryAt', 'readers', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authorityPort', 'authority', 'authorityReader', 'authorityRetryAt', 'leaseDueAt', 'validations', 'supplier', 'lookups', 'ranges' ],
+	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'listener', 'ports', 'outgoing', 'retryAt', 'readers', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authorityPort', 'authority', 'authorityReader', 'authorityRetryAt', 'leaseDueAt', 'validations', 'supplier', 'lookups', 'ranges', 'journalLink' ],
 	#category : 'Tessera-Node'
 }
 
@@ -69,7 +71,7 @@ TesseraNodeLoop >> acceptPeers [
 
 { #category : #inbox }
 TesseraNodeLoop >> answer: aQuestion into: someActions [
-	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it, a tick and an inclusion record with the position the voter appended them at, or nil (TM5's slice 5e5a: the home counts its entries appended ahead of the slot); a wake, a compaction, a request for a further range and one for certification (TM6's slice 6c) have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:). A stored checkpoint is asked for by home (TM5's slice 5a1); a wake names its home where the node runs several (TM5's slice 5i1). A home's request for its next turn (#serve), a stager's fetch, request for observations and lookup (#fetch, #observe, #lookUp) have no cell either, and #groupOf is answered at once (TM5's slice 5i2), as #rangeOf is (TESSERA v1.6, slice 5m). A home's reservation within its group's outbox quota, its report of its applied backlog and the release of its reservation (#reserveOutbox, #reportOutbox, #releaseOutbox; TM6's slice 6i) are answered at once by the voter's account."
+	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it, a tick and an inclusion record with the position the voter appended them at, or nil (TM5's slice 5e5a: the home counts its entries appended ahead of the slot); a wake, a compaction, a request for a further range and one for certification (TM6's slice 6c) have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:). A stored checkpoint is asked for by home (TM5's slice 5a1); a wake names its home where the node runs several (TM5's slice 5i1). A home's request for its next turn (#serve), a stager's fetch, request for observations and lookup (#fetch, #observe, #lookUp) have no cell either, and #groupOf is answered at once (TM5's slice 5i2), as #rangeOf is (TESSERA v1.6, slice 5m). A home's reservation within its group's outbox quota, its report of its applied backlog and the release of its reservation (#reserveOutbox, #reportOutbox, #releaseOutbox; TM6's slice 6i) are answered at once by the voter's account. A home's call to the non-production journal's process (#wantDispatch; TM6's slice 6k2) has no cell: its answer comes to the home as worldDispatched: (wantDispatch:)."
 	| selector arguments cell |
 	selector := aQuestion first.
 	arguments := aQuestion at: 2.
@@ -81,6 +83,7 @@ TesseraNodeLoop >> answer: aQuestion into: someActions [
 	selector = #wake ifTrue: [ ^ self wakeAfter: arguments first token: (arguments at: 2) home: (arguments size > 2 ifTrue: [ arguments at: 3 ] ifFalse: [ nil ]) ].
 	selector = #wantRange ifTrue: [ ^ self askRange: arguments first ].
 	selector = #wantCertification ifTrue: [ ^ self askCertification: arguments first ].
+	selector = #wantDispatch ifTrue: [ ^ self wantDispatch: arguments first ].
 	selector = #serve ifTrue: [ ^ self tellHome: arguments first selector: #worldServe: arguments: { #() } ].
 	selector = #fetch ifTrue: [ ^ self fetch: arguments ].
 	selector = #observe ifTrue: [ ^ self observe: arguments ].
@@ -241,7 +244,7 @@ TesseraNodeLoop >> now [
 
 { #category : #running }
 TesseraNodeLoop >> pass [
-	"One round: the inbox, new peers, the peers' frames, the authority's grants, the voter's deadlines, what the voter asked for, the lease's request, the connections to peers, the home's wakes, the home's notice."
+	"One round: the inbox, new peers, the peers' frames, the authority's grants, the journal's answers, the voter's deadlines, what the voter asked for, the lease's request, the connections to peers, the home's wakes, the home's notice."
 	| actions |
 	actions := OrderedCollection new.
 	self serveInboxInto: actions.
@@ -249,6 +252,7 @@ TesseraNodeLoop >> pass [
 	self acceptPeers.
 	self readPeersInto: actions.
 	self readAuthority.
+	self readJournal.
 	raft timeout: self now random: random into: actions.
 	self perform: actions.
 	self serviceLease.
@@ -376,7 +380,7 @@ TesseraNodeLoop >> status [
 
 { #category : #running }
 TesseraNodeLoop >> stop [
-	"Stop: the waiting proposal answered #lost, the life cell set to 2 (the home's port answers itself from now on), what is still on the inbox answered as a gone loop answers, the voter detached from its store (which keeps what it acknowledged), every connection — the authority's too — and the listener closed."
+	"Stop: the waiting proposal answered #lost, the life cell set to 2 (the home's port answers itself from now on), what is still on the inbox answered as a gone loop answers, the voter detached from its store (which keeps what it acknowledged), every connection — the authority's and the journal's too — and the listener closed."
 	stopped := true.
 	self answerPendingWith: #lost.
 	life at: 1 put: 2.
@@ -387,6 +391,7 @@ TesseraNodeLoop >> stop [
 	readers do: [ :each | each close ].
 	readers := OrderedCollection new.
 	self disconnectAuthority.
+	journalLink isNil ifFalse: [ journalLink close ].
 	listener isNil ifFalse: [ listener close ]
 ]
 
@@ -450,7 +455,7 @@ TesseraNodeLoop >> lease: aHolder authorityPort: aPort [
 
 { #category : #lease }
 TesseraNodeLoop >> readAuthority [
-	"What the authority sent on my connection to it, at most 16 answers a pass, never waiting: a grant the holder takes makes the voter validate what it holds durably (revalidate) and my next request is asked for at once; a grant it does not take (an old one, or one that fails verification) is ignored; a further range of a home's reservations goes to the replica of the home the answer names (rangeGranted:; TM4's slice 4f5; TM5's slice 5i1); the runs closed at the authority go to the replica of the home the answer names, with the token of its request (certified:; TM6's slice 6c); a lookup's answer goes to the home it names (lookedUp:; TM5's slice 5i2); a refusal is noted. A grant the holder takes shows the authority answering again, so the lookups it refused while it could not are sent again (sendLookups). A connection that ends or carries what cannot be read is closed, to be made again after the backoff."
+	"What the authority sent on my connection to it, at most 16 answers a pass, never waiting: a grant the holder takes makes the voter validate what it holds durably (revalidate) and my next request is asked for at once; a grant it does not take (an old one, or one that fails verification) is ignored; a further range of a home's reservations goes to the replica of the home the answer names (rangeGranted:; TM4's slice 4f5; TM5's slice 5i1); the runs closed at the authority go to the replica of the home the answer names, with the token of its request, as a simulated world gives them (worldCertified:, which ends the home's leadership where the commit of a closure finds it lost; TM6's slices 6c and 6k2); a lookup's answer goes to the home it names (lookedUp:; TM5's slice 5i2); a refusal is noted. A grant the holder takes shows the authority answering again, so the lookups it refused while it could not are sent again (sendLookups). A connection that ends or carries what cannot be read is closed, to be made again after the backoff."
 	authorityReader isNil ifTrue: [ ^ self ].
 	[ 16 timesRepeat: [ | payload answer |
 		payload := authorityReader nextPayload.
@@ -470,7 +475,7 @@ TesseraNodeLoop >> readAuthority [
 		(answer first = #runs and: [ answer size = 5 ]) ifTrue: [
 			self
 				tellHome: (answer at: 4)
-				selector: #certified:
+				selector: #worldCertified:
 				arguments: { { answer at: 5. answer at: 2. answer at: 3 } asReadOnlyCopy } ].
 		answer first = #lookedUp ifTrue: [ self lookedUp: answer ].
 		answer first = #refused ifTrue: [ self note: { #authorityRefused. answer at: 3 } ] ] ]
@@ -602,7 +607,8 @@ TesseraNodeLoop >> setAddress: anAddress peers: someIds group: aGroup store: aSt
 	authorityReader := nil.
 	authorityRetryAt := 0.
 	leaseDueAt := 0.
-	validations := 0
+	validations := 0.
+	journalLink := nil
 ]
 
 { #category : #home }
@@ -749,4 +755,29 @@ TesseraNodeLoop >> askCertification: aRequest [
 	[ TesseraFrames write: (TesseraAuthorityWire runsRequest: (aRequest at: 2) limit: (aRequest at: 3) home: aRequest first token: (aRequest at: 4)) on: authority ]
 		on: NetError
 		do: [ :e | e return: self disconnectAuthority ]
+]
+
+{ #category : #dispatch }
+TesseraNodeLoop >> journalPort: aPort [
+	"Before I start (TM6's slice 6k2): the non-production journal's process listens on the loopback port aPort, which my homes' calls to the test journal and the test recipient go to (TesseraJournalLink)."
+	journalLink := TesseraJournalLink port: aPort
+]
+
+{ #category : #dispatch }
+TesseraNodeLoop >> wantDispatch: aRequest [
+	"A home's call { home. target. operation. arguments. token } to the non-production journal's process (TesseraJournalLink want:for:); answered #(#unavailable) at once where I was given no journal's port."
+	journalLink isNil ifTrue: [ ^ self dispatched: aRequest first token: (aRequest at: 5) answer: #(#unavailable) ].
+	journalLink want: aRequest for: self
+]
+
+{ #category : #dispatch }
+TesseraNodeLoop >> dispatched: aHome token: aToken answer: anAnswer [
+	"Give my replica of aHome the answer to its call under aToken, as a simulated world gives it (TesseraHome worldDispatched:, which ends the home's leadership where the report it commits finds it lost); whether it was sent (a full mailbox refuses it)."
+	^ self tellHome: aHome selector: #worldDispatched: arguments: { { aToken. anAnswer } asReadOnlyCopy }
+]
+
+{ #category : #dispatch }
+TesseraNodeLoop >> readJournal [
+	"The answers the journal's process sent since the last pass, each to the home it names (TesseraJournalLink readFor:)."
+	journalLink isNil ifFalse: [ journalLink readFor: self ]
 ]

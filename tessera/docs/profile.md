@@ -139,7 +139,11 @@ default; `#nonProduction`, the test journal and recipient, which a simulated run
 A leader retries a request to the journal or the recipient after Appendix A's backoff, from 50 ms
 doubling to 5 s (L3293), without the jitter a caller adds, and looks an unresolved item up again
 every 5 s. Edition 16's outbox item records no dispatch mode (L1769): the configuration's holds
-for every item of the home. Across processes items stay in the outbox until TM6's slice 6k.
+for every item of the home. Across processes a node gives its home's calls to the
+non-production journal's process (`TesseraJournalMain`; TM6's slice 6k2), which records each
+before it answers; a call that finds that process down is answered unavailable, and one whose
+connection ends before its answer is answered lost, so that the leader backs off as for a lost
+reply.
 
 **Identity reservations** (§1.1.1). 2^20 OIDs and 2^16 effect IDs reserved to a home at a time;
 blocks of 2^14 OIDs and 2^8 effect IDs; a home asks for more when fewer than four blocks remain,

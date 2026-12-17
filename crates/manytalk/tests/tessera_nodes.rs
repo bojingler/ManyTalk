@@ -37,6 +37,14 @@
 //! home never issued are staged on the leader's node (fetched, observed, looked up at the
 //! authority's process) and commit, one of them through a lost reply and its leader's crash.
 //!
+//! The drain case is TM6's slice 6k2, §7.3's drain test across processes (L2478–L2486): the
+//! three nodes dispatch the example home's outbox to the non-production journal's process
+//! (`TesseraJournalMain`, a test journal and an idempotent test recipient over a data directory
+//! of its own) under an outbox quota of two items; a sale's item drains, the harness kills the
+//! journal's process, sales are admitted until one is refused `NotAdmitted(OutboxBacklogExceeded)`
+//! while a mutation without effects, a retry and a read go on, and the harness starts the journal
+//! again over its records: the items drain and the refused key commits.
+//!
 //! The caller writes the run as a history in the format of `tessera/docs/history-format.md`: its
 //! invocations, replies and lost replies in the order it saw them, then the group's committed
 //! log as a node gives it. The checker written apart from the implementation
@@ -64,6 +72,13 @@ const AUTHORITY: usize = 4;
 
 /// A gate run's scaled lease in milliseconds (the branch's decision T39): 20 s, a margin of 10 s.
 const LEASE_MILLIS: u64 = 20_000;
+
+/// The tag of the non-production journal's lines (TM6's slice 6k2).
+const JOURNAL: usize = 5;
+
+/// The outbox quota of the drain case, in bytes, for the home and its group alike: a sale's item
+/// is charged 168 bytes, so two pending items fit and a third is refused (TM6's slice 6k2).
+const DRAIN_QUOTA: u64 = 420;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -313,12 +328,15 @@ type Ports<'a> = (&'a [u16], &'a [u16], u16);
 /// How a node starts: built from the project or from the image its first start built (`launch`),
 /// with a gate run's scaled intervals (`{ tickMicros. retireMicros. inclusionLagMicros }` as
 /// a literal array) or the profile's, and with one home, the example's stock, or the replicas of
-/// the deployment's homes a literal array names (`{ rootName. classNames }` each, TM5's slice 5i1).
+/// the deployment's homes a literal array names (`{ rootName. classNames }` each, TM5's slice 5i1),
+/// and, for the example's one home, dispatching its outbox to the non-production journal's process
+/// on a port under an outbox quota (`journalPort:outboxQuota:`, TM6's slice 6k2).
 #[derive(Clone, Copy)]
 struct Start<'a> {
     built: bool,
     scaled: Option<&'a str>,
     homes: Option<&'a str>,
+    dispatch: Option<(u16, u64)>,
 }
 
 /// A first start with the profile's intervals.
@@ -326,6 +344,7 @@ const FIRST: Start<'static> = Start {
     built: false,
     scaled: None,
     homes: None,
+    dispatch: None,
 };
 
 /// Starts the identity authority's process (TM4's slice 4f4) as a deployment starts it: a build
@@ -374,6 +393,37 @@ fn start_authority_of(
     child
 }
 
+/// Starts the non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1769), a test
+/// journal and an idempotent test recipient, as `start_authority` starts the authority's: a build
+/// directory and a data directory of its own under `dir`, listening on `port`, its lines tagged
+/// `JOURNAL`. Its records are in its data directory, so that a restart replays them; `built`
+/// starts it again from the image its first start built (`launch`).
+fn start_journal(
+    tessera: &Path,
+    corpus: &Path,
+    dir: &Path,
+    port: u16,
+    built: bool,
+    lines: &Sender<(usize, String)>,
+) -> Child {
+    let data = dir.join("journal-data");
+    let eval = format!("TesseraJournalMain runJournal: {port} recipient: #idempotent");
+    let more = [
+        "--no-step-limit",
+        "--data-dir",
+        data.to_str().unwrap(),
+        "--eval",
+        &eval,
+    ];
+    let mut child = launch(tessera, corpus, dir, "journal", built, &more)
+        .stdout(Stdio::piped())
+        .stderr(error_file(dir, "journal"))
+        .spawn()
+        .expect("the manytalk binary runs");
+    forward_lines(&mut child, JOURNAL, lines);
+    child
+}
+
 /// Starts node `id` (1 to 3) of the group, as a deployment starts it: a build directory and a data
 /// directory of its own under `dir`, granted the other nodes' peer ports and the identity
 /// authority's port (T32); `start` says whether it starts again from the image its first start
@@ -392,6 +442,7 @@ fn start_node(
         built,
         scaled,
         homes,
+        dispatch,
     } = start;
     let data = dir.join(format!("node{id}-data"));
     let mut more = vec![
@@ -407,10 +458,20 @@ fn start_node(
     }
     more.push("--connect".to_string());
     more.push(authority.to_string());
+    if let Some((journal, _)) = dispatch {
+        more.push("--connect".to_string());
+        more.push(journal.to_string());
+    }
     more.push("--eval".to_string());
-    let what = match homes {
-        Some(homes) => format!(" homes: {homes} scaled: {}", scaled.unwrap_or("nil")),
-        None => format!(
+    let what = match (homes, dispatch) {
+        (Some(homes), None) => format!(" homes: {homes} scaled: {}", scaled.unwrap_or("nil")),
+        (Some(_), Some(_)) => panic!("a node of several homes dispatches to no journal here"),
+        (None, Some((journal, quota))) => format!(
+            " root: #TesseraStock classes: #(#TesseraStock) scaled: {} journalPort: {journal} \
+             outboxQuota: {quota}",
+            scaled.unwrap_or("nil")
+        ),
+        (None, None) => format!(
             " root: #TesseraStock classes: #(#TesseraStock){}",
             scaled
                 .map(|intervals| format!(" scaled: {intervals}"))
@@ -498,7 +559,7 @@ fn kill_node(processes: &mut Processes, id: usize) {
 }
 
 /// Kills the process in `slot` (`SIGKILL`: a crash) and waits for its end: the nodes are in slots 0
-/// to 2, the identity authority in slot 3.
+/// to 2, the identity authority in slot 3, the drain case's journal in slot 4.
 fn kill_slot(processes: &mut Processes, slot: usize) {
     let mut ended = processes.0[slot].take().expect("the process runs");
     ended.kill().expect("SIGKILL");
@@ -1018,6 +1079,7 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
                 built: true,
                 scaled: None,
                 homes: None,
+                dispatch: None,
             },
             &lines,
         );
@@ -1101,6 +1163,7 @@ fn a_key_retires_across_processes() {
         built: false,
         scaled: Some(RETIREMENT_SCALE),
         homes: None,
+        dispatch: None,
     };
     for id in 1..=3 {
         let child = start_node(&tessera, &corpus, &dir, id, ports, scaled, &lines);
@@ -1262,6 +1325,7 @@ fn staging_across_homes() {
         built: false,
         scaled: None,
         homes: Some(SHOPS),
+        dispatch: None,
     };
     for id in 1..=3 {
         let child = start_node(&tessera, &corpus, &dir, id, ports, shops, &lines);
@@ -1371,6 +1435,189 @@ fn staging_across_homes() {
         std::fs::write(
             keep.join(format!("{name}.caller.txt")),
             answer.clone() + "\n",
+        )
+        .expect("the caller's line is kept");
+    }
+    match tessera_support::check_file(&file) {
+        Ok(verdict) if verdict.accepted() => {
+            let verdict = verdict.to_string();
+            println!("the checker: {}", verdict.trim_end())
+        }
+        Ok(verdict) => panic!(
+            "the checker rejects the run's history: {verdict}\n{}",
+            history.join("\n")
+        ),
+        Err(error) => panic!("the run's history does not read: {error}"),
+    }
+    println!("the history: {} lines", history.len());
+    drop(processes);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// TM6's slice 6k2: §7.3's drain test across processes (L2478–L2486), its item 4 with the
+/// non-production journal's process killed and started again. The three nodes dispatch the
+/// example home's outbox to the journal's process under an outbox quota of `DRAIN_QUOTA` bytes;
+/// the caller sells once and waits until the sale's item is compacted, and on its line the
+/// harness kills the journal's process (`SIGKILL`). The caller sells until a sale is refused
+/// `NotAdmitted(OutboxBacklogExceeded)` against no key, while a mutation without effects, a retry
+/// of an admitted sale and a strict read go on; on its next line the harness starts the journal
+/// again over its data directory, which replays its records. The items drain, the refused key
+/// commits under its key, and the count read shows every sale ran once. The checker accepts the
+/// run's history, which holds the journal's calls as its process noted them.
+#[test]
+fn the_outbox_drains_across_the_journals_restart() {
+    let Some((corpus, tessera)) = roots() else {
+        return;
+    };
+    let dir = scratch("drain");
+    let ports = free_ports(8);
+    let (peers, rest) = ports.split_at(3);
+    let (clients, rest) = rest.split_at(3);
+    let (authority, journal) = (rest[0], rest[1]);
+    let ports: Ports = (peers, clients, authority);
+    let (lines, received) = std::sync::mpsc::channel();
+    let mut seen = Vec::new();
+    let mut processes = Processes(Vec::new());
+    let dispatching = Start {
+        built: false,
+        scaled: None,
+        homes: None,
+        dispatch: Some((journal, DRAIN_QUOTA)),
+    };
+    for id in 1..=3 {
+        let child = start_node(&tessera, &corpus, &dir, id, ports, dispatching, &lines);
+        processes.0.push(Some(child));
+    }
+    let child = start_authority(&tessera, &corpus, &dir, authority, false, &lines);
+    processes.0.push(Some(child));
+    let child = start_journal(&tessera, &corpus, &dir, journal, false, &lines);
+    processes.0.push(Some(child));
+    let mut ready = BTreeSet::new();
+    while ready.len() < 5 {
+        let said = wait_for_line(
+            &received,
+            Duration::from_secs(300),
+            &mut seen,
+            |tag, line| {
+                let line = line.trim();
+                (tag == AUTHORITY && line == "tessera authority ready")
+                    || (tag == JOURNAL && line == "tessera journal ready")
+                    || line == format!("tessera node {tag} ready")
+            },
+        );
+        let Some((id, _)) = said else {
+            panic!(
+                "the processes did not all start: {seen:#?}\n{}",
+                errors(&dir)
+            );
+        };
+        ready.insert(id);
+    }
+    let mut more = Vec::new();
+    for port in clients.iter().chain([&journal]) {
+        more.push("--connect".to_string());
+        more.push(port.to_string());
+    }
+    more.push("--no-step-limit".to_string());
+    more.push("--eval".to_string());
+    more.push(format!(
+        "TesseraNodeCaller drainCaseWithPorts: {} journalPort: {journal} \
+         deployment: 'tessera-tm3' root: #TesseraStock classes: #(#TesseraStock) \
+         quota: {DRAIN_QUOTA}",
+        literal(clients)
+    ));
+    let more: Vec<&str> = more.iter().map(String::as_str).collect();
+    let mut caller = node(&tessera, &corpus, &dir.join("caller"), &more)
+        .stdout(Stdio::piped())
+        .stderr(error_file(&dir, "caller"))
+        .spawn()
+        .expect("the manytalk binary runs");
+    forward_lines(&mut caller, 0, &lines);
+    processes.0.push(Some(caller));
+    let ended = |line: &str| line.contains("'no ") || line.contains("'the ");
+    let said = wait_for_line(
+        &received,
+        Duration::from_secs(300),
+        &mut seen,
+        |tag, line| tag == 0 && (line.contains("kill the journal") || ended(line)),
+    );
+    match said {
+        Some((_, line)) if line.contains("kill the journal") => {}
+        _ => panic!(
+            "the caller did not reach the journal's end: {seen:#?}\n{}",
+            errors(&dir)
+        ),
+    }
+    kill_slot(&mut processes, 4);
+    let said = wait_for_line(
+        &received,
+        Duration::from_secs(300),
+        &mut seen,
+        |tag, line| tag == 0 && (line.contains("restart the journal") || ended(line)),
+    );
+    match said {
+        Some((_, line)) if line.contains("restart the journal") => {}
+        _ => panic!(
+            "the caller did not reach the quota: {seen:#?}\n{}",
+            errors(&dir)
+        ),
+    }
+    processes.0[4] = Some(start_journal(
+        &tessera, &corpus, &dir, journal, true, &lines,
+    ));
+    let Some((_, answer)) = wait_for_line(
+        &received,
+        Duration::from_secs(600),
+        &mut seen,
+        |tag, line| tag == 0 && (line.contains("'drain: ") || ended(line)),
+    ) else {
+        panic!("the caller did not finish: {seen:#?}\n{}", errors(&dir));
+    };
+    assert!(
+        answer.contains("refused OutboxBacklogExceeded")
+            && answer.contains("the refused key committed"),
+        "the caller's line: {answer}\n{seen:#?}\n{}",
+        errors(&dir)
+    );
+    let line = answer.trim().trim_matches('\'');
+    let admitted: u64 = line["drain: ".len()..]
+        .split(' ')
+        .next()
+        .and_then(|count| count.parse().ok())
+        .expect("the number of sales admitted");
+    // The stock: 10, less the first sale, the sales admitted and the refused key's, plus the
+    // mutation's 1; a retry sells nothing.
+    let read: u64 = line
+        .rsplit("read ")
+        .next()
+        .and_then(|count| count.trim().parse().ok())
+        .expect("the count read");
+    assert_eq!(read, 10 + 1 - (admitted + 2), "the caller's line: {line}");
+    println!("the caller, {line}");
+    let Some((name, history)) = caller_history(&seen) else {
+        panic!("the caller wrote no history: {seen:#?}\n{}", errors(&dir));
+    };
+    for wanted in [
+        "\"kind\":\"journal\"",
+        "\"kind\":\"recipient\"",
+        "\"state\":\"compacted\"",
+        "OutboxBacklogExceeded",
+    ] {
+        assert!(
+            history.iter().any(|line| line.contains(wanted)),
+            "the history holds no {wanted}: {}",
+            history.join("\n")
+        );
+    }
+    let file = dir.join(format!("{name}.jsonl"));
+    std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
+    if let Some(keep) = std::env::var_os("TESSERA_KEEP_HISTORIES") {
+        let keep = PathBuf::from(keep);
+        std::fs::create_dir_all(&keep).expect("the directory for histories");
+        std::fs::copy(&file, keep.join(format!("{name}.jsonl"))).expect("the history is kept");
+        std::fs::write(
+            keep.join(format!("{name}.caller.txt")),
+            line.to_string() + "\n",
         )
         .expect("the caller's line is kept");
     }

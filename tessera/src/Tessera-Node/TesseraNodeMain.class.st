@@ -152,38 +152,8 @@ TesseraNodeMain class >> configurationFromFacts: someFacts index: anIndex root: 
 
 { #category : #running }
 TesseraNodeMain class >> runNode: anId peerPorts: somePorts clientPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName homes: someHomes scaled: someIntervalsOrNil [
-	"Run node anId as runNode:…classes:scaled: does, with a replica of each of the deployment's homes in someHomes, { rootName. classNames } each in the order of the deployment's homes (TM5's slice 5i1; T52): each home's configuration built from the deployment's facts (configurationFromFacts:index:root:classes:), its replica reaching the one loop through an address that names its home, the loop holding them all (TesseraNodeLoop address:peers:group:store:homes:timing:), and one server answering callers for each home, a delivery going to the home it names (serveHomes:authorityPort:port:). A deployment of one home runs as before, its address and its loop naming no home. someIntervalsOrNil, when given, are a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros }, and a fourth, when given, the interval of the leader's requests for certification (certificationMicros; Appendix A L3312's 6 hours scaled with T_retire; TM6's slice 6k). The server's task captures only values: the replicas' references with each home's facts, read-only. The loop holds the node's machine credential as a replica of the group (machineCredentialFrom:node:), under which the node's replicas answer each other's stagings (TM5's slice 5i2), and the records of the homes' first reservations of OIDs, from the same facts, by which they route a declared OID before they look it up (TesseraNodeLoop firstRanges:; TESSERA v1.6, slice 5m)."
-	| deployment facts named base configurations replicas served loop clientPort runner |
-	SystemClock continuousMicros.
-	deployment := aName utf8Encoded.
-	facts := self deploymentFactsAt: anAuthorityPort deployment: deployment disk: SystemData.
-	configurations := ((1 to: someHomes size) collect: [ :index | | made |
-		made := self configurationFromFacts: facts index: index root: (someHomes at: index) first classes: ((someHomes at: index) at: 2).
-		self scale: made by: someIntervalsOrNil ]) asArray asReadOnlyCopy.
-	named := someHomes size > 1.
-	base := TesseraNodeAddress node: anId inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife.
-	replicas := (configurations collect: [ :each |
-		{ named ifTrue: [ each home ] ifFalse: [ nil ].
-		  TesseraHome spawnWith: each log: (named ifTrue: [ base forHome: each home ] ifFalse: [ base ]) } asReadOnlyCopy ]) asArray asReadOnlyCopy.
-	served := ((1 to: configurations size) collect: [ :index |
-		{ (replicas at: index) last. { (configurations at: index) timeline. (configurations at: index) home. nil } asReadOnlyCopy } asReadOnlyCopy ]) asArray asReadOnlyCopy.
-	loop := TesseraNodeLoop
-		address: base
-		peers: ((1 to: somePorts size) reject: [ :each | each = anId ])
-		group: configurations first group
-		store: (TesseraFileStore node: anId disk: SystemData quota: self quota)
-		homes: replicas
-		timing: TesseraNodeLoop defaultTiming.
-	loop lease: (self holderFor: anId facts: facts) authorityPort: anAuthorityPort.
-	loop supplierCredential: (self machineCredentialFrom: facts node: anId) group: (facts at: 8).
-	loop firstRanges: (configurations collect: [ :each | { each home. each lowSerial. each highSerial } ]).
-	loop listenOn: (somePorts at: anId).
-	loop peerPorts: somePorts.
-	clientPort := someClientPorts at: anId.
-	runner := self.
-	Task execute: [ runner serveHomes: served authorityPort: anAuthorityPort port: clientPort ].
-	Transcript show: 'tessera node ' , anId printString , ' ready'; cr.
-	^ TesseraNodeLoop run: { loop }
+	"Run node anId as runNode:…classes:scaled: does, with a replica of each of the deployment's homes in someHomes, { rootName. classNames } each in the order of the deployment's homes (TM5's slice 5i1; T52): each home's configuration built from the deployment's facts (configurationFromFacts:index:root:classes:), its replica reaching the one loop through an address that names its home, the loop holding them all (TesseraNodeLoop address:peers:group:store:homes:timing:), and one server answering callers for each home, a delivery going to the home it names (serveHomes:authorityPort:port:). A deployment of one home runs as before, its address and its loop naming no home. someIntervalsOrNil, when given, are a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros }, and a fourth, when given, the interval of the leader's requests for certification (certificationMicros; Appendix A L3312's 6 hours scaled with T_retire; TM6's slice 6k). The server's task captures only values: the replicas' references with each home's facts, read-only. The loop holds the node's machine credential as a replica of the group (machineCredentialFrom:node:), under which the node's replicas answer each other's stagings (TM5's slice 5i2), and the records of the homes' first reservations of OIDs, from the same facts, by which they route a declared OID before they look it up (TesseraNodeLoop firstRanges:; TESSERA v1.6, slice 5m). The homes dispatch nothing (runNode:…journalPort:outboxQuota: with neither)."
+	^ self runNode: anId peerPorts: somePorts clientPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName homes: someHomes scaled: someIntervalsOrNil journalPort: nil outboxQuota: nil
 ]
 
 { #category : #running }
@@ -229,4 +199,57 @@ TesseraNodeMain class >> scale: aConfiguration by: someIntervalsOrNil [
 	^ someIntervalsOrNil size >= 4
 		ifTrue: [ scaled withCertificationEvery: (someIntervalsOrNil at: 4) count: TesseraProfile certificationCount ]
 		ifFalse: [ scaled ]
+]
+
+{ #category : #running }
+TesseraNodeMain class >> runNode: anId peerPorts: somePorts clientPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName homes: someHomes scaled: someIntervalsOrNil journalPort: aJournalPortOrNil outboxQuota: aByteCountOrNil [
+	"Run node anId as runNode:…homes:scaled: does; where aJournalPortOrNil is given, each home's outbox is dispatched to the non-production journal's process on that loopback port (TM6's slice 6k2; TESSERA §6.4.5 L1769), under an outbox quota of aByteCountOrNil bytes for the home and its group alike where that is given (dispatch:quota:), the loop carrying the homes' calls there (TesseraNodeLoop journalPort:). Without one the homes dispatch nothing, as in Phase 0a."
+	| deployment facts named base configurations replicas served loop clientPort runner |
+	SystemClock continuousMicros.
+	deployment := aName utf8Encoded.
+	facts := self deploymentFactsAt: anAuthorityPort deployment: deployment disk: SystemData.
+	configurations := ((1 to: someHomes size) collect: [ :index | | made scaled |
+		made := self configurationFromFacts: facts index: index root: (someHomes at: index) first classes: ((someHomes at: index) at: 2).
+		scaled := self scale: made by: someIntervalsOrNil.
+		aJournalPortOrNil isNil ifTrue: [ scaled ] ifFalse: [ self dispatch: scaled quota: aByteCountOrNil ] ]) asArray asReadOnlyCopy.
+	named := someHomes size > 1.
+	base := TesseraNodeAddress node: anId inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife.
+	replicas := (configurations collect: [ :each |
+		{ named ifTrue: [ each home ] ifFalse: [ nil ].
+		  TesseraHome spawnWith: each log: (named ifTrue: [ base forHome: each home ] ifFalse: [ base ]) } asReadOnlyCopy ]) asArray asReadOnlyCopy.
+	served := ((1 to: configurations size) collect: [ :index |
+		{ (replicas at: index) last. { (configurations at: index) timeline. (configurations at: index) home. nil } asReadOnlyCopy } asReadOnlyCopy ]) asArray asReadOnlyCopy.
+	loop := TesseraNodeLoop
+		address: base
+		peers: ((1 to: somePorts size) reject: [ :each | each = anId ])
+		group: configurations first group
+		store: (TesseraFileStore node: anId disk: SystemData quota: self quota)
+		homes: replicas
+		timing: TesseraNodeLoop defaultTiming.
+	loop lease: (self holderFor: anId facts: facts) authorityPort: anAuthorityPort.
+	loop supplierCredential: (self machineCredentialFrom: facts node: anId) group: (facts at: 8).
+	loop firstRanges: (configurations collect: [ :each | { each home. each lowSerial. each highSerial } ]).
+	aJournalPortOrNil isNil ifFalse: [ loop journalPort: aJournalPortOrNil ].
+	loop listenOn: (somePorts at: anId).
+	loop peerPorts: somePorts.
+	clientPort := someClientPorts at: anId.
+	runner := self.
+	Task execute: [ runner serveHomes: served authorityPort: anAuthorityPort port: clientPort ].
+	Transcript show: 'tessera node ' , anId printString , ' ready'; cr.
+	^ TesseraNodeLoop run: { loop }
+]
+
+{ #category : #running }
+TesseraNodeMain class >> runNode: anId peerPorts: somePorts clientPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName root: aRootName classes: someNames scaled: someIntervalsOrNil journalPort: aJournalPortOrNil outboxQuota: aByteCountOrNil [
+	"Run node anId as runNode:…classes:scaled: does, its home's outbox dispatched to the non-production journal's process on the loopback port aJournalPortOrNil under the outbox quota aByteCountOrNil (runNode:…homes:scaled:journalPort:outboxQuota:; TM6's slice 6k2)."
+	^ self runNode: anId peerPorts: somePorts clientPorts: someClientPorts authorityPort: anAuthorityPort deployment: aName homes: { { aRootName. someNames } } scaled: someIntervalsOrNil journalPort: aJournalPortOrNil outboxQuota: aByteCountOrNil
+]
+
+{ #category : #configuration }
+TesseraNodeMain class >> dispatch: aConfiguration quota: aByteCountOrNil [
+	"aConfiguration dispatching its outbox to the non-production journal and recipient (#nonProduction, §6.4.5; TM6's slice 6k2), under an outbox quota of aByteCountOrNil bytes for the home and its group alike where that is given: a run's scaled value, which it reports (Appendix A, Outbox quota)."
+	| dispatching |
+	dispatching := aConfiguration withDispatchMode: #nonProduction.
+	aByteCountOrNil isNil ifTrue: [ ^ dispatching ].
+	^ dispatching withOutboxQuota: aByteCountOrNil group: aByteCountOrNil
 ]

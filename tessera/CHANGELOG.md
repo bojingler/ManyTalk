@@ -103,6 +103,15 @@ administrator's decisions T61 to T64; ROADMAP.md).
   closed runs at a scaled interval, close the certified range and compact it once `T_retire` has
   passed. The retirement run across processes shows it, and its caller writes the history in the
   format's version 10. The profile's difference 21 ends.
+- **The journal's process** (slice 6k2; §6.4.5 L1769, §6.4.1 L1593, §7.3 L2478 to L2486): the
+  test journal and recipient run in a process of their own (`TesseraJournalMain runJournal:
+  recipient:`), recording every call before they answer it and replaying their records at a
+  restart; nodes started with `journalPort:outboxQuota:` dispatch their homes' outbox to it, a
+  call answered unavailable while it is down and lost when its connection ends. §7.3's drain test
+  runs across processes, the journal's process killed with items pending and started again: the
+  items drain and the refused key commits. A node now gives the authority's certifications to its
+  home as a simulated world does, so that a closure's commit that finds leadership lost ends the
+  home's leadership.
 
 ## Since TM5
 

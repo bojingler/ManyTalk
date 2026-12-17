@@ -1,4 +1,4 @@
-"I am the Phase 0 identity authority's journal (TM4's slice 4f1; TESSERA §1.1.1, L1560, L1562, L3318: the authority records an act before it answers it): every act that changes its state is one record, an Array of TCE-1 values whose first element is its number (TesseraAuthority's records 80 to 88), appended and made durable before the act is answered, and the authority's state is what replaying my records in order rebuilds. I keep them in a voter's store, as log entries of group 'authority', term 1, home 0 and the port's own type authorityRecord, numbered from 1: a TesseraMemoryStore, which a simulated world keeps across the authority's crash as it keeps a voter's, or a TesseraFileStore under the prefix authority (a process's data directory, or a TesseraMemoryDisk in the tests), which syncs each record before append: answers and cuts a torn last record when it is opened. The store's term and vote stay unused. One writer at a time: I attach to the store with my incarnation (on:incarnation:), and a crash detaches me (detach), what I appended staying; reopened answers the journal of the same store for the writer's next incarnation, on which a restarted authority replays (TesseraAuthority restart; TM4's slice 4f3). records answers every record in order, each verified as the store reads it; a record that does not decode stops the authority (TesseraLogFault)."
+"I am the Phase 0 identity authority's journal (TM4's slice 4f1; TESSERA §1.1.1, L1560, L1562, L3318: the authority records an act before it answers it): every act that changes its state is one record, an Array of TCE-1 values whose first element is its number (TesseraAuthority's records 80 to 88), appended and made durable before the act is answered, and the authority's state is what replaying my records in order rebuilds. I keep them in a voter's store, as log entries of group 'authority', term 1, home 0 and the port's own type authorityRecord, numbered from 1: a TesseraMemoryStore, which a simulated world keeps across the authority's crash as it keeps a voter's, or a TesseraFileStore under the prefix authority (a process's data directory, or a TesseraMemoryDisk in the tests), which syncs each record before append: answers and cuts a torn last record when it is opened. The store's term and vote stay unused. One writer at a time: I attach to the store with my incarnation (on:incarnation:), and a crash detaches me (detach), what I appended staying; reopened answers the journal of the same store for the writer's next incarnation, on which a restarted authority replays (TesseraAuthority restart; TM4's slice 4f3). records answers every record in order, each verified as the store reads it; a record that does not decode stops the authority (TesseraLogFault). My class's group and recordType name my entries, so that a subclass keeps another process's records with the same mechanism (TesseraJournalRecords, the non-production journal's; TM6's slice 6k2)."
 Class {
 	#name : #TesseraAuthorityJournal,
 	#superclass : #IdentityObject,
@@ -34,7 +34,7 @@ TesseraAuthorityJournal class >> quota [
 TesseraAuthorityJournal >> append: aRecord [
 	"aRecord, an Array of TCE-1 values, made durable as my next entry before I answer (the store syncs it); answers its index."
 	^ store
-		append: (TesseraLogEntry group: self class group term: 1 index: store lastIndex + 1 home: 0 type: #authorityRecord payload: (TesseraTce encode: aRecord))
+		append: (TesseraLogEntry group: self class group term: 1 index: store lastIndex + 1 home: 0 type: self class recordType payload: (TesseraTce encode: aRecord))
 		by: incarnation
 ]
 
@@ -46,10 +46,10 @@ TesseraAuthorityJournal >> detach [
 
 { #category : #records }
 TesseraAuthorityJournal >> records [
-	"Every record in order, each verified as the store reads it; one that is not an authority record, or does not decode, stops the authority."
+	"Every record in order, each verified as the store reads it; one that is not a record of my kind (my class's group and recordType), or does not decode, stops the process that replays me."
 	^ (store entriesFrom: 1) collect: [ :each |
-		(each type = #authorityRecord and: [ each group = self class group ]) ifFalse: [ ^ TesseraLogFault new signal: 'entry ' , each index printString , ' of the authority''s journal is not an authority record' ].
-		[ TesseraTce decode: each payload ] on: TesseraEncodingError do: [ :e | ^ TesseraLogFault new signal: 'record ' , each index printString , ' of the authority''s journal does not decode' ] ]
+		(each type = self class recordType and: [ each group = self class group ]) ifFalse: [ ^ TesseraLogFault new signal: 'entry ' , each index printString , ' of the ' , self class group utf8Decoded , ' journal is not a ' , self class recordType , ' entry' ].
+		[ TesseraTce decode: each payload ] on: TesseraEncodingError do: [ :e | ^ TesseraLogFault new signal: 'record ' , each index printString , ' of the ' , self class group utf8Decoded , ' journal does not decode' ] ]
 ]
 
 { #category : #initialization }
@@ -79,4 +79,10 @@ TesseraAuthorityJournal >> incarnation [
 TesseraAuthorityJournal >> reopened [
 	"The journal of my store for my writer's next incarnation, after a crash detached me (detach): what I appended stays, and replaying it rebuilds the authority (TesseraAuthority restart)."
 	^ self class on: store incarnation: incarnation + 1
+]
+
+{ #category : #records }
+TesseraAuthorityJournal class >> recordType [
+	"The log type of my entries: the port's own authorityRecord (code 20). A subclass keeps the records of another process with the same mechanism under a type of its own (TesseraJournalRecords; TM6's slice 6k2)."
+	^ #authorityRecord
 ]
