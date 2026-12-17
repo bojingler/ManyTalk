@@ -81,7 +81,16 @@ handles (§28.1, §31):
   the space now, the stops' take, the `Freeze` rows that froze the most, the checks; `{ on }` alone
   without the switch), shown by the System view's section of its own, and each process's local
   words and freezes in the Processes view's table
-  ([part 5](heap-and-collector.md#the-process-local-young-space)).
+  ([part 5](heap-and-collector.md#the-process-local-young-space)). Since WS-E11 (the counters'
+  plan's groups A, C and D) `diag.system` answers the pressure counters too, each read generically
+  and shown by a System view section of its own: `triggers` and `pauses`, the collections by what
+  asked for them and by their pause with the hiccups of 50 ms and more (`ToolSession >>
+  triggersOver:`, `pausesOver:` over `RuntimeDiagnostics collections`, whose new elements
+  `diag.collections` names too, [part 5](heap-and-collector.md#collection-rounds)); `idleTrigger`,
+  the idle trigger's counts; `transactions`, the session's transaction totals beside the live
+  attempts ([part 6](transactions.md#the-provisional-attempts-view)); and `jit`, the JIT's reading,
+  its exits by cause where `MANYTALK_JIT_STATS` merges them (`jitDiagnostics`,
+  [part 1](layers.md#the-code-region-and-the-code-table)).
 - Later subsections add `test.run`, the `changes.*` operations and `approvals.answer`.
 
 ## Browsing code

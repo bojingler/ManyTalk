@@ -177,7 +177,8 @@ fn packed_origin(heap: &Heap, handle: Oop, origin_slot: usize) -> Result<u64, Vm
 
 /// The failed payload of `handle`'s slot `slot` as a `FailureDescription`, materialising a
 /// packed minimal record once — its origin read from `origin_slot` (ADR-018 A.1) — and writing
-/// it back (F-34.3-110: one identity per outcome).
+/// it back (F-34.3-110: one identity per outcome); a record of a process out of memory as a typed
+/// `ResourceExhausted` (`Interpreter::exhaustion_description`, D199).
 pub(crate) fn failure_payload(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -196,7 +197,13 @@ pub(crate) fn failure_payload(
     let minimal = minimal.with_origin(packed_origin(heap, handle, origin_slot)?);
     let pins = Pins::open(interp);
     let handle_h = pins.hold(interp, handle);
-    let description = materialize_minimal(interp, heap, process, minimal);
+    // D199 (slice WS-K96): a process out of memory is delivered as a typed `ResourceExhausted`,
+    // made here in the observer's context; any other record as its `#minimal` description.
+    let description = match interp.exhaustion_description(heap, process, minimal) {
+        Ok(Some(description)) => Ok(description),
+        Ok(None) => materialize_minimal(interp, heap, process, minimal),
+        Err(error) => Err(error),
+    };
     let handle = pins.get(interp, handle_h);
     pins.release(interp);
     let description = description?;

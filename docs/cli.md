@@ -311,8 +311,11 @@ naming what it needs — under `--gc-compact never` twice the image, under `auto
 image and its side tables, about 1.02 times it (ADR-034 C.3) —, and so is a ceiling the system
 refuses to reserve; a refused default ceiling is halved, down to 2 GiB, and the lowering said once
 on standard error. At the bound, a request that still does not fit after a collection is what heap
-exhaustion is without it: `ResourceExhausted` under an allocation lease, in plain code the existing
-fatal error, exit status 1.
+exhaustion is without it: `ResourceExhausted` under an allocation lease; in plain code the existing
+fatal error of the main process, exit status 1, and in any other process — a Task, a `future`, a
+scope's fork, an invocation, an actor's turn — a line on the session's reporter (`fatal
+interpreter error in process 7 (a Task): …`) and `ResourceExhausted` where its creator observes it
+(the administrator's decision of 2026-12-17, D199; slice WS-K96).
 
 **On Windows the ceiling bounds the commit charge too** ([ADR-034
 C.6](adr/ADR-034-sliding-compaction.md); the administrator's decisions D124 and D125; slice

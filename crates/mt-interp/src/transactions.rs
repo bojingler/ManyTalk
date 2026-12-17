@@ -225,6 +225,17 @@
 //! - **The witness exhaustion of an export** (F.6): a read of the export past the read set's bound
 //!   answers [`Export::Exhausted`], which takes F.6's path at every boundary.
 //!
+//! # What slice WS-E11 adds: the session's totals (ADR-019 N as amended; §31)
+//!
+//! [`TxCounters`], one record per worker in the world ([`TxSessionCounters`]), counts the outer
+//! transactions' ends where the boundary frame decides them — never per read, store or send: a
+//! commit (`Interpreter::commit_exit`'s success), a retry at the retry point
+//! ([`Interpreter::retry_attempt_for`]'s step 3, a conflict's or a wait's), an abort by a crossing
+//! exception, a cancellation — inside the attempt, or delivered at the retry point — or a witness
+//! exhaustion. `RuntimeDiagnostics transactions` answers
+//! them summed (primitive `transactionStats`), the web tools' System view shows them beside
+//! `diag.attempts`' live ones.
+//!
 //! # Staged limitations (refusals before effect)
 //!
 //! - **Runtime stores into shared storage on the program's behalf** ([`REGION_ZERO_OWNED_STORE`]):
@@ -300,7 +311,7 @@
 //! presence and one load of its flag.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use mt_authority::tm::{self, Location, Tx};
 use mt_authority::{AccessFault, AccessMode, ModeFault, Plain, SharedTables};
@@ -320,6 +331,136 @@ use crate::placeholders::global_names;
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{rt_slot, small};
 use crate::{Interpreter, Step, VmError};
+
+/// The session's transaction totals as one worker counts them (slice WS-E11; ADR-019 N as
+/// amended; §31: "attempts and retries; conflict metadata"): relaxed, an implementation
+/// observation, counted only where an outer transaction's attempt ends — never per read, store or
+/// send. A family member's re-execution or abandonment and a speculative attempt's drop are not
+/// transactions' ends and are counted elsewhere (`diag.attempts`' records, Level 0's counters).
+#[derive(Debug, Default)]
+pub struct TxCounters {
+    /// Outer attempts committed (B.5 step 3), read-only ones included.
+    pub commits: AtomicU64,
+    /// The outer attempts rolled back to their retry point (B.6) that wait for nothing beyond the
+    /// backoff (`RetryWait::None`): a read that could not be made consistent, a failed commit — its
+    /// validation, an older holder, authority or code changed —, a doomed transaction. The record's
+    /// `retries` is this and [`waits`](Self::waits) summed at the read, never a count of its own,
+    /// so that a reading meets no retry counted in one and not yet in the other (RV-E11's finding).
+    pub conflicts: AtomicU64,
+    /// The outer attempts rolled back to their retry point that wait there: for an ordinary grant
+    /// that suspends a waiting access (I.3), another attempt's transaction-local grant (F.3) or a
+    /// pending state to clear.
+    pub waits: AtomicU64,
+    /// Outer attempts an exception crossed (L.2–L.4): rolled back, its failure exported.
+    pub aborts_by_exception: AtomicU64,
+    /// Outer transactions a cancellation ended: inside an attempt (B.7: rolled back, the
+    /// cancellation going on below) or at the retry point (B.6 step 3's delivery, the attempt
+    /// rolled back already; RV-E11's finding).
+    pub aborts_by_cancellation: AtomicU64,
+    /// Outer attempts a witness exhaustion ended without a retry (ADR-020 F.6).
+    pub aborts_by_exhaustion: AtomicU64,
+}
+
+impl TxCounters {
+    /// How many counts `RuntimeDiagnostics transactions` answers.
+    pub const COUNTS: usize = 8;
+
+    /// The fields of `RuntimeDiagnostics transactions`' record, in order (corpus names): the
+    /// aborts' total, the sum of the three causes, after the waits.
+    pub const FIELDS: [&'static str; Self::COUNTS] = [
+        "commits",
+        "retries",
+        "conflicts",
+        "waits",
+        "aborts",
+        "abortsByException",
+        "abortsByCancellation",
+        "abortsByExhaustion",
+    ];
+
+    /// The counts in the record's order: the retries and the aborts summed from their parts, each
+    /// part loaded once, so that every reading's sums hold.
+    pub fn snapshot(&self) -> [u64; Self::COUNTS] {
+        let load = |c: &AtomicU64| c.load(Ordering::Relaxed);
+        let (conflicts, waits) = (load(&self.conflicts), load(&self.waits));
+        let (exception, cancellation, exhaustion) = (
+            load(&self.aborts_by_exception),
+            load(&self.aborts_by_cancellation),
+            load(&self.aborts_by_exhaustion),
+        );
+        [
+            load(&self.commits),
+            conflicts.wrapping_add(waits),
+            conflicts,
+            waits,
+            exception + cancellation + exhaustion,
+            exception,
+            cancellation,
+            exhaustion,
+        ]
+    }
+}
+
+/// How many workers count apart (64; a worker beyond shares a record by its number's remainder).
+const TX_COUNTER_WORKERS: usize = 64;
+
+/// A worker's [`TxCounters`] alone on a cache line of its own (128 bytes, Apple silicon's line).
+#[derive(Debug, Default)]
+#[repr(align(128))]
+struct PaddedTxCounters(TxCounters);
+
+/// The session's transaction totals (slice WS-E11): one [`TxCounters`] per worker on its own cache
+/// line, as Level 0's counters are kept, so that no two workers' ends contend on one line; summed
+/// when `RuntimeDiagnostics transactions` reads them. The records are one allocation behind a thin
+/// pointer held as an `Option`, always `Some`: a field without a niche, which the `World`'s layout
+/// places after its word-aligned fields instead of before them (see `World`'s `tx_counters`).
+#[derive(Debug)]
+pub struct TxSessionCounters {
+    workers: Option<Box<[PaddedTxCounters; TX_COUNTER_WORKERS]>>,
+}
+
+impl Default for TxSessionCounters {
+    fn default() -> TxSessionCounters {
+        TxSessionCounters {
+            workers: Some(Box::new(std::array::from_fn(|_| {
+                PaddedTxCounters::default()
+            }))),
+        }
+    }
+}
+
+impl TxSessionCounters {
+    /// The workers' records.
+    #[inline]
+    fn records(&self) -> &[PaddedTxCounters; TX_COUNTER_WORKERS] {
+        self.workers
+            .as_deref()
+            .expect("the records are made with the counters")
+    }
+
+    /// The record worker `worker` counts in.
+    #[inline]
+    pub fn worker(&self, worker: mt_core::WorkerId) -> &TxCounters {
+        &self.records()[worker.0 as usize % TX_COUNTER_WORKERS].0
+    }
+
+    /// The session's counts in the record's order ([`TxCounters::FIELDS`]): every worker's summed.
+    pub fn snapshot(&self) -> [u64; TxCounters::COUNTS] {
+        let mut sum = [0u64; TxCounters::COUNTS];
+        for record in self.records().iter() {
+            for (total, count) in sum.iter_mut().zip(record.0.snapshot()) {
+                *total = total.wrapping_add(count);
+            }
+        }
+        sum
+    }
+}
+
+/// One relaxed increment of a transaction total.
+#[inline]
+fn bump(counter: &AtomicU64) {
+    counter.fetch_add(1, Ordering::Relaxed);
+}
 
 /// What the export at an abort boundary produced (ADR-019 L.3, L.7; ADR-020 F.2, F.5): the
 /// `TxHooks::export` result the boundary hands to `TxHooks::reconstruct` after the rollback.
@@ -3165,7 +3306,11 @@ impl Interpreter {
             // began — released what it locked and wrote nothing; the attempt retries from the
             // block's start (B.6), the transfer that reached the frame forgotten with it.
             let deferred = match self.commit_attempt(heap, process) {
-                Ok(deferred) => deferred,
+                Ok(deferred) => {
+                    // Slice WS-E11: the session's commits.
+                    bump(&self.world.tx_counters().worker(self.worker).commits);
+                    deferred
+                }
                 Err(ModeFault::Conflict(_)) => {
                     return self.retry_attempt(heap, process, RetryWait::None);
                 }
@@ -3251,6 +3396,14 @@ impl Interpreter {
             // not re-armed by this rollback.
             attempt.accepted_request = false;
             self.rollback_attempt(heap, process);
+            // Slice WS-E11: the session's aborts by a cancellation.
+            bump(
+                &self
+                    .world
+                    .tx_counters()
+                    .worker(self.worker)
+                    .aborts_by_cancellation,
+            );
         }
         // After the rollback, which the record's absence records (P).
         if let Some(step) = self.frame_checkpoint(heap, process, "atomicRolledBack") {
@@ -3312,6 +3465,14 @@ impl Interpreter {
             keep_arming(process, index, arming);
             // Step 5.
             self.rollback_attempt(heap, process);
+            // Slice WS-E11: the session's aborts by a crossing exception.
+            bump(
+                &self
+                    .world
+                    .tx_counters()
+                    .worker(self.worker)
+                    .aborts_by_exception,
+            );
         }
         // After the rollback, which the record's absence records (P).
         if let Some(step) = self.frame_checkpoint(heap, process, "atomicRolledBack") {
@@ -3376,6 +3537,14 @@ impl Interpreter {
         let operand_base = process.frames[index].operand_base();
         process.stack.truncate(operand_base);
         self.rollback_attempt(heap, process);
+        // Slice WS-E11: the session's aborts by a witness exhaustion.
+        bump(
+            &self
+                .world
+                .tx_counters()
+                .worker(self.worker)
+                .aborts_by_exhaustion,
+        );
         pop_frame(process);
         let minimal = MinimalFailure::new(mt_ledger::Reason::ApplicationExhaustion, process.pid)
             .with_flag(mt_ledger::flags::DETAIL_OMITTED);
@@ -3899,6 +4068,14 @@ impl Interpreter {
         process.stack.truncate(operand_base);
         // Step 2.
         self.rollback_attempt(heap, process);
+        // Slice WS-E11: the session's retries, a conflict's or a wait's (one count: the retries
+        // are their sum).
+        let counters = self.world.tx_counters().worker(self.worker);
+        bump(if matches!(wait, RetryWait::None) {
+            &counters.conflicts
+        } else {
+            &counters.waits
+        });
         // Step 3 begins: the retry point, outside any attempt.
         process.frames[index].kind = FrameKind::Native(NativeKind::AtomicBoundary {
             phase: AtomicPhase::Retry {
@@ -3969,6 +4146,14 @@ impl Interpreter {
         };
         // 2.
         if process.accept_cancellation() {
+            // Slice WS-E11 (RV-E11's finding): the transaction ends here, cancelled.
+            bump(
+                &self
+                    .world
+                    .tx_counters()
+                    .worker(self.worker)
+                    .aborts_by_cancellation,
+            );
             pop_frame(process);
             return self.unwind(heap, process, Pending::Terminate(Termination::Cancelled));
         }

@@ -50,6 +50,16 @@
 //! endpoints are abandoned (§4.20.4) — a `Ready` unit goes to managed discard through
 //! `AuthorityTables::discard` — with their records freed once their producers have settled.
 //!
+//! **A fatal end is reported first** (A.1's "settle; report", slice WS-K96): a process that ends
+//! in `Step::Error` and that no host admitted — a host reads its own processes' raw outcome and
+//! reports them itself — has its error reported through the host's `report_unhandled` as its
+//! settlement begins, one line naming its pid and what it is ([`Executor::settle`]). Its outcome
+//! is the minimal `VmFault`, but for out of memory outside a lease (the administrator's decision
+//! of 2026-12-17, D199): an `ApplicationExhaustion` record marked `OUT_OF_MEMORY`, allocation-free
+//! while the process's live set is still rooted, which its first observation — a `Future`'s, an
+//! aggregate's, an actor's reporter's — makes a typed `ResourceExhausted` in the observer's
+//! context ([`Interpreter::exhaustion_description`]), so that the creator catches it as such.
+//!
 //! # Structured children (ADR-018 D.3, D.6, E.7, F.3–F.6; WS-F3)
 //!
 //! A fork of a task scope settles as a child whose record names its scope and position
@@ -110,14 +120,14 @@ use std::time::{Duration, Instant};
 use mt_authority::boundary::{Mode, Recipient, validate};
 use mt_authority::{Domain, EndpointId, RegionId, UnitId};
 use mt_core::layout::{
-    cancellation_description, future_object, scoped_result, task_object, transfer_receiver,
-    well_known_classes,
+    actor_message, cancellation_description, future_object, scoped_result, task_object,
+    transfer_receiver, well_known_classes,
 };
 use mt_core::{
     AllocationClass, CheckpointId, ChildIdx, EndpointIdx, ErrorCategory, FaultOperation,
     InjectionPoint, Oop, Pid, PoolId, Tag, WorkerId,
 };
-use mt_heap::{AllocRequest, Heap, Roots};
+use mt_heap::{AllocError, AllocRequest, Heap, Roots};
 use mt_ledger::{
     ChildInit, EndpointState, MessageKind, MinimalFailure, Plan, Reason,
     Recipient as EndpointRecipient, ResultMode, Settled, WaitList, flags as failure_flags,
@@ -128,7 +138,7 @@ use mt_process::{
 };
 use mt_sched::{IdleKind, IdleOutcome, IdleSetting, Reach, Scheduler, SlotState};
 
-use crate::runtime::{rt_set_slot, small};
+use crate::runtime::{rt_bytes, rt_set_slot, rt_slot, small};
 use crate::structured::ResultRule;
 use crate::{Interpreter, Step, VmError};
 
@@ -140,9 +150,11 @@ pub const DRIVER_CHUNK: usize = 16;
 /// `mt_facilities::install` (the encoder lives above this crate): answers `Some(description)`,
 /// a read-only `FailureDescription` allocated with `AllocationClass::Reporting` in the
 /// terminated producer's context, or `None` when only the minimal record can be published
-/// (§27.6.4). `Err` is a broken layout and is treated like `None`.
+/// (§27.6.4). `Err` is a broken layout and is treated like `None`. The description names the
+/// encoding process as its origin, or the pid given (slice WS-K96: a description made at an
+/// observation, [`Interpreter::exhaustion_description`], names the process that failed).
 pub type FailureEncoder =
-    fn(&mut Interpreter, &mut Heap, &mut Process, Oop) -> Result<Option<Oop>, VmError>;
+    fn(&mut Interpreter, &mut Heap, &mut Process, Oop, Option<u64>) -> Result<Option<Oop>, VmError>;
 
 /// Where a parked settlement resumes (ADR-011 C.3 "Settlement is a resumable native state
 /// machine").
@@ -650,6 +662,18 @@ impl<'vm> Executor<'vm> {
     ) -> Run {
         self.run_until_counting(target, budget, deadline, Counted::Every)
             .0
+    }
+
+    /// [`run_until`](Self::run_until) answering the steps it counted too: every step this worker
+    /// ran until the target settled or the budget was spent — `manytalk build`'s count of its
+    /// boot's steps, which a machine's speed does not move (slice WS-K94, the size audit's F22).
+    pub fn run_until_counted(
+        &mut self,
+        target: Pid,
+        budget: Option<u64>,
+        deadline: Option<Instant>,
+    ) -> (Run, u64) {
+        self.run_until_counting(target, budget, deadline, Counted::Every)
     }
 
     /// [`run_until`](Self::run_until) whose step `budget` counts the quanta of the processes
@@ -1636,6 +1660,19 @@ impl<'vm> Executor<'vm> {
     /// allocation-free, before anything of the outcome is assembled — no attempt outlives its
     /// process, and no chunk stays undecided.
     pub fn settle(&mut self, pid: Pid, mut process: Box<Process>, raw: Step) {
+        // A.1's "Error(e) → settle(pid, process, VmFault(e)); report" (slice WS-K96): a host
+        // reports the fatal error of a process it admitted from the raw outcome it reads
+        // (`manytalk run`'s "fatal interpreter error"); every other process's — a Task's, a
+        // `future`'s, a fork's, an invocation's, an actor's turn's — is reported here, through
+        // the session's reporter, before it settles and before a D.6 park can delay it. The
+        // settlement is `Failed` with the minimal `VmFault`, or for out of memory the record its
+        // creator observes as `ResourceExhausted` (D199; `assemble`).
+        if let Step::Error(error) = raw
+            && !process.hosted
+        {
+            let report = self.fatal_report(&process, &error);
+            self.interp.host_mut().report_unhandled(&report);
+        }
         self.interp
             .end_attempt_at_settlement(self.heap, &mut process);
         // ADR-022 C.8 (slice WS-L1.1): a process that ends with live speculative attempts drops
@@ -1653,6 +1690,65 @@ impl<'vm> Executor<'vm> {
         // the turn passes to the next waiter. Nothing while no access of the process ever queued.
         process.leave_access_waits();
         self.settle_from(pid, process, raw, SettlePhase::Assemble);
+    }
+
+    /// The report of the fatal error `error` that ended `process`, a process no host admitted
+    /// (A.1; slice WS-K96): `fatal interpreter error in process 7 (a Task): allocation failed:
+    /// out of memory: 8000002 words requested, semispace capacity 4194304 words` — the pid, the
+    /// process's name when it has one (a turn's is its actor's, which its role names), what it is
+    /// where the runtime knows it, and the error in the words of the host's own line.
+    fn fatal_report(&self, process: &Process, error: &VmError) -> String {
+        let mut who = format!("process {}", process.pid);
+        if process.turn.is_none()
+            && let Some(name) = self.interp.process_name(self.heap, process)
+        {
+            who.push_str(&format!(" '{name}'"));
+        }
+        if let Some(role) = self.process_role(process) {
+            who.push_str(&format!(" ({role})"));
+        }
+        format!("fatal interpreter error in {who}: {error}")
+    }
+
+    /// What `process` is, for a report: an actor's turn (with its actor and, but for the init
+    /// turn, its selector), a scope's fork, a Task, a `future` or an invocation of a structured
+    /// operation; `None` where the records do not say.
+    fn process_role(&self, process: &Process) -> Option<String> {
+        let ledger = &self.interp.ledger;
+        if let Some(turn) = process.turn {
+            let actor = self.interp.actor_label(self.heap, turn.actor);
+            if turn.kind == MessageKind::Init {
+                return Some(format!("the init turn of {actor}"));
+            }
+            let selector = ledger
+                .with_actor(turn.actor, |r| r.active.map(|a| a.message))
+                .flatten()
+                .and_then(|m| rt_slot(self.heap, m, actor_message::SELECTOR).ok())
+                .and_then(|s| rt_bytes(self.heap, s).ok())
+                .map(|b| String::from_utf8_lossy(b).into_owned());
+            return Some(match selector {
+                Some(selector) => format!("a turn of {actor} for #{selector}"),
+                None => format!("a turn of {actor}"),
+            });
+        }
+        if let Some(idx) = process.child {
+            if ledger.fork_of(idx).is_some() {
+                return Some("a fork of a TaskScope".to_owned());
+            }
+            let handle = ledger.with_child(idx, |r| r.handle)?;
+            let kind = rt_slot(self.heap, handle, future_object::KIND).ok()?;
+            let symbols = &self.interp.outcome_symbols;
+            return if kind.is_reference() && kind == symbols.task {
+                Some("a Task".to_owned())
+            } else if kind.is_reference() && kind == symbols.future {
+                Some("a Future".to_owned())
+            } else {
+                None
+            };
+        }
+        process
+            .invocation
+            .map(|_| "an invocation of a structured operation".to_owned())
     }
 
     /// Records the `#leaseReturned` pass of a settling holder (ADR-018 I) when `lease_pass`
@@ -1718,9 +1814,17 @@ impl<'vm> Executor<'vm> {
         {
             self.interp.settling = true;
             self.return_unspent_credit(&mut process);
-            let parked = self
-                .interp
-                .settle_family_member(self.heap, &mut process, scope, position);
+            let out_of_memory = matches!(
+                raw,
+                Step::Error(VmError::Allocation(AllocError::OutOfMemory { .. }))
+            );
+            let parked = self.interp.settle_family_member(
+                self.heap,
+                &mut process,
+                scope,
+                position,
+                out_of_memory,
+            );
             self.interp.settling = false;
             if let Some(reason) = parked {
                 self.interp.world.stash_settlement(
@@ -1903,6 +2007,23 @@ impl<'vm> Executor<'vm> {
             // (ADR-011 A.2).
             if let Some((turn, idx)) = turn {
                 let failure = match settled {
+                    // D199 (slice WS-K96): a one-way or init turn out of memory reports
+                    // `ResourceExhausted` to its actor's reporter, its description made here,
+                    // outside every zone (a request's requester observes its own; `finish_turn`
+                    // reports no request). The turn's frames still root what it allocated: a
+                    // turn whose frames filled the heap leaves no room, and its report goes
+                    // without a description.
+                    Settled::Failed(description, minimal)
+                        if description.is_null() && turn.kind != MessageKind::Request =>
+                    {
+                        Some(
+                            self.interp
+                                .exhaustion_description(self.heap, &mut process, minimal)
+                                .ok()
+                                .flatten()
+                                .unwrap_or(description),
+                        )
+                    }
                     Settled::Failed(description, _) => Some(description),
                     Settled::Succeeded(_) | Settled::Cancelled(_) => None,
                 };
@@ -2002,6 +2123,15 @@ impl<'vm> Executor<'vm> {
             Step::Terminated(Termination::Cancelled) => {
                 Assembled::Settled(self.cancellation_description(process))
             }
+            // The administrator's decision of 2026-12-17 (D199; slice WS-K96): out of memory
+            // outside a lease is a resource failure the creator catches, `ResourceExhausted`,
+            // where it observes the process — a record that allocates nothing here, while the
+            // process's live set is still rooted, and becomes a typed description at its first
+            // observation (`exhaustion_description`). A host's process keeps its raw outcome, the
+            // command's fatal error.
+            Step::Error(VmError::Allocation(AllocError::OutOfMemory { .. })) => {
+                Assembled::Settled(Settled::Failed(Oop::NULL, out_of_memory(origin)))
+            }
             Step::Error(_) | Step::Continue | Step::Yield | Step::Parked(_) | Step::ModeSwitch => {
                 Assembled::Settled(Settled::Failed(
                     Oop::NULL,
@@ -2021,7 +2151,7 @@ impl<'vm> Executor<'vm> {
         minimal: MinimalFailure,
     ) -> Settled {
         match self.interp.failure_encoder {
-            Some(encode) => match encode(self.interp, self.heap, process, exception) {
+            Some(encode) => match encode(self.interp, self.heap, process, exception, None) {
                 Ok(Some(description)) => Settled::Failed(description, minimal),
                 Ok(None) | Err(_) => Settled::Failed(Oop::NULL, minimal),
             },
@@ -2444,6 +2574,16 @@ impl<'vm> Executor<'vm> {
     }
 }
 
+/// The minimal record of a process that ran out of memory outside a lease, arising at `origin`
+/// (D199; slice WS-K96): `ApplicationExhaustion`, its detail omitted, marked
+/// [`OUT_OF_MEMORY`](failure_flags::OUT_OF_MEMORY) for its first observation to make it a typed
+/// `ResourceExhausted`.
+pub(crate) fn out_of_memory(origin: u64) -> MinimalFailure {
+    MinimalFailure::new(Reason::ApplicationExhaustion, origin)
+        .with_flag(failure_flags::DETAIL_OMITTED)
+        .with_flag(failure_flags::OUT_OF_MEMORY)
+}
+
 /// The oop a raw outcome carries (`Oop::NULL` when none).
 fn raw_oop(raw: &Step) -> Oop {
     match raw {
@@ -2480,6 +2620,52 @@ fn category_index(category: ErrorCategory) -> u8 {
 }
 
 impl Interpreter {
+    /// The typed description a minimal record of a process that ran out of memory outside a lease
+    /// stands for (the administrator's decision of 2026-12-17, D199; slice WS-K96): a fresh
+    /// `ResourceExhausted` encoded by the trusted encoder (F.2) in the observing `process`'s
+    /// context — where its creator observes it, after the process and its live set are gone —,
+    /// its `origin` the failing process's, so that `value` signals `ResourceExhausted`, `exception`
+    /// answers it and an aggregate holds it. Inside a transaction's attempt — a transactional
+    /// operation's owner, whose delivery of its members' failures is their only observation —
+    /// the description is the attempt's allocation and goes with it. `None` for any other record
+    /// and where the exception or its encoding cannot be allocated, or the encoding inside an
+    /// attempt retries: the `#minimal` description of reason `applicationExhaustion` stands in,
+    /// as for any minimal record.
+    pub fn exhaustion_description(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        minimal: MinimalFailure,
+    ) -> Result<Option<Oop>, VmError> {
+        if minimal.flags & failure_flags::OUT_OF_MEMORY == 0 {
+            return Ok(None);
+        }
+        let (Some(class), Some(encode)) = (
+            self.well_known_class(well_known_classes::RESOURCE_EXHAUSTED),
+            self.failure_encoder,
+        ) else {
+            return Ok(None);
+        };
+        let message = format!(
+            "process {} ran out of memory outside an allocation lease",
+            minimal.origin
+        );
+        let exception = match self.new_exception(heap, process, class, &message) {
+            Ok(exception) => exception,
+            Err(VmError::Allocation(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        // The description names the process that ran out, not this one.
+        let origin = (minimal.origin != 0).then_some(minimal.origin);
+        let description = match encode(self, heap, process, exception, origin) {
+            Ok(Some(description)) => description,
+            Ok(None) | Err(VmError::Allocation(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        heap.local_escape(description);
+        Ok(Some(description))
+    }
+
     /// Allocates a `future_object` handle (`Tag::RUNTIME`, `AllocationClass::Admission`) in the
     /// pending state, `KIND` `#task` when `kind_task`; `Oop::NULL` when the image has no
     /// `Future` class (hand-built test images).

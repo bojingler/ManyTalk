@@ -41,6 +41,14 @@ Each phase hands a heap to the next:
 Build-time initialisation therefore lives in the corpus, never in Rust, and never at run start:
 `run`, `test` and `serve` initialise nothing.
 
+**An application's build** (`build --project`, ADR-035 B.7). The boot sends `bootstrapExcept:`
+with the application's class names. Its walk of the hierarchy looks each class it visits up by the
+name it was defined under (`Behavior nameOf:`) in a dictionary of the application's classes and
+compares by identity, so the privileged process sends an application class nothing and the walk
+is linear in the classes (WS-K94; the size audit's F22). The load step after it installs each
+method from the host: `ImageView`'s lookups search the sorted symbol and globals tables in place,
+and the live compiler's classes take `ScaledDecimal` from the session's values (F23).
+
 **Phase 3's limits.** `manytalk build` keeps the Rust lowering of phase 1 to build the image (the
 administrator's decision D37, question 14: the fixpoint only, a self-hosted build deferred,
 ADR-009's phase 3 amended), and doits stay on the Rust compiler (question 13). Parcels (M10) will
@@ -234,7 +242,14 @@ D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A1
 
 - `classUpdate` regenerates the method for an added `local`, `dynamic` or `once` class variable.
 - `Heap::collect` keeps the longest pause, the live words and the roots of the last collection
-  for `collections`, and a lease record names its region in `RuntimeDiagnostics leases`.
+  for `collections`, and a lease record names its region in `RuntimeDiagnostics leases`. Since
+  WS-E11 `collectionStats` appends the collections by trigger and by pause bucket after its first
+  five elements (`mt_heap::SharedHeap::collection_counts`).
+- WS-E11's two diagnostics (the System view's group D): `transactionStats` (`RuntimeDiagnostics
+  transactions`) answers the session's transaction totals, every worker's `TxCounters` summed (the
+  retries and the aborts their parts' sums, so that a reading's sums hold), and `jitStats`
+  (`RuntimeDiagnostics jit`) the code region's counts as they stand with the exits by cause where
+  `MANYTALK_JIT_STATS` merges them, `nil` otherwise; both read-only records, counts only.
 - `localSpaceStats` (`RuntimeDiagnostics localSpace`; ADR-037, WS-Y3) answers the local space's
   counters in `mt_heap::LocalCounters::pairs`' order; WS-Y4 appended the System view's group B —
   the bounds in force, the words the route left global by reason, the slow collections, the

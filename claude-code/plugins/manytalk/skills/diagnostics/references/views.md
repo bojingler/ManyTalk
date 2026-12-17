@@ -30,6 +30,7 @@ entry.
 | `pool` | `default`, or `secondary` for work started on the secondary pool |
 | `inTransaction` | it runs a transaction (inside an attempt or at its retry point) |
 | `workers`, `workerParts` | workers active for it now: running it, its speculative attempts, its structured operations' members |
+| `localWords`, `localFreezes` | under `--low-latency` its young-space chunk words and freezes; null without it |
 
 `ledger` counts the admission ledger: live children and their capacity, transfer endpoints (ready,
 pending, abandoned), discarded units, regions, shared storages.
@@ -206,14 +207,18 @@ and those asleep. Numbers only, never which worker runs what.
 
 ## `collections`
 
-`{ count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited }`: the collections so far, the
-total and the longest pause in milliseconds, the words the last one left live, the root slots it
-visited.
+`{ count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited, byThreshold, byRequest, byIdle,
+bySave, byBackstop, byLocalSpaceFull, pausesBelow1Ms, pauses1To10Ms, pauses10To50Ms,
+pauses50To100Ms, pausesFrom100Ms }`: the collections so far, the total and the longest pause in
+milliseconds, the words the last one left live, the root slots it visited, and the collections by
+what asked for them — the heap's threshold, a request, the idle trigger, a save, the idle trigger's
+memory backstop, the young space's space 3 full under `--low-latency` — and by their pause, each set
+summing to `count`.
 
 ## `system`
 
 `{ wordBytes, options, heap, collections, compactions, copyThreads, ledger, actors,
-weakReferences, levelZero, tunables }`:
+weakReferences, levelZero, localSpace, triggers, pauses, idleTrigger, transactions, jit, tunables }`:
 
 - `options`: what the image runs with — `executor`, `workers`, `pools`, `secondaryPool`, `seed`,
   `levelZero`, `speculationWindow`, `ledgerCapacities`, `mailboxCapacity`, `ceilingWords` (the heap
@@ -225,4 +230,17 @@ weakReferences, levelZero, tunables }`:
   `switches`;
 - `actors`: `{ existing, reclaimed, capacity }`; `weakReferences`: `{ cleared, ephemeronsCleared,
   symbolsDropped, actorsCollected }`; `levelZero`: the `levelZero` view's record, null when
-  disabled; `tunables`: the two collector settings a browser's System view may change.
+  disabled;
+- `localSpace`: `{ on }` alone without `--low-latency`; with it `{ on, inForce, words, freezes,
+  collections, escapes, now, stops, topRows, checks }`, the young space's counters grouped (the
+  footprint bound's freezes, `freezes.footprint`, its fragmentation pressure);
+- `triggers`: `{ threshold, requested, idle, save, backstop, localSpaceFull }` and `pauses`:
+  `{ below1Ms, from1To10Ms, from10To50Ms, from50To100Ms, from100Ms, hiccups }` (`hiccups` those of
+  50 ms and more): the collections by what asked for them and by their pause;
+- `idleTrigger`: `RuntimeDiagnostics idleTrigger`'s record under its names;
+- `transactions`: `{ commits, retries, conflicts, waits, aborts, abortsByException,
+  abortsByCancellation, abortsByExhaustion }`, the session's totals;
+- `jit`: `{ setting, entries, compiled, compiledBytes, usedBytes, budgetBytes, limitBytes, flushes,
+  grows, full, exits }`, `exits` an array of `{ cause, count }` under `MANYTALK_JIT_STATS` and null
+  otherwise;
+- `tunables`: the two collector settings a browser's System view may change.

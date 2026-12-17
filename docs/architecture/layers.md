@@ -277,6 +277,14 @@ Inside a transaction's attempt, the scaled quantum runs as 8 sub-quanta of 1 024
   payback period instead of at every pass. Under the exit stress, and with the fixed size of the
   test knob `MANYTALK_JIT_CODE_BUDGET`, the region never grows; under the stress it is flushed at
   once.
+- **The JIT's reading** (ADR-036 as amended; WS-E11, the System view's group D). `RuntimeDiagnostics
+  jit` (primitive `jitStats`) reads what the region already keeps — the setting, the table's entries
+  and those with code with their bytes (`Region::census` counting every entry, which reads nothing
+  of the runtime and so needs no world stop), the bytes published against the size now and the
+  limit, the flushes, the growths, whether it is full — and counts nothing of its own. An exit is
+  counted in its worker's `Stats` only; the readings merge those per quantum only while
+  `MANYTALK_JIT_STATS` collects (`jit::peek_totals` reads the merge in place), so the exits by cause
+  are shown then and `nil` otherwise: a merge of its own would be a lock per quantum.
 
 ### The oracle and the gates
 

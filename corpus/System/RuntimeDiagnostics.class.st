@@ -212,7 +212,23 @@ deferred. lastPredictedMicros. lastMicros. longestPredictedMicros. longestMicros
 on, its collections and those a process waited for, the memory backstop's compactions and their
 waits, the quiet gaps it declined (not worthwhile, the predicted pause past the bound, an actor's
 turn pending), the decisions a timer put off, and the last and the longest idle collection's
-predicted pause and pause in microseconds. Counts only; collections counts its collections too."
+predicted pause and pause in microseconds. Counts only; collections counts its collections too.
+
+The pressure counters (slice WS-E11; the web tools' System view, groups A, C and D): collections
+goes on, its first five elements in their places, with the collections by what asked for them —
+byThreshold, byRequest, byIdle, bySave, byBackstop, byLocalSpaceFull: the heap rule's threshold, a
+request (collectGarbage and its siblings, the test runner's, GC stress), the idle trigger, an
+image's save, the idle trigger's memory backstop, and the process-local young space's refill
+refused with space 3 carved out to the allocation bound (only under manytalk --low-latency) — and
+by their pause — pausesBelow1Ms, pauses1To10Ms, pauses10To50Ms, pauses50To100Ms, pausesFrom100Ms;
+50 ms and more are the holds' hiccups —, both counted at each collection's end and each summing to
+count (ADR-032 E). transactions answers the session's totals of transactions { commits. retries.
+conflicts. waits. aborts. abortsByException. abortsByCancellation. abortsByExhaustion }, counted
+where an outer attempt ends (ADR-019 N as amended), and jit the JIT's reading { setting. entries.
+compiled. compiledBytes. usedBytes. budgetBytes. limitBytes. flushes. grows. full. exits }, the
+code region's counts as they stand and the exits from compiled code by cause only where
+MANYTALK_JIT_STATS merges them already (ADR-036 as amended). Like everything here, counts only,
+counted on slow paths, never per store, allocation, send or exit."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -599,7 +615,13 @@ RuntimeDiagnostics class >> collections [
 	collections so far, the wall-clock time of all of them and of the longest one in milliseconds
 	(Floats: a pause is a fraction of a millisecond), the words the survivors of the last one
 	occupy — the live heap it left — and the root slots it visited. gc_costs and the web tools'
-	diag.collections read the same numbers."
+	diag.collections read the same numbers. Since slice WS-E11 (ADR-032 E, E.10; the System view's
+	group C) the record goes on, the first five in their places, with the collections by what asked
+	for them { ... byThreshold. byRequest. byIdle. bySave. byBackstop. byLocalSpaceFull } — the heap
+	rule's threshold, a request, the idle trigger, a save, the idle trigger's memory backstop, the
+	young space's refill refused at the allocation bound under manytalk --low-latency — and by their
+	pause { ... pausesBelow1Ms. pauses1To10Ms. pauses10To50Ms. pauses50To100Ms. pausesFrom100Ms },
+	each set counted at every collection's end, each summing to count."
 	<primitive: #collectionStats>
 	self primitiveFailed
 ]
@@ -698,6 +720,40 @@ RuntimeDiagnostics class >> idleTrigger [
 	within the predicted pause put off; and the last idle collection's predicted pause and pause,
 	and the longest one's, in microseconds (Integers). All 0 with the trigger off. Counts only."
 	<primitive: #idleTriggerStats>
+	self primitiveFailed
+]
+
+{ #category : #transactions }
+RuntimeDiagnostics class >> transactions [
+	"The session's transaction totals, a read-only record { commits. retries. conflicts. waits.
+	aborts. abortsByException. abortsByCancellation. abortsByExhaustion } (ADR-019 N as amended by
+	slice WS-E11; §31: attempts and retries, conflict metadata): the transactions committed; the
+	attempts rolled back to their retry point, and of them those that waited for nothing beyond the
+	backoff — a conflict: a read that could not be made consistent, a failed commit, code changed —
+	and those that waited for a grant or a pending state to clear; the transactions aborted, and by
+	cause an exception that crossed the boundary, a cancellation (inside an attempt, or delivered at
+	its retry point) and a witness exhaustion; the retries and the aborts are their parts' sums.
+	Counted where an outer transaction's attempt ends, never per access; a family member's
+	re-execution is not a transaction's end (attempts lists those). Read inside a transaction, its
+	own attempt is in no count yet. Counts only, beside attempts' live ones."
+	<primitive: #transactionStats>
+	self primitiveFailed
+]
+
+{ #category : #compiler }
+RuntimeDiagnostics class >> jit [
+	"The JIT's reading, a read-only record { setting. entries. compiled. compiledBytes. usedBytes.
+	budgetBytes. limitBytes. flushes. grows. full. exits } (ADR-036 A.4, B.1 as amended by slice
+	WS-E11; §31): the session's setting, #off, #on or #stress (manytalk --jit); the code table's
+	entries now — a method in a mode each, compiled, refused or waiting —, those with code and that
+	code's bytes; the bytes the region published, its size now and the size it grows up to
+	(--jit-code-limit); its flushes and growths so far; whether it is full, waiting for its code to
+	pay back; and the exits from compiled code to the interpreter by cause, an Array of read-only
+	{ cause. count } (the cause a Symbol), only while MANYTALK_JIT_STATS merges the workers' counts —
+	nil otherwise: an exit is counted on its worker alone, and this reading adds no count to the exit
+	path. Without a code region (--jit off, the reference executor, a Level 0 form) every count 0.
+	Counts only, never an address or a method."
+	<primitive: #jitStats>
 	self primitiveFailed
 ]
 

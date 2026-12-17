@@ -1601,6 +1601,10 @@ pub struct Session {
     pub effects: BTreeMap<String, EffectCategory>,
     /// Whether the heap is post-boot (`image_flags::IMAGE_FLAG_BOOTED`).
     pub booted: bool,
+    /// The steps the run of the boot process took ([`boot`](Self::boot) or
+    /// [`boot_except`](Self::boot_except)): every step the executor ran until it settled, 0
+    /// before a boot. `manytalk build` reports it (slice WS-K94, the size audit's F22).
+    pub boot_steps: u64,
     /// The runtime options the session was created with.
     pub options: RuntimeOptions,
     /// The worker threads of parallel mode (empty in reference mode).
@@ -1767,6 +1771,7 @@ impl Session {
             settings,
             effects,
             booted,
+            boot_steps: 0,
             options: options.clone(),
             workers,
             net,
@@ -1922,6 +1927,15 @@ impl Session {
         self.run(pid, Some(STEP_BUDGET), None)
     }
 
+    /// [`run_bounded`](Self::run_bounded) answering the steps it ran too
+    /// (`Executor::run_until_counted`): the boot's count.
+    pub fn run_bounded_counted(&mut self, pid: Pid) -> (Outcome, u64) {
+        let (run, steps) = self
+            .executor()
+            .run_until_counted(pid, Some(STEP_BUDGET), None);
+        (run.into(), steps)
+    }
+
     /// Runs `pid` with the step budget counting its own steps only and no wall-clock limit
     /// (`manytalk run`; ADR-028 O.4 item 3, slice WS-K12): the quanta its worker runs for
     /// other work while it waits — the children of a `parallelCollect:`, a helped producer —
@@ -2034,7 +2048,9 @@ impl Session {
         let pid = self
             .admit(process)
             .map_err(|e| format!("cannot admit the boot process: {e}"))?;
-        match self.run_bounded(pid) {
+        let (outcome, steps) = self.run_bounded_counted(pid);
+        self.boot_steps = steps;
+        match outcome {
             Outcome::Step(Step::Done(_)) => {
                 self.booted = true;
                 Ok(())
@@ -2094,7 +2110,8 @@ impl Session {
         let pid = self
             .admit(process)
             .map_err(|e| format!("cannot admit the boot process: {e}"))?;
-        let outcome = self.run_bounded(pid);
+        let (outcome, steps) = self.run_bounded_counted(pid);
+        self.boot_steps = steps;
         self.settled("Smalltalk bootstrapExcept:", pid, outcome)?;
         self.booted = true;
         Ok(())

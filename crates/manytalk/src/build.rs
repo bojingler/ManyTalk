@@ -50,7 +50,7 @@
 //! loads half an image and a failed write leaves the old image in place ([`write_atomically`]).
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -76,6 +76,10 @@ pub struct BuildOutcome {
     pub booted: bool,
     /// Wall-clock time of the boot phase.
     pub boot_elapsed: Duration,
+    /// The steps the boot process's run took (`Session::boot_steps`), 0 without a boot: a count
+    /// of the boot's work that a machine's speed does not move, which grows with an application's
+    /// classes linearly (slice WS-K94, the size audit's F22).
+    pub boot_steps: u64,
     /// The boot process's transcript output, if any.
     pub boot_transcript: String,
     /// The selector the boot process ran: `bootstrap`, or `bootstrapExcept:` in an application's
@@ -118,14 +122,27 @@ pub fn build(
 
 /// The classes the packages `application` define, in the packages' load order (`plan.packages`)
 /// and each package's classes in the plan's hierarchy order, superclass first.
+///
+/// The plan's classes are grouped by package in one pass (slice WS-K94, reading the boot's path
+/// for the size audit's F22): a pass over every class for each package was O(P × C), quadratic
+/// in an application that grows by packages.
 fn application_classes<'p>(
     plan: &'p BootPlan,
     application: &BTreeSet<&str>,
 ) -> Vec<&'p PlannedClass> {
+    let mut by_package: BTreeMap<&str, Vec<&'p PlannedClass>> = BTreeMap::new();
+    for class in &plan.classes {
+        if application.contains(class.package.as_str()) {
+            by_package
+                .entry(class.package.as_str())
+                .or_default()
+                .push(class);
+        }
+    }
     plan.packages
         .iter()
-        .filter(|package| application.contains(package.as_str()))
-        .flat_map(|package| plan.classes.iter().filter(move |c| &c.package == package))
+        .filter_map(|package| by_package.remove(package.as_str()))
+        .flatten()
         .collect()
 }
 
@@ -202,6 +219,7 @@ pub fn build_application(
         session.drain()?;
     }
     let boot_elapsed = boot_started.elapsed();
+    let boot_steps = session.boot_steps;
     let boot_output = session.reports.transcript.borrow().len();
     if !deferred.is_empty() || !classes.is_empty() {
         // ADR-035 K.2 (slice WS-MV1, the review's M1): the load step is the one extent in which
@@ -293,6 +311,7 @@ pub fn build_application(
         },
         booted: boot,
         boot_elapsed,
+        boot_steps,
         boot_transcript,
         boot_selector,
         load,

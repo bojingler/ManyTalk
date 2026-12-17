@@ -2231,6 +2231,61 @@ fn an_unhandled_callback_error_reaches_the_transcript_not_standard_error() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
+/// ADR-011 A.1's report under `manytalk serve` (slice WS-K96): the fatal error of a Task an
+/// evaluation started — here out of memory under a 64 MiB ceiling — goes where the session's other
+/// process errors go, to the `Transcript` service, so a subscribed tab receives it as
+/// `transcript.output`, and not to standard error; the evaluation learns the Task failed.
+#[test]
+fn a_task_s_fatal_error_reaches_the_transcript_not_standard_error() {
+    let Some(image) = kernel("fatal") else {
+        return;
+    };
+    let server = Server::start(&image, &["--heap-limit", "64M"]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut socket = upgrade(port, &token);
+    send_text(
+        &mut socket,
+        r#"{"id": 1, "op": "transcript.subscribe", "args": {}}"#,
+    );
+    assert!(read_text(&mut socket).contains("\"result\":true"));
+    send_text(
+        &mut socket,
+        r#"{"id": 2, "op": "eval.evaluate", "args": {"source": "| t | t := Task execute: [ (Array new: 8000000) size ]. t awaitOutcome. t observation state"}}"#,
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let (mut reply, mut report) = (None, None);
+    while reply.is_none() || report.is_none() {
+        let frame = read_text_by(&mut socket, deadline).unwrap_or_else(|| {
+            panic!("within 20 s: the reply {reply:?}, the fatal error's report {report:?}")
+        });
+        if frame.contains("\"id\":2") {
+            reply = Some(frame);
+        } else if frame.contains("fatal interpreter error") {
+            report = Some(frame);
+        }
+    }
+    let reply = reply.unwrap();
+    assert!(reply.contains("\"printString\":\"#failed\""), "{reply}");
+    let report = report.unwrap();
+    assert!(
+        report.contains("\"event\":\"transcript.output\""),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            "(a Task): allocation failed: out of memory: 8000002 words requested, semispace capacity "
+        ),
+        "{report}"
+    );
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(
+        !err.contains("fatal interpreter error"),
+        "the report reached standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
 /// Copies the directory tree `from` into `to`.
 fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();

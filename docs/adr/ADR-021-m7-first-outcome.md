@@ -9510,3 +9510,23 @@ own, between "The heap now" and the count-up; the Processes view's table gains L
 Local freezes (`RuntimeDiagnostics processes`' `localWords`, `localFreezes`). The rule of every
 counter holds: counts only (§31), counted on slow paths, nothing without the switch.
 `ToolSessionTest >> testAnswersTheLocalSpaceInTheSystemDiagnostics` reads both forms.
+
+## Amendment (slice WS-E11: the System view's pressure counters, 2026-12-17)
+
+D.7's diagnostics and E.1's counters gain the counters' plan's groups A, C and D (the
+administrator's words of 2026-12-15: "Please schedule System Page additions as you deem logical";
+group B came with WS-Y4). E.1's `RuntimeDiagnostics collections` goes on, its five elements in their
+places, with the collections by what asked for them and by their pause (ADR-032 E's amendment), so
+that `diag.collections` and `gc_costs` read them too. `diag.system` answers `triggers` and `pauses`
+(`ToolSession >> triggersOver:`, `pausesOver:`), `idleTrigger` (ADR-032 E.10's counts, kept since
+WS-K92 and shown now), `transactions` (ADR-019 N's amendment) and `jit` (ADR-036's amendment;
+`jitDiagnostics`), each read generically; the System view shows them in four sections of their own —
+"Collections by trigger and pause" and "The idle trigger" after "The heap now", "Transactions over
+the session" and "The JIT" after the count-up —, and the Processes view's Collections labels the
+new counters. The rule of every counter holds: counts only (§31); counted where a collection or a
+transaction's attempt ends — the JIT's reading reads what its region keeps and counts nothing of its
+own —, never per store, allocation, send or exit; a reading that would need a count on a hot path —
+the JIT's exits — is shown only where it is already merged
+(`MANYTALK_JIT_STATS`). `ToolSessionTest >> testAnswersThePressureCountersInTheSystemDiagnostics`
+reads the groups, the collections' and the reply's keys their new names; `InspectorPrimitivesTest`
+the three records.

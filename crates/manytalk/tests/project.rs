@@ -12,8 +12,9 @@
 //! selectors announce in the running image (ADR-035 K.9, slice WS-MV1), the binary Cargo built
 //! finding the checkout's corpus with no `--kernel` (B.2's note, slice WS-CC3), `run --project`
 //! processes started together with build directories of their own and without the step limit
-//! (ADR-T01 F row H12, the branch's decision T28), and the usage rules of `--project`, `--kernel`
-//! and `--build-dir`. The
+//! (ADR-T01 F row H12, the branch's decision T28), the usage rules of `--project`, `--kernel`
+//! and `--build-dir`, and generated applications at size: 4 000 classes built and the boot's
+//! steps a class bounded (the size audit's F22 and F23, slice WS-K94). The
 //! browser's write-back under `serve --project` is `serve.rs`'s. Standard library only (ADR-007).
 
 mod common;
@@ -706,4 +707,121 @@ fn the_project_options_and_their_usage_errors() {
     assert_eq!(output.status.code(), Some(1));
     assert!(text(&output.stderr).contains("project.st is missing"));
     let _ = std::fs::remove_dir_all(&empty);
+}
+
+/// Writes a generated application into `project`: `classes` classes `SizeEdge<i>` directly under
+/// `IdentityObject` — the boot's walk visits each —, spread over `packages` packages
+/// `SizeEdge-<p>`, each class with an instance method and a class-side method of selectors of
+/// their own, so that the load step checks and installs two methods a class.
+fn generated_application(project: &Path, classes: usize, packages: usize) {
+    let mut files = vec![(
+        "project.st".to_string(),
+        "Project { #name : 'SizeEdge', #sources : 'src' }\n".to_string(),
+    )];
+    for p in 0..packages {
+        files.push((
+            format!("src/SizeEdge-{p}/package.st"),
+            format!(
+                "\"A generated package.\"\nPackage {{ #name : #'SizeEdge-{p}', #requires : [ #'Kernel-Objects' ] }}\n"
+            ),
+        ));
+    }
+    for i in 0..classes {
+        let p = i % packages;
+        files.push((
+            format!("src/SizeEdge-{p}/SizeEdge{i}.class.st"),
+            format!(
+                "\"A generated class.\"\nClass {{\n\t#name : #SizeEdge{i},\n\t#superclass : #IdentityObject,\n\t#category : 'SizeEdge-{p}'\n}}\n\n{{ #category : #accessing }}\nSizeEdge{i} >> edge{i} [\n\t^ {i}\n]\n\n{{ #category : #'instance creation' }}\nSizeEdge{i} class >> newEdge{i} [\n\t^ self new\n]\n"
+            ),
+        ));
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, contents)| (path.as_str(), contents.as_str()))
+        .collect();
+    write(project, &files);
+}
+
+/// `build --project` of a generated application of `classes` classes in `packages` packages:
+/// the build's standard output, and the boot's steps read from its line `boot: Smalltalk
+/// bootstrapExcept: done in … s, N steps`.
+fn build_generated(name: &str, kernel: &Path, classes: usize, packages: usize) -> (String, u64) {
+    let project = scratch(name);
+    generated_application(&project, classes, packages);
+    let built = run(&[
+        "build",
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ]);
+    let out = text(&built.stdout);
+    assert!(
+        built.status.success(),
+        "{classes} classes: {out}{}",
+        text(&built.stderr)
+    );
+    let steps = out
+        .lines()
+        .find_map(|line| line.strip_prefix("boot: Smalltalk bootstrapExcept: done in "))
+        .and_then(|rest| rest.split(", ").nth(1))
+        .and_then(|steps| steps.strip_suffix(" steps"))
+        .and_then(|steps| steps.parse().ok())
+        .unwrap_or_else(|| panic!("no boot steps in: {out}"));
+    let _ = std::fs::remove_dir_all(&project);
+    (out, steps)
+}
+
+/// The size audit's F22 and F23 (slice WS-K94), the failing case: an application of 4 000
+/// classes (8 000 methods, in 8 packages) builds. The boot's walk tested each class it visited
+/// against every application class, O((K + A) × A), and `bootstrapExcept:` exhausted the step
+/// budget at 4 000 classes; the load step looked each method's selector up by a copy and scan of
+/// the whole symbol table, O(M × S).
+#[test]
+fn an_application_of_4000_classes_builds() {
+    let Some(kernel) = kernel() else { return };
+    let (out, steps) = build_generated("edge4000", &kernel, 4_000, 8);
+    assert!(
+        out.contains("load: 8000 methods of the application installed after the boot (8000 checked absent before)")
+            && out.contains("of 4000 classes"),
+        "{out}"
+    );
+    assert!(steps > 0, "{out}");
+}
+
+/// The size audit's F22 (slice WS-K94), counted: the boot's steps grow with an application's
+/// classes linearly, a bounded number of steps a class whatever the kernel's and the
+/// application's sizes. Three applications of A, 2A and 4A classes: the steps the second A
+/// classes add and those the next 2A add, a class each, are under `PER_CLASS` and within a
+/// quarter of each other: about 305 and 318 today. The walk that scanned the application's
+/// classes at every class it visited added some 20 steps a class for each kernel and application
+/// class: 30 484 and 41 359 a class with today's kernel, the test failing at both bounds.
+#[test]
+fn the_boots_steps_grow_linearly_with_the_applications_classes() {
+    /// The most steps the boot may spend on one application class: its lookup by name, its
+    /// entry in the walk's dictionary and its visit (about 310 today).
+    const PER_CLASS: u64 = 1_000;
+    let Some(kernel) = kernel() else { return };
+    let a = 250;
+    let (_, first) = build_generated("edge-a", &kernel, a, 2);
+    let (_, second) = build_generated("edge-2a", &kernel, 2 * a, 2);
+    let (_, third) = build_generated("edge-4a", &kernel, 4 * a, 2);
+    let per_class = |from: u64, to: u64, classes: usize| {
+        assert!(to > from, "{from} → {to} steps");
+        (to - from) / classes as u64
+    };
+    let (low, high) = (per_class(first, second, a), per_class(second, third, 2 * a));
+    println!(
+        "boot steps: {first} at {a} classes, {second} at {}, {third} at {}; {low} and {high} a class",
+        2 * a,
+        4 * a
+    );
+    assert!(
+        low <= PER_CLASS && high <= PER_CLASS,
+        "{low} and {high} steps a class, at most {PER_CLASS}"
+    );
+    assert!(
+        high * 4 <= low * 5 && low * 4 <= high * 5,
+        "{low} and {high} steps a class: the cost of a class grew with the application"
+    );
 }

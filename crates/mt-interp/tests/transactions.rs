@@ -1973,6 +1973,17 @@ fn an_outer_witness_exhaustion_delivers_the_reservation_armed_at_its_delivery() 
     );
     assert!(process.attempt.is_none(), "aborted");
     assert!(process.reserved_failure.is_null(), "the reservation spent");
+    // Slice WS-E11: the session's totals count one abort by a witness exhaustion, no retry.
+    let totals = s.interp.world.tx_counters().snapshot();
+    let field = |name: &str| {
+        mt_interp::transactions::TxCounters::FIELDS
+            .iter()
+            .position(|f| *f == name)
+            .unwrap()
+    };
+    assert_eq!(totals[field("abortsByExhaustion")], 1);
+    assert_eq!(totals[field("aborts")], 1);
+    assert_eq!(totals[field("retries")], 0);
     let pid = s.admit_process(process);
     let answer = match s.run(pid) {
         Run::Done(answer) => answer,

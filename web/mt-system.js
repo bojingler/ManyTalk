@@ -15,12 +15,27 @@
 //                      localSpace: { on } without --low-latency, else { on, inForce, words,
 //                                  freezes, collections, escapes, now, stops, topRows,
 //                                  checks } (slice WS-Y4; ToolSession localSpaceDiagnostics),
+//                      triggers: { threshold, requested, idle, save, backstop, localSpaceFull },
+//                      pauses: { below1Ms, from1To10Ms, from10To50Ms, from50To100Ms, from100Ms,
+//                                hiccups } (slice WS-E11, group C; ToolSession triggersOver:,
+//                                pausesOver:),
+//                      idleTrigger: { on, collections, waits, backstops, backstopWaits,
+//                                     unworthy, unfit, pendingTurns, deferred,
+//                                     lastPredictedMicros, lastMicros, longestPredictedMicros,
+//                                     longestMicros } (group A),
+//                      transactions: { commits, retries, conflicts, waits, aborts,
+//                                      abortsByException, abortsByCancellation,
+//                                      abortsByExhaustion } (group D),
+//                      jit: { setting, entries, compiled, compiledBytes, usedBytes, budgetBytes,
+//                             limitBytes, flushes, grows, full, exits: [{ cause, count }] or
+//                             null } (group D; ToolSession jitDiagnostics),
 //                      tunables: [{ name, value, kind, min, max, choices, settable, reason,
 //                                   option }] }
 //                                         one reply, built from RuntimeDiagnostics workers,
 //                                         seed, levelZeroMode, speculationWindow, ledgerCounts,
 //                                         actorCounts, heap, collections, compactions,
-//                                         copyThreads, weakReferences and levelZero
+//                                         copyThreads, weakReferences, levelZero, localSpace,
+//                                         idleTrigger, transactions and jit
 //   system.collectGarbage { compacting } → { compacting, compacted, collections, pauseMillis,
 //                                            before, after } — before and after { liveWords,
 //                                            carvedWords, touchedWords, thresholdWords,
@@ -33,24 +48,33 @@
 //                                  from the next collection, never inside one; refused { reason,
 //                                  text } where the runtime refuses it (ADR-032 B, D.4 and ADR-034
 //                                  B.1 as amended by slice WS-E10.2)
-// Six sections, each under the diagnostics badge: Options in effect (the session's runtime
-// options, docs/cli.md: the executor and its workers, the secondary pool, the seed, Level 0's
-// mode, the speculation window, the ledger's capacities, the mailbox capacity, the heap's ceiling
-// or fixed size, the copy threads in force with the start's knee, V₀, the placement and
-// --gc-compact's setting in force), The heap now (live words, threshold, carved and touched words,
-// the side tables, the collections with their last, longest and total pause and the share of the
-// session's wall time in pauses, the compactions and auto's switches), The process-local young
-// space (slice WS-Y4, ADR-037 under --low-latency: what is in force, the words allocated locally
-// and those the route left global by reason with the local share, the freezes by cause — the
-// footprint bound's first, the fragmentation pressure of the administrator's decision D193 (6) —,
-// the local collections, the escapes, the space now, the global stops' take, the Freeze rows that
-// froze the most and the checks; a line saying it is not engaged without the switch), The copy
-// threads' count-up
-// (RuntimeDiagnostics copyThreads with its steps), Counts (the admission ledger, the actors, the
-// weak references and, under a Level 0 form, Level 0's counts) and Tunables (one row a parameter:
-// its value in force, its allowed range, a new value and Apply). Words are shown with MiB beside
-// them, times in ms, the share in per cent. Every record is read generically: a key a later runtime
-// adds is listed under its own name.
+// Ten sections, each under the diagnostics badge: Options in effect (the session's runtime options,
+// docs/cli.md: the executor and its workers, the secondary pool, the seed, Level 0's mode, the
+// speculation window, the ledger's capacities, the mailbox capacity, the heap's ceiling or fixed
+// size, the copy threads in force with the start's knee, V₀, the placement and --gc-compact's
+// setting in force), The heap now (live words, threshold, carved and touched words, the side
+// tables, the collections with their last, longest and total pause and the share of the session's
+// wall time in pauses, the compactions and auto's switches), Collections by trigger and pause
+// (slice WS-E11, the counters' plan's group C: the collections by what asked for them — the heap
+// rule's threshold, a request, the idle trigger, a save, its memory backstop, the young space's
+// full space 3 — and by their pause in five buckets, with the hiccups of 50 ms and more), The idle
+// trigger (group A: its collections and those a process waited for, the backstop's, the gaps it
+// declined by reason, the decisions a timer put off, the last and the longest predicted pause
+// against the actual one), The process-local young space (slice WS-Y4, ADR-037 under --low-latency:
+// what is in force, the words allocated locally and those the route left global by reason with the
+// local share, the freezes by cause — the footprint bound's first, the fragmentation pressure of
+// the administrator's decision D193 (6) —, the local collections, the escapes, the space now, the
+// global stops' take, the Freeze rows that froze the most and the checks; a line saying it is not
+// engaged without the switch), The copy threads' count-up (RuntimeDiagnostics copyThreads with its
+// steps), Transactions over the session (group D: the commits, the retries — conflicts and waits —,
+// the aborts by cause, beside the Processes view's live attempts), The JIT (group D: the setting,
+// the code table's entries and those compiled, the code's bytes against the region's size and
+// --jit-code-limit, flushes and growths, and the exits to the interpreter by cause where
+// MANYTALK_JIT_STATS merges them), Counts (the admission ledger, the actors, the weak references
+// and, under a Level 0 form, Level 0's counts) and Tunables (one row a parameter: its value in
+// force, its allowed range, a new value and Apply). Words are shown with MiB beside them, times in
+// ms, the share in per cent. Every record is read generically: a key a later runtime adds is listed
+// under its own name.
 // Collect garbage and Collect garbage, compacting run one collection each and show the pause it
 // took and the heap before and after; under --gc-compact never the compacting one is disabled (a
 // requested compaction copies there, ADR-034 B.4).
@@ -69,8 +93,12 @@ const MIB = 1024 * 1024;
 export const SECTIONS = [
   ['options', 'Options in effect'],
   ['heap', 'The heap now'],
+  ['collector', 'Collections by trigger and pause'],
+  ['idleTrigger', 'The idle trigger'],
   ['localSpace', 'The process-local young space'],
   ['copyThreads', 'The copy threads\' count-up'],
+  ['transactions', 'Transactions over the session'],
+  ['jit', 'The JIT'],
   ['counts', 'Counts'],
   ['tunables', 'Tunables'],
 ];
@@ -125,6 +153,19 @@ export function formatMillis(millis) {
     return formatGeneric(millis);
   }
   return `${millis.toFixed(3)} ms`;
+}
+
+/** Bytes with MiB beside them: "1,048,576 bytes (1.00 MiB)"; a dash for null. */
+export function formatBytes(bytes) {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes)) {
+    return formatGeneric(bytes);
+  }
+  return `${formatNumber(bytes)} bytes (${(bytes / MIB).toFixed(2)} MiB)`;
+}
+
+/** Microseconds as milliseconds with three decimals: "1.234 ms"; a dash for null. */
+export function formatMicros(micros) {
+  return typeof micros === 'number' && Number.isFinite(micros) ? formatMillis(micros / 1000) : formatGeneric(micros);
 }
 
 /** A share (0 to 1) in per cent with two decimals: "0.42 %"; a dash for null. */
@@ -322,6 +363,80 @@ function topRowsOf(rows) {
     label: formatGeneric(row && row.row),
     text: `${formatGeneric(row && row.freezes)} freezes`,
     value: row && row.freezes,
+  }));
+}
+
+// The pressure counters (slice WS-E11; ToolSession triggersOver:, pausesOver:, idleTrigger,
+// transactions, jitDiagnostics).
+const TRIGGER_ROWS = [
+  ['threshold', 'The heap rule\'s threshold (an allocation found the space full)', (v) => formatGeneric(v)],
+  ['requested', 'Requested (collectGarbage, the test runner, GC stress)', (v) => formatGeneric(v)],
+  ['idle', 'The idle trigger (a quiet image)', (v) => formatGeneric(v)],
+  ['save', 'An image\'s save', (v) => formatGeneric(v)],
+  ['backstop', 'The idle trigger\'s memory backstop', (v) => formatGeneric(v)],
+  ['localSpaceFull', 'The young space\'s space 3 full (--low-latency)', (v) => formatGeneric(v)],
+];
+const PAUSE_ROWS = [
+  ['below1Ms', 'Below 1 ms', (v) => formatGeneric(v)],
+  ['from1To10Ms', '1 to 10 ms', (v) => formatGeneric(v)],
+  ['from10To50Ms', '10 to 50 ms', (v) => formatGeneric(v)],
+  ['from50To100Ms', '50 to 100 ms', (v) => formatGeneric(v)],
+  ['from100Ms', '100 ms and more', (v) => formatGeneric(v)],
+  ['hiccups', 'Hiccups (50 ms and more)', (v) => formatGeneric(v)],
+];
+const IDLE_ROWS = [
+  ['on', 'On (--gc-idle)', (v) => formatGeneric(v)],
+  ['collections', 'Idle collections', (v) => formatGeneric(v)],
+  ['waits', 'Of them, a process waited for', (v) => formatGeneric(v)],
+  ['backstops', 'The memory backstop\'s compactions', (v) => formatGeneric(v)],
+  ['backstopWaits', 'Of them, a process waited for', (v) => formatGeneric(v)],
+  ['unworthy', 'Gaps declined: not worthwhile', (v) => formatGeneric(v)],
+  ['unfit', 'Gaps declined: the predicted pause past the bound', (v) => formatGeneric(v)],
+  ['pendingTurns', 'Gaps declined: an actor\'s turn pending', (v) => formatGeneric(v)],
+  ['deferred', 'Decisions a timer put off', (v) => formatGeneric(v)],
+  ['lastPredictedMicros', 'Last idle pause, predicted', (v) => formatMicros(v)],
+  ['lastMicros', 'Last idle pause, actual', (v) => formatMicros(v)],
+  ['longestPredictedMicros', 'Longest idle pause, predicted', (v) => formatMicros(v)],
+  ['longestMicros', 'Longest idle pause, actual', (v) => formatMicros(v)],
+];
+const TRANSACTION_ROWS = [
+  ['commits', 'Committed', (v) => formatGeneric(v)],
+  ['retries', 'Retried', (v) => formatGeneric(v)],
+  ['conflicts', 'Of them, a conflict (no wait)', (v) => formatGeneric(v)],
+  ['waits', 'Of them, waiting for a grant or a pending state', (v) => formatGeneric(v)],
+  ['aborts', 'Aborted', (v) => formatGeneric(v)],
+  ['abortsByException', 'By an exception that crossed', (v) => formatGeneric(v)],
+  ['abortsByCancellation', 'By a cancellation', (v) => formatGeneric(v)],
+  ['abortsByExhaustion', 'By a witness exhaustion', (v) => formatGeneric(v)],
+];
+const JIT_ROWS = [
+  ['setting', 'Setting (--jit)', (v) => formatGeneric(v)],
+  ['entries', 'Code table entries (a method in a mode each)', (v) => formatGeneric(v)],
+  ['compiled', 'Of them, with code', (v) => formatGeneric(v)],
+  ['compiledBytes', 'Their code', (v) => formatBytes(v)],
+  ['usedBytes', 'Code published in the region', (v) => formatBytes(v)],
+  ['budgetBytes', 'The region\'s size now', (v) => formatBytes(v)],
+  ['limitBytes', 'Its limit (--jit-code-limit)', (v) => formatBytes(v)],
+  ['flushes', 'Flushes', (v) => formatGeneric(v)],
+  ['grows', 'Growths', (v) => formatGeneric(v)],
+  ['full', 'Full (waiting for its payback)', (v) => formatGeneric(v)],
+];
+
+/** The JIT's exits by cause as rows of a list, or one row saying where they are counted. */
+function exitsOf(exits) {
+  if (!Array.isArray(exits)) {
+    return [{
+      key: 'exits',
+      label: 'Exits by cause',
+      text: 'counted on each worker alone; shown while MANYTALK_JIT_STATS merges them',
+      value: null,
+    }];
+  }
+  return exits.map((exit, k) => ({
+    key: `exit${k + 1}`,
+    label: formatGeneric(exit && exit.cause),
+    text: formatGeneric(exit && exit.count),
+    value: exit && exit.count,
   }));
 }
 
@@ -607,6 +722,12 @@ class MtSystem extends HTMLElement {
     const wordBytes = this.#wordBytes();
     this.#fill('options', rowsOf(data.options, OPTION_ROWS, wordBytes));
     this.#fill('heap', rowsOf(data.heap, HEAP_ROWS, wordBytes));
+    this.#fill('triggers', rowsOf(data.triggers, TRIGGER_ROWS, wordBytes));
+    this.#fill('pauses', rowsOf(data.pauses, PAUSE_ROWS, wordBytes));
+    this.#fill('idleTrigger', rowsOf(data.idleTrigger, IDLE_ROWS, wordBytes));
+    this.#fill('transactions', rowsOf(data.transactions, TRANSACTION_ROWS, wordBytes));
+    this.#fill('jit', rowsOf(data.jit, JIT_ROWS, wordBytes, ['exits']));
+    this.#fill('jitExits', data.jit && typeof data.jit === 'object' ? exitsOf(data.jit.exits) : []);
     this.#renderLocalSpace(data.localSpace, wordBytes);
     this.#fill('copyThreads', rowsOf(data.copyThreads, COPY_ROWS, wordBytes, ['steps']));
     this.#renderSteps(data.copyThreads && Array.isArray(data.copyThreads.steps) ? data.copyThreads.steps : [], wordBytes);
@@ -619,7 +740,8 @@ class MtSystem extends HTMLElement {
     this.#renderTunables(Array.isArray(data.tunables) ? data.tunables : []);
     // Sections a later runtime adds to the answer: listed generically under Counts.
     const known = new Set(['wordBytes', 'options', 'heap', 'collections', 'compactions', 'copyThreads', 'ledger',
-      'actors', 'weakReferences', 'levelZero', 'tunables', 'localSpace']);
+      'actors', 'weakReferences', 'levelZero', 'tunables', 'localSpace', 'triggers', 'pauses', 'idleTrigger',
+      'transactions', 'jit']);
     const extra = Object.entries(data).filter(([key]) => !known.has(key))
       .map(([key, value]) => ({ key, label: key, text: formatGeneric(value), value }));
     this.#fill('other', extra);
@@ -950,6 +1072,22 @@ class MtSystem extends HTMLElement {
       'Diagnostics (§29.1, §31): the live words the last collection left, the threshold (the live words and the budget the heap rule placed above them), the words carved and the pages touched or planned as the heap\'s marks hold them, the collections with their pauses and the share of the session\'s wall time spent in them, the compactions and auto\'s switches (ADR-032 E, ADR-034 B). Counts only, never an address.');
     heap.append(this.#list('heap'));
 
+    const collector = this.#section('collector', 'Collections by trigger and pause',
+      'diag.system (RuntimeDiagnostics collections)',
+      'Diagnostics (ADR-032 E, E.10, §29.1, §31): every global collection counted once by what asked for it and once by its pause, at its end — the heap rule\'s threshold, a request, the idle trigger, an image\'s save, the idle trigger\'s memory backstop and, under --low-latency, the young space\'s space 3 full; the pauses in five buckets, 50 ms and more the hiccups. Each column sums to the collections. Counts only.');
+    const collectorParts = document.createElement('div');
+    collectorParts.className = 'mt-system-parts';
+    collectorParts.append(
+      this.#part('By trigger', this.#list('triggers')),
+      this.#part('By pause', this.#list('pauses')),
+    );
+    collector.append(collectorParts);
+
+    const idle = this.#section('idleTrigger', 'The idle trigger',
+      'diag.system (RuntimeDiagnostics idleTrigger)',
+      'Diagnostics (ADR-032 E.10, §31): the collections a quiet image ran (on by default under serve and mcp) and those a process waited for, the memory backstop\'s compactions, the quiet gaps it declined by reason, the decisions a timer put off, and the last and the longest idle collection\'s predicted pause against the actual one. Counts only.');
+    idle.append(this.#list('idleTrigger'));
+
     const local = this.#section('localSpace', 'The process-local young space',
       'diag.system (RuntimeDiagnostics localSpace)',
       'Diagnostics (ADR-037, §29.1, §31): under --low-latency what is in force, the share of the words allocated locally and those the route left global by reason, the freezes by cause — the footprint bound\'s first, the fragmentation pressure (the administrator\'s decision D193 (6)) —, the local collections, the escapes, the space now, what the global stops took, the Freeze rows that froze the most (B.2\'s audit\'s next candidates) and the checks. Counts only, never an object or an address.');
@@ -996,6 +1134,22 @@ class MtSystem extends HTMLElement {
     stepsHeading.textContent = 'Steps: the copy beyond the caches at each count';
     copy.append(this.#list('copyThreads'), stepsHeading, stepsTable);
 
+    const transactions = this.#section('transactions', 'Transactions over the session',
+      'diag.system (RuntimeDiagnostics transactions)',
+      'Diagnostics (ADR-019 N, §31: attempts and retries, conflict metadata): the session\'s transactions committed, retried — a conflict, or a wait for a grant or a pending state — and aborted by cause, counted where an attempt ends; the Processes view lists the live attempts. Counts only.');
+    transactions.append(this.#list('transactions'));
+
+    const jit = this.#section('jit', 'The JIT',
+      'diag.system (RuntimeDiagnostics jit)',
+      'Diagnostics (ADR-036, §31): the JIT\'s setting, the code table\'s entries and those compiled, the code\'s bytes against the region\'s size and its limit, the flushes and growths, and the exits from compiled code to the interpreter by cause — counted on each worker, shown only while MANYTALK_JIT_STATS merges them. Counts only, never a method or an address.');
+    const jitParts = document.createElement('div');
+    jitParts.className = 'mt-system-parts';
+    jitParts.append(
+      this.#part('The code region', this.#list('jit')),
+      this.#part('Exits to the interpreter by cause', this.#list('jitExits')),
+    );
+    jit.append(jitParts);
+
     const counts = this.#section('counts', 'Counts',
       'diag.system (RuntimeDiagnostics ledgerCounts, actorCounts, weakReferences, levelZero)',
       'Diagnostics (§31, §31.1, §21.6): the admission ledger\'s counts with their capacities, the actors that exist, were reclaimed and may exist, the weak references the collections cleared and, under a Level 0 form, Level 0\'s counts — implementation observations outside the refinement guarantee.');
@@ -1034,7 +1188,7 @@ class MtSystem extends HTMLElement {
     tunablesTable.append(tunablesHead, this.#tunableRows);
     tunables.append(tunablesTable);
 
-    body.append(options, heap, local, copy, counts, tunables);
+    body.append(options, heap, collector, idle, local, copy, transactions, jit, counts, tunables);
 
     this.#status = document.createElement('div');
     this.#status.className = 'mt-processes-status';

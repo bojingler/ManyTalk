@@ -112,6 +112,23 @@ pub fn collect_stats(on: bool) {
     COLLECT.store(on, Ordering::Relaxed);
 }
 
+/// The counts merged so far, left in place, while collecting is on ([`collect_stats`],
+/// `MANYTALK_JIT_STATS`), else `None` (slice WS-E11): `RuntimeDiagnostics jit`'s exits by cause,
+/// read where they are already merged — once a quantum, never by a count of its own on the exit
+/// path. The quanta under way have not merged theirs yet.
+pub fn peek_totals() -> Option<Stats> {
+    if !COLLECT.load(Ordering::Relaxed) {
+        return None;
+    }
+    Some(
+        TOTALS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .unwrap_or_default(),
+    )
+}
+
 /// The counts merged since collecting was turned on, and empties them.
 pub fn take_totals() -> Stats {
     TOTALS

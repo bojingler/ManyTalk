@@ -408,6 +408,13 @@ option reaches `HeapConfig`.
   code** — a primitive outside a lease, or a bytecode's own allocation such as a block closure —:
   the fatal `VmError::Allocation(OutOfMemory)`, exit status 1 with the existing message, never a
   panic. A run's failure does not change meaning because a limit was given.
+  *Amended 2026-12-17 (the administrator's decision of 2026-12-17, D199; slice WS-K96; ADR-011
+  C.3):* three cases. In plain code the fatal error ends the main process — the host's, the
+  command's —, as before; **in any other process** — a Task, a `future`, a scope's fork, an
+  invocation, an actor's turn — it ends that process, reported on the session's reporter, and its
+  creator meets `ResourceExhausted` where it observes it (a typed description made at the first
+  observation): the class a lease's refusal signals, though under a lease the allocating process
+  meets it first and may handle it itself.
 - **The threshold rule.** Under the option every branch of the rule leaves the threshold at the
   limit, since `target.min(limit).max(capacity)` is the limit: `busy` and the worker count have no
   effect, so a cell is held at a chosen heap and worker count. Without it the rule runs as today.

@@ -9,6 +9,26 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **The System view's pressure counters** (slice WS-E11; the counters' plan's groups A, C and D,
+  the administrator's words of 2026-12-15; ADR-021, ADR-032 E, ADR-019 N and ADR-036 as amended).
+  Four sections, every number a count of what happened, counted where a collection or a
+  transaction's attempt ends — the JIT's reading counts nothing of its own — and never per store,
+  allocation, send or exit:
+  *Collections by trigger and pause* — every global collection by what asked for it (the heap
+  rule's threshold, a request, the idle trigger, a save, the idle trigger's memory backstop, and
+  under `--low-latency` the young space's space 3 full) and by its pause (below 1 ms, 1 to 10, 10
+  to 50, 50 to 100, 100 ms and more, the hiccups of 50 ms and more), each summing to the
+  collections; *The idle trigger* — its collections, the gaps it declined by reason, the last and
+  the longest predicted pause against the actual one (counted since WS-K92, shown now);
+  *Transactions over the session* — the commits, the retries (conflicts and waits apart) and the
+  aborts by cause, beside the Processes view's live attempts; *The JIT* — the setting, the code
+  table's entries and those compiled, the code's bytes against the region's size and
+  `--jit-code-limit`, the flushes and growths, and the exits to the interpreter by cause where
+  `MANYTALK_JIT_STATS` merges them. `RuntimeDiagnostics collections` gains eleven elements after
+  its five, `RuntimeDiagnostics transactions` and `jit` are new, `diag.system` answers `triggers`,
+  `pauses`, `idleTrigger`, `transactions` and `jit`. The interpreter's step and send, the hot
+  primitives and their callees list as before (the counts kept off the structures they read).
+
 - **The process-local young space timed: the off form within 1 % of main** (slice WS-Y6, the
   holds D195 (4) made a condition of the merge, the administrator's decision D196; ADR-037 K.7;
   `crates/mt-conformance/benches/RESULTS.md`, "WS-Y6"). Without `--low-latency`, against main at
@@ -220,6 +240,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   time; the history stays as it is.
 
 ### Changed
+
+- **Out of memory in a process is `ResourceExhausted` where it was created** (the administrator's
+  decision of 2026-12-17, D199; slice WS-K96; ADR-011 C.3, ADR-031 J.2, ADR-032 E.8). A process
+  other than the main one that runs out of memory outside an allocation lease — a Task, a
+  `future`, a scope's fork, an invocation of a structured operation, an actor's turn — ends, its
+  fatal error reported (Fixed, below), and its creator now meets `ResourceExhausted` wherever it
+  observes it: a Task's or a `future`'s `value` signals it, `exception` answers it, an actor's reply
+  signals it and its reporter is told it, a `ScopeFailure`'s, `CollectionFailure`'s or
+  `ReductionFailure`'s entry is a typed `ResourceExhausted` description — inside a transaction too,
+  a transactional operation's member —, so `on: ResourceExhausted do:` catches it, the class a
+  lease's refusal signals. Until now the creator met `IndependentFailure` carrying a
+  minimal `#vmFault`, a VM defect's. The process settles a record that allocates nothing — its
+  frames still hold all it allocated, so a description made then would fail exactly when it filled
+  the heap itself — and the creator's first observation makes the typed description in its own
+  context, the process and its live set gone; where even that finds no memory, the minimal
+  description of reason `#applicationExhaustion` stands in. The main process's out of memory still
+  ends the program, exit status 1; other fatal errors, an element count beyond the allocation limit
+  among them, keep the minimal `#vmFault`.
 
 - **Identity is the VM's** (slice WS-K93; the administrator's decision D190; ADR-004's amendment,
   ADR-036's notes, ADR-023's amendment). The runtime answers `==` and `~~` before any lookup, for
@@ -465,6 +503,39 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **`build --project` of an application of 4 000 classes and more** (slice WS-K94; the size
+  audit's F22 and F23, found by the design round WS-S0). The boot's walk for the kernel's classes
+  tested each class it visited against every application class, O((K + A) × A) steps, and an
+  application of 4 000 classes failed the build at the step budget ("Smalltalk bootstrapExcept:
+  exhausted the step budget"); it now looks each class up by the name it was defined under in a
+  dictionary of the application's classes (`Behavior nameOf:`, so the privileged boot still sends
+  an application class nothing), about 305 steps a class. The load step looked each method's
+  selector up by a copy and scan of the whole symbol table, O(M × S), and found the live
+  compiler's `ScaledDecimal` by a walk of the class table for each method, O(M × C), which every
+  compilation at run time paid too: `ImageView::find_symbol` is a binary search of the sorted table
+  in place, the globals table's search with it, and `code_classes` takes the class from the
+  session's values. An application of 3 000 classes boots in 0.03 s where it took 3.5 s and loads
+  in 0.3 s where it took 2.2 s; one of 30 000 classes and 300 000 methods builds in 10.4 s
+  (untimed; the size audit, section 6).
+  `build` reports the boot's steps (`boot: Smalltalk … done in 0.04 s, 1474837 steps`). Forced by
+  `an_application_of_4000_classes_builds` and a count of the boot's steps at A, 2A and 4A classes
+  (`manytalk/tests/project.rs`) and of the keys a table's search reads (`mt-boot`'s inspect tests).
+- **A process's fatal VM error is reported, no longer dropped** (slice WS-K96; found by WS-K95,
+  on 0.8.1 too; ADR-011 A.1's "settle; report"). A process other than the one the command runs —
+  a Task, a `future`, a scope's fork, an invocation of a structured operation, an actor's turn —
+  that met a fatal VM error, such as running out of memory outside a lease under `--heap-fixed`,
+  settled `Failed` with the minimal `VmFault` and nothing reached standard error: an unhandled
+  `ZeroDivide` in a Task printed its report, a Task out of memory nothing, and a program waiting
+  for it spun with no sign of why. Its settlement now reports one line through the session's
+  reporter, where an unhandled exception's report goes — standard error under `run`, the
+  `Transcript` service under `serve` and `mcp`, the test's quiet record under `test` —, in every
+  executor, the JIT on or off:
+  `fatal interpreter error in process 7 (a Task): allocation failed: out of memory: 8000002 words
+  requested, semispace capacity 4194304 words` — the pid, the process's name when it has one,
+  what it is (`a Task`, `a Future`, `a fork of a TaskScope`, `an invocation of a structured
+  operation`, `a turn of actor 'hog' for #makeRoomAtLast:`, `the init turn of actor …`) and the
+  error as the command's own line gives it. The main process's line, `manytalk run: fatal
+  interpreter error: …`, is unchanged and still the only one for it.
 - **A panic of a world stop's leader ends the process at once** (slice WS-K88; found on the
   administrator's Linux machine). A panic between a round's open and its close — a verifier's
   fault after a collection, a quiescence round's work — unwound the leader while the other

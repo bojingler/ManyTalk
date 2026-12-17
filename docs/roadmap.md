@@ -328,6 +328,24 @@ of round GC0 that D189 took, and the process-local young space behind `--low-lat
   throughput — the suite's wall 2.7 to 3.2 % (reference) and 7.4 % (`--parallel --jit on`),
   allocation 5 to 15 %, a compiled store about 3.3 ns, an actor's turn 15 to 17 %, a big
   evaluation 5 % —, while garbage-heavy code runs 15 to 33 % faster (ADR-037 K.7).
+- **The System view's pressure counters** (WS-E11, reviewed by RV-E11; ADR-021, ADR-032 E, ADR-019
+  N, ADR-036): the idle trigger's counts, the collections by trigger (threshold, requested, idle,
+  save, backstop, the young space full) and by pause (under 1, 1–10, 10–50, 50–100, 100 ms and
+  over), the transactions' totals (commits, retries as conflicts and waits, aborts by exception,
+  cancellation and exhaustion) and a JIT reading, through `RuntimeDiagnostics` and on the page;
+  counted where a collection or a transaction ends, never per store, allocation, send or exit.
+- **Applications of tens of thousands of classes build** (WS-K94, reviewed by RV-K94; the size
+  audit's F22 and F23, found by WS-S0): the boot's walk for the kernel's classes was quadratic in
+  the application's and failed at 4 000 classes; the load step scanned the whole symbol table, and
+  walked the class table, for every method. An application of 3 000 classes boots in 0.03 s where
+  it took 3.5 s; one of 30 000 classes and 300 000 methods builds in 10.4 s (untimed); `build`
+  reports the boot's steps.
+- **A process's fatal error is reported, and its out of memory caught where it was created**
+  (WS-K96 after WS-K95's look, reviewed by RV-K96; D199; ADR-011 A.1, C.3): a Task, future, fork,
+  invocation or actor turn that met a fatal VM error settled silently; it now reports one line
+  through the session's reporter. A process's out of memory outside a lease reaches its creator as a
+  `ResourceExhausted` — `on: ResourceExhausted do:` catches it at a value, a join, an aggregate, a
+  transactional operation's owner, an actor's reply —; the main process's stays fatal.
 - **The architecture's parts follow the modules** (D194; WS-D4): each part names its modules, and
   `tools/architecture_check.py` in `scripts/check.sh` fails a change to a module that neither
   updates its part nor says `Architecture: unchanged (reason)`; a bug fix changes the CHANGELOG
@@ -338,6 +356,12 @@ The [README](../README.md) gives the status in short, a line per release.
 ## What comes next
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
+
+**0.8.2, then 0.9.0** (D198): 0.8.2 is cut from main once WS-Y7 (D197: the young space's on form
+toward the prototype's cost) joins what this push carries, its release gates as 0.8.1's (the JIT
+off binding, 0.8.0's baseline). Then 0.9.0: ADR-038's and ADR-039's slices once the administrator
+has answered their questions (image format 2), the §34.4 baseline measured again and the checks'
+arm decided (D172).
 Before the table's items resume, round PF's second round (D187 (4)): the runtime's findings of the
 profiling round, every program's —
 - trusted slot reads in one locate, with the resized objects' table made weak or a header bit (one
@@ -475,9 +499,17 @@ Each is recorded in the documents for the stream that next works there:
   (`new_object`, `new_array`, `copy_array`, `build_environment`, `copy_shared`); Float and
   LargeInteger boxes allocated global under the switch; the compaction's evacuation of space 3,
   serial on the leader; the decommit of a worker's local pages on Windows (N5).
-- **The System view's pressure counters** (WS-E11; not urgent): the idle trigger's counts on the
-  page, the collections by trigger and their pauses in buckets, the transactions' totals and a
-  JIT reading; the young space's own counters are there since WS-Y4.
+- **Low space, the almost-out-of-memory signal** (WS-K97 after WS-K95, reviewed by RV-K97; the
+  administrator's words of 2026-12-17; [ADR-032 E.11](adr/ADR-032-parallel-copying.md),
+  **Proposed**, D200 to record; not in 0.8.2): low space when a collection leaves three quarters of
+  the heap's bound live, critical when five allocation-driven ones in a row leave under 2 % free,
+  read in words so that a seed repeats them; a line on standard error, `RuntimeDiagnostics
+  lowSpace` and a watcher's `awaitLowSpaceAfter:` (Squeak's low-space watcher in WS-K89's
+  `awaitEventAfter:` form), never an error, the out of memory and D199's exhaustion unchanged (the
+  harder bound question 2). Slices WS-LS0 (S–M: a TLAB bounded by the room, WS-K95's chunk
+  suspicion confirmed — at a fixed heap near its live words 4 to 16 workers used 11 to 38 % of the
+  words carved, one worker 96 % —, and space 3's three like faults), WS-LS1 (M, after WS-E11, whose
+  `LocalSpaceFull` trigger it reads as allocation-driven: F1) and WS-LS2 (S–M).
 - **The size audit's slices** ([size-sensitivity-audit.md](size-sensitivity-audit.md), section
   9; the administrator, 2026-12-08: test runs are not to be trusted to find size edge cases, and
   applications will add many classes and methods), in D179's order after 0.8.1:
@@ -489,7 +521,19 @@ Each is recorded in the documents for the stream that next works there:
     walk ends inexact after `walkAttempts`;
   - at the 0.9 boundary, each with its ADR: Symbol interning (F8; L, image format; three quarters
     of a class's load at application size since WS-K81) and the method cache with hashed method
-    dictionaries (F6; L, object layout and image format).
+    dictionaries (F6; L, object layout and image format). Designed by WS-S0, both **Proposed**:
+    [ADR-038](adr/ADR-038-symbol-interning.md) (a hashed symbol table; a class's load through
+    `PackageManager` at application size 78 ms, about 60 % of it the sorted table's shifts at
+    average places) and
+    [ADR-039](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md) (hashed method
+    dictionaries, the cache sized from the image with clears in O(1); 68 % of the suite's misses
+    follow the global epoch's moves, left to the administrator), one image format 2, format-1
+    images refused and rebuilt; slices S1 (L) and M1 (M to L) in one batch, then M2 and one hold;
+    RV-S0 reviewed both and the records carry its fixes;
+  - F24, found by RV-K94 and not yet measured: a doit's boundary warnings walk every class and
+    every method's pragmas (`doit_warnings_in_image`), O(C + M) for each `run --eval`, MCP
+    evaluation and `Session::doit_warnings`; the audit proposes the table kept per
+    code-modification epoch (section 9, item 13). F22 and F23 were WS-K94's (above).
 - **The JIT's growing region, what remains** (WS-K80; D185; ADR-036's notes of the slice):
   - a grown region keeps its pages after a flush (resident on macOS, committed on Windows), and
     each worker's inline-cache array grows with the code, about 32 MiB at 1 GiB: giving the pages
@@ -527,6 +571,11 @@ Each is recorded in the documents for the stream that next works there:
   verifying form) and verify_heap's first walk in parts (about 3 %); the run-chain tests excuse a
   slide whose threads did not run side by side and alike, so a defect that delays a helper only
   now and then passes them (stated in their comment, tallied in the check's log).
+- **WS-K96's leftovers:** a one-way actor turn that fills the heap through its own frames reports
+  its line, but its reporter gets no `ResourceExhausted` (the description cannot be built while the
+  turn's frames root what it allocated; emptying them first, as `Process::empty` does, is untested);
+  a transactional operation's member out of memory in a retried transaction is not forced by a
+  test.
 - **Tests under load:**
   `TestRunnerTest>>testTheHygieneKeepsAScriptAnotherProcessInstalledMeanwhile`
   failed once in 31 suite runs at 127 workers on the Linux machine (WS-PF4L),
@@ -625,9 +674,15 @@ Each is recorded in the documents for the stream that next works there:
   three checks met on main with the JIT on at both layouts (G.5 9.15×, Q.2 8.60×, D38 3.43×);
   whether the §34.4 checks bind the shipped arm again, as D172 foresaw, is the administrator's
   decision; until then 0.8.1's gates bind with the JIT off (D172, D181).
-- **0.8.1's acceptance:** the release is tagged once both release gates pass and the
-  administrator accepts it (D181); its gate's step 5 reruns the three checks on its tree, the
-  baseline staying 0.8.0's (D182), measured again with the next release outside the 0.8 series.
+- **0.9.0's design questions:** [ADR-038](adr/ADR-038-symbol-interning.md) and
+  [ADR-039](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md) (Proposed) each end with
+  their questions (the format change, weak Symbols, the block-move stopgap, selective invalidation,
+  the cache's ceiling, a format-1 default image), every default agreed by the review RV-S0.
+- **Low space** ([ADR-032 E.11](adr/ADR-032-parallel-copying.md), Proposed): its six questions
+  (E.11.9: the levels' values, the harder bound, the program's form, the reporter's lines, the
+  young space's stops, the names), every default agreed by the review RV-K97.
+- **0.8.2's acceptance** (D198): the release is tagged once both release gates pass and the
+  administrator accepts it.
 - **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
   administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
 - **The decision queue:** no question in it is open. Its thirteen items are decided

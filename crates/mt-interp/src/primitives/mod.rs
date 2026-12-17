@@ -1423,6 +1423,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     // ADR-037 (slice WS-Y3; the brief's item 11): the local space's counters, read-only.
     entry("localSpaceStats", E::Diagnostics, system::local_space_stats),
+    // Slice WS-E11 (the System view's group D): the session's transaction totals (ADR-019 N as
+    // amended) and the JIT's reading (ADR-036 as amended), read-only.
+    entry(
+        "transactionStats",
+        E::Diagnostics,
+        system::transaction_stats,
+    ),
+    entry("jitStats", E::Diagnostics, system::jit_stats),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     // ADR-T01 F row H13 (slice tessera-hood-clock, branch TESSERA; T43, T46): microseconds since
     // the machine's boot on a clock that counts through sleep; an external effect, as the
@@ -2556,7 +2564,9 @@ mod tests {
         // class list linear at size (the size audit's F7, F17); slice WS-K92's
         // `idleTriggerStats`, the idle trigger's counts (ADR-032 E.10); slice WS-Y3's
         // `collectLocalGarbage` and `localSpaceStats`, the process-local young space's local
-        // collection on request and its counters (ADR-037 D, E.3; D193 (3)).
+        // collection on request and its counters (ADR-037 D, E.3; D193 (3)); slice WS-E11's
+        // `transactionStats` and `jitStats`, the session's transaction totals and the JIT's
+        // reading (ADR-019 N, ADR-036 as amended).
         // On the branch TESSERA: slice tessera-hood-tx-float's two of a Float's IEEE bytes
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
         // tessera-hood-standin's three of the stand-in (ADR-T01 D.1-D.3), `standInNew`,
@@ -2592,6 +2602,7 @@ mod tests {
             + 1
             + 3
             + 1
+            + 2
             + 2;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;

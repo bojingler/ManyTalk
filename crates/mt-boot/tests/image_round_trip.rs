@@ -15,7 +15,7 @@ use mt_bytecode::layout::{block, method};
 use mt_bytecode::{Instruction, SpecialSelector};
 use mt_core::layout::{
     IMAGE_SHARED_TAG, RUNTIME_LAYOUT_VERSION, class_object, global_binding, special_objects,
-    well_known_classes,
+    symbol_table, well_known_classes,
 };
 use mt_core::{Branch, Format, Oop, Tag};
 use mt_heap::{Heap, HeapConfig};
@@ -450,6 +450,34 @@ fn builds_and_reloads_a_small_kernel() {
     assert_eq!(view.lookup(literals_class, "yourself"), Some(yourself));
     assert_eq!(view.method_at(literals_class, "yourself"), None);
     assert_eq!(view.lookup(object, "zork"), None);
+    // The lookups by name search the sorted symbol table, they do not scan it (slice WS-K94, the
+    // size audit's F23): a probe, since no image holds an unsorted table. With `yourself`'s
+    // Symbol swapped with the first entry, a binary search for it ends past its old place and
+    // finds nothing — `find_symbol`, and with it `method_at` and `lookup` — where a scan of the
+    // table, F23's O(S) a lookup, would find it at the front.
+    let symbols = view
+        .slot(
+            view.special(special_objects::SYMBOL_TABLE),
+            symbol_table::SYMBOLS,
+        )
+        .unwrap();
+    let symbol = view.find_symbol("yourself").unwrap();
+    let at = view
+        .slots(symbols)
+        .iter()
+        .position(|s| *s == symbol)
+        .unwrap();
+    assert!(at > 1, "yourself sorts after the table's first two entries");
+    let first = view.slot(symbols, 0).unwrap();
+    heap.set_slot(symbols, 0, symbol);
+    heap.set_slot(symbols, at, first);
+    assert_eq!(view.find_symbol("yourself"), None);
+    assert_eq!(view.method_at(object, "yourself"), None);
+    assert_eq!(view.lookup(literals_class, "yourself"), None);
+    heap.set_slot(symbols, 0, first);
+    heap.set_slot(symbols, at, symbol);
+    assert_eq!(view.find_symbol("yourself"), Some(symbol));
+    assert_eq!(view.lookup(literals_class, "yourself"), Some(yourself));
     let undefined = view.class_named("UndefinedObject").unwrap();
     assert_ne!(
         view.lookup(undefined, "isNil"),
@@ -482,6 +510,15 @@ fn builds_and_reloads_a_small_kernel() {
     assert!(view.find_symbol("Point class").is_some());
     assert!(view.find_symbol("argument").is_some());
     assert!(view.find_symbol("zork").is_none());
+    // The binary search (slice WS-K94, the size audit's F23) finds every Symbol of the table, the
+    // first and the last among them, and none for a name before, between or after them.
+    for symbol in view.symbols() {
+        let text = std::str::from_utf8(view.bytes(symbol).unwrap()).unwrap();
+        assert_eq!(view.find_symbol(text), Some(symbol), "{text}");
+        assert_eq!(view.find_symbol(&format!("{text}\u{1}")), None, "{text}");
+    }
+    assert_eq!(view.find_symbol("\u{1}"), None);
+    assert_eq!(view.find_symbol("\u{7f}\u{7f}"), None);
     let special_selectors = view.slots(view.special(special_objects::SPECIAL_SELECTORS));
     assert_eq!(special_selectors.len(), SpecialSelector::ALL.len());
     for (i, selector) in SpecialSelector::ALL.iter().enumerate() {
@@ -1332,6 +1369,21 @@ fn scaled_decimals_are_found_by_class_and_their_scale_is_bounded() {
         "{error}"
     );
     assert!(restore_values(heap, &opened.roots).is_err());
+    // The live compiler's classes take the class from the session's values, found when the image
+    // opened, not from a walk of the class table for each method (slice WS-K94): the walk, which
+    // this table now refuses, is not made, and values that know none answer none.
+    let classes = mt_boot::live::code_classes(&view, &opened.values).unwrap();
+    assert_eq!(classes.scaled_decimal, Some(class));
+    assert_eq!(mt_boot::inspect::scaled_decimal_class(&view), None);
+    let unknowing = mt_values::Values::new(
+        heap,
+        mt_values::KnownClasses {
+            scaled_decimal: None,
+            ..*opened.values.known()
+        },
+    );
+    let classes = mt_boot::live::code_classes(&view, &unknowing).unwrap();
+    assert_eq!(classes.scaled_decimal, None);
     heap.classes().set(other, record).unwrap();
     assert!(restore_values(heap, &opened.roots).is_ok());
 }

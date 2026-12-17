@@ -284,11 +284,42 @@ impl<'h> ImageView<'h> {
         )
     }
 
-    /// The interned Symbol with this text, if any.
+    /// The interned Symbol with this text, if any: a binary search of the symbol table, whose
+    /// first SIZE entries are sorted by their bytes (`mt_core::layout::symbol_table`; the lowering
+    /// writes them so, and the runtime's and the live compiler's insertions keep them so), for the
+    /// first entry of the text — the one a scan in table order finds —, without copying the
+    /// table (`sorted_position`; slice WS-K94, the size audit's F23: each lookup copied every
+    /// entry and compared them in turn, and `build --project`'s load step asks [`method_at`]
+    /// for every method of the application, O(M × S)). An entry that is no byte object, which no
+    /// image holds, leaves the search to that scan.
+    ///
+    /// [`method_at`]: Self::method_at
     pub fn find_symbol(&self, text: &str) -> Option<Oop> {
-        self.symbols()
-            .into_iter()
-            .find(|s| self.bytes(*s) == Some(text.as_bytes()))
+        let table = self.special(special_objects::SYMBOL_TABLE);
+        let symbols = self.slot(table, symbol_table::SYMBOLS)?;
+        let position = self.position_in_sorted(
+            symbols,
+            self.slot(table, symbol_table::SIZE)?,
+            text.as_bytes(),
+        )?;
+        self.slot(symbols, position)
+    }
+
+    /// The position of the first of the first `size` slots of the pointer object `array`, sorted
+    /// by their bytes, whose bytes are `name` ([`sorted_position`]): the symbol table's and the
+    /// globals table's search. `size` is clamped to the array; a slot that is no byte object
+    /// leaves the search to a scan in table order, nothing copied.
+    fn position_in_sorted(&self, array: Oop, size: Oop, name: &[u8]) -> Option<usize> {
+        if !self.has_slots(array) {
+            return None;
+        }
+        let size = size
+            .small_integer_value()
+            .unwrap_or(0)
+            .clamp(0, self.heap.len(array) as i64) as usize;
+        let key_at = |i: usize| self.bytes(self.heap.slot(array, i));
+        sorted_position(size, key_at, name)
+            .unwrap_or_else(|| (0..size).find(|&i| key_at(i) == Some(name)))
     }
 
     /// The class objects by class index (metaclass objects included).
@@ -510,29 +541,8 @@ impl<'h> ImageView<'h> {
     pub fn global_binding(&self, name: &str) -> Option<Oop> {
         let table = self.special(special_objects::GLOBALS);
         let keys = self.slot(table, globals_table::KEYS)?;
-        if !self.has_slots(keys) {
-            return None;
-        }
-        let size = self
-            .slot(table, globals_table::SIZE)
-            .and_then(|s| s.small_integer_value())
-            .unwrap_or(0)
-            .clamp(0, self.heap.len(keys) as i64) as usize;
-        let name = name.as_bytes();
-        let key_at = |i: usize| self.bytes(self.heap.slot(keys, i));
-        let search = || -> Option<Option<usize>> {
-            let (mut low, mut high) = (0, size);
-            while low < high {
-                let middle = low + (high - low) / 2;
-                if key_at(middle)? < name {
-                    low = middle + 1;
-                } else {
-                    high = middle;
-                }
-            }
-            Some((low < size && key_at(low) == Some(name)).then_some(low))
-        };
-        let position = search().unwrap_or_else(|| (0..size).find(|&i| key_at(i) == Some(name)))?;
+        let size = self.slot(table, globals_table::SIZE).unwrap_or(self.nil());
+        let position = self.position_in_sorted(keys, size, name.as_bytes())?;
         let bindings = self.slot(table, globals_table::BINDINGS)?;
         self.slot(bindings, position)
     }
@@ -597,25 +607,40 @@ impl<'h> ImageView<'h> {
         selectors.into_iter().zip(methods).collect()
     }
 
-    /// The class's own method for `selector`, by Symbol identity.
+    /// The class's own method for `selector`, by Symbol identity: the Symbol found by
+    /// [`find_symbol`](Self::find_symbol)'s binary search, then the class's own selectors
+    /// scanned in place ([`own_method`](Self::own_method)).
     pub fn method_at(&self, class: Oop, selector: &str) -> Option<Oop> {
-        let symbol = self.find_symbol(selector)?;
+        self.own_method(class, self.find_symbol(selector)?)
+    }
+
+    /// The class's own method for the Symbol `symbol`, by identity: its method dictionary's first
+    /// SIZE selectors scanned in place, in installation order, without copying them (slice
+    /// WS-K94, where each lookup copied them first). The dictionary is not sorted, so the scan is
+    /// the interpreter's own (`Interpreter::own_method`; the size audit's F6 and F20).
+    pub fn own_method(&self, class: Oop, symbol: Oop) -> Option<Oop> {
         let dictionary = self.slot(class, class_object::METHOD_DICTIONARY)?;
-        let selectors = self.table_entries(
-            dictionary,
-            method_dictionary::SELECTORS,
-            method_dictionary::SIZE,
-        );
-        let position = selectors.iter().position(|s| *s == symbol)?;
+        let selectors = self.slot(dictionary, method_dictionary::SELECTORS)?;
+        if !self.has_slots(selectors) {
+            return None;
+        }
+        let size = self
+            .slot(dictionary, method_dictionary::SIZE)
+            .and_then(|s| s.small_integer_value())
+            .unwrap_or(0)
+            .clamp(0, self.heap.len(selectors) as i64) as usize;
+        let position = (0..size).find(|&i| self.heap.slot(selectors, i) == symbol)?;
         let methods = self.slot(dictionary, method_dictionary::METHODS)?;
         self.slot(methods, position)
     }
 
-    /// The method dispatch finds for `selector` starting at `class`, walking superclasses.
+    /// The method dispatch finds for `selector` starting at `class`, walking superclasses: the
+    /// Symbol found once, each class's own methods scanned for it.
     pub fn lookup(&self, class: Oop, selector: &str) -> Option<Oop> {
+        let symbol = self.find_symbol(selector)?;
         let mut current = class;
         while self.has_slots(current) {
-            if let Some(method) = self.method_at(current, selector) {
+            if let Some(method) = self.own_method(current, symbol) {
                 return Some(method);
             }
             current = self.slot(current, class_object::SUPERCLASS)?;
@@ -781,6 +806,33 @@ impl<'h> ImageView<'h> {
             }
         }
     }
+}
+
+/// The position of the first of `size` keys, sorted in byte order, that is `name`: a binary
+/// search for the first key not below `name` (a lower bound), which reads at most ⌈log₂(size +
+/// 1)⌉ keys, and one read more to compare that key with `name` — the symbol table's and the globals
+/// table's lookups ([`ImageView::find_symbol`], [`ImageView::global_binding`]; slice WS-K94, the
+/// size audit's F23). `key_at(i)` answers the bytes of key `i`, `None` for a key that is no byte
+/// object: then the search answers `None` and its caller scans. `Some(None)` when no key is
+/// `name`.
+pub(crate) fn sorted_position<'k>(
+    size: usize,
+    key_at: impl Fn(usize) -> Option<&'k [u8]>,
+    name: &[u8],
+) -> Option<Option<usize>> {
+    let (mut low, mut high) = (0, size);
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if key_at(middle)? < name {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    if low == size {
+        return Some(None);
+    }
+    Some((key_at(low)? == name).then_some(low))
 }
 
 /// The class-table index of a class object (its CLASS_INDEX slot).
@@ -1261,6 +1313,53 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The size audit's F23 (slice WS-K94): the symbol table's and the globals table's lookup
+    /// reads at most ⌈log₂(S + 1)⌉ + 1 keys of a table of S, for every key, for a name between
+    /// two keys and for one before or after them all — so a table twice as large costs one read
+    /// more, where the scan it replaced read twice as many (S for an absent name). Two tables of
+    /// S and 2S keys compared, counted through the key reads themselves.
+    #[test]
+    fn a_sorted_tables_lookup_reads_logarithmically_many_keys() {
+        let reads_at = |size: usize| {
+            let keys: Vec<Vec<u8>> = (0..size)
+                .map(|i| format!("key{:07}", i * 2 + 1).into_bytes())
+                .collect();
+            let reads = std::cell::Cell::new(0usize);
+            let key_at = |i: usize| {
+                reads.set(reads.get() + 1);
+                Some(keys[i].as_slice())
+            };
+            let mut most = 0;
+            let mut lookup = |name: &[u8], expected: Option<usize>| {
+                reads.set(0);
+                assert_eq!(sorted_position(size, key_at, name), Some(expected));
+                most = most.max(reads.get());
+            };
+            for (i, key) in keys.iter().enumerate() {
+                lookup(key, Some(i));
+                lookup(format!("key{:07}", i * 2).as_bytes(), None);
+            }
+            lookup(b"a", None);
+            lookup(b"zzz", None);
+            lookup(b"", None);
+            most
+        };
+        for size in [1usize, 2, 3, 1_000, 2_000, 4_096, 8_192] {
+            let bound = (usize::BITS - size.leading_zeros()) as usize + 1;
+            assert!(
+                reads_at(size) <= bound,
+                "{size} keys: {} reads, at most {bound}",
+                reads_at(size)
+            );
+        }
+        assert!(reads_at(2_000) <= reads_at(1_000) + 1);
+        assert!(reads_at(8_192) <= reads_at(4_096) + 1);
+        // An empty table reads nothing; a key that is no byte object leaves the search to the
+        // caller's scan.
+        assert_eq!(sorted_position(0, |_| None, b"x"), Some(None));
+        assert_eq!(sorted_position(3, |_| None, b"x"), None);
+    }
 
     #[test]
     fn header_reader_rejects_garbage() {

@@ -173,6 +173,10 @@ pub struct Limits {
     /// The cap on the `#bytes` of text and bytes the projections of one exception carry
     /// (`#immutableText` and `#immutableBytes` fields, a builder's contents).
     pub projection_bytes: usize,
+    /// The pid every description names as its `ORIGIN`; `None` for the encoding process's (slice
+    /// WS-K96: a description its creator's observation makes for a process that ran out of
+    /// memory names that process, `mt_interp::Interpreter::exhaustion_description`).
+    pub origin: Option<u64>,
 }
 
 impl Default for Limits {
@@ -185,6 +189,7 @@ impl Default for Limits {
             projection_depth: 32,
             projection_nodes: 1 << 16,
             projection_bytes: 1 << 20,
+            origin: None,
         }
     }
 }
@@ -1199,21 +1204,27 @@ pub fn encode_placed(
 
 /// The [`mt_interp::executor::FailureEncoder`] settlement runs at result assembly (ADR-011 F.2,
 /// C.3; installed by [`crate::install`]): [`encode`] of the producer's unhandled exception for
-/// repeated observation with the default [`Limits`]; `None` when only the minimal record can be
-/// published (the executor packs it into the handle's `OUTCOME`, §27.6.4).
+/// repeated observation with the default [`Limits`], naming `origin` where given (slice WS-K96);
+/// `None` when only the minimal record can be published (the executor packs it into the handle's
+/// `OUTCOME`, §27.6.4).
 pub fn encode_for_publication(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     exception: Oop,
+    origin: Option<u64>,
 ) -> Result<Option<Oop>, VmError> {
+    let limits = Limits {
+        origin,
+        ..Limits::default()
+    };
     match encode(
         interp,
         heap,
         process,
         exception,
         Recipient::Repeated,
-        &Limits::default(),
+        &limits,
     )? {
         Encoded::Description(description) => Ok(Some(description)),
         // A retry and a witness exhaustion are an attempt's only (ADR-019 L.3, ADR-020 F.6), and a
@@ -1411,7 +1422,18 @@ fn encode_one(
         // The export retries (ADR-019 L.3; `encode` delivers nothing of it): no description is
         // built for a view the attempt cannot keep.
         Ok(Ok(())) if encoder.retry => Ok(Ok(interp.nil())),
-        Ok(Ok(())) => build_description(interp, heap, process, &pins, &draft, encoder.placement()),
+        Ok(Ok(())) => {
+            let origin = encoder.limits.origin.unwrap_or(process.pid);
+            build_description(
+                interp,
+                heap,
+                process,
+                &pins,
+                &draft,
+                encoder.placement(),
+                origin,
+            )
+        }
         Ok(Err(e)) => Ok(Err(e)),
         Err(e) => Err(e),
     };
@@ -1424,7 +1446,7 @@ fn encode_one(
 }
 
 /// Allocates and fills a `FailureDescription` from `draft` (unfrozen; `CAUSES` `nil`) where
-/// `placement` says.
+/// `placement` says, naming `origin` as the pid where the failure arose.
 fn build_description(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1432,6 +1454,7 @@ fn build_description(
     pins: &Pins,
     draft: &Draft,
     placement: Placement,
+    origin: u64,
 ) -> Attempt<Oop> {
     let Some(class) = interp.well_known_class(w::FAILURE_DESCRIPTION) else {
         return Err(VmError::MissingClass("FailureDescription"));
@@ -1495,11 +1518,7 @@ fn build_description(
     fill(heap, fd::OMITTED, interp.boolean(draft.omitted))?;
     fill(heap, fd::TRUNCATED, interp.boolean(draft.truncated))?;
     fill(heap, fd::REASON, nil)?;
-    fill(
-        heap,
-        fd::ORIGIN,
-        small(mt_core::Pid(process.pid).as_small()),
-    )?;
+    fill(heap, fd::ORIGIN, small(mt_core::Pid(origin).as_small()))?;
     Ok(Ok(description))
 }
 

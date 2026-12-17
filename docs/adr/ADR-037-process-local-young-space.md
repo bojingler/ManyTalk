@@ -1612,3 +1612,12 @@ main (D195 (4), D196) with `basic_new`'s and `shallowCopy`'s rows in it and the 
 lists. Open after them: the number boxes global under the switch; the compaction's evacuation
 serial on the leader (space 3's live words at a stop: 0.6 M in all over the suite's 165 stops);
 the decommit of N5 on Windows.
+
+## Note (slice WS-E11: the local space's global stop as a trigger, 2026-12-17)
+
+The counters' plan reserved a trigger slot "local space full" for this build's group B. It is real:
+a refill refused with space 3 carved out to the allocation bound (A.3; build notes 1) asks a global
+stop, which `alloc_low_latency` leads through `Heap::collect_for_local_space` since WS-E11 — a
+requested collection to the heap rule as before, counted under `Trigger::LocalSpaceFull` in
+`RuntimeDiagnostics collections` (ADR-032 E's amendment). The System view shows it among the
+collections by trigger; `localSpace`'s `spaceFull` keeps counting the refusals, one each such stop.

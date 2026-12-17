@@ -416,11 +416,14 @@ mod tests {
         // `transactionRecordReads` and `transactionReadObjects`, process state (transactional).
         // Slice WS-Y3 (ADR-037 D, E.3): `collectLocalGarbage` and `localSpaceStats`, the
         // process-local young space's collection on request and its counters, diagnostics.
+        // Slice WS-E11 (ADR-019 N, ADR-036 as amended): `transactionStats` and `jitStats`, the
+        // session's transaction totals and the JIT's reading behind `RuntimeDiagnostics
+        // transactions` and `jit`, diagnostics.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 331);
+        assert_eq!(entries.len(), 333);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -428,7 +431,7 @@ mod tests {
         assert_eq!(
             classes,
             BTreeMap::from([
-                ("diagnostic", 45),
+                ("diagnostic", 47),
                 ("forbidden", 103),
                 ("transactional", 183),
             ])

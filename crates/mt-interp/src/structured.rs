@@ -396,13 +396,18 @@ impl Interpreter {
     /// The `#minimal` `FailureDescription` of a minimal record (§27.6.4), as a `Future`'s
     /// observation materialises one (`mt_facilities::futures`, §9.8.4): `TAG` and `REASON` the
     /// reason Symbol, `DELIVERY` `#minimal`, the payload slots `nil`, `OMITTED` whether detail
-    /// was omitted, `ORIGIN` the failing process's pid. Allocated in the Reporting class.
+    /// was omitted, `ORIGIN` the failing process's pid. Allocated in the Reporting class. A record
+    /// of a process out of memory is a typed `ResourceExhausted` instead
+    /// ([`exhaustion_description`](Self::exhaustion_description); D199, slice WS-K96).
     fn minimal_description(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         minimal: MinimalFailure,
     ) -> Result<Oop, VmError> {
+        if let Some(description) = self.exhaustion_description(heap, process, minimal)? {
+            return Ok(description);
+        }
         let class = self.require_class(w::FAILURE_DESCRIPTION)?;
         let reason = minimal.reason().map_or("minimal", Reason::symbol);
         let mark = self.scratch.len();

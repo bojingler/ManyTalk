@@ -539,6 +539,11 @@ pub mod flags {
     pub const DETAIL_OMITTED: u8 = 2;
     /// More failures existed than the representation carries.
     pub const MORE_FAILURES: u8 = 4;
+    /// The process ran out of memory outside an allocation lease (the administrator's decision
+    /// of 2026-12-17, D199; slice WS-K96): a record of reason `ApplicationExhaustion` that its
+    /// first observation materialises as a typed `ResourceExhausted` description, in the
+    /// observer's context (`Interpreter::exhaustion_description`).
+    pub const OUT_OF_MEMORY: u8 = 8;
 }
 
 /// The no-allocation failure record of §27.6.4 (ADR-011 C.3): 24 bytes, no references.

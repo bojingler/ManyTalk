@@ -24,7 +24,7 @@ The 0.1.x cuts and the Workers column (ADR-021 D.3, D.7 as ADR-022 J row 9 ships
 
 Restricted Level 0 in the tools (ADR-022 N.1, N.3 and ADR-008 as amended; slice WS-E9.2). diag.levelZero answers RuntimeDiagnostics levelZero (levelZeroDiagnostics) — { mode, candidates, attempts, accepted, dropped, droppedByGuard, droppedByException, droppedByEpoch, droppedByCancellation, droppedByPressure, helped, waited, rewinds, suppressed, liveAttempts } and since slice M9.0 broader Level 0's chain counts after them (ADR-028 R.1: segments to resolvedAtPickEnd): the session's mode, restricted under manytalk --level0, broad under --level0=broad and disabled otherwise, then its counts — the sends considered for an attempt, the attempts issued, accepted and dropped, the drops by cause, the observations that helped or waited, the rewinds, the predictor's suppressions, the attempts live, and the chain's —, counts only, implementation observations outside the refinement guarantee (section 21.6), which the page shows while the mode is restricted. diag.attempts lists the live speculative attempts of restricted Level 0 beside the transactions, as RuntimeDiagnostics attempts does since slice WS-L1.2: a Level 0 attempt's record holds a transaction's seventeen elements — its owner's pid and name (a shell runs under its owner's pid), retries 0, its state issued (a preempted or held attempt too), running, done or dropped, the counts 0, the member part and the family null — and then kind level0, class (the name of its method's class), selector and slot (of the owner's table); a transaction's record has no kind. The answer counts them apart, level0 and level0ByState, byState and the other totals counting the transactions' records, total every record (attemptsAnswerOver:limitedTo:); the page lists them under Provisional attempts with the badge Level 0 beside diagnostics. Counts, names and pids, never a value.
 
-The System reporter (slice WS-E10.2; section 31, 29.1, 21.6), three operations of the front process. diag.system answers in one reply what the System view shows (systemDiagnostics): { wordBytes, options, heap, collections, compactions, copyThreads, ledger, actors, weakReferences, levelZero, localSpace, tunables } — the options the session runs with, the heap now with the pauses' share of the session's wall time (heapNow:collections:compactions:; RuntimeDiagnostics heap), the count-up's record, the ledger's, the actors' and the weak references' counts and Level 0's record under a Level 0 form, read generically, since slice WS-Y4 the process-local young space's counters grouped as the page shows them (localSpaceDiagnostics; { on } alone without manytalk --low-latency), and the settings system.set changes (tunablesOver:compactions:). system.collectGarbage { compacting? } runs one requested collection — RuntimeDiagnostics collectGarbage, or collectGarbageCompacting with compacting true, which copies under never — and answers { compacting, compacted, collections, pauseMillis, before, after } (heapSample). system.set { name, value } changes the copy threads (copyThreads, 1 to copyThreadsMaximum, manytalk --gc-threads' meaning) or the compaction setting (compaction, one of compactionSettings) from the next collection on, through RuntimeDiagnostics copyThreads: and compactionSetting:, and answers { name, value, previous }; badRequest for another name or value, refused { reason, text } when the runtime refuses, before any change. All three read or set implementation observations and controls of the implementation (section 31), never lifecycle state: setting them changes no reference semantics.
+The System reporter (slice WS-E10.2; section 31, 29.1, 21.6), three operations of the front process. diag.system answers in one reply what the System view shows (systemDiagnostics): { wordBytes, options, heap, collections, compactions, copyThreads, ledger, actors, weakReferences, levelZero, localSpace, triggers, pauses, idleTrigger, transactions, jit, tunables } — the options the session runs with, the heap now with the pauses' share of the session's wall time (heapNow:collections:compactions:; RuntimeDiagnostics heap), the count-up's record, the ledger's, the actors' and the weak references' counts and Level 0's record under a Level 0 form, read generically, since slice WS-Y4 the process-local young space's counters grouped as the page shows them (localSpaceDiagnostics; { on } alone without manytalk --low-latency), since slice WS-E11 the pressure counters — the collections by what asked for them and by their pause (triggersOver:, pausesOver: over RuntimeDiagnostics collections), the idle trigger's counts (RuntimeDiagnostics idleTrigger), the session's transaction totals (RuntimeDiagnostics transactions) and the JIT's reading (jitDiagnostics over RuntimeDiagnostics jit) —, and the settings system.set changes (tunablesOver:compactions:). system.collectGarbage { compacting? } runs one requested collection — RuntimeDiagnostics collectGarbage, or collectGarbageCompacting with compacting true, which copies under never — and answers { compacting, compacted, collections, pauseMillis, before, after } (heapSample). system.set { name, value } changes the copy threads (copyThreads, 1 to copyThreadsMaximum, manytalk --gc-threads' meaning) or the compaction setting (compaction, one of compactionSettings) from the next collection on, through RuntimeDiagnostics copyThreads: and compactionSetting:, and answers { name, value, previous }; badRequest for another name or value, refused { reason, text } when the runtime refuses, before any change. All three read or set implementation observations and controls of the implementation (section 31), never lifecycle state: setting them changes no reference semantics.
 
 Durable sessions (the owner's decision D42, slice WS-E9.0; ADR-008 as amended). Served by manytalk serve, a session outlives its connection and is two processes. Its connection task, once the listener made it a new session (ConnectionTask >> serveDurable:), becomes the session's front process, named 'session <number>', and calls serveAs:token:queue:control:: the session's number, its id (a SessionToken: 16 bytes of operating-system entropy, compared in constant time, never printed; the page keeps it in the tab's sessionStorage and presents it when it connects), its request queue and the control cell, after which the front process spawns the session's evaluator actor, named evaluatorNameFor: the number ('session <number> evaluations'), whose behaviour is a ToolEvaluator holding the inspector's objects and the kept regions. The split's line is evaluatorOperations: eval.evaluate, inspect.object, inspect.fields, inspect.id, inspect.release, inspect.elements, diag.owner and lifecycle.regions are forwarded to the evaluator — the request's text as it arrived, one actor request each (forward:op:args:id:), answered in the evaluator's turns in their order, each turn answering the reply as JSON text, a String, which crosses back as a value; nothing of the session's objects crosses — while every other operation is answered by the front process at once: the browser (code.*), the processes and regions views (diag.*, lifecycle.self), the transcript, session.ping and server.*. The front process keeps serving while an evaluation runs: each slice (serveSlice) pushes the transcript and code changes, delivers the evaluator's answers that are ready in the order of the requests (deliverAnswers), takes what the listener handed over (takeRequests) and handles one message when one is waiting within the poll slice. When the connection ends the session detaches: it keeps its subscriptions (the queued transcript text waits for the next connection), and an evaluation that ends meanwhile is kept and pushed on the reattach as eval.completed { result | error, purpose }; it waits for a reattach for graceMillis (detachedGraceMillis, a minute, by default) and for as long as an evaluation runs, then the grace period again, and then retires: it asks the listener to forget its id (retireSession:), closes what was handed over meanwhile, closes its evaluator and ends. A SessionRequest #attach on its queue — a newer connection that presented the session's id — reattaches a detached session, and takes over an attached one: the older connection gets the push session.takenOver { number } and is closed, and its page does not reconnect by itself. Every connection the session adopts gets the push session.attached { session, number, resumed, evaluating, evaluator, graceMillis } first — the id, which the page stores and never shows; resumed false for a new session —, and the answers of an earlier connection's requests other than an evaluation are dropped. server.cancelEvaluation { pid } cancels the evaluation that runs in the process pid: this session's own — the evaluator's turn recorded its pid in the control cell's third cell — through the request the front process made, whose cancellation is the front process's own (ADR-011 C.5: the request's Task is owner-bound to it), or another session's through the listener (HttpServer >> cancelEvaluation:), which hands that session a #cancelEvaluation; the evaluation's reply is then the error evaluationCancelled, and the session, its socket, its other tools and the inspector's other objects go on — the evaluator actor and its domain stay, and an actor's turn is cancelled alone (ADR-017 D.2). server.evaluations answers { evaluations: [{ pid, session, evaluator, own }] }, the turns the sessions' evaluator actors run now (RuntimeDiagnostics actors; an evaluator is named after its session), for the processes view's Cancel… buttons. Without serveAs:token:queue:control: — a session the tests or another package build over a connection of their own — nothing of this applies: the session evaluates and inspects in its own process, and run ends with its connection, as before.
 
@@ -133,8 +133,38 @@ ToolSession class >> leaseFieldNames [
 
 { #category : #constants }
 ToolSession class >> collectionFieldNames [
-	"The names diag.collections gives the elements of RuntimeDiagnostics collections (ADR-021 E.1, D.7; slice WS-E8.4): the collections so far, the total and the longest pause in milliseconds, the words the last collection left live and the root slots it visited."
-	^ #('count' 'totalMillis' 'maxMillis' 'lastLiveWords' 'lastRootsVisited')
+	"The names diag.collections gives the elements of RuntimeDiagnostics collections (ADR-021 E.1, D.7; slice WS-E8.4): the collections so far, the total and the longest pause in milliseconds, the words the last collection left live and the root slots it visited; since slice WS-E11 (ADR-032 E) the collections by what asked for them and by their pause, as collectionTriggers and pauseBuckets name them."
+	^ #('count' 'totalMillis' 'maxMillis' 'lastLiveWords' 'lastRootsVisited' 'byThreshold' 'byRequest' 'byIdle' 'bySave' 'byBackstop' 'byLocalSpaceFull' 'pausesBelow1Ms' 'pauses1To10Ms' 'pauses10To50Ms' 'pauses50To100Ms' 'pausesFrom100Ms')
+]
+
+{ #category : #constants }
+ToolSession class >> collectionTriggers [
+	"What asked for a collection, each with its element's name in RuntimeDiagnostics collections (ADR-032 E, E.10; slice WS-E11, the System view's group C): the heap rule's threshold, a request, the idle trigger, an image's save, the idle trigger's memory backstop, the young space's refill refused at the allocation bound (manytalk --low-latency)."
+	^ #(#('threshold' 'byThreshold') #('requested' 'byRequest') #('idle' 'byIdle') #('save' 'bySave') #('backstop' 'byBackstop') #('localSpaceFull' 'byLocalSpaceFull'))
+]
+
+{ #category : #constants }
+ToolSession class >> pauseBuckets [
+	"The pause buckets, each with its element's name in RuntimeDiagnostics collections (slice WS-E11): below 1 ms, 1 to 10, 10 to 50, 50 to 100, 100 ms and more."
+	^ #(#('below1Ms' 'pausesBelow1Ms') #('from1To10Ms' 'pauses1To10Ms') #('from10To50Ms' 'pauses10To50Ms') #('from50To100Ms' 'pauses50To100Ms') #('from100Ms' 'pausesFrom100Ms'))
+]
+
+{ #category : #constants }
+ToolSession class >> idleTriggerFieldNames [
+	"The names diag.system gives the elements of RuntimeDiagnostics idleTrigger (ADR-032 E.10; slice WS-E11, the System view's group A): whether it is on, its collections and those a process waited for, the backstop's compactions and their waits, the gaps declined — not worthwhile, the predicted pause past the bound, an actor's turn pending —, the decisions a timer put off, the last and the longest idle collection's predicted pause and pause in microseconds."
+	^ #('on' 'collections' 'waits' 'backstops' 'backstopWaits' 'unworthy' 'unfit' 'pendingTurns' 'deferred' 'lastPredictedMicros' 'lastMicros' 'longestPredictedMicros' 'longestMicros')
+]
+
+{ #category : #constants }
+ToolSession class >> transactionFieldNames [
+	"The names diag.system gives the elements of RuntimeDiagnostics transactions (ADR-019 N as amended; slice WS-E11, the System view's group D): the commits, the retries and of them the conflicts and the waits, the aborts and by cause."
+	^ #('commits' 'retries' 'conflicts' 'waits' 'aborts' 'abortsByException' 'abortsByCancellation' 'abortsByExhaustion')
+]
+
+{ #category : #constants }
+ToolSession class >> jitFieldNames [
+	"The names diag.system gives the elements of RuntimeDiagnostics jit (ADR-036 as amended; slice WS-E11, the System view's group D): the setting, the table's entries and those with code, their bytes, the region's bytes used, its size and its limit, its flushes and growths, whether it is full, and the exits by cause (each { cause, count }; null unless MANYTALK_JIT_STATS merges them)."
+	^ #('setting' 'entries' 'compiled' 'compiledBytes' 'usedBytes' 'budgetBytes' 'limitBytes' 'flushes' 'grows' 'full' 'exits')
 ]
 
 { #category : #constants }
@@ -3057,7 +3087,7 @@ ToolSession >> collectionsDiagnostics [
 
 { #category : #'operations - system' }
 ToolSession >> systemDiagnostics [
-	"diag.system (slice WS-E10.2, the System reporter; section 31, 29.1, 21.6): one answer with every section the view shows, built from RuntimeDiagnostics — { wordBytes, options, heap, collections, compactions, copyThreads, ledger, actors, weakReferences, levelZero, tunables }. options is what the session runs with (docs/cli.md): the executor, its worker threads and pools, the secondary pool's workers (null without one), the seed (a label under the parallel executor), Level 0's mode, the speculation window, the ledger's capacities, the mailbox capacity, the ceiling or the fixed heap in words, the copy threads and V0 in force, the start's knee and whether it counted up, the placement and the compaction setting in force. heap is the heap now (heapNow:collections:compactions:). collections, compactions, copyThreads (its steps as records), ledger, actors and weakReferences are those records under their names, read generically (describeRecord:named:, so an element a later runtime appends appears as field<n>); levelZero is diag.levelZero's record under a Level 0 form and null otherwise; tunables are the settings system.set changes (tunablesOver:compactions:). Counts, names and settings only: implementation observations outside the logical lifecycle APIs and the refinement guarantee, which the page labels diagnostics."
+	"diag.system (slice WS-E10.2, the System reporter; section 31, 29.1, 21.6): one answer with every section the view shows, built from RuntimeDiagnostics — { wordBytes, options, heap, collections, compactions, copyThreads, ledger, actors, weakReferences, levelZero, localSpace, triggers, pauses, idleTrigger, transactions, jit, tunables }. options is what the session runs with (docs/cli.md): the executor, its worker threads and pools, the secondary pool's workers (null without one), the seed (a label under the parallel executor), Level 0's mode, the speculation window, the ledger's capacities, the mailbox capacity, the ceiling or the fixed heap in words, the copy threads and V0 in force, the start's knee and whether it counted up, the placement and the compaction setting in force. heap is the heap now (heapNow:collections:compactions:). collections, compactions, copyThreads (its steps as records), ledger, actors and weakReferences are those records under their names, read generically (describeRecord:named:, so an element a later runtime appends appears as field<n>); levelZero is diag.levelZero's record under a Level 0 form and null otherwise; localSpace the young space's groups (localSpaceDiagnostics); since slice WS-E11 the pressure counters: triggers and pauses, the collections by what asked for them and by their pause (triggersOver:, pausesOver:), idleTrigger, RuntimeDiagnostics idleTrigger's counts, transactions, the session's transaction totals, and jit, the JIT's reading (jitDiagnostics), each read generically; tunables are the settings system.set changes (tunablesOver:compactions:). Counts, names and settings only: implementation observations outside the logical lifecycle APIs and the refinement guarantee, which the page labels diagnostics."
 	| workers heap collections compactions copyThreads ledger actors pools secondary mode options |
 	workers := self workersDiagnostics.
 	heap := self describeRecord: RuntimeDiagnostics heap named: self class heapFieldNames.
@@ -3110,8 +3140,50 @@ ToolSession >> systemDiagnostics [
 		at: 'weakReferences' put: (self describeRecord: RuntimeDiagnostics weakReferences named: self class weakReferenceNames);
 		at: 'levelZero' put: (mode = #disabled ifTrue: [ nil ] ifFalse: [ self levelZeroDiagnostics ]);
 		at: 'localSpace' put: self localSpaceDiagnostics;
+		at: 'triggers' put: (self triggersOver: collections);
+		at: 'pauses' put: (self pausesOver: collections);
+		at: 'idleTrigger' put: (self describeRecord: RuntimeDiagnostics idleTrigger named: self class idleTriggerFieldNames);
+		at: 'transactions' put: (self describeRecord: RuntimeDiagnostics transactions named: self class transactionFieldNames);
+		at: 'jit' put: self jitDiagnostics;
 		at: 'tunables' put: (self tunablesOver: heap compactions: compactions);
 		yourself
+]
+
+{ #category : #'operations - system' }
+ToolSession >> triggersOver: collections [
+	"diag.system's triggers (ADR-032 E, E.10; slice WS-E11, the System view's group C; section 31, 29.1): the collections by what asked for them, from collections (diag.collections' record) — { threshold, requested, idle, save, backstop, localSpaceFull } (collectionTriggers), each a count, summing to the collections. Counts only."
+	| triggers |
+	triggers := Dictionary new.
+	self class collectionTriggers do: [ :pair | triggers at: (pair at: 1) put: (collections at: (pair at: 2) ifAbsent: [ nil ]) ].
+	^ triggers
+]
+
+{ #category : #'operations - system' }
+ToolSession >> pausesOver: collections [
+	"diag.system's pauses (slice WS-E11, the System view's group C; section 31, 29.1): the collections by their pause, from collections (diag.collections' record) — { below1Ms, from1To10Ms, from10To50Ms, from50To100Ms, from100Ms } (pauseBuckets), each a count, summing to the collections — and hiccups, those of 50 ms and more, the holds' measure. Counts only."
+	| pauses hiccups |
+	pauses := Dictionary new.
+	self class pauseBuckets do: [ :pair | pauses at: (pair at: 1) put: (collections at: (pair at: 2) ifAbsent: [ nil ]) ].
+	hiccups := #('from50To100Ms' 'from100Ms') inject: 0 into: [ :sum :key | | n |
+		n := pauses at: key ifAbsent: [ nil ].
+		n isInteger ifTrue: [ sum + n ] ifFalse: [ sum ] ].
+	pauses at: 'hiccups' put: hiccups.
+	^ pauses
+]
+
+{ #category : #'operations - system' }
+ToolSession >> jitDiagnostics [
+	"diag.system's jit (ADR-036 as amended; slice WS-E11, the System view's group D; section 31): RuntimeDiagnostics jit under jitFieldNames, read generically, its exits — while MANYTALK_JIT_STATS merges them — each { cause, count }, null otherwise. Counts only, never an address or a method."
+	| record result exits |
+	record := RuntimeDiagnostics jit.
+	result := self describeRecord: record named: self class jitFieldNames.
+	exits := record size >= 11 ifTrue: [ record at: 11 ] ifFalse: [ nil ].
+	exits isArray ifTrue: [
+		result at: 'exits' put: (exits collect: [ :each |
+			each isArray
+				ifTrue: [ self describeRecord: each named: #('cause' 'count') ]
+				ifFalse: [ self jsonValue: each ] ]) asArray ].
+	^ result
 ]
 
 { #category : #'operations - system' }

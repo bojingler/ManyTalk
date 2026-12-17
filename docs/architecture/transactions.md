@@ -504,7 +504,9 @@ The export is three pieces (ADR-019 L.3–L.7; WS-X1.1):
 - **The trusted encoder** (`mt_facilities::failure`) runs with a `Placement`: outside the
   attempt's chunks with the runtime tag, never charged to a lease. It copies out every value of the
   attempt it would hold (`Encoder::out`: the value's class, slots copied recursively, completed
-  again; bounded by the payload budget and `MAX_DEPTH`).
+  again; bounded by the payload budget and `MAX_DEPTH`). A description names the encoding process
+  as its origin unless `Limits::origin` names another (slice WS-K96: the typed `ResourceExhausted`
+  a creator's observation makes for a process that ran out of memory, D199).
 - **`mt_tx::export`** holds the hooks: the entry's reservation, reused per receiving domain; the
   export, which first arms the reservation with the tag and the origin, so that a delivery under
   exhaustion only adds the reason and the packed record, inside a `NoAllocZone`, whatever phase
@@ -847,6 +849,19 @@ ADR-008; WS-E6.1, WS-E7.1):
 - **The tree.** `diag.attempts` answers the records as a tree, which the Processes view draws, a
   candidate outcome marked provisional until established (§20.12.1). Both selectors answer a
   process's `String` name as a copy, so that no snapshot reaches into a discarded attempt's chunks.
+- **The session's totals** (ADR-019 N as amended; WS-E11, the System view's group D). Beside the
+  live attempts, `RuntimeDiagnostics transactions` (primitive `transactionStats`) answers what ended
+  since the session began: the commits, the retries — those that wait for nothing beyond the
+  backoff, the conflicts, and those that wait for a grant or a pending state —, and the aborts by a
+  crossing exception, a cancellation (inside the attempt or delivered at its retry point) and a
+  witness exhaustion. The boundary frame counts them where it ends an outer attempt (`commit_exit`'s
+  success, `retry_attempt_for`'s step 3, `abort_crossing`, `abort_cancelled`, `step_retry_point`'s
+  delivery, `abort_exhausted`), never per read, store or send, one relaxed increment in the worker's
+  own `TxCounters` on a cache line of its own (`TxSessionCounters`, the `World`'s last field and one
+  without a niche, so that the fields the step and the send read keep their offsets); the retries
+  and the aborts are their parts' sums at the read, so a reading's sums always hold. A family
+  member's re-execution or abandonment and a speculative attempt's drop are not transactions' ends;
+  the System view shows the totals.
 
 ## Broader Level 0's release
 

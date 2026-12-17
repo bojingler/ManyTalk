@@ -223,7 +223,10 @@ pub use compact::Compaction;
 pub use ephemeron::{EphemeronRootHolder, EphemeronRoots, SettledEphemeronRoot};
 #[cfg(feature = "level0-bound")]
 pub use gc::LEVEL0_BOUND_IN_GC;
-pub use gc::{GcStats, RootSet, Roots, Visit};
+pub use gc::{
+    CollectionCounts, GcStats, PAUSE_BOUNDS, PAUSE_BUCKETS, RootSet, Roots, TRIGGERS, Trigger,
+    Visit,
+};
 pub use gc_par::{CopyPool, MAX_COPY_THREADS};
 pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
 pub use idle::{IdleCollected, IdleReading};
@@ -1541,6 +1544,13 @@ impl SharedHeap {
         *lock(&self.stats)
     }
 
+    /// The collections by what asked for them and by their pause (slice WS-E11; ADR-032 E as
+    /// amended): each set sums to [`GcStats::collections`] read with no collection between (a
+    /// collection's end counts both inside its round).
+    pub fn collection_counts(&self) -> CollectionCounts {
+        self.rule.counts.snapshot()
+    }
+
     /// Whether every allocation first collects.
     pub fn gc_stress(&self) -> bool {
         self.stress_every.load(Ordering::Relaxed) == 1
@@ -2821,12 +2831,29 @@ impl Heap {
     /// runs `f`, releases everyone. Answers `true` when this call led a collection and `false` when
     /// it parked through another requester's round instead (the caller re-evaluates). A panic
     /// between the round's open and its close, other workers stopped, ends the process, its
-    /// message printed first (slice WS-K88; `handshake::or_abort_in_stop`).
+    /// message printed first (slice WS-K88; `handshake::or_abort_in_stop`). The collection counts
+    /// under the trigger its cause names ([`Trigger::of`]; [`lead_as`](Self::lead_as)).
     pub(crate) fn lead(
         &mut self,
         roots: &mut [&mut dyn Roots],
         kind: RoundKind,
         cause: Cause,
+        request: usize,
+        f: impl FnOnce(&mut Heap, &mut [&mut dyn Roots]),
+    ) -> bool {
+        self.lead_as(roots, kind, cause, Trigger::of(cause), request, f)
+    }
+
+    /// [`lead`](Self::lead), a collection's round counting under `trigger` (slice WS-E11; ADR-032
+    /// E, E.10): at the collection's end, inside the round, the trigger's count and the pause's
+    /// bucket count it ([`SharedHeap::collection_counts`]) — the idle trigger's collections, its
+    /// backstop's and the local space's stops name their own; every other leader its cause's.
+    pub(crate) fn lead_as(
+        &mut self,
+        roots: &mut [&mut dyn Roots],
+        kind: RoundKind,
+        cause: Cause,
+        trigger: Trigger,
         request: usize,
         f: impl FnOnce(&mut Heap, &mut [&mut dyn Roots]),
     ) -> bool {
@@ -2878,6 +2905,9 @@ impl Heap {
                     .min(1 + others.len() + round.woken);
                 self.shared
                     .collect_world(roots, &others, cause, threads, request);
+                // Slice WS-E11: the collection's trigger and its pause's bucket, at its end.
+                let pause = lock(&self.shared.stats).last_pause;
+                self.shared.rule.counts.note(trigger, pause);
             }
             // The copy threads woken for the round park again (also on a panic's unwinding).
             drop(round);
@@ -2949,6 +2979,21 @@ impl Heap {
     /// B.2; [`weak`]); every worker's TLAB is gone afterwards.
     pub fn collect(&mut self, roots: &mut [&mut dyn Roots]) {
         while !self.lead(roots, RoundKind::Collect, Cause::Requested, 0, |_, _| ()) {}
+    }
+
+    /// [`collect`](Self::collect) for the process-local young space (ADR-037 A.3, B.1's build notes
+    /// 1): the global stop a refill asks when space 3 is carved out, a requested collection to the
+    /// heap rule as before, counted under [`Trigger::LocalSpaceFull`] (slice WS-E11) so that the
+    /// System view tells the young space's stops from the program's requests.
+    pub fn collect_for_local_space(&mut self, roots: &mut [&mut dyn Roots]) {
+        while !self.lead_as(
+            roots,
+            RoundKind::Collect,
+            Cause::Requested,
+            Trigger::LocalSpaceFull,
+            0,
+            |_, _| (),
+        ) {}
     }
 
     /// A requested collection that compacts the heap in place and gives memory back

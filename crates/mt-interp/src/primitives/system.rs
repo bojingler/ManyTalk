@@ -3110,6 +3110,13 @@ pub fn owner_of(
 /// heap it left) and the root slots it visited —, so that `gc_costs` and a served image
 /// (`diag.collections`) read the same numbers. Diagnostics: runs inside a transaction unrolled
 /// back.
+///
+/// Since slice WS-E11 (ADR-032 E, E.10; the System view's group C) the record goes on, the first
+/// five in their places, with the collections by what asked for them — `byThreshold. byRequest.
+/// byIdle. bySave. byBackstop. byLocalSpaceFull` (`mt_heap::Trigger`'s order) — and by their pause
+/// — `pausesBelow1Ms. pauses1To10Ms. pauses10To50Ms. pauses50To100Ms. pausesFrom100Ms`
+/// (`mt_heap::PAUSE_BOUNDS`) —, each set counted at every collection's end, each summing to
+/// `count`.
 pub fn collection_stats(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -3117,6 +3124,8 @@ pub fn collection_stats(
     _: &PrimCall,
 ) -> Out {
     let stats = heap.stats();
+    // Read before any allocation, so that no collection ends between the two readings.
+    let counts = heap.collection_counts();
     let count = i64::try_from(stats.collections).unwrap_or(i64::MAX);
     let total =
         super::numbers::alloc_float(interp, heap, process, stats.total_pause.as_secs_f64() * 1e3)?;
@@ -3126,13 +3135,16 @@ pub fn collection_stats(
         super::numbers::alloc_float(interp, heap, process, stats.max_pause.as_secs_f64() * 1e3)?;
     let total = interp.scratch[mark];
     interp.scratch.truncate(mark);
-    let values = [
+    let tally = |n: u64| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let mut values = vec![
         small(count),
         total,
         max,
         small(i64::try_from(stats.last_live_words).unwrap_or(i64::MAX)),
         small(i64::try_from(stats.last_roots).unwrap_or(i64::MAX)),
     ];
+    values.extend(counts.by_trigger.iter().map(|&n| tally(n)));
+    values.extend(counts.pause_buckets.iter().map(|&n| tally(n)));
     let record = super::ownership::read_only_record(interp, heap, process, &values)?;
     Ok(PrimResult::Return(record))
 }
@@ -3333,6 +3345,106 @@ pub fn local_space_stats(
             .map(|(_, n)| small(i64::try_from(n).unwrap_or(i64::MAX))),
     );
     values.push(rows);
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
+/// `RuntimeDiagnostics class >> transactions` (ADR-019 N as amended by slice WS-E11; §31, the
+/// System view's group D): the session's transaction totals, a read-only record `{ commits.
+/// retries. conflicts. waits. aborts. abortsByException. abortsByCancellation. abortsByExhaustion
+/// }` — the outer attempts committed; those rolled back to their retry point, and of them those
+/// that waited for nothing beyond the backoff (a conflict) and those that waited for a grant or a
+/// pending state; the aborts in all and by a crossing exception, a cancellation (inside the attempt
+/// or delivered at its retry point) and a witness exhaustion; the retries and the aborts their
+/// parts' sums, each part loaded once (`crate::transactions::TxCounters`, every worker's summed).
+/// Counted where an attempt ends, never per access. Counts only. Diagnostics: runs inside a
+/// transaction unrolled back — its own attempt, not ended yet, is in no count.
+pub fn transaction_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let values = interp
+        .world
+        .tx_counters()
+        .snapshot()
+        .map(|n| small(i64::try_from(n).unwrap_or(i64::MAX)));
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
+/// `RuntimeDiagnostics class >> jit` (ADR-036 A.4, B.1, E.5 as amended by slice WS-E11; §31, the
+/// System view's group D): the JIT's reading, a read-only record `{ setting. entries. compiled.
+/// compiledBytes. usedBytes. budgetBytes. limitBytes. flushes. grows. full. exits }` — the
+/// session's setting (`#off`, `#on`, `#stress`: `--jit`, `MANYTALK_JIT_STRESS=exit`); the code
+/// table's entries now (a method in a mode each, compiled, refused or waiting), those with code
+/// and that code's bytes; the region's bytes published above its trampolines, its size now and
+/// the size it grows up to (`--jit-code-limit`); its flushes and growths so far; whether it is
+/// full, waiting for its payback; and the exits from compiled code to the interpreter by cause,
+/// an Array of read-only `{ cause. count }` (the cause a Symbol, `mt_jit::EXIT_NAMES` but `none`)
+/// only while `MANYTALK_JIT_STATS` merges every quantum's counts (`crate::jit::peek_totals`), `nil`
+/// otherwise — an exit is counted in its worker's own record and merged nowhere else, so the
+/// reading adds no count on the exit path. Without a code region (`--jit off`, the reference
+/// executor's sessions, Level 0's) every count 0 and `full` false. Counts only, never an address
+/// or a method. Diagnostics: runs inside a transaction unrolled back.
+pub fn jit_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let count = |n: u64| small(i64::try_from(n).unwrap_or(i64::MAX));
+    let setting = match interp.world.jit_setting() {
+        crate::JIT_ON => "on",
+        crate::JIT_STRESS => "stress",
+        _ => "off",
+    };
+    let mark = interp.scratch.len();
+    let setting = interp.intern(heap, process, setting.as_bytes())?;
+    interp.scratch.push(setting);
+    // The exits' records first, each held in the scratch holder across the next allocation.
+    let totals = crate::jit::peek_totals();
+    if let Some(totals) = &totals {
+        for (name, &n) in mt_jit::EXIT_NAMES.iter().zip(totals.exits.iter()).skip(1) {
+            let cause = interp.intern(heap, process, name.as_bytes())?;
+            let record =
+                super::ownership::read_only_record(interp, heap, process, &[cause, count(n)])?;
+            interp.scratch.push(record);
+        }
+    }
+    let exits = if totals.is_some() {
+        let rows: Vec<Oop> = interp.scratch[mark + 1..].to_vec();
+        super::ownership::read_only_record(interp, heap, process, &rows)?
+    } else {
+        interp.nil
+    };
+    let setting = interp.scratch[mark];
+    interp.scratch.truncate(mark);
+    let region = interp.world.jit_region().map(std::sync::Arc::clone);
+    let (census, limit, flushes, grows, full) = match &region {
+        Some(region) => (
+            region.census(|_| true),
+            region.limit(),
+            region.flushes(),
+            region.grows(),
+            region.full(),
+        ),
+        None => (mt_jit::Census::default(), 0, 0, 0, false),
+    };
+    let values = [
+        setting,
+        count(census.entries as u64),
+        count(census.live_entries as u64),
+        count(census.live_bytes as u64),
+        count(census.used as u64),
+        count(census.size as u64),
+        count(limit as u64),
+        count(flushes),
+        count(u64::from(grows)),
+        interp.boolean(full),
+        exits,
+    ];
     let record = super::ownership::read_only_record(interp, heap, process, &values)?;
     Ok(PrimResult::Return(record))
 }

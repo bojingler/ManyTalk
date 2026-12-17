@@ -177,7 +177,7 @@ The main menu selects one view at a time. Its items, in the menu's order:
 | **Processes** | this connection's task and the scheduler's processes, the transactions in progress and the actors | [The processes tool](#the-processes-tool) |
 | **Regions** | the regions this connection's evaluations answered and kept — owned regions and, since M5, shared regions of ordinary objects —, and the leases and structured operations of the whole image | [The region and lease inspector](#the-region-and-lease-inspector) |
 | **Inspector** | one object an evaluation answered — its class, kind, hashes, descriptor and fields, each field with state one click away, the numeric object ID only on request — and, apart, its owner as a diagnostic | [The inspector](#the-inspector) |
-| **System** (since slice WS-E10.2) | the options the session runs with, its heap now, the copy threads' count-up and the counts; it runs a collection on request and changes the tunable parameters while the session runs | [The System reporter](#the-system-reporter) |
+| **System** (since slice WS-E10.2) | the options the session runs with, its heap now, the collections by trigger and pause, the idle trigger, the young space, the copy threads' count-up, the transactions over the session, the JIT and the counts; it runs a collection on request and changes the tunable parameters while the session runs | [The System reporter](#the-system-reporter) |
 
 #### How the menu behaves
 
@@ -969,8 +969,9 @@ ledgerCounts`.
 collector's counters of `RuntimeDiagnostics collections` (`diag.collections`): the stop-the-world
 collections so far, their total and their longest pause in milliseconds, the words the last one left
 live — since 0.4 the words its parallel copy counted, exactly (ADR-032 C.3) — and the root slots it
-visited — counts only, the numbers `gc_costs` reads; a counter a later runtime adds is listed under
-its own name.
+visited — counts only, the numbers `gc_costs` reads; since slice WS-E11 the collections by trigger
+and by pause too, which the System view groups; a counter a later runtime adds is listed under its
+own name.
 
 The copy threads' record, `RuntimeDiagnostics copyThreads` (ADR-032 D.4, D.5: the count-up's knee,
 V₀, placement, time and steps, the last collection's threads and the observer's readings), has no
@@ -1260,6 +1261,20 @@ per cent.
     time spent in pauses;
   - the compactions with their last and longest pause, `auto`'s switches and whether the heap is
     switched (ADR-032 E, ADR-034 B).
+- **Collections by trigger and pause** (since slice WS-E11; ADR-032 E, E.10; `RuntimeDiagnostics
+  collections` read by `ToolSession >> triggersOver:` and `pausesOver:`), every global collection
+  counted once in each part at its end, each part summing to the collections:
+  - **By trigger**: the heap rule's threshold (an allocation found the space full), a request
+    (`collectGarbage` and its siblings, the test runner's, GC stress), the idle trigger, an image's
+    save, the idle trigger's memory backstop, and under `--low-latency` the young space's space 3
+    full (a refill refused at the allocation bound asks a global stop);
+  - **By pause**: below 1 ms, 1 to 10, 10 to 50, 50 to 100, 100 ms and more, and the hiccups, those
+    of 50 ms and more — the timed holds' measure.
+- **The idle trigger** (since slice WS-E11; ADR-032 E.10; `RuntimeDiagnostics idleTrigger`): whether
+  it is on (`--gc-idle`; on by default under `serve` and `mcp`), its collections and those a process
+  waited for, the memory backstop's compactions and their waits, the quiet gaps it declined — not
+  worthwhile, the predicted pause past the bound, an actor's turn pending —, the decisions a timer
+  put off, and the last and the longest idle collection's predicted pause against the actual one.
 - **The process-local young space** (since slice WS-Y4; ADR-037, the administrator's decision D193
   (6); `RuntimeDiagnostics localSpace` read by `ToolSession >> localSpaceDiagnostics`): without
   `--low-latency` one line, that it is not engaged — nothing of it is counted then —; with it:
@@ -1292,6 +1307,20 @@ per cent.
   the count-up's time and why it ended, its steps (threads, words, time), the threads the last
   collection copied with and was offered, the observer's comparison (ADR-032 D.3 to D.5). The
   start's knee stays reported when the copy threads are set at run time.
+- **Transactions over the session** (since slice WS-E11; ADR-019 N as amended; `RuntimeDiagnostics
+  transactions`): the transactions committed; retried, a conflict's retries (nothing waited for
+  beyond the backoff) and those that waited for a grant or a pending state apart; aborted, by an
+  exception that crossed the boundary, a cancellation and a witness exhaustion — counted where an
+  attempt ends, beside the Processes view's live *Provisional attempts*.
+- **The JIT** (since slice WS-E11; ADR-036 as amended; `RuntimeDiagnostics jit` read by
+  `ToolSession >> jitDiagnostics`):
+  - **The code region**: the setting (`--jit`), the code table's entries — a method in a mode each —
+    and those with code with their bytes, the code published in the region against its size now
+    and its limit (`--jit-code-limit`), its flushes and growths, and whether it is full, waiting for
+    its code to pay back;
+  - **Exits to the interpreter by cause**: one row per cause while `MANYTALK_JIT_STATS` merges the
+    workers' counts; otherwise a line saying so — an exit is counted on its worker alone, and the
+    page adds no count to the exit path.
 - **Counts**: the admission ledger's fifteen counts with their capacities, the actors' counts, the
   weak references the collections cleared and, under a Level 0 form, Level 0's counts.
 - **Tunables**: a row per parameter — its value in force, its allowed range, a field for a new value
@@ -1957,10 +1986,15 @@ test's) answers the error `unavailable`.
 - `lastLiveWords` the words the last collection's survivors occupy (the words the copy counted,
   whatever threads copied them and whatever chunk tails they left, since slice WS-R1P.1; ADR-032
   C.3);
-- and `lastRootsVisited` the root slots it visited.
+- `lastRootsVisited` the root slots it visited;
+- and since slice WS-E11 (ADR-032 E, E.10) the collections by what asked for them — `byThreshold`,
+  `byRequest`, `byIdle`, `bySave`, `byBackstop`, `byLocalSpaceFull` — and by their pause —
+  `pausesBelow1Ms`, `pauses1To10Ms`, `pauses10To50Ms`, `pauses50To100Ms`, `pausesFrom100Ms` —, each
+  set summing to `count`, which the System view groups ([The System
+  reporter](#the-system-reporter)).
 
 Counts only, read generically like `diag.grants`' records, so a counter a later runtime appends
-appears as `field6`.
+appears as `field17`.
 
 `server.cancelConnection { pid }` asks the listener actor serving the connection to cancel the
 connection task whose process has `pid`, as `diag.processes` lists it (`HttpServer >>
@@ -3098,6 +3132,14 @@ runtime.*
     "ledger": { … },
     "actors": { … }, "weakReferences": { … }, "levelZero": null,
     "localSpace": { "on": false },
+    "triggers": { "threshold": 2, "requested": 1, "idle": 0, "save": 0, "backstop": 0,
+                  "localSpaceFull": 0 },
+    "pauses": { "below1Ms": 0, "from1To10Ms": 3, "from10To50Ms": 0, "from50To100Ms": 0,
+                "from100Ms": 0, "hiccups": 0 },
+    "idleTrigger": { "on": true, "collections": 0, … , "longestMicros": 0 },
+    "transactions": { "commits": 0, "retries": 0, "conflicts": 0, "waits": 0, "aborts": 0,
+                      "abortsByException": 0, "abortsByCancellation": 0, "abortsByExhaustion": 0 },
+    "jit": { "setting": "off", "entries": 0, "compiled": 0, … , "full": false, "exits": null },
     "tunables": [ { "name": "copyThreads", "value": 8, "kind": "integer", "min": 1, "max": 4096,
                     "settable": true, "reason": null, "option": "--gc-threads" },
                   { "name": "compaction", "value": "auto", "kind": "choice", "choices": [ "auto", "always", "never" ],
@@ -3122,8 +3164,9 @@ runtime.*
 
 `diag.system` answers one reply with every section of the System view, built by the session's front
 process from `RuntimeDiagnostics` — `workers`, `seed`, `levelZeroMode`, `speculationWindow`,
-`ledgerCounts`, `actorCounts`, `heap`, `collections`, `compactions`, `copyThreads`, `weakReferences`
-and `levelZero` — and `Actor defaultMailboxCapacity`.
+`ledgerCounts`, `actorCounts`, `heap`, `collections`, `compactions`, `copyThreads`,
+`weakReferences`, `levelZero`, `localSpace` and, since slice WS-E11, `idleTrigger`, `transactions`
+and `jit` — and `Actor defaultMailboxCapacity`.
 
 `options` holds what the session runs with:
 
@@ -3153,6 +3196,21 @@ and `levelZero` — and `Actor defaultMailboxCapacity`.
 capacity }`), `weakReferences` and `levelZero` (`null` without a Level 0 form) are those readers'
 records under their names, read generically like `diag.collections` (an element a later runtime
 appends as `field<n>`).
+
+Since slice WS-E11 (the System view's pressure counters):
+
+- `triggers` holds the collections by what asked for them, `{ threshold, requested, idle, save,
+  backstop, localSpaceFull }`, and `pauses` those by their pause, `{ below1Ms, from1To10Ms,
+  from10To50Ms, from50To100Ms, from100Ms, hiccups }` (`hiccups` the last two summed), both from the
+  `collections` record of the same reply, whose elements 6 to 16 they are (`byThreshold` to
+  `pausesFrom100Ms`, which `diag.collections` names too); each part sums to `collections`' `count`;
+- `idleTrigger` is `RuntimeDiagnostics idleTrigger` under its thirteen names (`on` to
+  `longestMicros`);
+- `transactions` is `RuntimeDiagnostics transactions` — `{ commits, retries, conflicts, waits,
+  aborts, abortsByException, abortsByCancellation, abortsByExhaustion }`;
+- `jit` is `RuntimeDiagnostics jit` — `{ setting, entries, compiled, compiledBytes, usedBytes,
+  budgetBytes, limitBytes, flushes, grows, full, exits }`, `exits` an array of `{ cause, count }`
+  while `MANYTALK_JIT_STATS` merges the workers' counts and `null` otherwise.
 
 `tunables` lists the parameters `system.set` takes, each `{ name, value, kind, min, max, choices,
 settable, reason, option }`:

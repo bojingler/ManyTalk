@@ -2028,8 +2028,9 @@ fn build(args: &BuildArgs) -> ExitCode {
             );
             match outcome.boot_selector {
                 Some(selector) => outln!(
-                    "boot: Smalltalk {selector} done in {:.3} s",
-                    outcome.boot_elapsed.as_secs_f64()
+                    "boot: Smalltalk {selector} done in {:.3} s, {} steps",
+                    outcome.boot_elapsed.as_secs_f64(),
+                    outcome.boot_steps
                 ),
                 None => outln!("boot: skipped (--no-boot); the image is pre-boot"),
             }

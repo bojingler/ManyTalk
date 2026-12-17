@@ -5,7 +5,8 @@ Status: Accepted as built (2026-11-17, the administrator's decision D111, at rel
 parallel copying alone, and asked for the build's design before anything is built. Documents only;
 no code changed. Date: 2026-11-11. Spec: §3.2, §29, §29.1, §34.4. ADR-001, -011, -024, -025, -026,
 -027, -030 (off-ramp 1, WS-R1P), -030A, -031; roadmap decisions D82, D84, D85, D92, D93; [the engine
-plan](../engine-plan.md).
+plan](../engine-plan.md). Amendment E.11, the low-space signal, **Proposed** (2026-12-17, slice
+WS-K97).
 
 ## Context
 
@@ -894,7 +895,10 @@ alone, with no time at all (question 8).
 - *`--heap-limit SIZE` becomes the ceiling*, in the same unit, any size the address space allows
   (E.9), above or below the quarter. The rule adapts below it; at it, a request that does not fit
   after a collection is `OutOfMemory` with J.2's two cases unchanged (`ResourceExhausted` under a
-  lease, the fatal error in plain code); a limit below the image stays a usage error. The unit
+  lease, the fatal error in plain code); a limit below the image stays a usage error. *Amended
+  2026-12-17 (the administrator's decision of 2026-12-17, D199; slice WS-K96):* J.2's cases are
+  three: in plain code the fatal error ends the main process as before, and any other process,
+  reported, whose creator meets `ResourceExhausted` where it observes it (ADR-011 C.3). The unit
   changes what today's lines mean: `docs/getting-started.md`'s `--heap-limit 64M` and the tests of
   `crates/manytalk/tests/heap_limit.rs` at `32M` (under the new unit a 16 MiB bound, below the
   25 MiB the load's threshold takes) move to `--heap-fixed` or to twice their size (WS-R1P.3).
@@ -1054,6 +1058,337 @@ global heap when the image has been quiet for a while:
 - *What a program sees*: when a collection happens, which §29 leaves to the implementation — a
   weak reference cleared, a Symbol dropped, `RuntimeDiagnostics collections` counting one more —,
   only under the two commands that turn it on, or where it is asked for.
+
+**E.11 Low space: the almost-out-of-memory signal** *(**Proposed** 2026-12-17 by slice WS-K97, a
+design round after WS-K95's bounded look; nothing built; the administrator's decision to come, to be
+recorded as D200; spec §27.6, §29.1, §31; ADR-011 A.1, ADR-018 C.6, ADR-034 B.2, ADR-037 A.3 and
+E.3; this section's number is not the slice WS-E11, whose amendment of the same day, at the end of
+this record, counts E's collections by trigger and which E.11 reads)*. The heap has one memory
+signal today, the out of memory of a request that does not fit after a collection (E.8):
+`ResourceExhausted` under a lease (ADR-018 C.6), otherwise a fatal error of the process, which the
+administrator's decision of 2026-12-17, about 11:12 (D199, to be recorded) turns, for a process
+other than the main one, into a catchable exhaustion where the process was created ("not in the
+task, but merely where it was created. So 'Task 0' would end the program fatally in any case").
+Before that point nothing tells anyone: WS-K95 found a program whose live set nearly filled
+`--heap-fixed 24M` collecting back to back, each collection freeing about 0.6 % of the heap's room
+in about 2 ms, 98 % of the time in collections at one worker, a run of a second taking minutes or
+never ending, and under `--heap-limit 24M` every collection compacting (16 104 compactions). On
+WS-K95's option "declare out-of-memory once collections free almost nothing several times in a row"
+the administrator said, 2026-12-17 about 11:14: "this is a good idea. But maybe not actually
+out-of-memory, but something like almost-out-of-memory", and about 11:15: "We may even have a less
+strict trigger for almost-out-of-memory". So: a signal, not an error; an early, looser trigger; the
+strict one ("collections free almost nothing") its second level.
+
+**E.11.1 The readings, none on the allocation path.** At the end of every collection of the global
+heap, inside the leader's round where E's rule reads (`SharedHeap::rule_after`, both methods): L,
+the live words the collection left (the semispace's, the frozen region apart); the **bound**, the
+most words the threshold may reach, as E.2 caps B with it, the frozen region's words R counted once
+(the amendment of slice WS-FC1) — under a ceiling (C − R)/2 under `never`
+(`HeapConfig::bound_words`) or C′ of C − R under `auto` and `always` (`compacting_bound_words`,
+D116), under `--heap-fixed` SIZE − R; the **room**, bound − L, the words the next collection can
+free at most; the occupancy x = L ÷ bound; and the cause's class: *allocation-driven* — a full
+space, and under `--low-latency` the stop a full space 3 asks when it was needed (finding F1 below)
+— or *requested* (the program's `collectGarbage`, the test runner's, the actor table's, the idle
+trigger's, GC stress, a save, the count-up's scratch heap, a requested compaction, the code
+garbage's). A fixed heap takes no rule step (`gc-log` writes no `gc-rule:` line for it) but has
+every reading. A heap with neither a ceiling nor a fixed size — the library's default, every `cargo
+test` heap — has no bound and no signal. Local collections (ADR-037 D) are not read: they free a
+domain's own words, and every global stop takes space 3 (E.3 (a)), so L after a stop counts the
+local survivors. The pause and the mutators' time since the last collection (E.1's P and M; E.7's
+counts under the reference executor) are read for the report, never for a decision (E.11.3). *Copy
+and compaction* read alike, L the method's own; under a ceiling and `auto` a heap compacts once E's
+floor, twice L with the frozen region's words, passes the copying bound (D116) — in the counts from
+x of 0.1 to 0.16 at 40M to 64M —, so every heap in low space under a ceiling compacts, its pause per
+word 1.6 to 2.9 times the copy's (ADR-034's notes of WS-P10.1): the same x costs more time there,
+which the report shows and no level reads. *The default growth* is a ceiling like any other, a
+quarter of physical memory: the same readings, reached by a leak or a working set that outgrows the
+machine.
+
+**E.11.2 The early level, low space ("almost out of memory").** The heap enters **low space** at a
+collection of any cause that leaves x ≥ 3/4, a quarter of the bound or less free, and leaves it at a
+collection that leaves x ≤ 0.6, 40 % free. Entering is one signal (E.11.4); the gap between the two
+levels is the hysteresis, so a heap that hovers about 3/4 is one episode.
+
+- *Why occupancy and not time.* Squeak, Pharo, VisualWorks and the JVM read free space too, but at
+  the edge: Squeak's `lowSpaceThreshold` is an absolute reserve of about 400 KB (a 4 MB reserve
+  caused trouble, the squeak-dev list, March 2013), VisualWorks' hard low-space limit at most 250
+  000 bytes, and Java's memory pools notify when the usage left after a collection passes a
+  threshold the program sets (general knowledge). Their signal lies nearer E.11.3's critical than
+  this level; **3/4 rests on the counts alone** (below). Occupancy reads words alone, so under the
+  reference executor an episode begins at the same collection of every run of a seed (E.7) and a
+  loaded machine does not move it: on the second build machine where the counts below were taken (32
+  cores, load averages of 28 to 84 from other work), comfortable runs read 50 to 70 % of their time
+  in pauses, so no share of time could tell them from a thrash there. And the three forms the
+  integrator named for a looser trigger — the room after a full collection below a share, the live
+  words approaching the bound, collections coming faster with less freed each — are one reading: the
+  room after a collection is what the next collection can free and the inverse of the collections
+  per word allocated; a trend over several collections adds a delay and noise and names nothing
+  more.
+- *Why 3/4.* Past x = 1/2 the ceiling squeezes E.2's floor (B < L), so collections come more often
+  than the rule wants; at 3/4, B is L/3, three times the floor's frequency. In the counts (E.11.6)
+  every ordinary run stays at or below x = 0.22. The reproducer's time against a roomy heap (48M)
+  rises with x: 2 to 5 times at 0.69 to 0.72 (a loaded machine's spread), 4 to 6 times at 0.85, 18
+  to 24 times at 0.96, without end at 1.0; 3/4 lies where the rise turns steep, with a quarter of
+  the bound left to act in, and a leak passes it 8 to 18 % into its run (earlier under
+  `--low-latency`), long before its out of memory. ADR-034 E.1 (d)'s tight grid at 1.25 times a
+  sample's peak live words, a supported setting (rung 11's share 2 to 5 % there), lies at about 0.82
+  and is signalled, as is a one-off burst past 3/4: so the low level's words state a fact and advise
+  nothing (E.11.4); at 1.5 and 1.9 times (about 0.69 and 0.54, derived) nothing is signalled.
+
+**E.11.3 The strict level, critical ("collections free almost nothing").** While in low space, the
+heap becomes **critical** after **5 allocation-driven collections in a row each leaving less than
+2 % of the bound free**, and returns to low space at a collection that leaves 5 % or more (to normal
+by E.11.2). Requested collections neither count nor break the row: a program's `collectGarbage` in a
+loop never makes a heap critical, as E.4 keeps it out of the rate. Entering is one signal. The
+level reads words alone, for E.11.2's reasons; the share of time in pauses over the row's intervals
+(E.7's counts under the reference executor) is reported with it and decides nothing. The numbers
+are Java's GC overhead limit's free share (`GCHeapFreeLimit`, 2 %; its five collections in a row,
+general knowledge) without its time share (`GCTimeLimit`, 98 %), and the counts place them: the
+runs that finish at 3 to 5 % free never have one collection under 3 %; those that never finish have
+thousands in a row under 2 %, and every leak's last stretch 45 to 1 014 (3 744 under
+`--low-latency`). Critical states that the heap is at its bound, not that the program thrashes: a
+slow allocator that sits at 98 % is critical with little time in collections, which the report's
+share shows.
+
+**E.11.4 The signal, standard Smalltalk first (D6).**
+
+*What Smalltalk systems do.* Squeak (and Pharo, from it) installs a low-space watcher: a process
+that waits on a semaphore the virtual machine signals when free memory falls below
+`lowSpaceThreshold`, an absolute reserve kept so that the watcher and a debugger can still run, then
+sends `freeSomeSpace` to the registered "memory hogs" and, if that frees nothing, interrupts the
+process that was running with a "Space is low" notifier (`SmalltalkImage >> lowSpaceWatcher`, in
+its trunk of 2023; a later trunk moves it into a class `LowSpaceWatcher` with `registerCleaner:`,
+whose comment notes that swapping can degrade a system long before the semaphore is signalled — the
+gap E.11.3 fills here). The process interrupted is the one preempted at the signal, often not the
+one that ran away (Andreas Raab on the squeak-dev list, April 2005). VisualWorks' `MemoryPolicy`, an
+object a program may replace, runs a low-space process that collects, compacts or grows below its
+hard low-space limit (the lesser of `maxHardLowSpaceLimit`, 250 000 bytes, and a quarter of free
+space, `lowSpacePercent`, as an ESUG talk on its defaults gives them), up to `memoryUpperBound`, and
+notifies the user when none of that helps. Both signal a watcher, never the allocating code; neither
+turns low space into an error. Go's soft memory limit caps the collector at half the CPU rather
+than failing; Java's Parallel collector fails with "GC overhead limit exceeded", and G1 does since
+JDK-8212084 (resolved in 2025, https://bugs.openjdk.org/browse/JDK-8212084; E.11.5). The squeak-dev
+threads are https://lists.squeakfoundation.org/pipermail/squeak-dev/2013-March/169788.html and
+https://lists.squeakfoundation.org/pipermail/squeak-dev/2005-April/090156.html; the rest is
+recalled from the systems' sources and documentation, general knowledge where not quoted.
+
+*The ManyTalk form.* Three parts, no syntax (D6: class-side messages and a wait, Squeak's shape):
+
+1. **The reporter, always.** At each entry into low space and into critical, one line on standard
+   error under `run`, `test`, `serve` and `mcp`, written after the round's release, never inside
+   the stop, at most one a minute per level (the counts carry the rest). The low level's line states
+   a fact, since a supported tight ceiling or a one-off burst meets it (E.11.2): `manytalk: low
+   space: 82 % of the heap's bound live after a collection (37.0 of 45.1 MiB, --heap-limit 64M;
+   ADR-032 E.11)`. The critical line states the row and the time share it read, and advises:
+   `manytalk: critical: 5 collections in a row left under 2 % of the heap's bound free (0.6 %; 98 %
+   of the time since in collections); give the program more memory or let it free some`.
+   `RuntimeDiagnostics lowSpace` (a primitive of the *diagnostics* category, `corpus/PRIMITIVES.md`)
+   answers a read-only record `{ state. signals. episodes. criticals. liveWords. boundWords.
+   roomWords. lowestRoomWords. inRow. sinceMillis. waiting }` — `#normal`, `#low` or `#critical`,
+   the signals and episodes so far, the last collection's words, the least room since the episode
+   began, the critical row's length, the episode's age in wall-clock milliseconds (a diagnostic, no
+   decision reads it, and it differs between runs of a seed) and the processes waiting (part 2).
+   `gc-log` marks the collection that enters or leaves a level (`low_space=enter|leave|critical`);
+   the System view's "The heap now" shows the state, the episodes and the least room, and `test`'s
+   results file names the episodes of its run.
+2. **The watcher, by choice** (Squeak's low-space watcher, in the form of slice WS-K89's
+   `awaitEventAfter:`, `corpus/PRIMITIVES.md`'s `processAwaitEvent`). `RuntimeDiagnostics
+   awaitLowSpaceAfter: aCount` answers the heap's signal count, a SmallInteger, at once when it is
+   not `aCount`; otherwise it parks the calling process (wait kind `#lowSpace`) with no GC point
+   between the comparison and the park. The send is re-executed when the process is woken: it
+   compares again and parks again when the count has not moved, so a delayed or spurious wake — one
+   that finds a waiter that already saw the new count — costs a comparison, and a signal between a
+   watcher's last answer and its next send is never lost, since the count it passes is the one it
+   last saw. *Who wakes it*: the executor, comparing the heap's signal count (one relaxed load) with
+   the one it last acted on at its scheduling points and waking the `#lowSpace` waiters when it
+   moved — so a signal from any collection, whoever led it (an idle worker's E.10 collection, an
+   image's save, the test runner's), wakes them after its round, never inside a stop, and under the
+   reference executor at the same step of every run of a seed. Any process may watch: a `Task`
+   forked for it, an actor's helper, the main process between its work items. What it may do: free
+   what it owns or ask an owner to (in ManyTalk a cache lives in its owner's domain, so a watcher
+   sends the owning actor a message or sets a shared storage's flag — Squeak's `freeSomeSpace`, with
+   ownership), stop accepting work (a server's admission may read `lowSpace`'s state per request
+   instead), request a compacting collection, save; then read `lowSpace` for the details. A process
+   that waits for low space waits for allocation alone: with every process parked the executor
+   reports the deadlock as today (the wait is no pending service). Like every park it is a
+   cancellation point; it is forbidden inside a transaction, as `awaitEventAfter:` is.
+3. **Not the allocating process, and not the main process unasked.** The process whose request
+   led the collection that crossed the line is whoever allocated then, rarely the program's hog —
+   Squeak's interrupt of the preempted process shows the cost —, and a signal there would make every
+   allocation site — inside a primitive, a transaction's attempt, a Level 0 shell — a place where
+   handler code runs. An asynchronous resumable signal in the main process at its next cancellation
+   poll (a `LowSpaceWarning`, a `Warning`, delivered outside attempts and masks) is the in-process,
+   ANSI-shaped form; it needs a delivery mechanism the runtime does not have, and the main process
+   is not where a server's state lives. It is kept as question 3's option, not proposed.
+
+*What the form gives up and gains against Squeak's and VisualWorks'.* Given up: a reserve kept for
+the handler at the very edge (the low level fires with a quarter of the bound left, and §27.6's
+reserves keep failure reporting allocation-free, but a watcher that allocates much at critical may
+meet the out of memory); a threshold a program sets at run time, as VisualWorks' replaceable
+`MemoryPolicy` allows (the values are `mt-heap`'s constants; question 1); and the interrupt that
+stops a runaway (E.11.5 leaves the end to E.8's out of memory). Gained: two levels, an early one
+and the edge; hysteresis, so a hovering heap is one episode; every watcher woken, not one process
+interrupted; and words alone, so a seed repeats its episodes.
+
+Everything here is a diagnostic in §31's sense: when an episode begins depends on the
+implementation's collection points and the bound the session chose, outside the Level 0
+refinement guarantee; an application that sheds work on it decides on timing the implementation
+chooses, which is the honest status of any memory signal.
+
+*How it relates to D199 and the main process.* The signal never ends anything. A program heading
+for its bound meets, in order: low space (signalled, its watchers woken); critical (signalled
+again); and, if it goes on, the out of memory of a request that does not fit after a collection,
+E.8's, unchanged — `ResourceExhausted` under a lease; for a process other than the main one, by
+D199, its end, reported, and a catchable exhaustion where its creator observes it; for the main
+process ("Task 0") the program's fatal end, whose report names the low-space episode it ended in.
+The signal is the heap's, not a process's: the heap is shared, and so is its room.
+
+**E.11.5 The harder bound: whether critical ends in an out of memory.**
+
+- *For* (the JVM's choice: its Parallel collector's, G1's since JDK-8212084). A thrash makes almost
+  no progress: between two collections the 24M runs' remaining tasks together replaced 1 to 44 of
+  their Arrays, and never finished; a leak spends most of its life at under 2 % free before its out
+  of memory (E.11.6: 65 to 84 % of its collections, 0.5 to 29 s, past x = 0.98). Refusing the
+  request that leads the row's fifth collection as out of memory, on E.8's paths (under D199 a
+  task's end and its creator's catchable exhaustion), would end that stretch there: the refused
+  task's words return, and the others may finish.
+- *Against.* (1) The administrator's words: "maybe not actually out-of-memory". (2) The outcome a
+  bound changes is time, not memory: the ceiling already ends every leak by its real out of memory
+  (every leak run counted below ended so), and a working set that fits at 98 % may still finish. (3)
+  The request that leads the collection is a lottery: under D199 the main process ending fatally
+  when it happened to allocate then, while a task was the hog; a server would lose its session to a
+  policy, not to a refusal. (4) A time share, which a bound would need so as to spare a slow program
+  that sits near full (Java's 98 %), moves with the machine's load: the counts read 50 to 70 % in
+  comfortable runs on a loaded machine. (5) The early signal now comes at most 18 % into a leak's
+  run, and the critical line tells the user what is wrong at once, which is what WS-K95 found
+  missing.
+- ***Recommended: never; critical is a second signal.*** The alternative, should the administrator
+  choose it (question 2), is specified so that it can be built at once: at critical, with the row's
+  intervals at least half in pauses (E.7's counts under the reference executor), the request that
+  leads the next allocation-driven collection is refused as out of memory on E.8's paths, the row
+  starting again after each refusal, so refusals fall at least five collections apart; a setting
+  turns it off.
+
+**E.11.6 The counts behind the values** (untimed, on a second build machine, 32 cores, other work
+beside: so collections and words count, times only show the order of things; release builds of main
+86601f54 with `gc-log`; WS-K95's reproducer, 64 tasks each keeping 64 Arrays of 200 words and
+replacing one per round, 20 000 rounds, a 30 s limit; the suite; a `serve` soak; a leak).
+
+| Run | x, the occupancy (largest) | Room after a collection (median) | Longest row under 2 % | Outcome |
+|---|---|---|---|---|
+| The suite, reference and parallel, default ceiling; `--low-latency` | 0.0002 or less | about 100 % | 0 | passed |
+| The suite, `--parallel --heap-limit 48M` / `40M`; reference at 48M | 0.116 / 0.157; 0.108 | 91 / 89 %; 93 % | 0 | passed |
+| The determinism gate's interleaving rows, `--heap-fixed` 3 MiB above the image (21844K), seeds 1 to 3 and parallel | 0.21 to 0.22 | — (2 requested collections) | 0 | passed |
+| `tools/serve_soak.py`, 4 sessions, 3 minutes (the idle trigger on): default, `--low-latency`, `--heap-limit 64M`, `40M` | 0.0002 or less, the same, 0.038, 0.077 | 94 to 100 % | 0 | about 6 200 requests each, no error |
+| Reproducer, default heap, 1 and 16 workers | 0.0001 | about 100 % | 0 | 0.4 to 0.9 s |
+| Reproducer, `--heap-fixed 48M` / `--heap-limit 48M` | 0.24 / 0.25 | 76 % | 0 | 0.5 to 1.3 s |
+| Reproducer, `--heap-fixed 32M` / `--heap-limit 32M`, `never` at 48M | 0.50 / 0.52, 0.48 | 48 to 53 % | 0 | 1.1 to 2.1 s |
+| Reproducer, `--heap-fixed 28M` / `--heap-limit 28M` (also `--low-latency`) | 0.69 / 0.72 | 28 to 35 % | 0 | 2.1 to 4.1 s; 7.3 s |
+| Reproducer, `--heap-fixed 26M` (1, 4, 16 workers, reference, `--low-latency`) | 0.85 | 15 to 20 % | 0 | 4.0 to 8.1 s |
+| Reproducer, `--heap-fixed 25M` | 0.96 | 3.3 to 5.4 % | 0 (none under 3 %) | 18 to 24 s |
+| Reproducer, `--heap-fixed 24M`, 23M, 22M; `--heap-limit 24M` | 1.00 | 0.3 to 1.7 % | 3 746 to 15 685 | never finishes; 7 to 28 tasks out of memory |
+| A leak (one task keeps one Array of 100 words in 51, once in 6), `--heap-limit 64M` at 1 and 16 workers, reference and `--low-latency`, `--heap-fixed 48M`, `--heap-limit 256M` | 1.00 | — | from x = 0.98 to the end | out of memory in every run, 0.8 to 42 s |
+
+In the leaks the low level would begin at the 2nd to 70th of 66 to 3 793 collections, 8 to 18 % into
+the run (0.26 s of 3.2, 0.66 of 4.8, 2.8 of 35.5; 2 % under `--low-latency`, whose global
+stops came late); x passed 0.98 at 16 to 35 % of the collections,
+the rest — 65 to 84 % of them (99 % under `--low-latency`, F1), 0.5 to 29 s — thrashing until the
+out of memory. Under the reproducer every tight run passed 3/4 within its first 3 to 30
+collections, as its live set is built at once.
+
+**E.11.7 Findings beside the question.**
+
+- **F1: under `--low-latency` the stop a full space 3 asks is a requested collection.** On main the
+  interpreter's local route (`mt-interp`'s `local_route.rs`, `alloc_low_latency`), finding space 3
+  carved out (`LocalRefused::Full`), calls `Heap::collect`, recorded and ruled `requested`; with
+  slice WS-E11 merged it calls `Heap::collect_for_local_space`, still `Cause::Requested` to the rule
+  and the method, counted under the trigger `LocalSpaceFull` alone. In the counts these stops are
+  1 913 of 2 039 global stops at `--heap-fixed 26M` and 16 workers, and 3 705 of 3 793 in the leak
+  at `--heap-limit 64M`, which ran 42 s against 7 s without the switch. They are allocation-driven,
+  and E.11 reads them so: without that, the full stops among them still make the row, but late
+  (the review RV-K97's replays of E.11.2 and E.11.3: under `--reference --low-latency --heap-fixed
+  24M` critical at the 996th stop against the 58th with them read, at 4 workers the 112th against
+  the 105th, the leak under the switch at the 180th). No new cause: the build passes WS-E11's
+  trigger into the rule step's readings (`Readings`, beside the cause), or steps E.11 in
+  `Heap::lead_as` after the collection, and counts a `LocalSpaceFull` stop only where it was needed
+  — its leader found space 3 carved out at its round's start, F3 (a) —; WS-LS1 comes after WS-E11.
+  Whether E.2's rate reads them too is question 5.
+- **F2: a TLAB is sized from the threshold, not from the room** (WS-K95's suspicion, confirmed).
+  `Heap::chunk_words` (`alloc.rs`) takes `chunk_words_for(capacity, max_words, workers)`
+  (`space.rs`): a sixteenth of the logical threshold L + B per worker. Its comment's aim, "N
+  workers' open chunks do not fill the space between them", holds while B is near L (E.2's floor);
+  under a fixed heap or a ceiling near the live words B is a few per cent of L, so one to three
+  workers' first refills take the whole room, the next worker's refill finds none and leads a
+  collection while the others' chunks are nearly empty, and their rest is dropped (`forget_chunks`).
+  Counted (words a run's program allocated over the words its collections found carved; two runs
+  each): at `--heap-fixed 24M` 0.29 to 0.38 at 4 workers and 0.25 to 0.32 at 16, at `--heap-limit
+  24M` and 4 workers 0.11 to 0.23, against 0.96 to 0.99 at one worker; at 25M and 4 workers 0.67 to
+  0.82; WS-K95's run of 11 666 collections against 715 at one worker read 0.06. An experiment (built
+  in scratch, never committed) bounding a TLAB at a quarter of the room per worker, B ÷ 4 ÷ workers
+  with B the threshold less the live words, read 0.63 to 0.68 at 4 workers and 0.86 to 0.91 at 16 at
+  24M, 0.79 to 0.80 at `--heap-limit 24M`, 0.92 to 0.95 at 25M and 4 workers (its runs 9 to 15 s
+  against 16 to 26), the default heap and `--heap-limit 28M` unchanged; at one worker 0.91 to 0.92
+  against 0.96 to 0.99 and at 25M and 16 workers 0.86 to 0.89 against 0.94 to 0.95. *Where the cap
+  nears the object* it wastes: at 24M and 4 workers the room is about 4 400 words and the cap 274,
+  so a chunk holds one 202-word Array and leaves 27 % of itself — hence 0.63 to 0.68 at 4 workers
+  against 0.86 to 0.91 at 16 —, the same at 16 workers where the cap is smaller still at 25M. The
+  fix, a slice of its own: `chunk_words_for` takes the budget too, min(today's size, B ÷ 4 ÷
+  workers) within `[64, CHUNK_WORDS]`, B from the live words the leader stores at each collection
+  (`SharedHeap::live`); a request above half that size gets a chunk of its own size, as a request
+  above today's size does (`reserve`'s dedicated chunk); one worker's chunk is not bounded without
+  `--low-latency` (F3 (c)); the slice reads a quarter against a half. The size is today's wherever
+  B ≥ L/3 (the cap then lies above (L + B) ÷ 16 ÷ workers), and below that too where `max_words`
+  ÷ 64 or `CHUNK_WORDS` binds today. The counts on main 86601f54 at 25M did not repeat WS-K95's
+  11 666 (314, 500 and 1 012 collections at 4 workers in three runs of its program, reading 0.49 to
+  0.87, and 0.94 to 0.97 with the experiment): the waste is a race between the workers' first
+  refills, its size the scheduling's.
+- **F3: space 3 has F2's fault, three times** (the review RV-K97). (a) The local route's stop
+  (`local_route.rs`'s `heap.collect`) loops `while !lead`, so a worker that parked through another
+  worker's round leads a stop of its own anyway: N domains refused at once give N stops, the later
+  ones freeing nothing — and once F1 counts them, counting toward critical. The route should carve
+  again after a round it parked through and lead only if still refused, as
+  `reserve_after_collecting` does for the global carve. (b) A domain's chunk doubles towards the
+  budget (`local_refill`) and its carve is refused when it is larger than the room (`local_chunk`'s
+  `space.acquire(words, room)`), so the domain stops with room left; it should take the room, as the
+  TLAB's last chunk does (`reserve`'s `min(room)`). (c) Under `--low-latency` one worker's TLAB,
+  unbounded by F2's fix, takes the whole room (`reserve`, and the carve inside the round,
+  `reserve_after_collecting`), starving the domains; F2's bound applies there at one worker too.
+  Their price in the counts: under the switch 2 039 stops against 1 046 at `--heap-fixed 26M` and 16
+  workers, 1 213 against 614 (7.3 s against 2.3) at `--heap-limit 28M` and 4 workers.
+- *Beside them*: WS-K95's defect, a process other than the main one ending in a fatal error without
+  its report (ADR-011 A.1), is WS-K96's for 0.8.2; D199's creator-side exhaustion builds on it.
+
+**E.11.8 Slices, sizes and forcing tests.**
+
+| Slice | What | Size | Forcing tests (each fails on main) |
+|---|---|---|---|
+| WS-LS0 | F2 and F3: the TLAB bounded by the room, a request above half of it in its own chunk; space 3's stop led only when still refused, a domain's chunk taking the room, one worker's TLAB bounded under `--low-latency` | S–M | an `mt-heap` test: a fixed heap whose room holds fewer than four of today's chunks, four workers' allocators in turn allocating objects of 202 words: words allocated per collection at least 0.8 of the room (main about 0.3); the default heap's chunk sizes unchanged; a `--low-latency` leg: four domains refused at once lead one stop, not four, and a domain whose chunk is larger than the room fills the room before it stops |
+| WS-LS1 | E.11.1 to E.11.3 in `mt-heap`'s rule step (fixed heaps too), WS-E11's `LocalSpaceFull` read as allocation-driven where needed, the counters, `RuntimeDiagnostics lowSpace`, the reporter's lines, `gc-log`'s marks; `docs/cli.md`, `corpus/PRIMITIVES.md`, `RuntimeDiagnostics`' class comment, the architecture's `mt-heap` and session parts, the CHANGELOG | M | the reproducer under `--reference --heap-fixed 24M` at seed 1: low within its first 10 collections and critical within 40 (a replay of the counts: the 5th and the 24th), each line once; at 28M and at the default: never; 200 `collectGarbage` in a heap held at x 0.99: low, never critical; a heap held between 0.7 and 0.8: one episode, dropped below 0.6 and raised again: two; under `--reference --low-latency --heap-fixed 24M` critical within 100 global stops (the 58th in the replay; the 996th while the space-3 stop reads as requested); the suite at the default and at `--heap-limit 48M`: no episode (in `scripts/check.sh`'s suite legs, a guard on E.11.2's margin) |
+| WS-LS2 | E.11.4 part 2: `awaitLowSpaceAfter:` in `awaitEventAfter:`'s form, wait kind `#lowSpace`, the executor's wake at its scheduling points, the deadlock rule; the System view's row; `corpus/PRIMITIVES.md`, the class comment, `docs/web-tools.md`, the CHANGELOG | S–M | an SUnit test: a `Task` waiting is woken once by a heap pushed past 3/4 (an image-level `--heap-fixed` run, the test runner's leg), at the same step at every run of a seed under the reference executor; a watcher behind a signal answers at once; a wake that finds the count unmoved parks again; a signal from an idle worker's collection wakes a watcher; every process parked with a watcher among them reports the deadlock |
+| WS-LS3 | Only if question 2 chooses it: E.11.5's refusal at critical | S | the reproducer at 24M ends with its tasks' exhaustions within a bound, the main process's report naming the episode; at 25M it finishes as before |
+
+WS-LS0 is independent and may come first; WS-LS1 comes after WS-E11 and before WS-LS2. Not in 0.8.2
+(the administrator's plan). The values are the record's judgements in E.2's sense: constants of
+`mt-heap` beside `TARGET_SHARE`, the administrator's to change.
+
+**E.11.9 Questions for the administrator (defaults apply until decided).**
+
+1. *The levels and their values*: low at x ≥ 3/4, left at x ≤ 0.6; critical after 5
+   allocation-driven collections in a row under 2 % free, left at 5 %. *Default: as proposed*, the
+   forcing tests' bounds taken from the counts (E.11.8).
+2. *The harder bound* (E.11.5): *default: never; critical is a second signal.* Otherwise the
+   refusal at critical with the time share's condition, and a setting to turn it off.
+3. *The program's form*: *default: the reporter and the watcher's await in `awaitEventAfter:`'s
+   form* (E.11.4 parts 1 and 2). Otherwise, or later, the asynchronous `LowSpaceWarning` in the main
+   process, or in processes that ask for it, at their next cancellation poll.
+4. *The reporter's lines under `run` and `test`*: *default: on standard error, at most one a minute
+   per level, the low level's a statement and the critical one's advice*; otherwise only the
+   counters and `gc-log`.
+5. *F1 and E.2*: whether the needed space-3 stop also counts as full in E.2's rate, which moves
+   `--low-latency`'s collection points. *Default: E.11 reads it, keyed on WS-E11's trigger, needed
+   stops only; E.2 follows in the young space's next slice (D197), read there.*
+6. *The names*: `lowSpace`, `awaitLowSpaceAfter:`, `#low`, `#critical` (Squeak's vocabulary, and
+   WS-K89's `awaitEventAfter:`; VisualWorks' `lowSpaceAction` likewise). *Default: as proposed.*
 
 ### F. What else the build carries or leaves (item 6; the administrator's to decide, question 10)
 
@@ -4270,3 +4605,41 @@ switch: no idle stop, its threshold stops inside requests; with the reading, non
 after the setup and two idle stops, ADR-037's notes of WS-Y3b). And the copy's to-space reservation
 holds what a stop copies out of space 3: space 3's carve and the mutators' share the allocation
 bound (ADR-037 A.3 as built; the review RV-Y3's F1).
+
+## Amendment (slice WS-E11: E's collections counted by trigger and by pause, 2026-12-17)
+
+E.1's cause stays the collector's input, as before. Beside it, each collection is counted once by
+its **trigger**, what asked for it, and once by its **pause**, for the System view's group C (the
+counters' plan of 2026-12-15):
+
+- *The triggers* (`mt_heap::Trigger`): the heap rule's threshold (a full space, `Cause::Full`); a
+  request (`collectGarbage`, `collectGarbageCompacting`, `collectCodeGarbage`, the test runner's,
+  GC stress, the actor table's); E.10's idle collection; an image's save; E.10's memory backstop;
+  and ADR-037's space 3 carved out to the allocation bound — a refill refused, whose allocation asks
+  a global stop that empties the space (A.3, build notes 1; only under `--low-latency`). The plan
+  reserved that slot for M3; it is real since WS-Y3 and named by what it is, `localSpaceFull`.
+- *The pause buckets* (`PAUSE_BOUNDS`): below 1 ms, 1 to 10, 10 to 50, 50 to 100, 100 ms and more,
+  of the pause `GcStats::last_pause` records (the stop's whole: the copy or the compaction, the
+  pages given back in it, a re-form's mark); 50 ms and more is the timed holds' measure of a
+  hiccup.
+- *Where*: by the collection's leader at its end, inside its round (`Heap::lead_as`; `lead` names
+  its cause's trigger), two relaxed increments — so each set sums to the collections, read with no
+  collection between (`SharedHeap::collection_counts`; the primitive reads them before it
+  allocates). A leader that knows more names its trigger: `collect_idle` the idle collection's and
+  the backstop's, `collect_for_local_space` the local route's. The trigger reaches neither the rule
+  nor the method: E.10's collections are requested ones to the rule (E.4) as before, and only their
+  count moves.
+- *Kept in the rule's box* (`RuleCell`'s `TriggerCounts`), not in `GcStats`: eleven more words of
+  `GcStats` inside `SharedHeap` moved the fields the interpreter's step and the allocation path load
+  (a load's offset in `step::<Plain>`, 0x4c0 to 0x518, in the slice's first listing), as the notes
+  of WS-R1P.1 found for the rule itself; boxed with the rule, `SharedHeap`'s layout is main's.
+
+`RuntimeDiagnostics collections` appends the eleven counts after its five (`byThreshold` to
+`byLocalSpaceFull`, `pausesBelow1Ms` to `pausesFrom100Ms`); `diag.system` groups them as `triggers`
+and `pauses` with the hiccups, and shows E.10's counts (`idleTrigger`) beside them. Forcing tests:
+`mt-heap`'s `every_collection_counts_once_by_trigger_and_by_pause` (each trigger, both sums, the
+bounds), the idle tests' triggers, `InspectorPrimitivesTest` and `ToolSessionTest` (a request
+counted, the sums of one reading). The route's own refusal has no forcing test through the
+interpreter (none on main either: the heap's `a_carved_out_space_refuses_and_a_stop_empties_it`
+reads the refusal, and the stop's trigger is `collect_for_local_space`'s, which the heap's test
+counts).
