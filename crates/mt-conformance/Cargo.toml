@@ -43,9 +43,7 @@ mt-process = { path = "../mt-process" }
 mt-sched = { path = "../mt-sched" }
 mt-bytecode = { path = "../mt-bytecode" }
 mt-interp = { path = "../mt-interp" }
-mt-facilities = { path = "../mt-facilities" }
 mt-syntax = { path = "../mt-syntax" }
-mt-compiler = { path = "../mt-compiler" }
 # The platform crate on every platform: the measuring feature `timer-period` of `platform_costs`
 # on Windows (ADR-025 V3), and since slice WS-P9.1 `gc_costs`' `prelude` row, whose child process
 # places its own count-up as `manytalk`'s session places the count-up (ADR-032 D.3, D.4, G.2).
@@ -53,9 +51,11 @@ mt-compiler = { path = "../mt-compiler" }
 mt-platform = { path = "../mt-platform" }
 
 [dev-dependencies]
-# Transactions and the image builder: some tests' (and two benches' image builder) alone; the
-# library names neither (cargo 1.100's `unused_dependencies`).
+# The facilities, transactions, the compiler and the image builder: some tests' and benches'
+# alone; the library names none of them (cargo 1.100's `unused_dependencies`).
+mt-facilities = { path = "../mt-facilities" }
 mt-tx = { path = "../mt-tx" }
+mt-compiler = { path = "../mt-compiler" }
 mt-boot = { path = "../mt-boot" }
 # The model check of ADR-020's family protocol (C.8; D35, question 4: `stateright`, on ADR-007's list
 # of dev-dependencies, "model checking of protocols"), `tests/family_model.rs` (slice WS-T4.0). A
