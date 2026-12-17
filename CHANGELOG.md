@@ -550,18 +550,25 @@ SHA-256 beside it.
 ### Fixed
 
 - **A collection's helper no longer calls through half a published reference** (slices WS-K98 and
-  WS-K99; ADR-032 A.3's note of 2026-12-17). The heap's job slot, where a collection's leader
-  offers its job — the copy, the compaction, the frozen region's re-form, the verifiers' scans — to
-  the stopped workers and the copy threads, held the address of a two-word reference on the
-  leader's stack, and nothing but the code generator's order stored both words before the address
-  was published: in the heap verifier's build the second word was stored after it, and a helper
-  that entered between the two crashed (batch BC's check, a segmentation fault in the verifying
-  binary's leg with `--gc-compact always` and the region off; once in about a hundred runs of
-  WS-K98's stress of the leg on a loaded machine). The slot now holds the job's own address and
-  how a helper takes part in it as two atomic words, stored that one first by a call that is never
-  inlined, so a helper reads nothing of the leader's frame but the job. The shipped builds stored
-  both words in time, by the code generator's choice alone. `copy_model.rs` model-checks the new
-  word with a seeded defect, the entry stored after the address.
+  WS-K99, the review RV-K99; ADR-032 A.3's note of 2026-12-17). The heap's job slot, where a
+  collection's leader offers its job — the copy, the compaction, the frozen region's re-form, the
+  verifiers' scans — to the stopped workers and the copy threads, held the address of a two-word
+  reference on the leader's stack. The source stored both words before the release store that
+  published the address, but the compiler moved one: in the heap verifier's build AArch64's
+  load/store pair optimizer (LLVM 23.1.1's) merged the second word's store with a later store into
+  one store pair after the release store, and a helper that entered between the two crashed (batch
+  BC's check, a segmentation fault in the verifying binary's leg with `--gc-compact always` and the
+  region off; once in about a hundred runs of WS-K98's stress of the leg on a loaded machine; built
+  without that pass, the store comes first). The slot now holds the job's own address and how a
+  helper takes part in it as two atomic words, stored that one first by a call that is never
+  inlined and stores nothing but the slot's words, after the leader has written its job, so no
+  plain store is left beside the release store for the pass to move past it; a helper reads
+  nothing of the leader's frame but the job. The shipped builds stored both words in time. One job
+  at a time is now enforced: the second word is the slot's claim, taken by a compare-and-swap and
+  cleared last at the retract, so two heaps sharing the copy threads never pair one job's address
+  with another's entry (a job that finds the slot claimed runs without helpers). `copy_model.rs`
+  model-checks the new word with two seeded defects, the entry stored after the address and the
+  entry cleared before the retract's wait.
 - **`build --project` of an application of 4 000 classes and more** (slice WS-K94; the size
   audit's F22 and F23, found by the design round WS-S0). The boot's walk for the kernel's classes
   tested each class it visited against every application class, O((K + A) × A) steps, and an

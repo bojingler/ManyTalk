@@ -6,14 +6,22 @@
 //!
 //! # The job slot (`JobSlot`)
 //!
-//! A leader publishes each round's job — the seats first, then the job's entry (how a helper
-//! takes part in a job of its type, `join::<H>`; slices WS-K98, WS-K99), then the job's address —,
-//! runs it, and retracts it: the address cleared, then a wait until no helper is inside, then the
-//! seats cleared; then the job is freed (its frame returns). Each round's job is of another type,
-//! its entry another. Helpers look at the slot: a look that finds a job and a seat raises `users`,
-//! loads the address, takes a seat (`seats` decremented while positive), loads the entry, takes
-//! part through it, and lowers `users`. Each atomic operation is one step; the accesses are
-//! sequentially consistent.
+//! A leader publishes each round's job — it claims the slot by storing the job's entry (how a
+//! helper takes part in a job of its type, `join::<H>`; slices WS-K98, WS-K99), then stores the
+//! seats, then the job's address —, runs it, and retracts it: the address cleared, then a wait
+//! until no helper is inside, then the seats cleared, then the entry, the claim; then the job is
+//! freed (its frame returns). Each round's job is of another type, its entry another. Helpers look
+//! at the slot: a look that finds a job and a seat raises `users`, loads the address, takes a seat
+//! (`seats` decremented while positive), loads the entry, takes part through it, and lowers
+//! `users`. Each atomic operation is one step; the accesses are sequentially consistent.
+//!
+//! What the model leaves out: the job is built — every store of the leader's to it done — before
+//! the publish's first step, as the source orders it; that the compiler keeps that order is not a
+//! step of this model (WS-K98's defect was a store the code generator moved past the release
+//! store), and the code keeps it by a call boundary, `publish` never inlined and storing nothing
+//! but the slot's ordered words. One leader: its claim (a compare-and-swap of the entry from null)
+//! always succeeds; a second heap's leader that finds the slot claimed stores nothing and runs its
+//! job alone, which no step here needs.
 //!
 //! - **(U)** no helper takes part in a job that was freed: whenever a helper is inside a round's
 //!   job, that job lives;
@@ -80,12 +88,12 @@
 //! # Seeded defects
 //!
 //! Each [`Defect`] switches one step to a plausible wrong form, and `every_seeded_defect_is_found`
-//! finds the counterexample to the property it breaks: sixteen, four of them the job slot's (the
-//! last, the entry stored after the address, the order WS-K98 found the code generator to have
-//! made of the fat reference's two words), four the consecutive phases' (`left` never reset, a
-//! hand-in after the count, no exit on finishing, a stale join) and three the batch claims' (a wait
-//! for a claim while holding one, a block taken without the fit, a refill that does not read the
-//! word again).
+//! finds the counterexample to the property it breaks: seventeen, five of them the job slot's (the
+//! last two the entry stored after the address, the order WS-K98 found the code generator to have
+//! made of the fat reference's two words, and the entry cleared before the retract's wait), four
+//! the consecutive phases' (`left` never reset, a hand-in after the count, no exit on finishing, a
+//! stale join) and three the batch claims' (a wait for a claim while holding one, a block taken
+//! without the fit, a refill that does not read the word again).
 
 use std::fmt;
 
@@ -104,6 +112,9 @@ enum Defect {
     /// The leader stores the job's entry after its address (slices WS-K98, WS-K99): a helper that
     /// loads the address between the two calls no entry, or an earlier job's.
     EntryAfterAddress,
+    /// The retract clears the entry with the address, before its wait (slice WS-K99): a helper
+    /// that loaded the address calls no entry.
+    EntryClearedBeforeWait,
     /// A thief pops from a deque before it raises the busy count.
     PopBeforeBusyUp,
     /// A thread goes idle without taking its own deque back.
@@ -175,17 +186,23 @@ enum HelperPc {
 /// Where the leader of the job slot stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum LeaderPc {
-    /// The round's job exists; the seats are stored next.
+    /// The round's job exists; the leader claims the slot next, storing the entry
+    /// (`EntryAfterAddress`: storing the seats).
     Publish,
-    /// The seats are stored; the entry next (`EntryAfterAddress`: after the address).
-    Entry,
-    /// The entry is stored; the address next (`EntryAfterAddress`: the seats are).
+    /// The entry is stored; the seats next.
+    Seats,
+    /// The seats are stored; the address next.
     Address,
-    /// The job runs; the retract clears the address next.
+    /// `EntryAfterAddress`: the address is stored; the entry next.
+    Entry,
+    /// The job runs; the retract clears the address next (`EntryClearedBeforeWait`: and the
+    /// entry).
     Running,
-    /// The address is cleared; the leader waits until no helper is inside.
+    /// The address is cleared; the leader waits until no helper is inside, then clears the seats.
     Wait,
-    /// The seats are cleared; the job is freed next.
+    /// The seats are cleared; the entry, the claim, next.
+    Clear,
+    /// The entry is cleared; the job is freed next.
     Free,
     /// Every round is done.
     Done,
@@ -281,21 +298,18 @@ impl Model for SlotModel {
         let mut s = last.clone();
         match action {
             SlotAction::Leader => match s.leader {
-                LeaderPc::Publish => {
+                LeaderPc::Publish if self.has(Defect::EntryAfterAddress) => {
                     s.seats = self.seats;
-                    s.leader = if self.has(Defect::EntryAfterAddress) {
-                        LeaderPc::Address
-                    } else {
-                        LeaderPc::Entry
-                    };
+                    s.leader = LeaderPc::Address;
                 }
-                LeaderPc::Entry => {
+                LeaderPc::Publish => {
+                    // The claim: the entry stored where none is (one leader: always so).
                     s.entry = s.round;
-                    s.leader = if self.has(Defect::EntryAfterAddress) {
-                        LeaderPc::Running
-                    } else {
-                        LeaderPc::Address
-                    };
+                    s.leader = LeaderPc::Seats;
+                }
+                LeaderPc::Seats => {
+                    s.seats = self.seats;
+                    s.leader = LeaderPc::Address;
                 }
                 LeaderPc::Address => {
                     s.job = s.round;
@@ -305,12 +319,23 @@ impl Model for SlotModel {
                         LeaderPc::Running
                     };
                 }
+                LeaderPc::Entry => {
+                    s.entry = s.round;
+                    s.leader = LeaderPc::Running;
+                }
                 LeaderPc::Running => {
                     s.job = 0;
+                    if self.has(Defect::EntryClearedBeforeWait) {
+                        s.entry = 0;
+                    }
                     s.leader = LeaderPc::Wait;
                 }
                 LeaderPc::Wait => {
                     s.seats = 0;
+                    s.leader = LeaderPc::Clear;
+                }
+                LeaderPc::Clear => {
+                    s.entry = 0;
                     s.leader = LeaderPc::Free;
                 }
                 LeaderPc::Free => {
@@ -1457,6 +1482,7 @@ const SEEDED: &[(Defect, &str)] = &[
     (Defect::SeatsUnchecked, PROPERTY_S),
     // The job's entry (slices WS-K98, WS-K99): stored after the address.
     (Defect::EntryAfterAddress, PROPERTY_P),
+    (Defect::EntryClearedBeforeWait, PROPERTY_P),
     (Defect::PopBeforeBusyUp, PROPERTY_E),
     (Defect::IdleWithOwnDeque, PROPERTY_E),
     (Defect::BusyUpUnconditional, PROPERTY_E),
@@ -1481,7 +1507,8 @@ fn every_seeded_defect_is_found() {
             Defect::LoadBeforeUsers
             | Defect::RetractWithoutWait
             | Defect::SeatsUnchecked
-            | Defect::EntryAfterAddress => slot(Some(defect)),
+            | Defect::EntryAfterAddress
+            | Defect::EntryClearedBeforeWait => slot(Some(defect)),
             Defect::LeftNeverReset
             | Defect::HandInAfterLeft
             | Defect::NoExitOnFinished

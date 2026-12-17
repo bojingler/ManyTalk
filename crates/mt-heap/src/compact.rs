@@ -4321,12 +4321,14 @@ impl SharedHeap {
             #[cfg(feature = "gc-log")]
             what_if: None,
         };
-        let slot = (threads > 1).then(|| self.copiers.slot());
-        if let Some(slot) = slot {
-            // SAFETY: `job` lives on this frame until `retract` returns below (`Finish::end`),
-            // which waits until no helper is inside it, or until the process aborts on a panic
-            // ([`or_abort`]); the round's leader publishes one job at a time.
-            unsafe { slot.publish(&job, threads - 1) };
+        // SAFETY: `job`, once published, lives on this frame until `retract` returns below
+        // (`Finish::end`), which waits until no helper is inside it, or until the process aborts
+        // on a panic ([`or_abort`]). A slot another heap's job holds leaves the compaction to the
+        // leader (`JobSlot::publish`).
+        let slot = (threads > 1)
+            .then(|| self.copiers.slot())
+            .filter(|slot| unsafe { slot.publish(&job, threads - 1) });
+        if slot.is_some() {
             for slot in lent {
                 slot.unpark_if_held();
             }

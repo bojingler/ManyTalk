@@ -244,13 +244,15 @@ seats — k − 1 for k copying threads, chosen per collection by the count-up
   only worker leads, the copy threads are its helpers.
 - **The job slot** (`JobSlot`, one cache line; ADR-032 A.3). It holds the job's address, its entry
   (`join::<H>`, how a helper takes part in a job of type `H`), the helpers inside and the seats
-  left. The leader stores the seats, the entry, then the address, in a call never inlined, so that
-  its own stores to the job on its frame come first; a helper raises `users`, loads the address,
-  takes a seat, loads the entry and calls it with the address; the retract clears the address and
-  waits until `users` is zero. The copy, the compaction, the re-form's mark and the verifiers' scans
-  publish through it, one job at a time. A helper reads nothing of the leader's frame but the job
-  itself (WS-K98, WS-K99: the slot held the address of a fat reference on that frame, whose second
-  word the heap verifier's build stored after the publish).
+  left. The leader writes its job, then calls `publish`, never inlined, which claims the slot by a
+  compare-and-swap of the entry from null and stores the seats and the address; a helper raises
+  `users`, loads the address, takes a seat, loads the entry and calls it with the address; the
+  retract clears the address, waits until `users` is zero, and clears the seats and the entry. The
+  copy, the compaction, the re-form's mark and the verifiers' scans publish through it, one job at
+  a time — a job that finds the slot claimed (a second heap sharing the copy threads) runs without
+  helpers. A helper reads nothing of the leader's frame but the job itself (WS-K98, WS-K99: the
+  slot held the address of a fat reference on that frame, one of whose words AArch64's store-pair
+  optimizer moved past the publish's release store in the heap verifier's build).
 - **Work.** Threads claim objects by a compare-and-swap of their header, scan from private stacks,
   hand work to idle threads through donation deques, and end each scan phase on one busy count. An
   attempt label's open chunk is shared by the threads, so its ranges stay as few as the serial

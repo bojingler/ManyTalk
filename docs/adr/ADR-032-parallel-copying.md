@@ -158,7 +158,8 @@ WS-R1P.2 no shipped build copies with `Copier`; its notes at the end.)*
   counter of work handed out. The job slot's publish, seat-taking and retract (`users` and
   `seats`, sequentially consistent) and the phases' end are model-checked with seeded defects
   (G.4). *Amended 2026-12-17 (slices WS-K98, WS-K99):* the slot holds the job's address and its
-  entry, the entry stored first, by a publish never inlined (the note "the job slot's entry word").
+  entry, the entry stored first as the slot's claim (one job at a time), by a publish never
+  inlined (the note "the job slot's entry word").
 - *The serial steps between phases* run on the leader while the others wait for the next phase
   (A.5).
 
@@ -4737,40 +4738,62 @@ counts).
 ## Note (A.3, slices WS-K98 and WS-K99, 2026-12-17): the job slot's entry word
 
 **The defect** (WS-K98; batch BC's check, `compact_noregion`'s segmentation fault in
-`JobSlot::enter` from a stopped worker's idle wait). Since WS-R1P.1 the job slot published the
-address of the leader's `&'static dyn Helpable`, a fat reference on the leader's stack, its
-lifetime transmuted; a helper read the reference's two words through that address. Nothing tied
-the reference's own stores to the publish but the code generator's order: in the heap verifier's
-build (`heap-verify`) `SharedHeap::in_parts`, inlined into `verify_heap`, stored the reference's
-vtable word after the release store that published its address (on arm64, paired by the code
-generator with a later store of the frame), and a helper that entered between the two, the leader
-preempted there on a loaded machine, called through a vtable of 0. The shipped builds' three sites
-(the copy, the compaction, the re-form's mark) stored both words before the publish, by the code
-generator's choice alone; since WS-K87 the verifiers' scans publish through the same slot.
+`JobSlot::enter` from a stopped worker's idle wait; its cause read by the review RV-K99). Since
+WS-R1P.1 the job slot published the address of the leader's `&'static dyn Helpable`, a fat
+reference on the leader's stack, its lifetime transmuted; a helper read the reference's two words
+through that address. The source stored both words before the sequentially consistent (release)
+store that published the address: no data race, no undefined behaviour. The compiler moved one: in
+the heap verifier's build (`heap-verify`), with `SharedHeap::in_parts` inlined into `verify_heap`,
+AArch64's load/store pair optimizer (LLVM 23.1.1's) merged the vtable word's store with a later
+store of the frame (the guard that retracts, the next word) into `stp x10, x9, [x29, #-0xb8]`
+after the release store `stlur x8, [x24, #0x80]`; built with `-C
+llvm-args=-aarch64-enable-ldst-opt=false`, the same source stores the word first (`stur x9, [x29,
+#-0xb8]` before both `stlur`s). A helper that entered between the two, the leader preempted there
+on a loaded machine, called through a vtable of 0. The shipped builds' three sites (the copy, the
+compaction, the re-form's mark) stored both words before the publish, the pass having found no pair
+there; since WS-K87 the verifiers' scans publish through the same slot.
 
-**As built** (WS-K99, from WS-K98's proposal). The slot holds four words on its cache line: the
-job's own address, its entry (`join::<H>`, a function that takes part in a job of type `H` under
-`or_abort_job`), `users` and `seats`. `publish::<H>` stores the seats, the entry, then the address
-(each sequentially consistent, the address's store the release a helper's acquire reads), and is
-never inlined: the job itself lives on the leader's frame, and a call handed its address, which it
-keeps, is a boundary no store of the caller's to the job, or to what the job references, is moved
-past. A helper raises `users`, loads the address, takes a seat, loads the entry and calls it with
-the address; the retract clears the address, waits until `users` is zero, and clears the seats. No
-caller transmutes a lifetime any more; a helper reads nothing of the leader's frame but the job.
+**Elsewhere** (RV-K99's scan of the default and the verifying build against the same builds without
+the pass, every function with an ordered operation): three other stores moved across an ordered
+operation, none read by another thread — two in the standard library's `mpmc::list::Channel::recv`
+(a store of the frame paired past a release store), one spill in
+`Interpreter::materialise_invocation` paired above an acquire load (`ldapurb`). Nothing to change
+for them; the pass's move is a defect only where another thread reads the moved store, as the job
+slot's helpers did.
+
+**As built** (WS-K99, from WS-K98's proposal, after RV-K99). The slot holds four words on its cache
+line: the job's own address, its entry (`join::<H>`, a function that takes part in a job of type
+`H` under `or_abort_job`), `users` and `seats`. `publish::<H>` claims the slot by a compare-and-swap
+of the entry from null, then stores the seats and the address (each sequentially consistent, the
+address's store the release a helper's acquire reads); it is never inlined, and the leader writes
+its job before the call: the call's only stores are the slot's ordered words, and a call handed the
+job's address, which it keeps, is a boundary no store of the caller's is moved past, so no plain
+store is left beside the release store for the pass to pair across it. A helper raises `users`,
+loads the address, takes a seat, loads the entry and calls it with the address; the retract clears
+the address, waits until `users` is zero, clears the seats, then the entry, the claim. No caller
+transmutes a lifetime any more; a helper reads nothing of the leader's frame but the job.
+
+**One job at a time, enforced.** Two heaps that share the copy threads (`CopyPool::lend`, which
+names it unsupported but memory-safe) share the slot. With one word a second publish only replaced
+the first; with two, heap X's address beside heap Y's entry would be a call of one job's code on
+another's frame. The claim excludes it: a publish that finds the entry set stores nothing and
+answers `false`, and its leader runs the job without helpers and does not retract (ADR-032's jobs
+never wait for a seat, so this is the job of a round whose seats nobody took).
 
 **The orderings.** A helper's load of the address reads one publish's address store; that
-publish's entry store is sequenced before it, so the helper's entry load, after its address load,
-reads that entry or a later one. The next publish's entry store comes after this job's retract,
-whose wait for `users` to be zero read this helper's decrement (a release read by the wait's
-acquire), which is sequenced after its entry load; so the entry load reads no later one. A helper
-therefore calls the entry stored with the address it loaded, even when a later job of another
-type sits at the same frame address. One job at a time: a job is retracted before the next is
-published (the collection's leader inside its stop; the verifier's caller), which `publish`
-asserts in debug builds. The seats and the users are as before (A.3; the model's (S), (U)).
+publish's entry store (its claim) is sequenced before it, so the helper's entry load, after its
+address load, reads that entry or a later one. The entry is cleared, and the next publish's entry
+stored, only after this job's retract saw `users` at zero, which it reached by reading this helper's
+decrement (a release read by the wait's acquire), sequenced after its entry load; so the entry load
+reads neither. A helper therefore calls the entry stored with the address it loaded, even when a
+later job of another type sits at the same frame address, and never a null entry (`enter` asserts
+it in debug builds). The seats and the users are as before (A.3; the model's (S), (U)).
 
 **The model.** `copy_model.rs`'s job slot gains the entry word: each round's job of another type,
-its entry stored between the seats and the address, a helper loading it after its seat, and the
-property (P), a helper takes part through its job's own entry. The seeded defect
-`EntryAfterAddress` (the leader stores the entry after the address, the order the code generator
-made of the reference's two words) breaks (P): a helper loads the address and then no entry, or
-the previous round's. Sixteen seeded defects in all.
+its claim (the entry) stored before the seats and the address, cleared after the retract's wait, a
+helper loading it after its seat, and the property (P), a helper takes part through its job's own
+entry. Two seeded defects break (P): `EntryAfterAddress` (the leader stores the entry after the
+address, the order the compiler made of the reference's two words) and `EntryClearedBeforeWait`
+(the retract clears the entry with the address). Seventeen seeded defects in all. The model takes
+the job as built before the publish's first step and has one leader, whose claim always succeeds;
+the moved store is outside its steps, and the call boundary is what keeps it out of the code.

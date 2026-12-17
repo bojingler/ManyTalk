@@ -496,13 +496,16 @@ impl SharedHeap {
                     self.0.retract();
                 }
             }
-            // SAFETY: the job is published to the heap's job slot and withdrawn by `retract` below
-            // (on an unwinding too, by the guard), which waits until no helper is inside it,
-            // before `job` goes out of scope; the round's leader publishes one job at a time.
-            unsafe { slot.publish(&job, threads - 1) };
-            let _retract = Retract(slot);
-            for slot in lent {
-                slot.unpark_if_held();
+            // SAFETY: the job, once published to the heap's job slot, is withdrawn by `retract`
+            // below (on an unwinding too, by the guard), which waits until no helper is inside it,
+            // before `job` goes out of scope. A slot another heap's job holds leaves the mark to
+            // the leader (`JobSlot::publish`).
+            let published = unsafe { slot.publish(&job, threads - 1) };
+            let _retract = published.then(|| Retract(slot));
+            if published {
+                for slot in lent {
+                    slot.unpark_if_held();
+                }
             }
             // The tests: a leader late to its own job, its helpers in first (m1's case).
             #[cfg(test)]
